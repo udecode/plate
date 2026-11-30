@@ -6,8 +6,15 @@ import { simulatedPressure } from '../../../internal/penStroke.internal';
  */
 export const INK_TOUCH_ACTION = 'pan-x pan-y';
 
+export const isStylusEraser = (event: PointerEvent) =>
+  event.pointerType === 'pen' &&
+  (event.button === 5 || (event.buttons & 32) !== 0);
+
 export const inkDraws = (event: PointerEvent, drawing: boolean) =>
-  !drawing && event.pointerType !== 'touch' && event.button === 0;
+  !drawing &&
+  event.pointerType !== 'touch' &&
+  event.button === 0 &&
+  !isStylusEraser(event);
 
 export const inkSamplesOf = (event: PointerEvent): readonly PointerEvent[] => {
   const coalesced = event.getCoalescedEvents?.() ?? [];

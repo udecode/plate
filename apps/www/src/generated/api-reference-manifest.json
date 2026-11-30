@@ -14472,17 +14472,6 @@
           "source": null,
           "typeParameters": []
         },
-        "platejs/ink:InkBlockInput": {
-          "aliases": [],
-          "documentation": "A block a stroke crosses, as measured when the stroke began: its copy's\nfields, where its box sat in the mark's space and the words marked in it.",
-          "entrypoint": "platejs/ink",
-          "kind": "type",
-          "name": "InkBlockInput",
-          "runtime": false,
-          "signature": "type InkBlockInput = Omit<InkCopy, 'id'> & Omit<InkMarkBlock, 'copy'>;",
-          "source": null,
-          "typeParameters": []
-        },
         "platejs/ink:InkBrush": {
           "aliases": [],
           "documentation": "The pen a mark was drawn with. `opacity` runs from 0 to 1. `size` is the\nline's width at full pressure, and a lighter press paints thinner.",
@@ -14578,18 +14567,18 @@
           "kind": "type",
           "name": "InkMarkInput",
           "runtime": false,
-          "signature": "type InkMarkInput = Readonly<{\n  at: number;\n  blocks: readonly InkBlockInput[];\n  brush: InkBrush;\n  direction: InkDirection;\n  margin?: InkMargin;\n  samples: readonly InkSample[];\n}>;",
+          "signature": "type InkMarkInput = Readonly<{\n  at: number;\n  blocks: ReadonlyArray<Omit<InkCopy, 'id'> & Omit<InkMarkBlock, 'copy'>>;\n  brush: InkBrush;\n  direction: InkDirection;\n  margin?: InkMargin;\n  samples: readonly InkSample[];\n}>;",
           "source": null,
           "typeParameters": []
         },
         "platejs/ink:InkPassage": {
           "aliases": [],
-          "documentation": "One run of marked lines on a saved copy or live block, with its text, word\noffsets, and the words and gaps each mark touches. When `block` is present,\n`start`, `text`, and `words` are in live block coordinates rather than saved\ncopy coordinates.",
+          "documentation": "One run of marked lines on a live block, with its block id, representative\ncopy id, live text, character offsets, and the words and gaps each mark\ntouches.",
           "entrypoint": "platejs/ink",
           "kind": "type",
           "name": "InkPassage",
           "runtime": false,
-          "signature": "type InkPassage = Readonly<{\n  /** Present when passage offsets and text use live block coordinates. */\n  block?: string;\n  copy: string;\n  marks: readonly InkPassageMark[];\n  start: number;\n  text: string;\n  words: readonly InkPassageWord[];\n}>;",
+          "signature": "type InkPassage = Readonly<{\n  block: string;\n  copy: string;\n  marks: readonly InkPassageMark[];\n  start: number;\n  text: string;\n  words: readonly InkPassageWord[];\n}>;",
           "source": null,
           "typeParameters": []
         },

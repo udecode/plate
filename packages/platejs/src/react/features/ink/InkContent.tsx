@@ -26,6 +26,30 @@ const ARRIVE_MS = 50;
 const SETTLE_MS = 250;
 const SLICE_MS = 3;
 
+const INK_HIGHLIGHTS_SVG_STYLE: React.CSSProperties = {
+  height: '100%',
+  left: 0,
+  mixBlendMode:
+    'var(--ink-highlight-blend, multiply)' as React.CSSProperties['mixBlendMode'],
+  overflow: 'visible',
+  pointerEvents: 'none',
+  position: 'absolute',
+  top: 0,
+  width: '100%',
+  zIndex: 49,
+};
+
+const INK_STROKES_SVG_STYLE: React.CSSProperties = {
+  height: '100%',
+  left: 0,
+  overflow: 'visible',
+  pointerEvents: 'none',
+  position: 'absolute',
+  top: 0,
+  width: '100%',
+  zIndex: 50,
+};
+
 const whenIdle = (run: () => void, timeoutMs?: number) => {
   if (typeof requestIdleCallback === 'function') {
     const id = requestIdleCallback(
@@ -96,12 +120,19 @@ function InkLayer({
     { dependsOn: ['readOnly', 'authored'] }
   );
   const [layer, setLayer] = React.useState<HTMLDivElement | null>(null);
-  const [surface, setSurface] = React.useState<ReturnType<
-    typeof createInkSurface
-  > | null>(null);
-  const mountInk = React.useCallback((into: SVGGElement | null) => {
-    setSurface(into && createInkSurface(into));
-  }, []);
+  const [highlightsGroup, setHighlightsGroup] =
+    React.useState<SVGGElement | null>(null);
+  const [strokesGroup, setStrokesGroup] = React.useState<SVGGElement | null>(
+    null
+  );
+  const surface = React.useMemo(
+    () =>
+      highlightsGroup && strokesGroup
+        ? createInkSurface(highlightsGroup, strokesGroup)
+        : null,
+    [highlightsGroup, strokesGroup]
+  );
+  const highlightPreview = React.useRef<SVGPathElement>(null);
   const preview = React.useRef<SVGPathElement>(null);
 
   React.useEffect(() => {
@@ -131,6 +162,7 @@ function InkLayer({
         : tools.get('tool');
     const attached = attachInkCapture({
       editor,
+      highlightPreview: highlightPreview.current ?? undefined,
       layer,
       preview: path,
       tool: live,
@@ -356,24 +388,27 @@ function InkLayer({
         pointerEvents: activeTool ? 'auto' : 'none',
         position: 'absolute',
         touchAction: INK_TOUCH_ACTION,
-        zIndex: 50,
       }}
     >
-      <svg
-        aria-hidden
-        style={{
-          height: '100%',
-          left: 0,
-          overflow: 'visible',
-          pointerEvents: 'none',
-          position: 'absolute',
-          top: 0,
-          width: '100%',
-        }}
-      >
-        <g ref={mountInk} />
+      <svg aria-hidden data-ink-highlights="" style={INK_HIGHLIGHTS_SVG_STYLE}>
+        <g ref={setHighlightsGroup} />
+        <path data-ink-highlight-stroke="" ref={highlightPreview} />
+      </svg>
+      <svg aria-hidden data-ink-strokes="" style={INK_STROKES_SVG_STYLE}>
+        <g ref={setStrokesGroup} />
         <path data-ink-stroke="" ref={preview} />
       </svg>
+      <div
+        data-ink-capture=""
+        style={{
+          cursor: activeTool ? 'var(--ink-cursor, crosshair)' : undefined,
+          inset: 0,
+          pointerEvents: activeTool ? 'auto' : 'none',
+          position: 'absolute',
+          touchAction: INK_TOUCH_ACTION,
+          zIndex: 50,
+        }}
+      />
     </div>
   );
 }

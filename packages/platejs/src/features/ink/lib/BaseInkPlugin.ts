@@ -159,11 +159,7 @@ export type InkMark = Readonly<{
   samples: readonly InkSample[];
 }>;
 
-/**
- * A block a stroke crosses, as measured when the stroke began: its copy's
- * fields, where its box sat in the mark's space and the words marked in it.
- */
-export type InkBlockInput = Omit<InkCopy, 'id'> & Omit<InkMarkBlock, 'copy'>;
+type InkBlockInput = Omit<InkCopy, 'id'> & Omit<InkMarkBlock, 'copy'>;
 
 /**
  * What `add` saves: one pen contact, measured on the blocks it crosses. Each
@@ -177,7 +173,7 @@ export type InkBlockInput = Omit<InkCopy, 'id'> & Omit<InkMarkBlock, 'copy'>;
  */
 export type InkMarkInput = Readonly<{
   at: number;
-  blocks: readonly InkBlockInput[];
+  blocks: ReadonlyArray<Omit<InkCopy, 'id'> & Omit<InkMarkBlock, 'copy'>>;
   brush: InkBrush;
   direction: InkDirection;
   margin?: InkMargin;
@@ -234,14 +230,12 @@ export type InkPassageMark = Readonly<{
 }>;
 
 /**
- * One run of marked lines on a saved copy or live block, with its text, word
- * offsets, and the words and gaps each mark touches. When `block` is present,
- * `start`, `text`, and `words` are in live block coordinates rather than saved
- * copy coordinates.
+ * One run of marked lines on a live block, with its block id, representative
+ * copy id, live text, character offsets, and the words and gaps each mark
+ * touches.
  */
 export type InkPassage = Readonly<{
-  /** Present when passage offsets and text use live block coordinates. */
-  block?: string;
+  block: string;
   copy: string;
   marks: readonly InkPassageMark[];
   start: number;
@@ -1043,7 +1037,17 @@ export const BaseInkPlugin = definePlugin('ink', {
           .map((id) => read.mark(id))
           .filter((mark): mark is InkMark => {
             if (!mark) return false;
-            if (mark.margin) return true;
+            if (mark.margin) {
+              return mark.blocks.every((block) => {
+                const saved = copy(block.copy);
+
+                return (
+                  saved !== undefined &&
+                  saved.lines.length > 0 &&
+                  readShownElementById(editor, saved.block) !== undefined
+                );
+              });
+            }
 
             return mark.blocks.every((block) => {
               const saved = copy(block.copy);
@@ -1052,7 +1056,7 @@ export const BaseInkPlugin = definePlugin('ink', {
 
               const holder = readShownElementById(editor, saved.block);
 
-              if (!holder) return true;
+              if (!holder) return false;
 
               const matched = matchMarkBlock(
                 saved,
@@ -1146,11 +1150,14 @@ export const BaseInkPlugin = definePlugin('ink', {
 
         for (const [blockId, items] of byBlock) {
           const holder = readShownElementById(editor, blockId);
-          const path = holder?.path;
-          const now = holder ? inkText(state.schema, holder.node) : undefined;
+
+          if (!holder) continue;
+
+          const { path } = holder;
+          const now = inkText(state.schema, holder.node);
           const copyIds = new Set(items.map((item) => item.copy.id));
           const allExactSingleCopy =
-            copyIds.size === 1 && (!now || inkHolds(items[0].copy, now));
+            copyIds.size === 1 && inkHolds(items[0].copy, now);
 
           if (allExactSingleCopy) {
             const saved = items[0].copy;
@@ -1222,6 +1229,7 @@ export const BaseInkPlugin = definePlugin('ink', {
 
               out.push({
                 passage: {
+                  block: blockId,
                   copy: saved.id,
                   marks: mapPassageMarks(group.entries, words),
                   start,
@@ -1233,8 +1241,6 @@ export const BaseInkPlugin = definePlugin('ink', {
             }
             continue;
           }
-
-          if (!now) continue;
 
           const liveEntries: Array<{
             copyId: string;

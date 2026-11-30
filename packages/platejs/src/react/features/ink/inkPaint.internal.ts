@@ -64,7 +64,10 @@ type InkPath = Readonly<{
 const DIGITIZED_OPACITY = 0.3;
 const HALO = ['data-picked', 'stroke', 'stroke-opacity', 'stroke-width'];
 
-export const createInkSurface = (into: SVGGElement) => {
+export const createInkSurface = (
+  highlightsInto: SVGGElement,
+  strokesInto: SVGGElement = highlightsInto
+) => {
   const outlines = new WeakMap<object, string>();
   const paths = new Map<string, InkPath>();
   let hidden = false;
@@ -89,13 +92,16 @@ export const createInkSurface = (into: SVGGElement) => {
   };
 
   const draw = () => {
-    const shown: SVGPathElement[] = [];
+    const shownHighlights: SVGPathElement[] = [];
+    const shownStrokes: SVGPathElement[] = [];
     const left = new Set(paths.keys());
 
     for (const { digitized = false, dx, dy, mark, strokes } of hidden
       ? []
       : ink) {
       const { color, opacity, size } = mark.brush;
+      const isHighlight = opacity < 1;
+      const targetGroup = isHighlight ? highlightsInto : strokesInto;
       const geometry: object = strokes ?? mark;
       const halo = picked.includes(mark.id);
       const kept = paths.get(mark.id);
@@ -104,7 +110,7 @@ export const createInkSurface = (into: SVGGElement) => {
       const moved = kept?.dx !== dx || kept?.dy !== dy;
       const path =
         kept?.path ??
-        into.ownerDocument.createElementNS(
+        targetGroup.ownerDocument.createElementNS(
           'http://www.w3.org/2000/svg',
           'path'
         );
@@ -135,21 +141,34 @@ export const createInkSurface = (into: SVGGElement) => {
         paths.set(mark.id, { digitized, dx, dy, geometry, halo, mark, path });
       }
       left.delete(mark.id);
-      shown.push(path);
+      if (isHighlight) shownHighlights.push(path);
+      else shownStrokes.push(path);
     }
     for (const id of left) {
       paths.get(id)?.path.remove();
       paths.delete(id);
     }
 
-    let previous: SVGPathElement | null = null;
+    const orderGroup = (
+      group: SVGGElement,
+      items: readonly SVGPathElement[]
+    ) => {
+      let previous: SVGPathElement | null = null;
 
-    for (const path of shown) {
-      if (path.parentNode !== into || path.previousSibling !== previous) {
-        if (previous) previous.after(path);
-        else into.prepend(path);
+      for (const path of items) {
+        if (path.parentNode !== group || path.previousSibling !== previous) {
+          if (previous) previous.after(path);
+          else group.prepend(path);
+        }
+        previous = path;
       }
-      previous = path;
+    };
+
+    if (highlightsInto === strokesInto) {
+      orderGroup(highlightsInto, [...shownHighlights, ...shownStrokes]);
+    } else {
+      orderGroup(highlightsInto, shownHighlights);
+      orderGroup(strokesInto, shownStrokes);
     }
   };
 

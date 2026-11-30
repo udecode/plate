@@ -161,12 +161,14 @@ const marginOf = (
 
 export const attachInkCapture = ({
   editor,
+  highlightPreview,
   layer,
   preview,
   tool,
   view,
 }: Readonly<{
   editor: Editor;
+  highlightPreview?: SVGPathElement;
   layer: HTMLElement;
   preview: SVGPathElement;
   tool: () => InkTool | null;
@@ -270,12 +272,22 @@ export const attachInkCapture = ({
   const draw = () => {
     if (!contact || !epoch) {
       preview.setAttribute('d', '');
+      highlightPreview?.setAttribute('d', '');
 
       return;
     }
-    preview.setAttribute('fill', contact.brush.color);
-    preview.setAttribute('opacity', String(contact.brush.opacity));
-    preview.setAttribute(
+
+    const activePreview =
+      contact.brush.opacity < 1 && highlightPreview
+        ? highlightPreview
+        : preview;
+    const inactivePreview =
+      activePreview === preview ? highlightPreview : preview;
+
+    inactivePreview?.setAttribute('d', '');
+    activePreview.setAttribute('fill', contact.brush.color);
+    activePreview.setAttribute('opacity', String(contact.brush.opacity));
+    activePreview.setAttribute(
       'd',
       inkOutline(epoch.samples, contact.brush, { last: false })
     );

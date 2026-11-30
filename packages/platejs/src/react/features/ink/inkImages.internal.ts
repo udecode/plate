@@ -70,21 +70,15 @@ const capturePassage = (
 
   const { read } = view.plugin(BaseInkPlugin);
   const saved = read.copy(passage.copy);
-  const blockId = passage.block ?? saved?.block;
+  const blockId = passage.block;
 
   if (!blockId) return null;
-  if (!passage.block && (!saved || saved.lines.length === 0)) return null;
 
   const holder = view.read((state) => state.nodes.byId(blockId));
 
   if (!holder) return null;
 
   const now = inkText(view.read.schema, holder.node);
-
-  if (!passage.block && (!saved || !inkHolds(saved, now))) {
-    return null;
-  }
-
   const element = view.api.dom.resolveDOMNode(holder.key);
 
   if (!element) return null;
@@ -96,13 +90,24 @@ const capturePassage = (
   const doc = element.ownerDocument;
   const win = doc.defaultView;
   const blockRect = element.getBoundingClientRect();
-  const measuredLive = passage.block
-    ? measureInkBlock(element, now.text, {
+  const canUseSavedGeometry =
+    saved !== undefined &&
+    saved.block === blockId &&
+    saved.lines.length > 0 &&
+    inkHolds(saved, now) &&
+    Math.abs(blockRect.width - saved.width) <= 1 &&
+    Math.abs(blockRect.height - saved.height) <= 1 &&
+    passage.marks.length > 0 &&
+    passage.marks.every((entry) =>
+      read.mark(entry.id)?.blocks.some((block) => block.copy === passage.copy)
+    );
+  const measuredLive = canUseSavedGeometry
+    ? undefined
+    : measureInkBlock(element, now.text, {
         left: blockRect.left,
         top: blockRect.top,
-      })
-    : undefined;
-  const liveLines = passage.block ? measuredLive?.lines : saved?.lines;
+      });
+  const liveLines = canUseSavedGeometry ? saved.lines : measuredLive?.lines;
 
   if (!liveLines || liveLines.length === 0) return null;
 
@@ -205,7 +210,7 @@ const capturePassage = (
     let dy = 0;
     let outlines: ReadonlyArray<ReadonlyArray<readonly [number, number]>> = [];
 
-    if (passage.block && measuredLive) {
+    if (!canUseSavedGeometry && measuredLive) {
       const copies = mark.blocks.flatMap((block) => {
         const copy = read.copy(block.copy);
 

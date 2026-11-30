@@ -6,14 +6,17 @@ import {
 } from '../../../features/ink/lib';
 import { segmentGap, windsAround } from '../../../internal/penStroke.internal';
 import { type Editor, HistoryPlugin } from '../../core';
-import { inkDraws, inkSamplesOf } from './inkInput.internal';
+import { inkDraws, inkSamplesOf, isStylusEraser } from './inkInput.internal';
 import { inkOutlinePoints, inkStrokeOutlinesPoints } from './inkPaint.internal';
 import type { InkPlaced } from './inkPlacement.internal';
 import { InkPlugin } from './InkPlugin';
 
 type Point = Readonly<{ x: number; y: number }>;
 
+const DEFAULT_STYLUS_ERASER_RADIUS = 8;
+
 type Erasing = {
+  readonly buttonMask: 1 | 32;
   last: Point;
   readonly pointerId: number;
   readonly radius: number;
@@ -294,13 +297,11 @@ export const attachInkPick = ({
   const onPointerDown = (event: PointerEvent) => {
     const current = tool();
 
-    if (
-      !current ||
-      current.type === 'draw' ||
-      !inkDraws(event, contact !== null) ||
-      (event.target instanceof Element &&
-        event.target.closest('[data-ink-sign]'))
-    ) {
+    if (!current || contact !== null) return;
+
+    const stylusEraser = isStylusEraser(event);
+
+    if (!stylusEraser && (current.type === 'draw' || !inkDraws(event, false))) {
       return;
     }
     event.preventDefault();
@@ -309,7 +310,7 @@ export const attachInkPick = ({
     const point = pointOf(event);
     const { pointerId } = event;
 
-    if (current.type === 'lasso') {
+    if (!stylusEraser && current.type === 'lasso') {
       contact = { loop: [], path: '', pointerId, tool: current };
       for (const [name, value] of Object.entries(LOOP)) {
         preview.setAttribute(name, value);
@@ -318,18 +319,37 @@ export const attachInkPick = ({
 
       return;
     }
+
+    const buttonMask: 1 | 32 = stylusEraser
+      ? (event.buttons & 32) !== 0
+        ? 32
+        : (event.buttons & 1) !== 0
+          ? 1
+          : 32
+      : 1;
+
     contact = {
+      buttonMask,
       last: point,
       pointerId,
-      radius: current.size / 2,
+      radius:
+        current.type === 'erase'
+          ? current.size / 2
+          : DEFAULT_STYLUS_ERASER_RADIUS,
       step: undefined,
       tool: current,
     };
     erase(contact, point);
   };
   const onPointerMove = (event: PointerEvent) => {
-    // A chord reports the primary button's lift as a move.
-    if (!(event.buttons & 1)) {
+    const active = contact;
+
+    if (!active || event.pointerId !== active.pointerId) return;
+
+    const mask = 'buttonMask' in active ? active.buttonMask : 1;
+
+    // A chord reports the active button's lift as a move.
+    if (!(event.buttons & mask)) {
       onPointerCancel(event);
 
       return;
