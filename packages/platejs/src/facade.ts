@@ -252,6 +252,7 @@ export {
   afterActiveTransactionEnds,
   buildDefaultChild,
   canPlaceBlocksAtPath,
+  getActiveTransactionEndedHandlers,
   landNodePropertiesAt,
   vetoesWrite,
   containsCompleteEditorSchema,

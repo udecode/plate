@@ -130,6 +130,7 @@ export function CalloutElement(
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
   const [open, setOpen] = React.useState(false);
+  const picked = React.useRef(false);
   const variant = element.variant
     ? VARIANT_BY_NAME.get(element.variant)
     : undefined;
@@ -159,7 +160,7 @@ export function CalloutElement(
             aria-label="Choose callout icon"
             disabled={readOnly}
             variant="ghost"
-            className="size-6 shrink-0 p-1 text-[18px] leading-none select-none hover:bg-muted-foreground/15"
+            className="size-6 shrink-0 p-1 text-[18px] leading-none select-none hover:bg-muted-foreground/15 disabled:opacity-100"
             style={{ fontFamily: EMOJI_FONT_FAMILY }}
             contentEditable={false}
           >
@@ -175,10 +176,20 @@ export function CalloutElement(
 
       {!readOnly && (
         <div
-          className="absolute end-1.5 top-1.5 opacity-0 transition-opacity select-none group-focus-within/callout:opacity-100 group-hover/callout:opacity-100 has-data-popup-open:opacity-100"
+          className={cn(
+            'absolute end-1.5 top-1.5 opacity-0 transition-opacity select-none group-focus-within/callout:opacity-100 group-hover/callout:opacity-100',
+            open && 'opacity-100'
+          )}
           contentEditable={false}
         >
-          <DropdownMenu open={open} onOpenChange={setOpen} modal={false}>
+          <DropdownMenu
+            open={open}
+            onOpenChange={(next) => {
+              if (next) picked.current = false;
+              setOpen(next);
+            }}
+            modal={false}
+          >
             <DropdownMenuTrigger>
               <Button
                 aria-label="Callout appearance"
@@ -189,10 +200,20 @@ export function CalloutElement(
               </Button>
             </DropdownMenuTrigger>
 
-            <DropdownMenuContent className="min-w-0" align="end">
+            <DropdownMenuContent
+              className="min-w-0"
+              align="end"
+              onFinalFocus={(event) => {
+                if (!picked.current || !editor.read.selection()) return;
+
+                event.preventDefault();
+                editor.api.dom.focus();
+              }}
+            >
               <DropdownMenuRadioGroup
                 value={variant?.value ?? 'default'}
                 onValueChange={(value) => {
+                  picked.current = true;
                   const next = CALLOUT_VARIANTS.find(
                     (item) => item.value === value
                   );
@@ -236,6 +257,7 @@ export function CalloutElement(
                 colors={DEFAULT_BACKGROUND_COLORS}
                 label="Background"
                 updateColor={(backgroundColor) => {
+                  picked.current = true;
                   editor.update.nodes.set({ backgroundColor }, { at: element });
                   setOpen(false);
                 }}
@@ -247,6 +269,7 @@ export function CalloutElement(
               {element.icon && (
                 <DropdownMenuItem
                   onSelect={() => {
+                    picked.current = true;
                     editor.update.nodes.unset('icon', { at: element });
                   }}
                 >
@@ -257,6 +280,7 @@ export function CalloutElement(
               {element.backgroundColor && (
                 <DropdownMenuItem
                   onSelect={() => {
+                    picked.current = true;
                     editor.update.nodes.unset('backgroundColor', {
                       at: element,
                     });

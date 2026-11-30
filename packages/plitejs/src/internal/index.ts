@@ -192,6 +192,7 @@ export {
   getActiveEditorUpdateIds,
   getActiveEditorUpdateTags,
   getActiveEditorTransaction,
+  getActiveTransactionEndedHandlers,
   getCommitDocumentValue,
   afterActiveTransactionEnds,
   getCurrentSelectionRoot as getEditorSelectionRoot,

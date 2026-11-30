@@ -1,7 +1,6 @@
 'use client';
 
 import { ListCollapseIcon } from 'lucide-react';
-import { PathApi } from 'platejs';
 import { BaseDetailsPlugin } from 'platejs/details';
 import { useEditor, useEditorReadOnly, useEditorSelector } from 'platejs/react';
 import * as React from 'react';
@@ -14,12 +13,18 @@ export function DetailsToolbarButton(
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
   const { disabled, pressed } = useEditorSelector((innerEditor) => {
+    const details = innerEditor.plugin(BaseDetailsPlugin);
+
+    if (!details.installed) {
+      return { disabled: true, pressed: false };
+    }
+
     const selectedNodes = innerEditor.read.selection.nodes();
     const targetBlocks =
       selectedNodes.length > 0
         ? innerEditor.read.nodes.blocks({ mode: 'highest' })
         : innerEditor.read.nodes.blocks();
-    const detailsType = innerEditor.plugin(BaseDetailsPlugin).schema.type;
+    const detailsType = details.schema.type;
     const isActive =
       targetBlocks.length > 0 &&
       targetBlocks.every(
@@ -30,12 +35,17 @@ export function DetailsToolbarButton(
             type: BaseDetailsPlugin,
           })
       );
-    const leafEntries = innerEditor.read.nodes.blocks({ mode: 'lowest' });
-    const hasContainerNodeSelection = selectedNodes.some(([, selectedPath]) =>
-      leafEntries.some(([, path]) => PathApi.isAncestor(selectedPath, path))
-    );
+
+    const hasInvalidNodeSelection =
+      selectedNodes.length > 0 &&
+      !isActive &&
+      (selectedNodes.some(
+        ([node]) => !innerEditor.read.schema.isBlockContent(node)
+      ) ||
+        !editor.can((tx) => tx.plugin(BaseDetailsPlugin).toggle()));
+
     return {
-      disabled: hasContainerNodeSelection && !isActive,
+      disabled: hasInvalidNodeSelection,
       pressed: isActive,
     };
   });

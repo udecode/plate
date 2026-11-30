@@ -18,6 +18,7 @@ import {
   TextApi,
   txLocate,
 } from '../../../core';
+import { hasNonWritableAt, MAIN_ROOT_KEY, vetoesWrite } from '../../../facade';
 import { applyBlockInsertion } from '../../../internal/plugin/blockInsertion';
 import { hasEscapedTextInRange } from '../../../internal/plugin/markdownEscapes';
 import {
@@ -454,12 +455,23 @@ export const BaseCalloutPlugin = definePlugin(PLUGINS.callout, {
 
       if (targets.length === 0) return false;
 
-      for (const [, path] of targets) {
+      const root = editor.read.view.root();
+      const rootKey = root ?? MAIN_ROOT_KEY;
+
+      for (const [key, path] of targets) {
         const entry = tx.nodes.get(path, { type: plugin });
 
         if (
           !entry ||
-          !tx.schema.canPlace(entry[0].children, { at: path, replace: true })
+          !tx.schema.canPlace(entry[0].children, { at: path, replace: true }) ||
+          hasNonWritableAt(editor, key) ||
+          hasNonWritableAt(editor, path, { root }) ||
+          vetoesWrite(editor, {
+            kind: 'unwrap',
+            node: entry[0],
+            path,
+            root: rootKey,
+          })
         ) {
           return false;
         }
@@ -524,6 +536,9 @@ export const BaseCalloutPlugin = definePlugin(PLUGINS.callout, {
 
       if (runs.length === 0) return false;
 
+      const root = editor.read.view.root();
+      const rootKey = root ?? MAIN_ROOT_KEY;
+
       for (const run of runs) {
         for (const path of run) {
           const entry = tx.nodes.get(path);
@@ -531,6 +546,13 @@ export const BaseCalloutPlugin = definePlugin(PLUGINS.callout, {
           if (
             !entry ||
             !ElementApi.isElement(entry[0]) ||
+            hasNonWritableAt(editor, path, { root }) ||
+            vetoesWrite(editor, {
+              kind: 'wrap',
+              node: entry[0],
+              path,
+              root: rootKey,
+            }) ||
             !tx.schema.canWrap(
               {
                 ...calloutProps,

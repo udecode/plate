@@ -34,6 +34,7 @@ import {
   afterActiveTransactionEnds,
   canPlaceBlocksAtPath,
   getActiveEditorTransaction,
+  getActiveTransactionEndedHandlers,
   getCaretOwner,
   getStateViewPresentation,
   getViewPresentation,
@@ -173,8 +174,14 @@ export type BaseDetailsViewState = {
   openKeys: Set<NodeKey>;
 };
 
-const PENDING_OPEN_KEYS = new WeakMap<object, Map<object, Set<NodeKey>>>();
-const SCHEDULED_PENDING_OPEN = new WeakMap<object, WeakSet<object>>();
+type PendingOpenChange = {
+  key: NodeKey;
+  open: boolean;
+  presentation: object;
+  superseded: boolean;
+};
+
+const OPEN_STATE_HANDLERS = new WeakMap<() => void, PendingOpenChange>();
 
 const presentationOfState = (editor: Editor, state: object): object =>
   getStateViewPresentation(state) ?? getViewPresentation(editor);
@@ -185,21 +192,25 @@ const isKeyOpenInView = (
   viewStore: Readonly<{ get: (key: 'openKeys') => Set<NodeKey> }>,
   key: NodeKey
 ): boolean => {
-  if (viewStore.get('openKeys').has(key)) return true;
+  const handlers = getActiveTransactionEndedHandlers(editor);
 
-  const tx = getActiveEditorTransaction(editor);
+  for (let i = handlers.length - 1; i >= 0; i -= 1) {
+    const change = OPEN_STATE_HANDLERS.get(handlers[i]);
 
-  return (
-    (tx !== null && PENDING_OPEN_KEYS.get(tx)?.get(presentation)?.has(key)) ||
-    false
-  );
+    if (change && change.presentation === presentation && change.key === key) {
+      return change.open;
+    }
+  }
+
+  return viewStore.get('openKeys').has(key);
 };
 
-const applyOpenKeys = (
+const applyOpenState = (
   viewStore: Readonly<{
     set: (updater: (draft: BaseDetailsViewState) => void) => void;
   }>,
-  keys: Iterable<NodeKey>
+  keys: Iterable<NodeKey>,
+  open: boolean
 ) => {
   const list = [...keys];
 
@@ -209,7 +220,7 @@ const applyOpenKeys = (
     let changed = false;
 
     for (const key of list) {
-      if (!draft.openKeys.has(key)) {
+      if (draft.openKeys.has(key) !== open) {
         changed = true;
         break;
       }
@@ -220,11 +231,65 @@ const applyOpenKeys = (
     const openKeys = new Set(draft.openKeys);
 
     for (const key of list) {
-      openKeys.add(key);
+      if (open) {
+        openKeys.add(key);
+      } else {
+        openKeys.delete(key);
+      }
     }
 
     draft.openKeys = openKeys;
   });
+};
+
+const scheduleOpenState = (
+  editor: Editor,
+  presentation: object,
+  viewStore: Readonly<{
+    set: (updater: (draft: BaseDetailsViewState) => void) => void;
+  }>,
+  keys: Iterable<NodeKey>,
+  open: boolean
+) => {
+  const list = [...keys];
+
+  if (list.length === 0) return;
+
+  if (!getActiveEditorTransaction(editor)) {
+    if (!isEditorDryRun(editor)) applyOpenState(viewStore, list, open);
+
+    return;
+  }
+
+  const existing = getActiveTransactionEndedHandlers(editor);
+
+  for (const key of list) {
+    for (const handler of existing) {
+      const prior = OPEN_STATE_HANDLERS.get(handler);
+
+      if (prior && prior.presentation === presentation && prior.key === key) {
+        prior.superseded = true;
+      }
+    }
+
+    const change: PendingOpenChange = {
+      key,
+      open,
+      presentation,
+      superseded: false,
+    };
+    const flush = () => {
+      if (change.superseded || isEditorDryRun(editor)) return;
+
+      applyOpenState(viewStore, [key], open);
+    };
+
+    OPEN_STATE_HANDLERS.set(flush, change);
+
+    if (!afterActiveTransactionEnds(editor, flush, { beforeListeners: true })) {
+      flush();
+    }
+  }
 };
 
 const scheduleOpenKeys = (
@@ -235,60 +300,7 @@ const scheduleOpenKeys = (
   }>,
   keys: Iterable<NodeKey>
 ) => {
-  const list = [...keys];
-
-  if (list.length === 0) return;
-
-  const tx = getActiveEditorTransaction(editor);
-
-  if (!tx) {
-    if (!isEditorDryRun(editor)) applyOpenKeys(viewStore, list);
-
-    return;
-  }
-
-  let byPresentation = PENDING_OPEN_KEYS.get(tx);
-
-  if (!byPresentation) {
-    byPresentation = new Map();
-    PENDING_OPEN_KEYS.set(tx, byPresentation);
-  }
-
-  let pending = byPresentation.get(presentation);
-
-  if (!pending) {
-    pending = new Set();
-    byPresentation.set(presentation, pending);
-  }
-
-  for (const key of list) {
-    pending.add(key);
-  }
-
-  if (isEditorDryRun(editor)) return;
-
-  let scheduled = SCHEDULED_PENDING_OPEN.get(tx);
-
-  if (!scheduled) {
-    scheduled = new WeakSet();
-    SCHEDULED_PENDING_OPEN.set(tx, scheduled);
-  }
-
-  if (scheduled.has(presentation)) return;
-
-  scheduled.add(presentation);
-
-  const flush = () => {
-    const keysToOpen = PENDING_OPEN_KEYS.get(tx)?.get(presentation);
-
-    if (keysToOpen && keysToOpen.size > 0) {
-      applyOpenKeys(viewStore, keysToOpen);
-    }
-  };
-
-  if (!afterActiveTransactionEnds(editor, flush, { beforeListeners: true })) {
-    flush();
-  }
+  scheduleOpenState(editor, presentation, viewStore, keys, true);
 };
 
 export const BaseDetailsSummaryPlugin = definePlugin(PLUGINS.detailsSummary, {
@@ -672,6 +684,8 @@ export const BaseDetailsPlugin = definePlugin(PLUGINS.details, {
         return true;
       },
       setOpen: (key: NodeKey, open: boolean) => {
+        if (isEditorDryRun(viewEditor)) return;
+
         const activeTx = getActiveEditorTransaction(viewEditor);
         const movesCaret =
           !open &&
@@ -701,23 +715,13 @@ export const BaseDetailsPlugin = definePlugin(PLUGINS.details, {
           }
         }
 
-        if (!open && activeTx) {
-          PENDING_OPEN_KEYS.get(activeTx)
-            ?.get(getViewPresentation(viewEditor))
-            ?.delete(key);
-        }
-
-        viewStore.set((draft) => {
-          const openKeys = new Set(draft.openKeys);
-
-          if (open) {
-            openKeys.add(key);
-          } else {
-            openKeys.delete(key);
-          }
-
-          draft.openKeys = openKeys;
-        });
+        scheduleOpenState(
+          viewEditor,
+          getViewPresentation(viewEditor),
+          viewStore,
+          [key],
+          open
+        );
       },
     }),
     update: ({ tx }) => {
@@ -919,8 +923,6 @@ export const BaseDetailsPlugin = definePlugin(PLUGINS.details, {
       };
 
       const resolveWrapBlocks = (at?: Location | NodeSelection) => {
-        const summaryType = editor.plugin(BaseDetailsSummaryPlugin).schema.type;
-
         if (PathApi.isPath(at)) {
           const entry = tx.nodes.get(at);
 
@@ -943,7 +945,6 @@ export const BaseDetailsPlugin = definePlugin(PLUGINS.details, {
         const lowest = tx.nodes.blocks({ at, mode: 'lowest' });
 
         if (lowest.length === 0) return [];
-        if (lowest.some(([node]) => node.type === summaryType)) return [];
 
         let common = PathApi.parent(lowest[0][1]);
 
@@ -1007,10 +1008,10 @@ export const BaseDetailsPlugin = definePlugin(PLUGINS.details, {
 
         if (first[0].type === summaryType) return false;
 
-        const firstIsTextBlock = editor.read.schema.isElementTypeInGroup(
-          first[0].type,
-          'textBlock'
-        );
+        const firstIsTextBlock =
+          editor.read.schema.isElementTypeInGroup(first[0].type, 'textBlock') &&
+          !editor.read.schema.isObject(first[0]) &&
+          !editor.read.schema.isVoid(first[0]);
         const heading = editor.plugin(BaseHeadingPlugin);
         const level =
           firstIsTextBlock && heading.installed
@@ -1197,7 +1198,7 @@ export const BaseDetailsPlugin = definePlugin(PLUGINS.details, {
             path: input.target[1],
             type: editor.plugin(plugin).schema.type,
           });
-          const key = container && state.key(container[1]);
+          const key = container && state.key(container[0]);
 
           if (
             key &&
@@ -1229,15 +1230,15 @@ export const BaseDetailsPlugin = definePlugin(PLUGINS.details, {
             const closedDetails = tx.nodes.above({
               at: selection,
               type: plugin,
-              match: (node, path) => {
-                const key = state.key(path);
+              match: (node) => {
+                const key = tx.key(node);
                 return (
                   ElementApi.isElement(node) &&
                   key !== null &&
                   !isKeyOpenInView(
                     editor,
-                    presentationOfState(editor, state),
-                    viewStoreOf(state),
+                    presentationOfState(editor, tx),
+                    viewStoreOf(tx),
                     key
                   )
                 );
@@ -1251,7 +1252,10 @@ export const BaseDetailsPlugin = definePlugin(PLUGINS.details, {
               return;
             }
 
-            const point = tx.points.end(closedDetails[1].concat(0));
+            const summary = closedDetails[0].children[0];
+            const point = ElementApi.isElement(summary)
+              ? tx.points.end(summary)
+              : undefined;
             if (point) tx.selection.set(point);
           });
         })
@@ -1369,10 +1373,12 @@ export const BaseDetailsPlugin = definePlugin(PLUGINS.details, {
                 ),
               mode: 'highest',
             });
+          const closedSummary = closedDetails?.[0].children[0];
           const point =
             closedDetails &&
+            ElementApi.isElement(closedSummary) &&
             PathApi.isAncestor(PathApi.parent(block[1]), closedDetails[1]) &&
-            state.points.end(closedDetails[1].concat(0));
+            state.points.end(closedSummary);
 
           if (point) {
             return state.transaction((tx) => {
@@ -1412,7 +1418,10 @@ export const BaseDetailsPlugin = definePlugin(PLUGINS.details, {
           PathApi.equals(block[1], details[1].concat(1)) &&
           state.points.isStart(selection.anchor, block[1])
         ) {
-          const point = state.points.end(details[1].concat(0));
+          const detailsSummary = details[0].children[0];
+          const point = ElementApi.isElement(detailsSummary)
+            ? state.points.end(detailsSummary)
+            : undefined;
 
           if (!point) return false;
 

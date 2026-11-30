@@ -445,6 +445,23 @@ export const afterActiveTransactionEnds = (
   return true;
 };
 
+/** @internal */
+export const getActiveTransactionEndedHandlers = (
+  editor: Editor
+): ReadonlyArray<() => void> => {
+  const snapshot = getTransactionSnapshot(getEditorRuntimeOwner(editor));
+
+  if (!snapshot) return [];
+
+  const handlers: Array<() => void> = [];
+
+  for (const entry of snapshot.afterCommitHandlers) {
+    if (entry.kind === 'ended') handlers.push(entry.ended);
+  }
+
+  return handlers;
+};
+
 const PREPARED_TRANSACTION_SPECS = new WeakMap<
   TransactionSpec,
   Readonly<{

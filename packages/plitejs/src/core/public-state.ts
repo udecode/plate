@@ -133,6 +133,7 @@ export {
   createTransactionSpecContext,
   disposeTransactionSpecContext,
   extendTransactionSpec,
+  getActiveTransactionEndedHandlers,
   finalizeTransactionRepresentation,
   finalizeWithoutOrphanedRoots,
   getAppliedSpecLanding,

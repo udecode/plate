@@ -5396,7 +5396,8 @@
         "plitejs#source-hash:partition:core",
         "plitejs#source-hash:partition:testing",
         "source-hash:partition:callout",
-        "source-hash:partition:core"
+        "source-hash:partition:core",
+        "source-hash:partition:lock"
       ],
       "inputs": [
         "src/features/callout/**",
