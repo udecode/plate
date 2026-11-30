@@ -150,16 +150,15 @@ function CommentInput({
   onInteractionChange?: (blocked: boolean) => void;
 }) {
   const currentUser = useUser(useEditor().userId);
-  const initialValue = React.useMemo(
-    () => cloneCommentValue(initialBody ?? createCommentValue()),
-    [initialBody]
+  const [initialValue] = React.useState(() =>
+    cloneCommentValue(initialBody ?? createCommentValue())
   );
   const commentEditor = useCreateEditor(
     {
       plugins: BasicMarksKit,
       initialValue,
     },
-    [initialValue]
+    []
   );
   const [canSubmit, setCanSubmit] = React.useState(
     Boolean(normalizeBody(initialValue))
@@ -397,11 +396,7 @@ export function CommentThreadCard({
     <article className="relative" data-comment-thread={id}>
       {thread.messages.map((message, index) => (
         <CommentMessageRow
-          canResolve={
-            index === 0 &&
-            (thread.userId === editor.userId ||
-              thread.data?.requestedBy === editor.userId)
-          }
+          canResolve={index === 0}
           interactionBlocked={interactions.size > 0}
           editing={editingId === message.id}
           excerpt={thread.excerpt}

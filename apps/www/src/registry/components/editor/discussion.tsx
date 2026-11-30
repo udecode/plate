@@ -324,6 +324,7 @@ const EMPTY_DISCUSSION_SNAPSHOT: DiscussionSnapshot = Object.freeze({
   target: null,
 });
 const DISCUSSION_PAGE_SIZE = 20;
+const DISCUSSION_DOCUMENT_DEPENDENCIES = ['document', 'authored'] as const;
 
 const sortDiscussionItems = (items: readonly DiscussionItem[]) =>
   items.toSorted(
@@ -1034,10 +1035,12 @@ function SuggestionDiscussionCard({
 function NewComment({
   autoFocus,
   focusEditor,
+  onInteractionChange,
   pendingRoot,
 }: {
   autoFocus: boolean;
   focusEditor: () => void;
+  onInteractionChange?: (blocked: boolean) => void;
   pendingRoot: NamedRootKey | undefined;
 }) {
   const editor = useEditor();
@@ -1061,6 +1064,7 @@ function NewComment({
         comments.cancel();
         focusEditor();
       }}
+      onInteractionChange={onInteractionChange}
       onSubmit={async (body) => {
         const result = await comments.create(body);
 
@@ -1288,7 +1292,10 @@ function DiscussionPopover({
       }
       return null;
     },
-    { equalityFn: sameCommentAnchor }
+    {
+      dependsOn: DISCUSSION_DOCUMENT_DEPENDENCIES,
+      equalityFn: sameCommentAnchor,
+    }
   );
   const changeId = commentAnchor?.changeId ?? null;
   // Open cards read their summaries after each commit, so the revision a
@@ -1321,7 +1328,10 @@ function DiscussionPopover({
 
       return commentGroup ? [commentGroup] : NO_GROUPS;
     },
-    { equalityFn: sameGroups }
+    {
+      dependsOn: DISCUSSION_DOCUMENT_DEPENDENCIES,
+      equalityFn: sameGroups,
+    }
   );
   const activeGroupId = activeGroups[0]?.id;
   const activeSuggestionRange = useEditorSelector(
@@ -1332,14 +1342,20 @@ function DiscussionPopover({
             limit: 1,
           }).items[0]?.ranges[0] ?? null)
         : null,
-    { equalityFn: RangeApi.equals }
+    {
+      dependsOn: DISCUSSION_DOCUMENT_DEPENDENCIES,
+      equalityFn: RangeApi.equals,
+    }
   );
   const targetGroups = useEditorSelector(
     (current) =>
       suggestions && targetKey
         ? current.plugin(AuthoredPlugin).read.groups({ at: targetKey })
         : NO_GROUPS,
-    { equalityFn: sameGroups }
+    {
+      dependsOn: DISCUSSION_DOCUMENT_DEPENDENCIES,
+      equalityFn: sameGroups,
+    }
   );
   const activeItems: DiscussionItem[] = [
     ...activeCommentIds.flatMap((id) => {
@@ -1402,18 +1418,21 @@ function DiscussionPopover({
     (commentAnchor
       ? commentAnchor.changeId !== null
       : Boolean(activeSuggestionRange));
-  const shownTrigger = useEditorSelector((current) => {
-    const key = snapshot.lastTrigger;
+  const shownTrigger = useEditorSelector(
+    (current) => {
+      const key = snapshot.lastTrigger;
 
-    if (!previewHidesRange || !key) return null;
+      if (!previewHidesRange || !key) return null;
 
-    const { read } = current.plugin(AuthoredPlugin);
-    const openId = changeId ? read.groupOf(changeId)?.id : activeGroupId;
+      const { read } = current.plugin(AuthoredPlugin);
+      const openId = changeId ? read.groupOf(changeId)?.id : activeGroupId;
 
-    return read.groups({ at: key }).some(({ id }) => id === openId)
-      ? key
-      : null;
-  });
+      return read.groups({ at: key }).some(({ id }) => id === openId)
+        ? key
+        : null;
+    },
+    { dependsOn: DISCUSSION_DOCUMENT_DEPENDENCIES }
+  );
 
   // Editing and Proposed can give a block one key, and a pressed block
   // belongs to the view it was pressed in.
@@ -1436,13 +1455,16 @@ function DiscussionPopover({
       ).api.dom.focus();
     }
   };
-  const anchorRangeKey = useEditorSelector((current) => {
-    if (!anchorRange) return null;
+  const anchorRangeKey = useEditorSelector(
+    (current) => {
+      if (!anchorRange) return null;
 
-    const index = store.areaBlockIndexOf(RangeApi.start(anchorRange));
+      const index = store.areaBlockIndexOf(RangeApi.start(anchorRange));
 
-    return index === undefined ? null : current.key([index]);
-  });
+      return index === undefined ? null : current.key([index]);
+    },
+    { dependsOn: DISCUSSION_DOCUMENT_DEPENDENCIES }
+  );
   const anchorBlockKey = previewHidesRange ? shownTrigger : anchorRangeKey;
   const targetElement = target?.anchor ?? null;
   const measureAnchor = React.useMemo(() => {
@@ -1529,6 +1551,7 @@ function DiscussionPopover({
     (pending || activeItems.length > 0 || targetItems.length > 0)
   );
   const openRef = React.useRef(open);
+  const pendingBlockedRef = React.useRef(false);
   const [placedPending, setPlacedPending] =
     React.useState<typeof pending>(null);
   const [composerMount, setComposerMount] = React.useState({
@@ -1539,6 +1562,14 @@ function DiscussionPopover({
   if (pending && composerMount.pending !== pending) {
     setComposerMount({ count: composerMount.count + 1, pending });
   }
+
+  React.useEffect(() => {
+    pendingBlockedRef.current = false;
+  }, [pending]);
+
+  const handlePendingInteraction = React.useCallback((blocked: boolean) => {
+    pendingBlockedRef.current = blocked;
+  }, []);
 
   React.useLayoutEffect(() => {
     openRef.current = open;
@@ -1578,6 +1609,7 @@ function DiscussionPopover({
         open={open}
         onOpenChange={(nextOpen) => {
           if (nextOpen) return;
+          if (pending && pendingBlockedRef.current) return;
 
           store.clearTarget();
           if (pending) comments.cancel();
@@ -1643,6 +1675,7 @@ function DiscussionPopover({
               <NewComment
                 autoFocus={placedPending === pending}
                 focusEditor={focusEditor}
+                onInteractionChange={handlePendingInteraction}
                 pendingRoot={
                   pendingRange ? RangeApi.start(pendingRange).root : undefined
                 }

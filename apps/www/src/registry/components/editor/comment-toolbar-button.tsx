@@ -53,7 +53,7 @@ const TARGET_LABELS: Record<CommentTarget['status'], string> = {
 const isPreviewing = (editor: Editor) => {
   const authored = editor.plugin(AuthoredPlugin);
 
-  return authored.installed && 'preview' in authored.read.view();
+  return authored.installed && authored.read.view().preview !== undefined;
 };
 
 const readCommentTarget = (
@@ -94,17 +94,15 @@ const readStoredRange = (editor: Editor, id: string, target: CommentTarget) => {
   } catch {
     return target.range;
   }
-  const authored = owner.plugin(AuthoredPlugin);
-  const storedView =
-    authored.installed && authored.read.view().preview !== undefined
-      ? createEditorView(
-          owner as Editor<Value, readonly [typeof AuthoredPlugin]>,
-          {
-            authored: { intent: 'edit' },
-            readOnly: true,
-          }
-        )
-      : owner;
+  const storedView = isPreviewing(owner)
+    ? createEditorView(
+        owner as Editor<Value, readonly [typeof AuthoredPlugin]>,
+        {
+          authored: { intent: 'edit' },
+          readOnly: true,
+        }
+      )
+    : owner;
   const attachment = storedView.plugin(CommentsPlugin).api.attachment(id);
   return attachment?.type === 'range' && attachment.status === 'attached'
     ? attachment.range
@@ -142,7 +140,8 @@ export function CommentToolbarButton() {
 export function AllCommentsButton() {
   const current = useEditor();
   const readsPage = useEditorSelector(
-    (viewed) => viewed.read.view.root() === undefined
+    (viewed) => viewed.read.view.root() === undefined,
+    { dependsOn: 'readOnly' }
   );
   // A nested root's view, such as a board note's, reads the page's threads as
   // unavailable, so the dialog reads every thread through the page in the
@@ -422,16 +421,18 @@ function AllCommentsRow({
 }) {
   const { api: comments } = editor.plugin(CommentsPlugin);
   const thread = useCommentThread(id);
+  const isChangeTarget = thread?.target.type === 'change';
   const subscribe = React.useCallback(
     (listener: () => void) => {
       const stopAttachments = comments.subscribeAttachments(listener);
+      if (!isChangeTarget) return stopAttachments;
       const stopCommit = editor.subscribeCommit(listener);
       return () => {
         stopAttachments();
         stopCommit();
       };
     },
-    [comments, editor]
+    [comments, editor, isChangeTarget]
   );
   const previewing = useEditorSelector(editor, isPreviewing, {
     dependsOn: 'authored',

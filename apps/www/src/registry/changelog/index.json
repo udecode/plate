@@ -20,6 +20,29 @@
       "diagnostics": []
     },
     {
+      "id": "2026-11-30-comments-draft-resolve-perf",
+      "href": "/registry/changelog/2026-11-30-comments-draft-resolve-perf.json",
+      "status": "draft",
+      "kind": "fix",
+      "summary": "Preserve comment edits across remote updates, guard dirty new-comment drafts, let collaborators resolve threads, and add Comment button to read-only demo",
+      "change": {
+        "type": "source",
+        "date": "2026-11-30",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": [
+        "comment",
+        "discussion",
+        "comment-toolbar-button",
+        "comment-review-demo"
+      ],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-11-30-dnd-gutter-selection-layout",
       "href": "/registry/changelog/2026-11-30-dnd-gutter-selection-layout.json",
       "status": "draft",

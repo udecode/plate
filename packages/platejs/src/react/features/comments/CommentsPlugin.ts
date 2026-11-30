@@ -1,4 +1,3 @@
-import type { Range } from '../../../core';
 import { BaseCommentsPlugin } from '../../../features/comments';
 import { type Editor, RangeApi, toReactPlugin } from '../../core';
 import { createAnnotationPointerHandlers } from '../../utils/annotationPointer.internal';
@@ -40,9 +39,6 @@ const commentIdsAt = (
 
 /** Comment data and mapped anchors with interaction for the exact mounted view. */
 export const CommentsPlugin = toReactPlugin(BaseCommentsPlugin).extend({
-  api: ({ editor, api }) => ({
-    begin: (at: Range | null = editor.read.selection()) => api.begin(at),
-  }),
   shortcuts: {
     comment: {
       keys: 'mod+shift+m',

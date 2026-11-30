@@ -7,7 +7,10 @@ import { EditorRoot, useCreateEditor } from 'platejs/react';
 import { BasicBlocksKit } from '@/registry/components/editor/basic-blocks';
 import { BaseBasicBlocksKit } from '@/registry/components/editor/basic-blocks-static';
 import { commentDecorationAttributes } from '@/registry/components/editor/comment-static';
-import { AllCommentsButton } from '@/registry/components/editor/comment-toolbar-button';
+import {
+  AllCommentsButton,
+  CommentToolbarButton,
+} from '@/registry/components/editor/comment-toolbar-button';
 import { DiscussionKit } from '@/registry/components/editor/discussion';
 import { Editor, EditorContainer } from '@/registry/components/editor/editor';
 import { EditorStatic } from '@/registry/components/editor/editor-static';
@@ -56,12 +59,13 @@ export default function CommentReviewDemo() {
         <section className="flex flex-col gap-2">
           <h3 className="text-sm font-medium">Read-only document</h3>
           <p className="text-sm text-muted-foreground">
-            Open highlights to read and reply. The document itself cannot be
-            edited.
+            Open highlights to read and reply, or select text and click Comment
+            to start a thread. The document itself cannot be edited.
           </p>
           <EditorRoot editor={editor} readOnly>
             <EditorContainer className="h-auto rounded-md border">
               <Toolbar className="border-b px-3 py-1">
+                <CommentToolbarButton />
                 <AllCommentsButton />
               </Toolbar>
               <Editor

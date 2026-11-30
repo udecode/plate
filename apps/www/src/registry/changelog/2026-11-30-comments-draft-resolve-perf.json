@@ -1,0 +1,75 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-11-30-comments-draft-resolve-perf",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-11-30-comments-draft-resolve-perf.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-11-30",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Preserve comment edits across remote updates, guard dirty new-comment drafts, let collaborators resolve threads, and add Comment button to read-only demo",
+  "targets": [
+    {
+      "name": "comment",
+      "files": ["apps/www/src/registry/components/editor/comment.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "discussion",
+      "files": ["apps/www/src/registry/components/editor/discussion.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "comment-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/comment-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "comment-review-demo",
+      "files": [
+        "apps/www/src/registry/examples/comment-review-demo.tsx",
+        "apps/www/src/registry/examples/values/comment-value.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-11-30-comment-preserve-edits-across-remote-bbf1cb41",
+      "kind": "fix",
+      "summary": "Preserve comment edits across remote updates, guard dirty new-comment drafts, let collaborators resolve threads, and add Comment button to read-only demo",
+      "details": [],
+      "migrationNotes": [],
+      "targets": [
+        "comment",
+        "discussion",
+        "comment-toolbar-button",
+        "comment-review-demo"
+      ],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-11-30",
+          "entry": "2026-11-30-comments-draft-resolve-perf",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
