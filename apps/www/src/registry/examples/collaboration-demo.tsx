@@ -1,6 +1,15 @@
 'use client';
 
-import { Redo2Icon, RefreshCwIcon, Undo2Icon, UnplugIcon } from 'lucide-react';
+import {
+  FileTextIcon,
+  Redo2Icon,
+  RefreshCwIcon,
+  SparklesIcon,
+  Undo2Icon,
+  UnplugIcon,
+} from 'lucide-react';
+import { createSyncServerAgent, type EditorAgent } from 'platejs/ai';
+import { MarkdownPlugin } from 'platejs/markdown';
 import {
   createEditor,
   EditorRoot,
@@ -36,6 +45,8 @@ import {
 } from '@/registry/components/editor/user-directory';
 
 const ROOM_NAME = 'collaboration-demo';
+const PR_DRAFT_ROOM_NAME = 'collaboration-demo-pr-draft';
+const AI_ACTOR_ID = 'ai-coauthor';
 const SCHEMA = {
   id: 'collaboration-demo',
   version: 1,
@@ -47,9 +58,12 @@ const INITIAL_VALUE = [
         text: 'Ada and Lin edit independent documents through a local sync room.',
       },
     ],
+    id: 'collab-p1',
     type: 'paragraph',
   },
 ];
+
+const DEMO_PLUGINS = [...BasicNodesKit, MarkdownPlugin];
 
 type DemoPeer = Readonly<{
   id: 'ada' | 'lin';
@@ -69,6 +83,7 @@ const PEERS = [
 
 const DEMO_USERS: Readonly<Record<string, UserProfile>> = Object.freeze({
   ada: { id: 'ada', name: 'Ada' },
+  [AI_ACTOR_ID]: { id: AI_ACTOR_ID, name: 'AI Co-author' },
   lin: { id: 'lin', name: 'Lin' },
 });
 
@@ -80,12 +95,13 @@ const createDemoServer = () =>
       access: 'edit',
       actor: request.token || 'guest',
       decide: false,
+      delegatedActors: [{ access: 'edit', actor: AI_ACTOR_ID }],
     }),
     editor: () =>
       createEditor({
         id: 'collaboration-demo-room-owner',
         initialValue: cloneInitialValue(),
-        plugins: BasicNodesKit,
+        plugins: DEMO_PLUGINS,
         schema: SCHEMA,
       }),
     storage: memoryStorage(),
@@ -96,18 +112,20 @@ type DemoServer = ReturnType<typeof createDemoServer>;
 const createPeerEditor = (
   server: DemoServer,
   peer: DemoPeer,
-  schemaVersion = SCHEMA.version
+  schemaVersion = SCHEMA.version,
+  roomName = ROOM_NAME
 ) =>
   createEditor({
-    id: `collaboration-demo-${peer.id}-${schemaVersion}`,
+    id: `collaboration-demo-${roomName}-${peer.id}-${schemaVersion}`,
     initialValue: cloneInitialValue(),
     plugins: [
-      ...BasicNodesKit,
+      ...DEMO_PLUGINS,
       CollaborationPlugin.create({
+        delegatedActors: [AI_ACTOR_ID],
         persistence: 'memory',
-        room: ROOM_NAME,
+        room: roomName,
         transport: loopbackTransport(server, {
-          room: ROOM_NAME,
+          room: roomName,
           token: peer.id,
         }),
       }),
@@ -123,7 +141,10 @@ type DemoEditor = ReturnType<typeof createPeerEditor>;
 
 type DemoRuntime = Readonly<{
   destroy: () => void;
+  draftAgent: EditorAgent;
+  draftEditor: DemoEditor;
   editors: readonly [DemoEditor, DemoEditor];
+  mainAgent: EditorAgent;
   server: DemoServer;
 }>;
 
@@ -133,14 +154,40 @@ const createDemoRuntime = (): DemoRuntime => {
     createPeerEditor(server, PEERS[0]),
     createPeerEditor(server, PEERS[1]),
   ] as const;
+  const draftEditor = createPeerEditor(
+    server,
+    PEERS[0],
+    SCHEMA.version,
+    PR_DRAFT_ROOM_NAME
+  );
+  const mainAgent = createSyncServerAgent(server, {
+    access: 'edit',
+    authorId: AI_ACTOR_ID,
+    editorId: 'main-coauthor',
+    filter: 'allow-all',
+    room: ROOM_NAME,
+  });
+  const draftAgent = createSyncServerAgent(server, {
+    access: 'edit',
+    authorId: AI_ACTOR_ID,
+    editorId: 'pr-draft-coauthor',
+    filter: 'allow-all',
+    room: PR_DRAFT_ROOM_NAME,
+  });
 
   return {
     destroy: () => {
+      mainAgent.dispose();
+      draftAgent.dispose();
+      draftEditor.destroy();
       for (const editor of editors) {
         editor.destroy();
       }
     },
+    draftAgent,
+    draftEditor,
     editors,
+    mainAgent,
     server,
   };
 };
@@ -242,6 +289,89 @@ function CollaborationRoom({ runtime }: { runtime: DemoRuntime }) {
     kind: 'recovered' | 'rejected';
     message: string;
   } | null>(null);
+  const [aiBusy, setAiBusy] = React.useState(false);
+  const [aiStatus, setAiStatus] = React.useState<string | null>(null);
+  const [draftOpen, setDraftOpen] = React.useState(false);
+  const [draftBusy, setDraftBusy] = React.useState(false);
+
+  const runAiCoauthorEdit = async () => {
+    setAiBusy(true);
+    setAiStatus(null);
+
+    try {
+      runtime.mainAgent.setPresence({
+        label: 'Thinking',
+        selection: null,
+        state: 'thinking',
+      });
+      const readRes = await runtime.mainAgent.execute('editor_read', {});
+
+      if (
+        !readRes.ok ||
+        readRes.kind !== 'read' ||
+        readRes.blocks.length === 0
+      ) {
+        setAiStatus('AI co-author could not read the room.');
+
+        return;
+      }
+
+      const [firstBlock] = readRes.blocks;
+      const editRes = await runtime.mainAgent.execute('editor_edit', {
+        blockId: firstBlock.id,
+        expectedRevision: firstBlock.revision,
+        markdown: `${firstBlock.markdown} AI co-author refined this sentence live.`,
+      });
+
+      if (!editRes.ok) {
+        setAiStatus(editRes.reason);
+
+        return;
+      }
+
+      setAiStatus(
+        'AI co-author edited the room directly with a live presence cursor.'
+      );
+    } finally {
+      setAiBusy(false);
+    }
+  };
+
+  const runIsolatedPrDraft = async () => {
+    setDraftOpen(true);
+    setDraftBusy(true);
+
+    try {
+      runtime.draftAgent.setPresence({
+        label: 'Drafting PR',
+        selection: null,
+        state: 'thinking',
+      });
+      await new Promise<void>((resolve) => {
+        setTimeout(resolve, 60);
+      });
+      const readRes = await runtime.draftAgent.execute('editor_read', {});
+
+      if (
+        !readRes.ok ||
+        readRes.kind !== 'read' ||
+        readRes.blocks.length === 0
+      ) {
+        return;
+      }
+
+      const [firstBlock] = readRes.blocks;
+
+      await runtime.draftAgent.execute('editor_edit', {
+        blockId: firstBlock.id,
+        expectedRevision: firstBlock.revision,
+        markdown:
+          'Isolated PR draft: AI rewrites this branch live while the main room stays untouched.',
+      });
+    } finally {
+      setDraftBusy(false);
+    }
+  };
 
   const rejectIncompatibleSchema = async () => {
     const result = await probeSchemaJoin(runtime.server, SCHEMA.version + 1);
@@ -292,6 +422,30 @@ function CollaborationRoom({ runtime }: { runtime: DemoRuntime }) {
 
       <div className="flex flex-wrap gap-2">
         <Button
+          data-ai-collab-action="edit"
+          disabled={aiBusy}
+          onClick={() => {
+            void runAiCoauthorEdit();
+          }}
+          size="sm"
+          variant="secondary"
+        >
+          <SparklesIcon data-icon="inline-start" />
+          AI refine main room
+        </Button>
+        <Button
+          data-ai-collab-action="pr-draft"
+          disabled={draftBusy}
+          onClick={() => {
+            void runIsolatedPrDraft();
+          }}
+          size="sm"
+          variant="outline"
+        >
+          <FileTextIcon data-icon="inline-start" />
+          Draft in isolated PR room
+        </Button>
+        <Button
           data-schema-action="reject"
           onClick={() => {
             void rejectIncompatibleSchema();
@@ -313,6 +467,44 @@ function CollaborationRoom({ runtime }: { runtime: DemoRuntime }) {
           Recover with schema v1
         </Button>
       </div>
+
+      {aiStatus && (
+        <Alert data-ai-collab-status="">
+          <AlertTitle>AI co-author</AlertTitle>
+          <AlertDescription>{aiStatus}</AlertDescription>
+        </Alert>
+      )}
+
+      {draftOpen && (
+        <EditorRoot editor={runtime.draftEditor}>
+          <Card className="min-w-0" data-pr-draft-room={PR_DRAFT_ROOM_NAME}>
+            <CardHeader>
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex flex-col gap-1">
+                  <CardTitle>Isolated PR draft room</CardTitle>
+                  <CardDescription>
+                    Separate sync room ({PR_DRAFT_ROOM_NAME}) where AI drafts
+                    live with server presence while Ada and Lin&apos;s main room
+                    stays untouched.
+                  </CardDescription>
+                </div>
+                <Badge variant="secondary">
+                  {draftBusy ? 'AI Drafting' : 'Draft Ready'}
+                </Badge>
+              </div>
+            </CardHeader>
+            <CardContent>
+              <EditorContainer className="h-40">
+                <Editor
+                  aria-label="Isolated PR draft editor"
+                  className="px-6 py-4"
+                  variant="demo"
+                />
+              </EditorContainer>
+            </CardContent>
+          </Card>
+        </EditorRoot>
+      )}
 
       {schemaResult && (
         <Alert

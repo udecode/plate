@@ -4,13 +4,19 @@ import React from 'react';
 
 import {
   type Editor,
+  type RangeGeometry,
+  type RangeRects,
   useEditor,
   useIsomorphicLayoutEffect,
+  useOptionalEditor,
+  type ViewportRect,
 } from '../../react/core';
 import { InkPlugin } from '../../react/features/ink';
 import {
   type EditorAgent,
+  type EditorAgentAccess,
   type EditorAgentOptions,
+  type EditorAgentPresence,
   createEditorAgent,
 } from '../lib/editorAgent';
 import { bindInkImageRenderer } from '../lib/inkRuntime.internal';
@@ -18,12 +24,17 @@ import {
   type RegisterEditorToolsOptions,
   registerEditorTools,
 } from '../lib/registerEditorTools';
+import {
+  bindConfinedSuggestAgent,
+  readConfinedSuggestAgent,
+} from '../lib/webmcpConfinement.internal';
 
 /** Options for mounting a WebMCP tool registration via `useWebMCP`. */
 export type UseWebMCPOptions = RegisterEditorToolsOptions &
   Readonly<{ enabled?: boolean }>;
 
 type AgentHandleConfig = Readonly<{
+  access?: EditorAgentAccess;
   authorId: string;
   comments?: boolean;
   debug?: boolean;
@@ -41,9 +52,18 @@ const createManagedEditorAgent = (
   let latestOptions: EditorAgentOptions | null = null;
   let explicitlyDisposed = false;
   let innerDisposed = false;
+  const presenceListeners = new Set<() => void>();
+  let unsubscribeInnerPresence: (() => void) | null = null;
+
+  const notifyPresenceListeners = () => {
+    for (const listener of [...presenceListeners]) {
+      listener();
+    }
+  };
 
   const createInner = () => {
     const innerOptions: EditorAgentOptions = {
+      ...(config.access !== undefined ? { access: config.access } : {}),
       allow: (call, ctx) => {
         if (!latestOptions) return false;
 
@@ -96,33 +116,75 @@ const createManagedEditorAgent = (
 
   let inner = createInner();
 
+  const attachInnerPresence = () => {
+    unsubscribeInnerPresence?.();
+    unsubscribeInnerPresence = inner.subscribePresence(notifyPresenceListeners);
+  };
+
+  attachInnerPresence();
+
   const agent: EditorAgent = Object.freeze({
+    access: inner.access,
     authorId: inner.authorId,
     comments: inner.comments,
     debug: inner.debug,
     dispose: () => {
       explicitlyDisposed = true;
       innerDisposed = true;
+      unsubscribeInnerPresence?.();
+      unsubscribeInnerPresence = null;
       inner.dispose();
+      notifyPresenceListeners();
     },
     ...(inner.editorId !== undefined ? { editorId: inner.editorId } : {}),
     execute: (name, input, executeOptions) =>
       inner.execute(name, input, executeOptions),
     ink: inner.ink,
     prefix: inner.prefix,
+    presence: () => inner.presence(),
+    setPresence: (presence) => inner.setPresence(presence),
+    subscribePresence: (listener: () => void) => {
+      presenceListeners.add(listener);
+
+      return () => {
+        presenceListeners.delete(listener);
+      };
+    },
     tools: inner.tools,
   });
+
+  const initialConfined = readConfinedSuggestAgent(inner);
+
+  if (initialConfined) {
+    bindConfinedSuggestAgent(agent, {
+      executeSuggest: (name, input, executeOptions) => {
+        const currentConfined = readConfinedSuggestAgent(inner);
+
+        if (currentConfined) {
+          return currentConfined.executeSuggest(name, input, executeOptions);
+        }
+
+        return inner.execute(name, input, executeOptions);
+      },
+      tools: initialConfined.tools,
+    });
+  }
 
   return {
     agent,
     disposeInner: () => {
       innerDisposed = true;
+      unsubscribeInnerPresence?.();
+      unsubscribeInnerPresence = null;
       inner.dispose();
+      notifyPresenceListeners();
     },
     ensureActive: () => {
       if (!explicitlyDisposed && innerDisposed) {
         inner = createInner();
         innerDisposed = false;
+        attachInnerPresence();
+        notifyPresenceListeners();
       }
     },
     setOptions: (next: EditorAgentOptions) => {
@@ -154,13 +216,14 @@ const areModelContextsEqual = (
  */
 export function useEditorAgent(options: EditorAgentOptions): EditorAgent {
   const editor = useEditor();
-  const { authorId, comments, debug, editorId, ink, prefix } = options;
+  const { access, authorId, comments, debug, editorId, ink, prefix } = options;
   const hasIdempotencyStore = options.idempotencyStore !== undefined;
   const isAllowAllFilter = options.filter === 'allow-all';
 
   const handle = React.useMemo(
     () =>
       createManagedEditorAgent(editor, {
+        access,
         authorId,
         comments,
         debug,
@@ -171,6 +234,7 @@ export function useEditorAgent(options: EditorAgentOptions): EditorAgent {
         prefix,
       }),
     [
+      access,
       authorId,
       comments,
       debug,
@@ -197,6 +261,199 @@ export function useEditorAgent(options: EditorAgentOptions): EditorAgent {
   }, [handle]);
 
   return handle.agent;
+}
+
+/**
+ * Subscribe to the ephemeral live presence snapshot exposed by an `EditorAgent`.
+ * Returns `null` when the agent is idle/cleared or not yet initialized.
+ */
+export function useEditorAgentPresence(
+  agent: EditorAgent | null | undefined
+): EditorAgentPresence | null {
+  return React.useSyncExternalStore(
+    (onStoreChange) =>
+      agent ? agent.subscribePresence(onStoreChange) : () => {},
+    () => (agent ? agent.presence() : null),
+    () => null
+  );
+}
+
+const toViewportRect = (
+  rect: Readonly<{
+    bottom: number;
+    height: number;
+    left: number;
+    right: number;
+    top: number;
+    width: number;
+  }>
+): ViewportRect =>
+  Object.freeze({
+    bottom: rect.bottom,
+    height: rect.height,
+    left: rect.left,
+    right: rect.right,
+    top: rect.top,
+    width: rect.width,
+    x: rect.left,
+    y: rect.top,
+  });
+
+const clipViewportRect = (
+  rect: ViewportRect,
+  clip: ViewportRect
+): ViewportRect | null => {
+  const left = Math.max(rect.left, clip.left);
+  const top = Math.max(rect.top, clip.top);
+  const right = Math.min(rect.right, clip.right);
+  const bottom = Math.min(rect.bottom, clip.bottom);
+
+  if (right < left || bottom < top) return null;
+  if (rect.width > 0 && right <= left) return null;
+  if (rect.height > 0 && bottom <= top) return null;
+
+  return toViewportRect({
+    bottom,
+    height: bottom - top,
+    left,
+    right,
+    top,
+    width: right - left,
+  });
+};
+
+const sameViewportRect = (
+  a: ViewportRect | null,
+  b: ViewportRect | null
+): boolean =>
+  a === b ||
+  (a !== null &&
+    b !== null &&
+    a.left === b.left &&
+    a.top === b.top &&
+    a.right === b.right &&
+    a.bottom === b.bottom);
+
+const sameRangeGeometry = (
+  a: RangeGeometry | null,
+  b: RangeGeometry | null
+): boolean =>
+  a === b ||
+  (a !== null &&
+    b !== null &&
+    sameViewportRect(a.boundingRect, b.boundingRect) &&
+    sameViewportRect(a.focusRect, b.focusRect) &&
+    sameViewportRect(a.clipRect, b.clipRect) &&
+    sameViewportRect(
+      a.visible?.focusRect ?? null,
+      b.visible?.focusRect ?? null
+    ));
+
+/**
+ * Resolve live DOM viewport and clipped geometry for an `EditorAgent`'s
+ * ephemeral presence selection inside one mounted Editable.
+ */
+export function useEditorAgentCaretGeometry(
+  agent: EditorAgent | null | undefined,
+  options: Readonly<{
+    editableRef: React.RefObject<HTMLElement | null>;
+    editor?: Editor | null;
+  }>
+): RangeGeometry | null {
+  const optionalEditor = useOptionalEditor();
+  const editor = options.editor ?? optionalEditor;
+  const presence = useEditorAgentPresence(agent);
+  const { editableRef } = options;
+  const [geometry, setGeometry] = React.useState<RangeGeometry | null>(null);
+
+  useIsomorphicLayoutEffect(() => {
+    const editable = editableRef.current;
+    const selection = presence?.selection ?? null;
+
+    if (!editor || !editable || !selection) {
+      setGeometry(null);
+
+      return undefined;
+    }
+
+    const measure = () => {
+      const domApi = (
+        editor.api as Readonly<{
+          dom?: Readonly<{
+            resolveRangeRect?: (range: typeof selection) => DOMRect | null;
+          }>;
+        }>
+      ).dom;
+
+      if (!domApi?.resolveRangeRect) {
+        setGeometry(null);
+
+        return;
+      }
+
+      const rawEditable = editable.getBoundingClientRect();
+
+      if (rawEditable.width <= 0 || rawEditable.height <= 0) {
+        setGeometry(null);
+
+        return;
+      }
+
+      const focusRange = { anchor: selection.focus, focus: selection.focus };
+      const rawFocus = domApi.resolveRangeRect(focusRange);
+      const rawBounding = domApi.resolveRangeRect(selection) ?? rawFocus;
+
+      if (!rawBounding) {
+        setGeometry(null);
+
+        return;
+      }
+
+      const clipRect = toViewportRect(rawEditable);
+      const boundingRect = toViewportRect(rawBounding);
+      const focusRect = rawFocus ? toViewportRect(rawFocus) : boundingRect;
+      const clippedFocus = clipViewportRect(focusRect, clipRect);
+      const clippedBounding = clipViewportRect(boundingRect, clipRect);
+      const visibleBounding = clippedBounding ?? clippedFocus;
+      const visible: RangeRects | null = visibleBounding
+        ? Object.freeze({
+            boundingRect: visibleBounding,
+            focusRect: clippedFocus,
+            rects: Object.freeze([visibleBounding]),
+          })
+        : null;
+
+      const next: RangeGeometry = Object.freeze({
+        boundingRect,
+        clipRect,
+        focusRect,
+        rects: Object.freeze([boundingRect]),
+        visible,
+      });
+
+      setGeometry((current) =>
+        sameRangeGeometry(current, next) ? current : next
+      );
+    };
+
+    measure();
+    const stopCommit = editor.subscribeCommit(measure);
+    const resizeObserver =
+      typeof ResizeObserver === 'function' ? new ResizeObserver(measure) : null;
+
+    resizeObserver?.observe(editable);
+    window.addEventListener('resize', measure);
+    window.addEventListener('scroll', measure, true);
+
+    return () => {
+      stopCommit();
+      resizeObserver?.disconnect();
+      window.removeEventListener('resize', measure);
+      window.removeEventListener('scroll', measure, true);
+    };
+  }, [editableRef, editor, presence]);
+
+  return geometry;
 }
 
 /**

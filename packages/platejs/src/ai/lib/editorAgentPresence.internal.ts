@@ -1,0 +1,197 @@
+import type { Editor, Path, Point, Range, RootKey } from '../../core';
+import { readDocumentRootChildren } from '../../facade';
+import type {
+  EditorAgentPresenceState,
+  SyncServerAgentPresencePoint,
+  SyncServerAgentPresenceSelection,
+} from './editorAgent';
+
+type JsonValueSnapshot = Parameters<typeof readDocumentRootChildren>[0];
+
+const LEASE_ID_DISALLOWED_RE = /[^A-Za-z0-9._-]+/g;
+
+export const buildPresenceMeta = (
+  state: EditorAgentPresenceState,
+  label?: string
+): Readonly<Record<string, unknown>> =>
+  Object.freeze({
+    ai: true,
+    ...(label !== undefined && label.length > 0 ? { label } : {}),
+    state,
+  });
+
+export const sanitizeLeaseId = (raw?: string): string => {
+  if (!raw) return 'default';
+
+  const cleaned = raw.replaceAll(LEASE_ID_DISALLOWED_RE, '_').slice(0, 64);
+
+  return cleaned.length > 0 ? cleaned : 'default';
+};
+
+export const withPointRoot = (point: Point, root?: RootKey): Point => {
+  const effectiveRoot = point.root ?? root;
+
+  if (effectiveRoot === undefined || effectiveRoot === 'main') {
+    return { offset: point.offset, path: [...point.path] };
+  }
+
+  return { offset: point.offset, path: [...point.path], root: effectiveRoot };
+};
+
+export const withRangeRoot = (range: Range, root?: RootKey): Range =>
+  Object.freeze({
+    anchor: Object.freeze(withPointRoot(range.anchor, root)),
+    focus: Object.freeze(withPointRoot(range.focus, root)),
+  });
+
+export const rangesEqual = (a: Range | null, b: Range | null): boolean => {
+  if (a === b) return true;
+  if (!a || !b) return false;
+
+  const samePoint = (left: Point, right: Point): boolean => {
+    if (left.offset !== right.offset) return false;
+    if ((left.root ?? 'main') !== (right.root ?? 'main')) return false;
+    if (left.path.length !== right.path.length) return false;
+
+    for (let index = 0; index < left.path.length; index += 1) {
+      if (left.path[index] !== right.path[index]) return false;
+    }
+
+    return true;
+  };
+
+  return samePoint(a.anchor, b.anchor) && samePoint(a.focus, b.focus);
+};
+
+export const resolveBlockPresenceRange = (
+  editor: Editor,
+  path: Path,
+  placement: 'end' | 'full' | 'start',
+  pinnedRoot?: RootKey
+): Range | null => {
+  const start = editor.read.points.start(path);
+  const end = editor.read.points.end(path);
+
+  if (placement === 'start') {
+    return start
+      ? withRangeRoot({ anchor: start, focus: start }, pinnedRoot)
+      : null;
+  }
+  if (placement === 'end') {
+    return end ? withRangeRoot({ anchor: end, focus: end }, pinnedRoot) : null;
+  }
+
+  return start && end
+    ? withRangeRoot({ anchor: start, focus: end }, pinnedRoot)
+    : null;
+};
+
+type JsonElementLike = Readonly<{
+  children: readonly JsonNodeLike[];
+  id?: unknown;
+  type: string;
+}>;
+
+type JsonTextLike = Readonly<{
+  text: string;
+}>;
+
+type JsonNodeLike = JsonElementLike | JsonTextLike;
+
+const isJsonElementLike = (node: JsonNodeLike): node is JsonElementLike =>
+  'children' in node && Array.isArray(node.children);
+
+const textStreamLengthOf = (node: JsonElementLike): number => {
+  let len = 0;
+
+  for (const child of node.children) {
+    len += isJsonElementLike(child) ? 1 : child.text.length;
+  }
+
+  return len;
+};
+
+const encodePointToWire = (
+  value: JsonValueSnapshot,
+  point: Point,
+  fallbackRoot?: RootKey
+): SyncServerAgentPresencePoint | null => {
+  const root = point.root ?? fallbackRoot ?? 'main';
+  const children = readDocumentRootChildren(value, root) as
+    | readonly JsonNodeLike[]
+    | undefined;
+
+  if (!children) return null;
+
+  let list: readonly JsonNodeLike[] = children;
+  let lastElement: JsonElementLike | null = null;
+  let lastElementDepth = -1;
+
+  for (let depth = 0; depth < point.path.length; depth += 1) {
+    const index = point.path[depth];
+    const node = index === undefined ? undefined : list[index];
+
+    if (!node) return null;
+    if (isJsonElementLike(node)) {
+      lastElement = node;
+      lastElementDepth = depth;
+      list = node.children;
+    } else if (depth === point.path.length - 1) {
+      if (!lastElement || typeof lastElement.id !== 'string') return null;
+
+      let streamOffset = 0;
+
+      for (let i = 0; i < index; i += 1) {
+        const sibling = lastElement.children[i];
+
+        if (!sibling) break;
+        streamOffset += isJsonElementLike(sibling) ? 1 : sibling.text.length;
+      }
+
+      const clampedOffset = Math.max(
+        0,
+        Math.min(point.offset, node.text.length)
+      );
+
+      return Object.freeze({
+        id: lastElement.id,
+        offset: streamOffset + clampedOffset,
+        ...(root === 'main' ? {} : { root }),
+      });
+    } else {
+      return null;
+    }
+  }
+
+  if (
+    lastElement &&
+    lastElementDepth >= 0 &&
+    typeof lastElement.id === 'string'
+  ) {
+    return Object.freeze({
+      id: lastElement.id,
+      offset: Math.max(
+        0,
+        Math.min(point.offset, textStreamLengthOf(lastElement))
+      ),
+      ...(root === 'main' ? {} : { root }),
+    });
+  }
+
+  return null;
+};
+
+export const encodeRangeToWireSelection = (
+  value: JsonValueSnapshot,
+  range: Range | null,
+  fallbackRoot?: RootKey
+): SyncServerAgentPresenceSelection | null => {
+  if (!range) return null;
+
+  const anchor = encodePointToWire(value, range.anchor, fallbackRoot);
+  const focus = encodePointToWire(value, range.focus, fallbackRoot);
+
+  if (!anchor || !focus) return null;
+
+  return Object.freeze({ anchor, focus });
+};

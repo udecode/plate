@@ -359,6 +359,7 @@ export type SyncServerRunResult<T> =
       ok: true;
       receipt: SyncReceipt | null;
       value: T;
+      version?: number;
     }>
   | Readonly<{
       epoch?: string;
@@ -3729,7 +3730,13 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       }
 
       if (!changes || changes.empty) {
-        return { ok: true, receipt: null, value };
+        return {
+          epoch: room.epoch,
+          ok: true,
+          receipt: null,
+          value,
+          version: room.head,
+        };
       }
 
       rollbackRoomEditor(room, changes);

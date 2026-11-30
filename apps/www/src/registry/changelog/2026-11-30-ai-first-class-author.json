@@ -1,0 +1,82 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-11-30-ai-first-class-author",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-11-30-ai-first-class-author.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-11-30",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "new",
+  "summary": "Add standalone AiCaret, AI presence status pills, decoupled AgentChat direct/suggest editing, and PR draft room collaboration demo",
+  "targets": [
+    {
+      "name": "ai-caret",
+      "files": ["apps/www/src/registry/components/editor/ai-caret.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "remote-cursor-overlay",
+      "files": [
+        "apps/www/src/registry/components/editor/remote-cursor-overlay.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "agent-chat",
+      "files": ["apps/www/src/registry/components/editor/agent-chat.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "ai-demo",
+      "files": [
+        "apps/www/src/registry/examples/ai-demo.tsx",
+        "apps/www/src/registry/examples/values/ai-value.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "collaboration-demo",
+      "files": ["apps/www/src/registry/examples/collaboration-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-11-30-ai-caret-standalone-aicaret-presence-status-5b6044cb",
+      "kind": "new",
+      "summary": "Add standalone AiCaret, AI presence status pills, decoupled AgentChat direct/suggest editing, and PR draft room collaboration demo",
+      "details": [],
+      "migrationNotes": [],
+      "targets": [
+        "ai-caret",
+        "remote-cursor-overlay",
+        "agent-chat",
+        "ai-demo",
+        "collaboration-demo"
+      ],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-11-30",
+          "entry": "2026-11-30-ai-first-class-author",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

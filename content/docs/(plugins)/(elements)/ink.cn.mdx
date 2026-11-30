@@ -138,7 +138,7 @@ export function InkEditor() {
 
 - **可见性与策略约束**：捕获任何段落或 PNG 之前，都会按代理的 `filter`（含隐藏子节点）与固定根检查笔迹触及的每一个块。画在非文本媒体块上的笔迹会从文本段落中跳过，并在 `skippedVoidMarks` 中计数。
 - **双 PNG 视图与结构化上下文**：每个可见实时段落（单次最多 6 段，默认 `maxSide: 1600`）由 `InkPlugin.api.images` 使用 Canvas 2D 渲染 `inkOnText`（叠加在文字上的笔迹）与 `inkAlone`（纯笔迹），并附带 `blockId`、块 `revision`、`text`、编号 `words`、`marks`、像素包围盒 `boxes` 以及行内 void 的可见文本。
-- **非阻塞回复**：代理处理期间编辑器保持可交互。文本修改以行内建议落地（`editor_suggest_edit`），手写笔记与问题以锚定评论落地（`editor_comment` 可附带 `question` 元数据，由 `comment.tsx` 显示在首条回答上方），`editor_set_ink_digitized` 在校验 `expectedRevisions` 后将已处理笔迹淡化，避免覆盖用户的中途编辑。
+- **非阻塞回复**：代理处理期间编辑器保持可交互。文本修改以行内建议落地（`editor_edit`），手写笔记与问题以锚定评论落地（`editor_comment` 可附带 `question` 元数据，由 `comment.tsx` 显示在首条回答上方），`editor_set_ink_digitized` 在校验 `expectedRevisions` 后将已处理笔迹淡化，避免覆盖用户的中途编辑。
 
 ### 淡化显示、恢复与拒绝建议
 

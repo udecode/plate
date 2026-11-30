@@ -5,10 +5,19 @@
         "name": "AgentChat",
         "props": [
           {
+            "name": "access",
+            "required": false,
+            "type": "EditorAgentAccess"
+          },
+          {
+            "name": "agent",
+            "required": false,
+            "type": "EditorAgent"
+          },
+          {
             "name": "browserWebMCP",
             "required": false,
-            "type": "UseWebMCPToolsOptions['browser']",
-            "default": "false"
+            "type": "false | AgentChatBrowserWebMCPOptions"
           },
           {
             "name": "className",
@@ -42,23 +51,63 @@
           }
         ],
         "source": "apps/www/src/registry/components/editor/agent-chat.tsx",
+        "description": "A sidebar chat with an agent that reads and edits the document through the editor tools. Defaults to `access = 'suggest'` so edits land as reviewable suggestions unless the caller opts into `access = 'edit'` direct editing. Render it inside the editor's `EditorRoot`."
+      }
+    ],
+    "ai-caret": [
+      {
+        "name": "AiCaret",
+        "props": [
+          {
+            "name": "agent",
+            "required": true,
+            "type": "EditorAgent | null | undefined"
+          },
+          {
+            "name": "editableRef",
+            "required": true,
+            "type": "React.RefObject<HTMLElement | null>"
+          },
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/ai-caret.tsx",
         "dataAttributes": [
+          {
+            "name": "data-ai-actor"
+          },
+          {
+            "name": "data-ai-caret"
+          },
+          {
+            "name": "data-ai-caret-label"
+          },
+          {
+            "name": "data-ai-caret-overlay"
+          },
+          {
+            "name": "data-ai-caret-pill"
+          },
+          {
+            "name": "data-ai-caret-status"
+          },
+          {
+            "name": "data-ai-state"
+          },
           {
             "name": "data-slot",
             "values": [
-              "agent-chat",
-              "agent-chat-clear",
-              "agent-chat-error",
-              "agent-chat-ink-notice",
-              "agent-chat-selection",
-              "agent-chat-thinking"
+              "ai-caret",
+              "ai-caret-label",
+              "ai-caret-overlay",
+              "ai-caret-pill"
             ]
-          },
-          {
-            "name": "data-status"
           }
         ],
-        "description": "A sidebar chat with an agent that reads the document and proposes edits through the editor tools. Every edit lands as a suggestion reviewed in the editor, so the panel has no approve or reject buttons. Render it inside the editor's `EditorRoot`."
+        "description": "Renders a live AI caret and activity status pill for an `EditorAgent` in a solo editor without requiring `SyncPlugin`. Automatically suppresses itself only when the same actor is actively bridged to a connected sync cursor."
       }
     ],
     "ai-menu": [
@@ -1593,6 +1642,9 @@
         "dataAttributes": [
           {
             "name": "data-remote-cursor-overlay"
+          },
+          {
+            "name": "data-remote-cursor-pills"
           }
         ],
         "extends": [

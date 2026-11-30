@@ -1,15 +1,10 @@
 'use client';
 
-import {
-  type Experimental_WebMCPModelContext,
-  type Experimental_WebMCPTool,
-  type MCPClient,
-  createMCPClient,
-  Experimental_WebMCPTransport,
+import type {
+  Experimental_WebMCPModelContext,
+  Experimental_WebMCPTool,
 } from '@ai-sdk/mcp';
-import type { EditorAgent, WebMCPProducerContext } from 'platejs/ai';
-import { type UseWebMCPOptions, useWebMCP } from 'platejs/ai/react';
-import * as React from 'react';
+import type { WebMCPProducerContext } from 'platejs/ai';
 
 /**
  * A WebMCP model context that lives in page memory: editor tools register on
@@ -151,86 +146,3 @@ export const createMemoryModelContext = (
     },
   };
 };
-
-const denyAllBrowserTools: UseWebMCPOptions['allow'] = () => false;
-
-/** Options for mounting in-memory and opt-in browser WebMCP registrations. */
-export type UseWebMCPToolsOptions = Readonly<{
-  allow: UseWebMCPOptions['allow'];
-  browser?:
-    | false
-    | Readonly<{
-        allow: UseWebMCPOptions['allow'];
-        enabled?: boolean;
-        exposedTo?: UseWebMCPOptions['exposedTo'];
-        onError?: UseWebMCPOptions['onError'];
-      }>;
-  enabled?: boolean;
-  onError?: UseWebMCPOptions['onError'];
-}>;
-
-/**
- * Registers `agent`'s tools on an in-memory WebMCP context for in-app chat,
- * and registers on the browser's `modelContext` only when `browser` is
- * explicitly provided with its own `allow` policy. `getClient` opens one MCP
- * client over the in-memory context and closes it on unmount.
- */
-export function useWebMCPTools(
-  agent: EditorAgent | null | undefined,
-  options: UseWebMCPToolsOptions
-) {
-  const [memory] = React.useState(() => createMemoryModelContext());
-  const clientRef = React.useRef<Promise<MCPClient> | null>(null);
-  const { allow, browser = false, enabled, onError } = options;
-  const browserOptions = browser || undefined;
-  const browserEnabled =
-    Boolean(browserOptions) &&
-    (enabled ?? true) &&
-    (browserOptions?.enabled ?? true);
-
-  useWebMCP(agent, {
-    allow,
-    ...(enabled !== undefined ? { enabled } : {}),
-    modelContext: memory,
-    ...(onError !== undefined ? { onError } : {}),
-  });
-  useWebMCP(agent, {
-    allow: browserOptions?.allow ?? denyAllBrowserTools,
-    enabled: browserEnabled,
-    ...(browserOptions?.exposedTo !== undefined
-      ? { exposedTo: browserOptions.exposedTo }
-      : {}),
-    ...(browserOptions?.onError !== undefined
-      ? { onError: browserOptions.onError }
-      : onError !== undefined
-        ? { onError }
-        : {}),
-  });
-
-  React.useEffect(
-    () => () => {
-      const client = clientRef.current;
-
-      clientRef.current = null;
-      void client?.then((opened) => opened.close()).catch(() => {});
-    },
-    []
-  );
-
-  const getClient = React.useCallback(() => {
-    if (!clientRef.current) {
-      const opening = createMCPClient({
-        transport: new Experimental_WebMCPTransport({ modelContext: memory }),
-      });
-
-      clientRef.current = opening;
-      opening.catch(() => {
-        if (clientRef.current === opening) clientRef.current = null;
-      });
-    }
-
-    return clientRef.current;
-  }, [memory]);
-
-  return { getClient, modelContext: memory };
-}

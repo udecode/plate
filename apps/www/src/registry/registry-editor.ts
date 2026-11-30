@@ -717,7 +717,8 @@ export const editorComponents: Registry['items'] = [
   },
   {
     dependencies: ['platejs'],
-    description: 'Copied sync selection highlights, carets, and labels.',
+    description:
+      'Copied sync selection highlights, carets, and AI status pills.',
     files: [
       {
         path: 'components/editor/remote-cursor-overlay.tsx',
@@ -730,6 +731,24 @@ export const editorComponents: Registry['items'] = [
     },
     name: 'remote-cursor-overlay',
     title: 'Remote Cursor Overlay',
+    type: 'registry:component',
+  },
+  {
+    dependencies: ['platejs'],
+    description:
+      'Solo AI caret and activity status pill for editors without SyncPlugin.',
+    files: [
+      {
+        path: 'components/editor/ai-caret.tsx',
+        type: 'registry:component',
+      },
+    ],
+    meta: {
+      docs: [{ route: '/docs/ai' }],
+      examples: ['ai-demo'],
+    },
+    name: 'ai-caret',
+    title: 'AI Caret',
     type: 'registry:component',
   },
   {

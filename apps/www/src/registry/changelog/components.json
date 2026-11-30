@@ -3,6 +3,7 @@
   "components": {
     "agent-chat": [
       "2026-11-30-agent-chat-webmcp-and-ai-menu",
+      "2026-11-30-ai-first-class-author",
       "2026-11-30-ink-agent-unification",
       "2026-11-30-prompt-editor-codec-and-ergonomics",
       "2026-11-29-ai-agent-and-webmcp",
@@ -90,10 +91,45 @@
     ],
     "ai-demo": [
       "2026-11-30-agent-chat-webmcp-and-ai-menu",
+      "2026-11-30-ai-first-class-author",
       "2026-11-17-ai-comment-author",
       "2026-10-07-editor-user",
       "2026-09-21-ai-edit-suggestions",
       "2026-03-27-snapshot-ai-streaming-preview-task-pr-flow",
+      "2025-11-20-biome-ultracite"
+    ],
+    "ai-caret": ["2026-11-30-ai-first-class-author"],
+    "remote-cursor-overlay": [
+      "2026-11-30-ai-first-class-author",
+      "2026-11-29-native-sync-collaboration-ui",
+      "2026-11-27-diff-and-cursor-colors",
+      "2026-11-19-rtl-editor-ui",
+      "2026-11-18-floating-rect-hides-clipped-text",
+      "2026-10-08-registry-install-dependencies",
+      "2026-09-14-collaboration-plugin-factory",
+      "2026-09-04-yjs-cursor-presentation",
+      "2026-09-01-plugin-decoration-highlights",
+      "2026-08-31-transient-editor-geometry",
+      "2026-08-17-flat-editor-registry",
+      "2026-08-16-direct-react-component-families",
+      "2026-07-24-collaboration-runtime",
+      "2025-11-20-biome-ultracite"
+    ],
+    "collaboration-demo": [
+      "2026-11-30-ai-first-class-author",
+      "2026-11-29-native-sync-collaboration-ui",
+      "2026-11-27-collaboration-demo-history-gates",
+      "2026-11-27-merge-derived-read-hooks",
+      "2026-11-18-registry-icon-library",
+      "2026-10-12-neutral-stored-names",
+      "2026-10-08-registry-install-dependencies",
+      "2026-09-14-collaboration-plugin-factory",
+      "2026-09-04-yjs-cursor-presentation",
+      "2026-09-01-plugin-decoration-highlights",
+      "2026-09-01-plugin-render-contract",
+      "2026-08-31-transient-editor-geometry",
+      "2026-07-26-plugin-store-state",
+      "2026-07-24-collaboration-runtime",
       "2025-11-20-biome-ultracite"
     ],
     "ai": [
@@ -1601,38 +1637,7 @@
       "2026-11-29-overlay-clipping-and-reveal",
       "2026-11-19-popovers-hide-with-text"
     ],
-    "remote-cursor-overlay": [
-      "2026-11-29-native-sync-collaboration-ui",
-      "2026-11-27-diff-and-cursor-colors",
-      "2026-11-19-rtl-editor-ui",
-      "2026-11-18-floating-rect-hides-clipped-text",
-      "2026-10-08-registry-install-dependencies",
-      "2026-09-14-collaboration-plugin-factory",
-      "2026-09-04-yjs-cursor-presentation",
-      "2026-09-01-plugin-decoration-highlights",
-      "2026-08-31-transient-editor-geometry",
-      "2026-08-17-flat-editor-registry",
-      "2026-08-16-direct-react-component-families",
-      "2026-07-24-collaboration-runtime",
-      "2025-11-20-biome-ultracite"
-    ],
     "sync-review": ["2026-11-29-native-sync-collaboration-ui"],
-    "collaboration-demo": [
-      "2026-11-29-native-sync-collaboration-ui",
-      "2026-11-27-collaboration-demo-history-gates",
-      "2026-11-27-merge-derived-read-hooks",
-      "2026-11-18-registry-icon-library",
-      "2026-10-12-neutral-stored-names",
-      "2026-10-08-registry-install-dependencies",
-      "2026-09-14-collaboration-plugin-factory",
-      "2026-09-04-yjs-cursor-presentation",
-      "2026-09-01-plugin-decoration-highlights",
-      "2026-09-01-plugin-render-contract",
-      "2026-08-31-transient-editor-geometry",
-      "2026-07-26-plugin-store-state",
-      "2026-07-24-collaboration-runtime",
-      "2025-11-20-biome-ultracite"
-    ],
     "tabbable": [
       "2026-11-29-tabbable-kit-fallback",
       "2026-10-11-tabbable-kit-view-caret",

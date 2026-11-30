@@ -138,7 +138,7 @@ When you click **Send** on `InkDock` (or select marks with Lasso and click **Sen
 
 - **Policy confinement:** Every block a mark touches is checked against the agent's `filter` (including hidden descendants) and pinned root before any passage or PNG is captured. Marks drawn on non-text media blocks are skipped from text passages and reported in `skippedVoidMarks`.
 - **Two PNG views plus structured context:** For each visible live passage (up to 6 passages per read, default `maxSide: 1600`), `InkPlugin.api.images` renders `inkOnText` (strokes over rendered text) and `inkAlone` (strokes only) in Canvas 2D alongside `blockId`, block `revision`, `text`, numbered `words`, `marks`, pixel `boxes`, and inline-void visible labels.
-- **Non-blocking replies:** The editor stays interactive while the agent responds. Text edits land as inline suggestions (`editor_suggest_edit`), handwritten notes and questions land as anchored comments (`editor_comment` with optional `question` metadata rendered above the first answer in `comment.tsx`), and `editor_set_ink_digitized` dims the addressed marks after checking `expectedRevisions` so intervening user edits are never overwritten silently.
+- **Non-blocking replies:** The editor stays interactive while the agent responds. Text edits land as inline suggestions (`editor_edit`), handwritten notes and questions land as anchored comments (`editor_comment` with optional `question` metadata rendered above the first answer in `comment.tsx`), and `editor_set_ink_digitized` dims the addressed marks after checking `expectedRevisions` so intervening user edits are never overwritten silently.
 
 ### Dimmed ink, Bring back, and rejected suggestions
 

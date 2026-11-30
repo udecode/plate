@@ -1,5 +1,5 @@
 {
-  "generation": "2957efc212833e3c04b2c9ca7b39ae806ac151fb9e03ec70d5320754931b9168",
+  "generation": "da1c3466a97f329b2e147134f0958ae9d86e7e7359d1fec4d210a0a800f7e8eb",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -1368,9 +1368,10 @@
           "dependencies": [
             "platejs",
             "cn",
-            "diff-match-patch-ts@^0.6.0"
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react"
           ],
-          "description": "Copied sync selection highlights, carets, and labels.",
+          "description": "Copied sync selection highlights, carets, and AI status pills.",
           "files": [
             {
               "path": "components/editor/remote-cursor-overlay.tsx",
@@ -1394,6 +1395,41 @@
           "registryDependencies": [
             "@plate/user-directory",
             "avatar"
+          ]
+        },
+        {
+          "dependencies": [
+            "platejs",
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "remark-parse@^11.0.0",
+            "remark-stringify@^11.0.0",
+            "unified@^11.0.5"
+          ],
+          "description": "Solo AI caret and activity status pill for editors without SyncPlugin.",
+          "files": [
+            {
+              "path": "components/editor/ai-caret.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/ai-caret.tsx"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/ai"
+              }
+            ],
+            "examples": [
+              "ai-demo"
+            ]
+          },
+          "name": "ai-caret",
+          "title": "AI Caret",
+          "type": "registry:component",
+          "registryDependencies": [
+            "@plate/user-directory"
           ]
         },
         {
@@ -2922,7 +2958,6 @@
         {
           "dependencies": [
             "@ai-sdk/react@4",
-            "@ai-sdk/mcp@2",
             "ai@7",
             "platejs",
             "cn",
@@ -2941,7 +2976,7 @@
           ],
           "name": "agent-chat",
           "type": "registry:component",
-          "description": "Sidebar agent chat that reads and edits the document through WebMCP editor tools.",
+          "description": "Sidebar agent chat with decoupled suggest/direct editing, per-turn rollback, conflict diff handoff, and opt-in suggest-only WebMCP.",
           "title": "Agent Chat",
           "meta": {
             "docs": [
@@ -2967,7 +3002,6 @@
             "@plate/message-scroller",
             "@plate/prompt-editor",
             "@plate/use-chat",
-            "@plate/webmcp",
             "button",
             "input-group"
           ]
@@ -6216,7 +6250,10 @@
           "dependencies": [
             "platejs",
             "diff-match-patch-ts@^0.6.0",
-            "lucide-react"
+            "lucide-react",
+            "remark-parse@^11.0.0",
+            "remark-stringify@^11.0.0",
+            "unified@^11.0.5"
           ],
           "description": "Two-peer native sync collaboration with remote cursors, offline queuing, kept conflict review, schema guards, and history.",
           "files": [
@@ -9835,9 +9872,10 @@
           "dependencies": [
             "platejs",
             "cn",
-            "diff-match-patch-ts@^0.6.0"
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react"
           ],
-          "description": "Copied sync selection highlights, carets, and labels.",
+          "description": "Copied sync selection highlights, carets, and AI status pills.",
           "files": [
             {
               "path": "components/editor/remote-cursor-overlay.tsx",
@@ -9861,6 +9899,41 @@
           "registryDependencies": [
             "@plate/user-directory",
             "avatar"
+          ]
+        },
+        {
+          "dependencies": [
+            "platejs",
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "remark-parse@^11.0.0",
+            "remark-stringify@^11.0.0",
+            "unified@^11.0.5"
+          ],
+          "description": "Solo AI caret and activity status pill for editors without SyncPlugin.",
+          "files": [
+            {
+              "path": "components/editor/ai-caret.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/ai-caret.tsx"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/ai"
+              }
+            ],
+            "examples": [
+              "ai-demo"
+            ]
+          },
+          "name": "ai-caret",
+          "title": "AI Caret",
+          "type": "registry:component",
+          "registryDependencies": [
+            "@plate/user-directory"
           ]
         },
         {
@@ -11387,7 +11460,6 @@
         {
           "dependencies": [
             "@ai-sdk/react@4",
-            "@ai-sdk/mcp@2",
             "ai@7",
             "platejs",
             "cn",
@@ -11406,7 +11478,7 @@
           ],
           "name": "agent-chat",
           "type": "registry:component",
-          "description": "Sidebar agent chat that reads and edits the document through WebMCP editor tools.",
+          "description": "Sidebar agent chat with decoupled suggest/direct editing, per-turn rollback, conflict diff handoff, and opt-in suggest-only WebMCP.",
           "title": "Agent Chat",
           "meta": {
             "docs": [
@@ -11432,7 +11504,6 @@
             "@plate/message-scroller",
             "@plate/prompt-editor",
             "@plate/use-chat",
-            "@plate/webmcp",
             "button",
             "input-group"
           ]
@@ -14681,7 +14752,10 @@
           "dependencies": [
             "platejs",
             "diff-match-patch-ts@^0.6.0",
-            "lucide-react"
+            "lucide-react",
+            "remark-parse@^11.0.0",
+            "remark-stringify@^11.0.0",
+            "unified@^11.0.5"
           ],
           "description": "Two-peer native sync collaboration with remote cursors, offline queuing, kept conflict review, schema guards, and history.",
           "files": [

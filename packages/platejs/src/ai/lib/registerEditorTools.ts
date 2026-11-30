@@ -1,8 +1,10 @@
-import type {
-  EditorAgent,
-  EditorToolCall,
-  EditorToolErrorResult,
+import {
+  type EditorAgent,
+  type EditorToolCall,
+  type EditorToolErrorResult,
+  getEditorTools,
 } from './editorAgent';
+import { readConfinedSuggestAgent } from './webmcpConfinement.internal';
 
 /** WebMCP producer context capable of registering browser-callable tools. */
 export type WebMCPProducerContext = Readonly<{
@@ -349,7 +351,17 @@ export const registerEditorTools = (
       }
     };
 
-    for (const tool of agent.tools) {
+    const registeredTools =
+      readConfinedSuggestAgent(agent)?.tools ??
+      getEditorTools({
+        access: 'suggest',
+        comments: agent.comments,
+        debug: agent.debug,
+        ink: agent.ink,
+        prefix: agent.prefix,
+      });
+
+    for (const tool of registeredTools) {
       if (dispatcher.failed) break;
 
       const execute = async (
@@ -460,6 +472,22 @@ export const registerEditorTools = (
             return makeReceiptError(
               'denied',
               `Tool call "${tool.name}" was denied.`
+            );
+          }
+
+          const confined = readConfinedSuggestAgent(targetEntry.agent);
+
+          if (confined) {
+            return await confined.executeSuggest(tool.name, input, { signal });
+          }
+
+          if (
+            tool.name === `${dispatcher.prefix}_edit` &&
+            (targetEntry.agent.access === 'edit' || input.delivery === 'direct')
+          ) {
+            return makeReceiptError(
+              'denied',
+              'Direct edits are not permitted over WebMCP.'
             );
           }
 

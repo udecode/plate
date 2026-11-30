@@ -28,6 +28,30 @@
       "diagnostics": []
     },
     {
+      "id": "2026-11-30-ai-first-class-author",
+      "href": "/registry/changelog/2026-11-30-ai-first-class-author.json",
+      "status": "draft",
+      "kind": "new",
+      "summary": "Add standalone AiCaret, AI presence status pills, decoupled AgentChat direct/suggest editing, and PR draft room collaboration demo",
+      "change": {
+        "type": "source",
+        "date": "2026-11-30",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": [
+        "ai-caret",
+        "remote-cursor-overlay",
+        "agent-chat",
+        "ai-demo",
+        "collaboration-demo"
+      ],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-11-30-ai-menu-preview-presentation",
       "href": "/registry/changelog/2026-11-30-ai-menu-preview-presentation.json",
       "status": "draft",

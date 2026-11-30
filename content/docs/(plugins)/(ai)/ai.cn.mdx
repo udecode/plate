@@ -258,11 +258,15 @@ export async function POST(req: NextRequest) {
 
 - `use-chat.ts`：在客户端序列化可见选区，调用 `AIPlugin.api.start(...)`，驱动 AI SDK v7 `useChat`，并将文本增量、表格单元格帧（`data-table`）和评论（`data-comment`）写入编辑器。
 - `ai-menu.tsx`：提供 `AIMenu`、`AIChatEditor`（通过宿主编辑器配合 `<EditorStatic fragment={draftNodes} presentation={...} inertRemoteMedia />` 渲染）和 `AILoadingBar`。
-- `webmcp.ts`：提供 `createMemoryModelContext` 和 `useWebMCPTools`。默认情况下，`useWebMCPTools` 和 `<AgentChat />` 仅注册到私有内存上下文，通过 `@ai-sdk/mcp` 的 `Experimental_WebMCPTransport` 供应用内 Agent 调用；如需向外部浏览器 Agent 开放，请显式传入 `browser: { allow }`（或在 `<AgentChat />` 上传入 `browserWebMCP={{ allow }}`）以指定独立的权限策略。
+- `agent-chat.tsx`：直接调用 `agent.execute(...)`（与浏览器 WebMCP 解耦），支持 `access?: 'suggest' | 'edit'`（默认 `'suggest'`），实时发布 Agent 状态（`Thinking`/`Reading`/`Writing`）。传入 `browserWebMCP={{ allow }}` 可显式向外部浏览器 `modelContext` 暴露工具，且 WebMCP 通道始终锁定在 `'suggest'` 上限。
+- `ai-caret.tsx`：为单人（非同步）编辑器渲染独立的 AI 光标与状态胶囊，并在已连接同步叠加层已渲染该 AI 参与者时自动隐藏。
+- `webmcp.ts`：提供 `createMemoryModelContext`，供需要私有内存 `modelContext` 的应用使用。
 
 <ComponentSource name="use-chat" />
 
 <ComponentSource name="ai-menu" />
+
+<ComponentSource name="ai-caret" />
 
 <ComponentSource name="webmcp" />
 
@@ -274,13 +278,13 @@ export async function POST(req: NextRequest) {
 
 ### 默认工具目录
 
-`getEditorTools({ prefix?, comments?, debug?, ink? })` 返回 JSON Schema 工具定义，默认前缀为 `'editor'`：
+`getEditorTools({ access?, prefix?, comments?, debug?, ink? })` 返回 JSON Schema 工具定义，默认前缀为 `'editor'`、默认 `access: 'suggest'`：
 
 | 工具名 | 是否写入 | 启用条件 | 用途 |
 | --- | --- | --- | --- |
 | `editor_read` | 否 | 始终包含 | 分页以 Markdown 读取可见区块及其 ID 和版本号，通过 `outline: true` 扫描标题大纲，或通过 `includeSelection: true` 读取过滤后的选区。 |
 | `editor_find` | 否 | 始终包含 | 在可见文本中搜索，返回匹配的 `blockId`、`revision` 和摘要。 |
-| `editor_suggest_edit` | 是 | 始终包含 | 按 `expectedRevision` 校验后，在单个或多个区块/表格单元格（`edits`）上提交原子建议；普通区块支持 `mode`（`'replace'`、`'insert_before'`、`'insert_after'`、`'delete'`），表格单元格仅支持替换。 |
+| `editor_edit` | 是 | 始终包含 | 按 `expectedRevision` 校验后，在单个或多个区块/表格单元格（`edits`）上执行原子编辑；普通区块支持 `mode`（`'replace'`、`'insert_before'`、`'insert_after'`、`'delete'`），表格单元格仅支持替换。在 `access: 'suggest'` 下以建议落地，在 `access: 'edit'` 下默认直接写入（支持可选 `delivery: 'direct' \| 'suggest'`）。 |
 | `editor_list_suggestions` | 否 | 始终包含 | 分页列出待处理建议的 `changeId`、`authorId`、`revision`、`nextCursor` 与摘要。 |
 | `editor_withdraw_suggestion` | 是 | 始终包含 | 按 `expectedRevision` 校验后撤回该 Agent 自己的待处理建议。 |
 | `editor_list_comments` | 否 | `comments: true` | 分页列出可见评论线程、带长度上限的纯文本 `messages`、作者、`changeId`、`nextCursor` 与解决状态。 |
@@ -293,12 +297,15 @@ export async function POST(req: NextRequest) {
 
 ### 无头执行工具
 
-使用 `createEditorAgent(editor, options)` 创建 Agent。它要求显式传入 `authorId` 与 `filter`，安装了 `AuthoredPlugin` 时通过受限的 `propose-only` 视图写入，默认拦截远程媒体 URL（除非 `allowRemoteMediaUrl` 允许），并返回结构化的 `EditorToolResult` 回执。
+使用 `createEditorAgent(editor, options)` 创建 Agent。它要求显式传入 `authorId` 与 `filter`，默认 `access: 'suggest'`（安装 `AuthoredPlugin` 时通过受限的 `propose-only` 视图写入），默认拦截远程媒体 URL（除非 `allowRemoteMediaUrl` 允许），跟踪实时 `presence()`，并返回结构化的 `EditorToolResult` 回执。
+
+受信任的第一方应用可传入 `access: 'edit'` 直接编辑文档（无待审阅建议标记）：
 
 ```ts
 import { createEditorAgent, registerEditorTools } from 'platejs/ai';
 
 const agent = createEditorAgent(editor, {
+  access: 'edit',
   authorId: 'ai',
   comments: true,
   filter: ({ block }) => block.type !== 'secretNote',
@@ -309,7 +316,7 @@ const readResult = await agent.execute('editor_read', { limit: 10 });
 if (readResult.ok && readResult.kind === 'read' && readResult.blocks[0]) {
   const first = readResult.blocks[0];
 
-  await agent.execute('editor_suggest_edit', {
+  await agent.execute('editor_edit', {
     blockId: first.id,
     expectedRevision: first.revision,
     markdown: `${first.markdown}\n\nReviewed.`,
@@ -317,6 +324,7 @@ if (readResult.ok && readResult.kind === 'read' && readResult.blocks[0]) {
   });
 }
 
+// 无论底层 Agent 使用何种 access，WebMCP 注册始终锁定在 'suggest'：
 const unregister = registerEditorTools(agent, {
   allow: (call) => call.readOnly || window.confirm(`Allow ${call.name}?`),
 });
@@ -328,12 +336,13 @@ agent.dispose();
 
 ### 服务端同步 Agent
 
-要在协作房间中直接针对 `createSyncServer`（`platejs/sync/server`）运行后台 Agent，请将服务端实例传入 `createSyncServerAgent`。每次工具调用都在同一个串行房间回合内以固定的 `{ access: 'suggest', actor: authorId, decide: false }` 授权执行，将通过校验的建议与 `authored-meta` 说明持久化并广播给所有已连接的协作者。
+要在协作房间中直接针对 `createSyncServer`（`platejs/sync/server`）运行后台 Agent，请将服务端实例传入 `createSyncServerAgent`，可选 `access: 'suggest'`（默认）或 `access: 'edit'`。每次工具调用都在串行房间回合内以 `{ access, actor: authorId, decide: false }` 授权执行，读写期间自动广播带版本租约的实时状态（`server.setPresence`），并将通过校验的提交与 `authored-meta` 持久化并广播给所有已连接的协作者。
 
 ```ts
 import { createSyncServerAgent } from 'platejs/ai';
 
 const serverAgent = createSyncServerAgent(syncServer, {
+  access: 'edit',
   authorId: 'review-bot',
   filter: ({ block }) => block.type !== 'secretNote',
   room: 'article-1',
@@ -342,29 +351,36 @@ const serverAgent = createSyncServerAgent(syncServer, {
 const readResult = await serverAgent.execute('editor_read', { limit: 10 });
 ```
 
-在浏览器标签页中共享协作者同步会话的 Agent 请在服务端授权中配置 `SyncGrant.delegatedActors`，并在 `SyncPlugin.create(...)` 中传入 `delegatedActors`。由于评论保存在同步房间之外的应用数据表中，`createSyncServerAgent` 仅暴露文档工具而不包含评论工具；服务端评论写入应通过应用自身的评论 API 旁路完成。
+在浏览器标签页中共享协作者同步会话的 Agent 请在服务端授权中配置 `SyncGrant.delegatedActors`（字符串默认 `'suggest'`，对象 `{ access: 'edit', actor }` 允许受托直接编辑），并在 `SyncPlugin.create(...)` 中传入 `delegatedActors`。由于评论保存在同步房间之外的应用数据表中，`createSyncServerAgent` 仅暴露文档工具而不包含评论工具；服务端评论写入应通过应用自身的评论 API 旁路完成。
 
-### Agent 与 WebMCP 的 React Hooks
+### Agent、状态与 WebMCP 的 React Hooks
 
-在 `EditorRoot` 内使用 `platejs/ai/react` 导出的 `useEditorAgent` 和 `useWebMCP`。两者都会在不重建 Agent 的前提下保持回调参数（`allow`、`allowRemoteMediaUrl`、`filter`、`onError`）最新，并在组件卸载时自动清理。
+在 `EditorRoot` 内使用 `platejs/ai/react` 导出的 `useEditorAgent`、`useEditorAgentPresence`、`useEditorAgentCaretGeometry` 和 `useWebMCP`。Hooks 会在不重建 Agent 的前提下保持回调参数（`allow`、`allowRemoteMediaUrl`、`filter`、`onError`）最新，并在组件卸载时自动清理。`registerEditorTools` 与 `useWebMCP` 在所有 `modelContext` 上都强制施加 `'suggest'` 上限：从 WebMCP schema 中移除 `delivery` 字段，并在底层 Agent 使用 `access: 'edit'` 时拒绝 `delivery: 'direct'`。
 
 ```tsx
-import { useEditorAgent, useWebMCP } from 'platejs/ai/react';
+import {
+  useEditorAgent,
+  useEditorAgentCaretGeometry,
+  useEditorAgentPresence,
+  useWebMCP,
+} from 'platejs/ai/react';
 
 export function EditorWebMCPBridge({ editorId }: { editorId: string }) {
   const agent = useEditorAgent({
+    access: 'edit',
     authorId: 'ai',
     comments: true,
     editorId,
     filter: 'allow-all',
   });
+  const presence = useEditorAgentPresence(agent);
 
   useWebMCP(agent, {
     allow: (call) => call.readOnly || confirm(`Allow ${call.name}?`),
     exposedTo: ['https://app.example.com'],
   });
 
-  return null;
+  return presence ? <span>{presence.label ?? presence.state}</span> : null;
 }
 ```
 

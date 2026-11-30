@@ -401,20 +401,52 @@ export async function POST(req: NextRequest) {
       const sanitizedMessages = validated.data.flatMap((message) => {
         if (message.role !== 'assistant') return [message];
 
-        const parts = message.parts.filter((part) => {
-          if (
-            typeof part === 'object' &&
-            part !== null &&
-            'toolCallId' in part &&
-            'state' in part &&
-            (part.state === 'input-streaming' ||
-              part.state === 'input-available')
-          ) {
-            return false;
-          }
+        const parts = message.parts
+          .filter((part) => {
+            if (
+              typeof part === 'object' &&
+              part !== null &&
+              'toolCallId' in part &&
+              'state' in part &&
+              (part.state === 'input-streaming' ||
+                part.state === 'input-available')
+            ) {
+              return false;
+            }
 
-          return true;
-        });
+            return true;
+          })
+          .map((part) => {
+            if (
+              typeof part !== 'object' ||
+              part === null ||
+              !('type' in part)
+            ) {
+              return part;
+            }
+            if (
+              typeof part.type === 'string' &&
+              part.type.endsWith('_suggest_edit')
+            ) {
+              return {
+                ...part,
+                type: `${part.type.slice(0, -'_suggest_edit'.length)}_edit`,
+              };
+            }
+            if (
+              part.type === 'dynamic-tool' &&
+              'toolName' in part &&
+              typeof part.toolName === 'string' &&
+              part.toolName.endsWith('_suggest_edit')
+            ) {
+              return {
+                ...part,
+                toolName: `${part.toolName.slice(0, -'_suggest_edit'.length)}_edit`,
+              };
+            }
+
+            return part;
+          });
 
         return parts.length > 0 ? [{ ...message, parts }] : [];
       });

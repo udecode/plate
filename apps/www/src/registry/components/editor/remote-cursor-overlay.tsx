@@ -1,6 +1,7 @@
 'use client';
 
 import { cn } from 'cn';
+import { SparklesIcon } from 'lucide-react';
 import type { EditableSiblingProps } from 'platejs/react';
 import {
   SyncReactPlugin,
@@ -14,6 +15,33 @@ import { Avatar, AvatarImage } from '@/components/ui/avatar';
 import { useUser } from '@/registry/components/editor/user-directory';
 
 type CursorEditor = Parameters<typeof useSyncRemoteCursor>[1];
+
+const AI_STATE_LABELS: Readonly<Record<string, string>> = {
+  idle: 'Online',
+  reading: 'Reading',
+  thinking: 'Thinking',
+  writing: 'Writing',
+};
+
+const resolveAIStatus = (
+  meta: Readonly<Record<string, unknown>> | undefined
+): Readonly<{ isAI: boolean; state?: string; statusLabel?: string }> => {
+  if (!meta || meta.ai !== true) return { isAI: false };
+
+  const rawState = typeof meta.state === 'string' ? meta.state : undefined;
+  const customLabel =
+    typeof meta.label === 'string' && meta.label.trim().length > 0
+      ? meta.label.trim()
+      : undefined;
+  const statusLabel =
+    customLabel ?? (rawState ? AI_STATE_LABELS[rawState] : undefined);
+
+  return {
+    isAI: true,
+    ...(rawState ? { state: rawState } : {}),
+    ...(statusLabel ? { statusLabel } : {}),
+  };
+};
 
 const CURSOR_PALETTE = [
   '#7C3AED',
@@ -101,6 +129,7 @@ function RemoteCursor({
   const labelRef = React.useRef<HTMLSpanElement>(null);
   const [labelSize, setLabelSize] = React.useState({ height: 0, width: 0 });
   const name = user?.name?.trim() || cursor?.actor || peer;
+  const { isAI, state: aiState, statusLabel } = resolveAIStatus(cursor?.meta);
   const clipRect =
     cursor?.selection && geometry?.visible?.focusRect
       ? geometry.clipRect
@@ -118,7 +147,7 @@ function RemoteCursor({
         ? current
         : { height, width }
     );
-  }, [name, user?.avatarUrl, clipRect?.width]);
+  }, [name, user?.avatarUrl, clipRect?.width, isAI, statusLabel]);
 
   if (!cursor || !clipRect || !geometry?.focusRect) return null;
 
@@ -146,6 +175,8 @@ function RemoteCursor({
     >
       <span
         className="absolute w-0.5"
+        data-ai-cursor={isAI ? '' : undefined}
+        data-ai-state={aiState}
         data-remote-actor={cursor.actor}
         data-remote-caret=""
         data-remote-peer={peer}
@@ -164,6 +195,8 @@ function RemoteCursor({
             ? 'rounded-t-sm [border-bottom-right-radius:var(--radius-sm)]'
             : 'rounded-b-sm [border-top-right-radius:var(--radius-sm)]'
         )}
+        data-ai-cursor={isAI ? '' : undefined}
+        data-ai-state={aiState}
         data-remote-actor={cursor.actor}
         data-remote-cursor-label=""
         data-remote-peer={peer}
@@ -177,14 +210,64 @@ function RemoteCursor({
             : caretTop + caretHeight,
         }}
       >
-        {user?.avatarUrl && (
+        {user?.avatarUrl ? (
           <Avatar className="size-3.5 shrink-0">
             <AvatarImage alt="" src={user.avatarUrl} />
           </Avatar>
-        )}
+        ) : isAI ? (
+          <SparklesIcon aria-hidden className="size-3 shrink-0" />
+        ) : null}
         <span className="truncate">{name}</span>
+        {statusLabel && (
+          <span className="shrink-0 opacity-85" data-remote-cursor-status="">
+            · {statusLabel}
+          </span>
+        )}
       </span>
     </div>
+  );
+}
+
+function RemoteOnlinePill({
+  editor,
+  peer,
+}: {
+  readonly editor: CursorEditor;
+  readonly peer: string;
+}) {
+  const cursor = useSyncRemoteCursor(peer, editor);
+  const user = useUser(cursor?.actor);
+
+  if (!cursor || cursor.selection !== null) return null;
+
+  const { isAI, state: aiState, statusLabel } = resolveAIStatus(cursor.meta);
+
+  if (!isAI) return null;
+
+  const name = user?.name?.trim() || cursor.actor || peer;
+  const { color, labelColor } = resolveRemoteCursorStyle(cursor.actor);
+
+  return (
+    <span
+      className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs shadow-xs"
+      data-ai-cursor=""
+      data-ai-state={aiState}
+      data-remote-actor={cursor.actor}
+      data-remote-cursor-pill=""
+      data-remote-peer={peer}
+      style={{
+        backgroundColor: color,
+        color: labelColor,
+      }}
+    >
+      <SparklesIcon aria-hidden className="size-3 shrink-0" />
+      <span className="truncate">{name}</span>
+      {statusLabel && (
+        <span className="shrink-0 opacity-85" data-remote-cursor-status="">
+          · {statusLabel}
+        </span>
+      )}
+    </span>
   );
 }
 
@@ -193,6 +276,54 @@ export function RemoteCursorOverlay({
   editor,
 }: EditableSiblingProps & { readonly editor?: CursorEditor }) {
   const peerIds = useSyncRemoteCursorIds(editor);
+  const [editableRect, setEditableRect] = React.useState<Readonly<{
+    left: number;
+    top: number;
+    width: number;
+  }> | null>(null);
+
+  React.useLayoutEffect(() => {
+    const element = editableRef.current;
+
+    if (!element || peerIds.length === 0) {
+      setEditableRect(null);
+
+      return undefined;
+    }
+
+    const measure = () => {
+      const rect = element.getBoundingClientRect();
+
+      if (rect.width <= 0 || rect.height <= 0) {
+        setEditableRect(null);
+
+        return;
+      }
+
+      setEditableRect((current) =>
+        current &&
+        current.left === rect.left &&
+        current.top === rect.top &&
+        current.width === rect.width
+          ? current
+          : { left: rect.left, top: rect.top, width: rect.width }
+      );
+    };
+
+    measure();
+    const resizeObserver =
+      typeof ResizeObserver === 'function' ? new ResizeObserver(measure) : null;
+
+    resizeObserver?.observe(element);
+    window.addEventListener('resize', measure);
+    window.addEventListener('scroll', measure, true);
+
+    return () => {
+      resizeObserver?.disconnect();
+      window.removeEventListener('resize', measure);
+      window.removeEventListener('scroll', measure, true);
+    };
+  }, [editableRef, peerIds.length]);
 
   return (
     <div
@@ -208,6 +339,21 @@ export function RemoteCursorOverlay({
           peer={peer}
         />
       ))}
+      {editableRect && peerIds.length > 0 && (
+        <div
+          className="pointer-events-none fixed flex flex-wrap justify-end gap-1.5 p-2"
+          data-remote-cursor-pills=""
+          style={{
+            left: editableRect.left,
+            top: editableRect.top,
+            width: editableRect.width,
+          }}
+        >
+          {peerIds.map((peer) => (
+            <RemoteOnlinePill editor={editor} key={peer} peer={peer} />
+          ))}
+        </div>
+      )}
     </div>
   );
 }

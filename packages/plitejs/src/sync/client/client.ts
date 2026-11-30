@@ -953,13 +953,33 @@ const startClient = (
     before: JsonEditorValue,
     after: JsonEditorValue
   ): Readonly<{ actor: string; writer: string }> | undefined => {
-    if (delegatedSet.size === 0 || !resolvedDecisions.commitAuthoredActors) {
-      return undefined;
-    }
-
     const activeViewAuthor = getViewAuthor(getAuthoredUpdateView(editor));
     const onDelegatedView =
       activeViewAuthor !== undefined && delegatedSet.has(activeViewAuthor);
+
+    if (
+      activeViewAuthor !== undefined &&
+      activeViewAuthor !== actor &&
+      !onDelegatedView
+    ) {
+      throw new Error(
+        `Delegated actor "${activeViewAuthor}" is not configured in sync({ delegatedActors }).`
+      );
+    }
+
+    if (delegatedSet.size === 0) return undefined;
+
+    if (!resolvedDecisions.commitAuthoredActors) {
+      if (onDelegatedView && activeViewAuthor !== undefined) {
+        const delegatedWriter = delegatedWriters.get(activeViewAuthor);
+
+        if (delegatedWriter !== undefined) {
+          return { actor: activeViewAuthor, writer: delegatedWriter };
+        }
+      }
+
+      return undefined;
+    }
 
     if (resolvedDecisions.changesVerdicts(change)) {
       if (onDelegatedView && activeViewAuthor !== undefined) {
@@ -1027,12 +1047,14 @@ const startClient = (
     }
 
     if (onDelegatedView && activeViewAuthor !== undefined) {
-      if (
-        info.hasPlainEdit ||
-        info.actors.some((name) => name !== activeViewAuthor)
-      ) {
+      if (info.actors.some((name) => name !== activeViewAuthor)) {
         throw new Error(
           'A single commit cannot mix human and delegated actor writes.'
+        );
+      }
+      if (info.hasPlainEdit && info.actors.length > 0) {
+        throw new Error(
+          'A single commit cannot mix plain edits and authored suggestion marks.'
         );
       }
 
@@ -1040,8 +1062,10 @@ const startClient = (
 
       if (
         delegatedWriter !== undefined &&
-        info.actors.length === 1 &&
-        info.actors[0] === activeViewAuthor
+        (info.actors.length === 0 ||
+          (!info.hasPlainEdit &&
+            info.actors.length === 1 &&
+            info.actors[0] === activeViewAuthor))
       ) {
         return {
           actor: activeViewAuthor,

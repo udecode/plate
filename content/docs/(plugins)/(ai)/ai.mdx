@@ -258,11 +258,15 @@ Customize the copied client modules directly when changing prompts, transports, 
 
 - `use-chat.ts` serializes the visible selection on the client, starts `AIPlugin.api.start(...)`, drives AI SDK v7 `useChat`, and commits text deltas, framed table cells (`data-table`), and comments (`data-comment`).
 - `ai-menu.tsx` owns `AIMenu`, `AIChatEditor` (rendered through the host editor via `<EditorStatic fragment={draftNodes} presentation={...} inertRemoteMedia />`), and `AILoadingBar`.
-- `webmcp.ts` exposes `createMemoryModelContext` and `useWebMCPTools`. By default, `useWebMCPTools` and `<AgentChat />` register only on a private in-memory context consumed through `@ai-sdk/mcp`'s `Experimental_WebMCPTransport`; pass `browser: { allow }` (or `browserWebMCP={{ allow }}` on `<AgentChat />`) to opt into external browser `modelContext` registration with an explicit permission policy.
+- `agent-chat.tsx` calls `agent.execute(...)` directly (decoupled from browser WebMCP), supports `access?: 'suggest' | 'edit'` (default `'suggest'`), and publishes live agent presence (`Thinking`/`Reading`/`Writing`). Pass `browserWebMCP={{ allow }}` to opt into external browser `modelContext` registration, which stays confined to `'suggest'`.
+- `ai-caret.tsx` renders a standalone AI caret and status pill in solo (non-sync) editors and suppresses itself automatically whenever a connected sync overlay already displays that AI actor.
+- `webmcp.ts` exposes `createMemoryModelContext` for apps that want a private in-memory `modelContext`.
 
 <ComponentSource name="use-chat" />
 
 <ComponentSource name="ai-menu" />
+
+<ComponentSource name="ai-caret" />
 
 <ComponentSource name="webmcp" />
 
@@ -274,13 +278,13 @@ Customize the copied client modules directly when changing prompts, transports, 
 
 ### Default tool catalog
 
-`getEditorTools({ prefix?, comments?, debug?, ink? })` returns JSON Schema tool definitions with the default prefix `'editor'`:
+`getEditorTools({ access?, prefix?, comments?, debug?, ink? })` returns JSON Schema tool definitions with the default prefix `'editor'` and default `access: 'suggest'`:
 
 | Tool name | Writes | Included when | Purpose |
 | --- | --- | --- | --- |
 | `editor_read` | No | Always | Paginate visible blocks as Markdown with block IDs and revisions, scan headings with `outline: true`, or read the filtered selection with `includeSelection: true`. |
 | `editor_find` | No | Always | Search visible text and return matching `blockId`, `revision`, and excerpt. |
-| `editor_suggest_edit` | Yes | Always | Propose a single or atomic multi-block/cell (`edits`) suggestion checked against `expectedRevision`; blocks support `mode` (`'replace'`, `'insert_before'`, `'insert_after'`, `'delete'`), while table cells are replace-only. |
+| `editor_edit` | Yes | Always | Edit one or more blocks/table cells (`edits`) atomically after checking `expectedRevision`; blocks support `mode` (`'replace'`, `'insert_before'`, `'insert_after'`, `'delete'`), while table cells are replace-only. Lands as a suggestion under `access: 'suggest'`, or directly by default under `access: 'edit'` (optional `delivery: 'direct' \| 'suggest'`). |
 | `editor_list_suggestions` | No | Always | Paginate pending suggestions with `changeId`, `authorId`, `revision`, `nextCursor`, and summary. |
 | `editor_withdraw_suggestion` | Yes | Always | Withdraw the agent's own pending suggestion checked against `expectedRevision`. |
 | `editor_list_comments` | No | `comments: true` | Paginate visible comment threads with bounded plain-text `messages`, authors, `changeId`, `nextCursor`, and resolution state. |
@@ -293,12 +297,15 @@ Every tool includes a human-readable `title`, marks document text as untrusted d
 
 ### Executing tools headlessly
 
-Create an agent with `createEditorAgent(editor, options)`. It requires an explicit `authorId` and `filter`, runs writes through a confined `propose-only` view when `AuthoredPlugin` is installed, denies remote media URLs by default unless `allowRemoteMediaUrl` permits them, and returns structured `EditorToolResult` receipts.
+Create an agent with `createEditorAgent(editor, options)`. It requires an explicit `authorId` and `filter`, defaults to `access: 'suggest'` (running writes through a confined `propose-only` view when `AuthoredPlugin` is installed), denies remote media URLs by default unless `allowRemoteMediaUrl` permits them, tracks live `presence()`, and returns structured `EditorToolResult` receipts.
+
+Pass `access: 'edit'` for trusted first-party agents that edit directly without pending suggestion marks:
 
 ```ts
 import { createEditorAgent, registerEditorTools } from 'platejs/ai';
 
 const agent = createEditorAgent(editor, {
+  access: 'edit',
   authorId: 'ai',
   comments: true,
   filter: ({ block }) => block.type !== 'secretNote',
@@ -309,7 +316,7 @@ const readResult = await agent.execute('editor_read', { limit: 10 });
 if (readResult.ok && readResult.kind === 'read' && readResult.blocks[0]) {
   const first = readResult.blocks[0];
 
-  await agent.execute('editor_suggest_edit', {
+  await agent.execute('editor_edit', {
     blockId: first.id,
     expectedRevision: first.revision,
     markdown: `${first.markdown}\n\nReviewed.`,
@@ -317,6 +324,7 @@ if (readResult.ok && readResult.kind === 'read' && readResult.blocks[0]) {
   });
 }
 
+// Browser WebMCP registrations are always confined to 'suggest' regardless of agent access:
 const unregister = registerEditorTools(agent, {
   allow: (call) => call.readOnly || window.confirm(`Allow ${call.name}?`),
 });
@@ -328,12 +336,13 @@ agent.dispose();
 
 ### Server-side sync agents
 
-To run a background agent directly against a collaborative room on `createSyncServer` (`platejs/sync/server`), pass the server instance to `createSyncServerAgent`. Every call runs inside one serialized room turn under a fixed `{ access: 'suggest', actor: authorId, decide: false }` grant, persists accepted proposals and `authored-meta` rationale through server admission, and broadcasts them to connected peers.
+To run a background agent directly against a collaborative room on `createSyncServer` (`platejs/sync/server`), pass the server instance to `createSyncServerAgent`. Pass `access: 'suggest'` (default) or `access: 'edit'`. Every call runs inside one serialized room turn under `{ access, actor: authorId, decide: false }`, publishes versioned presence leases (`server.setPresence`) while reading or writing, and persists accepted commits and `authored-meta` rationale through server admission.
 
 ```ts
 import { createSyncServerAgent } from 'platejs/ai';
 
 const serverAgent = createSyncServerAgent(syncServer, {
+  access: 'edit',
   authorId: 'review-bot',
   filter: ({ block }) => block.type !== 'secretNote',
   room: 'article-1',
@@ -342,29 +351,36 @@ const serverAgent = createSyncServerAgent(syncServer, {
 const readResult = await serverAgent.execute('editor_read', { limit: 10 });
 ```
 
-Browser-side agents sharing a human collaborator's sync session use `SyncGrant.delegatedActors` on the server grant and `delegatedActors` on `SyncPlugin.create(...)`. Because comments live in application tables outside the sync room, `createSyncServerAgent` exposes the document tools without comment tools; wire server-side comment writes through your application comment API beside document sync.
+Browser-side agents sharing a human collaborator's sync session use `SyncGrant.delegatedActors` on the server grant (a string actor ID defaults to `'suggest'`, or `{ access: 'edit', actor }` allows delegated direct edits) and `delegatedActors` on `SyncPlugin.create(...)`. Because comments live in application tables outside the sync room, `createSyncServerAgent` exposes the document tools without comment tools; wire server-side comment writes through your application comment API beside document sync.
 
-### React hooks for agents and WebMCP
+### React hooks for agents, presence, and WebMCP
 
-Inside an `EditorRoot`, use `useEditorAgent` and `useWebMCP` from `platejs/ai/react`. Both keep callback props (`allow`, `allowRemoteMediaUrl`, `filter`, `onError`) fresh without recreating the agent and clean up automatically on unmount.
+Inside an `EditorRoot`, use `useEditorAgent`, `useEditorAgentPresence`, `useEditorAgentCaretGeometry`, and `useWebMCP` from `platejs/ai/react`. Hooks keep callback props (`allow`, `allowRemoteMediaUrl`, `filter`, `onError`) fresh without recreating the agent and clean up automatically on unmount. `registerEditorTools` and `useWebMCP` always enforce a `'suggest'` ceiling across every `modelContext`, omitting `delivery` from the WebMCP schema and refusing `delivery: 'direct'` even when the underlying agent uses `access: 'edit'`.
 
 ```tsx
-import { useEditorAgent, useWebMCP } from 'platejs/ai/react';
+import {
+  useEditorAgent,
+  useEditorAgentCaretGeometry,
+  useEditorAgentPresence,
+  useWebMCP,
+} from 'platejs/ai/react';
 
 export function EditorWebMCPBridge({ editorId }: { editorId: string }) {
   const agent = useEditorAgent({
+    access: 'edit',
     authorId: 'ai',
     comments: true,
     editorId,
     filter: 'allow-all',
   });
+  const presence = useEditorAgentPresence(agent);
 
   useWebMCP(agent, {
     allow: (call) => call.readOnly || confirm(`Allow ${call.name}?`),
     exposedTo: ['https://app.example.com'],
   });
 
-  return null;
+  return presence ? <span>{presence.label ?? presence.state}</span> : null;
 }
 ```
 
