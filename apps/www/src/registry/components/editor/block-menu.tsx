@@ -567,7 +567,7 @@ function BlockHandleMenuItems() {
       <DropdownMenuGroup>
         {ai.installed && (
           <DropdownMenuItem
-            disabled={!state.hasSelection}
+            disabled={!state.hasSelection || !state.editable}
             finalFocus={() => {
               editor.api.dom.focus();
 
@@ -779,6 +779,7 @@ function BlockContextMenuItems() {
       <ContextMenuGroup>
         {aiInstalled && (
           <ContextMenuItem
+            disabled={!hasSelection || !editable}
             finalFocus={() => {
               editor.api.dom.focus();
               const ai = editor.plugin(AIPlugin);

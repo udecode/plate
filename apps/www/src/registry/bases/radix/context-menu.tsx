@@ -196,8 +196,14 @@ export function ContextMenuContent({
   const root = React.useContext(ContextMenuRootContext);
   const contentFinalFocusRef = React.useRef<FinalFocus | undefined>(undefined);
   const finalFocusRef = root?.finalFocusRef ?? contentFinalFocusRef;
-  const contentRef = React.useRef<HTMLDivElement | null>(null);
-  const composedRef = useComposedRef(ref, contentRef);
+  const ownerDocumentRef = React.useRef<Document | undefined>(undefined);
+  const trackOwnerDocument = React.useCallback(
+    (node: HTMLDivElement | null) => {
+      if (node) ownerDocumentRef.current = node.ownerDocument;
+    },
+    []
+  );
+  const composedRef = useComposedRef(ref, trackOwnerDocument);
 
   return (
     <FinalFocusContext.Provider value={finalFocusRef}>
@@ -227,7 +233,7 @@ export function ContextMenuContent({
           }
           if (
             finalFocus === false ||
-            focusClaimed(null, contentRef.current?.ownerDocument)
+            focusClaimed(null, ownerDocumentRef.current)
           ) {
             event.preventDefault();
 

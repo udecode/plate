@@ -92,6 +92,9 @@ type MediaPlugin =
 
 export function MediaToolbarButton({ plugin }: { plugin: MediaPlugin }) {
   const editor = useEditor();
+
+  if (!editor.plugin(plugin).installed) return null;
+
   const uploadInstalled = editor.plugin(UploadPlugin).installed;
 
   if (uploadInstalled) {
