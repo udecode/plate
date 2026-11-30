@@ -168,6 +168,24 @@ export const isRunEvent = (event) => RUN_KINDS.has(event.kind);
 export const startsBrokenStreak = (events) =>
   events.findLast(isRunEvent)?.kind !== 'broken';
 
+export const TRIAGE_DRIFT_COOLDOWN_MS = 2 * 3_600_000;
+
+export const shouldEmitTriageDrift = (
+  events,
+  tip,
+  issues,
+  now = Date.now()
+) => {
+  if (!Array.isArray(issues) || issues.length === 0) return false;
+  const last = events.findLast((event) => event.kind === 'triage-drift');
+  if (!last) return true;
+  if (last.tip === tip) return false;
+  const prev = new Set(Array.isArray(last.issues) ? last.issues : []);
+  if (issues.some((issue) => !prev.has(issue))) return true;
+  const lastAt = Date.parse(last.at ?? '');
+  return !Number.isFinite(lastAt) || now - lastAt >= TRIAGE_DRIFT_COOLDOWN_MS;
+};
+
 export const localCiRedSince = (
   redStart,
   taskRowTimes = [],
