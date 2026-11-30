@@ -178,7 +178,6 @@
     "[Equation Element](/docs/components/math)",
     "[Equation Toolbar Button](/docs/components/equation-toolbar-button)",
     "[Emoji Input Element](/docs/components/emoji)",
-    "[Excalidraw Element](/docs/components/excalidraw)",
     "[Font Size Toolbar Button](/docs/components/font-size-toolbar-button)",
     "[Footnote Elements](/docs/components/footnote)",
     "[Heading Element](/docs/components/heading)",
@@ -214,7 +213,6 @@
     "[Table Nomerge Demo](/docs/examples/table-nomerge)",
     "[Board Demo](/docs/examples/board)",
     "[Ink Demo](/docs/examples/ink)",
-    "[Excalidraw Demo](/docs/examples/excalidraw)",
     "[Single Block Demo](/docs/examples/single-block)",
     "[Find Demo](/docs/examples/find)",
     "[Lint Demo](/docs/examples/lint)",
@@ -750,12 +748,6 @@
               "titleCn": "Emoji"
             },
             {
-              "description": "A drawing component powered by Excalidraw.",
-              "href": "/docs/components/excalidraw",
-              "title": "Excalidraw",
-              "titleCn": "Excalidraw"
-            },
-            {
               "description": "A toolbar control for adjusting font size.",
               "href": "/docs/components/font-size-toolbar-button",
               "title": "Font Size Toolbar Button",
@@ -965,12 +957,6 @@
               "href": "/docs/examples/ink",
               "title": "Ink Demo",
               "titleCn": "墨迹演示"
-            },
-            {
-              "description": "A drawing component powered by Excalidraw.",
-              "href": "/docs/examples/excalidraw",
-              "title": "Excalidraw Demo",
-              "titleCn": "Excalidraw"
             },
             {
               "description": "Restrict the editor to a single block.",
@@ -2920,11 +2906,6 @@
         "title": "Emoji",
         "titleCn": "Emoji"
       },
-      "/docs/components/excalidraw": {
-        "description": "A drawing component powered by Excalidraw.",
-        "title": "Excalidraw",
-        "titleCn": "Excalidraw"
-      },
       "/docs/components/font-size-toolbar-button": {
         "description": "A toolbar control for adjusting font size.",
         "title": "Font Size Toolbar Button",
@@ -3081,11 +3062,6 @@
       "/docs/examples/table-nomerge": {
         "title": "Table Nomerge Demo",
         "titleCn": "Table Nomerge"
-      },
-      "/docs/examples/excalidraw": {
-        "description": "A drawing component powered by Excalidraw.",
-        "title": "Excalidraw Demo",
-        "titleCn": "Excalidraw"
       },
       "/docs/examples/single-block": {
         "description": "Restrict the editor to a single block.",

@@ -481,6 +481,30 @@
       "diagnostics": []
     },
     {
+      "id": "2026-11-30-replace-excalidraw-with-board",
+      "href": "/registry/changelog/2026-11-30-replace-excalidraw-with-board.json",
+      "status": "draft",
+      "kind": "remove",
+      "summary": "Remove excalidraw and wire Board into slash, insert toolbar, indent, and playground",
+      "change": {
+        "type": "source",
+        "date": "2026-11-30",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": [
+        "slash",
+        "insert-toolbar-button",
+        "indent",
+        "indent-static",
+        "playground-demo"
+      ],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-11-30-slash-divider-code-veto-shortcuts",
       "href": "/registry/changelog/2026-11-30-slash-divider-code-veto-shortcuts.json",
       "status": "draft",

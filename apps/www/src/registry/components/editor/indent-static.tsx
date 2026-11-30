@@ -16,7 +16,7 @@ export const BaseIndentKit = [
       PLUGINS.callout,
       PLUGINS.columnGroup,
       PLUGINS.equation,
-      PLUGINS.excalidraw,
+      PLUGINS.board,
       PLUGINS.file,
       PLUGINS.horizontalRule,
       PLUGINS.mediaEmbed,

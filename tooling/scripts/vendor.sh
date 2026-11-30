@@ -2,7 +2,6 @@
 excluded_packages=$(cat << 'EOF' | jq -r '.[] | "!\(.)"'
 [
   "@antfu/ni",
-  "@excalidraw/excalidraw",
   "@shikijs/compat",
   "jiti",
   "jotai",

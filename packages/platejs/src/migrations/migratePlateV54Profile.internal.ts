@@ -63,7 +63,7 @@ export const migratePlateV54Profile = ({
   const captionReplacements = new Map<string, CaptionReplacement>();
   const { declares, ownsProperty, ownsTextProperty } =
     createPropertyOwnership(conversionTarget);
-  const { declared, elementType, mediaTypes, scriptKey } =
+  const { board, declared, elementType, mediaTypes, scriptKey } =
     resolveV54BuiltIns(conversionTarget);
   const tableCellType = elementType('tableCell');
   const codeBlockType = elementType('codeBlock');
@@ -95,6 +95,10 @@ export const migratePlateV54Profile = ({
     if ('owner' in entry && !kept && migrated) {
       typeMigrations.set(entry.identity, migrated);
     }
+  }
+
+  if (board.board) {
+    firstPartyElementTypes.add(board.board);
   }
 
   const renameElementProperty = (

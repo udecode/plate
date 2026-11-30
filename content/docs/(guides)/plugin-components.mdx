@@ -164,13 +164,13 @@ with `contentEditable={false}` and `data-editor-root-chrome-ignore="true"`.
 ```tsx showLineNumbers
 'use client';
 
-import type { ExcalidrawPlugin } from 'platejs/excalidraw/react';
+import type { BoardPlugin } from 'platejs/board/react';
 import { type EditorElementProps, EditorElement } from 'platejs/react';
 
-export function ExcalidrawElement({
+export function BoardElement({
   children,
   ...props
-}: EditorElementProps<typeof ExcalidrawPlugin>) {
+}: EditorElementProps<typeof BoardPlugin>) {
   return (
     <EditorElement {...props}>
       <div contentEditable={false} data-editor-root-chrome-ignore="true">
@@ -185,7 +185,7 @@ export function ExcalidrawElement({
 Inside the marked wrapper, the editor leaves pointer, keyboard, clipboard, and
 focus events and DOM changes to the widget. It treats native controls such as
 `input`, `textarea`, and `button` the same way. A click outside the wrapper
-still selects the node. The [Excalidraw](/docs/excalidraw) element is
+still selects the node. The [Board](/docs/board) element is
 a complete example.
 
 <Callout type="info" title="Keys the editor still takes">

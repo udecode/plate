@@ -130,13 +130,13 @@ void element 可以承载自行处理指针、键盘、剪贴板和焦点的组�
 ```tsx showLineNumbers
 'use client';
 
-import type { ExcalidrawPlugin } from 'platejs/excalidraw/react';
+import type { BoardPlugin } from 'platejs/board/react';
 import { type EditorElementProps, EditorElement } from 'platejs/react';
 
-export function ExcalidrawElement({
+export function BoardElement({
   children,
   ...props
-}: EditorElementProps<typeof ExcalidrawPlugin>) {
+}: EditorElementProps<typeof BoardPlugin>) {
   return (
     <EditorElement {...props}>
       <div contentEditable={false} data-editor-root-chrome-ignore="true">
@@ -150,7 +150,7 @@ export function ExcalidrawElement({
 
 在带标记的包裹元素内，编辑器把指针、键盘、剪贴板和焦点事件以及 DOM 变更交给该组件。
 编辑器对 `input`、`textarea`、`button` 等原生控件也是这样处理。在包裹元素之外点击仍会选中该节点。
-[Excalidraw](/docs/excalidraw) element 是一个完整示例。
+[Board](/cn/docs/board) element 是一个完整示例。
 
 <Callout type="info" title="编辑器仍会接管的按键">
   在 IME 组合输入之外，组件会先收到撤销和重做快捷键。阻止该按键传播或阻止其默认行为的组件会保留它，

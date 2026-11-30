@@ -1,7 +1,6 @@
 ### Dependencies
 
 - `@antfu/ni`: cli
-- `@excalidraw/excalidraw`: breaking
 - `jest@29.7.0`: jest 30.0.0 is failing parallel tests while it succeeds individually
 - `jotai@2.8`: https://github.com/pmndrs/jotai/discussions/2725
 - `juice@8`: Jest encountered an unexpected token

@@ -40,11 +40,11 @@ import {
   type PluginTransaction,
 } from 'platejs';
 import { AIPlugin } from 'platejs/ai/react';
+import { BaseBoardPlugin } from 'platejs/board';
 import { BaseCalloutPlugin } from 'platejs/callout';
 import { BaseColumnGroupPlugin, BaseColumnItemPlugin } from 'platejs/column';
 import { BaseDatePlugin } from 'platejs/date';
 import { BaseDetailsPlugin, BaseDetailsSummaryPlugin } from 'platejs/details';
-import { BaseExcalidrawPlugin } from 'platejs/excalidraw';
 import { BaseFootnotePlugin } from 'platejs/footnote';
 import { BaseEquationPlugin, BaseInlineEquationPlugin } from 'platejs/math';
 import {
@@ -422,11 +422,11 @@ const groups: Group[] = [
       },
       {
         icon: <PenToolIcon />,
-        isAvailable: (editor) => editor.plugin(BaseExcalidrawPlugin).installed,
-        keywords: ['draw', 'diagram', 'sketch'],
-        label: 'Excalidraw',
+        isAvailable: (editor) => editor.plugin(BaseBoardPlugin).installed,
+        keywords: ['draw', 'diagram', 'sketch', 'whiteboard', 'canvas'],
+        label: 'Board',
         onSelect: (_editor, tx) =>
-          tx.plugin(BaseExcalidrawPlugin).upsert({}, { select: true }),
+          tx.plugin(BaseBoardPlugin).insert({}, { select: true }) !== undefined,
       },
     ],
   },

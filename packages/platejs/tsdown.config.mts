@@ -48,8 +48,6 @@ export const plateAdditionalEntries = [
   'src/docx/import/index.ts',
   'src/docx/export/index.ts',
   'src/dom/index.ts',
-  'src/excalidraw/index.ts',
-  'src/excalidraw/react/index.ts',
   'src/history/index.ts',
   'src/html/index.ts',
   'src/html/server/index.ts',

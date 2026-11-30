@@ -36,11 +36,11 @@ import {
   PLUGINS,
   type PluginTransaction,
 } from 'platejs';
+import { BaseBoardPlugin } from 'platejs/board';
 import { BaseCalloutPlugin } from 'platejs/callout';
 import { BaseColumnGroupPlugin } from 'platejs/column';
 import { BaseDatePlugin } from 'platejs/date';
 import { BaseDetailsPlugin } from 'platejs/details';
-import { BaseExcalidrawPlugin } from 'platejs/excalidraw';
 import { BaseFootnotePlugin } from 'platejs/footnote';
 import { BaseEquationPlugin, BaseInlineEquationPlugin } from 'platejs/math';
 import { BaseImagePlugin, BaseMediaEmbedPlugin } from 'platejs/media';
@@ -116,7 +116,7 @@ function getGroups(
   const toc = editor.plugin(BaseTocPlugin);
   const column = editor.plugin(BaseColumnGroupPlugin);
   const equation = editor.plugin(BaseEquationPlugin);
-  const excalidraw = editor.plugin(BaseExcalidrawPlugin);
+  const board = editor.plugin(BaseBoardPlugin);
   const link = editor.plugin(linkPlugin);
   const date = editor.plugin(BaseDatePlugin);
   const footnote = editor.plugin(BaseFootnotePlugin);
@@ -302,13 +302,13 @@ function getGroups(
     });
   }
 
-  if (excalidraw.installed) {
+  if (board.installed) {
     advancedBlocks.push({
       icon: <PenToolIcon />,
-      label: 'Excalidraw',
-      value: PLUGINS.excalidraw,
+      label: 'Board',
+      value: PLUGINS.board,
       insert: (tx) =>
-        tx.plugin(BaseExcalidrawPlugin).insert({}, { select: true }),
+        tx.plugin(BaseBoardPlugin).insert({}, { select: true }) !== undefined,
     });
   }
 

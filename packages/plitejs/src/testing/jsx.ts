@@ -69,7 +69,6 @@ declare global {
       hdefault: HyperscriptIntrinsicAttributes;
       hdetails: HyperscriptIntrinsicAttributes;
       hequation: HyperscriptIntrinsicAttributes;
-      hexcalidraw: HyperscriptIntrinsicAttributes;
       hfile: HyperscriptIntrinsicAttributes;
       hfootnoteDefinition: HyperscriptIntrinsicAttributes;
       hfootnoteReference: HyperscriptIntrinsicAttributes;
@@ -117,7 +116,6 @@ export const elements = {
   hdefault: { type: 'paragraph' },
   hdetails: { type: 'details' },
   hequation: { type: 'equation' },
-  hexcalidraw: { type: 'excalidraw' },
   hfile: { type: 'file' },
   hfootnoteDefinition: { type: 'footnoteDefinition' },
   hfootnoteReference: { type: 'footnoteReference' },

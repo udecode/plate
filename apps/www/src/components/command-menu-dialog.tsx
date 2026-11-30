@@ -90,7 +90,7 @@ const commandMenuCopyableRegistryNames = new Set(
   basic-nodes-demo block-menu-demo node-selection-demo callout-demo
   code-block-demo collaboration-demo column-demo
   controlled-demo copilot-demo date-demo discussion-demo
-  dnd-demo editable-voids-demo emoji-demo equation-demo excalidraw-demo
+  dnd-demo editable-voids-demo emoji-demo equation-demo board-demo
   exit-break-demo find-demo floating-toolbar-demo font-demo
   footnote-demo huge-document-demo hundreds-editors-demo html-demo
   indent-demo link-demo line-height-demo list-demo
@@ -99,7 +99,7 @@ const commandMenuCopyableRegistryNames = new Set(
   table-demo toc-demo details-demo version-history-demo
   ai ai-toolbar-button blockquote callout caption code-block
   code column comment-node date editor
-  math excalidraw fixed-toolbar floating-toolbar font-size-toolbar-button
+  math board fixed-toolbar floating-toolbar font-size-toolbar-button
   heading highlight horizontal-rule kbd link
   media-image media-toolbar mention paragraph slash
   suggestion table toc details toolbar

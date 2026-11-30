@@ -17,7 +17,6 @@ import { deserializeMdValue } from './deserialize-md-value';
 import { dndValue } from './dnd-value';
 import { editableVoidsValue } from './editable-voids-value';
 import { emojiValue } from './emoji-value';
-import { excalidrawValue } from './excalidraw-value';
 import { exitBreakValue } from './exit-break-value';
 import { findValue } from './find-value';
 import { floatingToolbarValue } from './floating-toolbar-value';
@@ -54,7 +53,6 @@ const values = {
   'editable-voids': editableVoidsValue,
   emoji: emojiValue,
   // equation: equationValue,
-  excalidraw: excalidrawValue,
   'exit-break': exitBreakValue,
   find: findValue,
   'floating-toolbar': floatingToolbarValue,

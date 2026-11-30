@@ -27,6 +27,7 @@ import {
 } from './documentMigrationSelection.internal';
 import { migratePlateV54Ast } from './migratePlateV54Ast.internal';
 import { migratePlateV54CodeBlocks } from './migratePlateV54CodeBlocks.internal';
+import { migratePlateV54Excalidraw } from './migratePlateV54Excalidraw.internal';
 import { migratePlateV54Inputs } from './migratePlateV54Inputs.internal';
 import { assignPlateV54ListIdentity } from './migratePlateV54ListIdentity.internal';
 import { migratePlateV54Profile } from './migratePlateV54Profile.internal';
@@ -137,9 +138,13 @@ const shapeDocument = (
   document: EditorDocumentValue
 ): PlateV54Shape => {
   const inputs = migratePlateV54Inputs({ ...context, document });
-  const profile = migratePlateV54Profile({
+  const excalidraw = migratePlateV54Excalidraw({
     ...context,
     document: inputs.document,
+  });
+  const profile = migratePlateV54Profile({
+    ...context,
+    document: excalidraw.document,
   });
   const ast = migratePlateV54Ast({ ...context, document: profile.document });
   const urls = migratePlateV54Urls({ ...context, document: ast.document });
@@ -150,7 +155,7 @@ const shapeDocument = (
 
   return Object.freeze({
     document: codeBlocks.document,
-    stages: Object.freeze([inputs, profile, ast, urls, codeBlocks]),
+    stages: Object.freeze([inputs, excalidraw, profile, ast, urls, codeBlocks]),
   });
 };
 

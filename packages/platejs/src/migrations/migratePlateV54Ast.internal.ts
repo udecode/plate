@@ -113,7 +113,6 @@ export const migratePlateV54Ast = ({
   const columnGroupType = elementType('columnGroup');
   const columnType = elementType('column');
   const fileType = elementType('file');
-  const excalidrawType = elementType('excalidraw');
   const imageType = elementType('image');
   const tableType = elementType('table');
   const tableRowType = elementType('tableRow');
@@ -447,14 +446,6 @@ export const migratePlateV54Ast = ({
       !ownsProperty(element.type, 'name', context)
     ) {
       without('name');
-    }
-
-    if (
-      element.type === excalidrawType &&
-      Object.hasOwn(element, 'width') &&
-      !ownsProperty(element.type, 'width', context)
-    ) {
-      without('width');
     }
 
     if (equationTypes.has(element.type)) {

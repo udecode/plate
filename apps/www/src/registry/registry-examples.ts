@@ -441,37 +441,6 @@ export const demoExamples: Registry['items'] = (
       type: 'registry:example',
     },
     {
-      dependencies: ['@platejs/test'],
-      description: 'A drawing component powered by Excalidraw.',
-      files: [
-        {
-          path: 'examples/excalidraw-demo.tsx',
-          type: 'registry:example',
-        },
-        {
-          path: 'examples/values/excalidraw-value.tsx',
-          type: 'registry:example',
-        },
-      ],
-      meta: {
-        docs: [
-          {
-            route: '/docs/excalidraw',
-            title: 'Excalidraw',
-          },
-        ],
-      },
-      name: 'excalidraw-demo',
-      registryDependencies: [
-        '@plate/excalidraw',
-        '@plate/editor',
-        '@plate/ai',
-        '@plate/dnd',
-      ],
-      title: 'Excalidraw',
-      type: 'registry:example',
-    },
-    {
       description:
         'A whiteboard with a note, a shape, an arrow, a frame and a pen line, and a second board to paste into.',
       files: [
@@ -2052,6 +2021,7 @@ export const internalExamples: Registry['items'] = (
       ],
       name: 'playground-demo',
       registryDependencies: [
+        '@plate/board',
         '@plate/code-block-diagram',
         '@plate/code-block-diagram-mermaid',
         '@plate/code-block-diagram-graphviz',
@@ -2060,7 +2030,6 @@ export const internalExamples: Registry['items'] = (
         '@plate/discussion',
         '@plate/editor',
         '@plate/editor-plugins',
-        '@plate/excalidraw',
         '@plate/upload-browser',
         '@plate/ai',
         '@plate/dnd',
@@ -2073,6 +2042,7 @@ export const internalExamples: Registry['items'] = (
       ],
       name: 'demo',
       registryDependencies: [
+        '@plate/board',
         '@plate/code-block-diagram',
         '@plate/code-block-diagram-mermaid',
         '@plate/code-block-diagram-graphviz',
@@ -2081,7 +2051,6 @@ export const internalExamples: Registry['items'] = (
         '@plate/discussion',
         '@plate/editor',
         '@plate/editor-plugins',
-        '@plate/excalidraw',
         '@plate/upload-browser',
         '@plate/ai',
         '@plate/dnd',

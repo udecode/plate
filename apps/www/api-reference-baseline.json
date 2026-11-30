@@ -575,8 +575,6 @@
       "KeyboardEventLike",
       "ScrollIntoViewTarget"
     ],
-    "platejs/excalidraw": ["ExcalidrawElement"],
-    "platejs/excalidraw/react": ["ExcalidrawPlugin"],
     "platejs/footnote/react": ["FootnoteDefinitionPlugin", "FootnotePlugin"],
     "platejs/history": [
       "Batch",

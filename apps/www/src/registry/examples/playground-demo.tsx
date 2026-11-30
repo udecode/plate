@@ -9,6 +9,7 @@ import * as React from 'react';
 
 import { useLocale } from '@/hooks/useLocale';
 import { getI18nValues } from '@/i18n/getI18nValues';
+import { BoardImageKit, BoardKit } from '@/registry/components/editor/board';
 import { CodeBlockElement } from '@/registry/components/editor/code-block';
 import { createCodeBlockPlugin } from '@/registry/components/editor/code-block-container';
 import { withDiagrams } from '@/registry/components/editor/code-block-diagram';
@@ -22,7 +23,6 @@ import {
   EditorContainer,
   EditorFrame,
 } from '@/registry/components/editor/editor';
-import { ExcalidrawKit } from '@/registry/components/editor/excalidraw';
 import { EditorKit } from '@/registry/components/editor/plugins';
 import { createBrowserUploadKit } from '@/registry/components/editor/upload/browser';
 import { aiUser } from '@/registry/components/editor/use-chat';
@@ -163,7 +163,8 @@ export default function PlaygroundDemo({ className }: { className?: string }) {
         plugin.name === CodeBlockPlugin.name ? diagramCodeBlockPlugin : plugin
       ),
       ...DiscussionKit,
-      ...ExcalidrawKit,
+      ...BoardKit,
+      ...BoardImageKit,
       ...(browserUploads?.plugins ?? []),
     ];
     const current = createEditor({

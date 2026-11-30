@@ -59,6 +59,7 @@ const REMOVED_FAMILY_ITEM_NAMES = new Set([
   'date-node',
   'emoji-node',
   'equation-node',
+  'excalidraw',
   'excalidraw-node',
   'fixed-toolbar-buttons',
   'floating-toolbar-buttons',
@@ -567,12 +568,6 @@ assert(
       file.target === '@components/editor/rich-text-editor.tsx'
   ),
   'Expected editor-basic rich-text-editor to install under the configured components editor directory'
-);
-
-const excalidraw = itemsByName.get('excalidraw');
-assert(
-  excalidraw?.meta?.examples?.includes('excalidraw-demo'),
-  'Expected excalidraw to expose its existing registry demo'
 );
 
 for (const item of normalizedRegistry.items) {

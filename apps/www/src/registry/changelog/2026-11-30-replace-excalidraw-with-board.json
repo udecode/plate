@@ -1,0 +1,79 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-11-30-replace-excalidraw-with-board",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-11-30-replace-excalidraw-with-board.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-11-30",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "remove",
+  "summary": "Remove excalidraw and wire Board into slash, insert toolbar, indent, and playground",
+  "targets": [
+    {
+      "name": "slash",
+      "files": ["apps/www/src/registry/components/editor/slash.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "insert-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/insert-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "indent",
+      "files": ["apps/www/src/registry/components/editor/indent.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "indent-static",
+      "files": ["apps/www/src/registry/components/editor/indent-static.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "playground-demo",
+      "files": ["apps/www/src/registry/examples/playground-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-11-30-slash-remove-excalidraw-wire-board-2d7c6beb",
+      "kind": "remove",
+      "summary": "Remove excalidraw and wire Board into slash, insert toolbar, indent, and playground",
+      "details": [],
+      "migrationNotes": [],
+      "targets": [
+        "slash",
+        "insert-toolbar-button",
+        "indent",
+        "indent-static",
+        "playground-demo"
+      ],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-11-30",
+          "entry": "2026-11-30-replace-excalidraw-with-board",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

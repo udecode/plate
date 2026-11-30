@@ -48,12 +48,11 @@ const HTML_MEDIA_TAG_URL_RE =
 const LINK_ELEMENT_TYPES = new Set<string>([PLUGINS.link, 'a']);
 const MEDIA_ELEMENT_TYPES = new Set<string>([
   PLUGINS.audio,
-  PLUGINS.excalidraw,
+  PLUGINS.board,
   PLUGINS.file,
   PLUGINS.image,
   PLUGINS.mediaEmbed,
   PLUGINS.video,
-  'board',
   'img',
   'media_embed',
 ]);

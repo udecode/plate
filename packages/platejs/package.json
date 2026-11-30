@@ -137,16 +137,6 @@
       "import": "./dist/dom/index.js",
       "default": "./dist/dom/index.js"
     },
-    "./excalidraw": {
-      "types": "./dist/excalidraw/index.d.ts",
-      "import": "./dist/excalidraw/index.js",
-      "default": "./dist/excalidraw/index.js"
-    },
-    "./excalidraw/react": {
-      "types": "./dist/excalidraw/react/index.d.ts",
-      "import": "./dist/excalidraw/react/index.js",
-      "default": "./dist/excalidraw/react/index.js"
-    },
     "./upload": {
       "types": "./dist/features/upload/index.d.ts",
       "import": "./dist/features/upload/index.js",
@@ -414,8 +404,6 @@
     "lint:partition:docx-import": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs docx-import",
     "lint:partition:docx-internal": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs docx-internal",
     "lint:partition:docx-paste": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs docx-paste",
-    "lint:partition:excalidraw": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs excalidraw",
-    "lint:partition:excalidraw-react": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs excalidraw-react",
     "lint:partition:field": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs field",
     "lint:partition:field-react": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs field-react",
     "lint:partition:find": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs find",
@@ -494,8 +482,6 @@
     "test:partition:docx-import": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs docx-import",
     "test:partition:docx-internal": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs docx-internal",
     "test:partition:docx-paste": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs docx-paste",
-    "test:partition:excalidraw": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs excalidraw",
-    "test:partition:excalidraw-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs excalidraw-react",
     "test:partition:field": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs field",
     "test:partition:field-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs field-react",
     "test:partition:find": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs find",
@@ -563,7 +549,6 @@
     "@codemirror/language": "6.12.4",
     "@codemirror/state": "6.7.2",
     "@codemirror/view": "6.41.0",
-    "@excalidraw/excalidraw": "0.18.1",
     "@tanstack/react-virtual": "^3.13.25",
     "@testing-library/react": "16.3.0",
     "@types/katex": "0.16.7",
@@ -597,7 +582,6 @@
     "@codemirror/language": "^6.12.4",
     "@codemirror/state": "^6.7.2",
     "@codemirror/view": "^6.41.0",
-    "@excalidraw/excalidraw": "^0.18.1",
     "@tanstack/react-virtual": "^3.13.25",
     "diff-match-patch-ts": "^0.6.0",
     "jszip": "^3.10.1",
@@ -618,9 +602,6 @@
       "optional": true
     },
     "@codemirror/view": {
-      "optional": true
-    },
-    "@excalidraw/excalidraw": {
       "optional": true
     },
     "@tanstack/react-virtual": {

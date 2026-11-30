@@ -23,7 +23,6 @@ import { dndValue as dndValueCn } from '@/registry/examples/values/cn/dnd-value'
 import { editableVoidsValue as editableVoidsValueCn } from '@/registry/examples/values/cn/editable-voids-value';
 import { emojiValue as emojiValueCn } from '@/registry/examples/values/cn/emoji-value';
 import { equationValue as equationValueCn } from '@/registry/examples/values/cn/equation-value';
-import { excalidrawValue as excalidrawValueCn } from '@/registry/examples/values/cn/excalidraw-value';
 import {
   exitBreakValue as exitBreakValueCn,
   trailingBlockValue as trailingBlockValueCn,
@@ -57,7 +56,6 @@ import { dndValue as dndValueEn } from '@/registry/examples/values/dnd-value';
 import { editableVoidsValue as editableVoidsValueEn } from '@/registry/examples/values/editable-voids-value';
 import { emojiValue as emojiValueEn } from '@/registry/examples/values/emoji-value';
 import { equationValue as equationValueEn } from '@/registry/examples/values/equation-value';
-import { excalidrawValue as excalidrawValueEn } from '@/registry/examples/values/excalidraw-value';
 import {
   exitBreakValue as exitBreakValueEn,
   trailingBlockValue as trailingBlockValueEn,
@@ -101,7 +99,6 @@ const i18n = {
     editableVoids: editableVoidsValueCn,
     emoji: emojiValueCn,
     equation: equationValueCn,
-    excalidraw: excalidrawValueCn,
     lint: lintValueCn,
     exitBreak: exitBreakValueCn,
     floatingToolbar: floatingToolbarValueCn,
@@ -142,7 +139,6 @@ const i18n = {
     editableVoids: editableVoidsValueEn,
     emoji: emojiValueEn,
     equation: equationValueEn,
-    excalidraw: excalidrawValueEn,
     lint: lintValueEn,
     exitBreak: exitBreakValueEn,
     floatingToolbar: floatingToolbarValueEn,

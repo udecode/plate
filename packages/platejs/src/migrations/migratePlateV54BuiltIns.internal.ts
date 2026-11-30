@@ -1,4 +1,3 @@
-import { BaseExcalidrawPlugin } from '../excalidraw';
 import {
   BaseBlockquotePlugin,
   BaseHeadingPlugin,
@@ -9,6 +8,15 @@ import {
   BaseLineHeightPlugin,
   BaseTextAlignPlugin,
 } from '../features/basic-styles';
+import {
+  BaseBoardArrowPlugin,
+  BaseBoardFramePlugin,
+  BaseBoardGeoPlugin,
+  BaseBoardImagePlugin,
+  BaseBoardPlugin,
+  BaseBoardStrokePlugin,
+  BaseBoardTextPlugin,
+} from '../features/board';
 import { BaseCalloutPlugin } from '../features/callout';
 import { BaseCodeBlockPlugin } from '../features/code-block';
 import {
@@ -47,7 +55,12 @@ import type { DocumentMigrationTarget } from './documentMigrations';
 import { getMigrationBinding } from './documentMigrationTarget.internal';
 import type { V53ElementOwner } from './v53-manifest.internal';
 
-type V53OwnerWithoutPlugin = 'aiChat' | 'codeLine' | 'tag' | 'toggle';
+type V53OwnerWithoutPlugin =
+  | 'aiChat'
+  | 'codeLine'
+  | 'excalidraw'
+  | 'tag'
+  | 'toggle';
 
 const V53_OWNER_PLUGINS: {
   readonly [TOwner in V53ElementOwner]: TOwner extends V53OwnerWithoutPlugin
@@ -64,7 +77,7 @@ const V53_OWNER_PLUGINS: {
   columnGroup: BaseColumnGroupPlugin,
   date: BaseDatePlugin,
   equation: BaseEquationPlugin,
-  excalidraw: BaseExcalidrawPlugin,
+  excalidraw: null,
   file: BaseFilePlugin,
   footnote: BaseFootnotePlugin,
   footnoteDefinition: BaseFootnoteDefinitionPlugin,
@@ -111,6 +124,15 @@ export const resolveV54BuiltIns = (target: DocumentMigrationTarget) => {
     );
 
   return {
+    board: {
+      arrow: typeOf(BaseBoardArrowPlugin),
+      board: typeOf(BaseBoardPlugin),
+      frame: typeOf(BaseBoardFramePlugin),
+      geo: typeOf(BaseBoardGeoPlugin),
+      image: typeOf(BaseBoardImagePlugin),
+      stroke: typeOf(BaseBoardStrokePlugin),
+      text: typeOf(BaseBoardTextPlugin),
+    },
     declared: {
       indent: propertyIdsOf(BaseIndentPlugin),
       lineHeight: propertyIdsOf(BaseLineHeightPlugin),

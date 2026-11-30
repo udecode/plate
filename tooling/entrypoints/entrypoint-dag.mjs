@@ -339,17 +339,6 @@ export const entrypointDags = {
       'docx-html': client(
         privateDirectory('docx/html', ['core', 'docx-internal'])
       ),
-      excalidraw: headless(directory('excalidraw', ['core'])),
-      'excalidraw/react': client(
-        directory(
-          'excalidraw/react',
-          ['core', 'excalidraw', 'react-core'],
-          [],
-          {
-            peerDependencies: ['@excalidraw/excalidraw', 'react', 'react-dom'],
-          }
-        )
-      ),
       history: headless(directory('history', [], ['plitejs/history'])),
       html: client(
         directory('html', ['core'], [], {
@@ -377,13 +366,13 @@ export const entrypointDags = {
       migrations: headless(
         directory('migrations', [
           'authored',
+          'board',
           'callout',
           'column',
           'core',
           'date',
           'details',
           'dom',
-          'excalidraw',
           'footnote',
           'history',
           'math',
@@ -520,8 +509,6 @@ export const entrypointDags = {
         'docx/paste',
         'docx-html',
         'docx-internal',
-        'excalidraw',
-        'excalidraw/react',
         'html',
         'html/server',
         'markdown',

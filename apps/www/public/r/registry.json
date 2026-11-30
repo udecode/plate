@@ -2555,35 +2555,6 @@
       "type": "registry:component"
     },
     {
-      "name": "excalidraw",
-      "title": "Excalidraw",
-      "description": "A drawing component powered by Excalidraw.",
-      "dependencies": [
-        "platejs",
-        "@excalidraw/excalidraw@^0.18.1",
-        "cn",
-        "diff-match-patch-ts@^0.6.0"
-      ],
-      "files": [
-        {
-          "path": "src/registry/components/editor/excalidraw.tsx",
-          "type": "registry:component",
-          "target": "@components/editor/excalidraw.tsx"
-        }
-      ],
-      "meta": {
-        "docs": [
-          {
-            "route": "/docs/excalidraw"
-          }
-        ],
-        "examples": [
-          "excalidraw-demo"
-        ]
-      },
-      "type": "registry:component"
-    },
-    {
       "name": "font-static",
       "dependencies": [
         "platejs",

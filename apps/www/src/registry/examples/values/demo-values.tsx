@@ -25,7 +25,6 @@ import { dndValue } from './dnd-value';
 import { editableVoidsValue } from './editable-voids-value';
 import { emojiValue } from './emoji-value';
 import { equationValue } from './equation-value';
-import { excalidrawValue } from './excalidraw-value';
 import { exitBreakValue } from './exit-break-value';
 import { findValue } from './find-value';
 import { floatingToolbarValue } from './floating-toolbar-value';
@@ -77,7 +76,6 @@ const values = {
   // upload: uploadValue,
   equation: equationValue,
   // equation: equationValue,
-  excalidraw: excalidrawValue,
   'exit-break': exitBreakValue,
   find: findValue,
   'floating-toolbar': floatingToolbarValue,

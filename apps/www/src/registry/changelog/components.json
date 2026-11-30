@@ -96,6 +96,7 @@
     "insert-toolbar-button": [
       "2026-11-30-callout-container-and-details-reveal",
       "2026-11-30-media-embeds-url-dialog-alt-text",
+      "2026-11-30-replace-excalidraw-with-board",
       "2026-11-29-editor-can-menus-and-shortcut-labels",
       "2026-11-29-table-ux-controls",
       "2026-11-28-column-resize-unwrap-and-entrypoint",
@@ -734,6 +735,7 @@
     ],
     "slash": [
       "2026-11-30-media-embeds-url-dialog-alt-text",
+      "2026-11-30-replace-excalidraw-with-board",
       "2026-11-30-slash-divider-code-veto-shortcuts",
       "2026-11-29-editor-can-menus-and-shortcut-labels",
       "2026-11-29-table-ux-controls",
@@ -852,6 +854,29 @@
     "prompt-editor-demo": [
       "2026-11-30-prompt-editor-codec-and-ergonomics",
       "2026-11-21-prompt-editor"
+    ],
+    "indent": [
+      "2026-11-30-replace-excalidraw-with-board",
+      "2026-10-16-code-block-diagrams",
+      "2026-10-14-details-block-conversion",
+      "2026-08-17-flat-editor-registry"
+    ],
+    "indent-static": [
+      "2026-11-30-replace-excalidraw-with-board",
+      "2026-10-16-code-block-diagrams",
+      "2026-10-14-details-block-conversion",
+      "2026-10-09-export-static-presentation",
+      "2026-08-17-flat-editor-registry"
+    ],
+    "playground-demo": [
+      "2026-11-30-replace-excalidraw-with-board",
+      "2026-11-17-ai-comment-author",
+      "2026-10-07-editor-user",
+      "2026-09-18-default-playground-editing",
+      "2026-09-10-playground-comments",
+      "2026-09-07-playground-details",
+      "2026-08-14-author-editor-runtime",
+      "2026-07-23-explicit-editor-kit-composition"
     ],
     "slash-command-items-demo": [
       "2026-11-30-slash-divider-code-veto-shortcuts",
@@ -1911,15 +1936,6 @@
       "2026-09-03-fix-comment-anchor-history",
       "2026-09-02-comments-ownership"
     ],
-    "playground-demo": [
-      "2026-11-17-ai-comment-author",
-      "2026-10-07-editor-user",
-      "2026-09-18-default-playground-editing",
-      "2026-09-10-playground-comments",
-      "2026-09-07-playground-details",
-      "2026-08-14-author-editor-runtime",
-      "2026-07-23-explicit-editor-kit-composition"
-    ],
     "editor-static": [
       "2026-11-17-cn-package",
       "2026-10-13-editor-width-padding",
@@ -2088,17 +2104,6 @@
       "2026-10-18-layout-style-values",
       "2026-08-17-flat-editor-registry",
       "2026-08-12-fix-font-size-selection-highlight"
-    ],
-    "indent": [
-      "2026-10-16-code-block-diagrams",
-      "2026-10-14-details-block-conversion",
-      "2026-08-17-flat-editor-registry"
-    ],
-    "indent-static": [
-      "2026-10-16-code-block-diagrams",
-      "2026-10-14-details-block-conversion",
-      "2026-10-09-export-static-presentation",
-      "2026-08-17-flat-editor-registry"
     ],
     "editor-plugins-static": [
       "2026-10-16-code-block-diagrams",

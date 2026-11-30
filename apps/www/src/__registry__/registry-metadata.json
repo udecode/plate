@@ -1,5 +1,5 @@
 {
-  "generation": "e19b20f3be463ecb98761d05b9c26493b0cecce64dbd4633b21359fa9c3776d1",
+  "generation": "e5d9675e19d5b1132035d43729b283daab67dc3a8f2c435e830ad7bfd52bbdef",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -2593,35 +2593,6 @@
           ],
           "name": "footnote-static",
           "type": "registry:component"
-        },
-        {
-          "dependencies": [
-            "platejs",
-            "@excalidraw/excalidraw@^0.18.1",
-            "cn",
-            "diff-match-patch-ts@^0.6.0"
-          ],
-          "files": [
-            {
-              "path": "components/editor/excalidraw.tsx",
-              "type": "registry:component",
-              "target": "@components/editor/excalidraw.tsx"
-            }
-          ],
-          "name": "excalidraw",
-          "type": "registry:component",
-          "description": "A drawing component powered by Excalidraw.",
-          "title": "Excalidraw",
-          "meta": {
-            "docs": [
-              {
-                "route": "/docs/excalidraw"
-              }
-            ],
-            "examples": [
-              "excalidraw-demo"
-            ]
-          }
         },
         {
           "dependencies": [
@@ -6218,40 +6189,6 @@
           }
         },
         {
-          "dependencies": [
-            "@platejs/test"
-          ],
-          "description": "A drawing component powered by Excalidraw.",
-          "files": [
-            {
-              "path": "examples/excalidraw-demo.tsx",
-              "type": "registry:example"
-            },
-            {
-              "path": "examples/values/excalidraw-value.tsx",
-              "type": "registry:example"
-            }
-          ],
-          "meta": {
-            "docs": [
-              {
-                "route": "/docs/excalidraw",
-                "title": "Excalidraw"
-              }
-            ],
-            "registry": false
-          },
-          "name": "excalidraw-demo",
-          "registryDependencies": [
-            "@plate/excalidraw",
-            "@plate/editor",
-            "@plate/ai",
-            "@plate/dnd"
-          ],
-          "title": "Excalidraw",
-          "type": "registry:example"
-        },
-        {
           "description": "A whiteboard with a note, a shape, an arrow, a frame and a pen line, and a second board to paste into.",
           "files": [
             {
@@ -8179,6 +8116,7 @@
           ],
           "name": "playground-demo",
           "registryDependencies": [
+            "@plate/board",
             "@plate/code-block-diagram",
             "@plate/code-block-diagram-mermaid",
             "@plate/code-block-diagram-graphviz",
@@ -8187,7 +8125,6 @@
             "@plate/discussion",
             "@plate/editor",
             "@plate/editor-plugins",
-            "@plate/excalidraw",
             "@plate/upload-browser",
             "@plate/ai",
             "@plate/dnd"
@@ -8206,6 +8143,7 @@
           ],
           "name": "demo",
           "registryDependencies": [
+            "@plate/board",
             "@plate/code-block-diagram",
             "@plate/code-block-diagram-mermaid",
             "@plate/code-block-diagram-graphviz",
@@ -8214,7 +8152,6 @@
             "@plate/discussion",
             "@plate/editor",
             "@plate/editor-plugins",
-            "@plate/excalidraw",
             "@plate/upload-browser",
             "@plate/ai",
             "@plate/dnd"
@@ -10993,35 +10930,6 @@
         {
           "dependencies": [
             "platejs",
-            "@excalidraw/excalidraw@^0.18.1",
-            "cn",
-            "diff-match-patch-ts@^0.6.0"
-          ],
-          "files": [
-            {
-              "path": "components/editor/excalidraw.tsx",
-              "type": "registry:component",
-              "target": "@components/editor/excalidraw.tsx"
-            }
-          ],
-          "name": "excalidraw",
-          "type": "registry:component",
-          "description": "A drawing component powered by Excalidraw.",
-          "title": "Excalidraw",
-          "meta": {
-            "docs": [
-              {
-                "route": "/docs/excalidraw"
-              }
-            ],
-            "examples": [
-              "excalidraw-demo"
-            ]
-          }
-        },
-        {
-          "dependencies": [
-            "platejs",
             "diff-match-patch-ts@^0.6.0"
           ],
           "files": [
@@ -14614,40 +14522,6 @@
           }
         },
         {
-          "dependencies": [
-            "@platejs/test"
-          ],
-          "description": "A drawing component powered by Excalidraw.",
-          "files": [
-            {
-              "path": "examples/excalidraw-demo.tsx",
-              "type": "registry:example"
-            },
-            {
-              "path": "examples/values/excalidraw-value.tsx",
-              "type": "registry:example"
-            }
-          ],
-          "meta": {
-            "docs": [
-              {
-                "route": "/docs/excalidraw",
-                "title": "Excalidraw"
-              }
-            ],
-            "registry": false
-          },
-          "name": "excalidraw-demo",
-          "registryDependencies": [
-            "@plate/excalidraw",
-            "@plate/editor",
-            "@plate/ai",
-            "@plate/dnd"
-          ],
-          "title": "Excalidraw",
-          "type": "registry:example"
-        },
-        {
           "description": "A whiteboard with a note, a shape, an arrow, a frame and a pen line, and a second board to paste into.",
           "files": [
             {
@@ -16575,6 +16449,7 @@
           ],
           "name": "playground-demo",
           "registryDependencies": [
+            "@plate/board",
             "@plate/code-block-diagram",
             "@plate/code-block-diagram-mermaid",
             "@plate/code-block-diagram-graphviz",
@@ -16583,7 +16458,6 @@
             "@plate/discussion",
             "@plate/editor",
             "@plate/editor-plugins",
-            "@plate/excalidraw",
             "@plate/upload-browser",
             "@plate/ai",
             "@plate/dnd"
@@ -16602,6 +16476,7 @@
           ],
           "name": "demo",
           "registryDependencies": [
+            "@plate/board",
             "@plate/code-block-diagram",
             "@plate/code-block-diagram-mermaid",
             "@plate/code-block-diagram-graphviz",
@@ -16610,7 +16485,6 @@
             "@plate/discussion",
             "@plate/editor",
             "@plate/editor-plugins",
-            "@plate/excalidraw",
             "@plate/upload-browser",
             "@plate/ai",
             "@plate/dnd"

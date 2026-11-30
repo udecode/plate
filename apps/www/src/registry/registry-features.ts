@@ -113,23 +113,6 @@ export const registryStaticFeatures: Registry['items'] = [
     dependencies: ['platejs'],
     files: [
       {
-        path: 'components/editor/excalidraw.tsx',
-        type: 'registry:component',
-      },
-    ],
-    name: 'excalidraw',
-    type: 'registry:component',
-    description: 'A drawing component powered by Excalidraw.',
-    title: 'Excalidraw',
-    meta: {
-      docs: [{ route: '/docs/excalidraw' }],
-      examples: ['excalidraw-demo'],
-    },
-  },
-  {
-    dependencies: ['platejs'],
-    files: [
-      {
         path: 'components/editor/font-static.tsx',
         type: 'registry:component',
       },
