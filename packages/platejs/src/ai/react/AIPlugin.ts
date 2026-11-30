@@ -22,6 +22,15 @@ import {
   createAIDraftSession,
 } from '../lib/aiDraftSession';
 
+export type {
+  AIDraftActionResult,
+  AIDraftCommentMatch,
+  AIDraftMode,
+  AIDraftSnapshot,
+  AIDraftTableCellRecord,
+  AIPluginStatus,
+} from '../lib/aiDraftSession';
+
 /** Reactive store fields owned by `AIPlugin` for inline AI UI state. */
 export type AIPluginState = {
   anchorKey: NodeKey | null;
@@ -89,8 +98,8 @@ const resolveAnchorKey = (targetEditor: Editor): NodeKey | null => {
 
 /**
  * React plugin holding the inline AI menu and streaming draft session store.
- * Delegates draft parsing, detached previews, minimal-diff suggestions, and
- * comment range resolution to `createAIDraftSession`.
+ * Manages draft parsing, detached previews, minimal-diff suggestions, and
+ * comment range resolution.
  */
 export const AIPlugin = definePlugin(PLUGINS.ai, {
   initialState,

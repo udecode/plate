@@ -1,0 +1,94 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-11-30-agent-chat-webmcp-and-ai-menu",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-11-30-agent-chat-webmcp-and-ai-menu.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-11-30",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Make AgentChat memory-only by default, add Clear chat and active-selection chip, and fix AIMenu Enter handling",
+  "targets": [
+    {
+      "name": "agent-chat",
+      "files": ["apps/www/src/registry/components/editor/agent-chat.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "webmcp",
+      "files": ["apps/www/src/registry/components/editor/webmcp.ts"],
+      "definitionFiles": ["apps/www/src/registry/registry-components.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "ai-menu",
+      "files": ["apps/www/src/registry/components/editor/ai-menu.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "use-chat",
+      "files": ["apps/www/src/registry/components/editor/use-chat.ts"],
+      "definitionFiles": ["apps/www/src/registry/registry-components.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "settings-dialog",
+      "files": ["apps/www/src/registry/components/editor/settings-dialog.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-components.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "copilot-api",
+      "files": ["apps/www/src/registry/app/api/ai/copilot/route.ts"],
+      "definitionFiles": ["apps/www/src/registry/registry-components.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "ai-demo",
+      "files": [
+        "apps/www/src/registry/examples/ai-demo.tsx",
+        "apps/www/src/registry/examples/values/ai-value.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-11-30-agent-chat-make-agentchat-memory-by-70fcbc69",
+      "kind": "fix",
+      "summary": "Make AgentChat memory-only by default, add Clear chat and active-selection chip, and fix AIMenu Enter handling",
+      "details": [],
+      "migrationNotes": [],
+      "targets": [
+        "agent-chat",
+        "webmcp",
+        "ai-menu",
+        "use-chat",
+        "settings-dialog",
+        "copilot-api",
+        "ai-demo"
+      ],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-11-30",
+          "entry": "2026-11-30-agent-chat-webmcp-and-ai-menu",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

@@ -185,6 +185,7 @@ export function useEditorAgent(options: EditorAgentOptions): EditorAgent {
 
   useIsomorphicLayoutEffect(() => {
     handle.setOptions(options);
+    handle.ensureActive();
   });
 
   React.useEffect(() => {

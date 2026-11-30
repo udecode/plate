@@ -14,7 +14,7 @@ docs:
 
 - **内联 Ask AI**（`AIKit`、`AIPlugin`、`AIMenu`、`AILoadingBar`）：生成内容时以独立草稿预览，改写选区和表格多单元格时生成最小差异建议。
 - **侧边栏 `AgentChat`**：基于 AI SDK v7 `useChat`、`PromptEditor` 的 `@` 区块引用以及编辑器工具调用标记。
-- **无头文档工具**（`getEditorTools`、`createEditorAgent`、`createAIDraftSession`）：位于 `platejs/ai`，不依赖任何 AI SDK 或 React。
+- **无头文档工具**（`getEditorTools`、`createEditorAgent`、`createSyncServerAgent`）：位于 `platejs/ai`，不依赖任何 AI SDK 或 React。
 - **WebMCP 注册**（`registerEditorTools`、`useWebMCP`）：向浏览器 Agent 和应用内 MCP 客户端暴露多编辑器复用工具目录。
 - **安全边界**：包含递归可见性过滤（`filter`）、锁定区块 `<Locked ref="lN" />` 占位符，以及默认拒绝的远程媒体拦截（`allowRemoteMediaUrl`、`InertRemoteMediaPlugin`）。
 
@@ -258,7 +258,7 @@ export async function POST(req: NextRequest) {
 
 - `use-chat.ts`：在客户端序列化可见选区，调用 `AIPlugin.api.start(...)`，驱动 AI SDK v7 `useChat`，并将文本增量、表格单元格帧（`data-table`）和评论（`data-comment`）写入编辑器。
 - `ai-menu.tsx`：提供 `AIMenu`、`AIChatEditor`（通过带 `InertRemoteMediaPlugin` 的 `EditorStatic` 渲染）和 `AILoadingBar`。
-- `webmcp.ts`：提供 `createMemoryModelContext` 和 `useWebMCPTools`，同时注册到浏览器 `modelContext` 和内存上下文，并通过 `@ai-sdk/mcp` 的 `Experimental_WebMCPTransport` 供应用内 Agent 调用。
+- `webmcp.ts`：提供 `createMemoryModelContext` 和 `useWebMCPTools`。默认情况下，`useWebMCPTools` 和 `<AgentChat />` 仅注册到私有内存上下文，通过 `@ai-sdk/mcp` 的 `Experimental_WebMCPTransport` 供应用内 Agent 调用；如需向外部浏览器 Agent 开放，请显式传入 `browser: { allow }`（或在 `<AgentChat />` 上传入 `browserWebMCP={{ allow }}`）以指定独立的权限策略。
 
 <ComponentSource name="use-chat" />
 
@@ -274,17 +274,19 @@ export async function POST(req: NextRequest) {
 
 ### 默认工具目录
 
-`getEditorTools({ prefix?, comments?, debug? })` 返回 JSON Schema 工具定义，默认前缀为 `'editor'`：
+`getEditorTools({ prefix?, comments?, debug?, ink? })` 返回 JSON Schema 工具定义，默认前缀为 `'editor'`：
 
 | 工具名 | 是否写入 | 启用条件 | 用途 |
 | --- | --- | --- | --- |
 | `editor_read` | 否 | 始终包含 | 分页以 Markdown 读取可见区块及其 ID 和版本号，通过 `outline: true` 扫描标题大纲，或通过 `includeSelection: true` 读取过滤后的选区。 |
 | `editor_find` | 否 | 始终包含 | 在可见文本中搜索，返回匹配的 `blockId`、`revision` 和摘要。 |
 | `editor_suggest_edit` | 是 | 始终包含 | 按 `expectedRevision` 校验后，在单个或多个区块/表格单元格（`edits`）上提交原子建议；普通区块支持 `mode`（`'replace'`、`'insert_before'`、`'insert_after'`、`'delete'`），表格单元格仅支持替换。 |
-| `editor_list_suggestions` | 否 | 始终包含 | 列出待处理建议的 `changeId`、`authorId`、`revision` 与摘要。 |
+| `editor_list_suggestions` | 否 | 始终包含 | 分页列出待处理建议的 `changeId`、`authorId`、`revision`、`nextCursor` 与摘要。 |
 | `editor_withdraw_suggestion` | 是 | 始终包含 | 按 `expectedRevision` 校验后撤回该 Agent 自己的待处理建议。 |
-| `editor_list_comments` | 否 | `comments: true` | 列出可见评论线程、带长度上限的纯文本 `messages`、作者、`changeId` 与解决状态。 |
+| `editor_list_comments` | 否 | `comments: true` | 分页列出可见评论线程、带长度上限的纯文本 `messages`、作者、`changeId`、`nextCursor` 与解决状态。 |
 | `editor_comment` | 是 | `comments: true` | 在可见 `blockId` 或 `changeId` 上创建锚定评论线程，或回复未解决的 `threadId`。 |
+| `editor_read_ink` | 否 | `ink: true` | 在挂载 `InkPlugin` 时读取手写墨迹段落及其渲染的 `inkAlone` / `inkOnText` PNG 图像。 |
+| `editor_set_ink_digitized` | 是 | `ink: true` | 在提交文本建议或评论后将已处理的墨迹笔画标记为已数字化。 |
 | `editor_debug_inspect` | 否 | `debug: true` | 检查过滤后的编辑器结构、版本号与选区。 |
 
 每个工具都附带可读 `title`，将文档内容标为不可信数据、设置 `annotations.untrustedContentHint: true`，且写入工具保持 `idempotent: false`。
@@ -639,7 +641,7 @@ export const handler = withMcpAuth(baseHandler, verifyAuthToken);
 
 ## 流式传输
 
-`AIPlugin` 将流式解析和落地委托给 `createAIDraftSession`：
+`AIPlugin` 负责管理内联草稿的流式解析与落地：
 
 - **独立草稿模式（`mode: 'detached'`）：** 用于 `generate` 请求，以及未安装 `AuthoredPlugin` 时的 `edit` 请求。`push(delta)` 和 `set(markdown)` 驱动编辑器的 Markdown 流并更新 `draftNodes`。`AIChatEditor` 在带有 `InertRemoteMediaPlugin` 的静态预览中渲染这些节点，不修改文档和撤销历史。调用 `apply({ mode: 'replace' | 'insert-below' })` 可在单个历史批次中提交草稿，调用 `discard()` 或 `hide()` 可丢弃草稿。
 - **建议模式（`mode: 'suggestion'`）：** 在安装了 `AuthoredPlugin` 时用于 `edit` 和多单元格 `table` 请求。`finish()` 或 `stop()` 会通过受限的 `propose-only` 视图以 `authorId` 落地单条最小差异建议（`changeId`）。调用 `accept()` 或 `reject()` 可裁决该建议。
@@ -656,7 +658,7 @@ export const handler = withMcpAuth(baseHandler, verifyAuthToken);
 
 ### `AIPlugin`
 
-来自 `platejs/ai/react` 的 React 插件，保存内联 AI 菜单的打开状态以及当前 `createAIDraftSession` 的快照。
+来自 `platejs/ai/react` 的 React 插件，保存内联 AI 菜单的打开状态以及当前流式草稿快照。
 
 <API name="AIPlugin">
   <APIOptions>
@@ -677,7 +679,7 @@ export const handler = withMcpAuth(baseHandler, verifyAuthToken);
 | --- | --- |
 | `ai.api.show()` | 在可写视图中打开菜单并记录 `anchorKey`，返回 `boolean`。 |
 | `ai.api.hide()` | 关闭菜单、丢弃未接受的草稿或建议并重置状态。 |
-| `ai.api.start(options)` | 在当前调用的根上启动新的 `createAIDraftSession`，并同步将 `status` 设为 `'streaming'`。 |
+| `ai.api.start(options)` | 在当前调用的根上启动新的草稿会话，并同步将 `status` 设为 `'streaming'`。 |
 | `ai.api.push(delta)` / `ai.api.set(markdown)` | 向活动会话追加 Markdown 增量或替换累计 Markdown。 |
 | `ai.api.pushTableCell(record)` | 按会话 `tableCells` 白名单应用单条 `{ ref, markdown }` 单元格更新。 |
 | `ai.api.finish()` / `ai.api.stop()` | 结束或中止流式传输，若保留了输出则进入 `'reviewing'` 状态。 |
@@ -694,7 +696,7 @@ export const handler = withMcpAuth(baseHandler, verifyAuthToken);
 
 <API name="useEditorAgent">
 <APIParameters>
-  <APIItem name="options" type="EditorAgentOptions">包含 `authorId`、可见性 `filter`、授权回调 `allow`、`allowRemoteMediaUrl`、`comments`、`debug`、`editorId`、`idempotencyStore` 与 `prefix`。</APIItem>
+  <APIItem name="options" type="EditorAgentOptions">包含 `authorId`、可见性 `filter`、授权回调 `allow`、`allowRemoteMediaUrl`、`comments`、`debug`、`editorId`、`idempotencyStore`、`ink` 与 `prefix`。</APIItem>
 </APIParameters>
 <APIReturns type="EditorAgent">冻结的 Agent 句柄，包含 `execute`、`tools`、`dispose` 及目录元数据。</APIReturns>
 </API>
@@ -714,22 +716,10 @@ export const handler = withMcpAuth(baseHandler, verifyAuthToken);
 
 来自 `platejs/ai` 的无头导出：
 
-- `getEditorTools(options?: GetEditorToolsOptions): readonly EditorToolDefinition[]` 构建 JSON Schema 工具目录（`prefix` 默认为 `'editor'`，`comments` 与 `debug` 默认为 `false`）。
+- `getEditorTools(options?: GetEditorToolsOptions): readonly EditorToolDefinition[]` 构建 JSON Schema 工具目录（`prefix` 默认为 `'editor'`，`comments`、`debug` 与 `ink` 默认为 `false`）。
 - `createEditorAgent(editor, options: EditorAgentOptions): EditorAgent` 串行执行这些工具，要求显式提供 `authorId` 与 `filter`。
 - `createSyncServerAgent(server, options: SyncServerAgentOptions): EditorAgent` 通过权威同步服务端的 `server.run` 在固定 `{ access: 'suggest', actor: authorId, decide: false }` 授权下执行文档工具（`comments` 固定为 `false`）。
 - `registerEditorTools(agent, options: RegisterEditorToolsOptions): () => void` 将 Agent 注册到 `document.modelContext`、`navigator.modelContext` 或显式传入的 `modelContext`（SSR 下为空操作），并返回幂等的注销函数。
-
-### `createAIDraftSession`
-
-来自 `platejs/ai` 的无头导出，用于在无 React 环境下驱动独立草稿、最小差异建议、表格单元格替换以及评论引用匹配。
-
-<API name="createAIDraftSession">
-<APIParameters>
-  <APIItem name="editor" type="Editor">目标编辑器视图（会话会固定调用时的根与选区）。</APIItem>
-  <APIItem name="options" type="AIDraftSessionOptions">必填 `authorId`、`filter` 和 `mode`（`'detached' | 'suggestion'`）；可选 `allowRemoteMediaUrl`、`lockedBlocks` 与 `tableCells`。</APIItem>
-</APIParameters>
-<APIReturns type="AIDraftSession">包含 `push`、`set`、`pushTableCell`、`finish`、`stop`、`apply`、`accept`、`reject`、`discard`、`findCommentRange`、`getSnapshot`、`subscribe` 与 `dispose` 的会话对象。</APIReturns>
-</API>
 
 ### 锁定上下文辅助函数
 

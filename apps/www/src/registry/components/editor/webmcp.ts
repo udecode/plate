@@ -152,21 +152,60 @@ export const createMemoryModelContext = (
   };
 };
 
+const denyAllBrowserTools: UseWebMCPOptions['allow'] = () => false;
+
+/** Options for mounting in-memory and opt-in browser WebMCP registrations. */
+export type UseWebMCPToolsOptions = Readonly<{
+  allow: UseWebMCPOptions['allow'];
+  browser?:
+    | false
+    | Readonly<{
+        allow: UseWebMCPOptions['allow'];
+        enabled?: boolean;
+        exposedTo?: UseWebMCPOptions['exposedTo'];
+        onError?: UseWebMCPOptions['onError'];
+      }>;
+  enabled?: boolean;
+  onError?: UseWebMCPOptions['onError'];
+}>;
+
 /**
- * Registers `agent`'s tools on the browser's WebMCP model context, for
- * external browser agents, and on an in-memory one, for the in-app chat.
- * `getClient` opens one MCP client over the in-memory context and closes it
- * on unmount.
+ * Registers `agent`'s tools on an in-memory WebMCP context for in-app chat,
+ * and registers on the browser's `modelContext` only when `browser` is
+ * explicitly provided with its own `allow` policy. `getClient` opens one MCP
+ * client over the in-memory context and closes it on unmount.
  */
 export function useWebMCPTools(
   agent: EditorAgent | null | undefined,
-  options: Omit<UseWebMCPOptions, 'modelContext'>
+  options: UseWebMCPToolsOptions
 ) {
   const [memory] = React.useState(() => createMemoryModelContext());
   const clientRef = React.useRef<Promise<MCPClient> | null>(null);
+  const { allow, browser = false, enabled, onError } = options;
+  const browserOptions = browser || undefined;
+  const browserEnabled =
+    Boolean(browserOptions) &&
+    (enabled ?? true) &&
+    (browserOptions?.enabled ?? true);
 
-  useWebMCP(agent, { ...options, modelContext: memory });
-  useWebMCP(agent, options);
+  useWebMCP(agent, {
+    allow,
+    ...(enabled !== undefined ? { enabled } : {}),
+    modelContext: memory,
+    ...(onError !== undefined ? { onError } : {}),
+  });
+  useWebMCP(agent, {
+    allow: browserOptions?.allow ?? denyAllBrowserTools,
+    enabled: browserEnabled,
+    ...(browserOptions?.exposedTo !== undefined
+      ? { exposedTo: browserOptions.exposedTo }
+      : {}),
+    ...(browserOptions?.onError !== undefined
+      ? { onError: browserOptions.onError }
+      : onError !== undefined
+        ? { onError }
+        : {}),
+  });
 
   React.useEffect(
     () => () => {

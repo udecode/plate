@@ -13,13 +13,20 @@ import { cn } from 'cn';
 import {
   ArrowUpIcon,
   CheckIcon,
-  TriangleAlertIcon,
+  FileTextIcon,
   Loader2Icon,
+  RotateCcwIcon,
   SparklesIcon,
   SquareIcon,
+  TriangleAlertIcon,
   XIcon,
 } from 'lucide-react';
-import { type EditorDocumentValue, ElementApi, NodeApi } from 'platejs';
+import {
+  type EditorDocumentValue,
+  ElementApi,
+  NodeApi,
+  RangeApi,
+} from 'platejs';
 import { useEditorAgent } from 'platejs/ai/react';
 import { AuthoredPlugin } from 'platejs/authored';
 import { MarkdownPlugin } from 'platejs/markdown';
@@ -58,7 +65,10 @@ import { BaseEditorKit } from '@/registry/components/editor/plugins-static';
 import { PromptEditor } from '@/registry/components/editor/prompt-editor';
 import { parsePromptMessage } from '@/registry/components/editor/prompt-message';
 import { aiUser } from '@/registry/components/editor/use-chat';
-import { useWebMCPTools } from '@/registry/components/editor/webmcp';
+import {
+  type UseWebMCPToolsOptions,
+  useWebMCPTools,
+} from '@/registry/components/editor/webmcp';
 
 import { EditorStatic } from './editor-static';
 
@@ -103,8 +113,8 @@ const formatBlockDescription = (
   return `${kind} · #${index + 1}`;
 };
 
-// Every edit lands as a suggestion the person reviews, so the in-app agent
-// may call every tool. Narrow this to gate tools for outside browser agents.
+// Every edit lands as a suggestion the person reviews, so the in-app chat
+// allows every tool on its private in-memory context.
 const allowEditorTool = () => true;
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -404,17 +414,21 @@ export type AgentChatInkRequest = Readonly<{
  * editor's `EditorRoot`.
  */
 export function AgentChat({
+  browserWebMCP = false,
   className,
   editorId,
   onClose,
   onInkRequestHandled,
   pendingInkRequest,
+  prefix,
 }: {
+  browserWebMCP?: UseWebMCPToolsOptions['browser'];
   className?: string;
   editorId?: string;
   onClose?: () => void;
   onInkRequestHandled?: (id: number) => void;
   pendingInkRequest?: AgentChatInkRequest | null;
+  prefix?: string;
 }) {
   const agent = useEditorAgent({
     authorId: aiUser.id,
@@ -423,8 +437,12 @@ export function AgentChat({
     ...(editorId === undefined ? {} : { editorId }),
     filter: aiVisibilityFilter,
     ink: true,
+    ...(prefix === undefined ? {} : { prefix }),
   });
-  const { getClient } = useWebMCPTools(agent, { allow: allowEditorTool });
+  const { getClient } = useWebMCPTools(agent, {
+    allow: allowEditorTool,
+    browser: browserWebMCP,
+  });
   const [input, setInput] = React.useState('');
   const [inkNotice, setInkNotice] = React.useState<string | null>(null);
   const handledInkRequestIdRef = React.useRef<number | null>(null);
@@ -588,8 +606,80 @@ export function AgentChat({
         ),
     }
   );
+  const activeSelection = useEditorSelector(
+    (editor) => {
+      const selection = editor.read.selection();
+
+      if (!selection || RangeApi.isCollapsed(selection)) return null;
+
+      const root = editor.read.view.root();
+      const [start, end] = RangeApi.edges(selection);
+      const startIndex = start.path[0];
+      const endIndex = end.path[0];
+
+      if (startIndex === undefined || endIndex === undefined) return null;
+
+      const children = editor.read.children();
+      const blockIds: string[] = [];
+      const textParts: string[] = [];
+
+      for (let index = startIndex; index <= endIndex; index += 1) {
+        const node = children[index];
+
+        if (
+          !node ||
+          !ElementApi.isElement(node) ||
+          !isAIVisiblePath(editor, [index])
+        ) {
+          continue;
+        }
+
+        const pruned = pruneAIHidden(node, [index], root);
+
+        if (!pruned) continue;
+
+        if (typeof node.id === 'string' && node.id.length > 0) {
+          blockIds.push(node.id);
+        }
+
+        const text = NodeApi.string(pruned).replace(/\s+/g, ' ').trim();
+
+        if (text) textParts.push(text);
+      }
+
+      const preview = textParts.join(' ').slice(0, 48);
+
+      if (!preview && blockIds.length === 0) return null;
+
+      return {
+        blockCount: Math.max(blockIds.length, textParts.length > 0 ? 1 : 0),
+        firstBlockId: blockIds[0] ?? null,
+        preview:
+          preview ||
+          `${blockIds.length} selected block${blockIds.length === 1 ? '' : 's'}`,
+      };
+    },
+    {
+      equalityFn: (left, right) =>
+        left?.firstBlockId === right?.firstBlockId &&
+        left?.blockCount === right?.blockCount &&
+        left?.preview === right?.preview,
+    }
+  );
   const busy = chat.status === 'submitted' || chat.status === 'streaming';
   const canSend = input.trim().length > 0 && !busy;
+  const canClear =
+    chat.messages.length > 0 || Boolean(chat.error) || Boolean(inkNotice);
+
+  const clearChat = () => {
+    stoppedRef.current = true;
+    toolAbortRef.current?.abort();
+    void chat.stop();
+    chat.setMessages([]);
+    chat.clearError();
+    setInkNotice(null);
+    setInput('');
+  };
 
   const sendInkRequest = React.useEffectEvent(
     async (request: AgentChatInkRequest, isCancelled: () => boolean) => {
@@ -774,6 +864,18 @@ export function AgentChat({
       <header className="flex items-center gap-2 border-b px-3 py-2">
         <SparklesIcon className="size-4 text-muted-foreground" aria-hidden />
         <h2 className="grow text-sm font-medium">Document agent</h2>
+        {canClear && (
+          <Button
+            aria-label="New chat"
+            data-slot="agent-chat-clear"
+            onClick={clearChat}
+            size="icon-sm"
+            title="New chat"
+            variant="ghost"
+          >
+            <RotateCcwIcon />
+          </Button>
+        )}
         {onClose && (
           <Button
             aria-label="Close agent chat"
@@ -883,6 +985,44 @@ export function AgentChat({
           void chat.sendMessage({ text });
         }}
       >
+        {activeSelection && (
+          <div className="mb-2 flex items-center gap-1.5">
+            {activeSelection.firstBlockId ? (
+              <Button
+                className="h-6 max-w-full gap-1.5 rounded-md px-2 text-xs text-muted-foreground"
+                data-slot="agent-chat-selection"
+                onClick={() => {
+                  const id = activeSelection.firstBlockId;
+
+                  if (!id) return;
+
+                  const chip = `<mention ref="${id}">${activeSelection.preview}</mention> `;
+
+                  setInput((current) =>
+                    current.includes(`ref="${id}"`)
+                      ? current
+                      : `${chip}${current}`
+                  );
+                }}
+                size="xs"
+                title="Insert selected block reference"
+                type="button"
+                variant="secondary"
+              >
+                <FileTextIcon className="size-3 shrink-0" />
+                <span className="truncate">{activeSelection.preview}</span>
+              </Button>
+            ) : (
+              <span
+                className="inline-flex h-6 max-w-full items-center gap-1.5 rounded-md bg-secondary px-2 text-xs text-muted-foreground"
+                data-slot="agent-chat-selection"
+              >
+                <FileTextIcon className="size-3 shrink-0" />
+                <span className="truncate">{activeSelection.preview}</span>
+              </span>
+            )}
+          </div>
+        )}
         <InputGroup>
           <PromptEditor
             aria-label="Message the document agent"

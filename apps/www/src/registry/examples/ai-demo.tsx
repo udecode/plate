@@ -23,12 +23,23 @@ const AI_DEMO_USERS = {
   [aiUser.id]: aiUser,
 };
 
+const allowWebMCPDemoTool = () => true;
+const subscribeNoop = () => () => {};
+const getWebMCPDemoFlag = () =>
+  new URLSearchParams(window.location.search).get('webmcp') === '1';
+const getServerWebMCPDemoFlag = () => false;
+
 export default function AIDemo() {
   const editor = useCreateEditor({
     plugins: [...EditorKit, ...DiscussionKit],
     initialValue: aiValue,
   });
   const [chatOpen, setChatOpen] = React.useState(false);
+  const browserWebMCPEnabled = React.useSyncExternalStore(
+    subscribeNoop,
+    getWebMCPDemoFlag,
+    getServerWebMCPDemoFlag
+  );
 
   return (
     <UserDirectoryProvider initialUsers={AI_DEMO_USERS}>
@@ -41,6 +52,9 @@ export default function AIDemo() {
           </EditorFrame>
           {chatOpen ? (
             <AgentChat
+              browserWebMCP={
+                browserWebMCPEnabled ? { allow: allowWebMCPDemoTool } : false
+              }
               className="w-80 shrink-0 border-s max-md:absolute max-md:inset-y-0 max-md:end-0 max-md:z-20 max-md:shadow-lg"
               onClose={() => setChatOpen(false)}
             />

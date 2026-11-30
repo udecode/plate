@@ -35,14 +35,28 @@ const createErrorResponse = (error: unknown, aborted: boolean) => {
 };
 
 export async function POST(req: NextRequest) {
-  const {
-    apiKey: key,
-    model = 'gpt-4o-mini',
-    prompt,
-    system,
-  } = await req.json();
+  let body: Record<string, unknown>;
 
-  const apiKey = typeof key === 'string' ? key.trim() : '';
+  try {
+    const parsed: unknown = await req.json();
+
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return NextResponse.json(
+        { error: 'Invalid request body.' },
+        { status: 400 }
+      );
+    }
+
+    body = parsed as Record<string, unknown>;
+  } catch {
+    return NextResponse.json({ error: 'Invalid JSON body.' }, { status: 400 });
+  }
+
+  const rawModel = typeof body.model === 'string' ? body.model.trim() : '';
+  const model = rawModel || 'openai/gpt-4o-mini';
+  const apiKey = typeof body.apiKey === 'string' ? body.apiKey.trim() : '';
+  const prompt = typeof body.prompt === 'string' ? body.prompt : '';
+  const system = typeof body.system === 'string' ? body.system : undefined;
 
   if (!apiKey) {
     return NextResponse.json(

@@ -5,6 +5,12 @@
         "name": "AgentChat",
         "props": [
           {
+            "name": "browserWebMCP",
+            "required": false,
+            "type": "UseWebMCPToolsOptions['browser']",
+            "default": "false"
+          },
+          {
             "name": "className",
             "required": false,
             "type": "string"
@@ -28,6 +34,11 @@
             "name": "pendingInkRequest",
             "required": false,
             "type": "AgentChatInkRequest | null"
+          },
+          {
+            "name": "prefix",
+            "required": false,
+            "type": "string"
           }
         ],
         "source": "apps/www/src/registry/components/editor/agent-chat.tsx",

@@ -371,22 +371,34 @@ export const registerEditorTools = (
           }
 
           let targetEntry: RegisteredAgentEntry | undefined;
-          const requestedEditorId =
-            typeof input.editorId === 'string' && input.editorId.length > 0
-              ? input.editorId
-              : undefined;
+          let requestedEditorId: string | undefined;
+
+          if (input.editorId !== undefined) {
+            if (
+              typeof input.editorId !== 'string' ||
+              input.editorId.length === 0
+            ) {
+              return makeReceiptError(
+                'invalid',
+                'No step ran: editorId must be a non-empty string.'
+              );
+            }
+
+            requestedEditorId = input.editorId;
+          }
 
           const [sole] = activeEntries;
 
           if (activeEntries.length === 1 && sole) {
             if (
               requestedEditorId !== undefined &&
-              sole.editorId !== undefined &&
               sole.editorId !== requestedEditorId
             ) {
               return makeReceiptError(
                 'invalid',
-                `Unknown editorId "${requestedEditorId}". Active editorId: ${sole.editorId}.`
+                sole.editorId !== undefined
+                  ? `Unknown editorId "${requestedEditorId}". Active editorId: ${sole.editorId}.`
+                  : `No step ran: editorId "${requestedEditorId}" is not valid for an unnamed editor agent.`
               );
             }
 

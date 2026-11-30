@@ -14,7 +14,7 @@ docs:
 
 - **Inline Ask AI** (`AIKit`, `AIPlugin`, `AIMenu`, `AILoadingBar`) with detached Markdown draft previews for generation and minimal-diff suggestions for selection and multi-cell table edits.
 - **Sidebar `AgentChat`** built with AI SDK v7 `useChat`, `@` block mentions through `PromptEditor`, and tool call markers backed by editor tools.
-- **Headless document tools** (`getEditorTools`, `createEditorAgent`, `createAIDraftSession`) in `platejs/ai` with zero AI SDK or React dependencies.
+- **Headless document tools** (`getEditorTools`, `createEditorAgent`, `createSyncServerAgent`) in `platejs/ai` with zero AI SDK or React dependencies.
 - **WebMCP registration** (`registerEditorTools`, `useWebMCP`) exposing a multiplexed tool catalog to browser agents and in-app MCP clients.
 - **Safety boundaries** including recursive visibility filtering (`filter`), `<Locked ref="lN" />` placeholders for locked blocks, and default-deny remote media guards (`allowRemoteMediaUrl`, `InertRemoteMediaPlugin`).
 
@@ -258,7 +258,7 @@ Customize the copied client modules directly when changing prompts, transports, 
 
 - `use-chat.ts` serializes the visible selection on the client, starts `AIPlugin.api.start(...)`, drives AI SDK v7 `useChat`, and commits text deltas, framed table cells (`data-table`), and comments (`data-comment`).
 - `ai-menu.tsx` owns `AIMenu`, `AIChatEditor` (rendered through `EditorStatic` with `InertRemoteMediaPlugin`), and `AILoadingBar`.
-- `webmcp.ts` exposes `createMemoryModelContext` and `useWebMCPTools`, pairing browser `modelContext` registration with an in-memory context consumed through `@ai-sdk/mcp`'s `Experimental_WebMCPTransport`.
+- `webmcp.ts` exposes `createMemoryModelContext` and `useWebMCPTools`. By default, `useWebMCPTools` and `<AgentChat />` register only on a private in-memory context consumed through `@ai-sdk/mcp`'s `Experimental_WebMCPTransport`; pass `browser: { allow }` (or `browserWebMCP={{ allow }}` on `<AgentChat />`) to opt into external browser `modelContext` registration with an explicit permission policy.
 
 <ComponentSource name="use-chat" />
 
@@ -274,17 +274,19 @@ Customize the copied client modules directly when changing prompts, transports, 
 
 ### Default tool catalog
 
-`getEditorTools({ prefix?, comments?, debug? })` returns JSON Schema tool definitions with the default prefix `'editor'`:
+`getEditorTools({ prefix?, comments?, debug?, ink? })` returns JSON Schema tool definitions with the default prefix `'editor'`:
 
 | Tool name | Writes | Included when | Purpose |
 | --- | --- | --- | --- |
 | `editor_read` | No | Always | Paginate visible blocks as Markdown with block IDs and revisions, scan headings with `outline: true`, or read the filtered selection with `includeSelection: true`. |
 | `editor_find` | No | Always | Search visible text and return matching `blockId`, `revision`, and excerpt. |
 | `editor_suggest_edit` | Yes | Always | Propose a single or atomic multi-block/cell (`edits`) suggestion checked against `expectedRevision`; blocks support `mode` (`'replace'`, `'insert_before'`, `'insert_after'`, `'delete'`), while table cells are replace-only. |
-| `editor_list_suggestions` | No | Always | List pending suggestions with `changeId`, `authorId`, `revision`, and summary. |
+| `editor_list_suggestions` | No | Always | Paginate pending suggestions with `changeId`, `authorId`, `revision`, `nextCursor`, and summary. |
 | `editor_withdraw_suggestion` | Yes | Always | Withdraw the agent's own pending suggestion checked against `expectedRevision`. |
-| `editor_list_comments` | No | `comments: true` | List visible comment threads with bounded plain-text `messages`, authors, `changeId`, and resolution state. |
+| `editor_list_comments` | No | `comments: true` | Paginate visible comment threads with bounded plain-text `messages`, authors, `changeId`, `nextCursor`, and resolution state. |
 | `editor_comment` | Yes | `comments: true` | Create an anchored comment thread on a visible `blockId` or `changeId`, or reply to an unresolved `threadId`. |
+| `editor_read_ink` | No | `ink: true` | Read handwritten ink passages and rendered `inkAlone` / `inkOnText` PNG images when `InkPlugin` is mounted. |
+| `editor_set_ink_digitized` | Yes | `ink: true` | Mark addressed ink strokes as digitized after proposing text edits or comments. |
 | `editor_debug_inspect` | No | `debug: true` | Inspect filtered editor structure, revision, and selection. |
 
 Every tool includes a human-readable `title`, marks document text as untrusted data, sets `annotations.untrustedContentHint: true`, and keeps `idempotent: false` on write tools.
@@ -639,7 +641,7 @@ export const handler = withMcpAuth(baseHandler, verifyAuthToken);
 
 ## Streaming
 
-`AIPlugin` delegates streaming and landing to `createAIDraftSession`:
+`AIPlugin` manages inline draft streaming and landing:
 
 - **Detached mode (`mode: 'detached'`):** Used for `generate` prompts and for `edit` when `AuthoredPlugin` is not installed. `push(delta)` and `set(markdown)` feed the editor's Markdown stream and publish `draftNodes`. `AIChatEditor` renders those nodes in a static preview with `InertRemoteMediaPlugin`, leaving the document and undo history unchanged. Call `apply({ mode: 'replace' | 'insert-below' })` to commit the draft in one history batch, or `discard()` / `hide()` to drop it.
 - **Suggestion mode (`mode: 'suggestion'`):** Used for `edit` and multi-cell `table` requests when `AuthoredPlugin` is installed. `finish()` or `stop()` lands a single minimal-diff suggestion (`changeId`) through a confined `propose-only` view under `authorId`. Call `accept()` or `reject()` to decide that suggestion.
@@ -656,7 +658,7 @@ export const handler = withMcpAuth(baseHandler, verifyAuthToken);
 
 ### `AIPlugin`
 
-React plugin from `platejs/ai/react` holding inline AI menu visibility and active `createAIDraftSession` state.
+React plugin from `platejs/ai/react` holding inline AI menu visibility and active streaming draft state.
 
 <API name="AIPlugin">
   <APIOptions>
@@ -677,7 +679,7 @@ Access commands through `const ai = editor.plugin(AIPlugin)`:
 | --- | --- |
 | `ai.api.show()` | Open the menu on a writable view and capture `anchorKey`. Returns `boolean`. |
 | `ai.api.hide()` | Close the menu, discard any unaccepted draft or suggestion, and reset store state. |
-| `ai.api.start(options)` | Start a fresh `createAIDraftSession` on the invoking root and set `status: 'streaming'` synchronously. |
+| `ai.api.start(options)` | Start a fresh draft session on the invoking root and set `status: 'streaming'` synchronously. |
 | `ai.api.push(delta)` / `ai.api.set(markdown)` | Append a Markdown delta or replace accumulated Markdown in the active session. |
 | `ai.api.pushTableCell(record)` | Apply one framed `{ ref, markdown }` replacement against the session `tableCells` allowlist. |
 | `ai.api.finish()` / `ai.api.stop()` | Finalize or halt the stream and transition to `'reviewing'` when output remains. |
@@ -694,7 +696,7 @@ React hook from `platejs/ai/react` that memoizes a `createEditorAgent` instance 
 
 <API name="useEditorAgent">
 <APIParameters>
-  <APIItem name="options" type="EditorAgentOptions">Agent identity, visibility `filter`, authorization `allow`, `allowRemoteMediaUrl`, `comments`, `debug`, `editorId`, `idempotencyStore`, and `prefix`.</APIItem>
+  <APIItem name="options" type="EditorAgentOptions">Agent identity, visibility `filter`, authorization `allow`, `allowRemoteMediaUrl`, `comments`, `debug`, `editorId`, `idempotencyStore`, `ink`, and `prefix`.</APIItem>
 </APIParameters>
 <APIReturns type="EditorAgent">Frozen agent handle with `execute`, `tools`, `dispose`, and catalog metadata.</APIReturns>
 </API>
@@ -714,22 +716,10 @@ React hook from `platejs/ai/react` that registers an `EditorAgent` with one or m
 
 Headless exports from `platejs/ai`:
 
-- `getEditorTools(options?: GetEditorToolsOptions): readonly EditorToolDefinition[]` builds the JSON Schema tool list (`prefix` defaults to `'editor'`, `comments` and `debug` default to `false`).
+- `getEditorTools(options?: GetEditorToolsOptions): readonly EditorToolDefinition[]` builds the JSON Schema tool list (`prefix` defaults to `'editor'`, `comments`, `debug`, and `ink` default to `false`).
 - `createEditorAgent(editor, options: EditorAgentOptions): EditorAgent` executes those tools serially against `editor` with required `authorId` and `filter`.
 - `createSyncServerAgent(server, options: SyncServerAgentOptions): EditorAgent` executes those tools against an authoritative sync server room (`server.run`) under a fixed `{ access: 'suggest', actor: authorId, decide: false }` grant (`comments` is always `false`).
 - `registerEditorTools(agent, options: RegisterEditorToolsOptions): () => void` registers the agent on `document.modelContext`, `navigator.modelContext`, or explicit `modelContext` targets (no-op on SSR) and returns an idempotent teardown function.
-
-### `createAIDraftSession`
-
-Headless export from `platejs/ai` for streaming detached drafts, minimal-diff suggestions, framed table-cell edits, and quote range lookup without React.
-
-<API name="createAIDraftSession">
-<APIParameters>
-  <APIItem name="editor" type="Editor">Target editor view (the session pins its invoking root and selection).</APIItem>
-  <APIItem name="options" type="AIDraftSessionOptions">Requires `authorId`, `filter`, and `mode` (`'detached' | 'suggestion'`); optional `allowRemoteMediaUrl`, `lockedBlocks`, and `tableCells`.</APIItem>
-</APIParameters>
-<APIReturns type="AIDraftSession">Stateful session with `push`, `set`, `pushTableCell`, `finish`, `stop`, `apply`, `accept`, `reject`, `discard`, `findCommentRange`, `getSnapshot`, `subscribe`, and `dispose`.</APIReturns>
-</API>
 
 ### Locked context helpers
 

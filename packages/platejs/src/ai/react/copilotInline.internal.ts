@@ -78,16 +78,6 @@ export const isCopilotCodeBlock = (editor: Editor, node: Element): boolean =>
   node.type === PLUGINS.codeBlock ||
   editor.read.schema.element(node.type)?.behavior.contentMarks === false;
 
-/** Return `true` when `node` should be accepted atomically as one inline token. */
-export const isAtomicInlineElement = (
-  editor: Editor,
-  node: Descendant
-): node is Element =>
-  ElementApi.isElement(node) &&
-  (editor.read.schema.isVoid(node) ||
-    node.type === PLUGINS.link ||
-    node.type === 'a');
-
 /** Merge adjacent equal-mark `Text` leaves and drop empty `Text` leaves. */
 export const coalesceInlineNodes = (
   nodes: readonly Descendant[]

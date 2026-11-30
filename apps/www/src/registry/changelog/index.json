@@ -2,6 +2,32 @@
   "schemaVersion": 1,
   "events": [
     {
+      "id": "2026-11-30-agent-chat-webmcp-and-ai-menu",
+      "href": "/registry/changelog/2026-11-30-agent-chat-webmcp-and-ai-menu.json",
+      "status": "draft",
+      "kind": "fix",
+      "summary": "Make AgentChat memory-only by default, add Clear chat and active-selection chip, and fix AIMenu Enter handling",
+      "change": {
+        "type": "source",
+        "date": "2026-11-30",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": [
+        "agent-chat",
+        "webmcp",
+        "ai-menu",
+        "use-chat",
+        "settings-dialog",
+        "copilot-api",
+        "ai-demo"
+      ],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-11-30-basic-blocks-hr-rule",
       "href": "/registry/changelog/2026-11-30-basic-blocks-hr-rule.json",
       "status": "draft",

@@ -16,14 +16,16 @@ import {
   createEditorView,
 } from 'platejs';
 import {
-  type AIDraftActionResult,
-  type AIDraftMode,
   type AILockedBlockRef,
   hasEditableAISelection,
   serializeAIEditContext,
   serializeAISelectionMarkdown,
 } from 'platejs/ai';
-import { AIPlugin } from 'platejs/ai/react';
+import {
+  type AIDraftActionResult,
+  type AIDraftMode,
+  AIPlugin,
+} from 'platejs/ai/react';
 import { AuthoredPlugin } from 'platejs/authored';
 import { CommentsPlugin } from 'platejs/comments/react';
 import {

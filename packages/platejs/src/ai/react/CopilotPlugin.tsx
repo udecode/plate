@@ -254,6 +254,7 @@ export const CopilotPlugin = definePlugin(PLUGINS.copilot, {
     let debouncedTrigger: ReturnType<
       typeof debounce<typeof triggerImmediately>
     > | null = null;
+    let debouncedDelay: number | null = null;
     const views = new Set<HTMLElement>();
     let mounted = false;
 
@@ -708,9 +709,33 @@ export const CopilotPlugin = definePlugin(PLUGINS.copilot, {
       return undefined;
     }
 
-    debouncedTrigger = context.store.get().debounceDelay
-      ? debounce(triggerImmediately, context.store.get().debounceDelay)
-      : null;
+    const resolveTrigger = () => {
+      const rawDelay = context.store.get().debounceDelay;
+      const delay =
+        typeof rawDelay === 'number' &&
+        Number.isFinite(rawDelay) &&
+        rawDelay > 0
+          ? rawDelay
+          : 0;
+
+      if (delay === 0) {
+        if (debouncedTrigger) {
+          debouncedTrigger.cancel();
+          debouncedTrigger = null;
+          debouncedDelay = null;
+        }
+
+        return triggerImmediately;
+      }
+
+      if (!debouncedTrigger || debouncedDelay !== delay) {
+        debouncedTrigger?.cancel();
+        debouncedTrigger = debounce(triggerImmediately, delay);
+        debouncedDelay = delay;
+      }
+
+      return debouncedTrigger;
+    };
 
     return {
       slots: {
@@ -880,8 +905,7 @@ export const CopilotPlugin = definePlugin(PLUGINS.copilot, {
       }),
       api: ({ editor }) => ({
         stop,
-        triggerSuggestion: () =>
-          (debouncedTrigger ?? triggerImmediately)(editor),
+        triggerSuggestion: () => resolveTrigger()(editor),
       }),
       on: {
         compositionEnd: () => {
@@ -951,23 +975,25 @@ export const CopilotPlugin = definePlugin(PLUGINS.copilot, {
           const isHistoryRestore = commit.tags.includes('history-restore');
           const isHistoric = commit.tags.includes('historic');
 
+          const currentField = context.editor.read.getField(
+            copilotSuggestionField
+          );
+
           if (
             !isHistoryRestore &&
             (!commit.changes.empty || commit.selectionChanged) &&
             context.store.get().shouldAbort &&
             !commit.tags.includes(COPILOT_SKIP_ABORT_TAG) &&
-            (context.editor.read.getField(copilotSuggestionField).nodes.length >
-              0 ||
+            (currentField.nodes.length > 0 ||
               context.store.get().abortController)
           ) {
             context.api.stop();
-            context.update.reject();
-            context.store.set({
-              completion: null,
-              suggestionNodeKey: null,
-              suggestionNodes: EMPTY_NODES,
-              suggestionText: null,
-            });
+
+            if (currentField.nodes.length > 0) {
+              context.update.reject();
+            } else {
+              context.store.set({ completion: null });
+            }
           } else if (isHistoric && context.store.get().abortController) {
             context.api.stop();
           }

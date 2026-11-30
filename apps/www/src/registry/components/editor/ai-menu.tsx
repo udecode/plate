@@ -21,8 +21,7 @@ import {
   X,
 } from 'lucide-react';
 import { definePlugin, ElementApi, NodeApi, RangeApi, TextApi } from 'platejs';
-import type { AIDraftActionResult } from 'platejs/ai';
-import { AIPlugin } from 'platejs/ai/react';
+import { type AIDraftActionResult, AIPlugin } from 'platejs/ai/react';
 import { CommentsPlugin } from 'platejs/comments/react';
 import { isHotkey } from 'platejs/dom';
 import {
@@ -264,13 +263,20 @@ export function AIMenu() {
     return () => window.cancelAnimationFrame(frame);
   }, [anchorNode, changeId, editor, hasDraft, storeOpen]);
 
+  const allowPresetHighlightRef = React.useRef(true);
+  const lastMatchedValueRef = React.useRef('');
+
   const close = () => {
+    allowPresetHighlightRef.current = true;
+    lastMatchedValueRef.current = '';
     setInput('');
     editor.plugin(AIPlugin).api.hide();
   };
 
   const submit = (prompt: string, intent?: InlineAIIntent) => {
     if (chat?.submit(prompt, { editor, ...(intent ? { intent } : {}) })) {
+      allowPresetHighlightRef.current = true;
+      lastMatchedValueRef.current = '';
       setInput('');
     }
   };
@@ -305,9 +311,17 @@ export function AIMenu() {
         side="bottom"
       >
         <Command
-          className="w-full rounded-lg border shadow-md"
+          className={cn(
+            'w-full rounded-lg border shadow-md',
+            !value &&
+              input.trim().length > 0 &&
+              '[&_[cmdk-item][data-selected=true]]:bg-transparent [&_[cmdk-item][data-selected=true]]:text-foreground'
+          )}
           value={value}
-          onValueChange={setValue}
+          onValueChange={(next) => {
+            lastMatchedValueRef.current = next;
+            if (allowPresetHighlightRef.current) setValue(next);
+          }}
         >
           {error && (
             <div
@@ -357,6 +371,28 @@ export function AIMenu() {
               )}
               value={input}
               onKeyDown={(event) => {
+                if (event.nativeEvent.isComposing || event.key === 'Process') {
+                  return;
+                }
+                if (
+                  event.key === 'ArrowDown' ||
+                  event.key === 'ArrowUp' ||
+                  event.key === 'Home' ||
+                  event.key === 'End' ||
+                  (event.ctrlKey &&
+                    (event.key === 'n' ||
+                      event.key === 'p' ||
+                      event.key === 'j' ||
+                      event.key === 'k'))
+                ) {
+                  allowPresetHighlightRef.current = true;
+                  if (!value && lastMatchedValueRef.current) {
+                    event.preventDefault();
+                    setValue(lastMatchedValueRef.current);
+                  }
+
+                  return;
+                }
                 if (isHotkey('backspace', event) && input.length === 0) {
                   event.preventDefault();
                   close();
@@ -364,10 +400,20 @@ export function AIMenu() {
                 }
                 if (isHotkey('enter', event) && !event.shiftKey && !value) {
                   event.preventDefault();
+                  event.stopPropagation();
                   submit(input);
                 }
               }}
-              onValueChange={setInput}
+              onValueChange={(next) => {
+                setInput(next);
+                if (next.trim().length > 0) {
+                  allowPresetHighlightRef.current = false;
+                  lastMatchedValueRef.current = '';
+                  setValue('');
+                } else {
+                  allowPresetHighlightRef.current = true;
+                }
+              }}
               placeholder="Ask AI anything..."
               data-editor-keep-selection-visible
               autoFocus
@@ -380,6 +426,7 @@ export function AIMenu() {
                 chat={chat}
                 hasDraft={hasDraft}
                 hasSuggestion={mode === 'suggestion' && changeId !== null}
+                inputEmpty={input.trim().length === 0}
                 onSubmit={submit}
                 setValue={setValue}
               />
@@ -610,12 +657,14 @@ function AIMenuItems({
   chat,
   hasDraft,
   hasSuggestion,
+  inputEmpty,
   onSubmit,
   setValue,
 }: {
   chat: InlineAIChat;
   hasDraft: boolean;
   hasSuggestion: boolean;
+  inputEmpty: boolean;
   onSubmit: (prompt: string, intent: InlineAIIntent) => void;
   setValue: (value: string) => void;
 }) {
@@ -646,8 +695,8 @@ function AIMenuItems({
   const firstItemValue = items[0]?.value;
 
   React.useEffect(() => {
-    if (firstItemValue) setValue(firstItemValue);
-  }, [firstItemValue, setValue]);
+    if (inputEmpty && firstItemValue) setValue(firstItemValue);
+  }, [firstItemValue, inputEmpty, setValue]);
 
   return (
     <CommandGroup>

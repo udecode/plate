@@ -218,7 +218,7 @@ export const models: Model[] = [
 ];
 
 const DEFAULT_MODEL =
-  models.find((m) => m.value === 'google/gemini-3.8-flash') ?? models[7];
+  models.find((m) => m.value === 'google/gemini-2.5-flash') ?? models[0];
 
 export const AI_SETTINGS_OPEN_EVENT = 'editor-ai-settings-open';
 

@@ -1,6 +1,99 @@
 {
   "schemaVersion": 1,
   "components": {
+    "agent-chat": [
+      "2026-11-30-agent-chat-webmcp-and-ai-menu",
+      "2026-11-30-ink-agent-unification",
+      "2026-11-30-prompt-editor-codec-and-ergonomics",
+      "2026-11-29-ai-agent-and-webmcp",
+      "2026-11-29-ai-agent-webmcp-and-copilot-fixes"
+    ],
+    "webmcp": [
+      "2026-11-30-agent-chat-webmcp-and-ai-menu",
+      "2026-11-29-ai-agent-and-webmcp",
+      "2026-11-29-ai-agent-webmcp-and-copilot-fixes"
+    ],
+    "ai-menu": [
+      "2026-11-30-agent-chat-webmcp-and-ai-menu",
+      "2026-11-29-ai-agent-and-webmcp",
+      "2026-11-27-add-lock-kit",
+      "2026-11-27-dark-mode-editor-chrome",
+      "2026-11-23-ai-menu-refused-accept",
+      "2026-11-20-drop-editor-selection-view",
+      "2026-11-19-rtl-editor-ui",
+      "2026-11-18-ai-menu-acts-on-board-note-text",
+      "2026-11-18-registry-icon-library",
+      "2026-11-17-cn-package",
+      "2026-11-05-remove-ai-leaf",
+      "2026-10-08-registry-install-dependencies",
+      "2026-09-30-streaming-preview-deferred-render",
+      "2026-09-28-markdown-streaming-demo-lifecycle",
+      "2026-09-21-ai-edit-suggestions",
+      "2026-09-17-ai-comment-recovery",
+      "2026-09-15-history-actions",
+      "2026-09-10-ai-menu-focus",
+      "2026-09-08-ai-session",
+      "2026-09-08-keyboard-dismissal",
+      "2026-08-31-transient-editor-geometry",
+      "2026-08-28-canonical-editor-api-names",
+      "2026-08-24-react-compiler-owned-editor-state",
+      "2026-08-24-single-selection-authority",
+      "2026-08-17-flat-editor-registry",
+      "2026-08-16-direct-react-component-families",
+      "2026-08-13-fix-registry-install-dependencies",
+      "2026-08-03-use-schema-handles",
+      "2026-07-31-simplify-ai-chat-source-commands",
+      "2026-07-26-plugin-store-state",
+      "2026-01-09-support-using-ai-features-tables-improve-prompts",
+      "2025-11-20-biome-ultracite"
+    ],
+    "use-chat": [
+      "2026-11-30-agent-chat-webmcp-and-ai-menu",
+      "2026-11-29-ai-agent-and-webmcp",
+      "2026-11-29-comments-v2-anchors-and-sync",
+      "2026-11-28-authored-user-directory-and-discussion-cleanup",
+      "2026-11-20-ai-comment-excerpt-slice",
+      "2026-11-17-ai-comment-author",
+      "2026-09-17-comment-persistence-actions",
+      "2026-09-15-history-actions",
+      "2026-09-08-ai-session",
+      "2026-09-02-comments-ownership",
+      "2026-08-28-canonical-editor-api-names",
+      "2026-08-28-inline-required-value-checks",
+      "2026-08-24-react-compiler-owned-editor-state",
+      "2026-08-13-ai-request-refs",
+      "2026-08-13-fix-registry-install-dependencies",
+      "2026-07-26-plugin-store-state",
+      "2026-01-09-support-using-ai-features-tables-improve-prompts",
+      "2025-11-20-biome-ultracite"
+    ],
+    "settings-dialog": [
+      "2026-11-30-agent-chat-webmcp-and-ai-menu",
+      "2026-11-29-ai-agent-webmcp-and-copilot-fixes",
+      "2026-11-19-rtl-editor-ui",
+      "2026-11-18-registry-icon-library",
+      "2026-11-17-cn-package",
+      "2026-10-08-registry-install-dependencies",
+      "2026-09-05-bound-editor-selection-styles",
+      "2026-08-13-fix-registry-install-dependencies",
+      "2026-07-26-plugin-store-state"
+    ],
+    "copilot-api": [
+      "2026-11-30-agent-chat-webmcp-and-ai-menu",
+      "2026-11-29-ai-agent-and-webmcp",
+      "2026-11-29-copilot-streaming",
+      "2026-11-16-ai-routes-caller-key",
+      "2026-09-08-ai-session",
+      "2025-11-20-biome-ultracite"
+    ],
+    "ai-demo": [
+      "2026-11-30-agent-chat-webmcp-and-ai-menu",
+      "2026-11-17-ai-comment-author",
+      "2026-10-07-editor-user",
+      "2026-09-21-ai-edit-suggestions",
+      "2026-03-27-snapshot-ai-streaming-preview-task-pr-flow",
+      "2025-11-20-biome-ultracite"
+    ],
     "basic-blocks": [
       "2026-11-30-basic-blocks-hr-rule",
       "2026-11-29-editor-can-menus-and-shortcut-labels",
@@ -555,12 +648,6 @@
       "2026-11-27-ink-closing-fixes",
       "2026-11-27-ink-dock"
     ],
-    "agent-chat": [
-      "2026-11-30-ink-agent-unification",
-      "2026-11-30-prompt-editor-codec-and-ergonomics",
-      "2026-11-29-ai-agent-and-webmcp",
-      "2026-11-29-ai-agent-webmcp-and-copilot-fixes"
-    ],
     "ai-api": [
       "2026-11-30-ink-agent-unification",
       "2026-11-29-ai-agent-and-webmcp",
@@ -1051,92 +1138,19 @@
       "2026-08-25-base-first-registry",
       "2026-08-17-flat-editor-registry"
     ],
-    "ai-menu": [
-      "2026-11-29-ai-agent-and-webmcp",
-      "2026-11-27-add-lock-kit",
-      "2026-11-27-dark-mode-editor-chrome",
-      "2026-11-23-ai-menu-refused-accept",
-      "2026-11-20-drop-editor-selection-view",
-      "2026-11-19-rtl-editor-ui",
-      "2026-11-18-ai-menu-acts-on-board-note-text",
-      "2026-11-18-registry-icon-library",
-      "2026-11-17-cn-package",
-      "2026-11-05-remove-ai-leaf",
-      "2026-10-08-registry-install-dependencies",
-      "2026-09-30-streaming-preview-deferred-render",
-      "2026-09-28-markdown-streaming-demo-lifecycle",
-      "2026-09-21-ai-edit-suggestions",
-      "2026-09-17-ai-comment-recovery",
-      "2026-09-15-history-actions",
-      "2026-09-10-ai-menu-focus",
-      "2026-09-08-ai-session",
-      "2026-09-08-keyboard-dismissal",
-      "2026-08-31-transient-editor-geometry",
-      "2026-08-28-canonical-editor-api-names",
-      "2026-08-24-react-compiler-owned-editor-state",
-      "2026-08-24-single-selection-authority",
-      "2026-08-17-flat-editor-registry",
-      "2026-08-16-direct-react-component-families",
-      "2026-08-13-fix-registry-install-dependencies",
-      "2026-08-03-use-schema-handles",
-      "2026-07-31-simplify-ai-chat-source-commands",
-      "2026-07-26-plugin-store-state",
-      "2026-01-09-support-using-ai-features-tables-improve-prompts",
-      "2025-11-20-biome-ultracite"
-    ],
     "ai-toolbar-button": [
       "2026-11-29-ai-agent-and-webmcp",
       "2026-11-29-editor-can-menus-and-shortcut-labels",
       "2026-08-17-flat-editor-registry"
     ],
     "ai-config": ["2026-11-29-ai-agent-and-webmcp"],
-    "use-chat": [
-      "2026-11-29-ai-agent-and-webmcp",
-      "2026-11-29-comments-v2-anchors-and-sync",
-      "2026-11-28-authored-user-directory-and-discussion-cleanup",
-      "2026-11-20-ai-comment-excerpt-slice",
-      "2026-11-17-ai-comment-author",
-      "2026-09-17-comment-persistence-actions",
-      "2026-09-15-history-actions",
-      "2026-09-08-ai-session",
-      "2026-09-02-comments-ownership",
-      "2026-08-28-canonical-editor-api-names",
-      "2026-08-28-inline-required-value-checks",
-      "2026-08-24-react-compiler-owned-editor-state",
-      "2026-08-13-ai-request-refs",
-      "2026-08-13-fix-registry-install-dependencies",
-      "2026-07-26-plugin-store-state",
-      "2026-01-09-support-using-ai-features-tables-improve-prompts",
-      "2025-11-20-biome-ultracite"
-    ],
-    "webmcp": [
-      "2026-11-29-ai-agent-and-webmcp",
-      "2026-11-29-ai-agent-webmcp-and-copilot-fixes"
-    ],
     "inert-remote-media": ["2026-11-29-ai-agent-and-webmcp"],
-    "copilot-api": [
-      "2026-11-29-ai-agent-and-webmcp",
-      "2026-11-29-copilot-streaming",
-      "2026-11-16-ai-routes-caller-key",
-      "2026-09-08-ai-session",
-      "2025-11-20-biome-ultracite"
-    ],
     "copilot": [
       "2026-11-29-ai-agent-webmcp-and-copilot-fixes",
       "2026-11-29-copilot-streaming",
       "2026-09-08-ai-session",
       "2026-08-17-colocate-editor-component-families",
       "2026-08-17-flat-editor-registry"
-    ],
-    "settings-dialog": [
-      "2026-11-29-ai-agent-webmcp-and-copilot-fixes",
-      "2026-11-19-rtl-editor-ui",
-      "2026-11-18-registry-icon-library",
-      "2026-11-17-cn-package",
-      "2026-10-08-registry-install-dependencies",
-      "2026-09-05-bound-editor-selection-styles",
-      "2026-08-13-fix-registry-install-dependencies",
-      "2026-07-26-plugin-store-state"
     ],
     "date": [
       "2026-11-29-date-readonly-and-picker",
@@ -1925,13 +1939,6 @@
       "2026-11-18-registry-icon-library",
       "2026-10-18-math-katex-import",
       "2026-08-17-flat-editor-registry"
-    ],
-    "ai-demo": [
-      "2026-11-17-ai-comment-author",
-      "2026-10-07-editor-user",
-      "2026-09-21-ai-edit-suggestions",
-      "2026-03-27-snapshot-ai-streaming-preview-task-pr-flow",
-      "2025-11-20-biome-ultracite"
     ],
     "discussion-demo": [
       "2026-11-17-ai-comment-author",

@@ -9858,83 +9858,6 @@
             "TNode extends Descendant = Descendant"
           ]
         },
-        "platejs/ai:AIDraftActionResult": {
-          "aliases": [],
-          "documentation": "Outcome returned by draft session landing and review actions.",
-          "entrypoint": "platejs/ai",
-          "kind": "type",
-          "name": "AIDraftActionResult",
-          "runtime": false,
-          "signature": "type AIDraftActionResult = Readonly<{\n  changeId?: string;\n  status: 'applied';\n}> | Readonly<{\n  refusal?: unknown;\n  status: 'aborted' | 'empty' | 'refused' | 'stale';\n}>;",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/ai:AIDraftCommentMatch": {
-          "aliases": [],
-          "documentation": "Quote lookup payload accepted by `AIDraftSession.findCommentRange`.",
-          "entrypoint": "platejs/ai",
-          "kind": "type",
-          "name": "AIDraftCommentMatch",
-          "runtime": false,
-          "signature": "type AIDraftCommentMatch = Readonly<{\n  blockRef?: string;\n  content: string;\n}>;",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/ai:AIDraftMode": {
-          "aliases": [],
-          "documentation": "Streaming draft landing mode for inline AI sessions.",
-          "entrypoint": "platejs/ai",
-          "kind": "type",
-          "name": "AIDraftMode",
-          "runtime": false,
-          "signature": "type AIDraftMode = 'detached' | 'suggestion';",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/ai:AIDraftSession": {
-          "aliases": [],
-          "documentation": "Stateful headless session driving detached drafts, minimal-diff suggestions, and comment matching.",
-          "entrypoint": "platejs/ai",
-          "kind": "type",
-          "name": "AIDraftSession",
-          "runtime": false,
-          "signature": "type AIDraftSession = Readonly<{\n  accept: () => AIDraftActionResult;\n  apply: (options?: Readonly<{\n    mode?: 'insert-below' | 'replace';\n  }>) => AIDraftActionResult;\n  discard: () => void;\n  dispose: () => void;\n  findCommentRange: (match: AIDraftCommentMatch) => Range | null;\n  finish: () => AIDraftActionResult;\n  getSnapshot: () => AIDraftSnapshot;\n  push: (markdownDelta: string) => AIDraftSnapshot;\n  pushTableCell: (record: AIDraftTableCellRecord) => AIDraftActionResult;\n  reject: () => AIDraftActionResult;\n  set: (accumulatedMarkdown: string) => AIDraftSnapshot;\n  stop: () => AIDraftActionResult;\n  subscribe: (listener: (snapshot: AIDraftSnapshot) => void) => () => void;\n}>;",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/ai:AIDraftSessionOptions": {
-          "aliases": [],
-          "documentation": "Options for creating an inline streaming draft session via `createAIDraftSession`.",
-          "entrypoint": "platejs/ai",
-          "kind": "type",
-          "name": "AIDraftSessionOptions",
-          "runtime": false,
-          "signature": "type AIDraftSessionOptions = Readonly<{\n  allowRemoteMediaUrl?: (url: string) => boolean;\n  authorId: string;\n  filter: EditorVisibilityFilter;\n  lockedBlocks?: readonly AILockedBlockRef[];\n  mode: AIDraftMode;\n  tableCells?: readonly AILockedBlockRef[];\n}>;",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/ai:AIDraftSnapshot": {
-          "aliases": [],
-          "documentation": "Immutable state snapshot emitted by `AIDraftSession`.",
-          "entrypoint": "platejs/ai",
-          "kind": "type",
-          "name": "AIDraftSnapshot",
-          "runtime": false,
-          "signature": "type AIDraftSnapshot = Readonly<{\n  anchorKey: NodeKey | null;\n  changeId: string | null;\n  draftNodes: Value;\n  error: string | null;\n  mode: AIDraftMode | null;\n  root: RootKey | undefined;\n  status: AIPluginStatus;\n}>;",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/ai:AIDraftTableCellRecord": {
-          "aliases": [],
-          "documentation": "Single cell replacement payload delivered to `AIDraftSession.pushTableCell`.",
-          "entrypoint": "platejs/ai",
-          "kind": "type",
-          "name": "AIDraftTableCellRecord",
-          "runtime": false,
-          "signature": "type AIDraftTableCellRecord = Readonly<{\n  markdown: string;\n  ref: string;\n}>;",
-          "source": null,
-          "typeParameters": []
-        },
         "platejs/ai:AILockedBlockRef": {
           "aliases": [],
           "documentation": "Request-local reference to a block or table cell path in the active root.",
@@ -9943,28 +9866,6 @@
           "name": "AILockedBlockRef",
           "runtime": false,
           "signature": "type AILockedBlockRef = Readonly<{\n  path: Path;\n  ref: string;\n}>;",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/ai:AIPluginStatus": {
-          "aliases": [],
-          "documentation": "Lifecycle status shared by headless draft sessions and the React AI plugin store.",
-          "entrypoint": "platejs/ai",
-          "kind": "type",
-          "name": "AIPluginStatus",
-          "runtime": false,
-          "signature": "type AIPluginStatus = 'idle' | 'reviewing' | 'streaming';",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/ai:createAIDraftSession": {
-          "aliases": [],
-          "documentation": "Create a headless inline AI draft session bound to the invoking editor root,\nselection, visibility filter, and remote-media policy.",
-          "entrypoint": "platejs/ai",
-          "kind": "const",
-          "name": "createAIDraftSession",
-          "runtime": true,
-          "signature": "createAIDraftSession: (editor: Editor, options: AIDraftSessionOptions) => AIDraftSession",
           "source": null,
           "typeParameters": []
         },
@@ -10041,7 +9942,7 @@
           "kind": "type",
           "name": "EditorCommentsListResult",
           "runtime": false,
-          "signature": "type EditorCommentsListResult = EditorToolErrorResult | Readonly<{\n  code: 'ok';\n  comments: ReadonlyArray<Readonly<{\n    changeId?: string;\n    elementId?: string;\n    messages: readonly EditorCommentEntry[];\n    question?: string;\n    quote?: string;\n    resolved: boolean;\n    threadId: string;\n  }>>;\n  kind: 'comments';\n  more: number;\n  ok: true;\n  postRevision: string;\n  preRevision: string;\n  truncated: boolean;\n}>;",
+          "signature": "type EditorCommentsListResult = EditorToolErrorResult | Readonly<{\n  code: 'ok';\n  comments: ReadonlyArray<Readonly<{\n    changeId?: string;\n    elementId?: string;\n    messages: readonly EditorCommentEntry[];\n    question?: string;\n    quote?: string;\n    resolved: boolean;\n    threadId: string;\n  }>>;\n  kind: 'comments';\n  more: number;\n  nextCursor: string | null;\n  ok: true;\n  postRevision: string;\n  preRevision: string;\n  truncated: boolean;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -10162,7 +10063,7 @@
           "kind": "type",
           "name": "EditorSuggestionsListResult",
           "runtime": false,
-          "signature": "type EditorSuggestionsListResult = EditorToolErrorResult | Readonly<{\n  code: 'ok';\n  kind: 'suggestions';\n  more: number;\n  ok: true;\n  postRevision: string;\n  preRevision: string;\n  suggestions: ReadonlyArray<Readonly<{\n    authorId: string;\n    changeId: string;\n    reason?: string;\n    revision: string;\n    summary: string;\n  }>>;\n}>;",
+          "signature": "type EditorSuggestionsListResult = EditorToolErrorResult | Readonly<{\n  code: 'ok';\n  kind: 'suggestions';\n  more: number;\n  nextCursor: string | null;\n  ok: true;\n  postRevision: string;\n  preRevision: string;\n  suggestions: ReadonlyArray<Readonly<{\n    authorId: string;\n    changeId: string;\n    reason?: string;\n    revision: string;\n    summary: string;\n  }>>;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -10465,9 +10366,64 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/ai/react:AIDraftActionResult": {
+          "aliases": [],
+          "documentation": "Outcome returned by draft session landing and review actions.",
+          "entrypoint": "platejs/ai/react",
+          "kind": "type",
+          "name": "AIDraftActionResult",
+          "runtime": false,
+          "signature": "type AIDraftActionResult = Readonly<{\n  changeId?: string;\n  status: 'applied';\n}> | Readonly<{\n  refusal?: unknown;\n  status: 'aborted' | 'empty' | 'refused' | 'stale';\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/ai/react:AIDraftCommentMatch": {
+          "aliases": [],
+          "documentation": "Quote lookup payload accepted by `AIDraftSession.findCommentRange`.",
+          "entrypoint": "platejs/ai/react",
+          "kind": "type",
+          "name": "AIDraftCommentMatch",
+          "runtime": false,
+          "signature": "type AIDraftCommentMatch = Readonly<{\n  blockRef?: string;\n  content: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/ai/react:AIDraftMode": {
+          "aliases": [],
+          "documentation": "Streaming draft landing mode for inline AI sessions.",
+          "entrypoint": "platejs/ai/react",
+          "kind": "type",
+          "name": "AIDraftMode",
+          "runtime": false,
+          "signature": "type AIDraftMode = 'detached' | 'suggestion';",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/ai/react:AIDraftSnapshot": {
+          "aliases": [],
+          "documentation": "Immutable state snapshot emitted by `AIDraftSession`.",
+          "entrypoint": "platejs/ai/react",
+          "kind": "type",
+          "name": "AIDraftSnapshot",
+          "runtime": false,
+          "signature": "type AIDraftSnapshot = Readonly<{\n  anchorKey: NodeKey | null;\n  changeId: string | null;\n  draftNodes: Value;\n  error: string | null;\n  mode: AIDraftMode | null;\n  root: RootKey | undefined;\n  status: AIPluginStatus;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/ai/react:AIDraftTableCellRecord": {
+          "aliases": [],
+          "documentation": "Single cell replacement payload delivered to `AIDraftSession.pushTableCell`.",
+          "entrypoint": "platejs/ai/react",
+          "kind": "type",
+          "name": "AIDraftTableCellRecord",
+          "runtime": false,
+          "signature": "type AIDraftTableCellRecord = Readonly<{\n  markdown: string;\n  ref: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/ai/react:AIPlugin": {
           "aliases": [],
-          "documentation": "React plugin holding the inline AI menu and streaming draft session store.\nDelegates draft parsing, detached previews, minimal-diff suggestions, and\ncomment range resolution to `createAIDraftSession`.",
+          "documentation": "React plugin holding the inline AI menu and streaming draft session store.\nManages draft parsing, detached previews, minimal-diff suggestions, and\ncomment range resolution.",
           "entrypoint": "platejs/ai/react",
           "kind": "const",
           "name": "AIPlugin",
@@ -10495,6 +10451,17 @@
           "name": "AIPluginState",
           "runtime": false,
           "signature": "type AIPluginState = {\n  anchorKey: NodeKey | null;\n  authorId: string;\n  changeId: string | null;\n  draftNodes: Value;\n  error: string | null;\n  mode: AIDraftMode | null;\n  open: boolean;\n  status: AIPluginStatus;\n};",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/ai/react:AIPluginStatus": {
+          "aliases": [],
+          "documentation": "Lifecycle status shared by headless draft sessions and the React AI plugin store.",
+          "entrypoint": "platejs/ai/react",
+          "kind": "type",
+          "name": "AIPluginStatus",
+          "runtime": false,
+          "signature": "type AIPluginStatus = 'idle' | 'reviewing' | 'streaming';",
           "source": null,
           "typeParameters": []
         },
