@@ -1,5 +1,120 @@
 # platejs
 
+## 54.0.0-beta.11
+
+### Patch Changes
+
+- [`21832ea`](https://github.com/udecode/plate/commit/21832eacf09e1172c8f380ef5cb0fcd841425dde) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Replace `HorizontalRuleRules.markdown({ variant })` with one `HorizontalRuleRules.markdown({ variants })` rule defaulting to `['-', '_', '*']` (`---`, `___ `, `*** `).
+  - Land the caret in an editable block after inserting or upserting a horizontal rule with `{ select: true }`, keeping the divider selected when no writable block can follow.
+  - Add `initialState.levels` to `BaseHeadingPlugin` (default `[1, 2, 3, 4, 5, 6]`), honored by `canSetLevel`, `insert`, `upsert`, `setLevel`, `toggle`, and `HeadingRules.markdown()`, and fix `toggle` to promote mixed selections before resetting.
+  - Allow `BaseBlockquotePlugin` `Shift+Tab` (`untab`) to lift direct non-code-block children such as headings, lift only direct quote children on `Shift+Tab`, empty Enter, and Backspace at block start, run `untab` at lower priority than code blocks, and return `boolean` from `wrap` and `untab` with atomic `wrap` preflight.
+
+  **Migration:** Replace separate `HorizontalRuleRules.markdown({ variant })` entries with one call:
+
+  ```tsx
+  HorizontalRulePlugin.configure({
+    component: HrElement,
+    inputRules: [HorizontalRuleRules.markdown()],
+  });
+  ```
+
+- [`41d3b85`](https://github.com/udecode/plate/commit/41d3b8597f6cde4193805543c402c43712c0355b) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Allow moving paragraphs inside and between board notes in `SyncPlugin` shared rooms while keeping whole-shape moves blocked.
+  - Export `BoardShownStyle` and `BoardShownStyles` from `platejs/board/react`.
+  - Remove inline paint from `[data-board-select-box]` and `[data-board-frame-preview]` previews and derive unreadable-image placeholder and transparent-canvas export colors from the host theme.
+  - Validate positive finite `height` on `BaseBoardPlugin` (reporting invalid `data-editor-html-board-height` attributes on HTML decode) and 3-tuple finite points on `BaseBoardStrokePlugin`.
+  - Fix multi-board `restack`, named-root paste into an empty board, locked-shape `Cut` clipboard preflight, extreme-zoom ellipse outlines, and single-writer `BoardShape` cursor/resize attributes.
+
+  **Migration:**
+
+  - **Schema fingerprint (`validationVersion: 1` on `board.height`):** Validating `board.height` as a positive finite number changes the derived full-board schema fingerprint from `fnv1a64:27af7e408a220c1c` to `fnv1a64:8600a0f12413723e`:
+    - Apps with a named schema (`schema: { id, version }`): bump `schema.version`, pass a `migrate` handler to `createSyncServer` (and `schema.migrations` for stored envelopes) that clamps or deletes any non-positive or non-finite `board.height` (or returns valid documents unchanged), and let the server promote existing rooms automatically.
+    - Apps storing `{ document, schema }` envelopes on the default derived identity: reopen each document through `createEditor` and save a fresh envelope.
+    - Apps storing bare document JSON: ensure every `board` element's `height` is a positive finite number (or omit it for the `480` default).
+    - Populated sync rooms on the default derived identity: start a new room seeded with the validated document.
+
+- [`d89a2e2`](https://github.com/udecode/plate/commit/d89a2e206a29e27b27b7cc0190560f9ea9367d75) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Prevent `OverridePlugin` from deleting empty read-only blocks beside selectable block voids on Backspace/Delete
+  - Fall through instead of swallowing Enter/Backspace when a `rules` `lift` action produces no change
+
+- [`2f93384`](https://github.com/udecode/plate/commit/2f93384d78d2e22b80627e683e851e5cae22a157) by [@zbeyens](https://github.com/zbeyens) – Harden `useExcalidrawSync` and upgrade the `@excalidraw/excalidraw` peer to `^0.18.1`
+
+  - Require `@excalidraw/excalidraw@^0.18.1` (patching Mermaid XSS `CVE-2025-54881` via `@excalidraw/mermaid-to-excalidraw@2.2.2` / `mermaid@11`) and declare `react-dom` on `platejs/excalidraw/react`.
+  - Replace `excalidraw.restore` with `restoreElements` and `restoreAppState` on `useExcalidrawSync`, and add `refresh` to its `api` parameter so the hook owns scroll-offset alignment automatically.
+  - Pin body-portaled Excalidraw dialogs to the viewport in `useExcalidrawSync` so Export, Help, and Command Palette modals stay visible on scrolled pages, and flush Excalidraw layout breakpoints on container resize.
+  - Skip full `serializeAsJSON` on unchanged pan, zoom, hover, and selection events, and re-project the stored scene if the editor vetoes a canvas write.
+
+  **Migration:** Upgrade `@excalidraw/excalidraw` to `0.18.1` or newer. Callers passing the `@excalidraw/excalidraw` module and `ExcalidrawImperativeAPI` to `useExcalidrawSync` need no call-site change; hand-built mocks must provide `restoreElements`, `restoreAppState`, and `refresh`.
+
+- [`95dacda`](https://github.com/udecode/plate/commit/95dacda9b2244a7a8ec824c28c59be963ba1a5d8) by [@zbeyens](https://github.com/zbeyens) – Make `BaseMentionPlugin` stateless and preserve marks on markable-inline voids across HTML, Markdown, and DOCX
+
+  - Remove unused `TMentionItemBase` and `MentionPluginState` (`initialState.insertSpaceAfterMention`); pass `{ trailingSpace: true }` in `MentionInsertOptions` on `insert()` instead
+  - Reject blank `label` values in `BaseMentionPlugin` schema (`validationVersion: 1`, updating compiled schema fingerprints) and omit blank labels on insert and decode
+  - Preserve marks on `markable-inline` void elements across HTML serialization, Markdown mention links, and DOCX export (reporting unmapped schema marks under `lossPolicy: 'reject'`)
+
+- [`710ea6d`](https://github.com/udecode/plate/commit/710ea6d463e4b2e6fc28b8409a6b03d468dc921a) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Add pure `readFields(document, options?)` to `platejs/field` for inspecting template and document fields without creating an editor.
+  - Return structured refusals instead of throwing when untrusted JSON inputs are passed to `applyFieldValues`, `startFieldValues`, `fieldSubmission`, `readFieldAnswers`, or `readFields`.
+  - Export `FieldAccess` from `platejs/field/react` and return `locked` and `waitsForReview` from `useFieldRead(fieldId)`.
+  - Refuse mirrored field fills atomically when any same-name sibling or its enclosing block holds a pending authored deletion.
+  - Fall back to option `value` in plain-text field formatting when an option `label` is blank or whitespace.
+
+- [`fd660ce`](https://github.com/udecode/plate/commit/fd660cec430540196c3775af5f47001983cdef1b) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Unify handwritten ink with `platejs/ai` and `platejs/ai/react`: add opt-in `ink?: boolean` on `getEditorTools`, `createEditorAgent`, `useEditorAgent`, and `registerEditorTools` exposing `<prefix>_read_ink` and `<prefix>_set_ink_digitized` with visibility, hidden-descendant, lock, preview, draft, revision (`expectedRevisions`), and idempotency replay checks, plus optional `question?: string` metadata on `<prefix>_comment` (exposed on `<prefix>_list_comments` and rejected on `threadId` replies).
+  - Simplify `platejs/ink` and `platejs/ink/react`: inline `InkBlockInput` into `InkMarkInput`, remove the uncalled `read.range` and `InkRangeInput` APIs, require live `block: string` on `InkPassage` (omitting non-live blocks and gating `api.images` saved-geometry fast path on matching live copies), split sibling highlight (`data-ink-highlights`, `--ink-highlight-blend`) and stroke (`data-ink-strokes`) SVG layers without an isolating `zIndex` on `[data-ink-layer]`, and add stylus eraser-end dragging (`button === 5` / `buttons & 32`) across active draw tools.
+
+- [`79a1ba7`](https://github.com/udecode/plate/commit/79a1ba7028d32d1bae90e610b0d20653db6d548f) by [@zbeyens](https://github.com/zbeyens) – Remove unreachable `projection`, `policy`, `ComparisonEvidence`, `ComparisonSnapshot.fingerprint`, `ComparisonCorrespondence.id`, and dead lineage diagnostic codes (`expired-lineage`, `identity-hint-rejected`, `incompatible-schema`) from `platejs/diff`, and validate snapshot payloads directly in `AuthoredPlugin.api.proposeComparison`.
+
+  **Migration:** Remove `projection` from `compare(...)` calls (project authored documents first with `projectAuthoredDocument` from `platejs/authored`) and stop reading `comparison.policy`, `snapshot.projection`, `snapshot.fingerprint`, `change.evidence`, `correspondence.evidence`, or `correspondence.id`.
+
+- [`fb1a962`](https://github.com/udecode/plate/commit/fb1a962ed0b2baf9889954e44e6d45b44a7b0978) by [@zbeyens](https://github.com/zbeyens) – Emit `styles.table.header.backgroundColor` in a Word table look style so plain header cells keep their Word shading without leaking `backgroundColor` onto imported Plate cells
+
+- [`0163690`](https://github.com/udecode/plate/commit/016369091a421c5766536f4fd2ab0c580876409c) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Preserve table column widths, positive `marginLeft`, row heights, direct cell/row/table shading, and explicit or hidden (`nil`) cell borders in `importDocx` and `exportDocx`.
+  - Decode Word `Table of Contents` content controls and `TOC` fields into `toc` blocks in `importDocx`, and wrap exported `toc` blocks in an `editor:toc` content control for lossless round-trips.
+  - Preserve normalized column widths, row heights, positive table indentation, cell shading, and explicit borders when pasting tables from Microsoft Word or Excel via `WordPastePlugin`.
+  - Validate `limits` (`maxBytes`, `maxNodes`, `maxDepth`) as positive safe integers throwing `TypeError` across HTML and Markdown parsing and streaming APIs.
+  - Preserve the editor value type `V` in `HtmlApi<V>.serialize({ document })`.
+
+- [`8aa43dc`](https://github.com/udecode/plate/commit/8aa43dcb9ea8ed1d36836e5912901413d277a03b) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Maintain locked content-root lookups incrementally across property, structural, and board reshaping commits
+  - Read active transaction drafts in `BaseLockPlugin.read`, veto locked ancestors and `childRoots` during structural writes, and insert schema default blocks with structured refusal errors on `insertBreak`
+  - Update `useIsLocked` and `useIsOwnLocked` on document replacement and return `false` safely when `LockPlugin` is not installed
+
+- [`77f4cbe`](https://github.com/udecode/plate/commit/77f4cbebd70190fecbaaa1520685ee02a7ebee67) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Guard plugin schema property handle lookups against `Object.prototype` keys such as `constructor`
+  - Preserve `schema.content.elements(...)` defaults and `content.default.properties` during Plate model lowering
+
+- [`af08a8e`](https://github.com/udecode/plate/commit/af08a8ec008f9ea86dd439f4d1405040263954d3) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Remove `editor.read.ranges.project` and `ProjectedRangeSegment` re-export
+
+- [`bdb0124`](https://github.com/udecode/plate/commit/bdb0124a111ce5753a7c6f60f733a04090dd72ed) by [@zbeyens](https://github.com/zbeyens) – Remove `valueCodecs`, `StateFieldCollabPolicy`, `SerializedEditorValue`, and `SerializedEditorEffect` re-exports and expose opaque `EditorStateField`, `EditorEffectType`, and `EditorUpdateAnnotation` handles
+
+  **Migration:**
+
+  - Replace `valueCodecs` presets with direct inline `persist: { decode, encode, version }` declarations on `defineStateField` and `defineEffect`.
+  - Update explicit generic annotations from `EditorStateField<T, TEncoded, TCollab>` to `EditorStateField<T>`, and from `EditorEffectType<T, TEncoded, THistory>` / `EditorEffect<T, TEncoded, THistory>` to `EditorEffectType<T, THistory>` / `EditorEffect<T, THistory>`.
+  - Remove `collab` from `defineEffect` options, remove `StateFieldCollabPolicy`, `SerializedEditorValue`, and `SerializedEditorEffect` type imports, and seed initial field values through `defineStateField({ initial })` or `tx.setField(field, value)` instead of `field.serialize(...)` or `field.effect`.
+
+- [`49d5e7a`](https://github.com/udecode/plate/commit/49d5e7a04bdde3d777d3c55a77818f3d11185877) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Add `platejs/sync/postgres` re-exporting `postgresStorage`, `postgresSyncSchemaSql`, and PostgreSQL adapter types
+  - Re-export `SYNC_MAX_ENTRY_META_BYTES`, `SyncDocumentSnapshot`, `SyncGetDocumentOptions`, `SyncJoinRefusal`, `SyncSubmitRefusal`, `SyncReceipt`, and updated server hook/storage types across `platejs/sync` and `platejs/sync/server`
+  - Accept `initial?: SyncDocumentSnapshot` on `SyncPlugin` and `SyncReactPlugin` for SSR hydration
+  - Add `policyCode`, `grantMeta`, and `expiresAt` support to `createSyncServerAgent` in `platejs/ai`
+
+- [`ee4dfda`](https://github.com/udecode/plate/commit/ee4dfda0b6360520c57684ab0fc42d530cc6a741) by [@zbeyens](https://github.com/zbeyens) – Fix a `BaseIndentPlugin` correction crash on top-level paragraphs when `indentMax: 0` is configured, narrow plugin correction and transform input-rule `tx` types to match their runtime transaction surfaces, and strip nested `txOnly` controls on `state.transaction` portals.
+
 ## 54.0.0-beta.10
 
 ### Patch Changes

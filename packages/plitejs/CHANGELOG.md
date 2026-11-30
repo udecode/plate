@@ -1,5 +1,79 @@
 # plite
 
+## 54.0.0-beta.11
+
+### Patch Changes
+
+- [`d89a2e2`](https://github.com/udecode/plate/commit/d89a2e206a29e27b27b7cc0190560f9ea9367d75) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Guard void-boundary backward delete against read-only elements, write vetoes, isolating/void targets, and schema containment across both commands and `tx.text.deleteBackward()`
+  - Preserve named-root selection on start-of-block breaks, `NodeSelection` node transforms, and struck-content break/soft-break landing
+  - Guard `transposeCharacter` against `NodeSelection` and read-only targets
+  - Fix grid-edge `insertNodes`/`splitNodes` landing, whole-document `[grid, p, grid]` landing, cell-end void range removal, and required-remainder caret placement on top-level whole-block deletion
+
+- [`41d3b85`](https://github.com/udecode/plate/commit/41d3b8597f6cde4193805543c402c43712c0355b) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Reconcile named-root value updates in the mounted browser handle without mutating immutable element `id` properties.
+
+- [`83a379e`](https://github.com/udecode/plate/commit/83a379ea865a4d060e08065943b654376f2c2265) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Fix `tx.history()`, `tx.history.hasUndo()`, `tx.history.hasRedo()`, and `tx.history.pending()` inside active `editor.update((tx) => ...)` transactions (and strip `txOnly` controls in `editor.read.transaction` specs)
+  - Avoid bumping `editor.read.history().revision` on skipped or remote commits when both undo and redo stacks are empty
+
+- [`79a1ba7`](https://github.com/udecode/plate/commit/79a1ba7028d32d1bae90e610b0d20653db6d548f) by [@zbeyens](https://github.com/zbeyens) – Remove unreachable `projection`, `policy`, `ComparisonEvidence`, `ComparisonSnapshot.fingerprint`, `ComparisonCorrespondence.id`, and dead lineage diagnostic codes (`expired-lineage`, `identity-hint-rejected`, `incompatible-schema`) from `plitejs/diff`, and validate snapshot payloads directly in `editor.api.authored.proposeComparison`.
+
+  **Migration:** Remove `projection` from `compare(...)` calls (project authored documents first with `projectAuthoredDocument` from `plitejs/authored`) and stop reading `comparison.policy`, `snapshot.projection`, `snapshot.fingerprint`, `change.evidence`, `correspondence.evidence`, or `correspondence.id`.
+
+- [`77f4cbe`](https://github.com/udecode/plate/commit/77f4cbebd70190fecbaaa1520685ee02a7ebee67) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Isolate speculative `assignFreshNodeKey` and `setNodeKey` writes inside the active overlay and keep overlay-backed snapshot indexes out of the global cache
+  - Fix read-value isolation for frozen containers holding mutable built-ins, array expando properties, and `Date`/`Map`/`Set`/`SharedArrayBuffer` values nested past depth 16
+  - Enforce `contentMarks: false` in string-key `editor.read.schema.getProperty` reads and reject voids and mixed block/inline siblings in `canPlaceAtPath` on undeclared parents
+  - Bound reserved element ID minting retries and throw when a generator produces `undefined` or exhausts fresh IDs instead of returning an empty string or falling back to `fill.*`
+  - Omit `structure` from `SchemaTextBlockOptions`, reject forbidden keys (including explicit `undefined` and union branches) on `schema.element.textBlock`, make `schema.content` namespace-only, preserve schema descendant lookup on `ReadValue<V>`, and add optional per-root typing to `EditorDocumentValue<V, TRoots>`
+
+- [`8aa43dc`](https://github.com/udecode/plate/commit/8aa43dcb9ea8ed1d36836e5912901413d277a03b) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Pass live `EditorCoreStateView` as the second argument to `nodeWriteVeto` contributors
+  - Publish and swallow `EditorRefusalError` cleanly when `dispatchCommand` runs outside an active transaction
+
+- [`7061453`](https://github.com/udecode/plate/commit/7061453ff6c5539202aacba201af940c8d5e3e61) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Evaluate `plugin.api(...)` once per publication on the main editor instead of twice, keeping the same API object identity across activation callbacks and post-commit reads while preserving per-view evaluation on `createEditorView`
+  - Treat inline array literals with equal ordered plugin sequences in `definePluginCompartment().of([...])` and `tx.plugins.reconfigure` as no-op swaps instead of re-publishing the configuration
+
+- [`af08a8e`](https://github.com/udecode/plate/commit/af08a8ec008f9ea86dd439f4d1405040263954d3) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Deliver `subscribeCommit` and plugin `on.commit` notifications in commit-version FIFO order during re-entrant updates
+  - Fix `sameResult` comparison for frozen plain objects containing `text` or `children` properties
+  - Route `usePath` and `useElementSelected` through the shared selector store and isolate duplicate detached projection node keys
+  - Remove `editor.read.ranges.project` and `ProjectedRangeSegment`
+
+- [`7fc27f7`](https://github.com/udecode/plate/commit/7fc27f723ca6eaa5d9c62f9f55701f961ac99db9) by [@felixfeng33](https://github.com/felixfeng33) – Forward the third `options` argument in `editor.update.plugins.reconfigure(compartment, input, options)` so schema migrations run during direct plugin reconfiguration.
+
+- [`bdb0124`](https://github.com/udecode/plate/commit/bdb0124a111ce5753a7c6f60f733a04090dd72ed) by [@zbeyens](https://github.com/zbeyens) – Narrow `EditorStateField`, `EditorEffectType`, and `EditorUpdateAnnotation` into frozen opaque handles, remove `valueCodecs`, `defineEffect({ collab })`, `StateFieldCollabPolicy`, `SerializedEditorValue`, `SerializedEditorEffect`, and `field.effect`, and treat decoded `undefined` uniformly as absent
+
+  - Narrow `EditorStateField<TValue>`, `EditorEffectType<TValue, THistory>`, and `EditorUpdateAnnotation<TValue>` to frozen opaque handles (`key` plus `name` on state fields) without exposing internal runtime callbacks (`serialize`, `deserialize`, `compare`, `initial`, `persist`, `history`, `collab`, `reduce`, `effect`, `invert`, `map`, `combine`), and drop the `TEncoded` type argument from `EditorEffect<TValue, THistory>`
+  - Remove `valueCodecs`, `defineEffect({ collab })`, `StateFieldCollabPolicy`, `SerializedEditorValue`, and `SerializedEditorEffect` from `plitejs`
+  - Treat `persist.decode` and `legacyDecoders` returning `undefined` uniformly as absent (`initial`) across cold load, late install, captured views, persisted completion, `TransactionSpec` replay, and `tx.value.replace`
+
+  **Migration:**
+
+  - Replace `{ ...valueCodecs.string, version: 1 }` and other `valueCodecs` presets with direct inline `persist: { decode, encode, version }` declarations on `defineStateField` and `defineEffect`.
+  - Update explicit generic annotations from `EditorStateField<T, TEncoded, TCollab>` to `EditorStateField<T>`, and from `EditorEffectType<T, TEncoded, THistory>` / `EditorEffect<T, TEncoded, THistory>` to `EditorEffectType<T, THistory>` / `EditorEffect<T, THistory>`.
+  - Remove `collab` from `defineEffect` options and remove imports of `StateFieldCollabPolicy`, `SerializedEditorValue`, and `SerializedEditorEffect`.
+  - Seed default field values through `defineStateField({ initial })` or `tx.setField(field, value)` instead of `meta: { [field.key]: field.serialize(...) }`, and update fields with `tx.setField(field, value)` instead of reading `field.effect`.
+
+- [`49d5e7a`](https://github.com/udecode/plate/commit/49d5e7a04bdde3d777d3c55a77818f3d11185877) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Update `SyncStorage` with monotonic `(epoch, head, revision)` CAS fencing (`settle` now returns `SyncSettleResult`, `checkpoints` returns `CheckpointMeta[]`, `reset` accepts optional `expected` and returns `SyncRoomUpdateResult`, and `peek()`, `readSnapshot()`, and `updateSchema()` are required for custom adapters), immutable writer marks/receipts, and automatic legacy Durable Object SQLite migration in `plitejs/sync/cloudflare`
+  - Add lineage-ordered named schema evolution (`updateSchema` and `migrate`), `OutboxHead.schema` kept recovery, and public `unload` / `checkpointEvery` options on `createSyncServer`
+  - Add `SyncGrant.meta`, async `onAdmit` policy admission (`'policy'` + `code`), two-mode `projectRead` with turn-free fail-closed `server.getDocument`, ordered out-of-turn `onSettled`/`onRefused` observers, and `retentionMs`/`onBeforeCompact` history archival
+  - Add dependency-free `plitejs/sync/postgres` exporting `postgresStorage` and `postgresSyncSchemaSql`
+  - Add optional SSR hydration via `initial?: SyncDocumentSnapshot` on `sync()` and digest verification in `hello`
+
+- [`ee4dfda`](https://github.com/udecode/plate/commit/ee4dfda0b6360520c57684ab0fc42d530cc6a741) by [@zbeyens](https://github.com/zbeyens) – Make `tx.roots()` callable inside transactions, spec builders, and `editor.can` dry runs to read draft roots without mutating committed root caches. Isolate throwing post-commit admission, guard publication, and queued notification callbacks so committed listeners and `afterCommit` still run, enforce allowlisted `editor.update` bounds for `changes`, `plugins`, `records`, and `roots`, and strip nested `txOnly` controls recursively in spec builders and dry runs.
+
 ## 54.0.0-beta.10
 
 ### Patch Changes
