@@ -12,6 +12,7 @@ export {
   getInstalledPlugin,
   isPlugin,
   PluginPublicationError,
+  registerAuthoredPlugin,
   resolveInstalledPlugin,
 } from './plugin-definition';
 export { containsCompleteEditorSchema } from './plugin-graph';

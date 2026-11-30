@@ -31,7 +31,14 @@ import {
   mergeSchemaContributionRegistries,
   type EditorSchemaContributionRegistry,
 } from './schema-contribution-registry';
+import {
+  isDefinedStateField,
+  isStateFieldEffect,
+  peekEffectTypeRuntime,
+} from './state-handles';
 import { isProposeOnlyEditor } from './view-presentation';
+
+export { isDefinedStateField, isStateFieldEffect };
 
 type EditorStateGroupFactory<TEditor extends Editor> = (
   state: EditorStateView<ValueOf<TEditor>, PluginsOf<TEditor>>,
@@ -859,60 +866,10 @@ const assertEffectType = (pluginName: string, type: EditorEffectType): void => {
       `Editor plugin "${pluginName}" cannot install an effect with an empty key.`
     );
   }
-  if (!Object.isFrozen(type)) {
+  if (!peekEffectTypeRuntime(type)) {
     throw new Error(
       `Editor effect "${key}" from "${pluginName}" must be created with defineEffect().`
     );
-  }
-  if (candidate.collab !== 'local') {
-    throw new Error(
-      `Editor effect "${key}" has invalid collaboration policy "${String(
-        candidate.collab
-      )}."`
-    );
-  }
-  const effectHistory = candidate.history;
-  const sessionHistory =
-    typeof effectHistory === 'object' &&
-    effectHistory !== null &&
-    !Array.isArray(effectHistory) &&
-    Object.isFrozen(effectHistory) &&
-    Object.keys(effectHistory).length === 1 &&
-    Object.hasOwn(effectHistory, 'replay') &&
-    typeof (effectHistory as { replay?: unknown }).replay === 'function';
-
-  if (effectHistory !== 'push' && effectHistory !== 'skip' && !sessionHistory) {
-    throw new Error(
-      `Editor effect "${key}" has invalid history policy "${String(
-        effectHistory
-      )}."`
-    );
-  }
-  if (
-    typeof candidate.invert !== 'function' ||
-    typeof candidate.map !== 'function'
-  ) {
-    throw new Error(
-      `Editor effect "${key}" must define invert and map functions.`
-    );
-  }
-  const persistence = candidate.persist as
-    | {
-        decode?: unknown;
-        encode?: unknown;
-        version?: unknown;
-      }
-    | undefined;
-
-  if (
-    persistence &&
-    (!Number.isSafeInteger(persistence.version) ||
-      typeof persistence.version !== 'number' ||
-      persistence.version < 1 ||
-      typeof persistence.encode !== 'function' ||
-      typeof persistence.decode !== 'function')
-  ) {
-    throw new Error(`Editor effect "${key}" has invalid persistence.`);
   }
 };
 
@@ -971,47 +928,28 @@ export const registerPluginContributionInRegistry = <TEditor extends Editor>(
   };
 };
 
-const DEFINED_STATE_FIELDS = new WeakSet<EditorStateField<any>>();
-const DEFINED_STATE_FIELD_EFFECTS = new WeakSet<EditorEffectType>();
-
-export const markDefinedStateField = (field: EditorStateField<any>) => {
-  DEFINED_STATE_FIELDS.add(field);
-  if (field.effect) {
-    DEFINED_STATE_FIELD_EFFECTS.add(field.effect);
-  }
-};
-
-export const isDefinedStateField = (
-  value: unknown
-): value is EditorStateField<any> =>
-  typeof value === 'object' &&
-  value !== null &&
-  DEFINED_STATE_FIELDS.has(value as EditorStateField<any>);
-
-export const isStateFieldEffect = (type: EditorEffectType) =>
-  DEFINED_STATE_FIELD_EFFECTS.has(type);
-
 export const registerStateFieldDescriptorInRegistry = <TEditor extends Editor>(
   registry: PluginRegistry<TEditor>,
   pluginName: string,
   field: EditorStateField<any>
 ) => {
-  const known = registry.stateFieldIdentities.get(field.key);
-  const existing = registry.stateFields.get(field.key);
+  const { key } = field;
+  const known = registry.stateFieldIdentities.get(key);
+  const existing = registry.stateFields.get(key);
 
-  if (!field.key) {
+  if (!key) {
     throw new Error(
       `Editor plugin "${pluginName}" cannot install a state field with an empty key.`
     );
   }
-  if (field.key === '__proto__') {
+  if (key === '__proto__') {
     throw new Error(
-      `Editor plugin "${pluginName}" cannot install a state field keyed "${field.key}".`
+      `Editor plugin "${pluginName}" cannot install a state field keyed "${key}".`
     );
   }
-  if (!DEFINED_STATE_FIELDS.has(field)) {
+  if (!isDefinedStateField(field)) {
     throw new Error(
-      `State field "${field.key}" from "${pluginName}" must be created with defineStateField().`
+      `State field "${key}" from "${pluginName}" must be created with defineStateField().`
     );
   }
   if (known && known !== field) {

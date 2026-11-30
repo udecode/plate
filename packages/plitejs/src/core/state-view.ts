@@ -202,6 +202,7 @@ import {
 } from './snapshot-index';
 import { getStateFieldValue } from './state-field-runtime';
 import { initializeStateFieldMap } from './state-fields';
+import { getStateFieldRuntime } from './state-handles';
 import {
   clearSnapshotCache,
   deserializeLocalAndLegacySharedMeta,
@@ -405,10 +406,7 @@ export const createEditorDocumentValue = <V extends Value>({
   roots,
 }: {
   editor: Editor;
-  fields: ReadonlyMap<
-    string,
-    Pick<EditorStateField, 'collab' | 'persist' | 'serialize'>
-  >;
+  fields: ReadonlyMap<string, EditorStateField<any>>;
   meta: Record<string, unknown> | undefined;
   records: RecordStore;
   roots: Readonly<Record<string, readonly Descendant[]>>;
@@ -435,8 +433,8 @@ export const createEditorDocumentValue = <V extends Value>({
     copyRoot(extraRoots, root, roots, root);
     hasExtraRoots = true;
   }
-  const persistentMetaKeys = Object.keys(meta ?? {}).filter((key) =>
-    savesMetaKey(fields, key)
+  const persistentMetaKeys = Object.keys(meta ?? {}).filter(
+    (key) => meta?.[key] !== undefined && savesMetaKey(fields, key)
   );
   const hasPersistentMeta = persistentMetaKeys.length > 0;
   const persistentMeta = hasPersistentMeta
@@ -455,7 +453,9 @@ export const createEditorDocumentValue = <V extends Value>({
             enumerable: true,
             get: () => {
               if (!resolved) {
-                encoded = field ? field.serialize(item) : cloneFrozen(item);
+                encoded = field
+                  ? getStateFieldRuntime(field).serialize(item)
+                  : cloneFrozen(item);
                 resolved = true;
               }
 

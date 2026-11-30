@@ -52,15 +52,22 @@ editor.update.slice.replace(
 );
 ```
 
-Persist state fields and shared effects through `EditorValuePersistence`. Its `decode` and `encode` functions map live and JSON values; `version` and `legacyDecoders` own stored envelope history. Primitive mappings use `valueCodecs`. Install each standalone effect descriptor once through a plugin's `effectTypes` resource.
+Persist state fields and local history effects through `EditorValuePersistence`. Its `decode` and `encode` functions map live and JSON values; `version` and `legacyDecoders` own stored envelope history. Install each standalone effect descriptor once through a plugin's `effectTypes` resource.
 
 ```ts
-import { defineStateField, valueCodecs } from 'plitejs';
+import { defineStateField } from 'plitejs';
 
 const documentTitle = defineStateField({
   key: 'document.title',
   initial: () => 'Untitled',
-  persist: { ...valueCodecs.string, version: 1 },
+  persist: {
+    decode: (value) => {
+      if (typeof value !== 'string') throw new Error('Expected string.');
+      return value;
+    },
+    encode: (value) => value,
+    version: 1,
+  },
 });
 ```
 

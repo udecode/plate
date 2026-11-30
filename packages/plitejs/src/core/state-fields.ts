@@ -5,6 +5,7 @@ import type {
 } from '../interfaces/editor';
 import { areLiveValuesEqual, cloneFrozen, isolateReadValue } from './clone';
 import { getPluginRegistry } from './plugin-registry';
+import { getStateFieldRuntime } from './state-handles';
 
 const HYDRATED_STATE_FIELDS = new WeakMap<Editor, Set<string>>();
 const SHARED_FIELD_INITIALS = new WeakMap<object, unknown>();
@@ -77,25 +78,27 @@ export const restoreStateFieldHydration = (
 export const resolveStateFieldInitial = <TValue>(
   field: EditorStateField<TValue>
 ): TValue | undefined => {
-  if (field.initial === undefined) return undefined;
+  const runtime = getStateFieldRuntime(field);
 
-  if (typeof field.initial === 'function') {
-    if (field.collab === 'shared') {
+  if (runtime.initial === undefined) return undefined;
+
+  if (typeof runtime.initial === 'function') {
+    if (runtime.collab === 'shared') {
       if (SHARED_FIELD_INITIALS.has(field)) {
         return isolateReadValue(SHARED_FIELD_INITIALS.get(field)) as TValue;
       }
 
-      const initial = cloneFrozen((field.initial as () => TValue)());
+      const initial = cloneFrozen((runtime.initial as () => TValue)());
 
       SHARED_FIELD_INITIALS.set(field, initial);
 
       return isolateReadValue(initial);
     }
 
-    return cloneFrozen((field.initial as () => TValue)());
+    return cloneFrozen((runtime.initial as () => TValue)());
   }
 
-  return isolateReadValue(field.initial);
+  return isolateReadValue(runtime.initial);
 };
 
 export const resolveStateFieldValue = <TValue>(
@@ -108,7 +111,7 @@ export const resolveStateFieldValue = <TValue>(
 
 /**
  * Default selector equality for `useStateFieldValue` in `plitejs/react` and
- * `platejs/react`. Respects custom `field.compare` verbatim; when `compare` is
+ * `platejs/react`. Respects custom `compare` verbatim; when `compare` is
  * default `Object.is`, compares live structural equality so React selectors
  * stay stable across read clones without ignoring unpersisted live properties.
  *
@@ -117,8 +120,10 @@ export const resolveStateFieldValue = <TValue>(
 export const getStateFieldEqualityFn = <TValue>(
   field: EditorStateField<TValue>
 ): ((left: TValue, right: TValue) => boolean) => {
-  if (field.compare !== Object.is) {
-    return field.compare;
+  const runtime = getStateFieldRuntime(field);
+
+  if (runtime.compare !== Object.is) {
+    return runtime.compare;
   }
 
   const cached = DEFAULT_FIELD_EQUALITY.get(field);

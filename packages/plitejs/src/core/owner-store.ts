@@ -24,7 +24,6 @@ import type {
   SnapshotIndex,
   Value,
 } from '../interfaces/editor';
-import type { EditorJsonValue } from '../interfaces/json';
 import { type Location, LocationApi } from '../interfaces/location';
 import type {
   Descendant,
@@ -81,6 +80,7 @@ import {
 } from './record-store';
 import type { SlotForkRecord } from './root-target';
 import type { RootDirectory } from './snapshot-index';
+import { getStateFieldRuntime } from './state-handles';
 import { defineUpdateAnnotation } from './transaction-values';
 import { getCurrentUpdateTags } from './update-context';
 import { reduceEditorUpdateTags } from './update-policy';
@@ -196,7 +196,7 @@ export type EditorHistoryRuntime = Readonly<{
   mintStepOf: (commit: EditorCommit) => EditorHistoryStep | null;
   record: <TValue>(
     editor: Editor,
-    effect: EditorEffectType<TValue, EditorJsonValue, 'session'>,
+    effect: EditorEffectType<TValue, 'session'>,
     value: TValue,
     writeRecords: (tx: EditorUpdateTransaction) => void
   ) => HistoryRecordResult;
@@ -935,21 +935,24 @@ export const rootsOfValue = (
 };
 
 export const savesStateKey = (
-  fields: ReadonlyMap<string, Pick<EditorStateField, 'persist'>>,
+  fields: ReadonlyMap<string, EditorStateField<any>>,
   key: string
 ) => {
   const field = fields.get(key);
 
-  return !field || Boolean(field.persist);
+  return !field || Boolean(getStateFieldRuntime(field).persist);
 };
 
 export const savesMetaKey = (
-  fields: ReadonlyMap<string, Pick<EditorStateField, 'collab' | 'persist'>>,
+  fields: ReadonlyMap<string, EditorStateField<any>>,
   key: string
 ) => {
   const field = fields.get(key);
 
-  return !field || (field.collab !== 'shared' && Boolean(field.persist));
+  if (!field) return true;
+  const runtime = getStateFieldRuntime(field);
+
+  return runtime.collab !== 'shared' && Boolean(runtime.persist);
 };
 
 export const stateFieldValuesEqual = <TValue>(
@@ -958,35 +961,37 @@ export const stateFieldValuesEqual = <TValue>(
   right: TValue
 ) => {
   if (Object.is(left, right)) return true;
-  if (field.compare !== Object.is) {
-    if (!field.compare(left, right)) return false;
-    if (!field.persist) return true;
+  const runtime = getStateFieldRuntime(field);
+
+  if (runtime.compare !== Object.is) {
+    if (!runtime.compare(left, right)) return false;
+    if (!runtime.persist) return true;
   } else if (!areLiveValuesEqual(left, right)) {
     return false;
   }
-  if (!field.persist) return true;
+  if (!runtime.persist) return true;
   if (left === undefined || right === undefined) return false;
 
   return areEditorJsonValuesEqual(
-    field.serialize(left as Exclude<TValue, undefined>),
-    field.serialize(right as Exclude<TValue, undefined>)
+    runtime.serialize(left as Exclude<TValue, undefined>),
+    runtime.serialize(right as Exclude<TValue, undefined>)
   );
 };
 
-const projectStagedSharedFields = (
-  base: RecordStore,
-  staged: ReadonlyMap<string, StagedSharedField>
-): RecordStore => {
-  if (staged.size === 0) return base;
-
+export const buildStagedSharedFieldSteps = (
+  entries: Iterable<StagedSharedField>,
+  resolveWriteId: (entry: StagedSharedField) => string,
+  onNoop?: (entry: StagedSharedField) => void
+): V4RegisterStep[] => {
   const steps: V4RegisterStep[] = [];
 
-  for (const entry of staged.values()) {
+  for (const entry of entries) {
     if (
       entry.rawEncoded === undefined &&
       !entry.clearRegister &&
       entry.compare(entry.baselineValue, entry.value)
     ) {
+      onNoop?.(entry);
       continue;
     }
 
@@ -1000,9 +1005,23 @@ const projectStagedSharedFields = (
       id: entry.key,
       op: 'set_register',
       set: V4_REGISTER_SET,
-      writeId: `staged:${entry.key}`,
+      writeId: resolveWriteId(entry),
     });
   }
+
+  return steps;
+};
+
+const projectStagedSharedFields = (
+  base: RecordStore,
+  staged: ReadonlyMap<string, StagedSharedField>
+): RecordStore => {
+  if (staged.size === 0) return base;
+
+  const steps = buildStagedSharedFieldSteps(
+    staged.values(),
+    (entry) => `staged:${entry.key}`
+  );
 
   return steps.length > 0 ? applyV4RegisterSteps(base, steps) : base;
 };

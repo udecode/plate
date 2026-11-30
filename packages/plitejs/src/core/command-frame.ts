@@ -122,6 +122,7 @@ import {
   snapshotIndexOf,
   uniqueTopologyOf,
 } from './snapshot-index';
+import { getUpdateAnnotationRuntime } from './state-handles';
 import { mapEffect } from './transaction-values';
 import { markUpdateIsolatesHistory } from './update-policy';
 import {
@@ -1745,7 +1746,10 @@ export const runInEditorCommandFrame = (
             ? {
                 type: entry.type,
                 value: cloneValue(
-                  entry.type.combine(previous.value, entry.value)
+                  getUpdateAnnotationRuntime(entry.type).combine(
+                    previous.value,
+                    entry.value
+                  )
                 ),
               }
             : entry

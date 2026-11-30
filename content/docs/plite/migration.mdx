@@ -586,7 +586,7 @@ document, such as title, layout settings, review mode, spellcheck metadata, or
 collaboration-owned state.
 
 ```tsx
-import { defineStateField, valueCodecs } from "plitejs";
+import { defineStateField } from "plitejs";
 import {
   EditorContent,
   EditorRoot,
@@ -598,7 +598,14 @@ import {
 const documentTitle = defineStateField<string>({
   key: "document.title",
   initial: () => "Untitled",
-  persist: { ...valueCodecs.string, version: 1 },
+  persist: {
+    decode: (value) => {
+      if (typeof value !== "string") throw new Error("Expected a string title.");
+      return value;
+    },
+    encode: (value) => value,
+    version: 1,
+  },
 });
 
 const TitleInput = () => {

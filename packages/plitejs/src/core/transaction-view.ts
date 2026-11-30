@@ -46,7 +46,6 @@ import {
   type ElementIn,
   type ElementOrTextIn,
 } from '../interfaces/element';
-import type { EditorJsonValue } from '../interfaces/json';
 import { type Location, LocationApi } from '../interfaces/location';
 import {
   type Descendant,
@@ -181,6 +180,10 @@ import {
 import { renewContentSlice } from './slice-identities';
 import { readSliceLanding } from './slice-landing';
 import { emitAnyEditorEffect, setStateFieldValue } from './state-field-runtime';
+import {
+  getEffectTypeRuntime,
+  getUpdateAnnotationRuntime,
+} from './state-handles';
 import { getTransactionViewRuntimeHost } from './state-hosts';
 import {
   createEditorViewReadState,
@@ -1741,11 +1744,12 @@ export const getUpdateView = <
       }),
     annotations: Object.freeze({
       get: <TValue>(annotation: EditorUpdateAnnotation<TValue>) =>
-        runActive(
-          () =>
-            getTransactionSnapshot(editor)?.annotations.get(annotation.key)
-              ?.value as TValue | undefined
-        ),
+        runActive(() => {
+          getUpdateAnnotationRuntime(annotation);
+
+          return getTransactionSnapshot(editor)?.annotations.get(annotation.key)
+            ?.value as TValue | undefined;
+        }),
       set: <TValue>(
         annotation: EditorUpdateAnnotation<TValue>,
         value: TValue
@@ -1763,6 +1767,7 @@ export const getUpdateView = <
             );
           }
 
+          const runtime = getUpdateAnnotationRuntime(annotation);
           const previous = snapshot.annotations.get(annotation.key)?.value as
             | TValue
             | undefined;
@@ -1771,7 +1776,7 @@ export const getUpdateView = <
             value:
               previous === undefined
                 ? cloneValue(value)
-                : cloneValue(annotation.combine(previous, value)),
+                : cloneValue(runtime.combine(previous, value)),
           });
           markTransactionChanged(editor);
         });
@@ -1834,14 +1839,10 @@ export const getUpdateView = <
     effects: Object.freeze({
       all: () => runActive(() => getTransactionSnapshot(editor)?.effects ?? []),
       emit: <TValue>(
-        type: EditorEffectType<
-          TValue,
-          EditorJsonValue,
-          StateFieldHistoryPolicy
-        >,
+        type: EditorEffectType<TValue, StateFieldHistoryPolicy>,
         value: TValue
       ) => {
-        if (typeof type.history === 'object') {
+        if (typeof getEffectTypeRuntime(type).history === 'object') {
           throw new Error(
             `Session effect "${type.key}" records through editor.api.history.record, not in an update.`
           );

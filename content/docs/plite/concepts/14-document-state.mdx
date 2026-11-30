@@ -140,14 +140,21 @@ Use `defineStateField` for document metadata and settings that belong to the
 editor model.
 
 ```tsx
-import { defineStateField, valueCodecs } from "plitejs";
+import { defineStateField } from "plitejs";
 
 const documentTitle = defineStateField({
   key: "document.title",
   collab: "shared",
   history: "push",
   initial: () => "Untitled",
-  persist: { ...valueCodecs.string, version: 1 },
+  persist: {
+    decode: (value) => {
+      if (typeof value !== "string") throw new Error("Expected a string title.");
+      return value;
+    },
+    encode: (value) => value,
+    version: 1,
+  },
 });
 ```
 

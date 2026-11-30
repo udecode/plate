@@ -29,6 +29,7 @@ import {
   hasAuthoredRuntime,
   isAuthoredFormatOnlyPropertyWrite,
   isDocumentView,
+  isPersistedEffect,
   notifyEditorAdmissionChange,
   readEditorCommitChangesHistoryTopStep,
   readElementPropertyWrites,
@@ -715,7 +716,7 @@ export const BaseFieldPlugin = fieldSchemaPlugin.extend(
 
               const writes =
                 claimsHistoryReplay(commit) ||
-                effects.some(({ type: effect }) => effect.persist)
+                effects.some(({ type: effect }) => isPersistedEffect(effect))
                   ? null
                   : readElementPropertyWrites(editor, { before, commit });
 

@@ -34,7 +34,6 @@ import type {
   Value,
 } from '../interfaces/editor';
 import { type Element, ElementApi } from '../interfaces/element';
-import type { EditorJsonValue } from '../interfaces/json';
 import type { Location } from '../interfaces/location';
 import {
   type Descendant,
@@ -374,6 +373,7 @@ import {
   markStateFieldHydrated,
   resolveStateFieldInitial,
 } from './state-fields';
+import { getEffectTypeRuntime, getStateFieldRuntime } from './state-handles';
 import { getTransactionRunnerHost } from './state-hosts';
 import {
   getTargetRuntime,
@@ -445,10 +445,7 @@ import { countCoreWork } from './work';
 export type TransactionRunnerHost = Readonly<{
   createEditorDocumentValue: <V extends Value>(input: {
     editor: Editor;
-    fields: ReadonlyMap<
-      string,
-      Pick<EditorStateField, 'persist' | 'serialize'>
-    >;
+    fields: ReadonlyMap<string, EditorStateField<any>>;
     meta: Record<string, unknown> | undefined;
     records: RecordStore;
     roots: Readonly<Record<string, readonly Descendant[]>>;
@@ -900,14 +897,16 @@ export const readEditorCommitChangesHistoryTopStep = (
         commit.changes,
         getCompiledEditorSchema(editor).recordSets
       ).empty ||
-        effects.some(({ type: effect }) => effect.history !== 'skip')))
+        effects.some(
+          ({ type: effect }) => getEffectTypeRuntime(effect).history !== 'skip'
+        )))
   );
 };
 
 /** @internal */
 export const recordEditorHistoryEffect = <TValue>(
   editor: Editor,
-  effect: EditorEffectType<TValue, EditorJsonValue, 'session'>,
+  effect: EditorEffectType<TValue, 'session'>,
   value: TValue,
   writeRecords: (tx: EditorUpdateTransaction) => void
 ): HistoryRecordResult => {
@@ -6883,19 +6882,22 @@ export const deserializeLocalAndLegacySharedMeta = (
 
   for (const [key, value] of Object.entries(decoded)) {
     const field = identityMap.get(key);
+    const runtime = field ? getStateFieldRuntime(field) : undefined;
 
-    if (field?.collab === 'shared') {
+    if (runtime?.collab === 'shared') {
       legacySharedMeta[key] = value;
       if (options.markHydrated) markStateFieldHydrated(editor, key);
       continue;
     }
 
-    localMeta[key] = value;
+    if (value !== undefined) {
+      localMeta[key] = value;
+    }
     if (options.markHydrated && field) markStateFieldHydrated(editor, key);
   }
 
   for (const [key, field] of installed) {
-    if (field.collab === 'shared') {
+    if (getStateFieldRuntime(field).collab === 'shared') {
       if (options.markHydrated) markStateFieldHydrated(editor, key);
       continue;
     }
@@ -6920,8 +6922,13 @@ export const migrateLegacySharedMetaToRecords = (
   for (const [key, value] of Object.entries(legacySharedMeta)) {
     const field = identityMap.get(key);
 
-    if (!field || field.collab !== 'shared') continue;
-    if (readSharedFieldFromRecords(field, nextRecords).found) continue;
+    if (!field) continue;
+    const runtime = getStateFieldRuntime(field);
+
+    if (runtime.collab !== 'shared') continue;
+    const fromRecords = readSharedFieldFromRecords(field, nextRecords);
+    if (fromRecords.found || fromRecords.hasRaw) continue;
+    if (value === undefined) continue;
 
     const initialValue = resolveStateFieldInitial(field);
 
@@ -6929,7 +6936,7 @@ export const migrateLegacySharedMetaToRecords = (
 
     nextRecords = applyV4RegisterSteps(nextRecords, [
       {
-        after: canonicalRecordJson(field.serialize(value)),
+        after: canonicalRecordJson(runtime.serialize(value)),
         id: field.key,
         op: 'set_register',
         set: V4_REGISTER_SET,
@@ -7202,7 +7209,9 @@ export const replaceTransformedSnapshot = (
 
         if (activeSnapshot) {
           for (const field of installedFields.values()) {
-            if (field.collab !== 'shared') continue;
+            const runtime = getStateFieldRuntime(field);
+
+            if (runtime.collab !== 'shared') continue;
 
             const beforeEntry = readRecord(currentRawSharedVer, field.key);
             const inputEntry = readRecord(inputSharedVer, field.key);
@@ -7210,29 +7219,6 @@ export const replaceTransformedSnapshot = (
               isRecord(inputEntry) &&
               typeof inputEntry.encoded === 'string' &&
               typeof inputEntry.writeId === 'string';
-
-            if (hasInputRegister) {
-              const decoded = cloneFrozen(
-                field.deserialize(JSON.parse(inputEntry.encoded as string))
-              );
-
-              stageSharedFieldWrite(editor, activeSnapshot, field, decoded, {
-                replaceFromAbsent: beforeEntry === undefined,
-                sourceWriteId: inputEntry.writeId as string,
-              });
-              continue;
-            }
-
-            if (Object.hasOwn(legacySharedMeta, field.key)) {
-              stageSharedFieldWrite(
-                editor,
-                activeSnapshot,
-                field,
-                cloneFrozen(legacySharedMeta[field.key])
-              );
-              continue;
-            }
-
             const outerContexts = peekOwnerStore(editor)?.draft.specContexts;
             const hasOuterStaged =
               outerContexts?.some(
@@ -7240,6 +7226,64 @@ export const replaceTransformedSnapshot = (
                   frame.snapshot !== activeSnapshot &&
                   frame.snapshot.stagedSharedFields.has(field.key)
               ) ?? false;
+
+            if (hasInputRegister) {
+              const rawDecoded = runtime.deserialize(
+                JSON.parse(inputEntry.encoded as string)
+              );
+
+              if (rawDecoded === undefined) {
+                if (beforeEntry !== undefined || hasOuterStaged) {
+                  stageSharedFieldWrite(
+                    editor,
+                    activeSnapshot,
+                    field,
+                    resolveStateFieldInitial(field),
+                    { clearRegister: true }
+                  );
+                } else {
+                  activeSnapshot.stagedSharedFields.delete(field.key);
+                }
+              } else {
+                stageSharedFieldWrite(
+                  editor,
+                  activeSnapshot,
+                  field,
+                  cloneFrozen(rawDecoded),
+                  {
+                    replaceFromAbsent: beforeEntry === undefined,
+                    sourceWriteId: inputEntry.writeId as string,
+                  }
+                );
+              }
+              continue;
+            }
+
+            if (Object.hasOwn(legacySharedMeta, field.key)) {
+              const legacyValue = legacySharedMeta[field.key];
+
+              if (legacyValue === undefined) {
+                if (beforeEntry !== undefined || hasOuterStaged) {
+                  stageSharedFieldWrite(
+                    editor,
+                    activeSnapshot,
+                    field,
+                    resolveStateFieldInitial(field),
+                    { clearRegister: true }
+                  );
+                } else {
+                  activeSnapshot.stagedSharedFields.delete(field.key);
+                }
+              } else {
+                stageSharedFieldWrite(
+                  editor,
+                  activeSnapshot,
+                  field,
+                  cloneFrozen(legacyValue)
+                );
+              }
+              continue;
+            }
 
             if (beforeEntry !== undefined || hasOuterStaged) {
               stageSharedFieldWrite(
@@ -7256,8 +7300,16 @@ export const replaceTransformedSnapshot = (
         }
 
         const identityFields = getStateFieldIdentityMap(editor);
+        const isInstalledSharedField = (key: string) => {
+          const installedField = installedFields.get(key);
+
+          return (
+            installedField !== undefined &&
+            getStateFieldRuntime(installedField).collab === 'shared'
+          );
+        };
         const uninstalledLegacyKeys = Object.keys(legacySharedMeta).filter(
-          (key) => installedFields.get(key)?.collab !== 'shared'
+          (key) => !isInstalledSharedField(key)
         );
 
         if (hasExplicitSharedRecords || uninstalledLegacyKeys.length > 0) {
@@ -7311,7 +7363,7 @@ export const replaceTransformedSnapshot = (
           };
 
           for (const key of [...allSharedKeys].sort()) {
-            if (installedFields.get(key)?.collab === 'shared') continue;
+            if (isInstalledSharedField(key)) continue;
 
             const beforeEntry = readRecord(currentRawSharedVer, key);
             const afterEntry = hasExplicitSharedRecords
@@ -7335,14 +7387,18 @@ export const replaceTransformedSnapshot = (
 
             if (Object.hasOwn(legacySharedMeta, key)) {
               const field = identityFields.get(key);
+              const runtime = field ? getStateFieldRuntime(field) : undefined;
 
-              if (field?.collab === 'shared') {
+              if (field && runtime?.collab === 'shared') {
                 const legacyValue = legacySharedMeta[key];
                 const initialValue = resolveStateFieldInitial(field);
 
-                if (!stateFieldValuesEqual(field, legacyValue, initialValue)) {
+                if (
+                  legacyValue !== undefined &&
+                  !stateFieldValuesEqual(field, legacyValue, initialValue)
+                ) {
                   const encoded = canonicalRecordJson(
-                    field.serialize(legacyValue)
+                    runtime.serialize(legacyValue)
                   );
 
                   if (

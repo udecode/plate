@@ -30,6 +30,7 @@ import {
   normalizeEditorSchemaDeclaration,
   normalizeEditorSchemaDefinition,
 } from './schema-definition';
+import { peekStateFieldRuntime } from './state-handles';
 
 export type PluginPortalFactory = NonNullable<
   InternalCompiledPluginPublicationEntry['createPortal']
@@ -337,9 +338,11 @@ const normalizePluginDefinition = <
   plugin: PluginDefinitionInput<TEditor> & Readonly<{ name: string }>
 ): PluginRuntimeDefinition => {
   const canonical = { ...plugin } as Record<PropertyKey, unknown>;
-  const stateFieldEffects = (plugin.stateFields ?? []).flatMap(
-    (field) => field.effectTypes ?? []
-  );
+  const stateFieldEffects = (plugin.stateFields ?? []).flatMap((field) => {
+    const effect = peekStateFieldRuntime(field)?.effect;
+
+    return effect ? [effect] : [];
+  });
 
   if (stateFieldEffects.length > 0) {
     canonical.effectTypes = [
@@ -451,6 +454,21 @@ export const canonicalizePlugin = <
   const descriptor = brandPluginDescriptor(definition);
 
   PLUGIN_AUTHORED_DEFINITIONS.set(descriptor, definition);
+
+  return descriptor;
+};
+
+export const registerAuthoredPlugin = <
+  TDescriptor extends Readonly<{ name: string }>,
+  TEditor extends BaseEditor<any, any> = Editor,
+>(
+  handle: TDescriptor,
+  definition: PluginDefinitionInput<TEditor> & Readonly<{ name: string }>
+): TDescriptor & PluginReference => {
+  const normalized = normalizePluginDefinition(definition);
+  const descriptor = brandPluginDescriptor(handle);
+
+  PLUGIN_AUTHORED_DEFINITIONS.set(descriptor, normalized);
 
   return descriptor;
 };

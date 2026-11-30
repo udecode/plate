@@ -45,7 +45,6 @@ export {
   txLocate,
   txOnly,
   txSelection,
-  valueCodecs,
 } from 'plitejs';
 
 export type { Editor, EditorReference } from './lib/editor/Editor';

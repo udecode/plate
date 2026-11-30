@@ -6,15 +6,15 @@ import type {
   StateFieldTransition,
   StateFieldValueInput,
 } from '../interfaces/editor';
-import { getDefined } from '../internal/get-defined';
 import type { DocumentChangeStep } from './change/builder';
 import { createRegisterDocumentChange } from './change/document-change';
 import { isRecord } from './change/json';
 import { applyV4RegisterSteps } from './change/v4/apply';
-import { V4_REGISTER_SET, type V4RegisterStep } from './change/v4/types';
+import { V4_REGISTER_SET } from './change/v4/types';
 import { cloneFrozen, containsMutableBuiltin, isolateReadValue } from './clone';
 import {
   type ApplyDocumentChangeOptions,
+  buildStagedSharedFieldSteps,
   bumpMutationVersion,
   getDocumentState,
   getEditorDocumentRecords,
@@ -46,6 +46,7 @@ import {
   resolveStateFieldValue,
   restoreStateFieldHydration,
 } from './state-fields';
+import { getStateFieldRuntime } from './state-handles';
 import { getStateFieldRuntimeHost } from './state-hosts';
 import { createEditorEffect } from './transaction-values';
 import { areEditorJsonValuesEqual } from './value-codec';
@@ -60,17 +61,21 @@ export type StateFieldRuntimeHost = Readonly<{
 
 const SHARED_FIELD_DECODE_CACHE = new WeakMap<
   object,
-  WeakMap<object, Readonly<{ found: boolean; value: unknown }>>
+  WeakMap<object, Readonly<{ found: boolean; hasRaw: boolean; value: unknown }>>
 >();
 
 export const readSharedFieldFromRecords = <TValue>(
   field: EditorStateField<TValue>,
   records: RecordStore
-): Readonly<{ found: boolean; value: TValue }> => {
+): Readonly<{ found: boolean; hasRaw: boolean; value: TValue }> => {
   const version = getRecordSetVersion(records, V4_REGISTER_SET);
 
   if (version === null) {
-    return { found: false, value: resolveStateFieldInitial(field) as TValue };
+    return {
+      found: false,
+      hasRaw: false,
+      value: resolveStateFieldInitial(field) as TValue,
+    };
   }
 
   let perVersion = SHARED_FIELD_DECODE_CACHE.get(version);
@@ -84,8 +89,16 @@ export const readSharedFieldFromRecords = <TValue>(
 
   if (cached) {
     return cached.found
-      ? { found: true, value: isolateReadValue(cached.value) as TValue }
-      : { found: false, value: resolveStateFieldInitial(field) as TValue };
+      ? {
+          found: true,
+          hasRaw: true,
+          value: isolateReadValue(cached.value) as TValue,
+        }
+      : {
+          found: false,
+          hasRaw: cached.hasRaw,
+          value: resolveStateFieldInitial(field) as TValue,
+        };
   }
 
   const entry = readRecord(version, field.key);
@@ -95,19 +108,47 @@ export const readSharedFieldFromRecords = <TValue>(
     typeof entry.encoded === 'string' &&
     typeof entry.writeId === 'string'
   ) {
-    const decoded = cloneFrozen(field.deserialize(JSON.parse(entry.encoded)));
+    const rawDecoded = getStateFieldRuntime(field).deserialize(
+      JSON.parse(entry.encoded)
+    );
 
-    perVersion.set(field, Object.freeze({ found: true, value: decoded }));
+    if (rawDecoded !== undefined) {
+      const decoded = cloneFrozen(rawDecoded);
+
+      perVersion.set(
+        field,
+        Object.freeze({ found: true, hasRaw: true, value: decoded })
+      );
+
+      return {
+        found: true,
+        hasRaw: true,
+        value: isolateReadValue(decoded),
+      };
+    }
+
+    perVersion.set(
+      field,
+      Object.freeze({ found: false, hasRaw: true, value: undefined })
+    );
 
     return {
-      found: true,
-      value: isolateReadValue(decoded),
+      found: false,
+      hasRaw: true,
+      value: resolveStateFieldInitial(field) as TValue,
     };
   }
 
-  perVersion.set(field, Object.freeze({ found: false, value: undefined }));
+  perVersion.set(
+    field,
+    Object.freeze({ found: false, hasRaw: false, value: undefined })
+  );
 
-  return { found: false, value: resolveStateFieldInitial(field) as TValue };
+  return {
+    found: false,
+    hasRaw: false,
+    value: resolveStateFieldInitial(field) as TValue,
+  };
 };
 
 /** @internal */
@@ -117,33 +158,38 @@ export const readStateFieldFromDocumentValue = <TValue>(
   document: EditorDocumentValue
 ): TValue => {
   getInstalledStateField(editor, field);
+  const runtime = getStateFieldRuntime(field);
 
-  if (field.collab === 'shared') {
+  if (runtime.collab === 'shared') {
     const fromRecords = readSharedFieldFromRecords(
       field,
       getValueRecords(document)
     );
 
-    if (fromRecords.found) return fromRecords.value;
+    if (fromRecords.found || fromRecords.hasRaw) return fromRecords.value;
     if (document.meta && Object.hasOwn(document.meta, field.key)) {
-      return isolateReadValue(
-        cloneFrozen(field.deserialize(document.meta[field.key]))
-      );
+      const decoded = runtime.deserialize(document.meta[field.key]);
+
+      if (decoded !== undefined) {
+        return isolateReadValue(cloneFrozen(decoded));
+      }
     }
 
     return fromRecords.value;
   }
 
   if (document.meta && Object.hasOwn(document.meta, field.key)) {
-    if (!field.persist) {
+    if (!runtime.persist) {
       throw new Error(
         `State field "${field.key}" cannot load persisted metadata without persistence.`
       );
     }
 
-    return isolateReadValue(
-      cloneFrozen(field.deserialize(document.meta[field.key]))
-    );
+    const decoded = runtime.deserialize(document.meta[field.key]);
+
+    if (decoded !== undefined) {
+      return isolateReadValue(cloneFrozen(decoded));
+    }
   }
 
   return resolveStateFieldInitial(field) as TValue;
@@ -200,6 +246,7 @@ export const stageSharedFieldWrite = <TValue>(
     sourceWriteId?: string;
   }>
 ) => {
+  const runtime = getStateFieldRuntime(field);
   const existing = snapshot.stagedSharedFields.get(field.key);
   const baselineValue = existing
     ? existing.baselineValue
@@ -208,10 +255,11 @@ export const stageSharedFieldWrite = <TValue>(
   snapshot.stagedSharedFields.set(field.key, {
     baselineValue,
     ...(options?.clearRegister ? { clearRegister: true } : {}),
-    compare: (left, right) => field.compare(left as TValue, right as TValue),
+    compare: (left, right) => runtime.compare(left as TValue, right as TValue),
     key: field.key,
     ...(options?.replaceFromAbsent ? { replaceFromAbsent: true } : {}),
-    serialize: (value) => field.serialize(value as Exclude<TValue, undefined>),
+    serialize: (value) =>
+      runtime.serialize(value as Exclude<TValue, undefined>),
     ...(options?.sourceWriteId !== undefined
       ? { sourceWriteId: options.sourceWriteId }
       : {}),
@@ -231,41 +279,19 @@ export const reconcileStagedSharedFields = (
 
     snapshot.stagedSharedFields.clear();
 
-    const steps: V4RegisterStep[] = [];
-
-    for (const entry of entries) {
-      if (
-        entry.rawEncoded === undefined &&
-        !entry.clearRegister &&
-        entry.compare(entry.baselineValue, entry.value)
-      ) {
-        snapshot.dirtyStateKeys.delete(entry.key);
-        continue;
-      }
-
-      const keepSourceWriteId =
+    const steps = buildStagedSharedFieldSteps(
+      entries,
+      (entry) =>
         entry.sourceWriteId !== undefined &&
         !isBoundToSharedRoom(editor) &&
         (snapshot.tags.has('history-restore') ||
-          entry.replaceFromAbsent === true);
-      const writeId = keepSourceWriteId
-        ? entry.sourceWriteId
-        : getCompiledEditorSchema(editor).elementIdMint.next();
-      const after =
-        entry.rawEncoded !== undefined
-          ? entry.rawEncoded
-          : entry.clearRegister || entry.value === undefined
-            ? null
-            : canonicalRecordJson(getDefined(entry.serialize)(entry.value));
-
-      steps.push({
-        after,
-        id: entry.key,
-        op: 'set_register',
-        set: V4_REGISTER_SET,
-        writeId,
-      });
-    }
+          entry.replaceFromAbsent === true)
+          ? entry.sourceWriteId
+          : getCompiledEditorSchema(editor).elementIdMint.next(),
+      (entry) => {
+        snapshot.dirtyStateKeys.delete(entry.key);
+      }
+    );
 
     if (steps.length > 0) {
       getStateFieldRuntimeHost().applyTransactionSpecDocumentChangeStep(
@@ -337,13 +363,42 @@ export const activateStateField = <TValue>(
   };
 
   try {
-    if (field.collab === 'shared') {
-      const { found } = readSharedFieldFromRecords(field, previousRecords);
+    const runtime = getStateFieldRuntime(field);
+
+    if (runtime.collab === 'shared') {
+      const { found, hasRaw } = readSharedFieldFromRecords(
+        field,
+        previousRecords
+      );
       const existingState = getDocumentState(editor);
 
-      if (found) {
+      if (found || hasRaw) {
         if (stripDocumentStateKey(editor, field.key) && snapshot) {
           snapshot.dirtyStateKeys.add(field.key);
+        }
+        if (!found && hasRaw) {
+          if (snapshot) {
+            stageSharedFieldWrite(
+              editor,
+              snapshot,
+              field,
+              resolveStateFieldInitial(field) as TValue,
+              { clearRegister: true }
+            );
+          } else {
+            getOwnerStore(editor).records = applyV4RegisterSteps(
+              getEditorDocumentRecords(editor),
+              [
+                {
+                  after: null,
+                  id: field.key,
+                  op: 'set_register',
+                  set: V4_REGISTER_SET,
+                  writeId: `init:${field.key}`,
+                },
+              ]
+            );
+          }
         }
         markStateFieldHydrated(editor, field.key);
         return rollback;
@@ -352,14 +407,17 @@ export const activateStateField = <TValue>(
       if (existingState && Object.hasOwn(existingState, field.key)) {
         const hydratedValue = isStateFieldHydrated(editor, field.key)
           ? (existingState[field.key] as TValue)
-          : cloneFrozen(field.deserialize(existingState[field.key]));
+          : cloneFrozen(runtime.deserialize(existingState[field.key]));
 
         const stripped = stripDocumentStateKey(editor, field.key);
         markStateFieldHydrated(editor, field.key);
 
         const initialValue = resolveStateFieldInitial(field) as TValue;
 
-        if (!stateFieldValuesEqual(field, hydratedValue, initialValue)) {
+        if (
+          hydratedValue !== undefined &&
+          !stateFieldValuesEqual(field, hydratedValue, initialValue)
+        ) {
           if (snapshot) {
             stageSharedFieldWrite(editor, snapshot, field, hydratedValue);
           } else {
@@ -368,7 +426,9 @@ export const activateStateField = <TValue>(
               [
                 {
                   after: canonicalRecordJson(
-                    field.serialize(hydratedValue as Exclude<TValue, undefined>)
+                    runtime.serialize(
+                      hydratedValue as Exclude<TValue, undefined>
+                    )
                   ),
                   id: field.key,
                   op: 'set_register',
@@ -393,28 +453,45 @@ export const activateStateField = <TValue>(
 
     if (existingState && Object.hasOwn(existingState, field.key)) {
       if (!isStateFieldHydrated(editor, field.key)) {
-        if (!field.persist) {
+        if (!runtime.persist) {
           throw new Error(
             `State field "${field.key}" cannot load persisted metadata without persistence.`
           );
         }
 
         const rawBefore = existingState[field.key];
-        const decoded = cloneFrozen(field.deserialize(rawBefore));
-        setDocumentState(editor, {
-          ...existingState,
-          [field.key]: decoded,
-        });
-        markStateFieldHydrated(editor, field.key);
-        if (
-          snapshot &&
-          (decoded === undefined ||
+        const decoded = cloneFrozen(runtime.deserialize(rawBefore));
+
+        if (decoded === undefined) {
+          const initial = resolveStateFieldInitial(field);
+
+          if (initial === undefined) {
+            stripDocumentStateKey(editor, field.key);
+          } else {
+            setDocumentState(editor, {
+              ...existingState,
+              [field.key]: cloneFrozen(initial),
+            });
+          }
+          markStateFieldHydrated(editor, field.key);
+          if (snapshot) {
+            snapshot.dirtyStateKeys.add(field.key);
+          }
+        } else {
+          setDocumentState(editor, {
+            ...existingState,
+            [field.key]: decoded,
+          });
+          markStateFieldHydrated(editor, field.key);
+          if (
+            snapshot &&
             !areEditorJsonValuesEqual(
               rawBefore,
-              field.serialize(decoded as Exclude<TValue, undefined>)
-            ))
-        ) {
-          snapshot.dirtyStateKeys.add(field.key);
+              runtime.serialize(decoded as Exclude<TValue, undefined>)
+            )
+          ) {
+            snapshot.dirtyStateKeys.add(field.key);
+          }
         }
       }
 
@@ -433,7 +510,7 @@ export const activateStateField = <TValue>(
       [field.key]: cloneFrozen(initial),
     });
     markStateFieldHydrated(editor, field.key);
-    if (snapshot && field.persist) {
+    if (snapshot && runtime.persist) {
       snapshot.dirtyStateKeys.add(field.key);
     }
     return rollback;
@@ -449,13 +526,17 @@ export const getStateFieldValue = <TValue>(
 ): TValue => {
   getInstalledStateField(editor, field);
 
-  if (field.collab === 'shared') {
+  if (getStateFieldRuntime(field).collab === 'shared') {
     return readVisibleSharedFieldValue(editor, field);
   }
 
   const state = getDocumentState(editor);
 
-  if (state && Object.hasOwn(state, field.key)) {
+  if (
+    state &&
+    Object.hasOwn(state, field.key) &&
+    state[field.key] !== undefined
+  ) {
     return isolateReadValue(state[field.key]) as TValue;
   }
 
@@ -469,17 +550,18 @@ export const setStateFieldValue = <TValue>(
   options?: { emitEffect?: boolean }
 ) => {
   getInstalledStateField(editor, field);
+  const runtime = getStateFieldRuntime(field);
 
   const previousValue = getStateFieldValue(editor, field);
   const nextValue = resolveStateFieldValue(previousValue, value);
 
-  if (field.compare(previousValue, nextValue)) {
+  if (runtime.compare(previousValue, nextValue)) {
     return;
   }
 
   const storedValue = cloneFrozen(nextValue);
 
-  if (field.collab === 'shared') {
+  if (runtime.collab === 'shared') {
     const snapshot = getTransactionSnapshot(editor);
 
     if (!snapshot) {
@@ -490,27 +572,27 @@ export const setStateFieldValue = <TValue>(
     return;
   }
 
-  if (options?.emitEffect !== false && field.effect) {
+  if (options?.emitEffect !== false && runtime.effect) {
     const snapshot = getTransactionSnapshot(editor);
     const previousEffect = snapshot?.effects.at(-1);
 
-    emitEditorEffectInternal(editor, field.effect, {
+    emitEditorEffectInternal(editor, runtime.effect, {
       previousValue,
       value: storedValue,
     });
 
-    if (snapshot && previousEffect?.type === field.effect) {
+    if (snapshot && previousEffect?.type === runtime.effect) {
       const baseline = (previousEffect.value as StateFieldTransition<TValue>)
         .previousValue;
 
       snapshot.effects.splice(
         -2,
         2,
-        ...(field.compare(baseline, storedValue)
+        ...(runtime.compare(baseline, storedValue)
           ? []
           : [
               Object.freeze({
-                type: field.effect,
+                type: runtime.effect,
                 value: Object.freeze({
                   previousValue: cloneFrozen(baseline),
                   value: cloneFrozen(storedValue),
@@ -616,7 +698,9 @@ const emitEditorEffectInternal = <TValue>(
   snapshot.effects.push(effect);
 
   for (const field of getStateFieldMap(editor).values()) {
-    if (field.collab === 'shared' || !field.reduce) continue;
+    const runtime = getStateFieldRuntime(field);
+
+    if (runtime.collab === 'shared' || !runtime.reduce) continue;
 
     const previous = getStateFieldValue(editor, field);
     const reducerEffect = containsMutableBuiltin(effect.value)
@@ -625,7 +709,7 @@ const emitEditorEffectInternal = <TValue>(
           value: isolateReadValue(effect.value),
         })
       : effect;
-    const next = field.reduce(previous, reducerEffect);
+    const next = runtime.reduce(previous, reducerEffect);
 
     if (Object.is(next, previous)) continue;
 
@@ -648,7 +732,9 @@ export const getStateFieldEffectTypes = (
   editor: Editor
 ): readonly EditorEffectType[] =>
   Object.freeze(
-    [...getStateFieldMap(editor).values()].flatMap((field) =>
-      field.effect ? [field.effect] : []
-    )
+    [...getStateFieldMap(editor).values()].flatMap((field) => {
+      const { effect } = getStateFieldRuntime(field);
+
+      return effect ? [effect] : [];
+    })
   );

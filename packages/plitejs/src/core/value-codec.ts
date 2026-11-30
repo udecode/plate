@@ -15,6 +15,7 @@ import {
   isOwnedJsonValue,
   ownJsonValue,
 } from './clone';
+import { getEffectTypeRuntime } from './state-handles';
 import { createEditorEffect } from './transaction-values';
 
 const getFunctionSource = (value: object) =>
@@ -448,44 +449,6 @@ export const supportsEditorValuePersistenceVersion = <
   version === persistence.version ||
   Object.hasOwn(persistence.legacyDecoders ?? {}, version);
 
-/** Strict codecs for primitive JSON state values. */
-export const valueCodecs = Object.freeze({
-  boolean: Object.freeze({
-    decode(value: unknown) {
-      if (typeof value !== 'boolean') {
-        throw new Error('Expected a boolean editor value.');
-      }
-
-      return value;
-    },
-    encode: (value: boolean) => value,
-  }),
-  number: Object.freeze({
-    decode(value: unknown) {
-      if (
-        typeof value !== 'number' ||
-        !Number.isFinite(value) ||
-        Object.is(value, -0)
-      ) {
-        throw new Error('Expected a finite numeric editor value.');
-      }
-
-      return value;
-    },
-    encode: (value: number) => (Object.is(value, -0) ? 0 : value),
-  }),
-  string: Object.freeze({
-    decode(value: unknown) {
-      if (typeof value !== 'string') {
-        throw new Error('Expected a string editor value.');
-      }
-
-      return value;
-    },
-    encode: (value: string) => value,
-  }),
-});
-
 export const encodeVersionedValue = <TValue, TEncoded extends EditorJsonValue>(
   persistence: EditorValuePersistence<TValue, TEncoded>,
   value: TValue,
@@ -533,10 +496,10 @@ export const decodeVersionedValue = <TValue, TEncoded extends EditorJsonValue>(
   return decode(snapshotEditorJsonValue(input.value, 'Editor value'));
 };
 
-export const encodeEditorEffect = <TValue, TEncoded extends EditorJsonValue>(
-  effect: EditorEffect<TValue, TEncoded>
-): SerializedEditorEffect<TEncoded> => {
-  const { persist } = effect.type;
+export const encodeEditorEffect = <TValue>(
+  effect: EditorEffect<TValue>
+): SerializedEditorEffect => {
+  const { persist } = getEffectTypeRuntime(effect.type);
 
   if (!persist) {
     throw new Error(
@@ -556,22 +519,23 @@ export const encodeEditorEffect = <TValue, TEncoded extends EditorJsonValue>(
 
 export const decodeEditorEffect = <
   TValue,
-  TEncoded extends EditorJsonValue,
   THistory extends EditorEffectHistoryKind = EditorEffectHistoryKind,
 >(
-  type: EditorEffectType<TValue, TEncoded, THistory>,
+  type: EditorEffectType<TValue, THistory>,
   input: unknown
-): EditorEffect<TValue, TEncoded, THistory> => {
+): EditorEffect<TValue, THistory> => {
   if (!isRecord(input) || input.key !== type.key) {
     throw new Error(`Invalid editor effect "${type.key}" envelope.`);
   }
-  if (!type.persist) {
+  const { persist } = getEffectTypeRuntime(type);
+
+  if (!persist) {
     throw new Error(`Editor effect "${type.key}" does not define persistence.`);
   }
 
   return createEditorEffect(
     type,
-    decodeVersionedValue(type.persist, input, `editor effect "${type.key}"`)
+    decodeVersionedValue(persist, input, `editor effect "${type.key}"`)
   );
 };
 

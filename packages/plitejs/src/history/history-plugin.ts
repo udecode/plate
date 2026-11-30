@@ -119,6 +119,10 @@ import {
   EditorNoncanonicalChangeError,
   EditorSchemaValidationError,
 } from '../core/schema-validation';
+import {
+  getEffectTypeRuntime,
+  getStateFieldRuntime,
+} from '../core/state-handles';
 import { invertEffect, createEditorEffect } from '../core/transaction-values';
 import {
   HISTORY_ABSORB_DELETED_TAG,
@@ -1078,7 +1082,7 @@ const recordHistoryStep = (
       'History record cannot run inside editor.update or a transaction spec.'
     );
   }
-  if (typeof effect.history !== 'object') {
+  if (typeof getEffectTypeRuntime(effect).history !== 'object') {
     throw new Error(
       `History records only session effects; "${effect.key}" has no replay owner.`
     );
@@ -1120,18 +1124,18 @@ const collectSupersededEffectKeys = (
 
     for (const fieldKey of commit.dirtyStateKeys) {
       const registration = stateFields.get(fieldKey);
+      const fieldEffect = registration
+        ? getStateFieldRuntime(registration.field).effect
+        : undefined;
 
-      if (
-        registration?.field.effect &&
-        registration.field.effect.history !== 'skip'
-      ) {
-        add(registration.field.effect.key);
+      if (fieldEffect && getEffectTypeRuntime(fieldEffect).history !== 'skip') {
+        add(fieldEffect.key);
       }
     }
   }
 
   for (const effect of commit.effects) {
-    if (effect.type.history === 'skip') continue;
+    if (getEffectTypeRuntime(effect.type).history === 'skip') continue;
     if (isStateFieldEffect(effect.type)) {
       add(effect.type.key);
     }
@@ -1188,10 +1192,16 @@ const commitChangesHistoryTopStep = (
   const { stateFields } = getPluginRegistry(editor);
   const changes = filterDocumentChangeRegisterKeys(
     withoutRetainedRecordSets(commit.changes, recordSets),
-    (key) => stateFields.get(key)?.field.history !== 'skip'
+    (key) => {
+      const registration = stateFields.get(key);
+
+      return registration
+        ? getStateFieldRuntime(registration.field).history !== 'skip'
+        : true;
+    }
   );
   const keptEffects = effects.filter(
-    (effect) => effect.type.history !== 'skip'
+    (effect) => getEffectTypeRuntime(effect.type).history !== 'skip'
   );
   const hasRecovery = hasAnchorHistoryRecovery(commit);
 
@@ -1277,8 +1287,13 @@ const createHistoryPlugin = <
 
     const { recordSets } = getCompiledEditorSchema(editor);
     const { stateFields } = getPluginRegistry(editor);
-    const keepSharedRegisterKey = (key: string) =>
-      stateFields.get(key)?.field.history !== 'skip';
+    const keepSharedRegisterKey = (key: string) => {
+      const registration = stateFields.get(key);
+
+      return registration
+        ? getStateFieldRuntime(registration.field).history !== 'skip'
+        : true;
+    };
     const kept = (change: DocumentChange) =>
       filterDocumentChangeRegisterKeys(
         withoutRetainedRecordSets(change, recordSets),
@@ -1290,7 +1305,7 @@ const createHistoryPlugin = <
     const inverseFacts = (change: DocumentChange) =>
       change === inverse ? flipFacts(facts) : undefined;
     const effects = commit.effects.filter(
-      (effect) => effect.type.history !== 'skip'
+      (effect) => getEffectTypeRuntime(effect.type).history !== 'skip'
     );
     const action = commit.annotations[historyAction.key] as
       | HistoryAction
@@ -1595,7 +1610,7 @@ const createHistoryPlugin = <
     }
 
     const sessionEffects = effects.filter(
-      (effect) => typeof effect.type.history === 'object'
+      (effect) => typeof getEffectTypeRuntime(effect.type).history === 'object'
     );
 
     if (
@@ -1659,7 +1674,7 @@ const createHistoryPlugin = <
       reportFailedHistoryReplay(editor, 'undo', cause);
     }
     const lastEntryHasSessionEffect = lastEntry?.batch.effects.some(
-      (effect) => typeof effect.type.history === 'object'
+      (effect) => typeof getEffectTypeRuntime(effect.type).history === 'object'
     );
     const currentTime = globalThis.performance.now();
     const currentStartedAt = getEditorCommitStartedAt(commit);
@@ -2007,7 +2022,7 @@ const createHistoryPlugin = <
         entry: NonNullable<ReturnType<typeof peekHistoryEntry>>,
         sessionEffect: EditorEffect
       ): HistoryResult => {
-        const sessionHistory = sessionEffect.type.history;
+        const sessionHistory = getEffectTypeRuntime(sessionEffect.type).history;
 
         if (typeof sessionHistory !== 'object') {
           throw new Error(
@@ -2252,7 +2267,8 @@ const createHistoryPlugin = <
         if (!entry) return EMPTY_HISTORY_RESULT;
 
         const sessionEffect = entry.batch.effects.find(
-          (effect) => typeof effect.type.history === 'object'
+          (effect) =>
+            typeof getEffectTypeRuntime(effect.type).history === 'object'
         );
 
         return sessionEffect

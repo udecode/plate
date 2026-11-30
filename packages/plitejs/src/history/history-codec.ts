@@ -5,7 +5,6 @@ import {
   type EditorEffectType,
   type EditorSchemaIdentity,
   SelectionApi,
-  type SerializedEditorEffect,
   type SnapshotInput,
   type Value,
 } from '..';
@@ -61,8 +60,9 @@ import {
   encodeEditorSelection,
 } from '../core/selection-protocol';
 import { isBoundToSharedRoom } from '../core/shared-room';
+import { getEffectTypeRuntime } from '../core/state-handles';
 import { decodeEditorEffect, encodeEditorEffect } from '../core/value-codec';
-import type { AnyEditor } from '../interfaces/editor';
+import type { AnyEditor, SerializedEditorEffect } from '../interfaces/editor';
 import type { SchemaRecordSet } from '../interfaces/schema';
 import { isDocumentRootKey } from '../internal/root-location';
 import { isObject } from '../utils/is-object';
@@ -1188,7 +1188,10 @@ const normalizeRestoredBatch = <V extends Value>(
     }
 
     if (registration.type === effect.type) return effect;
-    if (!effect.type.persist || !registration.type.persist) {
+    if (
+      !getEffectTypeRuntime(effect.type).persist ||
+      !getEffectTypeRuntime(registration.type).persist
+    ) {
       throw new Error(
         `Editor effect "${effect.type.key}" does not define persistence.`
       );
@@ -1255,7 +1258,10 @@ export const normalizeRestoredHistory = <V extends Value>(
 
   const persistent = (batches: ReadonlyArray<Batch<V>>) =>
     batches.filter((batch) =>
-      batch.effects.every((effect) => typeof effect.type.history !== 'object')
+      batch.effects.every(
+        (effect) =>
+          typeof getEffectTypeRuntime(effect.type).history !== 'object'
+      )
     );
 
   const { effectTypes } = getInternalPluginRegistry(editor);
@@ -1352,7 +1358,10 @@ export const encodeHistoryValue = <V extends Value>(
 
   const persistent = (batches: ReadonlyArray<Batch<V>>) =>
     batches.filter((batch) =>
-      batch.effects.every((effect) => typeof effect.type.history !== 'object')
+      batch.effects.every(
+        (effect) =>
+          typeof getEffectTypeRuntime(effect.type).history !== 'object'
+      )
     );
 
   const redos = persistent(history.redos);

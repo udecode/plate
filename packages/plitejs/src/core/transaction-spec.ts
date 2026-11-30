@@ -112,6 +112,7 @@ import {
   getStateFieldMap,
   resolveStateFieldInitial,
 } from './state-fields';
+import { getStateFieldRuntime } from './state-handles';
 import { getTransactionSpecHost } from './state-hosts';
 import { mapEffect } from './transaction-values';
 import {
@@ -161,10 +162,7 @@ export type TransactionSpecHost = Readonly<{
   ) => ChangeDraft;
   createEditorDocumentValue: <V extends Value>(input: {
     editor: Editor;
-    fields: ReadonlyMap<
-      string,
-      Pick<EditorStateField, 'persist' | 'serialize'>
-    >;
+    fields: ReadonlyMap<string, EditorStateField<any>>;
     meta: Record<string, unknown> | undefined;
     records: RecordStore;
     roots: Readonly<Record<string, readonly Descendant[]>>;
@@ -1194,7 +1192,7 @@ const applyTransactionSpecContents = <V extends Value>(
 
       const field = installedFields.get(step.id);
 
-      if (field?.collab !== 'shared') continue;
+      if (!field || getStateFieldRuntime(field).collab !== 'shared') continue;
       if (!casRegisterKeys.has(step.id)) {
         absorbedSpecRegisterSteps.set(step.id, step);
       }
@@ -1243,11 +1241,11 @@ const applyTransactionSpecContents = <V extends Value>(
       for (const [key, step] of absorbedSpecRegisterSteps) {
         const field = installedFields.get(key);
 
-        if (field?.collab !== 'shared') continue;
+        if (!field || getStateFieldRuntime(field).collab !== 'shared') continue;
+
+        const hasRaw = readRecord(rawSharedVer, key) !== undefined;
 
         if (step.after === null) {
-          const hasRaw = readRecord(rawSharedVer, key) !== undefined;
-
           stageSharedFieldWrite(
             editor,
             preSpecSnapshot,
@@ -1256,16 +1254,30 @@ const applyTransactionSpecContents = <V extends Value>(
             hasRaw ? { clearRegister: true } : undefined
           );
         } else {
-          stageSharedFieldWrite(
-            editor,
-            preSpecSnapshot,
-            field,
-            cloneFrozen(field.deserialize(JSON.parse(step.after))),
-            {
-              replaceFromAbsent: readRecord(rawSharedVer, key) === undefined,
-              sourceWriteId: step.writeId,
-            }
+          const decoded = getStateFieldRuntime(field).deserialize(
+            JSON.parse(step.after)
           );
+
+          if (decoded === undefined) {
+            stageSharedFieldWrite(
+              editor,
+              preSpecSnapshot,
+              field,
+              resolveStateFieldInitial(field),
+              hasRaw ? { clearRegister: true } : undefined
+            );
+          } else {
+            stageSharedFieldWrite(
+              editor,
+              preSpecSnapshot,
+              field,
+              cloneFrozen(decoded),
+              {
+                replaceFromAbsent: !hasRaw,
+                sourceWriteId: step.writeId,
+              }
+            );
+          }
         }
       }
     }

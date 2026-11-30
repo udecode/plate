@@ -17,7 +17,7 @@ after committed document or state-field changes.
 
 ```tsx
 import { useState } from "react";
-import { defineStateField, valueCodecs } from "plitejs";
+import { defineStateField } from "plitejs";
 import { EditorContent, EditorRoot, useCreateEditor } from "plitejs/react";
 
 const STORAGE_KEY = "plite.document";
@@ -25,7 +25,14 @@ const STORAGE_KEY = "plite.document";
 const documentTitle = defineStateField({
   key: "document.title",
   initial: () => "Untitled",
-  persist: { ...valueCodecs.string, version: 1 },
+  persist: {
+    decode: (value) => {
+      if (typeof value !== "string") throw new Error("Expected a string title.");
+      return value;
+    },
+    encode: (value) => value,
+    version: 1,
+  },
 });
 
 const fallbackValue = {
@@ -35,9 +42,6 @@ const fallbackValue = {
       children: [{ text: "A line of text in a paragraph." }],
     },
   ],
-  meta: {
-    [documentTitle.key]: documentTitle.serialize("Untitled"),
-  },
 };
 
 const App = () => {

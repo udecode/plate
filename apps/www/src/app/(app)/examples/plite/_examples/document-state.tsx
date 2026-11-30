@@ -1,9 +1,4 @@
-import {
-  definePlugin,
-  defineStateField,
-  type EditorCommit,
-  valueCodecs,
-} from 'plitejs';
+import { definePlugin, defineStateField, type EditorCommit } from 'plitejs';
 import { history } from 'plitejs/history';
 import {
   EditorContent,
@@ -27,8 +22,18 @@ const documentTitle = defineStateField({
   key: 'document.title',
   collab: 'shared',
   history: 'push',
-  initial: () => 'Untitled',
-  persist: { ...valueCodecs.string, version: 1 },
+  initial: () => 'Q2 Planning Brief',
+  persist: {
+    decode: (value) => {
+      if (typeof value !== 'string') {
+        throw new TypeError('Expected a string title.');
+      }
+
+      return value;
+    },
+    encode: (value) => value,
+    version: 1,
+  },
 });
 
 const spellcheck = defineStateField({
@@ -36,7 +41,17 @@ const spellcheck = defineStateField({
   collab: 'shared',
   history: 'push',
   initial: () => true,
-  persist: { ...valueCodecs.boolean, version: 1 },
+  persist: {
+    decode: (value) => {
+      if (typeof value !== 'boolean') {
+        throw new TypeError('Expected a boolean spellcheck flag.');
+      }
+
+      return value;
+    },
+    encode: (value) => value,
+    version: 1,
+  },
 });
 
 const HistoryPlugin = history();
@@ -265,10 +280,6 @@ const DocumentStateExample = () => {
           children: [{ text: 'Title changes never need invisible nodes.' }],
         },
       ],
-      meta: {
-        [documentTitle.key]: documentTitle.serialize('Q2 Planning Brief'),
-        [spellcheck.key]: spellcheck.serialize(true),
-      },
     },
   });
 

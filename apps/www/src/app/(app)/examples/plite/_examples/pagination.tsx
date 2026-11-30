@@ -7,6 +7,7 @@ import {
 import {
   definePlugin,
   defineStateField,
+  type EditorStateField,
   type Node,
   NodeApi,
   type Value,
@@ -62,17 +63,22 @@ import type {
 import { toggleMark } from './mark-utils';
 import { parseAsBoundedInteger, replaceQueryOptions } from './query-controls';
 
-const pageSettings = defineStateField<PageSettings>({
-  collab: 'shared',
-  history: 'push',
-  initial: () => ({ margins: 96, preset: 'a4' }),
-  key: 'layout.page',
-  persist: { ...pageSettingsCodec, version: 1 },
-});
+const createPageSettingsField = (initial: PageSettings) => {
+  const field = defineStateField<PageSettings>({
+    collab: 'shared',
+    history: 'push',
+    initial: () => initial,
+    key: 'layout.page',
+    persist: { ...pageSettingsCodec, version: 1 },
+  });
 
-const pageSettingsPlugin = definePlugin('pageSettings', {
-  stateFields: [pageSettings],
-});
+  return {
+    pageSettings: field,
+    pageSettingsPlugin: definePlugin('pageSettings', {
+      stateFields: [field],
+    }),
+  };
+};
 
 type PaginationBlockFormat = Extract<
   CustomElementType,
@@ -723,9 +729,11 @@ const usePaginationLayoutProbe = (layout: PageLayoutSnapshot | null) => {
 
 const PaginationSurfaceView = ({
   controls,
+  pageSettings,
   setControls,
 }: {
   controls: PaginationControls;
+  pageSettings: EditorStateField<PageSettings>;
   setControls: SetPaginationControls;
 }) => {
   const editor = useEditor();
@@ -931,6 +939,12 @@ const PaginationEditor = ({
   controls: PaginationControls;
   setControls: SetPaginationControls;
 }) => {
+  const [{ pageSettings, pageSettingsPlugin }] = useState(() =>
+    createPageSettingsField({
+      margins: controls.margins,
+      preset: controls.preset,
+    })
+  );
   const editor = useCreateEditor({
     initialValue: {
       children: createInitialValue({
@@ -938,19 +952,17 @@ const PaginationEditor = ({
         stressPages: controls.stressPages,
         tableRows: controls.tableRows,
       }),
-      meta: {
-        [pageSettings.key]: pageSettings.serialize({
-          margins: controls.margins,
-          preset: controls.preset,
-        }),
-      },
     },
     plugins: [history(), pageSettingsPlugin],
   });
 
   return (
     <EditorRoot editor={editor}>
-      <PaginationSurfaceView controls={controls} setControls={setControls} />
+      <PaginationSurfaceView
+        controls={controls}
+        pageSettings={pageSettings}
+        setControls={setControls}
+      />
     </EditorRoot>
   );
 };

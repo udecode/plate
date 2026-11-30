@@ -241,7 +241,6 @@ type AdmissionMark = Readonly<{
 }>;
 
 const uploadAdmissionEffect = defineEffect<AdmissionMark>({
-  collab: 'local',
   history: 'skip',
   key: 'upload.admission',
 });

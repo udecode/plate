@@ -81,7 +81,6 @@ export {
 } from './core/public-state';
 export { defineStateField } from './core/state-field';
 export { screenReaderAnnouncementEffect } from './core/screen-reader-announcement';
-export { valueCodecs } from './core/value-codec';
 export {
   defineEffect,
   defineUpdateAnnotation,
@@ -286,15 +285,12 @@ export type {
   NodeKey,
   SnapshotIndex,
   SnapshotInput,
-  StateFieldCollabPolicy,
   LocalStateFieldDescriptor,
   SharedStateFieldDescriptor,
   StateFieldDescriptor,
   StateFieldHistoryPolicy,
   StateFieldInitial,
   StateFieldValueInput,
-  SerializedEditorEffect,
-  SerializedEditorValue,
   TargetFreshnessRequest,
   TopLevelRuntimeRange,
   TransactionSpec,

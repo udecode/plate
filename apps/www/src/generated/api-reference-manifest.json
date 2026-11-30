@@ -1290,7 +1290,7 @@
           "kind": "function",
           "name": "defineEffect",
           "runtime": true,
-          "signature": "declare function defineEffect<TValue = null, TEncoded extends EditorJsonValue = EditorJsonValue>(options: DefineSessionEffectOptions<TValue, TEncoded>): EditorEffectType<TValue, TEncoded, 'session'>;\ndeclare function defineEffect<TValue = null, TEncoded extends EditorJsonValue = EditorJsonValue>(options: DefineStandardLocalEffectOptions<TValue, TEncoded>): EditorEffectType<TValue, TEncoded, StateFieldHistoryPolicy>;",
+          "signature": "declare function defineEffect<TValue = null, TEncoded extends EditorJsonValue = EditorJsonValue>(options: DefineSessionEffectOptions<TValue, TEncoded>): EditorEffectType<TValue, 'session'>;\ndeclare function defineEffect<TValue = null, TEncoded extends EditorJsonValue = EditorJsonValue>(options: DefineStandardLocalEffectOptions<TValue, TEncoded>): EditorEffectType<TValue, StateFieldHistoryPolicy>;",
           "source": null,
           "typeParameters": [
             "TValue = null",
@@ -1367,7 +1367,7 @@
           "kind": "function",
           "name": "defineStateField",
           "runtime": true,
-          "signature": "declare function defineStateField<TValue, TEncoded extends EditorJsonValue = EditorJsonValue>(descriptor: Readonly<{\n  collab?: 'local';\n  compare?: (left: TValue, right: TValue) => boolean;\n  history?: StateFieldHistoryPolicy;\n  initial: StateFieldInitial<TValue>;\n  key: string;\n  persist?: EditorValuePersistence<TValue, TEncoded>;\n  reduce?: (value: TValue, effect: EditorEffect) => TValue;\n}>): EditorStateField<TValue, TEncoded, 'local'>;\ndeclare function defineStateField<TValue, TEncoded extends EditorJsonValue = EditorJsonValue>(descriptor: Readonly<{\n  collab: 'shared';\n  compare?: (left: TValue, right: TValue) => boolean;\n  history?: StateFieldHistoryPolicy;\n  initial: StateFieldInitial<TValue>;\n  key: string;\n  persist: EditorValuePersistence<TValue, TEncoded>;\n  reduce?: never;\n}>): EditorStateField<TValue, TEncoded, 'shared'>;\ndeclare function defineStateField<TValue, TEncoded extends EditorJsonValue = EditorJsonValue>(descriptor: Readonly<{\n  collab?: 'local';\n  compare?: (left: TValue | undefined, right: TValue | undefined) => boolean;\n  history?: StateFieldHistoryPolicy;\n  initial?: undefined;\n  key: string;\n  persist?: EditorValuePersistence<TValue, TEncoded>;\n  reduce?: (value: TValue | undefined, effect: EditorEffect) => TValue | undefined;\n}>): EditorStateField<TValue | undefined, TEncoded, 'local'>;\ndeclare function defineStateField<TValue, TEncoded extends EditorJsonValue = EditorJsonValue>(descriptor: Readonly<{\n  collab: 'shared';\n  compare?: (left: TValue | undefined, right: TValue | undefined) => boolean;\n  history?: StateFieldHistoryPolicy;\n  initial?: undefined;\n  key: string;\n  persist: EditorValuePersistence<TValue, TEncoded>;\n  reduce?: never;\n}>): EditorStateField<TValue | undefined, TEncoded, 'shared'>;\ndeclare function defineStateField<TValue, TEncoded extends EditorJsonValue = EditorJsonValue>(descriptor: StateFieldDescriptor<TValue, TEncoded>): EditorStateField<TValue, TEncoded>;",
+          "signature": "declare function defineStateField<TValue, TEncoded extends EditorJsonValue = EditorJsonValue>(descriptor: Readonly<{\n  collab?: 'local';\n  compare?: (left: TValue, right: TValue) => boolean;\n  history?: StateFieldHistoryPolicy;\n  initial: StateFieldInitial<TValue>;\n  key: string;\n  persist?: EditorValuePersistence<TValue, TEncoded>;\n  reduce?: (value: TValue, effect: EditorEffect) => TValue;\n}>): EditorStateField<TValue>;\ndeclare function defineStateField<TValue, TEncoded extends EditorJsonValue = EditorJsonValue>(descriptor: Readonly<{\n  collab: 'shared';\n  compare?: (left: TValue, right: TValue) => boolean;\n  history?: StateFieldHistoryPolicy;\n  initial: StateFieldInitial<TValue>;\n  key: string;\n  persist: EditorValuePersistence<TValue, TEncoded>;\n  reduce?: never;\n}>): EditorStateField<TValue>;\ndeclare function defineStateField<TValue, TEncoded extends EditorJsonValue = EditorJsonValue>(descriptor: Readonly<{\n  collab?: 'local';\n  compare?: (left: TValue | undefined, right: TValue | undefined) => boolean;\n  history?: StateFieldHistoryPolicy;\n  initial?: undefined;\n  key: string;\n  persist?: EditorValuePersistence<TValue, TEncoded>;\n  reduce?: (value: TValue | undefined, effect: EditorEffect) => TValue | undefined;\n}>): EditorStateField<TValue | undefined>;\ndeclare function defineStateField<TValue, TEncoded extends EditorJsonValue = EditorJsonValue>(descriptor: Readonly<{\n  collab: 'shared';\n  compare?: (left: TValue | undefined, right: TValue | undefined) => boolean;\n  history?: StateFieldHistoryPolicy;\n  initial?: undefined;\n  key: string;\n  persist: EditorValuePersistence<TValue, TEncoded>;\n  reduce?: never;\n}>): EditorStateField<TValue | undefined>;\ndeclare function defineStateField<TValue, TEncoded extends EditorJsonValue = EditorJsonValue>(descriptor: StateFieldDescriptor<TValue, TEncoded>): EditorStateField<TValue>;",
           "source": null,
           "typeParameters": [
             "TValue",
@@ -1527,7 +1527,7 @@
           "kind": "const",
           "name": "documentReplacement",
           "runtime": true,
-          "signature": "documentReplacement: Readonly<{\n  combine: (previous: boolean, next: boolean) => boolean;\n  key: string;\n}>",
+          "signature": "documentReplacement: EditorUpdateAnnotation<boolean>",
           "source": null,
           "typeParameters": []
         },
@@ -2242,7 +2242,7 @@
           "kind": "type",
           "name": "EditorCoreUpdateTransaction",
           "runtime": false,
-          "signature": "type EditorCoreUpdateTransaction<V extends Value = Value, TSelection extends EditorSelection = EditorSelection> = Omit<EditorCoreStateView<V, TSelection>, 'marks' | 'nodes' | 'persisted' | 'roots' | 'selection' | 'slice' | 'text' | 'value'> & {\n  /** Track a location from the current draft until this transaction ends. */\n  anchor: EditorTransactionAnchorApi;\n  annotations: EditorTransactionAnnotationsApi;\n  blocks: EditorTransactionBlocksApi<V>;\n  break: EditorTransactionBreakApi;\n  changes: EditorTransactionChangesApi;\n  effects: EditorTransactionEffectsApi;\n  plugins: EditorTransactionPluginsApi;\n  fragment: EditorStateFragmentApi<V>;\n  marks: EditorTransactionMarksApi<V>;\n  nodes: EditorTransactionNodesApi<V>;\n  records: EditorTransactionRecordsApi;\n  roots: EditorTransactionRootsApi<V>;\n  slice: EditorTransactionSliceApi<V>;\n  selection: EditorTransactionSelectionApi<TSelection, V>;\n  setField: <TValue>(field: EditorStateField<TValue>, value: StateFieldValueInput<TValue>) => void;\n  tags: EditorTransactionTagsApi;\n  text: EditorTransactionTextApi;\n  value: EditorTransactionValueApi<V>;\n};",
+          "signature": "type EditorCoreUpdateTransaction<V extends Value = Value, TSelection extends EditorSelection = EditorSelection> = Omit<EditorCoreStateView<V, TSelection>, 'marks' | 'nodes' | 'persisted' | 'roots' | 'selection' | 'slice' | 'text' | 'value'> & {\n  /** Track a location from the current draft until this transaction ends. */\n  anchor: EditorTransactionAnchorApi;\n  annotations: EditorTransactionAnnotationsApi;\n  blocks: EditorTransactionBlocksApi<V>;\n  break: EditorTransactionBreakApi;\n  changes: EditorTransactionChangesApi;\n  effects: EditorTransactionEffectsApi;\n  plugins: EditorTransactionPluginsApi;\n  fragment: EditorStateFragmentApi<V>;\n  marks: EditorTransactionMarksApi<V>;\n  nodes: EditorTransactionNodesApi<V>;\n  records: EditorTransactionRecordsApi;\n  roots: EditorTransactionRootsApi<V>;\n  slice: EditorTransactionSliceApi<V>;\n  selection: EditorTransactionSelectionApi<TSelection, V>;\n  setField: <TValue>(field: EditorStateField<TValue>, value: StateFieldValueInput<NoInfer<TValue>>) => void;\n  tags: EditorTransactionTagsApi;\n  text: EditorTransactionTextApi;\n  value: EditorTransactionValueApi<V>;\n};",
           "source": null,
           "typeParameters": [
             "V extends Value = Value",
@@ -2294,11 +2294,10 @@
           "kind": "type",
           "name": "EditorEffect",
           "runtime": false,
-          "signature": "type EditorEffect<TValue = any, TEncoded extends EditorJsonValue = EditorJsonValue, THistory extends EditorEffectHistoryKind = EditorEffectHistoryKind> = Readonly<{\n  type: EditorEffectType<TValue, TEncoded, THistory>;\n  value: TValue;\n}>;",
+          "signature": "type EditorEffect<TValue = any, THistory extends EditorEffectHistoryKind = EditorEffectHistoryKind> = Readonly<{\n  type: EditorEffectType<TValue, THistory>;\n  value: TValue;\n}>;",
           "source": null,
           "typeParameters": [
             "TValue = any",
-            "TEncoded extends EditorJsonValue = EditorJsonValue",
             "THistory extends EditorEffectHistoryKind = EditorEffectHistoryKind"
           ]
         },
@@ -2341,16 +2340,15 @@
         },
         "platejs:EditorEffectType": {
           "aliases": [],
-          "documentation": "`THistory` says how History treats the effect: `session` effects record\nthrough `editor.api.history.record`, and the others emit through\n`tx.effects.emit`.",
+          "documentation": "Opaque handle for one typed editor effect.\n\n`THistory` says how History treats the effect: `session` effects record\nthrough `editor.api.history.record`, and the others emit through\n`tx.effects.emit`.",
           "entrypoint": "platejs",
           "kind": "type",
           "name": "EditorEffectType",
           "runtime": false,
-          "signature": "type EditorEffectType<TValue = any, TEncoded extends EditorJsonValue = EditorJsonValue, THistory extends EditorEffectHistoryKind = EditorEffectHistoryKind> = EditorEffectTypeBase<TValue, TEncoded> & Readonly<{\n  collab: 'local';\n  history: EditorEffectHistoryOf<TValue, THistory>;\n}>;",
+          "signature": "type EditorEffectType<TValue = any, THistory extends EditorEffectHistoryKind = EditorEffectHistoryKind> = Readonly<{\n  key: string;\n}> & PrivateEffectTypeBrand<TValue, THistory>;",
           "source": null,
           "typeParameters": [
             "TValue = any",
-            "TEncoded extends EditorJsonValue = EditorJsonValue",
             "THistory extends EditorEffectHistoryKind = EditorEffectHistoryKind"
           ]
         },
@@ -3375,17 +3373,15 @@
         },
         "platejs:EditorStateField": {
           "aliases": [],
-          "documentation": "",
+          "documentation": "Opaque installable handle for one typed editor state field.",
           "entrypoint": "platejs",
           "kind": "type",
           "name": "EditorStateField",
           "runtime": false,
-          "signature": "type EditorStateField<TValue = unknown, TEncoded extends EditorJsonValue = EditorJsonValue, TCollab extends StateFieldCollabPolicy = StateFieldCollabPolicy> = PluginReference & PluginDefinitionInput & Readonly<{\n  compare: (left: TValue, right: TValue) => boolean;\n  deserialize: (value: unknown) => TValue;\n  history?: StateFieldHistoryPolicy;\n  initial?: StateFieldInitial<TValue>;\n  key: string;\n  name: string;\n  persist?: EditorValuePersistence<Exclude<TValue, undefined>, TEncoded> | EditorValuePersistence<TValue, TEncoded>;\n  serialize: (value: Exclude<TValue, undefined>) => SerializedEditorValue<TEncoded>;\n}> & (TCollab extends 'shared' ? Readonly<{\n  collab: 'shared';\n  effect?: never;\n  persist: EditorValuePersistence<Exclude<TValue, undefined>, TEncoded> | EditorValuePersistence<TValue, TEncoded>;\n  reduce?: never;\n}> : Readonly<{\n  collab?: 'local';\n  effect: EditorEffectType<StateFieldTransition<TValue>, EditorJsonValue, StateFieldHistoryPolicy>;\n  reduce?: (value: TValue, effect: EditorEffect) => TValue;\n}>);",
+          "signature": "type EditorStateField<TValue = unknown> = PluginReference & Readonly<{\n  key: string;\n}> & PrivateStateFieldBrand<TValue>;",
           "source": null,
           "typeParameters": [
-            "TValue = unknown",
-            "TEncoded extends EditorJsonValue = EditorJsonValue",
-            "TCollab extends StateFieldCollabPolicy = StateFieldCollabPolicy"
+            "TValue = unknown"
           ]
         },
         "platejs:EditorStateFragmentApi": {
@@ -3652,7 +3648,7 @@
           "kind": "type",
           "name": "EditorTransactionAnnotationsApi",
           "runtime": false,
-          "signature": "type EditorTransactionAnnotationsApi = {\n  get: <TValue>(annotation: EditorUpdateAnnotation<TValue>) => TValue | undefined;\n  set: <TValue>(annotation: EditorUpdateAnnotation<TValue>, value: TValue) => void;\n};",
+          "signature": "type EditorTransactionAnnotationsApi = {\n  get: <TValue>(annotation: EditorUpdateAnnotation<TValue>) => TValue | undefined;\n  set: <TValue>(annotation: EditorUpdateAnnotation<TValue>, value: NoInfer<TValue>) => void;\n};",
           "source": null,
           "typeParameters": []
         },
@@ -3746,7 +3742,7 @@
           "kind": "type",
           "name": "EditorTransactionEffectsApi",
           "runtime": false,
-          "signature": "type EditorTransactionEffectsApi = {\n  all: () => readonly EditorEffect[];\n  /**\n   * Emit a `push` or `skip` effect in this update. A session effect records\n   * through `editor.api.history.record`.\n   */\n  emit: <TValue>(type: EditorEffectType<TValue, EditorJsonValue, StateFieldHistoryPolicy>, value: TValue) => void;\n};",
+          "signature": "type EditorTransactionEffectsApi = {\n  all: () => readonly EditorEffect[];\n  /**\n   * Emit a `push` or `skip` effect in this update. A session effect records\n   * through `editor.api.history.record`.\n   */\n  emit: <TValue>(type: EditorEffectType<TValue, StateFieldHistoryPolicy>, value: NoInfer<TValue>) => void;\n};",
           "source": null,
           "typeParameters": []
         },
@@ -3936,12 +3932,12 @@
         },
         "platejs:EditorUpdateAnnotation": {
           "aliases": [],
-          "documentation": "",
+          "documentation": "Opaque handle for one typed editor update annotation.",
           "entrypoint": "platejs",
           "kind": "type",
           "name": "EditorUpdateAnnotation",
           "runtime": false,
-          "signature": "type EditorUpdateAnnotation<TValue = unknown> = Readonly<{\n  combine: (previous: TValue, next: TValue) => TValue;\n  key: string;\n}>;",
+          "signature": "type EditorUpdateAnnotation<TValue = unknown> = Readonly<{\n  key: string;\n}> & PrivateUpdateAnnotationBrand<TValue>;",
           "source": null,
           "typeParameters": [
             "TValue = unknown"
@@ -4498,7 +4494,7 @@
           "kind": "type",
           "name": "HistoryApi",
           "runtime": false,
-          "signature": "type HistoryApi = {\n  /**\n   * Record one session step, whose effect History replays through its owner,\n   * in its own update. Throws inside an update, for an effect without a\n   * replay owner, and for a first write that is not a promise.\n   */\n  record: <TValue>(effect: EditorEffectType<TValue, EditorJsonValue, 'session'>, value: TValue, options?: HistoryRecordOptions<TValue>) => HistoryRecordResult;\n  /** Replay the current redo batch as one complete editor update. */\n  redo: () => HistoryResult;\n  /** Replay the current undo batch as one complete editor update. */\n  undo: () => HistoryResult;\n};",
+          "signature": "type HistoryApi = {\n  /**\n   * Record one session step, whose effect History replays through its owner,\n   * in its own update. Throws inside an update, for an effect without a\n   * replay owner, and for a first write that is not a promise.\n   */\n  record: <TValue>(effect: EditorEffectType<TValue, 'session'>, value: NoInfer<TValue>, options?: HistoryRecordOptions<NoInfer<TValue>>) => HistoryRecordResult;\n  /** Replay the current redo batch as one complete editor update. */\n  redo: () => HistoryResult;\n  /** Replay the current undo batch as one complete editor update. */\n  undo: () => HistoryResult;\n};",
           "source": null,
           "typeParameters": []
         },
@@ -8638,7 +8634,7 @@
           "kind": "const",
           "name": "screenReaderAnnouncementEffect",
           "runtime": true,
-          "signature": "screenReaderAnnouncementEffect: EditorEffectType<string, EditorJsonValue, StateFieldHistoryPolicy>",
+          "signature": "screenReaderAnnouncementEffect: EditorEffectType<string, StateFieldHistoryPolicy>",
           "source": null,
           "typeParameters": []
         },
@@ -8811,32 +8807,6 @@
           "source": null,
           "typeParameters": []
         },
-        "platejs:SerializedEditorEffect": {
-          "aliases": [],
-          "documentation": "JSON envelope for one typed editor effect.",
-          "entrypoint": "platejs",
-          "kind": "type",
-          "name": "SerializedEditorEffect",
-          "runtime": false,
-          "signature": "type SerializedEditorEffect<TEncoded extends EditorJsonValue = EditorJsonValue> = SerializedEditorValue<TEncoded> & Readonly<{\n  key: string;\n}>;",
-          "source": null,
-          "typeParameters": [
-            "TEncoded extends EditorJsonValue = EditorJsonValue"
-          ]
-        },
-        "platejs:SerializedEditorValue": {
-          "aliases": [],
-          "documentation": "JSON envelope produced by versioned editor value persistence.",
-          "entrypoint": "platejs",
-          "kind": "type",
-          "name": "SerializedEditorValue",
-          "runtime": false,
-          "signature": "type SerializedEditorValue<TEncoded extends EditorJsonValue = EditorJsonValue> = Readonly<{\n  value: TEncoded;\n  version: number;\n}>;",
-          "source": null,
-          "typeParameters": [
-            "TEncoded extends EditorJsonValue = EditorJsonValue"
-          ]
-        },
         "platejs:serializePlainText": {
           "aliases": [],
           "documentation": "",
@@ -8982,17 +8952,6 @@
           "name": "Span",
           "runtime": false,
           "signature": "type Span = readonly [Path, Path];",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs:StateFieldCollabPolicy": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs",
-          "kind": "type",
-          "name": "StateFieldCollabPolicy",
-          "runtime": false,
-          "signature": "type StateFieldCollabPolicy = 'local' | 'shared';",
           "source": null,
           "typeParameters": []
         },
@@ -9878,17 +9837,6 @@
           "name": "Value",
           "runtime": false,
           "signature": "type Value = readonly Element$1[];",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs:valueCodecs": {
-          "aliases": [],
-          "documentation": "Strict codecs for primitive JSON state values.",
-          "entrypoint": "platejs",
-          "kind": "const",
-          "name": "valueCodecs",
-          "runtime": true,
-          "signature": "valueCodecs: Readonly<{\n  boolean: Readonly<{\n    decode(value: unknown): value is true;\n    encode: (value: boolean) => boolean;\n  }>;\n  number: Readonly<{\n    decode(value: unknown): number;\n    encode: (value: number) => number;\n  }>;\n  string: Readonly<{\n    decode(value: unknown): string;\n    encode: (value: string) => string;\n  }>;\n}>",
           "source": null,
           "typeParameters": []
         },
@@ -17691,7 +17639,7 @@
           "kind": "function",
           "name": "defineEffect",
           "runtime": true,
-          "signature": "declare function defineEffect<TValue = null, TEncoded extends EditorJsonValue = EditorJsonValue>(options: DefineSessionEffectOptions<TValue, TEncoded>): EditorEffectType<TValue, TEncoded, 'session'>;\ndeclare function defineEffect<TValue = null, TEncoded extends EditorJsonValue = EditorJsonValue>(options: DefineStandardLocalEffectOptions<TValue, TEncoded>): EditorEffectType<TValue, TEncoded, StateFieldHistoryPolicy>;",
+          "signature": "declare function defineEffect<TValue = null, TEncoded extends EditorJsonValue = EditorJsonValue>(options: DefineSessionEffectOptions<TValue, TEncoded>): EditorEffectType<TValue, 'session'>;\ndeclare function defineEffect<TValue = null, TEncoded extends EditorJsonValue = EditorJsonValue>(options: DefineStandardLocalEffectOptions<TValue, TEncoded>): EditorEffectType<TValue, StateFieldHistoryPolicy>;",
           "source": null,
           "typeParameters": [
             "TValue = null",
@@ -17767,7 +17715,7 @@
           "kind": "function",
           "name": "defineStateField",
           "runtime": true,
-          "signature": "declare function defineStateField<TValue, TEncoded extends EditorJsonValue = EditorJsonValue>(descriptor: Readonly<{\n  collab?: 'local';\n  compare?: (left: TValue, right: TValue) => boolean;\n  history?: StateFieldHistoryPolicy;\n  initial: StateFieldInitial<TValue>;\n  key: string;\n  persist?: EditorValuePersistence<TValue, TEncoded>;\n  reduce?: (value: TValue, effect: EditorEffect) => TValue;\n}>): EditorStateField<TValue, TEncoded, 'local'>;\ndeclare function defineStateField<TValue, TEncoded extends EditorJsonValue = EditorJsonValue>(descriptor: Readonly<{\n  collab: 'shared';\n  compare?: (left: TValue, right: TValue) => boolean;\n  history?: StateFieldHistoryPolicy;\n  initial: StateFieldInitial<TValue>;\n  key: string;\n  persist: EditorValuePersistence<TValue, TEncoded>;\n  reduce?: never;\n}>): EditorStateField<TValue, TEncoded, 'shared'>;\ndeclare function defineStateField<TValue, TEncoded extends EditorJsonValue = EditorJsonValue>(descriptor: Readonly<{\n  collab?: 'local';\n  compare?: (left: TValue | undefined, right: TValue | undefined) => boolean;\n  history?: StateFieldHistoryPolicy;\n  initial?: undefined;\n  key: string;\n  persist?: EditorValuePersistence<TValue, TEncoded>;\n  reduce?: (value: TValue | undefined, effect: EditorEffect) => TValue | undefined;\n}>): EditorStateField<TValue | undefined, TEncoded, 'local'>;\ndeclare function defineStateField<TValue, TEncoded extends EditorJsonValue = EditorJsonValue>(descriptor: Readonly<{\n  collab: 'shared';\n  compare?: (left: TValue | undefined, right: TValue | undefined) => boolean;\n  history?: StateFieldHistoryPolicy;\n  initial?: undefined;\n  key: string;\n  persist: EditorValuePersistence<TValue, TEncoded>;\n  reduce?: never;\n}>): EditorStateField<TValue | undefined, TEncoded, 'shared'>;\ndeclare function defineStateField<TValue, TEncoded extends EditorJsonValue = EditorJsonValue>(descriptor: StateFieldDescriptor<TValue, TEncoded>): EditorStateField<TValue, TEncoded>;",
+          "signature": "declare function defineStateField<TValue, TEncoded extends EditorJsonValue = EditorJsonValue>(descriptor: Readonly<{\n  collab?: 'local';\n  compare?: (left: TValue, right: TValue) => boolean;\n  history?: StateFieldHistoryPolicy;\n  initial: StateFieldInitial<TValue>;\n  key: string;\n  persist?: EditorValuePersistence<TValue, TEncoded>;\n  reduce?: (value: TValue, effect: EditorEffect) => TValue;\n}>): EditorStateField<TValue>;\ndeclare function defineStateField<TValue, TEncoded extends EditorJsonValue = EditorJsonValue>(descriptor: Readonly<{\n  collab: 'shared';\n  compare?: (left: TValue, right: TValue) => boolean;\n  history?: StateFieldHistoryPolicy;\n  initial: StateFieldInitial<TValue>;\n  key: string;\n  persist: EditorValuePersistence<TValue, TEncoded>;\n  reduce?: never;\n}>): EditorStateField<TValue>;\ndeclare function defineStateField<TValue, TEncoded extends EditorJsonValue = EditorJsonValue>(descriptor: Readonly<{\n  collab?: 'local';\n  compare?: (left: TValue | undefined, right: TValue | undefined) => boolean;\n  history?: StateFieldHistoryPolicy;\n  initial?: undefined;\n  key: string;\n  persist?: EditorValuePersistence<TValue, TEncoded>;\n  reduce?: (value: TValue | undefined, effect: EditorEffect) => TValue | undefined;\n}>): EditorStateField<TValue | undefined>;\ndeclare function defineStateField<TValue, TEncoded extends EditorJsonValue = EditorJsonValue>(descriptor: Readonly<{\n  collab: 'shared';\n  compare?: (left: TValue | undefined, right: TValue | undefined) => boolean;\n  history?: StateFieldHistoryPolicy;\n  initial?: undefined;\n  key: string;\n  persist: EditorValuePersistence<TValue, TEncoded>;\n  reduce?: never;\n}>): EditorStateField<TValue | undefined>;\ndeclare function defineStateField<TValue, TEncoded extends EditorJsonValue = EditorJsonValue>(descriptor: StateFieldDescriptor<TValue, TEncoded>): EditorStateField<TValue>;",
           "source": null,
           "typeParameters": [
             "TValue",
@@ -17927,7 +17875,7 @@
           "kind": "const",
           "name": "documentReplacement",
           "runtime": true,
-          "signature": "documentReplacement: Readonly<{\n  combine: (previous: boolean, next: boolean) => boolean;\n  key: string;\n}>",
+          "signature": "documentReplacement: EditorUpdateAnnotation<boolean>",
           "source": null,
           "typeParameters": []
         },
@@ -18917,7 +18865,7 @@
           "kind": "type",
           "name": "EditorCoreUpdateTransaction",
           "runtime": false,
-          "signature": "type EditorCoreUpdateTransaction<V extends Value = Value, TSelection extends EditorSelection = EditorSelection> = Omit<EditorCoreStateView<V, TSelection>, 'marks' | 'nodes' | 'persisted' | 'roots' | 'selection' | 'slice' | 'text' | 'value'> & {\n  /** Track a location from the current draft until this transaction ends. */\n  anchor: EditorTransactionAnchorApi;\n  annotations: EditorTransactionAnnotationsApi;\n  blocks: EditorTransactionBlocksApi<V>;\n  break: EditorTransactionBreakApi;\n  changes: EditorTransactionChangesApi;\n  effects: EditorTransactionEffectsApi;\n  plugins: EditorTransactionPluginsApi;\n  fragment: EditorStateFragmentApi<V>;\n  marks: EditorTransactionMarksApi<V>;\n  nodes: EditorTransactionNodesApi<V>;\n  records: EditorTransactionRecordsApi;\n  roots: EditorTransactionRootsApi<V>;\n  slice: EditorTransactionSliceApi<V>;\n  selection: EditorTransactionSelectionApi<TSelection, V>;\n  setField: <TValue>(field: EditorStateField<TValue>, value: StateFieldValueInput<TValue>) => void;\n  tags: EditorTransactionTagsApi;\n  text: EditorTransactionTextApi;\n  value: EditorTransactionValueApi<V>;\n};",
+          "signature": "type EditorCoreUpdateTransaction<V extends Value = Value, TSelection extends EditorSelection = EditorSelection> = Omit<EditorCoreStateView<V, TSelection>, 'marks' | 'nodes' | 'persisted' | 'roots' | 'selection' | 'slice' | 'text' | 'value'> & {\n  /** Track a location from the current draft until this transaction ends. */\n  anchor: EditorTransactionAnchorApi;\n  annotations: EditorTransactionAnnotationsApi;\n  blocks: EditorTransactionBlocksApi<V>;\n  break: EditorTransactionBreakApi;\n  changes: EditorTransactionChangesApi;\n  effects: EditorTransactionEffectsApi;\n  plugins: EditorTransactionPluginsApi;\n  fragment: EditorStateFragmentApi<V>;\n  marks: EditorTransactionMarksApi<V>;\n  nodes: EditorTransactionNodesApi<V>;\n  records: EditorTransactionRecordsApi;\n  roots: EditorTransactionRootsApi<V>;\n  slice: EditorTransactionSliceApi<V>;\n  selection: EditorTransactionSelectionApi<TSelection, V>;\n  setField: <TValue>(field: EditorStateField<TValue>, value: StateFieldValueInput<NoInfer<TValue>>) => void;\n  tags: EditorTransactionTagsApi;\n  text: EditorTransactionTextApi;\n  value: EditorTransactionValueApi<V>;\n};",
           "source": null,
           "typeParameters": [
             "V extends Value = Value",
@@ -18969,11 +18917,10 @@
           "kind": "type",
           "name": "EditorEffect",
           "runtime": false,
-          "signature": "type EditorEffect<TValue = any, TEncoded extends EditorJsonValue = EditorJsonValue, THistory extends EditorEffectHistoryKind = EditorEffectHistoryKind> = Readonly<{\n  type: EditorEffectType<TValue, TEncoded, THistory>;\n  value: TValue;\n}>;",
+          "signature": "type EditorEffect<TValue = any, THistory extends EditorEffectHistoryKind = EditorEffectHistoryKind> = Readonly<{\n  type: EditorEffectType<TValue, THistory>;\n  value: TValue;\n}>;",
           "source": null,
           "typeParameters": [
             "TValue = any",
-            "TEncoded extends EditorJsonValue = EditorJsonValue",
             "THistory extends EditorEffectHistoryKind = EditorEffectHistoryKind"
           ]
         },
@@ -19016,16 +18963,15 @@
         },
         "platejs/react:EditorEffectType": {
           "aliases": [],
-          "documentation": "`THistory` says how History treats the effect: `session` effects record\nthrough `editor.api.history.record`, and the others emit through\n`tx.effects.emit`.",
+          "documentation": "Opaque handle for one typed editor effect.\n\n`THistory` says how History treats the effect: `session` effects record\nthrough `editor.api.history.record`, and the others emit through\n`tx.effects.emit`.",
           "entrypoint": "platejs/react",
           "kind": "type",
           "name": "EditorEffectType",
           "runtime": false,
-          "signature": "type EditorEffectType<TValue = any, TEncoded extends EditorJsonValue = EditorJsonValue, THistory extends EditorEffectHistoryKind = EditorEffectHistoryKind> = EditorEffectTypeBase<TValue, TEncoded> & Readonly<{\n  collab: 'local';\n  history: EditorEffectHistoryOf<TValue, THistory>;\n}>;",
+          "signature": "type EditorEffectType<TValue = any, THistory extends EditorEffectHistoryKind = EditorEffectHistoryKind> = Readonly<{\n  key: string;\n}> & PrivateEffectTypeBrand<TValue, THistory>;",
           "source": null,
           "typeParameters": [
             "TValue = any",
-            "TEncoded extends EditorJsonValue = EditorJsonValue",
             "THistory extends EditorEffectHistoryKind = EditorEffectHistoryKind"
           ]
         },
@@ -20195,17 +20141,15 @@
         },
         "platejs/react:EditorStateField": {
           "aliases": [],
-          "documentation": "",
+          "documentation": "Opaque installable handle for one typed editor state field.",
           "entrypoint": "platejs/react",
           "kind": "type",
           "name": "EditorStateField",
           "runtime": false,
-          "signature": "type EditorStateField<TValue = unknown, TEncoded extends EditorJsonValue = EditorJsonValue, TCollab extends StateFieldCollabPolicy = StateFieldCollabPolicy> = PluginReference & PluginDefinitionInput & Readonly<{\n  compare: (left: TValue, right: TValue) => boolean;\n  deserialize: (value: unknown) => TValue;\n  history?: StateFieldHistoryPolicy;\n  initial?: StateFieldInitial<TValue>;\n  key: string;\n  name: string;\n  persist?: EditorValuePersistence<Exclude<TValue, undefined>, TEncoded> | EditorValuePersistence<TValue, TEncoded>;\n  serialize: (value: Exclude<TValue, undefined>) => SerializedEditorValue<TEncoded>;\n}> & (TCollab extends 'shared' ? Readonly<{\n  collab: 'shared';\n  effect?: never;\n  persist: EditorValuePersistence<Exclude<TValue, undefined>, TEncoded> | EditorValuePersistence<TValue, TEncoded>;\n  reduce?: never;\n}> : Readonly<{\n  collab?: 'local';\n  effect: EditorEffectType<StateFieldTransition<TValue>, EditorJsonValue, StateFieldHistoryPolicy>;\n  reduce?: (value: TValue, effect: EditorEffect) => TValue;\n}>);",
+          "signature": "type EditorStateField<TValue = unknown> = PluginReference & Readonly<{\n  key: string;\n}> & PrivateStateFieldBrand<TValue>;",
           "source": null,
           "typeParameters": [
-            "TValue = unknown",
-            "TEncoded extends EditorJsonValue = EditorJsonValue",
-            "TCollab extends StateFieldCollabPolicy = StateFieldCollabPolicy"
+            "TValue = unknown"
           ]
         },
         "platejs/react:EditorStateFragmentApi": {
@@ -20496,7 +20440,7 @@
           "kind": "type",
           "name": "EditorTransactionAnnotationsApi",
           "runtime": false,
-          "signature": "type EditorTransactionAnnotationsApi = {\n  get: <TValue>(annotation: EditorUpdateAnnotation<TValue>) => TValue | undefined;\n  set: <TValue>(annotation: EditorUpdateAnnotation<TValue>, value: TValue) => void;\n};",
+          "signature": "type EditorTransactionAnnotationsApi = {\n  get: <TValue>(annotation: EditorUpdateAnnotation<TValue>) => TValue | undefined;\n  set: <TValue>(annotation: EditorUpdateAnnotation<TValue>, value: NoInfer<TValue>) => void;\n};",
           "source": null,
           "typeParameters": []
         },
@@ -20590,7 +20534,7 @@
           "kind": "type",
           "name": "EditorTransactionEffectsApi",
           "runtime": false,
-          "signature": "type EditorTransactionEffectsApi = {\n  all: () => readonly EditorEffect[];\n  /**\n   * Emit a `push` or `skip` effect in this update. A session effect records\n   * through `editor.api.history.record`.\n   */\n  emit: <TValue>(type: EditorEffectType<TValue, EditorJsonValue, StateFieldHistoryPolicy>, value: TValue) => void;\n};",
+          "signature": "type EditorTransactionEffectsApi = {\n  all: () => readonly EditorEffect[];\n  /**\n   * Emit a `push` or `skip` effect in this update. A session effect records\n   * through `editor.api.history.record`.\n   */\n  emit: <TValue>(type: EditorEffectType<TValue, StateFieldHistoryPolicy>, value: NoInfer<TValue>) => void;\n};",
           "source": null,
           "typeParameters": []
         },
@@ -20780,12 +20724,12 @@
         },
         "platejs/react:EditorUpdateAnnotation": {
           "aliases": [],
-          "documentation": "",
+          "documentation": "Opaque handle for one typed editor update annotation.",
           "entrypoint": "platejs/react",
           "kind": "type",
           "name": "EditorUpdateAnnotation",
           "runtime": false,
-          "signature": "type EditorUpdateAnnotation<TValue = unknown> = Readonly<{\n  combine: (previous: TValue, next: TValue) => TValue;\n  key: string;\n}>;",
+          "signature": "type EditorUpdateAnnotation<TValue = unknown> = Readonly<{\n  key: string;\n}> & PrivateUpdateAnnotationBrand<TValue>;",
           "source": null,
           "typeParameters": [
             "TValue = unknown"
@@ -21550,7 +21494,7 @@
           "kind": "type",
           "name": "HistoryApi",
           "runtime": false,
-          "signature": "type HistoryApi = {\n  /**\n   * Record one session step, whose effect History replays through its owner,\n   * in its own update. Throws inside an update, for an effect without a\n   * replay owner, and for a first write that is not a promise.\n   */\n  record: <TValue>(effect: EditorEffectType<TValue, EditorJsonValue, 'session'>, value: TValue, options?: HistoryRecordOptions<TValue>) => HistoryRecordResult;\n  /** Replay the current redo batch as one complete editor update. */\n  redo: () => HistoryResult;\n  /** Replay the current undo batch as one complete editor update. */\n  undo: () => HistoryResult;\n};",
+          "signature": "type HistoryApi = {\n  /**\n   * Record one session step, whose effect History replays through its owner,\n   * in its own update. Throws inside an update, for an effect without a\n   * replay owner, and for a first write that is not a promise.\n   */\n  record: <TValue>(effect: EditorEffectType<TValue, 'session'>, value: NoInfer<TValue>, options?: HistoryRecordOptions<NoInfer<TValue>>) => HistoryRecordResult;\n  /** Replay the current redo batch as one complete editor update. */\n  redo: () => HistoryResult;\n  /** Replay the current undo batch as one complete editor update. */\n  undo: () => HistoryResult;\n};",
           "source": null,
           "typeParameters": []
         },
@@ -26194,7 +26138,7 @@
           "kind": "const",
           "name": "screenReaderAnnouncementEffect",
           "runtime": true,
-          "signature": "screenReaderAnnouncementEffect: EditorEffectType<string, EditorJsonValue, StateFieldHistoryPolicy>",
+          "signature": "screenReaderAnnouncementEffect: EditorEffectType<string, StateFieldHistoryPolicy>",
           "source": null,
           "typeParameters": []
         },
@@ -26391,32 +26335,6 @@
           "source": null,
           "typeParameters": []
         },
-        "platejs/react:SerializedEditorEffect": {
-          "aliases": [],
-          "documentation": "JSON envelope for one typed editor effect.",
-          "entrypoint": "platejs/react",
-          "kind": "type",
-          "name": "SerializedEditorEffect",
-          "runtime": false,
-          "signature": "type SerializedEditorEffect<TEncoded extends EditorJsonValue = EditorJsonValue> = SerializedEditorValue<TEncoded> & Readonly<{\n  key: string;\n}>;",
-          "source": null,
-          "typeParameters": [
-            "TEncoded extends EditorJsonValue = EditorJsonValue"
-          ]
-        },
-        "platejs/react:SerializedEditorValue": {
-          "aliases": [],
-          "documentation": "JSON envelope produced by versioned editor value persistence.",
-          "entrypoint": "platejs/react",
-          "kind": "type",
-          "name": "SerializedEditorValue",
-          "runtime": false,
-          "signature": "type SerializedEditorValue<TEncoded extends EditorJsonValue = EditorJsonValue> = Readonly<{\n  value: TEncoded;\n  version: number;\n}>;",
-          "source": null,
-          "typeParameters": [
-            "TEncoded extends EditorJsonValue = EditorJsonValue"
-          ]
-        },
         "platejs/react:serializePlainText": {
           "aliases": [],
           "documentation": "",
@@ -26584,17 +26502,6 @@
           "name": "Span",
           "runtime": false,
           "signature": "type Span = readonly [Path, Path];",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/react:StateFieldCollabPolicy": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/react",
-          "kind": "type",
-          "name": "StateFieldCollabPolicy",
-          "runtime": false,
-          "signature": "type StateFieldCollabPolicy = 'local' | 'shared';",
           "source": null,
           "typeParameters": []
         },
@@ -28103,17 +28010,6 @@
           "typeParameters": [
             "E = Editor"
           ]
-        },
-        "platejs/react:valueCodecs": {
-          "aliases": [],
-          "documentation": "Strict codecs for primitive JSON state values.",
-          "entrypoint": "platejs/react",
-          "kind": "const",
-          "name": "valueCodecs",
-          "runtime": true,
-          "signature": "valueCodecs: Readonly<{\n  boolean: Readonly<{\n    decode(value: unknown): value is true;\n    encode: (value: boolean) => boolean;\n  }>;\n  number: Readonly<{\n    decode(value: unknown): number;\n    encode: (value: number) => number;\n  }>;\n  string: Readonly<{\n    decode(value: unknown): string;\n    encode: (value: string) => string;\n  }>;\n}>",
-          "source": null,
-          "typeParameters": []
         },
         "platejs/react:ValueOf": {
           "aliases": [],

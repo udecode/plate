@@ -549,8 +549,6 @@ export type EditorNodeGetOptions<
   type?: TType;
 };
 
-export type StateFieldCollabPolicy = 'local' | 'shared';
-
 export type StateFieldHistoryPolicy = 'push' | 'skip';
 
 /** Result of replaying one live-session history effect. */
@@ -616,9 +614,9 @@ export type HistoryApi = {
    * replay owner, and for a first write that is not a promise.
    */
   record: <TValue>(
-    effect: EditorEffectType<TValue, EditorJsonValue, 'session'>,
-    value: TValue,
-    options?: HistoryRecordOptions<TValue>
+    effect: EditorEffectType<TValue, 'session'>,
+    value: NoInfer<TValue>,
+    options?: HistoryRecordOptions<NoInfer<TValue>>
   ) => HistoryRecordResult;
   /** Replay the current redo batch as one complete editor update. */
   redo: () => HistoryResult;
@@ -715,63 +713,16 @@ export type StateFieldTransition<TValue> = Readonly<{
   value: TValue;
 }>;
 
-export type EditorStateField<
-  TValue = unknown,
-  TEncoded extends EditorJsonValue = EditorJsonValue,
-  TCollab extends StateFieldCollabPolicy = StateFieldCollabPolicy,
-> = PluginReference &
-  PluginDefinitionInput &
+declare class PrivateStateFieldBrand<TValue> {
+  protected get stateFieldValue(): (value: TValue) => TValue;
+}
+
+/** Opaque installable handle for one typed editor state field. */
+export type EditorStateField<TValue = unknown> = PluginReference &
   Readonly<{
-    compare: (left: TValue, right: TValue) => boolean;
-    deserialize: (value: unknown) => TValue;
-    history?: StateFieldHistoryPolicy;
-    initial?: StateFieldInitial<TValue>;
     key: string;
-    name: string;
-    persist?:
-      | EditorValuePersistence<Exclude<TValue, undefined>, TEncoded>
-      | EditorValuePersistence<TValue, TEncoded>;
-    serialize: (
-      value: Exclude<TValue, undefined>
-    ) => SerializedEditorValue<TEncoded>;
   }> &
-  (TCollab extends 'shared'
-    ? Readonly<{
-        collab: 'shared';
-        effect?: never;
-        persist:
-          | EditorValuePersistence<Exclude<TValue, undefined>, TEncoded>
-          | EditorValuePersistence<TValue, TEncoded>;
-        reduce?: never;
-      }>
-    : Readonly<{
-        collab?: 'local';
-        effect: EditorEffectType<
-          StateFieldTransition<TValue>,
-          EditorJsonValue,
-          StateFieldHistoryPolicy
-        >;
-        reduce?: (value: TValue, effect: EditorEffect) => TValue;
-      }>);
-
-type EditorEffectHistoryReplay<TValue> = (
-  editor: Editor,
-  value: TValue,
-  context: EditorEffectHistoryReplayContext<TValue>
-) =>
-  | EditorEffectHistoryReplayResult<TValue>
-  | Promise<EditorEffectHistoryReplayResult<TValue>>;
-
-type EditorEffectSessionHistory<TValue> = Readonly<{
-  replay: EditorEffectHistoryReplay<TValue>;
-}>;
-
-type EditorEffectTypeBase<TValue, TEncoded extends EditorJsonValue> = Readonly<{
-  invert: (value: TValue) => TValue;
-  key: string;
-  map: (value: TValue, changes: DocumentChange) => TValue | undefined;
-  persist?: EditorValuePersistence<TValue, TEncoded>;
-}>;
+  PrivateStateFieldBrand<TValue>;
 
 /**
  * How History treats an effect: `push` and `skip` effects ride along with the
@@ -780,39 +731,46 @@ type EditorEffectTypeBase<TValue, TEncoded extends EditorJsonValue> = Readonly<{
  */
 export type EditorEffectHistoryKind = StateFieldHistoryPolicy | 'session';
 
-type EditorEffectHistoryOf<
+declare class PrivateEffectTypeBrand<
   TValue,
   THistory extends EditorEffectHistoryKind,
-> = THistory extends 'session' ? EditorEffectSessionHistory<TValue> : THistory;
+> {
+  protected get effectHistory(): () => THistory;
+  protected get effectValue(): (value: TValue) => TValue;
+}
 
 /**
+ * Opaque handle for one typed editor effect.
+ *
  * `THistory` says how History treats the effect: `session` effects record
  * through `editor.api.history.record`, and the others emit through
  * `tx.effects.emit`.
  */
 export type EditorEffectType<
   TValue = any,
-  TEncoded extends EditorJsonValue = EditorJsonValue,
   THistory extends EditorEffectHistoryKind = EditorEffectHistoryKind,
-> = EditorEffectTypeBase<TValue, TEncoded> &
-  Readonly<{
-    collab: 'local';
-    history: EditorEffectHistoryOf<TValue, THistory>;
-  }>;
+> = Readonly<{
+  key: string;
+}> &
+  PrivateEffectTypeBrand<TValue, THistory>;
 
 export type EditorEffect<
   TValue = any,
-  TEncoded extends EditorJsonValue = EditorJsonValue,
   THistory extends EditorEffectHistoryKind = EditorEffectHistoryKind,
 > = Readonly<{
-  type: EditorEffectType<TValue, TEncoded, THistory>;
+  type: EditorEffectType<TValue, THistory>;
   value: TValue;
 }>;
 
+declare class PrivateUpdateAnnotationBrand<TValue> {
+  protected get updateAnnotationValue(): (value: TValue) => TValue;
+}
+
+/** Opaque handle for one typed editor update annotation. */
 export type EditorUpdateAnnotation<TValue = unknown> = Readonly<{
-  combine: (previous: TValue, next: TValue) => TValue;
   key: string;
-}>;
+}> &
+  PrivateUpdateAnnotationBrand<TValue>;
 
 export type EditorTransactionEffectsApi = {
   all: () => readonly EditorEffect[];
@@ -821,8 +779,8 @@ export type EditorTransactionEffectsApi = {
    * through `editor.api.history.record`.
    */
   emit: <TValue>(
-    type: EditorEffectType<TValue, EditorJsonValue, StateFieldHistoryPolicy>,
-    value: TValue
+    type: EditorEffectType<TValue, StateFieldHistoryPolicy>,
+    value: NoInfer<TValue>
   ) => void;
 };
 
@@ -866,7 +824,7 @@ export type EditorTransactionAnnotationsApi = {
   ) => TValue | undefined;
   set: <TValue>(
     annotation: EditorUpdateAnnotation<TValue>,
-    value: TValue
+    value: NoInfer<TValue>
   ) => void;
 };
 
@@ -2103,7 +2061,7 @@ export type EditorCoreUpdateTransaction<
   selection: EditorTransactionSelectionApi<TSelection, V>;
   setField: <TValue>(
     field: EditorStateField<TValue>,
-    value: StateFieldValueInput<TValue>
+    value: StateFieldValueInput<NoInfer<TValue>>
   ) => void;
   tags: EditorTransactionTagsApi;
   text: EditorTransactionTextApi;

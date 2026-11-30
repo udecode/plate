@@ -10,6 +10,7 @@ import {
   type Value,
 } from '..';
 import { MAIN_ROOT_KEY } from '../core/public-root';
+import { isDefinedEffectType } from '../core/state-handles';
 import { isDocumentRootKey } from '../internal/root-location';
 import { isObject } from '../utils/is-object';
 import {
@@ -52,11 +53,6 @@ export type HistoryJSON = Readonly<{
   version: 8;
 }>;
 
-const hasFunctions = (
-  value: Record<PropertyKey, unknown>,
-  keys: readonly PropertyKey[]
-) => keys.every((key) => typeof value[key] === 'function');
-
 const isSelection = (value: unknown): value is Selection =>
   value === null ||
   (SelectionApi.isSelection(value) &&
@@ -75,9 +71,8 @@ const isAdditionalRoot = (value: unknown) =>
 const isEffect = (value: unknown): value is EditorEffect =>
   isObject(value) &&
   Object.hasOwn(value, 'value') &&
-  isObject(value.type) &&
-  typeof value.type.key === 'string' &&
-  hasFunctions(value.type, ['invert', 'map']);
+  isDefinedEffectType(value.type) &&
+  typeof value.type.key === 'string';
 
 const isBatch = (value: unknown): value is Batch =>
   isObject(value) &&

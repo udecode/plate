@@ -63,10 +63,7 @@ import { advanceStoredRootDirectory } from './unique-directory';
 export type DocumentRevisionsHost = Readonly<{
   createEditorDocumentValue: <V extends Value>(input: {
     editor: Editor;
-    fields: ReadonlyMap<
-      string,
-      Pick<EditorStateField, 'collab' | 'persist' | 'serialize'>
-    >;
+    fields: ReadonlyMap<string, EditorStateField<any>>;
     meta: Record<string, unknown> | undefined;
     records: RecordStore;
     roots: Readonly<Record<string, readonly Descendant[]>>;
@@ -90,10 +87,7 @@ export type DocumentRevisionsHost = Readonly<{
 
 type CommitDocumentValueSource = Readonly<{
   editor: Editor;
-  fields: ReadonlyMap<
-    string,
-    Pick<EditorStateField, 'collab' | 'persist' | 'serialize'>
-  >;
+  fields: ReadonlyMap<string, EditorStateField<any>>;
   meta: Record<string, unknown> | undefined;
   records: RecordStore;
   roots: Readonly<Record<string, readonly Descendant[]>>;

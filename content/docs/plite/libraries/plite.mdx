@@ -124,8 +124,7 @@ Plugin and schema types include `Plugin`,
 `EditorSchemaContribution`, `EditorSchemaIdentity`, `SchemaElement`,
 `SchemaContent`, `SchemaTarget`, `PropertyValueDescriptor`, `ContentSlice`,
 `EditorStateSliceApi`, `EditorTransactionSliceApi`, `StateFieldDescriptor`,
-`StateFieldValueInput`, `EditorStateField`, `EditorValuePersistence`,
-`SerializedEditorValue`, and `SerializedEditorEffect`.
+`StateFieldValueInput`, `EditorStateField`, and `EditorValuePersistence`.
 
 `PluginDependencyReference` is shallow and non-generic. Adapter
 authors use the finite dependency capability/provider types exported from
@@ -138,7 +137,7 @@ Command, read-policy, and debug APIs include `EditorCommand`,
 `setDebugValueScrubber`, and `DebugValueScrubber`.
 
 Define persisted field and local history effect codecs with direct
-`EditorValuePersistence` declarations or the strict primitive `valueCodecs`.
+`EditorValuePersistence` declarations.
 Shared state fields travel inside `DocumentChange` as `set_register` steps,
 while `History.toJSON` and `History.fromJSON` handle persisted local effects.
 

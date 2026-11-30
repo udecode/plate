@@ -81,6 +81,7 @@ export {
 } from '../core/selection-protocol';
 export { completePersistedDocumentFields } from '../core/persisted-document';
 export { getStateFieldEqualityFn } from '../core/state-fields';
+export { isPersistedEffect } from '../core/state-handles';
 export {
   getEditorAuthoredDocumentCapability,
   withCompiledEditorSchemaCapabilityEntries,

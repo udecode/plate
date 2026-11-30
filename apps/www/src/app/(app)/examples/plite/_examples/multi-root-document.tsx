@@ -3,7 +3,6 @@ import {
   defineStateField,
   type EditorCommit,
   type Node,
-  valueCodecs,
 } from 'plitejs';
 import { history } from 'plitejs/history';
 import {
@@ -28,8 +27,18 @@ const documentTitle = defineStateField({
   key: 'document.title',
   collab: 'shared',
   history: 'push',
-  initial: () => 'Untitled',
-  persist: { ...valueCodecs.string, version: 1 },
+  initial: () => 'Q2 Operating Plan',
+  persist: {
+    decode: (value) => {
+      if (typeof value !== 'string') {
+        throw new TypeError('Expected a string title.');
+      }
+
+      return value;
+    },
+    encode: (value) => value,
+    version: 1,
+  },
 });
 
 const documentTitlePlugin = definePlugin('documentTitle', {
@@ -280,9 +289,6 @@ const MultiRootDocumentExample = () => {
             children: [{ text: 'Confidential quarterly plan' }],
           },
         ],
-      },
-      meta: {
-        [documentTitle.key]: documentTitle.serialize('Q2 Operating Plan'),
       },
     },
   });

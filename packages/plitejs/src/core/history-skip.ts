@@ -6,6 +6,7 @@ import type {
 } from '../interfaces/editor';
 import { getPluginRegistry } from './plugin-registry';
 import { readElementPropertyWrites } from './public-state';
+import { getStateFieldRuntime } from './state-handles';
 import { defineUpdateAnnotation } from './transaction-values';
 
 /**
@@ -52,7 +53,7 @@ export const shouldSkipHistoryForOnlyProperties = (
     commit.dirtyStateKeys.some((key) => {
       const field = fields.get(key);
 
-      return field ? Boolean(field.persist) : true;
+      return field ? Boolean(getStateFieldRuntime(field).persist) : true;
     })
   ) {
     return false;

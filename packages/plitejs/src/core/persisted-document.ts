@@ -13,6 +13,7 @@ import {
   showValueRecords,
 } from './record-store';
 import { resolveStateFieldInitial } from './state-fields';
+import { getStateFieldRuntime } from './state-handles';
 import {
   areEditorJsonValuesEqual,
   snapshotEditorJsonValue,
@@ -39,12 +40,14 @@ export const decodeMetaEntries = (
       decoded[key] = snapshotValue(key, input);
       continue;
     }
-    if (!field.persist) {
+    const runtime = getStateFieldRuntime(field);
+
+    if (!runtime.persist) {
       throw new Error(
         `State field "${key}" cannot load persisted metadata without persistence.`
       );
     }
-    decoded[key] = snapshotValue(key, field.deserialize(input));
+    decoded[key] = snapshotValue(key, runtime.deserialize(input));
   }
 
   return decoded;
@@ -58,10 +61,11 @@ const isDefaultSharedFieldValue = <TValue>(
 
   if (value === undefined && initial === undefined) return true;
   if (value === undefined || initial === undefined) return false;
+  const runtime = getStateFieldRuntime(field);
 
   return areEditorJsonValuesEqual(
-    field.serialize(value as Exclude<TValue, undefined>),
-    field.serialize(initial as Exclude<TValue, undefined>)
+    runtime.serialize(value as Exclude<TValue, undefined>),
+    runtime.serialize(initial as Exclude<TValue, undefined>)
   );
 };
 
@@ -92,7 +96,9 @@ export const completePersistedDocumentFields = (
   const initialRecords = records;
 
   for (const field of fields) {
-    if (field.collab === 'shared') {
+    const runtime = getStateFieldRuntime(field);
+
+    if (runtime.collab === 'shared') {
       const hasLegacyMeta = Object.hasOwn(decoded, field.key);
       const legacyValue = hasLegacyMeta ? decoded[field.key] : undefined;
 
@@ -108,10 +114,24 @@ export const completePersistedDocumentFields = (
         typeof existingEntry.writeId === 'string';
 
       if (hasRegister) {
-        const currentValue = field.deserialize(
+        const currentValue = runtime.deserialize(
           JSON.parse(existingEntry.encoded as string)
         );
-        const reencoded = canonicalRecordJson(field.serialize(currentValue));
+
+        if (currentValue === undefined) {
+          records = applyV4RegisterSteps(records, [
+            {
+              after: null,
+              id: field.key,
+              op: 'set_register',
+              set: V4_REGISTER_SET,
+              writeId: existingEntry.writeId as string,
+            },
+          ]);
+          continue;
+        }
+
+        const reencoded = canonicalRecordJson(runtime.serialize(currentValue));
 
         if (reencoded !== existingEntry.encoded) {
           records = applyV4RegisterSteps(records, [
@@ -127,10 +147,14 @@ export const completePersistedDocumentFields = (
         continue;
       }
 
-      if (hasLegacyMeta && !isDefaultSharedFieldValue(field, legacyValue)) {
+      if (
+        hasLegacyMeta &&
+        legacyValue !== undefined &&
+        !isDefaultSharedFieldValue(field, legacyValue)
+      ) {
         records = applyV4RegisterSteps(records, [
           {
-            after: canonicalRecordJson(field.serialize(legacyValue)),
+            after: canonicalRecordJson(runtime.serialize(legacyValue)),
             id: field.key,
             op: 'set_register',
             set: V4_REGISTER_SET,
@@ -141,7 +165,10 @@ export const completePersistedDocumentFields = (
       continue;
     }
 
-    if (!field.persist || Object.hasOwn(decoded, field.key)) continue;
+    if (Object.hasOwn(decoded, field.key) && decoded[field.key] === undefined) {
+      delete decoded[field.key];
+    }
+    if (!runtime.persist || Object.hasOwn(decoded, field.key)) continue;
     const initial = resolveStateFieldInitial(field);
 
     if (initial !== undefined) decoded[field.key] = initial;
@@ -158,15 +185,19 @@ export const completePersistedDocumentFields = (
   }
 
   const meta = Object.fromEntries(
-    Object.entries(decoded).map(([key, input]) => {
+    Object.entries(decoded).flatMap(([key, input]) => {
       const field = installed.get(key);
 
+      if (field && input === undefined) return [];
+
       return [
-        key,
-        snapshotEditorJsonValue(
-          field ? field.serialize(input) : input,
-          `Encoded field ${key}`
-        ),
+        [
+          key,
+          snapshotEditorJsonValue(
+            field ? getStateFieldRuntime(field).serialize(input) : input,
+            `Encoded field ${key}`
+          ),
+        ],
       ];
     })
   );

@@ -389,11 +389,10 @@ editor.update((tx) => {
 });
 ```
 
-Local state-field writes emit the field's typed effect (`field.effect`) in
-`commit.effects`, and shared state-field writes (`collab: "shared"`) record a
-`set_register` step in `commit.changes`. In both cases, the commit lists the
-changed field key in `commit.dirtyStateKeys`, and history records fields whose
-policy is `"push"`.
+Local state-field writes emit an internal typed effect in `commit.effects`, and
+shared state-field writes (`collab: "shared"`) record a `set_register` step in
+`commit.changes`. In both cases, the commit lists the changed field key in
+`commit.dirtyStateKeys`, and history records fields whose policy is `"push"`.
 
 See [Document Meta](../../concepts/14-document-state) for persistence
 patterns and comments ownership.

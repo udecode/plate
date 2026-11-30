@@ -255,6 +255,7 @@ export {
   vetoesWrite,
   containsCompleteEditorSchema,
   claimsHistoryReplay,
+  isPersistedEffect,
   createEditorOwner,
   didCommitChangePersistedValue,
   EditorRefusalError,

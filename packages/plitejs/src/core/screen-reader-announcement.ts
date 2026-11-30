@@ -11,7 +11,6 @@ export const SCREEN_READER_ANNOUNCEMENT_EFFECT_KEY =
  * headless editors retain it only on the commit that emitted it.
  */
 export const screenReaderAnnouncementEffect = defineEffect<string>({
-  collab: 'local',
   history: 'skip',
   key: SCREEN_READER_ANNOUNCEMENT_EFFECT_KEY,
 });

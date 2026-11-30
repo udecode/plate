@@ -2,7 +2,6 @@ import type {
   EditorEffect,
   EditorStateField,
   EditorValuePersistence,
-  PluginReference,
   StateFieldDescriptor,
   StateFieldHistoryPolicy,
   StateFieldInitial,
@@ -10,8 +9,8 @@ import type {
 } from '../interfaces/editor';
 import type { EditorJsonValue } from '../interfaces/json';
 import { cloneFrozen } from './clone';
-import { compilePlugin } from './plugin';
-import { markDefinedStateField } from './plugin-registry';
+import { registerAuthoredPlugin } from './plugin';
+import { registerStateFieldRuntime } from './state-handles';
 import { defineEffect } from './transaction-values';
 import {
   decodeVersionedValue,
@@ -71,7 +70,7 @@ export function defineStateField<
     persist?: EditorValuePersistence<TValue, TEncoded>;
     reduce?: (value: TValue, effect: EditorEffect) => TValue;
   }>
-): EditorStateField<TValue, TEncoded, 'local'>;
+): EditorStateField<TValue>;
 export function defineStateField<
   TValue,
   TEncoded extends EditorJsonValue = EditorJsonValue,
@@ -85,7 +84,7 @@ export function defineStateField<
     persist: EditorValuePersistence<TValue, TEncoded>;
     reduce?: never;
   }>
-): EditorStateField<TValue, TEncoded, 'shared'>;
+): EditorStateField<TValue>;
 export function defineStateField<
   TValue,
   TEncoded extends EditorJsonValue = EditorJsonValue,
@@ -102,7 +101,7 @@ export function defineStateField<
       effect: EditorEffect
     ) => TValue | undefined;
   }>
-): EditorStateField<TValue | undefined, TEncoded, 'local'>;
+): EditorStateField<TValue | undefined>;
 export function defineStateField<
   TValue,
   TEncoded extends EditorJsonValue = EditorJsonValue,
@@ -116,19 +115,17 @@ export function defineStateField<
     persist: EditorValuePersistence<TValue, TEncoded>;
     reduce?: never;
   }>
-): EditorStateField<TValue | undefined, TEncoded, 'shared'>;
+): EditorStateField<TValue | undefined>;
+export function defineStateField<
+  TValue,
+  TEncoded extends EditorJsonValue = EditorJsonValue,
+>(descriptor: StateFieldDescriptor<TValue, TEncoded>): EditorStateField<TValue>;
 export function defineStateField<
   TValue,
   TEncoded extends EditorJsonValue = EditorJsonValue,
 >(
   descriptor: StateFieldDescriptor<TValue, TEncoded>
-): EditorStateField<TValue, TEncoded>;
-export function defineStateField<
-  TValue,
-  TEncoded extends EditorJsonValue = EditorJsonValue,
->(
-  descriptor: StateFieldDescriptor<TValue, TEncoded>
-): EditorStateField<TValue, TEncoded> {
+): EditorStateField<TValue> {
   if (!descriptor.key) throw new Error('State field key cannot be empty.');
   if (descriptor.key === '__proto__') {
     throw new Error('State field key cannot be "__proto__".');
@@ -137,35 +134,28 @@ export function defineStateField<
   const normalizedPersist = descriptor.persist
     ? normalizeEditorValuePersistence(descriptor.persist)
     : undefined;
-  const normalizedDescriptor = Object.freeze({
-    ...descriptor,
-    compare: descriptor.compare ?? Object.is,
-    ...(normalizedPersist ? { persist: normalizedPersist } : {}),
-    ...(descriptor.initial !== undefined &&
-    typeof descriptor.initial !== 'function'
-      ? { initial: cloneFrozen(descriptor.initial) }
-      : {}),
-  });
+  const normalizedInitial =
+    descriptor.initial !== undefined && typeof descriptor.initial !== 'function'
+      ? cloneFrozen(descriptor.initial)
+      : descriptor.initial;
+  const compare = descriptor.compare ?? Object.is;
+  const collab = descriptor.collab === 'shared' ? 'shared' : 'local';
 
-  const runtimeDescriptor: Readonly<{
-    collab?: string;
-    key: string;
-    persist?: unknown;
-    reduce?: unknown;
-  }> = normalizedDescriptor;
-
-  if (runtimeDescriptor.collab === 'shared' && !runtimeDescriptor.persist) {
+  if (collab === 'shared' && !normalizedPersist) {
     throw new Error(
-      `Shared state field "${runtimeDescriptor.key}" requires persistence.`
+      `Shared state field "${descriptor.key}" requires persistence.`
     );
   }
-  if (runtimeDescriptor.collab === 'shared' && runtimeDescriptor.reduce) {
+  if (collab === 'shared' && descriptor.reduce) {
     throw new Error(
-      `Shared state field "${runtimeDescriptor.key}" cannot define reduce. Set it with tx.setField so every peer receives the value.`
+      `Shared state field "${descriptor.key}" cannot define reduce. Set it with tx.setField so every peer receives the value.`
     );
   }
 
-  const isShared = runtimeDescriptor.collab === 'shared';
+  const { key } = descriptor;
+  const customReduce = descriptor.reduce;
+  const historyPolicy = descriptor.history;
+  const isShared = collab === 'shared';
   const transitionCodec =
     !isShared && normalizedPersist
       ? normalizeEditorValuePersistence<
@@ -174,7 +164,7 @@ export function defineStateField<
         >({
           decode: (value) =>
             decodeTransitionObject<TValue>(
-              descriptor.key,
+              key,
               value,
               normalizedPersist.decode
             ),
@@ -195,11 +185,7 @@ export function defineStateField<
                     ([version, decode]) => [
                       version,
                       (value: unknown) =>
-                        decodeTransitionObject<TValue>(
-                          descriptor.key,
-                          value,
-                          decode
-                        ),
+                        decodeTransitionObject<TValue>(key, value, decode),
                     ]
                   )
                 ),
@@ -211,69 +197,75 @@ export function defineStateField<
   const effect = isShared
     ? undefined
     : defineEffect<StateFieldTransition<TValue>>({
-        collab: 'local',
-        history: normalizedDescriptor.history,
+        history: historyPolicy,
         invert: ({ previousValue, value }) => ({
           previousValue: value,
           value: previousValue,
         }),
-        key: `state:${normalizedDescriptor.key}`,
+        key: `state:${key}`,
         ...(transitionCodec ? { persist: transitionCodec } : {}),
       });
-  let field!: EditorStateField<TValue, TEncoded>;
-  const definition = {
-    ...normalizedDescriptor,
-    deserialize(value) {
-      if (!normalizedPersist) {
-        throw new Error(
-          `State field "${normalizedDescriptor.key}" does not define persistence.`
-        );
-      }
+  const name = `state-field:${key}`;
+  const rawHandle = Object.freeze({
+    key,
+    name,
+  });
+  const field = rawHandle as unknown as EditorStateField<TValue>;
 
-      return decodeVersionedValue(
-        normalizedPersist,
-        value,
-        `state field "${normalizedDescriptor.key}"`
-      );
-    },
-    effectTypes: Object.freeze(effect ? [effect] : []),
-    ...(effect ? { effect } : {}),
-    stateFields: [] as ReadonlyArray<EditorStateField<TValue>>,
-    name: `state-field:${normalizedDescriptor.key}`,
-    ...(effect
-      ? {
-          reduce(value: TValue, nextEffect: EditorEffect) {
-            if (nextEffect.type === effect) {
-              return (nextEffect.value as StateFieldTransition<TValue>).value;
-            }
-
-            return normalizedDescriptor.reduce?.(value, nextEffect) ?? value;
-          },
+  registerStateFieldRuntime<TValue, TEncoded>(
+    field,
+    Object.freeze({
+      collab,
+      compare,
+      deserialize(value: unknown) {
+        if (!normalizedPersist) {
+          throw new Error(`State field "${key}" does not define persistence.`);
         }
-      : {}),
-    serialize(value) {
-      if (!normalizedPersist) {
-        throw new Error(
-          `State field "${normalizedDescriptor.key}" does not define persistence.`
+
+        return decodeVersionedValue(
+          normalizedPersist,
+          value,
+          `state field "${key}"`
         );
-      }
+      },
+      ...(effect ? { effect } : {}),
+      ...(historyPolicy !== undefined ? { history: historyPolicy } : {}),
+      ...(normalizedInitial !== undefined
+        ? { initial: normalizedInitial }
+        : {}),
+      key,
+      name,
+      ...(normalizedPersist ? { persist: normalizedPersist } : {}),
+      ...(effect
+        ? {
+            reduce(value: TValue, nextEffect: EditorEffect) {
+              if (nextEffect.type === effect) {
+                return (nextEffect.value as StateFieldTransition<TValue>).value;
+              }
 
-      return encodeVersionedValue(
-        normalizedPersist,
-        value,
-        `state field "${normalizedDescriptor.key}"`
-      );
-    },
-  } satisfies Omit<EditorStateField<TValue, TEncoded>, keyof PluginReference> &
-    Readonly<{ name: string }>;
+              return customReduce?.(value, nextEffect) ?? value;
+            },
+          }
+        : {}),
+      serialize(value: Exclude<TValue, undefined>) {
+        if (!normalizedPersist) {
+          throw new Error(`State field "${key}" does not define persistence.`);
+        }
 
-  field = definition as unknown as EditorStateField<TValue, TEncoded>;
-  definition.stateFields = Object.freeze([field]);
-  field = compilePlugin(definition) as unknown as EditorStateField<
-    TValue,
-    TEncoded
-  >;
-  markDefinedStateField(field);
+        return encodeVersionedValue(
+          normalizedPersist,
+          value,
+          `state field "${key}"`
+        );
+      },
+    })
+  );
+
+  registerAuthoredPlugin(rawHandle, {
+    effectTypes: Object.freeze(effect ? [effect] : []),
+    name,
+    stateFields: Object.freeze([field]),
+  });
 
   return field;
 }

@@ -1,4 +1,5 @@
 import type {
+  Editor,
   EditorCoreStateView,
   EditorEffect,
   EditorEffectHistoryKind,
@@ -6,12 +7,18 @@ import type {
   EditorEffectHistoryReplayResult,
   EditorEffectType,
   EditorUpdateAnnotation,
-  Editor,
+  EditorValuePersistence,
   StateFieldHistoryPolicy,
 } from '../interfaces/editor';
 import type { EditorJsonValue } from '../interfaces/json';
 import { type Range, RangeApi } from '../interfaces/range';
+import type { DocumentChange } from './change/document-change';
 import { cloneFrozen } from './clone';
+import {
+  getEffectTypeRuntime,
+  registerEffectTypeRuntime,
+  registerUpdateAnnotationRuntime,
+} from './state-handles';
 import { normalizeEditorValuePersistence } from './value-codec';
 
 type DefineEffectBaseOptions<
@@ -20,8 +27,8 @@ type DefineEffectBaseOptions<
 > = Readonly<{
   invert?: (value: TValue) => TValue;
   key: string;
-  map?: EditorEffectType<TValue, TEncoded>['map'];
-  persist?: EditorEffectType<TValue, TEncoded>['persist'];
+  map?: (value: TValue, changes: DocumentChange) => TValue | undefined;
+  persist?: EditorValuePersistence<TValue, TEncoded>;
 }>;
 
 type DefineEffectSessionHistory<TValue> = Readonly<{
@@ -39,7 +46,6 @@ type DefineLocalEffectOptions<
   TEncoded extends EditorJsonValue,
 > = DefineEffectBaseOptions<TValue, TEncoded> &
   Readonly<{
-    collab?: 'local';
     history?: DefineEffectSessionHistory<TValue> | StateFieldHistoryPolicy;
   }>;
 
@@ -66,20 +72,18 @@ export function defineEffect<
   TEncoded extends EditorJsonValue = EditorJsonValue,
 >(
   options: DefineSessionEffectOptions<TValue, TEncoded>
-): EditorEffectType<TValue, TEncoded, 'session'>;
+): EditorEffectType<TValue, 'session'>;
 /** Define an effect that rides along with the update that emits it. */
 export function defineEffect<
   TValue = null,
   TEncoded extends EditorJsonValue = EditorJsonValue,
 >(
   options: DefineStandardLocalEffectOptions<TValue, TEncoded>
-): EditorEffectType<TValue, TEncoded, StateFieldHistoryPolicy>;
+): EditorEffectType<TValue, StateFieldHistoryPolicy>;
 export function defineEffect<
   TValue = null,
   TEncoded extends EditorJsonValue = EditorJsonValue,
->(
-  options: DefineEffectOptions<TValue, TEncoded>
-): EditorEffectType<TValue, TEncoded> {
+>(options: DefineEffectOptions<TValue, TEncoded>): EditorEffectType<TValue> {
   const { key } = options;
   const history = options.history ?? 'push';
   const sessionHistory =
@@ -94,55 +98,72 @@ export function defineEffect<
   if (history !== 'push' && history !== 'skip' && !sessionHistory) {
     throw new Error(`Editor effect "${key}" has an invalid history policy.`);
   }
-  if (options.collab !== undefined && options.collab !== 'local') {
+  const rawCollab = (options as Readonly<{ collab?: unknown }>).collab;
+
+  if (rawCollab !== undefined) {
     throw new Error(
-      `Editor effect "${key}" has invalid collaboration policy "${String(options.collab)}". Shared state belongs in defineStateField({ collab: "shared" }).`
+      rawCollab === 'shared'
+        ? `Editor effect "${key}" cannot set collab: "shared". Shared state belongs in defineStateField({ collab: "shared" }).`
+        : `Editor effect "${key}" does not accept a collab option; effects are always local.`
     );
+  }
+  if (options.invert !== undefined && typeof options.invert !== 'function') {
+    throw new Error(`Editor effect "${key}" invert must be a function.`);
+  }
+  if (options.map !== undefined && typeof options.map !== 'function') {
+    throw new Error(`Editor effect "${key}" map must be a function.`);
   }
   const persistence = options.persist
     ? normalizeEditorValuePersistence(options.persist)
     : undefined;
+  const handle = Object.freeze({ key }) as unknown as EditorEffectType<TValue>;
 
-  return Object.freeze({
-    collab: 'local',
-    history: sessionHistory
-      ? Object.freeze({ replay: history.replay })
-      : history,
-    invert: options.invert ?? ((value) => value),
-    key,
-    map: options.map ?? ((value) => value),
-    ...(persistence ? { persist: persistence } : {}),
-  });
+  registerEffectTypeRuntime<TValue, TEncoded>(
+    handle,
+    Object.freeze({
+      history: sessionHistory
+        ? Object.freeze({ replay: history.replay })
+        : history,
+      invert: options.invert ?? ((value) => value),
+      key,
+      map: options.map ?? ((value) => value),
+      ...(persistence ? { persist: persistence } : {}),
+    })
+  );
+
+  return handle;
 }
 
 export const createEditorEffect = <
   TValue,
-  TEncoded extends EditorJsonValue,
   THistory extends EditorEffectHistoryKind = EditorEffectHistoryKind,
 >(
-  type: EditorEffectType<TValue, TEncoded, THistory>,
+  type: EditorEffectType<TValue, THistory>,
   value: TValue
-): EditorEffect<TValue, TEncoded, THistory> =>
+): EditorEffect<TValue, THistory> =>
   Object.freeze({
     type,
     value: cloneFrozen(value),
   });
 
-export const mapEffect = <TValue, TEncoded extends EditorJsonValue>(
-  effect: EditorEffect<TValue, TEncoded>,
-  changes: Parameters<EditorEffectType<TValue, TEncoded>['map']>[1]
-): EditorEffect<TValue, TEncoded> | undefined => {
-  const value = effect.type.map(effect.value, changes);
+export const mapEffect = <TValue>(
+  effect: EditorEffect<TValue>,
+  changes: DocumentChange
+): EditorEffect<TValue> | undefined => {
+  const value = getEffectTypeRuntime(effect.type).map(effect.value, changes);
 
   return value === undefined
     ? undefined
     : createEditorEffect(effect.type, value);
 };
 
-export const invertEffect = <TValue, TEncoded extends EditorJsonValue>(
-  effect: EditorEffect<TValue, TEncoded>
-): EditorEffect<TValue, TEncoded> =>
-  createEditorEffect(effect.type, effect.type.invert(effect.value));
+export const invertEffect = <TValue>(
+  effect: EditorEffect<TValue>
+): EditorEffect<TValue> =>
+  createEditorEffect(
+    effect.type,
+    getEffectTypeRuntime(effect.type).invert(effect.value)
+  );
 
 export type DefineUpdateAnnotationOptions<TValue> = Readonly<{
   combine?: (previous: TValue, next: TValue) => TValue;
@@ -169,8 +190,17 @@ export const defineUpdateAnnotation = <TValue>(
 ): EditorUpdateAnnotation<TValue> => {
   if (!options.key) throw new Error('Editor annotation key cannot be empty.');
 
-  return Object.freeze({
-    combine: options.combine ?? ((_previous, next) => next),
+  const handle = Object.freeze({
     key: options.key,
-  });
+  }) as unknown as EditorUpdateAnnotation<TValue>;
+
+  registerUpdateAnnotationRuntime(
+    handle,
+    Object.freeze({
+      combine: options.combine ?? ((_previous, next) => next),
+      key: options.key,
+    })
+  );
+
+  return handle;
 };
