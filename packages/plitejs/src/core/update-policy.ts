@@ -147,3 +147,14 @@ export const REMOTE_UPDATE = Object.freeze({
     'skip-scroll-into-view',
   ]),
 } satisfies EditorUpdatePolicy);
+
+export const REMOTE_SNAPSHOT_UPDATE = Object.freeze({
+  tags: Object.freeze([
+    'collaboration',
+    'collaboration-snapshot',
+    'history-skip',
+    'skip-dom-selection',
+    'skip-selection-focus',
+    'skip-scroll-into-view',
+  ]),
+} satisfies EditorUpdatePolicy);

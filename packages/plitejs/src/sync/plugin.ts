@@ -36,7 +36,7 @@ import {
   type SyncKeptResult,
 } from './client/recovery';
 import type { SyncStop } from './client/writer';
-import type { SyncDocumentSnapshot } from './wire/protocol';
+import type { SyncDocumentSnapshot, SyncRoomEvent } from './wire/protocol';
 import type { SyncTransport } from './wire/transport';
 
 /** Connection lifecycle phase of a sync session. */
@@ -117,6 +117,13 @@ export type SyncApi = Readonly<{
   setOnline: (online: boolean) => void;
   /** Returns the current connection and outbox status snapshot. */
   status: () => SyncStatus;
+  /**
+   * Subscribes to one-way ephemeral server room events pushed via
+   * `server.broadcast`. Best-effort; events may be missed across reconnects or
+   * long IME compositions, and listeners should avoid mutating the editor while
+   * IME composition is active.
+   */
+  subscribeEvent: (listener: (event: SyncRoomEvent) => void) => () => void;
   /** Subscribes to changes in the kept conflict list. */
   subscribeKept: (listener: () => void) => () => void;
   /** Subscribes to changes in any remote collaborator cursor. */
@@ -142,6 +149,7 @@ export type SyncController = Readonly<{
   restart: (view: AnyEditor) => void;
   setOnline: (online: boolean, view: AnyEditor) => void;
   status: () => SyncStatus;
+  subscribeEvent: (listener: (event: SyncRoomEvent) => void) => () => void;
   subscribeKept: (listener: () => void) => () => void;
   subscribeRemoteCursor: (peer: string, listener: () => void) => () => void;
   subscribeRemoteCursorIds: (listener: () => void) => () => void;
@@ -313,6 +321,7 @@ export const sync = (options: SyncPluginOptions) => {
 
       const statusListeners = new Set<() => void>();
       const keptListeners = new Set<() => void>();
+      const eventListeners = new Set<(event: SyncRoomEvent) => void>();
       const cursorListeners = new Set<() => void>();
       const cursorIdListeners = new Set<() => void>();
       const perPeerListeners = new Map<string, Set<() => void>>();
@@ -321,6 +330,7 @@ export const sync = (options: SyncPluginOptions) => {
       >();
 
       let stopClientSub: (() => void) | null = null;
+      let stopEventSub: (() => void) | null = null;
       let stopCursorsSub: (() => void) | null = null;
       let stopCursorIdsSub: (() => void) | null = null;
       const stopPerPeerSubs = new Map<string, () => void>();
@@ -453,6 +463,13 @@ export const sync = (options: SyncPluginOptions) => {
           syncSnapshots();
         },
         status: () => cachedStatus,
+        subscribeEvent: (listener) => {
+          eventListeners.add(listener);
+
+          return () => {
+            eventListeners.delete(listener);
+          };
+        },
         subscribeKept: (listener) => {
           keptListeners.add(listener);
 
@@ -637,6 +654,16 @@ export const sync = (options: SyncPluginOptions) => {
               setOpening(false);
 
               stopClientSub = openedClient.subscribe(syncSnapshots);
+              stopEventSub = openedClient.subscribeEvent((event) => {
+                notifyObservers(
+                  editor,
+                  eventListeners,
+                  'snapshot-listener',
+                  (listener) => {
+                    listener(event);
+                  }
+                );
+              });
               stopCursorsSub = openedClient.subscribeRemoteCursors(() => {
                 notify(cursorListeners);
               });
@@ -696,6 +723,8 @@ export const sync = (options: SyncPluginOptions) => {
           rejectPreOpenWaiters(new Error('Sync session was destroyed.'));
           stopClientSub?.();
           stopClientSub = null;
+          stopEventSub?.();
+          stopEventSub = null;
           stopCursorsSub?.();
           stopCursorsSub = null;
           stopCursorIdsSub?.();
@@ -749,6 +778,8 @@ export const sync = (options: SyncPluginOptions) => {
       setOnline: (online) =>
         requireController(editor).setOnline(online, editor),
       status: () => requireController(editor).status(),
+      subscribeEvent: (listener) =>
+        requireController(editor).subscribeEvent(listener),
       subscribeKept: (listener) =>
         requireController(editor).subscribeKept(listener),
       subscribeRemoteCursors: (listener) =>

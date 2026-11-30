@@ -1087,6 +1087,7 @@ export type EditorCanonicalUpdateTag =
   | 'historic'
   | 'paste'
   | 'collaboration'
+  | 'collaboration-snapshot'
   | 'skip-collab'
   | 'skip-dom-selection'
   | 'skip-scroll-into-view'

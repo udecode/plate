@@ -12,6 +12,7 @@ export {
   type SyncKeptResult,
   type SyncPersistenceMode,
   type SyncRemoteCursor,
+  type SyncRoomEvent,
   type SyncStatus,
   type SyncStoppedReason,
   type SyncTransport,

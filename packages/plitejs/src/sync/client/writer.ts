@@ -21,10 +21,12 @@ import {
   type SyncEntry,
   type SyncJoinRefusal,
   type SyncReceipt,
+  type SyncRoomEvent,
   type SyncSubmit,
   type SyncVerdict,
   sameDocument,
 } from '../protocol';
+import { readRoomEventPayload } from '../wire/json';
 import type { SyncPresenceServerFrame } from '../wire/presence';
 import {
   batchToTakeBack,
@@ -513,6 +515,7 @@ export const createWriter = ({
   onConfirmedCache,
   onConfirmedEntry,
   onDurabilityChange,
+  onEvent,
   onEvictCache,
   onFreeSpace,
   onPresence,
@@ -555,6 +558,7 @@ export const createWriter = ({
     after: JsonEditorValue
   ) => void;
   onDurabilityChange?: () => void;
+  onEvent?: (event: SyncRoomEvent) => void;
   onEvictCache?: () => void;
   onFreeSpace?: () => Promise<void>;
   onPresence?: (frame: SyncPresenceServerFrame) => void;
@@ -565,7 +569,10 @@ export const createWriter = ({
   seedDigest?: string;
   seedSource?: 'cache' | 'ssr' | null;
   show: (change: DocumentChange) => Shown;
-  showDocument: (document: JsonEditorValue) => Shown;
+  showDocument: (
+    document: JsonEditorValue,
+    options?: Readonly<{ snapshot?: boolean }>
+  ) => Shown;
   store: OutboxStore;
   subscribeComposing?: (listener: () => void) => () => void;
   takeBack: (logged: DocumentChange, before: JsonEditorValue) => DocumentChange;
@@ -597,7 +604,54 @@ export const createWriter = ({
     )
   );
   const resequenced = new Set<number>();
+  const MAX_HELD_APP_EVENTS = 64;
   const heldEvents: Array<Readonly<{ epoch: number; event: SyncEvent }>> = [];
+
+  const roomEventOf = (
+    event: Extract<SyncEvent, Readonly<{ type: 'event' }>>
+  ): SyncRoomEvent | null => {
+    if (!('payload' in event) || event.payload === undefined) {
+      return Object.freeze({ name: event.name });
+    }
+    const parsed = readRoomEventPayload(event.payload);
+
+    if (!parsed) return null;
+
+    return Object.freeze(
+      parsed.hasPayload
+        ? { name: event.name, payload: parsed.payload }
+        : { name: event.name }
+    );
+  };
+
+  const clearHeldAppEvents = () => {
+    for (let i = heldEvents.length - 1; i >= 0; i -= 1) {
+      if (heldEvents[i].event.type === 'event') {
+        heldEvents.splice(i, 1);
+      }
+    }
+  };
+
+  const pushHeldAppEvent = (
+    epoch: number,
+    event: Extract<SyncEvent, Readonly<{ type: 'event' }>>
+  ) => {
+    let appEventCount = 0;
+
+    for (const item of heldEvents) {
+      if (item.event.type === 'event') appEventCount += 1;
+    }
+    while (appEventCount >= MAX_HELD_APP_EVENTS) {
+      const oldestIndex = heldEvents.findIndex(
+        (item) => item.event.type === 'event'
+      );
+
+      if (oldestIndex === -1) break;
+      heldEvents.splice(oldestIndex, 1);
+      appEventCount -= 1;
+    }
+    heldEvents.push({ epoch, event });
+  };
 
   const writes = queueWrites(
     store,
@@ -1208,7 +1262,7 @@ export const createWriter = ({
       ];
     });
 
-    drifted = showDocument(document) === 'rewritten';
+    drifted = showDocument(document, { snapshot: true }) === 'rewritten';
     save({
       confirmed: { document, version },
       drop: [...groups.keys()],
@@ -1522,9 +1576,17 @@ export const createWriter = ({
           install(event.entries);
           break;
         }
+        case 'event': {
+          const roomEvent = roomEventOf(event);
+
+          if (roomEvent) onEvent?.(roomEvent);
+
+          return;
+        }
         case 'grant': {
           const nextProjected = event.projected === true;
 
+          clearHeldAppEvents();
           ({ access } = event);
           if (nextProjected !== projected) {
             projected = nextProjected;
@@ -1801,6 +1863,18 @@ export const createWriter = ({
     if (destroyed || stopped) return;
     if (event.type === 'presence') {
       onPresence?.(event.frame);
+
+      return;
+    }
+    if (event.type === 'event') {
+      if (isComposing?.() || heldEvents.length > 0) {
+        pushHeldAppEvent(connectionEpoch, event);
+
+        return;
+      }
+      const roomEvent = roomEventOf(event);
+
+      if (roomEvent) onEvent?.(roomEvent);
 
       return;
     }

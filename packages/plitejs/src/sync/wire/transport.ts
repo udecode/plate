@@ -1,10 +1,13 @@
+import { isValidEventName, readRoomEventPayload } from './json';
 import {
   SYNC_PRESENCE_PREFIX,
   type SyncPresenceServerFrame,
   parsePresenceServerFrame,
 } from './presence';
 import {
+  measureMessage,
   SYNC_CLOSE,
+  SYNC_MAX_EVENT_BYTES,
   SYNC_PING,
   SYNC_PONG,
   type SyncHello,
@@ -168,6 +171,39 @@ export const readServerMessage = (data: string): SyncServerMessage | null => {
           Array.isArray(message.entries) &&
           message.entries.every(isEntry)
         );
+      }
+      case 'event': {
+        if (measureMessage(data, SYNC_MAX_EVENT_BYTES) === null) return false;
+        for (const key of Object.keys(message)) {
+          if (key !== 'type' && key !== 'name' && key !== 'payload') {
+            return false;
+          }
+        }
+        if (!isValidEventName(message.name)) return false;
+
+        const payloadResult =
+          'payload' in message
+            ? readRoomEventPayload(message.payload)
+            : { hasPayload: false as const };
+
+        if (!payloadResult) return false;
+
+        const normalized: SyncServerMessage = Object.freeze(
+          payloadResult.hasPayload
+            ? {
+                name: message.name,
+                payload: payloadResult.payload,
+                type: 'event' as const,
+              }
+            : {
+                name: message.name,
+                type: 'event' as const,
+              }
+        );
+
+        message = normalized;
+
+        return true;
       }
       case 'grant': {
         return (

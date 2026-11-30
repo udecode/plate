@@ -1,9 +1,11 @@
 import type { AnyEditor, Editor, Value } from '../../interfaces/editor';
-import type {
-  SyncDocumentSnapshot,
-  SyncJoinRefusal,
-  SyncReceipt,
-  SyncSubmitRefusal,
+import {
+  SYNC_MAX_EVENT_BYTES,
+  type SyncDocumentSnapshot,
+  type SyncJoinRefusal,
+  type SyncReceipt,
+  type SyncRoomEvent,
+  type SyncSubmitRefusal,
 } from '../wire/protocol';
 import { SYNC_MAX_ENTRY_META_BYTES } from './grant';
 import { loopbackTransport } from './loopback';
@@ -14,6 +16,7 @@ import {
   type SyncAdmitContext,
   type SyncAdmitDecision,
   type SyncBeforeCompactContext,
+  type SyncBroadcastMatch,
   type SyncConnect,
   type SyncConnection,
   type SyncConnectionSnapshot,
@@ -79,6 +82,7 @@ export {
   memoryStorage,
   parseSyncUpgradeProtocol,
   SYNC_MAX_ENTRY_META_BYTES,
+  SYNC_MAX_EVENT_BYTES,
   SYNC_WEBSOCKET_PROTOCOL,
   webSocketHandler,
 };
@@ -98,6 +102,7 @@ export type {
   SyncAdmitContext,
   SyncAdmitDecision,
   SyncBeforeCompactContext,
+  SyncBroadcastMatch,
   SyncConnect,
   SyncConnection,
   SyncConnectionSnapshot,
@@ -111,6 +116,7 @@ export type {
   SyncReceipt,
   SyncRefusedEvent,
   SyncRequest,
+  SyncRoomEvent,
   SyncRoomUpdateResult,
   SyncSchemaUpdate,
   SyncServer,

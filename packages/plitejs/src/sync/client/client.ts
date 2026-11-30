@@ -50,7 +50,10 @@ import {
   registerSyncWriterScope,
 } from '../../core/shared-room';
 import { withoutUpdateTagContext } from '../../core/update-context';
-import { REMOTE_UPDATE } from '../../core/update-policy';
+import {
+  REMOTE_SNAPSHOT_UPDATE,
+  REMOTE_UPDATE,
+} from '../../core/update-policy';
 import { getViewAuthor } from '../../editor-runtime-view';
 import type { AnyEditor, EditorCommit } from '../../interfaces/editor';
 import { randomUuid } from '../../internal/random-uuid';
@@ -62,6 +65,7 @@ import {
   schemaFingerprintOf,
   setValuedIn,
   type SyncDocumentSnapshot,
+  type SyncRoomEvent,
 } from '../protocol';
 import { encodePresenceClientFrame } from '../wire/presence';
 import type { SyncPersistenceMode } from './browser';
@@ -191,6 +195,7 @@ export type SyncClient = Readonly<{
   setOnline: (online: boolean) => void;
   state: () => SyncClientState & Readonly<{ draining: number }>;
   subscribe: (listener: () => void) => () => void;
+  subscribeEvent: (listener: (event: SyncRoomEvent) => void) => () => void;
   subscribeRemoteCursor: (peer: string, listener: () => void) => () => void;
   subscribeRemoteCursorIds: (listener: () => void) => () => void;
   subscribeRemoteCursors: (listener: () => void) => () => void;
@@ -255,10 +260,14 @@ const blocksOf = (value: JsonEditorValue) => {
 };
 
 const showsIn = (editor: AnyEditor, runOwn?: <T>(fn: () => T) => T) => {
-  const show = (change: DocumentChange, diffed = false) => {
+  const show = (
+    change: DocumentChange,
+    diffed = false,
+    policy: typeof REMOTE_UPDATE | typeof REMOTE_SNAPSHOT_UPDATE = REMOTE_UPDATE
+  ) => {
     const beforeVersion = editor.read.runtime.snapshot().version;
     const run = () => {
-      editor.update(REMOTE_UPDATE, () => {
+      editor.update(policy, () => {
         if (diffed) {
           applyDocumentChange(getEditorRuntimeOwner(editor), change);
         } else {
@@ -285,7 +294,10 @@ const showsIn = (editor: AnyEditor, runOwn?: <T>(fn: () => T) => T) => {
     asked: JsonEditorValue;
     shown: JsonEditorValue;
   }> | null = null;
-  const showDocument = (document: JsonEditorValue) => {
+  const showDocument = (
+    document: JsonEditorValue,
+    options?: Readonly<{ snapshot?: boolean }>
+  ) => {
     const current = documentOf(editor.read.value());
 
     if (
@@ -303,7 +315,11 @@ const showsIn = (editor: AnyEditor, runOwn?: <T>(fn: () => T) => T) => {
 
     if (change.empty) return 'exact';
 
-    const shown = show(change, true);
+    const shown = show(
+      change,
+      true,
+      options?.snapshot ? REMOTE_SNAPSHOT_UPDATE : REMOTE_UPDATE
+    );
 
     rewrote =
       shown === 'rewritten'
@@ -416,6 +432,7 @@ const startClient = (
   };
 
   const listeners = new Set<() => void>();
+  const eventListeners = new Set<(event: SyncRoomEvent) => void>();
   const syncWaiters = new Set<
     Readonly<{ reject: (error: Error) => void; resolve: () => void }>
   >();
@@ -752,6 +769,19 @@ const startClient = (
     },
     onDurabilityChange: () => {
       browserLifecycle?.syncBeforeUnload();
+    },
+    onEvent: (event) => {
+      if (destroyed) return;
+      withoutUpdateTagContext(editor, () => {
+        notifyObservers(
+          editor,
+          eventListeners,
+          'snapshot-listener',
+          (listener) => {
+            listener(event);
+          }
+        );
+      });
     },
     onEvictCache: evictCacheNow,
     onFreeSpace: freeCacheSpace,
@@ -1532,6 +1562,11 @@ const startClient = (
 
       return () => listeners.delete(listener);
     },
+    subscribeEvent: (listener) => {
+      eventListeners.add(listener);
+
+      return () => eventListeners.delete(listener);
+    },
     subscribeRemoteCursor: presence.subscribeCursor,
     subscribeRemoteCursorIds: presence.subscribeIds,
     subscribeRemoteCursors: presence.subscribeRemoteCursors,
@@ -1603,7 +1638,7 @@ export const openSyncClient = async (
       try {
         const value = shownValue(record.confirmed.document, record.batches);
 
-        showDocument(value);
+        showDocument(value, { snapshot: true });
 
         return true;
       } catch {
@@ -1724,7 +1759,7 @@ export const openSyncClient = async (
 
       for (const candidate of orderedSeeds) {
         try {
-          const shown = showDocument(candidate.document);
+          const shown = showDocument(candidate.document, { snapshot: true });
 
           if (candidate.source === 'ssr' && shown === 'rewritten') {
             try {

@@ -57,7 +57,7 @@ const answer = (status: number) => new Response(null, { status });
 export class SyncRoomHost<
   TServer extends Readonly<{ connect: SyncConnect }> = SyncServer,
 > {
-  /** Authoritative room server for calling `updateGrant`, `disconnect`, `run`, `update`, and `resetEpoch`. */
+  /** Authoritative room server for calling `broadcast`, `updateGrant`, `disconnect`, `run`, `update`, and `resetEpoch`. */
   readonly server: TServer;
 
   #alarmChain: Promise<void> = Promise.resolve();

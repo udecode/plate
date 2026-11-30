@@ -60,6 +60,9 @@ export const SYNC_MAX_MESSAGE_BYTES = 4 * 1024 * 1024;
 
 export const SYNC_MAX_BEFORE_WELCOME_BYTES = 16 * 1024;
 
+/** Largest UTF-8 byte size allowed for one serialized server room event frame. */
+export const SYNC_MAX_EVENT_BYTES = 16 * 1024;
+
 const MAX_NESTING = 256;
 
 const QUOTE = 0x22;
@@ -214,8 +217,15 @@ export type SyncDocumentSnapshot = Readonly<{
   version: number;
 }>;
 
+/** One-way ephemeral server-to-client room event (persisted nowhere). */
+export type SyncRoomEvent = Readonly<{
+  name: string;
+  payload?: unknown;
+}>;
+
 export type SyncServerMessage =
   | Readonly<{ entries: readonly SyncEntry[]; from: number; type: 'entries' }>
+  | Readonly<{ name: string; payload?: unknown; type: 'event' }>
   | Readonly<{
       access: SyncAccess;
       epoch: string;

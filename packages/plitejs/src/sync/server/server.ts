@@ -47,6 +47,7 @@ import type {
   NamedEditorSchemaIdentity,
 } from '../../interfaces/schema';
 import { randomUuid } from '../../internal/random-uuid';
+import { isPlainObject, readRoomEventFrame } from '../wire/json';
 import {
   encodePresenceServerFrame,
   parsePresenceClientFrame,
@@ -60,11 +61,13 @@ import {
   type SyncHello,
   type SyncReauth,
   type SyncReceipt,
+  type SyncRoomEvent,
   type SyncServerMessage,
   type SyncSubmit,
   type SyncSubmitRefusal,
   SYNC_CLOSE,
   SYNC_MAX_BEFORE_WELCOME_BYTES,
+  SYNC_MAX_EVENT_BYTES,
   SYNC_MAX_MESSAGE_BYTES,
   SYNC_MAX_TOKEN_LENGTH,
   SYNC_PING,
@@ -257,6 +260,14 @@ export type SyncPeerMatch =
   | Readonly<{ actor?: string; peer: string }>;
 
 /**
+ * Selects live joined peers for `SyncServer.broadcast`.
+ * Predicate functions must be synchronous and return literal `true` to deliver.
+ */
+export type SyncBroadcastMatch =
+  | SyncPeerMatch
+  | ((grant: SyncGrant, peer: string) => boolean);
+
+/**
  * What a connection holds between two messages, as plain data, so a host
  * whose platform drops its memory can keep the connection alive across it.
  */
@@ -323,6 +334,16 @@ export type SyncGetDocumentOptions =
 
 /** Authoritative sync server returned by `createSyncServer`. */
 export type SyncServer<TEditor extends AnyEditor = Editor> = Readonly<{
+  /**
+   * Pushes one ephemeral JSON room event to live joined peers on this server
+   * instance without writing to `SyncStorage`. Serialized after prior turns in
+   * `name`; best-effort and does not certify catch-up after a host restart.
+   */
+  broadcast: (
+    name: string,
+    event: SyncRoomEvent,
+    match?: SyncBroadcastMatch
+  ) => Promise<void>;
   connect: SyncConnect;
   disconnect: (name: string, match: SyncPeerMatch) => Promise<void>;
   getDocument: (
@@ -1220,15 +1241,29 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     return true;
   };
 
-  const refuseOtherEpochs = (room: LoadedRoom, slot: Slot) => {
+  const freezeGrantForPredicate = (grant: SyncGrant): SyncGrant =>
+    grant.access === 'read'
+      ? Object.freeze({ ...grant })
+      : Object.freeze({
+          ...grant,
+          ...(grant.delegatedActors === undefined
+            ? {}
+            : { delegatedActors: Object.freeze([...grant.delegatedActors]) }),
+        });
+
+  const refuseOtherEpochsForEpoch = (epoch: string, slot: Slot) => {
     const now = Date.now();
 
     for (const peer of [...slot.peers]) {
       if (!live(peer, now)) continue;
-      if (peer.welcomedEpoch === room.epoch) continue;
-      peer.deliver({ epoch: room.epoch, reason: 'epoch', type: 'refused' });
+      if (peer.welcomedEpoch === epoch) continue;
+      peer.deliver({ epoch, reason: 'epoch', type: 'refused' });
       peer.teardown(SYNC_CLOSE.epoch, 'The room epoch changed.');
     }
+  };
+
+  const refuseOtherEpochs = (room: LoadedRoom, slot: Slot) => {
+    refuseOtherEpochsForEpoch(room.epoch, slot);
   };
 
   const initRestoredPeers = (room: LoadedRoom, slot: Slot) => {
@@ -3669,7 +3704,106 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     });
   };
 
+  /**
+   * Pushes one ephemeral JSON event to live joined peers on this server
+   * instance inside the room's serialized turn queue without writing storage.
+   */
+  const broadcast = async (
+    name: string,
+    event: SyncRoomEvent,
+    match?: SyncBroadcastMatch
+  ): Promise<void> => {
+    const parsed = readRoomEventFrame(event, SYNC_MAX_EVENT_BYTES);
+
+    if (!parsed) {
+      throw new TypeError('Invalid sync room event.');
+    }
+    if (
+      match !== undefined &&
+      typeof match !== 'function' &&
+      !isPlainObject(match)
+    ) {
+      throw new TypeError('Invalid sync broadcast matcher.');
+    }
+
+    const slot = slots.get(name);
+
+    if (!slot || slot.peers.size === 0) return;
+
+    touch(name, slot);
+    slot.pendingTurns += 1;
+
+    const task = slot.turn.then(async () => {
+      if (slot.peers.size === 0) return;
+
+      let epoch = slot.room?.epoch ?? null;
+
+      if (epoch === null) {
+        const stored = await storage.peek(name);
+
+        if (!stored) return;
+        ({ epoch } = stored);
+        refuseOtherEpochsForEpoch(epoch, slot);
+      }
+
+      for (const peer of [...slot.peers]) {
+        const now = Date.now();
+
+        if (peer.grant === null || peer.rejoining || !live(peer, now)) {
+          continue;
+        }
+        if (peer.welcomedEpoch !== epoch) continue;
+
+        if (match !== undefined) {
+          if (typeof match === 'function') {
+            let allowed = false;
+
+            try {
+              const verdict: unknown = match(
+                freezeGrantForPredicate(peer.grant),
+                peer.id
+              );
+
+              allowed = verdict === true;
+            } catch (error: unknown) {
+              reportError(error);
+              continue;
+            }
+            if (!allowed) continue;
+            if (
+              !slot.peers.has(peer) ||
+              peer.grant === null ||
+              peer.rejoining ||
+              !live(peer, Date.now())
+            ) {
+              continue;
+            }
+          } else if (!matchesPeer(peer, match)) {
+            continue;
+          }
+        }
+
+        peer.sendRaw(parsed.frame);
+      }
+    });
+
+    slot.turn = task.catch(() => {});
+
+    return task.finally(() => {
+      slot.pendingTurns -= 1;
+      if (
+        slot.pendingTurns === 0 &&
+        !slot.room &&
+        slot.connections.size === 0 &&
+        slot.peers.size === 0
+      ) {
+        unload(name, slot);
+      }
+    });
+  };
+
   return {
+    broadcast,
     connect,
     disconnect,
     getDocument,
