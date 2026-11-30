@@ -597,7 +597,12 @@ export const playgroundValue: EditorDocumentValue = {
     },
     {
       children: [
-        { text: 'This is a callout block for important information.' },
+        {
+          children: [
+            { text: 'This is a callout block for important information.' },
+          ],
+          type: 'paragraph',
+        },
       ],
       icon: '💡',
       type: 'callout',

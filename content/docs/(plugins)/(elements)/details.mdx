@@ -191,7 +191,12 @@ if (key !== undefined) {
   details.api.setOpen(key, true);
   const open = details.api.isOpen(key);
 }
+
+// Open every closed ancestor Details holding a target location or NodeKey in this view.
+const revealed = details.api.reveal(target);
 ```
+
+`api.reveal(target)` opens every closed ancestor Details whose body holds `target` (`Location | NodeKey`) in the calling view only, following named-root owners (such as a footnote or nested root inside a closed Details). It leaves a Summary's own Details closed, works in read-only views, and returns `true` only when at least one Details opened. `TocKit` and `FindKit` call `api.reveal` before scrolling to headings or search matches inside closed sections.
 
 A component subscribes to its own view's open state with [`useViewStore`](/docs/api/core#useviewstore):
 

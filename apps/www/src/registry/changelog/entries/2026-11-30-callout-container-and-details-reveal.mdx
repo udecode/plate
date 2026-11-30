@@ -1,0 +1,14 @@
+---
+id: 2026-11-30-callout-container-and-details-reveal
+date: 2026-11-30
+status: draft
+kind: feat
+summary: 'Add multi-block Callout styling, appearance menu, toolbar wiring, and Details Find/TOC reveal'
+change: { 'type': 'source', 'date': '2026-11-30', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2026-11-30-callout-container-and-details-reveal-a7c319f0","kind":"feat","migrationNotes":[]} -->
+
+- **`callout`**, **`callout-static`**, **`insert-toolbar-button`**, **`turn-into-toolbar-button`**, **`find`**, **`toc`**: Update `CalloutElement` and `CalloutElementStatic` for multi-block container layout with theme-safe `note`, `tip`, `important`, `warning`, and `caution` variants plus an in-callout appearance menu; add Callout to the Insert and Turn-into toolbar menus; and wire `BaseDetailsPlugin.api.reveal` into `FindBar` and `TocElement` so active matches and TOC jumps expand closed ancestor Details only in the calling view.

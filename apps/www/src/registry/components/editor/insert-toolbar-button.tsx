@@ -11,6 +11,7 @@ import {
   Heading2Icon,
   Heading3Icon,
   ImageIcon,
+  LightbulbIcon,
   Link2Icon,
   ListIcon,
   ListOrderedIcon,
@@ -35,6 +36,7 @@ import {
   PLUGINS,
   type PluginTransaction,
 } from 'platejs';
+import { BaseCalloutPlugin } from 'platejs/callout';
 import { BaseColumnGroupPlugin } from 'platejs/column';
 import { BaseDatePlugin } from 'platejs/date';
 import { BaseDetailsPlugin } from 'platejs/details';
@@ -106,6 +108,7 @@ function getGroups(
   const table = editor.plugin(BaseTablePlugin);
   const codeBlock = editor.plugin(BaseCodeBlockPlugin);
   const blockquote = editor.plugin(BaseBlockquotePlugin);
+  const callout = editor.plugin(BaseCalloutPlugin);
   const horizontalRule = editor.plugin(BaseHorizontalRulePlugin);
   const details = editor.plugin(BaseDetailsPlugin);
   const image = editor.plugin(BaseImagePlugin);
@@ -174,6 +177,15 @@ function getGroups(
       value: PLUGINS.blockquote,
       insert: (tx) =>
         tx.plugin(BaseBlockquotePlugin).insert({}, { select: true }),
+    });
+  }
+
+  if (callout.installed) {
+    basicBlocks.push({
+      icon: <LightbulbIcon />,
+      label: 'Callout',
+      value: PLUGINS.callout,
+      insert: (tx) => tx.plugin(BaseCalloutPlugin).insert({}, { select: true }),
     });
   }
 

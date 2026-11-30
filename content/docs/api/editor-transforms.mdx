@@ -215,7 +215,10 @@ Options:
 
 ```typescript
 const inserted = editor.update.blocks.insert(
-  { type: "callout", children: [{ text: "" }] },
+  {
+    type: "callout",
+    children: [{ type: "paragraph", children: [{ text: "" }] }],
+  },
   { after: calloutElement, select: true }
 );
 

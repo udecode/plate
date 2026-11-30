@@ -8,6 +8,7 @@ import {
   RangeApi,
   SelectionApi,
 } from 'platejs';
+import { BaseDetailsPlugin } from 'platejs/details';
 import { isHotkey, usesAppleDOMHotkeys } from 'platejs/dom';
 import { BaseFindPlugin, type FindOptions } from 'platejs/find';
 import {
@@ -88,6 +89,17 @@ type FindBarState = {
   draft: { query: string } | null;
   focus: { field: 'find' | 'replace' };
   replace: boolean;
+};
+
+const revealMatchInDetails = (
+  view: Editor | null | undefined,
+  range: Parameters<Editor['api']['dom']['scrollIntoView']>[0]
+) => {
+  if (!view) return false;
+
+  const details = view.plugin(BaseDetailsPlugin);
+
+  return details.installed && details.api.reveal(range);
 };
 
 const getSelectedText = (editor: Editor) => {
@@ -338,6 +350,10 @@ function FindRoot({ children, editableRef }: WrapRootProps) {
 
           if (matchView) {
             focusTarget = matchView;
+            revealMatchInDetails(editor, activeMatch.range);
+            if (matchView !== editor) {
+              revealMatchInDetails(matchView, activeMatch.range);
+            }
 
             // Leaves the caret on the match, like closing find in a native app.
             if (!matchView.read.view.isReadOnly()) {
@@ -668,18 +684,43 @@ function FindBar({
     if (!activeMatch || (!focused && !requestedScroll)) return undefined;
 
     const matchRoot = SelectionApi.root(activeMatch.range);
+    const mountedNested =
+      matchRoot && matchRoot !== viewRoot ? areas.nestedView(matchRoot) : null;
+    const revealedInEditor = revealMatchInDetails(editor, activeMatch.range);
+    const revealedInNested = revealMatchInDetails(
+      mountedNested,
+      activeMatch.range
+    );
     const target =
       matchRoot === viewRoot
         ? editor
-        : ((matchRoot ? areas.nestedView(matchRoot) : null) ??
+        : (mountedNested ??
           createEditorView(editor, { readOnly: true, root: matchRoot }));
+    const scrollToMatch = () =>
+      target.api.dom.scrollIntoView(activeMatch.range, {
+        block: 'nearest',
+        inline: 'nearest',
+        scrollMargin: { top: (barRef.current?.offsetHeight || 56) + 12 },
+        scrollMode: 'if-needed',
+      });
 
-    return target.api.dom.scrollIntoView(activeMatch.range, {
-      block: 'nearest',
-      inline: 'nearest',
-      scrollMargin: { top: (barRef.current?.offsetHeight || 56) + 12 },
-      scrollMode: 'if-needed',
+    if (!revealedInEditor && !revealedInNested) {
+      return scrollToMatch();
+    }
+
+    let cancelled = false;
+    let scrollCleanup: (() => void) | undefined;
+    const frame = requestAnimationFrame(() => {
+      if (cancelled) return;
+
+      scrollCleanup = scrollToMatch();
     });
+
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(frame);
+      scrollCleanup?.();
+    };
   }, [activeMatch, areas, editor, focused, scrollToken, showReplace, viewRoot]);
 
   // Applies a typed query that the deferred search has not run yet.

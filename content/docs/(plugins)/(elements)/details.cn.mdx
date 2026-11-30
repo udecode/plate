@@ -192,7 +192,12 @@ if (key !== undefined) {
   details.api.setOpen(key, true);
   const open = details.api.isOpen(key);
 }
+
+// 在当前视图中展开包含目标位置或 NodeKey 的所有折叠外层 Details。
+const revealed = details.api.reveal(target);
 ```
+
+`api.reveal(target)` 仅在调用视图中展开正文包含 `target`（`Location | NodeKey`）的所有折叠祖先 Details，并追踪命名根（named root）所有者。它不会因为目标是 Summary 而展开该 Details 本身，支持只读视图，并且仅在至少展开了一个 Details 时返回 `true`。`TocKit` 和 `FindKit` 在滚动到折叠区块中的标题或查找匹配项前都会调用 `api.reveal`。
 
 组件使用 [`useViewStore`](/docs/api/core#useviewstore) 订阅自己所在视图的展开状态：
 

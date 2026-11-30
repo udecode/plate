@@ -1,23 +1,195 @@
+import type { Blockquote, Paragraph, PhrasingContent } from 'mdast';
+
 import {
+  BaseParagraphPlugin,
+  type BlockUpsertOptions,
   definePlugin,
+  ElementApi,
   type ElementOf,
-  property,
-  schema,
+  type Location,
+  locateAt,
+  type NodeKey,
+  type NodeSelection,
+  type Path,
+  PathApi,
   PLUGINS,
+  property,
+  type StructuralRuleContext,
+  TextApi,
+  txLocate,
 } from '../../../core';
+import { applyBlockInsertion } from '../../../internal/plugin/blockInsertion';
+import { hasEscapedTextInRange } from '../../../internal/plugin/markdownEscapes';
+import {
+  getMarkdownParagraphType,
+  groupMarkdownInlineRuns,
+} from '../../../internal/plugin/markdownParagraph';
 
-const DEFAULT_CALLOUT_ICON = '💡';
+const GFM_ALERT_VARIANTS = new Set([
+  'caution',
+  'important',
+  'note',
+  'tip',
+  'warning',
+] as const);
 
+const GFM_ALERT_MARKER_RE =
+  /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\](?:[ \t]*(?:\r?\n|$))/i;
+
+const GFM_ALERT_EXACT_RE = /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\][ \t]*$/i;
+
+const CALLOUT_GFM_ALLOWED_KEYS = new Set(['children', 'id', 'type', 'variant']);
+
+type CalloutProps = Readonly<{
+  backgroundColor?: string;
+  icon?: string;
+  variant?: string;
+}>;
+
+type CalloutWrapOptions = CalloutProps &
+  Readonly<{
+    at?: Location | NodeSelection;
+  }>;
+
+const pickCalloutProps = ({
+  backgroundColor,
+  icon,
+  variant,
+}: CalloutProps): CalloutProps => ({
+  ...(backgroundColor !== undefined ? { backgroundColor } : {}),
+  ...(icon !== undefined ? { icon } : {}),
+  ...(variant !== undefined ? { variant } : {}),
+});
+
+const isDirectCalloutParagraph = ({
+  editor,
+  node,
+  path,
+  schema,
+  state,
+}: StructuralRuleContext) => {
+  if (
+    node.type !== editor.plugin(BaseParagraphPlugin).schema.type ||
+    node.listType
+  ) {
+    return null;
+  }
+
+  const parent = state.nodes.parent(path);
+
+  return parent &&
+    ElementApi.isElement(parent[0]) &&
+    parent[0].type === schema.type
+    ? ([parent[0], parent[1]] as const)
+    : null;
+};
+
+const PLAIN_PARAGRAPH_KEYS = new Set(['children', 'id', 'type']);
+
+const isPlainEmptyParagraph = (
+  node: unknown,
+  paragraphType: string
+): boolean => {
+  if (!ElementApi.isElementType(node, paragraphType)) return false;
+
+  for (const [key, value] of Object.entries(node)) {
+    if (!PLAIN_PARAGRAPH_KEYS.has(key) && value !== undefined) return false;
+  }
+
+  return node.children.every(
+    (child) =>
+      TextApi.isText(child) &&
+      child.text === '' &&
+      Object.entries(child).every(
+        ([key, value]) => key === 'text' || value === undefined
+      )
+  );
+};
+
+const extractGfmAlert = (
+  blockquote: Blockquote
+): Readonly<{
+  remaining: Blockquote['children'];
+  variant: string;
+}> | null => {
+  const first = blockquote.children[0];
+
+  if (!first || first.type !== 'paragraph') return null;
+
+  const firstChild = first.children[0];
+
+  if (!firstChild || firstChild.type !== 'text') return null;
+
+  const exactMatch = GFM_ALERT_EXACT_RE.exec(firstChild.value);
+
+  if (exactMatch && first.children[1]?.type === 'break') {
+    const markerEnd = firstChild.value.indexOf(']') + 1;
+
+    if (hasEscapedTextInRange(firstChild, 0, markerEnd)) return null;
+
+    const restInline = first.children.slice(2);
+
+    return {
+      remaining:
+        restInline.length > 0
+          ? [
+              { ...first, children: restInline },
+              ...blockquote.children.slice(1),
+            ]
+          : blockquote.children.slice(1),
+      variant: exactMatch[1].toLowerCase(),
+    };
+  }
+
+  const match = GFM_ALERT_MARKER_RE.exec(firstChild.value);
+
+  if (!match) return null;
+  if (!match[0].includes('\n') && first.children.length > 1) return null;
+
+  const markerEnd = match[0].indexOf(']') + 1;
+
+  if (hasEscapedTextInRange(firstChild, 0, markerEnd)) return null;
+
+  const remainder = firstChild.value.slice(match[0].length);
+  const restInline: PhrasingContent[] =
+    remainder.length > 0
+      ? [{ ...firstChild, value: remainder }, ...first.children.slice(1)]
+      : first.children.slice(1);
+
+  return {
+    remaining:
+      restInline.length > 0
+        ? [{ ...first, children: restInline }, ...blockquote.children.slice(1)]
+        : blockquote.children.slice(1),
+    variant: match[1].toLowerCase(),
+  };
+};
+
+/** Enables multi-block callout containers with optional icon, variant, and background color. */
 export const BaseCalloutPlugin = definePlugin(PLUGINS.callout, {
+  dependencies: [BaseParagraphPlugin],
+  schema: ({ plugins }) => ({
+    element: {
+      content: plugins.blockContent({
+        default: BaseParagraphPlugin,
+        min: 1,
+      }),
+      properties: {
+        backgroundColor: property.string(),
+        icon: property.string(),
+        variant: property.string(),
+      },
+    },
+  }),
   formats: ({ defineFormats, schema: { type } }) =>
     defineFormats({
       docx: {
-        encode: ({ encodeInlines, node }) => ({
+        encode: ({ encodeBlocks, node }) => ({
           ...(node.backgroundColor
             ? { backgroundColor: node.backgroundColor }
             : {}),
-          children: [{ children: encodeInlines(), kind: 'paragraph' }],
-          icon: node.icon || DEFAULT_CALLOUT_ICON,
+          ...(node.icon ? { icon: node.icon } : {}),
+          children: encodeBlocks(),
           kind: 'callout',
         }),
       },
@@ -62,31 +234,407 @@ export const BaseCalloutPlugin = definePlugin(PLUGINS.callout, {
         ],
         priority: 24,
       },
-      markdown: { tag: type },
-    }),
-  schema: {
-    element: schema.element.textBlock({
-      ownsExit: true,
-      properties: {
-        backgroundColor: property.string(),
-        icon: property.string({
-          default: DEFAULT_CALLOUT_ICON,
-          omitDefault: false,
-        }),
-        variant: property.string(),
-      },
-    }),
-  },
+      markdown: [
+        {
+          decode: ({ decode, isBlock, isInline, marks, node, registry }) => {
+            const alert = extractGfmAlert(node);
 
+            if (!alert) return undefined;
+
+            const children = groupMarkdownInlineRuns(
+              alert.remaining.length === 0
+                ? []
+                : decode(alert.remaining, marks),
+              {
+                defaultEmpty: true,
+                isBlock: (child) => !isInline(child) && isBlock(child),
+                paragraphType: getMarkdownParagraphType(registry),
+              }
+            );
+
+            return {
+              children,
+              type,
+              variant: alert.variant,
+            };
+          },
+          encode: ({ encodeFlow, node, preserve, registry }) => {
+            const { variant } = node;
+
+            if (
+              typeof variant !== 'string' ||
+              !GFM_ALERT_VARIANTS.has(
+                variant as typeof GFM_ALERT_VARIANTS extends Set<infer T>
+                  ? T
+                  : never
+              )
+            ) {
+              return undefined;
+            }
+
+            for (const key of Object.keys(node)) {
+              if (
+                !CALLOUT_GFM_ALLOWED_KEYS.has(key) &&
+                (node as Record<string, unknown>)[key] !== undefined
+              ) {
+                return undefined;
+              }
+            }
+
+            const paragraphType = getMarkdownParagraphType(registry);
+            const firstIsEmpty = isPlainEmptyParagraph(
+              node.children[0],
+              paragraphType
+            );
+
+            if (node.children.length > 1 && firstIsEmpty) {
+              return undefined;
+            }
+
+            const marker = `[!${variant.toUpperCase()}]`;
+
+            if (node.children.length === 1 && firstIsEmpty) {
+              preserve('variant');
+
+              return {
+                children: [
+                  {
+                    children: [{ type: 'html', value: marker }],
+                    type: 'paragraph',
+                  },
+                ],
+                type: 'blockquote',
+              };
+            }
+
+            const blocks = encodeFlow(node.children);
+            const firstBlock = blocks[0];
+
+            preserve('variant');
+
+            if (
+              firstBlock?.type === 'paragraph' &&
+              firstBlock.children.length > 0 &&
+              firstBlock.children[0]?.type !== 'html' &&
+              firstBlock.children[0]?.type !== 'break'
+            ) {
+              const mergedFirst: Paragraph = {
+                ...firstBlock,
+                children: [
+                  { type: 'html', value: `${marker}\n` },
+                  ...firstBlock.children,
+                ],
+              };
+
+              return {
+                children: [mergedFirst, ...blocks.slice(1)],
+                type: 'blockquote',
+              };
+            }
+
+            return {
+              children: [
+                {
+                  children: [{ type: 'html', value: marker }],
+                  type: 'paragraph',
+                },
+                ...blocks,
+              ],
+              type: 'blockquote',
+            };
+          },
+          node: 'blockquote',
+          priority: 5,
+        },
+        {
+          decode: ({
+            decode,
+            isBlock,
+            isInline,
+            marks,
+            node,
+            readTagAttributes,
+            registry,
+          }) => {
+            const { properties } = readTagAttributes();
+            const children = groupMarkdownInlineRuns(
+              decode(node.children, marks),
+              {
+                defaultEmpty: true,
+                isBlock: (child) => !isInline(child) && isBlock(child),
+                paragraphType: getMarkdownParagraphType(registry),
+              }
+            );
+
+            return {
+              ...properties,
+              children,
+              type,
+            };
+          },
+          encode: ({ encodeFlow, encodeNodeAttributes, node }) => ({
+            attributes: encodeNodeAttributes(),
+            children: encodeFlow(node.children),
+            name: type,
+            type: 'mdxJsxFlowElement',
+          }),
+          priority: 0,
+          tag: type,
+        },
+      ],
+    }),
   rules: {
     break: {
-      default: 'lineBreak',
-      empty: 'reset',
-      emptyLineEnd: 'deleteExit',
+      empty: (context) => {
+        const parent = isDirectCalloutParagraph(context);
+
+        if (!parent) return undefined;
+
+        const index = context.path.at(-1);
+
+        return index === parent[0].children.length - 1 ? 'lift' : 'default';
+      },
     },
     delete: {
-      start: 'reset',
+      start: (context) => {
+        const parent = isDirectCalloutParagraph(context);
+
+        if (!parent) return undefined;
+
+        return PathApi.hasPrevious(context.path) ? 'default' : 'lift';
+      },
     },
+  },
+  update: ({ editor, plugin, schema: { type }, tx }) => {
+    const unwrapCallouts = ({
+      at,
+    }: { at?: Location | NodeSelection } = {}): boolean => {
+      const selected = at === undefined ? tx.selection.nodes() : [];
+      const target = at ?? tx.selection();
+      let sources: ReturnType<typeof tx.nodes.toArray>;
+
+      if (at && 'paths' in at) {
+        sources = tx.nodes.toArray({ at });
+      } else if (selected.length > 0) {
+        sources = [...selected];
+      } else if (PathApi.isPath(target)) {
+        const entry = tx.nodes.get(target);
+        sources = entry ? [entry] : [];
+      } else {
+        sources = target ? tx.nodes.blocks({ at: target, mode: 'lowest' }) : [];
+      }
+
+      const calloutPaths = new Map<NodeKey, Path>();
+
+      for (const [node, path] of sources) {
+        if (!ElementApi.isElement(node)) continue;
+
+        const entry = ElementApi.isElementType(node, type)
+          ? tx.nodes.get(path, { type: plugin })
+          : tx.nodes.above({ at: path, type: plugin });
+        const key = entry ? tx.key(entry[1]) : undefined;
+
+        if (entry && key) calloutPaths.set(key, entry[1]);
+      }
+
+      let outer: Path | undefined;
+      const targets = [...calloutPaths]
+        .toSorted(
+          ([, left], [, right]) =>
+            PathApi.compare(left, right) || left.length - right.length
+        )
+        .filter(([, path]) => {
+          if (outer && PathApi.isAncestor(outer, path)) return false;
+
+          outer = path;
+
+          return true;
+        });
+
+      if (targets.length === 0) return false;
+
+      for (const [, path] of targets) {
+        const entry = tx.nodes.get(path, { type: plugin });
+
+        if (
+          !entry ||
+          !tx.schema.canPlace(entry[0].children, { at: path, replace: true })
+        ) {
+          return false;
+        }
+      }
+
+      let changed = false;
+
+      for (const [, path] of targets.toReversed()) {
+        if (
+          tx.nodes.unwrap({
+            at: path,
+            match: (_node, candidatePath) =>
+              PathApi.equals(candidatePath, path),
+          })
+        ) {
+          changed = true;
+        }
+      }
+
+      return changed;
+    };
+
+    const getTargetBlocks = (at?: Location | NodeSelection) => {
+      if (PathApi.isPath(at)) {
+        const entry = tx.nodes.get(at);
+
+        return entry &&
+          ElementApi.isElement(entry[0]) &&
+          tx.schema.isBlock(entry[0])
+          ? [[entry[0], entry[1]] as const]
+          : [];
+      }
+
+      return tx.nodes.blocks({ at });
+    };
+
+    const wrapCallouts = ({
+      at,
+      ...rest
+    }: CalloutWrapOptions = {}): boolean => {
+      const calloutProps = pickCalloutProps(rest);
+      const blocks = getTargetBlocks(at);
+
+      if (blocks.length === 0) return false;
+
+      const runs: Array<[Path, ...Path[]]> = [];
+
+      for (const [node, path] of blocks) {
+        if (node.type === type || tx.nodes.above({ at: path, type: plugin })) {
+          return false;
+        }
+
+        const run = runs.at(-1);
+        const last = run?.at(-1);
+
+        if (run && last && PathApi.equals(PathApi.next(last), path)) {
+          run.push(path);
+        } else {
+          runs.push([path]);
+        }
+      }
+
+      if (runs.length === 0) return false;
+
+      for (const run of runs) {
+        for (const path of run) {
+          const entry = tx.nodes.get(path);
+
+          if (
+            !entry ||
+            !ElementApi.isElement(entry[0]) ||
+            !tx.schema.canWrap(
+              {
+                ...calloutProps,
+                children: [entry[0]],
+                type,
+              },
+              { at: path }
+            )
+          ) {
+            return false;
+          }
+        }
+      }
+
+      let changed = false;
+
+      for (const run of runs.toReversed()) {
+        if (
+          tx.nodes.wrap(
+            { ...calloutProps, children: [], type },
+            {
+              at: PathApi.parent(run[0]),
+              match: (_node, path) =>
+                run.some((member) => PathApi.equals(member, path)),
+            }
+          )
+        ) {
+          changed = true;
+        }
+      }
+
+      return changed;
+    };
+
+    return {
+      toggle: txLocate(locateAt(0), (options: CalloutWrapOptions = {}) => {
+        const blocks = getTargetBlocks(options.at);
+
+        if (blocks.length === 0) return false;
+
+        const allInCallout = blocks.every(
+          ([node, path]) =>
+            node.type === type || !!tx.nodes.above({ at: path, type: plugin })
+        );
+
+        return allInCallout
+          ? unwrapCallouts({ at: options.at })
+          : wrapCallouts(options);
+      }),
+      unwrap: txLocate(locateAt(0), unwrapCallouts),
+      upsert: txLocate(
+        locateAt(1, 'after', 'before'),
+        (data: CalloutProps = {}, options: BlockUpsertOptions = {}) => {
+          if (
+            !tx.selection() &&
+            options.after === undefined &&
+            options.before === undefined &&
+            !('at' in options && options.at !== undefined)
+          ) {
+            return false;
+          }
+
+          const calloutProps = pickCalloutProps(data);
+          const element = tx.schema.create(type, calloutProps);
+
+          return applyBlockInsertion({
+            editor,
+            insert: (blockOptions) =>
+              tx.blocks.insert(element, blockOptions) !== undefined,
+            matches: (source) => {
+              if (source.type === type) return true;
+              if (source.listType) return false;
+
+              const sourceKey = tx.key(source);
+              const parent = sourceKey ? tx.nodes.parent(sourceKey) : undefined;
+
+              return (
+                !!parent &&
+                ElementApi.isElementType(parent[0], type) &&
+                parent[0].children.length === 1
+              );
+            },
+            mode: 'upsert',
+            onReuse: (source, sourceKey) => {
+              if (Object.keys(calloutProps).length === 0) return;
+
+              if (source.type === type) {
+                tx.nodes.set(calloutProps, { at: sourceKey });
+
+                return;
+              }
+
+              const parent = tx.nodes.parent(sourceKey);
+
+              if (parent && ElementApi.isElementType(parent[0], type)) {
+                tx.nodes.set(calloutProps, { at: parent[1] });
+              }
+            },
+            options,
+            tx,
+          });
+        }
+      ),
+      wrap: txLocate(locateAt(0), wrapCallouts),
+    };
   },
 });
 

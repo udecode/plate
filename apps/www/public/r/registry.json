@@ -3147,9 +3147,11 @@
       "description": "A callout component for highlighting important information with customizable icons and styles.",
       "dependencies": [
         "platejs",
+        "cn",
         "diff-match-patch-ts@^0.6.0"
       ],
       "registryDependencies": [
+        "https://platejs.org/r/editor-dropdown-menu.json",
         "https://platejs.org/r/emoji-picker.json",
         "button"
       ],

@@ -13,11 +13,45 @@ docs:
 
 ## Features
 
-- Customizable callout blocks for highlighting important information
-- Support for different callout variants (e.g., info, warning, error)
-- Ability to set custom icons or emojis for callouts
+- Multi-block callout container holding paragraphs, lists, code blocks, quotes, and nested blocks
+- Neutral optional `variant`, `icon`, and `backgroundColor` document properties with copied-UI styling and emoji picker
+- Wrap, unwrap, toggle, insert, and upsert transforms
+- Dual Markdown serialization: GitHub Flavored Markdown Alerts (`> [!NOTE]` .. `> [!CAUTION]`) with `<callout>` MDX fallback for custom icons, colors, and extra properties
 
 </PackageInfo>
+
+## Document model
+
+A Callout node is a block container (`blockContent`, `min: 1`) with optional neutral metadata:
+
+```tsx
+const value = [
+  {
+    type: 'callout',
+    variant: 'note',
+    children: [
+      { type: 'paragraph', children: [{ text: 'First paragraph.' }] },
+      {
+        type: 'paragraph',
+        indent: 1,
+        listType: 'bulleted',
+        children: [{ text: 'Nested list item.' }],
+      },
+    ],
+  },
+];
+```
+
+`BaseCalloutPlugin` sets no default `icon`, `variant`, or `backgroundColor` on the node. Copied UI (`CalloutElement` and `CalloutElementStatic`) owns visual styling and fallback icons.
+
+## Markdown serialization
+
+`BaseCalloutPlugin` registers two Markdown mappings:
+
+- **GFM Alerts (priority `5`):** Decodes GitHub alert blockquotes (`> [!NOTE]`, `> [!TIP]`, `> [!IMPORTANT]`, `> [!WARNING]`, `> [!CAUTION]`) into `callout` nodes with lowercase `variant`. Encodes clean alert callouts (one of those five variants and no custom `icon`, `backgroundColor`, or extra block properties) back to GFM alert syntax.
+- **`<callout>` MDX fallback (priority `0`):** Decodes and encodes `<callout>` flow elements when custom `icon`, `backgroundColor`, custom `variant`, or extra block properties (such as `indent`) are present.
+
+A custom Markdown mapping at priority `10` overrides both built-in mappings.
 
 ## Kit usage
 
@@ -111,26 +145,42 @@ Callout element plugin.
 
 ### `editor.plugin(BaseCalloutPlugin).update.insert`
 
-Insert a callout element into the editor.
+Insert a multi-block callout element seeded with one empty paragraph.
 
 <API name="editor.plugin(BaseCalloutPlugin).update.insert">
 <APIParameters>
 <APIItem name="props" type="NodeProps<CalloutElement>" optional>
   <APIItem name="variant" type="string" optional>
-    The variant of the callout to insert.
+    Optional callout variant token (for example `'note'`, `'tip'`, `'important'`, `'warning'`, `'caution'`).
   </APIItem>
   <APIItem name="icon" type="string" optional>
-    The callout icon. Defaults to `💡`.
+    Optional callout icon or emoji. Omitted unless set.
   </APIItem>
   <APIItem name="backgroundColor" type="string" optional>
-    The callout background color.
+    Optional background color override.
   </APIItem>
 </APIItem>
-<APIItem name="options" type="NodeInsertNodesOptions" optional>
-  Standard insertion options such as `at` and `select`.
+<APIItem name="options" type="BlockInsertOptions" optional>
+  Standard block insertion options such as `at`, `after`, `before`, and `select`.
 </APIItem>
 </APIParameters>
 </API>
+
+### `editor.plugin(BaseCalloutPlugin).update.upsert`
+
+Insert a callout or reuse an empty single-paragraph callout at the current selection without nesting.
+
+### `editor.plugin(BaseCalloutPlugin).update.wrap`
+
+Wrap the selected blocks (or the block at `at`) in a callout container. Returns `false` with no mutation if the schema refuses any target block (such as a Details summary) or if any target is already inside a callout.
+
+### `editor.plugin(BaseCalloutPlugin).update.unwrap`
+
+Unwrap the selected callout containers, keeping their direct child blocks in place.
+
+### `editor.plugin(BaseCalloutPlugin).update.toggle`
+
+Unwrap when every selected block is inside a callout; otherwise wrap the selected blocks in a callout.
 
 ## Types
 
@@ -140,16 +190,18 @@ Insert a callout element into the editor.
 import type { CalloutElement } from 'platejs/callout';
 ```
 
-`CalloutElement` is derived from `BaseCalloutPlugin`. Its schema exposes
-optional `backgroundColor`, `icon`, and `variant` properties.
+`CalloutElement` is derived from `BaseCalloutPlugin`. Its schema holds block children (`min: 1`) and exposes optional `backgroundColor`, `icon`, and `variant` properties.
 
 <API name="CalloutElement">
 <APIAttributes>
   <APIItem name="variant" type="string" optional>
-    The variant of the callout.
+    Optional variant token of the callout.
   </APIItem>
   <APIItem name="icon" type="string" optional>
-    The icon or emoji to display.
+    Optional icon or emoji to display.
+  </APIItem>
+  <APIItem name="backgroundColor" type="string" optional>
+    Optional background color override.
   </APIItem>
 </APIAttributes>
 </API>

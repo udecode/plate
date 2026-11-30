@@ -13,11 +13,45 @@ docs:
 
 ## 功能特性
 
-- 可自定义的提示框区块，用于突出显示重要信息
-- 支持不同类型的提示框变体（如信息、警告、错误）
-- 可为提示框设置自定义图标或表情符号
+- 多块提示框容器，可包含段落、列表、代码块、引用和嵌套区块
+- 中性的可选 `variant`、`icon` 和 `backgroundColor` 文档属性，默认视觉样式和表情选择器由复制到应用中的 UI 提供
+- 提供包裹（wrap）、解除包裹（unwrap）、切换（toggle）、插入（insert）和复用插入（upsert）转换
+- 双重 Markdown 序列化：支持 GitHub Flavored Markdown 警报（`> [!NOTE]` .. `> [!CAUTION]`），含自定义图标、颜色或额外属性时回退到 `<callout>` MDX 标签
 
 </PackageInfo>
+
+## 文档模型
+
+Callout 节点是一个多块容器（`blockContent`，`min: 1`），仅包含可选的中性属性：
+
+```tsx
+const value = [
+  {
+    type: 'callout',
+    variant: 'note',
+    children: [
+      { type: 'paragraph', children: [{ text: '第一段正文。' }] },
+      {
+        type: 'paragraph',
+        indent: 1,
+        listType: 'bulleted',
+        children: [{ text: '嵌套列表项。' }],
+      },
+    ],
+  },
+];
+```
+
+`BaseCalloutPlugin` 不会在节点上写入默认的 `icon`、`variant` 或 `backgroundColor`。视觉样式与默认图标由复制的 UI（`CalloutElement` 与 `CalloutElementStatic`）负责。
+
+## Markdown 序列化
+
+`BaseCalloutPlugin` 注册了两组 Markdown 映射：
+
+- **GFM 警报（优先级 `5`）：** 将 GitHub 警报引用块（`> [!NOTE]`、`> [!TIP]`、`> [!IMPORTANT]`、`> [!WARNING]`、`> [!CAUTION]`）解码为小写 `variant` 的 `callout` 节点；当节点仅使用上述五种变体且不含自定义 `icon`、`backgroundColor` 或额外块属性时，编码回 GFM 警报语法。
+- **`<callout>` MDX 回退（优先级 `0`）：** 当包含自定义 `icon`、`backgroundColor`、自定义 `variant` 或额外块属性（如 `indent`）时，编码与解码 `<callout>` 块标签。
+
+优先级 `10` 的自定义 Markdown 映射可以覆盖这两组内置映射。
 
 ## 套件使用
 
@@ -110,26 +144,42 @@ const editor = createEditor({
 
 ### `editor.plugin(BaseCalloutPlugin).update.insert`
 
-向编辑器中插入提示框元素。
+向编辑器中插入包含一个空段落的多块提示框元素。
 
 <API name="editor.plugin(BaseCalloutPlugin).update.insert">
 <APIParameters>
 <APIItem name="props" type="NodeProps<CalloutElement>" optional>
   <APIItem name="variant" type="string" optional>
-    要插入的提示框变体类型
+    可选的提示框变体标识（如 `'note'`、`'tip'`、`'important'`、`'warning'`、`'caution'`）
   </APIItem>
   <APIItem name="icon" type="string" optional>
-    提示框图标。默认值为 `💡`
+    可选的提示框图标或表情符号。未设置时省略
   </APIItem>
   <APIItem name="backgroundColor" type="string" optional>
-    提示框背景颜色
+    可选的提示框背景颜色
   </APIItem>
 </APIItem>
-<APIItem name="options" type="NodeInsertNodesOptions" optional>
-  标准节点插入选项，例如 `at` 和 `select`
+<APIItem name="options" type="BlockInsertOptions" optional>
+  标准区块插入选项，例如 `at`、`after`、`before` 和 `select`
 </APIItem>
 </APIParameters>
 </API>
+
+### `editor.plugin(BaseCalloutPlugin).update.upsert`
+
+插入提示框，或在当前选区位于空单段落提示框内时直接复用而不嵌套。
+
+### `editor.plugin(BaseCalloutPlugin).update.wrap`
+
+用提示框容器包裹选中的区块（或 `at` 指定的区块）。如果 schema 拒绝任意目标块（例如 Details 标题）或目标已在提示框内，则返回 `false` 且不做改动。
+
+### `editor.plugin(BaseCalloutPlugin).update.unwrap`
+
+解除选中的提示框容器，保留其直属子块。
+
+### `editor.plugin(BaseCalloutPlugin).update.toggle`
+
+当选中的所有区块都位于提示框内时解除包裹，否则将选中区块包裹为提示框。
 
 ## 类型
 
@@ -139,16 +189,18 @@ const editor = createEditor({
 import type { CalloutElement } from 'platejs/callout';
 ```
 
-`CalloutElement` 从 `BaseCalloutPlugin` 派生。其 schema 提供可选的
-`backgroundColor`、`icon` 和 `variant` 属性。
+`CalloutElement` 从 `BaseCalloutPlugin` 派生。其 schema 包含块级子节点（`min: 1`），并提供可选的 `backgroundColor`、`icon` 和 `variant` 属性。
 
 <API name="CalloutElement">
 <APIAttributes>
   <APIItem name="variant" type="string" optional>
-    提示框的变体类型
+    可选的提示框变体标识
   </APIItem>
   <APIItem name="icon" type="string" optional>
-    要显示的图标或表情符号
+    可选的图标或表情符号
+  </APIItem>
+  <APIItem name="backgroundColor" type="string" optional>
+    可选的背景颜色覆盖
   </APIItem>
 </APIAttributes>
 </API>

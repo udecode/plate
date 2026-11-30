@@ -20,7 +20,9 @@ import {
   type BlockInsertOptions,
   type BlockUpsertOptions,
   PLUGINS,
+  PointApi,
   RangeApi,
+  type RootKey,
   property,
   schema,
   SelectionApi,
@@ -32,6 +34,10 @@ import {
   getActiveEditorTransaction,
   getCaretOwner,
   holdsCaret,
+  isEditorDryRun,
+  MAIN_ROOT_KEY,
+  readRootEntries,
+  registerEditorTransactionGuard,
   setSelectionAsView,
 } from '../../../facade';
 import { applyBlockInsertion } from '../../../internal/plugin/blockInsertion';
@@ -447,6 +453,111 @@ export const BaseDetailsPlugin = definePlugin(PLUGINS.details, {
     ],
     api: ({ editor: viewEditor, viewStore }) => ({
       isOpen: (key: NodeKey) => viewStore.get('openKeys').has(key),
+      /** Opens every closed ancestor Details whose body holds `target` in this view, following named-root owners. */
+      reveal: (target: Location | NodeKey) => {
+        const tx = getActiveEditorTransaction(viewEditor);
+        const state = tx ?? editor.read;
+        const roots = new Map(
+          readRootEntries(editor).map((entry) => [entry.root, entry.owners])
+        );
+        const currentOpen = viewStore.get('openKeys');
+        const closedKeys = new Set<NodeKey>();
+        const visitedRoots = new Set<string>();
+        const keyOf = (node: Descendant): NodeKey | undefined =>
+          tx ? tx.key(node) : editor.key(node);
+
+        const getRootChildren = (
+          root: RootKey | undefined
+        ): readonly Descendant[] | undefined =>
+          !root || root === MAIN_ROOT_KEY ? state.children() : state.root(root);
+
+        const visitPath = (path: Path, root: RootKey | undefined) => {
+          const children = getRootChildren(root);
+
+          if (!children || path.length === 0) return;
+
+          let current: Descendant | undefined = children[path[0]];
+
+          for (let depth = 0; depth < path.length - 1; depth++) {
+            if (!current || !ElementApi.isElement(current)) break;
+
+            const nextIndex = path[depth + 1];
+
+            if (ElementApi.isElementType(current, type) && nextIndex !== 0) {
+              const detailsKey = keyOf(current);
+
+              if (detailsKey !== undefined && !currentOpen.has(detailsKey)) {
+                closedKeys.add(detailsKey);
+              }
+            }
+
+            current = current.children[nextIndex];
+          }
+
+          if (
+            root !== undefined &&
+            root !== MAIN_ROOT_KEY &&
+            !visitedRoots.has(root)
+          ) {
+            visitedRoots.add(root);
+
+            for (const owner of roots.get(root) ?? []) {
+              visitPath(owner.path, owner.root);
+            }
+          }
+        };
+
+        if (typeof target === 'string') {
+          const start = state.points.start(target);
+
+          if (start) {
+            visitPath(start.path, start.root);
+          } else {
+            const path = state.nodes.path(target);
+
+            if (path) visitPath(path, viewEditor.read.view.root());
+          }
+        } else if (RangeApi.isRange(target)) {
+          const rangeRoot = SelectionApi.root(target);
+
+          visitPath(target.anchor.path, rangeRoot);
+          visitPath(target.focus.path, rangeRoot);
+        } else if (PointApi.isPoint(target)) {
+          visitPath(target.path, target.root);
+        } else if (PathApi.isPath(target)) {
+          visitPath(target, viewEditor.read.view.root());
+        }
+
+        if (closedKeys.size === 0) return false;
+        if (isEditorDryRun(editor)) return true;
+
+        const applyOpen = () => {
+          viewStore.set((draft) => {
+            const openKeys = new Set(draft.openKeys);
+
+            for (const key of closedKeys) {
+              openKeys.add(key);
+            }
+
+            draft.openKeys = openKeys;
+          });
+        };
+
+        if (tx) {
+          const cleanup = registerEditorTransactionGuard(editor, () => {
+            cleanup();
+            if (getActiveEditorTransaction(viewEditor) === tx) {
+              applyOpen();
+            }
+          });
+
+          return true;
+        }
+
+        applyOpen();
+
+        return true;
+      },
       setOpen: (key: NodeKey, open: boolean) => {
         const movesCaret =
           !open &&

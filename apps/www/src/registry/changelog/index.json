@@ -2,6 +2,31 @@
   "schemaVersion": 1,
   "events": [
     {
+      "id": "2026-11-30-callout-container-and-details-reveal",
+      "href": "/registry/changelog/2026-11-30-callout-container-and-details-reveal.json",
+      "status": "draft",
+      "kind": "feat",
+      "summary": "Add multi-block Callout styling, appearance menu, toolbar wiring, and Details Find/TOC reveal",
+      "change": {
+        "type": "source",
+        "date": "2026-11-30",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": [
+        "callout",
+        "callout-static",
+        "insert-toolbar-button",
+        "turn-into-toolbar-button",
+        "find",
+        "toc"
+      ],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-11-30-combobox-shadow-dom-and-anchor",
       "href": "/registry/changelog/2026-11-30-combobox-shadow-dom-and-anchor.json",
       "status": "draft",

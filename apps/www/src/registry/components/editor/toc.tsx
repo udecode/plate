@@ -1,7 +1,6 @@
 'use client';
 
 import { cva } from 'class-variance-authority';
-import type { NodeKey } from 'platejs';
 import { BaseDetailsPlugin } from 'platejs/details';
 import {
   type EditorElementProps,
@@ -45,27 +44,6 @@ export function TocElement({
   const editor = useEditor();
   const navigation = editor.plugin(NavigationFeedbackPlugin);
   const details = editor.plugin(BaseDetailsPlugin);
-  const openDetailsHolding = (key: NodeKey) => {
-    const path = (details.installed && editor.read.nodes.path(key)) || [];
-    const closedKeys = path.flatMap((childIndex, depth) => {
-      const ancestor = path.slice(0, depth);
-      const isTitle = childIndex === 0;
-      const detailsKey =
-        depth > 0 &&
-        !isTitle &&
-        editor.read.nodes.get(ancestor, { type: BaseDetailsPlugin })
-          ? editor.key(ancestor)
-          : undefined;
-
-      return detailsKey && !details.api.isOpen(detailsKey) ? [detailsKey] : [];
-    });
-
-    for (const detailsKey of closedKeys) {
-      details.api.setOpen(detailsKey, true);
-    }
-
-    return closedKeys.length > 0;
-  };
   const selected = useElementSelected({ mode: 'text' });
   const headingList = useEditorSelector(
     (innerEditor) => innerEditor.plugin(TocPlugin).read.headings(),
@@ -134,7 +112,7 @@ export function TocElement({
                   });
                 };
 
-                if (openDetailsHolding(item.key)) {
+                if (details.installed && details.api.reveal(item.key)) {
                   requestAnimationFrame(navigate);
                 } else {
                   navigate();

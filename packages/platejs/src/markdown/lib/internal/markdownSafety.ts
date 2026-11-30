@@ -250,19 +250,40 @@ const isIndentedTex = (value: string) => {
   return lines.length > 0 && lines.every((line) => line.startsWith(TEX_INDENT));
 };
 
+const isBlankIndentedTex = (value: string) =>
+  value.startsWith('\n') && isIndentedTex(value.slice(1));
+
+const hasUnsafeBlockMathTag = (value: string) => {
+  if (!value.includes('<')) return false;
+
+  TO_END_TAG_LINE.lastIndex = 0;
+
+  return (
+    !decideRawHtml(`${value}\n$$`.replaceAll(TEXT_LT, '&lt;')).ok ||
+    TO_END_TAG_LINE.test(value)
+  );
+};
+
+const isEscapedBlankMath = (value: string): boolean => {
+  if (!isBlankIndentedTex(value)) return false;
+
+  const unwrapped = value.slice(1).replaceAll(INDENTED_TEXT_LINE, '');
+
+  return hasUnsafeBlockMathTag(unwrapped) || isEscapedBlankMath(unwrapped);
+};
+
 /**
  * A reader without math reads `$…$` and a `$$` block as Markdown text, where
  * TeX such as `<img src=x onerror=alert(1)>` is raw HTML and
- * `<javascript:alert(1)>` is a link. TeX whose tags fail the HTML check writes
- * a space after each `<` that could start a tag, and multi-block `$$` TeX
- * indents each text line by four spaces so every line reads as indented code.
+ * `<javascript:alert(1)>` is a link. Inline TeX whose tags fail the HTML check
+ * writes a space after each `<` that could start a tag; block `$$` TeX prefixes
+ * a blank line and indents every non-blank line by four spaces so every line
+ * reads as an indented code block while round-tripping losslessly. Multi-block
+ * `$$` TeX without unsafe tags indents each text line by four spaces.
  */
 export const writeMathSafely = (node: Nodes, read: MarkdownReader) => {
-  if (
-    (node.type === 'math' || node.type === 'inlineMath') &&
-    node.value.includes('<')
-  ) {
-    const after = node.type === 'math' ? '\n$$' : '$';
+  if (node.type === 'inlineMath' && node.value.includes('<')) {
+    const after = '$';
     const written = `${node.value}${after}`;
 
     if (!decideRawHtml(written.replaceAll(TEXT_LT, '&lt;')).ok) {
@@ -270,15 +291,20 @@ export const writeMathSafely = (node: Nodes, read: MarkdownReader) => {
     }
   }
   if (node.type === 'math') {
-    node.value = node.value.replaceAll(TO_END_TAG_LINE, '$1< ');
-    const [first, ...rest] = read(`$$\n${node.value}\n$$`).children;
+    if (hasUnsafeBlockMathTag(node.value) || isEscapedBlankMath(node.value)) {
+      node.value = `\n${node.value.replaceAll(TEXT_LINE, TEX_INDENT)}`;
+    } else {
+      const [first, ...rest] = read(`$$\n${node.value}\n$$`).children;
 
-    if (
-      (/\S/.test(node.value) &&
-        (first?.type !== 'paragraph' || rest.length > 0)) ||
-      isIndentedTex(node.value)
-    ) {
-      node.value = node.value.replaceAll(TEXT_LINE, TEX_INDENT);
+      if (
+        (/\S/.test(node.value) &&
+          (first?.type !== 'paragraph' || rest.length > 0)) ||
+        isIndentedTex(node.value)
+      ) {
+        const indented = node.value.replaceAll(TEXT_LINE, TEX_INDENT);
+
+        node.value = isEscapedBlankMath(indented) ? `\n${indented}` : indented;
+      }
     }
   }
   if ('children' in node) {
@@ -287,8 +313,12 @@ export const writeMathSafely = (node: Nodes, read: MarkdownReader) => {
 };
 
 export const readMathSafely = (node: Nodes) => {
-  if (node.type === 'math' && isIndentedTex(node.value)) {
-    node.value = node.value.replaceAll(INDENTED_TEXT_LINE, '');
+  if (node.type === 'math') {
+    if (isEscapedBlankMath(node.value)) {
+      node.value = node.value.slice(1).replaceAll(INDENTED_TEXT_LINE, '');
+    } else if (isIndentedTex(node.value)) {
+      node.value = node.value.replaceAll(INDENTED_TEXT_LINE, '');
+    }
   }
   if ('children' in node) node.children.forEach(readMathSafely);
 };

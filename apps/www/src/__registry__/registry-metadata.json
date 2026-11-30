@@ -1,5 +1,5 @@
 {
-  "generation": "24c8f773d8e975019149953bb75b248c4dbec54364a720d6edbd9bd8004624dd",
+  "generation": "2305136db5e69c68d578386d16691225f7b04aafbcba9a473466323296caee0e",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -2474,7 +2474,8 @@
           "dependencies": [
             "platejs",
             "cn",
-            "diff-match-patch-ts@^0.6.0"
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react"
           ],
           "files": [
             {
@@ -3185,7 +3186,9 @@
         {
           "dependencies": [
             "platejs",
-            "diff-match-patch-ts@^0.6.0"
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react"
           ],
           "files": [
             {
@@ -3212,6 +3215,7 @@
             ]
           },
           "registryDependencies": [
+            "@plate/editor-dropdown-menu",
             "@plate/emoji-picker",
             "button"
           ]
@@ -10907,7 +10911,8 @@
           "dependencies": [
             "platejs",
             "cn",
-            "diff-match-patch-ts@^0.6.0"
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react"
           ],
           "files": [
             {
@@ -11618,7 +11623,9 @@
         {
           "dependencies": [
             "platejs",
-            "diff-match-patch-ts@^0.6.0"
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react"
           ],
           "files": [
             {
@@ -11645,6 +11652,7 @@
             ]
           },
           "registryDependencies": [
+            "@plate/editor-dropdown-menu",
             "@plate/emoji-picker",
             "button"
           ]

@@ -64,11 +64,11 @@ export interface BlockquoteElement extends Element {
 }
 
 export interface CalloutElement extends Element {
-  readonly children: readonly (DateElement | FootnoteElement | InlineEquationElement | LinkElement | MentionElement | EditorText)[];
+  readonly children: readonly (AudioElement | BlockquoteElement | CalloutElement | CodeBlockElement | ColumnGroupElement | DetailsElement | EquationElement | FileElement | FootnoteDefinitionElement | HeadingElement | HorizontalRuleElement | ImageElement | MediaEmbedElement | ParagraphElement | TableElement | TocElement | UploadElement | VideoElement)[];
   readonly type: "callout";
   readonly authored?: readonly (EditorJsonValue)[];
   readonly backgroundColor?: string;
-  readonly icon: string;
+  readonly icon?: string;
   readonly indent?: number;
   readonly variant?: string;
 }

@@ -150,30 +150,41 @@
           "readOnly": false,
           "selectable": true,
           "void": false,
-          "voidKind": null,
-          "ownsExit": true
+          "voidKind": null
         },
         "content": {
           "allowedElementTypes": [
-            "date",
-            "footnoteReference",
-            "inlineEquation",
-            "link",
-            "mention"
+            "audio",
+            "blockquote",
+            "callout",
+            "codeBlock",
+            "columnGroup",
+            "details",
+            "equation",
+            "file",
+            "footnoteDefinition",
+            "heading",
+            "horizontalRule",
+            "image",
+            "mediaEmbed",
+            "paragraph",
+            "table",
+            "toc",
+            "upload",
+            "video"
           ],
-          "allowsText": true,
+          "allowsText": false,
           "allowsUnknownElements": false,
           "defaultPlan": {
-            "kind": "text"
+            "kind": "element",
+            "type": "paragraph"
           },
           "max": null,
           "min": 1
         },
         "contentRoots": [],
         "construction": {
-          "materializedPropertyIds": [
-            "element:icon@b610536939eb3f13"
-          ],
+          "materializedPropertyIds": [],
           "propertyIds": [
             "element:authored@0b98e5d9806e5194",
             "element:backgroundColor@abc86032ce5e8381",
@@ -186,8 +197,7 @@
           "all",
           "block",
           "core:block-content",
-          "element",
-          "textBlock"
+          "element"
         ],
         "propertyIds": [
           "element:authored@0b98e5d9806e5194",
@@ -1811,7 +1821,6 @@
         "textBlock",
         [
           "audio",
-          "callout",
           "codeBlock",
           "file",
           "heading",
@@ -1824,10 +1833,10 @@
       ]
     ]
   },
-  "fingerprint": "fnv1a64:84f3bc0e79f24c2e",
+  "fingerprint": "fnv1a64:dfde9c5baba23b16",
   "formatVersion": 2,
   "identity": {
-    "fingerprint": "fnv1a64:84f3bc0e79f24c2e",
+    "fingerprint": "fnv1a64:dfde9c5baba23b16",
     "kind": "derived"
   },
   "primaryRoot": {
@@ -2137,7 +2146,6 @@
       },
       {
         "descriptor": {
-          "default": "💡",
           "kind": "string",
           "omitDefault": false,
           "required": false

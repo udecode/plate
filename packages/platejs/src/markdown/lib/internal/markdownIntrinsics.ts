@@ -16,6 +16,10 @@ import {
   ElementApi,
   PLUGINS,
 } from '../../../core';
+import {
+  copyEscapedTextSpans,
+  recordEscapedTextSpan,
+} from '../../../internal/plugin/markdownEscapes';
 import { getMarkdownParagraphType } from '../../../internal/plugin/markdownParagraph';
 import { convertChildrenDeserialize } from '../deserializer/convertChildrenDeserialize';
 import type { MdRootContent } from '../mdast';
@@ -272,13 +276,23 @@ export const joinMarkdownTexts = (parent: MdParent) => {
     const last = children.at(-1);
 
     if (last?.type === 'text' && child.type === 'text') {
+      const offset = last.value.length;
+
       last.value += child.value;
+      if (escapedTexts.has(child)) {
+        recordEscapedTextSpan(last, offset, last.value.length);
+      } else {
+        copyEscapedTextSpans(child, last, offset);
+      }
       preserveCharacterReferenceMeta(child, last);
       last.position =
         last.position && child.position
           ? { end: child.position.end, start: last.position.start }
           : undefined;
       continue;
+    }
+    if (child.type === 'text' && escapedTexts.has(child)) {
+      recordEscapedTextSpan(child, 0, child.value.length);
     }
     if ('children' in child) joinMarkdownTexts(child);
     children.push(child);

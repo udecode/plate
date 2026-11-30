@@ -206,8 +206,8 @@ export type DocxBlock =
       backgroundColor?: string;
       /** Block content inside the callout body cell. */
       children: readonly DocxBlock[];
-      /** Callout icon glyph (for example `'💡'`). */
-      icon: string;
+      /** Optional callout icon glyph (for example `'💡'`). */
+      icon?: string;
       kind: 'callout';
     }>
   | Readonly<{

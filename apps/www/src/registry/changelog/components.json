@@ -1,6 +1,105 @@
 {
   "schemaVersion": 1,
   "components": {
+    "callout": [
+      "2026-11-30-callout-container-and-details-reveal",
+      "2026-11-19-rtl-editor-ui",
+      "2026-10-08-emoji-frimousse",
+      "2026-08-17-colocate-editor-component-families",
+      "2026-08-17-flat-editor-registry"
+    ],
+    "callout-static": [
+      "2026-11-30-callout-container-and-details-reveal",
+      "2026-11-29-direct-ooxml-docx-export",
+      "2026-11-29-static-math-and-docx-cleanup",
+      "2026-11-19-rtl-editor-ui",
+      "2026-11-17-cn-package",
+      "2026-08-17-flat-editor-registry"
+    ],
+    "insert-toolbar-button": [
+      "2026-11-30-callout-container-and-details-reveal",
+      "2026-11-30-media-embeds-url-dialog-alt-text",
+      "2026-11-29-editor-can-menus-and-shortcut-labels",
+      "2026-11-29-table-ux-controls",
+      "2026-11-28-column-resize-unwrap-and-entrypoint",
+      "2026-11-28-link-toolbar-redesign",
+      "2026-11-23-media-embed-gaps",
+      "2026-11-21-block-menus-disable-refused-items",
+      "2026-11-19-rtl-editor-ui",
+      "2026-11-18-registry-icon-library",
+      "2026-10-18-layout-style-values",
+      "2026-10-18-math-katex-import",
+      "2026-10-16-code-block-diagrams",
+      "2026-09-18-item-focus-block-upsert",
+      "2026-09-18-ui-commands-and-installation",
+      "2026-08-17-flat-editor-registry",
+      "2026-04-23-redesign-blockquotes-container-blocks",
+      "2026-01-28-add-code-drawing-node",
+      "2025-11-20-biome-ultracite"
+    ],
+    "turn-into-toolbar-button": [
+      "2026-11-30-callout-container-and-details-reveal",
+      "2026-11-29-editor-can-menus-and-shortcut-labels",
+      "2026-11-29-ui-floating-popover-and-toolbar-touch",
+      "2026-11-28-column-resize-unwrap-and-entrypoint",
+      "2026-11-28-list-indent-api-and-task-ui",
+      "2026-11-28-list-toolbar-and-menu-ergonomics",
+      "2026-11-23-fix-toolbar-menu-checks",
+      "2026-11-22-ui-sweep-fixes",
+      "2026-11-21-block-menus-disable-refused-items",
+      "2026-11-19-rtl-editor-ui",
+      "2026-11-18-registry-icon-library",
+      "2026-11-15-drop-default-selector-comparisons",
+      "2026-10-18-layout-style-values",
+      "2026-10-16-code-on-sparse-block-selection",
+      "2026-10-15-quote-on-details-title",
+      "2026-10-14-details-block-conversion",
+      "2026-10-14-details-unwrap-targets",
+      "2026-10-13-details-heading-titles",
+      "2026-10-12-toolbar-button-names",
+      "2026-09-18-ui-commands-and-installation",
+      "2026-08-25-base-first-registry",
+      "2026-08-17-flat-editor-registry",
+      "2026-08-13-fix-registry-install-dependencies",
+      "2026-01-28-add-code-drawing-node"
+    ],
+    "find": [
+      "2026-11-30-callout-container-and-details-reveal",
+      "2026-11-29-editor-can-menus-and-shortcut-labels",
+      "2026-11-28-find-replace-floating-bar",
+      "2026-11-27-dark-mode-editor-chrome",
+      "2026-11-27-find-nested-roots",
+      "2026-11-22-find-bar-clears-matches",
+      "2026-11-22-find-touch-opener",
+      "2026-11-19-rtl-editor-ui",
+      "2026-11-18-find-tooltip-provider",
+      "2026-11-18-registry-icon-library",
+      "2026-09-09-find-controls",
+      "2026-09-09-find-view-ownership",
+      "2026-09-08-find-session",
+      "2026-09-06-editor-subscriptions",
+      "2026-09-01-plugin-decoration-highlights",
+      "2026-09-01-plugin-render-contract",
+      "2026-08-31-transient-editor-geometry"
+    ],
+    "toc": [
+      "2026-11-30-callout-container-and-details-reveal",
+      "2026-11-30-toc-anchors-and-navigation",
+      "2026-11-27-dark-mode-editor-chrome",
+      "2026-11-27-selector-depends-on",
+      "2026-11-22-create-base-color-tw-prefix",
+      "2026-11-20-fix-reduced-motion-scroll",
+      "2026-11-19-rtl-editor-ui",
+      "2026-10-19-toc-six-heading-levels",
+      "2026-10-14-block-void-selection",
+      "2026-10-14-toc-no-active-heading",
+      "2026-10-13-details-heading-titles",
+      "2026-09-09-navigation-view-feedback",
+      "2026-09-07-docx-bookmarks",
+      "2026-09-07-toc-observer",
+      "2026-08-29-fix-toc-scroll-navigation",
+      "2026-08-17-flat-editor-registry"
+    ],
     "inline-combobox": [
       "2026-11-30-combobox-shadow-dom-and-anchor",
       "2026-11-29-menu-ranking-and-combobox-anchor",
@@ -330,26 +429,6 @@
       "2026-08-17-colocate-editor-component-families",
       "2026-08-17-flat-editor-registry"
     ],
-    "insert-toolbar-button": [
-      "2026-11-30-media-embeds-url-dialog-alt-text",
-      "2026-11-29-editor-can-menus-and-shortcut-labels",
-      "2026-11-29-table-ux-controls",
-      "2026-11-28-column-resize-unwrap-and-entrypoint",
-      "2026-11-28-link-toolbar-redesign",
-      "2026-11-23-media-embed-gaps",
-      "2026-11-21-block-menus-disable-refused-items",
-      "2026-11-19-rtl-editor-ui",
-      "2026-11-18-registry-icon-library",
-      "2026-10-18-layout-style-values",
-      "2026-10-18-math-katex-import",
-      "2026-10-16-code-block-diagrams",
-      "2026-09-18-item-focus-block-upsert",
-      "2026-09-18-ui-commands-and-installation",
-      "2026-08-17-flat-editor-registry",
-      "2026-04-23-redesign-blockquotes-container-blocks",
-      "2026-01-28-add-code-drawing-node",
-      "2025-11-20-biome-ultracite"
-    ],
     "media-toolbar-button": [
       "2026-11-30-media-embeds-url-dialog-alt-text",
       "2026-11-29-upload-retry-accept-sync",
@@ -633,23 +712,6 @@
       "2026-08-17-finalize-v54-ast-profile",
       "2026-08-17-flat-editor-registry"
     ],
-    "toc": [
-      "2026-11-30-toc-anchors-and-navigation",
-      "2026-11-27-dark-mode-editor-chrome",
-      "2026-11-27-selector-depends-on",
-      "2026-11-22-create-base-color-tw-prefix",
-      "2026-11-20-fix-reduced-motion-scroll",
-      "2026-11-19-rtl-editor-ui",
-      "2026-10-19-toc-six-heading-levels",
-      "2026-10-14-block-void-selection",
-      "2026-10-14-toc-no-active-heading",
-      "2026-10-13-details-heading-titles",
-      "2026-09-09-navigation-view-feedback",
-      "2026-09-07-docx-bookmarks",
-      "2026-09-07-toc-observer",
-      "2026-08-29-fix-toc-scroll-navigation",
-      "2026-08-17-flat-editor-registry"
-    ],
     "toc-static": [
       "2026-11-30-toc-anchors-and-navigation",
       "2026-11-22-create-base-color-tw-prefix",
@@ -835,13 +897,6 @@
       "2026-09-01-plugin-render-contract",
       "2026-08-17-flat-editor-registry"
     ],
-    "callout-static": [
-      "2026-11-29-direct-ooxml-docx-export",
-      "2026-11-29-static-math-and-docx-cleanup",
-      "2026-11-19-rtl-editor-ui",
-      "2026-11-17-cn-package",
-      "2026-08-17-flat-editor-registry"
-    ],
     "exit-break": [
       "2026-11-29-editing-exit-break-and-slice-delete",
       "2026-08-17-flat-editor-registry"
@@ -868,31 +923,6 @@
       "2025-11-20-biome-ultracite"
     ],
     "use-shortcut-props": ["2026-11-29-editor-can-menus-and-shortcut-labels"],
-    "turn-into-toolbar-button": [
-      "2026-11-29-editor-can-menus-and-shortcut-labels",
-      "2026-11-29-ui-floating-popover-and-toolbar-touch",
-      "2026-11-28-column-resize-unwrap-and-entrypoint",
-      "2026-11-28-list-indent-api-and-task-ui",
-      "2026-11-28-list-toolbar-and-menu-ergonomics",
-      "2026-11-23-fix-toolbar-menu-checks",
-      "2026-11-22-ui-sweep-fixes",
-      "2026-11-21-block-menus-disable-refused-items",
-      "2026-11-19-rtl-editor-ui",
-      "2026-11-18-registry-icon-library",
-      "2026-11-15-drop-default-selector-comparisons",
-      "2026-10-18-layout-style-values",
-      "2026-10-16-code-on-sparse-block-selection",
-      "2026-10-15-quote-on-details-title",
-      "2026-10-14-details-block-conversion",
-      "2026-10-14-details-unwrap-targets",
-      "2026-10-13-details-heading-titles",
-      "2026-10-12-toolbar-button-names",
-      "2026-09-18-ui-commands-and-installation",
-      "2026-08-25-base-first-registry",
-      "2026-08-17-flat-editor-registry",
-      "2026-08-13-fix-registry-install-dependencies",
-      "2026-01-28-add-code-drawing-node"
-    ],
     "turn-into-block": [
       "2026-11-29-editor-can-menus-and-shortcut-labels",
       "2026-11-29-ui-floating-popover-and-toolbar-touch"
@@ -967,24 +997,6 @@
       "2026-08-31-transient-editor-geometry",
       "2026-08-17-flat-editor-registry",
       "2026-08-16-direct-react-component-families"
-    ],
-    "find": [
-      "2026-11-29-editor-can-menus-and-shortcut-labels",
-      "2026-11-28-find-replace-floating-bar",
-      "2026-11-27-dark-mode-editor-chrome",
-      "2026-11-27-find-nested-roots",
-      "2026-11-22-find-bar-clears-matches",
-      "2026-11-22-find-touch-opener",
-      "2026-11-19-rtl-editor-ui",
-      "2026-11-18-find-tooltip-provider",
-      "2026-11-18-registry-icon-library",
-      "2026-09-09-find-controls",
-      "2026-09-09-find-view-ownership",
-      "2026-09-08-find-session",
-      "2026-09-06-editor-subscriptions",
-      "2026-09-01-plugin-decoration-highlights",
-      "2026-09-01-plugin-render-contract",
-      "2026-08-31-transient-editor-geometry"
     ],
     "autoformat": [
       "2026-11-29-fix-autoformat-arrows-and-basic-marks",
@@ -1782,12 +1794,6 @@
     ],
     "blockquote-static": [
       "2026-11-19-rtl-editor-ui",
-      "2026-08-17-flat-editor-registry"
-    ],
-    "callout": [
-      "2026-11-19-rtl-editor-ui",
-      "2026-10-08-emoji-frimousse",
-      "2026-08-17-colocate-editor-component-families",
       "2026-08-17-flat-editor-registry"
     ],
     "column-static": [

@@ -11,6 +11,7 @@ import {
   Heading4Icon,
   Heading5Icon,
   Heading6Icon,
+  LightbulbIcon,
   ListIcon,
   ListOrderedIcon,
   PilcrowIcon,
@@ -25,6 +26,7 @@ import {
   ElementApi,
   PathApi,
 } from 'platejs';
+import { BaseCalloutPlugin } from 'platejs/callout';
 import { BaseColumnGroupPlugin } from 'platejs/column';
 import { BaseDetailsPlugin, BaseDetailsSummaryPlugin } from 'platejs/details';
 import {
@@ -77,6 +79,7 @@ type StructuralActionState = {
 };
 
 type StructuralState = {
+  callout: StructuralActionState;
   code: StructuralActionState;
   /** `count` is the enclosing column group's content column count, or 0. */
   columns: StructuralActionState & { count: number };
@@ -106,7 +109,10 @@ const isContiguousSiblingRun = (
 const hasWrapper = (
   editor: Editor,
   entry: ReturnType<Editor['read']['nodes']['blocks']>[number],
-  plugin: typeof BaseBlockquotePlugin | typeof BaseDetailsPlugin
+  plugin:
+    | typeof BaseBlockquotePlugin
+    | typeof BaseCalloutPlugin
+    | typeof BaseDetailsPlugin
 ) => {
   const portal = editor.plugin(plugin);
 
@@ -115,7 +121,7 @@ const hasWrapper = (
     (entry[0].type === portal.schema.type ||
       !!editor.read.nodes.above({
         at: editor.key(entry[0]),
-        type: portal.schema.type,
+        type: plugin,
       }))
   );
 };
@@ -129,6 +135,7 @@ const getStructuralState = (editor: Editor): StructuralState => {
     leafEntries.some(([, path]) => PathApi.isAncestor(selectedPath, path))
   );
   const quote = editor.plugin(BaseBlockquotePlugin);
+  const callout = editor.plugin(BaseCalloutPlugin);
   const details = editor.plugin(BaseDetailsPlugin);
   const code = editor.plugin(BaseCodeBlockPlugin);
   const columns = editor.plugin(BaseColumnGroupPlugin);
@@ -136,6 +143,12 @@ const getStructuralState = (editor: Editor): StructuralState => {
     quote.installed &&
     hasSelection &&
     entries.every((entry) => hasWrapper(editor, entry, BaseBlockquotePlugin));
+  const calloutMembership = callout.installed
+    ? leafEntries.map((entry) => hasWrapper(editor, entry, BaseCalloutPlugin))
+    : [];
+  const calloutActive =
+    leafEntries.length > 0 && calloutMembership.every(Boolean);
+  const calloutMixed = calloutMembership.some(Boolean) && !calloutActive;
   const detailsMembership = details.installed
     ? entries.map((entry) => hasWrapper(editor, entry, BaseDetailsPlugin))
     : [];
@@ -164,6 +177,13 @@ const getStructuralState = (editor: Editor): StructuralState => {
   const columnActive = !!columnGroup;
 
   return {
+    callout: {
+      active: calloutActive,
+      eligible:
+        callout.installed &&
+        !calloutMixed &&
+        (calloutActive || !hasContainerNodeSelection),
+    },
     code: {
       active: codeActive,
       eligible:
@@ -234,6 +254,12 @@ const getRefusedItems = (editor: Editor) => {
     !editor.can((tx) => tx.plugin(BaseBlockquotePlugin).toggle())
   ) {
     refused.push('quote');
+  }
+  if (
+    editor.plugin(BaseCalloutPlugin).installed &&
+    !editor.can((tx) => tx.plugin(BaseCalloutPlugin).toggle())
+  ) {
+    refused.push('callout');
   }
   if (
     editor.plugin(BaseDetailsPlugin).installed &&
@@ -355,6 +381,7 @@ export function TurnIntoToolbarButton() {
   const heading = editor.plugin(BaseHeadingPlugin);
   const list = editor.plugin(BaseListPlugin);
   const quote = editor.plugin(BaseBlockquotePlugin);
+  const callout = editor.plugin(BaseCalloutPlugin);
   const details = editor.plugin(BaseDetailsPlugin);
   const code = editor.plugin(BaseCodeBlockPlugin);
   const columns = editor.plugin(BaseColumnGroupPlugin);
@@ -429,6 +456,31 @@ export function TurnIntoToolbarButton() {
               if (!current.eligible || editor.read.view.isReadOnly()) return;
 
               toggleBlockquote(editor);
+            },
+          },
+        ]
+      : []),
+    ...(callout.installed
+      ? [
+          {
+            ...structural.callout,
+            refused: refused.includes('callout'),
+            icon: <LightbulbIcon />,
+            label: 'Callout',
+            shortcut: undefined,
+            onSelect: () => {
+              const current = getStructuralState(editor).callout;
+              const portal = editor.plugin(BaseCalloutPlugin);
+
+              if (
+                !portal.installed ||
+                !current.eligible ||
+                editor.read.view.isReadOnly()
+              ) {
+                return;
+              }
+
+              portal.update.toggle();
             },
           },
         ]

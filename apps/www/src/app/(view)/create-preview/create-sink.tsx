@@ -179,7 +179,12 @@ export function CreateSink({ kit }: { kit: CreateSinkKit }) {
       if (label === 'Callout') {
         docEditor.update.nodes.insert(
           {
-            children: [{ text: 'Inserted from the Slash command menu.' }],
+            children: [
+              {
+                children: [{ text: 'Inserted from the Slash command menu.' }],
+                type: 'paragraph',
+              },
+            ],
             icon: '✨',
             type: 'callout',
             variant: 'info',

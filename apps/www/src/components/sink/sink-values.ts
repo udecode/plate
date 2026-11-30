@@ -76,7 +76,12 @@ export const DOC_VALUE: Value = [
   {
     children: [
       {
-        text: 'Type / anywhere or click the toolbar above to format this document live.',
+        children: [
+          {
+            text: 'Type / anywhere or click the toolbar above to format this document live.',
+          },
+        ],
+        type: 'paragraph',
       },
     ],
     icon: '💡',
@@ -262,8 +267,13 @@ export const MATH_VALUE: Value = [
 export const CALLOUT_DETAILS_VALUE: Value = [
   {
     children: [
-      { bold: true, text: 'Tip: ' },
-      { text: 'Click any callout emoji to swap it with the live picker.' },
+      {
+        children: [
+          { bold: true, text: 'Tip: ' },
+          { text: 'Click any callout emoji to swap it with the live picker.' },
+        ],
+        type: 'paragraph',
+      },
     ],
     icon: '💡',
     type: 'callout',
@@ -271,8 +281,13 @@ export const CALLOUT_DETAILS_VALUE: Value = [
   },
   {
     children: [
-      { bold: true, text: 'Heads up: ' },
-      { text: 'Theme tokens propagate across light, dark, and RTL modes.' },
+      {
+        children: [
+          { bold: true, text: 'Heads up: ' },
+          { text: 'Theme tokens propagate across light, dark, and RTL modes.' },
+        ],
+        type: 'paragraph',
+      },
     ],
     icon: '⚠️',
     type: 'callout',

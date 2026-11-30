@@ -1749,47 +1749,51 @@ const compileStorySync = (
             blockRoots,
             defaultRoot
           );
+          const icon = block.icon?.trim();
+          const bodyCell = {
+            ...(block.backgroundColor
+              ? { backgroundColor: block.backgroundColor }
+              : {}),
+            children:
+              bodyBlocks.length > 0
+                ? bodyBlocks
+                : [
+                    {
+                      children: [],
+                      kind: 'paragraph' as const,
+                      roots: new Set([defaultRoot]),
+                    },
+                  ],
+          };
 
           for (const r of blockRoots) rootsUsed.add(r);
           out.push({
             borders: 'none',
-            columnWidthsPx: [30, 594],
+            columnWidthsPx: icon ? [30, 594] : [624],
             isCallout: true,
             kind: 'table',
             roots: blockRoots,
             rows: [
               {
-                cells: [
-                  {
-                    ...(block.backgroundColor
-                      ? { backgroundColor: block.backgroundColor }
-                      : {}),
-                    children: [
+                cells: icon
+                  ? [
                       {
-                        children: [{ kind: 'text', text: block.icon }],
-                        kind: 'paragraph',
-                        roots: new Set([defaultRoot]),
+                        ...(block.backgroundColor
+                          ? { backgroundColor: block.backgroundColor }
+                          : {}),
+                        children: [
+                          {
+                            children: [{ kind: 'text', text: icon }],
+                            kind: 'paragraph',
+                            roots: new Set([defaultRoot]),
+                          },
+                        ],
+                        isCalloutIcon: true,
+                        widthPx: 30,
                       },
-                    ],
-                    isCalloutIcon: true,
-                    widthPx: 30,
-                  },
-                  {
-                    ...(block.backgroundColor
-                      ? { backgroundColor: block.backgroundColor }
-                      : {}),
-                    children:
-                      bodyBlocks.length > 0
-                        ? bodyBlocks
-                        : [
-                            {
-                              children: [],
-                              kind: 'paragraph',
-                              roots: new Set([defaultRoot]),
-                            },
-                          ],
-                  },
-                ],
+                      bodyCell,
+                    ]
+                  : [bodyCell],
               },
             ],
           });

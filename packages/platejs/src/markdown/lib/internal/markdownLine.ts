@@ -371,7 +371,24 @@ const lowerBlock = (block: MdRootContent, line: LineWriter): LineSegment[] => {
     case 'blockquote': {
       collapse();
 
-      return block.children.flatMap((child) => lowerBlock(child, line));
+      return block.children.flatMap((child, index) => {
+        if (
+          index === 0 &&
+          child.type === 'paragraph' &&
+          child.children[0]?.type === 'html' &&
+          /^\[!(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\n?$/.test(
+            child.children[0].value
+          )
+        ) {
+          const rest = child.children.slice(1);
+
+          return rest.length === 0
+            ? []
+            : lowerBlock({ ...child, children: rest }, line);
+        }
+
+        return lowerBlock(child, line);
+      });
     }
     case 'code':
     case 'math': {

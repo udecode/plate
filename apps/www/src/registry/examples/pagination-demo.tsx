@@ -62,7 +62,12 @@ const value = [
   {
     children: [
       {
-        text: 'Switch between Pageless and Paged mode in the toolbar without unmounting the editor or losing your caret.',
+        children: [
+          {
+            text: 'Switch between Pageless and Paged mode in the toolbar without unmounting the editor or losing your caret.',
+          },
+        ],
+        type: 'paragraph',
       },
     ],
     icon: '💡',
