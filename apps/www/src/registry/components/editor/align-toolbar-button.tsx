@@ -74,7 +74,14 @@ export function AlignToolbarButton() {
         </ToolbarButton>
       </DropdownMenuTrigger>
 
-      <DropdownMenuContent className="min-w-0" align="start">
+      <DropdownMenuContent
+        className="min-w-0"
+        align="start"
+        onFinalFocus={(event) => {
+          event.preventDefault();
+          editor.api.dom.focus();
+        }}
+      >
         <DropdownMenuRadioGroup
           value={value === 'default' ? value : (explicit ?? '')}
           onValueChange={(newValue) => {
@@ -93,18 +100,13 @@ export function AlignToolbarButton() {
             if (alignment) textAlign.update.set(alignment);
           }}
         >
-          <DropdownMenuRadioItem
-            className="min-w-[160px]"
-            finalFocus={() => editor.api.dom.focus()}
-            value="default"
-          >
+          <DropdownMenuRadioItem className="min-w-[160px]" value="default">
             Default
           </DropdownMenuRadioItem>
           {items.map((item) => (
             <DropdownMenuRadioItem
               key={item.value}
               className="min-w-[160px]"
-              finalFocus={() => editor.api.dom.focus()}
               value={item.value}
             >
               {item.icon}

@@ -1,23 +1,32 @@
 'use client';
 
 import { cn } from 'cn';
+import { useComposedRef } from 'platejs/react';
 import * as React from 'react';
 
 import {
   ContextMenu as ShadcnContextMenu,
+  ContextMenuCheckboxItem as ShadcnContextMenuCheckboxItem,
   ContextMenuContent as ShadcnContextMenuContent,
+  ContextMenuItem as ShadcnContextMenuItem,
+  ContextMenuRadioItem as ShadcnContextMenuRadioItem,
   ContextMenuSubContent as ShadcnContextMenuSubContent,
   ContextMenuTrigger as ShadcnContextMenuTrigger,
 } from '@/components/ui/context-menu';
+import {
+  type FinalFocus,
+  FinalFocusContext,
+  type FinalFocusRef,
+  focusClaimed,
+  outsideFinalFocus,
+  takeFinalFocus,
+} from '@/registry/components/editor/menu-close-focus';
 
 export {
-  ContextMenuCheckboxItem,
   ContextMenuGroup,
-  ContextMenuItem,
   ContextMenuLabel,
   ContextMenuPortal,
   ContextMenuRadioGroup,
-  ContextMenuRadioItem,
   ContextMenuSeparator,
   ContextMenuShortcut,
   ContextMenuSub,
@@ -60,51 +69,184 @@ const ContextMenuDisabledContext = React.createContext(false);
 const ContextMenuOpeningPressContext = React.createContext<OpeningPress | null>(
   null
 );
+const ContextMenuRootContext = React.createContext<{
+  finalFocusRef: FinalFocusRef;
+  modal: boolean;
+} | null>(null);
+
+function armFinalFocus(
+  event: Event,
+  finalFocus: FinalFocus | undefined,
+  finalFocusRef: FinalFocusRef | null
+) {
+  if (!event.defaultPrevented && finalFocusRef) {
+    finalFocusRef.current = finalFocus;
+  }
+}
 
 export function ContextMenu({
   disabled = false,
+  modal = true,
+  onOpenChange,
   ...props
-}: React.PropsWithChildren<{ disabled?: boolean; modal?: boolean }>) {
+}: React.PropsWithChildren<{
+  disabled?: boolean;
+  modal?: boolean;
+  onOpenChange?: (open: boolean) => void;
+}>) {
   const [openingPress] = React.useState(createOpeningPress);
+  const finalFocusRef = React.useRef<FinalFocus | undefined>(undefined);
+  const root = React.useMemo(() => ({ finalFocusRef, modal }), [modal]);
 
   return (
     <ContextMenuDisabledContext value={disabled}>
       <ContextMenuOpeningPressContext value={openingPress}>
-        <ShadcnContextMenu {...props} />
+        <ContextMenuRootContext value={root}>
+          <ShadcnContextMenu
+            {...props}
+            modal={modal}
+            onOpenChange={(open) => {
+              if (open) finalFocusRef.current = undefined;
+              onOpenChange?.(open);
+            }}
+          />
+        </ContextMenuRootContext>
       </ContextMenuOpeningPressContext>
     </ContextMenuDisabledContext>
   );
 }
 
+export function ContextMenuItem({
+  finalFocus,
+  onSelect,
+  ...props
+}: React.ComponentProps<typeof ShadcnContextMenuItem> & {
+  finalFocus?: FinalFocus;
+}) {
+  const finalFocusRef = React.useContext(FinalFocusContext);
+
+  return (
+    <ShadcnContextMenuItem
+      {...props}
+      onSelect={(event) => {
+        onSelect?.(event);
+        armFinalFocus(event, finalFocus, finalFocusRef);
+      }}
+    />
+  );
+}
+
+export function ContextMenuCheckboxItem({
+  finalFocus,
+  onSelect,
+  ...props
+}: React.ComponentProps<typeof ShadcnContextMenuCheckboxItem> & {
+  finalFocus?: FinalFocus;
+}) {
+  const finalFocusRef = React.useContext(FinalFocusContext);
+
+  return (
+    <ShadcnContextMenuCheckboxItem
+      {...props}
+      onSelect={(event) => {
+        onSelect?.(event);
+        armFinalFocus(event, finalFocus, finalFocusRef);
+      }}
+    />
+  );
+}
+
+export function ContextMenuRadioItem({
+  finalFocus,
+  onSelect,
+  ...props
+}: React.ComponentProps<typeof ShadcnContextMenuRadioItem> & {
+  finalFocus?: FinalFocus;
+}) {
+  const finalFocusRef = React.useContext(FinalFocusContext);
+
+  return (
+    <ShadcnContextMenuRadioItem
+      {...props}
+      onSelect={(event) => {
+        onSelect?.(event);
+        armFinalFocus(event, finalFocus, finalFocusRef);
+      }}
+    />
+  );
+}
+
 export function ContextMenuContent({
+  children,
   className,
   onFinalFocus,
   onPointerDownCapture,
   onPointerUpCapture,
+  ref,
   ...props
 }: Omit<React.ComponentPropsWithoutRef<'div'>, 'onAbort'> & {
   align?: 'center' | 'end' | 'start';
   alignOffset?: number;
   onFinalFocus?: (event: Event) => void;
+  ref?: React.Ref<HTMLDivElement>;
   side?: 'bottom' | 'left' | 'right' | 'top';
   sideOffset?: number;
 }) {
   const openingPress = React.useContext(ContextMenuOpeningPressContext);
+  const root = React.useContext(ContextMenuRootContext);
+  const contentFinalFocusRef = React.useRef<FinalFocus | undefined>(undefined);
+  const finalFocusRef = root?.finalFocusRef ?? contentFinalFocusRef;
+  const contentRef = React.useRef<HTMLDivElement | null>(null);
+  const composedRef = useComposedRef(ref, contentRef);
 
   return (
-    <ShadcnContextMenuContent
-      {...props}
-      className={cn('data-[state=closed]:animate-none!', className)}
-      onCloseAutoFocus={onFinalFocus}
-      onPointerDownCapture={(event) => {
-        openingPress?.end();
-        onPointerDownCapture?.(event);
-      }}
-      onPointerUpCapture={(event) => {
-        if (openingPress?.releasedInPlace(event)) event.preventDefault();
-        onPointerUpCapture?.(event);
-      }}
-    />
+    <FinalFocusContext.Provider value={finalFocusRef}>
+      <ShadcnContextMenuContent
+        {...props}
+        ref={composedRef}
+        className={cn('data-[state=closed]:animate-none!', className)}
+        onEscapeKeyDown={() => {
+          finalFocusRef.current = undefined;
+        }}
+        onInteractOutside={(event) => {
+          if (!event.defaultPrevented) {
+            finalFocusRef.current = outsideFinalFocus(
+              event.detail.originalEvent,
+              { modal: root?.modal ?? true }
+            );
+          }
+        }}
+        onCloseAutoFocus={(event) => {
+          const finalFocus = takeFinalFocus(finalFocusRef);
+
+          if (finalFocus) {
+            event.preventDefault();
+            finalFocus();
+
+            return;
+          }
+          if (
+            finalFocus === false ||
+            focusClaimed(null, contentRef.current?.ownerDocument)
+          ) {
+            event.preventDefault();
+
+            return;
+          }
+          onFinalFocus?.(event);
+        }}
+        onPointerDownCapture={(event) => {
+          openingPress?.end();
+          onPointerDownCapture?.(event);
+        }}
+        onPointerUpCapture={(event) => {
+          if (openingPress?.releasedInPlace(event)) event.preventDefault();
+          onPointerUpCapture?.(event);
+        }}
+      >
+        {children}
+      </ShadcnContextMenuContent>
+    </FinalFocusContext.Provider>
   );
 }
 

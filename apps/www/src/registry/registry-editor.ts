@@ -757,13 +757,22 @@ export const editorComponents: Registry['items'] = [
         target: '@components/editor/dropdown-menu.tsx',
         type: 'registry:component',
       },
+    ],
+    name: 'editor-dropdown-menu',
+    title: 'Editor Dropdown Menu',
+    type: 'registry:component',
+  },
+  {
+    description:
+      'Shared menu close-focus lifecycle and outside-press guard for Plate UI.',
+    files: [
       {
         path: 'components/editor/menu-close-focus.tsx',
         type: 'registry:component',
       },
     ],
-    name: 'editor-dropdown-menu',
-    title: 'Editor Dropdown Menu',
+    name: 'menu-close-focus',
+    title: 'Menu Close Focus',
     type: 'registry:component',
   },
   {

@@ -190,6 +190,7 @@
     "insert-toolbar-button": [
       "2026-11-30-callout-container-and-details-reveal",
       "2026-11-30-media-embeds-url-dialog-alt-text",
+      "2026-11-30-menu-focus-and-overlay-portals",
       "2026-11-30-replace-excalidraw-with-board",
       "2026-11-29-editor-can-menus-and-shortcut-labels",
       "2026-11-29-table-ux-controls",
@@ -293,6 +294,7 @@
     ],
     "inline-combobox": [
       "2026-11-30-combobox-shadow-dom-and-anchor",
+      "2026-11-30-menu-focus-and-overlay-portals",
       "2026-11-29-menu-ranking-and-combobox-anchor",
       "2026-11-29-overlay-clipping-and-reveal",
       "2026-11-28-dom-lookup-window-and-combobox-anchor",
@@ -352,6 +354,7 @@
       "2026-11-30-comments-docx-and-discussion-fixes",
       "2026-11-30-export-toolbar-ergonomics",
       "2026-11-30-fix-export-toolbar-button",
+      "2026-11-30-menu-focus-and-overlay-portals",
       "2026-11-29-comments-v2-anchors-and-sync",
       "2026-11-29-direct-ooxml-docx-export",
       "2026-11-28-authored-user-directory-and-discussion-cleanup",
@@ -698,6 +701,7 @@
     ],
     "ink-switch-toolbar-button": [
       "2026-11-30-ink-agent-unification",
+      "2026-11-30-menu-focus-and-overlay-portals",
       "2026-11-27-ink-digitize",
       "2026-11-27-ink-toolbar-and-digitize",
       "2026-11-27-merge-derived-read-hooks",
@@ -722,6 +726,7 @@
     ],
     "floating-popover": [
       "2026-11-30-lint-toolbar-coordination",
+      "2026-11-30-menu-focus-and-overlay-portals",
       "2026-11-29-ui-floating-popover-and-toolbar-touch",
       "2026-11-28-floating-discussion-block-switch-and-width",
       "2026-11-27-fix-base-and-phosphor-installs",
@@ -739,6 +744,7 @@
     ],
     "floating-toolbar": [
       "2026-11-30-lint-toolbar-coordination",
+      "2026-11-30-menu-focus-and-overlay-portals",
       "2026-11-29-overlay-clipping-and-reveal",
       "2026-11-28-link-toolbar-redesign",
       "2026-11-27-use-no-scrollbar",
@@ -966,31 +972,38 @@
       "2026-11-28-inline-combobox-trigger-props",
       "2026-11-21-prompt-editor"
     ],
-    "mode-toolbar-button": [
+    "editor-context-menu": [
+      "2026-11-30-menu-focus-and-overlay-portals",
       "2026-11-30-menu-focus-and-selection",
-      "2026-11-28-authored-user-directory-and-discussion-cleanup",
-      "2026-11-28-bulk-decide-all-and-narrow-authored-view",
-      "2026-11-27-add-lock-kit",
-      "2026-11-27-merge-derived-read-hooks",
-      "2026-11-23-fix-toolbar-menu-checks",
-      "2026-11-21-mode-button-one-viewing-setter",
-      "2026-11-20-toolbar-history-and-mode-follow-editor-root",
-      "2026-11-19-mode-per-editor-root",
-      "2026-11-19-rtl-editor-ui",
-      "2026-11-18-registry-icon-library",
-      "2026-10-17-accept-all-suggestions",
-      "2026-10-13-suggestions-review-tree",
-      "2026-10-12-toolbar-button-names",
-      "2026-10-07-editor-user",
+      "2026-10-29-context-menu-right-click-release",
+      "2026-08-25-base-first-registry"
+    ],
+    "editor-dropdown-menu": [
+      "2026-11-30-menu-focus-and-overlay-portals",
+      "2026-11-29-ui-floating-popover-and-toolbar-touch",
+      "2026-11-25-toolbar-menus-keep-keyboard-up",
+      "2026-11-24-fix-base-menu-trigger",
+      "2026-11-17-cn-package",
+      "2026-11-07-toolbar-overlays-close-on-scroll",
+      "2026-10-28-fix-editor-dropdown-menu-width",
+      "2026-10-28-touch-menus",
+      "2026-10-21-floating-toolbar-menu-press",
+      "2026-10-20-preserve-more-formatting-toolbar",
+      "2026-09-24-export-menu-projection",
       "2026-09-18-item-focus-block-upsert",
-      "2026-09-13-suggestion-package-behavior",
-      "2026-09-08-toolbar-control-values",
-      "2026-08-17-flat-editor-registry",
-      "2026-08-13-fix-registry-install-dependencies",
-      "2026-07-26-plugin-store-state",
-      "2025-11-20-biome-ultracite"
+      "2026-08-25-base-first-registry"
+    ],
+    "menu-close-focus": ["2026-11-30-menu-focus-and-overlay-portals"],
+    "toolbar-overlay": [
+      "2026-11-30-menu-focus-and-overlay-portals",
+      "2026-11-29-ui-floating-popover-and-toolbar-touch",
+      "2026-11-25-toolbar-menus-keep-keyboard-up",
+      "2026-11-07-toolbar-overlays-close-on-scroll",
+      "2026-10-28-touch-menus",
+      "2026-10-21-floating-toolbar-menu-press"
     ],
     "block-menu": [
+      "2026-11-30-menu-focus-and-overlay-portals",
       "2026-11-30-menu-focus-and-selection",
       "2026-11-29-editor-can-menus-and-shortcut-labels",
       "2026-11-29-ui-floating-popover-and-toolbar-touch",
@@ -1018,10 +1031,91 @@
       "2026-08-17-colocate-editor-component-families",
       "2026-08-17-flat-editor-registry"
     ],
-    "editor-context-menu": [
+    "align-toolbar-button": [
+      "2026-11-30-menu-focus-and-overlay-portals",
+      "2026-11-28-align-clear-and-rtl-ui",
+      "2026-11-27-align-menu-item-padding",
+      "2026-11-19-rtl-editor-ui",
+      "2026-11-18-registry-icon-elements",
+      "2026-11-18-registry-icon-library",
+      "2026-10-18-layout-style-values",
+      "2026-09-18-item-focus-block-upsert",
+      "2026-08-17-flat-editor-registry"
+    ],
+    "line-height-toolbar-button": [
+      "2026-11-30-menu-focus-and-overlay-portals",
+      "2026-11-23-fix-toolbar-menu-checks",
+      "2026-11-19-rtl-editor-ui",
+      "2026-11-18-registry-icon-library",
+      "2026-10-18-layout-style-values",
+      "2026-09-18-item-focus-block-upsert",
+      "2026-08-17-flat-editor-registry"
+    ],
+    "field-toolbar-button": [
+      "2026-11-30-menu-focus-and-overlay-portals",
+      "2026-11-27-field-multiple-choice-ui",
+      "2026-11-23-field-fill-view",
+      "2026-11-21-add-field"
+    ],
+    "mode-toolbar-button": [
+      "2026-11-30-menu-focus-and-overlay-portals",
       "2026-11-30-menu-focus-and-selection",
-      "2026-10-29-context-menu-right-click-release",
-      "2026-08-25-base-first-registry"
+      "2026-11-28-authored-user-directory-and-discussion-cleanup",
+      "2026-11-28-bulk-decide-all-and-narrow-authored-view",
+      "2026-11-27-add-lock-kit",
+      "2026-11-27-merge-derived-read-hooks",
+      "2026-11-23-fix-toolbar-menu-checks",
+      "2026-11-21-mode-button-one-viewing-setter",
+      "2026-11-20-toolbar-history-and-mode-follow-editor-root",
+      "2026-11-19-mode-per-editor-root",
+      "2026-11-19-rtl-editor-ui",
+      "2026-11-18-registry-icon-library",
+      "2026-10-17-accept-all-suggestions",
+      "2026-10-13-suggestions-review-tree",
+      "2026-10-12-toolbar-button-names",
+      "2026-10-07-editor-user",
+      "2026-09-18-item-focus-block-upsert",
+      "2026-09-13-suggestion-package-behavior",
+      "2026-09-08-toolbar-control-values",
+      "2026-08-17-flat-editor-registry",
+      "2026-08-13-fix-registry-install-dependencies",
+      "2026-07-26-plugin-store-state",
+      "2025-11-20-biome-ultracite"
+    ],
+    "table": [
+      "2026-11-30-menu-focus-and-overlay-portals",
+      "2026-11-30-styles-toolbar-ergonomics",
+      "2026-11-29-table-active-resize-and-column-handles",
+      "2026-11-29-table-ux-controls",
+      "2026-11-28-dnd-unified-handle-ui",
+      "2026-11-28-pagination-native-dom",
+      "2026-11-27-merge-derived-read-hooks",
+      "2026-11-27-use-no-scrollbar",
+      "2026-11-24-editor-primary-color",
+      "2026-11-24-install-plate-ui-color",
+      "2026-11-23-table-suggestion-columns",
+      "2026-11-19-rtl-editor-ui",
+      "2026-11-18-registry-icon-elements",
+      "2026-11-18-registry-icon-library",
+      "2026-11-17-cn-package",
+      "2026-11-17-table-toolbar-single-cell-selection",
+      "2026-10-13-table-block-selection",
+      "2026-10-12-toolbar-button-names",
+      "2026-10-01-block-move-actions",
+      "2026-10-01-native-block-drag",
+      "2026-09-10-table-selection-rendering",
+      "2026-09-08-drag-preparation",
+      "2026-09-05-bound-editor-selection-styles",
+      "2026-08-26-hide-block-drag-handles-during-table-selection",
+      "2026-08-26-hide-table-selection-highlight",
+      "2026-08-26-schema-driven-block-selection",
+      "2026-08-25-base-first-registry",
+      "2026-08-24-react-compiler-owned-editor-state",
+      "2026-08-24-single-selection-authority",
+      "2026-08-18-complete-v54-ast-contracts",
+      "2026-08-17-colocate-editor-component-families",
+      "2026-08-17-finalize-v54-ast-profile",
+      "2026-08-17-flat-editor-registry"
     ],
     "prompt-editor-demo": [
       "2026-11-30-prompt-editor-codec-and-ergonomics",
@@ -1170,40 +1264,6 @@
       "2026-08-18-isolate-docx-file-io",
       "2026-08-17-flat-editor-registry",
       "2025-11-20-biome-ultracite"
-    ],
-    "table": [
-      "2026-11-30-styles-toolbar-ergonomics",
-      "2026-11-29-table-active-resize-and-column-handles",
-      "2026-11-29-table-ux-controls",
-      "2026-11-28-dnd-unified-handle-ui",
-      "2026-11-28-pagination-native-dom",
-      "2026-11-27-merge-derived-read-hooks",
-      "2026-11-27-use-no-scrollbar",
-      "2026-11-24-editor-primary-color",
-      "2026-11-24-install-plate-ui-color",
-      "2026-11-23-table-suggestion-columns",
-      "2026-11-19-rtl-editor-ui",
-      "2026-11-18-registry-icon-elements",
-      "2026-11-18-registry-icon-library",
-      "2026-11-17-cn-package",
-      "2026-11-17-table-toolbar-single-cell-selection",
-      "2026-10-13-table-block-selection",
-      "2026-10-12-toolbar-button-names",
-      "2026-10-01-block-move-actions",
-      "2026-10-01-native-block-drag",
-      "2026-09-10-table-selection-rendering",
-      "2026-09-08-drag-preparation",
-      "2026-09-05-bound-editor-selection-styles",
-      "2026-08-26-hide-block-drag-handles-during-table-selection",
-      "2026-08-26-hide-table-selection-highlight",
-      "2026-08-26-schema-driven-block-selection",
-      "2026-08-25-base-first-registry",
-      "2026-08-24-react-compiler-owned-editor-state",
-      "2026-08-24-single-selection-authority",
-      "2026-08-18-complete-v54-ast-contracts",
-      "2026-08-17-colocate-editor-component-families",
-      "2026-08-17-finalize-v54-ast-profile",
-      "2026-08-17-flat-editor-registry"
     ],
     "suggestion": [
       "2026-11-30-suggestion-self-color",
@@ -1486,27 +1546,6 @@
       "2026-11-29-table-ux-controls",
       "2026-03-31-resolve-merged-border-neighbors"
     ],
-    "toolbar-overlay": [
-      "2026-11-29-ui-floating-popover-and-toolbar-touch",
-      "2026-11-25-toolbar-menus-keep-keyboard-up",
-      "2026-11-07-toolbar-overlays-close-on-scroll",
-      "2026-10-28-touch-menus",
-      "2026-10-21-floating-toolbar-menu-press"
-    ],
-    "editor-dropdown-menu": [
-      "2026-11-29-ui-floating-popover-and-toolbar-touch",
-      "2026-11-25-toolbar-menus-keep-keyboard-up",
-      "2026-11-24-fix-base-menu-trigger",
-      "2026-11-17-cn-package",
-      "2026-11-07-toolbar-overlays-close-on-scroll",
-      "2026-10-28-fix-editor-dropdown-menu-width",
-      "2026-10-28-touch-menus",
-      "2026-10-21-floating-toolbar-menu-press",
-      "2026-10-20-preserve-more-formatting-toolbar",
-      "2026-09-24-export-menu-projection",
-      "2026-09-18-item-focus-block-upsert",
-      "2026-08-25-base-first-registry"
-    ],
     "upload": [
       "2026-11-29-upload-retry-accept-sync",
       "2026-11-20-upload-pick-one-file",
@@ -1554,16 +1593,6 @@
     "lock-demo": [
       "2026-11-28-ai-safe-locked-clauses",
       "2026-11-27-add-lock-kit"
-    ],
-    "align-toolbar-button": [
-      "2026-11-28-align-clear-and-rtl-ui",
-      "2026-11-27-align-menu-item-padding",
-      "2026-11-19-rtl-editor-ui",
-      "2026-11-18-registry-icon-elements",
-      "2026-11-18-registry-icon-library",
-      "2026-10-18-layout-style-values",
-      "2026-09-18-item-focus-block-upsert",
-      "2026-08-17-flat-editor-registry"
     ],
     "user-directory": [
       "2026-11-28-authored-user-directory-and-discussion-cleanup"
@@ -1794,11 +1823,6 @@
     "diff-colors": ["2026-11-27-diff-and-cursor-colors"],
     "field-authoring-demo": ["2026-11-27-field-focused-demos"],
     "field-fill-demo": ["2026-11-27-field-focused-demos"],
-    "field-toolbar-button": [
-      "2026-11-27-field-multiple-choice-ui",
-      "2026-11-23-field-fill-view",
-      "2026-11-21-add-field"
-    ],
     "files-api": [
       "2026-11-27-files-gateway-auth-before-body",
       "2026-11-17-files-sdk-3",
@@ -1889,14 +1913,6 @@
       "2026-10-18-math-katex-import",
       "2026-10-13-static-editor-previews",
       "2026-09-13-rename-html-export-files"
-    ],
-    "line-height-toolbar-button": [
-      "2026-11-23-fix-toolbar-menu-checks",
-      "2026-11-19-rtl-editor-ui",
-      "2026-11-18-registry-icon-library",
-      "2026-10-18-layout-style-values",
-      "2026-09-18-item-focus-block-upsert",
-      "2026-08-17-flat-editor-registry"
     ],
     "find-demo": [
       "2026-11-22-find-touch-opener",

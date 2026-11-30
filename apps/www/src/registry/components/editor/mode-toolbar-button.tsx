@@ -101,7 +101,16 @@ function ModeToolbarButtonContent({
         </ToolbarButton>
       </DropdownMenuTrigger>
 
-      <DropdownMenuContent align="start" className="min-w-[180px]">
+      <DropdownMenuContent
+        align="start"
+        className="min-w-[180px]"
+        onFinalFocus={(event) => {
+          if (!editor.read.view.isViewing()) {
+            event.preventDefault();
+            editor.api.dom.focus();
+          }
+        }}
+      >
         <DropdownMenuRadioGroup
           onValueChange={(newValue) => {
             if (newValue === 'viewing') {
@@ -128,7 +137,6 @@ function ModeToolbarButtonContent({
         >
           <DropdownMenuRadioItem
             className="*:[svg]:text-muted-foreground"
-            finalFocus={() => editor.api.dom.focus()}
             value="editing"
           >
             {MODE_ITEMS.editing.icon}
@@ -137,6 +145,7 @@ function ModeToolbarButtonContent({
 
           <DropdownMenuRadioItem
             className="*:[svg]:text-muted-foreground"
+            finalFocus={false}
             value="viewing"
           >
             {MODE_ITEMS.viewing.icon}
@@ -146,7 +155,6 @@ function ModeToolbarButtonContent({
           {suggestionsInstalled && (
             <DropdownMenuRadioItem
               className="*:[svg]:text-muted-foreground"
-              finalFocus={() => editor.api.dom.focus()}
               value="suggestion"
             >
               {MODE_ITEMS.suggestion.icon}
@@ -261,7 +269,6 @@ function DecideAllItems({ readOnly }: { readOnly: boolean }) {
         <DropdownMenuItem
           className="*:[svg]:text-muted-foreground"
           disabled={readOnly || !pending}
-          finalFocus={() => editor.api.dom.focus()}
           onSelect={() => decideAll('accept')}
         >
           <CheckIcon />
@@ -270,7 +277,6 @@ function DecideAllItems({ readOnly }: { readOnly: boolean }) {
         <DropdownMenuItem
           className="*:[svg]:text-muted-foreground"
           disabled={readOnly || !pending}
-          finalFocus={() => editor.api.dom.focus()}
           onSelect={() => decideAll('reject')}
         >
           <XIcon />

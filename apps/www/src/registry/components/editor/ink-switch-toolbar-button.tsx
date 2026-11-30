@@ -63,10 +63,15 @@ export function InkSwitchToolbarButton() {
           </ToolbarButton>
         </DropdownMenuTrigger>
 
-        <DropdownMenuContent align="start">
+        <DropdownMenuContent
+          align="start"
+          onFinalFocus={(event) => {
+            event.preventDefault();
+            editor.api.dom.focus();
+          }}
+        >
           <DropdownMenuCheckboxItem
             checked={hidden}
-            finalFocus={() => editor.api.dom.focus()}
             onSelect={() => editor.plugin(InkPlugin).api.setHidden(!hidden)}
           >
             Hide ink
@@ -74,7 +79,6 @@ export function InkSwitchToolbarButton() {
 
           <DropdownMenuCheckboxItem
             checked={showDigitized}
-            finalFocus={() => editor.api.dom.focus()}
             onSelect={() =>
               editor.plugin(InkPlugin).api.setShowDigitized(!showDigitized)
             }
@@ -86,6 +90,7 @@ export function InkSwitchToolbarButton() {
 
           <DropdownMenuItem
             disabled={readOnly || !hasDigitized}
+            finalFocus={false}
             onSelect={() => setConfirmDropOpen(true)}
             variant="destructive"
           >

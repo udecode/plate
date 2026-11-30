@@ -42,12 +42,18 @@ export function FieldToolbarButton() {
         </ToolbarButton>
       </DropdownMenuTrigger>
 
-      <DropdownMenuContent className="min-w-0" align="start">
+      <DropdownMenuContent
+        className="min-w-0"
+        align="start"
+        onFinalFocus={(event) => {
+          event.preventDefault();
+          editor.api.dom.focus();
+        }}
+      >
         {KINDS.map(({ kind, label }) => (
           <DropdownMenuItem
             key={kind}
             className="min-w-[180px]"
-            finalFocus={() => editor.api.dom.focus()}
             onSelect={() => {
               const fields = editor.plugin(BaseFieldPlugin);
               const role = fields.read.fields()[0]?.node.role ?? 'signer';

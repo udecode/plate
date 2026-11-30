@@ -47,6 +47,7 @@ import {
   DropdownMenuSubContent,
   DropdownMenuSubTrigger,
 } from '@/registry/components/editor/dropdown-menu';
+import { useCoarsePointer } from '@/registry/components/editor/toolbar-overlay';
 import { useFormatShortcut } from '@/registry/hooks/use-shortcut-props';
 import {
   getLeafFormat,
@@ -57,8 +58,6 @@ import {
   setLeafFormat,
   toggleBlockquote,
 } from '@/registry/lib/turn-into-block';
-
-type Value = 'askAI' | null;
 
 const alignItems = [
   { label: 'Default', value: 'default' },
@@ -600,19 +599,22 @@ function resolveEventElement(target: EventTarget | null): Element | null {
 
 export function BlockContextMenu({ children }: WrapContentProps) {
   const editor = useEditor();
-  const valueRef = React.useRef<Value>(null);
   const nativeContextMenuRef = React.useRef<boolean | null>(null);
-  const [isTouch, setIsTouch] = React.useState(false);
+  const isTouch = useCoarsePointer();
   const readOnly = useEditorReadOnly();
 
   const shouldKeepNativeContextMenu = (target: Element) => {
     if (target.closest('[data-board]')) return true;
 
+    const openAttr = target
+      .closest('[data-editor-open-context-menu]')
+      ?.getAttribute('data-editor-open-context-menu');
+
     if (
       isTouch ||
       readOnly ||
       target.closest('[data-editor-prevent-deselect]') ||
-      (target as HTMLElement).dataset?.editorOpenContextMenu === 'true'
+      openAttr === 'true'
     ) {
       return false;
     }
@@ -631,45 +633,31 @@ export function BlockContextMenu({ children }: WrapContentProps) {
     );
   };
 
-  React.useEffect(() => {
-    const update = () => {
-      setIsTouch('ontouchstart' in window || navigator.maxTouchPoints > 0);
-    };
-
-    window.addEventListener('resize', update);
-    update();
-
-    return () => {
-      window.removeEventListener('resize', update);
-    };
-  }, []);
-
   return (
     <ContextMenu disabled={isTouch || readOnly} modal={false}>
       <ContextMenuTrigger
         onContextMenu={(event) => {
           if (isTouch) return;
 
-          const { dataset } = event.target as HTMLElement;
+          const target = resolveEventElement(event.target);
+          const openAttr = target
+            ?.closest('[data-editor-open-context-menu]')
+            ?.getAttribute('data-editor-open-context-menu');
           const disabled =
-            dataset?.editor === 'true' ||
+            (target as HTMLElement | null)?.dataset?.editor === 'true' ||
             readOnly ||
-            dataset?.editorOpenContextMenu === 'false';
+            openAttr === 'false';
 
           if (disabled) {
             event.preventDefault();
             return;
           }
 
-          if (
-            (event.target as HTMLElement).closest(
-              '[data-editor-prevent-deselect]'
-            )
-          ) {
+          if (target?.closest('[data-editor-prevent-deselect]')) {
             return;
           }
 
-          const selectable = (event.target as HTMLElement).closest<HTMLElement>(
+          const selectable = target?.closest<HTMLElement>(
             '[data-editor-node="element"]'
           );
           const node = selectable
@@ -729,19 +717,9 @@ export function BlockContextMenu({ children }: WrapContentProps) {
         onFinalFocus={(event) => {
           event.preventDefault();
           editor.api.dom.focus();
-
-          if (valueRef.current === 'askAI') {
-            const ai = editor.plugin(AIPlugin);
-
-            if (ai.installed && !editor.read.view.isReadOnly()) {
-              ai.api.show();
-            }
-          }
-
-          valueRef.current = null;
         }}
       >
-        <BlockContextMenuItems valueRef={valueRef} />
+        <BlockContextMenuItems />
       </ContextMenuContent>
     </ContextMenu>
   );
@@ -749,11 +727,7 @@ export function BlockContextMenu({ children }: WrapContentProps) {
 
 // Rendered only while the context menu is open, so its selectors and dry runs
 // cost nothing on each edit.
-function BlockContextMenuItems({
-  valueRef,
-}: {
-  valueRef: React.RefObject<Value>;
-}) {
+function BlockContextMenuItems() {
   const editor = useEditor();
   const state = useBlockMenuState();
   const { can, editable, hasSelection } = state;
@@ -800,8 +774,13 @@ function BlockContextMenuItems({
       <ContextMenuGroup>
         {aiInstalled && (
           <ContextMenuItem
-            onSelect={() => {
-              if (!editor.read.view.isReadOnly()) valueRef.current = 'askAI';
+            finalFocus={() => {
+              editor.api.dom.focus();
+              const ai = editor.plugin(AIPlugin);
+
+              if (ai.installed && !editor.read.view.isReadOnly()) {
+                ai.api.show();
+              }
             }}
           >
             Ask AI

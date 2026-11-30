@@ -435,6 +435,12 @@ export function InsertToolbarButton() {
         <DropdownMenuContent
           className="flex max-h-[500px] min-w-0 flex-col overflow-y-auto"
           align="start"
+          onFinalFocus={(event) => {
+            if (!editor.read.view.isReadOnly()) {
+              event.preventDefault();
+              editor.api.dom.focus();
+            }
+          }}
         >
           {groups.map(({ group, items }) => (
             <ToolbarMenuGroup key={group} label={group}>
@@ -451,15 +457,7 @@ export function InsertToolbarButton() {
                     key={value}
                     className="min-w-[180px]"
                     disabled={refused.includes(value)}
-                    finalFocus={
-                      focusEditor
-                        ? () => {
-                            if (!editor.read.view.isReadOnly()) {
-                              editor.api.dom.focus();
-                            }
-                          }
-                        : false
-                    }
+                    finalFocus={focusEditor ? undefined : false}
                     onSelect={() => {
                       if (editor.read.view.isReadOnly()) return;
                       if (insert) {

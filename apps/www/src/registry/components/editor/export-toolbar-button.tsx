@@ -521,7 +521,13 @@ export function ExportToolbarButton({ filename }: { filename?: string } = {}) {
         </ToolbarButton>
       </DropdownMenuTrigger>
 
-      <DropdownMenuContent align="start">
+      <DropdownMenuContent
+        align="start"
+        onFinalFocus={(event) => {
+          event.preventDefault();
+          editor.api.dom.focus();
+        }}
+      >
         {unresolved && (
           <>
             <DropdownMenuLabel>Unresolved suggestions</DropdownMenuLabel>
@@ -583,7 +589,11 @@ export function ExportToolbarButton({ filename }: { filename?: string } = {}) {
               Copy as Markdown
             </DropdownMenuItem>
           )}
-          <DropdownMenuItem disabled={isExporting} onSelect={printDocument}>
+          <DropdownMenuItem
+            disabled={isExporting}
+            finalFocus={false}
+            onSelect={printDocument}
+          >
             Print / Save as PDF
           </DropdownMenuItem>
         </DropdownMenuGroup>

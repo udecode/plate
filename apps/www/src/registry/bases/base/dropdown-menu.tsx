@@ -11,6 +11,7 @@ import {
   DropdownMenuContent as ShadcnDropdownMenuContent,
   DropdownMenuItem as ShadcnDropdownMenuItem,
   DropdownMenuRadioItem as ShadcnDropdownMenuRadioItem,
+  DropdownMenuSubContent as ShadcnDropdownMenuSubContent,
   DropdownMenuTrigger as ShadcnDropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import {
@@ -69,7 +70,6 @@ export {
   DropdownMenuSeparator,
   DropdownMenuShortcut,
   DropdownMenuSub,
-  DropdownMenuSubContent,
   DropdownMenuSubTrigger,
 } from '@/components/ui/dropdown-menu';
 
@@ -305,7 +305,7 @@ export function DropdownMenuContent({
         {...props}
         ref={ref}
         // shadcn styles size the menu to its trigger and clip the rest; editor menus size to their items.
-        className={cn('w-auto data-closed:!animate-none', className)}
+        className={cn('w-auto data-closed:animate-none!', className)}
         onBlurCapture={(event) => {
           focusInside.current = false;
           onBlurCapture?.(event);
@@ -352,6 +352,18 @@ export function DropdownMenuContent({
         {children}
       </BaseDropdownMenuContent>
     </FinalFocusContext.Provider>
+  );
+}
+
+export function DropdownMenuSubContent({
+  className,
+  ...props
+}: React.ComponentProps<typeof ShadcnDropdownMenuSubContent>) {
+  return (
+    <ShadcnDropdownMenuSubContent
+      {...props}
+      className={cn('data-closed:animate-none!', className)}
+    />
   );
 }
 

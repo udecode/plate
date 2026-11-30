@@ -37,7 +37,14 @@ export function LineHeightToolbarButton() {
         </ToolbarButton>
       </DropdownMenuTrigger>
 
-      <DropdownMenuContent className="min-w-0" align="start">
+      <DropdownMenuContent
+        className="min-w-0"
+        align="start"
+        onFinalFocus={(event) => {
+          event.preventDefault();
+          editor.api.dom.focus();
+        }}
+      >
         <DropdownMenuRadioGroup
           value={
             typeof value === 'number' || value === 'default'
@@ -51,18 +58,13 @@ export function LineHeightToolbarButton() {
             else lineHeight.update.set(Number(newValue));
           }}
         >
-          <DropdownMenuRadioItem
-            className="min-w-[180px]"
-            finalFocus={() => editor.api.dom.focus()}
-            value="default"
-          >
+          <DropdownMenuRadioItem className="min-w-[180px]" value="default">
             Default
           </DropdownMenuRadioItem>
           {presets.map((preset) => (
             <DropdownMenuRadioItem
               key={preset}
               className="min-w-[180px]"
-              finalFocus={() => editor.api.dom.focus()}
               value={String(preset)}
             >
               {preset}

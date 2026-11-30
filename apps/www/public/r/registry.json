@@ -1184,6 +1184,7 @@
       ],
       "registryDependencies": [
         "https://platejs.org/r/editor-dropdown-menu.json",
+        "https://platejs.org/r/menu-close-focus.json",
         "https://platejs.org/r/toolbar.json"
       ],
       "files": [
@@ -1373,9 +1374,12 @@
       "description": "Provider-neutral context menu behavior for Plate UI.",
       "dependencies": [
         "@base-ui/react",
-        "cn"
+        "cn",
+        "diff-match-patch-ts@^0.6.0",
+        "platejs"
       ],
       "registryDependencies": [
+        "https://platejs.org/r/menu-close-focus.json",
         "context-menu"
       ],
       "files": [
@@ -1398,6 +1402,7 @@
         "platejs"
       ],
       "registryDependencies": [
+        "https://platejs.org/r/menu-close-focus.json",
         "https://platejs.org/r/toolbar-overlay.json",
         "dropdown-menu"
       ],
@@ -1406,7 +1411,22 @@
           "path": "src/registry/bases/base/dropdown-menu.tsx",
           "type": "registry:component",
           "target": "@components/editor/dropdown-menu.tsx"
-        },
+        }
+      ],
+      "type": "registry:component"
+    },
+    {
+      "name": "menu-close-focus",
+      "title": "Menu Close Focus",
+      "description": "Shared menu close-focus lifecycle and outside-press guard for Plate UI.",
+      "dependencies": [
+        "diff-match-patch-ts@^0.6.0",
+        "platejs"
+      ],
+      "registryDependencies": [
+        "https://platejs.org/r/toolbar-overlay.json"
+      ],
+      "files": [
         {
           "path": "src/registry/components/editor/menu-close-focus.tsx",
           "type": "registry:component",
@@ -2984,6 +3004,7 @@
         "https://platejs.org/r/dnd.json",
         "https://platejs.org/r/editor-context-menu.json",
         "https://platejs.org/r/editor-dropdown-menu.json",
+        "https://platejs.org/r/toolbar-overlay.json",
         "https://platejs.org/r/turn-into-block.json",
         "https://platejs.org/r/use-shortcut-props.json"
       ],
@@ -4003,6 +4024,7 @@
         "https://platejs.org/r/more-toolbar-button.json",
         "https://platejs.org/r/suggestion-toolbar-button.json",
         "https://platejs.org/r/toolbar.json",
+        "https://platejs.org/r/toolbar-overlay.json",
         "https://platejs.org/r/turn-into-toolbar-button.json",
         "https://platejs.org/r/use-floating-rect.json"
       ],

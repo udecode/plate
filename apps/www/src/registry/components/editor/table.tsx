@@ -1439,7 +1439,13 @@ function ColorDropdownMenu({
         <ToolbarButton tooltip={tooltip}>{children}</ToolbarButton>
       </DropdownMenuTrigger>
 
-      <DropdownMenuContent align="start">
+      <DropdownMenuContent
+        align="start"
+        onFinalFocus={(event) => {
+          event.preventDefault();
+          editor.api.dom.focus();
+        }}
+      >
         <ToolbarMenuGroup label="Colors">
           <ColorDropdownMenuItems
             className="px-2"

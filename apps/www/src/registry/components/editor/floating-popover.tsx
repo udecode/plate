@@ -157,9 +157,37 @@ function getTransformOrigin(placedSide: string, placedAlign: string) {
   return `${along} 0%`;
 }
 
+function getDeepActiveElement(doc: Document): Element | null {
+  let active = doc.activeElement;
+
+  while (active?.shadowRoot?.activeElement) {
+    active = active.shadowRoot.activeElement;
+  }
+
+  return active;
+}
+
+function resolvePortalRoot(
+  anchor: FloatingAnchorTarget,
+  host: Element | null
+): HTMLElement | undefined {
+  if (anchor && 'ownerDocument' in anchor && anchor.ownerDocument?.body) {
+    return anchor.ownerDocument.body;
+  }
+
+  const contextBody =
+    anchor &&
+    'contextElement' in anchor &&
+    anchor.contextElement?.ownerDocument?.body;
+
+  if (contextBody) return contextBody;
+
+  return host?.ownerDocument?.body ?? undefined;
+}
+
 function focusFirstInside(container: HTMLElement) {
   const doc = container.ownerDocument;
-  const active = doc.activeElement;
+  const active = getDeepActiveElement(doc);
 
   if (active && container.contains(active)) return;
 
@@ -276,11 +304,10 @@ export function FloatingPopover({
 
       const doc = floatingElement.ownerDocument;
       const view = doc.defaultView;
+      const active = getDeepActiveElement(doc);
 
       previousFocusRef.current =
-        view && doc.activeElement instanceof view.HTMLElement
-          ? doc.activeElement
-          : null;
+        view && active instanceof view.HTMLElement ? active : null;
 
       const event = new Event('openAutoFocus', { cancelable: true });
 
@@ -320,7 +347,7 @@ export function FloatingPopover({
           host?.ownerDocument ??
           previousFocus?.ownerDocument ??
           (typeof document !== 'undefined' ? document : null);
-        const active = doc?.activeElement;
+        const active = doc ? getDeepActiveElement(doc) : null;
 
         if (
           active &&
@@ -674,7 +701,11 @@ export function FloatingPopoverAnchor({
     if (React.isValidElement(element)) return undefined;
 
     setAnchor(element);
-    setHost(element instanceof Element ? element : null);
+    setHost(
+      element && 'ownerDocument' in element && element.nodeType === 1
+        ? element
+        : null
+    );
 
     return () => {
       setAnchor(null);
@@ -746,6 +777,7 @@ export function FloatingPopoverContent({
   const {
     anchor,
     contentCallbacksRef,
+    hostRef,
     open,
     pinned,
     reactTreeHandlers,
@@ -809,10 +841,20 @@ export function FloatingPopoverContent({
     onPlacedRef.current?.();
   }, [anchor, isPositioned, open]);
 
+  const [hostRoot, setHostRoot] = React.useState<HTMLElement | undefined>(
+    undefined
+  );
+
+  React.useLayoutEffect(() => {
+    setHostRoot(hostRef.current?.ownerDocument?.body ?? undefined);
+  }, [anchor, hostRef, open]);
+
   if (!open || !anchor) return null;
 
+  const portalRoot = resolvePortalRoot(anchor, null) ?? hostRoot;
+
   return (
-    <FloatingPortal>
+    <FloatingPortal root={portalRoot}>
       <div
         ref={floatingRef}
         className="isolate z-50"

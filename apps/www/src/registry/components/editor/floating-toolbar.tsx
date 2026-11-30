@@ -38,6 +38,7 @@ import * as React from 'react';
 import { createPortal } from 'react-dom';
 
 import { ToolbarGroup, Toolbar } from '@/registry/components/editor/toolbar';
+import { useCoarsePointer } from '@/registry/components/editor/toolbar-overlay';
 import { useFloatingRect } from '@/registry/hooks/use-floating-rect';
 
 import { AIToolbarButton } from './ai-toolbar-button';
@@ -173,27 +174,11 @@ function LinkAwareTextFloatingToolbar({
   );
 }
 
-const COARSE_POINTER_QUERY = '(pointer: coarse)';
+function subscribeViewport(view: Window | null, onChange: () => void) {
+  if (!view) return () => {};
 
-function subscribeCoarsePointer(onChange: () => void) {
-  const query = window.matchMedia(COARSE_POINTER_QUERY);
-
-  query.addEventListener('change', onChange);
-
-  return () => query.removeEventListener('change', onChange);
-}
-
-function useCoarsePointer() {
-  return React.useSyncExternalStore(
-    subscribeCoarsePointer,
-    () => window.matchMedia(COARSE_POINTER_QUERY).matches,
-    () => false
-  );
-}
-
-function subscribeViewport(onChange: () => void) {
-  const viewport = window.visualViewport;
-  const resized = viewport ?? window;
+  const viewport = view.visualViewport;
+  const resized = viewport ?? view;
 
   resized.addEventListener('resize', onChange);
   viewport?.addEventListener('scroll', onChange);
@@ -204,10 +189,12 @@ function subscribeViewport(onChange: () => void) {
   };
 }
 
-function readViewportBottom() {
-  const viewport = window.visualViewport;
+function readViewportBottom(view: Window | null) {
+  if (!view) return 0;
 
-  return viewport ? viewport.offsetTop + viewport.height : window.innerHeight;
+  const viewport = view.visualViewport;
+
+  return viewport ? viewport.offsetTop + viewport.height : view.innerHeight;
 }
 
 // A page cannot move the phone's own selection menu, which opens above the selection, and iOS gives it no way to hide it, so touch screens dock the toolbar above the keyboard.
@@ -225,35 +212,49 @@ function KeyboardToolbar({
   const isAIMenuOpen = usePluginStore(AIPlugin, 'open');
   const [ownedOverlayOpen, setOwnedOverlayOpen] = React.useState(false);
   const [barFocused, setBarFocused] = React.useState(false);
-  const viewportBottom = React.useSyncExternalStore(
-    subscribeViewport,
-    readViewportBottom,
-    () => 0
-  );
   const barRef = React.useRef<HTMLDivElement>(null);
   const open =
     !isFloatingLinkOpen &&
     !isAIMenuOpen &&
     !readOnly &&
     (editorFocused || barFocused || ownedOverlayOpen);
+  const [ownerDoc, setOwnerDoc] = React.useState<Document | null>(() =>
+    typeof document === 'undefined' ? null : document
+  );
+  useIsomorphicLayoutEffect(() => {
+    setOwnerDoc(editableRef.current?.ownerDocument ?? document);
+  }, [editableRef, open]);
+  const ownerView = ownerDoc?.defaultView ?? null;
+  const viewportBottom = React.useSyncExternalStore(
+    React.useCallback(
+      (onChange) => subscribeViewport(ownerView, onChange),
+      [ownerView]
+    ),
+    () => readViewportBottom(ownerView),
+    () => 0
+  );
 
   React.useEffect(() => {
+    const doc = editableRef.current?.ownerDocument ?? document;
+    const NodeCtor = doc.defaultView?.Node ?? Node;
     // When the browser itself moves focus, React renders the editor's blur before the button's focus arrives. That blur names the button as its relatedTarget, and the document hears it before React does.
     const trackFocus = (event: FocusEvent) => {
       const next =
         event.type === 'focusin' ? event.target : event.relatedTarget;
 
-      setBarFocused(next instanceof Node && !!barRef.current?.contains(next));
+      setBarFocused(
+        next instanceof NodeCtor && !!barRef.current?.contains(next)
+      );
     };
 
-    document.addEventListener('focusin', trackFocus, true);
-    document.addEventListener('focusout', trackFocus, true);
+    doc.addEventListener('focusin', trackFocus, true);
+    doc.addEventListener('focusout', trackFocus, true);
 
     return () => {
-      document.removeEventListener('focusin', trackFocus, true);
-      document.removeEventListener('focusout', trackFocus, true);
+      doc.removeEventListener('focusin', trackFocus, true);
+      doc.removeEventListener('focusout', trackFocus, true);
     };
-  }, []);
+  }, [editableRef]);
 
   React.useEffect(() => {
     const bar = barRef.current;
@@ -389,7 +390,7 @@ function KeyboardToolbar({
     };
   }, [editableRef, editor, open]);
 
-  if (!open) return null;
+  if (!open || !ownerDoc?.body) return null;
 
   return createPortal(
     <Toolbar
@@ -402,7 +403,7 @@ function KeyboardToolbar({
     >
       {children}
     </Toolbar>,
-    document.body
+    ownerDoc.body
   );
 }
 

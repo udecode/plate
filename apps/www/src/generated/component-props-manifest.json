@@ -350,6 +350,11 @@
         "name": "ContextMenuCheckboxItem",
         "props": [
           {
+            "name": "finalFocus",
+            "required": false,
+            "type": "FinalFocus"
+          },
+          {
             "name": "onSelect",
             "required": false,
             "type": "SelectEventHandler"
@@ -399,6 +404,11 @@
         "name": "ContextMenuItem",
         "props": [
           {
+            "name": "finalFocus",
+            "required": false,
+            "type": "FinalFocus"
+          },
+          {
             "name": "onSelect",
             "required": false,
             "type": "SelectEventHandler"
@@ -406,13 +416,18 @@
         ],
         "source": "apps/www/src/registry/bases/base/context-menu.tsx",
         "extends": [
-          "Omit< React.ComponentProps<typeof ShadcnContextMenuItem>, 'onClick' | 'onSelect' >",
-          "Pick<BaseContextMenuPrimitive.Item.Props, 'onClick'>"
+          "Omit< React.ComponentProps<typeof ShadcnContextMenuItem>, 'closeOnClick' | 'onClick' | 'onSelect' >",
+          "Pick<BaseContextMenuPrimitive.Item.Props, 'closeOnClick' | 'onClick'>"
         ]
       },
       {
         "name": "ContextMenuRadioItem",
         "props": [
+          {
+            "name": "finalFocus",
+            "required": false,
+            "type": "FinalFocus"
+          },
           {
             "name": "onSelect",
             "required": false,
@@ -520,17 +535,6 @@
           "Omit< React.ComponentProps<typeof ShadcnDropdownMenuRadioItem>, 'closeOnClick' | 'onClick' | 'onSelect' >",
           "Pick<BaseMenuPrimitive.RadioItem.Props, 'closeOnClick' | 'onClick'>"
         ]
-      },
-      {
-        "name": "MenuPopupHold",
-        "props": [
-          {
-            "name": "root",
-            "required": true,
-            "type": "MenuRoot"
-          }
-        ],
-        "source": "apps/www/src/registry/components/editor/menu-close-focus.tsx"
       }
     ],
     "editor-static": [
@@ -896,6 +900,19 @@
         "extends": [
           "EditorElementProps<typeof BaseMentionPlugin>"
         ]
+      }
+    ],
+    "menu-close-focus": [
+      {
+        "name": "MenuPopupHold",
+        "props": [
+          {
+            "name": "root",
+            "required": true,
+            "type": "MenuRoot"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/menu-close-focus.tsx"
       }
     ],
     "prompt-editor": [

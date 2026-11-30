@@ -14,51 +14,80 @@ const CONTAINING_CONTAIN_PATTERN = /\b(content|layout|paint|strict)\b/;
 const CONTAINING_WILL_CHANGE_PATTERN = /\b(filter|perspective|transform)\b/;
 const TOUCH_SWIPE_SLOP_PX = 8;
 
-let heightWithoutKeyboard = 0;
-let viewportWidth = 0;
-let viewportWatchers = 0;
+type ViewportState = {
+  heightWithoutKeyboard: number;
+  listener: () => void;
+  viewportWidth: number;
+  watchers: number;
+};
+
+const viewportStates = new WeakMap<Window, ViewportState>();
 
 const unzoomedHeight = (viewport: VisualViewport) =>
   viewport.height * viewport.scale;
 
 // A 6:5 foldable's rotation moves the width by 20%.
-const rotated = (width: number) =>
-  Math.abs(width - viewportWidth) > viewportWidth * 0.1;
+const rotated = (width: number, prevWidth: number) =>
+  Math.abs(width - prevWidth) > prevWidth * 0.1;
 
-function measureViewport() {
-  const viewport = window.visualViewport;
+function getViewportState(view: Window): ViewportState {
+  let state = viewportStates.get(view);
+
+  if (!state) {
+    state = {
+      heightWithoutKeyboard: 0,
+      listener: () => measureViewport(view),
+      viewportWidth: 0,
+      watchers: 0,
+    };
+    viewportStates.set(view, state);
+  }
+
+  return state;
+}
+
+function measureViewport(view: Window) {
+  const viewport = view.visualViewport;
 
   if (!viewport) return;
 
-  const width = document.documentElement.clientWidth;
+  const state = getViewportState(view);
+  const width = view.document.documentElement.clientWidth;
 
-  if (rotated(width)) {
-    viewportWidth = width;
-    heightWithoutKeyboard = 0;
+  if (rotated(width, state.viewportWidth)) {
+    state.viewportWidth = width;
+    state.heightWithoutKeyboard = 0;
   }
 
-  heightWithoutKeyboard = Math.max(
-    heightWithoutKeyboard,
+  state.heightWithoutKeyboard = Math.max(
+    state.heightWithoutKeyboard,
     unzoomedHeight(viewport)
   );
 }
 
-function watchViewport() {
-  viewportWatchers += 1;
+function watchViewport(doc?: Document) {
+  const view =
+    doc?.defaultView ?? (typeof window === 'undefined' ? null : window);
 
-  if (viewportWatchers === 1) {
-    measureViewport();
-    window.visualViewport?.addEventListener('resize', measureViewport);
+  if (!view) return undefined;
+
+  const state = getViewportState(view);
+
+  state.watchers += 1;
+
+  if (state.watchers === 1) {
+    measureViewport(view);
+    view.visualViewport?.addEventListener('resize', state.listener);
   }
 
   return () => {
-    viewportWatchers -= 1;
+    state.watchers -= 1;
 
-    if (viewportWatchers > 0) return;
+    if (state.watchers > 0) return;
 
-    window.visualViewport?.removeEventListener('resize', measureViewport);
-    heightWithoutKeyboard = 0;
-    viewportWidth = 0;
+    view.visualViewport?.removeEventListener('resize', state.listener);
+    state.heightWithoutKeyboard = 0;
+    state.viewportWidth = 0;
   };
 }
 
@@ -66,24 +95,54 @@ function watchViewport() {
  * While no `ToolbarOverlayProvider` is mounted, this misses a keyboard that
  * shrinks the layout viewport too.
  */
-export function softKeyboardUp() {
-  const { virtualKeyboard } = navigator as Navigator & {
+export function softKeyboardUp(doc?: Document) {
+  const view =
+    doc?.defaultView ?? (typeof window === 'undefined' ? null : window);
+
+  if (!view) return false;
+
+  const { virtualKeyboard } = view.navigator as Navigator & {
     virtualKeyboard?: { boundingRect: DOMRectReadOnly };
   };
 
   if (virtualKeyboard && virtualKeyboard.boundingRect.height > 0) return true;
 
-  const viewport = window.visualViewport;
+  const viewport = view.visualViewport;
 
   if (!viewport) return false;
 
-  measureViewport();
+  measureViewport(view);
+  const state = getViewportState(view);
 
   // 150 px is more than a URL bar hides and less than any keyboard covers.
   return (
-    Math.max(heightWithoutKeyboard, window.innerHeight) -
+    Math.max(state.heightWithoutKeyboard, view.innerHeight) -
       unzoomedHeight(viewport) >
     150
+  );
+}
+
+const COARSE_POINTER_QUERY = '(pointer: coarse)';
+
+export function useCoarsePointer(doc?: Document) {
+  const view =
+    doc?.defaultView ?? (typeof window === 'undefined' ? null : window);
+
+  return React.useSyncExternalStore(
+    React.useCallback(
+      (onChange) => {
+        if (!view?.matchMedia) return () => {};
+
+        const media = view.matchMedia(COARSE_POINTER_QUERY);
+
+        media.addEventListener('change', onChange);
+
+        return () => media.removeEventListener('change', onChange);
+      },
+      [view]
+    ),
+    () => view?.matchMedia?.(COARSE_POINTER_QUERY).matches ?? false,
+    () => false
   );
 }
 
@@ -452,7 +511,7 @@ export function ToolbarOverlayProvider({
   const openOverlayIdsRef = React.useRef(new Set<symbol>());
   const overlayOpenRef = React.useRef(false);
 
-  React.useEffect(watchViewport, []);
+  React.useEffect(() => watchViewport(element?.ownerDocument), [element]);
   const reportOverlayOpen = React.useCallback((id: symbol, open: boolean) => {
     if (open) {
       openOverlayIdsRef.current.add(id);

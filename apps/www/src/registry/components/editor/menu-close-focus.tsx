@@ -37,7 +37,13 @@ export function secondaryPress(event: Event) {
 
 export function outsideFinalFocus(
   event: Event,
-  { modal, triggerRef }: MenuRoot
+  {
+    modal,
+    triggerRef,
+  }: {
+    modal: boolean;
+    triggerRef?: React.RefObject<HTMLButtonElement | null>;
+  }
 ): false | undefined {
   if (
     event instanceof FocusEvent ||
@@ -49,7 +55,7 @@ export function outsideFinalFocus(
     return false;
   }
 
-  const trigger = triggerRef.current;
+  const trigger = triggerRef?.current ?? null;
   const owner = trigger?.closest('[role="toolbar"]') ?? trigger;
   const path = event.composedPath();
   // A deferred or re-dispatched press may arrive after its original composedPath has emptied.
@@ -64,14 +70,21 @@ export function outsideFinalFocus(
   return modal ? undefined : false;
 }
 
-export function focusClaimed(trigger: HTMLElement | null) {
-  let active = document.activeElement;
+export function focusClaimed(trigger: HTMLElement | null, doc?: Document) {
+  const ownerDoc =
+    doc ??
+    trigger?.ownerDocument ??
+    (typeof document === 'undefined' ? null : document);
+
+  if (!ownerDoc) return false;
+
+  let active = ownerDoc.activeElement;
 
   while (active?.shadowRoot?.activeElement) {
     active = active.shadowRoot.activeElement;
   }
 
-  return !!active && active !== document.body && !trigger?.contains(active);
+  return !!active && active !== ownerDoc.body && !trigger?.contains(active);
 }
 
 export function takeFinalFocus(finalFocusRef: FinalFocusRef) {
@@ -132,7 +145,9 @@ export function useMenuRoot(modal: boolean, open: boolean, close: () => void) {
             touchPressRef.current &&
             !!toolbar &&
             !!editor?.api.dom.isFocused() &&
-            softKeyboardUp(),
+            softKeyboardUp(
+              toolbar.ownerDocument ?? triggerRef.current?.ownerDocument
+            ),
           open: true,
         });
         touchPressRef.current = false;
@@ -171,10 +186,15 @@ export function MenuPopupHold({ root }: { root: MenuRoot }) {
       }
     };
 
-    document.addEventListener('pointerdown', onPointerDown, true);
+    const ownerDoc =
+      root.triggerRef.current?.ownerDocument ??
+      root.toolbar?.ownerDocument ??
+      document;
+
+    ownerDoc.addEventListener('pointerdown', onPointerDown, true);
 
     return () =>
-      document.removeEventListener('pointerdown', onPointerDown, true);
+      ownerDoc.removeEventListener('pointerdown', onPointerDown, true);
   }, [finalFocusRef, open, root]);
 
   return null;

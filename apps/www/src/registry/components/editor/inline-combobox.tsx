@@ -957,8 +957,16 @@ const InlineComboboxContent = ({
 
   const isAnchored = open && isPositioned && hasAnchorRect;
 
+  const [portalRoot, setPortalRoot] = React.useState<HTMLElement | undefined>(
+    undefined
+  );
+
+  React.useLayoutEffect(() => {
+    setPortalRoot(editableRef.current?.ownerDocument.body ?? undefined);
+  }, [editableRef, open]);
+
   return (
-    <FloatingPortal preserveTabOrder={false}>
+    <FloatingPortal preserveTabOrder={false} root={portalRoot}>
       <div
         ref={floatingRef}
         className={cn(

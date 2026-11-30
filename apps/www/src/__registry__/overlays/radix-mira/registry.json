@@ -7,9 +7,12 @@
       "title": "Editor Context Menu",
       "description": "Provider-neutral context menu behavior for Plate UI.",
       "dependencies": [
-        "cn"
+        "cn",
+        "diff-match-patch-ts@^0.6.0",
+        "platejs"
       ],
       "registryDependencies": [
+        "@plate/menu-close-focus",
         "context-menu"
       ],
       "files": [
@@ -31,6 +34,7 @@
         "platejs"
       ],
       "registryDependencies": [
+        "@plate/menu-close-focus",
         "@plate/toolbar-overlay",
         "dropdown-menu"
       ],
@@ -39,11 +43,6 @@
           "path": "src/registry/bases/radix/dropdown-menu.tsx",
           "type": "registry:component",
           "target": "@components/editor/dropdown-menu.tsx"
-        },
-        {
-          "path": "src/registry/components/editor/menu-close-focus.tsx",
-          "type": "registry:component",
-          "target": "@components/editor/menu-close-focus.tsx"
         }
       ],
       "type": "registry:component"

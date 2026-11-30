@@ -572,6 +572,41 @@
       "diagnostics": []
     },
     {
+      "id": "2026-11-30-menu-focus-and-overlay-portals",
+      "href": "/registry/changelog/2026-11-30-menu-focus-and-overlay-portals.json",
+      "status": "draft",
+      "kind": "fix",
+      "summary": "Unify context and dropdown menu close focus, restore touchscreen-laptop right-click, and derive iframe overlay portal roots",
+      "change": {
+        "type": "source",
+        "date": "2026-11-30",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": [
+        "editor-context-menu",
+        "editor-dropdown-menu",
+        "menu-close-focus",
+        "toolbar-overlay",
+        "block-menu",
+        "floating-toolbar",
+        "floating-popover",
+        "inline-combobox",
+        "align-toolbar-button",
+        "line-height-toolbar-button",
+        "insert-toolbar-button",
+        "field-toolbar-button",
+        "ink-switch-toolbar-button",
+        "mode-toolbar-button",
+        "table",
+        "export-toolbar-button"
+      ],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-11-30-menu-focus-and-selection",
       "href": "/registry/changelog/2026-11-30-menu-focus-and-selection.json",
       "status": "draft",

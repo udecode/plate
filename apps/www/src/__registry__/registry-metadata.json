@@ -1,5 +1,5 @@
 {
-  "generation": "46eb48b798317f5716629ea65023e42c2ab0738398135093a3218dbfda470733",
+  "generation": "93d2b9fd6702c3acc3c287fd5e030ed54f2a658cb69c09d3daa1a3e3b73ae5f9",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -1229,6 +1229,7 @@
           "type": "registry:component",
           "registryDependencies": [
             "@plate/editor-dropdown-menu",
+            "@plate/menu-close-focus",
             "@plate/toolbar"
           ]
         },
@@ -1412,9 +1413,12 @@
           "type": "registry:component",
           "dependencies": [
             "@base-ui/react",
-            "cn"
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
           ],
           "registryDependencies": [
+            "@plate/menu-close-focus",
             "context-menu"
           ]
         },
@@ -1425,11 +1429,6 @@
               "path": "bases/base/dropdown-menu.tsx",
               "target": "@components/editor/dropdown-menu.tsx",
               "type": "registry:component"
-            },
-            {
-              "path": "components/editor/menu-close-focus.tsx",
-              "type": "registry:component",
-              "target": "@components/editor/menu-close-focus.tsx"
             }
           ],
           "name": "editor-dropdown-menu",
@@ -1442,8 +1441,29 @@
             "platejs"
           ],
           "registryDependencies": [
+            "@plate/menu-close-focus",
             "@plate/toolbar-overlay",
             "dropdown-menu"
+          ]
+        },
+        {
+          "description": "Shared menu close-focus lifecycle and outside-press guard for Plate UI.",
+          "files": [
+            {
+              "path": "components/editor/menu-close-focus.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/menu-close-focus.tsx"
+            }
+          ],
+          "name": "menu-close-focus",
+          "title": "Menu Close Focus",
+          "type": "registry:component",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/toolbar-overlay"
           ]
         },
         {
@@ -3047,6 +3067,7 @@
             "@plate/dnd",
             "@plate/editor-context-menu",
             "@plate/editor-dropdown-menu",
+            "@plate/toolbar-overlay",
             "@plate/turn-into-block",
             "@plate/use-shortcut-props"
           ]
@@ -4075,6 +4096,7 @@
             "@plate/more-toolbar-button",
             "@plate/suggestion-toolbar-button",
             "@plate/toolbar",
+            "@plate/toolbar-overlay",
             "@plate/turn-into-toolbar-button",
             "@plate/use-floating-rect"
           ]
@@ -9565,6 +9587,7 @@
           "type": "registry:component",
           "registryDependencies": [
             "@plate/editor-dropdown-menu",
+            "@plate/menu-close-focus",
             "@plate/toolbar"
           ]
         },
@@ -9747,9 +9770,12 @@
           "title": "Editor Context Menu",
           "type": "registry:component",
           "dependencies": [
-            "cn"
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
           ],
           "registryDependencies": [
+            "@plate/menu-close-focus",
             "context-menu"
           ]
         },
@@ -9760,11 +9786,6 @@
               "path": "bases/radix/dropdown-menu.tsx",
               "target": "@components/editor/dropdown-menu.tsx",
               "type": "registry:component"
-            },
-            {
-              "path": "components/editor/menu-close-focus.tsx",
-              "type": "registry:component",
-              "target": "@components/editor/menu-close-focus.tsx"
             }
           ],
           "name": "editor-dropdown-menu",
@@ -9776,8 +9797,29 @@
             "platejs"
           ],
           "registryDependencies": [
+            "@plate/menu-close-focus",
             "@plate/toolbar-overlay",
             "dropdown-menu"
+          ]
+        },
+        {
+          "description": "Shared menu close-focus lifecycle and outside-press guard for Plate UI.",
+          "files": [
+            {
+              "path": "components/editor/menu-close-focus.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/menu-close-focus.tsx"
+            }
+          ],
+          "name": "menu-close-focus",
+          "title": "Menu Close Focus",
+          "type": "registry:component",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/toolbar-overlay"
           ]
         },
         {
@@ -11381,6 +11423,7 @@
             "@plate/dnd",
             "@plate/editor-context-menu",
             "@plate/editor-dropdown-menu",
+            "@plate/toolbar-overlay",
             "@plate/turn-into-block",
             "@plate/use-shortcut-props"
           ]
@@ -12409,6 +12452,7 @@
             "@plate/more-toolbar-button",
             "@plate/suggestion-toolbar-button",
             "@plate/toolbar",
+            "@plate/toolbar-overlay",
             "@plate/turn-into-toolbar-button",
             "@plate/use-floating-rect"
           ]
