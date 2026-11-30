@@ -619,7 +619,6 @@
       "HtmlWarningDiagnostic"
     ],
     "platejs/hyperscript": ["HyperscriptEditorFixture"],
-    "platejs/lint": ["LintFinding", "LintPluginState", "LintRule"],
     "platejs/markdown": [
       "MarkdownApi",
       "MarkdownDiagnostic",

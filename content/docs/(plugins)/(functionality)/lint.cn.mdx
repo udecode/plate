@@ -1,6 +1,6 @@
 ---
 title: 文本检查
-description: 用自定义规则检查文本块，按严重程度给问题加下划线，并从弹出层或列表修复。
+description: 用自定义规则检查文本块，按严重程度给问题加下划线，并从弹出层或列表修复或忽略。
 docs:
   - route: /docs/components/lint
     title: 文本检查组件
@@ -15,12 +15,13 @@ docs:
 ## 功能特性
 
 - 只检查提交改动过的文本块，每条规则对每个改动块只调用一次。
-- 读取块文本时穿过行内元素，并跳过非内容文本，例如被删除的建议。
-- 用装饰显示问题，不向文档或历史记录写入任何内容。
+- 读取块文本时穿过行内元素，用 `U+FFFC` 标记每个行内空节点，并跳过非内容文本（例如被删除的建议）。
+- 按最高严重程度（`error`、`warning`、`info`）展平绘制装饰，不向文档或历史记录写入任何内容。
 - 按文档顺序列出问题，只在问题改变或块移动后重建列表。
-- 每次修复是独立的撤销步骤；问题文本已改变时拒绝修复。
+- 每次修复是独立的撤销步骤；问题文本已改变或位于锁定、只读区域时拒绝修复。
+- 支持在当前会话内忽略误报，不修改文档内容。
 - 只在块与发送时一致时保留服务端回复，包括标记和属性。
-- 套件中用 `F8` 和 `Shift+F8` 在问题之间移动。
+- 套件中用 `F8` 和 `Shift+F8` 在问题之间移动，按 `Escape` 关闭光标弹出层。
 
 </PackageInfo>
 
@@ -53,14 +54,15 @@ const editor = createEditor({
 
 `LintKit` 为 `BaseLintPlugin` 配置两条示例规则 `fillerWords` 和 `commaSpacing`、
 按严重程度区分的下划线样式、`F8` 与 `Shift+F8` 快捷键，以及 `LintPopover`。
-同一文件还导出 `useLintFindings` 和 `useLintFindingAt`，用于构建自己的检查界面。
+同一文件还导出 `useLintFindings` 和 `useLintFindingsAt`，用于构建自己的检查界面。
 
 <ComponentSource name="lint" />
 
 ## 规则
 
 一条规则检查一个文本块。`check` 接收块的内容文本并返回匹配项。每项包含该文本中的
-UTF-16 偏移量、提示信息和可选的修复。它还会收到块本身和编辑器，因此规则可以跳过代码：
+UTF-16 偏移量、提示信息和可选的修复。每个行内空节点（例如提及或行内公式）在 `text` 中表示为
+`U+FFFC`（`\uFFFC`），跨越行内空节点的匹配项会被丢弃，避免修复误删空节点。它还会收到块本身和编辑器，因此规则可以跳过代码：
 
 ```ts
 import { BaseCodeBlockPlugin, type Editor, type Element } from 'platejs';
@@ -87,9 +89,9 @@ export const commaSpacing: LintRule = {
 };
 ```
 
-`severity` 取值为 `'error'`、`'warning'` 或 `'info'`。偏移量不是文本范围内的整数，
-或没有选中任何字符的匹配项会被丢弃。规则抛出异常时，该块保留其他规则的问题，
-store 的 `error` 保存这次失败。
+`severity` 取值为 `'error'`、`'warning'` 或 `'info'`。`fixes` 中的每一项可以是替换字符串，
+也可以是 `LintFix` 对象 `{ label?, text }`，用于在按钮文案与替换文本不同时指定标签（例如
+`{ label: 'Remove', text: '' }`）。偏移量不是文本范围内的整数、没有选中任何字符或跨越行内空节点的匹配项会被丢弃。规则抛出异常时，该块保留其他规则的问题，store 的 `error` 保存这次失败。
 
 通过 `initialState` 设置规则，或把新规则传给 `api.run`：
 
@@ -117,11 +119,7 @@ const terminology: LintRule = {
 };
 ```
 
-插件只在块与发送时一致时保留回复，包括块的类型、标记和行内元素。如果回复到达前块改变了，插件会丢弃
-该回复，并发送最新的块，即使旧请求失败了也会发送。在块中输入会隐藏该块的服务端问题，直到新文本的回复到达。每个块和规则最多
-有一个进行中的请求，每条规则最多四个。其余请求排队等待，自上次请求后文本改变过的块
-排在尚未检查的块之前。`clear`、`run` 和删除块会通过 `signal` 中止请求。请求被拒绝时
-会设置 store 的 `error`。
+插件只在块与发送时一致时保留回复，包括块的类型、标记和行内元素。如果回复到达前块改变了，插件会丢弃该回复、忽略过期请求的错误，并发送最新的块。在块中输入会隐藏该块的服务端问题，直到新文本的回复到达。每个块和规则最多有一个进行中的请求，每条规则最多四个。其余请求排队等待，自上次请求后文本改变过的块排在尚未检查的块之前。`clear`、`run`、删除块和销毁编辑器会通过 `signal` 中止进行中的请求。非过期请求被拒绝时会设置 store 的 `error`。
 
 ## 问题列表
 
@@ -144,8 +142,8 @@ export function useLintFindings() {
 }
 ```
 
-每个问题包含 `id`、`ruleId`、`severity`、`message`、匹配到的 `text` 和 `fixes`，
-不包含偏移量。把它的 `id` 传给 `select` 或 `fix`：
+每个问题包含 `id`、`ruleId`、`severity`、`message`、匹配到的 `text` 和标准化后的
+`fixes`（`readonly LintFix[]`），不包含偏移量。把它的 `id` 传给 `select`、`fix`、`dismiss` 或 `range`：
 
 ```tsx
 function LintList() {
@@ -164,6 +162,9 @@ function LintList() {
               Fix
             </button>
           )}
+          <button onClick={() => lint.api.dismiss(finding.id)} type="button">
+            Dismiss
+          </button>
         </li>
       ))}
     </ol>
@@ -172,7 +173,7 @@ function LintList() {
 ```
 
 同一块中的编辑如果不改变该块的问题，例如在问题前面输入，id 保持不变。该块的问题因
-编辑或服务端回复而改变时，它的所有问题都会得到新 id，`fix` 和 `select` 对旧 id 返回 `false`。
+编辑、忽略或服务端回复而改变时，它的所有问题都会得到新 id，`fix` 和 `select` 对旧 id 返回 `false`。已忽略的问题在同一块内的无关编辑后仍保持隐藏，在编辑被忽略文本或调用 `api.run()`、`api.clear()` 后重置。
 
 ## 协作与建议
 
@@ -182,11 +183,10 @@ function LintList() {
 
 ## 光标弹出层
 
-`useLintFindingAt` 返回选区焦点处的问题。它在 store 变化和提交后重新读取，因此
-光标不动时到达的服务端回复也会打开 `LintPopover`：
+`useLintFindingsAt` 返回选区焦点处的所有问题，按严重程度降序排列（`error`、`warning`、`info`）。它在 store 变化和提交后重新读取，因此光标不动时到达的服务端回复也会打开 `LintPopover`：
 
 ```tsx
-export function useLintFindingAt() {
+export function useLintFindingsAt() {
   const editor = useEditor();
   const lint = editor.plugin(BaseLintPlugin);
   const subscribe = React.useCallback(
@@ -206,9 +206,7 @@ export function useLintFindingAt() {
 }
 ```
 
-`LintPopover` 在编辑器获得焦点且可编辑时打开。它显示提示信息、规则 id、每个修复
-对应的按钮，以及 **Fix and next**，它会应用第一个修复并选中下一个问题。它的按钮让焦点
-留在编辑器中，因此修复后可以在修复文本之后继续输入。
+`LintPopover` 在编辑器获得焦点且可编辑时打开，并通过 `api.range(id)` 锚定到主问题的实时选区。它会列出光标处的所有重叠问题，显示提示信息、规则 id、每个修复对应的按钮、**Fix and next** 以及 **Dismiss**。按 `Escape` 会关闭弹出层，直到光标离开当前问题或使用 `F8` 跳到下一个问题。它的按钮让焦点留在编辑器中，因此修复后可以在修复文本之后继续输入。
 
 问题滚出编辑器的可见区域时，弹出层保持打开但隐藏，点击会落到其下方的文本。问题滚回后，它会再次显示。如果文档内部的滚动区域（例如很宽的表格或代码块）把问题滚出视野，弹出层仍保持显示。复制的 `useVisibleAnchor` hook 通过 `useEditableClip` 实现这一点。
 
@@ -216,10 +214,11 @@ export function useLintFindingAt() {
 
 | 按键 | 行为 |
 | --- | --- |
-| `F8` | 选中下一个问题，到末尾后回到第一个。 |
-| `Shift+F8` | 选中上一个问题，到开头后回到最后一个。 |
+| `F8` | 选中下一个问题范围，到末尾后回到第一个。 |
+| `Shift+F8` | 选中上一个问题范围，到开头后回到最后一个。 |
+| `Escape` | 光标停留在当前问题内时关闭 `LintPopover`。 |
 
-问题重叠时，`F8` 和弹出层只会到达第一个。
+问题在不同范围上重叠时，`F8` 会依次选中每个不同范围，`LintPopover` 会同时显示覆盖光标的所有问题。
 
 ## 手动使用
 
@@ -243,7 +242,8 @@ if (first) lint.update.fix(first.id);
 ```
 
 在 React 中用 `toReactPlugin` 提升插件，并通过 `decorate.attributes` 设置装饰样式。
-每个装饰都带有 `data-lint-id`、`data-lint-rule` 和 `data-lint-severity`：
+重叠问题会在每个文本叶节点上展平为互不重叠的片段，带有最高严重程度问题的
+`data-lint-rule` 和 `data-lint-severity`：
 
 ```tsx
 import { BaseLintPlugin } from 'platejs/lint';
@@ -278,7 +278,7 @@ const LintPlugin = toReactPlugin(BaseLintPlugin).configure({
 </APIOptions>
 </API>
 
-store 还包含 `version` 和 `error`。问题列表每次变化时 `version` 都会递增，`error` 保存最近一次规则失败。
+store 还包含 `version` 和 `error`。问题列表每次变化时 `version` 都会递增，`error` 保存最近一次非过期规则失败。
 
 ## API 参考
 
@@ -296,15 +296,47 @@ store 还包含 `version` 和 `error`。问题列表每次变化时 `version` �
 
 <API name="at">
 <APIReturns>
-  <APIItem name="return" type="LintFinding | null">
-    选区焦点处的问题，只读取其所在的块。
+  <APIItem name="return" type="readonly LintFinding[]">
+    选区焦点处的问题列表，按严重程度降序排列（`error`、`warning`、`info`），只读取焦点所在的块，并在结果未变化时保持引用稳定。
+  </APIItem>
+</APIReturns>
+</API>
+
+### `api.range`
+
+<API name="range">
+<APIParameters>
+  <APIItem name="id" type="string">
+    问题的 id。
+  </APIItem>
+</APIParameters>
+<APIReturns>
+  <APIItem name="return" type="Range | null">
+    该问题在当前文档中的实时选区；已过期时返回 `null`。
+  </APIItem>
+</APIReturns>
+</API>
+
+### `api.dismiss`
+
+在当前编辑器会话中忽略指定问题，不修改文档内容。忽略状态在同一块内的无关编辑后保持有效，在编辑被忽略文本或调用 `api.run()`、`api.clear()` 后重置。
+
+<API name="dismiss">
+<APIParameters>
+  <APIItem name="id" type="string">
+    问题的 id。
+  </APIItem>
+</APIParameters>
+<APIReturns>
+  <APIItem name="return" type="boolean">
+    问题是否有效并已被忽略。
   </APIItem>
 </APIReturns>
 </API>
 
 ### `api.run`
 
-重新检查整个文档并重绘。
+重新检查整个文档、清除会话忽略记录并重绘。
 
 <API name="run">
 <APIParameters>
@@ -316,7 +348,7 @@ store 还包含 `version` 和 `error`。问题列表每次变化时 `version` �
 
 ### `api.clear`
 
-停止检查，丢弃所有问题并中止服务端请求，直到下一次 `run`。
+停止检查，丢弃所有问题与忽略记录，并中止服务端请求，直到下一次 `run`。
 
 ### `update.fix`
 
@@ -333,7 +365,7 @@ store 还包含 `version` 和 `error`。问题列表每次变化时 `version` �
 </APIParameters>
 <APIReturns>
   <APIItem name="return" type="boolean">
-    是否应用了修复。问题或修复不存在时为 `false`。
+    是否应用了修复。问题或修复不存在、修复前块已改动，或目标处于锁定、只读区域时返回 `false`。在只读编辑器视图上调用会抛出 `EditorReadOnlyError`。
   </APIItem>
 </APIReturns>
 </API>
@@ -358,7 +390,7 @@ store 还包含 `version` 和 `error`。问题列表每次变化时 `version` �
 <API name="move">
 <APIParameters>
   <APIItem name="delta" type="-1 | 1">
-    从选区出发选中上一个或下一个问题，首尾循环。
+    从选区出发选中上一个或下一个不同问题范围，首尾循环。
   </APIItem>
 </APIParameters>
 <APIReturns>
@@ -366,6 +398,19 @@ store 还包含 `version` 和 `error`。问题列表每次变化时 `version` �
     是否选中了问题。
   </APIItem>
 </APIReturns>
+</API>
+
+### `LintFix`
+
+<API name="LintFix">
+<APIAttributes>
+  <APIItem name="text" type="string">
+    执行修复时写入的替换文本。
+  </APIItem>
+  <APIItem name="label" type="string" optional>
+    供复制或自定义界面使用的可选按钮标签。
+  </APIItem>
+</APIAttributes>
 </API>
 
 ### `LintRule`
@@ -379,8 +424,7 @@ store 还包含 `version` 和 `error`。问题列表每次变化时 `version` �
     该规则问题的严重程度。
   </APIItem>
   <APIItem name="check" type="(text: string, context: { block: Element; editor: Editor; signal: AbortSignal }) => Iterable<LintMatch> | PromiseLike<Iterable<LintMatch>>">
-    检查一个块的内容文本。每个 `LintMatch` 为 `{ start, end, message, fixes? }`，
-    偏移量是 `text` 中的 UTF-16 索引。
+    检查一个块的内容文本（行内空节点表示为 `U+FFFC`）。每个 `LintMatch` 为 `{ start, end, message, fixes? }`，偏移量是 `text` 中的 UTF-16 索引，支持 `string | LintFix` 形式的修复项。
   </APIItem>
 </APIAttributes>
 </API>

@@ -34,23 +34,35 @@ const TERMS = [
 // A stand-in for a server check: it runs in this page and answers after
 // SERVER_DELAY milliseconds.
 const reviewTerminology = (text: string, signal: AbortSignal) =>
-  new Promise<Array<{ end: number; fix: string; start: number }>>((resolve) => {
-    const timer = setTimeout(() => {
-      resolve(
-        TERMS.flatMap(({ fix, pattern }) =>
-          Array.from(text.matchAll(pattern), (match) => ({
-            end: match.index + match[0].length,
-            fix,
-            start: match.index,
-          }))
-        )
-      );
-    }, SERVER_DELAY);
+  new Promise<Array<{ end: number; fix: string; start: number }>>(
+    (resolve, reject) => {
+      if (signal.aborted) {
+        reject(new DOMException('Aborted', 'AbortError'));
+        return;
+      }
 
-    signal.addEventListener('abort', () => clearTimeout(timer), {
-      once: true,
-    });
-  });
+      const timer = setTimeout(() => {
+        resolve(
+          TERMS.flatMap(({ fix, pattern }) =>
+            Array.from(text.matchAll(pattern), (match) => ({
+              end: match.index + match[0].length,
+              fix,
+              start: match.index,
+            }))
+          )
+        );
+      }, SERVER_DELAY);
+
+      signal.addEventListener(
+        'abort',
+        () => {
+          clearTimeout(timer);
+          reject(new DOMException('Aborted', 'AbortError'));
+        },
+        { once: true }
+      );
+    }
+  );
 
 const terminology: LintRule = {
   id: 'server/terminology',

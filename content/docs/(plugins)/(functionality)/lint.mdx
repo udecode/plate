@@ -1,6 +1,6 @@
 ---
 title: Linting
-description: Check text blocks with your own rules, underline findings by severity, and fix them from a popover or a list.
+description: Check text blocks with your own rules, underline findings by severity, and fix or dismiss them from a popover or a list.
 docs:
   - route: /docs/components/lint
     title: Lint Component
@@ -15,12 +15,13 @@ docs:
 ## Features
 
 - Checks only the text blocks a commit changed, and calls each rule once per changed block.
-- Reads a block's text through inline elements and leaves out non-content text, such as struck suggestions.
-- Paints findings as decorations, so nothing is written into the document or its history.
+- Reads a block's text through inline elements, marks each inline void with `U+FFFC`, and skips non-content text such as struck suggestions.
+- Paints flattened decorations by highest severity (`error`, `warning`, `info`), writing nothing into the document or its history.
 - Lists findings in document order, and rebuilds the list only after findings change or blocks move.
-- Applies a fix as its own undo step, and refuses a finding whose text has changed.
+- Applies a fix as its own undo step, and refuses a finding whose text changed or targets a locked or read-only range.
+- Dismisses false positives for the current session without modifying the document.
 - Keeps a server reply only while its block matches the one it sent, marks and properties included.
-- Moves between findings with `F8` and `Shift+F8` in the kit.
+- Moves between findings with `F8` and `Shift+F8`, and closes the caret popover with `Escape`.
 
 </PackageInfo>
 
@@ -53,7 +54,7 @@ const editor = createEditor({
 
 `LintKit` configures `BaseLintPlugin` with two example rules, `fillerWords` and
 `commaSpacing`, underline classes per severity, the `F8` and `Shift+F8` keys and
-`LintPopover`. The same file exports `useLintFindings` and `useLintFindingAt`
+`LintPopover`. The same file exports `useLintFindings` and `useLintFindingsAt`
 for your own lint UI.
 
 <ComponentSource name="lint" />
@@ -62,7 +63,10 @@ for your own lint UI.
 
 A rule checks one text block. `check` receives the block's content text and
 returns matches with UTF-16 offsets into that text, a message and optional
-fixes. It also receives the block and the editor, so a rule can skip code:
+fixes. Each inline void (such as a mention or inline equation) appears as
+`U+FFFC` (`\uFFFC`) in `text`, and any match that spans an inline void is
+dropped so fixes cannot delete void elements. `check` also receives the block
+and the editor, so a rule can skip code:
 
 ```ts
 import { BaseCodeBlockPlugin, type Editor, type Element } from 'platejs';
@@ -89,10 +93,13 @@ export const commaSpacing: LintRule = {
 };
 ```
 
-`severity` is `'error'`, `'warning'` or `'info'`. The plugin drops a match whose
-offsets are not integers inside the text, or that selects nothing. When a rule
-throws, the block keeps the findings of its other rules and the store's `error`
-holds the failure.
+`severity` is `'error'`, `'warning'` or `'info'`. Each entry in `fixes` is
+either a replacement string or a `LintFix` object `{ label?, text }` when the
+button label differs from the replacement text (for example
+`{ label: 'Remove', text: '' }`). The plugin drops a match whose offsets are not
+integers inside the text, that selects nothing, or that crosses an inline void.
+When a rule throws, the block keeps the findings of its other rules and the
+store's `error` holds the failure.
 
 Set the rules through `initialState`, or pass new rules to `api.run`:
 
@@ -123,12 +130,13 @@ const terminology: LintRule = {
 
 The plugin keeps a reply only while the block matches the one it sent,
 including its type, marks and inline elements. When the block changes before
-the reply arrives, the plugin drops the
-reply and sends the latest block, even when the old request failed. Typing in a block hides that block's server findings until the reply for
-its new text arrives. Each block and rule has at most one request in flight, and
-each rule at most four. The rest wait, and a block whose text changed since its
-last request goes ahead of blocks not checked yet. `clear`, `run` and
-removing the block abort the request through `signal`. A rejected request sets
+the reply arrives, the plugin drops the reply, ignores stale errors from the
+dropped request, and sends the latest block. Typing in a block hides that
+block's server findings until the reply for its new text arrives. Each block and
+rule has at most one request in flight, and each rule at most four. The rest
+wait, and a block whose text changed since its last request goes ahead of blocks
+not checked yet. `clear`, `run`, removing the block, and destroying the editor
+abort in-flight requests through `signal`. A non-stale rejected request sets
 the store's `error`.
 
 ## Findings list
@@ -153,7 +161,8 @@ export function useLintFindings() {
 ```
 
 A finding holds its `id`, `ruleId`, `severity`, `message`, matched `text` and
-`fixes`, with no offsets. Pass its `id` to `select` or `fix`:
+normalized `fixes` (`readonly LintFix[]`), with no offsets. Pass its `id` to
+`select`, `fix`, `dismiss` or `range`:
 
 ```tsx
 function LintList() {
@@ -172,6 +181,9 @@ function LintList() {
               Fix
             </button>
           )}
+          <button onClick={() => lint.api.dismiss(finding.id)} type="button">
+            Dismiss
+          </button>
         </li>
       ))}
     </ol>
@@ -181,8 +193,10 @@ function LintList() {
 
 Ids survive an edit in the same block that leaves its findings unchanged, such
 as typing before a finding. Any other change to the block's findings, from an
-edit or a server reply, gives all of them new ids, and `fix` and `select` return
-`false` for an old one.
+edit, a dismissal or a server reply, gives all of them new ids, and `fix` and
+`select` return `false` for an old one. Dismissed findings stay hidden across
+unrelated edits in the same block and reset when you edit the dismissed text or
+call `api.run()` or `api.clear()`.
 
 ## Collaboration and suggestions
 
@@ -193,12 +207,13 @@ and the inserted fix counts as content.
 
 ## Caret popover
 
-`useLintFindingAt` returns the finding under the selection focus. It reads again
-after store changes and commits, so a server reply that lands under a still
-caret opens `LintPopover`:
+`useLintFindingsAt` returns all findings under the selection focus, ordered by
+severity descending (`error`, `warning`, `info`). It reads again after store
+changes and commits, so a server reply that lands under a still caret opens
+`LintPopover`:
 
 ```tsx
-export function useLintFindingAt() {
+export function useLintFindingsAt() {
   const editor = useEditor();
   const lint = editor.plugin(BaseLintPlugin);
   const subscribe = React.useCallback(
@@ -218,10 +233,12 @@ export function useLintFindingAt() {
 }
 ```
 
-`LintPopover` opens while the editor is focused and editable. It shows the
-message, the rule id, one button per fix and **Fix and next**, which applies the
-first fix and selects the next finding. Its buttons keep focus in the editor,
-so typing continues after the fixed text.
+`LintPopover` opens while the editor is focused and editable, anchored to the
+primary finding's live range from `api.range(id)`. It lists every overlapping
+finding at the caret with its message, rule id, fix buttons, **Fix and next**
+and **Dismiss**. Pressing `Escape` closes the popover until the caret leaves the
+finding or you navigate to another finding with `F8`. Its buttons keep focus in
+the editor, so typing continues after the fixed text.
 
 While the finding is scrolled out of the editor's visible part, the popover
 stays open but hidden, and clicks reach the text under it. It shows again once
@@ -233,10 +250,12 @@ The copied `useVisibleAnchor` hook does this with `useEditableClip`.
 
 | Key | Behavior |
 | --- | --- |
-| `F8` | Select the next finding, wrapping to the first. |
-| `Shift+F8` | Select the previous finding, wrapping to the last. |
+| `F8` | Select the next finding span, wrapping to the first. |
+| `Shift+F8` | Select the previous finding span, wrapping to the last. |
+| `Escape` | Close `LintPopover` while the caret stays on the current finding. |
 
-When findings overlap, `F8` and the popover reach the first one.
+When findings overlap on different spans, `F8` steps through each distinct span
+and `LintPopover` displays every finding covering the caret.
 
 ## Manual Usage
 
@@ -260,8 +279,9 @@ if (first) lint.update.fix(first.id);
 ```
 
 In React, lift it with `toReactPlugin` and style its decorations through
-`decorate.attributes`. Each decoration carries `data-lint-id`, `data-lint-rule`
-and `data-lint-severity`:
+`decorate.attributes`. Overlapping findings flatten into disjoint spans per leaf
+carrying `data-lint-rule` and `data-lint-severity` for the highest-severity
+finding:
 
 ```tsx
 import { BaseLintPlugin } from 'platejs/lint';
@@ -298,7 +318,7 @@ inside blocks.
 </API>
 
 The store also holds `version`, which moves whenever the findings list changes,
-and `error`, the last rule failure.
+and `error`, the last non-stale rule failure.
 
 ## API Reference
 
@@ -317,15 +337,51 @@ and `error`, the last rule failure.
 
 <API name="at">
 <APIReturns>
-  <APIItem name="return" type="LintFinding | null">
-    The finding under the selection focus, read from its block alone.
+  <APIItem name="return" type="readonly LintFinding[]">
+    Findings under the selection focus, ordered by severity descending
+    (`error`, `warning`, `info`), read from the focus block alone and
+    reference-stable while unchanged.
+  </APIItem>
+</APIReturns>
+</API>
+
+### `api.range`
+
+<API name="range">
+<APIParameters>
+  <APIItem name="id" type="string">
+    The finding's id.
+  </APIItem>
+</APIParameters>
+<APIReturns>
+  <APIItem name="return" type="Range | null">
+    The live document range for the finding, or `null` when stale.
+  </APIItem>
+</APIReturns>
+</API>
+
+### `api.dismiss`
+
+Dismiss a finding for this editor session without mutating the document.
+Dismissals survive unrelated edits in the same block and reset when the
+dismissed text is edited or on `api.run()` and `api.clear()`.
+
+<API name="dismiss">
+<APIParameters>
+  <APIItem name="id" type="string">
+    The finding's id.
+  </APIItem>
+</APIParameters>
+<APIReturns>
+  <APIItem name="return" type="boolean">
+    Whether the finding was active and dismissed.
   </APIItem>
 </APIReturns>
 </API>
 
 ### `api.run`
 
-Lint the whole document again and repaint.
+Lint the whole document again, clear session dismissals, and repaint.
 
 <API name="run">
 <APIParameters>
@@ -337,8 +393,8 @@ Lint the whole document again and repaint.
 
 ### `api.clear`
 
-Stop linting, drop every finding and abort server requests until the next
-`run`.
+Stop linting, drop every finding and dismissal, and abort server requests until
+the next `run`.
 
 ### `update.fix`
 
@@ -355,7 +411,10 @@ Replace a finding's text with one of its fixes, as its own undo step.
 </APIParameters>
 <APIReturns>
   <APIItem name="return" type="boolean">
-    Whether the fix was applied. `false` when the finding or the fix is gone.
+    Whether the fix was applied. Returns `false` when the finding or fix is
+    gone, the block changed before the fix ran, or the target range is locked
+    or read-only. Calling through a read-only editor view throws
+    `EditorReadOnlyError`.
   </APIItem>
 </APIReturns>
 </API>
@@ -380,7 +439,8 @@ Replace a finding's text with one of its fixes, as its own undo step.
 <API name="move">
 <APIParameters>
   <APIItem name="delta" type="-1 | 1">
-    Select the previous or next finding from the selection, wrapping.
+    Select the previous or next distinct finding span from the selection,
+    wrapping.
   </APIItem>
 </APIParameters>
 <APIReturns>
@@ -388,6 +448,19 @@ Replace a finding's text with one of its fixes, as its own undo step.
     Whether a finding was selected.
   </APIItem>
 </APIReturns>
+</API>
+
+### `LintFix`
+
+<API name="LintFix">
+<APIAttributes>
+  <APIItem name="text" type="string">
+    The replacement text written when the fix runs.
+  </APIItem>
+  <APIItem name="label" type="string" optional>
+    Optional button label for copied or custom UI.
+  </APIItem>
+</APIAttributes>
 </API>
 
 ### `LintRule`
@@ -401,8 +474,9 @@ Replace a finding's text with one of its fixes, as its own undo step.
     The severity of the rule's findings.
   </APIItem>
   <APIItem name="check" type="(text: string, context: { block: Element; editor: Editor; signal: AbortSignal }) => Iterable<LintMatch> | PromiseLike<Iterable<LintMatch>>">
-    Checks one block's content text. Each `LintMatch` is
-    `{ start, end, message, fixes? }`, with UTF-16 offsets into `text`.
+    Checks one block's content text (with `U+FFFC` at each inline void). Each
+    `LintMatch` is `{ start, end, message, fixes? }`, with UTF-16 offsets into
+    `text` and optional `string | LintFix` fixes.
   </APIItem>
 </APIAttributes>
 </API>

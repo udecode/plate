@@ -78,6 +78,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-11-30-lint-popover-dismiss-overlaps",
+      "href": "/registry/changelog/2026-11-30-lint-popover-dismiss-overlaps.json",
+      "status": "draft",
+      "kind": "behavior",
+      "summary": "Add popover dismiss, Escape close, range anchoring, and overlapping finding support to lint",
+      "change": {
+        "type": "source",
+        "date": "2026-11-30",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["lint", "lint-demo"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-11-30-media-embeds-url-dialog-alt-text",
       "href": "/registry/changelog/2026-11-30-media-embeds-url-dialog-alt-text.json",
       "status": "draft",

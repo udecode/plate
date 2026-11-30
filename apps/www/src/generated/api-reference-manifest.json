@@ -14743,18 +14743,29 @@
           "kind": "const",
           "name": "BaseLintPlugin",
           "runtime": true,
-          "signature": "BaseLintPlugin: BasePlugin<Readonly<{\n  readonly initialState: {\n    readonly rules: readonly {\n      readonly id: string;\n      readonly severity: LintFinding['severity'];\n      readonly check: (text: string, context: Readonly<{\n        block: Element$1;\n        editor: Editor;\n        signal: AbortSignal;\n      }>) => Iterable<LintMatch> | PromiseLike<Iterable<LintMatch>>;\n    }[];\n    readonly active: boolean;\n    readonly version: number;\n    readonly error: Error | null;\n  };\n  readonly name: \"lint\";\n  readonly decorate: true;\n  readonly activate: true;\n  readonly api: {\n    /** Findings in document order, the same array until `version` moves. */\n    readonly findings: () => readonly LintFinding[];\n    /** The finding under the selection focus, or null. */\n    readonly at: () => LintFinding | null;\n    /** Lint the whole document again; `rules` replaces the current rules. */\n    readonly run: (rules?: readonly LintRule[]) => void;\n    /** Stop linting and drop every finding until the next `run`. */\n    readonly clear: () => void;\n  };\n  readonly on: true;\n  readonly update: {\n    /**\n     * Replace a finding's text with one of its fixes as its own undo step.\n     * Writes nothing and returns false when the finding is gone or has no fix\n     * at `index`.\n     */\n    readonly fix: TxDeclaredMethod<(id: string, index?: number) => boolean>;\n    /** Select a finding's text. */\n    readonly select: TxDeclaredMethod<(id: string) => boolean>;\n    /** Select the next or previous finding from the selection, wrapping. */\n    readonly move: TxDeclaredMethod<(delta: -1 | 1) => boolean>;\n  };\n}>> & Readonly<Record<never, never>>",
+          "signature": "BaseLintPlugin: BasePlugin<Readonly<{\n  readonly initialState: {\n    readonly rules: readonly {\n      readonly id: string;\n      readonly severity: LintFinding['severity'];\n      readonly check: (text: string, context: Readonly<{\n        block: Element$1;\n        editor: Editor;\n        signal: AbortSignal;\n      }>) => Iterable<LintMatch> | PromiseLike<Iterable<LintMatch>>;\n    }[];\n    readonly active: boolean;\n    readonly version: number;\n    readonly error: Error | null;\n  };\n  readonly name: \"lint\";\n  readonly decorate: true;\n  readonly activate: true;\n  readonly api: {\n    /** Findings in document order, the same array until `version` moves. */\n    readonly findings: () => readonly LintFinding[];\n    /**\n     * Findings under the selection focus, ordered by severity descending\n     * (`error`, `warning`, `info`), then offset and rule order. Returns a\n     * reference-stable array for `useSyncExternalStore`.\n     */\n    readonly at: () => readonly LintFinding[];\n    /** Resolve a live finding's current document range, or null if stale. */\n    readonly range: (id: string) => Range | null;\n    /**\n     * Dismiss a finding for this editor session without writing to the\n     * document. Survives unrelated edits in the same block and resets on\n     * `run`, `clear`, block removal, or editing the dismissed text.\n     */\n    readonly dismiss: (id: string) => boolean;\n    /** Lint the whole document again; `rules` replaces the current rules. */\n    readonly run: (rules?: readonly LintRule[]) => void;\n    /** Stop linting and drop every finding until the next `run`. */\n    readonly clear: () => void;\n  };\n  readonly on: true;\n  readonly update: {\n    /**\n     * Replace a finding's text with one of its fixes as its own undo step.\n     * Writes nothing and returns false when the finding is gone, has no fix\n     * at `index`, or targets a locked or read-only range. Calling through a\n     * read-only editor view throws `EditorReadOnlyError`.\n     */\n    readonly fix: TxDeclaredMethod<(id: string, index?: number) => boolean>;\n    /** Select a finding's text. */\n    readonly select: TxDeclaredMethod<(id: string) => boolean>;\n    /** Select the next or previous finding span from the selection, wrapping. */\n    readonly move: TxDeclaredMethod<(delta: -1 | 1) => boolean>;\n  };\n}>> & Readonly<Record<never, never>>",
           "source": null,
           "typeParameters": []
         },
         "platejs/lint:LintFinding": {
           "aliases": [],
-          "documentation": "",
+          "documentation": "A live diagnostic produced for one text block, with no stored offsets.",
           "entrypoint": "platejs/lint",
           "kind": "type",
           "name": "LintFinding",
           "runtime": false,
-          "signature": "type LintFinding = Readonly<{\n  id: string;\n  ruleId: string;\n  severity: 'error' | 'info' | 'warning';\n  message: string;\n  /** The content text the rule matched. */\n  text: string;\n  fixes: readonly string[];\n}>;",
+          "signature": "type LintFinding = Readonly<{\n  id: string;\n  ruleId: string;\n  severity: 'error' | 'info' | 'warning';\n  message: string;\n  /** The content text the rule matched. */\n  text: string;\n  fixes: readonly LintFix[];\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/lint:LintFix": {
+          "aliases": [],
+          "documentation": "A replacement option on a finding, with an optional UI button label.",
+          "entrypoint": "platejs/lint",
+          "kind": "type",
+          "name": "LintFix",
+          "runtime": false,
+          "signature": "type LintFix = Readonly<{\n  label?: string;\n  text: string;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -14765,13 +14776,13 @@
           "kind": "type",
           "name": "LintMatch",
           "runtime": false,
-          "signature": "type LintMatch = Readonly<{\n  start: number;\n  end: number;\n  message: string;\n  fixes?: readonly string[];\n}>;",
+          "signature": "type LintMatch = Readonly<{\n  start: number;\n  end: number;\n  message: string;\n  fixes?: ReadonlyArray<string | LintFix>;\n}>;",
           "source": null,
           "typeParameters": []
         },
         "platejs/lint:LintPluginState": {
           "aliases": [],
-          "documentation": "",
+          "documentation": "Public reactive state for `BaseLintPlugin`. Findings stay private behind `api`.",
           "entrypoint": "platejs/lint",
           "kind": "type",
           "name": "LintPluginState",
@@ -14782,12 +14793,12 @@
         },
         "platejs/lint:LintRule": {
           "aliases": [],
-          "documentation": "",
+          "documentation": "A sync or async content check that runs on one text block at a time.",
           "entrypoint": "platejs/lint",
           "kind": "type",
           "name": "LintRule",
           "runtime": false,
-          "signature": "type LintRule = Readonly<{\n  id: string;\n  severity: LintFinding['severity'];\n  /**\n   * Check one text block's content text: its text joined through inline\n   * elements, without non-content text such as struck suggestions. Offsets are\n   * UTF-16 indexes into `text`. Return a promise for a server check; the plugin\n   * keeps its result only while the block matches the one it checked, marks\n   * and properties included, and aborts `signal` when the block leaves the\n   * document or `run`, `clear` or a document replace restarts linting.\n   * `editor` is for reading plugin configuration, such as a plugin's schema\n   * type; a rule never updates it.\n   */\n  check: (text: string, context: Readonly<{\n    block: Element$1;\n    editor: Editor;\n    signal: AbortSignal;\n  }>) => Iterable<LintMatch> | PromiseLike<Iterable<LintMatch>>;\n}>;",
+          "signature": "type LintRule = Readonly<{\n  id: string;\n  severity: LintFinding['severity'];\n  /**\n   * Check one text block's content text: its text joined through inline\n   * elements, with U+FFFC (`\\uFFFC`) at each inline void and without\n   * non-content text such as struck suggestions. Offsets are UTF-16 indexes\n   * into `text`; matches spanning an inline void are dropped. Return a promise\n   * for a server check; the plugin keeps its result only while the block\n   * matches the one it checked, marks and properties included, and aborts\n   * `signal` when the block leaves the document, the editor releases the\n   * plugin, or `run`, `clear` or a document replace restarts linting. `signal`\n   * may already be aborted when probing an unmounted editor or an uncommitted\n   * draft, so async rules should pass `signal` to `fetch` or check\n   * `signal.aborted` before starting side effects. `editor` is for reading\n   * plugin configuration, such as a plugin's schema type; a rule never updates\n   * it.\n   */\n  check: (text: string, context: Readonly<{\n    block: Element$1;\n    editor: Editor;\n    signal: AbortSignal;\n  }>) => Iterable<LintMatch> | PromiseLike<Iterable<LintMatch>>;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -28649,7 +28660,7 @@
         },
         "platejs/sync:webSocketTransport": {
           "aliases": [],
-          "documentation": "Connects a sync client over a browser or standard WebSocket using the\n`editor-sync.1` subprotocol with the auth token carried as the second\nsubprotocol.",
+          "documentation": "Connects a sync client over a browser or standard WebSocket using the\n`editor-sync.1` subprotocol, delivering auth tokens inside protocol v2\n`hello` and `reauth` frames.",
           "entrypoint": "platejs/sync",
           "kind": "const",
           "name": "webSocketTransport",
@@ -28888,7 +28899,7 @@
           "kind": "const",
           "name": "loopbackTransport",
           "runtime": true,
-          "signature": "loopbackTransport: (server: Readonly<{\n  connect: SyncConnect;\n}>, request: SyncRequest, clock?: Clock) => SyncTransport",
+          "signature": "loopbackTransport: (server: Readonly<{\n  connect: SyncConnect;\n}>, request: Readonly<{\n  room: string;\n  token: string | (() => Promise<string> | string);\n}>, clock?: Clock) => SyncTransport",
           "source": null,
           "typeParameters": []
         },
@@ -28905,7 +28916,7 @@
         },
         "platejs/sync/server:parseSyncUpgradeProtocol": {
           "aliases": [],
-          "documentation": "Validates the `Sec-WebSocket-Protocol: editor-sync.1, <token>` header from an\nHTTP Upgrade request (Fetch `Request`, Node `IncomingMessage`, or raw header\nstring) and extracts the auth token.",
+          "documentation": "Validates the `Sec-WebSocket-Protocol` header from an HTTP Upgrade request\n(Fetch `Request`, Node `IncomingMessage`, or raw header string) and selects\n`editor-sync.1` when offered. Any legacy second subprotocol token is ignored\nso v1 clients upgrade and receive a `refused: protocol` frame.",
           "entrypoint": "platejs/sync/server",
           "kind": "const",
           "name": "parseSyncUpgradeProtocol",
@@ -29009,7 +29020,7 @@
           "kind": "type",
           "name": "SyncConnect",
           "runtime": false,
-          "signature": "type SyncConnect = (host: Readonly<{\n  close: (code?: number, reason?: string) => void;\n  onSnapshot?: (snapshot: SyncConnectionSnapshot) => void;\n  send: (data: string) => void;\n}>, request: SyncRequest, restored?: SyncConnectionSnapshot) => SyncConnection;",
+          "signature": "type SyncConnect = (host: Readonly<{\n  close: (code?: number, reason?: string) => void;\n  onSnapshot?: (snapshot: SyncConnectionSnapshot) => void;\n  send: (data: string) => void;\n}>, request: SyncConnectRequest, restored?: SyncConnectionSnapshot) => SyncConnection;",
           "source": null,
           "typeParameters": []
         },
@@ -29032,6 +29043,17 @@
           "name": "SyncConnectionSnapshot",
           "runtime": false,
           "signature": "type SyncConnectionSnapshot = Readonly<{\n  kind: 'closed';\n}> | Readonly<{\n  kind: 'pending';\n  peer: string;\n  since: number;\n}> | Readonly<{\n  epoch: string;\n  grant: SyncGrant;\n  kind: 'joined';\n  peer: string;\n  presence: SyncPresencePeerState | null;\n  refused: number;\n  schema: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/sync/server:SyncConnectRequest": {
+          "aliases": [],
+          "documentation": "Host-supplied connection request. `token` is optional because protocol v2 sends it in `hello`.",
+          "entrypoint": "platejs/sync/server",
+          "kind": "type",
+          "name": "SyncConnectRequest",
+          "runtime": false,
+          "signature": "type SyncConnectRequest = Readonly<{\n  room: string;\n  token?: string;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -29059,7 +29081,7 @@
         },
         "platejs/sync/server:SyncRequest": {
           "aliases": [],
-          "documentation": "Room identifier and auth token presented by a connecting client.",
+          "documentation": "Room identifier and strict auth token passed to `authorize(request)`.",
           "entrypoint": "platejs/sync/server",
           "kind": "type",
           "name": "SyncRequest",
@@ -29075,7 +29097,7 @@
           "kind": "type",
           "name": "SyncServer",
           "runtime": false,
-          "signature": "type SyncServer<TEditor extends AnyEditor = Editor> = Readonly<{\n  connect: SyncConnect;\n  disconnect: (name: string, match: SyncPeerMatch) => Promise<void>;\n  resetEpoch: (name: string) => Promise<StoredRoom>;\n  run: <T>(name: string, grant: SyncGrant, fn: (view: SyncServerEditorView<TEditor>) => T) => Promise<SyncServerRunResult<T>>;\n  update: (name: string, grant: SyncGrant, fn: (tx: SyncServerUpdateTransaction<TEditor>, view: SyncServerEditorView<TEditor>) => void) => Promise<SyncReceipt | null>;\n}>;",
+          "signature": "type SyncServer<TEditor extends AnyEditor = Editor> = Readonly<{\n  connect: SyncConnect;\n  disconnect: (name: string, match: SyncPeerMatch) => Promise<void>;\n  resetEpoch: (name: string) => Promise<StoredRoom>;\n  run: <T>(name: string, grant: SyncGrant, fn: (view: SyncServerEditorView<TEditor>) => T) => Promise<SyncServerRunResult<T>>;\n  update: (name: string, grant: SyncGrant, fn: (tx: SyncServerUpdateTransaction<TEditor>, view: SyncServerEditorView<TEditor>) => void) => Promise<SyncReceipt | null>;\n  updateGrant: (name: string, match: SyncPeerMatch, grant: SyncGrant) => Promise<void>;\n}>;",
           "source": null,
           "typeParameters": [
             "TEditor extends AnyEditor = Editor"
@@ -29157,12 +29179,12 @@
         },
         "platejs/sync/server:SyncUpgradeProtocol": {
           "aliases": [],
-          "documentation": "Validated protocol and auth token parsed from a sync WebSocket Upgrade request.",
+          "documentation": "Validated protocol negotiated from `Sec-WebSocket-Protocol: editor-sync.1`.",
           "entrypoint": "platejs/sync/server",
           "kind": "type",
           "name": "SyncUpgradeProtocol",
           "runtime": false,
-          "signature": "type SyncUpgradeProtocol = Readonly<{\n  protocol: typeof SYNC_WEBSOCKET_PROTOCOL;\n  token: string;\n}>;",
+          "signature": "type SyncUpgradeProtocol = Readonly<{\n  protocol: typeof SYNC_WEBSOCKET_PROTOCOL;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -29184,7 +29206,7 @@
           "kind": "const",
           "name": "webSocketHandler",
           "runtime": true,
-          "signature": "webSocketHandler: (server: Readonly<{\n  connect: SyncConnect;\n}>) => ((socket: SyncWebSocketLike, request: SyncRequest) => SyncConnection) & {\n  protocol: string;\n}",
+          "signature": "webSocketHandler: (server: Readonly<{\n  connect: SyncConnect;\n}>) => ((socket: SyncWebSocketLike, request: SyncConnectRequest) => SyncConnection) & {\n  protocol: string;\n}",
           "source": null,
           "typeParameters": []
         },

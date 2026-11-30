@@ -154,6 +154,16 @@
       "2026-01-20-add-docx-file-import-word-export-support",
       "2025-10-17-fix-react-decouple"
     ],
+    "lint": [
+      "2026-11-30-lint-popover-dismiss-overlaps",
+      "2026-11-27-dark-mode-editor-chrome",
+      "2026-11-19-popovers-hide-with-text",
+      "2026-10-13-lint"
+    ],
+    "lint-demo": [
+      "2026-11-30-lint-popover-dismiss-overlaps",
+      "2026-10-13-lint"
+    ],
     "media-url-dialog": ["2026-11-30-media-embeds-url-dialog-alt-text"],
     "media": [
       "2026-11-30-media-embeds-url-dialog-alt-text",
@@ -1568,11 +1578,6 @@
     "lock": ["2026-11-27-add-lock-kit"],
     "lock-static": ["2026-11-27-add-lock-kit"],
     "highlight-style": ["2026-11-27-dark-highlight-token"],
-    "lint": [
-      "2026-11-27-dark-mode-editor-chrome",
-      "2026-11-19-popovers-hide-with-text",
-      "2026-10-13-lint"
-    ],
     "diff-colors": ["2026-11-27-diff-and-cursor-colors"],
     "field-authoring-demo": ["2026-11-27-field-focused-demos"],
     "field-fill-demo": ["2026-11-27-field-focused-demos"],
@@ -2075,7 +2080,6 @@
       "2026-09-18-comment-discovery",
       "2026-09-13-suggestion-examples"
     ],
-    "lint-demo": ["2026-10-13-lint"],
     "editable-voids-demo": [
       "2026-10-11-fix-demo-values",
       "2026-08-12-canonical-node-props"

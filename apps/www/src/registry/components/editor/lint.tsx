@@ -8,6 +8,7 @@ import {
   useEditor,
   useEditorFocused,
   useEditorReadOnly,
+  usePluginStore,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -48,7 +49,7 @@ export const fillerWords: LintRule = {
           start,
           end,
           message: `Cut the filler word "${match[0]}".`,
-          fixes: [''],
+          fixes: [{ label: 'Remove', text: '' }],
         };
       }
     );
@@ -80,8 +81,8 @@ export function useLintFindings() {
   );
 }
 
-/** The finding under the selection focus, or null. */
-export function useLintFindingAt() {
+/** Findings under the selection focus, ordered by severity descending. */
+export function useLintFindingsAt() {
   const editor = useEditor();
   const lint = editor.plugin(BaseLintPlugin);
   const subscribe = React.useCallback(
@@ -103,23 +104,114 @@ export function useLintFindingAt() {
 export function LintPopover({ editableRef }: EditableSiblingProps) {
   const editor = useEditor();
   const lint = editor.plugin(BaseLintPlugin);
-  const finding = useLintFindingAt();
+  const findings = useLintFindingsAt();
+  const version = usePluginStore(BaseLintPlugin, 'version');
   const focused = useEditorFocused();
   const readOnly = useEditorReadOnly();
-  const id = finding?.id;
+  const primary = findings[0];
+  const primaryId = primary?.id;
+  const [closed, setClosed] = React.useState<Readonly<{
+    id: string;
+    ruleId: string;
+  }> | null>(null);
+  const [layoutTick, setLayoutTick] = React.useState(0);
+
+  React.useEffect(() => {
+    if (!closed) return undefined;
+
+    const reconcileEdited = (current: ReturnType<typeof lint.api.at>) => {
+      if (current.length === 0) {
+        setClosed(null);
+        return;
+      }
+      if (current.some((finding) => finding.id === closed.id)) return;
+      if (lint.api.range(closed.id) === null) {
+        const sameRule = current.find(
+          (finding) => finding.ruleId === closed.ruleId
+        );
+
+        setClosed(
+          sameRule ? { id: sameRule.id, ruleId: sameRule.ruleId } : null
+        );
+        return;
+      }
+      setClosed(null);
+    };
+    const onStore = () => reconcileEdited(lint.api.at());
+    const onCommit = (
+      commit: Readonly<{
+        changed: Readonly<{ has: (kind: 'document') => boolean }>;
+      }>
+    ) => {
+      const current = lint.api.at();
+
+      if (current.length === 0) {
+        setClosed(null);
+        return;
+      }
+      if (commit.changed.has('document')) {
+        reconcileEdited(current);
+        return;
+      }
+      if (current[0].id !== closed.id) {
+        setClosed(null);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'F8') setClosed(null);
+    };
+    const onFocusOut = () => setClosed(null);
+    const editable = editableRef.current;
+    const offStore = lint.store.subscribe(onStore);
+    const offCommit = editor.subscribeCommit(onCommit);
+
+    editable?.addEventListener('keydown', onKeyDown);
+    editable?.addEventListener('focusout', onFocusOut);
+
+    return () => {
+      offStore();
+      offCommit();
+      editable?.removeEventListener('keydown', onKeyDown);
+      editable?.removeEventListener('focusout', onFocusOut);
+    };
+  }, [closed, editableRef, editor, lint]);
+
+  const isOpen =
+    primary !== undefined && focused && !readOnly && closed === null;
+
+  React.useEffect(() => {
+    if (!isOpen) return undefined;
+
+    return editor.subscribeCommit((commit) => {
+      if (commit.changed.has('document')) {
+        setLayoutTick((tick) => tick + 1);
+      }
+    });
+  }, [editor, isOpen]);
+
   const measure = React.useMemo(
     () =>
-      id === undefined
+      !isOpen || primaryId === undefined
         ? null
         : () => {
-            const painted = editableRef.current?.querySelectorAll(
-              `[data-lint-id="${CSS.escape(id)}"]`
-            );
-            const lines = Array.from(painted ?? [], (segment) =>
-              Array.from(segment.getClientRects())
-            ).flat();
+            void layoutTick;
+            void version;
+            const range = lint.api.range(primaryId);
+            const domRange = range && editor.api.dom.resolveDOMRange(range);
 
-            if (lines.length > 0) return lines;
+            if (domRange) {
+              const rects = Array.from(domRange.getClientRects()).filter(
+                (rect) => rect.width > 0 && rect.height > 0
+              );
+
+              if (rects.length > 0) return rects;
+
+              const bounding = domRange.getBoundingClientRect();
+
+              if (bounding.width > 0 && bounding.height > 0) {
+                return [bounding];
+              }
+            }
 
             const selection = editor.read.selection();
             const caretUntilPainted =
@@ -129,51 +221,77 @@ export function LintPopover({ editableRef }: EditableSiblingProps) {
               ? [caretUntilPainted.getBoundingClientRect()]
               : [];
           },
-    [editableRef, editor, id]
+    [editor, isOpen, layoutTick, lint, primaryId, version]
   );
   const { anchor, hidden } = useVisibleAnchor({ editableRef, measure });
 
-  if (!finding || !focused || readOnly) return null;
+  if (!isOpen || !primary) return null;
 
   return (
-    <FloatingPopover open>
+    <FloatingPopover
+      isInside={(target) => Boolean(editableRef.current?.contains(target))}
+      onOpenChange={() => undefined}
+      open
+    >
       <FloatingPopoverAnchor element={anchor} />
       <FloatingPopoverContent
         align="start"
         anchorHidden={hidden}
-        className="flex w-auto max-w-80 flex-col gap-2 p-3"
-        data-severity={finding.severity}
+        className="flex w-auto max-w-80 flex-col gap-2 divide-y p-3"
+        data-severity={primary.severity}
         data-slot="lint-popover"
+        onEscapeKeyDown={() =>
+          setClosed({ id: primary.id, ruleId: primary.ruleId })
+        }
         onFinalFocus={(event) => event.preventDefault()}
         onInitialFocus={(event) => event.preventDefault()}
         onMouseDown={(event) => event.preventDefault()}
         side="bottom"
       >
-        <p className="text-sm">{finding.message}</p>
-        <p className="text-xs text-muted-foreground">{finding.ruleId}</p>
-        {finding.fixes.length > 0 && (
-          <div className="flex flex-wrap gap-1">
-            {finding.fixes.map((fix, index) => (
+        {findings.map((finding, findingIndex) => (
+          <div
+            className={
+              findingIndex > 0
+                ? 'flex flex-col gap-2 pt-2'
+                : 'flex flex-col gap-2'
+            }
+            data-finding-severity={finding.severity}
+            key={finding.id}
+          >
+            <p className="text-sm">{finding.message}</p>
+            <p className="text-xs text-muted-foreground">{finding.ruleId}</p>
+            <div className="flex flex-wrap gap-1">
+              {finding.fixes.map((fix, index) => (
+                <Button
+                  key={`${finding.id}:${fix.label ?? ''}:${fix.text}:${index}`}
+                  onClick={() => lint.update.fix(finding.id, index)}
+                  size="sm"
+                  variant="secondary"
+                >
+                  {fix.label ?? (fix.text.trim() === '' ? 'Remove' : fix.text)}
+                </Button>
+              ))}
+              {finding.fixes.length > 0 && (
+                <Button
+                  onClick={() => {
+                    if (lint.update.fix(finding.id)) lint.update.move(1);
+                  }}
+                  size="sm"
+                  variant="ghost"
+                >
+                  Fix and next
+                </Button>
+              )}
               <Button
-                key={fix}
-                onClick={() => lint.update.fix(finding.id, index)}
+                onClick={() => lint.api.dismiss(finding.id)}
                 size="sm"
-                variant="secondary"
+                variant="ghost"
               >
-                {fix.trim() === '' ? 'Remove' : fix}
+                Dismiss
               </Button>
-            ))}
-            <Button
-              onClick={() => {
-                if (lint.update.fix(finding.id)) lint.update.move(1);
-              }}
-              size="sm"
-              variant="ghost"
-            >
-              Fix and next
-            </Button>
+            </div>
           </div>
-        )}
+        ))}
       </FloatingPopoverContent>
     </FloatingPopover>
   );

@@ -1,0 +1,56 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-11-30-lint-popover-dismiss-overlaps",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-11-30-lint-popover-dismiss-overlaps.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-11-30",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Add popover dismiss, Escape close, range anchoring, and overlapping finding support to lint",
+  "targets": [
+    {
+      "name": "lint",
+      "files": ["apps/www/src/registry/components/editor/lint.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "lint-demo",
+      "files": [
+        "apps/www/src/registry/examples/lint-demo.tsx",
+        "apps/www/src/registry/examples/values/lint-value.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-11-30-lint-popover-dismiss-escape-close-4e4203e5",
+      "kind": "behavior",
+      "summary": "Add popover dismiss, Escape close, range anchoring, and overlapping finding support to lint",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["lint", "lint-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-11-30",
+          "entry": "2026-11-30-lint-popover-dismiss-overlaps",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
