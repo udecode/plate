@@ -18,6 +18,7 @@ export default defineDirectPackageConfig(
       'sync/index': 'src/sync/index.ts',
       'sync/server/index': 'src/sync/server/index.ts',
       'sync/cloudflare/index': 'src/sync/cloudflare/index.ts',
+      'sync/postgres/index': 'src/sync/postgres/index.ts',
       'sync/react/index': 'src/sync/react/index.ts',
       'testing/index': 'src/testing/index.ts',
     },
@@ -50,6 +51,10 @@ export default defineDirectPackageConfig(
       },
       {
         entry: 'dist/sync/cloudflare/index.js',
+        forbiddenPackages: ['diff-match-patch-ts', 'react', 'react-dom'],
+      },
+      {
+        entry: 'dist/sync/postgres/index.js',
         forbiddenPackages: ['diff-match-patch-ts', 'react', 'react-dom'],
       },
     ],

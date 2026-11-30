@@ -137,6 +137,9 @@
       "platejs/sync/cloudflare": [
         "../../packages/platejs/src/sync/cloudflare/index.ts"
       ],
+      "platejs/sync/postgres": [
+        "../../packages/platejs/src/sync/postgres/index.ts"
+      ],
       "platejs/sync/react": ["../../packages/platejs/src/sync/react/index.tsx"],
       "platejs/sync/server": [
         "../../packages/platejs/src/sync/server/index.ts"
@@ -178,6 +181,9 @@
       "plitejs/sync": ["../../packages/plitejs/src/sync/index.ts"],
       "plitejs/sync/cloudflare": [
         "../../packages/plitejs/src/sync/cloudflare/index.ts"
+      ],
+      "plitejs/sync/postgres": [
+        "../../packages/plitejs/src/sync/postgres/index.ts"
       ],
       "plitejs/sync/react": ["../../packages/plitejs/src/sync/react/index.ts"],
       "plitejs/sync/server": [

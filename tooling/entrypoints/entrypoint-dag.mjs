@@ -464,6 +464,9 @@ export const entrypointDags = {
       'sync/cloudflare': headless(
         directory('sync/cloudflare', [], ['plitejs/sync/cloudflare'])
       ),
+      'sync/postgres': headless(
+        directory('sync/postgres', [], ['plitejs/sync/postgres'])
+      ),
       'sync/react': client(
         directory(
           'sync/react',
@@ -526,6 +529,7 @@ export const entrypointDags = {
         'math/react',
         'sync',
         'sync/cloudflare',
+        'sync/postgres',
         'sync/react',
         'sync/server',
         'tabbable/react',
@@ -579,6 +583,9 @@ export const entrypointDags = {
       'sync/cloudflare': headless(
         directory('sync/cloudflare', ['root', 'sync-wire', 'sync/server'])
       ),
+      'sync/postgres': headless(
+        directory('sync/postgres', ['root', 'sync/server'])
+      ),
       'sync/react': client(
         directory('sync/react', ['root', 'react', 'sync'], [], {
           peerDependencies: ['react'],
@@ -604,6 +611,7 @@ export const entrypointDags = {
         'sync',
         'sync/server',
         'sync/cloudflare',
+        'sync/postgres',
         'sync/react',
       ],
       testing: ['hyperscript', 'testing'],

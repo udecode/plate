@@ -338,6 +338,11 @@
       "import": "./dist/sync/cloudflare/index.js",
       "default": "./dist/sync/cloudflare/index.js"
     },
+    "./sync/postgres": {
+      "types": "./dist/sync/postgres/index.d.ts",
+      "import": "./dist/sync/postgres/index.js",
+      "default": "./dist/sync/postgres/index.js"
+    },
     "./sync/react": {
       "types": "./dist/sync/react/index.d.ts",
       "import": "./dist/sync/react/index.js",
@@ -454,6 +459,7 @@
     "lint:partition:static": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs static",
     "lint:partition:sync": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs sync",
     "lint:partition:sync-cloudflare": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs sync-cloudflare",
+    "lint:partition:sync-postgres": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs sync-postgres",
     "lint:partition:sync-react": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs sync-react",
     "lint:partition:sync-server": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs sync-server",
     "lint:partition:tabbable-react": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs tabbable-react",

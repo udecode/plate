@@ -14,6 +14,7 @@
   "exclude": [
     "../src/sync/server/**/*",
     "../src/sync/cloudflare/**/*",
+    "../src/sync/postgres/**/*",
     "../src/sync/react/**/*",
     "../src/**/*.spec.*",
     "../src/**/*.test.*",

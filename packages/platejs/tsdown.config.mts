@@ -63,6 +63,7 @@ export const plateAdditionalEntries = [
   'src/sync/index.ts',
   'src/sync/server/index.ts',
   'src/sync/cloudflare/index.ts',
+  'src/sync/postgres/index.ts',
   'src/sync/react/index.tsx',
   'src/tabbable/react/index.ts',
   'src/testing/index.ts',
@@ -105,6 +106,10 @@ export default createPlatePackageConfig({
     },
     {
       entry: 'dist/sync/cloudflare/index.js',
+      forbiddenPackages: ['diff-match-patch-ts', 'react', 'react-dom'],
+    },
+    {
+      entry: 'dist/sync/postgres/index.js',
       forbiddenPackages: ['diff-match-patch-ts', 'react', 'react-dom'],
     },
   ],

@@ -23,6 +23,7 @@
     "../src/sync/**/*",
     "../src/sync/server/**/*",
     "../src/sync/cloudflare/**/*",
+    "../src/sync/postgres/**/*",
     "../src/sync/react/**/*"
   ],
   "references": [

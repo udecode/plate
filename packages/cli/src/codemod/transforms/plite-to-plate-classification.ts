@@ -9,6 +9,7 @@ export const PLITE_TO_PLATE_MODULE_MAP: Readonly<Record<string, string>> = {
   'plitejs/react/virtualized': 'platejs/react/virtualized',
   'plitejs/sync': 'platejs/sync',
   'plitejs/sync/cloudflare': 'platejs/sync/cloudflare',
+  'plitejs/sync/postgres': 'platejs/sync/postgres',
   'plitejs/sync/react': 'platejs/sync/react',
   'plitejs/sync/server': 'platejs/sync/server',
 };
