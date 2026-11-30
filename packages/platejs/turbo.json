@@ -3341,6 +3341,7 @@
         "source-hash:partition:authored",
         "source-hash:partition:comments",
         "source-hash:partition:core",
+        "source-hash:partition:ink",
         "source-hash:partition:markdown",
         "source-hash:partition:standard-list",
         "source-hash:partition:table"
@@ -3365,6 +3366,7 @@
         "source-hash:partition:ai",
         "source-hash:partition:authored",
         "source-hash:partition:core",
+        "source-hash:partition:ink-react",
         "source-hash:partition:markdown",
         "source-hash:partition:react-core",
         "source-hash:partition:table"
@@ -5071,6 +5073,7 @@
         "source-hash:partition:comments",
         "source-hash:partition:core",
         "source-hash:partition:field",
+        "source-hash:partition:ink",
         "source-hash:partition:lock",
         "source-hash:partition:markdown",
         "source-hash:partition:media",
@@ -5140,6 +5143,7 @@
         "source-hash:partition:authored",
         "source-hash:partition:core",
         "source-hash:partition:date",
+        "source-hash:partition:ink-react",
         "source-hash:partition:lock",
         "source-hash:partition:markdown",
         "source-hash:partition:math",

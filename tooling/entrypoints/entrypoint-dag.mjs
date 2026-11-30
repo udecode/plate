@@ -251,6 +251,7 @@ export const entrypointDags = {
             'authored',
             'comments',
             'core',
+            'ink',
             'markdown',
             'standard/list',
             'table',
@@ -264,7 +265,15 @@ export const entrypointDags = {
       'ai/react': client(
         directory(
           'ai/react',
-          ['ai', 'authored', 'core', 'markdown', 'react-core', 'table'],
+          [
+            'ai',
+            'authored',
+            'core',
+            'ink/react',
+            'markdown',
+            'react-core',
+            'table',
+          ],
           [],
           { peerDependencies: ['react'] }
         )

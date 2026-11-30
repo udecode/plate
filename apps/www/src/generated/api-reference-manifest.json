@@ -10057,7 +10057,7 @@
           "kind": "type",
           "name": "EditorAgent",
           "runtime": false,
-          "signature": "type EditorAgent = Readonly<{\n  authorId: string;\n  comments: boolean;\n  debug: boolean;\n  dispose: () => void;\n  editorId?: string;\n  execute: (name: string, input: Readonly<Record<string, unknown>>, options?: EditorAgentExecuteOptions) => Promise<EditorToolResult>;\n  prefix: string;\n  tools: readonly EditorToolDefinition[];\n}>;",
+          "signature": "type EditorAgent = Readonly<{\n  authorId: string;\n  comments: boolean;\n  debug: boolean;\n  dispose: () => void;\n  editorId?: string;\n  execute: (name: string, input: Readonly<Record<string, unknown>>, options?: EditorAgentExecuteOptions) => Promise<EditorToolResult>;\n  ink: boolean;\n  prefix: string;\n  tools: readonly EditorToolDefinition[];\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -10079,7 +10079,7 @@
           "kind": "type",
           "name": "EditorAgentOptions",
           "runtime": false,
-          "signature": "type EditorAgentOptions = Readonly<{\n  allow?: (call: EditorToolCall, ctx: Readonly<{\n    signal?: AbortSignal;\n  }>) => boolean | Promise<boolean>;\n  allowRemoteMediaUrl?: (url: string) => boolean;\n  authorId: string;\n  comments?: boolean;\n  debug?: boolean;\n  editorId?: string;\n  filter: EditorVisibilityFilter;\n  idempotencyStore?: EditorIdempotencyStore;\n  prefix?: string;\n}>;",
+          "signature": "type EditorAgentOptions = Readonly<{\n  allow?: (call: EditorToolCall, ctx: Readonly<{\n    signal?: AbortSignal;\n  }>) => boolean | Promise<boolean>;\n  allowRemoteMediaUrl?: (url: string) => boolean;\n  authorId: string;\n  comments?: boolean;\n  debug?: boolean;\n  editorId?: string;\n  filter: EditorVisibilityFilter;\n  idempotencyStore?: EditorIdempotencyStore;\n  ink?: boolean;\n  prefix?: string;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -10101,7 +10101,7 @@
           "kind": "type",
           "name": "EditorCommentsListResult",
           "runtime": false,
-          "signature": "type EditorCommentsListResult = EditorToolErrorResult | Readonly<{\n  code: 'ok';\n  comments: ReadonlyArray<Readonly<{\n    changeId?: string;\n    elementId?: string;\n    messages: readonly EditorCommentEntry[];\n    quote?: string;\n    resolved: boolean;\n    threadId: string;\n  }>>;\n  kind: 'comments';\n  more: number;\n  ok: true;\n  postRevision: string;\n  preRevision: string;\n  truncated: boolean;\n}>;",
+          "signature": "type EditorCommentsListResult = EditorToolErrorResult | Readonly<{\n  code: 'ok';\n  comments: ReadonlyArray<Readonly<{\n    changeId?: string;\n    elementId?: string;\n    messages: readonly EditorCommentEntry[];\n    question?: string;\n    quote?: string;\n    resolved: boolean;\n    threadId: string;\n  }>>;\n  kind: 'comments';\n  more: number;\n  ok: true;\n  postRevision: string;\n  preRevision: string;\n  truncated: boolean;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -10149,6 +10149,28 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/ai:EditorInkPassage": {
+          "aliases": [],
+          "documentation": "One visible live ink passage returned by the opt-in ink reading tool.",
+          "entrypoint": "platejs/ai",
+          "kind": "type",
+          "name": "EditorInkPassage",
+          "runtime": false,
+          "signature": "type EditorInkPassage = Readonly<{\n  blockId: string;\n  copy: string;\n  image?: EditorInkPassageImage | null;\n  marks: readonly InkPassageMark[];\n  revision: string;\n  start: number;\n  text: string;\n  words: readonly InkPassageWord[];\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/ai:EditorInkPassageImage": {
+          "aliases": [],
+          "documentation": "Rendered PNG image pair, mark boxes, and inline-void labels for one visible ink passage.",
+          "entrypoint": "platejs/ai",
+          "kind": "type",
+          "name": "EditorInkPassageImage",
+          "runtime": false,
+          "signature": "type EditorInkPassageImage = Readonly<{\n  boxes: Readonly<Record<string, readonly [left: number, top: number, right: number, bottom: number]>>;\n  inkAlone: string;\n  inkOnText: string;\n  voids: Readonly<Record<number, string>>;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/ai:EditorReadBlock": {
           "aliases": [],
           "documentation": "Serialized block entry returned by the read tool.",
@@ -10157,6 +10179,17 @@
           "name": "EditorReadBlock",
           "runtime": false,
           "signature": "type EditorReadBlock = Readonly<{\n  id: string;\n  level?: number;\n  locked: boolean;\n  markdown: string;\n  revision: string;\n  type: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/ai:EditorReadInkResult": {
+          "aliases": [],
+          "documentation": "Result returned by the opt-in handwritten ink reading tool.",
+          "entrypoint": "platejs/ai",
+          "kind": "type",
+          "name": "EditorReadInkResult",
+          "runtime": false,
+          "signature": "type EditorReadInkResult = EditorToolErrorResult | Readonly<{\n  code: 'ok';\n  kind: 'ink';\n  more: number;\n  ok: true;\n  passages: readonly EditorInkPassage[];\n  postRevision: string;\n  preRevision: string;\n  skippedVoidMarks: number;\n  truncated: boolean;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -10255,7 +10288,7 @@
           "kind": "type",
           "name": "EditorToolResult",
           "runtime": false,
-          "signature": "type EditorToolResult = EditorCommentsListResult | EditorDebugResult | EditorFindResult | EditorReadResult | EditorSuggestionsListResult | EditorWriteReceipt;",
+          "signature": "type EditorToolResult = EditorCommentsListResult | EditorDebugResult | EditorFindResult | EditorReadInkResult | EditorReadResult | EditorSuggestionsListResult | EditorWriteReceipt;",
           "source": null,
           "typeParameters": []
         },
@@ -10272,12 +10305,12 @@
         },
         "platejs/ai:EditorWriteReceipt": {
           "aliases": [],
-          "documentation": "Receipt returned by write tools (suggest edit, withdraw suggestion, comment).",
+          "documentation": "Receipt returned by write tools (suggest edit, withdraw suggestion, comment, set ink digitized).",
           "entrypoint": "platejs/ai",
           "kind": "type",
           "name": "EditorWriteReceipt",
           "runtime": false,
-          "signature": "type EditorWriteReceipt = EditorToolErrorResult | Readonly<{\n  affectedBlockIds: readonly string[];\n  changeId?: string;\n  code: 'applied';\n  commentId?: string;\n  kind: 'write';\n  ok: true;\n  postRevision: string;\n  preRevision: string;\n  threadId?: string;\n}>;",
+          "signature": "type EditorWriteReceipt = EditorToolErrorResult | Readonly<{\n  affectedBlockIds: readonly string[];\n  changeId?: string;\n  code: 'applied';\n  commentId?: string;\n  digitized?: boolean;\n  kind: 'write';\n  markIds?: readonly string[];\n  ok: true;\n  postRevision: string;\n  preRevision: string;\n  threadId?: string;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -10299,7 +10332,7 @@
           "kind": "type",
           "name": "GetEditorToolsOptions",
           "runtime": false,
-          "signature": "type GetEditorToolsOptions = Readonly<{\n  comments?: boolean;\n  debug?: boolean;\n  prefix?: string;\n}>;",
+          "signature": "type GetEditorToolsOptions = Readonly<{\n  comments?: boolean;\n  debug?: boolean;\n  ink?: boolean;\n  prefix?: string;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -28862,6 +28895,17 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/sync/server:CheckpointMeta": {
+          "aliases": [],
+          "documentation": "Metadata for one stored checkpoint without loading its document payload.",
+          "entrypoint": "platejs/sync/server",
+          "kind": "type",
+          "name": "CheckpointMeta",
+          "runtime": false,
+          "signature": "type CheckpointMeta = Readonly<{\n  at: number;\n  version: number;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/sync/server:createSyncServer": {
           "aliases": [],
           "documentation": "Creates the server authority for collaborative sync rooms. Auto-discovers\n`authored()` capability from the room editor when installed.",
@@ -28946,18 +28990,18 @@
           "kind": "type",
           "name": "Settlement",
           "runtime": false,
-          "signature": "type Settlement = Readonly<{\n  mark: WriterMark;\n}> & (Readonly<{\n  /**\n   * The document after `entry`, saved as the checkpoint at its version\n   * and time. Storage then drops the entries and deleted IDs at or below\n   * the newest checkpoint saved before `compactBefore`, keeping every\n   * receipt, writer mark, change owner and allocation scope.\n   */\n  checkpoint?: Readonly<{\n    compactBefore: number;\n    document: JsonEditorValue;\n  }>;\n  deletedIds?: readonly DeletedIdRecord[];\n  entry: StoredEntry & Readonly<{\n    bytes: number;\n  }>;\n  owners: readonly ChangeOwner[];\n  receipt: StoredReceipt & Readonly<{\n    status: 'accepted';\n  }>;\n  restoredIds?: readonly string[];\n  scopes?: readonly ScopeRecord[];\n}> | Readonly<{\n  checkpoint?: undefined;\n  deletedIds?: undefined;\n  entry?: undefined;\n  owners?: undefined;\n  receipt: StoredReceipt & Readonly<{\n    status: 'satisfied';\n  }>;\n  restoredIds?: undefined;\n  scopes?: undefined;\n}>);",
+          "signature": "type Settlement = Readonly<{\n  expected: SyncStorageExpected;\n  mark: WriterMark;\n}> & (Readonly<{\n  /**\n   * The document after `entry`, saved as the checkpoint at its version\n   * and time. When `compactThrough` is set, storage advances `floor` to\n   * the newest checkpoint at or below `compactThrough`, drops entries and\n   * deleted IDs at or below the new floor, and clears `receipts.published`\n   * at or below the new floor while keeping every receipt key, mark,\n   * change owner, and allocation scope.\n   */\n  checkpoint?: Readonly<{\n    compactThrough?: number;\n    document: JsonEditorValue;\n  }>;\n  deletedIds?: readonly DeletedIdRecord[];\n  entry: StoredEntry & Readonly<{\n    bytes: number;\n  }>;\n  owners: readonly ChangeOwner[];\n  receipt: StoredReceipt & Readonly<{\n    status: 'accepted';\n  }>;\n  restoredIds?: readonly string[];\n  scopes?: readonly ScopeRecord[];\n}> | Readonly<{\n  checkpoint?: undefined;\n  deletedIds?: undefined;\n  entry?: undefined;\n  owners?: undefined;\n  receipt: StoredReceipt & Readonly<{\n    status: 'satisfied';\n  }>;\n  restoredIds?: undefined;\n  scopes?: undefined;\n}>);",
           "source": null,
           "typeParameters": []
         },
         "platejs/sync/server:StoredEntry": {
           "aliases": [],
-          "documentation": "Logged sync entry persisted with its server commit timestamp `at`.",
+          "documentation": "Logged sync entry persisted with its server commit timestamp `at` and optional provenance.",
           "entrypoint": "platejs/sync/server",
           "kind": "type",
           "name": "StoredEntry",
           "runtime": false,
-          "signature": "type StoredEntry = SyncEntry & Readonly<{\n  at: number;\n}>;",
+          "signature": "type StoredEntry = SyncEntry & Readonly<{\n  at: number;\n  entryMeta?: Readonly<Record<string, unknown>>;\n  principal?: string;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -28979,7 +29023,18 @@
           "kind": "type",
           "name": "StoredRoom",
           "runtime": false,
-          "signature": "type StoredRoom = Readonly<{\n  epoch: string;\n  /** Entries after `floor` are kept; compaction dropped the rest. */\n  floor: number;\n  head: number;\n  schema: string;\n}>;",
+          "signature": "type StoredRoom = Readonly<{\n  epoch: string;\n  /** Entries after `floor` are kept; compaction dropped the rest. */\n  floor: number;\n  head: number;\n  /** Monotonic durable mutation counter incremented on every settle and schema update. */\n  revision: number;\n  rules: number;\n  schema: string;\n  schemaIdentity: EditorSchemaIdentity | null;\n  /** Version fence below which pre-upgrade bases are rejected as expired. */\n  upgradeVersion: number;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/sync/server:StoredSnapshot": {
+          "aliases": [],
+          "documentation": "Consistent room header, checkpoint, bounded contiguous log, and logged bytes read in one transaction.",
+          "entrypoint": "platejs/sync/server",
+          "kind": "type",
+          "name": "StoredSnapshot",
+          "runtime": false,
+          "signature": "type StoredSnapshot = Readonly<{\n  checkpoint: Checkpoint;\n  entries: readonly StoredEntry[];\n  logged: number;\n  room: StoredRoom;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -29082,6 +29137,28 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/sync/server:SyncRoomUpdateResult": {
+          "aliases": [],
+          "documentation": "Outcome of an atomic `SyncStorage.updateSchema` or `SyncStorage.reset` transaction.",
+          "entrypoint": "platejs/sync/server",
+          "kind": "type",
+          "name": "SyncRoomUpdateResult",
+          "runtime": false,
+          "signature": "type SyncRoomUpdateResult = Readonly<{\n  ok: true;\n  room: StoredRoom;\n}> | SyncStorageConflict;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/sync/server:SyncSchemaUpdate": {
+          "aliases": [],
+          "documentation": "In-place schema promotion payload committed under CAS.",
+          "entrypoint": "platejs/sync/server",
+          "kind": "type",
+          "name": "SyncSchemaUpdate",
+          "runtime": false,
+          "signature": "type SyncSchemaUpdate = Readonly<{\n  expected: SyncStorageExpected;\n  expectedSchema: string;\n  rules: number;\n  schema: string;\n  schemaIdentity: EditorSchemaIdentity;\n  upgradeVersion: number;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/sync/server:SyncServer": {
           "aliases": [],
           "documentation": "Authoritative sync server returned by `createSyncServer`.",
@@ -29136,14 +29213,47 @@
             "T"
           ]
         },
+        "platejs/sync/server:SyncSettleResult": {
+          "aliases": [],
+          "documentation": "Outcome of an atomic `SyncStorage.settle` transaction.",
+          "entrypoint": "platejs/sync/server",
+          "kind": "type",
+          "name": "SyncSettleResult",
+          "runtime": false,
+          "signature": "type SyncSettleResult = Readonly<{\n  floor: number;\n  ok: true;\n  revision: number;\n}> | SyncStorageConflict;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/sync/server:SyncStorage": {
           "aliases": [],
-          "documentation": "A room's durable state. `settle` is the one write a host maps to one\ntransaction, so a crash leaves the entry, the mark, the receipt, the owners,\nthe scopes, the deleted IDs and the checkpoint all written or none of them.\nIt never replaces a stored owner or scope writer.",
+          "documentation": "A room's durable state. `settle`, `updateSchema`, and `reset` are atomic\ncompare-and-swap transactions fenced by `{ epoch, head, revision }`, and\n`readSnapshot` reads a consistent room header, checkpoint, and contiguous log\nslice in one transaction. Storage never overwrites a stored writer mark,\nreceipt, change owner, or scope writer.",
           "entrypoint": "platejs/sync/server",
           "kind": "type",
           "name": "SyncStorage",
           "runtime": false,
-          "signature": "type SyncStorage = Readonly<{\n  /** The newest checkpoint at or below `version`. */\n  checkpoint: (room: string, version: number) => Promise<Checkpoint | null>;\n  /**\n   * The versions of the newest checkpoint at or below `version` and of every\n   * later checkpoint, oldest first. It reads no document.\n   */\n  checkpoints: (room: string, version: number) => Promise<readonly number[]>;\n  /** Stored deleted-ID records for `ids` that are still retained. */\n  deletedIds: (room: string, ids: readonly string[]) => Promise<readonly DeletedIdRecord[]>;\n  /** The entries after `version`, oldest first. */\n  entries: (room: string, version: number) => Promise<readonly StoredEntry[]>;\n  /**\n   * The highest settled `seq` for `writer` in the room's current epoch, or 0\n   * when none is stored.\n   */\n  lastSeq: (room: string, writer: string) => Promise<number>;\n  /**\n   * The stored room. A room storage has never held is created with a new\n   * epoch, `schema`, its first checkpoint, the owners `owners` returns and\n   * the scopes `scopes` returns; a stored room ignores `create` and never\n   * calls `owners` or `scopes`.\n   */\n  load: (room: string, create: SyncStorageInit) => Promise<StoredRoom>;\n  /**\n   * The sum of the `bytes` stored with the entries after `version`. It reads\n   * every one of them, so a room asks it only from its newest checkpoint,\n   * whose later entries the room's checkpoint rule keeps under its read bound.\n   */\n  logged: (room: string, version: number) => Promise<number>;\n  mark: (room: string, writer: string) => Promise<WriterMark | null>;\n  owners: (room: string, changes: readonly string[]) => Promise<readonly ChangeOwner[]>;\n  /**\n   * The oldest version at or above the floor whose later entries hold at most\n   * `limit` bytes, or the floor when every entry fits. It reads the entries'\n   * `bytes` newest first and stops once their sum passes `limit`, so\n   * `logged(version) <= limit` holds exactly when `version >= reach(limit)`.\n   */\n  reach: (room: string, limit: number) => Promise<number>;\n  receipt: (room: string, key: ReceiptKey) => Promise<StoredReceipt | null>;\n  /**\n   * Atomically wipes the room's stored state and initializes a fresh epoch\n   * with `create`. Used for beta schema/epoch resets.\n   */\n  reset: (room: string, create: SyncStorageInit) => Promise<StoredRoom>;\n  /** Stored allocation scopes for `scopes`. */\n  scopes: (room: string, scopes: readonly string[]) => Promise<readonly ScopeRecord[]>;\n  /**\n   * Stores `entry.bytes`, the UTF-8 length of the entry's change JSON as the\n   * room measured it, and resolves to the room's floor once the settlement is\n   * written.\n   */\n  settle: (room: string, settlement: Settlement) => Promise<number>;\n}>;",
+          "signature": "type SyncStorage = Readonly<{\n  /** The newest checkpoint at or below `version`. */\n  checkpoint: (room: string, version: number) => Promise<Checkpoint | null>;\n  /**\n   * Metadata (`{ at, version }`) of the newest checkpoint at or below `version`\n   * and of every later checkpoint, oldest first. It reads no document.\n   */\n  checkpoints: (room: string, version: number) => Promise<readonly CheckpointMeta[]>;\n  /** Stored deleted-ID records for `ids` that are still retained. */\n  deletedIds: (room: string, ids: readonly string[]) => Promise<readonly DeletedIdRecord[]>;\n  /**\n   * The entries after `version` (and at or below `throughVersion` when given),\n   * oldest first.\n   */\n  entries: (room: string, version: number, throughVersion?: number) => Promise<readonly StoredEntry[]>;\n  /**\n   * The highest settled `seq` for `writer` in the room's current epoch, or 0\n   * when none is stored.\n   */\n  lastSeq: (room: string, writer: string) => Promise<number>;\n  /**\n   * The stored room. A room storage has never held is created with a new\n   * epoch, `schema`, `schemaIdentity`, `rules`, `revision = 0`, `upgradeVersion`,\n   * its first checkpoint, the owners `owners` returns and the scopes `scopes`\n   * returns; a stored room ignores `create` and never calls `owners` or `scopes`.\n   */\n  load: (room: string, create: SyncStorageInit) => Promise<StoredRoom>;\n  /**\n   * The sum of the `bytes` stored with the entries after `version`. It reads\n   * every one of them, so a room asks it only from its newest checkpoint,\n   * whose later entries the room's checkpoint rule keeps under its read bound.\n   */\n  logged: (room: string, version: number) => Promise<number>;\n  mark: (room: string, writer: string) => Promise<WriterMark | null>;\n  owners: (room: string, changes: readonly string[]) => Promise<readonly ChangeOwner[]>;\n  /** Reads the stored room header without creating a room if absent. */\n  peek: (room: string) => Promise<StoredRoom | null>;\n  /**\n   * The oldest version at or above the floor whose later entries hold at most\n   * `limit` bytes, or the floor when every entry fits. It reads the entries'\n   * `bytes` newest first and stops once their sum passes `limit`, so\n   * `logged(version) <= limit` holds exactly when `version >= reach(limit)`.\n   */\n  reach: (room: string, limit: number) => Promise<number>;\n  /**\n   * Atomically reads the room header, the newest checkpoint at or below\n   * `version ?? room.head`, all entries in `(checkpoint.version, target]`, and\n   * the byte count after that checkpoint. Returns `null` if the room does not\n   * exist or `version` falls outside `[floor, head]`.\n   */\n  readSnapshot: (room: string, version?: number) => Promise<StoredSnapshot | null>;\n  receipt: (room: string, key: ReceiptKey) => Promise<StoredReceipt | null>;\n  /**\n   * Atomically wipes the room's stored state and initializes a fresh epoch\n   * with `create`. When `expected` is given, fails with a conflict unless the\n   * stored room matches `{ epoch, head, revision }`.\n   */\n  reset: (room: string, create: SyncStorageInit, expected?: SyncStorageExpected) => Promise<SyncRoomUpdateResult>;\n  /** Stored allocation scopes for `scopes`. */\n  scopes: (room: string, scopes: readonly string[]) => Promise<readonly ScopeRecord[]>;\n  /**\n   * Atomically verifies `expected` CAS state and immutable mark/receipt\n   * bindings, commits the settlement, advances `revision`, and returns the new\n   * `floor` and `revision` or a CAS conflict.\n   */\n  settle: (room: string, settlement: Settlement) => Promise<SyncSettleResult>;\n  /**\n   * Atomically updates a room's schema metadata in place under CAS, advancing\n   * `revision` without wiping history or changing `epoch`.\n   */\n  updateSchema: (room: string, update: SyncSchemaUpdate) => Promise<SyncRoomUpdateResult>;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/sync/server:SyncStorageConflict": {
+          "aliases": [],
+          "documentation": "Returned when a CAS-fenced storage mutation observed a newer or missing room state.",
+          "entrypoint": "platejs/sync/server",
+          "kind": "type",
+          "name": "SyncStorageConflict",
+          "runtime": false,
+          "signature": "type SyncStorageConflict = Readonly<{\n  actual: StoredRoom | null;\n  ok: false;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/sync/server:SyncStorageExpected": {
+          "aliases": [],
+          "documentation": "Expected durable room state for compare-and-swap mutations.",
+          "entrypoint": "platejs/sync/server",
+          "kind": "type",
+          "name": "SyncStorageExpected",
+          "runtime": false,
+          "signature": "type SyncStorageExpected = Readonly<{\n  epoch: string;\n  head: number;\n  revision: number;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -29154,7 +29264,7 @@
           "kind": "type",
           "name": "SyncStorageInit",
           "runtime": false,
-          "signature": "type SyncStorageInit = Readonly<{\n  checkpoint: Checkpoint;\n  owners: () => readonly ChangeOwner[];\n  schema: string;\n  scopes?: () => readonly ScopeRecord[];\n}>;",
+          "signature": "type SyncStorageInit = Readonly<{\n  checkpoint: Checkpoint;\n  owners: () => readonly ChangeOwner[];\n  rules: number;\n  schema: string;\n  schemaIdentity: EditorSchemaIdentity;\n  scopes?: () => readonly ScopeRecord[];\n}>;",
           "source": null,
           "typeParameters": []
         },

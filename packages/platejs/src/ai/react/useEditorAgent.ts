@@ -7,11 +7,13 @@ import {
   useEditor,
   useIsomorphicLayoutEffect,
 } from '../../react/core';
+import { InkPlugin } from '../../react/features/ink';
 import {
   type EditorAgent,
   type EditorAgentOptions,
   createEditorAgent,
 } from '../lib/editorAgent';
+import { bindInkImageRenderer } from '../lib/inkRuntime.internal';
 import {
   type RegisterEditorToolsOptions,
   registerEditorTools,
@@ -27,6 +29,7 @@ type AgentHandleConfig = Readonly<{
   debug?: boolean;
   editorId?: string;
   hasIdempotencyStore: boolean;
+  ink?: boolean;
   isAllowAllFilter: boolean;
   prefix?: string;
 }>;
@@ -39,8 +42,8 @@ const createManagedEditorAgent = (
   let explicitlyDisposed = false;
   let innerDisposed = false;
 
-  const createInner = () =>
-    createEditorAgent(editor, {
+  const createInner = () => {
+    const innerOptions: EditorAgentOptions = {
       allow: (call, ctx) => {
         if (!latestOptions) return false;
 
@@ -72,8 +75,24 @@ const createManagedEditorAgent = (
             },
           }
         : {}),
+      ...(config.ink !== undefined ? { ink: config.ink } : {}),
       ...(config.prefix !== undefined ? { prefix: config.prefix } : {}),
-    });
+    };
+
+    if (config.ink) {
+      bindInkImageRenderer(innerOptions, async (passages, renderOptions) => {
+        const ink = editor.plugin(InkPlugin);
+
+        if (!ink.installed) {
+          return passages.map(() => null);
+        }
+
+        return ink.api.images(passages, renderOptions);
+      });
+    }
+
+    return createEditorAgent(editor, innerOptions);
+  };
 
   let inner = createInner();
 
@@ -89,6 +108,7 @@ const createManagedEditorAgent = (
     ...(inner.editorId !== undefined ? { editorId: inner.editorId } : {}),
     execute: (name, input, executeOptions) =>
       inner.execute(name, input, executeOptions),
+    ink: inner.ink,
     prefix: inner.prefix,
     tools: inner.tools,
   });
@@ -134,7 +154,7 @@ const areModelContextsEqual = (
  */
 export function useEditorAgent(options: EditorAgentOptions): EditorAgent {
   const editor = useEditor();
-  const { authorId, comments, debug, editorId, prefix } = options;
+  const { authorId, comments, debug, editorId, ink, prefix } = options;
   const hasIdempotencyStore = options.idempotencyStore !== undefined;
   const isAllowAllFilter = options.filter === 'allow-all';
 
@@ -146,6 +166,7 @@ export function useEditorAgent(options: EditorAgentOptions): EditorAgent {
         debug,
         editorId,
         hasIdempotencyStore,
+        ink,
         isAllowAllFilter,
         prefix,
       }),
@@ -156,6 +177,7 @@ export function useEditorAgent(options: EditorAgentOptions): EditorAgent {
       editor,
       editorId,
       hasIdempotencyStore,
+      ink,
       isAllowAllFilter,
       prefix,
     ]

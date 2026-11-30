@@ -52,6 +52,7 @@ type PrefixDispatcher = {
   entries: RegisteredAgentEntry[];
   exposedToKey: string;
   failed: boolean;
+  ink: boolean;
   prefix: string;
 };
 
@@ -218,11 +219,12 @@ export const registerEditorTools = (
 
       if (
         existing.comments !== agent.comments ||
-        existing.debug !== agent.debug
+        existing.debug !== agent.debug ||
+        existing.ink !== agent.ink
       ) {
         rollbackCleanups();
         throw new Error(
-          `Cannot multiplex agent under prefix "${agent.prefix}" with mismatched catalog options (comments/debug). Use matching catalog options or a distinct prefix.`
+          `Cannot multiplex agent under prefix "${agent.prefix}" with mismatched catalog options (comments/debug/ink). Use matching catalog options or a distinct prefix.`
         );
       }
 
@@ -284,6 +286,7 @@ export const registerEditorTools = (
       entries: [entry],
       exposedToKey: normalizedExposed.key,
       failed: false,
+      ink: agent.ink,
       prefix: agent.prefix,
     };
 

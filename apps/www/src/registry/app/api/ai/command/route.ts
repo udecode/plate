@@ -1,6 +1,7 @@
 import { createGateway } from '@ai-sdk/gateway';
 import {
   type JSONSchema7,
+  type JSONValue,
   type ToolSet,
   type UIMessage,
   Output,
@@ -259,12 +260,140 @@ export async function POST(req: NextRequest) {
         );
       }
 
+      const PNG_DATA_URL_PREFIX = 'data:image/png;base64,';
+      const extractPngBase64 = (value: unknown): string | null =>
+        typeof value === 'string' && value.startsWith(PNG_DATA_URL_PREFIX)
+          ? value.slice(PNG_DATA_URL_PREFIX.length)
+          : null;
+
+      const formatReadInkToolOutput = (output: unknown) => {
+        if (
+          typeof output !== 'object' ||
+          output === null ||
+          Array.isArray(output)
+        ) {
+          return { type: 'json' as const, value: output as JSONValue };
+        }
+
+        const record = output as Record<string, unknown>;
+
+        if (
+          record.ok !== true ||
+          record.kind !== 'ink' ||
+          !Array.isArray(record.passages)
+        ) {
+          return { type: 'json' as const, value: output as JSONValue };
+        }
+
+        const content: Array<
+          | {
+              data: { data: string; type: 'data' };
+              mediaType: 'image/png';
+              type: 'file';
+            }
+          | { text: string; type: 'text' }
+        > = [];
+        const sanitizedPassages: unknown[] = [];
+        const imageParts: Array<
+          | {
+              data: { data: string; type: 'data' };
+              mediaType: 'image/png';
+              type: 'file';
+            }
+          | { text: string; type: 'text' }
+        > = [];
+
+        for (const [index, rawPassage] of record.passages.entries()) {
+          if (
+            typeof rawPassage !== 'object' ||
+            rawPassage === null ||
+            Array.isArray(rawPassage)
+          ) {
+            sanitizedPassages.push(rawPassage);
+            continue;
+          }
+
+          const passage = rawPassage as Record<string, unknown>;
+          const blockId =
+            typeof passage.blockId === 'string'
+              ? passage.blockId
+              : `passage-${index + 1}`;
+          const rawImage = passage.image;
+
+          if (
+            typeof rawImage === 'object' &&
+            rawImage !== null &&
+            !Array.isArray(rawImage)
+          ) {
+            const imageRecord = rawImage as Record<string, unknown>;
+            const inkOnText = extractPngBase64(imageRecord.inkOnText);
+            const inkAlone = extractPngBase64(imageRecord.inkAlone);
+            const {
+              inkAlone: _alone,
+              inkOnText: _onText,
+              ...imageMeta
+            } = imageRecord;
+
+            sanitizedPassages.push({ ...passage, image: imageMeta });
+
+            if (inkOnText) {
+              imageParts.push(
+                {
+                  text: `Passage ${index + 1} (${blockId}) ink overlaid on text:`,
+                  type: 'text',
+                },
+                {
+                  data: { data: inkOnText, type: 'data' },
+                  mediaType: 'image/png',
+                  type: 'file',
+                }
+              );
+            }
+            if (inkAlone) {
+              imageParts.push(
+                {
+                  text: `Passage ${index + 1} (${blockId}) ink strokes alone:`,
+                  type: 'text',
+                },
+                {
+                  data: { data: inkAlone, type: 'data' },
+                  mediaType: 'image/png',
+                  type: 'file',
+                }
+              );
+            }
+          } else {
+            sanitizedPassages.push(passage);
+          }
+        }
+
+        if (imageParts.length === 0) {
+          return { type: 'json' as const, value: output as JSONValue };
+        }
+
+        content.push(
+          {
+            text: JSON.stringify({ ...record, passages: sanitizedPassages }),
+            type: 'text',
+          },
+          ...imageParts
+        );
+
+        return { type: 'content' as const, value: content };
+      };
+
       const tools: ToolSet = Object.fromEntries(
         (body.tools ?? []).map((definition) => [
           definition.name,
           tool({
             description: definition.description,
             inputSchema: jsonSchema(definition.inputSchema as JSONSchema7),
+            ...(definition.name.endsWith('_read_ink')
+              ? {
+                  toModelOutput: ({ output }) =>
+                    formatReadInkToolOutput(output),
+                }
+              : {}),
           }),
         ])
       );
