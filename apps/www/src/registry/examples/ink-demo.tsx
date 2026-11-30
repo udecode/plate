@@ -112,6 +112,22 @@ const stripLegacyInkGone = (document: InitialValue): InitialValue => {
   return { ...document, records: rest } as InitialValue;
 };
 
+const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
+  Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+
+const parseSavedComments = (value: unknown): SavedComments =>
+  isPlainRecord(value) &&
+  Array.isArray(value.threads) &&
+  isPlainRecord(value.anchors)
+    ? (value as SavedComments)
+    : EMPTY_COMMENTS;
+
+const isSavedDocument = (value: unknown): value is InitialValue =>
+  (Array.isArray(value) && value.length > 0) ||
+  (isPlainRecord(value) &&
+    Array.isArray(value.children) &&
+    value.children.length > 0);
+
 const parseSavedInkDemo = (raw: string | null): SavedInkDemoState => {
   if (!raw) {
     return { comments: EMPTY_COMMENTS, document: initialValue };
@@ -120,26 +136,20 @@ const parseSavedInkDemo = (raw: string | null): SavedInkDemoState => {
   try {
     const parsed: unknown = JSON.parse(raw);
 
-    if (
-      parsed &&
-      typeof parsed === 'object' &&
-      !Array.isArray(parsed) &&
-      'document' in parsed
-    ) {
-      const state = parsed as {
-        comments?: SavedComments;
-        document: InitialValue;
-      };
-
+    if (isPlainRecord(parsed) && 'document' in parsed) {
       return {
-        comments: state.comments ?? EMPTY_COMMENTS,
-        document: stripLegacyInkGone(state.document),
+        comments: parseSavedComments(parsed.comments),
+        document: isSavedDocument(parsed.document)
+          ? stripLegacyInkGone(parsed.document)
+          : initialValue,
       };
     }
 
     return {
       comments: EMPTY_COMMENTS,
-      document: stripLegacyInkGone(parsed as InitialValue),
+      document: isSavedDocument(parsed)
+        ? stripLegacyInkGone(parsed)
+        : initialValue,
     };
   } catch {
     return { comments: EMPTY_COMMENTS, document: initialValue };

@@ -180,10 +180,10 @@ export const Table = ({
   className,
   ...props
 }: React.HTMLAttributes<HTMLTableElement>) => (
-  <div className="my-6 w-full overflow-y-auto">
+  <div className="my-6 w-full overflow-x-auto">
     <table
       className={cn(
-        'relative w-full overflow-hidden border-none text-sm',
+        'relative w-full border-collapse border-none text-sm',
         className
       )}
       {...props}
@@ -210,7 +210,7 @@ export const TH = ({
 }: React.HTMLAttributes<HTMLTableCellElement>) => (
   <th
     className={cn(
-      'px-4 py-2 text-left font-bold [&[align=center]]:text-center [&[align=right]]:text-right',
+      'px-3 py-2 text-left font-semibold [&[align=center]]:text-center [&[align=right]]:text-right',
       className
     )}
     {...props}
@@ -223,7 +223,7 @@ export const TD = ({
 }: React.HTMLAttributes<HTMLTableCellElement>) => (
   <td
     className={cn(
-      'px-4 py-2 text-left [&[align=center]]:text-center [&[align=right]]:text-right [&_code]:[overflow-wrap:break-word]',
+      'px-3 py-2.5 align-top text-left [overflow-wrap:anywhere] not-first:min-w-[9rem] [&[align=center]]:text-center [&[align=right]]:text-right [&_code]:text-[0.8125rem] [&_code]:[overflow-wrap:anywhere]',
       className
     )}
     {...props}
