@@ -909,6 +909,7 @@
         "source-hash:partition:authored",
         "source-hash:partition:core",
         "source-hash:partition:diff",
+        "source-hash:partition:history",
         "source-hash:partition:testing"
       ],
       "inputs": [
@@ -921,6 +922,7 @@
         "$TURBO_ROOT$/config/plite-test-jsx.js",
         "$TURBO_ROOT$/config/workspace-source-entries.mjs",
         "$TURBO_ROOT$/packages/*/package.json",
+        "$TURBO_ROOT$/packages/plitejs/test/tsconfig.json",
         "$TURBO_ROOT$/packages/plitejs/tsconfig.json",
         "$TURBO_ROOT$/tooling/config/bunTestSetup.ts",
         "$TURBO_ROOT$/tooling/config/tsconfig.base.json",

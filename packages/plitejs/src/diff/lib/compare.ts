@@ -28,6 +28,14 @@ import type {
 type CompareInput<V extends Value> = Readonly<{
   after: unknown;
   before: unknown;
+  /**
+   * How element IDs guide matching. `'reconcile'` (default) strips IDs to match
+   * detached or cross-editor snapshots by content and reconciles `after` IDs
+   * onto `before`. `'authoritative'` matches elements directly by shared stored
+   * element IDs without overwriting `after` IDs (for same-document revision
+   * restore and PR diffing).
+   */
+  identity?: 'authoritative' | 'reconcile';
   schema: EditorStateSchemaApi<V>;
   signal?: AbortSignal;
 }>;
@@ -116,7 +124,13 @@ export async function compare<V extends Value>(
   const beforeDocument = detachComparisonDocument(input.before, input.schema);
   const rawAfterDocument = detachComparisonDocument(input.after, input.schema);
   const beforeIdCoverage = comparisonElementIdCoverage(beforeDocument);
-  const reconcilesIds = beforeIdCoverage !== 'none';
+  const afterIdCoverage = comparisonElementIdCoverage(rawAfterDocument);
+  const authoritativeIds =
+    input.identity === 'authoritative' &&
+    beforeIdCoverage === 'all' &&
+    afterIdCoverage === 'all';
+  const reconcilesIds =
+    input.identity !== 'authoritative' && beforeIdCoverage !== 'none';
   const before = createComparisonSnapshot(
     beforeDocument,
     input.schema,
@@ -125,6 +139,7 @@ export async function compare<V extends Value>(
   const beforeRoots = beforeDocument.roots ?? {};
   const rawAfterRoots = rawAfterDocument.roots ?? {};
   const matchOptions = {
+    ...(authoritativeIds ? { authoritativeIds: true } : {}),
     createdRoots: new Set(
       Object.keys(rawAfterRoots).filter(
         (root) => !Object.hasOwn(beforeRoots, root)
@@ -139,7 +154,9 @@ export async function compare<V extends Value>(
   };
 
   let afterDocument =
-    !reconcilesIds && comparisonElementIdCoverage(rawAfterDocument) !== 'none'
+    input.identity !== 'authoritative' &&
+    !reconcilesIds &&
+    afterIdCoverage !== 'none'
       ? stripComparisonElementIds(rawAfterDocument)
       : rawAfterDocument;
   let after: ReturnType<typeof createComparisonSnapshot<V>>;

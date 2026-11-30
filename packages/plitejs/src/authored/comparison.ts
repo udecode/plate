@@ -1,15 +1,11 @@
 import { isAuthoredPreview } from '../core/authored-runtime';
 import {
   attachLazyV4Steps,
-  attachV4Steps,
   bindV4DocumentChange,
   createInternalDocumentChange,
   DocumentChange,
-  getAttachedV4Steps,
-  getAuthoritativeV4Steps,
   getInternalDocumentChangeEntries,
   getInternalDocumentChangeRecords,
-  isLoweredV4DocumentChange,
   isUnboundV4DocumentChange,
   valueRoot,
 } from '../core/change/document-change';
@@ -22,20 +18,12 @@ import { RootChange, type SectionData } from '../core/change/root-change';
 import {
   isElementNode,
   type JsonEditorValue,
-  type JsonElementNode,
   type JsonNode,
   PreparedTokenSlice,
 } from '../core/change/tokens';
-import {
-  isEmptyPropDelta,
-  type V4Place,
-  type V4PropDelta,
-  type V4Step,
-} from '../core/change/v4/types';
 import { registerEditorDraftGuard } from '../core/document-recorder';
 import { getEditorRuntime } from '../core/editor-runtime';
 import { ownedRootsOf } from '../core/element-owned-root-index';
-import { fingerprintEditorJson } from '../core/json-fingerprint';
 import { getCompiledEditorSchema } from '../core/plugin-registry';
 import { getValueRecords, withValueRecords } from '../core/record-store';
 import { publishEditorRefusal, EditorRefusalError } from '../core/refusal';
@@ -47,10 +35,9 @@ import { alike } from '../core/stored-element-id';
 import { gridRolesOf } from '../core/survival';
 import type { SpeculativeUpdate } from '../core/update-policy';
 import {
-  COMPARISON_POLICY,
-  comparisonChangeHashPayload,
-  comparisonSnapshotHash,
   detachComparisonEnvelope,
+  renewInsertedIds,
+  validComparison,
 } from '../diff/lib/comparison-internal';
 import {
   closeOverRequired,
@@ -93,56 +80,6 @@ export type AuthoredComparisonProposer = Readonly<{
   createChangeId: () => string;
   pendingIds: (authorId: string) => ReadonlySet<string>;
 }>;
-
-const validComparison = (comparison: Comparison): boolean => {
-  try {
-    if (
-      !comparison?.before ||
-      !comparison.after ||
-      !DocumentChange.isDocumentChange(comparison.change) ||
-      !Array.isArray(comparison.changes) ||
-      !Array.isArray(comparison.diagnostics) ||
-      comparison.diagnostics.some(
-        (diagnostic) =>
-          typeof diagnostic !== 'object' ||
-          diagnostic === null ||
-          typeof diagnostic.code !== 'string'
-      )
-    ) {
-      return false;
-    }
-
-    const prefix = `comparison:${fingerprintEditorJson({
-      after: comparisonSnapshotHash(comparison.after),
-      before: comparisonSnapshotHash(comparison.before),
-      policy: COMPARISON_POLICY,
-    })}`;
-    if (
-      comparison.id !==
-      `${prefix}:${fingerprintEditorJson({
-        change: comparisonChangeHashPayload(comparison.change),
-        changes: comparison.changes,
-        diagnostics: comparison.diagnostics,
-      })}`
-    ) {
-      return false;
-    }
-    return (
-      jsonEqual(
-        comparison.change.apply(comparison.before.document),
-        comparison.after.document
-      ) &&
-      jsonEqual(
-        comparison.change
-          .invert(comparison.before.document)
-          .apply(comparison.after.document),
-        comparison.before.document
-      )
-    );
-  } catch {
-    return false;
-  }
-};
 
 export const proposeAuthoredComparison = <V extends Value>(
   editor: Editor<V>,
@@ -600,293 +537,6 @@ const wholeGridChange = <V extends Value>(
   attachLazyV4Steps(next, before, next.apply(before), v4Options);
 
   return next;
-};
-
-const renewInsertedIds = <V extends Value>(
-  editor: Editor<V>,
-  before: JsonEditorValue,
-  change: DocumentChange
-): DocumentChange => {
-  const compiled = getCompiledEditorSchema(editor);
-
-  if (!compiled.reservedElementId) return change;
-
-  const v4Options = { isSetValued: schemaSetValuedResolver(compiled) };
-  const beforeIds = new Set<string>();
-  const collect = (nodes: readonly JsonNode[]) => {
-    for (const node of nodes) {
-      if (isElementNode(node)) {
-        if (typeof node.id === 'string') beforeIds.add(node.id);
-        collect(node.children);
-      }
-    }
-  };
-
-  collect(before.children);
-  for (const nodes of Object.values(before.roots ?? {})) collect(nodes);
-
-  const usedIds = new Set(beforeIds);
-  const renamed = new Map<string, string>();
-  let changed = false;
-  const mapId = (id: string): string => {
-    if (beforeIds.has(id)) return id;
-
-    let next = renamed.get(id);
-
-    if (!next) {
-      next = compiled.elementIdMint.next();
-      while (usedIds.has(next)) next = compiled.elementIdMint.next();
-      usedIds.add(next);
-      renamed.set(id, next);
-    }
-    changed = true;
-
-    return next;
-  };
-  const mapNode = (node: JsonNode): JsonNode => {
-    if (!isElementNode(node)) return node;
-
-    const nextId = typeof node.id === 'string' ? mapId(node.id) : node.id;
-    const nextChildren = node.children.map(mapNode);
-
-    if (
-      nextId === node.id &&
-      nextChildren.every((child, index) => child === node.children[index])
-    ) {
-      return node;
-    }
-
-    return {
-      ...node,
-      ...(nextId === undefined ? {} : { id: nextId }),
-      children: nextChildren,
-    };
-  };
-  const mapPlace = (place: V4Place): V4Place =>
-    'id' in place ? { ...place, id: mapId(place.id) } : place;
-  const stripIdDelta = (delta: V4PropDelta): V4PropDelta => {
-    const hasSet = delta.set !== undefined && Object.hasOwn(delta.set, 'id');
-    const hasUnset = delta.unset?.includes('id') ?? false;
-    const hasAdd = delta.add !== undefined && Object.hasOwn(delta.add, 'id');
-    const hasRemove =
-      delta.remove !== undefined && Object.hasOwn(delta.remove, 'id');
-
-    if (!hasSet && !hasUnset && !hasAdd && !hasRemove) return delta;
-    changed = true;
-
-    const omitKey = <T extends Readonly<Record<string, unknown>>>(
-      record: T | undefined
-    ): T | undefined => {
-      if (!record) return undefined;
-      const entries = Object.entries(record).filter(([key]) => key !== 'id');
-
-      return entries.length > 0
-        ? (Object.fromEntries(entries) as T)
-        : undefined;
-    };
-    const nextSet = omitKey(delta.set);
-    const nextUnset = delta.unset?.filter((key) => key !== 'id');
-    const nextAdd = omitKey(delta.add);
-    const nextRemove = omitKey(delta.remove);
-
-    return {
-      ...(nextAdd ? { add: nextAdd } : {}),
-      ...(nextRemove ? { remove: nextRemove } : {}),
-      ...(nextSet ? { set: nextSet } : {}),
-      ...(nextUnset && nextUnset.length > 0 ? { unset: nextUnset } : {}),
-    };
-  };
-
-  const rewriteSteps = (steps: readonly V4Step[]): V4Step[] => {
-    const nextSteps: V4Step[] = [];
-
-    for (const step of steps) {
-      switch (step.op) {
-        case 'insert_text':
-        case 'delete_text':
-        case 'format_text': {
-          nextSteps.push({ ...step, target: mapId(step.target) });
-          break;
-        }
-        case 'insert_node': {
-          nextSteps.push({
-            ...step,
-            node: mapNode(step.node) as JsonElementNode,
-            to: mapPlace(step.to),
-          });
-          break;
-        }
-        case 'remove_node': {
-          nextSteps.push({ ...step, id: mapId(step.id) });
-          break;
-        }
-        case 'move_node': {
-          nextSteps.push({
-            ...step,
-            id: mapId(step.id),
-            to: mapPlace(step.to),
-          });
-          break;
-        }
-        case 'split_node': {
-          nextSteps.push({
-            ...step,
-            id: mapId(step.id),
-            newId: mapId(step.newId),
-          });
-          break;
-        }
-        case 'join_nodes': {
-          nextSteps.push({
-            ...step,
-            source: mapId(step.source),
-            target: mapId(step.target),
-          });
-          break;
-        }
-        case 'set_props': {
-          const delta = stripIdDelta(step);
-
-          if (!isEmptyPropDelta(delta)) {
-            nextSteps.push({ ...delta, id: mapId(step.id), op: 'set_props' });
-          }
-          break;
-        }
-        case 'wrap_inline': {
-          nextSteps.push({
-            ...step,
-            node: mapNode(step.node) as JsonElementNode,
-            target: mapId(step.target),
-          });
-          break;
-        }
-        case 'unwrap_inline': {
-          nextSteps.push({
-            ...step,
-            id: mapId(step.id),
-            parent: mapId(step.parent),
-          });
-          break;
-        }
-        case 'create_root':
-        case 'delete_root':
-        case 'set_register': {
-          nextSteps.push(step);
-          break;
-        }
-      }
-    }
-
-    return nextSteps;
-  };
-
-  if (!isUnboundV4DocumentChange(change)) {
-    let strippedIdProp = false;
-    const rewriteRoot = <T>(value: T): T => {
-      if (Array.isArray(value)) return value.map(rewriteRoot) as T;
-      if (!value || typeof value !== 'object') return value;
-
-      const record = value as Record<string, unknown>;
-
-      if (
-        typeof record.length === 'number' &&
-        record.properties &&
-        typeof record.properties === 'object' &&
-        Array.isArray((record.properties as Record<string, unknown>).operations)
-      ) {
-        const properties = record.properties as Record<string, unknown>;
-        const operations = properties.operations as ReadonlyArray<
-          Record<string, unknown>
-        >;
-        const filtered = operations.filter((op) => op.key !== 'id');
-
-        if (filtered.length !== operations.length) {
-          changed = true;
-          strippedIdProp = true;
-
-          return (
-            filtered.length === 0
-              ? { length: record.length }
-              : {
-                  ...record,
-                  properties: { ...properties, operations: filtered },
-                }
-          ) as T;
-        }
-      }
-
-      if (
-        record.kind === 'open' &&
-        record.nodeKind === 'element' &&
-        record.props &&
-        typeof record.props === 'object'
-      ) {
-        const props = record.props as Record<string, unknown>;
-
-        if (typeof props.id === 'string' && !beforeIds.has(props.id)) {
-          const next = mapId(props.id);
-
-          return { ...record, props: { ...props, id: next } } as T;
-        }
-      }
-
-      const out: Record<string, unknown> = {};
-
-      for (const [k, v] of Object.entries(record)) out[k] = rewriteRoot(v);
-
-      return out as T;
-    };
-
-    const nextRoots = new Map<string, RootChange>();
-
-    for (const [root, rootChange] of getInternalDocumentChangeEntries(change)) {
-      nextRoots.set(
-        root,
-        RootChange.fromJSON(rewriteRoot(rootChange.toJSON()))
-      );
-    }
-
-    const authoritativeSteps = getAuthoritativeV4Steps(change);
-    const nextSteps =
-      authoritativeSteps && !strippedIdProp
-        ? rewriteSteps(authoritativeSteps)
-        : null;
-
-    if (!changed) {
-      if (!getAttachedV4Steps(change)) {
-        attachLazyV4Steps(change, before, change.apply(before), v4Options);
-      }
-
-      return change;
-    }
-
-    const next = createInternalDocumentChange(nextRoots, {
-      createRoots: change.createRoots,
-      deleteRoots: change.deleteRoots,
-      records: getInternalDocumentChangeRecords(change),
-    });
-
-    if (nextSteps) {
-      attachV4Steps(next, nextSteps, {
-        fromLoweredV4: isLoweredV4DocumentChange(change),
-      });
-    } else {
-      attachLazyV4Steps(next, before, next.apply(before), v4Options);
-    }
-
-    return next;
-  }
-
-  const json = change.toJSON();
-  const nextSteps = rewriteSteps(json.steps ?? []);
-
-  return changed
-    ? DocumentChange.fromJSON({
-        ...(json.records ? { records: json.records } : {}),
-        ...(nextSteps.length > 0 ? { steps: nextSteps } : {}),
-        version: 4,
-      })
-    : change;
 };
 
 const changesMarkedIn = (value: JsonEditorValue, facts: ReviewFacts) => {

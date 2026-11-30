@@ -135,3 +135,46 @@ export type Comparison<V extends Value = Value> = Readonly<{
   diagnostics: readonly ComparisonDiagnostic[];
   id: string;
 }>;
+
+declare const preparedDiffBrand: unique symbol;
+
+/**
+ * Opaque checked diff handle produced by `prepareDiff` for `applyDiff`.
+ *
+ * The executable `DocumentChange` stays in private storage so spread or
+ * hand-built objects fail authentication with `{ kind: 'blocked', reason: 'invalid-diff' }`.
+ */
+export type PreparedDiff<V extends Value = Value> = Readonly<{
+  [preparedDiffBrand]: true;
+  after: ComparisonSnapshot<V>['document'];
+  before: ComparisonSnapshot<V>;
+}>;
+
+/** Outcome of compiling a validated comparison or selected group subset for direct apply. */
+export type PrepareDiffResult<V extends Value = Value> =
+  | Readonly<{ diff: PreparedDiff<V>; kind: 'ready' }>
+  | Readonly<{
+      kind: 'blocked';
+      reason:
+        | 'ambiguous-selection'
+        | 'comparison'
+        | 'identity'
+        | 'schema'
+        | 'selection';
+    }>;
+
+/** Outcome of applying a checked `PreparedDiff` directly to a live editor. */
+export type ApplyDiffResult =
+  | Readonly<{ kind: 'applied' | 'unchanged' }>
+  | Readonly<{
+      kind: 'stale';
+      reason: 'document' | 'envelope' | 'room-head' | 'schema';
+    }>
+  | Readonly<{
+      kind: 'blocked';
+      reason:
+        | 'invalid-diff'
+        | 'rewritten'
+        | 'room-unavailable'
+        | 'write-policy';
+    }>;
