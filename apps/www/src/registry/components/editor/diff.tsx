@@ -1,7 +1,7 @@
 'use client';
 
 import { cn } from 'cn';
-import type { InitialValue, PluginReference } from 'platejs';
+import { type InitialValue, NodeApi, type PluginReference } from 'platejs';
 import { AuthoredPlugin } from 'platejs/authored';
 import {
   type ComparedChange,
@@ -60,6 +60,29 @@ export const inlineDiffClassName = [
   '[&_[data-editor-node=element][data-editor-inline][data-editor-authored-kind~=format]]:decoration-dotted',
   '[&_[data-editor-node=element][data-editor-inline][data-editor-authored-kind~=format]]:decoration-editor-insert',
   '[&_[data-editor-node=element][data-editor-inline][data-editor-authored-kind~=format]]:underline-offset-4',
+  // Outlines instead of rings or borders: no layout shift, and they leave the
+  // active hunk's ring (box-shadow) intact on empty and void blocks.
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=insert]]:rounded-xs',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=insert]]:bg-editor-insert/10',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=insert]]:outline-1',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=insert]]:outline-editor-insert/50',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=delete]]:rounded-xs',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=delete]]:bg-editor-delete/10',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=delete]]:opacity-70',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=delete]]:outline-1',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=delete]]:outline-editor-delete/50',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=format]]:rounded-xs',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=format]]:outline-1',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=format]]:outline-dotted',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=format]]:outline-editor-insert/70',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=wrap]]:rounded-xs',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=wrap]]:outline-1',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=wrap]]:outline-dashed',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=wrap]]:outline-editor-insert/70',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=unwrap]]:rounded-xs',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=unwrap]]:outline-1',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=unwrap]]:outline-dashed',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=unwrap]]:outline-editor-delete/70',
   '[&_[data-editor-authored-url-before][data-editor-authored-url-after]]:after:ml-1',
   '[&_[data-editor-authored-url-before][data-editor-authored-url-after]]:after:inline-block',
   '[&_[data-editor-authored-url-before][data-editor-authored-url-after]]:after:rounded-xs',
@@ -344,7 +367,40 @@ function PropertyChanges({
   );
 }
 
-function EffectDetails({ effect }: { effect: ComparisonEffect }) {
+const movedNodePreview = (
+  { document }: Comparison['after'],
+  root: string | null,
+  path: readonly number[]
+) => {
+  const { roots } = document;
+  const children =
+    root === null
+      ? document.children
+      : roots && Object.hasOwn(roots, root)
+        ? roots[root]
+        : undefined;
+  const [index, ...rest] = path;
+  const block = index === undefined ? undefined : children?.[index];
+  const node = block && NodeApi.getIf(block, rest);
+
+  if (!node) return '';
+
+  const characters = Array.from(
+    NodeApi.string(node).replaceAll(/\s+/g, ' ').trim()
+  );
+
+  return characters.length > 120
+    ? `${characters.slice(0, 119).join('').trimEnd()}…`
+    : characters.join('');
+};
+
+function EffectDetails({
+  comparison,
+  effect,
+}: {
+  comparison: Comparison;
+  effect: ComparisonEffect;
+}) {
   if (effect.kind === 'text') {
     if (effect.beforeText.length === 0) {
       return <TextSide side="after" text={effect.afterText} />;
@@ -367,11 +423,26 @@ function EffectDetails({ effect }: { effect: ComparisonEffect }) {
     return <TextSide side="before" text={effect.beforeText} />;
   }
   if (effect.kind === 'placement') {
+    const preview =
+      movedNodePreview(
+        comparison.after,
+        effect.targetRoot,
+        effect.targetPath
+      ) ||
+      movedNodePreview(comparison.before, effect.sourceRoot, effect.sourcePath);
+
     return (
-      <p className="text-sm text-muted-foreground">
-        {effect.sourceRoot ?? 'document'}:{effect.sourcePath.join('.')} →{' '}
-        {effect.targetRoot ?? 'document'}:{effect.targetPath.join('.')}
-      </p>
+      <div className="min-w-0 space-y-1">
+        {preview && (
+          <p className="truncate text-sm text-foreground" title={preview}>
+            {preview}
+          </p>
+        )}
+        <p className="font-mono text-xs text-muted-foreground">
+          {effect.sourceRoot ?? 'document'}:{effect.sourcePath.join('.')} →{' '}
+          {effect.targetRoot ?? 'document'}:{effect.targetPath.join('.')}
+        </p>
+      </div>
     );
   }
   if (effect.kind === 'property') {
@@ -724,7 +795,7 @@ export function Diff({
                       <h3 className="text-sm font-medium">
                         {effectLabels[effect.kind]}
                       </h3>
-                      <EffectDetails effect={effect} />
+                      <EffectDetails comparison={comparison} effect={effect} />
                     </article>
                   ))}
                 </div>

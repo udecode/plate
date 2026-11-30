@@ -176,6 +176,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-11-30-diff-block-styles-and-move-preview",
+      "href": "/registry/changelog/2026-11-30-diff-block-styles-and-move-preview.json",
+      "status": "draft",
+      "kind": "fix",
+      "summary": "Style block-level inline diff changes and show moved-block previews in Diff placement cards",
+      "change": {
+        "type": "source",
+        "date": "2026-11-30",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["diff"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-11-30-diff-document-diff-and-cleanup",
       "href": "/registry/changelog/2026-11-30-diff-document-diff-and-cleanup.json",
       "status": "draft",
