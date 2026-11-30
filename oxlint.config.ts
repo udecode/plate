@@ -713,6 +713,7 @@ const config = defineConfig({
       excludeFiles: ['**/*.spec.*', '**/*.test.*', '**/__tests__/**'],
       rules: {
         'plate/no-raw-root-lookup': 'error',
+        'plate/no-unjustified-prevent-default': 'error',
       },
     },
     {
