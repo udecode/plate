@@ -3,9 +3,9 @@ contact_links:
   - name: 'Security report'
     url: https://github.com/udecode/plate/security/advisories/new
     about: Report vulnerabilities privately. Do not disclose unpatched security issues in public issues.
-  - name: '💬 Support: Discussions'
-    url: https://github.com/udecode/plate/discussions
-    about: Share ideas, ask and answer questions in our Discussions.
-  - name: '💬 Support: Discord'
+  - name: 'Docs & MCP'
+    url: https://platejs.org/docs
+    about: Read the guides or connect the Plate docs MCP server for setup and API questions.
+  - name: 'Discord'
     url: https://discord.gg/mAZRuBzGM3
-    about: Feels more chatty? Ask quick questions in our Discord.
+    about: Ask quick questions and chat with the community in Discord.

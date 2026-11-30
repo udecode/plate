@@ -8,7 +8,7 @@ body:
         Help us evaluate this with concrete use cases, ownership, and tradeoffs.
         One request per submission. The team builds accepted features and closes pull requests from outside the team.
 
-        If this is a support question, use Discussions or Discord instead.
+        If this is a support question, use the docs or Discord instead.
   - type: textarea
     id: summary
     attributes:
