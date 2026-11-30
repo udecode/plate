@@ -24,16 +24,14 @@ export type ViewportRect = Readonly<{
   y: number;
 }>;
 
-type MutableRect = {
+type RectLike = Readonly<{
   bottom: number;
   height: number;
   left: number;
   right: number;
   top: number;
   width: number;
-};
-
-type RectLike = Readonly<MutableRect>;
+}>;
 
 export const createViewportRect = (
   left: number,
@@ -83,32 +81,73 @@ const getRectOverlap = (
   right: { bottom: number; top: number }
 ) => Math.min(left.bottom, right.bottom) - Math.max(left.top, right.top);
 
-const isCandidateOnVisualLine = (
-  rect: RectLike,
-  line: { bottom: number; top: number }
+export const isOnVisualRow = (
+  rect: Pick<RectLike, 'bottom' | 'height' | 'top'>,
+  row: Pick<RectLike, 'bottom' | 'height' | 'top'>
 ) => {
-  const lineHeight = line.bottom - line.top;
-
-  if (rect.height === 0 && lineHeight === 0) {
-    return rect.top === line.top;
+  if (rect.height === 0 && row.height === 0) {
+    return rect.top === row.top;
   }
 
-  return getRectOverlap(rect, line) > Math.min(rect.height, lineHeight) / 2;
+  return getRectOverlap(rect, row) > Math.min(rect.height, row.height) / 2;
 };
 
-type PliteStringVisualLine = {
+type VisualLineGroup<T> = {
   bottom: number;
-  candidates: PliteStringRectCandidate[];
+  height: number;
+  items: T[];
   left: number;
   right: number;
   top: number;
+  width: number;
+};
+
+const groupVisualLines = <T>(
+  items: readonly T[],
+  getRect: (item: T) => RectLike,
+  matchesLine: (rect: RectLike, group: VisualLineGroup<T>) => boolean
+): Array<VisualLineGroup<T>> => {
+  const lines: Array<VisualLineGroup<T>> = [];
+
+  for (const item of [...items].sort((left, right) => {
+    const leftRect = getRect(left);
+    const rightRect = getRect(right);
+
+    return leftRect.top - rightRect.top || leftRect.left - rightRect.left;
+  })) {
+    const rect = getRect(item);
+    const line = lines.find((group) => matchesLine(rect, group));
+
+    if (!line) {
+      lines.push({
+        bottom: rect.bottom,
+        height: rect.height,
+        items: [item],
+        left: rect.left,
+        right: rect.right,
+        top: rect.top,
+        width: rect.width,
+      });
+      continue;
+    }
+
+    line.bottom = Math.max(line.bottom, rect.bottom);
+    line.items.push(item);
+    line.left = Math.min(line.left, rect.left);
+    line.right = Math.max(line.right, rect.right);
+    line.top = Math.min(line.top, rect.top);
+    line.height = line.bottom - line.top;
+    line.width = line.right - line.left;
+  }
+
+  return lines;
 };
 
 const hasStackedHorizontalOverlap = (
   rect: RectLike,
-  line: PliteStringVisualLine
+  line: VisualLineGroup<PliteStringRectCandidate>
 ) =>
-  line.candidates.some(
+  line.items.some(
     (existing) =>
       getRectOverlap(rect, existing.rect) <= 0 &&
       Math.min(rect.right, existing.rect.right) -
@@ -124,40 +163,17 @@ const selectNearestPliteStringCandidate = (
   lineHeight: number;
   lineVerticalDistance: number;
 } | null => {
-  const lines: PliteStringVisualLine[] = [];
-
-  for (const candidate of [...candidates].sort(
-    (left, right) =>
-      left.rect.top - right.rect.top || left.rect.left - right.rect.left
-  )) {
-    const line = lines.find(
-      (group) =>
-        isCandidateOnVisualLine(candidate.rect, group) &&
-        !hasStackedHorizontalOverlap(candidate.rect, group)
-    );
-
-    if (!line) {
-      lines.push({
-        bottom: candidate.rect.bottom,
-        candidates: [candidate],
-        left: candidate.rect.left,
-        right: candidate.rect.right,
-        top: candidate.rect.top,
-      });
-      continue;
-    }
-
-    line.bottom = Math.max(line.bottom, candidate.rect.bottom);
-    line.candidates.push(candidate);
-    line.left = Math.min(line.left, candidate.rect.left);
-    line.right = Math.max(line.right, candidate.rect.right);
-    line.top = Math.min(line.top, candidate.rect.top);
-  }
+  const lines = groupVisualLines(
+    candidates,
+    (candidate) => candidate.rect,
+    (rect, group) =>
+      isOnVisualRow(rect, group) && !hasStackedHorizontalOverlap(rect, group)
+  );
 
   let bestLine: {
     horizontalCenterDistance: number;
     horizontalDistance: number;
-    line: PliteStringVisualLine;
+    line: VisualLineGroup<PliteStringRectCandidate>;
     verticalCenterDistance: number;
     verticalDistance: number;
   } | null = null;
@@ -192,7 +208,7 @@ const selectNearestPliteStringCandidate = (
 
   if (!bestLine) return null;
 
-  const candidate = [...bestLine.line.candidates].sort((left, right) => {
+  const candidate = [...bestLine.line.items].sort((left, right) => {
     const leftHorizontalDistance = getRectHorizontalDistance(left.rect, x);
     const rightHorizontalDistance = getRectHorizontalDistance(right.rect, x);
 
@@ -217,7 +233,7 @@ const selectNearestPliteStringCandidate = (
   return candidate
     ? {
         candidate,
-        lineHeight: bestLine.line.bottom - bestLine.line.top,
+        lineHeight: bestLine.line.height,
         lineVerticalDistance: bestLine.verticalDistance,
       }
     : null;
@@ -233,6 +249,18 @@ export const getVerticalNavigationCaretX = ({
   containerX +
   Math.round(boundaryX - containerX - VERTICAL_NAVIGATION_CARET_WIDTH / 2);
 
+const getPliteStringRects = (string: HTMLElement): DOMRect[] => {
+  const clientRects = Array.from(string.getClientRects()).filter(
+    (rect) => rect.width > 0 || rect.height > 0
+  );
+
+  if (clientRects.length > 0) return clientRects;
+
+  const bounding = string.getBoundingClientRect();
+
+  return bounding.width > 0 || bounding.height > 0 ? [bounding] : [];
+};
+
 const getPliteStringRectCandidates = ({
   event,
   strings,
@@ -240,12 +268,8 @@ const getPliteStringRectCandidates = ({
   event: Pick<MouseEvent, 'clientY'>;
   strings: HTMLElement[];
 }): PliteStringRectCandidate[] =>
-  strings.flatMap((string) => {
-    const rects = Array.from(string.getClientRects()).filter(
-      (rect) => rect.width > 0 || rect.height > 0
-    );
-
-    return rects.map((rect) => ({
+  strings.flatMap((string) =>
+    getPliteStringRects(string).map((rect) => ({
       rect,
       string,
       verticalCenterDistance: getRectVerticalCenterDistance(
@@ -253,8 +277,8 @@ const getPliteStringRectCandidates = ({
         event.clientY
       ),
       verticalDistance: getRectVerticalDistance(rect, event.clientY),
-    }));
-  });
+    }))
+  );
 
 const getPliteStringDirection = (string: HTMLElement) => {
   const textHost = string.closest<HTMLElement>('[data-editor-node="text"]');
@@ -390,70 +414,6 @@ const getUsableRangeRects = (range: globalThis.Range): DOMRect[] => {
 
 const getUsableRangeRect = (range: globalThis.Range): DOMRect | null =>
   getUsableRangeRects(range)[0] ?? null;
-
-const getCollapsedTextOffsetRect = (
-  document: Document,
-  textNode: globalThis.Node,
-  offset: number
-): {
-  distance: (point: { x: number; y: number }) => {
-    horizontal: number;
-    vertical: number;
-  };
-  offset: number;
-} | null => {
-  const textLength = textNode.textContent?.length ?? 0;
-  const safeOffset = Math.max(0, Math.min(offset, textLength));
-  const range = document.createRange();
-
-  range.setStart(textNode, safeOffset);
-  range.collapse(true);
-
-  const rect = getUsableRangeRect(range);
-
-  if (rect) {
-    return {
-      distance: ({ x, y }) => ({
-        horizontal: Math.abs(rect.left - x),
-        vertical: getRectVerticalDistance(rect, y),
-      }),
-      offset: safeOffset,
-    };
-  }
-
-  if (textLength === 0) {
-    return null;
-  }
-
-  const probeStart =
-    safeOffset >= textLength ? Math.max(0, textLength - 1) : safeOffset;
-  const probeEnd = Math.min(textLength, probeStart + 1);
-
-  if (probeEnd <= probeStart) {
-    return null;
-  }
-
-  const probeRange = document.createRange();
-
-  probeRange.setStart(textNode, probeStart);
-  probeRange.setEnd(textNode, probeEnd);
-
-  const probeRect = getUsableRangeRect(probeRange);
-
-  if (!probeRect) {
-    return null;
-  }
-
-  return {
-    distance: ({ x, y }) => ({
-      horizontal: Math.abs(
-        safeOffset >= textLength ? probeRect.right - x : probeRect.left - x
-      ),
-      vertical: getRectVerticalDistance(probeRect, y),
-    }),
-    offset: safeOffset,
-  };
-};
 
 const getCollapsedOffsetLineRelation = ({
   offset,
@@ -621,6 +581,53 @@ const getSegmentEndOffset = ({
     : end;
 };
 
+const getGraphemeHitOffset = ({
+  direction,
+  end,
+  rect,
+  start,
+  x,
+}: {
+  direction: 'ltr' | 'rtl';
+  end: number;
+  rect: RectLike;
+  start: number;
+  x: number;
+}) => {
+  const midpoint = rect.left + rect.width / 2;
+
+  return direction === 'rtl'
+    ? x <= midpoint
+      ? end
+      : start
+    : x <= midpoint
+      ? start
+      : end;
+};
+
+function* getTextNodeGraphemeRects(textNode: globalThis.Node) {
+  const document = textNode.ownerDocument;
+
+  if (!document) return;
+
+  const text = textNode.textContent ?? '';
+  const offsets = getGraphemeBoundaryOffsets(text);
+  const range = document.createRange();
+
+  for (let index = 0; index < offsets.length - 1; index++) {
+    const start = offsets[index];
+    const end = offsets[index + 1];
+    const segment = text.slice(start, end);
+
+    range.setStart(textNode, start);
+    range.setEnd(textNode, end);
+
+    for (const rect of getUsableRangeRects(range)) {
+      yield { end, index, offsets, range, rect, segment, start };
+    }
+  }
+}
+
 const getPliteStringLineEdgeTextOffset = ({
   edge,
   rect,
@@ -645,10 +652,7 @@ const getPliteStringLineEdgeTextOffset = ({
   }
 
   const physicalEdge = getPhysicalEdgeFromLogicalEdge(string, edge);
-  const text = textNode.textContent ?? '';
-  const offsets = getGraphemeBoundaryOffsets(text);
   const y = rect.top + rect.height / 2;
-  const range = string.ownerDocument.createRange();
   let best: {
     horizontalDistance: number;
     offset: number;
@@ -656,56 +660,49 @@ const getPliteStringLineEdgeTextOffset = ({
     verticalDistance: number;
   } | null = null;
 
-  for (let index = 0; index < offsets.length - 1; index++) {
-    const start = offsets[index];
-    const end = offsets[index + 1];
-    const segment = text.slice(start, end);
-
-    range.setStart(textNode, start);
-    range.setEnd(textNode, end);
-
-    for (const characterRect of getUsableRangeRects(range)) {
-      const verticalDistance = getRectVerticalDistance(characterRect, y);
-      const verticalCenterDistance = getRectVerticalCenterDistance(
-        characterRect,
-        y
-      );
-      const horizontalDistance =
+  for (const {
+    end,
+    index,
+    offsets,
+    range,
+    rect: characterRect,
+    segment,
+    start,
+  } of getTextNodeGraphemeRects(textNode)) {
+    const candidate = {
+      horizontalDistance:
         physicalEdge === 'left'
           ? Math.abs(characterRect.left - rect.left)
-          : Math.abs(characterRect.right - rect.right);
-      const candidate = {
-        horizontalDistance,
-        offset:
-          edge === 'start'
-            ? start
-            : getSegmentEndOffset({
-                end,
-                index,
-                offsets,
-                range,
-                rect,
-                segment,
-                segmentRect: characterRect,
-                start,
-                string,
-                textNode,
-              }),
-        verticalCenterDistance,
-        verticalDistance,
-      };
+          : Math.abs(characterRect.right - rect.right),
+      offset:
+        edge === 'start'
+          ? start
+          : getSegmentEndOffset({
+              end,
+              index,
+              offsets,
+              range,
+              rect,
+              segment,
+              segmentRect: characterRect,
+              start,
+              string,
+              textNode,
+            }),
+      verticalCenterDistance: getRectVerticalCenterDistance(characterRect, y),
+      verticalDistance: getRectVerticalDistance(characterRect, y),
+    };
 
-      if (
-        !best ||
-        candidate.verticalDistance < best.verticalDistance ||
-        (candidate.verticalDistance === best.verticalDistance &&
-          candidate.horizontalDistance < best.horizontalDistance) ||
-        (candidate.verticalDistance === best.verticalDistance &&
-          candidate.horizontalDistance === best.horizontalDistance &&
-          candidate.verticalCenterDistance < best.verticalCenterDistance)
-      ) {
-        best = candidate;
-      }
+    if (
+      !best ||
+      candidate.verticalDistance < best.verticalDistance ||
+      (candidate.verticalDistance === best.verticalDistance &&
+        candidate.horizontalDistance < best.horizontalDistance) ||
+      (candidate.verticalDistance === best.verticalDistance &&
+        candidate.horizontalDistance === best.horizontalDistance &&
+        candidate.verticalCenterDistance < best.verticalCenterDistance)
+    ) {
+      best = candidate;
     }
   }
 
@@ -715,14 +712,16 @@ const getPliteStringLineEdgeTextOffset = ({
 const getPliteStringLineHitAtX = ({
   event,
   lineHeight,
+  maxVerticalDistance,
   rect,
   string,
 }: {
   event: Pick<MouseEvent, 'clientX' | 'clientY'>;
   lineHeight?: number;
+  maxVerticalDistance?: number;
   rect: DOMRect;
   string: HTMLElement;
-}): Readonly<{ offset: number; overLetterBefore: boolean }> | null => {
+}): number | null => {
   const textNode = Array.from(string.childNodes).find(
     (node) => node.nodeType === 3
   );
@@ -731,110 +730,103 @@ const getPliteStringLineHitAtX = ({
     return null;
   }
 
-  const text = textNode.textContent ?? '';
-
-  if (text.length === 0) {
-    return { offset: 0, overLetterBefore: false };
+  if ((textNode.textContent ?? '').length === 0) {
+    return 0;
   }
 
   const direction = getPliteStringDirection(string);
-  const offsets = getGraphemeBoundaryOffsets(text);
-  const range = string.ownerDocument.createRange();
   let best: {
     horizontalDistance: number;
     offset: number;
     onTargetLine: boolean;
-    overLetterBefore: boolean;
     verticalCenterDistance: number;
     verticalDistance: number;
   } | null = null;
 
-  for (let index = 0; index < offsets.length - 1; index++) {
-    const start = offsets[index];
-    const end = offsets[index + 1];
-
-    range.setStart(textNode, start);
-    range.setEnd(textNode, end);
-
-    for (const characterRect of getUsableRangeRects(range)) {
-      const midpoint = characterRect.left + characterRect.width / 2;
-      const segment = text.slice(start, end);
-      const endOffset = getSegmentEndOffset({
-        end,
-        index,
-        offsets,
-        range,
-        rect,
-        segment,
-        segmentRect: characterRect,
+  for (const {
+    end,
+    index,
+    offsets,
+    range,
+    rect: characterRect,
+    segment,
+    start,
+  } of getTextNodeGraphemeRects(textNode)) {
+    const endOffset = getSegmentEndOffset({
+      end,
+      index,
+      offsets,
+      range,
+      rect,
+      segment,
+      segmentRect: characterRect,
+      start,
+      string,
+      textNode,
+    });
+    const candidate = {
+      horizontalDistance: getRectHorizontalDistance(
+        characterRect,
+        event.clientX
+      ),
+      offset: getGraphemeHitOffset({
+        direction,
+        end: endOffset,
+        rect: characterRect,
         start,
-        string,
-        textNode,
-      });
-      const offset =
-        direction === 'rtl'
-          ? event.clientX <= midpoint
-            ? endOffset
-            : start
-          : event.clientX <= midpoint
-            ? start
-            : endOffset;
-      const horizontalDistance =
-        event.clientX < characterRect.left
-          ? characterRect.left - event.clientX
-          : event.clientX > characterRect.right
-            ? event.clientX - characterRect.right
-            : 0;
-      const candidate = {
-        horizontalDistance,
-        offset,
-        onTargetLine: isCandidateOnVisualLine(characterRect, rect),
-        overLetterBefore: offset !== start,
-        verticalCenterDistance: getRectVerticalCenterDistance(
-          characterRect,
-          event.clientY
-        ),
-        verticalDistance: getRectVerticalDistance(characterRect, event.clientY),
-      };
+        x: event.clientX,
+      }),
+      onTargetLine: isOnVisualRow(characterRect, rect),
+      verticalCenterDistance: getRectVerticalCenterDistance(
+        characterRect,
+        event.clientY
+      ),
+      verticalDistance: getRectVerticalDistance(characterRect, event.clientY),
+    };
 
-      const isBetter =
-        !best ||
-        (candidate.onTargetLine !== best.onTargetLine
-          ? candidate.onTargetLine
-          : candidate.onTargetLine
-            ? candidate.horizontalDistance < best.horizontalDistance ||
-              (candidate.horizontalDistance === best.horizontalDistance &&
-                candidate.verticalDistance < best.verticalDistance) ||
-              (candidate.horizontalDistance === best.horizontalDistance &&
-                candidate.verticalDistance === best.verticalDistance &&
-                candidate.verticalCenterDistance < best.verticalCenterDistance)
-            : candidate.verticalDistance < best.verticalDistance ||
-              (candidate.verticalDistance === best.verticalDistance &&
-                candidate.horizontalDistance < best.horizontalDistance) ||
-              (candidate.verticalDistance === best.verticalDistance &&
-                candidate.horizontalDistance === best.horizontalDistance &&
-                candidate.verticalCenterDistance <
-                  best.verticalCenterDistance));
+    const isBetter =
+      !best ||
+      (candidate.onTargetLine !== best.onTargetLine
+        ? candidate.onTargetLine
+        : candidate.onTargetLine
+          ? candidate.horizontalDistance < best.horizontalDistance ||
+            (candidate.horizontalDistance === best.horizontalDistance &&
+              candidate.verticalDistance < best.verticalDistance) ||
+            (candidate.horizontalDistance === best.horizontalDistance &&
+              candidate.verticalDistance === best.verticalDistance &&
+              candidate.verticalCenterDistance < best.verticalCenterDistance)
+          : candidate.verticalDistance < best.verticalDistance ||
+            (candidate.verticalDistance === best.verticalDistance &&
+              candidate.horizontalDistance < best.horizontalDistance) ||
+            (candidate.verticalDistance === best.verticalDistance &&
+              candidate.horizontalDistance === best.horizontalDistance &&
+              candidate.verticalCenterDistance < best.verticalCenterDistance));
 
-      if (isBetter) {
-        best = candidate;
-      }
+    if (isBetter) {
+      best = candidate;
     }
   }
 
   return best?.verticalDistance != null &&
     best.verticalDistance <=
-      Math.max(lineHeight ?? rect.height, rect.height, 16)
-    ? { offset: best.offset, overLetterBefore: best.overLetterBefore }
+      Math.max(
+        maxVerticalDistance ?? 0,
+        lineHeight ?? rect.height,
+        rect.height,
+        16
+      )
+    ? best.offset
     : null;
 };
 
 export const getPliteStringCoordinatePlacement = ({
   includeInsideString = false,
+  maxVerticalDistance = PLITE_STRING_PRESS_REACH_PX,
   event,
   strings,
 }: {
   includeInsideString?: boolean;
+  maxVerticalDistance?: number;
   event: Pick<MouseEvent, 'clientX' | 'clientY'>;
   strings: HTMLElement[];
 }): PliteStringCoordinatePlacement => {
@@ -846,10 +838,7 @@ export const getPliteStringCoordinatePlacement = ({
     { x: event.clientX, y: event.clientY }
   );
 
-  if (
-    !selection ||
-    selection.lineVerticalDistance > PLITE_STRING_PRESS_REACH_PX
-  ) {
+  if (!selection || selection.lineVerticalDistance > maxVerticalDistance) {
     return null;
   }
 
@@ -877,9 +866,10 @@ export const getPliteStringCoordinatePlacement = ({
     const offset = getPliteStringLineHitAtX({
       event,
       lineHeight: selection.lineHeight,
+      maxVerticalDistance,
       rect: nearestString.rect,
       string: nearestString.string,
-    })?.offset;
+    });
 
     if (offset != null) {
       return {
@@ -1088,6 +1078,53 @@ const getOwnedPliteStrings = ({
   });
 };
 
+const getNativePointNearbyRects = (
+  host: HTMLElement,
+  node: Text,
+  offset: number
+) => {
+  const range = host.ownerDocument.createRange();
+
+  range.setStart(...moveTextPoint(host, node, offset, -TEXT_FLOW_CARET_REACH));
+  range.setEnd(...moveTextPoint(host, node, offset, TEXT_FLOW_CARET_REACH));
+
+  return getUsableRangeRects(range);
+};
+
+export const hasNativeTextPointInTarget = ({
+  target,
+  x,
+  y,
+}: {
+  target: HTMLElement;
+  x: number;
+  y: number;
+}) => {
+  const point = getNativeDOMPointAtCoordinates(target.ownerDocument, x, y);
+
+  if (!point) return false;
+
+  const [node, offset] = point;
+
+  if (!isDOMText(node) || !isPointInside(point, target)) return false;
+
+  const parent = node.parentElement;
+
+  if (
+    parent?.closest('[data-editor-void="true"]') ||
+    parent?.isContentEditable === false
+  ) {
+    return false;
+  }
+
+  return getNativePointNearbyRects(target, node, offset).some(
+    (rect) =>
+      x >= rect.left &&
+      x <= rect.right &&
+      getRectVerticalDistance(rect, y) <= Math.max(rect.height / 2, 6)
+  );
+};
+
 export const caretShowsPointOffTextFlowCharacters = ({
   host,
   x,
@@ -1108,12 +1145,7 @@ export const caretShowsPointOffTextFlowCharacters = ({
   // A caret at a text node edge can belong to either node, and it can sit past
   // or inside a cluster or pair, so the check reads every box near the caret
   // instead of one code point.
-  const range = host.ownerDocument.createRange();
-
-  range.setStart(...moveTextPoint(host, node, offset, -TEXT_FLOW_CARET_REACH));
-  range.setEnd(...moveTextPoint(host, node, offset, TEXT_FLOW_CARET_REACH));
-
-  return !getUsableRangeRects(range).some(
+  return !getNativePointNearbyRects(host, node, offset).some(
     (rect) =>
       x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom
   );
@@ -1342,38 +1374,19 @@ export const getPliteStringEdgeOffset = ({
 
 export const getPliteStringPlacementDOMPoint = getStringPlacementDOMPoint;
 
-const groupVisualLineRects = (rects: RectLike[]): RectLike[] => {
-  const lines: MutableRect[] = [];
-
-  for (const rect of rects.sort(
-    (left, right) => left.top - right.top || left.left - right.left
-  )) {
-    const line = lines.find(
-      (candidate) => getRectOverlap(rect, candidate) > VISUAL_LINE_TOLERANCE
-    );
-
-    if (!line) {
-      lines.push({
-        bottom: rect.bottom,
-        height: rect.height,
-        left: rect.left,
-        right: rect.right,
-        top: rect.top,
-        width: rect.width,
-      });
-      continue;
-    }
-
-    line.bottom = Math.max(line.bottom, rect.bottom);
-    line.left = Math.min(line.left, rect.left);
-    line.right = Math.max(line.right, rect.right);
-    line.top = Math.min(line.top, rect.top);
-    line.height = line.bottom - line.top;
-    line.width = line.right - line.left;
-  }
-
-  return lines;
-};
+const groupVisualLineRects = (rects: RectLike[]): RectLike[] =>
+  groupVisualLines(
+    rects,
+    (rect) => rect,
+    (rect, candidate) => getRectOverlap(rect, candidate) > VISUAL_LINE_TOLERANCE
+  ).map(({ bottom, height, left, right, top, width }) => ({
+    bottom,
+    height,
+    left,
+    right,
+    top,
+    width,
+  }));
 
 const getElementTextNodes = (element: Element) => {
   const document = element.ownerDocument;
@@ -1397,9 +1410,6 @@ const codePointLengthAt = (data: string, offset: number) =>
 
 const isTextFlowBreak = (unit: string) =>
   unit === '\n' || unit === '\r' || unit === '\r\n';
-
-export const isOnVisualRow = (rect: RectLike, row: RectLike) =>
-  getRectOverlap(rect, row) > Math.min(rect.height, row.height) / 2;
 
 function* getGraphemeRangesFrom(
   data: string,
@@ -1713,45 +1723,27 @@ const getTextOffsetInVisualLineByX = ({
   textNode: Text;
   x: number;
 }): number | null => {
-  const text = textNode.textContent ?? '';
-  const offsets = getGraphemeBoundaryOffsets(text);
-  const range = textNode.ownerDocument.createRange();
   const direction = getElementDirection(textNode.parentElement);
   let best: { distance: number; offset: number } | null = null;
 
-  for (let index = 0; index < offsets.length - 1; index++) {
-    const start = offsets[index];
-    const end = offsets[index + 1];
+  for (const { end, rect, start } of getTextNodeGraphemeRects(textNode)) {
+    if (getRectOverlap(rect, line) <= VISUAL_LINE_TOLERANCE) continue;
 
-    range.setStart(textNode, start);
-    range.setEnd(textNode, end);
+    if (x >= rect.left && x <= rect.right) {
+      return getGraphemeHitOffset({ direction, end, rect, start, x });
+    }
 
-    for (const rect of getUsableRangeRects(range)) {
-      if (getRectOverlap(rect, line) <= VISUAL_LINE_TOLERANCE) continue;
+    const startX = direction === 'rtl' ? rect.right : rect.left;
+    const endX = direction === 'rtl' ? rect.left : rect.right;
 
-      const midpoint = rect.left + rect.width / 2;
-      const startX = direction === 'rtl' ? rect.right : rect.left;
-      const endX = direction === 'rtl' ? rect.left : rect.right;
+    for (const candidate of [
+      { offset: start, x: startX },
+      { offset: end, x: endX },
+    ]) {
+      const distance = Math.abs(candidate.x - x);
 
-      if (x >= rect.left && x <= rect.right) {
-        return direction === 'rtl'
-          ? x > midpoint
-            ? start
-            : end
-          : x <= midpoint
-            ? start
-            : end;
-      }
-
-      for (const candidate of [
-        { offset: start, x: startX },
-        { offset: end, x: endX },
-      ]) {
-        const distance = Math.abs(candidate.x - x);
-
-        if (!best || distance < best.distance) {
-          best = { distance, offset: candidate.offset };
-        }
+      if (!best || distance < best.distance) {
+        best = { distance, offset: candidate.offset };
       }
     }
   }
@@ -1950,11 +1942,18 @@ export const createDOMGeometryKernel = ({
 
     if (!useFallback) return null;
 
-    const placement = coordinatePlacement({
-      includeInsideString: true,
-      x,
-      y,
-    });
+    const placement =
+      coordinatePlacement({
+        includeInsideString: true,
+        x,
+        y,
+      }) ??
+      getPliteStringCoordinatePlacement({
+        event: { clientX: x, clientY: y },
+        includeInsideString: true,
+        maxVerticalDistance: Number.POSITIVE_INFINITY,
+        strings: getOwnedPliteStrings({ root, target }),
+      });
     const placementPoint = placement
       ? getStringPlacementDOMPoint(placement)
       : null;
@@ -1971,51 +1970,7 @@ export const createDOMGeometryKernel = ({
       };
     }
 
-    const strings = getOwnedPliteStrings({ root, target });
-    let best:
-      | {
-          distance: { horizontal: number; vertical: number };
-          point: DOMGeometryPoint;
-        }
-      | undefined;
-
-    for (const string of strings) {
-      const textNode = Array.from(string.childNodes).find(
-        (node) => node.nodeType === 3
-      );
-
-      if (!textNode) continue;
-
-      const text = textNode.textContent ?? '';
-
-      for (const offset of getGraphemeBoundaryOffsets(text)) {
-        const candidate = getCollapsedTextOffsetRect(
-          root.ownerDocument,
-          textNode,
-          offset
-        );
-
-        if (!candidate) continue;
-
-        const distance = candidate.distance({ x, y });
-
-        if (
-          !best ||
-          distance.vertical < best.distance.vertical ||
-          (distance.vertical === best.distance.vertical &&
-            distance.horizontal < best.distance.horizontal)
-        ) {
-          best = { distance, point: [textNode, candidate.offset] };
-        }
-      }
-    }
-
-    return best
-      ? {
-          association: associationForPoint(best.point, x),
-          point: best.point,
-        }
-      : null;
+    return null;
   };
 
   const rangeRect = (
@@ -2058,17 +2013,9 @@ export const createDOMGeometryKernel = ({
       (string) =>
         source === root || source === string || source.contains(string)
     );
-    const rects = strings.flatMap((string) => {
-      const clientRects = Array.from(string.getClientRects()).filter(
-        hasUsableDOMRect
-      );
-
-      if (clientRects.length > 0) return clientRects;
-
-      const bounding = string.getBoundingClientRect();
-
-      return hasUsableDOMRect(bounding) ? [bounding] : [];
-    });
+    const rects = strings.flatMap((string) =>
+      getPliteStringRects(string).filter(hasUsableDOMRect)
+    );
 
     return groupVisualLineRects(rects);
   };

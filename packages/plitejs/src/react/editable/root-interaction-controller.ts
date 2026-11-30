@@ -38,6 +38,7 @@ import {
   findDOMRootRuntime,
   getTextFlowPointAtCoordinates,
   hasMountedDOMRoot,
+  hasNativeTextPointInTarget,
   isSelectionOwnedByEditable,
   resolveDOMTargetView,
   writeEditableDOMSelection,
@@ -279,6 +280,14 @@ type PendingDragAutoScrollRef = {
   current: PendingDragAutoScroll | null;
 };
 
+const isEditableTextBlock = (target: Element): target is HTMLElement =>
+  isDOMHTMLElement(target) &&
+  target.isContentEditable &&
+  !target.matches('[data-editor-void="true"]') &&
+  target
+    .querySelector('[data-editor-node="text"]')
+    ?.closest('[data-editor-node="element"]') === target;
+
 // Chromium shows its touch handles only beside a caret the tap placed itself,
 // and marks the mouse events it synthesizes from that tap.
 const isTapOnTextBlock = (event: MouseEvent<HTMLElement>, target: Element) =>
@@ -287,12 +296,7 @@ const isTapOnTextBlock = (event: MouseEvent<HTMLElement>, target: Element) =>
       sourceCapabilities?: { firesTouchEvents: boolean } | null;
     }
   ).sourceCapabilities?.firesTouchEvents === true &&
-  isDOMHTMLElement(target) &&
-  target.isContentEditable &&
-  !target.matches('[data-editor-void="true"]') &&
-  target
-    .querySelector('[data-editor-node="text"]')
-    ?.closest('[data-editor-node="element"]') === target;
+  isEditableTextBlock(target);
 
 // WebKit on macOS and iOS, and Blink on macOS, keep the end of the selection
 // farther from the click. Elsewhere, and in Gecko, the anchor stays.
@@ -1934,10 +1938,23 @@ export const useRootInteractionController = ({
                 y: event.clientY,
               })
             : null;
+        const nativeEditableTextBlockHit =
+          !textFlowPressPoint &&
+          !ignoreBlankEditableRootClicks &&
+          target.kind === 'native-editable' &&
+          event.button === 0 &&
+          !(event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) &&
+          isEditableTextBlock(target.target) &&
+          hasNativeTextPointInTarget({
+            target: target.target,
+            x: event.clientX,
+            y: event.clientY,
+          });
         const nativeEditableTextHit =
           !textFlowPressPoint &&
           target.kind === 'native-editable' &&
           (isTapOnTextBlock(event, target.target) ||
+            nativeEditableTextBlockHit ||
             target.target.closest(NATIVE_EDITABLE_TEXT_TARGET) !== null);
         const nativeEditableTextTarget =
           nativeEditableTextHit ||
@@ -1979,14 +1996,19 @@ export const useRootInteractionController = ({
           action = { type: 'ignore' };
         }
 
+        const nativeEditableChromeTarget =
+          target.kind === 'native-editable' && !nativeEditableTextHit;
         const shouldResolveRootChromeFromCoordinates =
           !nativeEditableMultiClick &&
           !nativeEditableSelectedTextTarget &&
           !nativeEditableModifiedClick &&
           (action.type === 'place-editable-root' ||
             target.kind === 'editable-root' ||
-            target.kind === 'native-editable' ||
-            target.kind === 'root-chrome');
+            target.kind === 'root-chrome' ||
+            (target.kind === 'native-editable' &&
+              (action.type !== 'ignore' ||
+                ignoreBlankEditableRootClicks ||
+                nativeEditableChromeTarget)));
         const rootChromeCoordinatePlacement: PliteStringCoordinatePlacement =
           textFlowPressHost && textFlowPressPoint
             ? {
@@ -2010,8 +2032,6 @@ export const useRootInteractionController = ({
           rootChromeCoordinatePlacement?.source === 'root-edge';
         const placeRootChromeFromCoordinates =
           rootChromeCoordinatePlacement !== null;
-        const nativeEditableChromeTarget =
-          target.kind === 'native-editable' && !nativeEditableTextHit;
         const focusedNativeEditableCoordinateTarget =
           !nativeEditableMultiClick &&
           !nativeEditableSelectedTextTarget &&

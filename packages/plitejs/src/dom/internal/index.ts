@@ -63,6 +63,7 @@ export {
   getPliteTextHostBounds,
   getPliteTextHostStrings,
   getTextFlowPointAtCoordinates,
+  hasNativeTextPointInTarget,
   hasUsableDOMRect,
   isOnVisualRow,
 } from '../plugin/dom-geometry';
