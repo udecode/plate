@@ -691,6 +691,37 @@ export const createCommentThreadIndex = ({
     return { ranges, tops };
   };
 
+  const findFreshProjectedPeer = (
+    view: Editor,
+    preview: 'accepted' | 'proposed',
+    root: Anchor<Range>['root']
+  ): ThreadIndex | null => {
+    const schema = view.read.schema.identity();
+    const rootIdentity = readRootIdentity(view, root);
+
+    for (const [otherView, otherState] of observedViews) {
+      if (
+        otherView === view ||
+        otherState.documentView ||
+        otherState.preview !== preview ||
+        !otherState.projected ||
+        otherState.lastSourceRevision !== sourceRevision ||
+        otherState.lastSchema !== schema
+      ) {
+        continue;
+      }
+      if (!threadMatchesView(otherView.read.view.root(), root)) continue;
+      if (!isObservedStateFresh(otherView, otherState, root)) continue;
+      if (
+        sameSnapshotIdentity(readRootIdentity(otherView, root), rootIdentity)
+      ) {
+        return otherState.projected;
+      }
+    }
+
+    return null;
+  };
+
   const syncViewProjection = (
     view: Editor,
     state: ObservedViewState,
@@ -722,6 +753,24 @@ export const createCommentThreadIndex = ({
           if (!threadMatchesView(viewRoot, root)) continue;
           if (sameSnapshotIdentity(recorded, readRootIdentity(view, root))) {
             adoptPassiveRoot(state.projected, passive.index, root);
+            adoptedRoots.add(root);
+          }
+        }
+      }
+      if (!state.documentView) {
+        const candidateRoots = new Set<Anchor<Range>['root']>(
+          getSourcesByRoot().keys()
+        );
+        state.projected.entries.forEach((entry) => {
+          candidateRoots.add(entry.root);
+        });
+        for (const root of candidateRoots) {
+          if (!threadMatchesView(viewRoot, root) || adoptedRoots.has(root)) {
+            continue;
+          }
+          const peer = findFreshProjectedPeer(view, nextPreview, root);
+          if (peer) {
+            adoptPassiveRoot(state.projected, peer, root);
             adoptedRoots.add(root);
           }
         }
@@ -1075,7 +1124,24 @@ export const createCommentThreadIndex = ({
       const documentView = isDocumentView(view);
       const preview = readShownPreview(view);
       const projected = preview || documentView ? createThreadIndex() : null;
-      if (projected) populateProjectedIndex(view, projected);
+      if (projected) {
+        if (!documentView && preview) {
+          const viewRoot = view.read.view.root();
+          for (const root of getSourcesByRoot().keys()) {
+            if (!threadMatchesView(viewRoot, root)) continue;
+            const peer = findFreshProjectedPeer(view, preview, root);
+            if (peer) {
+              adoptPassiveRoot(projected, peer, root);
+            } else {
+              populateRootEntries(view, projected, root, (target) =>
+                rangeIn(view, target)
+              );
+            }
+          }
+        } else {
+          populateProjectedIndex(view, projected);
+        }
+      }
       const created: ObservedViewState = {
         attachmentListeners: new Set(),
         documentView,
@@ -1292,6 +1358,13 @@ export const createCommentThreadIndex = ({
         isStoredFresh()
       ) {
         return storedIndex;
+      }
+    }
+    if (!isDocumentView(view)) {
+      const preview = readShownPreview(view);
+      if (preview) {
+        const peer = findFreshProjectedPeer(view, preview, root);
+        if (peer) return peer;
       }
     }
     return getPassiveIndex(
