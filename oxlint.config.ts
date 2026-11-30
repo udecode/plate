@@ -167,7 +167,6 @@ const platePliteBridgePatterns = [
   'packages/platejs/src/sync/postgres/index.ts',
   'packages/platejs/src/sync/react/SyncReactPlugin.tsx',
   'packages/platejs/src/sync/react/hooks.ts',
-  'packages/platejs/src/sync/react/index.tsx',
   'packages/platejs/src/sync/server/index.ts',
   'packages/platejs/src/testing/index.ts',
 ];
