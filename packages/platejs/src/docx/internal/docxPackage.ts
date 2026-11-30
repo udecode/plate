@@ -44,13 +44,21 @@ export class DocxPackageError extends Error {
 export const resolveDocxImportLimits = (
   overrides: Partial<DocxImportLimits> | undefined
 ): DocxImportLimits => {
+  const resolved: Record<keyof DocxImportLimits, number> = {
+    ...DEFAULT_DOCX_IMPORT_LIMITS,
+  };
+
   for (const [name, value] of Object.entries(overrides ?? {})) {
+    if (value === undefined) continue;
     if (!Number.isSafeInteger(value) || Number(value) <= 0) {
       throw new TypeError(`${name} must be a positive safe integer.`);
     }
+    if (Object.hasOwn(DEFAULT_DOCX_IMPORT_LIMITS, name)) {
+      resolved[name as keyof DocxImportLimits] = value;
+    }
   }
 
-  return Object.freeze({ ...DEFAULT_DOCX_IMPORT_LIMITS, ...overrides });
+  return Object.freeze(resolved);
 };
 
 const limitError = (
