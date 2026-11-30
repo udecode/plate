@@ -208,10 +208,19 @@ export const movedWordTies = (
     ties.push([...members]);
     for (const member of members) join(members[0], member);
   };
-  const removed = sideWords(windows, groups, before, 'before');
-  const added = sideWords(windows, groups, after, 'after');
+  const baseRemoved = sideWords(windows, groups, before, 'before');
+  const baseAdded = sideWords(windows, groups, after, 'after');
   const oneGroup = (writers: ReadonlySet<number>) =>
     new Set([...writers].map(find)).size === 1;
+  const cloneWriters = (source: ReadonlyMap<string, ReadonlySet<number>>) => {
+    const copy = new Map<string, Set<number>>();
+
+    for (const [run, writers] of source) {
+      copy.set(run, new Set(writers));
+    }
+
+    return copy;
+  };
   const runsGluedOntoKeptWords = (glued: SideWords, other: SideWords) => {
     const runs: Array<readonly [string, number]> = [];
 
@@ -257,7 +266,11 @@ export const movedWordTies = (
     for (const [word, writers] of other.runWriters) {
       if (!other.wholeWords.has(word)) continue;
       for (const writer of writers) {
-        longer.set(find(writer), [...(longer.get(find(writer)) ?? []), word]);
+        const root = find(writer);
+        const list = longer.get(root);
+
+        if (list) list.push(word);
+        else longer.set(root, [word]);
       }
     }
     const kept: Array<readonly [string, number]> = [];
@@ -292,33 +305,75 @@ export const movedWordTies = (
       if (writers?.size === 0) side.runWriters.delete(run);
     }
   };
-  const addedGlue = runsGluedOntoKeptWords(added, removed);
-  const removedGlue = runsGluedOntoKeptWords(removed, added);
-  const addedKept = wordsKeptInLongerWords(added, removed);
-  const removedKept = wordsKeptInLongerWords(removed, added);
 
-  addRuns(added, addedGlue);
-  addRuns(removed, removedGlue);
-  dropRuns(added, addedKept);
-  dropRuns(removed, removedKept);
-
-  for (const [word, holders] of removed.uniqueHolders) {
-    const adders = added.uniqueHolders.get(word);
+  for (const [word, holders] of baseRemoved.uniqueHolders) {
+    const adders = baseAdded.uniqueHolders.get(word);
 
     if (adders) tie([...holders, ...adders]);
   }
-  for (const [run, removers] of removed.runWriters) {
-    const adders = added.runWriters.get(run);
 
-    if (
-      adders &&
-      run.length >= MIN_RUN_LENGTH &&
-      (removed.wholeWords.has(run) || added.wholeWords.has(run)) &&
-      oneGroup(removers) &&
-      oneGroup(adders)
-    ) {
-      tie([...removers, ...adders]);
+  // Recompute glue and kept-word filters from immutable base word sets while
+  // propagating transitive ties to a fixpoint in memory.
+  for (;;) {
+    const tiesBeforePass = ties.length;
+    const removed: SideWords = {
+      ...baseRemoved,
+      runWriters: cloneWriters(baseRemoved.runWriters),
+    };
+    const added: SideWords = {
+      ...baseAdded,
+      runWriters: cloneWriters(baseAdded.runWriters),
+    };
+    const addedGlue = runsGluedOntoKeptWords(added, removed);
+    const removedGlue = runsGluedOntoKeptWords(removed, added);
+    const addedKept = wordsKeptInLongerWords(added, removed);
+    const removedKept = wordsKeptInLongerWords(removed, added);
+
+    addRuns(added, addedGlue);
+    addRuns(removed, removedGlue);
+    dropRuns(added, addedKept);
+    dropRuns(removed, removedKept);
+
+    let pending: Array<readonly [ReadonlySet<number>, ReadonlySet<number>]> =
+      [];
+
+    for (const [run, removers] of removed.runWriters) {
+      const adders = added.runWriters.get(run);
+
+      if (
+        adders &&
+        run.length >= MIN_RUN_LENGTH &&
+        (baseRemoved.wholeWords.has(run) || baseAdded.wholeWords.has(run))
+      ) {
+        pending.push([removers, adders]);
+      }
     }
+
+    let reverse = false;
+
+    while (pending.length > 0) {
+      const tiesBeforeScan = ties.length;
+      const remaining: Array<
+        readonly [ReadonlySet<number>, ReadonlySet<number>]
+      > = [];
+      const count = pending.length;
+
+      for (let index = 0; index < count; index += 1) {
+        const entry = pending[reverse ? count - 1 - index : index];
+        const [removers, adders] = entry;
+
+        if (oneGroup(removers) && oneGroup(adders)) {
+          tie([...removers, ...adders]);
+        } else {
+          remaining.push(entry);
+        }
+      }
+      if (ties.length === tiesBeforeScan) break;
+      pending = remaining;
+      reverse = !reverse;
+    }
+
+    if (ties.length === tiesBeforePass) break;
   }
 
   return ties
