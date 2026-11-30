@@ -1060,6 +1060,7 @@
     "mode-toolbar-button": [
       "2026-11-30-menu-focus-and-overlay-portals",
       "2026-11-30-menu-focus-and-selection",
+      "2026-11-30-mode-toolbar-selection-author-review",
       "2026-11-28-authored-user-directory-and-discussion-cleanup",
       "2026-11-28-bulk-decide-all-and-narrow-authored-view",
       "2026-11-27-add-lock-kit",

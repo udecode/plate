@@ -82,7 +82,7 @@ if (change) {
 }
 ```
 
-向 `tx.authored.propose(...)`（每次 update 最多调用一次）传入 `{ changeId: id, data }`，可以为 proposal 命名或追加写入，并附带纯 JSON 元数据对象（`EditorJsonObject`，UTF-8 编码上限 16 KiB 且不含自有 `__proto__` 键），该数据可在 `AuthoredChange.data` 上读取并在 change 离开审阅时自动清理。要原子替换作者自己的待处理 proposal，请在同一次 `editor.update.result(...)` 调用中先调用 `tx.authored.withdraw([change])`，紧接着调用 `tx.authored.propose(...)` 并执行替换编辑；替换为空或被拒绝时会回滚整个事务（包含撤回）。决定使用读取时的 change revision，也可以传入 `{ action, all: true, authorId? }` 一次性决定全部或指定作者的待处理 change。`blocked` 结果在 `with` 中列出需要一起决定的 change；在一次调用中传入多个决定即可一起决定。请处理每种 `AuthoredResult` 状态，并配合 `editor.update.result(...)` 与 `plitejs/authored` 导出的 `isAuthoredRefusal` 检查结构化拒绝而不触发 UI 拒绝监听器。需要跨重载稳定的存储文档指纹时，请读取 `editor.read.revision()` 或 `editor.read.nodes.revision(id)`（事务内使用 `tx.nodes.revision(id)`）。
+向 `tx.authored.propose(...)`（每次 update 最多调用一次）传入 `{ changeId: id, data }`，可以为 proposal 命名或追加写入，并附带纯 JSON 元数据对象（`EditorJsonObject`，UTF-8 编码上限 16 KiB 且不含自有 `__proto__` 键），该数据可在 `AuthoredChange.data` 上读取并在 change 离开审阅时自动清理。要原子替换作者自己的待处理 proposal，请在同一次 `editor.update.result(...)` 调用中先调用 `tx.authored.withdraw([change])`，紧接着调用 `tx.authored.propose(...)` 并执行替换编辑；替换为空或被拒绝时会回滚整个事务（包含撤回）。决定使用读取时的 change revision，也可以传入 `{ action, all: true, authorId? }` 一次性决定全部或指定作者的待处理 change，或传入 `{ action, at, authorId? }` 决定与某个位置或 node key 相交的待处理 change（可选按作者过滤）。在 preview view 上，`at` 接受 node key 或 path（传入 point 或 range 会抛出 `AuthoredPlaceError`），且必须在同一 update 的其他写入之前调用。`blocked` 结果在 `with` 中列出需要一起决定的 change；在一次调用中传入多个决定即可一起决定。请处理每种 `AuthoredResult` 状态，并配合 `editor.update.result(...)` 与 `plitejs/authored` 导出的 `isAuthoredRefusal` 检查结构化拒绝而不触发 UI 拒绝监听器。需要跨重载稳定的存储文档指纹时，请读取 `editor.read.revision()` 或 `editor.read.nodes.revision(id)`（事务内使用 `tx.nodes.revision(id)`）。
 
 提议删除一个拥有 content root 的 block 时，该 block 会被划掉，root 保持无标记，直到该删除被决定。接受和拒绝它的方式见 [Authored changes](/cn/docs/authored-changes#配置-view)。
 
@@ -116,7 +116,7 @@ const inRange = editor.read.authored.changes({ at: range });
 const change = editor.read.authored.change(id);
 ```
 
-`changes(query)` 按文档顺序读取待处理 change，默认每页 50 条，最多 200 条。可用 `at`、`authorId` 或 `group` 缩小范围，并传入该页的 `cursor` 读取下一页。`AuthoredChange` 提供稳定 identity、作者、`createdAt`、revision、kind 和当前 range。Keyed reader 使用 `change(id)`。
+`changes(query)` 按文档顺序读取待处理 change，默认每页 50 条，最多 200 条。可用 `at`、`authorId`、`group` 或精确 `kind`（`'insert' | 'delete' | 'format' | 'structure' | 'mixed'`）缩小范围，并传入该页的 `cursor` 读取下一页。`AuthoredChange` 提供稳定 identity、作者、`createdAt`、revision、kind 和当前 range。Keyed reader 使用 `change(id)`。
 
 ```tsx
 const preview = createEditorView(editor, {
@@ -134,6 +134,8 @@ const inBlock = preview.read.authored.changes({ at: blockKey });
 审阅卡片把同一作者的相邻待处理 change 归为一组：
 
 ```tsx
+const allCards = editor.read.authored.groups();
+const aliceCards = editor.read.authored.groups({ authorId: 'alice' });
 const [card] = editor.read.authored.groups({ at: [0] });
 
 if (card) {
@@ -144,7 +146,7 @@ if (card) {
 }
 ```
 
-`groups({ at })` 按文档顺序返回卡片摘要：`id`、`authorId`、`createdAt`、`changeCount` 和 `revision`。卡片 ID 是其中最早的 change。`groupOf(changeId)` 返回包含某个 change 的卡片，`changes({ group: card.id })` 分页读取其 change。`groupDetails(changeId, { limit })` 按审阅卡片的显示方式读取卡片的前 `limit` 个 change 及其 part。一个 change 末尾的删除和下一个 change 开头与之相邻的插入，在两个节点互不相同、互不包含时读作一个 `replace`；`before` 相同且 `after` 也相同的多条属性变更读作一个 part。卡片的 ID 或 revision 变化后，卡片决定会返回 `stale`。`view.api.authored.subscribeChanges(listener)` 为每个改变审阅的 commit 传入 `{ blocks, changed, groups, removed }`。`blocks` 指名读取结果可能不同的 view 顶层 block：change 进入或离开的每个 block，以及其中有 change 的卡片 ID 发生变化的每个 block。仅卡片摘要变化不会指名任何 block，因此按 block 保存的 `changeCount` 或 `revision` 副本可能落后，直到再次读取。
+`groups(query?)` 按文档顺序返回卡片摘要：`id`、`authorId`、`createdAt`、`changeCount` 和 `revision`。省略 `at` 时读取整个文档中的所有待处理卡片，也可以传入 `{ at?, authorId? }` 按位置或作者过滤。卡片 ID 是其中最早的 change。`groupOf(changeId)` 返回包含某个 change 的卡片，`changes({ group: card.id })` 分页读取其 change。`groupDetails(changeId, { limit })` 按审阅卡片的显示方式读取卡片的前 `limit` 个 change 及其 part。一个 change 末尾的删除和下一个 change 开头与之相邻的插入，在两个节点互不相同、互不包含时读作一个 `replace`；`before` 相同且 `after` 也相同的多条属性变更读作一个 part。卡片的 ID 或 revision 变化后，卡片决定会返回 `stale`。`view.api.authored.subscribeChanges(listener)` 为每个改变审阅的 commit 传入 `{ blocks, changed, groups, removed }`；对 `delta.removed` 中的每个 ID 调用 `read.authored.outcome(id)` 可以区分已接受、已拒绝或撤回的变更。`blocks` 指名读取结果可能不同的 view 顶层 block：change 进入或离开的每个 block，以及其中有 change 的卡片 ID 发生变化的每个 block。仅卡片摘要变化不会指名任何 block，因此按 block 保存的 `changeCount` 或 `revision` 副本可能落后，直到再次读取。
 
 ## 本地历史
 
@@ -169,14 +171,14 @@ if (card) {
 | `read.authored.change(id)` | 读取一个待处理 change。 |
 | `read.authored.changes(query?)` | 按文档顺序分页读取待处理 change。 |
 | `read.authored.details(id)` | 读取一个 change 及其语义 part。 |
-| `read.authored.groups({ at })` | 读取与 view 所显示文档某个位置相交的卡片摘要。 |
+| `read.authored.groups(query?)` | 读取整个文档的待处理卡片摘要，或按 `{ at?, authorId? }` 过滤。 |
 | `read.authored.groupOf(changeId)` | 读取包含某个 change 的卡片。 |
 | `read.authored.groupMembers(changeId)` | 读取包含某个 change 的卡片中的所有成员摘要。 |
 | `read.authored.groupDetails(changeId, options?)` | 按审阅卡片的显示方式读取卡片的 change 和 part。 |
 | `read.authored.outcome(id, incarnation?)` | 读取 change id 的审阅结果：`'pending'`、`'accepted'`、`'rejected'`、`'contested'` 或 `null`。 |
 | `read.authored.gridLocked(node)` | 返回 grid 元素是否带有会锁定尺寸调整的待处理结构或格式建议。 |
 | `read.authored.reviewOf(node)` | 读取存储 node 的待处理 mark。 |
-| `update.authored.decide(decision)` | 接受或拒绝 change、卡片或 `{ action, all: true, authorId? }`。 |
+| `update.authored.decide(decision)` | 接受或拒绝 change、卡片、`{ action, at, authorId? }` 或 `{ action, all: true, authorId? }`。 |
 | `update.authored.withdraw(changes)` | 撤回写入视图作者自己的待定 change，不记录任何决定。 |
 | `api.authored.proposeComparison(input)` | 将 `plitejs/diff` 比较结果（或所选 `groupIds`）导入为一个原生待处理 proposal。 |
 | `api.authored.setView(policy)` | 设置一个 view 的 authored policy。 |

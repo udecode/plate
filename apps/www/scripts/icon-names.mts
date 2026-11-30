@@ -164,6 +164,13 @@ const ICON_NAMES: Record<string, IconNames> = {
     remixicon: 'RiCheckLine',
     tabler: 'IconCheck',
   },
+  CheckCheck: {
+    hugeicons: 'TickDouble02Icon',
+    lucide: 'CheckCheck',
+    phosphor: 'ChecksIcon',
+    remixicon: 'RiCheckDoubleLine',
+    tabler: 'IconChecks',
+  },
   ChevronDown: {
     hugeicons: 'ArrowDown01Icon',
     lucide: 'ChevronDown',
@@ -961,6 +968,13 @@ const ICON_NAMES: Record<string, IconNames> = {
     phosphor: 'PlugsIcon',
     remixicon: 'RiPlugLine',
     tabler: 'IconPlugConnectedX',
+  },
+  Users: {
+    hugeicons: 'UserMultipleIcon',
+    lucide: 'Users',
+    phosphor: 'UsersIcon',
+    remixicon: 'RiGroupLine',
+    tabler: 'IconUsers',
   },
   Wand: {
     hugeicons: 'MagicWand01Icon',

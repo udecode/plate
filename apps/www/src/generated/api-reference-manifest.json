@@ -10643,12 +10643,12 @@
         },
         "platejs/authored:AuthoredDecision": {
           "aliases": [],
-          "documentation": "The changes or cards to decide, as they were read. A card decides every\nchange it holds now, and reads as stale once its id or revision moved.",
+          "documentation": "The changes, cards, or place to decide. A card decides every change it holds\nnow, and reads as stale once its id or revision moved. A place (`at`) decides\nevery pending change touching that location or node key (optionally filtered\nby `authorId`), returning `blocked` when a dependent change outside the place\nmust be decided together.",
           "entrypoint": "platejs/authored",
           "kind": "type",
           "name": "AuthoredDecision",
           "runtime": false,
-          "signature": "type AuthoredDecision = Readonly<{\n  action: 'accept' | 'reject';\n  all: true;\n  authorId?: string;\n}> | Readonly<{\n  action: 'accept' | 'reject';\n  changes: readonly AuthoredChange[];\n}> | Readonly<{\n  action: 'accept' | 'reject';\n  groups: readonly AuthoredChangeGroup[];\n}>;",
+          "signature": "type AuthoredDecision = Readonly<{\n  action: 'accept' | 'reject';\n  all: true;\n  at?: never;\n  authorId?: string;\n  changes?: never;\n  groups?: never;\n}> | Readonly<{\n  action: 'accept' | 'reject';\n  all?: never;\n  at: Location | NodeKey;\n  authorId?: string;\n  changes?: never;\n  groups?: never;\n}> | Readonly<{\n  action: 'accept' | 'reject';\n  all?: never;\n  at?: never;\n  authorId?: never;\n  changes: readonly AuthoredChange[];\n  groups?: never;\n}> | Readonly<{\n  action: 'accept' | 'reject';\n  all?: never;\n  at?: never;\n  authorId?: never;\n  changes?: never;\n  groups: readonly AuthoredChangeGroup[];\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -10693,6 +10693,17 @@
           "name": "AuthoredGroupPart",
           "runtime": false,
           "signature": "type AuthoredGroupPart = Exclude<AuthoredChangePart, Readonly<{\n  kind: 'properties';\n}>> | Readonly<{\n  after: Readonly<Record<string, unknown>>;\n  before: Readonly<Record<string, unknown>>;\n  kind: 'properties';\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/authored:AuthoredGroupQuery": {
+          "aliases": [],
+          "documentation": "Filter for reading pending suggestion cards in document order.\n\nWhen `at` is omitted, reads every pending card across the document.\nOn a preview view, `at` must be a node key or path (a point or range\nthrows `AuthoredPlaceError`).",
+          "entrypoint": "platejs/authored",
+          "kind": "type",
+          "name": "AuthoredGroupQuery",
+          "runtime": false,
+          "signature": "type AuthoredGroupQuery = Readonly<{\n  /**\n   * Only cards touching this place of the document the view shows, following\n   * the same rules as `AuthoredQuery.at`.\n   */\n  at?: Location | NodeKey;\n  /** Only cards authored by this author id. */\n  authorId?: string;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -10758,7 +10769,7 @@
           "kind": "const",
           "name": "AuthoredPlugin",
           "runtime": true,
-          "signature": "AuthoredPlugin: BasePlugin<Readonly<{\n  readonly dependencies: readonly [BasePluginDependencyReferenceFor<Plugin<Readonly<{\n    readonly schema: {\n      readonly records: {\n        readonly \"authored-contexts\": {\n          readonly history: \"retain\";\n        };\n        readonly \"authored-events\": {\n          readonly history: \"retain\";\n        };\n        readonly \"authored-landed\": {};\n        readonly \"authored-meta\": {};\n        readonly \"authored-reserves\": {};\n        readonly \"authored-verdicts\": {};\n      };\n    };\n  }> & Readonly<{\n    name: \"authoredRecords\";\n  }>>>];\n  readonly name: \"authored\";\n  readonly activate: true;\n  readonly contributions: true;\n  readonly api: {\n    proposeComparison: (input: Readonly<{\n      comparison: Comparison;\n      data?: EditorJsonObject;\n      groupIds?: readonly string[];\n    }>) => AuthoredComparisonImportResult;\n    setView: (view: AuthoredView) => void;\n    subscribeChanges: (listener: (delta: AuthoredChangesDelta) => void) => () => void;\n    subscribeRefusals: (listener: (refusal: AuthoredRefusal) => void) => () => void;\n  };\n  readonly inject: true;\n  readonly read: {\n    view: () => AuthoredView;\n    change: (id: string) => AuthoredChange | null;\n    changes: (query?: AuthoredQuery) => AuthoredPage;\n    details: (id: string) => AuthoredChangeDetails | null;\n    groupDetails: (changeId: string, options?: Readonly<{\n      limit?: number;\n    }>) => AuthoredGroupDetails | null;\n    groups: (query: Readonly<{\n      at: Location | NodeKey;\n    }>) => readonly AuthoredChangeGroup[];\n    groupOf: (changeId: string) => AuthoredChangeGroup | null;\n    groupMembers: (changeId: string) => readonly AuthoredChangeMember[] | null;\n    outcome: (id: string, incarnation?: string) => AuthoredOutcome | null;\n    gridLocked: (node: unknown) => boolean;\n    reviewOf: (node: unknown) => AuthoredReview;\n  };\n  readonly update: {\n    decide: TxDeclaredMethod<(decisions: AuthoredDecision | readonly AuthoredDecision[]) => AuthoredResult>;\n    withdraw: TxDeclaredMethod<(changes: readonly AuthoredChange[]) => AuthoredResult>;\n    propose: TxOnlyMethod<(options?: {\n      changeId?: string;\n      data?: EditorJsonObject;\n    }) => string>;\n  };\n}>> & Readonly<Record<never, never>>",
+          "signature": "AuthoredPlugin: BasePlugin<Readonly<{\n  readonly dependencies: readonly [BasePluginDependencyReferenceFor<Plugin<Readonly<{\n    readonly schema: {\n      readonly records: {\n        readonly \"authored-contexts\": {\n          readonly history: \"retain\";\n        };\n        readonly \"authored-events\": {\n          readonly history: \"retain\";\n        };\n        readonly \"authored-landed\": {};\n        readonly \"authored-meta\": {};\n        readonly \"authored-reserves\": {};\n        readonly \"authored-verdicts\": {};\n      };\n    };\n  }> & Readonly<{\n    name: \"authoredRecords\";\n  }>>>];\n  readonly name: \"authored\";\n  readonly activate: true;\n  readonly contributions: true;\n  readonly api: {\n    proposeComparison: (input: Readonly<{\n      comparison: Comparison;\n      data?: EditorJsonObject;\n      groupIds?: readonly string[];\n    }>) => AuthoredComparisonImportResult;\n    setView: (view: AuthoredView) => void;\n    subscribeChanges: (listener: (delta: AuthoredChangesDelta) => void) => () => void;\n    subscribeRefusals: (listener: (refusal: AuthoredRefusal) => void) => () => void;\n  };\n  readonly inject: true;\n  readonly read: {\n    view: () => AuthoredView;\n    change: (id: string) => AuthoredChange | null;\n    changes: (query?: AuthoredQuery) => AuthoredPage;\n    details: (id: string) => AuthoredChangeDetails | null;\n    groupDetails: (changeId: string, options?: Readonly<{\n      limit?: number;\n    }>) => AuthoredGroupDetails | null;\n    groups: (query?: AuthoredGroupQuery) => readonly AuthoredChangeGroup[];\n    groupOf: (changeId: string) => AuthoredChangeGroup | null;\n    groupMembers: (changeId: string) => readonly AuthoredChangeMember[] | null;\n    outcome: (id: string, incarnation?: string) => AuthoredOutcome | null;\n    gridLocked: (node: unknown) => boolean;\n    reviewOf: (node: unknown) => AuthoredReview;\n  };\n  readonly update: {\n    decide: TxDeclaredMethod<(decisions: AuthoredDecision | readonly AuthoredDecision[]) => AuthoredResult>;\n    withdraw: TxDeclaredMethod<(changes: readonly AuthoredChange[]) => AuthoredResult>;\n    propose: TxOnlyMethod<(options?: {\n      changeId?: string;\n      data?: EditorJsonObject;\n    }) => string>;\n  };\n}>> & Readonly<Record<never, never>>",
           "source": null,
           "typeParameters": []
         },
@@ -10791,7 +10802,7 @@
           "kind": "type",
           "name": "AuthoredQuery",
           "runtime": false,
-          "signature": "type AuthoredQuery = Readonly<{\n  /**\n   * Only changes touching this place of the document the view shows. With\n   * no preview that is the stored document. On a preview it is a node's key\n   * or path of the shown document, such as a block or one of its texts,\n   * which reads the changes on the stored content the node shows, with what\n   * the preview hides inside it and the changes on each element around it\n   * that the preview takes away. Content the preview hides between two texts\n   * of a block reads on the block, never on either text. A key the preview\n   * lacks reads nothing, and a point or a range throws `AuthoredPlaceError`.\n   */\n  at?: Location | NodeKey;\n  authorId?: string;\n  cursor?: string;\n  /** Only the changes of the card holding this change. */\n  group?: string;\n  limit?: number;\n}>;",
+          "signature": "type AuthoredQuery = Readonly<{\n  /**\n   * Only changes touching this place of the document the view shows. With\n   * no preview that is the stored document. On a preview it is a node's key\n   * or path of the shown document, such as a block or one of its texts,\n   * which reads the changes on the stored content the node shows, with what\n   * the preview hides inside it and the changes on each element around it\n   * that the preview takes away. Content the preview hides between two texts\n   * of a block reads on the block, never on either text. A key the preview\n   * lacks reads nothing, and a point or a range throws `AuthoredPlaceError`.\n   */\n  at?: Location | NodeKey;\n  authorId?: string;\n  cursor?: string;\n  /** Only the changes of the card holding this change. */\n  group?: string;\n  /** Only changes whose exact classified kind matches. */\n  kind?: AuthoredChangeKind;\n  limit?: number;\n}>;",
           "source": null,
           "typeParameters": []
         },

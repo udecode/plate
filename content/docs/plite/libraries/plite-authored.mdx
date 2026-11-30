@@ -82,7 +82,7 @@ if (change) {
 }
 ```
 
-Pass `{ changeId: id, data }` to `tx.authored.propose(...)` (at most once per update) to name or extend a pending proposal and attach a plain JSON metadata object (`EditorJsonObject`, up to 16 KiB UTF-8 and with no own `__proto__` keys) stored in `AuthoredChange.data` and swept automatically when the change leaves review. To replace an author's own pending proposal atomically, call `tx.authored.withdraw([change])` followed by `tx.authored.propose(...)` and the replacement edits inside one `editor.update.result(...)` call; an empty or refused replacement rolls back the entire transaction including the withdrawal. Decisions use the revisions of the changes you read, or pass `{ action, all: true, authorId? }` to decide every pending change (or one author's changes) in one call. A `blocked` result names in `with` the changes to decide together; pass several decisions in one call to decide them together. Handle every `AuthoredResult` status, and use `editor.update.result(...)` with `isAuthoredRefusal` from `plitejs/authored` to inspect structured refusals without triggering UI refusal listeners. Read `editor.read.revision()` or `editor.read.nodes.revision(id)` (`tx.nodes.revision(id)` inside updates) for reload-stable stored revision checks.
+Pass `{ changeId: id, data }` to `tx.authored.propose(...)` (at most once per update) to name or extend a pending proposal and attach a plain JSON metadata object (`EditorJsonObject`, up to 16 KiB UTF-8 and with no own `__proto__` keys) stored in `AuthoredChange.data` and swept automatically when the change leaves review. To replace an author's own pending proposal atomically, call `tx.authored.withdraw([change])` followed by `tx.authored.propose(...)` and the replacement edits inside one `editor.update.result(...)` call; an empty or refused replacement rolls back the entire transaction including the withdrawal. Decisions use the revisions of the changes you read, pass `{ action, all: true, authorId? }` to decide every pending change (or one author's changes), or pass `{ action, at, authorId? }` to decide every pending change touching a location or node key (optionally filtered by author). On a preview view, `at` takes a node key or path (a point or range throws `AuthoredPlaceError`) and must run before any other mutation in the same update. A `blocked` result names in `with` the changes to decide together; pass several decisions in one call to decide them together. Handle every `AuthoredResult` status, and use `editor.update.result(...)` with `isAuthoredRefusal` from `plitejs/authored` to inspect structured refusals without triggering UI refusal listeners. Read `editor.read.revision()` or `editor.read.nodes.revision(id)` (`tx.nodes.revision(id)` inside updates) for reload-stable stored revision checks.
 
 Proposing the deletion of a block that owns a content root strikes the block and keeps the root unmarked until the deletion is decided. [Authored changes](/docs/authored-changes#configure-a-view) covers accepting and rejecting it.
 
@@ -116,7 +116,7 @@ const inRange = editor.read.authored.changes({ at: range });
 const change = editor.read.authored.change(id);
 ```
 
-`changes(query)` reads pending changes in document order, 50 at a time by default and at most 200. Narrow it with `at`, `authorId` or `group`, and pass the page's `cursor` to read the next page. `AuthoredChange` exposes stable identity, author, `createdAt`, revision, kind, and current ranges. Use `change(id)` for keyed readers.
+`changes(query)` reads pending changes in document order, 50 at a time by default and at most 200. Narrow it with `at`, `authorId`, `group`, or exact `kind` (`'insert' | 'delete' | 'format' | 'structure' | 'mixed'`), and pass the page's `cursor` to read the next page. `AuthoredChange` exposes stable identity, author, `createdAt`, revision, kind, and current ranges. Use `change(id)` for keyed readers.
 
 ```tsx
 const preview = createEditorView(editor, {
@@ -134,6 +134,8 @@ Except for a split or join inside a top-level block, no revision covers where a 
 A review card groups one author's adjacent pending changes:
 
 ```tsx
+const allCards = editor.read.authored.groups();
+const aliceCards = editor.read.authored.groups({ authorId: 'alice' });
 const [card] = editor.read.authored.groups({ at: [0] });
 
 if (card) {
@@ -144,7 +146,7 @@ if (card) {
 }
 ```
 
-`groups({ at })` returns card summaries in document order: `id`, `authorId`, `createdAt`, `changeCount`, and `revision`. A card's ID is its oldest change. `groupOf(changeId)` returns the card that holds a change, and `changes({ group: card.id })` pages its changes. `groupDetails(changeId, { limit })` reads a card's first `limit` changes and their parts as a review card shows them. A deletion that ends one change and a touching insertion that starts the next read as one `replace` when neither node is the other or holds it, and property changes with the same `before` and the same `after` read as one part. A card decision reads as `stale` once the card's ID or revision moved. `view.api.authored.subscribeChanges(listener)` passes `{ blocks, changed, groups, removed }` for each commit that changes the review. `blocks` names the view's top-level blocks whose reads may differ, which are each block a change reached or left and each block holding a change whose card ID changed. A change to a card's summary alone names no block, so a copy of its `changeCount` or `revision` held per block can trail until it reads again.
+`groups(query?)` returns card summaries in document order: `id`, `authorId`, `createdAt`, `changeCount`, and `revision`. Omit `at` to read every pending card across the document, or pass `{ at?, authorId? }` to narrow by place or author. A card's ID is its oldest change. `groupOf(changeId)` returns the card that holds a change, and `changes({ group: card.id })` pages its changes. `groupDetails(changeId, { limit })` reads a card's first `limit` changes and their parts as a review card shows them. A deletion that ends one change and a touching insertion that starts the next read as one `replace` when neither node is the other or holds it, and property changes with the same `before` and the same `after` read as one part. A card decision reads as `stale` once the card's ID or revision moved. `view.api.authored.subscribeChanges(listener)` passes `{ blocks, changed, groups, removed }` for each commit that changes the review; call `read.authored.outcome(id)` for each ID in `delta.removed` to distinguish accepted, rejected, and withdrawn changes. `blocks` names the view's top-level blocks whose reads may differ, which are each block a change reached or left and each block holding a change whose card ID changed. A change to a card's summary alone names no block, so a copy of its `changeCount` or `revision` held per block can trail until it reads again.
 
 ## Local history
 
@@ -169,14 +171,14 @@ Install `sync` from `plitejs/sync` on every peer and install `authored` on the s
 | `read.authored.change(id)` | Read one pending change. |
 | `read.authored.changes(query?)` | Read a page of pending changes in document order. |
 | `read.authored.details(id)` | Read one change with its semantic parts. |
-| `read.authored.groups({ at })` | Read summaries of the cards touching a place of the document the view shows. |
+| `read.authored.groups(query?)` | Read summaries of pending cards across the document, or narrowed by `{ at?, authorId? }`. |
 | `read.authored.groupOf(changeId)` | Read the card that holds a change. |
 | `read.authored.groupMembers(changeId)` | Read the member summaries of the card that holds a change. |
 | `read.authored.groupDetails(changeId, options?)` | Read a card's changes and parts as a review card shows them. |
 | `read.authored.outcome(id, incarnation?)` | Read whether a change id is `'pending'`, `'accepted'`, `'rejected'`, `'contested'`, or `null`. |
 | `read.authored.gridLocked(node)` | Return whether a grid element holds a pending structural or format suggestion that locks grid resizing. |
 | `read.authored.reviewOf(node)` | Read a stored node's pending marks. |
-| `update.authored.decide(decision)` | Accept or reject changes, cards, or `{ action, all: true, authorId? }`. |
+| `update.authored.decide(decision)` | Accept or reject changes, cards, `{ action, at, authorId? }`, or `{ action, all: true, authorId? }`. |
 | `update.authored.withdraw(changes)` | Remove the writing view's author's own pending changes and record no decision. |
 | `api.authored.proposeComparison(input)` | Import a `plitejs/diff` comparison (or selected `groupIds`) as one native pending proposal. |
 | `api.authored.setView(policy)` | Set one view's authored policy. |

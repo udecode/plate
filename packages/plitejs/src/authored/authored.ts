@@ -185,7 +185,7 @@ import type { Location } from '../interfaces/location';
 import type { Descendant } from '../interfaces/node';
 import { type Path, PathApi } from '../interfaces/path';
 import { type Point, PointApi } from '../interfaces/point';
-import { RangeApi } from '../interfaces/range';
+import { type Range, RangeApi } from '../interfaces/range';
 import { SelectionApi } from '../interfaces/selection';
 import { getDefined } from '../internal/get-defined';
 import { randomUuid } from '../internal/random-uuid';
@@ -336,6 +336,7 @@ import type {
   AuthoredChangesDelta,
   AuthoredDecision,
   AuthoredGroupDetails,
+  AuthoredGroupQuery,
   AuthoredOptions,
   AuthoredOutcome,
   AuthoredPage,
@@ -366,14 +367,13 @@ type AuthoredRead = {
     options?: Readonly<{ limit?: number }>
   ) => AuthoredGroupDetails | null;
   /**
-   * The cards touching a place of the document the view shows, in document
-   * order. On a preview `at` is a node's key or path, as `AuthoredQuery.at`
-   * says, and content the preview hides between two texts of a block reads
-   * on the block only.
+   * Pending suggestion cards in document order, optionally scoped to a place
+   * (`at`) and/or author (`authorId`). When `at` is omitted, returns all
+   * pending cards across the document. On a preview view, `at` must be a
+   * node's key or path, as `AuthoredQuery.at` says, and content the preview
+   * hides between two texts of a block reads on the block only.
    */
-  groups: (
-    query: Readonly<{ at: Location | NodeKey }>
-  ) => readonly AuthoredChangeGroup[];
+  groups: (query?: AuthoredGroupQuery) => readonly AuthoredChangeGroup[];
   /** The card holding a pending change. */
   groupOf: (changeId: string) => AuthoredChangeGroup | null;
   /**
@@ -1010,14 +1010,24 @@ const placeIds = (
   editor: Editor,
   book: ReturnType<typeof changesOf>,
   at: Location | NodeKey,
-  places: ViewPlaces | null
+  places: ViewPlaces | null,
+  options: Readonly<{
+    pathOf?: (key: NodeKey) => Path | null | undefined;
+    value?: JsonEditorValue;
+  }> = {}
 ): string[] => {
   const viewRoot = getEditorRuntimeRoot(editor);
 
   if (typeof at === 'string' || PathApi.isPath(at)) {
-    const path = typeof at === 'string' ? editor.read.nodes.path(at) : at;
+    const path =
+      typeof at === 'string'
+        ? options.pathOf
+          ? options.pathOf(at)
+          : editor.read.nodes.path(at)
+        : at;
     const index =
-      places?.index ?? valueRootIndex(storedValue(editor), viewRoot);
+      places?.index ??
+      valueRootIndex(options.value ?? storedValue(editor), viewRoot);
     let from: number;
     let to: number;
 
@@ -1043,12 +1053,37 @@ const placeIds = (
   }
   if (places) throw new AuthoredPlaceError();
 
-  const inViewRoot = (point: Point) =>
-    point.root === undefined ? { ...point, root: viewRoot } : point;
-  const range = RangeApi.isRange(at)
-    ? { ...at, anchor: inViewRoot(at.anchor), focus: inViewRoot(at.focus) }
-    : { anchor: inViewRoot(at), focus: inViewRoot(at) };
+  let range: Range;
+
+  if (RangeApi.isRange(at)) {
+    const bothRootless =
+      at.anchor.root === undefined && at.focus.root === undefined;
+    const root = bothRootless
+      ? viewRoot
+      : (at.anchor.root ?? at.focus.root ?? 'main');
+
+    range = {
+      ...at,
+      anchor: { ...at.anchor, root },
+      focus: { ...at.focus, root },
+    };
+  } else if (PointApi.isPoint(at)) {
+    const point = at.root === undefined ? { ...at, root: viewRoot } : at;
+
+    range = { anchor: point, focus: point };
+  } else {
+    return [];
+  }
+
   const [start, end] = RangeApi.edges(range);
+
+  if (
+    start.path.length === 0 ||
+    end.path.length === 0 ||
+    (start.root ?? 'main') !== (end.root ?? 'main')
+  ) {
+    return [];
+  }
 
   return book.pendingInOrder(
     [
@@ -1695,7 +1730,8 @@ export const createAuthoredPlugin = (
     value: JsonEditorValue,
     decisions: AuthoredDecision | readonly AuthoredDecision[],
     withdraws: boolean,
-    token: () => string = createIncarnationId
+    token: () => string = createIncarnationId,
+    pathOf?: (key: NodeKey) => Path | null | undefined
   ):
     | Readonly<{ result: AuthoredResult }>
     | Readonly<{
@@ -1705,6 +1741,7 @@ export const createAuthoredPlugin = (
         settles: boolean;
         value: JsonEditorValue;
       }> => {
+    const view = getAuthoredUpdateView(editor);
     const book = changesOf(editor, value);
     const actions = new Map<string, 'accept' | 'reject'>();
     let conflicting = false;
@@ -1712,12 +1749,12 @@ export const createAuthoredPlugin = (
     const stale = new Set<string>();
 
     for (const decision of [decisions].flat()) {
-      if ('all' in decision) continue;
-      for (const read of 'groups' in decision
-        ? decision.groups
-        : decision.changes) {
-        const current =
-          'groups' in decision ? book.groupOf(read.id) : book.change(read.id);
+      if (decision.all === true || decision.at !== undefined) continue;
+      const reads = decision.groups ?? decision.changes ?? [];
+      const isGroups = decision.groups !== undefined;
+
+      for (const read of reads) {
+        const current = isGroups ? book.groupOf(read.id) : book.change(read.id);
 
         if (current?.id !== read.id || current.revision !== read.revision) {
           stale.add(read.id);
@@ -1728,20 +1765,63 @@ export const createAuthoredPlugin = (
       return { result: { ids: [...stale], status: 'stale' } };
     }
     for (const decision of [decisions].flat()) {
-      const decided =
-        'all' in decision
-          ? book
-              .pendingInOrder()
-              .filter((id) =>
-                decision.authorId === undefined
-                  ? true
-                  : book.occurrences(id)[0]?.mark.author === decision.authorId
-              )
-          : 'groups' in decision
-            ? decision.groups.flatMap((group) =>
-                book.members(group.id).map((entry) => entry.id)
-              )
-            : decision.changes.map((change) => change.id);
+      let decided: readonly string[];
+
+      if (decision.all === true) {
+        const baseIds = [...book.idsFrom({})];
+
+        if (decision.authorId === undefined) {
+          decided = baseIds;
+        } else {
+          const authoredIds = book.idsAuthoredBy(decision.authorId);
+
+          decided = baseIds.filter((id) => authoredIds.has(id));
+        }
+      } else if (decision.at !== undefined) {
+        const preview = previewModeOf(view);
+        let places: ViewPlaces | null = null;
+        let resolvedPathOf = pathOf;
+
+        if (preview !== null) {
+          if (typeof decision.at !== 'string' && !PathApi.isPath(decision.at)) {
+            throw new AuthoredPlaceError();
+          }
+          const owner = getEditorRuntimeOwner(editor);
+          const update = getActiveEditorUpdateId(editor);
+          const phase = update ? stateOf(editor).phases.get(update) : undefined;
+          const mutatedInUpdate =
+            hasPriorDraftActivity(owner) ||
+            Boolean(phase?.decidedNonWithdraw) ||
+            Boolean(phase && phase.withdrawnIds.size > 0);
+
+          if (mutatedInUpdate) {
+            throw unrepresentable(
+              'Cannot decide by place on a preview view after earlier writes in the same update.'
+            );
+          }
+          places = viewPlacesOf(view);
+          resolvedPathOf = (key) => view.read.nodes.path(key);
+        }
+
+        const place = placeIds(view, book, decision.at, places, {
+          pathOf: resolvedPathOf,
+          value,
+        });
+
+        if (decision.authorId === undefined) {
+          decided = place;
+        } else {
+          const authoredIds = book.idsAuthoredBy(decision.authorId);
+
+          decided = place.filter((id) => authoredIds.has(id));
+        }
+      } else if (decision.groups !== undefined) {
+        decided = decision.groups.flatMap((group) =>
+          book.members(group.id).map((entry) => entry.id)
+        );
+      } else {
+        decided = (decision.changes ?? []).map((change) => change.id);
+      }
 
       for (const id of decided) {
         conflicting ||=
@@ -1818,11 +1898,13 @@ export const createAuthoredPlugin = (
     decisions: AuthoredDecision | readonly AuthoredDecision[],
     withdraws: boolean,
     apply: (decided: ReturnType<typeof decisionOn>) => AuthoredResult,
-    token?: () => string
+    token?: () => string,
+    pathOf?: (key: NodeKey) => Path | null | undefined
   ) =>
     readingCovered({
       cover: () => undefined,
-      read: () => apply(decisionOn(editor, value, decisions, withdraws, token)),
+      read: () =>
+        apply(decisionOn(editor, value, decisions, withdraws, token, pathOf)),
     });
 
   const groupMembersFor = (
@@ -2084,13 +2166,18 @@ export const createAuthoredPlugin = (
         }
 
         const book = changesOf(editor, storedValue(editor));
-        const { cursor: _cursor, limit: _limit, ...rest } = query;
+        const filter = {
+          at: query.at,
+          authorId: query.authorId,
+          group: query.group,
+          kind: query.kind,
+        };
         // A place names a node of the view's root as its preview shows it.
         const fingerprint = JSON.stringify(
           query.at === undefined
-            ? rest
+            ? filter
             : [
-                rest,
+                filter,
                 getEditorRuntimeRoot(editor),
                 previewModeOf(editor) ?? 'stored',
               ]
@@ -2107,7 +2194,9 @@ export const createAuthoredPlugin = (
           const change = getDefined(book.change(id));
 
           return (
-            query.authorId === undefined || change.authorId === query.authorId
+            (query.authorId === undefined ||
+              change.authorId === query.authorId) &&
+            (query.kind === undefined || change.kind === query.kind)
           );
         };
         let start: string | null = null;
@@ -2189,12 +2278,23 @@ export const createAuthoredPlugin = (
         changesOf(editor, storedValue(editor)).groupOf(changeId),
       outcome: (id: string, incarnation?: string) =>
         outcomeFor(editor, id, incarnation),
-      groups: ({ at }: Readonly<{ at: Location | NodeKey }>) => {
+      groups: (query: AuthoredGroupQuery = {}) => {
         const book = changesOf(editor, storedValue(editor));
+        const baseIds =
+          query.at === undefined
+            ? [...book.idsFrom({})]
+            : placeIds(editor, book, query.at, viewPlacesOf(editor));
+        let ids: readonly string[];
 
-        return Object.freeze(
-          book.cardsOf(placeIds(editor, book, at, viewPlacesOf(editor)))
-        );
+        if (query.authorId === undefined) {
+          ids = baseIds;
+        } else {
+          const authoredIds = book.idsAuthoredBy(query.authorId);
+
+          ids = baseIds.filter((id) => authoredIds.has(id));
+        }
+
+        return Object.freeze(book.cardsOf(ids));
       },
       gridLocked: (node: unknown) => {
         const gridRoles = gridRolesOf(getCompiledEditorSchema(editor));
@@ -2307,7 +2407,8 @@ export const createAuthoredPlugin = (
           decisions,
           withdraws,
           (decided) => apply(decided, withdraws),
-          token
+          token,
+          (key) => tx.nodes.path(key)
         );
       };
 

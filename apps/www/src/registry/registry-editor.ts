@@ -542,7 +542,7 @@ export const editorComponents: Registry['items'] = [
   {
     dependencies: ['platejs', 'sonner'],
     description:
-      'A menu for switching between editor modes and deciding every suggestion.',
+      'A menu for switching between editor modes and deciding suggestions in the selection, by author, or all at once.',
     files: [
       {
         path: 'components/editor/mode-toolbar-button.tsx',

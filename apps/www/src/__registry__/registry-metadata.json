@@ -1,5 +1,5 @@
 {
-  "generation": "037070019f29bc0393e3b5b6c717ce0921f16f592a70a9c98c7c4c2cc6f8d39b",
+  "generation": "df0ebd5e553982ed9ef92c6f4e430920ac39bd48495555a73e9c474197e3a7f3",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -1038,7 +1038,7 @@
             "diff-match-patch-ts@^0.6.0",
             "lucide-react"
           ],
-          "description": "A menu for switching between editor modes and deciding every suggestion.",
+          "description": "A menu for switching between editor modes and deciding suggestions in the selection, by author, or all at once.",
           "files": [
             {
               "path": "components/editor/mode-toolbar-button.tsx",
@@ -1057,7 +1057,8 @@
           "registryDependencies": [
             "@plate/suggestion",
             "@plate/editor-dropdown-menu",
-            "@plate/toolbar"
+            "@plate/toolbar",
+            "@plate/user-directory"
           ]
         },
         {
@@ -9443,7 +9444,7 @@
             "diff-match-patch-ts@^0.6.0",
             "lucide-react"
           ],
-          "description": "A menu for switching between editor modes and deciding every suggestion.",
+          "description": "A menu for switching between editor modes and deciding suggestions in the selection, by author, or all at once.",
           "files": [
             {
               "path": "components/editor/mode-toolbar-button.tsx",
@@ -9462,7 +9463,8 @@
           "registryDependencies": [
             "@plate/suggestion",
             "@plate/editor-dropdown-menu",
-            "@plate/toolbar"
+            "@plate/toolbar",
+            "@plate/user-directory"
           ]
         },
         {

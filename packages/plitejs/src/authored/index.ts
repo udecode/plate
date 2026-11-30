@@ -19,6 +19,7 @@ export type {
   AuthoredDocumentProjection,
   AuthoredGroupDetails,
   AuthoredGroupPart,
+  AuthoredGroupQuery,
   AuthoredOptions,
   AuthoredOutcome,
   AuthoredPage,

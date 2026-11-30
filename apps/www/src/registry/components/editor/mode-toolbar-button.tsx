@@ -1,13 +1,15 @@
 'use client';
 
 import {
+  CheckCheckIcon,
   CheckIcon,
   EyeIcon,
   PencilLineIcon,
   PenIcon,
+  UsersIcon,
   XIcon,
 } from 'lucide-react';
-import { setEditorViewing } from 'platejs';
+import { type Location, type NodeKey, setEditorViewing } from 'platejs';
 import {
   type AuthoredChange,
   AuthoredPlugin,
@@ -15,7 +17,7 @@ import {
 } from 'platejs/authored';
 import { AuthoredReactPlugin } from 'platejs/authored/react';
 import { BaseLockPlugin, isLockRefusal } from 'platejs/lock';
-import { useEditor, useEditorSelector } from 'platejs/react';
+import { type Editor, useEditor, useEditorSelector } from 'platejs/react';
 import * as React from 'react';
 import { toast } from 'sonner';
 
@@ -24,12 +26,17 @@ import {
   DropdownMenuContent,
   DropdownMenuGroup,
   DropdownMenuItem,
+  DropdownMenuLabel,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
   DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from '@/registry/components/editor/dropdown-menu';
 import { ToolbarButton } from '@/registry/components/editor/toolbar';
+import { useUser } from '@/registry/components/editor/user-directory';
 
 const MODE_ITEMS = {
   editing: {
@@ -163,27 +170,86 @@ function ModeToolbarButtonContent({
           )}
         </DropdownMenuRadioGroup>
 
-        {suggestionsInstalled && <DecideAllItems readOnly={readOnly} />}
+        {suggestionsInstalled && <DecideItems readOnly={readOnly} />}
       </DropdownMenuContent>
     </DropdownMenu>
   );
 }
 
-function DecideAllItems({ readOnly }: { readOnly: boolean }) {
+const selectionPlaces = (editor: Editor): ReadonlyArray<Location | NodeKey> => {
+  if (editor.read.selection.nodeMode() === 'block') {
+    return editor.read.selection.nodes().map(([node]) => editor.key(node));
+  }
+
+  const ranges = editor.read.selection.ranges();
+
+  if (ranges.length > 0) return ranges;
+
+  const selection = editor.read.selection();
+
+  return selection ? [selection] : [];
+};
+
+const sameAuthorIds = (a: readonly string[], b: readonly string[]) =>
+  a.length === b.length && a.every((id, index) => id === b[index]);
+
+function DecideItems({ readOnly }: { readOnly: boolean }) {
   const editor = useEditor();
   const pending = useEditorSelector(
     (current) =>
       current.plugin(AuthoredPlugin).read.changes({ limit: 1 }).items.length > 0
   );
-  const decideAll = (action: 'accept' | 'reject') => {
+  const selectionPending = useEditorSelector((current) => {
+    const authored = current.plugin(AuthoredPlugin);
+
+    return (
+      authored.read.view().preview === undefined &&
+      selectionPlaces(current).some(
+        (at) => authored.read.groups({ at }).length > 0
+      )
+    );
+  });
+  const authorIds = useEditorSelector(
+    (current) => [
+      ...new Set(
+        current
+          .plugin(AuthoredPlugin)
+          .read.groups()
+          .map((group) => group.authorId)
+      ),
+    ],
+    { equalityFn: sameAuthorIds }
+  );
+
+  const decide = (
+    action: 'accept' | 'reject',
+    scope:
+      | { kind: 'all' }
+      | { authorId: string; kind: 'author'; name: string }
+      | { kind: 'selection' }
+  ) => {
+    const authored = editor.plugin(AuthoredPlugin);
+    const places =
+      scope.kind === 'selection' && authored.read.view().preview === undefined
+        ? selectionPlaces(editor)
+        : [];
+
+    if (scope.kind === 'selection' && places.length === 0) return;
+
     const verb = action === 'accept' ? 'Accepting' : 'Rejecting';
+    const where =
+      scope.kind === 'all'
+        ? ''
+        : scope.kind === 'author'
+          ? ` by ${scope.name}`
+          : ' in the selection';
     const reportOutcome = (
       status: 'applied' | 'blocked' | 'invalid' | 'stale' | 'unchanged',
       skipped: number
     ) => {
       if (status === 'invalid') {
         toast.error(
-          `${verb} every suggestion would leave the document invalid, so nothing changed.`
+          `${verb} ${where ? `the suggestions${where}` : 'every suggestion'} would leave the document invalid, so nothing changed.`
         );
 
         return;
@@ -191,22 +257,61 @@ function DecideAllItems({ readOnly }: { readOnly: boolean }) {
       if (status === 'blocked') {
         toast.info(
           skipped > 0
-            ? 'The unlocked suggestions depend on suggestions inside locked blocks, so nothing changed.'
-            : 'Some suggestions could not be decided right now, so nothing changed.'
+            ? `The unlocked suggestions${where} depend on suggestions inside locked blocks, so nothing changed.`
+            : where
+              ? `The suggestions${where} depend on other suggestions, so nothing changed.`
+              : 'Some suggestions could not be decided right now, so nothing changed.'
         );
 
         return;
       }
       if (skipped > 0) {
         toast.info(
-          `Skipped ${skipped} suggestion${skipped === 1 ? '' : 's'} inside locked blocks.`
+          `Skipped ${skipped} suggestion${skipped === 1 ? '' : 's'}${where} inside locked blocks.`
         );
       }
     };
 
-    const fast = editor.update.result((tx) =>
-      tx.plugin(AuthoredPlugin).decide({ action, all: true })
+    let fast = editor.update.result((tx) =>
+      tx
+        .plugin(AuthoredPlugin)
+        .decide(
+          scope.kind === 'selection'
+            ? places.map((at) => ({ action, at }))
+            : scope.kind === 'author'
+              ? { action, all: true, authorId: scope.authorId }
+              : { action, all: true }
+        )
     );
+
+    // A selection over part of a card whose touched changes wait on the card's
+    // other changes decides the whole card rather than leave it blocked.
+    if (
+      scope.kind === 'selection' &&
+      fast.status !== 'refused' &&
+      fast.value.status === 'blocked'
+    ) {
+      const touching = new Map(
+        places
+          .flatMap((at) => authored.read.groups({ at }))
+          .map((group) => [group.id, group])
+      );
+      const { with: needed } = fast.value;
+
+      if (
+        needed.every((id) => {
+          const group = authored.read.groupOf(id);
+
+          return group !== null && touching.has(group.id);
+        })
+      ) {
+        fast = editor.update.result((tx) =>
+          tx
+            .plugin(AuthoredPlugin)
+            .decide({ action, groups: [...touching.values()] })
+        );
+      }
+    }
 
     if (fast.status !== 'refused') {
       reportOutcome(fast.value.status, 0);
@@ -221,28 +326,34 @@ function DecideAllItems({ readOnly }: { readOnly: boolean }) {
       return;
     }
 
-    const authored = editor.plugin(AuthoredPlugin);
-    const changes: AuthoredChange[] = [];
+    const changes = new Map<string, AuthoredChange>();
+    const queries =
+      scope.kind === 'selection'
+        ? places.map((at) => ({ at }))
+        : [{ authorId: scope.kind === 'author' ? scope.authorId : undefined }];
 
-    for (let cursor: string | undefined; ;) {
-      const page = authored.read.changes({ cursor, limit: 200 });
+    for (const query of queries) {
+      for (let cursor: string | undefined; ;) {
+        const page = authored.read.changes({ ...query, cursor, limit: 200 });
 
-      changes.push(...page.items);
-      if (!page.cursor) break;
-      ({ cursor } = page);
+        for (const change of page.items) changes.set(change.id, change);
+        if (!page.cursor) break;
+        ({ cursor } = page);
+      }
     }
 
     const lock = editor.plugin(BaseLockPlugin);
+    const scoped = [...changes.values()];
     const decidable = lock.installed
-      ? changes.filter(
+      ? scoped.filter(
           (change) => !change.ranges.some((range) => lock.read.isLocked(range))
         )
-      : changes;
-    const skipped = changes.length - decidable.length;
+      : scoped;
+    const skipped = scoped.length - decidable.length;
 
     if (decidable.length === 0) {
       toast.info(
-        'Every suggestion is inside a locked block. Unlock the blocks to accept or reject them.'
+        `${where ? `Every suggestion${where} is` : 'Every suggestion is'} inside a locked block. Unlock the blocks to accept or reject them.`
       );
 
       return;
@@ -266,23 +377,97 @@ function DecideAllItems({ readOnly }: { readOnly: boolean }) {
     <>
       <DropdownMenuSeparator />
       <DropdownMenuGroup>
+        {selectionPending && (
+          <>
+            <DropdownMenuItem
+              className="*:[svg]:text-muted-foreground"
+              disabled={readOnly}
+              onSelect={() => decide('accept', { kind: 'selection' })}
+            >
+              <CheckIcon />
+              Accept in selection
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              className="*:[svg]:text-muted-foreground"
+              disabled={readOnly}
+              onSelect={() => decide('reject', { kind: 'selection' })}
+            >
+              <XIcon />
+              Reject in selection
+            </DropdownMenuItem>
+          </>
+        )}
         <DropdownMenuItem
           className="*:[svg]:text-muted-foreground"
           disabled={readOnly || !pending}
-          onSelect={() => decideAll('accept')}
+          onSelect={() => decide('accept', { kind: 'all' })}
         >
-          <CheckIcon />
+          <CheckCheckIcon />
           Accept all suggestions
         </DropdownMenuItem>
         <DropdownMenuItem
           className="*:[svg]:text-muted-foreground"
           disabled={readOnly || !pending}
-          onSelect={() => decideAll('reject')}
+          onSelect={() => decide('reject', { kind: 'all' })}
         >
           <XIcon />
           Reject all suggestions
         </DropdownMenuItem>
+        {authorIds.length > 1 && (
+          <DropdownMenuSub>
+            <DropdownMenuSubTrigger
+              className="*:[svg]:text-muted-foreground"
+              disabled={readOnly}
+            >
+              <UsersIcon />
+              By author
+            </DropdownMenuSubTrigger>
+            <DropdownMenuSubContent className="min-w-[180px]">
+              {authorIds.map((authorId) => (
+                <AuthorDecideItems
+                  authorId={authorId}
+                  key={authorId}
+                  onDecide={(action, name) =>
+                    decide(action, { authorId, kind: 'author', name })
+                  }
+                />
+              ))}
+            </DropdownMenuSubContent>
+          </DropdownMenuSub>
+        )}
       </DropdownMenuGroup>
     </>
+  );
+}
+
+function AuthorDecideItems({
+  authorId,
+  onDecide,
+}: {
+  authorId: string;
+  onDecide: (action: 'accept' | 'reject', name: string) => void;
+}) {
+  const name = useUser(authorId)?.name ?? authorId;
+
+  return (
+    <DropdownMenuGroup>
+      <DropdownMenuLabel>{name}</DropdownMenuLabel>
+      <DropdownMenuItem
+        aria-label={`Accept all by ${name}`}
+        className="*:[svg]:text-muted-foreground"
+        onSelect={() => onDecide('accept', name)}
+      >
+        <CheckIcon />
+        Accept all
+      </DropdownMenuItem>
+      <DropdownMenuItem
+        aria-label={`Reject all by ${name}`}
+        className="*:[svg]:text-muted-foreground"
+        onSelect={() => onDecide('reject', name)}
+      >
+        <XIcon />
+        Reject all
+      </DropdownMenuItem>
+    </DropdownMenuGroup>
   );
 }

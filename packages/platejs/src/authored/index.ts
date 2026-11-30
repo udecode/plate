@@ -15,6 +15,7 @@ export {
   type AuthoredFormatProjection,
   type AuthoredGroupDetails,
   type AuthoredGroupPart,
+  type AuthoredGroupQuery,
   type AuthoredMark,
   type AuthoredOptions,
   type AuthoredOutcome,

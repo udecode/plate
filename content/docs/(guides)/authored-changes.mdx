@@ -208,7 +208,7 @@ const result = authored.update.decide({
 });
 ```
 
-Use `action: 'reject'` to reject changes. `changes(query)` reads pending changes in document order, 50 at a time by default and at most 200. Pass a non-null page `cursor` to read the next page; a cursor whose changes have all left throws as stale. Narrow a page to a place with `at`, to one author with `authorId`, or to one card with `group`.
+Use `action: 'reject'` to reject changes. `changes(query)` reads pending changes in document order, 50 at a time by default and at most 200. Pass a non-null page `cursor` to read the next page; a cursor whose changes have all left throws as stale. Narrow a page to a place with `at`, to one author with `authorId`, to one card with `group`, or to one exact `kind` (`'insert' | 'delete' | 'format' | 'structure' | 'mixed'`). Pass `{ action, at, authorId? }` to `decide` to accept or reject every pending change touching a location or node key in one update, or `{ action, all: true, authorId? }` for the whole document. On a preview view, `at` takes a node key or path (a point or range throws `AuthoredPlaceError`) and runs before any other mutation in the same update.
 
 `at` names a place of the document the view shows. With no preview, that is the stored document, and `at` takes a node key, a path, a point or a range. On a preview, `at` takes the key or path of a node the preview shows, a block or one of its texts. The read returns the changes of the stored content that node shows, with what the preview hides inside it and the changes of each element around it that the preview takes away, such as a quote whose pending unwrap the preview applies. A block's read includes what the preview hides between two of its texts, and neither text's read does. On a preview, a point or a range throws `AuthoredPlaceError` from `platejs/authored`, and a key the preview lacks reads nothing. On a view of a content root the preview leaves out, every key and path reads nothing. A joined line reads a hidden block between its two halves. Otherwise no block reads the changes of a top-level block the preview hides; switch to an `edit` or `propose` view to see and decide those changes. A top-level block the preview adds to complete the document, as when its only block is deleted, reads nothing. A block it adds inside a container, as when a quote's only paragraph is deleted, can read the hidden paragraph it replaces. A block never reads the change of an element around it that the view still shows, such as the pending unwrap of a quote the view shows. A page `cursor` from a read with `at` works only on a view with the same root and preview.
 
@@ -246,6 +246,8 @@ for (const part of details?.parts ?? []) {
 A review card groups one author's adjacent pending changes, such as a deletion and the insertion that replaces it:
 
 ```tsx
+const allCards = authored.read.groups();
+const aliceCards = authored.read.groups({ authorId: "alice" });
 const [card] = authored.read.groups({ at: [0] });
 
 if (card) {
@@ -254,7 +256,7 @@ if (card) {
 }
 ```
 
-`groups({ at })` returns summaries of the cards touching a place of the document the view shows, in document order: `id`, `authorId`, `createdAt`, `changeCount`, and `revision`. A card's ID is its oldest change, so every peer and reload names it alike. The ID moves when the card splits or merges, or when that change leaves it. `groupOf(changeId)` returns the card that holds a change. `groupMembers(groupId)` reads a card's current member IDs and active incarnations without building review parts.
+`groups(query?)` returns summaries of pending cards in document order: `id`, `authorId`, `createdAt`, `changeCount`, and `revision`. Omit `at` to read every pending card across the document, or pass `{ at?, authorId? }` to narrow by place or author. A card's ID is its oldest change, so every peer and reload names it alike. The ID moves when the card splits or merges, or when that change leaves it. `groupOf(changeId)` returns the card that holds a change. `groupMembers(groupId)` reads a card's current member IDs and active incarnations without building review parts.
 
 `groupDetails(changeId, { limit })` reads what a card shows: its first `limit` changes in document order and their parts, or `null` when the ID names no pending change. Any change of the card finds it. Without `limit` the read takes the whole card, and a `limit` that is not a positive safe integer throws. A deletion that ends one change and a touching insertion that starts the next read as one `replace` part when neither node is the other or holds it, as in `details`. A deletion inside a node that a change in the read deletes reads in that node's part, and so does an insertion inside a node that a change in the read inserts. An insertion inside a deleted node keeps its own part, and the deleted node's part still holds the inserted text. Property changes with the same `before` and the same `after` read as one part with no location, so two removals that name no property read as one part. An edit beside the card can change which of its parts touch while its revision stays the same, so read it again after each document change while the card is open.
 
@@ -274,7 +276,7 @@ Always inspect the result of `decide`:
 
 ### How a change left the review
 
-`read.change(id)` returns `null` once a change is no longer pending, whatever happened to it. Read `outcome(id, incarnation?)` to learn what happened, such as to label a comment thread on a suggestion:
+`read.change(id)` returns `null` once a change is no longer pending, whatever happened to it. Read `outcome(id, incarnation?)` to learn what happened, such as inside a `subscribeChanges` listener over `delta.removed` or to label a comment thread on a suggestion:
 
 ```tsx
 const outcome = authored.read.outcome(changeId, incarnation);

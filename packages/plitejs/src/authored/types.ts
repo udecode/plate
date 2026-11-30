@@ -127,6 +127,23 @@ export type AuthoredChangeMember = Readonly<{
   incarnations: readonly string[];
 }>;
 
+/**
+ * Filter for reading pending suggestion cards in document order.
+ *
+ * When `at` is omitted, reads every pending card across the document.
+ * On a preview view, `at` must be a node key or path (a point or range
+ * throws `AuthoredPlaceError`).
+ */
+export type AuthoredGroupQuery = Readonly<{
+  /**
+   * Only cards touching this place of the document the view shows, following
+   * the same rules as `AuthoredQuery.at`.
+   */
+  at?: Location | NodeKey;
+  /** Only cards authored by this author id. */
+  authorId?: string;
+}>;
+
 export type AuthoredQuery = Readonly<{
   /**
    * Only changes touching this place of the document the view shows. With
@@ -143,6 +160,8 @@ export type AuthoredQuery = Readonly<{
   cursor?: string;
   /** Only the changes of the card holding this change. */
   group?: string;
+  /** Only changes whose exact classified kind matches. */
+  kind?: AuthoredChangeKind;
   limit?: number;
 }>;
 
@@ -172,21 +191,43 @@ export type AuthoredChangesDelta = Readonly<{
 }>;
 
 /**
- * The changes or cards to decide, as they were read. A card decides every
- * change it holds now, and reads as stale once its id or revision moved.
+ * The changes, cards, or place to decide. A card decides every change it holds
+ * now, and reads as stale once its id or revision moved. A place (`at`) decides
+ * every pending change touching that location or node key (optionally filtered
+ * by `authorId`), returning `blocked` when a dependent change outside the place
+ * must be decided together.
  */
 export type AuthoredDecision =
   | Readonly<{
       action: 'accept' | 'reject';
       all: true;
+      at?: never;
       authorId?: string;
+      changes?: never;
+      groups?: never;
     }>
   | Readonly<{
       action: 'accept' | 'reject';
+      all?: never;
+      at: Location | NodeKey;
+      authorId?: string;
+      changes?: never;
+      groups?: never;
+    }>
+  | Readonly<{
+      action: 'accept' | 'reject';
+      all?: never;
+      at?: never;
+      authorId?: never;
       changes: readonly AuthoredChange[];
+      groups?: never;
     }>
   | Readonly<{
       action: 'accept' | 'reject';
+      all?: never;
+      at?: never;
+      authorId?: never;
+      changes?: never;
       groups: readonly AuthoredChangeGroup[];
     }>;
 

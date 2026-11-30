@@ -1013,7 +1013,7 @@
     {
       "name": "mode-toolbar-button",
       "title": "Mode Toolbar Button",
-      "description": "A menu for switching between editor modes and deciding every suggestion.",
+      "description": "A menu for switching between editor modes and deciding suggestions in the selection, by author, or all at once.",
       "dependencies": [
         "platejs",
         "sonner",
@@ -1022,7 +1022,8 @@
       "registryDependencies": [
         "https://platejs.org/r/suggestion.json",
         "https://platejs.org/r/editor-dropdown-menu.json",
-        "https://platejs.org/r/toolbar.json"
+        "https://platejs.org/r/toolbar.json",
+        "https://platejs.org/r/user-directory.json"
       ],
       "files": [
         {

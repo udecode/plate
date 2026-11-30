@@ -206,7 +206,7 @@ const result = authored.update.decide({
 });
 ```
 
-使用 `action: 'reject'` 拒绝 change。`changes(query)` 按文档顺序读取待处理 change，默认每页 50 条，最多 200 条。传入非空的页 `cursor` 可读取下一页；若 cursor 对应的 change 都已离开，会以 stale 抛出。用 `at` 把一页限定到某个位置，用 `authorId` 限定到某位作者，或用 `group` 限定到某张卡片。
+使用 `action: 'reject'` 拒绝 change。`changes(query)` 按文档顺序读取待处理 change，默认每页 50 条，最多 200 条。传入非空的页 `cursor` 可读取下一页；若 cursor 对应的 change 都已离开，会以 stale 抛出。用 `at` 把一页限定到某个位置，用 `authorId` 限定到某位作者，用 `group` 限定到某张卡片，或用精确 `kind`（`'insert' | 'delete' | 'format' | 'structure' | 'mixed'`）按变更类型过滤。向 `decide` 传入 `{ action, at, authorId? }` 可在一次更新中接受或拒绝与某个位置或 node key 相交的待处理 change，传入 `{ action, all: true, authorId? }` 可决定整篇文档。在 preview view 上，`at` 接受 node key 或 path（传入 point 或 range 会抛出 `AuthoredPlaceError`），且必须在同一 update 的其他写入之前调用。
 
 `at` 指的是 view 所显示文档中的位置。没有 preview 时就是存储文档，`at` 接受 node key、path、point 或 range。在 preview 上，`at` 接受 preview 所显示的 node（block 或其中某个文本）的 key 或 path。读取结果是该 node 所显示的存储内容上的 change，包括 preview 隐藏在其中的内容，以及 preview 去掉的每个外层元素上的 change，例如 preview 应用了待处理解除包裹的 quote。Preview 隐藏在 block 中两个文本之间的内容只出现在该 block 的读取结果中，不出现在任一文本的读取结果中。在 preview 上传入 point 或 range 会抛出 `platejs/authored` 导出的 `AuthoredPlaceError`，preview 中不存在的 key 什么也读不到。在 preview 省略的 content root 的 view 上，任何 key 和 path 都读不到内容。被合并的行会读取其两半之间的隐藏 block。除此之外，被 preview 隐藏的顶层 block，其 change 不会被任何 block 读到；要查看并决定这些 change，请切换到 `edit` 或 `propose` view。Preview 为补全文档而添加的顶层 block（例如唯一的 block 被删除时）什么也读不到。它在容器内添加的 block（例如 quote 中唯一的段落被删除时）可能读取它所替代的隐藏段落。一个 block 绝不会读取 view 仍然显示的外层元素的 change，例如 view 仍显示的 quote 的待处理解除包裹。带 `at` 的读取返回的页 `cursor` 只在 root 和 preview 相同的 view 上有效。
 
@@ -244,6 +244,8 @@ for (const part of details?.parts ?? []) {
 审阅卡片把同一作者的相邻待处理 change 归为一组，例如一个删除和替换它的插入：
 
 ```tsx
+const allCards = authored.read.groups();
+const aliceCards = authored.read.groups({ authorId: "alice" });
 const [card] = authored.read.groups({ at: [0] });
 
 if (card) {
@@ -252,7 +254,7 @@ if (card) {
 }
 ```
 
-`groups({ at })` 按文档顺序返回与 view 所显示文档某个位置相交的卡片摘要：`id`、`authorId`、`createdAt`、`changeCount` 和 `revision`。卡片 ID 是其中最早的 change，因此每个 peer 和每次重新加载都会给出相同的 ID。卡片拆分或合并时，或该 change 离开卡片时，ID 会改变。`groupOf(changeId)` 返回包含某个 change 的卡片。`groupMembers(groupId)` 在不构建审阅 part 的情况下读取卡片当前的成员 ID 与活跃化身。
+`groups(query?)` 按文档顺序返回待处理卡片摘要：`id`、`authorId`、`createdAt`、`changeCount` 和 `revision`。省略 `at` 时读取整个文档中的所有待处理卡片，也可以传入 `{ at?, authorId? }` 按位置或作者过滤。卡片 ID 是其中最早的 change，因此每个 peer 和每次重新加载都会给出相同的 ID。卡片拆分或合并时，或该 change 离开卡片时，ID 会改变。`groupOf(changeId)` 返回包含某个 change 的卡片。`groupMembers(groupId)` 在不构建审阅 part 的情况下读取卡片当前的成员 ID 与活跃化身。
 
 `groupDetails(changeId, { limit })` 读取卡片显示的内容：按文档顺序的前 `limit` 个 change 及其 part；ID 不指向任何待处理 change 时返回 `null`。卡片中的任一 change 都能找到该卡片。不传 `limit` 时读取整张卡片，`limit` 不是正的安全整数时会抛出错误。一个 change 末尾的删除和下一个 change 开头与之相邻的插入，在两个节点互不相同、互不包含时读作一个 `replace` part，与 `details` 相同。位于读取范围内某个 change 所删除节点内部的删除读入该节点的 part，位于读取范围内某个 change 所插入节点内部的插入也是如此。位于被删除节点内部的插入保留自己的 part，而被删除节点的 part 仍包含插入的文本。`before` 相同且 `after` 也相同的多条属性变更读作一个不带位置的 part，因此两个不指名任何属性的移除也读作一个 part。卡片旁边的编辑可能改变其 part 的相邻关系而 revision 不变，因此卡片打开期间，每次文档变化后都要重新读取。
 
@@ -272,7 +274,7 @@ if (card) {
 
 ### Change 如何离开审阅
 
-change 不再待处理后，无论发生了什么，`read.change(id)` 都返回 `null`。要知道发生了什么，例如为某个建议上的评论 thread，请读取 `outcome(id, incarnation?)`：
+change 不再待处理后，无论发生了什么，`read.change(id)` 都返回 `null`。要知道发生了什么（例如在 `subscribeChanges` 监听器的 `delta.removed` 中区分接受或拒绝，或为某个建议上的评论 thread 标记状态），请读取 `outcome(id, incarnation?)`：
 
 ```tsx
 const outcome = authored.read.outcome(changeId, incarnation);
