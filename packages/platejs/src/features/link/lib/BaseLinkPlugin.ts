@@ -1074,13 +1074,17 @@ const breakAutolinkRule = (
     },
   });
 
+type PasteAutolinkMatch =
+  | { label: string; text?: undefined; url: string }
+  | { label?: undefined; text: string; url?: undefined };
+
 const pasteAutolinkRule = (
   options: InputRuleOptions<InsertDataInputRuleReadContext> = {}
 ) =>
   defineInputRule(BaseLinkPlugin, {
     ...options,
     target: 'insertData',
-    resolve: (context) => {
+    resolve: (context): PasteAutolinkMatch | undefined => {
       const { editor, text } = context;
       const selection = editor.read.selection();
 
