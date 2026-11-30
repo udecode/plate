@@ -14,6 +14,8 @@ import { RootChange, type RootChangeJson } from '../../core/change/root-change';
 import type { JsonNode } from '../../core/change/tokens';
 import { applyV4Steps } from '../../core/change/v4/apply';
 import { extractV4Between } from '../../core/change/v4/extract';
+import { getCompiledEditorSchemaFromApi } from '../../core/editor-schema';
+import { schemaSetValuedResolver } from '../../core/schema-compiler';
 import { lawCheckEnabled } from '../../internal/law-check';
 import { readNamedRootChildren } from '../../internal/root-location';
 import {
@@ -750,10 +752,17 @@ type PlanInput = Readonly<{
   before: ComparisonDocument;
   beforeIndex: ComparisonDocumentIndex;
   groups: readonly ComparedChange[];
+  schema?: EditorStateSchemaApi;
 }>;
 
-const walkPlan = (input: PlanInput): ComparisonPlan => {
-  const { after, afterIndex, before, beforeIndex, groups } = input;
+type WalkedPlan = Omit<ComparisonPlan, 'change'>;
+
+const walkPlan = (input: PlanInput): WalkedPlan => {
+  const { after, afterIndex, before, beforeIndex, groups, schema } = input;
+  const compiledSchema = schema ? getCompiledEditorSchemaFromApi(schema) : null;
+  const isSetValued = compiledSchema
+    ? schemaSetValuedResolver(compiledSchema)
+    : undefined;
   const state: WalkState = {
     described: describedPairsOf(groups),
     failures: [],
@@ -1037,10 +1046,11 @@ const walkPlan = (input: PlanInput): ComparisonPlan => {
       deleteRoots,
     });
     const target = selected.apply(before);
+    const v4Options = isSetValued ? { isSetValued } : undefined;
 
     if (form === 'sections' && !selected.empty) {
       try {
-        const steps = extractV4Between(before, target);
+        const steps = extractV4Between(before, target, v4Options);
 
         if (jsonEqual(applyV4Steps(before, steps), target)) {
           return attachV4Steps(selected, steps, { fromLoweredV4: true });
@@ -1050,13 +1060,11 @@ const walkPlan = (input: PlanInput): ComparisonPlan => {
       }
     }
 
-    attachLazyV4Steps(selected, before, target);
+    attachLazyV4Steps(selected, before, target, v4Options);
 
     return selected;
   };
-  const change = select('all');
-  const plan: ComparisonPlan = Object.freeze({
-    change,
+  const plan: WalkedPlan = Object.freeze({
     changes: cloneFrozen(
       groups.map((group) => ({
         ...group,
@@ -1113,15 +1121,21 @@ export const planComparison = (input: PlanInput): ComparisonPlan => {
   let { groups } = input;
 
   for (;;) {
-    const plan = walkPlan({ ...input, groups });
+    const walked = walkPlan({ ...input, groups });
     const ties = movedWordTies(
-      plan.windows,
-      plan.changes,
+      walked.windows,
+      walked.changes,
       input.beforeIndex,
       input.afterIndex
     );
 
     if (ties.length === 0) {
+      const change = walked.select('all');
+      const plan: ComparisonPlan = Object.freeze({
+        ...walked,
+        change,
+      });
+
       PLANS.set(plan.change, plan);
 
       return plan;
@@ -1154,6 +1168,7 @@ export const comparisonPlanOf = (
       before: comparison.before.document,
       beforeIndex,
       groups: comparison.changes,
+      schema,
     });
 
     const rootEntriesJson = (change: DocumentChange) => ({

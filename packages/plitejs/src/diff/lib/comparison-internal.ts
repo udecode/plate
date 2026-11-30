@@ -162,24 +162,16 @@ const stripElementIdsFromNodes = (
     return Object.freeze({ ...rest, children });
   });
 
-export const needsComparisonElementIds = <V extends Value>(
-  before: ComparisonDocument<V>,
-  after: ComparisonDocument<V>
+export const hasComparisonElementIds = <V extends Value>(
+  document: ComparisonDocument<V>
 ): boolean => {
-  let beforeHasId = false;
+  let hasId = false;
 
-  scanDocumentIds(before, (id) => {
-    if (id !== undefined) beforeHasId = true;
-  });
-  if (!beforeHasId) return false;
-
-  let afterMissingId = false;
-
-  scanDocumentIds(after, (id) => {
-    if (id === undefined) afterMissingId = true;
+  scanDocumentIds(document, (id) => {
+    if (id !== undefined) hasId = true;
   });
 
-  return afterMissingId;
+  return hasId;
 };
 
 export const stripComparisonElementIds = <V extends Value>(
@@ -228,7 +220,7 @@ const nodeAtPath = (
   return current;
 };
 
-export const fillComparisonElementIds = <V extends Value>(
+export const reconcileComparisonElementIds = <V extends Value>(
   before: ComparisonDocument<V>,
   after: ComparisonDocument<V>,
   beforeIndex: ComparisonDocumentIndex,
@@ -240,16 +232,9 @@ export const fillComparisonElementIds = <V extends Value>(
   scanDocumentIds(before, (id) => {
     if (id !== undefined) used.add(id);
   });
-  scanDocumentIds(after, (id) => {
-    if (id !== undefined) used.add(id);
-  });
 
   const matchedIds = new Map<string, string>();
-  const claimed = new Set<string>();
-
-  scanDocumentIds(after, (id) => {
-    if (id !== undefined) claimed.add(id);
-  });
+  const claimedMatched = new Set<string>();
 
   for (const [bIndex, aIndex] of matchedPairs) {
     const bMeta = beforeIndex.nodes[bIndex];
@@ -257,8 +242,9 @@ export const fillComparisonElementIds = <V extends Value>(
     const bNode = nodeAtPath(before, bMeta.root, bMeta.path);
     const id = bNode ? storedElementIdOf(bNode) : undefined;
 
-    if (id !== undefined && !claimed.has(id)) {
-      claimed.add(id);
+    if (id !== undefined && !claimedMatched.has(id)) {
+      claimedMatched.add(id);
+      used.add(id);
       matchedIds.set(pathKey(aMeta.root, aMeta.path), id);
     }
   }
@@ -283,14 +269,24 @@ export const fillComparisonElementIds = <V extends Value>(
       const path = [...prefix, index];
       const children = fillNodes(node.children, root, path);
       const existing = storedElementIdOf(node);
-      const id = existing ?? matchedIds.get(pathKey(root, path)) ?? draw();
+      const matchedId = matchedIds.get(pathKey(root, path));
+      let id: string;
 
-      if (existing !== undefined && children === node.children) return node;
+      if (matchedId !== undefined) {
+        id = matchedId;
+      } else if (existing !== undefined && !used.has(existing)) {
+        used.add(existing);
+        id = existing;
+      } else {
+        id = draw();
+      }
+
+      if (existing === id && children === node.children) return node;
 
       return Object.freeze({
         ...node,
-        ...(existing === undefined ? { id } : {}),
         children,
+        id,
       });
     });
 

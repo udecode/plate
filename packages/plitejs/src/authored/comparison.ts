@@ -744,6 +744,7 @@ const renewInsertedIds = <V extends Value>(
   };
 
   if (!isUnboundV4DocumentChange(change)) {
+    let strippedIdProp = false;
     const rewriteRoot = <T>(value: T): T => {
       if (Array.isArray(value)) return value.map(rewriteRoot) as T;
       if (!value || typeof value !== 'object') return value;
@@ -764,6 +765,7 @@ const renewInsertedIds = <V extends Value>(
 
         if (filtered.length !== operations.length) {
           changed = true;
+          strippedIdProp = true;
 
           return (
             filtered.length === 0
@@ -808,9 +810,10 @@ const renewInsertedIds = <V extends Value>(
     }
 
     const authoritativeSteps = getAuthoritativeV4Steps(change);
-    const nextSteps = authoritativeSteps
-      ? rewriteSteps(authoritativeSteps)
-      : null;
+    const nextSteps =
+      authoritativeSteps && !strippedIdProp
+        ? rewriteSteps(authoritativeSteps)
+        : null;
 
     if (!changed) {
       if (!getAttachedV4Steps(change)) {

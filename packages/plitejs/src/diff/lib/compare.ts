@@ -10,8 +10,8 @@ import {
   createComparisonSnapshot,
   detachComparisonDocument,
   detachComparisonEnvelope,
-  fillComparisonElementIds,
-  needsComparisonElementIds,
+  hasComparisonElementIds,
+  reconcileComparisonElementIds,
   stripComparisonElementIds,
   yieldComparisonWork,
 } from './comparison-internal';
@@ -115,7 +115,7 @@ export async function compare<V extends Value>(
   const afterEnvelopeFingerprint = detachComparisonEnvelope(input.after);
   const beforeDocument = detachComparisonDocument(input.before, input.schema);
   const rawAfterDocument = detachComparisonDocument(input.after, input.schema);
-  const fillsIds = needsComparisonElementIds(beforeDocument, rawAfterDocument);
+  const reconcilesIds = hasComparisonElementIds(beforeDocument);
   const before = createComparisonSnapshot(
     beforeDocument,
     input.schema,
@@ -146,7 +146,7 @@ export async function compare<V extends Value>(
   let matchedChanges: readonly ComparedChange[];
   let diagnostics: readonly ComparisonDiagnostic[];
 
-  if (fillsIds) {
+  if (reconcilesIds) {
     await yieldComparisonWork(input.signal);
     const matchPrefix = 'comparison:pending';
     const beforeMatchIndex = createComparisonIndex(
@@ -164,7 +164,7 @@ export async function compare<V extends Value>(
       matchPrefix,
       matchOptions
     );
-    afterDocument = fillComparisonElementIds(
+    afterDocument = reconcileComparisonElementIds(
       beforeDocument,
       rawAfterDocument,
       beforeMatchIndex,
@@ -220,6 +220,7 @@ export async function compare<V extends Value>(
     before: beforeDocument,
     beforeIndex,
     groups: matchedChanges,
+    schema: input.schema,
   });
   const { change, changes } = plan;
 
