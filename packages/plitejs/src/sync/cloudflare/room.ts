@@ -1,6 +1,8 @@
 import type { AnyEditor, Editor, Value } from '../../interfaces/editor';
 import {
   createSyncServer,
+  hydrateSyncServerPresenceLeases,
+  pruneSyncServerPresenceLeases,
   type SyncConnect,
   type SyncConnection,
   type SyncConnectionSnapshot,
@@ -47,17 +49,27 @@ type Held = {
 };
 
 const answer = (status: number) => new Response(null, { status });
+const ROOM_LEASE_ALARM_HOOKS = new WeakMap<
+  object,
+  (deadline: number) => void
+>();
+
+const roomLeaseHookKeyOf = (server: object): object => {
+  const candidate = (server as { setPresence?: unknown }).setPresence;
+
+  return typeof candidate === 'function' ? candidate : server;
+};
 
 /**
  * Runs a sync room's connections on a Durable Object's hibernatable sockets.
  * Each socket keeps only a tiny `{ peer, version: 2 }` attachment (`< 128 B`),
  * while durable grant, state, deadline, and presence data live in the private
- * DO SQLite `sync_connections` table.
+ * DO SQLite `sync_connections` and `sync_presence_leases` tables.
  */
 export class SyncRoomHost<
   TServer extends Readonly<{ connect: SyncConnect }> = SyncServer,
 > {
-  /** Authoritative room server for calling `broadcast`, `updateGrant`, `disconnect`, `run`, `update`, and `resetEpoch`. */
+  /** Authoritative room server for calling `broadcast`, `setPresence`, `updateGrant`, `disconnect`, `run`, `update`, and `resetEpoch`. */
   readonly server: TServer;
 
   #alarmChain: Promise<void> = Promise.resolve();
@@ -84,6 +96,25 @@ export class SyncRoomHost<
     }
 
     const room = state.id.name;
+
+    ROOM_LEASE_ALARM_HOOKS.set(roomLeaseHookKeyOf(server), (deadline) => {
+      void this.#ensureAlarm(deadline);
+    });
+
+    if (room) {
+      const now = Date.now();
+      const activeLeases = this.#connections.loadLeases(now);
+
+      if (activeLeases.length > 0) {
+        hydrateSyncServerPresenceLeases(server, room, activeLeases);
+        const nextLease = this.#connections.nextLeaseDeadline();
+
+        if (nextLease !== null) {
+          void this.#ensureAlarm(nextLease);
+        }
+      }
+    }
+
     const sockets = state.getWebSockets();
 
     if (sockets.length === 0) {
@@ -161,6 +192,13 @@ export class SyncRoomHost<
         this.#coreStateByPeer.delete(peer);
         this.#dirtyPresence.delete(peer);
       }
+    }
+
+    this.#connections.pruneExpiredLeases(now);
+    const room = this.#state.id.name;
+
+    if (room) {
+      await pruneSyncServerPresenceLeases(this.server, room, now);
     }
 
     await this.#rearmAfterAlarm(now);
@@ -450,7 +488,14 @@ export class SyncRoomHost<
 
     return this.#runAlarmStep(async () => {
       try {
-        const nextSync = this.#connections.nextDeadline();
+        const nextConnection = this.#connections.nextDeadline();
+        const nextLease = this.#connections.nextLeaseDeadline();
+        const nextSync =
+          nextConnection === null
+            ? nextLease
+            : nextLease === null
+              ? nextConnection
+              : Math.min(nextConnection, nextLease);
         const lastSyncAlarm = this.#connections.getMeta(META_SYNC_ALARM);
         const savedExternal = this.#connections.getMeta(META_EXTERNAL_ALARM);
         const current = await this.#state.storage.getAlarm?.();
@@ -494,7 +539,10 @@ export type InternalSyncRoomOptions<
   V extends Value = Value,
   TPlugins extends readonly unknown[] = readonly [],
   TEditor extends AnyEditor = Editor<V, TPlugins>,
-> = Omit<InternalSyncServerOptions<V, TPlugins, TEditor>, 'storage' | 'unload'>;
+> = Omit<
+  InternalSyncServerOptions<V, TPlugins, TEditor>,
+  'presenceLeaseHost' | 'storage' | 'unload'
+>;
 
 export const roomServer = <
   V extends Value = Value,
@@ -504,12 +552,33 @@ export const roomServer = <
   state: RoomState,
   options: InternalSyncRoomOptions<V, TPlugins, TEditor>,
   storage: (real: SyncStorage) => SyncStorage = (real) => real
-): SyncServer<TEditor> =>
-  createSyncServer({
+): SyncServer<TEditor> => {
+  const connections = createConnectionStore(state.storage);
+  let serverKey: object | null = null;
+  const server = createSyncServer({
     ...options,
+    presenceLeaseHost: {
+      clearRoom: () => {
+        connections.clearLeases();
+      },
+      put: (_room, lease) => {
+        connections.putLease(lease);
+        if (serverKey) {
+          ROOM_LEASE_ALARM_HOOKS.get(serverKey)?.(lease.expiresAt);
+        }
+      },
+      remove: (_room, peer) => {
+        connections.removeLease(peer);
+      },
+    },
     storage: storage(sqliteStorage(state.id.name ?? '', state.storage)),
     unload: 'host',
   });
+
+  serverKey = roomLeaseHookKeyOf(server);
+
+  return server;
+};
 
 /**
  * A Durable Object class that holds one sync room, named by the object's

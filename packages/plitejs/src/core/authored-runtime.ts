@@ -22,6 +22,17 @@ import type { CompiledEditorSchema } from './schema-compiler';
 /** Access level granted by a sync room for a connection or server turn. */
 export type SyncAccess = 'read' | 'suggest' | 'edit';
 
+/**
+ * Delegated actor authorization inside a parent `SyncGrant`. Plain strings
+ * default fail-closed to `'suggest'`; `'edit'` requires a parent `'edit'` grant.
+ */
+export type SyncDelegatedActor =
+  | string
+  | Readonly<{
+      access?: 'suggest' | 'edit';
+      actor: string;
+    }>;
+
 /** Neutral sync/authored capability contracts shared between core, authored, and sync without cross-entrypoint imports. */
 export type SyncGrant = Readonly<{
   /** Immutable actor identity for this session (1..256 chars, no NUL). */
@@ -40,8 +51,8 @@ export type SyncGrant = Readonly<{
     | Readonly<{
         access: 'edit' | 'suggest';
         decide: boolean;
-        /** Optional delegated actors this session may propose on behalf of (always downgraded to suggest-only). */
-        delegatedActors?: readonly string[];
+        /** Optional delegated actors this session may act for (strings default to `'suggest'`; `'edit'` requires parent `'edit'`; always `decide: false`). */
+        delegatedActors?: readonly SyncDelegatedActor[];
       }>
   );
 

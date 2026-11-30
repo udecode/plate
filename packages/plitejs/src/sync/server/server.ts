@@ -19,6 +19,10 @@ import {
   type GridSchemaSpec,
   gridSchemaSpecOf,
 } from '../../core/change/v4/grid';
+import {
+  mapV4StreamPoints,
+  type MapV4PointOptions,
+} from '../../core/change/v4/map-point';
 import { withoutRepairOrphans } from '../../core/document-admission';
 import { getEditorRuntimeOwner } from '../../core/editor-runtime';
 import { getCompiledEditorSchema } from '../../core/plugin-registry';
@@ -49,11 +53,16 @@ import type {
 import { randomUuid } from '../../internal/random-uuid';
 import { isPlainObject, readRoomEventFrame } from '../wire/json';
 import {
+  cloneWireSelection,
   encodePresenceServerFrame,
+  isWireSelection,
   parsePresenceClientFrame,
+  readPresenceMeta,
   readPresencePeerState,
   SYNC_PRESENCE_PREFIX,
+  type SyncPresenceMeta,
   type SyncPresencePeerState,
+  type SyncWireSelection,
 } from '../wire/presence';
 import {
   type SyncClientMessage,
@@ -89,6 +98,7 @@ import {
 import { type MalformedSubmit, readClientMessage } from './client-message';
 import {
   type ChangeClaim,
+  delegatedAccessOf,
   isGrantExpired,
   isValidPolicyCode,
   readEntryMeta,
@@ -247,7 +257,42 @@ const resolveRoomAuthored = (
   return { authored: capability, hasAuthored: true };
 };
 
-export type { SyncAccess, SyncGrant } from './grant';
+export type { SyncAccess, SyncDelegatedActor, SyncGrant } from './grant';
+
+/** Ephemeral non-socket presence update for a server actor (such as an AI agent). */
+export type SyncServerPresenceInput = Readonly<{
+  /** Optional room epoch guard; updates for a mismatched loaded epoch are ignored. */
+  epoch?: string;
+  meta?: SyncPresenceMeta;
+  selection: SyncWireSelection | null;
+  /** Lease duration in ms (default 30_000; throws RangeError outside 1_000..120_000; clamped by grant.expiresAt). */
+  ttlMs?: number;
+  /** Authoritative room version that produced `selection` (required when `selection !== null` on an unloaded room). */
+  version?: number;
+}>;
+
+/** Options identifying one non-socket server presence lease slot. */
+export type SyncServerPresenceOptions = Readonly<{
+  /** Optional lease slot ID (1..64 of `[A-Za-z0-9._-]`, default `'default'`). */
+  leaseId?: string;
+}>;
+
+/** Serializable server presence lease snapshot persisted across DO hibernation. */
+export type SyncPresenceLeaseSnapshot = Readonly<{
+  actor: string;
+  epoch: string | null;
+  expiresAt: number;
+  generation: number;
+  peer: string;
+  presence: SyncPresencePeerState;
+}>;
+
+/** Internal host bridge persisting non-socket server presence leases across hibernation. */
+export type SyncPresenceLeaseHost = Readonly<{
+  clearRoom: (room: string) => void;
+  put: (room: string, lease: SyncPresenceLeaseSnapshot) => void;
+  remove: (room: string, peer: string) => void;
+}>;
 
 /** Room identifier and strict auth token passed to `authorize(request)`. */
 export type SyncRequest = Readonly<{ room: string; token: string }>;
@@ -304,11 +349,13 @@ type SyncServerUpdateTransaction<TEditor extends AnyEditor> =
 /** Outcome of one serialized room turn run via `server.run`. */
 export type SyncServerRunResult<T> =
   | Readonly<{
+      epoch?: string;
       ok: true;
       receipt: SyncReceipt | null;
       value: T;
     }>
   | Readonly<{
+      epoch?: string;
       ok: false;
       receipt: SyncReceipt;
     }>;
@@ -357,6 +404,16 @@ export type SyncServer<TEditor extends AnyEditor = Editor> = Readonly<{
     grant: SyncGrant,
     fn: (view: SyncServerEditorView<TEditor>) => T
   ) => Promise<SyncServerRunResult<T>>;
+  /**
+   * Publishes or clears (`presence: null`) an ephemeral non-socket presence lease
+   * for a server actor without writing to `SyncStorage`.
+   */
+  setPresence: (
+    name: string,
+    grant: SyncGrant,
+    presence: SyncServerPresenceInput | null,
+    options?: SyncServerPresenceOptions
+  ) => Promise<void>;
   update: (
     name: string,
     grant: SyncGrant,
@@ -503,6 +560,8 @@ export type SyncServerOptions<
    * (never duplicate retries). Runs outside the room turn in settlement order.
    */
   onSettled?: (event: SyncSettledEvent) => Promise<void> | void;
+  /** Internal host hook for persisting non-socket presence leases across hibernation. */
+  presenceLeaseHost?: SyncPresenceLeaseHost;
   /**
    * Optional read projection hook for `access: 'read'` peers and
    * `server.getDocument(..., { grant })`. Runs on a deep clone of the canonical
@@ -572,6 +631,16 @@ type LoadedRoom = {
   value: JsonEditorValue;
 };
 
+type ServerPresenceLease = {
+  actor: string;
+  epoch: string | null;
+  expiresAt: number;
+  generation: number;
+  peer: string;
+  presence: SyncPresencePeerState;
+  timer?: ReturnType<typeof setTimeout>;
+};
+
 type Slot = {
   actorGrantEpoch: Map<string, number>;
   connections: Set<Peer>;
@@ -582,8 +651,67 @@ type Slot = {
   pendingObservers: number;
   pendingTurns: number;
   room: LoadedRoom | null;
+  serverPresence: Map<string, ServerPresenceLease>;
   turn: Promise<unknown>;
 };
+
+type InternalServerLeaseHooks = Readonly<{
+  hydrateLeases: (
+    room: string,
+    leases: readonly SyncPresenceLeaseSnapshot[]
+  ) => void;
+  pruneLeases: (room: string, now: number) => Promise<void>;
+}>;
+
+const SERVER_LEASE_HOOKS = new WeakMap<object, InternalServerLeaseHooks>();
+
+const serverLeaseKeyOf = (server: object): object => {
+  const candidate = (server as { setPresence?: unknown }).setPresence;
+
+  return typeof candidate === 'function' ? candidate : server;
+};
+
+/** Hydrates persisted non-socket presence leases into a waking `SyncServer` host. */
+export const hydrateSyncServerPresenceLeases = (
+  server: object,
+  room: string,
+  leases: readonly SyncPresenceLeaseSnapshot[]
+): void => {
+  SERVER_LEASE_HOOKS.get(serverLeaseKeyOf(server))?.hydrateLeases(room, leases);
+};
+
+/** Sweeps expired non-socket presence leases on a `SyncServer` host and broadcasts `presence_leave`. */
+export const pruneSyncServerPresenceLeases = (
+  server: object,
+  room: string,
+  now = Date.now()
+): Promise<void> =>
+  SERVER_LEASE_HOOKS.get(serverLeaseKeyOf(server))?.pruneLeases(room, now) ??
+  Promise.resolve();
+
+const DEFAULT_SERVER_PRESENCE_TTL_MS = 30_000;
+const MIN_SERVER_PRESENCE_TTL_MS = 1000;
+const MAX_SERVER_PRESENCE_TTL_MS = 120_000;
+const MAX_SERVER_PRESENCE_LEASES = 32;
+const SERVER_LEASE_ID_PATTERN = /^[A-Za-z0-9._-]{1,64}$/;
+const SERVER_PRESENCE_POINT_OPTIONS: MapV4PointOptions = {
+  insertAssociation: 1,
+  splitAssociation: -1,
+};
+
+const serverPresencePeerIdOf = (actor: string, leaseId: string): string =>
+  `server:${actor.length}:${actor}:${leaseId}`;
+
+const toLeaseSnapshot = (
+  lease: ServerPresenceLease
+): SyncPresenceLeaseSnapshot => ({
+  actor: lease.actor,
+  epoch: lease.epoch,
+  expiresAt: lease.expiresAt,
+  generation: lease.generation,
+  peer: lease.peer,
+  presence: lease.presence,
+});
 
 type Member = Readonly<{ epoch: string; grant: SyncGrant; schema: string }>;
 
@@ -667,6 +795,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
   },
   onRefused,
   onSettled,
+  presenceLeaseHost,
   projectRead,
   projectionKey,
   retentionMs = RETENTION_MS,
@@ -1139,7 +1268,8 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       slot.connections.size === 0 &&
       slot.peers.size === 0 &&
       slot.pendingTurns === 0 &&
-      slot.pendingObservers === 0
+      slot.pendingObservers === 0 &&
+      slot.serverPresence.size === 0
     ) {
       clearTimeout(slot.idle);
       slots.delete(name);
@@ -1169,6 +1299,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         pendingObservers: 0,
         pendingTurns: 0,
         room: null,
+        serverPresence: new Map(),
         turn: Promise.resolve(),
       };
       slots.set(name, slot);
@@ -1193,7 +1324,8 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
           slot.pendingTurns === 0 &&
           !slot.room &&
           slot.connections.size === 0 &&
-          slot.peers.size === 0
+          slot.peers.size === 0 &&
+          slot.serverPresence.size === 0
         ) {
           unload(name, slot);
         }
@@ -1607,15 +1739,19 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     let effectiveGrant: SyncGrant = member.grant;
 
     if (submit.actor !== undefined && submit.actor !== member.grant.actor) {
+      const delegatedAccess =
+        source === 'peer'
+          ? delegatedAccessOf(member.grant, submit.actor)
+          : null;
+
       if (
-        source !== 'peer' ||
-        !hasAuthored ||
-        !member.grant.delegatedActors?.includes(submit.actor)
+        delegatedAccess === null ||
+        (delegatedAccess === 'suggest' && !hasAuthored)
       ) {
         return refuse('grant');
       }
       effectiveGrant = Object.freeze({
-        access: 'suggest' as const,
+        access: delegatedAccess,
         actor: submit.actor,
         decide: false,
         ...(member.grant.expiresAt === undefined
@@ -2100,6 +2236,8 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       return { actual: settled.actual, kind: 'conflict' };
     }
 
+    const beforeValue = room.value;
+
     room.floor = settled.floor;
     room.revision = settled.revision;
     room.head = version;
@@ -2107,6 +2245,20 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     room.value = headValue;
     room.checkpointed = due ? version : room.checkpointed;
     room.logged = due ? 0 : room.logged + bytes;
+
+    const activeSlot = slots.get(room.name);
+
+    if (activeSlot && activeSlot.serverPresence.size > 0) {
+      advanceServerPresenceLeases(
+        room.name,
+        activeSlot,
+        room.epoch,
+        version,
+        admittedCommit,
+        beforeValue,
+        at
+      );
+    }
 
     emitSettled({
       actor: effectiveGrant.actor,
@@ -2242,6 +2394,182 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
   ): SyncPresencePeerState =>
     isProjectedGrant(recipient.grant) ? maskProjectedPresence(state) : state;
 
+  const broadcastPresenceLeavePeer = (slot: Slot, peerId: string) => {
+    const raw = encodePresenceServerFrame({
+      peer: peerId,
+      type: 'presence_leave',
+    });
+    const now = Date.now();
+
+    for (const other of [...slot.peers]) {
+      if (live(other, now)) other.sendRaw(raw);
+    }
+  };
+
+  const broadcastPresenceToAll = (slot: Slot, state: SyncPresencePeerState) => {
+    const now = Date.now();
+    let fullRaw: string | null = null;
+    let maskedRaw: string | null = null;
+
+    for (const other of [...slot.peers]) {
+      if (!live(other, now)) continue;
+      if (isProjectedGrant(other.grant)) {
+        maskedRaw ??= encodePresenceServerFrame({
+          ...maskProjectedPresence(state),
+          type: 'presence',
+        });
+        other.sendRaw(maskedRaw);
+      } else {
+        fullRaw ??= encodePresenceServerFrame({
+          ...state,
+          type: 'presence',
+        });
+        other.sendRaw(fullRaw);
+      }
+    }
+  };
+
+  const removeServerPresenceLease = (
+    name: string,
+    slot: Slot,
+    peerId: string,
+    notifyPeers: boolean
+  ): boolean => {
+    const existing = slot.serverPresence.get(peerId);
+
+    if (!existing) {
+      presenceLeaseHost?.remove(name, peerId);
+
+      return false;
+    }
+    clearTimeout(existing.timer);
+    slot.serverPresence.delete(peerId);
+    presenceLeaseHost?.remove(name, peerId);
+    if (notifyPeers) broadcastPresenceLeavePeer(slot, peerId);
+
+    return true;
+  };
+
+  const pruneExpiredServerLeases = (
+    name: string,
+    slot: Slot,
+    now: number,
+    notifyPeers: boolean
+  ): number => {
+    let removed = 0;
+
+    for (const [peerId, lease] of [...slot.serverPresence]) {
+      if (lease.expiresAt <= now) {
+        removeServerPresenceLease(name, slot, peerId, notifyPeers);
+        removed += 1;
+      }
+    }
+
+    return removed;
+  };
+
+  const clearServerPresenceLeases = (
+    name: string,
+    slot: Slot,
+    notifyPeers: boolean
+  ) => {
+    if (slot.serverPresence.size === 0) {
+      presenceLeaseHost?.clearRoom(name);
+
+      return;
+    }
+    const peerIds = [...slot.serverPresence.keys()];
+
+    for (const lease of slot.serverPresence.values()) {
+      clearTimeout(lease.timer);
+    }
+    slot.serverPresence.clear();
+    presenceLeaseHost?.clearRoom(name);
+    if (notifyPeers) {
+      for (const peerId of peerIds) {
+        broadcastPresenceLeavePeer(slot, peerId);
+      }
+    }
+  };
+
+  const advanceServerPresenceLeases = (
+    name: string,
+    slot: Slot,
+    epoch: string,
+    version: number,
+    commit: DocumentChange,
+    beforeDoc: JsonEditorValue,
+    now: number
+  ) => {
+    const steps = getV4Steps(commit);
+
+    for (const [peerId, lease] of [...slot.serverPresence]) {
+      if (lease.expiresAt <= now) {
+        removeServerPresenceLease(name, slot, peerId, true);
+        continue;
+      }
+      if (lease.epoch !== null && lease.epoch !== epoch) {
+        removeServerPresenceLease(name, slot, peerId, true);
+        continue;
+      }
+      if (lease.presence.version >= version) continue;
+
+      let nextSelection = lease.presence.selection;
+
+      if (nextSelection !== null && steps && steps.length > 0) {
+        const { points } = mapV4StreamPoints(
+          steps,
+          [nextSelection.anchor, nextSelection.focus],
+          [SERVER_PRESENCE_POINT_OPTIONS, SERVER_PRESENCE_POINT_OPTIONS],
+          beforeDoc
+        );
+        const [anchor, focus] = points;
+
+        nextSelection = anchor && focus ? { anchor, focus } : null;
+      }
+
+      lease.epoch = epoch;
+      lease.presence = {
+        ...lease.presence,
+        selection: nextSelection,
+        version,
+      };
+      presenceLeaseHost?.put(name, toLeaseSnapshot(lease));
+    }
+  };
+
+  const armServerLeaseTimer = (
+    name: string,
+    slot: Slot,
+    lease: ServerPresenceLease,
+    now: number
+  ) => {
+    if (unloadAfter === 'host') return;
+    clearTimeout(lease.timer);
+    const { generation, peer } = lease;
+    const delay = Math.max(0, lease.expiresAt - now);
+
+    lease.timer = setTimeout(() => {
+      const task = slot.turn.then(() => {
+        const current = slot.serverPresence.get(peer);
+
+        if (!current || current.generation !== generation) return;
+        removeServerPresenceLease(name, slot, peer, true);
+        if (
+          slot.pendingTurns === 0 &&
+          !slot.room &&
+          slot.connections.size === 0 &&
+          slot.peers.size === 0 &&
+          slot.serverPresence.size === 0
+        ) {
+          unload(name, slot);
+        }
+      });
+
+      slot.turn = task.catch(() => {});
+    }, delay);
+  };
+
   const deliverPresenceState = (
     slot: Slot,
     target: Peer,
@@ -2249,6 +2577,31 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
   ) => {
     const now = Date.now();
     const activePeers: SyncPresencePeerState[] = [];
+    const roomName = slot.room?.name;
+
+    for (const [peerId, lease] of [...slot.serverPresence]) {
+      if (lease.expiresAt <= now) {
+        clearTimeout(lease.timer);
+        slot.serverPresence.delete(peerId);
+        if (roomName) presenceLeaseHost?.remove(roomName, peerId);
+        continue;
+      }
+      if (
+        lease.epoch !== null &&
+        slot.room &&
+        lease.epoch !== slot.room.epoch
+      ) {
+        continue;
+      }
+      const resolvedState: SyncPresencePeerState =
+        slot.room &&
+        lease.presence.selection === null &&
+        lease.presence.version < slot.room.head
+          ? { ...lease.presence, version: slot.room.head }
+          : lease.presence;
+
+      activePeers.push(presenceForRecipient(resolvedState, target));
+    }
 
     for (const other of [...slot.peers]) {
       if (other !== target && live(other, now) && other.presence !== null) {
@@ -3414,7 +3767,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         );
       }
 
-      return { ok: true, receipt, value };
+      return { epoch: room.epoch, ok: true, receipt, value };
     });
 
   /**
@@ -3501,6 +3854,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
 
         serveFromHead(room);
         slot.room = room;
+        clearServerPresenceLeases(name, slot, false);
         refuseOtherEpochs(room, slot);
 
         return stored;
@@ -3839,14 +4193,277 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     });
   };
 
-  return {
+  /**
+   * Publishes or clears (`presence: null`) an ephemeral non-socket presence
+   * lease for a server actor inside the room's serialized turn queue without
+   * writing to `SyncStorage`.
+   */
+  const setPresence = async (
+    name: string,
+    grant: SyncGrant,
+    presence: SyncServerPresenceInput | null,
+    options?: SyncServerPresenceOptions
+  ): Promise<void> => {
+    const initialNow = Date.now();
+    const checkedGrant = readSyncGrant(grant, initialNow);
+
+    if (!checkedGrant) {
+      throw new TypeError('Invalid or expired sync grant.');
+    }
+
+    let leaseId = 'default';
+
+    if (options !== undefined) {
+      if (!isPlainObject(options)) {
+        throw new TypeError('Invalid sync server presence options.');
+      }
+      if (options.leaseId !== undefined) {
+        if (
+          typeof options.leaseId !== 'string' ||
+          !SERVER_LEASE_ID_PATTERN.test(options.leaseId)
+        ) {
+          throw new TypeError(
+            'SyncServer.setPresence leaseId must be 1 to 64 characters matching [A-Za-z0-9._-].'
+          );
+        }
+        ({ leaseId } = options);
+      }
+    }
+
+    let parsedSelection: SyncWireSelection | null = null;
+    let parsedMeta: SyncPresenceMeta | undefined;
+    let ttlMs = DEFAULT_SERVER_PRESENCE_TTL_MS;
+    let requestedVersion: number | undefined;
+    let requestedEpoch: string | undefined;
+
+    if (presence !== null) {
+      if (!isPlainObject(presence)) {
+        throw new TypeError('Invalid sync server presence payload.');
+      }
+      if (presence.selection !== null && !isWireSelection(presence.selection)) {
+        throw new TypeError('Invalid sync server presence selection.');
+      }
+      parsedSelection = cloneWireSelection(presence.selection);
+
+      if (presence.meta !== undefined) {
+        const checkedMeta = readPresenceMeta(presence.meta);
+
+        if (!checkedMeta) {
+          throw new TypeError('Invalid or oversized sync presence metadata.');
+        }
+        parsedMeta = checkedMeta;
+      }
+
+      if (presence.ttlMs !== undefined) {
+        if (
+          typeof presence.ttlMs !== 'number' ||
+          !Number.isSafeInteger(presence.ttlMs) ||
+          presence.ttlMs < MIN_SERVER_PRESENCE_TTL_MS ||
+          presence.ttlMs > MAX_SERVER_PRESENCE_TTL_MS
+        ) {
+          throw new RangeError(
+            `SyncServer.setPresence ttlMs must be an integer between ${MIN_SERVER_PRESENCE_TTL_MS} and ${MAX_SERVER_PRESENCE_TTL_MS}.`
+          );
+        }
+        ({ ttlMs } = presence);
+      }
+
+      if (presence.version !== undefined) {
+        if (
+          typeof presence.version !== 'number' ||
+          !Number.isSafeInteger(presence.version) ||
+          presence.version < 0
+        ) {
+          throw new RangeError(
+            'SyncServer.setPresence version must be a non-negative safe integer.'
+          );
+        }
+        requestedVersion = presence.version;
+      }
+
+      if (presence.epoch !== undefined) {
+        if (typeof presence.epoch !== 'string' || presence.epoch.length === 0) {
+          throw new TypeError(
+            'SyncServer.setPresence epoch must be a non-empty string.'
+          );
+        }
+        requestedEpoch = presence.epoch;
+      }
+    }
+
+    const peerId = serverPresencePeerIdOf(checkedGrant.actor, leaseId);
+    const slot = slotOf(name);
+
+    touch(name, slot);
+    slot.pendingTurns += 1;
+
+    const task = slot.turn.then(() => {
+      const now = Date.now();
+
+      if (presence === null) {
+        removeServerPresenceLease(name, slot, peerId, true);
+
+        return;
+      }
+
+      if (isGrantExpired(checkedGrant, now)) {
+        throw new TypeError('Invalid or expired sync grant.');
+      }
+
+      const expiresAt = Math.min(
+        now + ttlMs,
+        checkedGrant.expiresAt ?? Number.POSITIVE_INFINITY
+      );
+
+      if (expiresAt <= now) {
+        throw new TypeError('Invalid or expired sync grant.');
+      }
+
+      if (
+        requestedEpoch !== undefined &&
+        slot.room &&
+        requestedEpoch !== slot.room.epoch
+      ) {
+        return;
+      }
+
+      pruneExpiredServerLeases(name, slot, now, true);
+
+      const existing = slot.serverPresence.get(peerId);
+
+      if (!existing && slot.serverPresence.size >= MAX_SERVER_PRESENCE_LEASES) {
+        throw new RangeError(
+          `SyncServer.setPresence supports at most ${MAX_SERVER_PRESENCE_LEASES} active leases per room.`
+        );
+      }
+
+      const projectedSender = isProjectedGrant(checkedGrant);
+      const effectiveSelection = projectedSender ? null : parsedSelection;
+      const effectiveMeta = projectedSender ? undefined : parsedMeta;
+
+      let effectiveVersion: number;
+
+      if (effectiveSelection !== null) {
+        const resolvedVersion = requestedVersion ?? slot.room?.head ?? null;
+
+        if (resolvedVersion === null) {
+          throw new TypeError(
+            'SyncServer.setPresence requires version when selection is non-null on an unloaded room.'
+          );
+        }
+        effectiveVersion = resolvedVersion;
+      } else {
+        effectiveVersion = requestedVersion ?? slot.room?.head ?? 0;
+      }
+
+      const nextPresence: SyncPresencePeerState = {
+        actor: checkedGrant.actor,
+        ...(effectiveMeta === undefined ? {} : { meta: effectiveMeta }),
+        peer: peerId,
+        selection: effectiveSelection,
+        version: effectiveVersion,
+      };
+      const generation = (existing?.generation ?? 0) + 1;
+
+      if (existing) clearTimeout(existing.timer);
+
+      const nextLease: ServerPresenceLease = {
+        actor: checkedGrant.actor,
+        epoch: requestedEpoch ?? slot.room?.epoch ?? null,
+        expiresAt,
+        generation,
+        peer: peerId,
+        presence: nextPresence,
+      };
+
+      slot.serverPresence.set(peerId, nextLease);
+      presenceLeaseHost?.put(name, toLeaseSnapshot(nextLease));
+      armServerLeaseTimer(name, slot, nextLease, now);
+      broadcastPresenceToAll(slot, nextPresence);
+    });
+
+    slot.turn = task.catch(() => {});
+
+    return task.finally(() => {
+      slot.pendingTurns -= 1;
+      if (
+        slot.pendingTurns === 0 &&
+        !slot.room &&
+        slot.connections.size === 0 &&
+        slot.peers.size === 0 &&
+        slot.serverPresence.size === 0
+      ) {
+        unload(name, slot);
+      }
+    });
+  };
+
+  const server: SyncServer<TEditor> = {
     broadcast,
     connect,
     disconnect,
     getDocument,
     resetEpoch,
     run,
+    setPresence,
     update,
     updateGrant,
   };
+
+  SERVER_LEASE_HOOKS.set(setPresence, {
+    hydrateLeases: (name, leases) => {
+      if (leases.length === 0) return;
+
+      const slot = slotOf(name);
+      const now = Date.now();
+
+      for (const entry of leases) {
+        if (entry.expiresAt <= now) continue;
+        if (
+          !slot.serverPresence.has(entry.peer) &&
+          slot.serverPresence.size >= MAX_SERVER_PRESENCE_LEASES
+        ) {
+          break;
+        }
+        const lease: ServerPresenceLease = {
+          actor: entry.actor,
+          epoch: entry.epoch,
+          expiresAt: entry.expiresAt,
+          generation: entry.generation,
+          peer: entry.peer,
+          presence: entry.presence,
+        };
+
+        slot.serverPresence.set(entry.peer, lease);
+        armServerLeaseTimer(name, slot, lease, now);
+      }
+    },
+    pruneLeases: (name, now) => {
+      const slot = slots.get(name);
+
+      if (!slot || slot.serverPresence.size === 0) return Promise.resolve();
+
+      slot.pendingTurns += 1;
+      const task = slot.turn.then(() => {
+        pruneExpiredServerLeases(name, slot, now, true);
+      });
+
+      slot.turn = task.catch(() => {});
+
+      return task.finally(() => {
+        slot.pendingTurns -= 1;
+        if (
+          slot.pendingTurns === 0 &&
+          !slot.room &&
+          slot.connections.size === 0 &&
+          slot.peers.size === 0 &&
+          slot.serverPresence.size === 0
+        ) {
+          unload(name, slot);
+        }
+      });
+    },
+  });
+
+  return server;
 };

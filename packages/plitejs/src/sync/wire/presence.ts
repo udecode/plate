@@ -72,10 +72,10 @@ const isWirePoint = (value: unknown): value is SyncWirePoint =>
       value.root.length > 0 &&
       value.root.length <= 128));
 
-const isWireSelection = (value: unknown): value is SyncWireSelection =>
+export const isWireSelection = (value: unknown): value is SyncWireSelection =>
   isRecord(value) && isWirePoint(value.anchor) && isWirePoint(value.focus);
 
-const cloneWireSelection = (
+export const cloneWireSelection = (
   selection: SyncWireSelection | null
 ): SyncWireSelection | null =>
   selection === null

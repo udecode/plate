@@ -1,4 +1,5 @@
 import type { AnyEditor, Editor, Value } from '../../interfaces/editor';
+import type { SyncWirePoint, SyncWireSelection } from '../wire/presence';
 import {
   SYNC_MAX_EVENT_BYTES,
   type SyncDocumentSnapshot,
@@ -21,6 +22,7 @@ import {
   type SyncConnection,
   type SyncConnectionSnapshot,
   type SyncConnectRequest,
+  type SyncDelegatedActor,
   type SyncGetDocumentOptions,
   type SyncGrant,
   type SyncMigrateContext,
@@ -30,6 +32,8 @@ import {
   type SyncServer,
   type SyncServerEditorView,
   type SyncServerOptions as InternalSyncServerOptions,
+  type SyncServerPresenceInput,
+  type SyncServerPresenceOptions,
   type SyncServerRunResult,
   type SyncSettledEvent,
 } from './server';
@@ -67,7 +71,10 @@ export type SyncServerOptions<
   V extends Value = Value,
   TPlugins extends readonly unknown[] = readonly [],
   TEditor extends AnyEditor = Editor<V, TPlugins>,
-> = Omit<InternalSyncServerOptions<V, TPlugins, TEditor>, 'authored'>;
+> = Omit<
+  InternalSyncServerOptions<V, TPlugins, TEditor>,
+  'authored' | 'presenceLeaseHost'
+>;
 
 /**
  * Creates the server authority for collaborative sync rooms. Auto-discovers
@@ -107,6 +114,7 @@ export type {
   SyncConnection,
   SyncConnectionSnapshot,
   SyncConnectRequest,
+  SyncDelegatedActor,
   SyncDocumentSnapshot,
   SyncGetDocumentOptions,
   SyncGrant,
@@ -121,6 +129,8 @@ export type {
   SyncSchemaUpdate,
   SyncServer,
   SyncServerEditorView,
+  SyncServerPresenceInput,
+  SyncServerPresenceOptions,
   SyncServerRunResult,
   SyncSettledEvent,
   SyncSettleResult,
@@ -132,5 +142,7 @@ export type {
   SyncSubmitRefusal,
   SyncUpgradeProtocol,
   SyncWebSocketLike,
+  SyncWirePoint,
+  SyncWireSelection,
   WriterMark,
 };
