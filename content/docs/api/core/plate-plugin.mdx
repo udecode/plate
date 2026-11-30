@@ -515,6 +515,14 @@ Renders after a node's children inside its primary component.
 <APIItem name="readMiddleware" type="PluginReadMiddlewareFactory">
   Typed middleware over declared Plate `editorReads` descriptors.
 
+  Handlers run in plugin installation order, with the first installed plugin as
+  the outermost wrapper around downstream handlers and the default
+  implementation. Each handler receives `{ editor, input, next, state }` inside
+  a read boundary where mutations throw; generator results keep that read
+  boundary while iterated. Return a value directly to short-circuit downstream
+  handlers and the default, or call `next()` or `next(overrideInput)` at most
+  once (a second `next()` call throws).
+
   `editorReads.slice.landing` shapes what a paste lands after command handlers
   delegate to the default replacement. A block duplicate runs it too, after
   `editorReads.slice.export`, with intent `copy` and a `beside` target that

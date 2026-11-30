@@ -7,6 +7,7 @@ import type {
 import { getEditorLifetime, setEditorLifetime } from './editor-lifetime';
 import { getEditorRuntimeRoot } from './editor-runtime';
 import { createEditorSchema } from './editor-schema';
+import { peekOwnerStore } from './owner-store';
 import {
   assertSynchronousLifecycleResult,
   getInstalledRecordsInOrder,
@@ -248,6 +249,11 @@ const runEditorTeardown = (editor: Editor, destroy: boolean) => {
         }
       }
       setEditorLifetime(editor, 'destroyed');
+      const ownerStore = peekOwnerStore(editor);
+
+      if (ownerStore) {
+        ownerStore.commits.observerQueue.length = 0;
+      }
     }
   } finally {
     setPluginTeardown(editor, null);

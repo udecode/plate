@@ -473,9 +473,10 @@ export const notifyEditorChangeListeners = <TEditor extends Editor>(
   editor: TEditor,
   commit: EditorCommit<ValueOf<TEditor>>,
   beforeValue: EditorDocumentValue<ValueOf<TEditor>>,
-  afterValue: EditorDocumentValue<ValueOf<TEditor>>
+  afterValue: EditorDocumentValue<ValueOf<TEditor>>,
+  registry = getPluginRegistry(editor)
 ) => {
-  const registry = getPluginRegistry(editor);
+  const liveRegistry = getPluginRegistry(editor);
   const nodeSubscribers = getEditorNodeChangeSubscribers(editor);
 
   if (
@@ -488,7 +489,15 @@ export const notifyEditorChangeListeners = <TEditor extends Editor>(
       beforeValue,
       afterValue,
       (context) => {
-        for (const listener of registry.nodeChangeListeners) listener(context);
+        for (const listener of registry.nodeChangeListeners) {
+          if (
+            registry !== liveRegistry &&
+            !liveRegistry.nodeChangeListeners.has(listener)
+          ) {
+            continue;
+          }
+          listener(context);
+        }
         if (nodeSubscribers) {
           for (const entry of [...nodeSubscribers]) {
             if (nodeSubscribers.has(entry)) entry.listener(context);
@@ -510,7 +519,15 @@ export const notifyEditorChangeListeners = <TEditor extends Editor>(
       beforeValue,
       afterValue,
       (context) => {
-        for (const listener of registry.textChangeListeners) listener(context);
+        for (const listener of registry.textChangeListeners) {
+          if (
+            registry !== liveRegistry &&
+            !liveRegistry.textChangeListeners.has(listener)
+          ) {
+            continue;
+          }
+          listener(context);
+        }
         if (textSubscribers) {
           for (const entry of [...textSubscribers]) {
             if (textSubscribers.has(entry)) entry.listener(context);

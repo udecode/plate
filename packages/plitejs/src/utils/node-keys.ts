@@ -100,7 +100,7 @@ const getNodeKeyScope = (editor: Editor) => {
 
 const getLiveNodeKeyPrefix = (editor: Editor) => `${getNodeKeyScope(editor)}:n`;
 
-const allocateNodeKey = (editor: Editor): NodeKey => {
+export const allocateNodeKey = (editor: Editor): NodeKey => {
   const next = NEXT_NODE_KEY.get(editor) ?? 0;
   NEXT_NODE_KEY.set(editor, next + 1);
   return `${getLiveNodeKeyPrefix(editor)}${next}` as NodeKey;

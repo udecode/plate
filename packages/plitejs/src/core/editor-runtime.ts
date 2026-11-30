@@ -76,7 +76,6 @@ export type InternalEditorReadRuntime = RuntimeMethods<
   | 'last'
   | 'path'
   | 'positions'
-  | 'projectRange'
   | 'range'
   | 'shouldMergeNodesRemovePrevNode'
   | 'string'

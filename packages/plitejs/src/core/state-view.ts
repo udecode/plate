@@ -93,6 +93,8 @@ import {
   cloneFrozen,
   freezeOwnedJsonValue,
   isStructurallyImmutable,
+  rememberDocumentNode,
+  rememberDocumentNodes,
 } from './clone';
 import { isInCommandFrame } from './command-frame';
 import { isEditorContent } from './content';
@@ -2710,24 +2712,20 @@ export const getStateView = <
   try {
     let state!: EditorStateView<V, TPlugins>;
     const fragmentApi = Object.freeze(((options = {}) =>
-      (({ options: innerOptions2 }) => {
-        const readOptions = innerOptions2 ?? {};
+      withOptionsRootRead(
+        editor,
+        options,
+        () => {
+          if (options.at && !hasLocationPath(editor, options.at)) {
+            return [];
+          }
 
-        return withOptionsRootRead(
-          editor,
-          readOptions,
-          () => {
-            if (readOptions.at && !hasLocationPath(editor, readOptions.at)) {
-              return [];
-            }
-
-            return getFragment(editor, readOptions) as ReturnType<
-              EditorStateFragmentApi<V>
-            >;
-          },
-          { selectionFallback: usesImplicitSelectionLocation(readOptions) }
-        );
-      })({ options })) satisfies EditorStateFragmentApi<V>);
+          return getFragment(editor, options) as ReturnType<
+            EditorStateFragmentApi<V>
+          >;
+        },
+        { selectionFallback: usesImplicitSelectionLocation(options) }
+      )) satisfies EditorStateFragmentApi<V>);
     const marksApi = Object.freeze((() =>
       getSelectionMarks(editor)) satisfies EditorStateMarksApi<V>);
     const getSlice: EditorStateSliceApi<V>['get'] = (options = {}) => {
@@ -3200,10 +3198,7 @@ export const getStateView = <
         isSelectable: (element: import('../interfaces/node').Node) =>
           isEditorNodeSelectable(editor, element),
         isEmpty: (element: import('../interfaces/element').Element) =>
-          (({ element: innerElement5 }) =>
-            getEditorRuntime(editor).isEmpty(innerElement5))({
-            element,
-          }),
+          getEditorRuntime(editor).isEmpty(element),
         last: (target: NodeTarget, options = {}) =>
           readAtNodeTarget(editor, target, undefined, (at) =>
             getEditorRuntime(editor).last(at, options)
@@ -3408,9 +3403,7 @@ export const getStateView = <
           readAtNodeTarget(editor, target, undefined, (at) =>
             readRangeEdges(editor, at)
           ),
-        fromEntries: (entries) =>
-          (({ entries: innerEntries }) =>
-            readRangeFromEntries(editor, innerEntries))({ entries }),
+        fromEntries: (entries) => readRangeFromEntries(editor, entries),
         get: (target: NodeTarget, to?: Location) =>
           readAtNodeTarget(editor, target, undefined, (at, root) => {
             assertInTargetRoot(root, to);
@@ -3434,17 +3427,8 @@ export const getStateView = <
               getEditorSchema(editor)
             );
           }),
-        project: (range) =>
-          (({ range: innerRange }) =>
-            getEditorRuntime(editor).projectRange(innerRange))({
-            range,
-          }),
         unhang: (range, options = {}) =>
-          (({ options: innerOptions10, range: innerRange2 }) =>
-            getEditorRuntime(editor).unhangRange(innerRange2, innerOptions10))({
-            options,
-            range,
-          }),
+          getEditorRuntime(editor).unhangRange(range, options),
       }),
       revision: () => readStoredDocumentRevision(editor),
       root: (root: RootKey) => {
@@ -3780,7 +3764,7 @@ export const getSnapshot = (editor: Editor): EditorSnapshot => {
   const children =
     live instanceof DocumentIndex || isStructurallyImmutable(live)
       ? live
-      : cloneFrozen(live);
+      : rememberDocumentNodes(cloneFrozen(live));
   const selection = getRootScopedSelection(
     getCurrentSelection(editor),
     getCurrentSelectionRoot(editor),
@@ -3845,21 +3829,23 @@ const shareSnapshotNode = (
       .filter(([key]) => key !== 'children')
       .map(([key, value]) => [key, cloneFrozen(value)])
   );
-  const nextNode = NodeApi.isElement(node)
-    ? Object.freeze({
-        ...props,
-        children: Object.freeze(
-          node.children.map((child, index) =>
-            shareSnapshotNode(
-              editor,
-              child,
-              [...path, index] as Path,
-              previousSnapshot
+  const nextNode = rememberDocumentNode(
+    NodeApi.isElement(node)
+      ? Object.freeze({
+          ...props,
+          children: Object.freeze(
+            node.children.map((child, index) =>
+              shareSnapshotNode(
+                editor,
+                child,
+                [...path, index] as Path,
+                previousSnapshot
+              )
             )
-          )
-        ),
-      })
-    : Object.freeze(props);
+          ),
+        })
+      : Object.freeze(props)
+  );
 
   inheritNodeKey(nextNode, node, editor);
 
@@ -3873,7 +3859,7 @@ const snapshotChildren = (
 ) =>
   previousSnapshot
     ? shareSnapshotChildren(owner, liveChildren, previousSnapshot)
-    : cloneFrozen(liveChildren);
+    : rememberDocumentNodes(cloneFrozen(liveChildren));
 
 const shareSnapshotChildren = (
   editor: Editor,
@@ -3955,7 +3941,7 @@ export const getTransactionBeforeRootSnapshot = (
   return Object.freeze({
     children: isStructurallyImmutable(children)
       ? children
-      : cloneFrozen(children),
+      : rememberDocumentNodes(cloneFrozen(children)),
     index,
     selection: getRootScopedSelection(
       transactionSnapshot.selection,

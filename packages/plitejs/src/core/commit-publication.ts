@@ -7,18 +7,10 @@ import type {
 import { getEditorCommitSnapshot } from './commit';
 import { getEditorRuntimeOwner } from './editor-runtime';
 import { runEditorObserver } from './lifecycle-error';
-import { getLastCommit as editorGetLastCommit } from './public-state';
-
-type PendingEditorCommit<V extends Value> = {
-  commit: EditorCommit;
-  snapshot: EditorSnapshot<V>;
-};
-
-type EditorCommitPublicationQueue<V extends Value> = {
-  lastVersion: number;
-  pending: Map<number, PendingEditorCommit<V>>;
-  publishing: boolean;
-};
+import {
+  getLastStartedCommit,
+  runWithObserverDrainGuard,
+} from './public-state';
 
 export type PublishedCommitListener<V extends Value = Value> = (
   commit: EditorCommit<V>,
@@ -34,82 +26,17 @@ type PublishedCommitRegistration = {
 };
 
 type PublishedCommitBus = {
+  lastCommit: EditorCommit | null;
+  lastVersion: number;
   listeners: Set<PublishedCommitRegistration>;
-  queue: EditorCommitPublicationQueue<Value>;
   unsubscribe: (() => void) | null;
 };
 
 const PUBLISHED_COMMIT_BUSES = new WeakMap<object, PublishedCommitBus>();
 
-export const createEditorCommitPublicationQueue = <V extends Value>(
-  lastVersion: number
-): EditorCommitPublicationQueue<V> => ({
-  lastVersion,
-  pending: new Map(),
-  publishing: false,
-});
-
-export const resetEditorCommitPublicationQueue = <V extends Value>(
-  queue: EditorCommitPublicationQueue<V>,
-  lastVersion: number
-) => {
-  queue.lastVersion = lastVersion;
-  queue.pending.clear();
-  queue.publishing = false;
-};
-
-const drainEditorCommitPublicationQueue = <V extends Value>(
-  queue: EditorCommitPublicationQueue<V>,
-  publish: (commit: EditorCommit, snapshot: EditorSnapshot<V>) => void,
-  allowVersionGapStart = false
-) => {
-  let allowVersionGap = allowVersionGapStart;
-
-  while (queue.pending.size > 0) {
-    let nextVersion = queue.lastVersion + 1;
-    let next = queue.pending.get(nextVersion);
-
-    if (!next && allowVersionGap) {
-      nextVersion = Math.min(...queue.pending.keys());
-      next = queue.pending.get(nextVersion);
-    }
-    if (!next) break;
-
-    queue.pending.delete(nextVersion);
-    queue.lastVersion = nextVersion;
-    publish(next.commit, next.snapshot);
-    allowVersionGap = false;
-  }
-};
-
-export const publishEditorCommitInVersionOrder = <V extends Value>(
-  queue: EditorCommitPublicationQueue<V>,
-  commit: EditorCommit,
-  snapshot: EditorSnapshot<V>,
-  publish: (commit: EditorCommit, snapshot: EditorSnapshot<V>) => void,
-  options: { allowVersionGap?: boolean } = {}
-) => {
-  if (commit.version <= queue.lastVersion) return;
-
-  queue.pending.set(commit.version, { commit, snapshot });
-  if (queue.publishing) return;
-
-  queue.publishing = true;
-
-  try {
-    drainEditorCommitPublicationQueue(
-      queue,
-      publish,
-      options.allowVersionGap ?? false
-    );
-  } finally {
-    queue.publishing = false;
-  }
-};
-
 /**
- * Subscribe to version-ordered commits published by an editor's owning runtime
- * through one shared bus per runtime owner.
+ * Subscribe to commits published by an editor's owning runtime through one
+ * shared bus per runtime owner, with optional monotonic mount catch-up.
  *
  * @internal
  */
@@ -122,11 +49,12 @@ export const subscribePublishedCommits = <V extends Value = Value>(
   let bus = PUBLISHED_COMMIT_BUSES.get(owner);
 
   if (!bus) {
+    const started = getLastStartedCommit(owner);
+
     bus = {
+      lastCommit: started,
+      lastVersion: started?.version ?? 0,
       listeners: new Set(),
-      queue: createEditorCommitPublicationQueue<Value>(
-        editorGetLastCommit(owner)?.version ?? 0
-      ),
       unsubscribe: null,
     };
     PUBLISHED_COMMIT_BUSES.set(owner, bus);
@@ -158,60 +86,40 @@ export const subscribePublishedCommits = <V extends Value = Value>(
   activeBus.listeners.add(registration);
 
   if (wasEmpty) {
-    resetEditorCommitPublicationQueue(
-      activeBus.queue,
-      editorGetLastCommit(owner)?.version ?? 0
-    );
+    const started = getLastStartedCommit(owner);
+
+    activeBus.lastCommit = started;
+    activeBus.lastVersion = started?.version ?? 0;
 
     activeBus.unsubscribe = owner.subscribeCommit((commit, snapshot) => {
-      publishEditorCommitInVersionOrder(
-        activeBus.queue,
-        commit,
-        snapshot,
-        notifyAll,
-        { allowVersionGap: false }
-      );
+      if (commit.version <= activeBus.lastVersion) return;
+      activeBus.lastVersion = commit.version;
+      activeBus.lastCommit = commit;
+      notifyAll(commit, snapshot);
     });
   }
 
   if (options.catchUpFromVersion !== undefined) {
-    const latestCommit = editorGetLastCommit(owner);
+    const catchUpCommit = activeBus.lastCommit;
 
     if (
-      latestCommit &&
-      latestCommit.version > options.catchUpFromVersion &&
+      catchUpCommit &&
+      catchUpCommit.version > options.catchUpFromVersion &&
       activeBus.listeners.has(registration)
     ) {
-      const latestSnapshot = getEditorCommitSnapshot(latestCommit);
+      const catchUpSnapshot = getEditorCommitSnapshot(catchUpCommit);
 
-      if (activeBus.queue.publishing) {
-        if (latestCommit.version <= activeBus.queue.lastVersion) {
-          runEditorObserver(
-            owner,
-            'commit-listener',
-            () => {
-              registration.listener(latestCommit, latestSnapshot);
-            },
-            'EditorRuntime'
-          );
-        }
-      } else {
-        activeBus.queue.publishing = true;
-
-        try {
-          runEditorObserver(
-            owner,
-            'commit-listener',
-            () => {
-              registration.listener(latestCommit, latestSnapshot);
-            },
-            'EditorRuntime'
-          );
-          drainEditorCommitPublicationQueue(activeBus.queue, notifyAll, false);
-        } finally {
-          activeBus.queue.publishing = false;
-        }
-      }
+      runWithObserverDrainGuard(owner, () => {
+        if (!activeBus.listeners.has(registration)) return;
+        runEditorObserver(
+          owner,
+          'commit-listener',
+          () => {
+            registration.listener(catchUpCommit, catchUpSnapshot);
+          },
+          'EditorRuntime'
+        );
+      });
     }
   }
 

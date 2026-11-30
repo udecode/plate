@@ -8,7 +8,11 @@ import React, {
 } from 'react';
 
 import type { EditorCommit } from '../..';
-import { getEditorRuntime } from '../../core/editor-runtime';
+import {
+  getEditorRuntime,
+  getEditorRuntimeOwner,
+} from '../../core/editor-runtime';
+import { getLastDeliveredCommitVersion } from '../../core/public-state';
 import { DecorationContext } from '../decoration-context';
 import type { EditableDOMRuntime } from '../editable/editable-dom-runtime';
 import { subscribeEditorViewState } from '../editable/runtime-editor-api';
@@ -72,7 +76,7 @@ export const EditableDOMCommitFence = ({
   const commitVersionStore = useMemo(
     () =>
       createVersionStore(
-        runtime.editor.read((state) => state.lastCommit()?.version ?? 0)
+        getLastDeliveredCommitVersion(getEditorRuntimeOwner(runtime.editor))
       ),
     [runtime]
   );
@@ -86,10 +90,9 @@ export const EditableDOMCommitFence = ({
         id: 'commit-fence-subscribe',
         kind: 'runtime-time',
       });
-      let lastDeliveredVersion = runtime.editor.read(
-        (state) => state.lastCommit()?.version ?? 0
+      let lastDeliveredVersion = getLastDeliveredCommitVersion(
+        getEditorRuntimeOwner(runtime.editor)
       );
-      const pendingCommits = new Map<number, EditorCommit>();
       const deliverCommit = (commit: EditorCommit) => {
         runtime.externalText.commit(commit);
         const requiresReactCommit = runtime.requiresReactCommit(commit);
@@ -103,25 +106,11 @@ export const EditableDOMCommitFence = ({
         commitVersionStore.setVersion(commit.version);
         listener();
       };
-      // The provider's decoration source and runtime listeners run before this
-      // view's fence. Buffer out-of-order re-entrant commits until earlier
-      // versions arrive so fence delivery stays behind provider publication.
       const unsubscribe = getEditorRuntime(runtime.editor).subscribeFence(
         (commit) => {
           if (commit.version <= lastDeliveredVersion) return;
-          if (commit.version > lastDeliveredVersion + 1) {
-            pendingCommits.set(commit.version, commit);
-            return;
-          }
-
-          let next: EditorCommit | undefined = commit;
-
-          while (next) {
-            lastDeliveredVersion = next.version;
-            deliverCommit(next);
-            next = pendingCommits.get(lastDeliveredVersion + 1);
-            if (next) pendingCommits.delete(next.version);
-          }
+          lastDeliveredVersion = commit.version;
+          deliverCommit(commit);
         }
       );
       const unsubscribeView = subscribeEditorViewState(
@@ -131,7 +120,6 @@ export const EditableDOMCommitFence = ({
         }
       );
       return () => {
-        pendingCommits.clear();
         unsubscribeView();
         unsubscribe();
         recordPliteReactRender({

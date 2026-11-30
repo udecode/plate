@@ -71,6 +71,17 @@ const ALL_DEPENDENCIES: NormalizedSelectorDependencies = Object.freeze({
 
 const EMPTY_FROZEN_ARRAY = Object.freeze([]);
 
+export const EMPTY_SELECTOR_DEPENDENCIES: NormalizedSelectorDependencies =
+  Object.freeze({
+    all: false,
+    allCommits: false,
+    allViewKinds: false,
+    changeKinds: EMPTY_FROZEN_ARRAY,
+    nodeEntries: EMPTY_FROZEN_ARRAY,
+    stateFieldKeys: EMPTY_FROZEN_ARRAY,
+    viewKinds: EMPTY_FROZEN_ARRAY,
+  });
+
 const VALID_COMMIT_CHANGE_KINDS = new Set<EditorCommitChangeKind>([
   'configuration',
   'document',

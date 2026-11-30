@@ -5,10 +5,8 @@ import type {
 } from '../interfaces/editor';
 import {
   after as editorAfter,
-  getChildren as editorGetChildren,
   getSnapshot as editorGetSnapshot,
   last as editorLast,
-  parent as editorParent,
 } from '../interfaces/editor';
 import { LocationApi, type Span } from '../interfaces/location';
 import { type Descendant, NodeApi } from '../interfaces/node';
@@ -74,11 +72,7 @@ export const next = ((
 
   if (match == null) {
     if (LocationApi.isPath(at)) {
-      const [parent] = editorParent(editor, at);
-      const children = NodeApi.isEditor(parent)
-        ? editorGetChildren(editor)
-        : parent.children;
-      match = (n) => !NodeApi.isEditor(n) && children.includes(n);
+      match = (n, path) => !NodeApi.isEditor(n) && PathApi.isSibling(path, at);
     } else {
       match = () => true;
     }

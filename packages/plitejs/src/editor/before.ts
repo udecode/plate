@@ -117,6 +117,7 @@ export const before: EditorStaticApi['before'] = (editor, at, options = {}) => {
       length: stackLength,
     });
     let count = 0;
+    let compiledRegex: RegExp | undefined;
 
     while (true) {
       const beforePoint = beforeBase(editor, beforeAt, stepOptions);
@@ -177,7 +178,9 @@ export const before: EditorStaticApi['before'] = (editor, at, options = {}) => {
       }
 
       const isMatched = matchByRegex
-        ? new RegExp(currentMatchString).test(beforeStringToMatch)
+        ? (compiledRegex ??= new RegExp(currentMatchString)).test(
+            beforeStringToMatch
+          )
         : beforeStringToMatch === currentMatchString;
 
       if (

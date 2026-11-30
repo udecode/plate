@@ -420,10 +420,21 @@ export interface ActiveTransactionDraft {
   specDraftReadDepth: number;
 }
 
+export interface PendingCommitObserver {
+  cancelled: boolean;
+  ready: boolean;
+  run: (() => void) | null;
+  version: number;
+}
+
 export interface CommitCoordinator {
   afterOpenDrafts: Array<() => void>;
   commitNotificationDepth: number;
   deferredDrains: number;
+  drainingObservers: boolean;
+  lastCommitListenersStarted: EditorCommit | null;
+  lastDeliveredVersion: number;
+  observerQueue: PendingCommitObserver[];
   postCommitNotificationQueue: Array<() => void>;
   publishingCommits: number;
 }
@@ -490,6 +501,10 @@ const createOwnerStore = (owner: Editor): EditorOwnerStore => ({
     afterOpenDrafts: [],
     commitNotificationDepth: 0,
     deferredDrains: 0,
+    drainingObservers: false,
+    lastCommitListenersStarted: null,
+    lastDeliveredVersion: 0,
+    observerQueue: [],
     postCommitNotificationQueue: [],
     publishingCommits: 0,
   },

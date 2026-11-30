@@ -3444,7 +3444,7 @@
           "kind": "type",
           "name": "EditorStateRangesApi",
           "runtime": false,
-          "signature": "type EditorStateRangesApi = {\n  edges: (at: NodeTarget) => readonly [Point, Point] | undefined;\n  fromEntries: (entries: readonly NodeEntry[]) => Range | undefined;\n  get: (at: NodeTarget, to?: Location) => Range | undefined;\n  /**\n   * Whether a range covers nothing a reader sees: no letter, and no void\n   * element such as a mention wholly inside it. A collapsed range is empty,\n   * and so is one that crosses only the edges of text leaves or containers.\n   */\n  isEmpty: (range: Range) => boolean;\n  project: (range: Range) => readonly ProjectedRangeSegment[];\n  unhang: (range: Range, options?: EditorUnhangRangeOptions) => Range;\n};",
+          "signature": "type EditorStateRangesApi = {\n  edges: (at: NodeTarget) => readonly [Point, Point] | undefined;\n  fromEntries: (entries: readonly NodeEntry[]) => Range | undefined;\n  get: (at: NodeTarget, to?: Location) => Range | undefined;\n  /**\n   * Whether a range covers nothing a reader sees: no letter, and no void\n   * element such as a mention wholly inside it. A collapsed range is empty,\n   * and so is one that crosses only the edges of text leaves or containers.\n   */\n  isEmpty: (range: Range) => boolean;\n  unhang: (range: Range, options?: EditorUnhangRangeOptions) => Range;\n};",
           "source": null,
           "typeParameters": []
         },
@@ -7431,17 +7431,6 @@
           "name": "PointInterface",
           "runtime": false,
           "signature": "interface PointInterface {\n  /**\n   * Compare a point to another, returning an integer indicating whether the\n   * point was before, at, or after the other.\n   */\n  compare: (point: Point, another: Point) => -1 | 0 | 1;\n  /**\n   * Check if a point is after another.\n   */\n  isAfter: (point: Point, another: Point) => boolean;\n  /**\n   * Check if a point is before another.\n   */\n  isBefore: (point: Point, another: Point) => boolean;\n  /**\n   * Check if a point is exactly equal to another.\n   */\n  equals: (point: Point, another: Point) => boolean;\n  /**\n   * Check if a value implements the `Point` interface.\n   */\n  isPoint: (value: unknown) => value is Point;\n}",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs:ProjectedRangeSegment": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs",
-          "kind": "type",
-          "name": "ProjectedRangeSegment",
-          "runtime": false,
-          "signature": "type ProjectedRangeSegment = Readonly<{\n  path: Path;\n  key: NodeKey;\n  start: number;\n  end: number;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -20270,7 +20259,7 @@
           "kind": "type",
           "name": "EditorStateRangesApi",
           "runtime": false,
-          "signature": "type EditorStateRangesApi = {\n  edges: (at: NodeTarget) => readonly [Point, Point] | undefined;\n  fromEntries: (entries: readonly NodeEntry[]) => Range | undefined;\n  get: (at: NodeTarget, to?: Location) => Range | undefined;\n  /**\n   * Whether a range covers nothing a reader sees: no letter, and no void\n   * element such as a mention wholly inside it. A collapsed range is empty,\n   * and so is one that crosses only the edges of text leaves or containers.\n   */\n  isEmpty: (range: Range) => boolean;\n  project: (range: Range) => readonly ProjectedRangeSegment[];\n  unhang: (range: Range, options?: EditorUnhangRangeOptions) => Range;\n};",
+          "signature": "type EditorStateRangesApi = {\n  edges: (at: NodeTarget) => readonly [Point, Point] | undefined;\n  fromEntries: (entries: readonly NodeEntry[]) => Range | undefined;\n  get: (at: NodeTarget, to?: Location) => Range | undefined;\n  /**\n   * Whether a range covers nothing a reader sees: no letter, and no void\n   * element such as a mention wholly inside it. A collapsed range is empty,\n   * and so is one that crosses only the edges of text leaves or containers.\n   */\n  isEmpty: (range: Range) => boolean;\n  unhang: (range: Range, options?: EditorUnhangRangeOptions) => Range;\n};",
           "source": null,
           "typeParameters": []
         },
@@ -24775,17 +24764,6 @@
           "name": "PointInterface",
           "runtime": false,
           "signature": "interface PointInterface {\n  /**\n   * Compare a point to another, returning an integer indicating whether the\n   * point was before, at, or after the other.\n   */\n  compare: (point: Point, another: Point) => -1 | 0 | 1;\n  /**\n   * Check if a point is after another.\n   */\n  isAfter: (point: Point, another: Point) => boolean;\n  /**\n   * Check if a point is before another.\n   */\n  isBefore: (point: Point, another: Point) => boolean;\n  /**\n   * Check if a point is exactly equal to another.\n   */\n  equals: (point: Point, another: Point) => boolean;\n  /**\n   * Check if a value implements the `Point` interface.\n   */\n  isPoint: (value: unknown) => value is Point;\n}",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/react:ProjectedRangeSegment": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/react",
-          "kind": "type",
-          "name": "ProjectedRangeSegment",
-          "runtime": false,
-          "signature": "type ProjectedRangeSegment = Readonly<{\n  path: Path;\n  key: NodeKey;\n  start: number;\n  end: number;\n}>;",
           "source": null,
           "typeParameters": []
         },

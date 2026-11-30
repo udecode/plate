@@ -1,11 +1,14 @@
-import type {
-  EditorSnapshot,
-  ProjectedRangeSegment,
-  Range,
-} from './interfaces';
+import type { EditorSnapshot, NodeKey, Path, Range } from './interfaces';
 import { NodeApi } from './interfaces/node';
 import { PathApi } from './interfaces/path';
 import { RangeApi } from './interfaces/range';
+
+export type ProjectedRangeSegment = Readonly<{
+  path: Path;
+  key: NodeKey;
+  start: number;
+  end: number;
+}>;
 
 // One result bounds retained queries per immutable historical snapshot.
 const lastProjection = new WeakMap<

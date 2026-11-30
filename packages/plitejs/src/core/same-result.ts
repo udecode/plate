@@ -1,3 +1,4 @@
+import { isDocumentNode } from './clone';
 import { countCoreWork } from './work';
 
 const MAX_VALUES = 100;
@@ -19,10 +20,6 @@ const ownsOnlyKeys = (value: object, count: number) =>
   Reflect.ownKeys(value).length === count;
 
 const marksReactElement = (key: string) => key === '$$typeof';
-
-const marksDocumentNode = (key: string, value: unknown) =>
-  (key === 'text' && typeof value === 'string') ||
-  (key === 'children' && Array.isArray(value));
 
 const arePlainLists = (
   previous: readonly unknown[],
@@ -88,6 +85,7 @@ const sameAt = (previous: unknown, next: unknown, depth: number): boolean => {
   }
   if (Array.isArray(previous)) return sameList(previous, next, depth);
   if (Array.isArray(next)) return false;
+  if (isDocumentNode(previous) || isDocumentNode(next)) return false;
 
   const prototype = Object.getPrototypeOf(previous);
 
@@ -104,7 +102,6 @@ const sameAt = (previous: unknown, next: unknown, depth: number): boolean => {
   if (valuesLeft < 0) return false;
 
   const nextFrozen = Object.isFrozen(next);
-  const frozen = nextFrozen || Object.isFrozen(previous);
   let nested: unknown[] | undefined;
 
   for (const key of keys) {
@@ -114,7 +111,7 @@ const sameAt = (previous: unknown, next: unknown, depth: number): boolean => {
 
     const a: unknown = descriptor.value;
 
-    if (marksReactElement(key) || (frozen && marksDocumentNode(key, a))) {
+    if (marksReactElement(key)) {
       return false;
     }
 

@@ -473,6 +473,12 @@ component 或 slot。
 <APIItem name="readMiddleware" type="PluginReadMiddlewareFactory">
   基于已声明 Plate `editorReads` descriptor 的类型化 middleware。
 
+  处理器按插件安装顺序执行，最先安装的插件作为最外层包裹后续处理器和默认实现。
+  每个处理器在读取边界内接收 `{ editor, input, next, state }`，在此期间写入会抛出
+  异常；生成器结果在迭代期间同样保持该读取边界。直接返回值会短路后续处理器和默认
+  实现；调用 `next()` 或 `next(overrideInput)` 最多只能执行一次，第二次调用会抛出
+  异常。
+
   命令处理器委托默认替换实现后，`editorReads.slice.landing` 决定粘贴落地的内容。
   区块副本也会在 `editorReads.slice.export` 之后运行它，`intent` 为 `copy`，`target` 为不指向任何块的 `beside`。
   它的 `state` 读取当前命令草稿中粘贴落入的根，所以 `target.block` 中的路径属于该根。

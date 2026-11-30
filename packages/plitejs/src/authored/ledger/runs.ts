@@ -17,6 +17,7 @@ import {
   type JsonNode,
   PreparedTokenSlice,
 } from '../../core/change/tokens';
+import { rememberDocumentNode } from '../../core/clone';
 import type { RecordSetVersion } from '../../core/record-store';
 import type { ListPart } from '../../core/representation';
 import { survivalUnder } from '../../core/survival';
@@ -624,10 +625,12 @@ const orderOf = (
   // rebuilt element holds no text of its own.
   const nodeOf = ({ children, dirty, node }: Item): JsonNode =>
     dirty && node.children
-      ? Object.freeze({
-          ...node,
-          children: Object.freeze(children.map(nodeOf)),
-        })
+      ? rememberDocumentNode(
+          Object.freeze({
+            ...node,
+            children: Object.freeze(children.map(nodeOf)),
+          })
+        )
       : node;
 
   for (const child of top.children) emit(child, false);

@@ -1676,7 +1676,6 @@ export type EditorStateRangesApi = {
    * and so is one that crosses only the edges of text leaves or containers.
    */
   isEmpty: (range: Range) => boolean;
-  project: (range: Range) => readonly ProjectedRangeSegment[];
   unhang: (range: Range, options?: EditorUnhangRangeOptions) => Range;
 };
 
@@ -2609,13 +2608,6 @@ export type SnapshotIndex = Readonly<{
   keyAt: (path: Path) => NodeKey | null;
   /** Return the snapshot path for a node key, or `null` when absent. */
   pathOf: (nodeKey: NodeKey) => Path | null;
-}>;
-
-export type ProjectedRangeSegment = Readonly<{
-  path: Path;
-  key: NodeKey;
-  start: number;
-  end: number;
 }>;
 
 export type EditorSnapshot<V extends Value = Value> = Readonly<{
@@ -4941,11 +4933,6 @@ export interface EditorStaticApi {
     options?: EditorPointOptions
   ) => Point;
 
-  projectRange: (
-    editor: AnyEditor,
-    range: Range
-  ) => readonly ProjectedRangeSegment[];
-
   /**
    * Return all the positions in `at` range where a `Point` can be placed.
    *
@@ -5475,10 +5462,6 @@ const editorInternalApi: EditorInternalApiTable = {
     return getEditorRuntime(editor).point(at, options);
   },
 
-  projectRange(editor, range) {
-    return getEditorRuntime(editor).projectRange(range);
-  },
-
   positions(editor, options) {
     return getEditorRuntime(editor).positions(options);
   },
@@ -5693,7 +5676,6 @@ const {
   parent,
   path,
   point,
-  projectRange,
   positions,
   previous,
   range,
@@ -5780,7 +5762,6 @@ export {
   point,
   positions,
   previous,
-  projectRange,
   range,
   read,
   removeMark,

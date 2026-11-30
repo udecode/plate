@@ -63,7 +63,7 @@ export interface InternalEditorSelectorOptions<T = unknown> {
   equalityFn?: (a: T, b: T) => boolean;
   includeRootOrderChanges?: boolean;
   profileId?: string;
-  runtimeEventSource?: 'node' | 'path' | 'render' | 'selection';
+  runtimeEventSource?: 'node' | 'render';
   nodeKey?: NodeKey | null;
   nodeKeys?: readonly NodeKey[] | null;
   shouldUpdate?: (change?: EditorCommit) => boolean;
@@ -315,11 +315,7 @@ export function useEditorSelector<T>(
 export function useEditorSelectorContext() {
   const eventListeners = useRef(new Set<Callback>());
   const runtimeEventListeners = useRef(new Map<NodeKey, Set<Callback>>());
-  const runtimePathEventListeners = useRef(new Map<NodeKey, Set<Callback>>());
   const runtimeRenderEventListeners = useRef(new Map<NodeKey, Set<Callback>>());
-  const runtimeSelectionEventListeners = useRef(
-    new Map<NodeKey, Set<Callback>>()
-  );
   const rootOrderRuntimeEventListeners = useRef(new Set<Callback>());
   const deferredEventListeners = useRef(
     new Map<Callback, DeferredCallbackPayload>()
@@ -402,9 +398,7 @@ export function useEditorSelectorContext() {
       if (!change) {
         for (const map of [
           runtimeEventListeners.current,
-          runtimePathEventListeners.current,
           runtimeRenderEventListeners.current,
-          runtimeSelectionEventListeners.current,
         ]) {
           map.forEach((listeners) => {
             listeners.forEach((listener) => runtimeCallbacks.add(listener));
@@ -412,9 +406,7 @@ export function useEditorSelectorContext() {
         }
       } else {
         const nodes = runtimeEventListeners.current;
-        const paths = runtimePathEventListeners.current;
         const renders = runtimeRenderEventListeners.current;
-        const selections = runtimeSelectionEventListeners.current;
         const syncedTextOnlyChange =
           renders.size > 0 &&
           change.changed.hasAny('text') &&
@@ -427,20 +419,13 @@ export function useEditorSelectorContext() {
           collect(nodes, keys);
           if (!syncedTextOnlyChange) collect(renders, keys);
         }
-        if (nodes.size || selections.size) {
-          const keys = change.changed.nodeKeysAll('selection');
-          collect(nodes, keys);
-          collect(selections, keys);
+        if (nodes.size) {
+          collect(nodes, change.changed.nodeKeysAll('selection'));
         }
-        if (
-          (nodes.size || paths.size) &&
-          change.changed.has('structure', root)
-        ) {
-          for (const map of [nodes, paths]) {
-            for (const [key, listeners] of map) {
-              if (keyMovedAt(change.changed, key, root)) {
-                listeners.forEach((listener) => runtimeCallbacks.add(listener));
-              }
+        if (nodes.size && change.changed.has('structure', root)) {
+          for (const [key, listeners] of nodes) {
+            if (keyMovedAt(change.changed, key, root)) {
+              listeners.forEach((listener) => runtimeCallbacks.add(listener));
             }
           }
         }
@@ -543,13 +528,9 @@ export function useEditorSelectorContext() {
 
       if (subscribedNodeKeys) {
         const listenerMap =
-          runtimeEventSource === 'path'
-            ? runtimePathEventListeners.current
-            : runtimeEventSource === 'render'
-              ? runtimeRenderEventListeners.current
-              : runtimeEventSource === 'selection'
-                ? runtimeSelectionEventListeners.current
-                : runtimeEventListeners.current;
+          runtimeEventSource === 'render'
+            ? runtimeRenderEventListeners.current
+            : runtimeEventListeners.current;
         const listenerSets: Array<Set<Callback>> = [];
 
         subscribedNodeKeys.forEach((subscribedNodeKey) => {

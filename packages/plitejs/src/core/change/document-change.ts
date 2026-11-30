@@ -6,7 +6,7 @@ import {
   readDocumentRootChildren,
   readNamedRootChildren,
 } from '../../internal/root-location';
-import { isStructurallyImmutable } from '../clone';
+import { isStructurallyImmutable, rememberDocumentNodes } from '../clone';
 import {
   applyRecordOps,
   composeRecordOps,
@@ -359,7 +359,12 @@ const freezeAppliedRoot = (
   const index = lazyRootOf(holder, key);
 
   if (!index) {
-    if (Object.hasOwn(holder, key)) deepFreeze(holder[key]);
+    if (Object.hasOwn(holder, key)) {
+      const value = holder[key];
+
+      deepFreeze(value);
+      if (Array.isArray(value)) rememberDocumentNodes(value);
+    }
 
     return;
   }

@@ -1,13 +1,28 @@
-import { useCallback, useContext } from 'react';
+import {
+  useCallback,
+  useContext,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 
-import type { EditorCommit, Path } from '../..';
-import { keyMovedAt } from '../../core/commit';
+import type { Path } from '../..';
 import { sameResult } from '../../core/same-result';
+import {
+  EMPTY_SELECTOR_DEPENDENCIES,
+  normalizeSelectorDependencies,
+  selectorDependenciesSubscriptionKey,
+} from '../../core/selector-dependencies';
+import { createEditorSelectorStore } from '../../core/selector-store';
+import type { AnyEditor } from '../../interfaces/editor';
 import { ElementContext } from '../context';
 import { readPathByNodeKey } from '../editable/runtime-live-state';
 import type { ReactRuntimeEditor } from '../plugin/react-editor';
 import { useEditorContext } from './use-editor-context';
-import { useInternalEditorSelector } from './use-editor-selector';
+import { useIsomorphicLayoutEffect } from './use-isomorphic-layout-effect';
+
+const MISSING_PATH_CONTEXT_ERROR =
+  'The `usePath` hook must be used inside <EditorRoot>.';
 
 const samePath = (left: Path | null, right: Path | null) => {
   if (left === right) return true;
@@ -31,15 +46,29 @@ export function usePath<T>(
   selector?: (path: Path) => T,
   options?: { equalityFn?: (left: T, right: T) => boolean }
 ): T | Path | null {
+  const editor = useEditorContext();
   const element = useContext(ElementContext);
   const renderedPath = element?.path ?? null;
   const nodeKey = element?.nodeKey ?? null;
-  const root = useEditorContext().read.view.root();
   const customEqualityFn = options?.equalityFn;
 
+  const normalizedDeps = useMemo(
+    () =>
+      nodeKey
+        ? normalizeSelectorDependencies([
+            { kind: 'path', nodeKey },
+            { kind: 'presence', nodeKey },
+          ])
+        : EMPTY_SELECTOR_DEPENDENCIES,
+    [nodeKey]
+  );
+  const subscriptionKey = selectorDependenciesSubscriptionKey(normalizedDeps);
+
   const selectPath = useCallback(
-    (editor: ReactRuntimeEditor): PathSelection<T | Path> => {
-      const path = readPathByNodeKey(editor, nodeKey) ?? renderedPath;
+    (current: AnyEditor): PathSelection<T | Path> => {
+      const path =
+        readPathByNodeKey(current as ReactRuntimeEditor, nodeKey) ??
+        renderedPath;
 
       if (!path) return { found: false };
 
@@ -68,22 +97,42 @@ export function usePath<T>(
     [customEqualityFn, selector]
   );
 
-  const shouldUpdate = useCallback(
-    (change?: EditorCommit) => {
-      if (!nodeKey) return false;
-      if (!change) return true;
-
-      return keyMovedAt(change.changed, nodeKey, root);
-    },
-    [nodeKey, root]
+  const resolveTarget = useCallback((): AnyEditor => editor, [editor]);
+  const [store] = useState(() =>
+    createEditorSelectorStore<PathSelection<T | Path>>(normalizedDeps)
   );
 
-  const selected = useInternalEditorSelector(selectPath, {
-    equalityFn,
-    profileId: 'element-path',
-    runtimeEventSource: 'path',
-    nodeKey,
-    shouldUpdate,
+  const subscribe = useCallback(
+    (listener: () => void) =>
+      store.subscribe(listener, normalizedDeps, {
+        hasExplicitEditor: true,
+        resolve: resolveTarget,
+      }),
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- subscriptionKey encodes wantsCommits + viewSub; store.commit updates committedDeps in layout effect
+    [resolveTarget, store, subscriptionKey]
+  );
+
+  const readSnapshot = () =>
+    store.read(
+      editor,
+      selectPath,
+      equalityFn,
+      normalizedDeps,
+      MISSING_PATH_CONTEXT_ERROR
+    );
+
+  const selected = useSyncExternalStore(subscribe, readSnapshot, readSnapshot);
+  const renderedRevision = store.getRevision();
+
+  useIsomorphicLayoutEffect(() => {
+    store.commit(
+      editor,
+      selectPath,
+      equalityFn,
+      selected,
+      renderedRevision,
+      normalizedDeps
+    );
   });
 
   return selected.found ? selected.value : null;

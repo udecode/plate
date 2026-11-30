@@ -1,11 +1,8 @@
 import React, { type CSSProperties, useRef } from 'react';
 
 import type { Editor, Value } from '../..';
-import {
-  createEditorCommitPublicationQueue,
-  publishEditorCommitInVersionOrder,
-} from '../../core/commit-publication';
 import { getEditorRuntimeOwner } from '../../core/editor-runtime';
+import { getLastDeliveredCommitVersion } from '../../core/public-state';
 import { getScreenReaderAnnouncements } from '../../core/screen-reader-announcement';
 import {
   getActiveElement,
@@ -152,28 +149,27 @@ const chooseSpeaker = (regions: ReadonlySet<HTMLElement>) => {
 
 const createAnnouncer = (owner: Editor): RegisterRegion => {
   const regions = new Set<HTMLElement>();
-  const queue = createEditorCommitPublicationQueue<Value>(
-    owner.read.lastCommit()?.version ?? 0
-  );
+  let lastVersion = getLastDeliveredCommitVersion(owner);
   let speaker: HTMLElement | null = null;
 
-  const unsubscribe = owner.subscribeCommit((commit, snapshot) => {
-    publishEditorCommitInVersionOrder(queue, commit, snapshot, (published) => {
-      const messages = getScreenReaderAnnouncements(published.effects);
+  const unsubscribe = owner.subscribeCommit((commit) => {
+    if (commit.version <= lastVersion) return;
+    lastVersion = commit.version;
 
-      if (messages.length === 0) return;
+    const messages = getScreenReaderAnnouncements(commit.effects);
 
-      const next = chooseSpeaker(regions);
+    if (messages.length === 0) return;
 
-      if (!next) return;
-      if (speaker !== next) speaker?.replaceChildren();
+    const next = chooseSpeaker(regions);
 
-      const message = next.ownerDocument.createElement('span');
+    if (!next) return;
+    if (speaker !== next) speaker?.replaceChildren();
 
-      message.textContent = messages.join(' ');
-      next.replaceChildren(message);
-      speaker = next;
-    });
+    const message = next.ownerDocument.createElement('span');
+
+    message.textContent = messages.join(' ');
+    next.replaceChildren(message);
+    speaker = next;
   });
 
   return (region) => {

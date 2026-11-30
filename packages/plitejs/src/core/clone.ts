@@ -1,4 +1,5 @@
 const OWNED_JSON_VALUES = new WeakSet<object>();
+const DOCUMENT_NODES = new WeakSet<object>();
 // JavaScriptCore takes O(length) to freeze an array and to run Object.isFrozen
 // on a frozen one, so editor-owned root arrays and >64-child arrays stay
 // unfrozen and rely on structural immutability (callers treat them as read-only).
@@ -223,6 +224,34 @@ export const isOwnedJsonValue = (value: unknown): value is object =>
 /** Whether `value` is an editor-owned array tracked without `Object.freeze`. */
 export const isOwnedArray = (value: unknown): value is readonly unknown[] =>
   Array.isArray(value) && OWNED_ARRAYS.has(value);
+
+/** @internal */
+export const rememberDocumentNode = <T extends object>(node: T): T => {
+  DOCUMENT_NODES.add(node);
+
+  return node;
+};
+
+/** @internal */
+export const rememberDocumentNodes = <T>(nodes: readonly T[]): readonly T[] => {
+  for (const node of nodes) {
+    if (node === null || typeof node !== 'object' || DOCUMENT_NODES.has(node)) {
+      continue;
+    }
+    DOCUMENT_NODES.add(node);
+    const { children } = node as { children?: unknown };
+
+    if (Array.isArray(children)) {
+      rememberDocumentNodes(children);
+    }
+  }
+
+  return nodes;
+};
+
+/** @internal */
+export const isDocumentNode = (value: unknown): boolean =>
+  value !== null && typeof value === 'object' && DOCUMENT_NODES.has(value);
 
 /** @internal */
 export const rememberOwnedArray = (value: readonly unknown[]) => {

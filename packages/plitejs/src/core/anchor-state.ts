@@ -212,6 +212,13 @@ const COMMIT_WRITTEN_ANCHORS = new WeakMap<
   EditorCommitChanged,
   readonly ReadonlyCommitAnchor[]
 >();
+const PENDING_WRITTEN_ANCHORS = new WeakMap<
+  EditorCommitChanged,
+  Readonly<{
+    state: ActiveAnchorState;
+    written: ReadonlySet<AnchorStateListener>;
+  }>
+>();
 const NO_ANCHORS: readonly ReadonlyCommitAnchor[] = Object.freeze([]);
 const STAGED_ANCHOR_PLACEMENTS = new WeakMap<object, AnchorPlacement>();
 const STAGED_ANCHOR_HISTORY = new WeakMap<
@@ -482,8 +489,21 @@ export const getAnchorStateValue = (editor: Editor) =>
 export const getPublishedAnchorValue = (editor: Editor) =>
   ACTIVE_ANCHORS.get(editor)?.value;
 
-export const readCommitAnchors = (changed: EditorCommitChanged) =>
-  COMMIT_WRITTEN_ANCHORS.get(changed) ?? NO_ANCHORS;
+export const readCommitAnchors = (changed: EditorCommitChanged) => {
+  const frozen = COMMIT_WRITTEN_ANCHORS.get(changed);
+
+  if (frozen) return frozen;
+
+  const pending = PENDING_WRITTEN_ANCHORS.get(changed);
+
+  if (!pending) return NO_ANCHORS;
+
+  return Object.freeze(
+    [...pending.written]
+      .filter((listener) => pending.state.listeners.has(listener))
+      .map((listener) => listener.handle())
+  );
+};
 
 const indexRoot = (
   value: EditorDocumentValue,
@@ -1320,6 +1340,7 @@ const freezeCommitAnchors = (
   state: ActiveAnchorState,
   written: ReadonlySet<AnchorStateListener>
 ) => {
+  PENDING_WRITTEN_ANCHORS.delete(changed);
   COMMIT_WRITTEN_ANCHORS.set(
     changed,
     Object.freeze(
@@ -1883,6 +1904,12 @@ export const prepareAnchorPublication = (
               patch.nodeKeys,
               patch.fallback
             );
+          }
+          if (preparing.written) {
+            PENDING_WRITTEN_ANCHORS.set(commit.changed, {
+              state,
+              written: preparing.written,
+            });
           }
         }
         if (additions?.kind === 'prepared') {

@@ -58,6 +58,7 @@ import {
   cloneFrozen,
   isOwnedJsonValue,
   isStructurallyImmutable,
+  rememberDocumentNode,
 } from './clone';
 import { completeContent } from './content-completion';
 import { ContentSlice as ContentSliceValue } from './content-slice';
@@ -3842,13 +3843,13 @@ export const createEditorSchema = <V extends Value = Value>(
       if (!hasId) {
         const next = { ...node, children: nested };
 
-        return frozen ? Object.freeze(next) : next;
+        return frozen ? rememberDocumentNode(Object.freeze(next)) : next;
       }
 
       const { id: _id, ...kept } = node as Element & { id?: unknown };
       const next = { ...kept, children: nested } as Element;
 
-      return frozen ? Object.freeze(next) : next;
+      return frozen ? rememberDocumentNode(Object.freeze(next)) : next;
     });
 
     if (!changed) return children;

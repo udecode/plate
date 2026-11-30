@@ -984,7 +984,6 @@ const createRangesReadTable = (): ViewGroupTable<EditorStateRangesApi> => ({
   fromEntries: 'root-read',
   get: 'root-read',
   isEmpty: 'root-read',
-  project: 'root-read',
   unhang: 'root-read',
 });
 
@@ -2020,7 +2019,6 @@ const createViewRuntime = <V extends Value>(
     preparePluginPublication: 'passthrough',
     presentation: valuePolicy(viewState.presentation),
     previous: 'root-read',
-    projectRange: 'root-read',
     range: 'root-read',
     read: valuePolicy((fn) => {
       if (!viewState.document) assertNoDocumentViewRead(editor);

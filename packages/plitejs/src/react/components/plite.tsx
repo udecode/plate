@@ -27,11 +27,6 @@ import {
   readShownPreview,
 } from '../../core/authored-runtime';
 import { isRootSelectionChanged } from '../../core/commit';
-import {
-  createEditorCommitPublicationQueue,
-  resetEditorCommitPublicationQueue,
-  publishEditorCommitInVersionOrder,
-} from '../../core/commit-publication';
 import { isDocumentView } from '../../core/document-view-read';
 import { startOwnedEditor } from '../../core/editor-owner';
 import { runEditorObserver } from '../../core/lifecycle-error';
@@ -39,6 +34,8 @@ import {
   didCommitChangePersistedValue,
   flushEditorViewState,
   getCommitDocumentValue,
+  getLastDeliveredCommitVersion,
+  runWithObserverDrainGuard,
 } from '../../core/public-state';
 import {
   retainPresentation,
@@ -621,9 +618,9 @@ const usePliteChangeCallbacks = <E extends ReactEditorType<any, any>>({
   const [lastSnapshotRef] = useState(() => ({
     current: editorGetSnapshot(editor),
   }));
-  const [commitPublicationQueue] = useState(() =>
-    createEditorCommitPublicationQueue<ValueOf<E>>(editorBaseline.commitVersion)
-  );
+  const [lastVersionRef] = useState(() => ({
+    current: editorBaseline.commitVersion,
+  }));
   const [queueBaselineRef] = useState<{
     current: typeof editorBaseline | null;
   }>(() => ({ current: null }));
@@ -634,10 +631,7 @@ const usePliteChangeCallbacks = <E extends ReactEditorType<any, any>>({
     if (queueBaselineRef.current !== editorBaseline) {
       queueBaselineRef.current = editorBaseline;
       lastSnapshotRef.current = editorBaseline.snapshot;
-      resetEditorCommitPublicationQueue(
-        commitPublicationQueue,
-        editorBaseline.commitVersion
-      );
+      lastVersionRef.current = editorBaseline.commitVersion;
     }
 
     const publishContextChange = (
@@ -722,15 +716,15 @@ const usePliteChangeCallbacks = <E extends ReactEditorType<any, any>>({
         );
       }
     };
-    const unsubscribe = getEditorRuntime(editor).subscribe((commit, snapshot) =>
-      publishEditorCommitInVersionOrder(
-        commitPublicationQueue,
-        commit,
-        snapshot,
-        publishContextChange,
-        { allowVersionGap: false }
-      )
-    );
+    const deliverOnce = (
+      commit: EditorCommit,
+      snapshot: EditorSnapshot<ValueOf<E>>
+    ) => {
+      if (commit.version <= lastVersionRef.current) return;
+      lastVersionRef.current = commit.version;
+      publishContextChange(commit, snapshot);
+    };
+    const unsubscribe = getEditorRuntime(editor).subscribe(deliverOnce);
     let lastShownPreview = readShownPreview(editor);
     const unsubscribeView = subscribeSharedEditorViewState(
       editor,
@@ -754,15 +748,12 @@ const usePliteChangeCallbacks = <E extends ReactEditorType<any, any>>({
 
     if (
       latestCommit &&
-      latestCommit.version > commitPublicationQueue.lastVersion
+      latestCommit.version > lastVersionRef.current &&
+      latestCommit.version <= getLastDeliveredCommitVersion(editor)
     ) {
-      publishEditorCommitInVersionOrder(
-        commitPublicationQueue,
-        latestCommit,
-        editorGetSnapshot(editor),
-        publishContextChange,
-        { allowVersionGap: true }
-      );
+      runWithObserverDrainGuard(editor, () => {
+        deliverOnce(latestCommit, editorGetSnapshot(editor));
+      });
     }
 
     return () => {
@@ -771,7 +762,7 @@ const usePliteChangeCallbacks = <E extends ReactEditorType<any, any>>({
     };
   }, [
     changeCallbacksCell,
-    commitPublicationQueue,
+    lastVersionRef,
     onChange,
     editor,
     editorBaseline,

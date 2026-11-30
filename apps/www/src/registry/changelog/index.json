@@ -198,6 +198,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-11-30-fix-toolbar-field-config-deps",
+      "href": "/registry/changelog/2026-11-30-fix-toolbar-field-config-deps.json",
+      "status": "draft",
+      "kind": "fix",
+      "summary": "Subscribe field condition selector to configuration changes",
+      "change": {
+        "type": "source",
+        "date": "2026-11-30",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["field"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-11-30-ink-agent-unification",
       "href": "/registry/changelog/2026-11-30-ink-agent-unification.json",
       "status": "draft",

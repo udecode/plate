@@ -620,7 +620,7 @@ function FieldSettingsForm({
         targetIds: read.conditionTargets(fieldId),
       };
     },
-    { dependsOn: ['properties', 'structure'] }
+    { dependsOn: ['properties', 'structure', 'configuration'] }
   );
   const byId = new Map<string, (typeof fields)[number]>();
 

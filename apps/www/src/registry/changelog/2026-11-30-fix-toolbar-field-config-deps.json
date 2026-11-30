@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-11-30-fix-toolbar-field-config-deps",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-11-30-fix-toolbar-field-config-deps.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-11-30",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Subscribe field condition selector to configuration changes",
+  "targets": [
+    {
+      "name": "field",
+      "files": ["apps/www/src/registry/components/editor/field.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-11-30-media-toolbar-subscribe-field-condition-selectors-3ba00045",
+      "kind": "fix",
+      "summary": "Subscribe field condition selector to configuration changes",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["field"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-11-30",
+          "entry": "2026-11-30-fix-toolbar-field-config-deps",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

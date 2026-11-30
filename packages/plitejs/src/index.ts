@@ -282,7 +282,6 @@ export type {
   TextTarget,
   WithNodeTarget,
   PlacedTarget,
-  ProjectedRangeSegment,
   RootKey,
   NodeKey,
   SnapshotIndex,

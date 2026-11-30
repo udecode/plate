@@ -8,7 +8,11 @@ import type {
 import { ElementApi } from '../interfaces';
 import { getDefined } from '../internal/get-defined';
 import { PreparedTokenSlice } from './change/tokens';
-import { isStructurallyImmutable } from './clone';
+import {
+  isStructurallyImmutable,
+  rememberDocumentNode,
+  rememberDocumentNodes,
+} from './clone';
 import {
   getEditorJsonArrayItems,
   getEditorJsonRecordEntries,
@@ -128,15 +132,17 @@ const snapshotSliceContent = (
         );
       }
 
-      return Object.freeze({ ...props, text });
+      return rememberDocumentNode(Object.freeze({ ...props, text }));
     }
 
     const children = getDefined(entries.find(([key]) => key === 'children'))[1];
 
-    return Object.freeze({
-      ...props,
-      children: snapshotSliceContent(children, nextPath, nodeSeen),
-    }) as Descendant;
+    return rememberDocumentNode(
+      Object.freeze({
+        ...props,
+        children: snapshotSliceContent(children, nextPath, nodeSeen),
+      }) as Descendant
+    );
   });
 
   return Object.freeze(result);
@@ -307,6 +313,13 @@ export const createDetachedContentSlice = <V extends Value>(
   } else {
     assertDeeplyFrozen(content);
     assertDeeplyFrozen(options.roots);
+  }
+
+  rememberDocumentNodes(content);
+  if (options.roots) {
+    for (const rootChildren of Object.values(options.roots)) {
+      rememberDocumentNodes(rootChildren);
+    }
   }
 
   const result = Object.freeze({

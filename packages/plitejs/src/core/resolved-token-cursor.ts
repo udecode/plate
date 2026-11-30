@@ -1,5 +1,6 @@
 import { getDefined } from '../internal/get-defined';
 import type { JsonNode } from './change/tokens';
+import { rememberDocumentNode } from './clone';
 import { MeasuredSequence } from './measured-sequence';
 import { countCoreWork } from './work';
 
@@ -32,6 +33,7 @@ type CursorFrame = {
 const isTextNode = (node: JsonNode) => typeof node.text === 'string';
 
 export const createTreeIndexNode = (node: JsonNode): TreeIndexNode => {
+  rememberDocumentNode(node);
   if (isTextNode(node)) {
     return { kind: 'text', length: node.text.length + 2, node };
   }

@@ -253,10 +253,7 @@ const blocksOf = (value: JsonEditorValue) => {
 
 const showsIn = (editor: AnyEditor, runOwn?: <T>(fn: () => T) => T) => {
   const show = (change: DocumentChange, diffed = false) => {
-    const committed: DocumentChange[] = [];
-    const stop = editor.subscribeCommit((commit) => {
-      committed.push(commit.changes);
-    });
+    const beforeVersion = editor.read.runtime.snapshot().version;
     const run = () => {
       editor.update(REMOTE_UPDATE, () => {
         if (diffed) {
@@ -267,18 +264,17 @@ const showsIn = (editor: AnyEditor, runOwn?: <T>(fn: () => T) => T) => {
       });
     };
 
-    try {
-      if (runOwn) {
-        runOwn(run);
-      } else {
-        run();
-      }
-    } finally {
-      stop();
+    if (runOwn) {
+      runOwn(run);
+    } else {
+      run();
     }
 
-    return committed.length === 1 &&
-      jsonEqual(committed[0].toJSON(), change.toJSON())
+    const afterCommit = editor.read.lastCommit();
+
+    return afterCommit !== null &&
+      afterCommit.version === beforeVersion + 1 &&
+      jsonEqual(afterCommit.changes.toJSON(), change.toJSON())
       ? 'exact'
       : 'rewritten';
   };

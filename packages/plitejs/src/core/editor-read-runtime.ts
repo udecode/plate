@@ -24,7 +24,6 @@ import {
   point,
   positions,
   previous,
-  projectRange,
   range,
   shouldMergeNodesRemovePrevNode,
   string,
@@ -85,16 +84,23 @@ const getQueryRoot = (
   );
 };
 
+const withResolvedQueryRoot = <T>(
+  editor: Editor,
+  locations: ReadonlyArray<Location | Span | undefined>,
+  fn: (root: string | undefined) => T,
+  options?: { selectionFallback?: boolean }
+): T => {
+  const root = getQueryRoot(editor, locations, options);
+
+  return root ? withEditorRootChildren(editor, root, () => fn(root)) : fn(root);
+};
+
 const withQueryRoot = <T>(
   editor: Editor,
   locations: ReadonlyArray<Location | Span | undefined>,
   fn: () => T,
   options?: { selectionFallback?: boolean }
-): T => {
-  const root = getQueryRoot(editor, locations, options);
-
-  return root ? withEditorRootChildren(editor, root, fn) : fn();
-};
+): T => withResolvedQueryRoot(editor, locations, fn, options);
 
 const withOptionsQueryRoot = <T>(
   editor: Editor,
@@ -102,6 +108,20 @@ const withOptionsQueryRoot = <T>(
   fn: () => T,
   queryOptions?: { selectionFallback?: boolean }
 ): T => withQueryRoot(editor, [options?.at], fn, queryOptions);
+
+const withKnownQueryRootGenerator = <T>(
+  editor: Editor,
+  root: string | undefined,
+  create: () => Iterable<T>
+): Generator<T, void, undefined> =>
+  (function* rootedQueryGenerator() {
+    if (root) {
+      yield* withEditorRootChildrenGenerator(editor, root, create);
+      return;
+    }
+
+    yield* create();
+  })();
 
 const withQueryRootGenerator = <T>(
   editor: Editor,
@@ -143,272 +163,157 @@ export const createEditorReadRuntime = <V extends Value>(
   editor: Editor<V>
 ): InternalEditorReadRuntime => ({
   above: <T extends Ancestor>(options?: EditorAboveOptions<T>) =>
-    (({ options: innerOptions }) =>
-      withOptionsQueryRoot(
-        editor,
-        innerOptions,
-        () => above(editor, innerOptions as never),
-        {
-          selectionFallback: usesImplicitSelectionLocation(innerOptions),
-        }
-      ))({ options }),
+    withOptionsQueryRoot(
+      editor,
+      options,
+      () =>
+        above(editor, options as EditorAboveOptions<Ancestor> | undefined) as
+          | NodeEntry<T>
+          | undefined,
+      {
+        selectionFallback: usesImplicitSelectionLocation(options),
+      }
+    ),
   after: (at, options) =>
-    (({ at: innerAt, options: innerOptions2 }) => {
-      const root = getQueryRoot(editor, [innerAt]);
-
-      return withQueryRoot(editor, [innerAt], () =>
-        withExplicitPointRoot(after(editor, innerAt, innerOptions2), root)
-      );
-    })({ at, options }),
+    withResolvedQueryRoot(editor, [at], (root) =>
+      withExplicitPointRoot(after(editor, at, options), root)
+    ),
   before: (at, options) =>
-    (({ at: innerAt2, options: innerOptions3 }) => {
-      const root = getQueryRoot(editor, [innerAt2]);
-
-      return withQueryRoot(editor, [innerAt2], () =>
-        withExplicitPointRoot(before(editor, innerAt2, innerOptions3), root)
-      );
-    })({ at, options }),
+    withResolvedQueryRoot(editor, [at], (root) =>
+      withExplicitPointRoot(before(editor, at, options), root)
+    ),
   edges: (at) =>
-    (({ at: innerAt3 }) => {
-      const root = getQueryRoot(editor, [innerAt3]);
+    withResolvedQueryRoot(editor, [at], (root) => {
+      const [start, end] = edges(editor, at);
 
-      return withQueryRoot(editor, [innerAt3], () => {
-        const [start, end] = edges(editor, innerAt3);
-
-        return [
-          withExplicitPointRoot(start, root),
-          withExplicitPointRoot(end, root),
-        ] as [Point, Point];
-      });
-    })({ at }) ?? failInvariant('Static range read returned no result'),
+      return [
+        withExplicitPointRoot(start, root),
+        withExplicitPointRoot(end, root),
+      ] as [Point, Point];
+    }) ?? failInvariant('Static range read returned no result'),
   elementReadOnly: (options) =>
-    (({ options: innerOptions4 }) =>
-      withOptionsQueryRoot(
-        editor,
-        innerOptions4,
-        () => elementReadOnly(editor, innerOptions4),
-        { selectionFallback: usesImplicitSelectionLocation(innerOptions4) }
-      ))({ options }),
+    withOptionsQueryRoot(
+      editor,
+      options,
+      () => elementReadOnly(editor, options),
+      { selectionFallback: usesImplicitSelectionLocation(options) }
+    ),
   first: (at) =>
-    (({ at: innerAt4 }) =>
-      withQueryRoot(editor, [innerAt4], () => first(editor, innerAt4)))({
-      at,
-    }) ?? failInvariant('Static first-node read returned no result'),
-  fragment: (at) => {
-    const root = getQueryRoot(editor, [at]);
-    const fragmentRange = withQueryRoot(editor, [at], () =>
-      withExplicitRangeRoot(range(editor, at), root)
+    withQueryRoot(editor, [at], () => first(editor, at)) ??
+    failInvariant('Static first-node read returned no result'),
+  fragment: (at) =>
+    withResolvedQueryRoot(editor, [at], (root) => {
+      const fragmentRange = withExplicitRangeRoot(range(editor, at), root);
+
+      return RangeApi.isCollapsed(fragmentRange)
+        ? []
+        : (getFragment(editor, { at: fragmentRange }) as Array<
+            DescendantIn<V>
+          >);
+    }),
+  hasBlocks: (element) => hasBlocks(editor, element),
+  hasInlines: (element) => hasInlines(editor, element),
+  hasPath: (targetPath) => hasPath(editor, targetPath),
+  hasTexts: (element) => hasTexts(editor, element),
+  isBlock: (element) => isBlock(editor, element),
+  isEdge: (targetPoint, at) =>
+    withQueryRoot(editor, [targetPoint, at], () =>
+      isEdge(editor, targetPoint, at)
+    ),
+  isEmpty: (element) => isEmpty(editor, element),
+  isEnd: (targetPoint, at) =>
+    withQueryRoot(editor, [targetPoint, at], () =>
+      isEnd(editor, targetPoint, at)
+    ),
+  isStart: (targetPoint, at) =>
+    withQueryRoot(editor, [targetPoint, at], () =>
+      isStart(editor, targetPoint, at)
+    ),
+  last: (at, options) =>
+    withQueryRoot(editor, [at], () => last(editor, at, options)),
+  leaf: (at, options) =>
+    withQueryRoot(editor, [at], () => leaf(editor, at, options)) ??
+    failInvariant('Static leaf read returned no result'),
+  levels: <T extends Node>(options?: EditorLevelsOptions<T>) =>
+    withQueryRootGenerator(
+      editor,
+      [options?.at],
+      () => levels(editor, options),
+      { selectionFallback: usesImplicitSelectionLocation(options) }
+    ),
+  next: <T extends Descendant>(options?: EditorNextOptions<T>) =>
+    withOptionsQueryRoot(
+      editor,
+      options,
+      () =>
+        next(editor, options as EditorNextOptions<Descendant> | undefined) as
+          | NodeEntry<T>
+          | undefined,
+      {
+        selectionFallback: usesImplicitSelectionLocation(options),
+      }
+    ),
+  parent: ((at: Location, options?: EditorParentOptions) => {
+    const filtered =
+      options?.type !== undefined || options?.match !== undefined;
+    const entry = withQueryRoot(editor, [at], () =>
+      (
+        parent as (
+          editor: unknown,
+          at: Location,
+          options?: unknown
+        ) => NodeEntry<Ancestor> | undefined
+      )(editor, at, options)
     );
 
-    return (({ options }) => {
-      const location = options?.at;
-
-      return withQueryRoot(editor, [location], () =>
-        location && RangeApi.isCollapsed(location)
-          ? []
-          : (getFragment(editor, options) as Array<DescendantIn<V>>)
-      );
-    })({ options: { at: fragmentRange } });
-  },
-  hasBlocks: (element) =>
-    (({ element: innerElement }) => hasBlocks(editor, innerElement))({
-      element,
-    }),
-  hasInlines: (element) =>
-    (({ element: innerElement2 }) => hasInlines(editor, innerElement2))({
-      element,
-    }),
-  hasPath: (innerPath) =>
-    (({ path: innerPath2 }) => hasPath(editor, innerPath2))({
-      path: innerPath,
-    }),
-  hasTexts: (element) =>
-    (({ element: innerElement3 }) => hasTexts(editor, innerElement3))({
-      element,
-    }),
-  isBlock: (element) =>
-    (({ element: innerElement4 }) => isBlock(editor, innerElement4))({
-      element,
-    }),
-  isEdge: (innerPoint2, at) =>
-    (({ at: innerAt5, point: innerPoint3 }) =>
-      withQueryRoot(editor, [innerPoint3, innerAt5], () =>
-        isEdge(editor, innerPoint3, innerAt5)
-      ))({
-      at,
-      point: innerPoint2,
-    }),
-  isEmpty: (element) =>
-    (({ element: innerElement5 }) => isEmpty(editor, innerElement5))({
-      element,
-    }),
-  isEnd: (innerPoint4, at) =>
-    (({ at: innerAt6, point: innerPoint5 }) =>
-      withQueryRoot(editor, [innerPoint5, innerAt6], () =>
-        isEnd(editor, innerPoint5, innerAt6)
-      ))({
-      at,
-      point: innerPoint4,
-    }),
-  isStart: (innerPoint6, at) =>
-    (({ at: innerAt7, point: innerPoint7 }) =>
-      withQueryRoot(editor, [innerPoint7, innerAt7], () =>
-        isStart(editor, innerPoint7, innerAt7)
-      ))({
-      at,
-      point: innerPoint6,
-    }),
-  last: (at, options) =>
-    (({ at: innerAt8, options: innerOptions5 }) =>
-      withQueryRoot(editor, [innerAt8], () =>
-        last(editor, innerAt8, innerOptions5)
-      ))({
-      at,
-      options,
-    }),
-  leaf: (at, options) =>
-    (({ at: innerAt9, options: innerOptions6 }) =>
-      withQueryRoot(editor, [innerAt9], () =>
-        leaf(editor, innerAt9, innerOptions6)
-      ))({
-      at,
-      options,
-    }) ?? failInvariant('Static leaf read returned no result'),
-  levels: <T extends Node>(options?: EditorLevelsOptions<T>) =>
-    (({ options: innerOptions7 }) =>
-      withQueryRootGenerator(
-        editor,
-        [innerOptions7?.at],
-        () => levels(editor, innerOptions7 as never),
-        { selectionFallback: usesImplicitSelectionLocation(innerOptions7) }
-      ))({
-      options: options as EditorLevelsOptions<Node> | undefined,
-    }),
-  next: <T extends Descendant>(options?: EditorNextOptions<T>) =>
-    (({ options: innerOptions8 }) =>
-      withOptionsQueryRoot(
-        editor,
-        innerOptions8,
-        () => next(editor, innerOptions8 as never),
-        {
-          selectionFallback: usesImplicitSelectionLocation(innerOptions8),
-        }
-      ))({ options: options as EditorNextOptions<Descendant> | undefined }) as
-      | NodeEntry<T>
-      | undefined,
-  parent: ((at: Location, options?: EditorParentOptions) =>
-    (({ at: innerAt10, options: innerOptions9 }) => {
-      const filtered =
-        innerOptions9?.type !== undefined || innerOptions9?.match !== undefined;
-      const entry = withQueryRoot(editor, [innerAt10], () =>
-        (
-          parent as (
-            editor: unknown,
-            at: Location,
-            options?: unknown
-          ) => NodeEntry<Ancestor> | undefined
-        )(editor, innerAt10, innerOptions9)
-      );
-
-      return filtered
-        ? entry
-        : (entry ?? failInvariant('Static parent read returned no result'));
-    })({
-      at,
-      options,
-    })) as InternalEditorReadRuntime['parent'],
+    return filtered
+      ? entry
+      : (entry ?? failInvariant('Static parent read returned no result'));
+  }) as InternalEditorReadRuntime['parent'],
   path: (at, options) =>
-    (({ at: innerAt11, options: innerOptions10 }) =>
-      withQueryRoot(editor, [innerAt11], () =>
-        path(editor, innerAt11, innerOptions10)
-      ))({
-      at,
-      options,
-    }) ?? failInvariant('Static path read returned no result'),
+    withQueryRoot(editor, [at], () => path(editor, at, options)) ??
+    failInvariant('Static path read returned no result'),
   point: (at, options) =>
-    (({ at: innerAt12, options: innerOptions11 }) => {
-      const root = getQueryRoot(editor, [innerAt12]);
+    withResolvedQueryRoot(editor, [at], (root) =>
+      withExplicitPointRoot(point(editor, at, options), root)
+    ) ?? failInvariant('Static point read returned no result'),
+  positions: (options) => {
+    const root = getQueryRoot(editor, [options?.at], {
+      selectionFallback: usesImplicitSelectionLocation(options),
+    });
 
-      return withQueryRoot(editor, [innerAt12], () =>
-        withExplicitPointRoot(point(editor, innerAt12, innerOptions11), root)
-      );
-    })({ at, options }) ??
-    failInvariant('Static point read returned no result'),
-  positions: (options) =>
-    (({ options: innerOptions12 }) => {
-      const root = getQueryRoot(editor, [innerOptions12?.at], {
-        selectionFallback: usesImplicitSelectionLocation(innerOptions12),
-      });
-
-      return withQueryRootGenerator(
-        editor,
-        [innerOptions12?.at],
-        function* readPositions() {
-          for (const innerPoint8 of positions(editor, innerOptions12)) {
-            yield withExplicitPointRoot(innerPoint8, root);
-          }
-        },
-        { selectionFallback: usesImplicitSelectionLocation(innerOptions12) }
-      );
-    })({ options }),
+    return withKnownQueryRootGenerator(editor, root, function* readPositions() {
+      for (const currentPoint of positions(editor, options)) {
+        yield withExplicitPointRoot(currentPoint, root);
+      }
+    });
+  },
   previous: <T extends Node>(options?: EditorPreviousOptions<T>) =>
-    (({ options: innerOptions13 }) =>
-      withOptionsQueryRoot(
-        editor,
-        innerOptions13,
-        () => previous(editor, innerOptions13 as never),
-        {
-          selectionFallback: usesImplicitSelectionLocation(innerOptions13),
-        }
-      ))({ options: options as EditorPreviousOptions<Node> | undefined }),
-  projectRange: (innerRange2) =>
-    (({ range: innerRange3 }) =>
-      withQueryRoot(editor, [innerRange3], () =>
-        projectRange(editor, innerRange3)
-      ))({
-      range: innerRange2,
-    }),
-  range: (at, to) =>
-    (({ at: innerAt13, to: innerTo }) => {
-      const root = getQueryRoot(editor, [innerAt13, innerTo]);
-
-      return withQueryRoot(editor, [innerAt13, innerTo], () =>
-        withExplicitRangeRoot(range(editor, innerAt13, innerTo), root)
-      );
-    })({ at, to }) ?? failInvariant('Static range read returned no result'),
-  shouldMergeNodesRemovePrevNode: (innerPrevious, current) =>
-    (({ current: innerCurrent, previous: innerPrevious2 }) =>
-      shouldMergeNodesRemovePrevNode(editor, innerPrevious2, innerCurrent))({
-      current,
-      previous: innerPrevious,
-    }),
-  string: (at, options) =>
-    (({ at: innerAt14, options: innerOptions14 }) =>
-      withQueryRoot(editor, [innerAt14], () =>
-        string(editor, innerAt14, innerOptions14)
-      ))({
-      at,
+    withOptionsQueryRoot(
+      editor,
       options,
-    }),
-  unhangRange: (innerRange4, options) =>
-    (({ options: innerOptions15, range: innerRange5 }) => {
-      const root = getQueryRoot(editor, [innerRange5]);
-
-      return withQueryRoot(editor, [innerRange5], () =>
-        withExplicitRangeRoot(
-          unhangRange(editor, innerRange5, innerOptions15),
-          root
-        )
-      );
-    })({ options, range: innerRange4 }),
+      () =>
+        previous(editor, options as EditorPreviousOptions<Node> | undefined) as
+          | NodeEntry<T>
+          | undefined,
+      {
+        selectionFallback: usesImplicitSelectionLocation(options),
+      }
+    ),
+  range: (at, to) =>
+    withResolvedQueryRoot(editor, [at, to], (root) =>
+      withExplicitRangeRoot(range(editor, at, to), root)
+    ) ?? failInvariant('Static range read returned no result'),
+  shouldMergeNodesRemovePrevNode: (previousNode, currentNode) =>
+    shouldMergeNodesRemovePrevNode(editor, previousNode, currentNode),
+  string: (at, options) =>
+    withQueryRoot(editor, [at], () => string(editor, at, options)),
+  unhangRange: (targetRange, options) =>
+    withResolvedQueryRoot(editor, [targetRange], (root) =>
+      withExplicitRangeRoot(unhangRange(editor, targetRange, options), root)
+    ),
   void: (options) =>
-    (({ options: innerOptions16 }) =>
-      withOptionsQueryRoot(
-        editor,
-        innerOptions16,
-        () => getVoid(editor, innerOptions16),
-        {
-          selectionFallback: usesImplicitSelectionLocation(innerOptions16),
-        }
-      ))({ options }),
+    withOptionsQueryRoot(editor, options, () => getVoid(editor, options), {
+      selectionFallback: usesImplicitSelectionLocation(options),
+    }),
 });

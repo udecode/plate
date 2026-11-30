@@ -6,6 +6,7 @@ import {
   type SectionData,
 } from '../../core/change/root-change';
 import { type JsonNode, PreparedTokenSlice } from '../../core/change/tokens';
+import { rememberDocumentNode } from '../../core/clone';
 import type {
   ProjectionBreak,
   RangePlacement,
@@ -734,10 +735,12 @@ export class Level {
   private shownAs(container: JsonNode) {
     this.shownNode ??= this.parentListPlace
       ? getDefined(this.parentListPlace.index.child(this.parentListPlace.at))
-      : (Object.freeze({
-          ...container,
-          children: Object.freeze(this.projected.nodes.slice()),
-        }) as JsonNode);
+      : rememberDocumentNode(
+          Object.freeze({
+            ...container,
+            children: Object.freeze(this.projected.nodes.slice()),
+          }) as JsonNode
+        );
 
     return this.shownNode;
   }

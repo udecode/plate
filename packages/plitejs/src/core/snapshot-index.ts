@@ -8,6 +8,7 @@ import type { Path } from '../interfaces/path';
 import { failInvariant } from '../internal/fail-invariant';
 import { getDefined } from '../internal/get-defined';
 import {
+  allocateNodeKey,
   assignFreshNodeKey,
   bindNodeKeyOnce,
   getNodeKeyForNode,
@@ -1074,7 +1075,7 @@ export const snapshotIndexOf = (
         return candidate;
       }
 
-      const fresh = assignFreshNodeKey(node, editor, lane);
+      const fresh = allocateNodeKey(editor);
 
       used.add(fresh);
       return fresh;

@@ -32,7 +32,6 @@ export * from './path';
 export * from './point';
 export * from './positions';
 export * from './previous';
-export * from './project-range';
 export * from './range';
 export * from './remove-mark';
 export * from './should-merge-nodes-remove-prev-node';

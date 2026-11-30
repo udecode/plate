@@ -1,13 +1,24 @@
-import { useCallback, useContext, useSyncExternalStore } from 'react';
+import {
+  useCallback,
+  useContext,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 
 import {
-  type EditorCommit,
   type NodeKey,
   type Path,
   PathApi,
   RangeApi,
   SelectionApi,
 } from '../..';
+import {
+  normalizeSelectorDependencies,
+  selectorDependenciesSubscriptionKey,
+} from '../../core/selector-dependencies';
+import { createEditorSelectorStore } from '../../core/selector-store';
+import type { AnyEditor } from '../../interfaces/editor';
 import { ElementContext, PliteContentRootOwnerContext } from '../context';
 import {
   getPathByNodeKey as editorGetPathByNodeKey,
@@ -25,7 +36,20 @@ import {
   subscribePliteViewSelection,
 } from '../view-selection';
 import { useEditorContext } from './use-editor-context';
-import { useInternalEditorSelector } from './use-editor-selector';
+import { useIsomorphicLayoutEffect } from './use-isomorphic-layout-effect';
+
+const MISSING_SELECTED_CONTEXT_ERROR =
+  'The `useElementSelected` hook must be used inside <EditorRoot>.';
+
+const EXPLICIT_PATH_SELECTED_DEPS = normalizeSelectorDependencies([
+  'selection',
+  'structure',
+  'root-order',
+]);
+
+const ALL_SELECTED_DEPS = normalizeSelectorDependencies(undefined);
+
+const sameSelected = (left: boolean, right: boolean) => left === right;
 
 /**
  * Selection match mode for `useElementSelected`:
@@ -80,10 +104,11 @@ export const useElementSelected = ({
     [element, explicitPath, watchedNodeKey]
   );
   const selector = useCallback(
-    (current: ReactRuntimeEditor) => {
-      const selectedPath = resolvePath(current);
+    (current: AnyEditor) => {
+      const runtime = current as ReactRuntimeEditor;
+      const selectedPath = resolvePath(runtime);
       if (!selectedPath) return false;
-      const selection = readRuntimeSelection(current);
+      const selection = readRuntimeSelection(runtime);
       if (!selection) return false;
       if (mode === 'node' || mode === 'object') {
         return (
@@ -95,11 +120,11 @@ export const useElementSelected = ({
         );
       }
       if (mode === 'text' && SelectionApi.isNode(selection)) return false;
-      if (mode === 'collapsed' && !current.read.selection.isCollapsed()) {
+      if (mode === 'collapsed' && !runtime.read.selection.isCollapsed()) {
         return false;
       }
 
-      return current.read.selection.intersects(selectedPath);
+      return runtime.read.selection.intersects(selectedPath);
     },
     [mode, resolvePath]
   );
@@ -149,35 +174,55 @@ export const useElementSelected = ({
     readProjectedSelection
   );
 
-  const shouldUpdate = useCallback(
-    (change?: EditorCommit) => {
-      if (explicitPath) {
-        return (
-          !change ||
-          change.selectionChanged ||
-          change.changed.hasAny('structure') ||
-          change.changed.hasAny('root-order')
-        );
-      }
+  const normalizedDeps = useMemo(() => {
+    if (explicitPath) return EXPLICIT_PATH_SELECTED_DEPS;
+    if (watchedNodeKey) {
+      return normalizeSelectorDependencies([
+        { kind: 'selection', nodeKey: watchedNodeKey },
+        { kind: 'path', nodeKey: watchedNodeKey },
+      ]);
+    }
+    return ALL_SELECTED_DEPS;
+  }, [explicitPath, watchedNodeKey]);
+  const subscriptionKey = selectorDependenciesSubscriptionKey(normalizedDeps);
 
-      if (!watchedNodeKey || !change) {
-        return true;
-      }
-      const root = editor.read.view.root();
-
-      return (
-        change.changed.hasNodeKey(watchedNodeKey, 'selection', root) ||
-        change.changed.hasNodeKey(watchedNodeKey, 'path', root)
-      );
-    },
-    [editor, explicitPath, watchedNodeKey]
+  const resolveTarget = useCallback((): AnyEditor => editor, [editor]);
+  const [store] = useState(() =>
+    createEditorSelectorStore<boolean>(normalizedDeps)
   );
 
-  const selected = useInternalEditorSelector(selector, {
-    nodeKey: explicitPath ? null : watchedNodeKey,
-    profileId: 'element-selected',
-    runtimeEventSource: 'selection',
-    shouldUpdate,
+  const subscribe = useCallback(
+    (listener: () => void) =>
+      store.subscribe(listener, normalizedDeps, {
+        hasExplicitEditor: true,
+        resolve: resolveTarget,
+      }),
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- subscriptionKey encodes wantsCommits + viewSub; store.commit updates committedDeps in layout effect
+    [resolveTarget, store, subscriptionKey]
+  );
+
+  const readSnapshot = () =>
+    store.read(
+      editor,
+      selector,
+      sameSelected,
+      normalizedDeps,
+      MISSING_SELECTED_CONTEXT_ERROR
+    );
+
+  const selected = useSyncExternalStore(subscribe, readSnapshot, readSnapshot);
+  const renderedRevision = store.getRevision();
+
+  useIsomorphicLayoutEffect(() => {
+    store.commit(
+      editor,
+      selector,
+      sameSelected,
+      selected,
+      renderedRevision,
+      normalizedDeps
+    );
   });
+
   return projected ?? selected;
 };

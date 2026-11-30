@@ -1,5 +1,9 @@
 import { getDefined } from '../../internal/get-defined';
-import { isStructurallyImmutable, rememberOwnedArray } from '../clone';
+import {
+  isStructurallyImmutable,
+  rememberDocumentNode,
+  rememberOwnedArray,
+} from '../clone';
 import {
   createTreeIndex,
   createTreeIndexNode,
@@ -232,13 +236,14 @@ export const decodeNodes = (
 
     assertJsonNode(decodedNode);
 
-    const node =
+    const node = rememberDocumentNode(
       frame.kind === 'element'
         ? (Object.freeze({
             ...cloneFrozen(frame.props),
             children: freezeChildrenArray(frame.children),
           }) as JsonNode)
-        : cloneFrozen(decodedNode);
+        : cloneFrozen(decodedNode)
+    );
     const sourceTokenCount = index - frame.openIndex + 1;
 
     tokens[frame.openIndex] = openToken(frame.kind, frame.props, {
@@ -297,10 +302,12 @@ const freezeElementWithChildren = (
   node: JsonNode,
   children: readonly JsonNode[]
 ) =>
-  Object.freeze({
-    ...node,
-    children: freezeChildrenArray(children),
-  }) as JsonNode;
+  rememberDocumentNode(
+    Object.freeze({
+      ...node,
+      children: freezeChildrenArray(children),
+    }) as JsonNode
+  );
 
 const elementWithChildren = (
   element: JsonNode,
@@ -453,12 +460,14 @@ const updateIndexedNodesWithMap = (
 
       next = {
         ...next,
-        node: isTextNode(node)
-          ? cloneFrozen({ ...update.props, text: node.text })
-          : Object.freeze({
-              ...cloneFrozen(update.props),
-              children: node.children,
-            }),
+        node: rememberDocumentNode(
+          isTextNode(node)
+            ? cloneFrozen({ ...update.props, text: node.text })
+            : Object.freeze({
+                ...cloneFrozen(update.props),
+                children: node.children,
+              })
+        ),
       };
     }
 
@@ -469,7 +478,9 @@ const updateIndexedNodesWithMap = (
       next = {
         kind: 'text',
         length: update.text.length + 2,
-        node: Object.freeze({ ...next.node, text: update.text }),
+        node: rememberDocumentNode(
+          Object.freeze({ ...next.node, text: update.text })
+        ),
       };
     }
 

@@ -3,6 +3,7 @@ import { jsonEqual } from '../../core/change/json';
 import { RootChange } from '../../core/change/root-change';
 import type { JsonNode } from '../../core/change/tokens';
 import { canonicalJsonKey } from '../../core/change/transform';
+import { rememberDocumentNode } from '../../core/clone';
 import type { ChangedRange } from '../../core/measured-sequence';
 import { alike, withoutStoredElementId } from '../../core/stored-element-id';
 import { getDefined } from '../../internal/get-defined';
@@ -239,10 +240,12 @@ const keepUnchanged = (
     });
 
     return changedChild
-      ? Object.freeze({
-          ...node,
-          children: Object.freeze(children),
-        })
+      ? rememberDocumentNode(
+          Object.freeze({
+            ...node,
+            children: Object.freeze(children),
+          })
+        )
       : node;
   };
 
