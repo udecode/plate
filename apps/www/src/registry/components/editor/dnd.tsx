@@ -428,8 +428,9 @@ function Draggable(props: RenderNodeWrapperProps) {
         if (!path) return false;
 
         if (path.length > 1) {
-          const parentEntry = editor.read.nodes.parent(key);
-          const parentKey = parentEntry ? editor.key(parentEntry[0]) : null;
+          const parent = editor.read.nodes.parent(key)?.[0];
+          const parentKey =
+            parent && ElementApi.isElement(parent) ? editor.key(parent) : null;
 
           return parentKey
             ? lock.read.isLocked(parentKey)
