@@ -587,15 +587,58 @@ export function auditReactCompilerTextContract({
   return issues;
 }
 
-const collectFiles = (...args) =>
-  execFileSync('rg', ['--files', ...args], {
-    cwd: repoRoot,
-    encoding: 'utf-8',
-  })
+const collectFiles = (...args) => {
+  try {
+    return execFileSync('rg', ['--files', ...args], {
+      cwd: repoRoot,
+      encoding: 'utf-8',
+    })
+      .trim()
+      .split('\n')
+      .filter(Boolean)
+      .sort();
+  } catch (error) {
+    if (error?.code !== 'ENOENT') throw error;
+  }
+
+  const paths = [];
+  const globs = [];
+
+  for (let index = 0; index < args.length; index += 1) {
+    if (args[index] === '-g' && index + 1 < args.length) {
+      globs.push(args[index + 1]);
+      index += 1;
+    } else {
+      paths.push(args[index]);
+    }
+  }
+
+  const patterns = globs.map((glob) => {
+    const escaped = glob
+      .replaceAll(/[.+^${}()|[\]\\]/gu, '\\$&')
+      .replaceAll('*', '[^/]*');
+
+    return new RegExp(`(?:^|/)${escaped}$`, 'u');
+  });
+
+  return execFileSync(
+    'git',
+    ['ls-files', '--cached', '--others', '--exclude-standard', '--', ...paths],
+    {
+      cwd: repoRoot,
+      encoding: 'utf-8',
+    }
+  )
     .trim()
     .split('\n')
-    .filter(Boolean)
+    .filter(
+      (file) =>
+        Boolean(file) &&
+        (patterns.length === 0 ||
+          patterns.some((pattern) => pattern.test(file)))
+    )
     .sort();
+};
 
 export function auditReactCompilerContract() {
   const registryFiles = collectFiles(

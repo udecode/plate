@@ -481,8 +481,10 @@ export const createEditorUpdateApi = <
 
         case 'plugins': {
           const plugins: EditorCoreUpdateMethods<V, TPlugins>['plugins'] = {
-            reconfigure: (compartment, plugin) =>
-              invoke((tx) => tx.plugins.reconfigure(compartment, plugin)),
+            reconfigure: (compartment, plugin, options) =>
+              invoke((tx) =>
+                tx.plugins.reconfigure(compartment, plugin, options)
+              ),
           };
 
           value = Object.freeze(plugins);
