@@ -641,6 +641,7 @@ const STEP_AREAS = {
   'autoformat-rules': ['apps/www', 'packages/platejs'],
   'cli-test': ['packages/cli'],
   'delete-paste-ranges': ['packages/plitejs'],
+  'deploy-beta': ['apps/www'],
   'diff-invariants': ['packages/plitejs'],
   'docx-import-report': ['packages/platejs'],
   'docx-round-trip': ['packages/platejs'],
@@ -685,8 +686,11 @@ export const activeRedEvents = (state, events, isAncestor) => {
   const active = new Map();
   for (const event of events) {
     if (event.dry || event.offNext || !isRunEvent(event)) continue;
-    if (event.kind === 'green') active.clear();
-    else if (event.kind === 'passed') active.delete(event.step);
+    if (event.kind === 'green') {
+      const deployRed = active.get('deploy-beta');
+      active.clear();
+      if (deployRed) active.set('deploy-beta', deployRed);
+    } else if (event.kind === 'passed') active.delete(event.step);
     else if (event.kind === 'red' || event.kind === 'flake') {
       active.set(event.step, event);
     }
