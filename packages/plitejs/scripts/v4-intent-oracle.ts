@@ -18,9 +18,14 @@ import {
   isTextBearingElement,
 } from '../src/core/change/v4/apply';
 import { invertV4Steps } from '../src/core/change/v4/invert';
-import { rebaseV4Changes } from '../src/core/change/v4/rebase';
+import { registerRootSourceIdLookup } from '../src/core/change/v4/lower';
+import {
+  rebaseV4Changes,
+  type V4RebaseResult,
+} from '../src/core/change/v4/rebase';
 import { V4_REGISTER_SET, type V4Step } from '../src/core/change/v4/types';
 import { getCompiledEditorSchema } from '../src/core/plugin-registry';
+import { readCoreWork, resetCoreWork } from '../src/core/work';
 import { History, history } from '../src/history';
 import {
   createEditor,
@@ -129,6 +134,97 @@ const docsEqualWithIds = (
     })
   );
 
+const stripRegisterWriteIds = (
+  records: JsonEditorValue['records']
+): unknown => {
+  if (!records) return {};
+  const out: Record<string, unknown> = {};
+
+  for (const [setName, entries] of Object.entries(records)) {
+    if (
+      setName !== V4_REGISTER_SET ||
+      !entries ||
+      typeof entries !== 'object'
+    ) {
+      out[setName] = entries;
+      continue;
+    }
+    const stripped: Record<string, unknown> = {};
+
+    for (const [id, rec] of Object.entries(entries)) {
+      if (rec && typeof rec === 'object' && 'writeId' in rec) {
+        const { writeId: _w, ...rest } = rec as Record<string, unknown>;
+
+        stripped[id] = rest;
+      } else {
+        stripped[id] = rec;
+      }
+    }
+    out[setName] = stripped;
+  }
+
+  return out;
+};
+
+const docsEqualForInvert = (
+  left: JsonEditorValue,
+  right: JsonEditorValue
+): boolean =>
+  isDeepStrictEqual(
+    normalizeJson({
+      children: left.children,
+      records: stripRegisterWriteIds(left.records),
+      roots: left.roots ?? {},
+    }),
+    normalizeJson({
+      children: right.children,
+      records: stripRegisterWriteIds(right.records),
+      roots: right.roots ?? {},
+    })
+  );
+
+const assertComputeAfterParity = (
+  label: string,
+  base: JsonEditorValue,
+  aSteps: readonly V4Step[],
+  bSteps: readonly V4Step[],
+  fullRes: V4RebaseResult
+) => {
+  const noAfter = rebaseV4Changes(base, aSteps, bSteps, {
+    computeAfter: false,
+  });
+
+  assert.equal(
+    noAfter.ok,
+    fullRes.ok,
+    `[${label}] computeAfter:false ok mismatch`
+  );
+  if (!fullRes.ok) {
+    assert.equal(
+      !noAfter.ok ? noAfter.reason : null,
+      fullRes.reason,
+      `[${label}] computeAfter:false escalation reason mismatch`
+    );
+    return;
+  }
+  assert.ok(noAfter.ok);
+  assert.deepEqual(
+    noAfter.aPrime,
+    fullRes.aPrime,
+    `[${label}] computeAfter:false aPrime mismatch`
+  );
+  assert.deepEqual(
+    noAfter.bPrime,
+    fullRes.bPrime,
+    `[${label}] computeAfter:false bPrime mismatch`
+  );
+  assert.deepEqual(
+    noAfter.bOutcomes,
+    fullRes.bOutcomes,
+    `[${label}] computeAfter:false bOutcomes mismatch`
+  );
+};
+
 const assertDiamondConverges = (
   label: string,
   base: JsonEditorValue,
@@ -139,6 +235,8 @@ const assertDiamondConverges = (
   const afterA = applyV4Steps(base, aSteps);
   const afterB = applyV4Steps(base, bSteps);
   const rebased = rebaseV4Changes(base, aSteps, bSteps);
+
+  assertComputeAfterParity(label, base, aSteps, bSteps, rebased);
 
   if (!rebased.ok) {
     throw new Error(
@@ -724,6 +822,14 @@ const checkExhaustive14x14Matrix = () => {
           const afterB = applyV4Steps(base, [bStep]);
           const res = rebaseV4Changes(base, [aStep], [bStep]);
 
+          assertComputeAfterParity(
+            `14x14 ${opA} x ${opB}`,
+            base,
+            [aStep],
+            [bStep],
+            res
+          );
+
           if (!res.ok) {
             escalated += 1;
             continue;
@@ -1134,7 +1240,23 @@ const runFuzz = (count: number) => {
 
     const afterA = applyV4Steps(base, batchA);
     const afterB = applyV4Steps(base, batchB);
+    const invA = invertV4Steps(base, batchA);
+    const invB = invertV4Steps(base, batchB);
+
+    if (!docsEqualForInvert(applyV4Steps(afterA, invA), base)) {
+      throw new Error(
+        `[fuzz seed=${seed}] invertV4Steps(A) round-trip failed!\nA=${JSON.stringify(batchA)}\ninvA=${JSON.stringify(invA)}`
+      );
+    }
+    if (!docsEqualForInvert(applyV4Steps(afterB, invB), base)) {
+      throw new Error(
+        `[fuzz seed=${seed}] invertV4Steps(B) round-trip failed!\nB=${JSON.stringify(batchB)}\ninvB=${JSON.stringify(invB)}`
+      );
+    }
+
     const res = rebaseV4Changes(base, batchA, batchB);
+
+    assertComputeAfterParity(`fuzz seed=${seed}`, base, batchA, batchB, res);
 
     if (!res.ok) {
       escalated += 1;
@@ -1935,12 +2057,333 @@ const runShippedEditorUndoOracle = (fuzzCount: number) => {
   return { checked };
 };
 
+const checkRelapseInvariants = () => {
+  // 1. Cross-step created element ID collisions across all element-creating ops
+  //    (insert_node, split_node, wrap_inline, including nested subtree IDs).
+  const base: JsonEditorValue = {
+    children: [
+      { children: [{ text: 'hello world' }], id: 'p1', type: 'paragraph' },
+      { children: [{ text: 'second line' }], id: 'p2', type: 'paragraph' },
+    ],
+  };
+  const insertNested: V4Step = {
+    node: {
+      children: [
+        { children: [{ text: 'nested' }], id: 'dup', type: 'paragraph' },
+      ],
+      id: 'outer_a',
+      type: 'quote',
+    },
+    op: 'insert_node',
+    to: { index: 2, root: 'main' },
+  };
+  const insertTop: V4Step = {
+    node: { children: [{ text: 'top' }], id: 'dup', type: 'paragraph' },
+    op: 'insert_node',
+    to: { index: 0, root: 'main' },
+  };
+  const splitP1: V4Step = {
+    at: 5,
+    id: 'p1',
+    newId: 'dup',
+    op: 'split_node',
+  };
+  const splitP2: V4Step = {
+    at: 3,
+    id: 'p2',
+    newId: 'dup',
+    op: 'split_node',
+  };
+  const wrapP1: V4Step = {
+    length: 5,
+    node: { children: [], id: 'dup', type: 'link', url: 'https://a.test' },
+    offset: 0,
+    op: 'wrap_inline',
+    target: 'p1',
+  };
+  const wrapP2: V4Step = {
+    length: 4,
+    node: { children: [], id: 'dup', type: 'link', url: 'https://b.test' },
+    offset: 0,
+    op: 'wrap_inline',
+    target: 'p2',
+  };
+  const collisionPairs: ReadonlyArray<readonly [string, V4Step, V4Step]> = [
+    ['insert_node(nested) x split_node', insertNested, splitP1],
+    ['insert_node(top) x split_node', insertTop, splitP2],
+    ['split_node(p1) x split_node(p2)', splitP1, splitP2],
+    ['wrap_inline(p1) x wrap_inline(p2)', wrapP1, wrapP2],
+    ['insert_node(nested) x wrap_inline', insertNested, wrapP2],
+    ['split_node(p1) x wrap_inline(p2)', splitP1, wrapP2],
+  ];
+
+  for (const [label, stepA, stepB] of collisionPairs) {
+    const fullRes = rebaseV4Changes(base, [stepA], [stepB]);
+    const noAfterRes = rebaseV4Changes(base, [stepA], [stepB], {
+      computeAfter: false,
+    });
+
+    assert.equal(fullRes.ok, false, `[${label}] full must escalate`);
+    assert.equal(
+      !fullRes.ok ? fullRes.reason : null,
+      'move-conflict',
+      `[${label}] full escalation reason`
+    );
+    assert.equal(
+      noAfterRes.ok,
+      false,
+      `[${label}] computeAfter:false must escalate`
+    );
+    assert.equal(
+      !noAfterRes.ok ? noAfterRes.reason : null,
+      'move-conflict',
+      `[${label}] computeAfter:false escalation reason`
+    );
+  }
+
+  // 2. Existing untouched-block ID collisions under tryScopeBaseForV4Rebase
+  //    must reject identically for computeAfter:true and computeAfter:false.
+  const multiChildren: JsonElementNode[] = Array.from(
+    { length: 8 },
+    (_, i) => ({
+      children: [{ text: `block ${i}` }],
+      id: `b${i}`,
+      type: 'paragraph',
+    })
+  );
+  const idIndex = new Map<string, readonly number[]>(
+    multiChildren.map((node, index) => [node.id as string, [index]])
+  );
+
+  registerRootSourceIdLookup(multiChildren, (id) => idIndex.get(id) ?? null);
+  const indexedBase: JsonEditorValue = { children: multiChildren };
+  const collidingCreateSteps: ReadonlyArray<readonly [string, V4Step]> = [
+    [
+      'scoped insert_node existing untouched id',
+      {
+        node: { children: [{ text: 'bad' }], id: 'b7', type: 'paragraph' },
+        op: 'insert_node',
+        to: { index: 0, root: 'main' },
+      },
+    ],
+    [
+      'scoped split_node existing untouched id',
+      { at: 2, id: 'b0', newId: 'b7', op: 'split_node' },
+    ],
+    [
+      'scoped wrap_inline existing untouched id',
+      {
+        length: 2,
+        node: { children: [], id: 'b7', type: 'link', url: 'https://x.test' },
+        offset: 0,
+        op: 'wrap_inline',
+        target: 'b0',
+      },
+    ],
+  ];
+  const peerText: V4Step = {
+    offset: 0,
+    op: 'insert_text',
+    target: 'b1',
+    text: '!',
+  };
+
+  for (const [label, badStep] of collidingCreateSteps) {
+    assert.throws(
+      () => rebaseV4Changes(indexedBase, [badStep], [peerText]),
+      /existing live/,
+      `[${label}] full must throw`
+    );
+    assert.throws(
+      () =>
+        rebaseV4Changes(indexedBase, [badStep], [peerText], {
+          computeAfter: false,
+        }),
+      /existing live/,
+      `[${label}] computeAfter:false must throw`
+    );
+    assert.throws(
+      () => rebaseV4Changes(indexedBase, [peerText], [badStep]),
+      /existing live/,
+      `[${label}] b-side full must throw`
+    );
+    assert.throws(
+      () =>
+        rebaseV4Changes(indexedBase, [peerText], [badStep], {
+          computeAfter: false,
+        }),
+      /existing live/,
+      `[${label}] b-side computeAfter:false must throw`
+    );
+  }
+
+  // 3. Multi-step set_register rebase verifying dynamic colState.records view.
+  const regSeed: JsonEditorValue = {
+    children: [{ children: [{ text: 'doc' }], id: 'p1', type: 'paragraph' }],
+  };
+  const regBase = applyV4Steps(regSeed, [
+    {
+      after: '"init"',
+      id: 'r1',
+      op: 'set_register',
+      set: V4_REGISTER_SET,
+      writeId: 'w0',
+    },
+    {
+      after: '"keep"',
+      id: 'r2',
+      op: 'set_register',
+      set: V4_REGISTER_SET,
+      writeId: 'w0',
+    },
+  ]);
+
+  assertDiamondConverges(
+    'multi-step set_register colState.records visibility',
+    regBase,
+    [
+      {
+        after: '"a1"',
+        id: 'r1',
+        op: 'set_register',
+        set: V4_REGISTER_SET,
+        writeId: 'wa1',
+      },
+      {
+        after: '"a2"',
+        expectedWriteId: 'w0',
+        id: 'r2',
+        op: 'set_register',
+        set: V4_REGISTER_SET,
+        writeId: 'wa2',
+      },
+    ],
+    [
+      {
+        after: '"b1"',
+        id: 'r1',
+        op: 'set_register',
+        set: V4_REGISTER_SET,
+        writeId: 'wb1',
+      },
+      {
+        after: '"b2"',
+        expectedWriteId: 'wb1',
+        id: 'r1',
+        op: 'set_register',
+        set: V4_REGISTER_SET,
+        writeId: 'wb2',
+      },
+    ]
+  );
+
+  // 4. Deterministic v4RebaseIndexedNodes scaling gate (chained joins vs marks).
+  const measureChainedJoinWork = (count: number) => {
+    const blocks: JsonElementNode[] = Array.from(
+      { length: count + 1 },
+      (_, i) => ({
+        children: [{ text: `line${i}` }],
+        id: `j${i}`,
+        type: 'paragraph',
+      })
+    );
+    const joinBase: JsonEditorValue = { children: blocks };
+    const joins: V4Step[] = Array.from({ length: count }, (_, i) => ({
+      op: 'join_nodes',
+      source: `j${i + 1}`,
+      target: 'j0',
+    }));
+    const marks: V4Step[] = Array.from({ length: count }, (_, i) => ({
+      length: 4,
+      offset: 0,
+      op: 'format_text',
+      set: { bold: true },
+      target: `j${i + 1}`,
+    }));
+
+    resetCoreWork();
+    const res = rebaseV4Changes(joinBase, joins, marks, {
+      computeAfter: false,
+    });
+
+    assert.equal(res.ok, true, `chained join scaling (${count}) must converge`);
+    return readCoreWork().v4RebaseIndexedNodes;
+  };
+
+  const shortWork = measureChainedJoinWork(40);
+  const longWork = measureChainedJoinWork(100);
+
+  assert.ok(
+    longWork <= 3 * shortWork,
+    `v4RebaseIndexedNodes regressed super-linearly: ${longWork} for 100 joins vs ${shortWork} for 40`
+  );
+
+  // 5. computeAfter:false parity on curB-empty tail, empty side, and set_props id mutation.
+  const dupExistingInsert: V4Step = {
+    node: { children: [{ text: 'dup' }], id: 'p2', type: 'paragraph' },
+    op: 'insert_node',
+    to: { index: 0, root: 'main' },
+  };
+  const removeP1: V4Step = { id: 'p1', op: 'remove_node' };
+
+  assert.throws(
+    () => rebaseV4Changes(base, [removeP1, dupExistingInsert], [removeP1]),
+    /existing live/,
+    'curB-empty tail full must throw'
+  );
+  assert.throws(
+    () =>
+      rebaseV4Changes(base, [removeP1, dupExistingInsert], [removeP1], {
+        computeAfter: false,
+      }),
+    /existing live/,
+    'curB-empty tail computeAfter:false must throw'
+  );
+  assert.throws(
+    () => rebaseV4Changes(base, [], [dupExistingInsert]),
+    /existing live/,
+    'empty-side full must throw'
+  );
+  assert.throws(
+    () =>
+      rebaseV4Changes(base, [], [dupExistingInsert], { computeAfter: false }),
+    /existing live/,
+    'empty-side computeAfter:false must throw'
+  );
+  const illegalIdPropStep: V4Step = {
+    id: 'p1',
+    op: 'set_props',
+    set: { id: 'p999' },
+  };
+  const harmlessText: V4Step = {
+    offset: 0,
+    op: 'insert_text',
+    target: 'p1',
+    text: '!',
+  };
+
+  assert.throws(
+    () => rebaseV4Changes(base, [illegalIdPropStep], [harmlessText]),
+    /cannot be changed/,
+    'set_props id mutation full must throw'
+  );
+  assert.throws(
+    () =>
+      rebaseV4Changes(base, [illegalIdPropStep], [harmlessText], {
+        computeAfter: false,
+      }),
+    /cannot be changed/,
+    'set_props id mutation computeAfter:false must throw'
+  );
+};
+
 const roomFuzzCount = light ? 20 : 60;
 const editorFuzzCount = light ? 50 : 200;
 
 const t0 = performance.now();
 
 checkPinnedInvariants();
+checkRelapseInvariants();
 const matrix = checkExhaustive14x14Matrix();
 const fuzz = runFuzz(seedCount);
 const roomTakeBack = runShippedRoomTakeBackOracle(roomFuzzCount);
@@ -1948,5 +2391,5 @@ const editorUndo = runShippedEditorUndoOracle(editorFuzzCount);
 const elapsedMs = Math.round(performance.now() - t0);
 
 console.log(
-  `[v4-intent-oracle] PASS in ${elapsedMs}ms | pinned=10 | matrix14x14=${matrix.pairsChecked} (${matrix.converged} converged, ${matrix.escalated} escalated) | fuzz=${seedCount} (${fuzz.converged} converged, ${fuzz.escalated} escalated) | roomTakeBack=${roomTakeBack.checked} (${roomTakeBack.accepted} accepted, ${roomTakeBack.refused} refused) | editorUndo=${editorUndo.checked}`
+  `[v4-intent-oracle] PASS in ${elapsedMs}ms | pinned=10 | relapseGuards=14 | matrix14x14=${matrix.pairsChecked} (${matrix.converged} converged, ${matrix.escalated} escalated) | fuzz=${seedCount} (${fuzz.converged} converged, ${fuzz.escalated} escalated) | roomTakeBack=${roomTakeBack.checked} (${roomTakeBack.accepted} accepted, ${roomTakeBack.refused} refused) | editorUndo=${editorUndo.checked}`
 );

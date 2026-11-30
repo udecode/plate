@@ -1263,7 +1263,7 @@ export const locateV4StreamPointInIndex = (
 };
 
 /** Locate a `JsonPoint` in `value` as an ID-addressed v4 text-stream point. */
-export const locateV4StreamPoint = (
+const locateV4StreamPoint = (
   value: JsonEditorValue,
   root: string,
   point: JsonPoint

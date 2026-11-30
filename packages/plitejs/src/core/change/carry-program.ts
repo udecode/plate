@@ -27,6 +27,7 @@ import {
   type OpenToken,
   openToken,
   PreparedTokenSlice,
+  PROPERTY_SECTION_LENGTH,
 } from './tokens';
 import type { PropertyModification } from './transform';
 
@@ -934,7 +935,9 @@ const matchKeptOutsideWindows = (
       from,
       length,
       modifications:
-        inserted === -2 ? (data as readonly PropertyModification[]) : null,
+        inserted === PROPERTY_SECTION_LENGTH
+          ? (data as readonly PropertyModification[])
+          : null,
     }));
 
   if (editMap.move) {

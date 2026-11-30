@@ -1,74 +1,12 @@
-import {
-  type DocumentChange,
-  getInternalDocumentChangeEntries,
-  getInternalDocumentRootChange,
-  valueRootIndex,
-} from './document-change';
-import type { DocumentIndex } from './document-index';
 import { jsonEqual, type JsonRecord } from './json';
-import type { RootChange } from './root-change';
-import {
-  isElementNode,
-  type JsonEditorValue,
-  type JsonNode,
-  pathKey,
-} from './tokens';
-
-export type DocumentChangeRelocation = Readonly<{
-  path: readonly number[];
-  /** `null` addresses the implicit primary root. */
-  root: string | null;
-  targetPath: readonly number[];
-}>;
-
-/**
- * Read one exact move without exposing the private root algebra.
- *
- * @internal
- */
-export const getExactDocumentChangeRelocation = (
-  change: DocumentChange,
-  root: string,
-  before: DocumentIndex
-): DocumentChangeRelocation | null => {
-  const exact = getInternalDocumentRootChange(change, root)?.exactMove(before);
-
-  return exact
-    ? Object.freeze({
-        path: exact.path,
-        root: root === 'main' ? null : root,
-        targetPath: exact.targetPath,
-      })
-    : null;
-};
-
-/**
- * Read exact canonical moves without reconstructing the after value.
- *
- * @internal
- */
-export const getExactDocumentChangeRelocations = (
-  change: DocumentChange,
-  before: JsonEditorValue
-): readonly DocumentChangeRelocation[] =>
-  Object.freeze(
-    [...getInternalDocumentChangeEntries(change)].flatMap(([root]) => {
-      const exact = getExactDocumentChangeRelocation(
-        change,
-        root,
-        valueRootIndex(before, root)
-      );
-
-      return exact ? [exact] : [];
-    })
-  );
+import { type JsonNode, pathKey } from './tokens';
 
 export type RelocationCandidate = Readonly<{
   node: JsonNode;
   path: readonly number[];
 }>;
 
-export type RelocationCandidateGroup = {
+type RelocationCandidateGroup = {
   candidates: RelocationCandidate[];
   node: JsonNode;
 };
@@ -78,10 +16,10 @@ export type StructuralFingerprint = Readonly<{
   size: number;
 }>;
 
-export const mixStructuralFingerprint = (hash: number, value: number) =>
+const mixStructuralFingerprint = (hash: number, value: number) =>
   Math.imul(hash ^ value, 0x01_00_01_93) >>> 0;
 
-export const mixStructuralFingerprintString = (hash: number, value: string) => {
+const mixStructuralFingerprintString = (hash: number, value: string) => {
   let next = mixStructuralFingerprint(hash, value.length);
 
   for (let index = 0; index < value.length; index++) {
@@ -91,7 +29,7 @@ export const mixStructuralFingerprintString = (hash: number, value: string) => {
   return next;
 };
 
-export const getStructuralFingerprint = (
+const getStructuralFingerprint = (
   value: unknown,
   cache: WeakMap<object, StructuralFingerprint>
 ): StructuralFingerprint => {
@@ -190,31 +128,6 @@ export const compareRelocationPaths = (
   return left.length - right.length;
 };
 
-export const collectRelocationCandidates = (
-  document: DocumentIndex,
-  ranges: ReadonlyArray<readonly [number, number]>
-) => {
-  const candidates = new Map<string, RelocationCandidate>();
-
-  for (const [from, to] of ranges) {
-    for (const range of document.nodeRangesTouching(from, to)) {
-      const key = pathKey(range.path);
-
-      if (candidates.has(key)) continue;
-
-      candidates.set(
-        key,
-        Object.freeze({
-          node: document.node(range.path),
-          path: range.path,
-        })
-      );
-    }
-  }
-
-  return [...candidates.values()];
-};
-
 export const hasIndexedPathAncestor = (
   paths: ReadonlySet<string>,
   path: readonly number[]
@@ -224,175 +137,4 @@ export const hasIndexedPathAncestor = (
   }
 
   return false;
-};
-
-// A node both documents hold as one object at one path stayed where it was, so
-// a subtree around it that equals one elsewhere was edited, not relocated.
-const keepsNodeInPlace = (
-  before: DocumentIndex,
-  after: DocumentIndex,
-  path: readonly number[]
-) => {
-  const shares = (left: JsonNode, right: JsonNode): boolean =>
-    left === right ||
-    (isElementNode(left) &&
-      isElementNode(right) &&
-      left.children.some(
-        (child, index) =>
-          index < right.children.length && shares(child, right.children[index])
-      ));
-
-  try {
-    return shares(before.node(path), after.node(path));
-  } catch {
-    return false;
-  }
-};
-
-export const deriveRootRelocations = (
-  root: string,
-  change: RootChange,
-  before: DocumentIndex,
-  after: DocumentIndex = change.apply(before)
-): readonly DocumentChangeRelocation[] => {
-  const moved = change.movedNode(before);
-
-  if (moved) {
-    return Object.freeze([
-      Object.freeze({
-        path: moved.path,
-        root: root === 'main' ? null : root,
-        targetPath: moved.targetPath,
-      }),
-    ]);
-  }
-
-  const beforeRanges: Array<readonly [number, number]> = [];
-  const afterRanges: Array<readonly [number, number]> = [];
-
-  change.iterChangedRanges((fromA, toA, fromB, toB) => {
-    beforeRanges.push([fromA, toA]);
-    afterRanges.push([fromB, toB]);
-  });
-
-  const beforeCandidates = collectRelocationCandidates(before, beforeRanges);
-  const afterCandidates = collectRelocationCandidates(after, afterRanges);
-  const fingerprintCache = new WeakMap<object, StructuralFingerprint>();
-  const beforeBuckets = groupRelocationCandidates(
-    beforeCandidates,
-    fingerprintCache
-  );
-  const afterBuckets = groupRelocationCandidates(
-    afterCandidates,
-    fingerprintCache
-  );
-  const candidates: DocumentChangeRelocation[] = [];
-
-  for (const [key, sourceGroups] of beforeBuckets) {
-    const targetGroups = afterBuckets.get(key);
-
-    if (!targetGroups) continue;
-
-    for (const sourceGroup of sourceGroups) {
-      if (sourceGroup.candidates.length !== 1) continue;
-
-      const targetGroup = targetGroups.find((group) =>
-        jsonEqual(sourceGroup.node, group.node)
-      );
-
-      if (!targetGroup || targetGroup.candidates.length !== 1) continue;
-
-      const source = sourceGroup.candidates[0];
-      const target = targetGroup.candidates[0];
-
-      if (pathKey(source.path) === pathKey(target.path)) continue;
-      if (
-        keepsNodeInPlace(before, after, source.path) ||
-        keepsNodeInPlace(before, after, target.path)
-      ) {
-        continue;
-      }
-
-      candidates.push(
-        Object.freeze({
-          path: source.path,
-          root: root === 'main' ? null : root,
-          targetPath: target.path,
-        })
-      );
-    }
-  }
-
-  candidates.sort(
-    (left, right) =>
-      left.path.length - right.path.length ||
-      compareRelocationPaths(left.path, right.path)
-  );
-
-  const selected: DocumentChangeRelocation[] = [];
-  const selectedSourcePaths = new Set<string>();
-  const selectedTargetPaths = new Set<string>();
-
-  for (const candidate of candidates) {
-    if (
-      hasIndexedPathAncestor(selectedSourcePaths, candidate.path) ||
-      hasIndexedPathAncestor(selectedTargetPaths, candidate.targetPath)
-    ) {
-      continue;
-    }
-
-    selected.push(candidate);
-    selectedSourcePaths.add(pathKey(candidate.path));
-    selectedTargetPaths.add(pathKey(candidate.targetPath));
-  }
-
-  return Object.freeze(selected);
-};
-
-/**
- * Derive maximal stable subtree relocations for one root change.
- *
- * @internal
- */
-export const getRootChangeRelocations = (
-  change: RootChange,
-  before: DocumentIndex,
-  after?: DocumentIndex
-): ReadonlyArray<
-  Readonly<{
-    path: readonly number[];
-    targetPath: readonly number[];
-  }>
-> =>
-  Object.freeze(
-    deriveRootRelocations('main', change, before, after).map(
-      ({ path, targetPath }) => Object.freeze({ path, targetPath })
-    )
-  );
-
-const fitsAfterTeammateDelete = (
-  rootChange: RootChange,
-  before: DocumentIndex,
-  after: DocumentIndex
-) =>
-  rootChange.length === before.length && rootChange.newLength === after.length;
-
-/**
- * Derive maximal unique unchanged-subtree relocations.
- *
- * @internal
- */
-export const getDocumentChangeRelocations = (
-  change: DocumentChange,
-  root: string,
-  before: DocumentIndex,
-  after: DocumentIndex
-): readonly DocumentChangeRelocation[] => {
-  const rootChange = getInternalDocumentRootChange(change, root);
-
-  return Object.freeze(
-    rootChange && fitsAfterTeammateDelete(rootChange, before, after)
-      ? deriveRootRelocations(root, rootChange, before, after)
-      : []
-  );
 };

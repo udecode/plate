@@ -24,6 +24,7 @@ import {
   openToken,
   PreparedTokenSlice,
   PreparedTokenSliceStructureError,
+  PROPERTY_SECTION_LENGTH,
 } from './tokens';
 
 type Range = Readonly<{ from: number; to: number }>;
@@ -395,7 +396,7 @@ const liftAround = (
   let position = 0;
 
   for (let index = 0, at = 0; index < change.sections.length; index += 2) {
-    if (change.sections[index + 1] === -2) {
+    if (change.sections[index + 1] === PROPERTY_SECTION_LENGTH) {
       if (at >= tail.from && at < tail.to) return null;
       edits.push({ at, data: change.data[index >> 1] ?? null });
     }
@@ -410,7 +411,7 @@ const liftAround = (
       const from = shift(run.at);
 
       addSection(sections, data, from - position, -1, null);
-      addSection(sections, data, 1, -2, run.data);
+      addSection(sections, data, 1, PROPERTY_SECTION_LENGTH, run.data);
       position = from + 1;
       continue;
     }

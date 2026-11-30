@@ -56,6 +56,7 @@ import {
   nodeProps,
   openToken,
   pathKey,
+  PROPERTY_SECTION_LENGTH,
   tokenLength,
   tokensEqual,
 } from './tokens';
@@ -105,6 +106,7 @@ type BetweenOptions = Readonly<{
   emptySetsAsValues?: boolean;
   isSetValued?: DocumentSetPropertyResolver;
   offset?: number;
+  preserveElementIds?: boolean;
   root?: string | null;
 }>;
 
@@ -565,7 +567,7 @@ export class SectionIterator {
   }
 
   get keep() {
-    return this.inserted === -1 || this.inserted === -2;
+    return this.inserted === -1 || this.inserted === PROPERTY_SECTION_LENGTH;
   }
 
   get outputLength() {
@@ -583,7 +585,7 @@ export class SectionIterator {
   }
 
   get modifications() {
-    return this.inserted === -2
+    return this.inserted === PROPERTY_SECTION_LENGTH
       ? (this.data[this.pair] as readonly PropertyModification[])
       : null;
   }
@@ -742,7 +744,7 @@ export const composeSections = (
 
       add(
         length,
-        modifications.length > 0 ? -2 : -1,
+        modifications.length > 0 ? PROPERTY_SECTION_LENGTH : -1,
         modifications.length > 0 ? modifications : null,
         open
       );
@@ -1552,7 +1554,9 @@ export const transformChange = (
         sections,
         data,
         length,
-        modifications && modifications.length > 0 ? -2 : -1,
+        modifications && modifications.length > 0
+          ? PROPERTY_SECTION_LENGTH
+          : -1,
         modifications && modifications.length > 0 ? modifications : null
       );
       a.forward(length);
@@ -1717,7 +1721,9 @@ export const collapseElementPropertyWrites = (
     const inserted = getDefined(change.sections[at + 1]);
     const value = change.data[at / 2] ?? null;
     const entry =
-      inserted === -2 ? document.nodeStartingAt(position) : undefined;
+      inserted === PROPERTY_SECTION_LENGTH
+        ? document.nodeStartingAt(position)
+        : undefined;
 
     if (entry?.kind === 'element' || (text && entry?.kind === 'text')) {
       const node = document.node(entry.path);
@@ -1745,7 +1751,7 @@ export const collapseElementPropertyWrites = (
         sections,
         data,
         length,
-        kept.length > 0 ? -2 : -1,
+        kept.length > 0 ? PROPERTY_SECTION_LENGTH : -1,
         kept.length > 0 ? kept : null
       );
       collapsed = true;
@@ -1890,6 +1896,15 @@ export const createStructurallyAlignedChanges = (
 
     const sourceProperties = getProperties(source);
     const targetProperties = getProperties(target);
+    if (
+      options.preserveElementIds &&
+      isElementNode(source) &&
+      isElementNode(target) &&
+      sourceProperties.id !== targetProperties.id
+    ) {
+      flatDiffRekeys = true;
+      return 0;
+    }
     const propertiesEqual = jsonEqual(sourceProperties, targetProperties);
     const sourceType = sourceProperties.type;
     const targetType = targetProperties.type;
@@ -1958,6 +1973,15 @@ export const createStructurallyAlignedChanges = (
   ) => {
     if (jsonEqual(source, target)) return true;
     if (isTextNode(source) !== isTextNode(target)) return false;
+    if (
+      options.preserveElementIds &&
+      isElementNode(source) &&
+      isElementNode(target) &&
+      getProperties(source).id !== getProperties(target).id
+    ) {
+      flatDiffRekeys = true;
+      return false;
+    }
 
     addPropertyChanges(source, target, path);
 
@@ -2225,7 +2249,11 @@ const changedRangesAreSeparated = (a: RootChange, b: RootChange) => {
 
     for (let i = 0, pos = 0; i < sections.length; pos += sections[i], i += 2) {
       if (sections[i + 1] !== -1) {
-        out.push([pos, pos + sections[i], sections[i + 1] === -2]);
+        out.push([
+          pos,
+          pos + sections[i],
+          sections[i + 1] === PROPERTY_SECTION_LENGTH,
+        ]);
       }
     }
 
@@ -2504,8 +2532,14 @@ const propertyWritesOf = (change: RootChange) => {
   for (let index = 0; index < change.sections.length; index += 2) {
     const length = change.sections[index];
 
-    if (change.sections[index + 1] === -2) {
-      addSection(sections, data, length, -2, change.data[index >> 1] ?? null);
+    if (change.sections[index + 1] === PROPERTY_SECTION_LENGTH) {
+      addSection(
+        sections,
+        data,
+        length,
+        PROPERTY_SECTION_LENGTH,
+        change.data[index >> 1] ?? null
+      );
     } else {
       addSection(sections, data, length, -1, null);
     }
@@ -2676,7 +2710,7 @@ const addsElementOrRetypesTo = (step: RootChange, type: unknown) => {
     const data = step.data[index >> 1];
 
     if (
-      inserted === -2
+      inserted === PROPERTY_SECTION_LENGTH
         ? (data as readonly PropertyModification[]).some(
             (modification) =>
               modification.key === 'type' &&
@@ -4031,7 +4065,7 @@ export class RootChange {
           sections,
           data,
           1,
-          modifications.length > 0 ? -2 : -1,
+          modifications.length > 0 ? PROPERTY_SECTION_LENGTH : -1,
           modifications.length > 0 ? modifications : null
         );
         position = to;
@@ -4094,7 +4128,12 @@ export class RootChange {
           return token.text === next.text;
         }
         if (token.kind === 'open' && next.kind === 'open') {
-          return token.nodeKind === next.nodeKind;
+          return (
+            token.nodeKind === next.nodeKind &&
+            (!options.preserveElementIds ||
+              token.nodeKind !== 'element' ||
+              token.props.id === next.props.id)
+          );
         }
 
         return (
@@ -4150,6 +4189,42 @@ export class RootChange {
       return RootChange.create(before, changes);
     }
 
+    const aligned = createStructurallyAlignedChanges(before, after, options);
+
+    if (aligned) return RootChange.create(before, aligned);
+    if (options.preserveElementIds) {
+      const beforeNodes = before.value;
+      const afterNodes = after.value;
+      const shorter = Math.min(beforeNodes.length, afterNodes.length);
+      let prefix = 0;
+
+      while (
+        prefix < shorter &&
+        jsonEqual(beforeNodes[prefix], afterNodes[prefix])
+      ) {
+        prefix += 1;
+      }
+      let suffix = 0;
+
+      while (
+        suffix < shorter - prefix &&
+        jsonEqual(
+          beforeNodes[beforeNodes.length - 1 - suffix],
+          afterNodes[afterNodes.length - 1 - suffix]
+        )
+      ) {
+        suffix += 1;
+      }
+
+      return replaceChildrenChange(
+        before,
+        [],
+        prefix,
+        beforeNodes.length - prefix - suffix,
+        afterNodes.slice(prefix, afterNodes.length - suffix)
+      );
+    }
+
     const from = commonPrefixLength(beforeTokens.tokens, afterTokens.tokens);
     const suffix = commonSuffixLength(
       before.tokens.tokens,
@@ -4157,14 +4232,11 @@ export class RootChange {
       Math.min(before.length, after.length) - from
     );
 
-    const flat = RootChange.create(before, {
+    return RootChange.create(before, {
       from,
       insert: after.slice(from, after.length - suffix),
       to: before.length - suffix,
     });
-    const aligned = createStructurallyAlignedChanges(before, after, options);
-
-    return aligned ? RootChange.create(before, aligned) : flat;
   }
 
   /**
@@ -4372,7 +4444,15 @@ export class RootChange {
           throw new Error('Invalid property delta JSON.');
         }
 
-        addSection(sections, data, 1, -2, modifications, false, joins);
+        addSection(
+          sections,
+          data,
+          1,
+          PROPERTY_SECTION_LENGTH,
+          modifications,
+          false,
+          joins
+        );
       } else if (section.replacement === undefined) {
         addSection(sections, data, section.length, -1, null, false, joins);
       } else {
@@ -4407,7 +4487,9 @@ export class RootChange {
     return new RootChange(
       [...sections],
       data.map((value, at) =>
-        sections[at * 2 + 1] === -2 ? deepFreeze(value) : value
+        sections[at * 2 + 1] === PROPERTY_SECTION_LENGTH
+          ? deepFreeze(value)
+          : value
       )
     );
   }
@@ -5166,7 +5248,13 @@ export class RootChange {
         if (start > position) {
           addSection(sections, data, start - position, -1, null);
         }
-        addSection(sections, data, to - from, -2, modifications);
+        addSection(
+          sections,
+          data,
+          to - from,
+          PROPERTY_SECTION_LENGTH,
+          modifications
+        );
         position = start + to - from;
       }
       if (position < afterDeletion.length) {
@@ -5337,7 +5425,7 @@ export class RootChange {
       let insertedLength = 0;
 
       while (index < this.sections.length && this.sections[index + 1] !== -1) {
-        if (this.sections[index + 1] === -2) return false;
+        if (this.sections[index + 1] === PROPERTY_SECTION_LENGTH) return false;
 
         position += this.sections[index];
         insertedLength += this.sections[index + 1];
@@ -5523,7 +5611,7 @@ export class RootChange {
               sections,
               data,
               1,
-              modifications.length > 0 ? -2 : -1,
+              modifications.length > 0 ? PROPERTY_SECTION_LENGTH : -1,
               modifications.length > 0 ? modifications : null
             );
           }
@@ -6015,7 +6103,7 @@ export class RootChange {
       index += 2;
       dataIndex += 1;
 
-      if (inserted === -2) {
+      if (inserted === PROPERTY_SECTION_LENGTH) {
         changes.push({
           from: position,
           modifications: data as readonly PropertyModification[],
@@ -6192,7 +6280,7 @@ export class RootChange {
         append(
           inserted === -1
             ? source
-            : inserted === -2
+            : inserted === PROPERTY_SECTION_LENGTH
               ? applyPropertyModificationsToSlice(
                   source,
                   value as readonly PropertyModification[]
@@ -6286,7 +6374,7 @@ export class RootChange {
 
       if (inserted === -1) {
         addSection(sections, data, length, -1, null);
-      } else if (inserted === -2) {
+      } else if (inserted === PROPERTY_SECTION_LENGTH) {
         const entry = invertiblePropertyNode(document, position, length);
 
         if (!entry) {
@@ -6297,7 +6385,7 @@ export class RootChange {
           sections,
           data,
           1,
-          -2,
+          PROPERTY_SECTION_LENGTH,
           invertPropertyModifications(
             nodeProps(document.node(entry.path)),
             this.data[index >> 1] as readonly PropertyModification[]
@@ -6347,7 +6435,7 @@ export class RootChange {
       const inserted = this.sections[index + 1];
       const entryData = this.data[index >> 1];
 
-      if (inserted === -2) {
+      if (inserted === PROPERTY_SECTION_LENGTH) {
         const entry = invertiblePropertyNode(document, position, length);
         const mods = entryData as readonly PropertyModification[];
 
@@ -6660,7 +6748,7 @@ export class RootChange {
         continue;
       }
 
-      if (inserted === -2) inserted = length;
+      if (inserted === PROPERTY_SECTION_LENGTH) inserted = length;
 
       while (index < this.sections.length && this.sections[index + 1] !== -1) {
         length += this.sections[index];
@@ -6668,7 +6756,8 @@ export class RootChange {
 
         index += 2;
 
-        inserted += added === -2 ? this.sections[index - 2] : added;
+        inserted +=
+          added === PROPERTY_SECTION_LENGTH ? this.sections[index - 2] : added;
       }
 
       visit(positionA, positionA + length, positionB, positionB + inserted);
@@ -6742,7 +6831,7 @@ export class RootChange {
       const inserted = this.sections[index * 2 + 1];
 
       if (inserted === -1) return { length };
-      if (inserted === -2) {
+      if (inserted === PROPERTY_SECTION_LENGTH) {
         return {
           length,
           properties: {

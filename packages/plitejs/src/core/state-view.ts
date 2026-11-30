@@ -87,6 +87,7 @@ import {
 } from './change/document-index';
 import { copyRoot, lazyRootOf, visitRootNames } from './change/lazy-root';
 import { coversContent } from './change/range-content';
+import { PROPERTY_SECTION_LENGTH } from './change/tokens';
 import type { PropertyModification } from './change/transform';
 import { registerValueIdLookup } from './change/v4/lower';
 import {
@@ -376,7 +377,7 @@ export const readElementPropertyWrites = (
     let position = 0;
 
     for (let at = 0; at < rootChange.sections.length; at += 2) {
-      if (rootChange.sections[at + 1] === -2) {
+      if (rootChange.sections[at + 1] === PROPERTY_SECTION_LENGTH) {
         document ??= valueRootIndex(before, root);
 
         const { path } = getDefined(document.nodeStartingAt(position));

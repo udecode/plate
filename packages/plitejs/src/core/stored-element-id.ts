@@ -4,6 +4,7 @@ import {
   type JsonNode,
   type JsonTokenData,
   type PreparedTokenSlice,
+  PROPERTY_SECTION_LENGTH,
   tokensEqual,
 } from './change/tokens';
 import type { PropertyModification } from './change/transform';
@@ -198,7 +199,7 @@ export const changeEditedRanges = (
       inserted !== -1 &&
       !(
         ignoreIdOnly &&
-        inserted === -2 &&
+        inserted === PROPERTY_SECTION_LENGTH &&
         isIdOnlyPropertyDelta(change.data[index >> 1])
       )
     ) {

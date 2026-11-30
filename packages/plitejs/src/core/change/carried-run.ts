@@ -10,6 +10,7 @@ import {
   type JsonEditorValue,
   type JsonToken,
   PreparedTokenSlice,
+  PROPERTY_SECTION_LENGTH,
   tokensEqual,
 } from './tokens';
 
@@ -110,7 +111,7 @@ const rewritesLeaves = (
   const inserted = change.sections[index + 1];
   const data = change.data[index >> 1];
 
-  if (inserted === -2) {
+  if (inserted === PROPERTY_SECTION_LENGTH) {
     return before.slice(position, position + 1).tokens[0]?.kind === 'open'
       ? before.nodeStartingAt(position)?.kind === 'text'
       : false;
@@ -160,7 +161,12 @@ export const mapCarriedRunThrough = (
       if (position <= from) start = outputEnd;
       if (sectionEnd >= to) end = output;
     } else if (reaches) {
-      if (inserted === -2 || (position > from && sectionEnd < to)) return null;
+      if (
+        inserted === PROPERTY_SECTION_LENGTH ||
+        (position > from && sectionEnd < to)
+      ) {
+        return null;
+      }
       if (run.length !== run.landed) return null;
       if (position <= from && sectionEnd < to) from = sectionEnd;
       else if (position > from && sectionEnd >= to) to = position;

@@ -2,14 +2,12 @@ import type { EditorDocumentRecords, NodeKey } from '../../interfaces/editor';
 import { getDefined } from '../../internal/get-defined';
 import {
   preparedNodeKeyAt,
-  preparedNodeKeyOffset,
   type PreparedNodeKeyRange,
   reservePreparedNodeKeyRange,
 } from '../../utils/node-keys';
 import { isStructurallyImmutable } from '../clone';
 import {
   createTreeIndex,
-  ResolvedTokenCursor,
   type TreeIndexChildren,
 } from '../resolved-token-cursor';
 import { assertEditorJsonValue } from '../value-codec';
@@ -21,6 +19,8 @@ import {
   type JsonRecord,
   jsonEqual,
 } from './json';
+
+export const PROPERTY_SECTION_LENGTH = -2;
 
 export type JsonNode = JsonRecord &
   (
@@ -377,33 +377,6 @@ export const getPreparedDocumentNodeKey = (
   }
 
   return null;
-};
-
-/**
- * Resolve one prepared identity without materializing slice tokens.
- *
- * @internal
- */
-export const getPreparedDocumentRuntimePath = (
-  slice: PreparedTokenSlice,
-  nodeKey: NodeKey
-) => {
-  const prepared = DOCUMENT_SLICE_PREPARED_NODES.get(slice);
-
-  if (!prepared) return null;
-  const runtimeNodeKeys = DOCUMENT_SLICE_RUNTIME_NODE_KEYS.get(slice);
-  const runtimePosition = runtimeNodeKeys
-    ? [...runtimeNodeKeys].find(([, key]) => key === nodeKey)?.[0]
-    : undefined;
-  const position =
-    runtimePosition ?? preparedNodeKeyOffset(prepared.nodeKeys, nodeKey);
-
-  if (position === null) return null;
-
-  return (
-    new ResolvedTokenCursor(prepared.index).nodeStartingAt(position)?.path ??
-    null
-  );
 };
 
 /**

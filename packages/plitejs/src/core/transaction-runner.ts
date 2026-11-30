@@ -146,11 +146,12 @@ import {
   withInternalDocumentChangeStepFirstAt,
 } from './change/replay-step-order';
 import type { RootChange } from './change/root-change';
-import type {
-  JsonEditorValue,
-  JsonNode,
-  JsonToken,
-  OpenToken,
+import {
+  type JsonEditorValue,
+  type JsonNode,
+  type JsonToken,
+  type OpenToken,
+  PROPERTY_SECTION_LENGTH,
 } from './change/tokens';
 import { applyV4RegisterSteps } from './change/v4/apply';
 import { V4_REGISTER_SET } from './change/v4/types';
@@ -4256,7 +4257,7 @@ const reachOf = (change: RootChange, document: DocumentIndex): ChangeReach => {
     const length = change.sections[section];
     const inserted = change.sections[section + 1];
 
-    if (inserted === -2) {
+    if (inserted === PROPERTY_SECTION_LENGTH) {
       covered.push([
         position,
         document.nodeStartingAt(position)?.to ?? position + length,
@@ -4832,7 +4833,7 @@ export const assertChangeDoesNotMutateElementId = (
       const length = getDefined(rootChange.sections[i]);
       const inserted = getDefined(rootChange.sections[i + 1]);
 
-      if (inserted === -2 && length > 0) {
+      if (inserted === PROPERTY_SECTION_LENGTH && length > 0) {
         const mods = rootChange.data[i >> 1] as
           | ReadonlyArray<
               Readonly<{ key: string; type: string; value?: unknown }>
@@ -4873,7 +4874,7 @@ export const assertChangeDoesNotMutateElementId = (
       const length = getDefined(rootChange.sections[i]);
       const inserted = getDefined(rootChange.sections[i + 1]);
 
-      if (inserted === -2 && length > 0) {
+      if (inserted === PROPERTY_SECTION_LENGTH && length > 0) {
         const mods = rootChange.data[i >> 1] as
           | ReadonlyArray<
               Readonly<{ key: string; type: string; value?: unknown }>

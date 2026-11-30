@@ -665,10 +665,7 @@ const config = defineConfig({
       ],
       // The benchmark lanes the root package.json's bench:* scripts run under
       // BENCH_MEASURE=1, where a timing budget belongs.
-      excludeFiles: [
-        '**/*.benchmark.spec.*',
-        'packages/plitejs/test/document-change-relocation-scale.spec.ts',
-      ],
+      excludeFiles: ['**/*.benchmark.spec.*'],
       rules: {
         'plate/no-wall-clock-bound': 'error',
       },

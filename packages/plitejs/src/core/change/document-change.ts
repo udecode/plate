@@ -1,7 +1,6 @@
 import type { NamedRootKey, NodeKey } from '../../interfaces/editor';
 import { getDefined } from '../../internal/get-defined';
 import {
-  assertDocumentRootKey,
   assertNamedDocumentRootKey,
   readDocumentRootChildren,
   readNamedRootChildren,
@@ -15,7 +14,6 @@ import {
   hasValueRecords,
   invertRecordOps,
   NO_RECORD_OPS,
-  recordStoresEqual,
   type RecordOps,
   type RecordStore,
   recordOpsBetween,
@@ -57,9 +55,7 @@ import {
   collapseElementPropertyWrites,
   type KeptWrap,
   RootChange,
-  type RootChangeJson,
   type DocumentSetPropertyResolver,
-  type SectionData,
   type TrackMode,
   invertiblePropertyNode,
 } from './root-change';
@@ -68,6 +64,7 @@ import {
   type JsonEditorValue,
   type JsonNode,
   type JsonPoint,
+  PROPERTY_SECTION_LENGTH,
 } from './tokens';
 import type { PropertyModification } from './transform';
 import { applyV4RegisterSteps } from './v4/apply';
@@ -393,59 +390,6 @@ const setChildren = (
     setLazyRoot(target, 'children', children);
   } else {
     target.children = children;
-  }
-};
-
-export const readCanonicalChangeSetJson = (
-  value: unknown
-): RootChangeJson | null => {
-  if (
-    !isRecord(value) ||
-    typeof value.empty !== 'boolean' ||
-    !Number.isSafeInteger(value.length) ||
-    (value.length as number) < 0 ||
-    !Number.isSafeInteger(value.newLength) ||
-    (value.newLength as number) < 0 ||
-    !Array.isArray(value.sections) ||
-    !Array.isArray(value.data) ||
-    !hasFunctions(value, [
-      'apply',
-      'compose',
-      'invert',
-      'iterChangedRanges',
-      'mapPos',
-      'movedNode',
-      'toJSON',
-    ])
-  ) {
-    return null;
-  }
-
-  try {
-    assertEditorJsonValue(value.sections, 'RootChange sections');
-
-    const json = Reflect.apply(
-      value.toJSON as () => unknown,
-      value,
-      []
-    ) as RootChangeJson;
-    const decoded = RootChange.fromJSON(json);
-    const canonical = decoded.toJSON();
-
-    if (
-      !jsonEqual(json, canonical) ||
-      !jsonEqual(value.sections, decoded.sections) ||
-      value.data.length !== decoded.data.length ||
-      value.length !== decoded.length ||
-      value.newLength !== decoded.newLength ||
-      value.empty !== decoded.empty
-    ) {
-      return null;
-    }
-
-    return canonical;
-  } catch {
-    return null;
   }
 };
 
@@ -1632,7 +1576,7 @@ const writesOnlyElementProperties = (
     const inserted = getDefined(change.sections[at + 1]);
 
     if (inserted >= 0) return false;
-    if (inserted === -2) {
+    if (inserted === PROPERTY_SECTION_LENGTH) {
       index ??= document();
       if (invertiblePropertyNode(index, position, length)?.kind !== 'element') {
         return false;
@@ -1680,7 +1624,7 @@ export const documentChangePropertyOnlyWrites = (
       const inserted = getDefined(rootChange.sections[at + 1]);
 
       if (inserted >= 0) return null;
-      if (inserted === -2) {
+      if (inserted === PROPERTY_SECTION_LENGTH) {
         index ??= valueRootIndex(value, root);
         const node = invertiblePropertyNode(index, position, length);
 
@@ -1770,151 +1714,6 @@ export const bindDocumentChangeNodeKeys = (
   copyV4StepsMetadata(change, bound);
 
   return bound;
-};
-
-export type InternalRootChangeSection = Readonly<{
-  after: readonly JsonNode[];
-  before: readonly JsonNode[];
-  from: number;
-  /** The section's change, when the caller knows more than a diff reads. */
-  local?: RootChange;
-}>;
-
-export type InternalRootNodeChangeSection = Readonly<{
-  after: readonly JsonNode[];
-  before: readonly JsonNode[];
-  /** Top-level child index in the current root. */
-  from: number;
-}>;
-
-/**
- * Build one sparse root change without exposing the compact root
- * algebra to sibling packages.
- *
- * @internal
- */
-export const createInternalRootChangeFromSections = (
-  root: string,
-  sourceLength: number,
-  sections: readonly InternalRootChangeSection[],
-  isSetValued: DocumentSetPropertyResolver
-) => {
-  assertDocumentRootKey(root);
-
-  const compactSections: number[] = [];
-  const data: SectionData[] = [];
-  const changedSections: number[] = [];
-  let position = 0;
-
-  const append = (length: number, inserted: number, value: SectionData) => {
-    if (length === 0 && inserted === -1) return;
-
-    const last = compactSections.length - 1;
-
-    if (inserted === -1 && last >= 1 && compactSections[last] === -1) {
-      compactSections[last - 1] = (compactSections[last - 1] ?? 0) + length;
-
-      return;
-    }
-
-    compactSections.push(length, inserted);
-    data.push(value);
-  };
-
-  sections.forEach((section, index) => {
-    if (
-      !Number.isSafeInteger(section.from) ||
-      section.from < position ||
-      section.from > sourceLength
-    ) {
-      throw new Error('Invalid internal root change section offset.');
-    }
-
-    const local =
-      section.local ??
-      RootChange.betweenChangedBlocks(
-        DocumentIndex.fromValue(section.before),
-        DocumentIndex.fromValue(section.after),
-        {
-          isSetValued,
-          root: root === 'main' ? null : root,
-        }
-      );
-
-    if (local.empty) return;
-
-    append(section.from - position, -1, null);
-
-    let sectionIndex = 0;
-    let dataIndex = 0;
-
-    while (sectionIndex < local.sections.length) {
-      append(
-        local.sections[sectionIndex] ?? 0,
-        local.sections[sectionIndex + 1] ?? -1,
-        local.data[dataIndex] ?? null
-      );
-      sectionIndex += 2;
-      dataIndex += 1;
-    }
-
-    position = section.from + local.length;
-    changedSections.push(index);
-  });
-
-  append(sourceLength - position, -1, null);
-
-  const rootChange = RootChange.fromSections(compactSections, data);
-
-  return Object.freeze({
-    change: createInternalDocumentChange(
-      rootChange.empty ? new Map() : new Map([[root, rootChange]])
-    ),
-    changedSections: Object.freeze(changedSections),
-  });
-};
-
-/**
- * Build one sparse root change from top-level node sections.
- *
- * @internal
- */
-export const createInternalRootChangeFromNodeSections = (
-  root: string,
-  source: readonly JsonNode[],
-  sections: readonly InternalRootNodeChangeSection[],
-  isSetValued: DocumentSetPropertyResolver = () => false
-) => {
-  const document = DocumentIndex.fromValue(source);
-  let childPosition = 0;
-
-  const tokenSections = sections.map((section) => {
-    if (
-      !Number.isSafeInteger(section.from) ||
-      section.from < childPosition ||
-      section.from + section.before.length > source.length ||
-      !jsonEqual(
-        source.slice(section.from, section.from + section.before.length),
-        section.before
-      )
-    ) {
-      throw new Error('Invalid internal root node change section.');
-    }
-    childPosition = section.from + section.before.length;
-
-    return Object.freeze({
-      after: section.after,
-      before: section.before,
-      from: document.childPosition([], section.from),
-    });
-  });
-
-  return createInternalRootChangeFromSections(
-    root,
-    document.length,
-    tokenSections,
-    isSetValued
-  );
 };
 
 const touchedRootsOf = (change: DocumentChange) =>
@@ -2676,10 +2475,7 @@ export const documentChangeBetween = (
   options: Readonly<{
     emptySetsAsValues?: boolean;
     isSetValued?: DocumentSetPropertyResolver;
-    reconcileRoot?: (
-      beforeDocument: DocumentIndex,
-      afterDocument: DocumentIndex
-    ) => RootChange;
+    preserveElementIds?: boolean;
   }>
 ) => {
   const roots = new Set([
@@ -2695,12 +2491,14 @@ export const documentChangeBetween = (
   for (const root of roots) {
     const beforeDocument = valueRootIndex(before, root);
     const afterDocument = valueRootIndex(after, root);
-    const change = options.reconcileRoot
-      ? options.reconcileRoot(beforeDocument, afterDocument)
-      : RootChange.betweenChangedBlocks(beforeDocument, afterDocument, {
-          ...options,
-          root: root === 'main' ? null : root,
-        });
+    const change = RootChange.betweenChangedBlocks(
+      beforeDocument,
+      afterDocument,
+      {
+        ...options,
+        root: root === 'main' ? null : root,
+      }
+    );
 
     if (!change.empty) {
       changes.set(root, change);
@@ -3847,10 +3645,8 @@ const rebindChangeNodeKeys = (
   target: DocumentChange,
   source: DocumentChange
 ): DocumentChange => {
-  const elementKeys: Parameters<RootChange['collectInsertedNodeKeys']>[0] =
-    new Map();
-  const textKeysByParent: Parameters<RootChange['collectInsertedNodeKeys']>[1] =
-    new Map();
+  const elementKeys = new Map<string, NodeKey>();
+  const textKeysByParent = new Map<string, NodeKey[]>();
 
   for (const [, rootChange] of getInternalDocumentChangeEntries(source)) {
     rootChange.collectInsertedNodeKeys(elementKeys, textKeysByParent);
@@ -4337,62 +4133,6 @@ export const applyDocumentChangeWithIndexes = <T extends JsonEditorValue>(
   if (nextValue.roots) Object.freeze(nextValue.roots);
 
   return Object.freeze(nextValue);
-};
-
-/**
- * `RootChange.aligned` for each root: the change from `before` to `after`
- * that keeps every letter and element token, or null when a root holds other
- * ones, a root comes or goes, or the records differ.
- *
- * @internal
- */
-export const alignedDocumentChange = (
-  before: JsonEditorValue,
-  after: JsonEditorValue
-) => {
-  const roots = new Set([
-    'main',
-    ...visitRootNames(before.roots),
-    ...visitRootNames(after.roots),
-  ]);
-  const changes = new Map<string, RootChange>();
-  const classifications = new Map<string, DocumentChangeRootClassification>();
-
-  if (!recordStoresEqual(getValueRecords(before), getValueRecords(after))) {
-    return null;
-  }
-  for (const root of roots) {
-    const from = valueRoot(before, root);
-    const to = valueRoot(after, root);
-
-    if (from === to) continue;
-    if (
-      root !== 'main' &&
-      Object.hasOwn(before.roots ?? {}, root) !==
-        Object.hasOwn(after.roots ?? {}, root)
-    ) {
-      return null;
-    }
-
-    const beforeDocument = valueRootIndex(before, root);
-    const afterDocument = valueRootIndex(after, root);
-    const change = RootChange.aligned(beforeDocument, afterDocument);
-
-    if (!change) return null;
-    if (!change.empty) {
-      changes.set(root, change);
-      classifications.set(
-        root,
-        classifyRootChange(change, beforeDocument, afterDocument)
-      );
-    }
-  }
-
-  const aligned = createInternalDocumentChange(changes, { classifications });
-
-  attachLazyV4Steps(aligned, before, after);
-
-  return aligned;
 };
 
 /**

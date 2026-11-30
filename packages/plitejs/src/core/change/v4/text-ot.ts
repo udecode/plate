@@ -1,5 +1,5 @@
 import { getDefined } from '../../../internal/get-defined';
-import { cloneJson, jsonEqual, type JsonRecord } from '../json';
+import { cloneJson, type JsonRecord } from '../json';
 import type { GridSchemaSpec } from './grid';
 import {
   applyPropDeltaToRecord,
@@ -1168,8 +1168,5 @@ export const isTextStep = (step: V4Step): step is V4TextStep =>
   step.op === 'insert_text' ||
   step.op === 'delete_text' ||
   step.op === 'format_text';
-
-export const sameV4Json = (left: unknown, right: unknown): boolean =>
-  jsonEqual(left, right);
 
 export { getDefined };

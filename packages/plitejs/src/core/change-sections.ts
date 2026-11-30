@@ -5,6 +5,7 @@ import {
   valueRootIndex,
 } from './change/document-change';
 import type { DocumentIndex } from './change/document-index';
+import { PROPERTY_SECTION_LENGTH } from './change/tokens';
 import type { PropertyModification } from './change/transform';
 import { MAIN_ROOT_KEY } from './public-root';
 
@@ -54,7 +55,7 @@ export const visitDocumentChangeSections = (
         continue;
       }
 
-      if (inserted === -2) {
+      if (inserted === PROPERTY_SECTION_LENGTH) {
         const stop = visit({
           fromA: posA,
           fromB: posB,

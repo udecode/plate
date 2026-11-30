@@ -95,7 +95,7 @@ export const clonePropertyModification = (
   });
 };
 
-export const subtractSetValues = (
+const subtractSetValues = (
   values: readonly unknown[],
   removed: readonly unknown[]
 ) =>
@@ -105,7 +105,7 @@ export const subtractSetValues = (
     )
   );
 
-export const transformEarlierPropertyModification = (
+const transformEarlierPropertyModification = (
   earlier: PropertyModification,
   later: PropertyModification
 ): PropertyModification | null => {

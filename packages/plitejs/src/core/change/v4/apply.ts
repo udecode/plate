@@ -4,7 +4,6 @@ import {
   canonicalRecordJson,
   getRecordSetVersion,
   getValueRecords,
-  hasValueRecords,
   readRecord,
   recordDrop,
   type RecordStore,
@@ -461,7 +460,6 @@ export type MutableV4State = {
   meta?: unknown;
   records: RecordStore;
   roots: Record<string, JsonNode[]>;
-  showRecords: boolean;
   sourceRecords: RecordStore;
 };
 
@@ -667,7 +665,6 @@ export const cloneMutableV4State = (state: MutableV4State): MutableV4State => {
     ...(Object.hasOwn(state, 'meta') ? { meta: state.meta } : {}),
     records: state.records,
     roots,
-    showRecords: state.showRecords,
     sourceRecords: state.sourceRecords,
   };
 };
@@ -700,7 +697,6 @@ export const createMutableV4State = (
     ...(Object.hasOwn(value, 'meta') ? { meta: value.meta } : {}),
     records: sourceRecords,
     roots,
-    showRecords: Object.hasOwn(value, 'records') || !hasValueRecords(value),
     sourceRecords,
   };
 };

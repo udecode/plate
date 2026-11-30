@@ -21,6 +21,7 @@ import {
   type JsonToken,
   openToken,
   PreparedTokenSlice,
+  PROPERTY_SECTION_LENGTH,
   textToken,
 } from './tokens';
 import type { PropertyModification } from './transform';
@@ -286,7 +287,8 @@ export class Correspondence {
   modificationsAt(position: number): readonly PropertyModification[] | null {
     const section = this.find(position, (each) => each.from + each.length);
 
-    return section?.inserted === -2 && section.from === position
+    return section?.inserted === PROPERTY_SECTION_LENGTH &&
+      section.from === position
       ? (section.data as readonly PropertyModification[])
       : null;
   }
@@ -788,7 +790,7 @@ export const touchesCarriedRuns = (input: CarriedProjectionInput) => {
     if (section.from < shape.end && end > shape.source) return true;
     if (line && section.from <= crossTo && end >= crossFrom) return true;
     if (deletesWhereStepInserts(section)) return true;
-    if (section.inserted === -2) {
+    if (section.inserted === PROPERTY_SECTION_LENGTH) {
       return holders.some(({ from }) => section.from <= from && from < end);
     }
 
@@ -1123,7 +1125,7 @@ const inLineOf = (
   for (const section of stepMap.sections) {
     if (section.inserted === -1) continue;
     if (
-      section.inserted === -2 ||
+      section.inserted === PROPERTY_SECTION_LENGTH ||
       section.from < line.contentFrom ||
       section.from + section.length > line.contentTo
     ) {
@@ -1678,7 +1680,7 @@ export const projectCarriedStep = (
     );
 
   for (const section of stepMap.sections) {
-    if (section.inserted !== -2) continue;
+    if (section.inserted !== PROPERTY_SECTION_LENGTH) continue;
     for (let at = section.from; at < section.from + section.length; at++) {
       if (copied(editMap.target(at))) {
         refuse('The step sets properties on a node the edit keeps.');
@@ -2520,7 +2522,13 @@ export const addMatched = (
       );
     }
     if (match.modifications) {
-      addSection(sections, data, 1, -2, match.modifications);
+      addSection(
+        sections,
+        data,
+        1,
+        PROPERTY_SECTION_LENGTH,
+        match.modifications
+      );
     } else addSection(sections, data, match.length, -1, null);
     source = match.source + match.length;
     at = match.target + match.length;

@@ -12,6 +12,7 @@ import {
   type JsonNode,
   openToken,
   PreparedTokenSlice,
+  PROPERTY_SECTION_LENGTH,
 } from './tokens';
 
 export type EnclosureShell = JsonRecord & { children?: never; text?: never };
@@ -171,7 +172,7 @@ const replacementsOf = (change: RootChange) => {
     const length = change.sections[index];
     const inserted = change.sections[index + 1];
 
-    if (inserted === -2) return null;
+    if (inserted === PROPERTY_SECTION_LENGTH) return null;
     if (inserted >= 0) {
       replacements.push({
         from: position,

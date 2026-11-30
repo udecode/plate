@@ -74,7 +74,6 @@ const typecheckedExternalTestFiles = {
   plitejs: [
     'test/authored-tree-recording-laws.spec.ts',
     'test/authored-tree-resolve-laws.spec.ts',
-    'test/document-change-relocation-scale.spec.ts',
     'test/history/history-soak-contract.spec.ts',
     'test/index.spec.ts',
   ],

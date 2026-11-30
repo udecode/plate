@@ -48,6 +48,7 @@ import {
   type V4StepOutcome,
 } from './text-ot';
 import {
+  assertV4Step,
   isEmptyPropDelta,
   type V4Place,
   type V4PropDelta,
@@ -1289,19 +1290,35 @@ const subtreeOverlapsElementIds = (
   return false;
 };
 
+const stepCreatedElementId = (
+  step: Extract<V4Step, { op: 'split_node' | 'wrap_inline' }>
+): string | null => {
+  if (step.op === 'split_node') {
+    return step.newId.length > 0 ? step.newId : null;
+  }
+
+  return typeof step.node.id === 'string' && step.node.id.length > 0
+    ? step.node.id
+    : null;
+};
+
 const stepsCreateCollidingElementId = (a: V4Step, b: V4Step): boolean => {
   if (!isElementCreatingStep(a) || !isElementCreatingStep(b)) return false;
 
-  if (a.op === 'split_node') {
-    if (a.newId.length === 0) return false;
-    if (b.op === 'split_node') return a.newId === b.newId;
+  if (a.op !== 'insert_node') {
+    const aId = stepCreatedElementId(a);
 
-    return subtreeContainsElementId(b.node, a.newId);
+    if (aId === null) return false;
+    if (b.op !== 'insert_node') return aId === stepCreatedElementId(b);
+
+    return subtreeContainsElementId(b.node, aId);
   }
-  if (b.op === 'split_node') {
-    if (b.newId.length === 0) return false;
+  if (b.op !== 'insert_node') {
+    const bId = stepCreatedElementId(b);
 
-    return subtreeContainsElementId(a.node, b.newId);
+    if (bId === null) return false;
+
+    return subtreeContainsElementId(a.node, bId);
   }
 
   const aRootId =
@@ -1748,9 +1765,6 @@ export const transformV4StepPair = (
       if (a.target !== b.target) {
         return { aPrime: [a], bOutcome: 'applied', bPrime: [b], ok: true };
       }
-      if (a.node.id === b.node.id) {
-        return { ok: false, reason: 'inline-wrap-crossing' };
-      }
 
       const aEnd = a.offset + a.length;
       const bEnd = b.offset + b.length;
@@ -2133,6 +2147,18 @@ export const transformV4StepPair = (
   return { aPrime: [a], bOutcome: 'applied', bPrime: [b], ok: true };
 };
 
+export type V4RebaseNoAfterResult =
+  | Readonly<{
+      aPrime: readonly V4Step[];
+      bOutcomes: readonly V4StepOutcome[];
+      bPrime: readonly V4Step[];
+      ok: true;
+    }>
+  | Readonly<{
+      ok: false;
+      reason: V4EscalationReason;
+    }>;
+
 export type V4RebaseResult =
   | Readonly<{
       aPrime: readonly V4Step[];
@@ -2145,6 +2171,57 @@ export type V4RebaseResult =
       ok: false;
       reason: V4EscalationReason;
     }>;
+
+const hasElementCreatingStepFrom = (
+  steps: readonly V4Step[],
+  startIndex: number
+): boolean => {
+  for (let i = startIndex; i < steps.length; i += 1) {
+    if (isElementCreatingStep(getDefined(steps[i]))) return true;
+  }
+
+  return false;
+};
+
+const assertCreatedIdsAvailable = (
+  idMap: ReadonlyMap<string, unknown>,
+  step: V4Step
+): void => {
+  assertV4Step(step);
+  if (step.op === 'insert_node') {
+    const ids = new Set<string>();
+
+    collectSubtreeIdsInto(step.node, ids);
+    for (const id of ids) {
+      if (idMap.has(id)) {
+        throw new Error(
+          `Cannot insert v4 node with existing live element id "${id}".`
+        );
+      }
+    }
+    return;
+  }
+  if (step.op === 'split_node') {
+    if (step.newId.length > 0 && idMap.has(step.newId)) {
+      throw new Error(
+        `Cannot split v4 node with existing live id "${step.newId}".`
+      );
+    }
+    return;
+  }
+  if (step.op === 'wrap_inline') {
+    const wrapperId =
+      typeof step.node.id === 'string' && step.node.id.length > 0
+        ? step.node.id
+        : null;
+
+    if (wrapperId !== null && idMap.has(wrapperId)) {
+      throw new Error(
+        `Cannot wrap_inline with existing live element id "${wrapperId}".`
+      );
+    }
+  }
+};
 
 const transformStateStepArrays = (
   state: MutableV4State,
@@ -2173,6 +2250,11 @@ const transformStateStepArrays = (
   for (let bi = 0; bi < bSteps.length; bi += 1) {
     const bStep = getDefined(bSteps[bi]);
     const isLastB = bi === bSteps.length - 1;
+
+    if (isLastB) {
+      assertCreatedIdsAvailable(state.idMap, bStep);
+    }
+
     const colState = isLastB ? state : cloneMutableV4State(state);
     const colDoc = docViewFromMutableState(colState);
     let curB: readonly V4Step[] = [bStep];
@@ -2180,13 +2262,25 @@ const transformStateStepArrays = (
 
     for (let ai = 0; ai < curA.length; ai += 1) {
       const aStep = getDefined(curA[ai]);
+      const isLastA = ai === curA.length - 1;
 
       if (curB.length === 0) {
+        if (hasElementCreatingStepFrom(curA, ai)) {
+          if (isLastA) {
+            assertCreatedIdsAvailable(colState.idMap, aStep);
+          } else {
+            applyV4StepToState(colState, aStep);
+          }
+        } else {
+          assertV4Step(aStep);
+        }
         nextA.push(aStep);
         continue;
       }
 
-      const isLastA = ai === curA.length - 1;
+      if (isLastA) {
+        assertCreatedIdsAvailable(colState.idMap, aStep);
+      }
 
       if (curB.length === 1) {
         const pairRes = transformV4StepPair(
@@ -2215,7 +2309,10 @@ const transformStateStepArrays = (
         curB = nested.bPrime;
       }
 
-      if (!isLastA && curB.length > 0) {
+      if (
+        !isLastA &&
+        (curB.length > 0 || hasElementCreatingStepFrom(curA, ai + 1))
+      ) {
         applyV4StepToState(colState, aStep);
       }
     }
@@ -2447,6 +2544,7 @@ const tryScopeBaseForV4Rebase = (
   if (!lookup) return null;
 
   const referencedIds = new Set<string>();
+  const allCreatedIds = new Set<string>();
   const rootTargets = new Map<string, number[]>();
 
   const scanSteps = (steps: readonly V4Step[]) => {
@@ -2456,6 +2554,7 @@ const tryScopeBaseForV4Rebase = (
       if (step.op === 'create_root' || step.op === 'delete_root') return false;
       if (step.op === 'insert_node') {
         collectSubtreeIdsInto(step.node, createdIds);
+        collectSubtreeIdsInto(step.node, allCreatedIds);
         if ('root' in step.to) {
           let list = rootTargets.get(step.to.root);
 
@@ -2471,12 +2570,20 @@ const tryScopeBaseForV4Rebase = (
       }
       if (step.op === 'split_node') {
         if (!createdIds.has(step.id)) referencedIds.add(step.id);
-        if (step.newId.length > 0) createdIds.add(step.newId);
+        if (step.newId.length > 0) {
+          createdIds.add(step.newId);
+          allCreatedIds.add(step.newId);
+        }
         continue;
       }
       if (step.op === 'wrap_inline') {
         if (!createdIds.has(step.target)) referencedIds.add(step.target);
-        collectSubtreeIdsInto(step.node, createdIds);
+        const wrapperId = stepCreatedElementId(step);
+
+        if (wrapperId !== null) {
+          createdIds.add(wrapperId);
+          allCreatedIds.add(wrapperId);
+        }
         continue;
       }
       if (step.op === 'move_node') {
@@ -2510,6 +2617,18 @@ const tryScopeBaseForV4Rebase = (
     const loc = lookup(id);
 
     if (!loc || loc.path.length === 0) return null;
+    let set = touchedIndicesByRoot.get(loc.root);
+
+    if (!set) {
+      set = new Set<number>();
+      touchedIndicesByRoot.set(loc.root, set);
+    }
+    set.add(getDefined(loc.path[0]));
+  }
+  for (const id of allCreatedIds) {
+    const loc = lookup(id);
+
+    if (!loc || loc.path.length === 0) continue;
     let set = touchedIndicesByRoot.get(loc.root);
 
     if (!set) {
@@ -2896,27 +3015,85 @@ const canUseDocFreeFastPath = (
  *
  * @internal
  */
-export const rebaseV4Changes = (
+const validateSingleSideSteps = (
+  base: JsonEditorValue,
+  steps: readonly V4Step[]
+): void => {
+  let hasCreate = false;
+
+  for (const step of steps) {
+    assertV4Step(step);
+    if (isElementCreatingStep(step)) hasCreate = true;
+  }
+  if (!hasCreate) return;
+  const scoped = tryScopeBaseForV4Rebase(base, steps, []);
+
+  applyV4Steps(
+    scoped ? scoped.scopedBase : base,
+    scoped ? scoped.aSteps : steps
+  );
+};
+
+export function rebaseV4Changes(
+  base: JsonEditorValue,
+  aSteps: readonly V4Step[],
+  bSteps: readonly V4Step[],
+  options: V4RebaseOptions & Readonly<{ computeAfter: false }>
+): V4RebaseNoAfterResult;
+export function rebaseV4Changes(
+  base: JsonEditorValue,
+  aSteps: readonly V4Step[],
+  bSteps: readonly V4Step[],
+  options?: Omit<V4RebaseOptions, 'computeAfter'> &
+    Readonly<{ computeAfter?: true }>
+): V4RebaseResult;
+export function rebaseV4Changes(
   base: JsonEditorValue,
   aSteps: readonly V4Step[],
   bSteps: readonly V4Step[],
   options?: V4RebaseOptions
-): V4RebaseResult => {
+): V4RebaseNoAfterResult | V4RebaseResult;
+export function rebaseV4Changes(
+  base: JsonEditorValue,
+  aSteps: readonly V4Step[],
+  bSteps: readonly V4Step[],
+  options?: V4RebaseOptions
+): V4RebaseNoAfterResult | V4RebaseResult {
   const skipAfter = options?.computeAfter === false;
 
   if (aSteps.length === 0) {
+    if (skipAfter) {
+      validateSingleSideSteps(base, bSteps);
+      return {
+        aPrime: [],
+        bOutcomes: bSteps.map(() => 'applied' as const),
+        bPrime: bSteps,
+        ok: true,
+      };
+    }
+
     return {
       aPrime: [],
-      after: skipAfter ? base : applyV4Steps(base, bSteps),
+      after: applyV4Steps(base, bSteps),
       bOutcomes: bSteps.map(() => 'applied' as const),
       bPrime: bSteps,
       ok: true,
     };
   }
   if (bSteps.length === 0) {
+    if (skipAfter) {
+      validateSingleSideSteps(base, aSteps);
+      return {
+        aPrime: aSteps,
+        bOutcomes: [],
+        bPrime: [],
+        ok: true,
+      };
+    }
+
     return {
       aPrime: aSteps,
-      after: skipAfter ? base : applyV4Steps(base, aSteps),
+      after: applyV4Steps(base, aSteps),
       bOutcomes: [],
       bPrime: [],
       ok: true,
@@ -2929,12 +3106,14 @@ export const rebaseV4Changes = (
     !options?.keepEqualEdits &&
     canUseDocFreeFastPath(base, aSteps, bSteps)
   ) {
+    for (const step of aSteps) assertV4Step(step);
+    for (const step of bSteps) assertV4Step(step);
+
     const docFree = rebaseDocFreeV4Steps(aSteps, bSteps, options);
 
     if (docFree) {
       return {
         aPrime: docFree.aPrime,
-        after: base,
         bOutcomes: docFree.bOutcomes,
         bPrime: docFree.bPrime,
         ok: true,
@@ -3025,6 +3204,15 @@ export const rebaseV4Changes = (
     }
   }
 
+  if (skipAfter) {
+    return {
+      aPrime: finalA,
+      bOutcomes,
+      bPrime: finalB,
+      ok: true,
+    };
+  }
+
   return {
     aPrime: finalA,
     after: workAfter,
@@ -3032,7 +3220,7 @@ export const rebaseV4Changes = (
     bPrime: finalB,
     ok: true,
   };
-};
+}
 
 export {
   hasV4ReplayCandidateSteps,

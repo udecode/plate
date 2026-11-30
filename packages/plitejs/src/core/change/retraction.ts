@@ -8,6 +8,7 @@ import {
   type JsonNode,
   type JsonToken,
   PreparedTokenSlice,
+  PROPERTY_SECTION_LENGTH,
   tokensEqual,
 } from './tokens';
 import type { PropertyModification } from './transform';
@@ -64,7 +65,7 @@ export const retractionOf = (
   for (let index = 0; index < change.sections.length; index += 2) {
     const length = getDefined(change.sections[index]);
 
-    if (change.sections[index + 1] === -2) {
+    if (change.sections[index + 1] === PROPERTY_SECTION_LENGTH) {
       modified.set(
         from,
         change.data[index / 2] as readonly PropertyModification[]

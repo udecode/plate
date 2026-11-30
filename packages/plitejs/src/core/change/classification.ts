@@ -7,7 +7,13 @@ import type {
 import type { DocumentIndex, IndexedNodeRange } from './document-index';
 import { jsonEqual } from './json';
 import type { RootChange } from './root-change';
-import { isTextNode, type JsonNode, nodeProps, pathKey } from './tokens';
+import {
+  isTextNode,
+  type JsonNode,
+  nodeProps,
+  pathKey,
+  PROPERTY_SECTION_LENGTH,
+} from './tokens';
 
 export type DocumentChangeRootClassification = Readonly<{
   paths: ReadonlyArray<readonly number[]>;
@@ -26,7 +32,7 @@ export type DocumentChangeRuntimeCandidate = Readonly<{
   path: readonly number[];
 }>;
 
-export const classifyDocumentRange = (
+const classifyDocumentRange = (
   document: DocumentIndex,
   from: number,
   to: number
@@ -165,7 +171,7 @@ export const classifyRootChangeWithRuntimeCandidates = (
       );
     }
 
-    if (inserted === -2) {
+    if (inserted === PROPERTY_SECTION_LENGTH) {
       properties = true;
       continue;
     }
@@ -241,7 +247,7 @@ export const classifyDocumentChangeRoot = (
 ): DocumentChangeRootClassification =>
   classifyRootChange(change, before, after);
 
-export const getDocumentRangePaths = (
+const getDocumentRangePaths = (
   document: DocumentIndex,
   from: number,
   to: number
@@ -261,7 +267,7 @@ export const getDocumentRangePaths = (
   return Object.freeze([...paths.values()]);
 };
 
-export const getTopLevelRange = (
+const getTopLevelRange = (
   paths: ReadonlyArray<readonly number[]>
 ): TopLevelRuntimeRange | null => {
   const indices = paths.flatMap((path) =>

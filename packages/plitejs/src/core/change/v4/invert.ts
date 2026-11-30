@@ -552,7 +552,6 @@ const invertV4StepsSparsely = (
     idMap: new Map(),
     records: baseRecords,
     roots: {},
-    showRecords: false,
     sourceRecords: baseRecords,
   };
   const loadedTopBlocks = new Set<string>();

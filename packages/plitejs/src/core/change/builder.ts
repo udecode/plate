@@ -86,6 +86,7 @@ import {
   type JsonEditorValue,
   type JsonNode,
   type JsonPoint,
+  PROPERTY_SECTION_LENGTH,
 } from './tokens';
 import { applyV4Steps } from './v4/apply';
 import {
@@ -293,7 +294,7 @@ const documentChangeFillsOnlyMissingElementIds = (
         pos += length;
         continue;
       }
-      if (inserted !== -2) return false;
+      if (inserted !== PROPERTY_SECTION_LENGTH) return false;
 
       const mods = rootChange.data[i >> 1] as
         | ReadonlyArray<Readonly<{ key: string }>>
@@ -319,7 +320,7 @@ const documentChangeFillsOnlyMissingElementIds = (
 
 const rootChangeWritesElementId = (change: RootChange) => {
   for (let i = 0; i < change.sections.length; i += 2) {
-    if (change.sections[i + 1] !== -2) continue;
+    if (change.sections[i + 1] !== PROPERTY_SECTION_LENGTH) continue;
     const mods = change.data[i >> 1] as
       | ReadonlyArray<Readonly<{ key: string }>>
       | undefined;

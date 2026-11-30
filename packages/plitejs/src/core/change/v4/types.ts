@@ -545,6 +545,16 @@ export const assertV4Step = (step: unknown): V4Step => {
       );
       assertNonEmptyId(step.id, 'id');
       assertV4PropDeltaFields(step);
+      const delta = step as V4PropDelta;
+
+      if (
+        (delta.set && Object.hasOwn(delta.set, 'id')) ||
+        (delta.add && Object.hasOwn(delta.add, 'id')) ||
+        (delta.remove && Object.hasOwn(delta.remove, 'id')) ||
+        delta.unset?.includes('id')
+      ) {
+        throw new Error('Element property "id" cannot be changed.');
+      }
       return step as V4Step;
     }
     case 'wrap_inline': {

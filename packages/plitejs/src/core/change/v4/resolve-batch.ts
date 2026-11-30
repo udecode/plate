@@ -25,7 +25,7 @@ import {
 } from './apply';
 import { extractV4Between, propDeltaBetween } from './extract';
 import { getValueIdLookup } from './lower';
-import { rebaseV4Changes } from './rebase';
+import { rebaseV4Changes, type V4RebaseNoAfterResult } from './rebase';
 import {
   applyPropDeltaToRecord,
   isEmptyPropDelta,
@@ -4516,9 +4516,7 @@ export const rebaseV4ForReplay = (
     bSteps.every(isFilterableReplayStep)
   ) {
     const scoped = scopedValueForSteps(base, aSteps, bSteps, touchedRoots);
-    const rebased = rebaseV4Changes(scoped, aSteps, bSteps, {
-      computeAfter: false,
-    });
+    const rebased = rebaseV4Changes(scoped, aSteps, bSteps);
 
     if (rebased.ok) {
       if (rebased.bPrime.length === 0) return { kind: 'drop-all' };
@@ -5800,7 +5798,7 @@ export const resolveV4HistoryStepsInternal = (
     editRegSteps;
 
   if (editRegSteps.length > 0 || stepRegSteps.length > 0) {
-    let regRebase: ReturnType<typeof rebaseV4Changes>;
+    let regRebase: V4RebaseNoAfterResult;
 
     try {
       regRebase = rebaseV4Changes(base, editRegSteps, stepRegSteps, {
@@ -5875,7 +5873,7 @@ export const resolveV4HistoryStepsInternal = (
       nextEditDoc = relocated.editDoc;
       nextStepDoc = relocated.stepDoc;
     } else {
-      let docRebase: ReturnType<typeof rebaseV4Changes>;
+      let docRebase: V4RebaseNoAfterResult;
 
       try {
         docRebase = rebaseV4Changes(base, filteredEditDoc, effectiveStepDoc, {
