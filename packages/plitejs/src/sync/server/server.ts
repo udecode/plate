@@ -51,6 +51,7 @@ import { isPlainObject, readRoomEventFrame } from '../wire/json';
 import {
   encodePresenceServerFrame,
   parsePresenceClientFrame,
+  readPresencePeerState,
   SYNC_PRESENCE_PREFIX,
   type SyncPresencePeerState,
 } from '../wire/presence';
@@ -2221,13 +2222,26 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     return computed;
   };
 
+  const maskProjectedPresence = (
+    state: SyncPresencePeerState
+  ): SyncPresencePeerState => ({
+    actor: state.actor,
+    peer: state.peer,
+    selection: null,
+    version: state.version,
+  });
+
   const presenceForRecipient = (
     state: SyncPresencePeerState,
     recipient: Peer
   ): SyncPresencePeerState =>
-    isProjectedGrant(recipient.grant) ? { ...state, selection: null } : state;
+    isProjectedGrant(recipient.grant) ? maskProjectedPresence(state) : state;
 
-  const deliverPresenceState = (slot: Slot, target: Peer) => {
+  const deliverPresenceState = (
+    slot: Slot,
+    target: Peer,
+    forceEmpty = false
+  ) => {
     const now = Date.now();
     const activePeers: SyncPresencePeerState[] = [];
 
@@ -2236,7 +2250,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         activePeers.push(presenceForRecipient(other.presence, target));
       }
     }
-    if (activePeers.length > 0 && live(target, now)) {
+    if ((activePeers.length > 0 || forceEmpty) && live(target, now)) {
       target.sendRaw(
         encodePresenceServerFrame({
           peers: activePeers,
@@ -2259,8 +2273,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       if (other === sender || !live(other, now)) continue;
       if (isProjectedGrant(other.grant)) {
         maskedRaw ??= encodePresenceServerFrame({
-          ...state,
-          selection: null,
+          ...maskProjectedPresence(state),
           type: 'presence',
         });
         other.sendRaw(maskedRaw);
@@ -2353,8 +2366,12 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     peer.grant = nextGrant;
     peer.lastProjected = projected.document;
     peer.sentThrough = activeRoom.head;
-    if (!wasProjected && peer.presence && peer.presence.selection !== null) {
-      peer.presence = { ...peer.presence, selection: null };
+    if (
+      !wasProjected &&
+      peer.presence &&
+      (peer.presence.selection !== null || peer.presence.meta !== undefined)
+    ) {
+      peer.presence = maskProjectedPresence(peer.presence);
       broadcastPresenceState(slot, peer, peer.presence);
     }
     peer.emitSnapshot();
@@ -2373,7 +2390,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       version: activeRoom.head,
     });
     if (!wasProjected && live(peer, Date.now())) {
-      deliverPresenceState(slot, peer);
+      deliverPresenceState(slot, peer, true);
     }
   };
 
@@ -2699,7 +2716,18 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       id: peerId,
       lastProjected: null,
       open: restored?.kind !== 'closed',
-      presence: keptJoined && restoredGrant ? keptJoined.presence : null,
+      presence: (() => {
+        if (!keptJoined || !restoredGrant || keptJoined.presence === null) {
+          return null;
+        }
+        const sanitized = readPresencePeerState(keptJoined.presence);
+
+        if (!sanitized) return null;
+
+        return isProjectedGrant(restoredGrant)
+          ? maskProjectedPresence(sanitized)
+          : sanitized;
+      })(),
       rejoining: false,
       sendRaw: (data) => {
         if (!peer.open) return;
@@ -3152,10 +3180,14 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
 
           if (!frame) return Promise.resolve();
 
+          const projectedSender = isProjectedGrant(peer.grant);
           const nextPresence: SyncPresencePeerState = {
             actor: peer.grant.actor,
+            ...(!projectedSender && frame.meta !== undefined
+              ? { meta: frame.meta }
+              : {}),
             peer: peer.id,
-            selection: isProjectedGrant(peer.grant) ? null : frame.selection,
+            selection: projectedSender ? null : frame.selection,
             version: frame.version,
           };
 

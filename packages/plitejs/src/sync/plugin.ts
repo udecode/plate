@@ -1,7 +1,9 @@
 import {
+  isAuthoredPreview,
   resolveAuthoredAuthor,
   type SyncAccess,
 } from '../core/authored-runtime';
+import { isDocumentView } from '../core/document-view-read';
 import { getEditorRuntimeOwner } from '../core/editor-runtime';
 import { notifyObservers } from '../core/lifecycle-error';
 import { definePlugin } from '../core/plugin';
@@ -36,6 +38,7 @@ import {
   type SyncKeptResult,
 } from './client/recovery';
 import type { SyncStop } from './client/writer';
+import { readPresenceMeta, type SyncPresenceMeta } from './wire/presence';
 import type { SyncDocumentSnapshot, SyncRoomEvent } from './wire/protocol';
 import type { SyncTransport } from './wire/transport';
 
@@ -115,6 +118,13 @@ export type SyncApi = Readonly<{
   restart: () => void;
   /** Switches this sync client offline (`false`) or online (`true`). */
   setOnline: (online: boolean) => void;
+  /**
+   * Advertises bounded ephemeral JSON metadata (`<= 256 B`) with this peer's
+   * presence, or clears it with `null`. Throws `TypeError` on invalid or
+   * oversized payloads and refuses read-only document, preview, or propose-only
+   * views.
+   */
+  setPresenceMeta: (meta: SyncPresenceMeta | null) => void;
   /** Returns the current connection and outbox status snapshot. */
   status: () => SyncStatus;
   /**
@@ -148,6 +158,7 @@ export type SyncController = Readonly<{
   resetOutbox: (view: AnyEditor) => Promise<void>;
   restart: (view: AnyEditor) => void;
   setOnline: (online: boolean, view: AnyEditor) => void;
+  setPresenceMeta: (meta: SyncPresenceMeta | null, view: AnyEditor) => void;
   status: () => SyncStatus;
   subscribeEvent: (listener: (event: SyncRoomEvent) => void) => () => void;
   subscribeKept: (listener: () => void) => () => void;
@@ -239,6 +250,19 @@ const assertCanMutateSync = (view: AnyEditor, operation: string): void => {
   }
 };
 
+const assertCanPublishPresenceMeta = (
+  view: AnyEditor,
+  operation: string
+): void => {
+  if (
+    isDocumentView(view) ||
+    isAuthoredPreview(view) ||
+    isProposeOnlyView(view)
+  ) {
+    refuseWritePolicy(operation);
+  }
+};
+
 type AdmissionBlock = 'opening' | 'read' | 'stopped' | null;
 
 const admissionBlockOf = (
@@ -311,6 +335,7 @@ export const sync = (options: SyncPluginOptions) => {
 
       let client: SyncClient | null = null;
       let desiredOnline: boolean | null = null;
+      let desiredPresenceMeta: SyncPresenceMeta | undefined;
       let cachedStatus: SyncStatus = INITIAL_STATUS;
       let cachedKept: readonly SyncKeptItem[] = EMPTY_KEPT;
       let opening = true;
@@ -461,6 +486,22 @@ export const sync = (options: SyncPluginOptions) => {
           }
           client.setOnline(online);
           syncSnapshots();
+        },
+        setPresenceMeta: (meta, view) => {
+          assertCanPublishPresenceMeta(view, 'sync.setPresenceMeta');
+          if (meta === null) {
+            desiredPresenceMeta = undefined;
+          } else {
+            const parsed = readPresenceMeta(meta);
+
+            if (!parsed) {
+              throw new TypeError(
+                'Invalid or oversized sync presence metadata (max 256 bytes).'
+              );
+            }
+            desiredPresenceMeta = parsed;
+          }
+          client?.setPresenceMeta(desiredPresenceMeta ?? null);
         },
         status: () => cachedStatus,
         subscribeEvent: (listener) => {
@@ -622,6 +663,7 @@ export const sync = (options: SyncPluginOptions) => {
                   ? {}
                   : { initial: options.initial }),
                 initialOnline: () => desiredOnline ?? true,
+                initialPresenceMeta: () => desiredPresenceMeta,
                 isCancelled: () => released || attemptId !== openAttempt,
                 locks,
                 onReady: () => {
@@ -777,6 +819,8 @@ export const sync = (options: SyncPluginOptions) => {
       restart: () => requireController(editor).restart(editor),
       setOnline: (online) =>
         requireController(editor).setOnline(online, editor),
+      setPresenceMeta: (meta) =>
+        requireController(editor).setPresenceMeta(meta, editor),
       status: () => requireController(editor).status(),
       subscribeEvent: (listener) =>
         requireController(editor).subscribeEvent(listener),

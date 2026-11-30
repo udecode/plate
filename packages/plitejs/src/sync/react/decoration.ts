@@ -1,9 +1,11 @@
+import { isAuthoredPreview } from '../../core/authored-runtime';
 import { isDocumentView } from '../../core/document-view-read';
 import type { AnyEditor, NodeKey } from '../../interfaces/editor';
 import type { Node, NodeEntry } from '../../interfaces/node';
 import { PathApi, type Path } from '../../interfaces/path';
-import { RangeApi } from '../../interfaces/range';
-import { TextApi } from '../../interfaces/text';
+import type { Point } from '../../interfaces/point';
+import { RangeApi, type Range } from '../../interfaces/range';
+import { TextApi, type Text } from '../../interfaces/text';
 import type {
   Decoration,
   DecorationRefresh,
@@ -16,6 +18,26 @@ type RemoteCursorDecorationContext = Readonly<{
   editor: AnyEditor;
 }>;
 
+type PaintCursor = Readonly<{
+  actor: string;
+  peer: string;
+  selection: Range;
+}>;
+
+type CursorPaintIndex = {
+  byTextNode: ReadonlyMap<Text, readonly Decoration[]>;
+  children: readonly Node[];
+  cursors: readonly SyncRemoteCursor[];
+  keysByPeer: ReadonlyMap<string, readonly NodeKey[]>;
+  paintCursors: readonly PaintCursor[];
+};
+
+const EMPTY_DECORATIONS: Decoration[] = [];
+const VIEW_INDEX_CACHE = new WeakMap<
+  AnyEditor,
+  Map<string | undefined, CursorPaintIndex>
+>();
+
 const hasSyncCursorApi = (
   api: unknown
 ): api is Pick<SyncApi, 'remoteCursors' | 'subscribeRemoteCursors'> =>
@@ -26,71 +48,245 @@ const hasSyncCursorApi = (
   'subscribeRemoteCursors' in api &&
   typeof (api as SyncApi).subscribeRemoteCursors === 'function';
 
-const getReaderSelection = (editor: AnyEditor, cursor: SyncRemoteCursor) => {
+const isSuppressedView = (editor: AnyEditor): boolean =>
+  isDocumentView(editor) || isAuthoredPreview(editor);
+
+const getReaderSelection = (
+  root: string | undefined,
+  cursor: SyncRemoteCursor
+): Range | null => {
   const { selection } = cursor;
-  const root = editor.read.view.root();
 
   return selection &&
     selection.anchor.root === root &&
-    selection.focus.root === root
+    selection.focus.root === root &&
+    !RangeApi.isCollapsed(selection)
     ? selection
     : null;
 };
 
-const nodeKeysCoveredByCursor = (
-  editor: AnyEditor,
-  cursor: SyncRemoteCursor
-): NodeKey[] => {
-  const selection = getReaderSelection(editor, cursor);
+const samePoint = (left: Point, right: Point): boolean =>
+  left.offset === right.offset &&
+  left.root === right.root &&
+  left.path.length === right.path.length &&
+  left.path.every((segment, index) => segment === right.path[index]);
 
-  if (!selection || RangeApi.isCollapsed(selection)) return [];
+const samePaintCursor = (left: PaintCursor, right: PaintCursor): boolean =>
+  left.peer === right.peer &&
+  left.actor === right.actor &&
+  samePoint(left.selection.anchor, right.selection.anchor) &&
+  samePoint(left.selection.focus, right.selection.focus);
 
-  const keys: NodeKey[] = [];
+const samePaintList = (
+  left: readonly PaintCursor[],
+  right: readonly PaintCursor[]
+): boolean =>
+  left.length === right.length &&
+  left.every((item, index) => {
+    const other = right[index];
 
-  try {
-    const [start, end] = RangeApi.edges(selection);
+    return other !== undefined && samePaintCursor(item, other);
+  });
 
-    if (PathApi.equals(start.path, end.path)) {
-      const key = editor.key(start.path);
+const collectPaintCursors = (
+  root: string | undefined,
+  cursors: readonly SyncRemoteCursor[]
+): PaintCursor[] => {
+  const result: PaintCursor[] = [];
 
-      if (key != null) keys.push(key);
+  for (const cursor of cursors) {
+    const selection = getReaderSelection(root, cursor);
 
-      return keys;
+    if (selection) {
+      result.push({ actor: cursor.actor, peer: cursor.peer, selection });
     }
-
-    const walk = (nodes: readonly Node[], prefix: Path) => {
-      for (let i = 0; i < nodes.length; i += 1) {
-        const node = nodes[i];
-        const path = [...prefix, i];
-
-        if (TextApi.isText(node)) {
-          if (
-            PathApi.compare(path, start.path) >= 0 &&
-            PathApi.compare(path, end.path) <= 0
-          ) {
-            const key = editor.key(path);
-
-            if (key != null) keys.push(key);
-          }
-        } else if ('children' in node && Array.isArray(node.children)) {
-          if (
-            PathApi.compare(path, start.path) < 0 &&
-            !PathApi.isAncestor(path, start.path)
-          ) {
-            continue;
-          }
-          if (PathApi.compare(path, end.path) > 0) break;
-          walk(node.children as readonly Node[], path);
-        }
-      }
-    };
-
-    walk(editor.read.children() as readonly Node[], []);
-  } catch {
-    return [];
   }
 
-  return keys;
+  return result;
+};
+
+const resolveTextAtPath = (
+  children: readonly Node[],
+  path: Path
+): Text | null => {
+  let list: readonly Node[] = children;
+  let current: Node | undefined;
+
+  for (let i = 0; i < path.length; i += 1) {
+    const index = path[i];
+
+    current = index === undefined ? undefined : list[index];
+    if (!current) return null;
+    if (i < path.length - 1) {
+      if (!('children' in current) || !Array.isArray(current.children)) {
+        return null;
+      }
+      list = current.children as readonly Node[];
+    }
+  }
+
+  return current && TextApi.isText(current) ? current : null;
+};
+
+const buildCursorPaintIndex = (
+  editor: AnyEditor,
+  root: string | undefined,
+  children: readonly Node[],
+  cursors: readonly SyncRemoteCursor[],
+  paintCursors: readonly PaintCursor[]
+): CursorPaintIndex => {
+  const byTextNode = new Map<Text, Decoration[]>();
+  const keysByPeer = new Map<string, NodeKey[]>();
+
+  const addLeafDecoration = (
+    cursor: PaintCursor,
+    leaf: Text,
+    path: Path,
+    peerKeys: NodeKey[]
+  ) => {
+    const leafRange: Range = {
+      anchor:
+        root === undefined ? { offset: 0, path } : { offset: 0, path, root },
+      focus:
+        root === undefined
+          ? { offset: leaf.text.length, path }
+          : { offset: leaf.text.length, path, root },
+    };
+    const clipped = RangeApi.intersection(cursor.selection, leafRange);
+
+    if (!clipped || RangeApi.isCollapsed(clipped)) return;
+
+    let list = byTextNode.get(leaf);
+
+    if (!list) {
+      list = [];
+      byTextNode.set(leaf, list);
+    }
+    list.push({
+      attributes: {
+        'data-remote-actor': cursor.actor,
+        'data-remote-peer': cursor.peer,
+        'data-remote-selection': '',
+      },
+      key: `${cursor.peer}:${path.join('.')}`,
+      range: clipped,
+    });
+
+    const key = editor.key(path);
+
+    if (key != null) peerKeys.push(key);
+  };
+
+  for (const cursor of paintCursors) {
+    const peerKeys: NodeKey[] = [];
+
+    try {
+      const [start, end] = RangeApi.edges(cursor.selection);
+
+      if (PathApi.equals(start.path, end.path)) {
+        const leaf = resolveTextAtPath(children, start.path);
+
+        if (leaf) {
+          addLeafDecoration(cursor, leaf, start.path, peerKeys);
+        }
+      } else {
+        const walk = (nodes: readonly Node[], prefix: Path) => {
+          for (let i = 0; i < nodes.length; i += 1) {
+            const node = nodes[i];
+            const path = [...prefix, i];
+
+            if (TextApi.isText(node)) {
+              if (
+                PathApi.compare(path, start.path) >= 0 &&
+                PathApi.compare(path, end.path) <= 0
+              ) {
+                addLeafDecoration(cursor, node, path, peerKeys);
+              }
+            } else if ('children' in node && Array.isArray(node.children)) {
+              if (
+                PathApi.compare(path, start.path) < 0 &&
+                !PathApi.isAncestor(path, start.path)
+              ) {
+                continue;
+              }
+              if (PathApi.compare(path, end.path) > 0) break;
+              walk(node.children as readonly Node[], path);
+            }
+          }
+        };
+
+        walk(children, []);
+      }
+    } catch {
+      // Ignore transient cursor ranges that no longer resolve against children.
+    }
+
+    keysByPeer.set(cursor.peer, peerKeys);
+  }
+
+  return {
+    byTextNode,
+    children,
+    cursors,
+    keysByPeer,
+    paintCursors,
+  };
+};
+
+const getCursorPaintIndex = (
+  editor: AnyEditor,
+  api: Pick<SyncApi, 'remoteCursors'>
+): CursorPaintIndex => {
+  const root = editor.read.view.root();
+  const children = editor.read.children() as readonly Node[];
+  const cursors = api.remoteCursors();
+
+  let byRoot = VIEW_INDEX_CACHE.get(editor);
+
+  if (!byRoot) {
+    byRoot = new Map();
+    VIEW_INDEX_CACHE.set(editor, byRoot);
+  }
+
+  const cached = byRoot.get(root);
+
+  if (cached && cached.children === children) {
+    if (cached.cursors === cursors) return cached;
+
+    const nextPaint = collectPaintCursors(root, cursors);
+
+    if (samePaintList(cached.paintCursors, nextPaint)) {
+      // Metadata-only cursor update: reuse existing node index with zero rebuild.
+      cached.cursors = cursors;
+
+      return cached;
+    }
+
+    const rebuilt = buildCursorPaintIndex(
+      editor,
+      root,
+      children,
+      cursors,
+      nextPaint
+    );
+
+    byRoot.set(root, rebuilt);
+
+    return rebuilt;
+  }
+
+  const nextPaint = collectPaintCursors(root, cursors);
+  const built = buildCursorPaintIndex(
+    editor,
+    root,
+    children,
+    cursors,
+    nextPaint
+  );
+
+  byRoot.set(root, built);
+
+  return built;
 };
 
 /**
@@ -106,39 +302,41 @@ export const remoteCursorDecoration = {
     }: RemoteCursorDecorationContext & {
       refresh: (input: DecorationRefresh) => void;
     }) => {
-      if (!hasSyncCursorApi(api)) return () => {};
+      if (!hasSyncCursorApi(api) || isSuppressedView(editor)) return () => {};
 
-      let previous = new Map<
-        string,
-        Readonly<{ cursor: SyncRemoteCursor; keys: readonly NodeKey[] }>
-      >(
-        api
-          .remoteCursors()
-          .map((cursor) => [
-            cursor.peer,
-            { cursor, keys: nodeKeysCoveredByCursor(editor, cursor) },
+      const snapshotMap = (index: CursorPaintIndex) =>
+        new Map<
+          string,
+          Readonly<{ keys: readonly NodeKey[]; paint: PaintCursor }>
+        >(
+          index.paintCursors.map((paint) => [
+            paint.peer,
+            {
+              keys: index.keysByPeer.get(paint.peer) ?? [],
+              paint,
+            },
           ])
-      );
+        );
+
+      let previous = snapshotMap(getCursorPaintIndex(editor, api));
 
       return api.subscribeRemoteCursors(() => {
-        const next = new Map<
-          string,
-          Readonly<{ cursor: SyncRemoteCursor; keys: readonly NodeKey[] }>
-        >(
-          api
-            .remoteCursors()
-            .map((cursor) => [
-              cursor.peer,
-              { cursor, keys: nodeKeysCoveredByCursor(editor, cursor) },
-            ])
-        );
+        if (isSuppressedView(editor)) return;
+
+        const next = snapshotMap(getCursorPaintIndex(editor, api));
         const dirtyKeys = new Set<NodeKey>();
 
         for (const peer of new Set([...previous.keys(), ...next.keys()])) {
           const before = previous.get(peer);
           const after = next.get(peer);
 
-          if (before?.cursor === after?.cursor) continue;
+          if (
+            before !== undefined &&
+            after !== undefined &&
+            samePaintCursor(before.paint, after.paint)
+          ) {
+            continue;
+          }
           if (before) {
             for (const key of before.keys) dirtyKeys.add(key);
           }
@@ -154,50 +352,22 @@ export const remoteCursorDecoration = {
     read: ({
       api,
       editor,
-      entry: [node, path],
+      entry: [node],
     }: RemoteCursorDecorationContext & {
       entry: NodeEntry;
     }): Decoration[] => {
       if (
         !TextApi.isText(node) ||
         !hasSyncCursorApi(api) ||
-        isDocumentView(editor)
+        isSuppressedView(editor)
       ) {
-        return [];
+        return EMPTY_DECORATIONS;
       }
 
-      const root = editor.read.view.root();
-      const leafRange = {
-        anchor:
-          root === undefined ? { offset: 0, path } : { offset: 0, path, root },
-        focus:
-          root === undefined
-            ? { offset: node.text.length, path }
-            : { offset: node.text.length, path, root },
-      };
-      const decorations: Decoration[] = [];
+      const index = getCursorPaintIndex(editor, api);
+      const decorations = index.byTextNode.get(node);
 
-      for (const cursor of api.remoteCursors()) {
-        const selection = getReaderSelection(editor, cursor);
-
-        if (!selection || RangeApi.isCollapsed(selection)) continue;
-
-        const clipped = RangeApi.intersection(selection, leafRange);
-
-        if (!clipped || RangeApi.isCollapsed(clipped)) continue;
-
-        decorations.push({
-          attributes: {
-            'data-remote-actor': cursor.actor,
-            'data-remote-peer': cursor.peer,
-            'data-remote-selection': '',
-          },
-          key: `${cursor.peer}:${path.join('.')}`,
-          range: clipped,
-        });
-      }
-
-      return decorations;
+      return decorations ? [...decorations] : EMPTY_DECORATIONS;
     },
   },
 } as const;

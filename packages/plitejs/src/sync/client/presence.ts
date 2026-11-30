@@ -20,11 +20,13 @@ import {
   MAIN_ROOT_KEY,
   readDocumentRootChildren,
 } from '../../internal/root-location';
-import type {
-  SyncPresencePeerState,
-  SyncPresenceServerFrame,
-  SyncWirePoint,
-  SyncWireSelection,
+import {
+  canonicalPresenceMeta,
+  type SyncPresenceMeta,
+  type SyncPresencePeerState,
+  type SyncPresenceServerFrame,
+  type SyncWirePoint,
+  type SyncWireSelection,
 } from '../wire/presence';
 
 const MAX_ENTRY_RING = 64;
@@ -32,6 +34,8 @@ const MAX_ENTRY_RING = 64;
 /** Remote collaborator presence projected onto the local editor's live document. */
 export type SyncRemoteCursor = Readonly<{
   actor: string;
+  /** Optional ephemeral metadata advertised by the peer (`<= 256 B`). */
+  meta?: SyncPresenceMeta;
   peer: string;
   selection: Range | null;
 }>;
@@ -394,7 +398,8 @@ const sameCursor = (
   left !== undefined &&
   left.peer === right.peer &&
   left.actor === right.actor &&
-  sameRange(left.selection, right.selection);
+  sameRange(left.selection, right.selection) &&
+  canonicalPresenceMeta(left.meta) === canonicalPresenceMeta(right.meta);
 
 /**
  * Tracks ephemeral remote collaborator presence, projecting each remote
@@ -453,8 +458,15 @@ export const createPresenceTracker = () => {
     unsentChanges: readonly DocumentChange[],
     unsentBase?: JsonEditorValue
   ): SyncRemoteCursor => {
+    const metaField = raw.meta === undefined ? {} : { meta: raw.meta };
+
     if (raw.selection === null) {
-      return { actor: raw.actor, peer: raw.peer, selection: null };
+      return {
+        actor: raw.actor,
+        ...metaField,
+        peer: raw.peer,
+        selection: null,
+      };
     }
 
     // If a peer sent presence at a future version we have not confirmed yet,
@@ -492,7 +504,12 @@ export const createPresenceTracker = () => {
     }
 
     if (!wire) {
-      return { actor: raw.actor, peer: raw.peer, selection: null };
+      return {
+        actor: raw.actor,
+        ...metaField,
+        peer: raw.peer,
+        selection: null,
+      };
     }
 
     const prevCursor = projected.get(raw.peer);
@@ -516,6 +533,7 @@ export const createPresenceTracker = () => {
 
     return {
       actor: raw.actor,
+      ...metaField,
       peer: raw.peer,
       selection: anchor && focus ? { anchor, focus } : null,
     };
@@ -575,6 +593,7 @@ export const createPresenceTracker = () => {
         case 'presence': {
           rawPeers.set(frame.peer, {
             actor: frame.actor,
+            ...(frame.meta === undefined ? {} : { meta: frame.meta }),
             peer: frame.peer,
             selection: frame.selection,
             version: frame.version,

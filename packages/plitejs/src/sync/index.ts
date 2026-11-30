@@ -35,5 +35,9 @@ export {
   type SyncStatus,
   type SyncStoppedReason,
 } from './plugin';
+export {
+  SYNC_MAX_PRESENCE_META_BYTES,
+  type SyncPresenceMeta,
+} from './wire/presence';
 export type { SyncDocumentSnapshot, SyncRoomEvent } from './wire/protocol';
 export type { SyncTransport } from './wire/transport';

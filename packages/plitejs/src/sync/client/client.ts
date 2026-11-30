@@ -67,7 +67,12 @@ import {
   type SyncDocumentSnapshot,
   type SyncRoomEvent,
 } from '../protocol';
-import { encodePresenceClientFrame } from '../wire/presence';
+import {
+  canonicalPresenceMeta,
+  encodePresenceClientFrame,
+  readPresenceMeta,
+  type SyncPresenceMeta,
+} from '../wire/presence';
 import type { SyncPersistenceMode } from './browser';
 import type {
   SyncCacheEntry,
@@ -193,6 +198,7 @@ export type SyncClient = Readonly<{
   resetOutbox: () => Promise<void>;
   restart: () => void;
   setOnline: (online: boolean) => void;
+  setPresenceMeta: (meta: SyncPresenceMeta | null) => void;
   state: () => SyncClientState & Readonly<{ draining: number }>;
   subscribe: (listener: () => void) => () => void;
   subscribeEvent: (listener: (event: SyncRoomEvent) => void) => () => void;
@@ -220,6 +226,7 @@ export type ClientOptions = Readonly<{
   editor: AnyEditor;
   initial?: SyncDocumentSnapshot;
   initialOnline?: () => boolean;
+  initialPresenceMeta?: () => SyncPresenceMeta | undefined;
   isCancelled?: () => boolean;
   lifecycleDoc?: SyncDocumentLifecycleTarget | null;
   lifecycleWin?: SyncBrowserLifecycleTarget | null;
@@ -369,6 +376,7 @@ const startClient = (
     delegatedActors,
     editor,
     initialOnline,
+    initialPresenceMeta,
     lifecycleDoc,
     lifecycleWin,
     onReady,
@@ -545,6 +553,7 @@ const startClient = (
   };
 
   const presence = createPresenceTracker();
+  let localPresenceMeta: SyncPresenceMeta | undefined = initialPresenceMeta?.();
   let lastSentPresence: string | null = null;
   let lastPresenceSentAt = Number.NEGATIVE_INFINITY;
   let cancelPresenceThrottle: (() => void) | null = null;
@@ -590,6 +599,7 @@ const startClient = (
       editor.read.view.root()
     );
     const frame = encodePresenceClientFrame({
+      ...(localPresenceMeta === undefined ? {} : { meta: localPresenceMeta }),
       selection: wireSelection,
       version,
     });
@@ -1555,6 +1565,28 @@ const startClient = (
       writer.setOffline(!online);
       if (online) return;
       for (const other of draining.keys()) other.setOffline(true);
+    },
+    setPresenceMeta: (meta) => {
+      let nextMeta: SyncPresenceMeta | undefined;
+
+      if (meta !== null) {
+        const parsed = readPresenceMeta(meta);
+
+        if (!parsed) {
+          throw new TypeError(
+            'Invalid or oversized sync presence metadata (max 256 bytes).'
+          );
+        }
+        nextMeta = parsed;
+      }
+      if (
+        canonicalPresenceMeta(localPresenceMeta) ===
+        canonicalPresenceMeta(nextMeta)
+      ) {
+        return;
+      }
+      localPresenceMeta = nextMeta;
+      sendLocalPresence(false);
     },
     state: currentState,
     subscribe: (listener) => {

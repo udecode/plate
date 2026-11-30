@@ -1,6 +1,9 @@
 import type { SyncGrant } from '../server/grant';
 import type { SyncConnectionSnapshot } from '../server/server';
-import type { SyncPresencePeerState } from '../wire/presence';
+import {
+  readPresencePeerState,
+  type SyncPresencePeerState,
+} from '../wire/presence';
 import type { RoomStorage, SqlValue } from './platform';
 
 /** Pre-hello connection deadline (30 s), enforced via DO `alarm()` (`4408`). */
@@ -103,7 +106,7 @@ const snapshotFromRow = (
 
   if (typeof row.presence === 'string') {
     try {
-      presence = JSON.parse(row.presence) as SyncPresencePeerState;
+      presence = readPresencePeerState(JSON.parse(row.presence));
     } catch {
       presence = null;
     }

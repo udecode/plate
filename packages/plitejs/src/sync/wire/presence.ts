@@ -1,9 +1,16 @@
+import { readJsonMeta } from './json';
 import { measureMessage } from './protocol';
 
 export const SYNC_PRESENCE_PREFIX = 'p:';
 
 /** Max UTF-8 bytes allowed on the wire for any single ephemeral presence frame. */
 export const SYNC_MAX_PRESENCE_BYTES = 4096;
+
+/** Largest UTF-8 byte size allowed for serialized `p:` presence metadata. */
+export const SYNC_MAX_PRESENCE_META_BYTES = 256;
+
+/** Plain JSON object advertised with a peer's ephemeral presence (`<= 256 B`). */
+export type SyncPresenceMeta = Readonly<Record<string, unknown>>;
 
 export type SyncWirePoint = Readonly<{
   id: string;
@@ -17,12 +24,14 @@ export type SyncWireSelection = Readonly<{
 }>;
 
 export type SyncPresenceClientFrame = Readonly<{
+  meta?: SyncPresenceMeta;
   selection: SyncWireSelection | null;
   version: number;
 }>;
 
 export type SyncPresencePeerState = Readonly<{
   actor: string;
+  meta?: SyncPresenceMeta;
   peer: string;
   selection: SyncWireSelection | null;
   version: number;
@@ -31,6 +40,7 @@ export type SyncPresencePeerState = Readonly<{
 export type SyncPresenceServerFrame =
   | Readonly<{
       actor: string;
+      meta?: SyncPresenceMeta;
       peer: string;
       selection: SyncWireSelection | null;
       type: 'presence';
@@ -65,14 +75,76 @@ const isWirePoint = (value: unknown): value is SyncWirePoint =>
 const isWireSelection = (value: unknown): value is SyncWireSelection =>
   isRecord(value) && isWirePoint(value.anchor) && isWirePoint(value.focus);
 
-const isPeerState = (value: unknown): value is SyncPresencePeerState =>
-  isRecord(value) &&
-  typeof value.actor === 'string' &&
-  value.actor.length > 0 &&
-  typeof value.peer === 'string' &&
-  value.peer.length > 0 &&
-  isSafeCount(value.version) &&
-  (value.selection === null || isWireSelection(value.selection));
+const cloneWireSelection = (
+  selection: SyncWireSelection | null
+): SyncWireSelection | null =>
+  selection === null
+    ? null
+    : {
+        anchor: {
+          id: selection.anchor.id,
+          offset: selection.anchor.offset,
+          ...(selection.anchor.root === undefined
+            ? {}
+            : { root: selection.anchor.root }),
+        },
+        focus: {
+          id: selection.focus.id,
+          offset: selection.focus.offset,
+          ...(selection.focus.root === undefined
+            ? {}
+            : { root: selection.focus.root }),
+        },
+      };
+
+export const readPresenceMeta = (value: unknown): SyncPresenceMeta | null =>
+  readJsonMeta(value, SYNC_MAX_PRESENCE_META_BYTES);
+
+const canonicalizeJson = (value: unknown): string => {
+  if (value === null || typeof value !== 'object') {
+    return JSON.stringify(value);
+  }
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => canonicalizeJson(item)).join(',')}]`;
+  }
+  const entries = Object.keys(value)
+    .sort((left, right) => (left < right ? -1 : left > right ? 1 : 0))
+    .map(
+      (key) =>
+        `${JSON.stringify(key)}:${canonicalizeJson((value as Record<string, unknown>)[key])}`
+    );
+
+  return `{${entries.join(',')}}`;
+};
+
+export const canonicalPresenceMeta = (
+  meta: SyncPresenceMeta | undefined
+): string => (meta === undefined ? '' : canonicalizeJson(meta));
+
+export const readPresencePeerState = (
+  value: unknown
+): SyncPresencePeerState | null => {
+  if (!isRecord(value)) return null;
+  if (typeof value.actor !== 'string' || value.actor.length === 0) return null;
+  if (typeof value.peer !== 'string' || value.peer.length === 0) return null;
+  if (!isSafeCount(value.version)) return null;
+  if (value.selection !== null && !isWireSelection(value.selection)) {
+    return null;
+  }
+
+  const parsedMeta =
+    value.meta === undefined
+      ? undefined
+      : (readPresenceMeta(value.meta) ?? undefined);
+
+  return {
+    actor: value.actor,
+    ...(parsedMeta === undefined ? {} : { meta: parsedMeta }),
+    peer: value.peer,
+    selection: cloneWireSelection(value.selection),
+    version: value.version,
+  };
+};
 
 export const encodePresenceClientFrame = (
   frame: SyncPresenceClientFrame
@@ -108,27 +180,20 @@ export const parsePresenceClientFrame = (
     return null;
   }
 
-  const selection =
-    parsed.selection === null
-      ? null
-      : {
-          anchor: {
-            id: parsed.selection.anchor.id,
-            offset: parsed.selection.anchor.offset,
-            ...(parsed.selection.anchor.root === undefined
-              ? {}
-              : { root: parsed.selection.anchor.root }),
-          },
-          focus: {
-            id: parsed.selection.focus.id,
-            offset: parsed.selection.focus.offset,
-            ...(parsed.selection.focus.root === undefined
-              ? {}
-              : { root: parsed.selection.focus.root }),
-          },
-        };
+  let meta: SyncPresenceMeta | undefined;
 
-  return { selection, version: parsed.version };
+  if (parsed.meta !== undefined) {
+    const checked = readPresenceMeta(parsed.meta);
+
+    if (!checked) return null;
+    meta = checked;
+  }
+
+  return {
+    ...(meta === undefined ? {} : { meta }),
+    selection: cloneWireSelection(parsed.selection),
+    version: parsed.version,
+  };
 };
 
 export const parsePresenceServerFrame = (
@@ -148,13 +213,16 @@ export const parsePresenceServerFrame = (
 
   switch (parsed.type) {
     case 'presence': {
-      return isPeerState(parsed)
+      const peerState = readPresencePeerState(parsed);
+
+      return peerState
         ? {
-            actor: parsed.actor,
-            peer: parsed.peer,
-            selection: parsed.selection,
+            actor: peerState.actor,
+            ...(peerState.meta === undefined ? {} : { meta: peerState.meta }),
+            peer: peerState.peer,
+            selection: peerState.selection,
             type: 'presence',
-            version: parsed.version,
+            version: peerState.version,
           }
         : null;
     }
@@ -164,9 +232,18 @@ export const parsePresenceServerFrame = (
         : null;
     }
     case 'presence_state': {
-      return Array.isArray(parsed.peers) && parsed.peers.every(isPeerState)
-        ? { peers: parsed.peers, type: 'presence_state' }
-        : null;
+      if (!Array.isArray(parsed.peers)) return null;
+
+      const peers: SyncPresencePeerState[] = [];
+
+      for (const entry of parsed.peers) {
+        const peerState = readPresencePeerState(entry);
+
+        if (!peerState) return null;
+        peers.push(peerState);
+      }
+
+      return { peers, type: 'presence_state' };
     }
     default: {
       return null;
