@@ -1,7 +1,7 @@
 'use client';
 
 import { Redo2Icon, Undo2Icon } from 'lucide-react';
-import { useEditorHistory } from 'platejs/react';
+import { type UseEditorHistoryOptions, useEditorHistory } from 'platejs/react';
 import * as React from 'react';
 
 import { ToolbarButton } from '@/registry/components/editor/toolbar';
@@ -11,10 +11,15 @@ import { useShortcutProps } from '@/registry/hooks/use-shortcut-props';
 const REDO_KEYS = { apple: 'cmd+shift+z', other: ['ctrl+y', 'ctrl+shift+z'] };
 const UNDO_KEYS = 'mod+z';
 
-export function RedoToolbarButton(
-  props: React.ComponentProps<typeof ToolbarButton>
-) {
-  const { canRedo, pending, redo } = useEditorHistory();
+export function RedoToolbarButton({
+  editor,
+  focusPolicy,
+  root,
+  ...props
+}: React.ComponentProps<typeof ToolbarButton> & UseEditorHistoryOptions) {
+  const { canRedo, pending, redo } = useEditorHistory(
+    editor ? { editor, focusPolicy } : { focusPolicy, root }
+  );
   const buttonProps = { tooltip: 'Redo', ...props };
   const shortcutProps = useShortcutProps(buttonProps, REDO_KEYS);
 
@@ -22,7 +27,7 @@ export function RedoToolbarButton(
     <ToolbarButton
       {...buttonProps}
       {...shortcutProps}
-      aria-busy={pending !== null}
+      aria-busy={pending === 'redo'}
       disabled={!canRedo}
       onClick={redo}
     >
@@ -31,10 +36,15 @@ export function RedoToolbarButton(
   );
 }
 
-export function UndoToolbarButton(
-  props: React.ComponentProps<typeof ToolbarButton>
-) {
-  const { canUndo, pending, undo } = useEditorHistory();
+export function UndoToolbarButton({
+  editor,
+  focusPolicy,
+  root,
+  ...props
+}: React.ComponentProps<typeof ToolbarButton> & UseEditorHistoryOptions) {
+  const { canUndo, pending, undo } = useEditorHistory(
+    editor ? { editor, focusPolicy } : { focusPolicy, root }
+  );
   const buttonProps = { tooltip: 'Undo', ...props };
   const shortcutProps = useShortcutProps(buttonProps, UNDO_KEYS);
 
@@ -42,7 +52,7 @@ export function UndoToolbarButton(
     <ToolbarButton
       {...buttonProps}
       {...shortcutProps}
-      aria-busy={pending !== null}
+      aria-busy={pending === 'undo'}
       disabled={!canUndo}
       onClick={undo}
     >

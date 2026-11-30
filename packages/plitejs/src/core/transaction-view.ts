@@ -487,9 +487,17 @@ const copyOwnDescriptors = (
   return target;
 };
 
+const FUNCTION_INTRINSIC_KEYS = new Set<PropertyKey>([
+  'arguments',
+  'caller',
+  'length',
+  'name',
+  'prototype',
+]);
+
 const mergeTransactionGroup = (read: unknown, update: unknown) => {
   if (
-    typeof read !== 'object' ||
+    (typeof read !== 'object' && typeof read !== 'function') ||
     read === null ||
     typeof update !== 'object' ||
     update === null
@@ -498,9 +506,18 @@ const mergeTransactionGroup = (read: unknown, update: unknown) => {
   }
 
   const origin = copyOwnDescriptors(update, Object.create(null));
-  const group = Object.create(null) as Record<PropertyKey, unknown>;
+  const readIsCallable = typeof read === 'function';
+  const group = readIsCallable
+    ? (((...args: unknown[]) =>
+        Reflect.apply(
+          read as (...args: unknown[]) => unknown,
+          undefined,
+          args
+        )) as unknown as Record<PropertyKey, unknown>)
+    : (Object.create(null) as Record<PropertyKey, unknown>);
 
   for (const key of Reflect.ownKeys(read)) {
+    if (readIsCallable && FUNCTION_INTRINSIC_KEYS.has(key)) continue;
     if (Object.hasOwn(origin, key)) continue;
 
     const descriptor = Object.getOwnPropertyDescriptor(read, key);
@@ -726,7 +743,29 @@ const guardTransactionValue = (
 };
 
 const getSpecSafeTransactionGroup = (value: unknown): unknown => {
-  if (typeof value !== 'object' || value === null) return value;
+  if (
+    (typeof value !== 'object' && typeof value !== 'function') ||
+    value === null
+  ) {
+    return value;
+  }
+
+  if (typeof value === 'function') {
+    const callable = (...args: unknown[]) =>
+      Reflect.apply(value as (...args: unknown[]) => unknown, undefined, args);
+
+    for (const key of Reflect.ownKeys(value)) {
+      if (FUNCTION_INTRINSIC_KEYS.has(key)) continue;
+
+      const descriptor = Object.getOwnPropertyDescriptor(value, key);
+
+      if (!descriptor) continue;
+      if ('value' in descriptor && isTxOnlyMethod(descriptor.value)) continue;
+      Object.defineProperty(callable, key, descriptor);
+    }
+
+    return Object.freeze(callable);
+  }
 
   return Object.freeze(
     Object.fromEntries(

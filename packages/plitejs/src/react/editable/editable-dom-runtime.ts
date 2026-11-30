@@ -390,6 +390,42 @@ export const isDOMTargetInAnotherSelectionView = (
   );
 };
 
+export const findFocusedExternalTextRuntime = (
+  replay: Pick<EditableHistoryReplay, 'focusedView' | 'runtime'>
+): EditableDOMRuntime | null => {
+  const owner = getEditorRuntimeOwner(
+    replay.runtime.editor
+  ) as ReactRuntimeEditor;
+  const { presentation } = replay.runtime;
+  const matchesScope = (runtime: EditableDOMRuntime) =>
+    runtime.connected &&
+    getEditorRuntimeOwner(runtime.editor) === owner &&
+    (!presentation ||
+      !runtime.presentation ||
+      runtime.presentation === presentation);
+
+  if (
+    matchesScope(replay.focusedView) &&
+    replay.focusedView.externalText.holdsFocus()
+  ) {
+    return replay.focusedView;
+  }
+  if (
+    matchesScope(replay.runtime) &&
+    replay.runtime.externalText.holdsFocus()
+  ) {
+    return replay.runtime;
+  }
+
+  for (const runtime of getMountedEditableDOMRuntimes(owner)) {
+    if (matchesScope(runtime) && runtime.externalText.holdsFocus()) {
+      return runtime;
+    }
+  }
+
+  return null;
+};
+
 /** Resolve the connected runtime for a mounted React editor view. */
 export const getMountedEditableDOMRuntimes = <
   V extends Value,
@@ -1965,16 +2001,7 @@ export class EditableDOMRuntime {
         this.providerHistoryFocus(replay);
       } else if (focusPolicy === 'restore-root') {
         const externalHolder =
-          origin === 'control'
-            ? (getMountedEditableDOMRuntimes(owner as ReactRuntimeEditor).find(
-                (item) =>
-                  item.connected &&
-                  (!this.presentation ||
-                    !item.presentation ||
-                    item.presentation === this.presentation) &&
-                  item.externalText.holdsFocus()
-              ) ?? null)
-            : null;
+          origin === 'control' ? findFocusedExternalTextRuntime(replay) : null;
 
         if (externalHolder) {
           externalHolder.externalText.focusSelection({ allowFocus: false });

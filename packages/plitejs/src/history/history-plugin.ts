@@ -596,20 +596,19 @@ type HistoryTransaction<V extends Value = Value> = Pick<
   'annotations' | 'changes' | 'effects' | 'selection' | 'tags'
 >;
 
+const HISTORY_MODE_TAGS: Readonly<Record<HistoryMode, string>> = {
+  isolate: 'history-isolate',
+  merge: 'history-merge',
+  push: 'history-push',
+  skip: 'history-skip',
+};
+
 const createHistoryControl = <V extends Value>(
   tx: HistoryTransaction<V>,
   mode: HistoryMode
 ): HistoryControlTx =>
   txOnly(() => {
-    tx.tags.add(
-      mode === 'isolate'
-        ? 'history-isolate'
-        : mode === 'push'
-          ? 'history-push'
-          : mode === 'merge'
-            ? 'history-merge'
-            : 'history-skip'
-    );
+    tx.tags.add(HISTORY_MODE_TAGS[mode]);
   });
 
 const isRecordOnlyChange = (change: DocumentChange) =>

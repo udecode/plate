@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-11-30-history-toolbar-button-options",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-11-30-history-toolbar-button-options.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-11-30",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Forward editor history options and scope aria-busy per button on UndoToolbarButton and RedoToolbarButton",
+  "targets": [
+    {
+      "name": "history-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/history-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-11-30-history-toolbar-forward-editor-options-scope-81b2602d",
+      "kind": "behavior",
+      "summary": "Forward editor history options and scope aria-busy per button on UndoToolbarButton and RedoToolbarButton",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["history-toolbar-button"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-11-30",
+          "entry": "2026-11-30-history-toolbar-button-options",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

@@ -307,9 +307,9 @@ history starts a fresh automatic group.
 #### `History.fromJSON(editor, json, options?): History`
 
 Decode and validate history without mutating the editor. Effect codecs are
-discovered from installed editor-plugin resources, including state fields
-and standalone effects. Install the returned immutable value through
-`tx.history.restore(...)`.
+discovered from installed editor-plugin resources, including local state fields
+with `effect` and standalone effects. Install the returned immutable value
+through `tx.history.restore(...)`.
 
 Pass `{ value: savedDoc }` when restoring a saved document and its matching
 history in one atomic update so `History.fromJSON` validates the history

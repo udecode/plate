@@ -2235,7 +2235,7 @@ export const queueHistoryMapping = <V extends Value>(
 
   const store = getStore(editor);
 
-  if (change.empty && !store.redos && !store.undos) return;
+  if (!store.redos && !store.undos && !store.redoFreeze) return;
 
   const mapping = buildQueuedHistoryMapping(
     after,

@@ -525,6 +525,29 @@ const pageRootOf = (
   return undefined;
 };
 
+const resolveReboundSlotHop = (
+  owner: Editor,
+  commit: EditorCommit,
+  oldRoot: RootKey,
+  currentRoot: RootKey,
+  hop: HistoryStepHop
+): Readonly<{ key: NodeKey; root: RootKey }> | null => {
+  const oldEntry = readBeforeNodeInRoot(commit, oldRoot, hop.owner as NodeKey);
+  const afterChildren = getEditorDocumentRoots(owner)[currentRoot];
+  const byPath =
+    oldEntry &&
+    afterChildren &&
+    samePathSiblingShape(oldEntry.children, afterChildren, oldEntry.path)
+      ? readSlotOwnerInRoot(owner, currentRoot, oldEntry.path)
+      : null;
+  const byPathRoot =
+    byPath && byPath.node.type === oldEntry?.node.type
+      ? readElementSlotRoot(byPath.node, hop.slot)
+      : null;
+
+  return byPath && byPathRoot ? { key: byPath.key, root: byPathRoot } : null;
+};
+
 const followSlot = (
   views: HistoryStepViews,
   runtime: Editor,
@@ -556,25 +579,16 @@ const followSlot = (
     if (direct) {
       nextHop = { owner: direct.key, root: direct.root, slot: hop.slot };
     } else if (currentRoot !== oldRoot && commit) {
-      const oldEntry = readBeforeNodeInRoot(
+      const rebound = resolveReboundSlotHop(
+        owner,
         commit,
         oldRoot,
-        hop.owner as NodeKey
+        currentRoot,
+        hop
       );
-      const afterChildren = getEditorDocumentRoots(owner)[currentRoot];
-      const byPath =
-        oldEntry &&
-        afterChildren &&
-        samePathSiblingShape(oldEntry.children, afterChildren, oldEntry.path)
-          ? readSlotOwnerInRoot(owner, currentRoot, oldEntry.path)
-          : null;
-      const byPathRoot =
-        byPath && byPath.node.type === oldEntry?.node.type
-          ? readElementSlotRoot(byPath.node, hop.slot)
-          : null;
 
-      if (byPath && byPathRoot) {
-        nextHop = { owner: byPath.key, root: byPathRoot, slot: hop.slot };
+      if (rebound) {
+        nextHop = { owner: rebound.key, root: rebound.root, slot: hop.slot };
       }
     }
 
@@ -646,32 +660,22 @@ const followSiteAfterCommit = (
         nextHop = { owner: resolved.key, root: resolved.root, slot: hop.slot };
       }
     } else {
-      const oldEntry = readBeforeNodeInRoot(
+      const resolved = resolveReboundSlotHop(
+        owner,
         commit,
         oldRoot,
-        hop.owner as NodeKey
+        currentRoot,
+        hop
       );
-      const afterChildren = getEditorDocumentRoots(owner)[currentRoot];
-      const byPath =
-        oldEntry &&
-        afterChildren &&
-        samePathSiblingShape(oldEntry.children, afterChildren, oldEntry.path)
-          ? readSlotOwnerInRoot(owner, currentRoot, oldEntry.path)
-          : null;
-      const byPathRoot =
-        byPath && byPath.node.type === oldEntry?.node.type
-          ? readElementSlotRoot(byPath.node, hop.slot)
-          : null;
 
       if (
-        byPath &&
-        byPathRoot &&
-        (byPathRoot === hop.root ||
-          createdRoots.has(byPathRoot) ||
-          (isLast && byPathRoot === afterRoot)) &&
-        (!isLast || afterRoot === before.root || byPathRoot === afterRoot)
+        resolved &&
+        (resolved.root === hop.root ||
+          createdRoots.has(resolved.root) ||
+          (isLast && resolved.root === afterRoot)) &&
+        (!isLast || afterRoot === before.root || resolved.root === afterRoot)
       ) {
-        nextHop = { owner: byPath.key, root: byPathRoot, slot: hop.slot };
+        nextHop = { owner: resolved.key, root: resolved.root, slot: hop.slot };
       }
     }
 

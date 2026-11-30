@@ -16,12 +16,11 @@ import {
   type HistoryStepTarget,
   readHistoryStepSites,
 } from '../history-step-views';
-import type { ReactRuntimeEditor } from '../plugin/react-editor';
 import { isElementDrawn } from './caret-engine';
 import {
   type EditableDOMRuntime,
   type EditableHistoryReplay,
-  getMountedEditableDOMRuntimes,
+  findFocusedExternalTextRuntime,
 } from './editable-dom-runtime';
 import {
   getEditorRuntimeOwner,
@@ -63,42 +62,6 @@ type HistoryFocusDecision =
 
 const NONE: HistoryFocusDecision = Object.freeze({ kind: 'none' });
 const RESTORE: HistoryFocusDecision = Object.freeze({ kind: 'restore' });
-
-const findFocusedExternalTextRuntime = (
-  replay: EditableHistoryReplay
-): EditableDOMRuntime | null => {
-  const owner = getEditorRuntimeOwner(
-    replay.runtime.editor
-  ) as ReactRuntimeEditor;
-  const { presentation } = replay.runtime;
-  const matchesScope = (runtime: EditableDOMRuntime) =>
-    runtime.connected &&
-    getEditorRuntimeOwner(runtime.editor) === owner &&
-    (!presentation ||
-      !runtime.presentation ||
-      runtime.presentation === presentation);
-
-  if (
-    matchesScope(replay.focusedView) &&
-    replay.focusedView.externalText.holdsFocus()
-  ) {
-    return replay.focusedView;
-  }
-  if (
-    matchesScope(replay.runtime) &&
-    replay.runtime.externalText.holdsFocus()
-  ) {
-    return replay.runtime;
-  }
-
-  for (const runtime of getMountedEditableDOMRuntimes(owner)) {
-    if (matchesScope(runtime) && runtime.externalText.holdsFocus()) {
-      return runtime;
-    }
-  }
-
-  return null;
-};
 
 // `checkVisibility` catches a closed `<details>`, which leaves the computed
 // styles of its content alone.
