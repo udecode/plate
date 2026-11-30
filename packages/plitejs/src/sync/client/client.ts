@@ -55,11 +55,13 @@ import { getViewAuthor } from '../../editor-runtime-view';
 import type { AnyEditor, EditorCommit } from '../../interfaces/editor';
 import { randomUuid } from '../../internal/random-uuid';
 import {
+  documentDigestOf,
   documentOf,
   rebaseOver,
   sameDocument,
   schemaFingerprintOf,
   setValuedIn,
+  type SyncDocumentSnapshot,
 } from '../protocol';
 import { encodePresenceClientFrame } from '../wire/presence';
 import type { SyncPersistenceMode } from './browser';
@@ -211,6 +213,7 @@ export type ClientOptions = Readonly<{
   decisions?: SyncClientDecisions;
   delegatedActors?: readonly string[];
   editor: AnyEditor;
+  initial?: SyncDocumentSnapshot;
   initialOnline?: () => boolean;
   isCancelled?: () => boolean;
   lifecycleDoc?: SyncDocumentLifecycleTarget | null;
@@ -366,7 +369,7 @@ const startClient = (
     opened,
     release,
     schema,
-    seeded,
+    seed,
     writerId,
   }: Readonly<{
     adopted: readonly ClaimedOutbox[];
@@ -374,7 +377,15 @@ const startClient = (
     opened: OutboxRecord | null;
     release: SyncRelease;
     schema: string;
-    seeded: SyncCacheEntry | null;
+    seed: Readonly<{
+      access?: SyncCacheEntry['access'];
+      digest?: string;
+      document: JsonEditorValue;
+      epoch: string;
+      projected?: true;
+      source: 'cache' | 'ssr';
+      version: number;
+    }> | null;
     writerId: string;
   }>
 ): SyncClient => {
@@ -382,15 +393,16 @@ const startClient = (
     cache && actor !== 'anonymous' && actor !== 'local' ? cache : null;
   const record: OutboxRecord = opened ?? {
     batches: [],
-    confirmed: seeded
-      ? { document: seeded.document, version: seeded.version }
+    confirmed: seed
+      ? { document: seed.document, version: seed.version }
       : { document: documentOf(editor.read.value()), version: null },
     head: {
       actor,
-      epoch: seeded?.epoch ?? null,
+      epoch: seed?.epoch ?? null,
       nextSeq: 1,
       offline: false,
       opened: clock.now(),
+      ...(seed?.projected ? { projected: true as const } : {}),
       room,
       schema,
       stopped: false,
@@ -714,7 +726,7 @@ const startClient = (
     fits,
     fresh: !opened,
     gridSpec,
-    initialAccess: seeded?.access,
+    initialAccess: seed?.access,
     isComposing: () => isOwnerComposing(editor),
     isSetValued,
     judge,
@@ -758,7 +770,8 @@ const startClient = (
     rebuild,
     record,
     schema,
-    seededFromCache: seeded !== null,
+    ...(seed?.digest === undefined ? {} : { seedDigest: seed.digest }),
+    seedSource: seed?.source ?? null,
     show,
     showDocument,
     store,
@@ -1605,20 +1618,104 @@ export const openSyncClient = async (
       shows(oldest)
         ? oldest
         : undefined;
-    let seeded: SyncCacheEntry | null = null;
+    type ClientSeed = Readonly<{
+      access?: SyncCacheEntry['access'];
+      digest?: string;
+      document: JsonEditorValue;
+      epoch: string;
+      projected?: true;
+      source: 'cache' | 'ssr';
+      version: number;
+    }>;
 
-    if (!opened && activeCache) {
-      const cached = await activeCache.read(room, actor).catch(() => null);
+    let seed: ClientSeed | null = null;
+
+    if (!opened) {
+      const [cached, validInitial] = await Promise.all([
+        activeCache ? activeCache.read(room, actor).catch(() => null) : null,
+        (async (): Promise<ClientSeed | null> => {
+          const snapshot = options.initial;
+
+          if (
+            !snapshot ||
+            typeof snapshot !== 'object' ||
+            snapshot.schema !== schema ||
+            typeof snapshot.epoch !== 'string' ||
+            snapshot.epoch.length === 0 ||
+            !Number.isSafeInteger(snapshot.version) ||
+            snapshot.version < 0 ||
+            typeof snapshot.digest !== 'string' ||
+            snapshot.digest.length === 0 ||
+            typeof snapshot.document !== 'object' ||
+            snapshot.document === null
+          ) {
+            return null;
+          }
+
+          try {
+            const actualDigest = await documentDigestOf(snapshot.document);
+
+            if (actualDigest !== snapshot.digest) return null;
+          } catch {
+            return null;
+          }
+
+          return {
+            ...(snapshot.projected ? { access: 'read' as const } : {}),
+            digest: snapshot.digest,
+            document: documentOf(snapshot.document),
+            epoch: snapshot.epoch,
+            ...(snapshot.projected ? { projected: true as const } : {}),
+            source: 'ssr',
+            version: snapshot.version,
+          };
+        })(),
+      ]);
 
       if (options.isCancelled?.()) {
         throw new SyncOpenCancelledError();
       }
-      if (cached && cached.schema === schema) {
+
+      const validCache: ClientSeed | null =
+        cached && cached.schema === schema
+          ? {
+              ...(cached.access === undefined ? {} : { access: cached.access }),
+              document: cached.document,
+              epoch: cached.epoch,
+              source: 'cache',
+              version: cached.version,
+            }
+          : null;
+
+      // Precedence: opened outbox > fresher same-epoch cache > SSR > stale cache.
+      // Never fall back to an unprojected cache when the SSR snapshot is projected.
+      const orderedSeeds: ClientSeed[] = [];
+      const initialProjected = options.initial?.projected === true;
+
+      if (initialProjected) {
+        if (validInitial) orderedSeeds.push(validInitial);
+      } else if (validCache && validInitial) {
+        if (
+          validCache.epoch === validInitial.epoch &&
+          validCache.version > validInitial.version
+        ) {
+          orderedSeeds.push(validCache, validInitial);
+        } else {
+          orderedSeeds.push(validInitial, validCache);
+        }
+      } else if (validInitial) {
+        orderedSeeds.push(validInitial);
+      } else if (validCache) {
+        orderedSeeds.push(validCache);
+      }
+
+      for (const candidate of orderedSeeds) {
         try {
-          showDocument(cached.document);
-          seeded = cached;
+          showDocument(candidate.document);
+          seed = candidate;
+          break;
         } catch {
-          seeded = null;
+          // Fall back to the next candidate or live snapshot catch-up.
         }
       }
     }
@@ -1640,7 +1737,7 @@ export const openSyncClient = async (
       opened: opened?.record ?? null,
       release,
       schema,
-      seeded,
+      seed,
       writerId,
     });
   } catch (error) {

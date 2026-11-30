@@ -8343,6 +8343,7 @@
         "source-hash:partition:standard-list",
         "source-hash:partition:sync",
         "source-hash:partition:sync-cloudflare",
+        "source-hash:partition:sync-postgres",
         "source-hash:partition:sync-react",
         "source-hash:partition:sync-server"
       ],

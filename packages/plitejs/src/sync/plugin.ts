@@ -36,6 +36,7 @@ import {
   type SyncKeptResult,
 } from './client/recovery';
 import type { SyncStop } from './client/writer';
+import type { SyncDocumentSnapshot } from './wire/protocol';
 import type { SyncTransport } from './wire/transport';
 
 /** Connection lifecycle phase of a sync session. */
@@ -85,6 +86,11 @@ export type SyncPluginOptions = Readonly<{
   actor?: string | ((editor: AnyEditor) => string);
   /** Optional delegated actors this session may propose on behalf of. */
   delegatedActors?: readonly string[];
+  /**
+   * Optional integrity-checked server snapshot from `server.getDocument()` for
+   * SSR hydration without a redundant cold snapshot download.
+   */
+  initial?: SyncDocumentSnapshot;
   /** Outbox persistence mode. Defaults to `'indexeddb'` in browsers and `'memory'` elsewhere. */
   persistence?: SyncPersistenceMode;
   /** Room identifier shared with the sync server. */
@@ -595,6 +601,9 @@ export const sync = (options: SyncPluginOptions) => {
                 cache,
                 delegatedActors: options.delegatedActors,
                 editor,
+                ...(options.initial === undefined
+                  ? {}
+                  : { initial: options.initial }),
                 initialOnline: () => desiredOnline ?? true,
                 isCancelled: () => released || attemptId !== openAttempt,
                 locks,

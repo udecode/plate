@@ -64,12 +64,18 @@ export const readClientMessage = (
   const { type } = message;
 
   if (type === 'hello') {
-    const { epoch, protocol, room, schema, token, version } = message;
+    const { digest, epoch, protocol, room, schema, token, version } = message;
     const validToken =
       token === undefined ||
       (typeof token === 'string' &&
         token.length > 0 &&
         token.length <= SYNC_MAX_TOKEN_LENGTH);
+    const validDigest =
+      digest === undefined ||
+      (typeof digest === 'string' &&
+        digest.length > 0 &&
+        digest.length <= 128 &&
+        /^[0-9a-f]+$/i.test(digest));
 
     return typeof protocol === 'number' &&
       typeof room === 'string' &&
@@ -77,9 +83,11 @@ export const readClientMessage = (
       !hasLoneSurrogate(room) &&
       (epoch === null || typeof epoch === 'string') &&
       typeof schema === 'string' &&
+      validDigest &&
       validToken &&
       (version === null || isCount(version))
       ? {
+          ...(digest === undefined ? {} : { digest }),
           epoch,
           protocol,
           room,

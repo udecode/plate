@@ -520,7 +520,8 @@ export const createWriter = ({
   rebuild,
   record: opened,
   schema,
-  seededFromCache,
+  seedDigest: initialSeedDigest,
+  seedSource: initialSeedSource,
   show,
   showDocument,
   store,
@@ -561,7 +562,8 @@ export const createWriter = ({
   rebuild?: (entry: StepRebuild) => void;
   record: OutboxRecord;
   schema: string;
-  seededFromCache?: boolean;
+  seedDigest?: string;
+  seedSource?: 'cache' | 'ssr' | null;
   show: (change: DocumentChange) => Shown;
   showDocument: (document: JsonEditorValue) => Shown;
   store: OutboxStore;
@@ -575,7 +577,8 @@ export const createWriter = ({
   let connectionEpoch = 0;
   let access: SyncAccess | undefined = initialAccess;
   let projected = opened.head.projected === true;
-  let cacheSeeded = Boolean(seededFromCache);
+  let seedSource: 'cache' | 'ssr' | null = initialSeedSource ?? null;
+  let seedDigest: string | undefined = initialSeedDigest;
   let maxChangeBytes = SYNC_MAX_MESSAGE_BYTES;
   let joined = false;
   let target: number | null = null;
@@ -1573,22 +1576,61 @@ export const createWriter = ({
         case 'refused': {
           connectionEpoch += 1;
           heldEvents.length = 0;
-          if (
-            event.reason === 'epoch' &&
-            cacheSeeded &&
-            record.batches.length === 0
-          ) {
-            cacheSeeded = false;
-            onEvictCache?.();
-            access = undefined;
-            joined = false;
-            target = null;
-            save({
-              confirmed: { document: record.confirmed.document, version: null },
-              head: { ...record.head, epoch: null },
-            });
-            link?.rejoin();
-            break;
+          if (event.reason === 'epoch' && seedSource !== null) {
+            const fromCache = seedSource === 'cache';
+
+            if (fromCache && record.batches.length === 0) {
+              seedSource = null;
+              seedDigest = undefined;
+              onEvictCache?.();
+              access = undefined;
+              joined = false;
+              target = null;
+              save({
+                confirmed: {
+                  document: record.confirmed.document,
+                  version: null,
+                },
+                head: { ...record.head, epoch: null },
+              });
+              link?.rejoin();
+              break;
+            }
+            if (!fromCache) {
+              seedSource = null;
+              seedDigest = undefined;
+              projected = false;
+              access = undefined;
+              joined = false;
+              target = null;
+              const nextBatches = record.batches.some(
+                (batch) => batch.state !== 'kept'
+              )
+                ? convertBatchesToKept(
+                    { kind: 'expired' },
+                    { gapSaved: true, keepWithheldRecords: true }
+                  )
+                : record.batches;
+              const put = replaced(record.batches, nextBatches);
+
+              savedFrame = null;
+              handedFrame = null;
+              handedOnConnection = false;
+              save({
+                confirmed: {
+                  document: record.confirmed.document,
+                  version: null,
+                },
+                head: withProjectedHead({ ...record.head, epoch: null }, false),
+                ...(put.length > 0 ? { put, ...forgetRebuilds() } : {}),
+              });
+              if (put.length > 0) {
+                drifted = true;
+                showExactly();
+              }
+              link?.rejoin();
+              break;
+            }
           }
           stop(
             event.reason === 'epoch'
@@ -1609,26 +1651,70 @@ export const createWriter = ({
           const { version } = record.confirmed;
 
           if (version !== null && event.version < version) {
-            if (cacheSeeded && record.batches.length === 0) {
-              cacheSeeded = false;
-              onEvictCache?.();
-              access = undefined;
-              joined = false;
-              target = null;
-              save({
-                confirmed: {
-                  document: record.confirmed.document,
-                  version: null,
-                },
-                head: { ...record.head, epoch: null },
-              });
-              link?.rejoin();
-              break;
+            if (seedSource !== null) {
+              const fromCache = seedSource === 'cache';
+
+              if (fromCache && record.batches.length === 0) {
+                seedSource = null;
+                seedDigest = undefined;
+                onEvictCache?.();
+                access = undefined;
+                joined = false;
+                target = null;
+                save({
+                  confirmed: {
+                    document: record.confirmed.document,
+                    version: null,
+                  },
+                  head: { ...record.head, epoch: null },
+                });
+                link?.rejoin();
+                break;
+              }
+              if (!fromCache) {
+                seedSource = null;
+                seedDigest = undefined;
+                projected = false;
+                access = undefined;
+                joined = false;
+                target = null;
+                const nextBatches = record.batches.some(
+                  (batch) => batch.state !== 'kept'
+                )
+                  ? convertBatchesToKept(
+                      { kind: 'expired' },
+                      { gapSaved: true, keepWithheldRecords: true }
+                    )
+                  : record.batches;
+                const put = replaced(record.batches, nextBatches);
+
+                savedFrame = null;
+                handedFrame = null;
+                handedOnConnection = false;
+                save({
+                  confirmed: {
+                    document: record.confirmed.document,
+                    version: null,
+                  },
+                  head: withProjectedHead(
+                    { ...record.head, epoch: null },
+                    false
+                  ),
+                  ...(put.length > 0 ? { put, ...forgetRebuilds() } : {}),
+                });
+                if (put.length > 0) {
+                  drifted = true;
+                  showExactly();
+                }
+                link?.rejoin();
+                break;
+              }
             }
             stop({ kind: 'ahead' });
             break;
           }
-          cacheSeeded = false;
+          seedSource = null;
+          seedDigest = undefined;
           ({ access, maxChangeBytes } = event);
           projected = event.projected === true;
           if (projected) onEvictCache?.();
@@ -1717,6 +1803,9 @@ export const createWriter = ({
     stalled = false;
     link = transport.connect({
       hello: () => ({
+        ...(seedDigest !== undefined && record.confirmed.version !== null
+          ? { digest: seedDigest }
+          : {}),
         epoch: record.head.epoch,
         protocol: SYNC_PROTOCOL,
         room: record.head.room,

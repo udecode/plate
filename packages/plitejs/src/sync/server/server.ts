@@ -2419,7 +2419,8 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     room: LoadedRoom,
     slot: Slot,
     peer: Peer,
-    version: number | null
+    version: number | null,
+    helloDigest?: string
   ) => {
     if (!live(peer, Date.now()) || peer.grant === null) return null;
 
@@ -2432,6 +2433,11 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
 
         return null;
       }
+      const skipSnapshot =
+        version === room.head &&
+        helloDigest !== undefined &&
+        (await documentDigestOf(projected.document)) === helloDigest;
+
       if (!live(peer, Date.now()) || peer.grant === null) return null;
 
       peer.rejoining = false;
@@ -2452,7 +2458,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         version: room.head,
       });
 
-      if (live(peer, Date.now())) {
+      if (!skipSnapshot && live(peer, Date.now())) {
         peer.deliver({
           document: projected.document,
           type: 'snapshot',
@@ -2464,7 +2470,20 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       return peer.open ? { epoch: room.epoch, schema: room.schema } : null;
     }
 
-    const missed = await catchUpOf(room, version);
+    let missed = await catchUpOf(room, version);
+
+    if (
+      missed === null &&
+      version === room.head &&
+      helloDigest !== undefined &&
+      (await documentDigestOf(room.value)) !== helloDigest
+    ) {
+      missed = {
+        document: documentOf(room.value),
+        type: 'snapshot',
+        version: room.head,
+      };
+    }
 
     if (!live(peer, Date.now()) || peer.grant === null) return null;
 
@@ -2705,7 +2724,13 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
                 type: 'refused',
               });
             } else {
-              joined = await welcome(room, slot, peer, message.version);
+              joined = await welcome(
+                room,
+                slot,
+                peer,
+                message.version,
+                message.digest
+              );
               if (joined) emitSnapshot();
             }
           });
@@ -2808,7 +2833,13 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
             });
           } else {
             peer.grant = authorized;
-            joined = await welcome(room, slot, peer, message.version);
+            joined = await welcome(
+              room,
+              slot,
+              peer,
+              message.version,
+              message.digest
+            );
             if (joined) emitSnapshot();
           }
         });

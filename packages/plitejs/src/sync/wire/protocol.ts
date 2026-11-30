@@ -121,6 +121,8 @@ export type SyncEntry = Readonly<{
 }>;
 
 export type SyncHello = Readonly<{
+  /** Optional SHA-256 hex digest of the client's seeded document for drift verification. */
+  digest?: string;
   /** Null for a tab that has never joined this room. */
   epoch: string | null;
   protocol: number;
