@@ -1,5 +1,11 @@
 # @platejs/cli
 
+## 54.0.0-beta.11
+
+### Patch Changes
+
+- [`49d5e7a`](https://github.com/udecode/plate/commit/49d5e7a04bdde3d777d3c55a77818f3d11185877) by [@zbeyens](https://github.com/zbeyens) – Map `plitejs/sync/postgres` imports to `platejs/sync/postgres` in `plate codemod plite-to-plate`
+
 ## 54.0.0-beta.10
 
 ### Patch Changes

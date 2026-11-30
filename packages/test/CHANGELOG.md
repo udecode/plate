@@ -1,5 +1,7 @@
 # @platejs/test
 
+## 54.0.0-beta.11
+
 ## 54.0.0-beta.10
 
 ## 54.0.0-beta.9
