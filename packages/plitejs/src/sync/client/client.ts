@@ -174,6 +174,24 @@ export type SyncClientDecisions = Readonly<{
       change: DocumentChange;
     }>
   ) => CommitAuthoredActors;
+  isCompoundWithdrawal?: (
+    step: Readonly<{
+      after: JsonEditorValue;
+      before: JsonEditorValue;
+      change: DocumentChange;
+    }>,
+    actor: string,
+    schema: ReturnType<typeof getCompiledEditorSchema>
+  ) => boolean;
+  withdrawsOnlyActor?: (
+    step: Readonly<{
+      after: JsonEditorValue;
+      before: JsonEditorValue;
+      change: DocumentChange;
+    }>,
+    actor: string,
+    schema: ReturnType<typeof getCompiledEditorSchema>
+  ) => boolean;
   writesAuthored: (change: DocumentChange) => boolean;
   changesVerdicts: (change: DocumentChange) => boolean;
   decisionOf: SyncDecisionOf;
@@ -522,7 +540,8 @@ const startClient = (
   const rebaseOptions = { gridSpec, isSetValued };
   const judge = syncJudge(isSetValued);
   const decide = syncDecider(
-    (step) => resolvedDecisions.decisionOf(step, actor, compiledSchema),
+    (step, submitActor) =>
+      resolvedDecisions.decisionOf(step, submitActor ?? actor, compiledSchema),
     judge,
     rebaseOptions
   );
@@ -934,7 +953,23 @@ const startClient = (
       activeViewAuthor !== undefined && delegatedSet.has(activeViewAuthor);
 
     if (resolvedDecisions.changesVerdicts(change)) {
-      if (onDelegatedView) {
+      if (onDelegatedView && activeViewAuthor !== undefined) {
+        const delegatedWriter = delegatedWriters.get(activeViewAuthor);
+
+        if (
+          delegatedWriter !== undefined &&
+          resolvedDecisions.withdrawsOnlyActor?.(
+            { after, before, change },
+            activeViewAuthor,
+            compiledSchema
+          )
+        ) {
+          return {
+            actor: activeViewAuthor,
+            writer: delegatedWriter,
+          };
+        }
+
         throw new Error(
           'A delegated actor view cannot write authored verdicts.'
         );
@@ -1015,18 +1050,27 @@ const startClient = (
     after: JsonEditorValue,
     delegated?: Readonly<{ actor: string; writer: string }>
   ) => {
+    const submitActor = delegated?.actor ?? actor;
     const verdicts = resolvedDecisions.changesVerdicts(commit.changes);
-    const touchesGrid =
+    const compoundWithdrawal =
       !verdicts &&
+      resolvedDecisions.isCompoundWithdrawal?.(
+        { after, before, change: commit.changes },
+        submitActor,
+        compiledSchema
+      ) === true;
+    const tracksOrigin = verdicts || compoundWithdrawal;
+    const touchesGrid =
+      !tracksOrigin &&
       stepsTouchGrid(getV4Steps(commit.changes), before, after, gridSpec);
     const step = (
       verdicts || touchesGrid
         ? mintEditorCommitHistoryStep
         : readEditorCommitHistoryStep
     )(editor, commit);
-    const decision: CommitDecision | null = !verdicts
+    const decision: CommitDecision | null = !tracksOrigin
       ? null
-      : !step || step.how === 'merge'
+      : compoundWithdrawal || !step || step.how === 'merge'
         ? { kind: 'made', step: null }
         : { kind: step.how === 'push' ? 'made' : step.how, step: step.id };
     const historyStep =

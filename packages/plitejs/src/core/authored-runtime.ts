@@ -84,6 +84,12 @@ export type SyncCover =
         rebased: JsonEditorValue,
         decided: JsonEditorValue
       ) => boolean;
+      /**
+       * Element IDs introduced solely by a server-verified withdrawal replay
+       * inside a compound `withdraw + propose` batch, exempting only those IDs
+       * from fresh writer-scope minting while proposal IDs remain strictly checked.
+       */
+      replayedIds?: ReadonlySet<string>;
       structure?: true;
     }>
   | Readonly<{
@@ -142,12 +148,17 @@ export type SyncAuthored = Readonly<{
 
 export type SyncDecision = Readonly<{
   /** The change at `head`, or null when a change it decides reads otherwise. */
-  atHead: (head: JsonEditorValue) => DocumentChange | null;
+  atHead: (
+    head: JsonEditorValue,
+    gap?: readonly DocumentChange[]
+  ) => DocumentChange | null;
   decidesStructure: boolean;
   matchesRebased?: (
     rebased: JsonEditorValue,
     decided: JsonEditorValue
   ) => boolean;
+  /** True for compound `withdraw + propose` replays whose square check replaces unsplit span judgment. */
+  skipJudge?: boolean;
 }>;
 
 export type SyncDecisionStep = Readonly<{
@@ -175,6 +186,16 @@ export type SyncAuthoredCapability = SyncAuthored &
     changesVerdicts: (change: DocumentChange) => boolean;
     commitAuthoredActors?: (step: SyncDecisionStep) => CommitAuthoredActors;
     decisionOf: SyncDecisionOf;
+    isCompoundWithdrawal?: (
+      step: SyncDecisionStep,
+      actor: string,
+      schema: CompiledEditorSchema
+    ) => boolean;
+    withdrawsOnlyActor?: (
+      step: SyncDecisionStep,
+      actor: string,
+      schema: CompiledEditorSchema
+    ) => boolean;
     writesAuthored: (change: DocumentChange) => boolean;
   }>;
 

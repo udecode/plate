@@ -25,6 +25,7 @@
     "packages/plitejs/src/core/change/v4/apply.ts": "It applies closed ID-addressed v4 steps directly by element id and UTF-16 text offset. It works out no move, split, join or wrap from positions.",
     "packages/plitejs/src/core/change/v4/builder-recorder.ts": "It records closed ID-addressed v4 steps directly from transaction builder primitives as they run. It works out no move, split, join or wrap from positions.",
     "packages/plitejs/src/core/change/v4/extract.ts": "It extracts ID-keyed v4 steps between two snapshots by matching permanent element ids. It works out no move, split, join or wrap from positions.",
+    "packages/plitejs/src/core/change/v4/ids.ts": "It collects element ids referenced or introduced by closed ID-addressed v4 steps. It works out no move, split, join or wrap from positions.",
     "packages/plitejs/src/core/change/v4/invert.ts": "It inverts closed ID-addressed v4 steps against the pre-state by element id. It works out no move, split, join or wrap from positions.",
     "packages/plitejs/src/core/change/v4/lower.ts": "It lowers ID-addressed v4 steps sparsely into private RootChange sections using the snapshot element id lookup. It works out no move, split, join or wrap from positions.",
     "packages/plitejs/src/core/change/v4/map-point.ts": "It maps ID-addressed v4 text-stream points directly through closed v4 steps for live anchors, history recovery, history selection, and sync presence. It works out no move, split, join or wrap from positions.",

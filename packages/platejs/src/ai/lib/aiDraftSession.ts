@@ -21,10 +21,10 @@ import {
 } from '../../core';
 import {
   createAuthoredEditorView,
+  EditorRefusalError,
   getCompiledEditorSchema,
   getEditorAuthoredDocumentCapability,
   hasNonWritableAt,
-  subscribeEditorRefusals,
 } from '../../facade';
 import { isListItem } from '../../features/list/lib/listIndex.internal';
 import { type MarkdownStream, MarkdownPlugin } from '../../markdown';
@@ -122,12 +122,70 @@ export type AIDraftSession = Readonly<{
 
 const EMPTY_DRAFT_NODES: Value = Object.freeze([]);
 
+const AI_INTERNAL_REFUSAL_STALE = 'ai-session-internal-stale';
+const AI_INTERNAL_REFUSAL_HIDDEN = 'ai-session-internal-hidden';
+const AI_INTERNAL_REFUSAL_LOCKED = 'ai-session-internal-locked';
+const AI_INTERNAL_REFUSAL_WITHDRAW = 'ai-session-internal-withdraw';
+
+type SessionBlockAnchor = Readonly<{
+  key: NodeKey;
+  parentKey: NodeKey | null;
+  revision: string;
+}>;
+
 const isLockRefusalRecord = (record: unknown): boolean => {
   if (!record || typeof record !== 'object') return false;
 
   const { reason } = record as { reason?: unknown };
 
   return reason === 'block-locked' || reason === 'node-write-veto';
+};
+
+const readRefusalReason = (record: unknown): string | null =>
+  record &&
+  typeof record === 'object' &&
+  typeof (record as { reason?: unknown }).reason === 'string'
+    ? (record as { reason: string }).reason
+    : null;
+
+const mapUpdateRefusal = (
+  refusal: unknown,
+  cellRef?: string
+): AIDraftActionResult => {
+  const reason = readRefusalReason(refusal);
+
+  if (reason === AI_INTERNAL_REFUSAL_STALE) {
+    return Object.freeze({ status: 'stale' });
+  }
+  if (reason === AI_INTERNAL_REFUSAL_HIDDEN) {
+    return Object.freeze({
+      refusal: { reason: 'hidden-content' },
+      status: 'refused',
+    });
+  }
+  if (reason === AI_INTERNAL_REFUSAL_LOCKED) {
+    return Object.freeze({
+      refusal: { reason: 'block-locked' },
+      status: 'refused',
+    });
+  }
+  if (reason === AI_INTERNAL_REFUSAL_WITHDRAW) {
+    return Object.freeze({ status: 'refused' });
+  }
+  if (isLockRefusalRecord(refusal) || refusal === undefined) {
+    return Object.freeze({
+      refusal:
+        cellRef === undefined
+          ? { reason: 'block-locked' }
+          : { reason: 'block-locked', ref: cellRef },
+      status: 'refused',
+    });
+  }
+
+  return Object.freeze({
+    refusal,
+    status: 'refused',
+  });
 };
 
 const stripMarkdownSyntax = (input: string): string =>
@@ -312,6 +370,74 @@ export const createAIDraftSession = (
   let lastCommittedRevision: string | null = null;
   let baselineSourceNodes: Element[] | null = null;
 
+  const readNodeAnchor = (
+    view: Editor,
+    key: NodeKey
+  ): SessionBlockAnchor | null => {
+    const entry = view.read.nodes.get(key, { match: ElementApi.isElement });
+
+    if (!entry) return null;
+
+    const [node, path] = entry;
+    const nodeId =
+      typeof node.id === 'string' && node.id.length > 0 ? node.id : null;
+    const revision =
+      (nodeId !== null ? view.read.nodes.revision(nodeId) : null) ??
+      JSON.stringify(node);
+    const parentEntry =
+      path.length > 1
+        ? view.read.nodes.get(PathApi.parent(path), {
+            match: ElementApi.isElement,
+          })
+        : undefined;
+    const parentKey = parentEntry ? (view.key(parentEntry[0]) ?? null) : null;
+
+    return { key, parentKey, revision };
+  };
+
+  const captureTargetAnchor = (view: Editor): SessionBlockAnchor[] | null => {
+    if (targetNodeKeys.length === 0) return null;
+
+    const entries: Array<readonly [Element, Path, NodeKey]> = [];
+
+    for (const key of targetNodeKeys) {
+      const entry = view.read.nodes.get(key, { match: ElementApi.isElement });
+
+      if (!entry) return null;
+      entries.push([entry[0], entry[1], key]);
+    }
+    entries.sort(([, left], [, right]) => PathApi.compare(left, right));
+
+    const anchors: SessionBlockAnchor[] = [];
+
+    for (const entry of entries) {
+      const anchor = readNodeAnchor(view, entry[2]);
+
+      if (!anchor) return null;
+      anchors.push(anchor);
+    }
+
+    return anchors;
+  };
+
+  let targetAnchor: SessionBlockAnchor[] | null = captureTargetAnchor(editor);
+  const cellAnchorRevisions = new Map<NodeKey, string | null>();
+
+  for (const key of tableCellAllowlist.values()) {
+    cellAnchorRevisions.set(key, readNodeAnchor(editor, key)?.revision ?? null);
+  }
+
+  const refreshAnchors = () => {
+    lastCommittedRevision = editor.read.revision();
+    targetAnchor = captureTargetAnchor(getRootView());
+    for (const key of tableCellAllowlist.values()) {
+      cellAnchorRevisions.set(
+        key,
+        readNodeAnchor(getRootView(), key)?.revision ?? null
+      );
+    }
+  };
+
   let snapshot: AIDraftSnapshot = Object.freeze({
     anchorKey,
     changeId: null,
@@ -402,7 +528,8 @@ export const createAIDraftSession = (
     });
   };
 
-  const resolveOrderedTargets = (
+  const resolveOrderedTargetsFromNodes = (
+    nodesApi: Pick<Editor['read']['nodes'], 'get'>,
     view: Editor
   ): Array<readonly [Element, Path]> | null => {
     if (targetNodeKeys.length === 0) return null;
@@ -410,7 +537,7 @@ export const createAIDraftSession = (
     const entries: Array<readonly [Element, Path]> = [];
 
     for (const key of targetNodeKeys) {
-      const entry = view.read.nodes.get(key, { match: ElementApi.isElement });
+      const entry = nodesApi.get(key, { match: ElementApi.isElement });
 
       if (!entry) return null;
       if (!isPathVisible(view, filter, entry[1], pinnedRoot)) return null;
@@ -422,14 +549,70 @@ export const createAIDraftSession = (
     return entries;
   };
 
+  const resolveOrderedTargets = (
+    view: Editor
+  ): Array<readonly [Element, Path]> | null =>
+    resolveOrderedTargetsFromNodes(view.read.nodes, view);
+
+  const isTargetAnchorCurrent = (view: Editor = getRootView()): boolean => {
+    if (targetAnchor === null) {
+      return (
+        editor.read.revision() === (lastCommittedRevision ?? baselineRevision)
+      );
+    }
+
+    const entries: Array<readonly [Element, Path]> = [];
+
+    for (const expected of targetAnchor) {
+      const current = readNodeAnchor(view, expected.key);
+
+      if (
+        !current ||
+        current.revision !== expected.revision ||
+        current.parentKey !== expected.parentKey
+      ) {
+        return false;
+      }
+
+      const entry = view.read.nodes.get(expected.key, {
+        match: ElementApi.isElement,
+      });
+
+      if (!entry) return false;
+      entries.push([entry[0], entry[1]]);
+    }
+
+    if (entries.length > 1 && !selectionContainsHiddenBlocks) {
+      // Multi-block targets must remain in their original order, under the same
+      // parent, and contiguous with no foreign block inserted between them.
+      for (let i = 1; i < entries.length; i += 1) {
+        const prev = entries[i - 1];
+        const curr = entries[i];
+
+        if (!prev || !curr) return false;
+        if (PathApi.compare(prev[1], curr[1]) >= 0) return false;
+      }
+      if (!areAIBlockTargetsContiguous(view, entries)) return false;
+    }
+
+    return true;
+  };
+
+  const isCellAnchorCurrent = (cellKey: NodeKey): boolean => {
+    const expected = cellAnchorRevisions.get(cellKey);
+
+    if (expected === undefined || expected === null) return false;
+
+    const current = readNodeAnchor(getRootView(), cellKey);
+
+    return current !== null && current.revision === expected;
+  };
+
   const withdrawOwnedChangeGuarded = (
     proposeView: Editor,
     currentChangeId: string
   ): 'applied' | 'refused' | 'stale' => {
-    if (
-      lastCommittedRevision !== null &&
-      editor.read.revision() !== lastCommittedRevision
-    ) {
+    if (!isTargetAnchorCurrent(getRootView())) {
       return 'stale';
     }
 
@@ -447,7 +630,7 @@ export const createAIDraftSession = (
         : 'refused';
     }
 
-    lastCommittedRevision = editor.read.revision();
+    refreshAnchors();
 
     return 'applied';
   };
@@ -517,8 +700,7 @@ export const createAIDraftSession = (
     );
   };
 
-  const isRevisionCurrent = (): boolean =>
-    editor.read.revision() === (lastCommittedRevision ?? baselineRevision);
+  const isRevisionCurrent = (): boolean => isTargetAnchorCurrent(getRootView());
 
   const landLockedSuggestion = (
     proposeView: Editor,
@@ -605,8 +787,10 @@ export const createAIDraftSession = (
       });
     }
 
-    const resolveLockedLayout = () => {
-      const ordered = resolveOrderedTargets(proposeView);
+    const resolveLockedLayout = (
+      nodesApi: Pick<Editor['read']['nodes'], 'get'> = proposeView.read.nodes
+    ) => {
+      const ordered = resolveOrderedTargetsFromNodes(nodesApi, proposeView);
 
       if (!ordered) {
         return { kind: 'stale' as const };
@@ -689,150 +873,163 @@ export const createAIDraftSession = (
     }
 
     const currentChangeId = snapshot.changeId;
+    const previousChange = currentChangeId
+      ? editor.plugin(AuthoredPlugin).read.change(currentChangeId)
+      : null;
 
-    if (currentChangeId) {
-      const withdrawn = withdrawOwnedChangeGuarded(
-        proposeView,
-        currentChangeId
-      );
-
-      if (withdrawn !== 'applied') {
-        return Object.freeze({ status: withdrawn });
-      }
-    }
-
-    // Re-resolve paths after withdrawing any prior proposal so edits never use stale paths.
-    const postLayout = currentChangeId ? resolveLockedLayout() : preLayout;
-
-    if (postLayout.kind === 'stale') {
+    if (currentChangeId && !previousChange) {
       return Object.freeze({ status: 'stale' });
     }
-    if (postLayout.kind === 'hidden') {
-      return Object.freeze({
-        refusal: { reason: 'hidden-content' },
-        status: 'refused',
-      });
-    }
-    if (postLayout.kind === 'locked') {
-      return Object.freeze({
-        refusal: { reason: 'block-locked' },
-        status: 'refused',
-      });
-    }
 
-    const { lockedEntries, sourceRuns } = postLayout;
+    const prepareLockedRuns = (
+      sourceRuns: ReadonlyArray<ReadonlyArray<readonly [Element, Path]>>
+    ) =>
+      sourceRuns.map((sourceRun, index) => {
+        const answerRun = answerRuns[index] ?? [];
 
-    const preparedRuns = sourceRuns.map((sourceRun, index) => {
-      const answerRun = answerRuns[index] ?? [];
-
-      if (sourceRun.length === 0 || answerRun.length === 0) {
-        return answerRun;
-      }
-
-      const sourceNodes = projectBlocksForRoot(editor, pinnedRoot, sourceRun);
-      const serialized = markdownPlugin.api.serialize({
-        document: { children: sourceNodes },
-        lossPolicy: 'allow',
-      });
-      const reparsed = serialized.ok
-        ? markdownPlugin.api.parseSlice(serialized.data, {
-            lossPolicy: 'allow',
-          })
-        : undefined;
-      const roundTrip =
-        reparsed?.ok && ElementApi.isElementList(reparsed.slice.content)
-          ? reparsed.slice.content
-          : null;
-      const fitted = suggestionBlocks(editor, proposeView.read, {
-        answer: answerRun,
-        roundTrip,
-        source: sourceNodes,
-      });
-
-      return normalizeUnlockedListRun(sourceNodes, fitted);
-    });
-
-    let lockedRefusal = false;
-    const unsubscribe = subscribeEditorRefusals(proposeView, (record) => {
-      if (isLockRefusalRecord(record)) lockedRefusal = true;
-    });
-
-    let updateResult;
-
-    try {
-      updateResult = proposeView.update.result((tx) => {
-        const changeId = tx
-          .plugin(AuthoredPlugin)
-          .propose(currentChangeId ? { changeId: currentChangeId } : undefined);
-
-        for (let index = sourceRuns.length - 1; index >= 0; index -= 1) {
-          const sourceRun = sourceRuns[index] ?? [];
-          const nextRun = preparedRuns[index] ?? [];
-          const lockedAfter = lockedEntries[index];
-          const lastLocked = lockedEntries.at(-1);
-
-          if (sourceRun.length === 0) {
-            const insertAt = lockedAfter
-              ? lockedAfter[1]
-              : lastLocked
-                ? PathApi.next(lastLocked[1])
-                : null;
-
-            if (nextRun.length > 0 && insertAt) {
-              tx.nodes.insert(cloneDeep(nextRun), { at: insertAt });
-            }
-            continue;
-          }
-
-          if (nextRun.length === 0) {
-            for (const [, path] of sourceRun.toReversed()) {
-              tx.nodes.remove({ at: path });
-            }
-            continue;
-          }
-
-          const sourceNodes = sourceRun.map(([node]) => node);
-          const sourcePaths = sourceRun.map(([, path]) => path);
-          const minimal = applyMinimalTextBlockEdits(
-            tx,
-            sourceNodes,
-            sourcePaths,
-            nextRun
-          );
-
-          if (minimal !== null) continue;
-
-          const first = sourceRun[0];
-          const last = sourceRun.at(-1);
-
-          if (!first || !last) continue;
-
-          const anchor = tx.points.start(first[1]);
-          const focus = tx.points.end(last[1]);
-
-          if (anchor && focus) {
-            tx.slice.replace(
-              ContentSlice.fromJSON({
-                content: cloneDeep(nextRun),
-                openEnd: 0,
-                openStart: 0,
-              }),
-              { at: { anchor, focus } }
-            );
-          }
+        if (sourceRun.length === 0 || answerRun.length === 0) {
+          return answerRun;
         }
 
-        return changeId;
-      });
-    } finally {
-      unsubscribe();
-    }
+        const sourceNodes = sourceRun.map(([node]) => node);
+        const serialized = markdownPlugin.api.serialize({
+          document: { children: sourceNodes },
+          lossPolicy: 'allow',
+        });
+        const reparsed = serialized.ok
+          ? markdownPlugin.api.parseSlice(serialized.data, {
+              lossPolicy: 'allow',
+            })
+          : undefined;
+        const roundTrip =
+          reparsed?.ok && ElementApi.isElementList(reparsed.slice.content)
+            ? reparsed.slice.content
+            : null;
+        const fitted = suggestionBlocks(editor, proposeView.read, {
+          answer: answerRun,
+          roundTrip,
+          source: sourceNodes,
+        });
 
-    if (lockedRefusal || updateResult.status === 'refused') {
-      return Object.freeze({
-        refusal: { reason: 'block-locked' },
-        status: 'refused',
+        return normalizeUnlockedListRun(sourceNodes, fitted);
       });
+
+    const prePreparedRuns = !currentChangeId
+      ? prepareLockedRuns(
+          preLayout.sourceRuns.map((run) =>
+            projectBlocksForRoot(editor, pinnedRoot, run).map(
+              (node, i) => [node, run[i][1]] as const
+            )
+          )
+        )
+      : null;
+
+    const updateResult = proposeView.update.result((tx) => {
+      if (previousChange) {
+        const withdrawOutcome = tx
+          .plugin(AuthoredPlugin)
+          .withdraw([previousChange]);
+
+        if (withdrawOutcome.status !== 'applied') {
+          throw new EditorRefusalError(
+            {
+              reason:
+                withdrawOutcome.status === 'stale'
+                  ? AI_INTERNAL_REFUSAL_STALE
+                  : AI_INTERNAL_REFUSAL_WITHDRAW,
+            },
+            'AI draft withdraw failed.'
+          );
+        }
+      }
+
+      const postLayout = currentChangeId
+        ? resolveLockedLayout(tx.nodes)
+        : preLayout;
+
+      if (postLayout.kind !== 'ok') {
+        const reason =
+          postLayout.kind === 'stale'
+            ? AI_INTERNAL_REFUSAL_STALE
+            : postLayout.kind === 'hidden'
+              ? AI_INTERNAL_REFUSAL_HIDDEN
+              : AI_INTERNAL_REFUSAL_LOCKED;
+
+        throw new EditorRefusalError(
+          { reason },
+          'AI locked layout invalid after withdraw.'
+        );
+      }
+
+      const { lockedEntries, sourceRuns } = postLayout;
+      const preparedRuns = prePreparedRuns ?? prepareLockedRuns(sourceRuns);
+
+      const changeId = tx
+        .plugin(AuthoredPlugin)
+        .propose(currentChangeId ? { changeId: currentChangeId } : undefined);
+
+      for (let index = sourceRuns.length - 1; index >= 0; index -= 1) {
+        const sourceRun = sourceRuns[index] ?? [];
+        const nextRun = preparedRuns[index] ?? [];
+        const lockedAfter = lockedEntries[index];
+        const lastLocked = lockedEntries.at(-1);
+
+        if (sourceRun.length === 0) {
+          const insertAt = lockedAfter
+            ? lockedAfter[1]
+            : lastLocked
+              ? PathApi.next(lastLocked[1])
+              : null;
+
+          if (nextRun.length > 0 && insertAt) {
+            tx.nodes.insert(cloneDeep(nextRun), { at: insertAt });
+          }
+          continue;
+        }
+
+        if (nextRun.length === 0) {
+          for (const [, path] of sourceRun.toReversed()) {
+            tx.nodes.remove({ at: path });
+          }
+          continue;
+        }
+
+        const sourceNodes = sourceRun.map(([node]) => node);
+        const sourcePaths = sourceRun.map(([, path]) => path);
+        const minimal = applyMinimalTextBlockEdits(
+          tx,
+          sourceNodes,
+          sourcePaths,
+          nextRun
+        );
+
+        if (minimal !== null) continue;
+
+        const first = sourceRun[0];
+        const last = sourceRun.at(-1);
+
+        if (!first || !last) continue;
+
+        const anchor = tx.points.start(first[1]);
+        const focus = tx.points.end(last[1]);
+
+        if (anchor && focus) {
+          tx.slice.replace(
+            ContentSlice.fromJSON({
+              content: cloneDeep(nextRun),
+              openEnd: 0,
+              openStart: 0,
+            }),
+            { at: { anchor, focus } }
+          );
+        }
+      }
+
+      return changeId;
+    });
+
+    if (updateResult.status === 'refused') {
+      return mapUpdateRefusal(updateResult.refusal);
     }
 
     if (updateResult.status === 'unchanged') {
@@ -845,7 +1042,7 @@ export const createAIDraftSession = (
       return Object.freeze({ status: 'empty' });
     }
 
-    lastCommittedRevision = editor.read.revision();
+    refreshAnchors();
     emit({
       changeId: updateResult.value,
       draftNodes: EMPTY_DRAFT_NODES,
@@ -1046,79 +1243,90 @@ export const createAIDraftSession = (
       baselineSourceNodes = cloneDeep(sourceNodes);
     }
 
-    if (currentChangeId) {
-      const withdrawn = withdrawOwnedChangeGuarded(
-        proposeView,
-        currentChangeId
-      );
+    const previousChange = currentChangeId
+      ? editor.plugin(AuthoredPlugin).read.change(currentChangeId)
+      : null;
 
-      if (withdrawn !== 'applied') {
-        return Object.freeze({ status: withdrawn });
-      }
-    }
-
-    // Re-resolve entries after any withdrawal
-    const targetEntries = resolveOrderedTargets(proposeView);
-
-    if (!targetEntries || targetEntries.length === 0) {
+    if (currentChangeId && !previousChange) {
       return Object.freeze({ status: 'stale' });
     }
 
-    const first = targetEntries[0];
-    const last = targetEntries.at(-1);
-
-    if (!first || !last) {
-      return Object.freeze({ status: 'stale' });
-    }
-    const startPoint = proposeView.read.points.start(first[1]);
-    const endPoint = proposeView.read.points.end(last[1]);
-
-    let lockedRefusal = false;
-    const unsubscribe = subscribeEditorRefusals(proposeView, (record) => {
-      if (isLockRefusalRecord(record)) lockedRefusal = true;
-    });
-
-    let updateResult;
-
-    try {
-      updateResult = proposeView.update.result((tx) => {
-        const changeId = tx
+    const updateResult = proposeView.update.result((tx) => {
+      if (previousChange) {
+        const withdrawOutcome = tx
           .plugin(AuthoredPlugin)
-          .propose(currentChangeId ? { changeId: currentChangeId } : undefined);
+          .withdraw([previousChange]);
 
-        const minimal = applyMinimalTextBlockEdits(
-          tx,
-          targetEntries.map(([node]) => node),
-          targetEntries.map(([, path]) => path),
-          fitted
-        );
-
-        if (minimal !== null) {
-          return changeId;
-        }
-
-        if (startPoint && endPoint) {
-          tx.slice.replace(
-            ContentSlice.fromJSON({
-              content: cloneDeep(fitted),
-              openEnd: 0,
-              openStart: 0,
-            }),
-            { at: { anchor: startPoint, focus: endPoint } }
+        if (withdrawOutcome.status !== 'applied') {
+          throw new EditorRefusalError(
+            {
+              reason:
+                withdrawOutcome.status === 'stale'
+                  ? AI_INTERNAL_REFUSAL_STALE
+                  : AI_INTERNAL_REFUSAL_WITHDRAW,
+            },
+            'AI draft withdraw failed.'
           );
         }
+      }
 
+      // Re-resolve entries inside the same transaction after withdrawal.
+      const targetEntries = resolveOrderedTargetsFromNodes(
+        tx.nodes,
+        proposeView
+      );
+
+      if (!targetEntries || targetEntries.length === 0) {
+        throw new EditorRefusalError(
+          { reason: AI_INTERNAL_REFUSAL_STALE },
+          'AI target blocks missing after withdraw.'
+        );
+      }
+
+      const first = targetEntries[0];
+      const last = targetEntries.at(-1);
+
+      if (!first || !last) {
+        throw new EditorRefusalError(
+          { reason: AI_INTERNAL_REFUSAL_STALE },
+          'AI target range missing after withdraw.'
+        );
+      }
+
+      const startPoint = tx.points.start(first[1]);
+      const endPoint = tx.points.end(last[1]);
+
+      const changeId = tx
+        .plugin(AuthoredPlugin)
+        .propose(currentChangeId ? { changeId: currentChangeId } : undefined);
+
+      const minimal = applyMinimalTextBlockEdits(
+        tx,
+        targetEntries.map(([node]) => node),
+        targetEntries.map(([, path]) => path),
+        fitted
+      );
+
+      if (minimal !== null) {
         return changeId;
-      });
-    } finally {
-      unsubscribe();
-    }
+      }
 
-    if (lockedRefusal || updateResult.status === 'refused') {
-      return Object.freeze({
-        refusal: { reason: 'block-locked' },
-        status: 'refused',
-      });
+      if (startPoint && endPoint) {
+        tx.slice.replace(
+          ContentSlice.fromJSON({
+            content: cloneDeep(fitted),
+            openEnd: 0,
+            openStart: 0,
+          }),
+          { at: { anchor: startPoint, focus: endPoint } }
+        );
+      }
+
+      return changeId;
+    });
+
+    if (updateResult.status === 'refused') {
+      return mapUpdateRefusal(updateResult.refusal);
     }
 
     if (updateResult.status === 'unchanged') {
@@ -1131,7 +1339,7 @@ export const createAIDraftSession = (
       return Object.freeze({ status: 'empty' });
     }
 
-    lastCommittedRevision = editor.read.revision();
+    refreshAnchors();
     emit({
       changeId: updateResult.value,
       draftNodes: EMPTY_DRAFT_NODES,
@@ -1358,7 +1566,7 @@ export const createAIDraftSession = (
       });
     }
 
-    if (!isRevisionCurrent()) {
+    if (!isCellAnchorCurrent(cellKey)) {
       return Object.freeze({ status: 'stale' });
     }
 
@@ -1443,36 +1651,19 @@ export const createAIDraftSession = (
       kind: 'replaced',
     });
 
-    let lockedRefusal = false;
-    const unsubscribe = subscribeEditorRefusals(
-      proposeView,
-      (refusalRecord) => {
-        if (isLockRefusalRecord(refusalRecord)) lockedRefusal = true;
-      }
-    );
-
     const currentChangeId = snapshot.changeId;
-    let updateResult;
+    const updateResult = proposeView.update.result((tx) => {
+      const changeId = tx
+        .plugin(AuthoredPlugin)
+        .propose(currentChangeId ? { changeId: currentChangeId } : undefined);
 
-    try {
-      updateResult = proposeView.update.result((tx) => {
-        const changeId = tx
-          .plugin(AuthoredPlugin)
-          .propose(currentChangeId ? { changeId: currentChangeId } : undefined);
+      tx.nodes.replaceChildren(cloneDeep(landed), { at: cellKey });
 
-        tx.nodes.replaceChildren(cloneDeep(landed), { at: cellKey });
+      return changeId;
+    });
 
-        return changeId;
-      });
-    } finally {
-      unsubscribe();
-    }
-
-    if (lockedRefusal || updateResult.status === 'refused') {
-      return Object.freeze({
-        refusal: { reason: 'block-locked', ref: record.ref },
-        status: 'refused',
-      });
+    if (updateResult.status === 'refused') {
+      return mapUpdateRefusal(updateResult.refusal, record.ref);
     }
 
     if (updateResult.status === 'unchanged') {
@@ -1480,7 +1671,7 @@ export const createAIDraftSession = (
     }
 
     hasTableCellEdits = true;
-    lastCommittedRevision = editor.read.revision();
+    refreshAnchors();
     emit({
       changeId: updateResult.value,
       status: 'reviewing',
@@ -1521,7 +1712,7 @@ export const createAIDraftSession = (
       });
     }
 
-    lastCommittedRevision = editor.read.revision();
+    refreshAnchors();
     emit({
       changeId: null,
       draftNodes: EMPTY_DRAFT_NODES,

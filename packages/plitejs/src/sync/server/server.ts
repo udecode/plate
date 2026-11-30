@@ -598,6 +598,7 @@ type CoveredStep = SyncStep &
       decided: JsonEditorValue
     ) => boolean;
     owners: readonly ChangeOwner[];
+    replayedIds?: ReadonlySet<string>;
     structure: boolean;
   }>;
 
@@ -1343,6 +1344,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
             ? { matchesRebased: cover.matchesRebased }
             : {}),
           owners,
+          ...(cover.replayedIds ? { replayedIds: cover.replayedIds } : {}),
           structure: cover.structure === true,
         } as CoveredStep)
       : 'grant';
@@ -1883,6 +1885,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       grant: effectiveGrant,
       isRoomDecisionReplay: covered.judge !== undefined,
       isTakeBack,
+      ...(covered.replayedIds ? { replayedIds: covered.replayedIds } : {}),
       roomName: room.name,
       source,
       steps: finalSteps,

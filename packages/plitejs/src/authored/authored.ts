@@ -231,7 +231,9 @@ import {
   changeClaimsIn,
   decidedChangesIn,
   grantCovers,
+  isCompoundWithdrawalStep,
   syncDecisionOf,
+  withdrawsOnlyActor,
 } from './facts/grant';
 import {
   authoredRecords,
@@ -4270,6 +4272,8 @@ const AUTHORED_SYNC_CAPABILITY: SyncAuthoredCapability = Object.freeze({
   covers: grantCovers,
   decidedIn: decidedChangesIn,
   decisionOf: syncDecisionOf,
+  isCompoundWithdrawal: isCompoundWithdrawalStep,
+  withdrawsOnlyActor,
   writesAuthored,
 });
 

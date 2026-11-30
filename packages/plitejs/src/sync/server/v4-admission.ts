@@ -166,6 +166,7 @@ export const checkV4Admission = async ({
   grant,
   isRoomDecisionReplay = false,
   isTakeBack,
+  replayedIds,
   roomName,
   source,
   steps,
@@ -180,6 +181,7 @@ export const checkV4Admission = async ({
   grant: SyncGrant;
   isRoomDecisionReplay?: boolean;
   isTakeBack: boolean;
+  replayedIds?: ReadonlySet<string>;
   roomName: string;
   source: 'peer' | 'server';
   steps: readonly V4Step[];
@@ -348,7 +350,7 @@ export const checkV4Admission = async ({
       continue;
     }
 
-    if (isRoomDecisionReplay) {
+    if (isRoomDecisionReplay || replayedIds?.has(id)) {
       continue;
     }
 

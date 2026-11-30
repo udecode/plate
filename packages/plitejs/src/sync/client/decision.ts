@@ -26,7 +26,8 @@ export type {
 /** A decision batch at `head`, rebuilt from its origin or kept on the device. */
 export type SyncDecide = (
   origin: BatchOrigin,
-  head: JsonEditorValue
+  head: JsonEditorValue,
+  actor?: string
 ) => DocumentChange | KeptReason;
 
 export type SyncJudge = (
@@ -125,13 +126,16 @@ const decideAgain = (
   rebaseCache: WeakMap<DocumentChangeJson, IncrementalRebaseState>,
   rebaseOptions?: SyncRebaseOptions
 ): DocumentChange | KeptReason => {
-  const rebuilt = decision.atHead(head);
+  const gap = origin.since.map((json) => DocumentChange.fromJSON(json));
+  const rebuilt = decision.atHead(head, gap);
 
   if (!rebuilt) return failed('stale');
 
-  const kind = judge(origin, rebuilt);
+  if (!decision.skipJudge) {
+    const kind = judge(origin, rebuilt);
 
-  if (kind === 'lost' || kind === 'unjudged') return failed('judge');
+    if (kind === 'lost' || kind === 'unjudged') return failed('judge');
+  }
   if (decision.decidesStructure) {
     const rebased = rebasedAtIncremental(
       origin,
@@ -150,14 +154,14 @@ const decideAgain = (
 };
 
 export const syncDecider = (
-  decisionOf: (step: SyncDecisionStep) => SyncDecision | null,
+  decisionOf: (step: SyncDecisionStep, actor?: string) => SyncDecision | null,
   judge: SyncJudge,
   rebaseOptions?: SyncRebaseOptions
 ): SyncDecide => {
   const decisions = new WeakMap<DocumentChangeJson, SyncDecision | null>();
   const rebaseCache = new WeakMap<DocumentChangeJson, IncrementalRebaseState>();
 
-  return (origin, head) => {
+  return (origin, head, actor) => {
     try {
       if (!origin.before) return MOVED;
 
@@ -166,11 +170,14 @@ export const syncDecider = (
       if (decision === undefined) {
         const change = DocumentChange.fromJSON(origin.change);
 
-        decision = decisionOf({
-          after: change.apply(origin.before),
-          before: origin.before,
-          change,
-        });
+        decision = decisionOf(
+          {
+            after: change.apply(origin.before),
+            before: origin.before,
+            change,
+          },
+          actor
+        );
         decisions.set(origin.change, decision);
       }
 

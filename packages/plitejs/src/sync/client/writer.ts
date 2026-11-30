@@ -855,7 +855,7 @@ export const createWriter = ({
       ...batch.origin,
       since: [...batch.origin.since, carried.toJSON()],
     };
-    const decided = decide(origin, carried.apply(before));
+    const decided = decide(origin, carried.apply(before), batch.submitActor);
 
     return decided instanceof DocumentChange
       ? { ...batch, change: decided.toJSON(), origin }
