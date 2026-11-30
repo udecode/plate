@@ -26,6 +26,7 @@ import {
   DialogTrigger,
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
+import { isEditableEventTarget } from '@/lib/is-editable-target';
 import {
   getPlateCreateOptions,
   type PlateCreateConfig,
@@ -80,12 +81,6 @@ function readPresetInput(value: string) {
 
   return isPresetCode(preset) ? preset : null;
 }
-
-const isTextTarget = (target: EventTarget | null) =>
-  (target instanceof HTMLElement && target.isContentEditable) ||
-  target instanceof HTMLInputElement ||
-  target instanceof HTMLTextAreaElement ||
-  target instanceof HTMLSelectElement;
 
 export type CreateShortcutAction =
   | 'open-preset'
@@ -146,7 +141,7 @@ export function useCreateActions({
     }
   });
   const onKeyDown = React.useEffectEvent((event: KeyboardEvent) => {
-    if (isTextTarget(event.target)) return;
+    if (isEditableEventTarget(event)) return;
 
     const key = event.key.toLowerCase();
 

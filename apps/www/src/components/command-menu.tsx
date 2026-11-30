@@ -12,6 +12,7 @@ import {
 } from '@/hooks/use-lazy-docs-sidebar';
 import { useLocale } from '@/hooks/useLocale';
 import { isMainDocsHref, selectDocsSidebar } from '@/lib/docs-sidebar';
+import { isEditableEventTarget } from '@/lib/is-editable-target';
 import { cn } from '@/lib/utils';
 import { useMounted } from '@/registry/hooks/use-mounted';
 import type { MainNavItem } from '@/types/nav';
@@ -72,13 +73,7 @@ export function CommandMenu({
         return;
       }
 
-      if (
-        (event.target instanceof HTMLElement &&
-          event.target.isContentEditable) ||
-        event.target instanceof HTMLInputElement ||
-        event.target instanceof HTMLTextAreaElement ||
-        event.target instanceof HTMLSelectElement
-      ) {
+      if (isEditableEventTarget(event)) {
         return;
       }
 

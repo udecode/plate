@@ -4,6 +4,7 @@ import './create-preview.css';
 import * as React from 'react';
 
 import { createPreviewPages } from '@/__registry__/create-preview';
+import { isEditableEventTarget } from '@/lib/is-editable-target';
 import {
   getPlateCreatePreset,
   getPlateCreatePreviewPath,
@@ -21,12 +22,6 @@ const createSinkPages = {
 };
 
 type PreviewTheme = PlateCreateTheme & { preset: string };
-
-const isTextTarget = (target: EventTarget | null) =>
-  (target instanceof HTMLElement && target.isContentEditable) ||
-  target instanceof HTMLInputElement ||
-  target instanceof HTMLTextAreaElement ||
-  target instanceof HTMLSelectElement;
 
 const toDeclarations = (vars: Record<string, string>) =>
   Object.entries(vars)
@@ -121,7 +116,7 @@ export function CreatePreview({
     if (window.parent === window) return undefined;
 
     const onKeyDown = (event: KeyboardEvent) => {
-      if (isTextTarget(event.target)) return;
+      if (isEditableEventTarget(event)) return;
 
       const key = event.key.toLowerCase();
       let action:

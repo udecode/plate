@@ -3,6 +3,8 @@
 import { ThemeProvider as NextThemesProvider, useTheme } from 'next-themes';
 import * as React from 'react';
 
+import { isEditableEventTarget } from '@/lib/is-editable-target';
+
 function ThemeShortcut() {
   const { resolvedTheme, setTheme } = useTheme();
 
@@ -17,13 +19,7 @@ function ThemeShortcut() {
         return;
       }
 
-      if (
-        (event.target instanceof HTMLElement &&
-          event.target.isContentEditable) ||
-        event.target instanceof HTMLInputElement ||
-        event.target instanceof HTMLTextAreaElement ||
-        event.target instanceof HTMLSelectElement
-      ) {
+      if (isEditableEventTarget(event)) {
         return;
       }
 
