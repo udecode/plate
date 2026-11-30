@@ -110,7 +110,10 @@ export const P = ({
   ...props
 }: React.HTMLAttributes<HTMLParagraphElement>) => (
   <p
-    className={cn('not-first:mt-6 leading-7 [&_code]:text-sm', className)}
+    className={cn(
+      'max-w-[72ch] not-first:mt-6 leading-7 [&_code]:text-sm',
+      className
+    )}
     {...props}
   />
 );

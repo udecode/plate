@@ -101,14 +101,20 @@ export function useBlockViewer() {
   return context;
 }
 
-export function BlockViewerCodeSlot({ size }: { size?: 'default' | 'sm' }) {
+export function BlockViewerCodeSlot({
+  inline,
+  size,
+}: {
+  inline?: boolean;
+  size?: 'default' | 'sm';
+}) {
   const { view } = useBlockViewer();
 
   if (view !== 'code') {
     return null;
   }
 
-  return <LazyBlockViewerCode size={size} />;
+  return <LazyBlockViewerCode inline={inline} size={size} />;
 }
 
 export function BlockViewerProvider({
@@ -524,6 +530,178 @@ function BlockViewerView({
   );
 }
 
+function InlineBlockViewerToolbar() {
+  const { item, setIframeKey, setView, view } = useBlockViewer();
+  const { copyToClipboard, isCopied } = useCopyToClipboard();
+  const installCommand = getRegistryInstallCommand(item.name);
+  const clipboardInstallCommand = getRegistryClipboardInstallCommand(item.name);
+  const previewUrl = item.meta?.isPro
+    ? (item.meta.descriptionSrc ?? item.meta.src?.replace('?iframe=true', ''))
+    : (item.meta?.src?.replace('?iframe=true', '') ?? `/blocks/${item.name}`);
+
+  return (
+    <div className="flex w-full items-center justify-between gap-2 border-b bg-muted/30 px-3 py-1.5">
+      {item.meta?.isPro ? (
+        <span className="font-mono text-[11px] tracking-[0.06em] text-muted-foreground uppercase">
+          Preview
+        </span>
+      ) : (
+        <Tabs
+          value={view}
+          onValueChange={(value) => {
+            setView(value as 'code' | 'preview');
+          }}
+        >
+          <TabsList className="grid h-7! grid-cols-2 items-center rounded-md p-0.5 *:data-[slot=tabs-trigger]:h-6 *:data-[slot=tabs-trigger]:rounded-sm *:data-[slot=tabs-trigger]:px-2.5 *:data-[slot=tabs-trigger]:text-xs">
+            <TabsTrigger value="preview">Preview</TabsTrigger>
+            <TabsTrigger value="code">Code</TabsTrigger>
+          </TabsList>
+        </Tabs>
+      )}
+
+      <div className="ml-auto flex items-center gap-1">
+        {view === 'preview' && (
+          <Button
+            className="h-7 gap-1.5 px-2 text-xs text-muted-foreground shadow-none"
+            size="sm"
+            title="Reset preview"
+            type="button"
+            variant="ghost"
+            onClick={() => {
+              setIframeKey((key) => key + 1);
+            }}
+          >
+            <RotateCw className="size-3.5" />
+            <span className="hidden sm:inline">Reset</span>
+          </Button>
+        )}
+
+        {!item.meta?.src &&
+          !item.meta?.isPro &&
+          item.meta?.registry !== false && (
+            <Button
+              size="icon"
+              variant="ghost"
+              className="size-7 text-muted-foreground shadow-none"
+              title={installCommand}
+              type="button"
+              onClick={() => {
+                copyToClipboard(clipboardInstallCommand);
+              }}
+            >
+              {isCopied ? (
+                <Check className="size-3.5" />
+              ) : (
+                <Terminal className="size-3.5" />
+              )}
+              <span className="sr-only">Copy install command</span>
+            </Button>
+          )}
+
+        {previewUrl && (
+          <Button
+            asChild
+            size="icon"
+            variant="ghost"
+            className="size-7 text-muted-foreground shadow-none"
+            title="Open in new tab"
+          >
+            <Link href={toLinkHref(previewUrl)} target="_blank">
+              <Fullscreen className="size-3.5" />
+              <span className="sr-only">Open in new tab</span>
+            </Link>
+          </Button>
+        )}
+
+        {item.meta?.isPro && (
+          <Link
+            className={cn(
+              buttonVariants(),
+              'group relative ml-1 flex h-[26px] justify-start gap-2 overflow-hidden whitespace-pre rounded-sm px-2 text-xs',
+              'dark:bg-muted dark:text-foreground',
+              'hover:ring-2 hover:ring-primary hover:ring-offset-2',
+              'transition-shadow duration-300 ease-out'
+            )}
+            href={toLinkHref(
+              item.meta?.descriptionSrc ?? siteConfig.links.potionIframe
+            )}
+            target="_blank"
+          >
+            <span
+              className={cn(
+                '-mt-12 absolute right-0 h-32 w-8 translate-x-12 rotate-12',
+                'bg-white opacity-10',
+                'transition-transform duration-1000 ease-out'
+              )}
+            />
+            Get the code
+          </Link>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function InlineBlockViewerView({
+  height,
+  preview,
+}: {
+  preview:
+    | React.ReactNode
+    | ((props: {
+        iframeKey: number;
+        item: BlockViewerContext['item'];
+      }) => React.ReactNode);
+  height?: string;
+}) {
+  const { iframeKey, item } = useBlockViewer();
+  const previewNode =
+    typeof preview === 'function' ? preview({ iframeKey, item }) : preview;
+  const iframeMinWidth = item.meta?.iframeMinWidth;
+  const explicitHeight =
+    height ??
+    (item.meta?.iframeHeight ? `${item.meta.iframeHeight}px` : undefined);
+
+  if (previewNode) {
+    return (
+      <div
+        className={cn(
+          'w-full overflow-y-auto group-data-[view=code]/block-view-wrapper:hidden',
+          !explicitHeight && 'min-h-[350px] max-h-[650px]'
+        )}
+        style={explicitHeight ? { height: explicitHeight } : undefined}
+      >
+        {previewNode}
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className={cn(
+        'h-(--height) w-full group-data-[view=code]/block-view-wrapper:hidden',
+        iframeMinWidth && 'overflow-x-auto overflow-y-hidden'
+      )}
+      style={height ? { height } : undefined}
+    >
+      <iframe
+        key={iframeKey}
+        className="chunk-mode relative z-20 size-full bg-background"
+        title={item.name}
+        height={item.meta?.iframeHeight ?? '100%'}
+        referrerPolicy="strict-origin-when-cross-origin"
+        sandbox={
+          item.meta?.src
+            ? 'allow-scripts allow-same-origin allow-forms allow-popups allow-downloads'
+            : undefined
+        }
+        src={item.meta?.src ?? `/view/${item.name}`}
+        style={iframeMinWidth ? { minWidth: `${iframeMinWidth}px` } : undefined}
+      />
+    </div>
+  );
+}
+
 export function BlockViewer({
   block = true,
   height,
@@ -544,11 +722,23 @@ export function BlockViewer({
         item: BlockViewerContext['item'];
       }) => React.ReactNode);
 }) {
+  if (!block) {
+    return (
+      <BlockViewerProvider onReset={onReset} {...props}>
+        <div className="overflow-hidden rounded-xl border bg-background">
+          <InlineBlockViewerToolbar />
+          <InlineBlockViewerView height={height} preview={preview} />
+          <BlockViewerCodeSlot inline size="sm" />
+        </div>
+      </BlockViewerProvider>
+    );
+  }
+
   return (
     <BlockViewerProvider onReset={onReset} {...props}>
       <BlockViewerToolbar block={block} />
       <BlockViewerView height={height} preview={preview} />
-      <BlockViewerCodeSlot size={block ? 'default' : 'sm'} />
+      <BlockViewerCodeSlot size="default" />
     </BlockViewerProvider>
   );
 }

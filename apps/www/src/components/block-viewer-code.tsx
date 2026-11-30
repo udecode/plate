@@ -37,7 +37,13 @@ import { cn } from '@/lib/utils';
 
 import { useBlockViewer } from './block-viewer';
 
-export function BlockViewerCode({ size }: { size?: 'default' | 'sm' }) {
+export function BlockViewerCode({
+  inline,
+  size,
+}: {
+  inline?: boolean;
+  size?: 'default' | 'sm';
+}) {
   const { activeFile, dependencies, highlightedFiles, isLoading } =
     useBlockViewer();
   const deps = toShellPackageArguments(dependencies);
@@ -46,9 +52,14 @@ export function BlockViewerCode({ size }: { size?: 'default' | 'sm' }) {
     (innerFile) => innerFile.target === activeFile
   );
 
+  const containerClassName = cn(
+    'flex flex-col overflow-hidden bg-code text-code-foreground group-data-[view=preview]/block-view-wrapper:hidden sm:flex-row md:h-(--height)',
+    !inline && 'mr-[14px] rounded-xl border'
+  );
+
   if (!file?.content && isLoading) {
     return (
-      <div className="mr-[14px] flex flex-col overflow-hidden rounded-xl border bg-code text-code-foreground group-data-[view=preview]/block-view-wrapper:hidden sm:flex-row md:h-(--height)">
+      <div className={containerClassName}>
         <BlockViewerFileTree size={size} />
         <div className="flex min-w-0 flex-1 flex-col items-center justify-center">
           <Spinner />
@@ -63,10 +74,13 @@ export function BlockViewerCode({ size }: { size?: 'default' | 'sm' }) {
   const language = file.path.split('.').pop() ?? 'tsx';
 
   return (
-    <div className="mr-[14px] flex flex-col overflow-hidden rounded-xl border bg-code text-code-foreground group-data-[view=preview]/block-view-wrapper:hidden sm:flex-row md:h-(--height)">
+    <div className={containerClassName}>
       <BlockViewerFileTree size={size} />
       <figure
-        className="mx-0! mt-0 flex min-w-0 flex-1 flex-col rounded-xl border-none"
+        className={cn(
+          'mx-0! mt-0 flex min-w-0 flex-1 flex-col border-none',
+          !inline && 'rounded-xl'
+        )}
         data-rehype-pretty-code-figure=""
       >
         <figcaption

@@ -101,7 +101,7 @@ export function DocContent({
         <article
           className={cn(
             'mx-auto flex w-full min-w-0 flex-1 flex-col px-4 py-6 text-foreground sm:px-6 lg:px-8 lg:py-8 dark:text-foreground',
-            isWideContent ? 'max-w-[58rem] gap-8' : 'max-w-3xl gap-6'
+            isWideContent ? 'max-w-5xl gap-8' : 'max-w-4xl gap-6'
           )}
         >
           <div className="flex flex-col gap-2">
@@ -125,7 +125,7 @@ export function DocContent({
                 ) : null}
               </div>
               {doc.description && (
-                <p className="text-[1.05rem] text-muted-foreground sm:text-balance sm:text-base">
+                <p className="max-w-[72ch] text-[1.05rem] text-muted-foreground sm:text-balance sm:text-base">
                   {doc.description}
                 </p>
               )}

@@ -77,7 +77,10 @@ function PreviewSurface({
         <React.Suspense fallback={loadingPreview}>
           {mounted ? (
             <ExampleErrorBoundary name={name} resetKey={resetKey}>
-              <div key={resetKey} className="size-full grow">
+              <div
+                key={resetKey}
+                className={cn('size-full grow', align === 'start' && 'grid')}
+              >
                 {preview}
               </div>
             </ExampleErrorBoundary>
