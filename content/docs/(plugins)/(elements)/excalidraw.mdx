@@ -17,9 +17,10 @@ Excalidraw adds a void `excalidraw` element that embeds the Excalidraw canvas in
 - Void `excalidraw` block element.
 - Descriptor-scoped `editor.plugin(BaseExcalidrawPlugin).update.insert(props, options)` command.
 - Drawing elements, persistent app state, and referenced image files stored on the node.
-- Lazy component loading in the copied registry UI.
-- External scene updates and document undo reflected in the canvas.
-- Transient viewport and selection changes excluded from document saves.
+- Lazy component loading with a loading placeholder and automatic light/dark theme sync in the copied registry UI.
+- External scene updates and document undo reflected in the canvas without save echoes.
+- Transient viewport, pan, zoom, and selection changes skipped before full serialization.
+- Scroll-offset refresh handled inside `useExcalidrawSync` so pointer input stays aligned after outer page scroll.
 - Read-only mode through Excalidraw `viewModeEnabled`.
 
 </PackageInfo>
@@ -46,7 +47,7 @@ export const editor = createEditor({
 
 ### Render the element
 
-`excalidraw` owns the client component, Excalidraw CSS import, fixed canvas frame, and read-only view mode.
+`excalidraw` owns the client component, Excalidraw CSS import, full-width canvas frame, dark-mode theme sync, and read-only view mode.
 
 <ComponentSource name="excalidraw" />
 
@@ -87,6 +88,8 @@ export const insertBlockMap = {
 ```bash
 npm install platejs @excalidraw/excalidraw
 ```
+
+`platejs/excalidraw/react` expects `@excalidraw/excalidraw@^0.18.1`.
 
 ### Add the plugin
 
@@ -163,33 +166,33 @@ const value = [
 
 Type a stored drawing as `NonNullable<ExcalidrawElement['data']>`. Excalidraw's own input, such as `initialData`, uses Excalidraw's `ImportedDataState` type, which names the settings `appState` instead of `state`.
 
-Markdown serialization is not owned by `platejs/excalidraw`. Persist the Plate value when you need to keep drawings.
+Markdown serialization is not owned by `platejs/excalidraw`. DOCX export drops the drawing with an `unsupported-content` diagnostic. Persist the Plate value when you need to keep drawings.
 
 ## UI behavior
 
-The copied registry element owns loading, initial framing, controls, and layout.
-`useExcalidrawSync({ api, excalidraw })` owns the mounted canvas's document
-synchronization. Pass the imperative API and the lazily loaded Excalidraw
-namespace; both may be `null` before loading finishes. The hook reads the current
-Excalidraw element context and returns `void`.
+The copied registry element owns loading, initial framing, theme synchronization, and layout.
+`useExcalidrawSync({ api, excalidraw })` owns mounted canvas synchronization and scroll-offset alignment. Pass the imperative API and the lazily loaded Excalidraw namespace; both may be `null` before loading finishes. The hook reads the current Excalidraw element context and returns `void`.
 
 | Surface | Behavior |
 |---------|----------|
-| Component loading | Dynamically imports `@excalidraw/excalidraw`; ignores completion after unmount. |
+| Component loading | Dynamically imports `@excalidraw/excalidraw`, shows a placeholder until ready, and ignores completion after unmount. |
 | Initial data | Creates an isolated initial scene copy for Excalidraw's mutable initialization boundary. |
 | Editing | Uses Excalidraw's local export serializer to save drawing elements, persistent state, and referenced files. |
-| Deduplication | Skips unchanged serialized drawings, including pan, zoom, and selection-only events. |
-| External data and document undo | Restores the current node into the canvas without a save echo and clears incompatible canvas history. |
-| Undo and Redo shortcuts | Run the document's history, also while the canvas has focus; the hook redraws the result into the canvas. They do nothing in read-only mode. |
+| Deduplication | Pre-filters unchanged scenes before full serialization so pan, zoom, hover, and selection-only events skip JSON work and document writes. |
+| Scroll offset | Refreshes Excalidraw's cached canvas coordinates on pointer, wheel, and drop events inside the element so shapes stay aligned after outer page scroll. |
+| External data and document undo | Restores the current node into the canvas via `restoreElements` and `restoreAppState` without a save echo, closes any open label editor before projecting, and clears incompatible canvas history. |
+| Undo and Redo shortcuts | When the canvas has focus, Excalidraw keeps Undo and Redo shortcuts for its own canvas history and saves the resulting scene to the node. Outside the canvas, document Undo and Redo project back into the canvas. |
 | Canvas undo buttons | Undo Excalidraw's local steps; the hook saves the resulting scene to the node. |
-| Read-only mode | Enables Excalidraw `viewModeEnabled` and rejects writes at the editor boundary. |
-| Canvas frame | Registry UI renders a bordered `aspect-video` frame capped at `600px`. |
+| Read-only and locked blocks | Enables Excalidraw `viewModeEnabled` in read-only mode, ignores canvas writes when read-only, and re-projects the stored scene if the editor vetoes a write (for example on a locked block). |
+| Dark mode | Follows the `dark` class on `document.documentElement` and passes `theme` to Excalidraw. Apps using another theme attribute such as `data-theme` can adjust the observer in the copied component. |
+| Canvas frame | Registry UI renders a full-width bordered `520px` frame so editors `730px` or wider show Excalidraw's desktop layout, trims the Library text label below `52rem` so the desktop top bar stays inside `730px` to `832px` widths, and wraps the mobile toolbar inside narrow canvases without overlapping the side tool column. |
 
 ### Custom component
 
-A custom canvas component keeps three parts of the registry element:
+A custom canvas component keeps four parts of the registry element:
 
-- The `contentEditable={false}` wrapper with `data-editor-root-chrome-ignore="true"`, so the canvas handles its own input. See [Embedded widgets](/docs/plugin-components#embedded-widgets).
+- The `contentEditable={false}` wrapper with `data-editor-root-chrome-ignore="true"` rendered inside `EditorElement`, so the canvas handles its own input and `useExcalidrawSync` can observe pointer and scroll offsets on the element root. See [Embedded widgets](/docs/plugin-components#embedded-widgets).
+- `useExcalidrawSync({ api, excalidraw })` with the `@excalidraw/excalidraw` module (`restoreElements`, `restoreAppState`, `serializeAsJSON`) and imperative API (`refresh` included).
 - `viewModeEnabled={readOnly}`, with `readOnly` from `useEditorReadOnly()`, so a read-only document stays in Excalidraw's view mode.
 - The `@excalidraw/excalidraw/index.css` import.
 
@@ -199,6 +202,6 @@ A custom canvas component keeps three parts of the registry element:
 |-----|---------|-----|
 | `BaseExcalidrawPlugin` | `platejs/excalidraw` | Headless void element plugin. |
 | `ExcalidrawPlugin` | `platejs/excalidraw/react` | React Excalidraw plugin. |
-| `useExcalidrawSync({ api, excalidraw })` | `platejs/excalidraw/react` | Synchronizes a mounted canvas with its current element. |
+| `useExcalidrawSync({ api, excalidraw })` | `platejs/excalidraw/react` | Synchronizes a mounted canvas with its current element and keeps canvas offsets aligned after page scroll. |
 | `editor.plugin(BaseExcalidrawPlugin).update.insert(props?, options?)` | `BaseExcalidrawPlugin` | Inserts a void Excalidraw node at `options.at` or after the selected block. |
 | `ExcalidrawElement` | `platejs/excalidraw` | Element shape with optional `data`; `NonNullable<ExcalidrawElement['data']>` types a stored drawing. |

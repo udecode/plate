@@ -64,7 +64,7 @@
     "@codemirror/view": "6.41.0",
     "@emulators/ai": "0.15.0",
     "@emulators/core": "0.15.0",
-    "@excalidraw/excalidraw": "0.18.0",
+    "@excalidraw/excalidraw": "0.18.1",
     "@faker-js/faker": "9.8.0",
     "@floating-ui/react": "^0.26.23",
     "@hookform/resolvers": "5.1.1",

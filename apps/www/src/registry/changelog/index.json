@@ -140,6 +140,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-11-30-excalidraw-layout-and-theme",
+      "href": "/registry/changelog/2026-11-30-excalidraw-layout-and-theme.json",
+      "status": "draft",
+      "kind": "behavior",
+      "summary": "Use full-width 520px Excalidraw frame, dark mode sync, and wrapping narrow toolbar",
+      "change": {
+        "type": "source",
+        "date": "2026-11-30",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["excalidraw"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-11-30-export-toolbar-ergonomics",
       "href": "/registry/changelog/2026-11-30-export-toolbar-ergonomics.json",
       "status": "draft",

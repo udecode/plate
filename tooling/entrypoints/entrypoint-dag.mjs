@@ -346,7 +346,7 @@ export const entrypointDags = {
           ['core', 'excalidraw', 'react-core'],
           [],
           {
-            peerDependencies: ['@excalidraw/excalidraw', 'react'],
+            peerDependencies: ['@excalidraw/excalidraw', 'react', 'react-dom'],
           }
         )
       ),

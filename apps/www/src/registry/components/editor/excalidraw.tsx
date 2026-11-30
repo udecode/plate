@@ -1,6 +1,9 @@
 'use client';
 
-import type { OrderedExcalidrawElement } from '@excalidraw/excalidraw/element/types';
+import type {
+  OrderedExcalidrawElement,
+  Theme,
+} from '@excalidraw/excalidraw/element/types';
 import type {
   AppState,
   BinaryFiles,
@@ -15,9 +18,17 @@ import {
   useElementSelected,
 } from 'platejs/react';
 import * as React from 'react';
-import { flushSync } from 'react-dom';
 
 import '@excalidraw/excalidraw/index.css';
+
+const subscribeToTheme = (onChange: () => void) => {
+  const observer = new MutationObserver(onChange);
+  observer.observe(document.documentElement, { attributeFilter: ['class'] });
+  return () => observer.disconnect();
+};
+
+const getTheme = () =>
+  document.documentElement.classList.contains('dark') ? 'dark' : 'light';
 
 export function ExcalidrawElement(
   props: EditorElementProps<typeof ExcalidrawPlugin>
@@ -29,36 +40,13 @@ export function ExcalidrawElement(
   const [api, setApi] = React.useState<ExcalidrawImperativeAPI | null>(null);
   const readOnly = useEditorReadOnly();
   const selected = useElementSelected({ mode: 'text' });
+  const theme = React.useSyncExternalStore<Theme>(
+    subscribeToTheme,
+    getTheme,
+    () => 'light'
+  );
   const Excalidraw = excalidraw?.Excalidraw;
-  const containerRef = React.useRef<HTMLDivElement>(null);
   useExcalidrawSync({ api, excalidraw });
-
-  // Excalidraw caches its screen offset and rereads it only on resize and,
-  // debounced, on scroll of the one container it found scrollable at mount, so
-  // any other scroll misplaces pointer input. A capture listener refreshes the
-  // offset in flushSync, because React may defer a plain update past
-  // Excalidraw's own handler in the same event, such as in a shadow root.
-  React.useEffect(() => {
-    const container = containerRef.current;
-    if (!api || !container) return undefined;
-    const onInput = () => {
-      const rect = container
-        .querySelector('.excalidraw')
-        ?.getBoundingClientRect();
-      const { offsetLeft, offsetTop } = api.getAppState();
-      if (rect && (rect.left !== offsetLeft || rect.top !== offsetTop)) {
-        flushSync(api.refresh);
-      }
-    };
-    const listeners = new AbortController();
-    for (const type of ['pointerdown', 'pointermove', 'wheel', 'drop']) {
-      container.addEventListener(type, onInput, {
-        capture: true,
-        signal: listeners.signal,
-      });
-    }
-    return () => listeners.abort();
-  }, [api]);
 
   React.useEffect(() => {
     let active = true;
@@ -90,20 +78,33 @@ export function ExcalidrawElement(
   return (
     <EditorElement {...props}>
       <div contentEditable={false} data-editor-root-chrome-ignore="true">
+        {/* Excalidraw's unlayered CSS outranks Tailwind's layer, hence `!`. Its
+            mobile toolbar is one row wider than a narrow canvas, so it wraps
+            inside the canvas width and clears the right tool column. The cap
+            uses `cqw` because `%` resolves against a min-content grid track.
+            Desktop chrome starts at a 730px canvas but its top bar needs about
+            830px, so narrower canvases drop the Library label and tighten the
+            bar's gaps. */}
         <div
-          ref={containerRef}
           className={cn(
-            'mx-auto aspect-video h-[600px] w-[min(100%,600px)] overflow-hidden rounded-sm border data-[selected=true]:ring-2 data-[selected=true]:ring-ring'
+            '@container h-[520px] w-full overflow-hidden rounded-sm border data-[selected=true]:ring-2 data-[selected=true]:ring-ring',
+            '[&_.App-toolbar--mobile]:w-max! [&_.App-toolbar--mobile]:max-w-[calc(100cqw-5.25rem)]! [&_.App-toolbar--mobile>.Stack]:flex! [&_.App-toolbar--mobile>.Stack]:flex-wrap [&_.App-toolbar--mobile>.Stack]:justify-center',
+            '@max-[52rem]:[&_.default-sidebar-trigger>:last-child]:hidden! @max-[52rem]:[&_:has(>.shapes-section)]:gap-3!'
           )}
           data-selected={selected}
         >
-          {Excalidraw && (
+          {Excalidraw ? (
             <Excalidraw
               autoFocus={false}
               excalidrawAPI={setApi}
               initialData={initialData}
+              theme={theme}
               viewModeEnabled={readOnly}
             />
+          ) : (
+            <div className="flex size-full items-center justify-center text-sm text-muted-foreground">
+              Loading drawing…
+            </div>
           )}
         </div>
       </div>

@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-11-30-excalidraw-layout-and-theme",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-11-30-excalidraw-layout-and-theme.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-11-30",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Use full-width 520px Excalidraw frame, dark mode sync, and wrapping narrow toolbar",
+  "targets": [
+    {
+      "name": "excalidraw",
+      "files": ["apps/www/src/registry/components/editor/excalidraw.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-11-30-excalidraw-full-width-520px-frame-afd1238b",
+      "kind": "behavior",
+      "summary": "Render a full-width `520px` frame with dark-mode `theme` sync, a loading placeholder, responsive desktop top-bar fitting below `52rem`, and a wrapping mobile toolbar on narrow screens.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["excalidraw"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-11-30",
+          "entry": "2026-11-30-excalidraw-layout-and-theme",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

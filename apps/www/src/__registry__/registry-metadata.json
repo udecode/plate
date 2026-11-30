@@ -1,5 +1,5 @@
 {
-  "generation": "78a28c99f13206ab2c7e2d4eab5cc4e2d864731dead38d7379bb81a1c9507f9d",
+  "generation": "8e2e194fee80884896cf69d83843f94752bbba4527a8c567d905ae30b0b82c07",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -2597,7 +2597,7 @@
         {
           "dependencies": [
             "platejs",
-            "@excalidraw/excalidraw@0.18.0",
+            "@excalidraw/excalidraw@^0.18.1",
             "cn",
             "diff-match-patch-ts@^0.6.0"
           ],
@@ -10993,7 +10993,7 @@
         {
           "dependencies": [
             "platejs",
-            "@excalidraw/excalidraw@0.18.0",
+            "@excalidraw/excalidraw@^0.18.1",
             "cn",
             "diff-match-patch-ts@^0.6.0"
           ],

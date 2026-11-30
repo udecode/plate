@@ -13518,12 +13518,12 @@
         },
         "platejs/excalidraw/react:useExcalidrawSync": {
           "aliases": [],
-          "documentation": "Synchronizes the current Excalidraw node with a mounted canvas. Supply the\nlazily loaded Excalidraw namespace and its imperative API. Document changes\nreplace the canvas scene without a save echo and clear obsolete canvas undo.\nExcalidraw's serializer filters transient state and retains referenced files.",
+          "documentation": "Synchronizes the current Excalidraw node with a mounted canvas and keeps\nExcalidraw's cached canvas offset aligned after outer scroll changes. Supply\nthe lazily loaded Excalidraw namespace and its imperative API. Document\nchanges replace the canvas scene without a save echo and clear obsolete\ncanvas undo. Excalidraw's serializer filters transient state and retains\nreferenced files.",
           "entrypoint": "platejs/excalidraw/react",
           "kind": "function",
           "name": "useExcalidrawSync",
           "runtime": true,
-          "signature": "declare function useExcalidrawSync({ api, excalidraw }: {\n  api: Pick<ExcalidrawImperativeAPI, 'addFiles' | 'getAppState' | 'history' | 'onChange' | 'updateScene'> | null;\n  excalidraw: Pick<typeof import('@excalidraw/excalidraw'), 'restore' | 'serializeAsJSON'> | null;\n}): void;",
+          "signature": "declare function useExcalidrawSync({ api, excalidraw }: {\n  api: Pick<ExcalidrawImperativeAPI, 'addFiles' | 'getAppState' | 'history' | 'onChange' | 'refresh' | 'updateScene'> | null;\n  excalidraw: Pick<typeof import('@excalidraw/excalidraw'), 'restoreAppState' | 'restoreElements' | 'serializeAsJSON'> | null;\n}): void;",
           "source": null,
           "typeParameters": []
         },

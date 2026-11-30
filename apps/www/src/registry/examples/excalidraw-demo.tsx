@@ -23,9 +23,9 @@ export default function ExcalidrawDemo() {
 
   return (
     <EditorRoot editor={editor}>
-      <EditorFrame className="h-[650px]">
+      <EditorFrame className="h-[720px]">
         <EditorContainer>
-          <Editor />
+          <Editor variant="fullWidth" />
         </EditorContainer>
       </EditorFrame>
     </EditorRoot>

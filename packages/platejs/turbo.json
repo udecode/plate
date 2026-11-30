@@ -6869,6 +6869,7 @@
       "dependsOn": [
         "plitejs#source-hash:partition:core",
         "plitejs#source-hash:partition:testing",
+        "source-hash:partition:core",
         "source-hash:partition:excalidraw",
         "source-hash:partition:excalidraw-react",
         "source-hash:partition:react-core"

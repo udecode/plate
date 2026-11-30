@@ -2560,7 +2560,7 @@
       "description": "A drawing component powered by Excalidraw.",
       "dependencies": [
         "platejs",
-        "@excalidraw/excalidraw@0.18.0",
+        "@excalidraw/excalidraw@^0.18.1",
         "cn",
         "diff-match-patch-ts@^0.6.0"
       ],
