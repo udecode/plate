@@ -1,6 +1,5 @@
 import { type VariantProps, cva } from 'class-variance-authority';
 import { cn } from 'cn';
-import { Slot } from 'radix-ui';
 import * as React from 'react';
 
 const markerVariants = cva(
@@ -18,18 +17,12 @@ const markerVariants = cva(
 );
 
 function Marker({
-  asChild = false,
   className,
   variant = 'default',
   ...props
-}: React.ComponentProps<'div'> &
-  VariantProps<typeof markerVariants> & {
-    asChild?: boolean;
-  }) {
-  const Comp = asChild ? Slot.Root : 'div';
-
+}: React.ComponentProps<'div'> & VariantProps<typeof markerVariants>) {
   return (
-    <Comp
+    <div
       data-slot="marker"
       data-variant={variant}
       className={cn(markerVariants({ className, variant }))}

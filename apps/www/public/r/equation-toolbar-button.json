@@ -13,7 +13,7 @@
   "files": [
     {
       "path": "src/registry/components/editor/equation-toolbar-button.tsx",
-      "content": "'use client';\n\nimport { IconPlaceholder } from '@/components/icon-placeholder';\nimport { BaseInlineEquationPlugin } from 'platejs/math';\nimport { useEditor } from 'platejs/react';\nimport * as React from 'react';\n\nimport { ToolbarButton } from '@/registry/components/editor/toolbar';\n\nexport function InlineEquationToolbarButton(\n  props: React.ComponentProps<typeof ToolbarButton>\n) {\n  const editor = useEditor();\n\n  return (\n    <ToolbarButton\n      {...props}\n      onClick={() => {\n        editor.plugin(BaseInlineEquationPlugin).update.insert();\n      }}\n      tooltip=\"Mark as equation\"\n    >\n      <IconPlaceholder lucide=\"RadicalIcon\" tabler=\"IconSquareRoot\" hugeicons=\"SquareRootSquareIcon\" phosphor=\"RadicalIcon\" remixicon=\"RiSquareRoot\" />\n    </ToolbarButton>\n  );\n}\n",
+      "content": "'use client';\n\nimport { IconPlaceholder } from '@/components/icon-placeholder';\nimport { BaseInlineEquationPlugin } from 'platejs/math';\nimport { useEditor, useEditorReadOnly } from 'platejs/react';\nimport * as React from 'react';\n\nimport { ToolbarButton } from '@/registry/components/editor/toolbar';\n\nexport function InlineEquationToolbarButton(\n  props: React.ComponentProps<typeof ToolbarButton>\n) {\n  const editor = useEditor();\n  const readOnly = useEditorReadOnly();\n  const inlineEquation = editor.plugin(BaseInlineEquationPlugin);\n\n  if (!inlineEquation.installed) return null;\n\n  return (\n    <ToolbarButton\n      {...props}\n      disabled={props.disabled || readOnly}\n      onClick={() => {\n        if (readOnly) return;\n\n        inlineEquation.update.insert();\n      }}\n      tooltip=\"Mark as equation\"\n    >\n      <IconPlaceholder lucide=\"RadicalIcon\" tabler=\"IconSquareRoot\" hugeicons=\"SquareRootSquareIcon\" phosphor=\"RadicalIcon\" remixicon=\"RiSquareRoot\" />\n    </ToolbarButton>\n  );\n}\n",
       "type": "registry:component",
       "target": "@components/editor/equation-toolbar-button.tsx"
     }
@@ -21,7 +21,7 @@
   "meta": {
     "docs": [
       {
-        "route": "http://localhost:3000/docs/equation",
+        "route": "/docs/equation",
         "title": "Equation"
       }
     ],

@@ -14,12 +14,35 @@ import {
   TooltipTrigger,
 } from '@/registry/bases/base/ui/tooltip';
 import {
+  getOwnerWindow,
   ToolbarOverlayProvider,
   useToolbarOverlayTrigger,
 } from '@/registry/components/editor/toolbar-overlay';
 
+function isToolbarItemVisible(item: HTMLElement, root: Element): boolean {
+  const view = getOwnerWindow(item);
+
+  for (
+    let el: HTMLElement | null = item;
+    el && el !== root;
+    el = el.parentElement
+  ) {
+    if (el.hidden) return false;
+    if (view) {
+      const style = view.getComputedStyle(el);
+
+      if (style.display === 'none' || style.visibility === 'hidden') {
+        return false;
+      }
+    }
+  }
+
+  return true;
+}
+
 export function Toolbar({
   className,
+  onKeyDown,
   onOverlayOpenChange,
   ref,
   ...props
@@ -38,6 +61,52 @@ export function Toolbar({
       <ToolbarPrimitive.Root
         ref={rootRef}
         className={cn('relative flex select-none items-center', className)}
+        onKeyDown={(event) => {
+          onKeyDown?.(event);
+          if (
+            event.defaultPrevented ||
+            (event.key !== 'Home' && event.key !== 'End') ||
+            event.altKey ||
+            event.ctrlKey ||
+            event.metaKey ||
+            event.shiftKey
+          ) {
+            return;
+          }
+
+          const target = event.target as Node | null;
+          const targetElement =
+            target && target.nodeType === 1
+              ? (target as Element)
+              : (target?.parentElement ?? null);
+
+          if (
+            !targetElement ||
+            !event.currentTarget.contains(targetElement) ||
+            targetElement.closest(
+              'input, textarea, select, [contenteditable="true"]'
+            )
+          ) {
+            return;
+          }
+
+          const items = Array.from(
+            event.currentTarget.querySelectorAll<HTMLElement>(
+              'button:not(:disabled):not([data-disabled]), [role="button"]:not([aria-disabled="true"]):not([data-disabled])'
+            )
+          ).filter(
+            (candidate) =>
+              !candidate.closest(
+                '[data-slot="fixed-toolbar-scroll-controls"]'
+              ) && isToolbarItemVisible(candidate, event.currentTarget)
+          );
+          const destination = event.key === 'Home' ? items[0] : items.at(-1);
+
+          if (destination) {
+            event.preventDefault();
+            destination.focus();
+          }
+        }}
         {...props}
       />
     </ToolbarOverlayProvider>

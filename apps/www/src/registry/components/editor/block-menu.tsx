@@ -591,10 +591,15 @@ function BlockHandleMenuItems() {
 const blockHandleMenuItems = <BlockHandleMenuItems />;
 
 function resolveEventElement(target: EventTarget | null): Element | null {
-  if (target instanceof Element) return target;
-  if (target instanceof Node) return target.parentElement;
+  if (!target || typeof target !== 'object' || !('nodeType' in target)) {
+    return null;
+  }
 
-  return null;
+  const node = target as Node;
+
+  if (node.nodeType === 1) return node as Element;
+
+  return node.parentElement;
 }
 
 export function BlockContextMenu({ children }: WrapContentProps) {

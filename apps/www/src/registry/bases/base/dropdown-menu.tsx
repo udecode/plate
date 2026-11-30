@@ -21,6 +21,7 @@ import {
   type FinalFocusRef,
   focusClaimed,
   handBackFocus,
+  isInteractiveMenuTarget,
   MenuRootContext,
   outsideFinalFocus,
   secondaryPress,
@@ -312,13 +313,26 @@ export function DropdownMenuContent({
         }}
         onFocusCapture={(event) => {
           // Base UI always focuses its popup as it opens.
-          if (root?.keepEditorFocus && handBackFocus(event)) return;
+          if (
+            root?.keepEditorFocus &&
+            !isInteractiveMenuTarget(event.currentTarget, event.target) &&
+            handBackFocus(event)
+          ) {
+            return;
+          }
 
           focusInside.current = true;
           onFocusCapture?.(event);
         }}
         onMouseDown={(event) => {
-          if (root?.keepEditorFocus) event.preventDefault();
+          if (
+            root?.keepEditorFocus &&
+            !isInteractiveMenuTarget(event.currentTarget, event.target, {
+              includeLabel: true,
+            })
+          ) {
+            event.preventDefault();
+          }
 
           onMouseDown?.(event);
         }}

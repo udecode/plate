@@ -61,8 +61,6 @@ const REMOVED_FAMILY_ITEM_NAMES = new Set([
   'equation-node',
   'excalidraw',
   'excalidraw-node',
-  'fixed-toolbar-buttons',
-  'floating-toolbar-buttons',
   'footnote-node',
   'ghost-text',
   'heading-node',

@@ -370,7 +370,8 @@ export function TurnIntoToolbarButton() {
   const structural = useEditorSelector(getStructuralState);
   const refused = useEditorSelector(open ? getRefusedItems : getNoRefusedItems);
   const hasSelection = useEditorSelector(
-    (current) => readBlocks(current, 'highest').length > 0
+    (current) => readBlocks(current, 'highest').length > 0,
+    { dependsOn: 'selection' }
   );
   const formatShortcut = useFormatShortcut();
   const heading = editor.plugin(BaseHeadingPlugin);

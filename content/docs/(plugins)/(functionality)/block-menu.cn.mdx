@@ -38,8 +38,7 @@ export const editor = createEditor({
 右键点击可选择元素时，如果该节点尚未选中，或它处于对象选择（例如被点击的图片），菜单会创建单节点区块选择。
 如果节点已经属于多节点选择，菜单会保留该选择。
 
-菜单关闭后会恢复 editable 焦点。触摸设备只渲染子元素；只读编辑器不会
-打开菜单。
+菜单关闭后会恢复 editable 焦点（如果用户已将焦点移到其他控件，例如工具栏输入框，则保持在目标控件）。主指针为粗略触屏的设备会禁用上下文菜单以保留系统原生选区，带精细鼠标或触控板的触屏笔记本保留右键菜单，只读编辑器不会打开菜单。
 
 使用 `data-editor-open-context-menu={false}` 禁用特定区域的菜单：
 
@@ -53,14 +52,17 @@ export const editor = createEditor({
 
 组件读取精确的块选择，并把变更交给对应功能：
 
-| 操作           | Owner                  |
-| -------------- | ---------------------- |
-| Ask AI         | `AIPlugin`             |
-| 删除和复制     | 编辑器节点 transforms  |
-| 文本和标题     | 块与功能 transforms    |
-| 引用           | `BaseBlockquotePlugin` |
-| 缩进和减少缩进 | `BaseIndentPlugin`     |
-| 对齐           | `BaseTextAlignPlugin`  |
+| 操作                 | Owner                        |
+| -------------------- | ---------------------------- |
+| Ask AI               | `AIPlugin`                   |
+| 剪切、删除和复制     | 编辑器剪贴板与节点 transforms |
+| 上移和下移           | `editor.api.transfer.move`   |
+| 文本、标题与列表     | 块与 `BaseListPlugin` transforms |
+| 列表编号             | `BaseListPlugin`             |
+| 引用                 | `BaseBlockquotePlugin`       |
+| 缩进和减少缩进       | `BaseIndentPlugin`           |
+| 对齐                 | `BaseTextAlignPlugin`        |
+| 锁定和解锁           | `BaseLockPlugin`             |
 
 菜单会隐藏未安装插件对应的操作。对于已安装的结构化操作，如果当前选择范围不受支持，菜单会显示禁用状态。
 

@@ -905,7 +905,24 @@ export const registryFeatures: Registry['items'] = [
     },
     title: 'Fixed Toolbar',
     type: 'registry:component',
-    description: 'A set of commonly used formatting buttons.',
+    description:
+      'A sticky top toolbar container with horizontal scroll controls.',
+  },
+  {
+    dependencies: [],
+    files: [
+      {
+        path: 'components/editor/fixed-toolbar-buttons.tsx',
+        type: 'registry:component',
+      },
+    ],
+    name: 'fixed-toolbar-buttons',
+    meta: {
+      examples: ['basic-nodes-demo'],
+    },
+    title: 'Fixed Toolbar Buttons',
+    type: 'registry:component',
+    description: 'Default formatting buttons and kit for the fixed toolbar.',
   },
   {
     dependencies: ['platejs'],
@@ -926,7 +943,29 @@ export const registryFeatures: Registry['items'] = [
     },
     title: 'Floating Toolbar',
     type: 'registry:component',
-    description: 'A set of formatting buttons for the floating toolbar.',
+    description:
+      'A selection-anchored floating toolbar container that docks above touch keyboards.',
+  },
+  {
+    dependencies: ['platejs'],
+    files: [
+      {
+        path: 'components/editor/floating-toolbar-buttons.tsx',
+        type: 'registry:component',
+      },
+    ],
+    name: 'floating-toolbar-buttons',
+    meta: {
+      docs: [
+        {
+          route: 'https://pro.platejs.org/docs/components/floating-toolbar',
+        },
+      ],
+      examples: ['floating-toolbar-demo', 'floating-toolbar-pro'],
+    },
+    title: 'Floating Toolbar Buttons',
+    type: 'registry:component',
+    description: 'Default formatting buttons and kit for the floating toolbar.',
   },
   {
     dependencies: ['platejs'],
@@ -1092,7 +1131,7 @@ export const registryFeatures: Registry['items'] = [
     meta: {
       docs: [
         {
-          route: 'http://localhost:3000/docs/equation',
+          route: '/docs/equation',
           title: 'Equation',
         },
       ],

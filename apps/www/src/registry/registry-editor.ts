@@ -943,7 +943,7 @@ export const editorNodes: Registry['items'] = [
     meta: {
       docs: [
         {
-          route: 'http://localhost:3000/docs/equation',
+          route: '/docs/equation',
           title: 'Equation',
         },
       ],
@@ -1320,7 +1320,7 @@ export const editorNodes: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['class-variance-authority', 'radix-ui'],
+    dependencies: ['class-variance-authority'],
     description: 'Chat message bubble primitive for the agent sidebar.',
     files: [
       { path: 'components/editor/bubble.tsx', type: 'registry:component' },
@@ -1330,7 +1330,7 @@ export const editorNodes: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['class-variance-authority', 'radix-ui'],
+    dependencies: ['class-variance-authority'],
     description:
       'Inline tool and status marker primitive for the agent sidebar.',
     files: [

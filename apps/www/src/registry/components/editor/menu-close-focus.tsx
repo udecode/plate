@@ -4,11 +4,57 @@ import { useOptionalEditor } from 'platejs/react';
 import * as React from 'react';
 
 import {
+  getOwnerWindow,
   softKeyboardUp,
   useToolbarOverlayHold,
   useToolbarOverlayHoldPastUnmount,
   useToolbarScrollDismiss,
 } from '@/registry/components/editor/toolbar-overlay';
+
+const EDITABLE_CONTROL_SELECTOR =
+  'input, textarea, select, [contenteditable="true"]';
+const EDITABLE_OR_LABEL_SELECTOR = `${EDITABLE_CONTROL_SELECTOR}, label[for]`;
+
+function resolveEventElement(target: EventTarget | null): Element | null {
+  if (!target || typeof target !== 'object' || !('nodeType' in target)) {
+    return null;
+  }
+
+  const node = target as Node;
+
+  if (node.nodeType === 1) return node as Element;
+
+  return node.parentElement;
+}
+
+export function isFocusEvent(event: Event): boolean {
+  const view = getOwnerWindow(resolveEventElement(event.target));
+
+  if (view && event instanceof view.FocusEvent) return true;
+
+  return (
+    event.type === 'focus' ||
+    event.type === 'blur' ||
+    event.type === 'focusin' ||
+    event.type === 'focusout'
+  );
+}
+
+export function isInteractiveMenuTarget(
+  container: Element,
+  target: EventTarget | null,
+  { includeLabel = false } = {}
+): boolean {
+  const element = resolveEventElement(target);
+
+  if (!element || !container.contains(element)) return false;
+
+  const match = element.closest(
+    includeLabel ? EDITABLE_OR_LABEL_SELECTOR : EDITABLE_CONTROL_SELECTOR
+  );
+
+  return !!match && container.contains(match);
+}
 
 export type FinalFocus = false | (() => void);
 export type FinalFocusRef = React.RefObject<FinalFocus | undefined>;
@@ -29,9 +75,17 @@ export const FinalFocusContext = React.createContext<FinalFocusRef | null>(
 export const MenuRootContext = React.createContext<MenuRoot | null>(null);
 
 export function secondaryPress(event: Event) {
+  const view = getOwnerWindow(resolveEventElement(event.target));
+  const isMouse =
+    (view && event instanceof view.MouseEvent) ||
+    ('button' in event && typeof (event as MouseEvent).button === 'number');
+
+  if (!isMouse) return false;
+
+  const mouseEvent = event as MouseEvent;
+
   return (
-    event instanceof MouseEvent &&
-    (event.button === 2 || (event.button === 0 && event.ctrlKey))
+    mouseEvent.button === 2 || (mouseEvent.button === 0 && mouseEvent.ctrlKey)
   );
 }
 
@@ -45,9 +99,17 @@ export function outsideFinalFocus(
     triggerRef?: React.RefObject<HTMLButtonElement | null>;
   }
 ): false | undefined {
+  const targetElement = resolveEventElement(event.target);
+  const view = getOwnerWindow(targetElement ?? triggerRef?.current);
+  const isKeyboard =
+    (view && event instanceof view.KeyboardEvent) ||
+    event.type === 'keydown' ||
+    event.type === 'keyup' ||
+    event.type === 'keypress';
+
   if (
-    event instanceof FocusEvent ||
-    event instanceof KeyboardEvent ||
+    isFocusEvent(event) ||
+    isKeyboard ||
     event.type === 'touchmove' ||
     event.type === 'touchend' ||
     secondaryPress(event)
@@ -63,7 +125,7 @@ export function outsideFinalFocus(
     !!owner &&
     (path.length > 0
       ? path.includes(owner)
-      : event.target instanceof Node && owner.contains(event.target));
+      : !!targetElement && owner.contains(targetElement));
 
   if (ownPress) return undefined;
 
@@ -98,12 +160,19 @@ export function takeFinalFocus(finalFocusRef: FinalFocusRef) {
 /** Handing focus back in the same task keeps the on-screen keyboard from seeing it leave the editor. */
 export function handBackFocus(event: React.FocusEvent<HTMLElement>) {
   const from = event.relatedTarget;
+  const fromElement = resolveEventElement(from);
+  const view = getOwnerWindow(fromElement ?? event.currentTarget);
 
-  if (!(from instanceof HTMLElement) || event.currentTarget.contains(from)) {
+  if (
+    !fromElement ||
+    (view && !(fromElement instanceof view.HTMLElement)) ||
+    typeof (fromElement as HTMLElement).focus !== 'function' ||
+    event.currentTarget.contains(fromElement)
+  ) {
     return false;
   }
 
-  from.focus({ preventScroll: true });
+  (fromElement as HTMLElement).focus({ preventScroll: true });
 
   return true;
 }

@@ -30,6 +30,7 @@ import {
   ToolbarButton,
   ToolbarMenuGroup,
 } from '@/registry/components/editor/toolbar';
+import { getOwnerWindow } from '@/registry/components/editor/toolbar-overlay';
 
 const COLOR_GRID_COLUMNS = 5;
 const MAX_RECENT_COLORS = 10;
@@ -538,7 +539,9 @@ export function ColorDropdownMenuItems({
                   onKeyDown={(event) => {
                     let nextIndex: number | undefined;
                     const forward =
-                      getComputedStyle(event.currentTarget).direction === 'rtl'
+                      getOwnerWindow(event.currentTarget)?.getComputedStyle(
+                        event.currentTarget
+                      ).direction === 'rtl'
                         ? -1
                         : 1;
 

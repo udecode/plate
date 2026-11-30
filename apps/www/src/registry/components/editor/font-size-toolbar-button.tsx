@@ -23,6 +23,7 @@ import {
 import { ToolbarButton } from '@/registry/components/editor/toolbar';
 
 import {
+  getOwnerWindow,
   useToolbarOverlayTrigger,
   useToolbarScrollDismiss,
 } from './toolbar-overlay';
@@ -175,7 +176,10 @@ function MountedFontSizeToolbarButton() {
 
     for (const block of sources?.blocks ?? []) {
       const dom = editor.api.dom.resolveDOMNode(block);
-      const size = dom ? toPixels(getComputedStyle(dom).fontSize) : undefined;
+      const fontSize = dom
+        ? getOwnerWindow(dom)?.getComputedStyle(dom).fontSize
+        : undefined;
+      const size = fontSize ? toPixels(fontSize) : undefined;
 
       if (size !== undefined) next.set(block, String(size));
     }

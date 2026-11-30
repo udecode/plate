@@ -8,22 +8,7 @@ import {
   useInteractions,
 } from '@floating-ui/react';
 import {
-  BoldIcon,
-  Code2Icon,
-  ItalicIcon,
-  StrikethroughIcon,
-  UnderlineIcon,
-  WandSparklesIcon,
-} from 'lucide-react';
-import { AIPlugin } from 'platejs/ai/react';
-import {
   type RangeGeometry,
-  BoldPlugin,
-  CodePlugin,
-  ItalicPlugin,
-  StrikethroughPlugin,
-  UnderlinePlugin,
-  definePlugin,
   useComposedRef,
   useEditableRef,
   useEditor,
@@ -31,146 +16,31 @@ import {
   useEditorReadOnly,
   useEditorSelector,
   useIsomorphicLayoutEffect,
-  usePluginStore,
   useSelectionGeometry,
 } from 'platejs/react';
 import * as React from 'react';
 import { createPortal } from 'react-dom';
 
-import { ToolbarGroup, Toolbar } from '@/registry/components/editor/toolbar';
-import { useCoarsePointer } from '@/registry/components/editor/toolbar-overlay';
+import { Toolbar } from '@/registry/components/editor/toolbar';
+import {
+  useCoarsePointer,
+  useFloatingToolbarYielded,
+} from '@/registry/components/editor/toolbar-overlay';
 import { useFloatingRect } from '@/registry/hooks/use-floating-rect';
 
-import { AIToolbarButton } from './ai-toolbar-button';
-import { CommentToolbarButton } from './comment-toolbar-button';
-import { InlineEquationToolbarButton } from './equation-toolbar-button';
-import { linkPlugin } from './link';
-import { LinkToolbarButton } from './link-toolbar-button';
-import { MarkToolbarButton } from './mark-toolbar-button';
-import { MoreToolbarButton } from './more-toolbar-button';
-import { SuggestionToolbarButton } from './suggestion-toolbar-button';
-import { TurnIntoToolbarButton } from './turn-into-toolbar-button';
-
-export function FloatingToolbarButtons() {
-  const readOnly = useEditorReadOnly();
-
-  return (
-    <>
-      {!readOnly && (
-        <ToolbarGroup>
-          <AIToolbarButton tooltip="AI commands">
-            <WandSparklesIcon />
-            Ask AI
-          </AIToolbarButton>
-        </ToolbarGroup>
-      )}
-
-      {!readOnly && (
-        <ToolbarGroup>
-          <TurnIntoToolbarButton />
-          <StyleButtons />
-          <InlineEquationToolbarButton />
-          <LinkToolbarButton />
-        </ToolbarGroup>
-      )}
-
-      <ToolbarGroup>
-        <CommentToolbarButton />
-        <SuggestionToolbarButton />
-
-        {!readOnly && <MoreToolbarButton />}
-      </ToolbarGroup>
-    </>
-  );
-}
-
-function StyleButtons() {
-  return (
-    <>
-      <MarkToolbarButton plugin={BoldPlugin} tooltip="Bold">
-        <BoldIcon />
-      </MarkToolbarButton>
-
-      <MarkToolbarButton plugin={ItalicPlugin} tooltip="Italic">
-        <ItalicIcon />
-      </MarkToolbarButton>
-
-      <MarkToolbarButton plugin={UnderlinePlugin} tooltip="Underline">
-        <UnderlineIcon />
-      </MarkToolbarButton>
-
-      <MarkToolbarButton plugin={StrikethroughPlugin} tooltip="Strikethrough">
-        <StrikethroughIcon />
-      </MarkToolbarButton>
-
-      <MarkToolbarButton plugin={CodePlugin} tooltip="Code">
-        <Code2Icon />
-      </MarkToolbarButton>
-    </>
-  );
-}
-
-export function FloatingToolbar({ children }: { children?: React.ReactNode }) {
+export function FloatingToolbar({ children }: { children: React.ReactNode }) {
   const hasNodeSelection = useEditorSelector(
-    (editor) => editor.read.selection.nodes().length > 0
+    (editor) => editor.read.selection.nodes().length > 0,
+    { dependsOn: 'selection' }
   );
   const touch = useCoarsePointer();
 
-  const editor = useEditor();
-  // A bare LinkPlugin, or no link at all, has no link form to yield to.
-  const linkInstalled = editor.plugin(linkPlugin).installed;
-
   if (hasNodeSelection) return null;
 
-  const buttons =
-    children === undefined ? <FloatingToolbarButtons /> : children;
-
-  if (touch) {
-    return linkInstalled ? (
-      <LinkAwareKeyboardToolbar>{buttons}</LinkAwareKeyboardToolbar>
-    ) : (
-      <KeyboardToolbar isFloatingLinkOpen={false}>{buttons}</KeyboardToolbar>
-    );
-  }
-
-  return linkInstalled ? (
-    <LinkAwareTextFloatingToolbar>{buttons}</LinkAwareTextFloatingToolbar>
+  return touch ? (
+    <KeyboardToolbar>{children}</KeyboardToolbar>
   ) : (
-    <TextFloatingToolbar isFloatingLinkOpen={false}>
-      {buttons}
-    </TextFloatingToolbar>
-  );
-}
-
-// The keyboard bar stays while the caret sits in a link and yields only to the
-// link form, which needs the space above the keyboard.
-function LinkAwareKeyboardToolbar({ children }: { children: React.ReactNode }) {
-  const isFloatingLinkOpen = usePluginStore(
-    linkPlugin,
-    (state) => 'ui' in state && state.ui.kind === 'form'
-  );
-
-  return (
-    <KeyboardToolbar isFloatingLinkOpen={isFloatingLinkOpen}>
-      {children}
-    </KeyboardToolbar>
-  );
-}
-
-function LinkAwareTextFloatingToolbar({
-  children,
-}: {
-  children: React.ReactNode;
-}) {
-  const isFloatingLinkOpen = usePluginStore(
-    linkPlugin,
-    (state) => 'ui' in state && state.ui.kind !== 'closed'
-  );
-
-  return (
-    <TextFloatingToolbar isFloatingLinkOpen={isFloatingLinkOpen}>
-      {children}
-    </TextFloatingToolbar>
+    <TextFloatingToolbar>{children}</TextFloatingToolbar>
   );
 }
 
@@ -198,26 +68,17 @@ function readViewportBottom(view: Window | null) {
 }
 
 // A page cannot move the phone's own selection menu, which opens above the selection, and iOS gives it no way to hide it, so touch screens dock the toolbar above the keyboard.
-function KeyboardToolbar({
-  children,
-  isFloatingLinkOpen,
-}: {
-  children: React.ReactNode;
-  isFloatingLinkOpen: boolean;
-}) {
+function KeyboardToolbar({ children }: { children: React.ReactNode }) {
   const editor = useEditor();
   const editableRef = useEditableRef();
   const editorFocused = useEditorFocused();
   const readOnly = useEditorReadOnly();
-  const isAIMenuOpen = usePluginStore(AIPlugin, 'open');
+  const { yielded } = useFloatingToolbarYielded('keyboard');
   const [ownedOverlayOpen, setOwnedOverlayOpen] = React.useState(false);
   const [barFocused, setBarFocused] = React.useState(false);
   const barRef = React.useRef<HTMLDivElement>(null);
   const open =
-    !isFloatingLinkOpen &&
-    !isAIMenuOpen &&
-    !readOnly &&
-    (editorFocused || barFocused || ownedOverlayOpen);
+    !yielded && !readOnly && (editorFocused || barFocused || ownedOverlayOpen);
   const [ownerDoc, setOwnerDoc] = React.useState<Document | null>(() =>
     typeof document === 'undefined' ? null : document
   );
@@ -279,11 +140,11 @@ function KeyboardToolbar({
 
   React.useEffect(() => {
     const bar = barRef.current;
-    const document = bar?.ownerDocument;
-    const view = document?.defaultView;
+    const doc = bar?.ownerDocument;
+    const view = doc?.defaultView;
     const viewport = view?.visualViewport;
 
-    if (!open || !bar || !document || !view || !viewport) return undefined;
+    if (!open || !bar || !doc || !view || !viewport) return undefined;
 
     let cancelReveal: (() => void) | undefined;
     let revealTimer: ReturnType<typeof globalThis.setTimeout> | undefined;
@@ -305,7 +166,7 @@ function KeyboardToolbar({
     };
     // Chrome reports client rects against the layout viewport and Safari against the visual one; clamping pageTop - scrollY to [0, offsetTop] matches the visible top in both.
     const isCaretWithinPreviousViewportHeight = (height: number) => {
-      const selection = document.getSelection();
+      const selection = doc.getSelection();
 
       if (
         !selection?.focusNode ||
@@ -315,7 +176,7 @@ function KeyboardToolbar({
       }
 
       const { focusNode, focusOffset } = selection;
-      const caret = document.createRange();
+      const caret = doc.createRange();
 
       caret.setStart(focusNode, focusOffset);
 
@@ -327,8 +188,8 @@ function KeyboardToolbar({
           rangeRect.top !== 0 ||
           rangeRect.bottom !== 0)
           ? rangeRect
-          : (focusNode instanceof Element
-              ? focusNode
+          : (focusNode.nodeType === 1
+              ? (focusNode as Element)
               : focusNode.parentElement
             )?.getBoundingClientRect();
 
@@ -395,6 +256,7 @@ function KeyboardToolbar({
   return createPortal(
     <Toolbar
       ref={barRef}
+      aria-label="Formatting toolbar"
       data-editor-keep-selection-visible=""
       data-slot="keyboard-toolbar"
       onOverlayOpenChange={setOwnedOverlayOpen}
@@ -407,32 +269,43 @@ function KeyboardToolbar({
   );
 }
 
-function TextFloatingToolbar({
-  children,
-  isFloatingLinkOpen,
-}: {
-  children: React.ReactNode;
-  isFloatingLinkOpen: boolean;
-}) {
+function TextFloatingToolbar({ children }: { children: React.ReactNode }) {
   const editableRef = useEditableRef();
   const editorFocused = useEditorFocused();
-  const isAIMenuOpen = usePluginStore(AIPlugin, 'open');
+  const readOnly = useEditorReadOnly();
+  const yieldState = useFloatingToolbarYielded('desktop');
   const [selectionRange, setSelectionRange] = React.useState<Range | null>(
     null
   );
-  const readOnly = useEditorReadOnly();
   const [dismissedSelection, setDismissedSelection] =
-    React.useState<typeof selectionRange>(null);
+    React.useState<Range | null>(null);
+  const [yieldSelection, setYieldSelection] = React.useState<Range | null>(
+    null
+  );
+  const [lastDismissSeq, setLastDismissSeq] = React.useState(
+    yieldState.dismissSeq
+  );
   const [mouseDownOpen, setMouseDownOpen] = React.useState<boolean | null>(
     null
   );
   const [ownedOverlayOpen, setOwnedOverlayOpen] = React.useState(false);
-  const [inlinePopoverOpen, setInlinePopoverOpen] = React.useState(false);
+
+  if (yieldState.dismissActive && yieldSelection !== selectionRange) {
+    setYieldSelection(selectionRange);
+  }
+  if (yieldState.dismissSeq !== lastDismissSeq) {
+    setLastDismissSeq(yieldState.dismissSeq);
+    if (yieldSelection) {
+      setDismissedSelection(yieldSelection);
+    }
+    if (yieldSelection !== null) {
+      setYieldSelection(null);
+    }
+  }
+
   // WebKit clears the DOM selection when an owned overlay takes focus, so the overlay alone holds the toolbar.
   const open =
-    !isFloatingLinkOpen &&
-    !isAIMenuOpen &&
-    !inlinePopoverOpen &&
+    !yieldState.yielded &&
     !readOnly &&
     mouseDownOpen !== false &&
     (ownedOverlayOpen ||
@@ -447,30 +320,16 @@ function TextFloatingToolbar({
 
   React.useEffect(() => {
     const editable = editableRef.current;
-    const document = editable?.ownerDocument;
+    const doc = editable?.ownerDocument;
 
-    if (!editable || !document) return undefined;
+    if (!editable || !doc) return undefined;
 
-    let inlineOpen = editable.hasAttribute('data-inline-popover-open');
     let latestSelection: Range | null = null;
 
-    setInlinePopoverOpen(inlineOpen);
-
-    const syncInlinePopover = () => {
-      const nextOpen = editable.hasAttribute('data-inline-popover-open');
-
-      if (inlineOpen && !nextOpen && latestSelection) {
-        setDismissedSelection(latestSelection);
-      }
-      inlineOpen = nextOpen;
-      setInlinePopoverOpen(nextOpen);
-    };
-
     const readSelection = () => {
-      syncInlinePopover();
       const root = editable.getRootNode() as Document | ShadowRoot;
       const selection =
-        'getSelection' in root ? root.getSelection() : document.getSelection();
+        'getSelection' in root ? root.getSelection() : doc.getSelection();
       const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
       const next =
         range &&
@@ -501,26 +360,15 @@ function TextFloatingToolbar({
       setMouseDownOpen(openStateRef.current);
     };
 
-    const view = document.defaultView;
-    const observer = view?.MutationObserver
-      ? new view.MutationObserver(syncInlinePopover)
-      : null;
-
-    observer?.observe(editable, {
-      attributeFilter: ['data-inline-popover-open'],
-      attributes: true,
-    });
-
-    document.addEventListener('mouseup', onMouseUp);
-    document.addEventListener('mousedown', onMouseDown);
-    document.addEventListener('selectionchange', readSelection);
+    doc.addEventListener('mouseup', onMouseUp);
+    doc.addEventListener('mousedown', onMouseDown);
+    doc.addEventListener('selectionchange', readSelection);
     readSelection();
 
     return () => {
-      observer?.disconnect();
-      document.removeEventListener('mouseup', onMouseUp);
-      document.removeEventListener('mousedown', onMouseDown);
-      document.removeEventListener('selectionchange', readSelection);
+      doc.removeEventListener('mouseup', onMouseUp);
+      doc.removeEventListener('mousedown', onMouseDown);
+      doc.removeEventListener('selectionchange', readSelection);
     };
   }, [editableRef]);
 
@@ -593,11 +441,11 @@ function PositionedFloatingToolbar({
   const dismiss = useDismiss(floating.context, {
     escapeKey: false,
     outsidePress: (event) => {
-      const Element =
+      const ElementCtor =
         floating.elements.floating?.ownerDocument.defaultView?.Element;
       return (
-        !Element ||
-        !(event.target instanceof Element) ||
+        !ElementCtor ||
+        !(event.target instanceof ElementCtor) ||
         !event.target.closest('[class~="ignore-click-outside/toolbar"]')
       );
     },
@@ -609,6 +457,7 @@ function PositionedFloatingToolbar({
     <Toolbar
       {...getFloatingProps()}
       ref={ref}
+      aria-label="Formatting toolbar"
       onOverlayOpenChange={onOverlayOpenChange}
       style={floating.style}
       className="absolute z-50 no-scrollbar max-w-[80vw] overflow-x-auto rounded-md border bg-popover p-1 whitespace-nowrap opacity-100 shadow-md print:hidden"
@@ -617,11 +466,3 @@ function PositionedFloatingToolbar({
     </Toolbar>
   );
 }
-
-export const FloatingToolbarPlugin = definePlugin('floatingToolbar', {
-  slots: {
-    caret: () => <FloatingToolbar />,
-  },
-});
-
-export const FloatingToolbarKit = [FloatingToolbarPlugin] as const;

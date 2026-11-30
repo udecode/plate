@@ -23,10 +23,8 @@ import {
   EditorContainer,
   EditorFrame,
 } from '@/registry/components/editor/editor';
-import {
-  FixedToolbar,
-  FixedToolbarPlugin,
-} from '@/registry/components/editor/fixed-toolbar';
+import { FixedToolbar } from '@/registry/components/editor/fixed-toolbar';
+import { FixedToolbarPlugin } from '@/registry/components/editor/fixed-toolbar-buttons';
 import { InkKit } from '@/registry/components/editor/ink';
 import { registerInkSendHandler } from '@/registry/components/editor/ink-dock';
 import { InkSwitchToolbarButton } from '@/registry/components/editor/ink-switch-toolbar-button';

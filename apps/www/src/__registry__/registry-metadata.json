@@ -1,5 +1,5 @@
 {
-  "generation": "4891d454eea5039b68ca00fb7ba00acb41b873130b7dc224303fa1e2d375bad1",
+  "generation": "e5fea8473b3879a432ce6d5c106c34324ea046eaf4b0a90e451d2cd45cc77124",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -188,6 +188,7 @@
             "@plate/editor-static",
             "@plate/floating-popover",
             "@plate/inert-remote-media",
+            "@plate/toolbar-overlay",
             "@plate/use-chat",
             "button",
             "command"
@@ -263,7 +264,8 @@
           "type": "registry:component",
           "registryDependencies": [
             "@plate/editor-dropdown-menu",
-            "@plate/toolbar"
+            "@plate/toolbar",
+            "@plate/toolbar-overlay"
           ]
         },
         {
@@ -505,6 +507,7 @@
           "registryDependencies": [
             "@plate/editor-dropdown-menu",
             "@plate/toolbar",
+            "@plate/toolbar-overlay",
             "button",
             "tooltip"
           ]
@@ -1258,7 +1261,8 @@
           "registryDependencies": [
             "@plate/editor-dropdown-menu",
             "@plate/menu-close-focus",
-            "@plate/toolbar"
+            "@plate/toolbar",
+            "@plate/toolbar-overlay"
           ]
         },
         {
@@ -1744,7 +1748,7 @@
           "meta": {
             "docs": [
               {
-                "route": "http://localhost:3000/docs/equation",
+                "route": "/docs/equation",
                 "title": "Equation"
               }
             ],
@@ -2406,7 +2410,6 @@
         {
           "dependencies": [
             "class-variance-authority",
-            "radix-ui",
             "cn"
           ],
           "description": "Chat message bubble primitive for the agent sidebar.",
@@ -2424,7 +2427,6 @@
         {
           "dependencies": [
             "class-variance-authority",
-            "radix-ui",
             "cn"
           ],
           "description": "Inline tool and status marker primitive for the agent sidebar.",
@@ -3753,6 +3755,7 @@
           },
           "registryDependencies": [
             "@plate/floating-popover",
+            "@plate/toolbar-overlay",
             "@plate/use-visible-anchor",
             "button"
           ]
@@ -3963,8 +3966,8 @@
             "@plate/dnd",
             "@plate/emoji",
             "@plate/exit-break",
-            "@plate/fixed-toolbar",
-            "@plate/floating-toolbar",
+            "@plate/fixed-toolbar-buttons",
+            "@plate/floating-toolbar-buttons",
             "@plate/font",
             "@plate/footnote",
             "@plate/format-painter",
@@ -4054,7 +4057,35 @@
           },
           "title": "Fixed Toolbar",
           "type": "registry:component",
-          "description": "A set of commonly used formatting buttons.",
+          "description": "A sticky top toolbar container with horizontal scroll controls.",
+          "registryDependencies": [
+            "@plate/toolbar",
+            "@plate/toolbar-overlay",
+            "button"
+          ]
+        },
+        {
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "files": [
+            {
+              "path": "components/editor/fixed-toolbar-buttons.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/fixed-toolbar-buttons.tsx"
+            }
+          ],
+          "name": "fixed-toolbar-buttons",
+          "meta": {
+            "examples": [
+              "basic-nodes-demo"
+            ]
+          },
+          "title": "Fixed Toolbar Buttons",
+          "type": "registry:component",
+          "description": "Default formatting buttons and kit for the fixed toolbar.",
           "registryDependencies": [
             "@plate/ai-toolbar-button",
             "@plate/align-toolbar-button",
@@ -4063,6 +4094,7 @@
             "@plate/details-toolbar-button",
             "@plate/emoji-toolbar-button",
             "@plate/find",
+            "@plate/fixed-toolbar",
             "@plate/font-color-toolbar-button",
             "@plate/font-size-toolbar-button",
             "@plate/format-painter-toolbar-button",
@@ -4078,19 +4110,14 @@
             "@plate/more-toolbar-button",
             "@plate/table-toolbar-button",
             "@plate/toolbar",
-            "@plate/turn-into-toolbar-button",
-            "button"
+            "@plate/turn-into-toolbar-button"
           ]
         },
         {
           "dependencies": [
             "platejs",
             "@floating-ui/react",
-            "diff-match-patch-ts@^0.6.0",
-            "lucide-react",
-            "remark-parse@^11.0.0",
-            "remark-stringify@^11.0.0",
-            "unified@^11.0.5"
+            "diff-match-patch-ts@^0.6.0"
           ],
           "files": [
             {
@@ -4113,20 +4140,52 @@
           },
           "title": "Floating Toolbar",
           "type": "registry:component",
-          "description": "A set of formatting buttons for the floating toolbar.",
+          "description": "A selection-anchored floating toolbar container that docks above touch keyboards.",
+          "registryDependencies": [
+            "@plate/toolbar",
+            "@plate/toolbar-overlay",
+            "@plate/use-floating-rect"
+          ]
+        },
+        {
+          "dependencies": [
+            "platejs",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react"
+          ],
+          "files": [
+            {
+              "path": "components/editor/floating-toolbar-buttons.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/floating-toolbar-buttons.tsx"
+            }
+          ],
+          "name": "floating-toolbar-buttons",
+          "meta": {
+            "docs": [
+              {
+                "route": "https://pro.platejs.org/docs/components/floating-toolbar"
+              }
+            ],
+            "examples": [
+              "floating-toolbar-demo",
+              "floating-toolbar-pro"
+            ]
+          },
+          "title": "Floating Toolbar Buttons",
+          "type": "registry:component",
+          "description": "Default formatting buttons and kit for the floating toolbar.",
           "registryDependencies": [
             "@plate/ai-toolbar-button",
             "@plate/comment-toolbar-button",
             "@plate/equation-toolbar-button",
-            "@plate/link",
+            "@plate/floating-toolbar",
             "@plate/link-toolbar-button",
             "@plate/mark-toolbar-button",
             "@plate/more-toolbar-button",
             "@plate/suggestion-toolbar-button",
             "@plate/toolbar",
-            "@plate/toolbar-overlay",
-            "@plate/turn-into-toolbar-button",
-            "@plate/use-floating-rect"
+            "@plate/turn-into-toolbar-button"
           ]
         },
         {
@@ -4311,6 +4370,7 @@
           "registryDependencies": [
             "@plate/link-toolbar-button",
             "@plate/suggestion-style",
+            "@plate/toolbar-overlay",
             "@plate/use-floating-rect",
             "button",
             "input",
@@ -4383,7 +4443,7 @@
           "meta": {
             "docs": [
               {
-                "route": "http://localhost:3000/docs/equation",
+                "route": "/docs/equation",
                 "title": "Equation"
               }
             ],
@@ -5168,8 +5228,8 @@
             "@plate/editor-plugins",
             "@plate/editor-plugins-static",
             "@plate/editor-static",
-            "@plate/fixed-toolbar",
-            "@plate/floating-toolbar",
+            "@plate/fixed-toolbar-buttons",
+            "@plate/floating-toolbar-buttons",
             "@plate/use-object-url",
             "button"
           ]
@@ -7884,6 +7944,7 @@
             "@plate/editor-plugins",
             "@plate/export-toolbar-button",
             "@plate/fixed-toolbar",
+            "@plate/fixed-toolbar-buttons",
             "@plate/import-toolbar-button",
             "@plate/toolbar",
             "@plate/user-directory",
@@ -7919,6 +7980,7 @@
             "@plate/editor-plugins",
             "@plate/export-toolbar-button",
             "@plate/fixed-toolbar",
+            "@plate/fixed-toolbar-buttons",
             "@plate/import-toolbar-button",
             "@plate/toolbar",
             "@plate/ai",
@@ -8594,6 +8656,7 @@
             "@plate/editor-static",
             "@plate/floating-popover",
             "@plate/inert-remote-media",
+            "@plate/toolbar-overlay",
             "@plate/use-chat",
             "button",
             "command"
@@ -8669,7 +8732,8 @@
           "type": "registry:component",
           "registryDependencies": [
             "@plate/editor-dropdown-menu",
-            "@plate/toolbar"
+            "@plate/toolbar",
+            "@plate/toolbar-overlay"
           ]
         },
         {
@@ -8911,6 +8975,7 @@
           "registryDependencies": [
             "@plate/editor-dropdown-menu",
             "@plate/toolbar",
+            "@plate/toolbar-overlay",
             "button",
             "tooltip"
           ]
@@ -9664,7 +9729,8 @@
           "registryDependencies": [
             "@plate/editor-dropdown-menu",
             "@plate/menu-close-focus",
-            "@plate/toolbar"
+            "@plate/toolbar",
+            "@plate/toolbar-overlay"
           ]
         },
         {
@@ -10148,7 +10214,7 @@
           "meta": {
             "docs": [
               {
-                "route": "http://localhost:3000/docs/equation",
+                "route": "/docs/equation",
                 "title": "Equation"
               }
             ],
@@ -10810,7 +10876,6 @@
         {
           "dependencies": [
             "class-variance-authority",
-            "radix-ui",
             "cn"
           ],
           "description": "Chat message bubble primitive for the agent sidebar.",
@@ -10828,7 +10893,6 @@
         {
           "dependencies": [
             "class-variance-authority",
-            "radix-ui",
             "cn"
           ],
           "description": "Inline tool and status marker primitive for the agent sidebar.",
@@ -12157,6 +12221,7 @@
           },
           "registryDependencies": [
             "@plate/floating-popover",
+            "@plate/toolbar-overlay",
             "@plate/use-visible-anchor",
             "button"
           ]
@@ -12367,8 +12432,8 @@
             "@plate/dnd",
             "@plate/emoji",
             "@plate/exit-break",
-            "@plate/fixed-toolbar",
-            "@plate/floating-toolbar",
+            "@plate/fixed-toolbar-buttons",
+            "@plate/floating-toolbar-buttons",
             "@plate/font",
             "@plate/footnote",
             "@plate/format-painter",
@@ -12458,7 +12523,35 @@
           },
           "title": "Fixed Toolbar",
           "type": "registry:component",
-          "description": "A set of commonly used formatting buttons.",
+          "description": "A sticky top toolbar container with horizontal scroll controls.",
+          "registryDependencies": [
+            "@plate/toolbar",
+            "@plate/toolbar-overlay",
+            "button"
+          ]
+        },
+        {
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "files": [
+            {
+              "path": "components/editor/fixed-toolbar-buttons.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/fixed-toolbar-buttons.tsx"
+            }
+          ],
+          "name": "fixed-toolbar-buttons",
+          "meta": {
+            "examples": [
+              "basic-nodes-demo"
+            ]
+          },
+          "title": "Fixed Toolbar Buttons",
+          "type": "registry:component",
+          "description": "Default formatting buttons and kit for the fixed toolbar.",
           "registryDependencies": [
             "@plate/ai-toolbar-button",
             "@plate/align-toolbar-button",
@@ -12467,6 +12560,7 @@
             "@plate/details-toolbar-button",
             "@plate/emoji-toolbar-button",
             "@plate/find",
+            "@plate/fixed-toolbar",
             "@plate/font-color-toolbar-button",
             "@plate/font-size-toolbar-button",
             "@plate/format-painter-toolbar-button",
@@ -12482,19 +12576,14 @@
             "@plate/more-toolbar-button",
             "@plate/table-toolbar-button",
             "@plate/toolbar",
-            "@plate/turn-into-toolbar-button",
-            "button"
+            "@plate/turn-into-toolbar-button"
           ]
         },
         {
           "dependencies": [
             "platejs",
             "@floating-ui/react",
-            "diff-match-patch-ts@^0.6.0",
-            "lucide-react",
-            "remark-parse@^11.0.0",
-            "remark-stringify@^11.0.0",
-            "unified@^11.0.5"
+            "diff-match-patch-ts@^0.6.0"
           ],
           "files": [
             {
@@ -12517,20 +12606,52 @@
           },
           "title": "Floating Toolbar",
           "type": "registry:component",
-          "description": "A set of formatting buttons for the floating toolbar.",
+          "description": "A selection-anchored floating toolbar container that docks above touch keyboards.",
+          "registryDependencies": [
+            "@plate/toolbar",
+            "@plate/toolbar-overlay",
+            "@plate/use-floating-rect"
+          ]
+        },
+        {
+          "dependencies": [
+            "platejs",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react"
+          ],
+          "files": [
+            {
+              "path": "components/editor/floating-toolbar-buttons.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/floating-toolbar-buttons.tsx"
+            }
+          ],
+          "name": "floating-toolbar-buttons",
+          "meta": {
+            "docs": [
+              {
+                "route": "https://pro.platejs.org/docs/components/floating-toolbar"
+              }
+            ],
+            "examples": [
+              "floating-toolbar-demo",
+              "floating-toolbar-pro"
+            ]
+          },
+          "title": "Floating Toolbar Buttons",
+          "type": "registry:component",
+          "description": "Default formatting buttons and kit for the floating toolbar.",
           "registryDependencies": [
             "@plate/ai-toolbar-button",
             "@plate/comment-toolbar-button",
             "@plate/equation-toolbar-button",
-            "@plate/link",
+            "@plate/floating-toolbar",
             "@plate/link-toolbar-button",
             "@plate/mark-toolbar-button",
             "@plate/more-toolbar-button",
             "@plate/suggestion-toolbar-button",
             "@plate/toolbar",
-            "@plate/toolbar-overlay",
-            "@plate/turn-into-toolbar-button",
-            "@plate/use-floating-rect"
+            "@plate/turn-into-toolbar-button"
           ]
         },
         {
@@ -12715,6 +12836,7 @@
           "registryDependencies": [
             "@plate/link-toolbar-button",
             "@plate/suggestion-style",
+            "@plate/toolbar-overlay",
             "@plate/use-floating-rect",
             "button",
             "input",
@@ -12787,7 +12909,7 @@
           "meta": {
             "docs": [
               {
-                "route": "http://localhost:3000/docs/equation",
+                "route": "/docs/equation",
                 "title": "Equation"
               }
             ],
@@ -13572,8 +13694,8 @@
             "@plate/editor-plugins",
             "@plate/editor-plugins-static",
             "@plate/editor-static",
-            "@plate/fixed-toolbar",
-            "@plate/floating-toolbar",
+            "@plate/fixed-toolbar-buttons",
+            "@plate/floating-toolbar-buttons",
             "@plate/use-object-url",
             "button"
           ]
@@ -16288,6 +16410,7 @@
             "@plate/editor-plugins",
             "@plate/export-toolbar-button",
             "@plate/fixed-toolbar",
+            "@plate/fixed-toolbar-buttons",
             "@plate/import-toolbar-button",
             "@plate/toolbar",
             "@plate/user-directory",
@@ -16323,6 +16446,7 @@
             "@plate/editor-plugins",
             "@plate/export-toolbar-button",
             "@plate/fixed-toolbar",
+            "@plate/fixed-toolbar-buttons",
             "@plate/import-toolbar-button",
             "@plate/toolbar",
             "@plate/ai",

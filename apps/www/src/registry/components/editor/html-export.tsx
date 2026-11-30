@@ -10,8 +10,8 @@ import { Editor, EditorView } from '@/registry/components/editor/editor';
 import { EditorKit } from '@/registry/components/editor/plugins';
 import { useObjectUrl } from '@/registry/hooks/use-object-url';
 
-import { FixedToolbarPlugin } from './fixed-toolbar';
-import { FloatingToolbarPlugin } from './floating-toolbar';
+import { FixedToolbarPlugin } from './fixed-toolbar-buttons';
+import { FloatingToolbarPlugin } from './floating-toolbar-buttons';
 import { BaseEditorKit } from './plugins-static';
 
 const subscribeNever = () => () => {};

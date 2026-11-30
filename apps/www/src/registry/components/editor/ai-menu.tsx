@@ -49,6 +49,7 @@ import {
 } from '@/registry/components/editor/floating-popover';
 import { InertRemoteMediaPlugin } from '@/registry/components/editor/inert-remote-media';
 import { BaseEditorKit } from '@/registry/components/editor/plugins-static';
+import { useYieldFloatingToolbar } from '@/registry/components/editor/toolbar-overlay';
 import {
   type InlineAIChat,
   type InlineAIIntent,
@@ -192,6 +193,7 @@ export function AIMenu() {
   const editor = useEditor();
   const chat = React.use(InlineAIChatContext);
   const storeOpen = usePluginStore(AIPlugin, 'open');
+  useYieldFloatingToolbar(storeOpen, { mode: 'all' });
   const status = usePluginStore(AIPlugin, 'status');
   const mode = usePluginStore(AIPlugin, 'mode');
   const anchorKey = usePluginStore(AIPlugin, 'anchorKey');

@@ -12,11 +12,11 @@ import {
   EditorFrame,
 } from '@/registry/components/editor/editor';
 import { ExportToolbarButton } from '@/registry/components/editor/export-toolbar-button';
+import { FixedToolbar } from '@/registry/components/editor/fixed-toolbar';
 import {
-  FixedToolbar,
   FixedToolbarButtons,
   FixedToolbarPlugin,
-} from '@/registry/components/editor/fixed-toolbar';
+} from '@/registry/components/editor/fixed-toolbar-buttons';
 import { ImportToolbarButton } from '@/registry/components/editor/import-toolbar-button';
 import { EditorKit } from '@/registry/components/editor/plugins';
 import { ToolbarGroup } from '@/registry/components/editor/toolbar';

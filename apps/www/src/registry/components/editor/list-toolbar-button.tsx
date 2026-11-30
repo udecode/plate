@@ -50,13 +50,20 @@ export function BulletedListToolbarButton() {
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
   const [open, setOpen] = React.useState(false);
+  const { installed } = editor.plugin(ListPlugin);
 
-  const pressed = useEditorSelector((current) =>
-    current.plugin(ListPlugin).read.isActive({ type: 'bulleted' })
-  );
+  const pressed = useEditorSelector((current) => {
+    const list = current.plugin(ListPlugin);
+
+    return list.installed && list.read.isActive({ type: 'bulleted' });
+  });
   const activeStyle = useEditorSelector((current) =>
-    readSharedListStyle(current, 'bulleted')
+    current.plugin(ListPlugin).installed
+      ? readSharedListStyle(current, 'bulleted')
+      : ''
   );
+
+  if (!installed) return null;
 
   return (
     <ToolbarSplitButton pressed={open}>
@@ -128,14 +135,21 @@ export function NumberedListToolbarButton() {
   const [open, setOpen] = React.useState(false);
   const [start, setStart] = React.useState('');
   const startId = React.useId();
+  const { installed } = editor.plugin(ListPlugin);
 
-  const pressed = useEditorSelector((current) =>
-    current.plugin(ListPlugin).read.isActive({ type: 'numbered' })
-  );
+  const pressed = useEditorSelector((current) => {
+    const list = current.plugin(ListPlugin);
+
+    return list.installed && list.read.isActive({ type: 'numbered' });
+  });
   const activeStyle = useEditorSelector((current) =>
-    readSharedListStyle(current, 'numbered')
+    current.plugin(ListPlugin).installed
+      ? readSharedListStyle(current, 'numbered')
+      : ''
   );
   const numberingDisabled = !pressed || readOnly;
+
+  if (!installed) return null;
 
   return (
     <ToolbarSplitButton pressed={open}>
@@ -279,9 +293,14 @@ export function TodoListToolbarButton(
 ) {
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
-  const pressed = useEditorSelector((current) =>
-    current.plugin(ListPlugin).read.isActive({ type: 'task' })
-  );
+  const { installed } = editor.plugin(ListPlugin);
+  const pressed = useEditorSelector((current) => {
+    const list = current.plugin(ListPlugin);
+
+    return list.installed && list.read.isActive({ type: 'task' });
+  });
+
+  if (!installed) return null;
 
   return (
     <ToolbarButton

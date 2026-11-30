@@ -13,7 +13,7 @@ import {
   Ungroup,
   XIcon,
 } from 'lucide-react';
-import { useEditor, useEditorSelector } from 'platejs/react';
+import { useEditor, useEditorReadOnly, useEditorSelector } from 'platejs/react';
 import { TablePlugin } from 'platejs/table/react';
 import * as React from 'react';
 
@@ -29,23 +29,34 @@ import {
 } from '@/registry/components/editor/dropdown-menu';
 import { MenuRootContext } from '@/registry/components/editor/menu-close-focus';
 import { ToolbarButton } from '@/registry/components/editor/toolbar';
+import { getOwnerWindow } from '@/registry/components/editor/toolbar-overlay';
 
 export function TableToolbarButton() {
-  const tableSelected = useEditorSelector(
-    (editor) => editor.plugin(TablePlugin).read.selection() !== null
-  );
-  const canMergeSelection = useEditorSelector((editor) =>
-    editor.plugin(TablePlugin).read.canMerge()
-  );
-  const canSplitSelection = useEditorSelector((editor) =>
-    editor.plugin(TablePlugin).read.canSplit()
-  );
-
   const editor = useEditor();
+  const readOnly = useEditorReadOnly();
+  const { installed } = editor.plugin(TablePlugin);
+  const tableSelected = useEditorSelector((current) => {
+    const table = current.plugin(TablePlugin);
+
+    return table.installed && table.read.selection() !== null;
+  });
+  const canMergeSelection = useEditorSelector((current) => {
+    const table = current.plugin(TablePlugin);
+
+    return table.installed && table.read.canMerge();
+  });
+  const canSplitSelection = useEditorSelector((current) => {
+    const table = current.plugin(TablePlugin);
+
+    return table.installed && table.read.canSplit();
+  });
+
   const [open, setOpen] = React.useState(false);
   const [tableRtl, setTableRtl] = React.useState(false);
   const canMerge = canMergeSelection;
   const canSplit = canSplitSelection;
+
+  if (!installed) return null;
 
   return (
     <DropdownMenu
@@ -58,14 +69,17 @@ export function TableToolbarButton() {
         const tableNode = table && editor.api.dom.resolveDOMNode(table);
 
         setTableRtl(
-          !!tableNode && getComputedStyle(tableNode).direction === 'rtl'
+          !!tableNode &&
+            getOwnerWindow(tableNode)?.getComputedStyle(tableNode).direction ===
+              'rtl'
         );
       }}
       modal={false}
     >
-      <DropdownMenuTrigger>
+      <DropdownMenuTrigger disabled={readOnly}>
         <ToolbarButton
           className="data-[state=open]:bg-accent data-[state=open]:text-accent-foreground"
+          disabled={readOnly}
           tooltip="Table"
           isDropdown
         >
@@ -279,7 +293,10 @@ function TablePicker({ onInsert }: { onInsert: () => void }) {
   ) => {
     const nextCell = { colIndex, rowIndex };
     const forward =
-      getComputedStyle(event.currentTarget).direction === 'rtl' ? -1 : 1;
+      getOwnerWindow(event.currentTarget)?.getComputedStyle(event.currentTarget)
+        .direction === 'rtl'
+        ? -1
+        : 1;
     const column = (step: number) =>
       Math.max(0, Math.min(colIndex + step, TABLE_PICKER_DIMENSION - 1));
 

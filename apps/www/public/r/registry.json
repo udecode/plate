@@ -160,6 +160,7 @@
         "https://platejs.org/r/editor-static.json",
         "https://platejs.org/r/floating-popover.json",
         "https://platejs.org/r/inert-remote-media.json",
+        "https://platejs.org/r/toolbar-overlay.json",
         "https://platejs.org/r/use-chat.json",
         "button",
         "command"
@@ -241,7 +242,8 @@
       ],
       "registryDependencies": [
         "https://platejs.org/r/editor-dropdown-menu.json",
-        "https://platejs.org/r/toolbar.json"
+        "https://platejs.org/r/toolbar.json",
+        "https://platejs.org/r/toolbar-overlay.json"
       ],
       "files": [
         {
@@ -475,6 +477,7 @@
       "registryDependencies": [
         "https://platejs.org/r/editor-dropdown-menu.json",
         "https://platejs.org/r/toolbar.json",
+        "https://platejs.org/r/toolbar-overlay.json",
         "button",
         "tooltip"
       ],
@@ -1213,7 +1216,8 @@
       "registryDependencies": [
         "https://platejs.org/r/editor-dropdown-menu.json",
         "https://platejs.org/r/menu-close-focus.json",
-        "https://platejs.org/r/toolbar.json"
+        "https://platejs.org/r/toolbar.json",
+        "https://platejs.org/r/toolbar-overlay.json"
       ],
       "files": [
         {
@@ -1715,7 +1719,7 @@
       "meta": {
         "docs": [
           {
-            "route": "http://localhost:3000/docs/equation",
+            "route": "/docs/equation",
             "title": "Equation"
           }
         ],
@@ -2371,7 +2375,6 @@
       "description": "Chat message bubble primitive for the agent sidebar.",
       "dependencies": [
         "class-variance-authority",
-        "radix-ui",
         "cn"
       ],
       "files": [
@@ -2389,7 +2392,6 @@
       "description": "Inline tool and status marker primitive for the agent sidebar.",
       "dependencies": [
         "class-variance-authority",
-        "radix-ui",
         "cn"
       ],
       "files": [
@@ -3686,6 +3688,7 @@
       ],
       "registryDependencies": [
         "https://platejs.org/r/floating-popover.json",
+        "https://platejs.org/r/toolbar-overlay.json",
         "https://platejs.org/r/use-visible-anchor.json",
         "button"
       ],
@@ -3904,8 +3907,8 @@
         "https://platejs.org/r/dnd.json",
         "https://platejs.org/r/emoji.json",
         "https://platejs.org/r/exit-break.json",
-        "https://platejs.org/r/fixed-toolbar.json",
-        "https://platejs.org/r/floating-toolbar.json",
+        "https://platejs.org/r/fixed-toolbar-buttons.json",
+        "https://platejs.org/r/floating-toolbar-buttons.json",
         "https://platejs.org/r/font.json",
         "https://platejs.org/r/footnote.json",
         "https://platejs.org/r/format-painter.json",
@@ -3984,36 +3987,15 @@
     {
       "name": "fixed-toolbar",
       "title": "Fixed Toolbar",
-      "description": "A set of commonly used formatting buttons.",
+      "description": "A sticky top toolbar container with horizontal scroll controls.",
       "dependencies": [
         "cn",
         "diff-match-patch-ts@^0.6.0",
         "platejs"
       ],
       "registryDependencies": [
-        "https://platejs.org/r/ai-toolbar-button.json",
-        "https://platejs.org/r/align-toolbar-button.json",
-        "https://platejs.org/r/clear-formatting-toolbar-button.json",
-        "https://platejs.org/r/comment-toolbar-button.json",
-        "https://platejs.org/r/details-toolbar-button.json",
-        "https://platejs.org/r/emoji-toolbar-button.json",
-        "https://platejs.org/r/find.json",
-        "https://platejs.org/r/font-color-toolbar-button.json",
-        "https://platejs.org/r/font-size-toolbar-button.json",
-        "https://platejs.org/r/format-painter-toolbar-button.json",
-        "https://platejs.org/r/history-toolbar-button.json",
-        "https://platejs.org/r/indent-toolbar-button.json",
-        "https://platejs.org/r/insert-toolbar-button.json",
-        "https://platejs.org/r/line-height-toolbar-button.json",
-        "https://platejs.org/r/link-toolbar-button.json",
-        "https://platejs.org/r/list-toolbar-button.json",
-        "https://platejs.org/r/mark-toolbar-button.json",
-        "https://platejs.org/r/media-toolbar-button.json",
-        "https://platejs.org/r/mode-toolbar-button.json",
-        "https://platejs.org/r/more-toolbar-button.json",
-        "https://platejs.org/r/table-toolbar-button.json",
         "https://platejs.org/r/toolbar.json",
-        "https://platejs.org/r/turn-into-toolbar-button.json",
+        "https://platejs.org/r/toolbar-overlay.json",
         "button"
       ],
       "files": [
@@ -4031,29 +4013,65 @@
       "type": "registry:component"
     },
     {
-      "name": "floating-toolbar",
-      "title": "Floating Toolbar",
-      "description": "A set of formatting buttons for the floating toolbar.",
+      "name": "fixed-toolbar-buttons",
+      "title": "Fixed Toolbar Buttons",
+      "description": "Default formatting buttons and kit for the fixed toolbar.",
       "dependencies": [
-        "platejs",
-        "@floating-ui/react",
         "diff-match-patch-ts@^0.6.0",
-        "remark-parse@^11.0.0",
-        "remark-stringify@^11.0.0",
-        "unified@^11.0.5"
+        "platejs"
       ],
       "registryDependencies": [
         "https://platejs.org/r/ai-toolbar-button.json",
+        "https://platejs.org/r/align-toolbar-button.json",
+        "https://platejs.org/r/clear-formatting-toolbar-button.json",
         "https://platejs.org/r/comment-toolbar-button.json",
-        "https://platejs.org/r/equation-toolbar-button.json",
-        "https://platejs.org/r/link.json",
+        "https://platejs.org/r/details-toolbar-button.json",
+        "https://platejs.org/r/emoji-toolbar-button.json",
+        "https://platejs.org/r/find.json",
+        "https://platejs.org/r/fixed-toolbar.json",
+        "https://platejs.org/r/font-color-toolbar-button.json",
+        "https://platejs.org/r/font-size-toolbar-button.json",
+        "https://platejs.org/r/format-painter-toolbar-button.json",
+        "https://platejs.org/r/history-toolbar-button.json",
+        "https://platejs.org/r/indent-toolbar-button.json",
+        "https://platejs.org/r/insert-toolbar-button.json",
+        "https://platejs.org/r/line-height-toolbar-button.json",
         "https://platejs.org/r/link-toolbar-button.json",
+        "https://platejs.org/r/list-toolbar-button.json",
         "https://platejs.org/r/mark-toolbar-button.json",
+        "https://platejs.org/r/media-toolbar-button.json",
+        "https://platejs.org/r/mode-toolbar-button.json",
         "https://platejs.org/r/more-toolbar-button.json",
-        "https://platejs.org/r/suggestion-toolbar-button.json",
+        "https://platejs.org/r/table-toolbar-button.json",
+        "https://platejs.org/r/toolbar.json",
+        "https://platejs.org/r/turn-into-toolbar-button.json"
+      ],
+      "files": [
+        {
+          "path": "src/registry/components/editor/fixed-toolbar-buttons.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/fixed-toolbar-buttons.tsx"
+        }
+      ],
+      "meta": {
+        "examples": [
+          "basic-nodes-demo"
+        ]
+      },
+      "type": "registry:component"
+    },
+    {
+      "name": "floating-toolbar",
+      "title": "Floating Toolbar",
+      "description": "A selection-anchored floating toolbar container that docks above touch keyboards.",
+      "dependencies": [
+        "platejs",
+        "@floating-ui/react",
+        "diff-match-patch-ts@^0.6.0"
+      ],
+      "registryDependencies": [
         "https://platejs.org/r/toolbar.json",
         "https://platejs.org/r/toolbar-overlay.json",
-        "https://platejs.org/r/turn-into-toolbar-button.json",
         "https://platejs.org/r/use-floating-rect.json"
       ],
       "files": [
@@ -4061,6 +4079,46 @@
           "path": "src/registry/components/editor/floating-toolbar.tsx",
           "type": "registry:component",
           "target": "@components/editor/floating-toolbar.tsx"
+        }
+      ],
+      "meta": {
+        "docs": [
+          {
+            "route": "https://pro.platejs.org/docs/components/floating-toolbar"
+          }
+        ],
+        "examples": [
+          "floating-toolbar-demo",
+          "floating-toolbar-pro"
+        ]
+      },
+      "type": "registry:component"
+    },
+    {
+      "name": "floating-toolbar-buttons",
+      "title": "Floating Toolbar Buttons",
+      "description": "Default formatting buttons and kit for the floating toolbar.",
+      "dependencies": [
+        "platejs",
+        "diff-match-patch-ts@^0.6.0"
+      ],
+      "registryDependencies": [
+        "https://platejs.org/r/ai-toolbar-button.json",
+        "https://platejs.org/r/comment-toolbar-button.json",
+        "https://platejs.org/r/equation-toolbar-button.json",
+        "https://platejs.org/r/floating-toolbar.json",
+        "https://platejs.org/r/link-toolbar-button.json",
+        "https://platejs.org/r/mark-toolbar-button.json",
+        "https://platejs.org/r/more-toolbar-button.json",
+        "https://platejs.org/r/suggestion-toolbar-button.json",
+        "https://platejs.org/r/toolbar.json",
+        "https://platejs.org/r/turn-into-toolbar-button.json"
+      ],
+      "files": [
+        {
+          "path": "src/registry/components/editor/floating-toolbar-buttons.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/floating-toolbar-buttons.tsx"
         }
       ],
       "meta": {
@@ -4235,6 +4293,7 @@
       "registryDependencies": [
         "https://platejs.org/r/link-toolbar-button.json",
         "https://platejs.org/r/suggestion-style.json",
+        "https://platejs.org/r/toolbar-overlay.json",
         "https://platejs.org/r/use-floating-rect.json",
         "button",
         "input",
@@ -4334,7 +4393,7 @@
       "meta": {
         "docs": [
           {
-            "route": "http://localhost:3000/docs/equation",
+            "route": "/docs/equation",
             "title": "Equation"
           }
         ],
@@ -5024,8 +5083,8 @@
         "https://platejs.org/r/editor-plugins.json",
         "https://platejs.org/r/editor-plugins-static.json",
         "https://platejs.org/r/editor-static.json",
-        "https://platejs.org/r/fixed-toolbar.json",
-        "https://platejs.org/r/floating-toolbar.json",
+        "https://platejs.org/r/fixed-toolbar-buttons.json",
+        "https://platejs.org/r/floating-toolbar-buttons.json",
         "https://platejs.org/r/use-object-url.json",
         "button"
       ],

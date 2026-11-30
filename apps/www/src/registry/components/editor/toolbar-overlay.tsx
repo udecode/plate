@@ -1,7 +1,220 @@
 'use client';
 
-import { EditorProvider, useOptionalEditor } from 'platejs/react';
+import {
+  EditorProvider,
+  useIsomorphicLayoutEffect,
+  useOptionalEditor,
+} from 'platejs/react';
 import * as React from 'react';
+
+export function getOwnerWindow(node?: Node | null): Window | null {
+  if (node) {
+    const doc = node.nodeType === 9 ? (node as Document) : node.ownerDocument;
+
+    if (doc?.defaultView) return doc.defaultView;
+  }
+
+  return typeof window === 'undefined' ? null : window;
+}
+
+export type FloatingToolbarYieldMode = 'all' | 'desktop';
+export type FloatingToolbarSurface = 'desktop' | 'keyboard';
+export type FloatingToolbarYieldSnapshot = {
+  dismissActive: boolean;
+  dismissSeq: number;
+  yielded: boolean;
+};
+
+type FloatingToolbarYieldEntry = {
+  dismissOnClose: boolean;
+  mode: FloatingToolbarYieldMode;
+};
+
+type FloatingToolbarYieldRecord = {
+  dismissSeq: number;
+  entries: Map<symbol, FloatingToolbarYieldEntry>;
+  listeners: Set<() => void>;
+  snapshots: Record<FloatingToolbarSurface, FloatingToolbarYieldSnapshot>;
+};
+
+const EMPTY_YIELD_SNAPSHOT: FloatingToolbarYieldSnapshot = {
+  dismissActive: false,
+  dismissSeq: 0,
+  yielded: false,
+};
+
+const floatingToolbarYields = new WeakMap<object, FloatingToolbarYieldRecord>();
+
+function getYieldRecord(editor: object): FloatingToolbarYieldRecord {
+  let record = floatingToolbarYields.get(editor);
+
+  if (!record) {
+    record = {
+      dismissSeq: 0,
+      entries: new Map(),
+      listeners: new Set(),
+      snapshots: {
+        desktop: EMPTY_YIELD_SNAPSHOT,
+        keyboard: EMPTY_YIELD_SNAPSHOT,
+      },
+    };
+    floatingToolbarYields.set(editor, record);
+  }
+
+  return record;
+}
+
+function countDismissYields(
+  entries: ReadonlyMap<symbol, FloatingToolbarYieldEntry>
+) {
+  let count = 0;
+
+  for (const entry of entries.values()) {
+    if (entry.dismissOnClose) count += 1;
+  }
+
+  return count;
+}
+
+function syncYieldSnapshots(
+  record: FloatingToolbarYieldRecord,
+  prevDismissCount: number
+) {
+  const nextDismissCount = countDismissYields(record.entries);
+
+  if (prevDismissCount > 0 && nextDismissCount === 0) {
+    record.dismissSeq += 1;
+  }
+
+  const dismissActive = nextDismissCount > 0;
+  let keyboardYielded = false;
+
+  for (const entry of record.entries.values()) {
+    if (entry.mode === 'all') {
+      keyboardYielded = true;
+      break;
+    }
+  }
+
+  const nextDesktopYielded = record.entries.size > 0;
+  const surfaces: Array<[FloatingToolbarSurface, boolean]> = [
+    ['desktop', nextDesktopYielded],
+    ['keyboard', keyboardYielded],
+  ];
+  let changed = false;
+
+  for (const [surface, yielded] of surfaces) {
+    const prev = record.snapshots[surface];
+
+    if (
+      prev.yielded !== yielded ||
+      prev.dismissActive !== dismissActive ||
+      prev.dismissSeq !== record.dismissSeq
+    ) {
+      record.snapshots[surface] = {
+        dismissActive,
+        dismissSeq: record.dismissSeq,
+        yielded,
+      };
+      changed = true;
+    }
+  }
+
+  if (changed) {
+    for (const listener of record.listeners) {
+      listener();
+    }
+  }
+}
+
+function deleteYieldEntry(editor: object, token: symbol) {
+  const record = floatingToolbarYields.get(editor);
+
+  if (!record?.entries.has(token)) return;
+
+  const prevDismissCount = countDismissYields(record.entries);
+
+  record.entries.delete(token);
+  syncYieldSnapshots(record, prevDismissCount);
+}
+
+export function useYieldFloatingToolbar(
+  active: boolean,
+  options?: {
+    dismissOnClose?: boolean;
+    mode?: FloatingToolbarYieldMode;
+  }
+) {
+  const editor = useOptionalEditor();
+  const [token] = React.useState(() => Symbol('floating-toolbar-yield'));
+  const registeredEditorRef = React.useRef<object | null>(null);
+  const mode = options?.mode ?? 'all';
+  const dismissOnClose = options?.dismissOnClose ?? false;
+
+  useIsomorphicLayoutEffect(() => {
+    const prevEditor = registeredEditorRef.current;
+
+    if (prevEditor && prevEditor !== editor) {
+      registeredEditorRef.current = null;
+      deleteYieldEntry(prevEditor, token);
+    }
+
+    if (editor && active) {
+      registeredEditorRef.current = editor;
+      const record = getYieldRecord(editor);
+      const prevDismissCount = countDismissYields(record.entries);
+
+      record.entries.set(token, { dismissOnClose, mode });
+      syncYieldSnapshots(record, prevDismissCount);
+    } else if (registeredEditorRef.current) {
+      const target = registeredEditorRef.current;
+
+      registeredEditorRef.current = null;
+      deleteYieldEntry(target, token);
+    }
+  }, [active, dismissOnClose, editor, mode, token]);
+
+  useIsomorphicLayoutEffect(
+    () => () => {
+      if (registeredEditorRef.current) {
+        const target = registeredEditorRef.current;
+
+        registeredEditorRef.current = null;
+        deleteYieldEntry(target, token);
+      }
+    },
+    [token]
+  );
+}
+
+export function useFloatingToolbarYielded(
+  surface: FloatingToolbarSurface
+): FloatingToolbarYieldSnapshot {
+  const editor = useOptionalEditor();
+
+  return React.useSyncExternalStore(
+    React.useCallback(
+      (onChange) => {
+        if (!editor) return () => {};
+
+        const record = getYieldRecord(editor);
+
+        record.listeners.add(onChange);
+
+        return () => {
+          record.listeners.delete(onChange);
+        };
+      },
+      [editor]
+    ),
+    () =>
+      editor
+        ? (floatingToolbarYields.get(editor)?.snapshots[surface] ??
+          EMPTY_YIELD_SNAPSHOT)
+        : EMPTY_YIELD_SNAPSHOT,
+    () => EMPTY_YIELD_SNAPSHOT
+  );
+}
 
 const ToolbarOverlayContext = React.createContext<
   (id: symbol, open: boolean) => void

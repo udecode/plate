@@ -16,7 +16,6 @@ import {
   useEditorFocused,
   useEditorReadOnly,
   useEditorSelector,
-  useIsomorphicLayoutEffect,
   usePluginStore,
 } from 'platejs/react';
 import * as React from 'react';
@@ -27,6 +26,7 @@ import {
   FloatingPopoverAnchor,
   FloatingPopoverContent,
 } from '@/registry/components/editor/floating-popover';
+import { useYieldFloatingToolbar } from '@/registry/components/editor/toolbar-overlay';
 import { useVisibleAnchor } from '@/registry/hooks/use-visible-anchor';
 
 export const isProse = (editor: Editor, block: Element) => {
@@ -229,17 +229,10 @@ export function LintPopover({ editableRef }: EditableSiblingProps) {
     !manualRange &&
     closed === null;
 
-  useIsomorphicLayoutEffect(() => {
-    const editable = editableRef.current;
-
-    if (!editable || !isOpen) return undefined;
-
-    editable.setAttribute('data-inline-popover-open', '');
-
-    return () => {
-      editable.removeAttribute('data-inline-popover-open');
-    };
-  }, [editableRef, isOpen]);
+  useYieldFloatingToolbar(isOpen, {
+    dismissOnClose: true,
+    mode: 'desktop',
+  });
 
   React.useEffect(() => {
     if (!isOpen) return undefined;

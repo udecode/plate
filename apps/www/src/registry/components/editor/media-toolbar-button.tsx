@@ -14,7 +14,7 @@ import type {
   BaseImagePlugin,
   BaseVideoPlugin,
 } from 'platejs/media';
-import { useEditor, usePluginStore } from 'platejs/react';
+import { useEditor, useEditorReadOnly, usePluginStore } from 'platejs/react';
 import type { UploadKind } from 'platejs/upload';
 import { UploadPlugin } from 'platejs/upload/react';
 import * as React from 'react';
@@ -119,7 +119,8 @@ function MediaToolbarButtonView({
   const currentConfig = MEDIA_CONFIG[pluginName];
 
   const editor = useEditor();
-  const canUpload = accept !== null;
+  const readOnly = useEditorReadOnly();
+  const canUpload = !readOnly && accept !== null;
   const [open, setOpen] = React.useState(false);
   const mediaUrlInstalled = editor.plugin(MediaUrlPlugin).installed;
   const localUrlDialog = useLocalMediaUrlDialog();
@@ -148,7 +149,7 @@ function MediaToolbarButtonView({
             openFilePicker();
           }}
           onKeyDown={(e) => {
-            if (e.key === 'ArrowDown') {
+            if (e.key === 'ArrowDown' && !readOnly) {
               e.preventDefault();
               setOpen(true);
             }
@@ -158,15 +159,20 @@ function MediaToolbarButtonView({
         </ToolbarSplitButtonPrimary>
 
         <DropdownMenu open={open} onOpenChange={setOpen} modal={false}>
-          <DropdownMenuTrigger>
+          <DropdownMenuTrigger disabled={readOnly}>
             <ToolbarSplitButtonSecondary
               aria-label={`${currentConfig.tooltip} options`}
+              disabled={readOnly}
             />
           </DropdownMenuTrigger>
 
           <DropdownMenuContent
             onClick={(e) => {
               e.stopPropagation();
+            }}
+            onFinalFocus={(event) => {
+              event.preventDefault();
+              editor.api.dom.focus();
             }}
             align="start"
             alignOffset={-32}

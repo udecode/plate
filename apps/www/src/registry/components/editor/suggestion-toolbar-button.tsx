@@ -3,7 +3,7 @@
 import { PencilLineIcon } from 'lucide-react';
 import { AuthoredPlugin } from 'platejs/authored';
 import { AuthoredReactPlugin } from 'platejs/authored/react';
-import { useEditor, useEditorSelector } from 'platejs/react';
+import { useEditor, useEditorReadOnly, useEditorSelector } from 'platejs/react';
 import * as React from 'react';
 
 import { ToolbarButton } from '@/registry/components/editor/toolbar';
@@ -20,15 +20,20 @@ export function SuggestionToolbarButton() {
 
 function SuggestionToolbarButtonContent() {
   const editor = useEditor();
+  const readOnly = useEditorReadOnly();
   const authored = editor.plugin(AuthoredPlugin);
-  const isSuggesting = useEditorSelector(
-    (current) => {
-      const view = current.plugin(AuthoredPlugin).read.view();
-
-      return 'intent' in view && view.intent === 'propose';
-    },
+  const view = useEditorSelector(
+    (current) => current.plugin(AuthoredPlugin).read.view(),
     { dependsOn: 'authored' }
   );
+  const viewing = useEditorSelector(
+    (current) => current.read.view.isViewing(),
+    { dependsOn: 'readOnly' }
+  );
+
+  if (readOnly || viewing || !('intent' in view)) return null;
+
+  const isSuggesting = view.intent === 'propose';
 
   return (
     <ToolbarButton

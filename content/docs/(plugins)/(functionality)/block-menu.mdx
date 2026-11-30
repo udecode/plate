@@ -42,9 +42,7 @@ the node is not already selected, or when it holds an object selection such as
 a clicked image. An existing multi-node selection stays intact
 when its selected node opens the menu.
 
-The menu restores editable focus when it closes. Touch devices render the
-children without the context-menu wrapper, and read-only editors do not open
-the menu.
+The menu restores editable focus when it closes (unless focus moved to another control, such as a toolbar input). Primary coarse-pointer touch devices disable the context menu so native touch selection stays usable, touchscreen laptops with a fine mouse or trackpad keep right-click active, and read-only editors do not open the menu.
 
 Disable the menu on a specific surface with
 `data-editor-open-context-menu={false}`:
@@ -60,14 +58,17 @@ Disable the menu on a specific surface with
 The registry component reads the exact block selection and sends each mutation
 to its feature owner:
 
-| Action               | Owner                 |
-| -------------------- | --------------------- |
-| Ask AI               | `AIPlugin`            |
-| Delete and duplicate | editor node transforms |
-| Text and heading     | block and feature transforms |
-| Quote                | `BaseBlockquotePlugin` |
-| Indent and outdent   | `BaseIndentPlugin`    |
-| Align                | `BaseTextAlignPlugin` |
+| Action                    | Owner                        |
+| ------------------------- | ---------------------------- |
+| Ask AI                    | `AIPlugin`                   |
+| Cut, delete, and duplicate | editor clipboard and node transforms |
+| Move up and move down     | `editor.api.transfer.move`   |
+| Text, heading, and lists  | block and `BaseListPlugin` transforms |
+| List numbering            | `BaseListPlugin`             |
+| Quote                     | `BaseBlockquotePlugin`       |
+| Indent and outdent        | `BaseIndentPlugin`           |
+| Align                     | `BaseTextAlignPlugin`        |
+| Lock and unlock           | `BaseLockPlugin`             |
 
 The menu hides actions whose plugins are absent. It keeps installed structural
 actions disabled when the current selection shape is unsupported.

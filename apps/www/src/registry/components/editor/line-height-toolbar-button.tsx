@@ -5,6 +5,7 @@ import { ElementApi } from 'platejs';
 import {
   LineHeightPlugin,
   useEditor,
+  useEditorReadOnly,
   useSelectionFragmentProp,
 } from 'platejs/react';
 import * as React from 'react';
@@ -22,6 +23,8 @@ const presets = [1, 1.2, 1.5, 2, 3];
 
 export function LineHeightToolbarButton() {
   const editor = useEditor();
+  const readOnly = useEditorReadOnly();
+  const { installed } = editor.plugin(LineHeightPlugin);
   const value = useSelectionFragmentProp({
     getProp: (node) =>
       ElementApi.isElement(node) ? (node.lineHeight ?? 'default') : undefined,
@@ -29,10 +32,17 @@ export function LineHeightToolbarButton() {
 
   const [open, setOpen] = React.useState(false);
 
+  if (!installed) return null;
+
   return (
     <DropdownMenu open={open} onOpenChange={setOpen} modal={false}>
-      <DropdownMenuTrigger>
-        <ToolbarButton pressed={open} tooltip="Line height" isDropdown>
+      <DropdownMenuTrigger disabled={readOnly}>
+        <ToolbarButton
+          disabled={readOnly}
+          pressed={open}
+          tooltip="Line height"
+          isDropdown
+        >
           <WrapText />
         </ToolbarButton>
       </DropdownMenuTrigger>

@@ -32,20 +32,20 @@ docs:
 
 The fastest way to add toolbar functionality is with the `FixedToolbarKit` and `FloatingToolbarKit`, which include pre-configured toolbar plugins along with their [Plate UI](/docs/installation/plate-ui) components.
 
-<ComponentSource name="fixed-toolbar" />
-<ComponentSource name="floating-toolbar" />
+<ComponentSource name="fixed-toolbar-buttons" />
+<ComponentSource name="floating-toolbar-buttons" />
 
 - [`FixedToolbar`](/docs/components/fixed-toolbar): Renders a persistent toolbar above the editor
-- [`FixedToolbarButtons`](/docs/components/fixed-toolbar): Pre-configured button set for the fixed toolbar
+- [`FixedToolbarButtons`](/docs/components/fixed-toolbar-buttons): Pre-configured button set and kit for the fixed toolbar
 - [`FloatingToolbar`](/docs/components/floating-toolbar): Renders a contextual toolbar on text selection
-- [`FloatingToolbarButtons`](/docs/components/floating-toolbar): Pre-configured button set for the floating toolbar
+- [`FloatingToolbarButtons`](/docs/components/floating-toolbar-buttons): Pre-configured button set and kit for the floating toolbar
 
 ### Add kit
 
 ```tsx
 import { createEditor } from 'platejs/react';
-import { FixedToolbarKit } from '@/components/editor/fixed-toolbar';
-import { FloatingToolbarKit } from '@/components/editor/floating-toolbar';
+import { FixedToolbarKit } from '@/components/editor/fixed-toolbar-buttons';
+import { FloatingToolbarKit } from '@/components/editor/floating-toolbar-buttons';
 
 const editor = createEditor({
   plugins: [
@@ -67,8 +67,9 @@ const editor = createEditor({
 ```tsx
 import { definePlugin } from 'platejs/react';
 import { FixedToolbar } from '@/components/editor/fixed-toolbar';
-import { FixedToolbarButtons } from '@/components/editor/fixed-toolbar';
+import { FixedToolbarButtons } from '@/components/editor/fixed-toolbar-buttons';
 import { FloatingToolbar } from '@/components/editor/floating-toolbar';
+import { FloatingToolbarButtons } from '@/components/editor/floating-toolbar-buttons';
 
 const fixedToolbarPlugin = definePlugin('fixedToolbar', {
   slots: {
@@ -82,7 +83,11 @@ const fixedToolbarPlugin = definePlugin('fixedToolbar', {
 
 const floatingToolbarPlugin = definePlugin('floatingToolbar', {
   slots: {
-    caret: () => <FloatingToolbar />,
+    caret: () => (
+      <FloatingToolbar>
+        <FloatingToolbarButtons />
+      </FloatingToolbar>
+    ),
   },
 });
 
@@ -149,15 +154,15 @@ floating toolbar at any width.
 
 The `FixedToolbarButtons` component contains the default set of buttons for the fixed toolbar.
 
-<ComponentSource name="fixed-toolbar" />
+<ComponentSource name="fixed-toolbar-buttons" />
 
-To customize it, you can edit `components/editor/fixed-toolbar.tsx`.
+To customize it, you can edit `components/editor/fixed-toolbar-buttons.tsx`.
 
 ### Customizing floating toolbar buttons
 
-Similarly, you can customize the floating toolbar by editing `components/editor/floating-toolbar.tsx`.
+Similarly, you can customize the floating toolbar by editing `components/editor/floating-toolbar-buttons.tsx`.
 
-<ComponentSource name="floating-toolbar" />
+<ComponentSource name="floating-toolbar-buttons" />
 
 ### Act where the caret is
 
@@ -177,9 +182,17 @@ it acts on:
 
 ```tsx
 import { definePlugin } from 'platejs/react';
+import { FloatingToolbar } from '@/components/editor/floating-toolbar';
+import { FloatingToolbarButtons } from '@/components/editor/floating-toolbar-buttons';
 
 const FloatingToolbarPlugin = definePlugin('floatingToolbar', {
-  slots: { caret: () => <FloatingToolbar /> },
+  slots: {
+    caret: () => (
+      <FloatingToolbar>
+        <FloatingToolbarButtons />
+      </FloatingToolbar>
+    ),
+  },
 });
 ```
 
@@ -276,23 +289,8 @@ To add an insertable item, define its typed operation in `getGroups`. The local 
   icon: <Heading2Icon />,
   label: 'Heading 2',
   value: 'heading-2',
-  onSelect: () => {
-    const heading = editor.plugin(BaseHeadingPlugin);
-
-    if (!heading.installed || editor.read.view.isReadOnly()) return;
-
-    editor.update((tx) => {
-      insertBlock(tx, {
-        matches: (block) =>
-          !block.listType &&
-          block.type === heading.schema.type &&
-          block.level === 2,
-        insert: (options) => {
-          tx.plugin(BaseHeadingPlugin).insert({ level: 2 }, options);
-        },
-      });
-    });
-  },
+  insert: (tx) =>
+    tx.plugin(BaseHeadingPlugin).insert({ level: 2 }, { select: true }),
 }
 ```
 

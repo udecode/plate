@@ -45,6 +45,7 @@ import * as React from 'react';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Separator } from '@/components/ui/separator';
+import { useYieldFloatingToolbar } from '@/registry/components/editor/toolbar-overlay';
 import {
   type UseFloatingRectOptions,
   useFloatingRect,
@@ -628,6 +629,9 @@ export function LinkFloatingToolbar({ editableRef }: EditableSiblingProps) {
   const formOpen = ownUi && ui.kind === 'form';
   const open =
     !readOnly && ownUi && (ui.kind === 'form' || selectedLinkKey !== null);
+  useYieldFloatingToolbar(ownUi && !readOnly, {
+    mode: formOpen ? 'all' : 'desktop',
+  });
   const floating = useFloatingRect(geometry, {
     hideWhenClipped: !formOpen,
     onOpenChange: (nextOpen, _event, reason) => {

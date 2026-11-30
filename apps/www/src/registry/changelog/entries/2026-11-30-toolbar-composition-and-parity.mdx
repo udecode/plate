@@ -1,0 +1,22 @@
+---
+id: 2026-11-30-toolbar-composition-and-parity
+date: 2026-11-30
+status: draft
+kind: behavior
+summary: 'Decouple toolbar chrome from button kits, coordinate floating-toolbar yielding without AI or Link imports, cut radix-ui from bubble and marker, and fix toolbar guards and cross-realm parity'
+change: { 'type': 'source', 'date': '2026-11-30', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2026-11-30-toolbar-chrome-buttons-split","kind":"behavior","migrationNotes":["Import `FixedToolbarButtons`, `FixedToolbarPlugin`, and `FixedToolbarKit` from `@/components/editor/fixed-toolbar-buttons` (`@plate/fixed-toolbar-buttons`), and `FloatingToolbarButtons`, `FloatingToolbarPlugin`, and `FloatingToolbarKit` from `@/components/editor/floating-toolbar-buttons` (`@plate/floating-toolbar-buttons`).","Pass explicit `children` to `<FloatingToolbar>`, or use `FloatingToolbarKit` / `<FloatingToolbar><FloatingToolbarButtons /></FloatingToolbar>` for the default button set.","Custom overlays that previously set `data-inline-popover-open` or relied on `FloatingToolbar` subscribing to `AIPlugin`/`linkPlugin` directly should call `useYieldFloatingToolbar` from `@/components/editor/toolbar-overlay`."]} -->
+
+- **`fixed-toolbar`**, **`fixed-toolbar-buttons`**, **`floating-toolbar`**, **`floating-toolbar-buttons`**, **`toolbar-overlay`**, **`ai-menu`**, **`link`**, **`lint`**: Split toolbar layout chrome from full button kits so minimal `@plate/fixed-toolbar` and `@plate/floating-toolbar` installs stay lightweight and `<FloatingToolbar>` works without `AIPlugin` or `linkPlugin`. Overlays coordinate suppression per editor through `useYieldFloatingToolbar` and `useFloatingToolbarYielded` in `toolbar-overlay`, and both `FixedToolbar` and `FloatingToolbar` ship `print:hidden` and default `aria-label="Formatting toolbar"`.
+
+<!-- entry: {"id":"2026-11-30-bubble-marker-base-purity","kind":"behavior","migrationNotes":["`BubbleContent` and `Marker` no longer accept the unused `asChild` prop or depend on `radix-ui`."]} -->
+
+- **`bubble`**, **`marker`**: Remove unused `asChild` and `radix-ui` `Slot` imports so Base UI installs pull zero `radix-ui` packages.
+
+<!-- entry: {"id":"2026-11-30-toolbar-guards-and-cross-realm-parity","kind":"fix","migrationNotes":[]} -->
+
+- **`toolbar`**, **`editor-dropdown-menu`**, **`menu-close-focus`**, **`block-menu`**, **`ai-toolbar-button`**, **`align-toolbar-button`**, **`equation-toolbar-button`**, **`font-color-toolbar-button`**, **`font-size-toolbar-button`**, **`indent-toolbar-button`**, **`line-height-toolbar-button`**, **`link-toolbar-button`**, **`list-toolbar-button`**, **`media-toolbar-button`**, **`mode-toolbar-button`**, **`suggestion-toolbar-button`**, **`table-toolbar-button`**, **`turn-into-toolbar-button`**: Guard optional plugins and `readOnly`/preview states across toolbar buttons, add `onFinalFocus` to `MediaToolbarButton`, move `Highlight` inside `{!readOnly}` in `FixedToolbarButtons`, add guarded `Home`/`End` navigation to Base `Toolbar`, keep interactive menu inputs and `<label htmlFor>` focusable under `keepEditorFocus`, and replace host-realm `instanceof` and `getComputedStyle` calls with owner-window helpers.

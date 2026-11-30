@@ -11,6 +11,9 @@ export function IndentToolbarButton(
 ) {
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
+  const indent = editor.plugin(IndentPlugin);
+
+  if (!indent.installed) return null;
 
   return (
     <ToolbarButton
@@ -18,7 +21,9 @@ export function IndentToolbarButton(
       disabled={props.disabled || readOnly}
       tooltip="Indent"
       onClick={() => {
-        editor.plugin(IndentPlugin).update.increase();
+        if (readOnly) return;
+
+        indent.update.increase();
         editor.api.dom.focus();
       }}
     >
@@ -32,6 +37,9 @@ export function OutdentToolbarButton(
 ) {
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
+  const indent = editor.plugin(IndentPlugin);
+
+  if (!indent.installed) return null;
 
   return (
     <ToolbarButton
@@ -39,7 +47,9 @@ export function OutdentToolbarButton(
       disabled={props.disabled || readOnly}
       tooltip="Outdent"
       onClick={() => {
-        editor.plugin(IndentPlugin).update.decrease();
+        if (readOnly) return;
+
+        indent.update.decrease();
         editor.api.dom.focus();
       }}
     >

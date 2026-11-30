@@ -1,7 +1,7 @@
 'use client';
 
 import { AIPlugin } from 'platejs/ai/react';
-import { useEditor } from 'platejs/react';
+import { useEditor, useEditorReadOnly } from 'platejs/react';
 import * as React from 'react';
 
 import { ToolbarButton } from '@/registry/components/editor/toolbar';
@@ -10,15 +10,25 @@ import { useShortcutProps } from '@/registry/hooks/use-shortcut-props';
 export function AIToolbarButton(
   props: React.ComponentProps<typeof ToolbarButton>
 ) {
-  const { api, shortcuts } = useEditor().plugin(AIPlugin);
-  const shortcutProps = useShortcutProps(props, shortcuts.show?.keys);
+  const editor = useEditor();
+  const readOnly = useEditorReadOnly();
+  const ai = editor.plugin(AIPlugin);
+  const shortcutProps = useShortcutProps(
+    props,
+    ai.installed ? ai.shortcuts.show?.keys : undefined
+  );
+
+  if (!ai.installed) return null;
 
   return (
     <ToolbarButton
       {...props}
       {...shortcutProps}
+      disabled={props.disabled || readOnly}
       onClick={() => {
-        api.show();
+        if (readOnly) return;
+
+        ai.api.show();
       }}
     />
   );

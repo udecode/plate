@@ -20,6 +20,8 @@ import {
   type FinalFocusRef,
   focusClaimed,
   handBackFocus,
+  isFocusEvent,
+  isInteractiveMenuTarget,
   MenuRootContext,
   outsideFinalFocus,
   takeFinalFocus,
@@ -42,6 +44,12 @@ export {
 const RadixDropdownMenuContent =
   ShadcnDropdownMenuContent as React.ComponentType<
     React.ComponentProps<typeof ShadcnDropdownMenuContent> & {
+      onOpenAutoFocus?: (event: Event) => void;
+    }
+  >;
+const RadixDropdownMenuSubContent =
+  ShadcnDropdownMenuSubContent as React.ComponentType<
+    React.ComponentProps<typeof ShadcnDropdownMenuSubContent> & {
       onOpenAutoFocus?: (event: Event) => void;
     }
   >;
@@ -201,12 +209,25 @@ export function DropdownMenuContent({
         }}
         onFocusCapture={(event) => {
           // Radix focuses a submenu trigger on its click.
-          if (root?.keepEditorFocus && handBackFocus(event)) return;
+          if (
+            root?.keepEditorFocus &&
+            !isInteractiveMenuTarget(event.currentTarget, event.target) &&
+            handBackFocus(event)
+          ) {
+            return;
+          }
 
           onFocusCapture?.(event);
         }}
         onMouseDown={(event) => {
-          if (root?.keepEditorFocus) event.preventDefault();
+          if (
+            root?.keepEditorFocus &&
+            !isInteractiveMenuTarget(event.currentTarget, event.target, {
+              includeLabel: true,
+            })
+          ) {
+            event.preventDefault();
+          }
 
           onMouseDown?.(event);
         }}
@@ -217,7 +238,7 @@ export function DropdownMenuContent({
           // Radix closes on any focus outside the menu.
           if (
             root?.keepEditorFocus &&
-            event.detail.originalEvent instanceof FocusEvent
+            isFocusEvent(event.detail.originalEvent)
           ) {
             event.preventDefault();
 
@@ -268,12 +289,28 @@ export function DropdownMenuContent({
 
 export function DropdownMenuSubContent({
   className,
+  onInteractOutside,
+  onOpenAutoFocus,
   ...props
-}: React.ComponentProps<typeof ShadcnDropdownMenuSubContent>) {
+}: React.ComponentProps<typeof RadixDropdownMenuSubContent>) {
+  const root = React.useContext(MenuRootContext);
+
   return (
-    <ShadcnDropdownMenuSubContent
+    <RadixDropdownMenuSubContent
       {...props}
       className={cn('data-[state=closed]:animate-none!', className)}
+      onInteractOutside={(event) => {
+        if (root?.keepEditorFocus && isFocusEvent(event.detail.originalEvent)) {
+          event.preventDefault();
+
+          return;
+        }
+        onInteractOutside?.(event);
+      }}
+      onOpenAutoFocus={(event) => {
+        if (root?.keepEditorFocus) event.preventDefault();
+        onOpenAutoFocus?.(event);
+      }}
     />
   );
 }

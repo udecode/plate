@@ -10,7 +10,9 @@ import { ElementApi } from 'platejs';
 import {
   TextAlignPlugin,
   useEditor,
+  useEditorReadOnly,
   useEditorSelector,
+  useIsomorphicLayoutEffect,
   useSelectionFragmentProp,
 } from 'platejs/react';
 import * as React from 'react';
@@ -23,6 +25,7 @@ import {
   DropdownMenuTrigger,
 } from '@/registry/components/editor/dropdown-menu';
 import { ToolbarButton } from '@/registry/components/editor/toolbar';
+import { getOwnerWindow } from '@/registry/components/editor/toolbar-overlay';
 
 const items = [
   { icon: <AlignLeftIcon />, label: 'Left', value: 'left' },
@@ -33,6 +36,8 @@ const items = [
 
 export function AlignToolbarButton() {
   const editor = useEditor();
+  const readOnly = useEditorReadOnly();
+  const { installed } = editor.plugin(TextAlignPlugin);
   const value = useSelectionFragmentProp({
     getProp: (node) =>
       ElementApi.isElement(node) ? (node.textAlign ?? 'default') : undefined,
@@ -48,12 +53,16 @@ export function AlignToolbarButton() {
 
   // Unset, `start` and `end` alignment follow the block's drawn direction,
   // which Plite writes as `dir` on commit, so it is read after the DOM settles.
-  React.useLayoutEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     const dom =
       (block && editor.api.dom.resolveDOMNode(block)) ?? triggerRef.current;
 
-    setRtl(!!dom && getComputedStyle(dom).direction === 'rtl');
+    setRtl(
+      !!dom && getOwnerWindow(dom)?.getComputedStyle(dom).direction === 'rtl'
+    );
   }, [block, editor]);
+
+  if (!installed) return null;
 
   const explicit = items.find((item) => item.value === value)?.value;
   const physical =
@@ -63,9 +72,10 @@ export function AlignToolbarButton() {
 
   return (
     <DropdownMenu open={open} onOpenChange={setOpen} modal={false}>
-      <DropdownMenuTrigger ref={triggerRef}>
+      <DropdownMenuTrigger ref={triggerRef} disabled={readOnly}>
         <ToolbarButton
           data-align={physical}
+          disabled={readOnly}
           pressed={open}
           tooltip="Align"
           isDropdown

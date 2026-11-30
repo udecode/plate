@@ -43,6 +43,10 @@ const MODE_ITEMS = {
     icon: <PenIcon />,
     label: 'Editing',
   },
+  preview: {
+    icon: <EyeIcon />,
+    label: 'Preview',
+  },
   suggestion: {
     icon: <PencilLineIcon />,
     label: 'Suggestion',
@@ -53,7 +57,8 @@ const MODE_ITEMS = {
   },
 } satisfies Record<string, { icon: React.ReactNode; label: string }>;
 
-const proposes = (view: AuthoredView) => view.intent === 'propose';
+const proposes = (view: AuthoredView) =>
+  'intent' in view && view.intent === 'propose';
 
 export function ModeToolbarButton() {
   const suggestionsAvailable = useEditorSelector(
@@ -63,23 +68,29 @@ export function ModeToolbarButton() {
   return suggestionsAvailable ? (
     <SuggestionModeToolbarButton />
   ) : (
-    <ModeToolbarButtonContent isSuggesting={null} />
+    <ModeToolbarButtonContent authoredMode={null} />
   );
 }
 
 function SuggestionModeToolbarButton() {
-  const isSuggesting = useEditorSelector(
-    (current) => proposes(current.plugin(AuthoredPlugin).read.view()),
+  const authoredMode = useEditorSelector(
+    (current): 'editing' | 'preview' | 'suggestion' => {
+      const view = current.plugin(AuthoredPlugin).read.view();
+
+      if ('preview' in view) return 'preview';
+
+      return proposes(view) ? 'suggestion' : 'editing';
+    },
     { dependsOn: 'authored' }
   );
 
-  return <ModeToolbarButtonContent isSuggesting={isSuggesting} />;
+  return <ModeToolbarButtonContent authoredMode={authoredMode} />;
 }
 
 function ModeToolbarButtonContent({
-  isSuggesting,
+  authoredMode,
 }: {
-  isSuggesting: boolean | null;
+  authoredMode: 'editing' | 'preview' | 'suggestion' | null;
 }) {
   const editor = useEditor();
   const viewing = useEditorSelector(
@@ -91,8 +102,8 @@ function ModeToolbarButtonContent({
     { dependsOn: 'readOnly' }
   );
   const [open, setOpen] = React.useState(false);
-  const suggestionsInstalled = isSuggesting !== null;
-  const value = viewing ? 'viewing' : isSuggesting ? 'suggestion' : 'editing';
+  const suggestionsInstalled = authoredMode !== null;
+  const value = viewing ? 'viewing' : (authoredMode ?? 'editing');
 
   return (
     <DropdownMenu open={open} onOpenChange={setOpen} modal={false}>
