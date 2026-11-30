@@ -31,9 +31,11 @@ import type {
   EditorUpdateContext,
   EditorUpdateTag,
   EditorUpdateTransaction,
+  NamedRootKey,
   NodeKey,
   NodeTarget,
   PluginReference,
+  RootKey,
   Selection,
   SnapshotInput,
   StateFieldHistoryPolicy,
@@ -418,7 +420,7 @@ export const createEditorViewTransactionState = <T extends object>(
     assertUpdateMethodTreeProtocolKeys(name, update);
     const { group, origin } = mergeTransactionGroup(state[name], update);
     state[name] = guardTransactionValue(
-      scope.kind === 'spec' ? getSpecSafeTransactionGroup(group) : group,
+      group,
       assertActive,
       new WeakMap(),
       origin,
@@ -427,7 +429,8 @@ export const createEditorViewTransactionState = <T extends object>(
         transaction: txState,
         group: name,
         path: [],
-      }
+      },
+      scope.kind === 'spec'
     );
   }
   state.plugin = createTransactionPluginSelector(registry, state, state.plugin);
@@ -586,6 +589,15 @@ const readOwnDescriptorValue = (
   return null;
 };
 
+const isPlainObject = (
+  value: unknown
+): value is Record<PropertyKey, unknown> => {
+  if (typeof value !== 'object' || value === null) return false;
+  const proto = Object.getPrototypeOf(value);
+
+  return proto === Object.prototype || proto === null;
+};
+
 const guardTransactionValue = (
   value: unknown,
   assertActive: () => void,
@@ -597,7 +609,8 @@ const guardTransactionValue = (
     group: string;
     path: readonly PropertyKey[];
     transactionOnly?: boolean;
-  }
+  },
+  specSafe = false
 ): unknown => {
   if (
     (typeof value !== 'object' || value === null) &&
@@ -606,7 +619,14 @@ const guardTransactionValue = (
     return value;
   }
 
+  if (specSafe && isTxOnlyMethod(value)) {
+    return Object.freeze({});
+  }
+
   const objectValue = value;
+  const filterTxOnly =
+    specSafe &&
+    (typeof objectValue === 'function' || isPlainObject(objectValue));
   const pathBound = dispatch !== undefined && updateValue !== undefined;
   const existing = pathBound
     ? undefined
@@ -657,7 +677,8 @@ const guardTransactionValue = (
         path: [...dispatch.path, property],
         transactionOnly:
           dispatch.transactionOnly || isTxOnlyMethod(objectValue),
-      }
+      },
+      specSafe
     );
     members.set(property, [member, guardedMember]);
     return guardedMember;
@@ -703,6 +724,7 @@ const guardTransactionValue = (
       const own = readOwnDescriptorValue(objectValue, property);
 
       if (!own) return undefined;
+      if (filterTxOnly && isTxOnlyMethod(own.value)) return undefined;
 
       return guardMember(property, own.value);
     },
@@ -718,6 +740,7 @@ const guardTransactionValue = (
       const own = readOwnDescriptorValue(objectValue, property);
 
       if (!own) return undefined;
+      if (filterTxOnly && isTxOnlyMethod(own.value)) return undefined;
 
       return {
         configurable: true,
@@ -727,7 +750,11 @@ const guardTransactionValue = (
       };
     },
     has(_target, property) {
-      return Object.hasOwn(objectValue, property);
+      if (!Object.hasOwn(objectValue, property)) return false;
+      if (!filterTxOnly) return true;
+      const own = readOwnDescriptorValue(objectValue, property);
+
+      return own !== null && !isTxOnlyMethod(own.value);
     },
   });
 
@@ -743,38 +770,6 @@ const guardTransactionValue = (
   copyTxMethodMarkers(objectValue, guarded);
 
   return guarded;
-};
-
-const getSpecSafeTransactionGroup = (value: unknown): unknown => {
-  if (
-    (typeof value !== 'object' && typeof value !== 'function') ||
-    value === null
-  ) {
-    return value;
-  }
-
-  if (typeof value === 'function') {
-    const callable = (...args: unknown[]) =>
-      Reflect.apply(value as (...args: unknown[]) => unknown, undefined, args);
-
-    for (const key of Reflect.ownKeys(value)) {
-      if (FUNCTION_INTRINSIC_KEYS.has(key)) continue;
-
-      const descriptor = Object.getOwnPropertyDescriptor(value, key);
-
-      if (!descriptor) continue;
-      if ('value' in descriptor && isTxOnlyMethod(descriptor.value)) continue;
-      Object.defineProperty(callable, key, descriptor);
-    }
-
-    return Object.freeze(callable);
-  }
-
-  return Object.freeze(
-    Object.fromEntries(
-      Object.entries(value).filter(([, member]) => !isTxOnlyMethod(member))
-    )
-  );
 };
 
 export const getUpdateView = <
@@ -2113,428 +2108,453 @@ export const getUpdateView = <
         });
       },
     }),
-    roots: Object.freeze({
-      create: (root, children) => {
-        runActive(() => {
-          if (activeProposeOnly(editor)) {
-            refuseWritePolicy('roots.create');
-          }
-          requireMutableRoot(root);
-          if (
-            Object.hasOwn(getEditorDocumentRoots(editor), root) ||
-            takenRootNames(editor).has(root)
-          ) {
-            throw new Error(`Cannot create existing editor root "${root}".`);
-          }
-
-          applyTransactionSpec(
-            editor,
-            createRootFitTransactionSpec(editor, root, children)
-          );
-        });
-      },
-      delete: (root) => {
-        runActive(() => {
-          if (activeProposeOnly(editor)) {
-            refuseWritePolicy('roots.delete');
-          }
-          requireMutableRoot(root);
-          const roots = getEditorDocumentRoots(editor);
-          const children = readNamedRootChildren(roots, root);
-
-          if (children === undefined) {
-            throw new Error(`Cannot delete missing editor root "${root}".`);
-          }
-
-          applyDocumentChangeStep(
-            editor,
-            getActiveDocumentChangeBuilder(editor).deleteRoot(root)
-          );
-        });
-      },
-      fork: (root, options) => {
-        runActive(() => {
-          if (activeProposeOnly(editor)) {
-            refuseWritePolicy('roots.fork');
-          }
-          requireMutableRoot(root);
-          const documentRoots = getEditorDocumentRoots(editor);
-
-          if (
-            Object.hasOwn(documentRoots, root) ||
-            takenRootNames(editor).has(root)
-          ) {
-            throw new Error(`Cannot fork into existing editor root "${root}".`);
-          }
-
-          let resolvedHit = false;
-
-          runTargetMutation({ at: options.at }, (resolved) => {
-            const resolvedAt = resolved?.at;
-            const entry = resolvedAt ? state.nodes.get(resolvedAt) : undefined;
-
-            if (!entry || !NodeApi.isElement(entry[0])) {
-              throw new Error(
-                `Cannot fork content root slot "${options.slot}" without a valid element target.`
-              );
+    roots: Object.freeze(
+      Object.assign(() => runActive(() => readRootEntries(editor)), {
+        create: <TRoot extends RootKey>(
+          root: NamedRootKey<TRoot>,
+          children: V
+        ) => {
+          runActive(() => {
+            if (activeProposeOnly(editor)) {
+              refuseWritePolicy('roots.create');
+            }
+            requireMutableRoot(root);
+            if (
+              Object.hasOwn(getEditorDocumentRoots(editor), root) ||
+              takenRootNames(editor).has(root)
+            ) {
+              throw new Error(`Cannot create existing editor root "${root}".`);
             }
 
-            resolvedHit = true;
-
-            const [node, path] = entry;
-            const activeRoot = getCurrentChildrenRoot(editor);
-            const schema = getEditorSchema(editor);
-            const owned = schema
-              .getElementOwnedRoots(node)
-              .find((item) => item.slot === options.slot);
-
-            if (!owned) {
-              throw new Error(
-                `Element at [${path.join(', ')}] holds no declared content root in slot "${options.slot}".`
-              );
-            }
-
-            const sourceChildren = Object.hasOwn(documentRoots, owned.root)
-              ? documentRoots[owned.root]
-              : undefined;
-
-            if (sourceChildren === undefined) {
-              throw new Error(
-                `Cannot fork missing content root "${owned.root}".`
-              );
-            }
-
-            const elementKey = getNodeKey(editor, path);
-            const currentSelection = getCurrentSelection(editor);
-            const currentSelectionRoot = getCurrentSelectionRoot(editor);
-            const rootEntries = readRootEntries(editor);
-            const pendingOrphaned = new Set(getPendingOrphanedRoots(editor));
-            const ownedEntry = rootEntries.find(
-              (item) => item.root === owned.root
+            applyTransactionSpec(
+              editor,
+              createRootFitTransactionSpec(editor, root, children)
             );
-            const hasOtherHolder =
-              ownedEntry?.owners.some(
-                (owner) =>
-                  !pendingOrphaned.has(owner.root ?? MAIN_ROOT_KEY) &&
-                  ((owner.root ?? MAIN_ROOT_KEY) !== activeRoot ||
-                    !PathApi.equals(owner.path, path) ||
-                    owner.slot !== options.slot)
-              ) ?? false;
-            const rootRemap = new Map<string, string>([[owned.root, root]]);
-            let renewedContent: readonly Descendant[] = sourceChildren;
-            let copiedExclusiveRoots: Readonly<
-              Record<string, readonly Descendant[]>
-            > = {};
+          });
+        },
+        delete: <TRoot extends RootKey>(root: NamedRootKey<TRoot>) => {
+          runActive(() => {
+            if (activeProposeOnly(editor)) {
+              refuseWritePolicy('roots.delete');
+            }
+            requireMutableRoot(root);
+            const roots = getEditorDocumentRoots(editor);
+            const children = readNamedRootChildren(roots, root);
 
-            if (hasOtherHolder) {
-              const usedRoots = takenRootNames(editor);
-              const exclusiveRoots = new Map<string, string>();
-              const ownRoots = new Map<string, readonly Descendant[]>();
+            if (children === undefined) {
+              throw new Error(`Cannot delete missing editor root "${root}".`);
+            }
 
-              usedRoots.add(root);
+            applyDocumentChangeStep(
+              editor,
+              getActiveDocumentChangeBuilder(editor).deleteRoot(root)
+            );
+          });
+        },
+        fork: <TRoot extends RootKey>(
+          root: NamedRootKey<TRoot>,
+          options: Readonly<{ at: NodeTarget; slot: string }>
+        ) => {
+          runActive(() => {
+            if (activeProposeOnly(editor)) {
+              refuseWritePolicy('roots.fork');
+            }
+            requireMutableRoot(root);
+            const documentRoots = getEditorDocumentRoots(editor);
 
-              const preparedContent = prepareCopiedRootContent(
-                editor,
-                sourceChildren,
-                owned.root,
-                {
-                  exclusiveRoots,
-                  ownership: new Map(),
-                  ownRoots,
-                  readRoot: (name) =>
-                    Object.hasOwn(documentRoots, name)
-                      ? documentRoots[name]
-                      : undefined,
-                  sharedRoots: 'keep',
-                  usedRoots,
-                }
+            if (
+              Object.hasOwn(documentRoots, root) ||
+              takenRootNames(editor).has(root)
+            ) {
+              throw new Error(
+                `Cannot fork into existing editor root "${root}".`
               );
-
-              if (!preparedContent) {
-                throw new Error(`Cannot fork content root "${owned.root}".`);
-              }
-
-              const whole = ContentSlice.fromJSON<V>({
-                content: preparedContent,
-                openEnd: 0,
-                openStart: 0,
-                roots: Object.fromEntries(ownRoots),
-              });
-              const renewed = renewCopy(editor, whole)?.slice ?? whole;
-
-              renewedContent = renewed.content;
-              copiedExclusiveRoots = renewed.roots ?? {};
-              for (const [from, to] of exclusiveRoots) rootRemap.set(from, to);
             }
 
-            let selectionRoot: string | null = null;
+            let resolvedHit = false;
 
-            if (currentSelection) {
-              if (SelectionApi.isNode(currentSelection)) {
-                const candidate = currentSelection.root ?? currentSelectionRoot;
+            runTargetMutation({ at: options.at }, (resolved) => {
+              const resolvedAt = resolved?.at;
+              const entry = resolvedAt
+                ? state.nodes.get(resolvedAt)
+                : undefined;
 
-                if (rootRemap.has(candidate)) selectionRoot = candidate;
-              } else if (RangeApi.isRange(currentSelection)) {
-                const anchorRoot =
-                  currentSelection.anchor.root ?? currentSelectionRoot;
-                const focusRoot =
-                  currentSelection.focus.root ?? currentSelectionRoot;
-
-                if (anchorRoot === focusRoot && rootRemap.has(anchorRoot)) {
-                  selectionRoot = anchorRoot;
-                }
-              }
-            }
-
-            const hostDecision =
-              hasOtherHolder && selectionRoot && elementKey
-                ? querySlotCarryHosts(editor, {
-                    elementKey,
-                    oldRoot: owned.root,
-                    selectionRoot,
-                    slot: options.slot,
-                  })
-                : 'unshown';
-
-            withRenewalOff(editor, () => {
-              const snapshot = getTransactionSnapshot(editor);
-              const createCopiedRoot = (
-                name: string,
-                children: readonly Descendant[]
-              ) => {
-                applyDocumentChangeStep(
-                  editor,
-                  getActiveDocumentChangeBuilder(editor).createRoot(
-                    name,
-                    children
-                  )
+              if (!entry || !NodeApi.isElement(entry[0])) {
+                throw new Error(
+                  `Cannot fork content root slot "${options.slot}" without a valid element target.`
                 );
-                snapshot?.contentSliceRoots.add(name);
-              };
-
-              for (const [copyName, copyChildren] of Object.entries(
-                copiedExclusiveRoots
-              )) {
-                createCopiedRoot(copyName, copyChildren);
               }
-              createCopiedRoot(root, renewedContent);
 
-              const rawChildRoots =
-                'childRoots' in node ? node.childRoots : undefined;
-              const existingChildRoots =
-                typeof rawChildRoots === 'object' && rawChildRoots !== null
-                  ? (rawChildRoots as Readonly<Record<string, string>>)
-                  : {};
+              resolvedHit = true;
 
-              applyDocumentChangeStep(
-                editor,
-                getActiveDocumentChangeBuilder(editor).setNodes(activeRoot, [
-                  {
-                    newProperties: {
-                      childRoots: {
-                        ...existingChildRoots,
-                        [options.slot]: root,
-                      },
-                    },
-                    path,
-                    properties:
-                      rawChildRoots === undefined
-                        ? {}
-                        : { childRoots: existingChildRoots },
-                  },
-                ])
+              const [node, path] = entry;
+              const activeRoot = getCurrentChildrenRoot(editor);
+              const schema = getEditorSchema(editor);
+              const owned = schema
+                .getElementOwnedRoots(node)
+                .find((item) => item.slot === options.slot);
+
+              if (!owned) {
+                throw new Error(
+                  `Element at [${path.join(', ')}] holds no declared content root in slot "${options.slot}".`
+                );
+              }
+
+              const sourceChildren = Object.hasOwn(documentRoots, owned.root)
+                ? documentRoots[owned.root]
+                : undefined;
+
+              if (sourceChildren === undefined) {
+                throw new Error(
+                  `Cannot fork missing content root "${owned.root}".`
+                );
+              }
+
+              const elementKey = getNodeKey(editor, path);
+              const currentSelection = getCurrentSelection(editor);
+              const currentSelectionRoot = getCurrentSelectionRoot(editor);
+              const rootEntries = readRootEntries(editor);
+              const pendingOrphaned = new Set(getPendingOrphanedRoots(editor));
+              const ownedEntry = rootEntries.find(
+                (item) => item.root === owned.root
               );
+              const hasOtherHolder =
+                ownedEntry?.owners.some(
+                  (owner) =>
+                    !pendingOrphaned.has(owner.root ?? MAIN_ROOT_KEY) &&
+                    ((owner.root ?? MAIN_ROOT_KEY) !== activeRoot ||
+                      !PathApi.equals(owner.path, path) ||
+                      owner.slot !== options.slot)
+                ) ?? false;
+              const rootRemap = new Map<string, string>([[owned.root, root]]);
+              let renewedContent: readonly Descendant[] = sourceChildren;
+              let copiedExclusiveRoots: Readonly<
+                Record<string, readonly Descendant[]>
+              > = {};
 
-              if (snapshot && elementKey && hasSlotCarryHosts(editor)) {
-                const keyRemap = new Map<string, string>();
-                const collectForkElementKeys = (
-                  fromRoot: string,
-                  toRoot: string,
-                  nodes: readonly Descendant[],
-                  prefix: readonly number[] = []
-                ) => {
-                  nodes.forEach((child, index) => {
-                    if (!NodeApi.isElement(child)) return;
+              if (hasOtherHolder) {
+                const usedRoots = takenRootNames(editor);
+                const exclusiveRoots = new Map<string, string>();
+                const ownRoots = new Map<string, readonly Descendant[]>();
 
-                    const childPath = [...prefix, index];
+                usedRoots.add(root);
 
-                    if (schema.getElementOwnedRoots(child).length > 0) {
-                      const fromKey = withEditorRootChildren(
-                        editor,
-                        fromRoot,
-                        () => getNodeKey(editor, childPath)
-                      );
-                      const toKey = withEditorRootChildren(editor, toRoot, () =>
-                        getNodeKey(editor, childPath)
-                      );
+                const preparedContent = prepareCopiedRootContent(
+                  editor,
+                  sourceChildren,
+                  owned.root,
+                  {
+                    exclusiveRoots,
+                    ownership: new Map(),
+                    ownRoots,
+                    readRoot: (name) =>
+                      Object.hasOwn(documentRoots, name)
+                        ? documentRoots[name]
+                        : undefined,
+                    sharedRoots: 'keep',
+                    usedRoots,
+                  }
+                );
 
-                      if (fromKey && toKey) {
-                        keyRemap.set(fromKey, toKey);
-                      }
-                    }
+                if (!preparedContent) {
+                  throw new Error(`Cannot fork content root "${owned.root}".`);
+                }
 
-                    collectForkElementKeys(
-                      fromRoot,
-                      toRoot,
-                      child.children,
-                      childPath
-                    );
-                  });
-                };
+                const whole = ContentSlice.fromJSON<V>({
+                  content: preparedContent,
+                  openEnd: 0,
+                  openStart: 0,
+                  roots: Object.fromEntries(ownRoots),
+                });
+                const renewed = renewCopy(editor, whole)?.slice ?? whole;
 
-                for (const [fromRoot, toRoot] of rootRemap) {
-                  const fromNodes = Object.hasOwn(documentRoots, fromRoot)
-                    ? documentRoots[fromRoot]
-                    : undefined;
+                renewedContent = renewed.content;
+                copiedExclusiveRoots = renewed.roots ?? {};
+                for (const [from, to] of exclusiveRoots) {
+                  rootRemap.set(from, to);
+                }
+              }
 
-                  if (fromNodes) {
-                    collectForkElementKeys(fromRoot, toRoot, fromNodes);
+              let selectionRoot: string | null = null;
+
+              if (currentSelection) {
+                if (SelectionApi.isNode(currentSelection)) {
+                  const candidate =
+                    currentSelection.root ?? currentSelectionRoot;
+
+                  if (rootRemap.has(candidate)) selectionRoot = candidate;
+                } else if (RangeApi.isRange(currentSelection)) {
+                  const anchorRoot =
+                    currentSelection.anchor.root ?? currentSelectionRoot;
+                  const focusRoot =
+                    currentSelection.focus.root ?? currentSelectionRoot;
+
+                  if (anchorRoot === focusRoot && rootRemap.has(anchorRoot)) {
+                    selectionRoot = anchorRoot;
                   }
                 }
-
-                snapshot.slotForks.push({
-                  elementKey,
-                  keyRemap,
-                  newRoot: root,
-                  oldRoot: owned.root,
-                  slot: options.slot,
-                });
               }
 
-              if (!hasOtherHolder) {
+              const hostDecision =
+                hasOtherHolder && selectionRoot && elementKey
+                  ? querySlotCarryHosts(editor, {
+                      elementKey,
+                      oldRoot: owned.root,
+                      selectionRoot,
+                      slot: options.slot,
+                    })
+                  : 'unshown';
+
+              withRenewalOff(editor, () => {
+                const snapshot = getTransactionSnapshot(editor);
+                const createCopiedRoot = (
+                  name: string,
+                  children: readonly Descendant[]
+                ) => {
+                  applyDocumentChangeStep(
+                    editor,
+                    getActiveDocumentChangeBuilder(editor).createRoot(
+                      name,
+                      children
+                    )
+                  );
+                  snapshot?.contentSliceRoots.add(name);
+                };
+
+                for (const [copyName, copyChildren] of Object.entries(
+                  copiedExclusiveRoots
+                )) {
+                  createCopiedRoot(copyName, copyChildren);
+                }
+                createCopiedRoot(root, renewedContent);
+
+                const rawChildRoots =
+                  'childRoots' in node ? node.childRoots : undefined;
+                const existingChildRoots =
+                  typeof rawChildRoots === 'object' && rawChildRoots !== null
+                    ? (rawChildRoots as Readonly<Record<string, string>>)
+                    : {};
+
                 applyDocumentChangeStep(
                   editor,
-                  getActiveDocumentChangeBuilder(editor).deleteRoot(owned.root)
+                  getActiveDocumentChangeBuilder(editor).setNodes(activeRoot, [
+                    {
+                      newProperties: {
+                        childRoots: {
+                          ...existingChildRoots,
+                          [options.slot]: root,
+                        },
+                      },
+                      path,
+                      properties:
+                        rawChildRoots === undefined
+                          ? {}
+                          : { childRoots: existingChildRoots },
+                    },
+                  ])
                 );
-              }
 
-              if (renewedContent.length === 0) {
-                applyTransactionSpec(
-                  editor,
-                  createRootFitTransactionSpec(editor, root, [])
-                );
+                if (snapshot && elementKey && hasSlotCarryHosts(editor)) {
+                  const keyRemap = new Map<string, string>();
+                  const collectForkElementKeys = (
+                    fromRoot: string,
+                    toRoot: string,
+                    nodes: readonly Descendant[],
+                    prefix: readonly number[] = []
+                  ) => {
+                    nodes.forEach((child, index) => {
+                      if (!NodeApi.isElement(child)) return;
+
+                      const childPath = [...prefix, index];
+
+                      if (schema.getElementOwnedRoots(child).length > 0) {
+                        const fromKey = withEditorRootChildren(
+                          editor,
+                          fromRoot,
+                          () => getNodeKey(editor, childPath)
+                        );
+                        const toKey = withEditorRootChildren(
+                          editor,
+                          toRoot,
+                          () => getNodeKey(editor, childPath)
+                        );
+
+                        if (fromKey && toKey) {
+                          keyRemap.set(fromKey, toKey);
+                        }
+                      }
+
+                      collectForkElementKeys(
+                        fromRoot,
+                        toRoot,
+                        child.children,
+                        childPath
+                      );
+                    });
+                  };
+
+                  for (const [fromRoot, toRoot] of rootRemap) {
+                    const fromNodes = Object.hasOwn(documentRoots, fromRoot)
+                      ? documentRoots[fromRoot]
+                      : undefined;
+
+                    if (fromNodes) {
+                      collectForkElementKeys(fromRoot, toRoot, fromNodes);
+                    }
+                  }
+
+                  snapshot.slotForks.push({
+                    elementKey,
+                    keyRemap,
+                    newRoot: root,
+                    oldRoot: owned.root,
+                    slot: options.slot,
+                  });
+                }
+
+                if (!hasOtherHolder) {
+                  applyDocumentChangeStep(
+                    editor,
+                    getActiveDocumentChangeBuilder(editor).deleteRoot(
+                      owned.root
+                    )
+                  );
+                }
+
+                if (renewedContent.length === 0) {
+                  applyTransactionSpec(
+                    editor,
+                    createRootFitTransactionSpec(editor, root, [])
+                  );
+                }
+              });
+
+              if (currentSelection && selectionRoot) {
+                const nextRoot = rootRemap.get(selectionRoot);
+
+                if (nextRoot && (hostDecision === 'carry' || !hasOtherHolder)) {
+                  if (SelectionApi.isNode(currentSelection)) {
+                    const pathsValid = withEditorRootChildren(
+                      editor,
+                      nextRoot,
+                      () =>
+                        currentSelection.paths.every((targetPath) =>
+                          Boolean(state.nodes.get(targetPath))
+                        )
+                    );
+
+                    if (pathsValid) {
+                      tx.selection.set(
+                        SelectionApi.nodes(
+                          currentSelection.paths,
+                          currentSelection.anchorPath &&
+                            currentSelection.focusPath
+                            ? {
+                                anchorPath: currentSelection.anchorPath,
+                                focusPath: currentSelection.focusPath,
+                                mode: currentSelection.mode,
+                                root: nextRoot,
+                              }
+                            : {
+                                mode: currentSelection.mode,
+                                root: nextRoot,
+                              }
+                        )
+                      );
+                    }
+                  } else if (RangeApi.isRange(currentSelection)) {
+                    const nextRange = {
+                      anchor: { ...currentSelection.anchor, root: nextRoot },
+                      focus: { ...currentSelection.focus, root: nextRoot },
+                    };
+                    const rangeValid = withEditorRootChildren(
+                      editor,
+                      nextRoot,
+                      () => {
+                        const anchorEntry = state.nodes.get(
+                          nextRange.anchor.path
+                        );
+                        const focusEntry = state.nodes.get(
+                          nextRange.focus.path
+                        );
+
+                        return (
+                          !!anchorEntry &&
+                          !!focusEntry &&
+                          NodeApi.isText(anchorEntry[0]) &&
+                          NodeApi.isText(focusEntry[0]) &&
+                          nextRange.anchor.offset >= 0 &&
+                          nextRange.anchor.offset <=
+                            anchorEntry[0].text.length &&
+                          nextRange.focus.offset >= 0 &&
+                          nextRange.focus.offset <= focusEntry[0].text.length
+                        );
+                      }
+                    );
+
+                    if (rangeValid) {
+                      const marks = SelectionApi.isText(currentSelection)
+                        ? currentSelection.marks
+                        : undefined;
+
+                      tx.selection.set(
+                        SelectionApi.isText(currentSelection)
+                          ? { ...currentSelection, ...nextRange }
+                          : nextRange
+                      );
+                      if (marks) {
+                        setCurrentMarks(editor, marks);
+                      }
+                    } else {
+                      const fallbackStart = withEditorRootChildren(
+                        editor,
+                        nextRoot,
+                        () => state.points.start([])
+                      );
+
+                      if (fallbackStart) {
+                        tx.selection.set({
+                          anchor: { ...fallbackStart, root: nextRoot },
+                          focus: { ...fallbackStart, root: nextRoot },
+                        });
+                      }
+                    }
+                  }
+                }
               }
             });
 
-            if (currentSelection && selectionRoot) {
-              const nextRoot = rootRemap.get(selectionRoot);
-
-              if (nextRoot && (hostDecision === 'carry' || !hasOtherHolder)) {
-                if (SelectionApi.isNode(currentSelection)) {
-                  const pathsValid = withEditorRootChildren(
-                    editor,
-                    nextRoot,
-                    () =>
-                      currentSelection.paths.every((targetPath) =>
-                        Boolean(state.nodes.get(targetPath))
-                      )
-                  );
-
-                  if (pathsValid) {
-                    tx.selection.set(
-                      SelectionApi.nodes(
-                        currentSelection.paths,
-                        currentSelection.anchorPath &&
-                          currentSelection.focusPath
-                          ? {
-                              anchorPath: currentSelection.anchorPath,
-                              focusPath: currentSelection.focusPath,
-                              mode: currentSelection.mode,
-                              root: nextRoot,
-                            }
-                          : {
-                              mode: currentSelection.mode,
-                              root: nextRoot,
-                            }
-                      )
-                    );
-                  }
-                } else if (RangeApi.isRange(currentSelection)) {
-                  const nextRange = {
-                    anchor: { ...currentSelection.anchor, root: nextRoot },
-                    focus: { ...currentSelection.focus, root: nextRoot },
-                  };
-                  const rangeValid = withEditorRootChildren(
-                    editor,
-                    nextRoot,
-                    () => {
-                      const anchorEntry = state.nodes.get(
-                        nextRange.anchor.path
-                      );
-                      const focusEntry = state.nodes.get(nextRange.focus.path);
-
-                      return (
-                        !!anchorEntry &&
-                        !!focusEntry &&
-                        NodeApi.isText(anchorEntry[0]) &&
-                        NodeApi.isText(focusEntry[0]) &&
-                        nextRange.anchor.offset >= 0 &&
-                        nextRange.anchor.offset <= anchorEntry[0].text.length &&
-                        nextRange.focus.offset >= 0 &&
-                        nextRange.focus.offset <= focusEntry[0].text.length
-                      );
-                    }
-                  );
-
-                  if (rangeValid) {
-                    const marks = SelectionApi.isText(currentSelection)
-                      ? currentSelection.marks
-                      : undefined;
-
-                    tx.selection.set(
-                      SelectionApi.isText(currentSelection)
-                        ? { ...currentSelection, ...nextRange }
-                        : nextRange
-                    );
-                    if (marks) {
-                      setCurrentMarks(editor, marks);
-                    }
-                  } else {
-                    const fallbackStart = withEditorRootChildren(
-                      editor,
-                      nextRoot,
-                      () => state.points.start([])
-                    );
-
-                    if (fallbackStart) {
-                      tx.selection.set({
-                        anchor: { ...fallbackStart, root: nextRoot },
-                        focus: { ...fallbackStart, root: nextRoot },
-                      });
-                    }
-                  }
-                }
-              }
+            if (!resolvedHit) {
+              throw new Error(
+                `Cannot fork content root slot "${options.slot}" at missing element.`
+              );
             }
           });
+        },
+        replace: <TRoot extends RootKey>(
+          root: NamedRootKey<TRoot>,
+          children: V
+        ) => {
+          runActive(() => {
+            if (activeProposeOnly(editor)) {
+              refuseWritePolicy('roots.replace');
+            }
+            requireMutableRoot(root);
+            const roots = getEditorDocumentRoots(editor);
+            const previousChildren = readNamedRootChildren(roots, root);
 
-          if (!resolvedHit) {
-            throw new Error(
-              `Cannot fork content root slot "${options.slot}" at missing element.`
+            if (previousChildren === undefined) {
+              throw new Error(`Cannot replace missing editor root "${root}".`);
+            }
+
+            applyTransactionSpec(
+              editor,
+              createRootFitTransactionSpec(editor, root, children)
             );
-          }
-        });
-      },
-      replace: (root, children) => {
-        runActive(() => {
-          if (activeProposeOnly(editor)) {
-            refuseWritePolicy('roots.replace');
-          }
-          requireMutableRoot(root);
-          const roots = getEditorDocumentRoots(editor);
-          const previousChildren = readNamedRootChildren(roots, root);
-
-          if (previousChildren === undefined) {
-            throw new Error(`Cannot replace missing editor root "${root}".`);
-          }
-
-          applyTransactionSpec(
-            editor,
-            createRootFitTransactionSpec(editor, root, children)
-          );
-        });
-      },
-    }),
+          });
+        },
+      })
+    ),
     slice: Object.freeze({
       delete: defineSemanticUpdateMethod<
         EditorTransactionSliceApi<V>['delete']
@@ -2913,13 +2933,12 @@ export const getUpdateView = <
       const { group, origin } = mergeTransactionGroup(read, authored);
 
       return guardTransactionValue(
-        specContext?.kind === 'spec'
-          ? getSpecSafeTransactionGroup(group)
-          : group,
+        group,
         assertActive,
         new WeakMap(),
         origin,
-        { editor, transaction: txRecord, group: groupName, path: [] }
+        { editor, transaction: txRecord, group: groupName, path: [] },
+        specContext?.kind === 'spec'
       );
     };
 
@@ -3006,7 +3025,12 @@ export const getCorrectionUpdateView = <
     value: tx.value,
   };
 
-  for (const groupName of getPluginRegistry(editor).txGroups.keys()) {
+  const registry = getPluginRegistry(editor);
+
+  for (const groupName of new Set([
+    ...registry.stateGroups.keys(),
+    ...registry.txGroups.keys(),
+  ])) {
     if (groupName in view) continue;
     Object.defineProperty(view, groupName, {
       enumerable: true,

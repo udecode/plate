@@ -1,18 +1,20 @@
 import type { AnyEditor as Editor } from '../interfaces/editor';
+import { getOwnerStore, peekOwnerStore } from './owner-store';
 import { NO_CARET, type SettledCaret, storedCaret } from './set-root';
 
-const CURRENT_CARET = new WeakMap<Editor, SettledCaret>();
-
 export const getSelectionStateCaret = (editor: Editor): SettledCaret =>
-  CURRENT_CARET.get(editor) ?? NO_CARET;
+  (peekOwnerStore(editor)?.currentCaret as SettledCaret | undefined) ??
+  NO_CARET;
 
 export const setSelectionStateCaret = (
   editor: Editor,
   caret: SettledCaret
 ): SettledCaret => {
-  const stored = storedCaret(caret, CURRENT_CARET.get(editor));
+  const store = getOwnerStore(editor);
+  const previous = (store.currentCaret as SettledCaret | undefined) ?? NO_CARET;
+  const stored = storedCaret(caret, previous);
 
-  CURRENT_CARET.set(editor, stored);
+  store.currentCaret = stored;
 
   return stored;
 };

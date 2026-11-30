@@ -314,9 +314,10 @@ given. Either way, when `locate` places a node key the proposed document hides,
 the method does nothing. A call through a view decides on the stored document,
 so a hidden key still reaches the method there.
 
-TypeScript refuses an update method that takes arguments and is wrapped in
-none of `txLocate`, `txSelection` or `txOnly`, so the plugin fails to compile.
-At runtime, calling an undeclared method with an argument throws. A method
+TypeScript refuses an update method on a Plate plugin definition (up to two
+levels deep) that takes arguments and is wrapped in none of `txLocate`,
+`txSelection` or `txOnly`, so the plugin fails to compile. At runtime, calling
+any undeclared update method with an argument throws at any depth. A method
 without parameters needs no wrapper.
 
 ### Run in the target's root

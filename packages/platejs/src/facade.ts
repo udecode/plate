@@ -219,7 +219,6 @@ export {
   getUpdateStartValue,
   isEditorDraftView,
   markRootViewInteraction,
-  readRootEntries,
   readRootViewUse,
   readShownDocument,
   readShownElementById,
@@ -232,6 +231,7 @@ export {
 export type {
   EditorDirectUpdate,
   EditorGenericMethod,
+  StripTxOnly,
   EditorNodeTypeProvider,
   EditorSchemaSourceProvider,
   EditorStateViewProvider,

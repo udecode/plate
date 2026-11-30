@@ -48,7 +48,7 @@ export const runEditorCorrection = <
       editor,
       entry,
       tx: getCorrectionUpdateView(editor),
-    } as EditorCorrectionContext<Editor<V, TPlugins>>)
+    } as unknown as EditorCorrectionContext<Editor<V, TPlugins>>)
   );
 
   return getMutationVersion(editor) !== before;

@@ -4,10 +4,10 @@ import type {
   StateFieldValueInput,
 } from '../interfaces/editor';
 import { areLiveValuesEqual, cloneFrozen, isolateReadValue } from './clone';
+import { getOwnerStore, peekOwnerStore } from './owner-store';
 import { getPluginRegistry } from './plugin-registry';
 import { getStateFieldRuntime } from './state-handles';
 
-const HYDRATED_STATE_FIELDS = new WeakMap<Editor, Set<string>>();
 const SHARED_FIELD_INITIALS = new WeakMap<object, unknown>();
 const DEFAULT_FIELD_EQUALITY = new WeakMap<
   object,
@@ -50,17 +50,14 @@ export const getInstalledStateField = <TValue>(
 };
 
 export const initializeStateFieldMap = (editor: Editor) => {
-  HYDRATED_STATE_FIELDS.set(editor, new Set());
+  getOwnerStore(editor).hydratedStateFields = new Set();
 };
 
 export const isStateFieldHydrated = (editor: Editor, key: string) =>
-  HYDRATED_STATE_FIELDS.get(editor)?.has(key) ?? false;
+  peekOwnerStore(editor)?.hydratedStateFields.has(key) ?? false;
 
 export const markStateFieldHydrated = (editor: Editor, key: string) => {
-  const hydrated = HYDRATED_STATE_FIELDS.get(editor) ?? new Set<string>();
-
-  hydrated.add(key);
-  HYDRATED_STATE_FIELDS.set(editor, hydrated);
+  getOwnerStore(editor).hydratedStateFields.add(key);
 };
 
 export const restoreStateFieldHydration = (
@@ -68,11 +65,10 @@ export const restoreStateFieldHydration = (
   key: string,
   hydrated: boolean
 ) => {
-  const fields = HYDRATED_STATE_FIELDS.get(editor) ?? new Set<string>();
+  const fields = getOwnerStore(editor).hydratedStateFields;
 
   if (hydrated) fields.add(key);
   else fields.delete(key);
-  HYDRATED_STATE_FIELDS.set(editor, fields);
 };
 
 export const resolveStateFieldInitial = <TValue>(

@@ -878,6 +878,16 @@ export const steps = [
     key: [],
   },
   {
+    name: 'plite-module-cycles',
+    land: true,
+    run: 'node tooling/scripts/check-plite-module-cycles.mjs',
+    affected: touches(
+      'packages/plitejs/src/',
+      'tooling/scripts/check-plite-module-cycles.mjs'
+    ),
+    key: [],
+  },
+  {
     name: 'selection-writes',
     run: 'node tooling/scripts/check-selection-writes.mjs',
     affected: touches('packages/'),

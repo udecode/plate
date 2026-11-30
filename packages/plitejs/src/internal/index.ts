@@ -8,6 +8,7 @@ export type {
   PluginTypeLambda,
   EditorDirectUpdate,
   EditorGenericMethod,
+  StripTxOnly,
   EditorNodeTypeProvider,
   EditorStateViewProvider,
   EditorValueTypeProvider,
@@ -59,7 +60,6 @@ export {
   readShownViewUse,
   subscribeShownViewUse,
 } from '../core/root-target';
-export { readRootEntries } from '../core/root-entries';
 export { sameResult } from '../core/same-result';
 export { getNodeKeyDOMValue } from '../utils/node-keys';
 export { getTextSearchScope } from './text-run';

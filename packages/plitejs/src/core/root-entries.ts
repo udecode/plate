@@ -22,6 +22,9 @@ import {
   getEditorRootOwnerPlaces,
   getReadProjection,
   getReadProjectionLane,
+  isBuildingTransactionSpec,
+  isEditorDryRun,
+  isInTransaction,
 } from './public-state';
 import { contentRootSlotsOf } from './schema-compiler';
 import { readRootOwnerPlaces, uniqueTopologyOf } from './snapshot-index';
@@ -178,16 +181,23 @@ export const readRootEntries = (
     cached
   );
 
-  if (projected) {
-    let byLane = PROJECTED_ROOT_LISTS.get(owner);
+  const inTransientDraft =
+    isInTransaction(owner) ||
+    isBuildingTransactionSpec(owner) ||
+    isEditorDryRun(owner);
 
-    if (!byLane) {
-      byLane = new Map();
-      PROJECTED_ROOT_LISTS.set(owner, byLane);
+  if (!inTransientDraft) {
+    if (projected) {
+      let byLane = PROJECTED_ROOT_LISTS.get(owner);
+
+      if (!byLane) {
+        byLane = new Map();
+        PROJECTED_ROOT_LISTS.set(owner, byLane);
+      }
+      byLane.set(lane, list);
+    } else {
+      ROOT_LISTS.set(owner, list);
     }
-    byLane.set(lane, list);
-  } else {
-    ROOT_LISTS.set(owner, list);
   }
 
   return list.entries;

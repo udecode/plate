@@ -1114,32 +1114,33 @@ export type EditorTransactionChangesApi = {
   apply: (change: DocumentChange) => void;
 };
 
-export type EditorTransactionRootsApi<V extends Value = Value> = {
-  create: <TRoot extends RootKey>(
-    root: NamedRootKey<TRoot>,
-    children: V
-  ) => void;
-  delete: <TRoot extends RootKey>(root: NamedRootKey<TRoot>) => void;
-  /**
-   * Give the element at `at` its own root named `root` from the root its
-   * `slot` shows. When another surviving element still holds the old root,
-   * exclusive content roots inside it get copies of their own, shared ones
-   * stay linked, and a caret shown through this element's slot moves into the
-   * copy at the same path and offset. When no other surviving element holds
-   * the old root, the root moves to `root` without renewing unique ids and its
-   * caret follows. Throws without changing the document if `root` is invalid
-   * or already exists, `at` is not an element, or `slot` holds no declared
-   * content root.
-   */
-  fork: <TRoot extends RootKey>(
-    root: NamedRootKey<TRoot>,
-    options: Readonly<{ at: NodeTarget; slot: string }>
-  ) => void;
-  replace: <TRoot extends RootKey>(
-    root: NamedRootKey<TRoot>,
-    children: V
-  ) => void;
-};
+export type EditorTransactionRootsApi<V extends Value = Value> =
+  (() => readonly EditorRootEntry[]) & {
+    create: <TRoot extends RootKey>(
+      root: NamedRootKey<TRoot>,
+      children: V
+    ) => void;
+    delete: <TRoot extends RootKey>(root: NamedRootKey<TRoot>) => void;
+    /**
+     * Give the element at `at` its own root named `root` from the root its
+     * `slot` shows. When another surviving element still holds the old root,
+     * exclusive content roots inside it get copies of their own, shared ones
+     * stay linked, and a caret shown through this element's slot moves into the
+     * copy at the same path and offset. When no other surviving element holds
+     * the old root, the root moves to `root` without renewing unique ids and its
+     * caret follows. Throws without changing the document if `root` is invalid
+     * or already exists, `at` is not an element, or `slot` holds no declared
+     * content root.
+     */
+    fork: <TRoot extends RootKey>(
+      root: NamedRootKey<TRoot>,
+      options: Readonly<{ at: NodeTarget; slot: string }>
+    ) => void;
+    replace: <TRoot extends RootKey>(
+      root: NamedRootKey<TRoot>,
+      children: V
+    ) => void;
+  };
 
 /** Write keyed records into a record set a plugin declares. */
 export type EditorTransactionRecordsApi = {
@@ -2097,7 +2098,7 @@ export type EditorTransactionSpecBuilder<
      * editor adopts this draft.
      */
     key: EditorKeyApi;
-    plugin: EditorTransactionPluginPortal<
+    plugin: EditorSpecTransactionPluginPortal<
       V,
       PluginUpdateMethods<EditorInstalledTransactionGroups<V, TPlugins>>
     >;
@@ -2150,16 +2151,125 @@ export type EditorRead<
 > = (<T>(fn: (state: EditorStateView<V, TPlugins>) => T) => T) &
   EditorReadMethods<V, TPlugins>;
 
+type NonPlainRecord =
+  | readonly unknown[]
+  | Date
+  | RegExp
+  | ReadonlyMap<never, unknown>
+  | ReadonlySet<never>
+  | WeakMap<never, never>
+  | WeakSet<never>
+  | PromiseLike<unknown>;
+
+type TxOnlyFn = TxOnlyMethod<(...args: never[]) => unknown>;
+
+type StripTxOnlyMember<T> =
+  IsAny<T> extends true
+    ? T
+    : [T] extends [never]
+      ? never
+      : [Extract<T, TxOnlyFn>] extends [never]
+        ? StripTxOnly<T>
+        : StripTxOnly<Exclude<T, TxOnlyFn>> | undefined;
+
+type StripTxOnlyObject<T> = {
+  [
+    K in keyof T as IsAny<T[K]> extends true
+      ? K
+      : [T[K]] extends [never]
+        ? K
+        : [T[K]] extends [TxOnlyFn]
+          ? never
+          : K
+  ]: StripTxOnlyMember<T[K]>;
+};
+
+type StripTxOnlyGenericOverlay<T> = {
+  [
+    K in keyof T as IsAny<T[K]> extends true
+      ? never
+      : [T[K]] extends [never]
+        ? never
+        : [T[K]] extends [TxOnlyFn]
+          ? K
+          : [Extract<T[K], TxOnlyFn>] extends [never]
+            ? T[K] extends NonPlainRecord
+              ? never
+              : T[K] extends object
+                ? string extends keyof T[K]
+                  ? never
+                  : K
+                : never
+            : K
+  ]: [T[K]] extends [TxOnlyFn]
+    ? never
+    : [Extract<T[K], TxOnlyFn>] extends [never]
+      ? StripTxOnly<T[K]>
+      : StripTxOnly<Exclude<T[K], TxOnlyFn>> | undefined;
+};
+
+type IsNonGenericCallable<T extends (...args: never[]) => unknown> = ((
+  ...args: Parameters<T>
+) => ReturnType<T>) & {
+  [K in keyof T]: T[K];
+} extends T
+  ? true
+  : false;
+
+type StripTxOnlyCallable<
+  T extends (...args: never[]) => unknown,
+  TBivariant extends boolean = false,
+> =
+  Exclude<keyof T, symbol> extends never
+    ? TBivariant extends true
+      ? T extends EditorGenericMethod<(...args: never[]) => unknown>
+        ? T
+        : IsNonGenericCallable<T> extends true
+          ? BivariantFunction<T>
+          : T
+      : T
+    : T extends EditorGenericMethod<(...args: never[]) => unknown>
+      ? T & StripTxOnlyGenericOverlay<Omit<T, symbol>>
+      : IsNonGenericCallable<T> extends true
+        ? BivariantFunction<T> & StripTxOnlyObject<Omit<T, symbol>>
+        : T & StripTxOnlyGenericOverlay<Omit<T, symbol>>;
+
+/** @internal */
+export type StripTxOnly<T> =
+  IsAny<T> extends true
+    ? T
+    : [T] extends [never]
+      ? never
+      : [T] extends [TxOnlyFn]
+        ? Readonly<Record<never, never>>
+        : T extends (...args: never[]) => unknown
+          ? StripTxOnlyCallable<T>
+          : T extends NonPlainRecord
+            ? T
+            : T extends object
+              ? string extends keyof T
+                ? T
+                : StripTxOnlyObject<T>
+              : T;
+
 type EditorBivariantMethods<T> = {
   [
-    K in keyof T as T[K] extends TxOnlyMethod<(...args: any[]) => any>
-      ? never
-      : K
-  ]: T[K] extends EditorGenericMethod<(...args: any[]) => any>
+    K in keyof T as IsAny<T[K]> extends true
+      ? K
+      : [T[K]] extends [never]
+        ? K
+        : [T[K]] extends [TxOnlyFn]
+          ? never
+          : K
+  ]: IsAny<T[K]> extends true
     ? T[K]
-    : T[K] extends (...args: any[]) => any
-      ? BivariantFunction<T[K]>
-      : T[K];
+    : [T[K]] extends [never]
+      ? never
+      : [Extract<T[K], TxOnlyFn>] extends [never]
+        ? T[K] extends (...args: never[]) => unknown
+          ? StripTxOnlyCallable<T[K], true>
+          : StripTxOnly<T[K]>
+        : StripTxOnly<Exclude<T[K], TxOnlyFn>> | undefined;
 };
 
 type DirectCallable<T> = T extends (...args: infer TArgs) => infer TResult
@@ -2237,8 +2347,10 @@ export type EditorCoreUpdateMethods<
     >
   > &
     Pick<EditorTransactionNodesApi<V>, 'set' | 'unset'>;
-  records: EditorTransactionRecordsApi;
-  roots: EditorDirectMethods<EditorTransactionRootsApi<V>>;
+  records: EditorDirectMethods<EditorTransactionRecordsApi>;
+  roots: EditorDirectMethods<
+    Pick<EditorTransactionRootsApi<V>, 'create' | 'delete' | 'fork' | 'replace'>
+  >;
   slice: EditorDirectMethods<
     Pick<EditorTransactionSliceApi<V>, 'delete' | 'replace'>
   >;
@@ -2261,13 +2373,13 @@ export type EditorCoreUpdateMethods<
 };
 
 type PluginUpdateMethods<TGroups> = {
-  [K in keyof TGroups]: TGroups[K] extends TxOnlyMethod<
-    (...args: never[]) => unknown
-  >
+  [K in keyof TGroups]: TGroups[K] extends TxOnlyFn
     ? Readonly<Record<never, never>>
-    : TGroups[K] extends object
-      ? EditorBivariantMethods<TGroups[K]>
-      : TGroups[K];
+    : TGroups[K] extends (...args: never[]) => unknown
+      ? StripTxOnlyCallable<TGroups[K], true>
+      : TGroups[K] extends object
+        ? EditorBivariantMethods<TGroups[K]>
+        : TGroups[K];
 };
 
 type DirectPluginUpdateMethods<TGroups> = {
@@ -2998,7 +3110,7 @@ export type EditorCorrectionTransaction<
   | 'tags'
   | 'text'
 > &
-  EditorInstalledUpdateGroups<V, TPlugins> & {
+  EditorInstalledTransactionGroups<V, TPlugins> & {
     value: EditorStateValueApi<V>;
   };
 
@@ -4020,6 +4132,16 @@ type EditorTransactionPluginPortal<V extends Value, TGroups> = {
   <const TPlugin extends PluginReference>(
     plugin: TPlugin
   ): EditorTransactionGroupFromPlugin<V, TPlugin>;
+  <const TName extends Extract<keyof TGroups, string>>(
+    name: TName
+  ): TGroups[TName];
+  (name: string): DynamicEditorTransactionPluginGroup;
+};
+
+type EditorSpecTransactionPluginPortal<V extends Value, TGroups> = {
+  <const TPlugin extends PluginReference>(
+    plugin: TPlugin
+  ): StripTxOnly<EditorTransactionGroupFromPlugin<V, TPlugin>>;
   <const TName extends Extract<keyof TGroups, string>>(
     name: TName
   ): TGroups[TName];

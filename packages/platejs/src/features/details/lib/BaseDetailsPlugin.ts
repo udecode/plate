@@ -36,7 +36,6 @@ import {
   holdsCaret,
   isEditorDryRun,
   MAIN_ROOT_KEY,
-  readRootEntries,
   registerEditorTransactionGuard,
   setSelectionAsView,
 } from '../../../facade';
@@ -458,7 +457,7 @@ export const BaseDetailsPlugin = definePlugin(PLUGINS.details, {
         const tx = getActiveEditorTransaction(viewEditor);
         const state = tx ?? editor.read;
         const roots = new Map(
-          readRootEntries(editor).map((entry) => [entry.root, entry.owners])
+          state.roots().map((entry) => [entry.root, entry.owners])
         );
         const currentOpen = viewStore.get('openKeys');
         const closedKeys = new Set<NodeKey>();

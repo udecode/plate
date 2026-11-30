@@ -291,13 +291,14 @@ const body = editor.read.children();
 const footer = editor.read.root("footer");
 ```
 
-Create, fork, replace, or delete extra roots with `tx.roots`.
+Read the current draft root list inside a transaction with `tx.roots()`, and create, fork, replace, or delete extra roots with `tx.roots.create`, `tx.roots.fork`, `tx.roots.replace`, and `tx.roots.delete`.
 
 ```javascript
 editor.update((tx) => {
   tx.roots.create("aside:1", [
     { type: "paragraph", children: [{ text: "Aside" }] },
   ]);
+  const draftRoots = tx.roots();
 });
 ```
 

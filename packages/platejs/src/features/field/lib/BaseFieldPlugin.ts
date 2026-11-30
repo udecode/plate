@@ -33,7 +33,6 @@ import {
   notifyEditorAdmissionChange,
   readEditorCommitChangesHistoryTopStep,
   readElementPropertyWrites,
-  readRootEntries,
   readViewPage,
   registerEditorAdmissionCheck,
   registerEditorTransactionGuard,
@@ -567,8 +566,10 @@ export const BaseFieldPlugin = fieldSchemaPlugin.extend(
         return isField(node) ? [node, ...nested] : nested;
       });
     const documentOf = (
-      reader: typeof editor,
-      state: Pick<EditorStateView, 'children' | 'nodes' | 'root' | 'unique'>
+      state: Pick<
+        EditorStateView,
+        'children' | 'nodes' | 'root' | 'roots' | 'unique'
+      >
     ) => {
       const heldWithKey = (fieldId: string) => {
         const holder = state.unique.holder('fieldId', fieldId);
@@ -579,14 +580,10 @@ export const BaseFieldPlugin = fieldSchemaPlugin.extend(
           : undefined;
       };
       const held = (fieldId: string) => heldWithKey(fieldId)?.[0];
-      const roots = () =>
-        getActiveEditorUpdateId(reader)
-          ? readRootEntries(reader)
-          : reader.read.roots();
       const page = () => readViewPage(state) ?? state.children();
       const shown = () => [
         page(),
-        ...roots().map(({ root }) => state.root(root)),
+        ...state.roots().map(({ root }) => state.root(root)),
       ];
       const listed = () => {
         const nodes = shown().flatMap(fieldsIn);
@@ -836,7 +833,7 @@ export const BaseFieldPlugin = fieldSchemaPlugin.extend(
       ],
       read: ({ editor: reader, state }) => {
         readCountAtCommit();
-        const { held, heldWithKey, listed } = documentOf(reader, state);
+        const { held, heldWithKey, listed } = documentOf(state);
         const names = (nodes: () => readonly FieldElement[]) =>
           namesOfUntouchedDraft(reader, nodes) ?? indexFieldNames(nodes());
 
@@ -960,7 +957,7 @@ export const BaseFieldPlugin = fieldSchemaPlugin.extend(
         };
       },
       update: ({ editor: writer, tx }) => {
-        const document = documentOf(writer, tx);
+        const document = documentOf(tx);
         const held = (fieldId: string) => {
           const holder = tx.unique.holder('fieldId', fieldId);
           const node = holder && tx.nodes.get(holder.key)?.[0];

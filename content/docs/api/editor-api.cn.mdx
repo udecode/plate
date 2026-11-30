@@ -150,7 +150,7 @@ editor.update({ history: "skip" }).text.insert("Imported");
 [Plate transform reference](/docs/api/editor-transforms)。
 
 编辑器拒绝一次更新时，例如 Suggesting 无法记录的写入，整个更新会回滚并发布一次拒绝，
-直接方法与插件 portal 的 `update` 方法均返回 `undefined`。请根据更新的返回值判断写入结果，不要依赖回调赋给外部变量的值。需要区分已提交、无变更和被拒绝，且不触发全局 UI 拒绝提示时，使用 `editor.update.result(policy?, fn)`（返回 `{ status: "committed" | "unchanged", value }` 或 `{ status: "refused", refusal }`）。块级写操作可通过 `tx.blocks` / `editor.update.blocks`（`insert`、`duplicate`、`reset`、`set`、`toggle`）调用。`EditorDocumentValue` 包含 `children` 及可选的 `meta`、`records` 与 `roots`。
+直接方法与插件 portal 的 `update` 方法均返回 `undefined`。请根据更新的返回值判断写入结果，不要依赖回调赋给外部变量的值。需要区分已提交、无变更和被拒绝，且不触发全局 UI 拒绝提示时，使用 `editor.update.result(policy?, fn)`（返回 `{ status: "committed" | "unchanged", value }` 或 `{ status: "refused", refusal }`）。块级写操作可通过 `tx.blocks` / `editor.update.blocks`（`insert`、`duplicate`、`reset`、`set`、`toggle`）调用。事务内可通过 `tx.roots()` 读取当前草稿的 root 列表，并通过 `tx.roots.create`、`tx.roots.fork`、`tx.roots.replace`、`tx.roots.delete` 管理命名 root。`EditorDocumentValue` 包含 `children` 及可选的 `meta`、`records` 与 `roots`。
 
 ### 已安装的 format API
 

@@ -72,21 +72,16 @@ const indentDepthOf = (node: Element) =>
 
 // Protects list items and continuation blocks nested under a list head so
 // `indent.set` / `indent.clear` cannot orphan list structure.
-const isInListFamily = (tx: PluginTransaction, path: Path): boolean => {
+const isInListFamily = (
+  tx: Pick<PluginTransaction, 'nodes'>,
+  path: Path
+): boolean => {
   const index = path.at(-1);
 
   if (index === undefined) return false;
 
   const parentPath = PathApi.parent(path);
-  const parent =
-    parentPath.length > 0 ? tx.nodes.get(parentPath)?.[0] : undefined;
-  const siblings =
-    parentPath.length > 0
-      ? ElementApi.isElement(parent)
-        ? parent.children
-        : []
-      : tx.children();
-  const targetNode = siblings[index];
+  const targetNode = tx.nodes.get(path)?.[0];
 
   if (!ElementApi.isElement(targetNode)) return false;
   if (targetNode.listType) return true;
@@ -98,7 +93,7 @@ const isInListFamily = (tx: PluginTransaction, path: Path): boolean => {
   let minDepth = targetDepth;
 
   for (let i = index - 1; i >= 0; i -= 1) {
-    const sibling = siblings[i];
+    const sibling = tx.nodes.get([...parentPath, i])?.[0];
 
     if (!ElementApi.isElement(sibling)) return false;
 

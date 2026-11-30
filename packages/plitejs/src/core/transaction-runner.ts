@@ -848,8 +848,14 @@ export const withEditorDocumentProjection = <T>(
   );
 };
 
-export const isEditorPublishingCommit = (editor: Editor) =>
-  (peekOwnerStore(editor)?.commits.publishingCommits ?? 0) > 0;
+export const isEditorPublishingCommit = (editor: Editor) => {
+  const commits = peekOwnerStore(editor)?.commits;
+
+  return (
+    (commits?.publishingCommits ?? 0) > 0 ||
+    (commits?.drainingFailedPublish ?? 0) > 0
+  );
+};
 
 const EDITOR_HISTORY_REPLAY_RECEIPTS = new WeakMap<
   object,
@@ -1208,7 +1214,30 @@ const flushPostCommitNotificationQueue = (editor: Editor) => {
 
   store.commits.postCommitNotificationQueue = [];
 
-  for (const callback of queue) callback();
+  let firstError: Readonly<{ value: unknown }> | null = null;
+
+  for (const callback of queue) {
+    try {
+      callback();
+    } catch (error) {
+      if (!firstError) {
+        firstError = { value: error };
+      } else {
+        reportEditorLifecycleError(
+          Object.freeze({
+            cause: error,
+            editor,
+            phase: 'after-commit',
+            pluginName: '$editor',
+          })
+        );
+      }
+    }
+  }
+
+  if (firstError) {
+    throw firstError.value;
+  }
 };
 
 export const getEditorReadDepth = (editor: Editor) =>
@@ -5609,9 +5638,16 @@ export const runEditorTransaction = <R>(
             );
           }
           publishTypedMarks(editor, draftContext);
-          withoutUpdateTagContext(editor, () =>
-            options.onAdmission?.(admitted)
-          );
+          let noCommitAdmissionError: Readonly<{ value: unknown }> | null =
+            null;
+
+          try {
+            withoutUpdateTagContext(editor, () =>
+              options.onAdmission?.(admitted)
+            );
+          } catch (error) {
+            noCommitAdmissionError = { value: error };
+          }
           // An update whose only change is a placement still commits it, so a
           // spec built before it goes stale.
           if (
@@ -5632,8 +5668,24 @@ export const runEditorTransaction = <R>(
             store.commits.publishingCommits > 0
           ) {
             enqueueReadyCommitObserver(store, runNoCommitEnded);
+          } else if (noCommitAdmissionError) {
+            try {
+              runNoCommitEnded();
+            } catch (error) {
+              reportEditorLifecycleError(
+                Object.freeze({
+                  cause: error,
+                  editor,
+                  phase: 'after-commit',
+                  pluginName: '$editor',
+                })
+              );
+            }
           } else {
             runNoCommitEnded();
+          }
+          if (noCommitAdmissionError) {
+            throw noCommitAdmissionError.value;
           }
         } else {
           let prepared;
@@ -6003,6 +6055,22 @@ export const runEditorTransaction = <R>(
           deferredDrainEntered = true;
           const observerSlot = reserveCommitObserver(store, change.version);
           const commitRegistry = getPluginRegistry(owner);
+          const publishError: { current: Readonly<{ value: unknown }> | null } =
+            { current: null };
+          const recordPublishError = (error: unknown) => {
+            if (!publishError.current) {
+              publishError.current = { value: error };
+            } else {
+              reportEditorLifecycleError(
+                Object.freeze({
+                  cause: error,
+                  editor,
+                  phase: 'after-commit',
+                  pluginName: '$editor',
+                })
+              );
+            }
+          };
           try {
             let authoredNotified = false;
             let synchronousNotificationError: Readonly<{
@@ -6037,15 +6105,21 @@ export const runEditorTransaction = <R>(
             }
 
             store.commits.publishingCommits += 1;
-            let publishError: Readonly<{ value: unknown }> | null = null;
             try {
-              withoutUpdateTagContext(editor, () =>
-                options.onAdmission?.(admitted)
-              );
+              let publishFailed = false;
+
+              try {
+                withoutUpdateTagContext(editor, () =>
+                  options.onAdmission?.(admitted)
+                );
+              } catch (error) {
+                publishFailed = true;
+                recordPublishError(error);
+              }
 
               for (const publishPrepared of publications) {
                 if (
-                  publishError &&
+                  publishFailed &&
                   store.editedVersion > snapshot.previousVersion + 1
                 ) {
                   break;
@@ -6053,23 +6127,38 @@ export const runEditorTransaction = <R>(
                 try {
                   withoutUpdateTagContext(editor, publishPrepared);
                 } catch (error) {
-                  publishError ??= { value: error };
+                  publishFailed = true;
+                  recordPublishError(error);
                 }
               }
-            } catch (error) {
-              publishError ??= { value: error };
             } finally {
               store.commits.publishingCommits -= 1;
             }
-            if (publishError) {
-              throw publishError.value;
-            }
-            pluginPublication?.finalize();
-            if (pluginPublication) {
-              seedUniqueMaps(editor);
-              pluginPublication.handUninstalls([
-                ...snapshot.pluginReconfigurations.values(),
-              ]);
+            const finalizePluginPublication = () => {
+              pluginPublication?.finalize();
+              if (pluginPublication) {
+                seedUniqueMaps(editor);
+                pluginPublication.handUninstalls([
+                  ...snapshot.pluginReconfigurations.values(),
+                ]);
+              }
+            };
+
+            if (publishError.current) {
+              try {
+                finalizePluginPublication();
+              } catch (error) {
+                reportEditorLifecycleError(
+                  Object.freeze({
+                    cause: error,
+                    editor,
+                    phase: 'after-commit',
+                    pluginName: '$editor',
+                  })
+                );
+              }
+            } else {
+              finalizePluginPublication();
             }
             if (lawCheckEnabled()) {
               const roots =
@@ -6105,16 +6194,18 @@ export const runEditorTransaction = <R>(
             });
 
             const commitNotificationError = synchronousNotificationError;
+            const failedPublish = publishError.current !== null;
 
             observerSlot.run = () => {
-              let notificationError: Readonly<{ value: unknown }> | null =
-                commitNotificationError;
+              const notificationError: {
+                current: Readonly<{ value: unknown }> | null;
+              } = { current: commitNotificationError };
               const runPostCommitStep = (step: () => void) => {
                 try {
                   step();
                 } catch (error) {
-                  if (!notificationError) {
-                    notificationError = { value: error };
+                  if (!notificationError.current) {
+                    notificationError.current = { value: error };
                   } else {
                     reportEditorLifecycleError(
                       Object.freeze({
@@ -6128,72 +6219,81 @@ export const runEditorTransaction = <R>(
                 }
               };
 
-              runPostCommitStep(() => {
-                withoutUpdateTagContext(editor, () => {
-                  runEndedHandlers(editor, registered, 'before');
-                });
-              });
-              runPostCommitStep(() => {
-                withoutUpdateTagContext(editor, () => {
-                  anchorPublication?.notify();
-                });
-              });
-              runPostCommitStep(() => {
-                withoutUpdateTagContext(editor, () => {
-                  if (
-                    commitRegistry.nodeChangeListeners.size > 0 ||
-                    commitRegistry.textChangeListeners.size > 0 ||
-                    hasPluginChangeListeners(editor)
-                  ) {
-                    profileCoreDuration(
-                      'notify-plugin-change-listeners',
-                      () => {
-                        notifyEditorChangeListeners(
-                          editor,
-                          change,
-                          beforeValue,
-                          afterValue,
-                          commitRegistry
-                        );
-                      }
-                    );
-                  }
-                });
-              });
-              runPostCommitStep(() => {
-                withoutUpdateTagContext(editor, () => {
-                  anchorPublication?.freezeAnchors();
-                });
-              });
-              runPostCommitStep(() => {
-                withoutUpdateTagContext(editor, () => {
-                  profileCoreDuration('notify-listeners', () => {
-                    notifyListeners(editor, change, commitRegistry);
+              if (failedPublish) {
+                store.commits.drainingFailedPublish += 1;
+              }
+              try {
+                runPostCommitStep(() => {
+                  withoutUpdateTagContext(editor, () => {
+                    runEndedHandlers(editor, registered, 'before');
                   });
                 });
-              });
-              runPostCommitStep(() => {
-                withoutUpdateTagContext(editor, () => {
-                  profileCoreDuration('run-after-commit-handlers', () => {
-                    runAfterCommitHandlers(afterCommitHandlers);
-                    runEndedHandlers(editor, registered, 'after');
+                runPostCommitStep(() => {
+                  withoutUpdateTagContext(editor, () => {
+                    anchorPublication?.notify();
                   });
                 });
-              });
-              runPostCommitStep(() => {
-                withoutUpdateTagContext(editor, () => {
-                  profileCoreDuration('transaction-flush-post-commit', () => {
-                    flushPostCommitNotificationQueue(editor);
+                runPostCommitStep(() => {
+                  withoutUpdateTagContext(editor, () => {
+                    if (
+                      commitRegistry.nodeChangeListeners.size > 0 ||
+                      commitRegistry.textChangeListeners.size > 0 ||
+                      hasPluginChangeListeners(editor)
+                    ) {
+                      profileCoreDuration(
+                        'notify-plugin-change-listeners',
+                        () => {
+                          notifyEditorChangeListeners(
+                            editor,
+                            change,
+                            beforeValue,
+                            afterValue,
+                            commitRegistry
+                          );
+                        }
+                      );
+                    }
                   });
                 });
-              });
-              runPostCommitStep(() => {
-                withoutUpdateTagContext(editor, () => {
-                  pluginPublication?.afterPublish();
+                runPostCommitStep(() => {
+                  withoutUpdateTagContext(editor, () => {
+                    anchorPublication?.freezeAnchors();
+                  });
                 });
-              });
-              if (notificationError) {
-                throw (notificationError as Readonly<{ value: unknown }>).value;
+                runPostCommitStep(() => {
+                  withoutUpdateTagContext(editor, () => {
+                    profileCoreDuration('notify-listeners', () => {
+                      notifyListeners(editor, change, commitRegistry);
+                    });
+                  });
+                });
+                runPostCommitStep(() => {
+                  withoutUpdateTagContext(editor, () => {
+                    profileCoreDuration('run-after-commit-handlers', () => {
+                      runAfterCommitHandlers(afterCommitHandlers);
+                      runEndedHandlers(editor, registered, 'after');
+                    });
+                  });
+                });
+                runPostCommitStep(() => {
+                  withoutUpdateTagContext(editor, () => {
+                    profileCoreDuration('transaction-flush-post-commit', () => {
+                      flushPostCommitNotificationQueue(editor);
+                    });
+                  });
+                });
+                runPostCommitStep(() => {
+                  withoutUpdateTagContext(editor, () => {
+                    pluginPublication?.afterPublish();
+                  });
+                });
+              } finally {
+                if (failedPublish) {
+                  store.commits.drainingFailedPublish -= 1;
+                }
+              }
+              if (notificationError.current) {
+                throw notificationError.current.value;
               }
             };
             observerSlot.ready = true;
@@ -6213,6 +6313,21 @@ export const runEditorTransaction = <R>(
                 );
               }
             }
+          }
+          if (publishError.current) {
+            try {
+              drainCommitObservers(owner);
+            } catch (error) {
+              reportEditorLifecycleError(
+                Object.freeze({
+                  cause: error,
+                  editor,
+                  phase: 'after-commit',
+                  pluginName: '$editor',
+                })
+              );
+            }
+            throw publishError.current.value;
           }
           drainCommitObservers(owner);
         }

@@ -35,6 +35,7 @@ import type {
 import type { Editor, InternalBaseEditorWithPlugins } from '../editor';
 import type {
   InternalSchemaPluginsForPlugin,
+  PluginCorrectionGroups,
   PluginReadCapability,
   PluginReadState,
   PluginDirectUpdate,
@@ -827,7 +828,9 @@ type BasePluginCorrection<C extends AnyBasePluginDefinition> = Omit<
 > & {
   correct: (
     context: Omit<BaseNativeCorrectionContext<C>, 'tx'> & {
-      tx: BaseNativeCorrectionContext<C>['tx'] & PluginTransaction<C>;
+      tx: Omit<BaseNativeCorrectionContext<C>['tx'], 'nodes' | 'selection'> &
+        Pick<PluginTransaction<C>, 'nodes' | 'selection'> &
+        PluginCorrectionGroups<C>;
     }
   ) => void;
   query?:

@@ -33,6 +33,8 @@ type RunEditorRead<V extends Value, TPlugins extends readonly unknown[]> = <T>(
   fn: (state: EditorStateView<V, TPlugins>) => T
 ) => T;
 
+const ROOTS_DIRECT_METHODS = new Set(['create', 'delete', 'fork', 'replace']);
+
 type UpdateAuthor<V extends Value, TPlugins extends readonly unknown[], R> = (
   transaction: EditorUpdateTransaction<V, TPlugins>,
   context: EditorUpdateContext<Editor<V, TPlugins>>
@@ -219,10 +221,7 @@ export const createEditorReadApi = <
   const methods = {
     children: (...args) => read((state) => state.children(...args)),
     fragment: createCallableGroup('fragment'),
-    getField: ((...args) =>
-      read((state) =>
-        state.getField(...args)
-      )) as RuntimeReadMethods['getField'],
+    getField: (...args) => read((state) => state.getField(...args)),
     lastCommit: (...args) => read((state) => state.lastCommit(...args)),
     marks: createCallableGroup('marks'),
     nodes: createGroup('nodes'),
@@ -382,7 +381,10 @@ export const createEditorUpdateApi = <
         {
           get(_target, key) {
             if (typeof key !== 'string') return undefined;
-            if (key === 'toJSON') return undefined;
+            if (key === 'toJSON' || key === 'then') return undefined;
+            if (groupName === 'roots' && !ROOTS_DIRECT_METHODS.has(key)) {
+              return undefined;
+            }
 
             const existing = methodCache.get(key);
 
@@ -425,8 +427,37 @@ export const createEditorUpdateApi = <
       let value: unknown;
 
       switch (property) {
-        case 'annotations': {
+        case 'anchor':
+        case 'annotations':
+        case 'children':
+        case 'fragment':
+        case 'getField':
+        case 'key':
+        case 'lastCommit':
+        case 'points':
+        case 'ranges':
+        case 'revision':
+        case 'root':
+        case 'runtime':
+        case 'schema':
+        case 'tags':
+        case 'transaction':
+        case 'unique':
+        case 'view': {
           return undefined;
+        }
+
+        case 'changes': {
+          const changes: EditorCoreUpdateMethods<V, TPlugins>['changes'] = {
+            apply: (change) => {
+              invoke((tx) => {
+                tx.changes.apply(change);
+              });
+            },
+          };
+
+          value = Object.freeze(changes);
+          break;
         }
 
         case 'command': {
@@ -436,17 +467,43 @@ export const createEditorUpdateApi = <
         }
 
         case 'effects': {
-          value = Object.freeze({
-            emit: (
-              ...args: Parameters<
-                EditorCoreUpdateMethods<V, TPlugins>['effects']['emit']
-              >
-            ) => {
+          const effects: EditorCoreUpdateMethods<V, TPlugins>['effects'] = {
+            emit: (effect, valueArg) => {
               invoke((tx) => {
-                tx.effects.emit(...args);
+                tx.effects.emit(effect, valueArg);
               });
             },
-          });
+          };
+
+          value = Object.freeze(effects);
+          break;
+        }
+
+        case 'plugins': {
+          const plugins: EditorCoreUpdateMethods<V, TPlugins>['plugins'] = {
+            reconfigure: (compartment, plugin) =>
+              invoke((tx) => tx.plugins.reconfigure(compartment, plugin)),
+          };
+
+          value = Object.freeze(plugins);
+          break;
+        }
+
+        case 'records': {
+          const records: EditorCoreUpdateMethods<V, TPlugins>['records'] = {
+            drop: (namespace, key) => {
+              invoke((tx) => {
+                tx.records.drop(namespace, key);
+              });
+            },
+            put: (namespace, key, recordValue) => {
+              invoke((tx) => {
+                tx.records.put(namespace, key, recordValue);
+              });
+            },
+          };
+
+          value = Object.freeze(records);
           break;
         }
 
@@ -512,11 +569,16 @@ export const createEditorUpdateApi = <
         }
 
         case 'setField': {
-          value = ((field, fieldValue) => {
+          const setField: EditorCoreUpdateMethods<V, TPlugins>['setField'] = (
+            field,
+            fieldValue
+          ) => {
             invoke((tx) => {
               tx.setField(field, fieldValue);
             });
-          }) as EditorCoreUpdateMethods<V, TPlugins>['setField'];
+          };
+
+          value = setField;
           break;
         }
 

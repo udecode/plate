@@ -1578,14 +1578,18 @@ const withViewTransaction = <V extends Value>(
     revision: 'passthrough',
     root: 'root-read',
     roots: {
-      create: 'passthrough',
-      delete: 'passthrough',
-      fork: customPolicy((base) => (root, options) => {
-        runRootTransform(editor, viewState, () => {
-          base(root, options);
-        });
-      }),
-      replace: 'passthrough',
+      [VIEW_CALLABLE]: true,
+      call: 'root-read',
+      members: {
+        create: 'passthrough',
+        delete: 'passthrough',
+        fork: customPolicy((base) => (root, options) => {
+          runRootTransform(editor, viewState, () => {
+            base(root, options);
+          });
+        }),
+        replace: 'passthrough',
+      },
     },
     runtime: createRuntimeReadTable<V>(editor, viewState),
     schema: 'passthrough',

@@ -1,7 +1,15 @@
 import { type EditorUpdateTransaction, type Path, PathApi } from '../../facade';
 
+type InlineInsertionTransaction = Pick<
+  EditorUpdateTransaction,
+  'nodes' | 'points' | 'selection'
+>;
+
 // Before normalization a block-end inline has no following text to hold the caret.
-export const selectAfterInline = (tx: EditorUpdateTransaction, path: Path) => {
+export const selectAfterInline = (
+  tx: InlineInsertionTransaction,
+  path: Path
+) => {
   const after = tx.points.after(path);
 
   if (
@@ -19,7 +27,10 @@ export const selectAfterInline = (tx: EditorUpdateTransaction, path: Path) => {
   tx.selection.set({ anchor: point, focus: point });
 };
 
-export const getCaretInline = (tx: EditorUpdateTransaction, type: string) => {
+export const getCaretInline = (
+  tx: InlineInsertionTransaction,
+  type: string
+) => {
   const caret = tx.selection();
 
   if (!caret) return null;

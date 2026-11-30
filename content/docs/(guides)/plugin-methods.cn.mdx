@@ -269,9 +269,9 @@ export const HighlightPlugin = definePlugin('highlight', {
 | `txSelection(method)` | 只移动选区的方法。它在存储文档上运行，修改内容时会抛错。 |
 | `txOnly(method)` | 只改变当前事务的控制方法，例如 `tx.history.merge()`。在 `tx` 上调用它。通过 `editor.update.<plugin>` 或插件门户的一次性调用会抛错。 |
 
-带参数的 update 方法如果没有用 `txLocate`、`txSelection` 或 `txOnly` 包装，
-TypeScript 会拒绝它，插件在编译时报错。运行时，带参数调用未声明的方法会抛错。
-没有参数的方法不需要包装。
+在 Plate 插件定义中（最多两层嵌套），带参数的 update 方法如果没有用 `txLocate`、
+`txSelection` 或 `txOnly` 包装，TypeScript 会在编译时拒绝它。运行时，任意嵌套层
+级下带参数调用未声明的 update 方法都会抛错。没有参数的方法不需要包装。
 
 ### 在目标的 root 中运行
 

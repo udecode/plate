@@ -2,6 +2,7 @@ import type {
   AnyEditor as Editor,
   EditorCommit,
   EditorCommitHandler,
+  EditorCommitListener,
   EditorDocumentRecords,
   EditorDocumentValue,
   EditorEffect,
@@ -431,6 +432,7 @@ export interface CommitCoordinator {
   afterOpenDrafts: Array<() => void>;
   commitNotificationDepth: number;
   deferredDrains: number;
+  drainingFailedPublish: number;
   drainingObservers: boolean;
   lastCommitListenersStarted: EditorCommit | null;
   lastDeliveredVersion: number;
@@ -447,15 +449,19 @@ export interface EditorOwnerStore {
   baseFocused: boolean;
   caretTargetWatch: CaretTargetWatch | undefined;
   children: ChildrenSource | undefined;
+  commitListeners: Set<EditorCommitListener> | undefined;
   readonly commits: CommitCoordinator;
+  currentCaret: unknown;
   currentChildrenRoot: string;
   documentState: Record<string, unknown> | undefined;
   readonly draft: ActiveTransactionDraft;
   dryRunDepth: number;
   editedVersion: number;
+  fenceListeners: Set<EditorCommitListener> | undefined;
   guards: Set<EditorTransactionGuard> | undefined;
   hasUnloadedRecords: boolean;
   historyRuntime: EditorHistoryRuntime | undefined;
+  hydratedStateFields: Set<string>;
   lastCommit: EditorCommit | null;
   lastFrameIndexes: Map<string, FrameIndexEntry> | undefined;
   lastTargetRoot: string | undefined;
@@ -479,6 +485,7 @@ export interface EditorOwnerStore {
     | undefined;
   rootDirectory: RootDirectory | undefined;
   roots: Readonly<Record<string, readonly Descendant[]>> | undefined;
+  runtimeListeners: Set<EditorCommitListener> | undefined;
   snapshotCache: Map<string, EditorSnapshot>;
   snapshotVersion: number;
   stateViewTransformGeneration: number;
@@ -497,10 +504,12 @@ const createOwnerStore = (owner: Editor): EditorOwnerStore => ({
   baseFocused: false,
   caretTargetWatch: undefined,
   children: undefined,
+  commitListeners: undefined,
   commits: {
     afterOpenDrafts: [],
     commitNotificationDepth: 0,
     deferredDrains: 0,
+    drainingFailedPublish: 0,
     drainingObservers: false,
     lastCommitListenersStarted: null,
     lastDeliveredVersion: 0,
@@ -508,6 +517,7 @@ const createOwnerStore = (owner: Editor): EditorOwnerStore => ({
     postCommitNotificationQueue: [],
     publishingCommits: 0,
   },
+  currentCaret: undefined,
   currentChildrenRoot: MAIN_ROOT_KEY,
   documentState: undefined,
   draft: {
@@ -522,9 +532,11 @@ const createOwnerStore = (owner: Editor): EditorOwnerStore => ({
   },
   dryRunDepth: 0,
   editedVersion: 0,
+  fenceListeners: undefined,
   guards: undefined,
   hasUnloadedRecords: false,
   historyRuntime: undefined,
+  hydratedStateFields: new Set(),
   lastCommit: null,
   lastFrameIndexes: undefined,
   lastTargetRoot: undefined,
@@ -540,6 +552,7 @@ const createOwnerStore = (owner: Editor): EditorOwnerStore => ({
   recordsJson: undefined,
   rootDirectory: undefined,
   roots: undefined,
+  runtimeListeners: undefined,
   snapshotCache: new Map(),
   snapshotVersion: 0,
   stateViewTransformGeneration: 0,

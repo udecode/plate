@@ -72,6 +72,7 @@ import type {
   Value,
   EditorDirectUpdate,
   EditorGenericMethod,
+  StripTxOnly,
   EditorSchemaSourceProvider,
   RuntimePluginDependencyReferenceFor,
   RuntimePluginInstalledCapabilitiesOf,
@@ -2318,6 +2319,16 @@ type TransactionPluginPortal<V extends Value = Value, S = unknown> = {
   (name: string): unknown;
 };
 
+type SpecTransactionPluginPortal<V extends Value = Value, S = unknown> = {
+  <const TPlugin extends PluginReference>(
+    plugin: TPlugin
+  ): StripTxOnly<AuthoredTransactionPluginGroup<TPlugin, S>>;
+  <const TPlugin extends RuntimePluginReference>(
+    plugin: TPlugin
+  ): StripTxOnly<RuntimeEditorUpdateValueFromPlugin<V, TPlugin>>;
+  (name: string): unknown;
+};
+
 type ExactInstalledTransactionNames<D> = D extends AnyBasePluginDefinition
   ? ExactName<D>
   : never;
@@ -2329,6 +2340,10 @@ type KnownTransactionPluginPortal<TGroups> =
         name: TName
       ) => TGroups[TName];
 
+type StripTxOnlyGroups<TGroups> = {
+  [K in keyof TGroups]: StripTxOnly<TGroups[K]>;
+};
+
 type TransactionPluginPortalSurface<
   V extends Value,
   D,
@@ -2339,6 +2354,22 @@ type TransactionPluginPortalSurface<
     ? 'plugin' extends ExactInstalledTransactionNames<D>
       ? 'plugin' extends keyof TGroups
         ? TGroups['plugin']
+        : {}
+      : {}
+    : {});
+
+type SpecTransactionPluginPortalSurface<
+  V extends Value,
+  D,
+  S = D,
+> = KnownTransactionPluginPortal<
+  StripTxOnlyGroups<InstalledPluginTransaction<D, S>>
+> &
+  SpecTransactionPluginPortal<V, S> &
+  (InstalledPluginTransaction<D, S> extends infer TGroups
+    ? 'plugin' extends ExactInstalledTransactionNames<D>
+      ? 'plugin' extends keyof TGroups
+        ? StripTxOnly<TGroups['plugin']>
         : {}
       : {}
     : {});
@@ -2715,7 +2746,7 @@ type PluginEditorTransactionBuilder<
     >,
     'plugin'
   > &
-    Readonly<{ plugin: TransactionPluginPortalSurface<V, D, S> }>,
+    Readonly<{ plugin: SpecTransactionPluginPortalSurface<V, D, S> }>,
   D,
   S
 >;
@@ -3193,6 +3224,17 @@ export type PluginTransaction<
         InstalledRuntimePluginDefinitions<P>,
         InstalledPluginDefinition<P>
       >;
+
+/**
+ * Plugin groups exposed on a correction transaction (both `read` and `update`
+ * groups, matching `getCorrectionUpdateView`).
+ */
+export type PluginCorrectionGroups<
+  P extends AnyBasePluginDefinition = BasePluginDefinition,
+> = InstalledPluginTransaction<
+  InstalledRuntimePluginDefinitions<P>,
+  InstalledPluginDefinition<P>
+>;
 
 /** Installed state capabilities visible while a plugin constructs a read group. */
 type PluginReadStateForInstalledDefinitions<D> = PluginEditorStateView<

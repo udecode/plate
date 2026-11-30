@@ -1,5 +1,6 @@
 import type {
   Element,
+  EditorStateViewProvider,
   EditorUpdateTransactionOf,
   NodeEntry,
   TextTarget,
@@ -81,6 +82,16 @@ type InputRuleTransaction<TEditor> = TEditor extends Editor
   ? EditorUpdateTransactionOf<TEditor>
   : never;
 
+type StateViewOf<TEditor> =
+  TEditor extends EditorStateViewProvider<() => infer TState> ? TState : never;
+
+type TransformInputRuleTransaction<TEditor> =
+  StateViewOf<TEditor> extends {
+    transaction: (fn: (transaction: infer TSpecTransaction) => void) => unknown;
+  }
+    ? TSpecTransaction
+    : InputRuleTransaction<TEditor>;
+
 type BivariantCallback<TArgs extends unknown[], TResult> = {
   bivarianceHack: (...args: TArgs) => TResult;
 }['bivarianceHack'];
@@ -98,7 +109,7 @@ export type SelectionInputRuleContext<TEditor = Editor> = {
 
 export type TransformInputRuleContext<TEditor = Editor> = {
   decline: () => InputRuleDecline;
-  tx: InputRuleTransaction<TEditor>;
+  tx: TransformInputRuleTransaction<TEditor>;
 };
 
 export type InsertBreakInputRuleReadContext<TEditor = Editor> =
