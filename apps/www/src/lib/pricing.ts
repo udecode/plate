@@ -106,7 +106,8 @@ export const PRICING_TIERS: readonly PricingTier[] = [
       },
       {
         availability: 'available',
-        label: 'Public coding-agent skill (npx skills add https://platejs.org)',
+        label:
+          'Public coding-agent skill (npx skills add https://platejs.org --skill plate)',
       },
       {
         availability: 'available',

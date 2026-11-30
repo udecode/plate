@@ -429,8 +429,16 @@ export function PricingPageClient() {
                 <tr className="border-b bg-muted/40">
                   <th className="px-4 py-3 font-medium">Capability</th>
                   <th className="px-4 py-3 font-medium">Free</th>
-                  <th className="px-4 py-3 font-medium">Pro ($149/mo)</th>
-                  <th className="px-4 py-3 font-medium">Business ($499/mo)</th>
+                  <th className="px-4 py-3 font-medium">
+                    {billingInterval === 'year'
+                      ? 'Pro ($1,490/yr)'
+                      : 'Pro ($149/mo)'}
+                  </th>
+                  <th className="px-4 py-3 font-medium">
+                    {billingInterval === 'year'
+                      ? 'Business ($4,990/yr)'
+                      : 'Business ($499/mo)'}
+                  </th>
                   <th className="px-4 py-3 font-medium">Enterprise</th>
                 </tr>
               </thead>
