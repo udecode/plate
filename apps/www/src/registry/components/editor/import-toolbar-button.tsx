@@ -151,23 +151,19 @@ export function ImportToolbarButton({
     };
   }, []);
 
-  const createImportedEditor = (
-    initialValue: EditorDocumentValue,
-    clearInitialComments = false
-  ) => {
+  const createImportedEditor = (initialValue: EditorDocumentValue) => {
     const latest = latestRef.current;
 
     return createEditor({
       initialValue,
-      plugins:
-        clearInitialComments && latest.editor.plugin(CommentsPlugin).installed
-          ? [
-              ...latest.plugins,
-              BaseCommentsPlugin.configure({
-                initialState: { initialComments: null },
-              }),
-            ]
-          : latest.plugins,
+      plugins: latest.editor.plugin(CommentsPlugin).installed
+        ? [
+            ...latest.plugins,
+            BaseCommentsPlugin.configure({
+              initialState: { initialComments: null },
+            }),
+          ]
+        : latest.plugins,
       userId: latest.model.userId,
     });
   };
@@ -373,7 +369,7 @@ export function ImportToolbarButton({
             let commentsInstalled = false;
 
             try {
-              importedEditor = createImportedEditor(result.document, true);
+              importedEditor = createImportedEditor(result.document);
               commentsInstalled =
                 importedEditor.plugin(CommentsPlugin).installed;
 

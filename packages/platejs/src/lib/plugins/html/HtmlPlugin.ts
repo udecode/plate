@@ -349,8 +349,11 @@ const decodeMaterializedHtmlWithEditor = (
     lossPolicy
   );
   const sourceDiagnostics = parserDiagnostics.map((diagnostic) =>
-    diagnostic.code === 'html-unsafe-content' &&
-    isRejectedRemoval(diagnostic, lossPolicy)
+    (diagnostic.code === 'html-unsafe-content' &&
+      isRejectedRemoval(diagnostic, lossPolicy)) ||
+    (diagnostic.code === 'html-unsupported-content' &&
+      diagnostic.kind === 'element' &&
+      lossPolicy === 'reject')
       ? Object.freeze({ ...diagnostic, severity: 'error' as const })
       : diagnostic
   );

@@ -39,6 +39,7 @@ import {
   createMarkdownSourceLocation,
   MarkdownDiagnostics,
   ReportedMarkdownFailureError,
+  resolveMarkdownLossPolicy,
   resolveMarkdownParseLimits,
 } from './markdownDiagnostics';
 import { groupMarkdownInlineRuns } from './markdownDocument';
@@ -616,6 +617,8 @@ export const parseMarkdownDocumentWithRuntime = (
   source: string,
   options: MarkdownParsePolicy = {}
 ): MarkdownDocumentParseResult => {
+  resolveMarkdownLossPolicy(options.lossPolicy);
+  markdownParseLimits(options);
   const diagnostics = new MarkdownDiagnostics();
   const frontmatter = readMarkdownFrontmatter(source);
   const text = frontmatter
@@ -686,6 +689,8 @@ export const parseMarkdownSliceWithRuntime = (
   source: string,
   options: MarkdownParsePolicy = {}
 ): MarkdownSliceParseResult => {
+  resolveMarkdownLossPolicy(options.lossPolicy);
+  markdownParseLimits(options);
   const diagnostics = new MarkdownDiagnostics();
   const parsed = runParsedNodes(runtime, source, options, diagnostics);
 
@@ -982,6 +987,7 @@ export const parseMarkdownPlaceholdersWithRuntime = (
     ...(options.lossPolicy ? { lossPolicy: options.lossPolicy } : {}),
   };
 
+  resolveMarkdownLossPolicy(parseOptions.lossPolicy);
   markdownParseLimits(parseOptions);
 
   const diagnostics = new MarkdownDiagnostics();
@@ -1199,6 +1205,8 @@ export const parseMarkdownInlineWithRuntime = (
   source: string,
   options: MarkdownParsePolicy = {}
 ): MarkdownSliceParseResult => {
+  resolveMarkdownLossPolicy(options.lossPolicy);
+  markdownParseLimits(options);
   const diagnostics = new MarkdownDiagnostics();
   const trimmed = source.trim();
 

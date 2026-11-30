@@ -377,6 +377,11 @@ const unsafeDiagnostic = (
     source: sourceLocation(source, node),
   });
 
+const XML_NAME_START =
+  ':A-Z_a-z\\u00C0-\\u00D6\\u00D8-\\u00F6\\u00F8-\\u02FF\\u0370-\\u037D\\u037F-\\u1FFF\\u200C-\\u200D\\u2070-\\u218F\\u2C00-\\u2FEF\\u3001-\\uD7FF\\uF900-\\uFDCF\\uFDF0-\\uFFFD';
+const XML_NAME_CHAR = `${XML_NAME_START}\\-.0-9\\u00B7\\u0300-\\u036F\\u203F-\\u2040`;
+const VALID_DOM_NAME = new RegExp(`^[${XML_NAME_START}][${XML_NAME_CHAR}]*$`);
+
 // Rebuilds each child list once, so hostile input with many removals stays
 // linear.
 const applySafetyPolicy = (
@@ -414,6 +419,27 @@ const applySafetyPolicy = (
 
     if (removal) {
       removals.push(unsafeDiagnostic(source, node, removal));
+      continue;
+    }
+    if (!VALID_DOM_NAME.test(node.tagName)) {
+      applySafetyPolicy(source, node, removals, place);
+      removals.push(
+        Object.freeze({
+          action: 'unwrapped' as const,
+          code: 'html-unsupported-content' as const,
+          impact: 'lossy' as const,
+          kind: 'element' as const,
+          message: `HTML element <${tag}> is not supported by the installed plugins.`,
+          owner: 'core:html',
+          phase: 'parse' as const,
+          severity: 'warning' as const,
+          source: sourceLocation(source, node),
+        })
+      );
+      for (const child of getChildNodes(node)) {
+        child.parentNode = parent;
+        kept.push(child);
+      }
       continue;
     }
     const attributes = node.attrs;
@@ -630,10 +656,22 @@ const materializeNode = (
     return ownerDocument.createTextNode(node.value);
   }
   if (!defaultTreeAdapter.isElementNode(node)) return null;
-  const element = ownerDocument.createElement(node.tagName);
+  if (!VALID_DOM_NAME.test(node.tagName)) return null;
+  let element: HTMLElement;
+
+  try {
+    element = ownerDocument.createElement(node.tagName);
+  } catch {
+    return null;
+  }
 
   node.attrs.forEach(({ name, value }) => {
-    element.setAttribute(name, value);
+    if (!VALID_DOM_NAME.test(name)) return;
+    try {
+      element.setAttribute(name, value);
+    } catch {
+      // Skip attribute names rejected by the host DOM engine.
+    }
   });
   const target =
     node.tagName === 'template' && 'content' in element
