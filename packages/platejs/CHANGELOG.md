@@ -1,5 +1,97 @@
 # platejs
 
+## 54.0.0-beta.10
+
+### Patch Changes
+
+- [`4a3b13e`](https://github.com/udecode/plate/commit/4a3b13ebeca9d92dc78b85041c6e2d4309a4feb8) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Redesign `BaseCalloutPlugin` as a multi-block container (`blockContent`, `min: 1`) with `wrap`, `unwrap`, `toggle`, and `upsert` transforms, direct-child Enter/Backspace container rules, neutral optional `variant`/`icon`/`backgroundColor` properties (removing the hardcoded `'💡'` schema default and making DOCX callout `icon` optional), prioritized GitHub Flavored Markdown Alerts (`> [!NOTE]` .. `> [!CAUTION]`) with `<callout>` MDX fallback, and v53-to-v54 flat callout migration (apps persisting named v54 documents with flat callouts should bump their schema version and wrap flat callout children into a paragraph).
+  - Add `BaseDetailsPlugin.api.reveal(target)` to open closed ancestor Details in the calling view for a `Location` or `NodeKey`, following named-root owners and working in read-only views.
+  - Keep display math (`$$`) containing disallowed HTML-like tags lossless across Markdown round-trips while remaining safe for plain CommonMark readers.
+
+- [`1d84696`](https://github.com/udecode/plate/commit/1d84696e74caf9992f918f49d90e2b85b02b1bed) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Add a detached `exportDocx(document, { plugins, projection, ... })` overload for server and worker DOCX export without creating an editor, and type `DocxEncodeContext['readPlugin']` as nullable with `key(node?)` support
+  - Add `plainText` format mappings for `BaseMediaEmbedPlugin`, `BaseDatePlugin`, `BaseFootnotePlugin`, and `BaseFootnoteDefinitionPlugin`
+
+- [`e0c75b6`](https://github.com/udecode/plate/commit/e0c75b652e2bbed6a2f9fa55fb25bcf43631ca4a) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Place the caret after the inserted inline equation when completing `$...$` via `MathRules.markdown({ variant: '$' })` so typing continues in the surrounding paragraph
+  - Contribute `inputRuleVeto` from `BaseEquationPlugin` and `BaseInlineEquationPlugin` so input rules do not fire inside equation voids
+
+- [`63d41c6`](https://github.com/udecode/plate/commit/63d41c633232106f497fd7238d31706e2540cb97) by [@zbeyens](https://github.com/zbeyens) – Close an active combobox when focus moves to another editor inside a ShadowRoot.
+
+- [`7feb3d3`](https://github.com/udecode/plate/commit/7feb3d3c7786ae3348dea9d9fa0b1ce95af338b0) by [@zbeyens](https://github.com/zbeyens) – Emit the HTML5 `datetime` attribute on canonical `BaseDatePlugin` `<time>` elements, decode pasted Google Docs date smart chips (`span[data-rich-links]`), and validate canonical calendar days in UTC during Markdown and HTML serialization so output does not vary by host timezone.
+
+- [`e307b85`](https://github.com/udecode/plate/commit/e307b85e055c5a8e267553951be5c630c9ce5d36) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Fix `exportDocx` live `review` TOC bookmark recovery, `codeBlock` inside blockquote styling, continuous list numbering after a `startOverride`, per-root list diagnostics, and story-level `quote-structure` diagnostics inside table cells and footnote definitions.
+
+- [`91be3d4`](https://github.com/udecode/plate/commit/91be3d4d8c3f5defee24353a5e88f9df3c5cf378) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Remove unused `KeyboardHandler` export from `platejs/react`, export `NodeChangeContext` and `TextChangeContext`, narrow `DOMHandler` default event type to `React.SyntheticEvent` and `domBeforeInput` to `InputEvent`
+  - Skip node and text change walks when no `on.nodeChange`, `on.textChange`, `onNodeChange`, or `onTextChange` listener is registered
+  - Scope `AffinityPlugin` boundary reads and selection updates to named content roots
+
+- [`4b1bfd7`](https://github.com/udecode/plate/commit/4b1bfd7d8ebd5dff1d32caadcf2b41de2dc659db) by [@zbeyens](https://github.com/zbeyens) – Fix inline-void projection, stale same-transaction fixes, write-permission checks, and async teardown in `platejs/lint`, and add session `dismiss`, `range`, flattened overlap paint, labeled `LintFix`, and array `at()`.
+
+  **Migration:**
+
+  - Read `lint.api.at()` as `readonly LintFinding[]` instead of `LintFinding | null`.
+  - Read `fix.text` (and optional `fix.label`) from each `LintFix` entry in `finding.fixes`.
+  - Replace `[data-lint-id]` queries with `lint.api.range(finding.id)`.
+
+- [`4105671`](https://github.com/udecode/plate/commit/4105671b08400e4d9b1016300cea84ec521bd7f9) by [@zbeyens](https://github.com/zbeyens) – Unify `platejs/media` embed URL parsing into `parseMediaEmbedUrl` (preserving Vimeo `?h=` hashes and path-ID YouTube precedence), add `ImageRules.autoImage({ variant: 'paste' })`, remove 18 dead/internal exports and `disableEmbedInsert`, widen `AlignedMediaInsertInput['textAlign']` for logical RTL alignment, and derive default `BaseFilePlugin` filenames from URL pathnames.
+
+- [`c591cd0`](https://github.com/udecode/plate/commit/c591cd0613a1f001ec0b934b4556ea5f779a551a) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Preflight `BaseMediaPlugin.api.insertUrl` with `editor.can` before opening the URL prompt, and update `ParagraphPlugin`'s toggle shortcut to `mod+alt+digit0`.
+  - Rename `StructuralRuleContext.read` (`StructuralRuleRead`) to `StructuralRuleContext.state` (`StructuralRuleState`) so structural rules keep access to their plugin's own root-scoped `read` methods.
+  - Limit void `on.keyDown` cancellation to `event.preventDefault()`, ignore pre-cancelled events, preserve `return false` across `onKeyDown` props, and keep `event.stopPropagation()` stopping later handlers on non-keydown events such as `onPaste`.
+  - Scope `BaseLockPlugin` authorization nonces to the active update so refused lock or unlock updates do not leak nonces, and notify `editor.can` subscribers when `BaseFieldPlugin` changes `fillRole`.
+
+- [`3dd2aca`](https://github.com/udecode/plate/commit/3dd2aca24c8ed6b341f9ac265f906e0999c957e4) by [@zbeyens](https://github.com/zbeyens) – Write marquee box styles after committing selection updates during block selection drags.
+
+- [`7006e5f`](https://github.com/udecode/plate/commit/7006e5fa0f48043801adc60d44591aec13417f9a) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Remove unused `inject` options (`excludePlugins`, `excludeBelowPlugins`, `maxLevel`), `inject.nodeProps` hooks (`classNames`, `transformClassName`, `transformStyle`), `getPluginNodeClass`, and duplicate node prop type aliases (`LeafStaticProps`, `NodeStaticProps`, `TextStaticProps`, `EditorNodeProps`, `EditorHTMLProps`); simplify `getInjectMatch(editor, plugin)` to return `(node) => boolean`
+  - Require explicit `inject.nodeProps.styleKey` instead of defaulting to `nodeKey`, preventing invalid inline styles on non-CSS node properties while keeping `lineHeight` styles intact
+  - Fix live and static rendering parity across `editOnly.render` element fallbacks (preserving children, declared `contentRoots`, and non-`editOnly` wrappers), `leafAttributes` and `textAttributes` (merging `className`/`style`, passing plugin context and `attributes`, activating numeric `0` marks, and gating on `readOnly`), `useViewElementAttributes` (`editOnly` gating and reserved editor host attribute rejection), and static void-tag `<EditorElement>` rendering
+
+- [`c006703`](https://github.com/udecode/plate/commit/c006703caf41807bc7e3e95bb3846430aa3b9c3b) by [@zbeyens](https://github.com/zbeyens) – Remove the `platejs/tabbable` subpath and drop the `unist-util-visit` runtime dependency.
+
+  **Migration:** Import `TabbableEntry` and `TabbablePluginState` from `platejs/tabbable/react`:
+
+  ```ts
+  import type {
+    TabbableEntry,
+    TabbablePluginState,
+  } from 'platejs/tabbable/react';
+  ```
+
+- [`1878a75`](https://github.com/udecode/plate/commit/1878a75ac11e21cf214eba95c3e407ae259153c4) by [@zbeyens](https://github.com/zbeyens) – Allow `Resizable`'s `onResizeEnd` callback to return `false` to discard the local preview width when a resize write is vetoed (for example by `BaseLockPlugin`).
+
+- [`3a58168`](https://github.com/udecode/plate/commit/3a58168863ad22e242faa305d4f8329828baf84f) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Remove unused `LineHeightDefinition` and `TextAlignDefinition` type exports
+  - Composite translucent CSS colors (`rgba()`, `hsla()`, `#RGBA`, `#RRGGBBAA`) over white and convert HSL hue angle units (`turn`, `rad`, `grad`) in DOCX export
+  - Set `data-editor-format-painter="once" | "sticky"` on mounted editable hosts while `FormatPainterPlugin` is armed and editable
+
+- [`0a9ee2d`](https://github.com/udecode/plate/commit/0a9ee2d18f087f37fd5d642071ebc683c863f7bb) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Re-export `clearSyncCache`, `DocumentChangeJson`, `SyncAccess`, `SyncStoppedReason`, `SyncConnectRequest`, `SyncPeerMatch`, and `SyncServer` across `platejs/sync*`
+  - Skip persistent `editor-sync-cache-v1` caching for editors using the unconfigured `'local'` default user ID
+  - Update `platejs/sync/cloudflare` to expose typed `SyncRoomHost<TServer>.server`, `alarm()`, and `SyncRoomOptions`
+
+- [`abfc9a4`](https://github.com/udecode/plate/commit/abfc9a41572dc4dd5e46ed7014c1c51df12e9dbe) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Run `TabbablePlugin` as an exact-view fallback after plugin shortcuts, open comboboxes, nested editors, and void controls, with Shadow DOM and iframe support.
+
+- [`951e6b1`](https://github.com/udecode/plate/commit/951e6b1bffba2ddee0d72d2fcd9e4e8b6af6d367) by [@zbeyens](https://github.com/zbeyens) – Skip default empty source paragraphs and keep the named root when merging table cells, insert body cells before the first body row below a header row, and preserve cell `NodeKey` identity when removing a `rowSpan` anchor row.
+
+- [`7a7d861`](https://github.com/udecode/plate/commit/7a7d861bb697371de31754085feb455663c0b290) by [@zbeyens](https://github.com/zbeyens) – Skip struck-deleted headings, struck-deleted heading text, inline void text, and whitespace-only headings in `readTocHeadings` and `BaseTocPlugin` `read.headings()`.
+
 ## 54.0.0-beta.9
 
 ### Minor Changes
