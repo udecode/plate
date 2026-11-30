@@ -71,11 +71,20 @@ export type RenderStaticHtmlOptions<
   projection?: 'accepted' | 'proposed';
   /**
    * Appearance props passed to the static editor component, such as `style`.
-   * Pass the editor as the first argument and another document as `document`.
+   * Pass the editor as the first argument and `document` or `presentation` as
+   * top-level options.
    */
-  props?: Partial<Omit<T, 'document' | 'editor'>> & {
+  props?: Partial<
+    Omit<
+      T,
+      'document' | 'editor' | 'fragment' | 'inertRemoteMedia' | 'presentation'
+    >
+  > & {
     document?: never;
     editor?: never;
+    fragment?: never;
+    inertRemoteMedia?: never;
+    presentation?: never;
   };
 };
 
@@ -99,10 +108,16 @@ export const renderStaticHtml = async <
   const document = documentOption ?? plateEditor.read.value();
   const appearance = { ...props } as Record<string, unknown>;
 
-  for (const key of ['document', 'editor'] as const) {
+  for (const key of [
+    'document',
+    'editor',
+    'fragment',
+    'inertRemoteMedia',
+    'presentation',
+  ] as const) {
     if (appearance[key] !== undefined) {
       throw new TypeError(
-        `Static HTML props cannot include "${key}". Pass the editor to render as the first argument and another document as the document option.`
+        `Static HTML props cannot include "${key}". Pass the editor as the first argument and document or presentation as top-level renderStaticHtml options.`
       );
     }
   }

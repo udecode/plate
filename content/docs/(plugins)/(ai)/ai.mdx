@@ -257,7 +257,7 @@ export async function POST(req: NextRequest) {
 Customize the copied client modules directly when changing prompts, transports, or approval rules:
 
 - `use-chat.ts` serializes the visible selection on the client, starts `AIPlugin.api.start(...)`, drives AI SDK v7 `useChat`, and commits text deltas, framed table cells (`data-table`), and comments (`data-comment`).
-- `ai-menu.tsx` owns `AIMenu`, `AIChatEditor` (rendered through `EditorStatic` with `InertRemoteMediaPlugin`), and `AILoadingBar`.
+- `ai-menu.tsx` owns `AIMenu`, `AIChatEditor` (rendered through the host editor via `<EditorStatic fragment={draftNodes} presentation={...} inertRemoteMedia />`), and `AILoadingBar`.
 - `webmcp.ts` exposes `createMemoryModelContext` and `useWebMCPTools`. By default, `useWebMCPTools` and `<AgentChat />` register only on a private in-memory context consumed through `@ai-sdk/mcp`'s `Experimental_WebMCPTransport`; pass `browser: { allow }` (or `browserWebMCP={{ allow }}` on `<AgentChat />`) to opt into external browser `modelContext` registration with an explicit permission policy.
 
 <ComponentSource name="use-chat" />
@@ -643,7 +643,7 @@ export const handler = withMcpAuth(baseHandler, verifyAuthToken);
 
 `AIPlugin` manages inline draft streaming and landing:
 
-- **Detached mode (`mode: 'detached'`):** Used for `generate` prompts and for `edit` when `AuthoredPlugin` is not installed. `push(delta)` and `set(markdown)` feed the editor's Markdown stream and publish `draftNodes`. `AIChatEditor` renders those nodes in a static preview with `InertRemoteMediaPlugin`, leaving the document and undo history unchanged. Call `apply({ mode: 'replace' | 'insert-below' })` to commit the draft in one history batch, or `discard()` / `hide()` to drop it.
+- **Detached mode (`mode: 'detached'`):** Used for `generate` prompts and for `edit` when `AuthoredPlugin` is not installed. `push(delta)` and `set(markdown)` feed the editor's Markdown stream and publish `draftNodes`. `AIChatEditor` renders those nodes directly through the host editor using `<EditorStatic fragment={draftNodes} presentation={...} inertRemoteMedia />`, leaving the document and undo history unchanged and falling back to plain elements for custom plugins without a static peer. Call `apply({ mode: 'replace' | 'insert-below' })` to commit the draft in one history batch, or `discard()` / `hide()` to drop it.
 - **Suggestion mode (`mode: 'suggestion'`):** Used for `edit` and multi-cell `table` requests when `AuthoredPlugin` is installed. `finish()` or `stop()` lands a single minimal-diff suggestion (`changeId`) through a confined `propose-only` view under `authorId`. Call `accept()` or `reject()` to decide that suggestion.
 - **Locked blocks and remote media:** Pass `lockedBlocks` from `serializeAIEditContext(editor, { filter })` so `<Locked ref="lN" />` placeholders resolve at the Markdown AST stage with `parsePlaceholders` and refuse tampered outputs. Remote media URLs in streamed output are stripped by default unless `allowRemoteMediaUrl` returns `true`.
 - **Copilot suppression:** While `AIPlugin` is installed with `open === true` or `status` equal to `'streaming'` or `'reviewing'`, `CopilotPlugin` suppresses ghost-text triggers.
@@ -731,6 +731,23 @@ Headless exports from `platejs/ai` for client-side selection serialization aroun
 - `serializeAISelectionMarkdown(editor, { filter, includeSelectionMarkers? })`: Serializes the visible selection without mutating the editor.
 
 ## Customization
+
+### Custom static components in AI draft previews
+
+`AIChatEditor` renders `draftNodes` through the host editor with `BaseEditorKit` as its default `presentation`, so app-defined schema elements render plainly without crashing. When your application registers custom static components (for example in `EditorStaticKit`), pass that kit to `createAIKit({ presentation })` at module scope:
+
+```tsx
+import { createAIKit } from '@/components/editor/ai';
+import { EditorKit as PlateEditorKit } from '@/components/editor/plugins';
+import { EditorStaticKit } from '@/components/editor/plugins-static';
+
+export const EditorKit = [
+  ...PlateEditorKit,
+  ...createAIKit({ presentation: EditorStaticKit }),
+];
+```
+
+Custom static media components should check `isInertRemoteMedia(props.editor, url, props.attributes)` from `inert-remote-media.tsx` so remote URLs stay inert while a draft streams.
 
 ### Adding inline menu commands
 

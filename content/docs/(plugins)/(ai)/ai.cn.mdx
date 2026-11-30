@@ -257,7 +257,7 @@ export async function POST(req: NextRequest) {
 需要自定义提示词、传输层或审批策略时，直接修改复制到项目中的客户端文件：
 
 - `use-chat.ts`：在客户端序列化可见选区，调用 `AIPlugin.api.start(...)`，驱动 AI SDK v7 `useChat`，并将文本增量、表格单元格帧（`data-table`）和评论（`data-comment`）写入编辑器。
-- `ai-menu.tsx`：提供 `AIMenu`、`AIChatEditor`（通过带 `InertRemoteMediaPlugin` 的 `EditorStatic` 渲染）和 `AILoadingBar`。
+- `ai-menu.tsx`：提供 `AIMenu`、`AIChatEditor`（通过宿主编辑器配合 `<EditorStatic fragment={draftNodes} presentation={...} inertRemoteMedia />` 渲染）和 `AILoadingBar`。
 - `webmcp.ts`：提供 `createMemoryModelContext` 和 `useWebMCPTools`。默认情况下，`useWebMCPTools` 和 `<AgentChat />` 仅注册到私有内存上下文，通过 `@ai-sdk/mcp` 的 `Experimental_WebMCPTransport` 供应用内 Agent 调用；如需向外部浏览器 Agent 开放，请显式传入 `browser: { allow }`（或在 `<AgentChat />` 上传入 `browserWebMCP={{ allow }}`）以指定独立的权限策略。
 
 <ComponentSource name="use-chat" />
@@ -643,7 +643,7 @@ export const handler = withMcpAuth(baseHandler, verifyAuthToken);
 
 `AIPlugin` 负责管理内联草稿的流式解析与落地：
 
-- **独立草稿模式（`mode: 'detached'`）：** 用于 `generate` 请求，以及未安装 `AuthoredPlugin` 时的 `edit` 请求。`push(delta)` 和 `set(markdown)` 驱动编辑器的 Markdown 流并更新 `draftNodes`。`AIChatEditor` 在带有 `InertRemoteMediaPlugin` 的静态预览中渲染这些节点，不修改文档和撤销历史。调用 `apply({ mode: 'replace' | 'insert-below' })` 可在单个历史批次中提交草稿，调用 `discard()` 或 `hide()` 可丢弃草稿。
+- **独立草稿模式（`mode: 'detached'`）：** 用于 `generate` 请求，以及未安装 `AuthoredPlugin` 时的 `edit` 请求。`push(delta)` 和 `set(markdown)` 驱动编辑器的 Markdown 流并更新 `draftNodes`。`AIChatEditor` 通过宿主编辑器配合 `<EditorStatic fragment={draftNodes} presentation={...} inertRemoteMedia />` 直接渲染这些节点，不修改文档和撤销历史，缺少静态对等组件的自定义元素会自动以纯元素回退渲染。调用 `apply({ mode: 'replace' | 'insert-below' })` 可在单个历史批次中提交草稿，调用 `discard()` 或 `hide()` 可丢弃草稿。
 - **建议模式（`mode: 'suggestion'`）：** 在安装了 `AuthoredPlugin` 时用于 `edit` 和多单元格 `table` 请求。`finish()` 或 `stop()` 会通过受限的 `propose-only` 视图以 `authorId` 落地单条最小差异建议（`changeId`）。调用 `accept()` 或 `reject()` 可裁决该建议。
 - **锁定区块与远程媒体：** 传入来自 `serializeAIEditContext(editor, { filter })` 的 `lockedBlocks`，即可在 Markdown AST 阶段用 `parsePlaceholders` 解析 `<Locked ref="lN" />` 占位符，并拒绝篡改占位符的输出。流式输出中的远程媒体 URL 默认会被剔除，除非 `allowRemoteMediaUrl` 返回 `true`。
 - **Copilot 抑制：** 当已安装的 `AIPlugin` 处于 `open === true`，或 `status` 为 `'streaming'` / `'reviewing'` 时，`CopilotPlugin` 会暂停幽灵文本触发。
@@ -731,6 +731,23 @@ export const handler = withMcpAuth(baseHandler, verifyAuthToken);
 - `serializeAISelectionMarkdown(editor, { filter, includeSelectionMarkers? })`：在不修改编辑器的情况下将可见选区序列化为 Markdown。
 
 ## 自定义
+
+### 在 AI 草稿预览中使用自定义静态组件
+
+`AIChatEditor` 默认以 `BaseEditorKit` 作为 `presentation` 通过宿主编辑器渲染 `draftNodes`，应用自定义 schema 元素即使未配置静态组件也能以纯元素回退渲染而不会报错。如果应用为自定义元素提供了静态组件（例如 `EditorStaticKit`），在模块顶层将其传入 `createAIKit({ presentation })` 即可：
+
+```tsx
+import { createAIKit } from '@/components/editor/ai';
+import { EditorKit as PlateEditorKit } from '@/components/editor/plugins';
+import { EditorStaticKit } from '@/components/editor/plugins-static';
+
+export const EditorKit = [
+  ...PlateEditorKit,
+  ...createAIKit({ presentation: EditorStaticKit }),
+];
+```
+
+自定义静态媒体组件应调用 `inert-remote-media.tsx` 导出的 `isInertRemoteMedia(props.editor, url, props.attributes)`，以确保草稿流式预览期间远程 URL 保持惰性不发起请求。
 
 ### 添加自定义内联菜单命令
 

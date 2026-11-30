@@ -1,0 +1,14 @@
+---
+id: 2026-11-30-ai-menu-preview-presentation
+date: 2026-11-30
+status: draft
+kind: fix
+summary: 'Render inline AI draft previews through the host editor with static presentation'
+change: { 'type': 'source', 'date': '2026-11-30', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2026-11-30-ai-render-inline-draft-previews-182cfee4","kind":"fix","migrationNotes":[]} -->
+
+- **`ai`**, **`ai-menu`**, **`inert-remote-media`**: Render inline AI draft previews directly through the host editor using `EditorStatic` `fragment`, `presentation`, and `inertRemoteMedia` so custom schema elements never throw, and export `createAIKit({ presentation })` for custom static component kits.

@@ -1,0 +1,61 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-11-30-ai-menu-preview-presentation",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-11-30-ai-menu-preview-presentation.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-11-30",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Render inline AI draft previews through the host editor with static presentation",
+  "targets": [
+    {
+      "name": "ai",
+      "files": ["apps/www/src/registry/components/editor/ai.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "ai-menu",
+      "files": ["apps/www/src/registry/components/editor/ai-menu.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "inert-remote-media",
+      "files": [
+        "apps/www/src/registry/components/editor/inert-remote-media.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-components.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-11-30-ai-render-inline-draft-previews-182cfee4",
+      "kind": "fix",
+      "summary": "Render inline AI draft previews directly through the host editor using `EditorStatic` `fragment`, `presentation`, and `inertRemoteMedia` so custom schema elements never throw, and export `createAIKit({ presentation })` for custom static component kits.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["ai", "ai-menu", "inert-remote-media"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-11-30",
+          "entry": "2026-11-30-ai-menu-preview-presentation",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

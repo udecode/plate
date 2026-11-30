@@ -175,21 +175,41 @@ export default async function MyStaticPage() {
 
 </Steps>
 
-## Render a document
+## Render a document or fragment
 
 Pass `document` to render a document through the editor's plugins without
 editing the editor: no transaction, history or selection change. One configured
-editor can render a streamed preview or a stored revision this way:
+editor can render a stored revision or preview this way:
 
 ```tsx
 <EditorStatic editor={editor} document={{ children: blocks }} />
 ```
 
-The document must be valid for the editor's schema. The editor validates a
-document from `editor.read.value()` once and any other document object on every
-render, because that object can change between renders.
-`EditorPreview` takes the same `document`, and copying from it copies the
-rendered document.
+Pass `fragment` instead of `document` to render a block array (such as a
+streamed AI draft) validated against the editor's element, property, and mark
+schema without enforcing root-prefix rules. Passing both `document` and
+`fragment` throws a `TypeError`.
+
+When `editor` is a live interactive editor, pass your app's static plugin kit
+as `presentation` so `<EditorStatic>` draws with static components while the
+live editor keeps the document, schema, and plugin settings. Pass
+`inertRemoteMedia` when rendering untrusted drafts so static media components
+checking `isInertRemoteMedia` keep remote URLs inert:
+
+```tsx
+<EditorStatic
+  editor={editor}
+  fragment={draftNodes}
+  presentation={BaseEditorKit}
+  inertRemoteMedia
+/>
+```
+
+`EditorPreview` accepts the same `document`, `fragment`, `presentation`, and
+`inertRemoteMedia` props, and copying from it copies the rendered content.
+Pass a stable `presentation` array, because each new array compiles again.
+The editor validates a document from `editor.read.value()` once and any other
+document or fragment object on first projection per object reference.
 
 Each render reads the decorations of every top-level block, so rendering again
 is also how decorations that depend on other state refresh. A component that
@@ -359,8 +379,9 @@ async function getDocumentAsHtml(value: any[]) {
 ```
 
 `props` takes appearance props for the root element, such as `className` or
-`style`. It throws a `TypeError` for `editor` or `document`. Pass the editor as
-the first argument and another document as the `document` option.
+`style`. It throws a `TypeError` for `editor`, `document`, `fragment`,
+`inertRemoteMedia`, or `presentation`. Pass the editor as the first argument
+and `document` or `presentation` as top-level options.
 
 ### Export a live editor
 
@@ -412,21 +433,44 @@ For more details, see the [HTML Serialization guide](/docs/html).
 
 ```ts
 import type React from 'react';
-import type { Editor, EditorDocumentValue } from 'platejs';
+import type {
+  BasePluginInput,
+  Editor,
+  EditorDocumentValue,
+  Value,
+} from 'platejs';
 
 interface EditorStaticProps<E = Editor>
   extends React.HTMLAttributes<HTMLDivElement> {
   /**
    * A document to render instead of the editor's own. The editor supplies
-   * the plugins and is not edited.
+   * the plugins and is not edited. Mutually exclusive with `fragment`.
    */
   document?: EditorDocumentValue;
 
   /**
-   * The Plate editor instance, created via `createEditor`.
-   * Must include component-bound plugins relevant to the rendered content.
+   * The Plate editor instance, created via `createEditor` or `useCreateEditor`.
    */
   editor: E;
+
+  /**
+   * A block fragment to render instead of the editor's document, validated via
+   * `assertFragment` without enforcing root-prefix rules. Mutually exclusive
+   * with `document`.
+   */
+  fragment?: Value;
+
+  /**
+   * Stamps `data-editor-inert-media` onto rendered element attributes so static
+   * media renderers keep remote URLs inert.
+   */
+  inertRemoteMedia?: boolean;
+
+  /**
+   * Static plugins that draw the render when `editor` is a live editor.
+   * Unmatched editing components render plainly. Pass a stable array.
+   */
+  presentation?: readonly BasePluginInput[];
 
   /** Inline CSS styles for the root `div` element. */
   style?: React.CSSProperties;
@@ -435,8 +479,11 @@ interface EditorStaticProps<E = Editor>
 }
 ```
 
-- **`document`**: A document rendered through the editor's plugins instead of the editor's own value; see [Render a document](#render-a-document).
-- **`editor`**: An editor created with `createEditor` or `useCreateEditor`, including component-bound plugins required by the value.
+- **`document`**: A document rendered through the editor's plugins instead of the editor's own value; see [Render a document or fragment](#render-a-document-or-fragment).
+- **`editor`**: An editor created with `createEditor` or `useCreateEditor`, supplying the document, schema, and plugin settings.
+- **`fragment`**: A block array validated via `assertFragment` without enforcing root-prefix rules; mutually exclusive with `document`.
+- **`inertRemoteMedia`**: Marks rendered main and child-root element attributes with `data-editor-inert-media` for inert static media previews.
+- **`presentation`**: Static plugin array supplying element, mark, and function wrapper drawings while the live editor keeps the document, schema, and plugin settings.
 
 ### `renderStaticHtml(editor, options?)`
 
@@ -448,7 +495,7 @@ Renders one document snapshot to an HTML string and returns `{ data, diagnostics
 | `document` | `EditorDocumentValue` | Document snapshot to render. Defaults to `editor.read.value()`. |
 | `presentation` | `readonly BasePluginInput[]` | Static plugins supplying element, mark, and wrapper drawings while the live editor keeps the document and plugin settings. |
 | `projection` | `'accepted' \| 'proposed'` | Required when pending authored changes exist; `'accepted'` drops pending changes and `'proposed'` applies them as plain content. |
-| `props` | `Partial<Omit<T, 'document' \| 'editor'>>` | Appearance props forwarded to `component` (`editor` and `document` throw a `TypeError`). |
+| `props` | `Partial<Omit<T, 'document' \| 'editor' \| 'fragment' \| 'inertRemoteMedia' \| 'presentation'>>` | Appearance props forwarded to `component` (`editor`, `document`, `fragment`, `inertRemoteMedia`, and `presentation` throw a `TypeError`). |
 
 `diagnostics` contains `authored-lossy-projection` warnings (when projecting pending changes) and `missing-static-presentation` warnings naming any `plugin` omitted from `presentation`.
 

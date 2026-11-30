@@ -1,12 +1,23 @@
 import {
+  MAIN_ROOT_KEY,
   projectEditorView,
   type EditorDocumentValue,
+  type Value,
   readAuthoredView,
   readNamedRootChildren,
 } from '../../facade';
-import type { Editor } from '../../lib';
-import { inheritStaticPendingMedia } from './staticPendingMedia.internal';
-import { inheritStaticPresentation } from './staticPresentation';
+import type { BasePluginInput, Editor } from '../../lib';
+import {
+  inheritStaticInertRemoteMedia,
+  inheritStaticPendingMedia,
+  markStaticInertRemoteMedia,
+} from './staticPendingMedia.internal';
+import {
+  type StaticPresentationPeers,
+  bindStaticPresentationPeers,
+  compileStaticPresentationPeers,
+  inheritStaticPresentation,
+} from './staticPresentation';
 
 type RootReader = Readonly<{
   authored: unknown;
@@ -14,13 +25,123 @@ type RootReader = Readonly<{
   view: Editor;
 }>;
 
-const views = new WeakMap<object, WeakMap<EditorDocumentValue, Editor>>();
-const lastProjected = new WeakMap<
+type StaticProjectionEntry = Readonly<{
+  input: EditorDocumentValue;
+  projected: EditorDocumentValue;
+}>;
+
+type StaticViewBucket = Readonly<{
+  byDocument: WeakMap<EditorDocumentValue, Editor>;
+  byFirstBlock: WeakMap<object, StaticProjectionEntry[]>;
+  byFragment: WeakMap<Value, Editor>;
+  byRoot: Map<string, Editor>;
+}>;
+
+export type StaticDocumentViewOptions = Readonly<{
+  document?: EditorDocumentValue;
+  fragment?: Value;
+  inertRemoteMedia?: boolean;
+  presentation?: readonly BasePluginInput[];
+}>;
+
+const MAX_RECENT_PER_FIRST_BLOCK = 4;
+const NO_PEERS = {};
+
+const viewBuckets = new WeakMap<
   object,
-  Readonly<{ input: EditorDocumentValue; projected: EditorDocumentValue }>
+  WeakMap<object, { false?: StaticViewBucket; true?: StaticViewBucket }>
 >();
 const rootReaders = new WeakMap<Editor, Map<string, RootReader>>();
 const rootViewBases = new WeakMap<Editor, Editor>();
+
+const getStaticViewBucket = (
+  editor: Editor,
+  peers: StaticPresentationPeers | undefined,
+  inert: boolean
+): StaticViewBucket => {
+  let byPeers = viewBuckets.get(editor);
+
+  if (!byPeers) {
+    byPeers = new WeakMap();
+    viewBuckets.set(editor, byPeers);
+  }
+
+  const peerKey = peers ?? NO_PEERS;
+  let byInert = byPeers.get(peerKey);
+
+  if (!byInert) {
+    byInert = {};
+    byPeers.set(peerKey, byInert);
+  }
+
+  const slot = inert ? 'true' : 'false';
+  let bucket = byInert[slot];
+
+  if (!bucket) {
+    bucket = {
+      byDocument: new WeakMap(),
+      byFirstBlock: new WeakMap(),
+      byFragment: new WeakMap(),
+      byRoot: new Map(),
+    };
+    byInert[slot] = bucket;
+  }
+
+  return bucket;
+};
+
+const prefixLen = (a: readonly unknown[], b: readonly unknown[]) => {
+  let i = 0;
+
+  while (i < a.length && i < b.length && a[i] === b[i]) i += 1;
+
+  return i;
+};
+
+const findBestPreviousProjection = (
+  bucket: StaticViewBucket,
+  document: EditorDocumentValue
+): StaticProjectionEntry | undefined => {
+  const firstBlock = document.children[0];
+
+  if (!firstBlock || typeof firstBlock !== 'object') return undefined;
+
+  const candidates = bucket.byFirstBlock.get(firstBlock);
+
+  if (!candidates || candidates.length === 0) return undefined;
+
+  let best = candidates[0];
+  let bestPrefix = prefixLen(best.input.children, document.children);
+
+  for (let index = 1; index < candidates.length; index += 1) {
+    const candidate = candidates[index];
+    const length = prefixLen(candidate.input.children, document.children);
+
+    if (length > bestPrefix) {
+      best = candidate;
+      bestPrefix = length;
+    }
+  }
+
+  return best;
+};
+
+const recordProjection = (
+  bucket: StaticViewBucket,
+  entry: StaticProjectionEntry
+): void => {
+  const firstBlock = entry.input.children[0];
+
+  if (!firstBlock || typeof firstBlock !== 'object') return;
+
+  const existing = bucket.byFirstBlock.get(firstBlock) ?? [];
+  const next = [
+    entry,
+    ...existing.filter((item) => item.input !== entry.input),
+  ].slice(0, MAX_RECENT_PER_FIRST_BLOCK);
+
+  bucket.byFirstBlock.set(firstBlock, next);
+};
 
 const collectIds = (
   nodes: readonly unknown[],
@@ -79,21 +200,12 @@ const reuseUnchangedPrefix = (
 };
 
 const withReusedStaticBlocks = (
-  editor: Editor,
+  previous: StaticProjectionEntry | undefined,
   document: EditorDocumentValue
 ): EditorDocumentValue => {
-  const previous = lastProjected.get(editor);
-
   if (!previous) return document;
 
   const usedIds = new Set<string>();
-  const prefixLen = (a: readonly unknown[], b: readonly unknown[]) => {
-    let i = 0;
-
-    while (i < a.length && i < b.length && a[i] === b[i]) i += 1;
-
-    return i;
-  };
   const mainPrefix = prefixLen(previous.input.children, document.children);
 
   collectIds(document.children.slice(mainPrefix), usedIds);
@@ -142,34 +254,114 @@ const withReusedStaticBlocks = (
   };
 };
 
+const attachStaticViewMetadata = (
+  source: Editor,
+  view: Editor,
+  peers: StaticPresentationPeers | undefined,
+  inert: boolean
+): void => {
+  if (peers !== undefined) {
+    bindStaticPresentationPeers(view, peers);
+  } else {
+    inheritStaticPresentation(source, view);
+  }
+  inheritStaticPendingMedia(source, view);
+  if (inert) {
+    markStaticInertRemoteMedia(view);
+  } else {
+    inheritStaticInertRemoteMedia(source, view);
+  }
+};
+
 /**
- * The read-only view that renders `document` through `editor`'s plugins,
- * projected once per document object; without a document, the editor itself.
+ * The read-only view that renders `document` or `fragment` through `editor`'s
+ * plugins with optional `presentation` peers and `inertRemoteMedia` mode; when
+ * none are supplied, returns `editor` unchanged.
  */
 export const getStaticDocumentView = (
   editor: Editor,
-  document: EditorDocumentValue | undefined
+  options: StaticDocumentViewOptions = {}
 ): Editor => {
-  if (!document) return editor;
+  const { document, fragment, inertRemoteMedia, presentation } = options;
 
-  let byDocument = views.get(editor);
-
-  if (!byDocument) {
-    byDocument = new WeakMap();
-    views.set(editor, byDocument);
+  if (document !== undefined && fragment !== undefined) {
+    throw new TypeError(
+      'EditorStatic cannot accept both "document" and "fragment".'
+    );
   }
 
-  let view = byDocument.get(document);
+  const peers =
+    presentation !== undefined
+      ? compileStaticPresentationPeers(presentation)
+      : undefined;
+  const inert = Boolean(inertRemoteMedia);
+
+  if (
+    document === undefined &&
+    fragment === undefined &&
+    peers === undefined &&
+    !inert
+  ) {
+    return editor;
+  }
+
+  const bucket = getStaticViewBucket(editor, peers, inert);
+
+  if (fragment !== undefined) {
+    const inputDocument: EditorDocumentValue = { children: fragment };
+    let view = bucket.byFragment.get(fragment);
+
+    if (!view) {
+      const reused = withReusedStaticBlocks(
+        findBestPreviousProjection(bucket, inputDocument),
+        inputDocument
+      );
+
+      view = projectEditorView(editor, { fragment: reused.children });
+      attachStaticViewMetadata(editor, view, peers, inert);
+      bucket.byFragment.set(fragment, view);
+    }
+    recordProjection(bucket, {
+      input: inputDocument,
+      projected: view.read.value(),
+    });
+
+    return view;
+  }
+
+  if (document !== undefined) {
+    let view = bucket.byDocument.get(document);
+
+    if (!view) {
+      view = projectEditorView(editor, {
+        document: withReusedStaticBlocks(
+          findBestPreviousProjection(bucket, document),
+          document
+        ),
+      });
+      attachStaticViewMetadata(editor, view, peers, inert);
+      bucket.byDocument.set(document, view);
+    }
+    recordProjection(bucket, {
+      input: document,
+      projected: view.read.value(),
+    });
+
+    return view;
+  }
+
+  const root = editor.read.view.root();
+  const rootKey = root ?? MAIN_ROOT_KEY;
+  let view = bucket.byRoot.get(rootKey);
 
   if (!view) {
-    view = projectEditorView(editor, {
-      document: withReusedStaticBlocks(editor, document),
-    });
-    inheritStaticPresentation(editor, view);
-    inheritStaticPendingMedia(editor, view);
-    byDocument.set(document, view);
+    view = projectEditorView(
+      editor,
+      root && root !== MAIN_ROOT_KEY ? { root } : {}
+    );
+    attachStaticViewMetadata(editor, view, peers, inert);
+    bucket.byRoot.set(rootKey, view);
   }
-  lastProjected.set(editor, { input: document, projected: view.read.value() });
 
   return view;
 };
@@ -200,6 +392,7 @@ export const getStaticRootView = (reader: Editor, root: string): Editor => {
 
   inheritStaticPresentation(base, view);
   inheritStaticPendingMedia(base, view);
+  inheritStaticInertRemoteMedia(base, view);
   byRoot.set(root, { authored, readOnly, view });
   rootViewBases.set(view, base);
 

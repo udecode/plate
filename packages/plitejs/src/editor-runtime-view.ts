@@ -221,6 +221,7 @@ const MOUNTED_PRESENTATIONS = new WeakMap<
 
 // Keyed by compiled schema: a schema change validates each document once more.
 const VALIDATED_DOCUMENTS = new WeakMap<object, WeakSet<EditorDocumentValue>>();
+const VALIDATED_FRAGMENTS = new WeakMap<object, WeakSet<EditorDocumentValue>>();
 
 const readViewDocument = (
   editor: Editor,
@@ -295,6 +296,50 @@ const assertViewDocument = (editor: Editor, document: EditorDocumentValue) => {
   documents.add(document);
 };
 
+const readViewFragment = (
+  editor: Editor,
+  fragment: Value
+): EditorDocumentValue => {
+  editor.read.schema.assertFragment(fragment);
+
+  const adopted = adoptDocumentJson({ children: fragment }, () => {
+    editor.read.schema.assertFragment(fragment);
+    throw new TypeError(getEditorDocumentShapeIssueMessage({ kind: 'json' }));
+  }) as EditorDocumentValue;
+
+  if (placesEachDocumentNodeOnce(adopted.children, undefined)) {
+    return adopted;
+  }
+
+  const deduplicated = deduplicateDocumentNodes(
+    adopted.children as Descendant[],
+    {}
+  );
+
+  return preserveValueRecords(
+    adopted,
+    freezeOwnedJsonValue({
+      children: deduplicated.children as Value,
+    })
+  );
+};
+
+const assertViewFragment = (editor: Editor, document: EditorDocumentValue) => {
+  const schema = getCompiledEditorSchema(editor);
+  let fragments = VALIDATED_FRAGMENTS.get(schema);
+
+  if (fragments?.has(document)) return;
+
+  editor.read.schema.assertFragment(document.children);
+
+  if (!isOwnedJsonValue(document)) return;
+  if (!fragments) {
+    fragments = new WeakSet();
+    VALIDATED_FRAGMENTS.set(schema, fragments);
+  }
+  fragments.add(document);
+};
+
 const rejectRootSnapshot = (issue: EditorDocumentShapeIssue): never => {
   if (
     issue.kind === 'field' &&
@@ -305,6 +350,36 @@ const rejectRootSnapshot = (issue: EditorDocumentShapeIssue): never => {
     );
   }
   throw new TypeError(getEditorDocumentShapeIssueMessage(issue));
+};
+
+type ProjectEditorViewOptions<TRoot extends RootKey = RootKey> =
+  EditorViewOptions<TRoot> &
+    Readonly<{
+      fragment?: Value;
+    }>;
+
+type ProjectEditorView = {
+  <
+    const TEditor extends EditorStateViewProvider<() => unknown>,
+    const TRoot extends RootKey = RootKey,
+  >(
+    sourceEditor: TEditor,
+    options?: ProjectEditorViewOptions<TRoot> &
+      (TEditor extends { read: { authored: unknown } }
+        ? unknown
+        : { authored?: never })
+  ): LayeredEditorView<TEditor>;
+  <
+    V extends Value,
+    TPlugins extends readonly unknown[] = readonly [],
+    const TRoot extends RootKey = RootKey,
+  >(
+    sourceEditor: Editor<V, TPlugins>,
+    options?: ProjectEditorViewOptions<TRoot> &
+      (Editor<V, TPlugins> extends { read: { authored: unknown } }
+        ? unknown
+        : { authored?: never })
+  ): EditorView<V, TPlugins>;
 };
 
 type CreateEditorView = {
@@ -2240,7 +2315,7 @@ export const createEditorViewRuntime = <
   const TRoot extends RootKey = RootKey,
 >(
   sourceEditor: Editor<V, TPlugins>,
-  options: EditorViewOptions<TRoot> = {},
+  options: ProjectEditorViewOptions<TRoot> = {},
   presentation?: ViewPresentation,
   policyTarget?: ViewPolicyTarget,
   mountedIn?: Editor
@@ -2253,8 +2328,16 @@ export const createEditorViewRuntime = <
   >;
   const sourceRuntime = viewRuntimeOf(sourceEditor);
   const sourceView = sourceRuntime && VIEW_STATES.get(sourceRuntime);
+  if (options.document !== undefined && options.fragment !== undefined) {
+    throw new TypeError(
+      'projectEditorView cannot receive both document and fragment.'
+    );
+  }
+  const isFragmentInput = options.fragment !== undefined;
   const viewInput =
-    options.document && readViewDocument(sourceEditor, options.document);
+    options.fragment !== undefined
+      ? readViewFragment(sourceEditor, options.fragment)
+      : options.document && readViewDocument(sourceEditor, options.document);
   const document = viewInput
     ? admitEditorDocument(
         getEditorRuntimeOwner(sourceEditor),
@@ -2290,8 +2373,12 @@ export const createEditorViewRuntime = <
       throw new Error('A document view cannot take an authored projection.');
     }
 
-    assertViewDocument(sourceEditor, document);
     if (viewInput) {
+      if (isFragmentInput) {
+        assertViewFragment(sourceEditor, document);
+      } else {
+        assertViewDocument(sourceEditor, document);
+      }
       registerDeferredProjectionDocument(runtimeEditor, document, 'document');
     }
   }
@@ -2373,9 +2460,7 @@ export const createEditorViewRuntime = <
   } else {
     resolvedPresentation =
       presentation ??
-      (options.authored || options.document
-        ? undefined
-        : sourceView?.presentation) ??
+      (options.authored || viewInput ? undefined : sourceView?.presentation) ??
       createViewPresentation();
   }
 
@@ -2385,7 +2470,7 @@ export const createEditorViewRuntime = <
     editor: null,
     document,
     documentSchema: document
-      ? options.document
+      ? viewInput
         ? sourceEditor.read.schema.identity()
         : sourceView?.documentSchema
       : undefined,
@@ -2655,13 +2740,13 @@ export const createAuthoredEditorView: {
   options: EditorViewOptions<TRoot>
 ): EditorView<V, TPlugins> => createEditorViewRuntime(sourceEditor, options);
 
-export const projectEditorView: CreateEditorView = <
+export const projectEditorView: ProjectEditorView = <
   V extends Value,
   TPlugins extends readonly unknown[] = readonly [],
   const TRoot extends RootKey = RootKey,
 >(
   sourceEditor: Editor<V, TPlugins>,
-  options?: EditorViewOptions<TRoot>
+  options?: ProjectEditorViewOptions<TRoot>
 ): EditorView<V, TPlugins> =>
   createEditorViewRuntime(
     sourceEditor,

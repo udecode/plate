@@ -20,13 +20,18 @@ import {
   Wand,
   X,
 } from 'lucide-react';
-import { definePlugin, ElementApi, NodeApi, RangeApi, TextApi } from 'platejs';
+import {
+  type BasePluginInput,
+  ElementApi,
+  NodeApi,
+  RangeApi,
+  TextApi,
+} from 'platejs';
 import { type AIDraftActionResult, AIPlugin } from 'platejs/ai/react';
 import { CommentsPlugin } from 'platejs/comments/react';
 import { isHotkey } from 'platejs/dom';
 import {
   type Editor,
-  useCreateEditor,
   useEditor,
   useEditorSelector,
   useFocusedLast,
@@ -47,7 +52,6 @@ import {
   FloatingPopoverAnchor,
   FloatingPopoverContent,
 } from '@/registry/components/editor/floating-popover';
-import { InertRemoteMediaPlugin } from '@/registry/components/editor/inert-remote-media';
 import { BaseEditorKit } from '@/registry/components/editor/plugins-static';
 import { useYieldFloatingToolbar } from '@/registry/components/editor/toolbar-overlay';
 import {
@@ -57,42 +61,6 @@ import {
 } from '@/registry/components/editor/use-chat';
 
 import { EditorStatic } from './editor-static';
-
-// The preview renders a document through this plugin's editor, so its
-// decoration reads that document from the rendering view in its context.
-const AIPreviewEndPlugin = definePlugin('aiPreviewEnd', {
-  decorate: {
-    // The end marker sits on the draft's last text, so only the last block
-    // decorates. Only the last character carries it, so it stays one element
-    // when other decorations, such as code highlighting, split that text.
-    read: ({ editor, entry: [node, path] }) => {
-      if (path.length !== 1 || node !== editor.read.children().at(-1)) {
-        return [];
-      }
-
-      const [last, lastPath] = NodeApi.last(node, []);
-
-      if (!TextApi.isText(last) || last.text.length === 0) return [];
-
-      const textPath = [...path, ...lastPath];
-      const end = last.text.length;
-      // The last code point: a surrogate pair is two UTF-16 units.
-      const start =
-        end - ((last.text.codePointAt(end - 2) ?? 0) > 0xff_ff ? 2 : 1);
-
-      return [
-        {
-          key: 'ai-preview-end',
-          range: {
-            anchor: { path: textPath, offset: start },
-            focus: { path: textPath, offset: end },
-          },
-          attributes: { 'data-editor-ai-end': '' },
-        },
-      ];
-    },
-  },
-});
 
 const scrollAIPreviewEnd = (editor: Editor, draft: HTMLElement | null) => {
   const scrollElement = editor.api.dom.scroll();
@@ -109,26 +77,33 @@ const scrollAIPreviewEnd = (editor: Editor, draft: HTMLElement | null) => {
 };
 
 /**
- * Renders the streaming draft below its anchor block. Its editor is inert for
- * remote media, so a URL the model writes never loads while it streams.
+ * Renders the streaming draft below its anchor block through the host editor
+ * with static presentation and inert remote media, so custom schema elements
+ * never throw and model-written URLs never load while streaming.
  */
-export function AIChatEditor() {
+export function AIChatEditor({
+  presentation,
+}: {
+  presentation?: readonly BasePluginInput[];
+} = {}) {
   const editor = useEditor();
   const draftRef = React.useRef<HTMLDivElement>(null);
-  // Supplies the preview plugins; the draft renders as its document.
-  const aiEditor = useCreateEditor({
-    plugins: [...BaseEditorKit, AIPreviewEndPlugin, InertRemoteMediaPlugin],
-  });
+  const endNodeRef = React.useRef<HTMLElement | null>(null);
   const draftNodes = usePluginStore(AIPlugin, 'draftNodes');
   const streaming = usePluginStore(AIPlugin, 'status') === 'streaming';
   // Renders the latest draft when rendering falls behind the stream,
   // skipping drafts that were never shown.
-  const draftDocument = React.useDeferredValue(
-    React.useMemo(
-      () => (draftNodes.length > 0 ? { children: draftNodes } : undefined),
-      [draftNodes]
-    )
-  );
+  const deferredDraftNodes = React.useDeferredValue(draftNodes);
+  const previewPresentation = presentation ?? BaseEditorKit;
+  const hasDraft = deferredDraftNodes.length > 0;
+  const lastEntry = hasDraft
+    ? NodeApi.last({ children: deferredDraftNodes, type: '' }, [])
+    : null;
+  const lastNode = lastEntry?.[0] ?? null;
+  const lastPathKey =
+    lastEntry && TextApi.isText(lastNode) && lastNode.text.length > 0
+      ? lastEntry[1].join(',')
+      : null;
 
   // The draft resizes as it streams. Scrolling from the resize callback reads
   // layout the browser has already computed, rather than forcing it after
@@ -144,30 +119,59 @@ export function AIChatEditor() {
     return () => observer.disconnect();
   }, [editor]);
 
-  const last = draftDocument
-    ? NodeApi.last({ children: draftDocument.children, type: '' }, [])[0]
-    : null;
+  // Marks the exact model-last text node in O(1) without adding a preview-only
+  // decoration plugin to the host editor.
+  React.useLayoutEffect(() => {
+    if (endNodeRef.current) {
+      endNodeRef.current.removeAttribute('data-editor-ai-end');
+      endNodeRef.current = null;
+    }
 
-  // Rendering reads every block's decorations, so the preview renders only
-  // when its document or appearance changes, not on each update's urgent pass.
+    const draft = draftRef.current;
+
+    if (!draft || !lastPathKey) return undefined;
+
+    const candidate = draft.querySelector<HTMLElement>(
+      `[data-editor-node="text"][data-editor-path="${lastPathKey}"][data-editor-root="main"]`
+    );
+    const target =
+      candidate && !candidate.closest('[data-editor-spacer]')
+        ? candidate
+        : null;
+
+    if (target) {
+      target.setAttribute('data-editor-ai-end', '');
+      endNodeRef.current = target;
+    }
+
+    return () => {
+      if (endNodeRef.current) {
+        endNodeRef.current.removeAttribute('data-editor-ai-end');
+        endNodeRef.current = null;
+      }
+    };
+  }, [deferredDraftNodes, lastPathKey, previewPresentation]);
+
   const preview = React.useMemo(
-    () => (
-      <EditorStatic
-        variant="none"
-        document={draftDocument}
-        editor={aiEditor}
-        className={cn(
-          '[&_[data-editor-string]]:border-b-2 [&_[data-editor-string]]:border-b-purple-100 [&_[data-editor-string]]:bg-purple-50 [&_[data-editor-string]]:text-purple-800 dark:[&_[data-editor-string]]:border-b-purple-800 dark:[&_[data-editor-string]]:bg-purple-950/60 dark:[&_[data-editor-string]]:text-purple-200',
-          streaming &&
-            '[&_[data-editor-ai-end]]:after:ms-1.5 [&_[data-editor-ai-end]]:after:inline-block [&_[data-editor-ai-end]]:after:size-3 [&_[data-editor-ai-end]]:after:rounded-full [&_[data-editor-ai-end]]:after:bg-purple-600 [&_[data-editor-ai-end]]:after:align-middle [&_[data-editor-ai-end]]:after:content-[""] dark:[&_[data-editor-ai-end]]:after:bg-purple-400'
-        )}
-      />
-    ),
-    [aiEditor, draftDocument, streaming]
+    () =>
+      hasDraft ? (
+        <EditorStatic
+          variant="none"
+          editor={editor}
+          fragment={deferredDraftNodes}
+          inertRemoteMedia
+          presentation={previewPresentation}
+          className={cn(
+            '[&_[data-editor-string]]:border-b-2 [&_[data-editor-string]]:border-b-purple-100 [&_[data-editor-string]]:bg-purple-50 [&_[data-editor-string]]:text-purple-800 dark:[&_[data-editor-string]]:border-b-purple-800 dark:[&_[data-editor-string]]:bg-purple-950/60 dark:[&_[data-editor-string]]:text-purple-200',
+            streaming &&
+              '[&_[data-editor-ai-end]]:after:ms-1.5 [&_[data-editor-ai-end]]:after:inline-block [&_[data-editor-ai-end]]:after:size-3 [&_[data-editor-ai-end]]:after:rounded-full [&_[data-editor-ai-end]]:after:bg-purple-600 [&_[data-editor-ai-end]]:after:align-middle [&_[data-editor-ai-end]]:after:content-[""] dark:[&_[data-editor-ai-end]]:after:bg-purple-400'
+          )}
+        />
+      ) : null,
+    [deferredDraftNodes, editor, hasDraft, previewPresentation, streaming]
   );
 
-  const endWithoutText =
-    streaming && (!last || !TextApi.isText(last) || !last.text);
+  const endWithoutText = streaming && lastPathKey === null;
 
   return (
     <div ref={draftRef} data-editor-ai-draft="">

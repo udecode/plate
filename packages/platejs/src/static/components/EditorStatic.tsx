@@ -9,6 +9,7 @@ import {
   type NodeEntry,
   type Path,
   type Text,
+  type Value,
   ElementApi,
   NodeApi,
   RangeApi,
@@ -25,7 +26,7 @@ import {
 } from '../../internal/plugin/compilePlateModel';
 import { getPlateDecorationSources } from '../../internal/plugin/getPlateDecorationSources';
 import { getStaticReuseKeyReader } from '../../internal/plugin/staticReuseKey.internal';
-import type { Editor, RenderElementSlots } from '../../lib';
+import type { BasePluginInput, Editor, RenderElementSlots } from '../../lib';
 import type { RenderElementProps } from '../../lib/types/RenderElementProps';
 import type {
   Decoration,
@@ -36,7 +37,10 @@ import {
   getStaticDocumentView,
   getStaticRootView,
 } from '../internal/staticDocumentView';
-import { readStaticPendingMediaAttributes } from '../internal/staticPendingMedia.internal';
+import {
+  isStaticInertRemoteMedia,
+  readStaticPendingMediaAttributes,
+} from '../internal/staticPendingMedia.internal';
 import { getStaticPresentationPeers } from '../internal/staticPresentation';
 import { pipeRenderElementStatic } from '../pipeRenderElementStatic.internal';
 import { pipeRenderLeafStatic } from '../pluginRenderLeafStatic.internal';
@@ -199,11 +203,9 @@ const readBlockInputs = (
     element: Element,
     nodePath: Path
   ) => {
-    const plugin = getCompiledPlatePluginByType(reader, element.type);
+    if (pluginReadsDocument(reader, element.type)) return;
 
-    if (plugin?.render.readsDocument === true) return;
-
-    const readKey = getStaticReuseKeyReader(plugin);
+    const readKey = getEffectiveStaticReuseKeyReader(reader, element.type);
 
     if (!readKey) return;
 
@@ -574,31 +576,76 @@ const countUnchangedBlocks = (
   return count;
 };
 
+const NO_PEERS = {};
+
+const pluginReadsDocument = (editor: Editor, type: string): boolean => {
+  const plugin = getCompiledPlatePluginByType(editor, type);
+
+  if (!plugin) return false;
+  if (plugin.render.readsDocument === true) return true;
+
+  return (
+    getStaticPresentationPeers(editor)?.[plugin.name]?.render.readsDocument ===
+    true
+  );
+};
+
+const getEffectiveStaticReuseKeyReader = (editor: Editor, type: string) => {
+  const plugin = getCompiledPlatePluginByType(editor, type);
+
+  if (!plugin) return undefined;
+
+  const peer = getStaticPresentationPeers(editor)?.[plugin.name];
+
+  return getStaticReuseKeyReader(peer) ?? getStaticReuseKeyReader(plugin);
+};
+
 // Another document of the same editor reuses a block while it and every block
 // before it are unchanged: renderers may read earlier blocks (list numbers) or
 // their own block (table borders). Elements that read later content declare
 // `render.readsDocument` and render again on any change.
-const documentReaders = new WeakMap<object, WeakMap<Element, boolean>>();
-const staticReuseKeyReaders = new WeakMap<object, WeakMap<Element, boolean>>();
+const documentReaders = new WeakMap<
+  object,
+  WeakMap<object, WeakMap<Element, boolean>>
+>();
+const staticReuseKeyReaders = new WeakMap<
+  object,
+  WeakMap<object, WeakMap<Element, boolean>>
+>();
 
-// A reused element skips its whole subtree, so it reads the document when it
-// or any element inside it declares `render.readsDocument` (such as a table of
-// contents inside a table cell). Cached per block and published plugins.
-const readsDocumentWithin = (editor: Editor, element: Element): boolean => {
+const getPeerFlagCache = (
+  cache: WeakMap<object, WeakMap<object, WeakMap<Element, boolean>>>,
+  editor: Editor
+): WeakMap<Element, boolean> => {
   const runtime = getPlateRuntime(editor);
-  let readers = documentReaders.get(runtime);
+  let byPeers = cache.get(runtime);
+
+  if (!byPeers) {
+    byPeers = new WeakMap();
+    cache.set(runtime, byPeers);
+  }
+
+  const peerKey = getStaticPresentationPeers(editor) ?? NO_PEERS;
+  let readers = byPeers.get(peerKey);
 
   if (!readers) {
     readers = new WeakMap();
-    documentReaders.set(runtime, readers);
+    byPeers.set(peerKey, readers);
   }
 
+  return readers;
+};
+
+// A reused element skips its whole subtree, so it reads the document when it
+// or any element inside it declares `render.readsDocument` (such as a table of
+// contents inside a table cell). Cached per block, published plugins, and peers.
+const readsDocumentWithin = (editor: Editor, element: Element): boolean => {
+  const readers = getPeerFlagCache(documentReaders, editor);
   let reads = readers.get(element);
 
   if (reads === undefined) {
     reads =
-      getCompiledPlatePluginByType(editor, element.type)?.render
-        .readsDocument === true ||
+      pluginReadsDocument(editor, element.type) ||
       element.children.some(
         (child) =>
           ElementApi.isElement(child) && readsDocumentWithin(editor, child)
@@ -610,21 +657,12 @@ const readsDocumentWithin = (editor: Editor, element: Element): boolean => {
 };
 
 const hasStaticReuseKeyWithin = (editor: Editor, element: Element): boolean => {
-  const runtime = getPlateRuntime(editor);
-  let readers = staticReuseKeyReaders.get(runtime);
-
-  if (!readers) {
-    readers = new WeakMap();
-    staticReuseKeyReaders.set(runtime, readers);
-  }
-
+  const readers = getPeerFlagCache(staticReuseKeyReaders, editor);
   let hasKey = readers.get(element);
 
   if (hasKey === undefined) {
     hasKey =
-      getStaticReuseKeyReader(
-        getCompiledPlatePluginByType(editor, element.type)
-      ) !== undefined ||
+      getEffectiveStaticReuseKeyReader(editor, element.type) !== undefined ||
       element.children.some(
         (child) =>
           ElementApi.isElement(child) && hasStaticReuseKeyWithin(editor, child)
@@ -634,6 +672,10 @@ const hasStaticReuseKeyWithin = (editor: Editor, element: Element): boolean => {
 
   return hasKey;
 };
+
+const isSameStaticViewSettings = (left: Editor, right: Editor) =>
+  getStaticPresentationPeers(left) === getStaticPresentationPeers(right) &&
+  isStaticInertRemoteMedia(left) === isStaticInertRemoteMedia(right);
 
 const isSameRenderedDocument = (
   prev: Parameters<typeof BaseElementStatic>[0],
@@ -645,6 +687,7 @@ const isSameRenderedDocument = (
     ? prev.editor === next.editor
     : getInternalEditorRuntimeOwner(prev.editor) ===
         getInternalEditorRuntimeOwner(next.editor) &&
+      isSameStaticViewSettings(prev.editor, next.editor) &&
       !next.block.readsDocument &&
       countUnchangedBlocks(prev.rootNodes, next.rootNodes) > next.path[0];
 
@@ -869,17 +912,50 @@ export type EditorStaticProps<E = Editor> = {
    * preview. The editor supplies the plugins and is not edited. Pass the same
    * object again to reuse its validated view. Reads, plugin reads and plugin
    * APIs on the rendered editor see the document; an editor captured when a
-   * plugin was created still holds its own value.
+   * plugin was created still holds its own value. Mutually exclusive with
+   * `fragment`.
    */
   document?: EditorDocumentValue;
   /** Editor instance. */
   editor: E;
+  /**
+   * Block fragment to render instead of the editor's document (for example a
+   * streamed AI draft). Validated against the editor's element, property, and
+   * mark schema via `assertFragment` without enforcing root-prefix rules.
+   * Mutually exclusive with `document`.
+   */
+  fragment?: Value;
+  /**
+   * Marks rendered element attributes with `data-editor-inert-media` so static
+   * media renderers keep remote URLs inert during untrusted draft previews.
+   */
+  inertRemoteMedia?: boolean;
+  /**
+   * Static plugins that draw the render when `editor` is a live editor, such as
+   * the app's static kit. The editor keeps the document, schema, and plugin
+   * settings; matched plugin names supply element components, mark components,
+   * function wrapper slots, `render.readsDocument`, and static decoration peer
+   * filtering. Unmatched editing components render plainly. Pass a stable array.
+   */
+  presentation?: readonly BasePluginInput[];
   style?: React.CSSProperties;
 } & React.HTMLAttributes<HTMLDivElement>;
 
 export function EditorStatic<E = Editor>(props: EditorStaticProps<E>) {
-  const { document, editor: editorInput, ...rest } = props;
-  const editor = getStaticDocumentView(editorInput as Editor, document);
+  const {
+    document,
+    editor: editorInput,
+    fragment,
+    inertRemoteMedia,
+    presentation,
+    ...rest
+  } = props;
+  const editor = getStaticDocumentView(editorInput as Editor, {
+    document,
+    fragment,
+    inertRemoteMedia,
+    presentation,
+  });
   const attributes = mergePlateRenderedAttributes(
     getPlateRuntime(editor).pluginCache.contentAttributes.readOnly,
     rest

@@ -172,17 +172,29 @@ export default async function MyStaticPage() {
 
 </Steps>
 
-## 渲染文档
+## 渲染文档或片段
 
 传入 `document`，即可通过 editor 的插件渲染一个文档而不编辑 editor：不产生事务、历史记录或选区变化。
-一个已配置的 editor 可以用这种方式渲染流式预览或已保存的版本：
+一个已配置的 editor 可以用这种方式渲染历史版本或预览：
 
 ```tsx
 <EditorStatic editor={editor} document={{ children: blocks }} />
 ```
 
-文档必须符合 editor 的 schema。来自 `editor.read.value()` 的文档只校验一次；其他文档对象可能在两次渲染之间被修改，所以每次渲染都会重新校验。
-`EditorPreview` 接受相同的 `document`，从中复制时复制的是所渲染的文档。
+如果需要渲染块数组片段（例如流式 AI 草稿），可传入 `fragment` 代替 `document`：它会按 editor 的元素、属性与标记 schema 执行 `assertFragment` 校验，但不强制校验根节点前缀规则。同时传入 `document` 和 `fragment` 会抛出 `TypeError`。
+
+当 `editor` 是交互式 live editor 时，传入应用的静态插件数组作为 `presentation`，`<EditorStatic>` 会使用静态组件绘制内容，同时由 live editor 保留文档、schema 与插件设置。渲染不可信草稿时可同时传入 `inertRemoteMedia`，让调用 `isInertRemoteMedia` 的静态媒体组件保持远程 URL 惰性不发起请求：
+
+```tsx
+<EditorStatic
+  editor={editor}
+  fragment={draftNodes}
+  presentation={BaseEditorKit}
+  inertRemoteMedia
+/>
+```
+
+`EditorPreview` 接受相同的 `document`、`fragment`、`presentation` 和 `inertRemoteMedia` 属性，从中复制时复制的是所渲染的内容。请传入稳定的 `presentation` 数组引用，因为每次传入新数组都会重新编译。来自 `editor.read.value()` 的文档只校验一次；其他文档或片段对象按对象引用首次投影时校验。
 
 每次渲染都会读取所有顶层块的装饰，因此重新渲染也是刷新依赖其他状态的装饰的方式。
 因其他原因（例如每个流式分块）而重新渲染的组件，应按其文档缓存该元素：
@@ -342,9 +354,9 @@ async function getDocumentAsHtml(value: any[]) {
 // getDocumentAsHtml(mySlateValue).then(console.log);
 ```
 
-`props` 接收根元素的外观 props，例如 `className` 或 `style`。传入 `editor`
-或 `document` 会抛出 `TypeError`。editor 作为第一个参数传入，另一个 document
-通过 `document` 选项传入。
+`props` 接收根元素的外观 props，例如 `className` 或 `style`。传入 `editor`、
+`document`、`fragment`、`inertRemoteMedia` 或 `presentation` 会抛出
+`TypeError`。editor 作为第一个参数传入，`document` 与 `presentation` 通过顶层选项传入。
 
 ### 导出 live editor
 
@@ -390,21 +402,44 @@ slot 在静态渲染中都会被省略。标记了 `decorate: { static: false }`
 
 ```ts
 import type React from 'react';
-import type { Editor, EditorDocumentValue } from 'platejs';
+import type {
+  BasePluginInput,
+  Editor,
+  EditorDocumentValue,
+  Value,
+} from 'platejs';
 
 interface EditorStaticProps<E = Editor>
   extends React.HTMLAttributes<HTMLDivElement> {
   /**
    * A document to render instead of the editor's own. The editor supplies
-   * the plugins and is not edited.
+   * the plugins and is not edited. Mutually exclusive with `fragment`.
    */
   document?: EditorDocumentValue;
 
   /**
    * The Plate editor instance, created via `createEditor` or `useCreateEditor`.
-   * Must include component-bound plugins relevant to the content being rendered.
    */
   editor: E;
+
+  /**
+   * A block fragment to render instead of the editor's document, validated via
+   * `assertFragment` without enforcing root-prefix rules. Mutually exclusive
+   * with `document`.
+   */
+  fragment?: Value;
+
+  /**
+   * Stamps `data-editor-inert-media` onto rendered element attributes so static
+   * media renderers keep remote URLs inert.
+   */
+  inertRemoteMedia?: boolean;
+
+  /**
+   * Static plugins that draw the render when `editor` is a live editor.
+   * Unmatched editing components render plainly. Pass a stable array.
+   */
+  presentation?: readonly BasePluginInput[];
 
   /** Inline CSS styles for the root `div` element. */
   style?: React.CSSProperties;
@@ -413,8 +448,11 @@ interface EditorStaticProps<E = Editor>
 }
 ```
 
--   **`document`**：通过 editor 的插件渲染、以代替 editor 自身值的文档；参阅上文的「渲染文档」。
--   **`editor`**：使用 `createEditor` 或 `useCreateEditor` 创建的 `Editor` 实例，包含内容所需的已绑定组件插件。
+-   **`document`**：通过 editor 的插件渲染、以代替 editor 自身值的文档；参阅上文的「渲染文档或片段」。
+-   **`editor`**：使用 `createEditor` 或 `useCreateEditor` 创建的 `Editor` 实例，提供文档、schema 与插件设置。
+-   **`fragment`**：按 `assertFragment` 校验但不强制校验根节点前缀规则的块数组片段；与 `document` 互斥。
+-   **`inertRemoteMedia`**：在主根和子根渲染元素属性上附加 `data-editor-inert-media`，供静态媒体渲染器保持远程 URL 惰性。
+-   **`presentation`**：静态插件数组，为 live editor 提供元素、标记与函数 wrapper 绘制，同时保留 live editor 的文档、schema 与插件设置。
 
 ### `renderStaticHtml(editor, options?)`
 
@@ -426,7 +464,7 @@ interface EditorStaticProps<E = Editor>
 | `document` | `EditorDocumentValue` | 要渲染的文档快照，默认为 `editor.read.value()`。 |
 | `presentation` | `readonly BasePluginInput[]` | 提供元素、标记与 wrapper 静态绘制的插件数组，live editor 保留文档与插件设置。 |
 | `projection` | `'accepted' \| 'proposed'` | 存在待处理 authored changes 时必传；`'accepted'` 丢弃待处理变更，`'proposed'` 将其作为纯内容应用。 |
-| `props` | `Partial<Omit<T, 'document' \| 'editor'>>` | 透传给 `component` 的外观属性（传入 `editor` 或 `document` 会抛出 `TypeError`）。 |
+| `props` | `Partial<Omit<T, 'document' \| 'editor' \| 'fragment' \| 'inertRemoteMedia' \| 'presentation'>>` | 透传给 `component` 的外观属性（传入 `editor`、`document`、`fragment`、`inertRemoteMedia` 或 `presentation` 会抛出 `TypeError`）。 |
 
 `diagnostics` 包含投影待处理变更时的 `authored-lossy-projection` 警告，以及指出 `presentation` 缺失插件名的 `missing-static-presentation` 警告。
 

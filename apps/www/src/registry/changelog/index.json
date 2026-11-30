@@ -28,6 +28,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-11-30-ai-menu-preview-presentation",
+      "href": "/registry/changelog/2026-11-30-ai-menu-preview-presentation.json",
+      "status": "draft",
+      "kind": "fix",
+      "summary": "Render inline AI draft previews through the host editor with static presentation",
+      "change": {
+        "type": "source",
+        "date": "2026-11-30",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["ai", "ai-menu", "inert-remote-media"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-11-30-basic-blocks-hr-rule",
       "href": "/registry/changelog/2026-11-30-basic-blocks-hr-rule.json",
       "status": "draft",

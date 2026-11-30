@@ -1,5 +1,5 @@
 {
-  "generation": "e5fea8473b3879a432ce6d5c106c34324ea046eaf4b0a90e451d2cd45cc77124",
+  "generation": "71d5b2dc1a3dec4ecc0663fe65be1d3bf8aa95c67eaffe0bc8b32a64bf763bd3",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -187,7 +187,6 @@
             "@plate/editor-plugins-static",
             "@plate/editor-static",
             "@plate/floating-popover",
-            "@plate/inert-remote-media",
             "@plate/toolbar-overlay",
             "@plate/use-chat",
             "button",
@@ -8655,7 +8654,6 @@
             "@plate/editor-plugins-static",
             "@plate/editor-static",
             "@plate/floating-popover",
-            "@plate/inert-remote-media",
             "@plate/toolbar-overlay",
             "@plate/use-chat",
             "button",

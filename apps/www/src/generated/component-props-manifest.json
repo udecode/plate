@@ -61,6 +61,28 @@
         "description": "A sidebar chat with an agent that reads the document and proposes edits through the editor tools. Every edit lands as a suggestion reviewed in the editor, so the panel has no approve or reject buttons. Render it inside the editor's `EditorRoot`."
       }
     ],
+    "ai-menu": [
+      {
+        "name": "AIChatEditor",
+        "props": [
+          {
+            "name": "presentation",
+            "required": false,
+            "type": "readonly BasePluginInput[]"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/ai-menu.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-editor-ai-draft"
+          },
+          {
+            "name": "data-editor-ai-end"
+          }
+        ],
+        "description": "Renders the streaming draft below its anchor block through the host editor with static presentation and inert remote media, so custom schema elements never throw and model-written URLs never load while streaming."
+      }
+    ],
     "board": [
       {
         "name": "BoardArrowElement",

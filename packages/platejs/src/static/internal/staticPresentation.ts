@@ -11,22 +11,27 @@ import { withPlateFormatCompilation } from '../../lib/editor/withPlite';
 
 type StaticSlot = 'afterNodeChildren' | 'wrapNode' | 'wrapNodeChildren';
 
-type Peers = Readonly<Record<string, AnyBasePlugin>>;
+export type StaticPresentationPeers = Readonly<Record<string, AnyBasePlugin>>;
 
 type DrawnFeature = 'render' | 'slots';
 
 type StaticPresentation = Readonly<{
   missing: Map<string, Set<DrawnFeature>>;
-  peers?: Peers;
+  peers?: StaticPresentationPeers;
 }>;
 
 const PRESENTATIONS = new WeakMap<object, StaticPresentation>();
 const COMPILED = new WeakMap<
   object,
-  Readonly<{ peers: Peers; plugins: readonly BasePluginInput[] }>
+  Readonly<{
+    peers: StaticPresentationPeers;
+    plugins: readonly BasePluginInput[];
+  }>
 >();
 
-const compilePeers = (plugins: readonly BasePluginInput[]) => {
+export const compileStaticPresentationPeers = (
+  plugins: readonly BasePluginInput[]
+): StaticPresentationPeers => {
   const compiled = COMPILED.get(plugins);
 
   if (
@@ -63,11 +68,21 @@ export const bindStaticPresentation = (
   if (plugins) {
     PRESENTATIONS.set(editor, {
       missing,
-      peers: compilePeers(plugins),
+      peers: compileStaticPresentationPeers(plugins),
     });
   }
 
   return missing;
+};
+
+export const bindStaticPresentationPeers = (
+  editor: Editor,
+  peers: StaticPresentationPeers
+): void => {
+  PRESENTATIONS.set(editor, {
+    missing: new Map<string, Set<DrawnFeature>>(),
+    peers,
+  });
 };
 
 export const getStaticPresentationPeers = (editor: Editor) =>

@@ -121,8 +121,8 @@ export const isPendingRemoteMediaNode = (
 
 /**
  * Whether a media element must render `PendingRemoteMediaCard` instead of
- * loading `url`: a remote URL in an inert editor, or a pending remote URL
- * from someone other than `localUserId`.
+ * loading `url`: a remote URL in an inert editor or inert static preview, or a
+ * pending remote URL from someone other than `localUserId`.
  */
 export const isInertRemoteMedia = (
   editor: Editor | undefined,
@@ -131,7 +131,8 @@ export const isInertRemoteMedia = (
   localUserId?: string | null
 ): url is string =>
   isRemoteMediaUrl(url) &&
-  (isInertRemoteMediaEditor(editor) ||
+  (attributes?.['data-editor-inert-media'] !== undefined ||
+    isInertRemoteMediaEditor(editor) ||
     isPendingRemoteMedia(url, attributes, localUserId));
 
 /** The inert stand-in for remote media that must not load. */

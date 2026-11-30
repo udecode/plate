@@ -24,6 +24,40 @@ const LINK_TYPES = new Set<string>(['a', 'link']);
 const URL_KEYS = ['url', 'src', 'poster'] as const;
 
 const pendingMediaByEditor = new WeakMap<Editor, StaticPendingMediaMap>();
+const inertRemoteMediaEditors = new WeakSet<Editor>();
+
+/**
+ * Mark a projected static render view so every rendered element carries
+ * `data-editor-inert-media` and static media renderers keep remote URLs inert.
+ *
+ * @internal
+ */
+export const markStaticInertRemoteMedia = (editor: Editor): void => {
+  inertRemoteMediaEditors.add(editor);
+};
+
+/**
+ * Whether `editor` was marked for inert remote media rendering.
+ *
+ * @internal
+ */
+export const isStaticInertRemoteMedia = (editor: Editor): boolean =>
+  inertRemoteMediaEditors.has(editor);
+
+/**
+ * Propagate inert remote media mode from a static render view to derived
+ * child-root or document views.
+ *
+ * @internal
+ */
+export const inheritStaticInertRemoteMedia = (
+  source: Editor,
+  target: Editor
+): void => {
+  if (inertRemoteMediaEditors.has(source)) {
+    inertRemoteMediaEditors.add(target);
+  }
+};
 
 const extractElementUrls = (element: Element): string[] => {
   if (LINK_TYPES.has(element.type)) return [];
@@ -201,9 +235,12 @@ export const readStaticPendingMediaAttributes = (
   editor: Editor,
   element: Element
 ): Record<string, string> | null => {
+  const inert = inertRemoteMediaEditors.has(editor);
   const map = pendingMediaByEditor.get(editor);
 
-  if (!map) return null;
+  if (!map) {
+    return inert ? { 'data-editor-inert-media': '' } : null;
+  }
 
   let entry: PendingMediaEntry | undefined;
 
@@ -229,9 +266,12 @@ export const readStaticPendingMediaAttributes = (
     }
   }
 
-  if (!entry) return null;
+  if (!entry) {
+    return inert ? { 'data-editor-inert-media': '' } : null;
+  }
 
   return {
+    ...(inert ? { 'data-editor-inert-media': '' } : {}),
     'data-editor-authored-author': entry.author,
     ...(entry.kind ? { 'data-editor-authored-kind': entry.kind } : {}),
     ...(entry.urlAfter
