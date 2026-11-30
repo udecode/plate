@@ -31,6 +31,8 @@ export {
   subscribeEditorNodeChange,
   subscribeEditorTextChange,
 } from '../core/plugin-registry';
+export { isEditorClosingOrDestroyed } from '../core/plugin-lifecycle';
+export { refuseWritePolicy } from '../core/view-presentation';
 export { isEditorDraftView } from '../core/document-recorder';
 export { readingCovered } from '../core/property-validity';
 export { observeAnchorStateWork } from '../core/anchor-state';

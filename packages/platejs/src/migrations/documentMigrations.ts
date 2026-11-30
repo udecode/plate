@@ -36,7 +36,7 @@ import {
   type CommentAnchor,
   type CommentAnchors,
   type CommentRootStream,
-  encodeCommentAnchor,
+  encodeCommentAnchorFromStream,
   prepareCommentAnchor,
   resolveCommentAnchor,
 } from '../internal/comments/comment-anchor.internal';
@@ -964,7 +964,7 @@ export const migrateDocument = <
         );
 
         migratedAnchors[id] = stream
-          ? encodeCommentAnchor(stream, mapped, {
+          ? encodeCommentAnchorFromStream(stream, mapped, {
               revision: outputRevision,
               root,
             })

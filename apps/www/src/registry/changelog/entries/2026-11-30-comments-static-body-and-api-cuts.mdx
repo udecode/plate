@@ -1,0 +1,30 @@
+---
+id: 2026-11-30-comments-static-body-and-api-cuts
+date: 2026-11-30
+status: draft
+kind: fix
+summary: 'Render CommentBody with one shared static editor, migrate copied comment UI to unified attachment() and encodeCommentAnchor, and fix AllCommentsDialog and DocxSource comment state.'
+change: { 'type': 'source', 'date': '2026-11-30', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2026-11-30-comment-shared-static-body-c3ae36a9","kind":"fix","migrationNotes":[]} -->
+
+- **`comment`**: Render read-only `CommentBody` messages through one shared static editor on `EditorView` with a memoized `document` prop, and guard `usePendingComment`, `useCommentThread`, and `CommentThreadCard` when `CommentsPlugin` is not installed.
+
+<!-- entry: {"id":"2026-11-30-comment-toolbar-button-provider-8e2a1f10","kind":"fix","migrationNotes":[]} -->
+
+- **`comment-toolbar-button`**: Wrap `AllCommentsDialog` in `EditorProvider` for nested-root views and read change-target status directly from `api.attachment(id)`.
+
+<!-- entry: {"id":"2026-11-30-discussion-attachment-and-selectors-4b9d2c31","kind":"fix","migrationNotes":[]} -->
+
+- **`discussion`**: Read change-target attachments directly from `api.attachment(id)` including preview-mode `activeChangeId`, scope `DiscussionRoot` to `dependsOn: 'configuration'`, and memoize popover item lists.
+
+<!-- entry: {"id":"2026-11-30-docx-source-retain-comments-7f1e6b02","kind":"fix","migrationNotes":[]} -->
+
+- **`docx-source`**: Preserve `importedComments` when `replaceSource(null, originals)` is called without a retained `DocxSource`, while still clearing comments when `replaceSource(null)` omits them.
+
+<!-- entry: {"id":"2026-11-30-mode-toolbar-button-attachment-9c4d1e20","kind":"fix","migrationNotes":[]} -->
+
+- **`mode-toolbar-button`**: Read pending change-target status directly from `api.attachment(id)` instead of `resolveCommentChangeTarget`.

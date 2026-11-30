@@ -3,7 +3,11 @@ import {
   type Editor,
   getEditorRuntimeOwner,
 } from '../../core';
-import { configureAuthoredView, readAuthoredView } from '../../facade';
+import {
+  configureAuthoredView,
+  isDocumentView,
+  readAuthoredView,
+} from '../../facade';
 import type { DocxComment } from './types';
 
 export const WORD_COMMENT_USER_PREFIX = 'word:';
@@ -34,6 +38,8 @@ export const formatWordCommentUser = (
  * encoding and export never use authored preview or named-root coordinates.
  */
 export const getStoredDocxCommentEditor = (editor: Editor): Editor => {
+  if (isDocumentView(editor)) return editor;
+
   let owner: Editor;
 
   try {

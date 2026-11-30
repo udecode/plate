@@ -35,7 +35,7 @@ export function DocxSourceProvider({ children }: React.PropsWithChildren) {
         sourceRef.current = next;
         setSource(next);
       }
-      setImportedComments(next ? nextComments : null);
+      setImportedComments(nextComments);
     },
     []
   );

@@ -1,8 +1,5 @@
 import { type Editor, PointApi, type Range, RangeApi } from '../../../core';
-import {
-  BaseCommentsPlugin,
-  resolveCommentChangeTarget,
-} from '../../../features/comments';
+import { BaseCommentsPlugin } from '../../../features/comments';
 import {
   getStoredDocxCommentEditor,
   isWordCommentUserId,
@@ -104,17 +101,18 @@ export const toDocxComments = (
 
     if (attachment?.type === 'range' && attachment.status === 'attached') {
       targetRange = attachment.range;
-    } else if (attachment?.type === 'change' && projection === 'review') {
-      const resolved = resolveCommentChangeTarget(storedEditor, attachment);
+    } else if (
+      attachment?.type === 'change' &&
+      projection === 'review' &&
+      attachment.status === 'pending' &&
+      attachment.ranges.length > 0
+    ) {
+      const sorted = [...attachment.ranges].sort(compareRanges);
 
-      if (resolved.status === 'pending' && resolved.ranges.length > 0) {
-        const sorted = [...resolved.ranges].sort(compareRanges);
-
-        targetRange =
-          sorted.find(
-            (candidate) => !storedEditor.read.ranges.isEmpty(candidate)
-          ) ?? null;
-      }
+      targetRange =
+        sorted.find(
+          (candidate) => !storedEditor.read.ranges.isEmpty(candidate)
+        ) ?? null;
     }
 
     if (!targetRange) {

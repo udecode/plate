@@ -459,6 +459,7 @@
     "discussion": [
       "2026-11-30-comments-docx-and-discussion-fixes",
       "2026-11-30-comments-draft-resolve-perf",
+      "2026-11-30-comments-static-body-and-api-cuts",
       "2026-11-30-diff-split-view-and-suggestion-cards",
       "2026-11-30-ink-rounds-and-craft",
       "2026-11-29-comments-v2-anchors-and-sync",
@@ -500,6 +501,7 @@
     "comment-toolbar-button": [
       "2026-11-30-comments-docx-and-discussion-fixes",
       "2026-11-30-comments-draft-resolve-perf",
+      "2026-11-30-comments-static-body-and-api-cuts",
       "2026-11-29-comments-v2-anchors-and-sync",
       "2026-11-29-editor-can-menus-and-shortcut-labels",
       "2026-11-28-reads-selector-hooks",
@@ -522,6 +524,7 @@
     "comment": [
       "2026-11-30-comments-docx-and-discussion-fixes",
       "2026-11-30-comments-draft-resolve-perf",
+      "2026-11-30-comments-static-body-and-api-cuts",
       "2026-11-30-ink-agent-unification",
       "2026-11-30-ink-rounds-and-craft",
       "2026-11-29-comments-v2-anchors-and-sync",
@@ -562,6 +565,40 @@
       "2026-09-18-comment-discovery",
       "2026-09-10-comment-examples"
     ],
+    "docx-source": [
+      "2026-11-30-comments-static-body-and-api-cuts",
+      "2026-11-30-fix-export-toolbar-button",
+      "2026-11-07-docx-fewer-install-dependencies"
+    ],
+    "mode-toolbar-button": [
+      "2026-11-30-comments-static-body-and-api-cuts",
+      "2026-11-30-diff-split-view-and-suggestion-cards",
+      "2026-11-30-menu-focus-and-overlay-portals",
+      "2026-11-30-menu-focus-and-selection",
+      "2026-11-30-mode-toolbar-selection-author-review",
+      "2026-11-30-toolbar-composition-and-parity",
+      "2026-11-28-authored-user-directory-and-discussion-cleanup",
+      "2026-11-28-bulk-decide-all-and-narrow-authored-view",
+      "2026-11-27-add-lock-kit",
+      "2026-11-27-merge-derived-read-hooks",
+      "2026-11-23-fix-toolbar-menu-checks",
+      "2026-11-21-mode-button-one-viewing-setter",
+      "2026-11-20-toolbar-history-and-mode-follow-editor-root",
+      "2026-11-19-mode-per-editor-root",
+      "2026-11-19-rtl-editor-ui",
+      "2026-11-18-registry-icon-library",
+      "2026-10-17-accept-all-suggestions",
+      "2026-10-13-suggestions-review-tree",
+      "2026-10-12-toolbar-button-names",
+      "2026-10-07-editor-user",
+      "2026-09-18-item-focus-block-upsert",
+      "2026-09-13-suggestion-package-behavior",
+      "2026-09-08-toolbar-control-values",
+      "2026-08-17-flat-editor-registry",
+      "2026-08-13-fix-registry-install-dependencies",
+      "2026-07-26-plugin-store-state",
+      "2025-11-20-biome-ultracite"
+    ],
     "diff": [
       "2026-11-30-diff-block-styles-and-move-preview",
       "2026-11-30-diff-direct-restore",
@@ -592,34 +629,6 @@
       "2026-08-20-format-version-history-values",
       "2026-08-13-fix-registry-install-dependencies",
       "2026-08-12-canonical-node-props",
-      "2025-11-20-biome-ultracite"
-    ],
-    "mode-toolbar-button": [
-      "2026-11-30-diff-split-view-and-suggestion-cards",
-      "2026-11-30-menu-focus-and-overlay-portals",
-      "2026-11-30-menu-focus-and-selection",
-      "2026-11-30-mode-toolbar-selection-author-review",
-      "2026-11-30-toolbar-composition-and-parity",
-      "2026-11-28-authored-user-directory-and-discussion-cleanup",
-      "2026-11-28-bulk-decide-all-and-narrow-authored-view",
-      "2026-11-27-add-lock-kit",
-      "2026-11-27-merge-derived-read-hooks",
-      "2026-11-23-fix-toolbar-menu-checks",
-      "2026-11-21-mode-button-one-viewing-setter",
-      "2026-11-20-toolbar-history-and-mode-follow-editor-root",
-      "2026-11-19-mode-per-editor-root",
-      "2026-11-19-rtl-editor-ui",
-      "2026-11-18-registry-icon-library",
-      "2026-10-17-accept-all-suggestions",
-      "2026-10-13-suggestions-review-tree",
-      "2026-10-12-toolbar-button-names",
-      "2026-10-07-editor-user",
-      "2026-09-18-item-focus-block-upsert",
-      "2026-09-13-suggestion-package-behavior",
-      "2026-09-08-toolbar-control-values",
-      "2026-08-17-flat-editor-registry",
-      "2026-08-13-fix-registry-install-dependencies",
-      "2026-07-26-plugin-store-state",
       "2025-11-20-biome-ultracite"
     ],
     "suggestion-demo": [
@@ -773,10 +782,6 @@
       "2026-11-27-fix-base-and-phosphor-installs",
       "2026-11-24-field-static-answers",
       "2026-11-21-add-field"
-    ],
-    "docx-source": [
-      "2026-11-30-fix-export-toolbar-button",
-      "2026-11-07-docx-fewer-install-dependencies"
     ],
     "history-toolbar-button": [
       "2026-11-30-history-toolbar-button-options",

@@ -32,7 +32,6 @@ import {
   useActiveAuthored,
   useAuthoredGroups,
 } from 'platejs/authored/react';
-import { resolveCommentChangeTarget } from 'platejs/comments';
 import {
   CommentsPlugin,
   type CommentThreadIndex,
@@ -296,7 +295,7 @@ type CommentItem = Extract<DiscussionItem, { kind: 'comment' }>;
 
 type SuggestionItem = Extract<DiscussionItem, { kind: 'suggestion' }>;
 
-type CommentAnchor = Readonly<{ changeId: string | null; range: Range }>;
+type CommentAnchor = Readonly<{ changeId: string | null; range: Range | null }>;
 
 type DiscussionBlockSnapshot = Readonly<{
   active: boolean;
@@ -332,6 +331,7 @@ const sortDiscussionItems = (items: readonly DiscussionItem[]) =>
   );
 
 const NO_GROUPS: readonly AuthoredChangeGroup[] = Object.freeze([]);
+const NO_IDS: readonly string[] = Object.freeze([]);
 const NO_THREADS: ReadonlyMap<string, readonly string[]> = new Map();
 
 const sameGroups = (
@@ -628,7 +628,8 @@ const useDiscussionController = () => {
 function DiscussionRoot({ children }: WrapRootProps) {
   const store = useDiscussionController();
   const suggestions = useEditorSelector(
-    (current) => current.plugin(AuthoredReactPlugin).installed
+    (current) => current.plugin(AuthoredReactPlugin).installed,
+    { dependsOn: 'configuration' }
   );
 
   return (
@@ -824,20 +825,19 @@ const sameSuggestionText = (
 const watchSuggestionThreads = (editor: RuntimeEditor) => {
   const comments = editor.plugin(CommentsPlugin);
   const pending = comments.installed
-    ? comments.api
-        .getThreads()
-        .flatMap(({ id, resolution, target }) =>
-          resolution === null &&
-          target.type === 'change' &&
-          resolveCommentChangeTarget(editor, target).status === 'pending'
-            ? [{ id, target }]
-            : []
-        )
+    ? comments.api.getThreads().flatMap(({ id, resolution, target }) => {
+        if (resolution !== null || target.type !== 'change') return [];
+        const attachment = comments.api.attachment(id);
+        return attachment?.type === 'change' && attachment.status === 'pending'
+          ? [id]
+          : [];
+      })
     : [];
 
   return () => {
-    for (const { id, target } of pending) {
-      if (resolveCommentChangeTarget(editor, target).status !== 'pending') {
+    for (const id of pending) {
+      const attachment = comments.api.attachment(id);
+      if (attachment?.type === 'change' && attachment.status !== 'pending') {
         void Promise.resolve()
           .then(() => comments.api.resolve(id))
           .catch(() => undefined);
@@ -1311,8 +1311,7 @@ function DiscussionPopover({
   const pressingRef = React.useRef(false);
   const releasedPendingRef = React.useRef<typeof rawPending>(null);
   const rawActiveCommentIds = useActiveCommentIds();
-  const activeCommentIds = isPrimaryForRoot ? rawActiveCommentIds : [];
-  const activeOrder = new Map(activeCommentIds.map((id, index) => [id, index]));
+  const activeCommentIds = isPrimaryForRoot ? rawActiveCommentIds : NO_IDS;
   const suggestions = React.useContext(SuggestionsInstalledContext);
   const targetKey = snapshot.target?.blockKey ?? null;
   const threads = React.useSyncExternalStore(
@@ -1339,19 +1338,39 @@ function DiscussionPopover({
           }
           continue;
         }
-        if (attachment?.type === 'change' && authored.installed) {
-          const resolved = resolveCommentChangeTarget(current, attachment);
-          if (resolved.status === 'pending') {
-            for (const location of resolved.locations) {
-              if (
-                store.areaBlockIndexOf(RangeApi.start(location.range)) !==
-                undefined
-              ) {
-                return {
-                  changeId: location.changeId,
-                  range: location.range,
-                };
-              }
+        if (
+          attachment?.type === 'change' &&
+          authored.installed &&
+          attachment.status === 'pending'
+        ) {
+          for (const location of attachment.locations) {
+            if (
+              store.areaBlockIndexOf(RangeApi.start(location.range)) !==
+              undefined
+            ) {
+              return {
+                changeId: location.changeId,
+                range: location.range,
+              };
+            }
+          }
+          if (
+            attachment.locations.length === 0 &&
+            attachment.activeChangeId !== null
+          ) {
+            const activeChange = authored.read.change(
+              attachment.activeChangeId
+            );
+            if (
+              activeChange?.ranges.some(
+                (range) =>
+                  store.areaBlockIndexOf(RangeApi.start(range)) !== undefined
+              )
+            ) {
+              return {
+                changeId: attachment.activeChangeId,
+                range: null,
+              };
             }
           }
         }
@@ -1423,26 +1442,43 @@ function DiscussionPopover({
       equalityFn: sameGroups,
     }
   );
-  const activeItems: DiscussionItem[] = [
-    ...activeCommentIds.flatMap((id) => {
-      const item = store.getComment(id);
+  const activeItems: DiscussionItem[] = React.useMemo(() => {
+    void snapshot.revision;
+    const activeOrder = new Map(
+      activeCommentIds.map((id, index) => [id, index])
+    );
 
-      return item ? [item] : [];
-    }),
-    ...activeGroups.map((group) => suggestionItemOf(editor, threads, group)),
-  ].toSorted(
-    (left, right) =>
-      (activeOrder.get(left.id) ?? activeCommentIds.length) -
-      (activeOrder.get(right.id) ?? activeCommentIds.length)
-  );
-  const targetItems = targetKey
-    ? sortDiscussionItems([
-        ...store.getComments(targetKey),
-        ...targetGroups.map((group) =>
-          suggestionItemOf(editor, threads, group)
-        ),
-      ])
-    : [];
+    return [
+      ...activeCommentIds.flatMap((id) => {
+        const item = store.getComment(id);
+
+        return item ? [item] : [];
+      }),
+      ...activeGroups.map((group) => suggestionItemOf(editor, threads, group)),
+    ].toSorted(
+      (left, right) =>
+        (activeOrder.get(left.id) ?? activeCommentIds.length) -
+        (activeOrder.get(right.id) ?? activeCommentIds.length)
+    );
+  }, [
+    activeCommentIds,
+    activeGroups,
+    editor,
+    snapshot.revision,
+    store,
+    threads,
+  ]);
+  const targetItems = React.useMemo(() => {
+    void snapshot.revision;
+    return targetKey
+      ? sortDiscussionItems([
+          ...store.getComments(targetKey),
+          ...targetGroups.map((group) =>
+            suggestionItemOf(editor, threads, group)
+          ),
+        ])
+      : [];
+  }, [editor, snapshot.revision, store, targetGroups, targetKey, threads]);
   const pendingRange = useEditorSelector(
     () => {
       if (!rawPending || !isPrimaryForRoot) return null;
@@ -1768,10 +1804,7 @@ function DiscussionPopover({
                                 attachment?.type === 'change' &&
                                 suggestions
                               ) {
-                                return (
-                                  resolveCommentChangeTarget(editor, attachment)
-                                    .status === 'pending'
-                                );
+                                return attachment.status === 'pending';
                               }
 
                               return false;

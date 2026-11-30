@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 
 import { createEditor } from 'platejs';
 import { AuthoredPlugin, projectAuthoredDocument } from 'platejs/authored';
-import { BaseCommentsPlugin, type SavedComments } from 'platejs/comments';
+import { encodeCommentAnchor, type SavedComments } from 'platejs/comments';
 
 import {
   richTextEditorComments,
@@ -12,7 +12,7 @@ import {
 } from '../src/registry/blocks/editor-ai/components/editor/rich-text-editor-value';
 import { BaseEditorKit } from '../src/registry/components/editor/plugins-static';
 
-const plugins = [...BaseEditorKit, AuthoredPlugin, BaseCommentsPlugin];
+const plugins = [...BaseEditorKit, AuthoredPlugin];
 
 // The saved document holds its suggestions, so the authors start from what
 // rejecting all of them leaves.
@@ -113,8 +113,7 @@ const threads = richTextEditorComments.threads.map((thread) => {
       };
 });
 
-const encode = editor.plugin(BaseCommentsPlugin).api.encodeAnchor;
-const discussion1 = encode({
+const discussion1 = encodeCommentAnchor(editor, {
   anchor: { path: [3, 6, 0], offset: 0 },
   focus: { path: [3, 7], offset: ' on many text segments'.length },
 });

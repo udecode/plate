@@ -16,7 +16,6 @@ import {
   type AuthoredView,
 } from 'platejs/authored';
 import { AuthoredReactPlugin } from 'platejs/authored/react';
-import { resolveCommentChangeTarget } from 'platejs/comments';
 import { CommentsPlugin } from 'platejs/comments/react';
 import { BaseLockPlugin, isLockRefusal } from 'platejs/lock';
 import { type Editor, useEditor, useEditorSelector } from 'platejs/react';
@@ -211,20 +210,19 @@ const sameAuthorIds = (a: readonly string[], b: readonly string[]) =>
 const watchSuggestionThreads = (editor: Editor) => {
   const comments = editor.plugin(CommentsPlugin);
   const pending = comments.installed
-    ? comments.api
-        .getThreads()
-        .flatMap(({ id, resolution, target }) =>
-          resolution === null &&
-          target.type === 'change' &&
-          resolveCommentChangeTarget(editor, target).status === 'pending'
-            ? [{ id, target }]
-            : []
-        )
+    ? comments.api.getThreads().flatMap(({ id, resolution, target }) => {
+        if (resolution !== null || target.type !== 'change') return [];
+        const attachment = comments.api.attachment(id);
+        return attachment?.type === 'change' && attachment.status === 'pending'
+          ? [id]
+          : [];
+      })
     : [];
 
   return () => {
-    for (const { id, target } of pending) {
-      if (resolveCommentChangeTarget(editor, target).status !== 'pending') {
+    for (const id of pending) {
+      const attachment = comments.api.attachment(id);
+      if (attachment?.type === 'change' && attachment.status !== 'pending') {
         void Promise.resolve()
           .then(() => comments.api.resolve(id))
           .catch(() => undefined);

@@ -824,6 +824,21 @@ export const steps = [
     key: [],
   },
   {
+    name: 'comments-invariants',
+    cores: 1,
+    private: true,
+    run: 'pnpm check:comments-invariants',
+    light: 'pnpm check:comments-invariants --light',
+    affected: runsScript(
+      'packages/platejs/scripts/comments-invariants.ts',
+      'packages/platejs/src/features/comments/',
+      'packages/platejs/src/internal/comments/comment-anchor.internal.ts',
+      'packages/plitejs/scripts/check-harness',
+      'tooling/scripts/finding-baseline.mjs'
+    ),
+    key: [],
+  },
+  {
     name: 'bench-targets',
     land: true,
     private: true,

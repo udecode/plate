@@ -2,7 +2,11 @@
 
 import type { EditorDocumentValue } from 'platejs';
 import type { AuthoredMark } from 'platejs/authored';
-import type { CommentThread, SavedComments } from 'platejs/comments';
+import {
+  type CommentThread,
+  encodeCommentAnchor,
+  type SavedComments,
+} from 'platejs/comments';
 import { CommentsPlugin } from 'platejs/comments/react';
 import { createEditor, EditorRoot, useCreateEditor } from 'platejs/react';
 import * as React from 'react';
@@ -187,7 +191,7 @@ const fixture = createEditor({
   initialValue: review,
   userId: 'alice',
 });
-const discussion1Anchor = fixture.plugin(CommentsPlugin).api.encodeAnchor({
+const discussion1Anchor = encodeCommentAnchor(fixture, {
   anchor: { path: [1, 6, 0], offset: 0 },
   focus: { path: [1, 7], offset: ' on many text segments'.length },
 });

@@ -17,6 +17,7 @@ import {
   getViewCommitSource,
   getViewPresentation,
   isDocumentView,
+  isProposeOnlyView,
   notifyObservers,
   type ReadonlyAnchor,
   readShownPreview,
@@ -208,6 +209,11 @@ export type CommentThreadIndexController = {
     view: Editor,
     refresh: (input: { nodeKeys: readonly NodeKey[] }) => void
   ) => () => void;
+  readObservedRange: (
+    view: Editor,
+    id: string,
+    root: Anchor<Range>['root']
+  ) => Range | null | undefined;
   readPaintEntriesAt: (
     view: Editor,
     nodeKey: NodeKey
@@ -1414,7 +1420,11 @@ export const createCommentThreadIndex = ({
       const viewRoot = view.read.view.root();
       const root = locationRoot(location) ?? viewRoot;
       if (viewRoot !== undefined && root !== viewRoot) {
-        if (isDocumentView(view) || readShownPreview(view)) {
+        if (
+          isDocumentView(view) ||
+          isProposeOnlyView(view) ||
+          readShownPreview(view)
+        ) {
           return Object.freeze([]);
         }
         const index =
@@ -1474,6 +1484,21 @@ export const createCommentThreadIndex = ({
         state.paintRefreshers.delete(refresh);
         releaseObservedViewIfUnused(view, state);
       };
+    },
+    readObservedRange: (
+      view: Editor,
+      id: string,
+      root: Anchor<Range>['root']
+    ): Range | null | undefined => {
+      if (isDestroyed()) return null;
+      if (!threadMatchesView(view.read.view.root(), root)) return null;
+      const observed = observedViews.get(view);
+      if (observed && isObservedStateFresh(view, observed, root)) {
+        return (
+          (observed.projected ?? storedIndex).entries.get(id)?.range ?? null
+        );
+      }
+      return undefined;
     },
     readPaintEntriesAt: (view, nodeKey) => {
       if (isDestroyed()) return [];

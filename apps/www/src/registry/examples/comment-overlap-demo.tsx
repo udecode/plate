@@ -2,8 +2,8 @@
 
 import { createEditor, type Value } from 'platejs';
 import {
-  BaseCommentsPlugin,
   type CommentThread,
+  encodeCommentAnchor,
   type SavedComments,
 } from 'platejs/comments';
 import { CommentsPlugin } from 'platejs/comments/react';
@@ -114,14 +114,12 @@ const threads: CommentThread[] = [
 
 const fixture = createEditor({
   initialValue: value,
-  plugins: [BaseCommentsPlugin],
 });
-const encode = fixture.plugin(BaseCommentsPlugin).api.encodeAnchor;
-const firstAnchor = encode({
+const firstAnchor = encodeCommentAnchor(fixture, {
   anchor: { path: [0, 0], offset: 5 },
   focus: { path: [0, 0], offset: 22 },
 });
-const secondAnchor = encode({
+const secondAnchor = encodeCommentAnchor(fixture, {
   anchor: { path: [0, 0], offset: 11 },
   focus: { path: [0, 0], offset: 31 },
 });

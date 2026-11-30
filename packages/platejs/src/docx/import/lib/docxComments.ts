@@ -3,6 +3,7 @@ import {
   BaseCommentsPlugin,
   type CommentRemoteUpsert,
   type CommentThread,
+  encodeCommentAnchor,
 } from '../../../features/comments';
 import {
   type DocxCommentUser,
@@ -97,7 +98,6 @@ export const fromDocxComments = (
     groups.set(root.id, group);
   });
 
-  const commentsApi = commentsPortal.api;
   const users: Record<string, DocxCommentUser> = {};
   const upserts: CommentRemoteUpsert[] = [];
   const originalEntries: Array<
@@ -149,7 +149,7 @@ export const fromDocxComments = (
     }
     if (!range) return;
 
-    const encodedAnchor = commentsApi.encodeAnchor(range);
+    const encodedAnchor = encodeCommentAnchor(storedEditor, range);
     if (!encodedAnchor) return;
 
     const messages = kept.map((comment) => ({
@@ -158,8 +158,9 @@ export const fromDocxComments = (
       id: `word:${comment.id}`,
       userId: registerUser(comment),
     }));
-    const userId = registerUser(root);
-    const createdAt = timestamp(root.createdAt);
+    const primary = kept[0];
+    const { userId } = messages[0];
+    const { createdAt } = messages[0];
     const id = `word:${root.id}`;
     const thread: CommentThread = Object.freeze({
       createdAt,
@@ -167,7 +168,7 @@ export const fromDocxComments = (
       id,
       messages: Object.freeze(messages),
       resolution:
-        root.resolved === true
+        root.resolved === true || primary.resolved === true
           ? Object.freeze({ resolvedAt: null, userId: null })
           : null,
       target: Object.freeze({ type: 'range' }),

@@ -14,7 +14,7 @@ import {
   readAuthoredChangeBridge,
   subscribeSharedEditorViewState,
 } from '../../../facade';
-import { resolveCommentChangeTarget } from '../../../features/comments';
+import { readCommentThreadRange } from '../../../features/comments/comment-range-reader.internal';
 import {
   type Editor,
   useEditor,
@@ -237,22 +237,25 @@ export const useCommentThreadIndex = (): CommentThreadIndex => {
           addChangeThread(thread.target.id, thread.id);
           continue;
         }
-        const resolved = resolveCommentChangeTarget(editor, thread.target);
-        if (resolved.activeChangeId !== null) {
-          addChangeThread(resolved.activeChangeId, thread.id);
+        const attachment = comments.attachment(thread.id);
+        if (
+          attachment?.type === 'change' &&
+          attachment.activeChangeId !== null
+        ) {
+          addChangeThread(attachment.activeChangeId, thread.id);
         }
         continue;
       }
 
       if (!visible.has(thread.id)) continue;
 
-      const attachment = comments.attachment(thread.id);
+      const range = readCommentThreadRange(presentationView, thread.id);
 
-      if (attachment?.type !== 'range' || attachment.status !== 'attached') {
+      if (!range) {
         continue;
       }
 
-      const keys = areaBlockKeys(editor, places, attachment.range);
+      const keys = areaBlockKeys(editor, places, range);
 
       if (keys.length === 0) continue;
 
@@ -274,7 +277,7 @@ export const useCommentThreadIndex = (): CommentThreadIndex => {
       }),
       places,
     };
-  }, [comments, editor, standaloneRoots]);
+  }, [comments, editor, presentationView, standaloneRoots]);
 
   const cacheRef = React.useRef<{
     compute: () => Readonly<{ index: CommentThreadIndex; places: AreaPlaces }>;

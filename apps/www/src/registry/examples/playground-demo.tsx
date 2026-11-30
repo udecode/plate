@@ -2,7 +2,11 @@
 
 import { type Descendant, ElementApi, NodeApi, TextApi } from 'platejs';
 import type { AuthoredMark } from 'platejs/authored';
-import type { CommentThread, SavedComments } from 'platejs/comments';
+import {
+  type CommentThread,
+  encodeCommentAnchor,
+  type SavedComments,
+} from 'platejs/comments';
 import { CommentsPlugin } from 'platejs/comments/react';
 import { CodeBlockPlugin, createEditor, EditorRoot } from 'platejs/react';
 import * as React from 'react';
@@ -231,8 +235,7 @@ export default function PlaygroundDemo({ className }: { className?: string }) {
     const commented = review.children[3].children.indexOf(
       paragraph.children[3]
     );
-    const encode = current.plugin(CommentsPlugin).api.encodeAnchor;
-    const discussion1 = encode({
+    const discussion1 = encodeCommentAnchor(current, {
       anchor: { path: [3, commented, 0], offset: 0 },
       focus: {
         path: [3, commented + 1],

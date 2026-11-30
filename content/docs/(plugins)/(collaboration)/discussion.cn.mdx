@@ -17,7 +17,7 @@ Discussion 是复制的 UI，用于在一个锚定 popover 中打开区块的评
 | 所有者 | 职责 |
 | --- | --- |
 | `platejs/authored` 和 `platejs/authored/react` | 在文档中保存拟议编辑及其身份，输出语义 change 属性，将它们分组为审阅卡片并决定它们，并提供精确 view 激活和卡片 hooks |
-| `platejs/comments` 和 `platejs/comments/react` | 管理评论记录、引用校验锚点、操作、decoration、激活状态、`resolveCommentChangeTarget` 和 `useCommentThreadIndex` |
+| `platejs/comments` 和 `platejs/comments/react` | 管理评论记录、引用校验锚点、操作、decoration、激活状态、建议目标附着解析和 `useCommentThreadIndex` |
 | 复制的 `user-directory` 项 | 提供 `UserDirectoryProvider`、`useUser` 和 `useUserDirectory`，用于显示作者姓名和头像 |
 | 复制的 `suggestion` 项 | 配置 `AuthoredReactPlugin` 的内容属性，并组合 `SuggestionKit` |
 | 复制的 `discussion` 项 | 将 authored change 与可选评论 thread 关联，再渲染区块触发器、卡片和 Floating Discussion |

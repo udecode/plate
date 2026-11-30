@@ -5,8 +5,8 @@ import {
   type Value,
 } from 'platejs';
 import {
-  BaseCommentsPlugin,
   type CommentThread,
+  encodeCommentAnchor,
   type SavedComments,
 } from 'platejs/comments';
 
@@ -107,15 +107,14 @@ const commentThreads: CommentThread[] = [
 
 export const createCommentSnapshot = (document = commentValue) => {
   const fixture = createEditor({
-    plugins: [BaseHeadingPlugin, BaseLinkPlugin, BaseCommentsPlugin],
+    plugins: [BaseHeadingPlugin, BaseLinkPlugin],
     initialValue: document,
   });
-  const encode = fixture.plugin(BaseCommentsPlugin).api.encodeAnchor;
-  const discussion1 = encode({
+  const discussion1 = encodeCommentAnchor(fixture, {
     anchor: { path: [1, 1, 0], offset: 0 },
     focus: { path: [1, 2], offset: trailingText.indexOf('.') },
   });
-  const discussion2 = encode({
+  const discussion2 = encodeCommentAnchor(fixture, {
     anchor: { path: [1, 2], offset: trailingText.indexOf('overlapping') },
     focus: {
       path: [1, 2],

@@ -16,7 +16,12 @@ import {
   TrashIcon,
   XIcon,
 } from 'lucide-react';
-import { type DecorationAttributes, type Value, NodeApi } from 'platejs';
+import {
+  createEditor,
+  type DecorationAttributes,
+  NodeApi,
+  type Value,
+} from 'platejs';
 import type { CommentMessage, CommentMutationResult } from 'platejs/comments';
 import { CommentsPlugin } from 'platejs/comments/react';
 import { EditorRoot, useCreateEditor, useEditor } from 'platejs/react';
@@ -76,26 +81,34 @@ export const useActiveCommentIds = () => {
 };
 
 export const usePendingComment = () => {
-  const { api: comments } = useEditor().plugin(CommentsPlugin);
+  const portal = useEditor().plugin(CommentsPlugin);
+  const comments = portal.installed ? portal.api : null;
+  const subscribe = React.useCallback(
+    (listener: () => void) =>
+      comments?.subscribeSnapshot(listener) ?? (() => {}),
+    [comments]
+  );
 
   return React.useSyncExternalStore(
-    comments.subscribeSnapshot,
-    () => comments.getSnapshot().pending,
-    () => comments.getSnapshot().pending
+    subscribe,
+    () => comments?.getSnapshot().pending ?? null,
+    () => comments?.getSnapshot().pending ?? null
   );
 };
 
 export const useCommentThread = (id: string) => {
-  const { api: comments } = useEditor().plugin(CommentsPlugin);
+  const portal = useEditor().plugin(CommentsPlugin);
+  const comments = portal.installed ? portal.api : null;
   const subscribe = React.useCallback(
-    (listener: () => void) => comments.subscribeThread(id, listener),
+    (listener: () => void) =>
+      comments?.subscribeThread(id, listener) ?? (() => {}),
     [comments, id]
   );
 
   return React.useSyncExternalStore(
     subscribe,
-    () => comments.getThread(id),
-    () => comments.getThread(id)
+    () => comments?.getThread(id),
+    () => comments?.getThread(id)
   );
 };
 
@@ -333,17 +346,23 @@ function CommentInput({
   );
 }
 
+let sharedCommentBodyEditor: ReturnType<typeof createEditor> | null = null;
+const getCommentBodyEditor = () => {
+  sharedCommentBodyEditor ??= createEditor({ plugins: BaseBasicMarksKit });
+  return sharedCommentBodyEditor;
+};
+
 function CommentBody({ body }: { body: Value }) {
-  const initialValue = React.useMemo(() => cloneCommentValue(body), [body]);
-  const commentEditor = useCreateEditor(
-    { plugins: BaseBasicMarksKit, initialValue },
-    [initialValue]
+  const document = React.useMemo(
+    () => ({ children: cloneCommentValue(body) }),
+    [body]
   );
 
   return (
     <EditorView
       className="min-h-0 w-auto grow px-1 py-1.5 text-sm"
-      editor={commentEditor}
+      document={document}
+      editor={getCommentBodyEditor()}
       variant="comment"
     />
   );
@@ -359,7 +378,8 @@ export function CommentThreadCard({
   showReply?: boolean;
 }) {
   const editor = useEditor();
-  const { api: comments } = editor.plugin(CommentsPlugin);
+  const commentsPortal = editor.plugin(CommentsPlugin);
+  const comments = commentsPortal.installed ? commentsPortal.api : null;
   const thread = useCommentThread(id);
   const [editingId, setEditingId] = React.useState<string | null>(null);
   const [replyVersion, setReplyVersion] = React.useState(0);
@@ -394,7 +414,7 @@ export function CommentThreadCard({
     (blocked: boolean) => setInteraction('reply', blocked),
     [setInteraction]
   );
-  if (!thread) return null;
+  if (!comments || !thread) return null;
 
   const activeEditingId =
     editingId !== null &&
@@ -498,7 +518,8 @@ function CommentMessageRow({
   showExcerpt: boolean;
   threadLength: number;
 }) {
-  const { api: comments } = useEditor().plugin(CommentsPlugin);
+  const commentsPortal = useEditor().plugin(CommentsPlugin);
+  const comments = commentsPortal.installed ? commentsPortal.api : null;
   const [menuOpen, setMenuOpen] = React.useState(false);
   const [saving, setSaving] = React.useState(false);
   const [failed, setFailed] = React.useState(false);
@@ -515,6 +536,7 @@ function CommentMessageRow({
     [message.id]
   );
   const user = useUser(message.userId);
+  if (!comments) return null;
   const mutate = async (operation: 'resolve' | 'reopen' | 'remove') => {
     if (submitting.current) return;
     submitting.current = true;

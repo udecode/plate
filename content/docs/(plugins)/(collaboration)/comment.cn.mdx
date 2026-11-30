@@ -1,32 +1,32 @@
 ---
 title: 评论
-description: 保存评论与文档版本，读取实时附着位置，并通过应用授权评论操作。
+description: 在文本上添加评论、在线程中回复，并让评论随文档变化保持附着。
 docs:
-  - route: /docs/discussion
+  - route: /cn/docs/discussion
     title: 讨论
-  - route: /docs/components/comment
-    title: 评论 UI
-  - route: /docs/components/comment-toolbar-button
+  - route: /cn/docs/components/comment
+    title: 评论线程
+  - route: /cn/docs/components/comment-toolbar-button
     title: 评论工具栏按钮
 ---
 
-<ComponentPreview name="discussion-demo" />
+<ComponentPreview name="comment-demo" height="420px" />
 
-线程行保存在应用自己的表中，基于引用校验的 `CommentAnchor` 随每个文档版本一起保存。包负责记录、评论操作、订阅、锚点映射和版本化远程同步；应用负责存储、授权与持久化。
+点击高亮可打开对应对话。选中文本并使用评论按钮或 `Mod+Shift+M` 发起线程。当前身份为 Alice：可回复已有对话，或创建自己的线程以体验编辑、删除和解决评论。按 Escape 取消新建评论。
+
+如需将评论与建议修改结合使用，请参阅[讨论](/cn/docs/discussion)。
 
 <PackageInfo>
 
 ## 功能
 
-- 包含富文本消息、ISO 时间戳和解决状态的语义线程记录
+- 富文本评论、回复与已解决线程
+- 随文档编辑、撤销和重做保持附着的高亮
+- 成功创建本地线程后的会话撤销与重做
+- 重叠线程与跨文本片段的评论
+- 面向打开、已解决和目标不可用对话的文档级发现入口
 - 线程行存于应用自己的表，基于引用校验的 `CommentAnchor` 随每个文档版本保存
-- 随编辑、撤销和重做更新的附着位置
-- 成功创建本地线程后，与正文共享顺序的会话撤销和重做
 - 通过版本化 `applyRemote({ upserts, deletes })` 增量同步远程更新
-- 有序重叠高亮与每个编辑器独立的激活状态
-- 用于打开、已解决和目标不可用对话的文档级发现入口
-- 按记录、待提交输入和线程列表分别订阅
-- 通过复制的 Discussion UI 审阅评论和建议
 - 线程和消息上的应用数据
 - 以其他作者身份评论，例如 AI
 - 支持只读视图、预览视图评论以及静态高亮
@@ -43,7 +43,7 @@ docs:
 npx shadcn@latest add https://platejs.org/r/basic-blocks.json https://platejs.org/r/link.json https://platejs.org/r/discussion.json https://platejs.org/r/comment-toolbar-button.json
 ```
 
-`DiscussionKit` 包含评论样式、共享讨论索引、区块触发器和 Floating Discussion。只有需要审阅 authored change 的编辑器才要添加 `SuggestionKit`。复制的 `comment` 项提供 `CommentKit`、富文本卡片和输入框。工具栏按钮或 `Mod+Shift+M` 可根据选区开始评论。
+`DiscussionKit` 提供评论样式、区块触发按钮和浮动线程视图。只有需要审阅 authored change 的编辑器才需要添加 `SuggestionKit`。下方示例仅使用评论而不含建议。
 
 <ComponentSource name="discussion" />
 
@@ -83,9 +83,7 @@ export function CommentsEditor({ value, anchors, threads, users, userId }: {
       ...LinkKit,
       ...DiscussionKit,
       CommentsPlugin.configure({
-        initialState: {
-          initialComments: { anchors, threads },
-        },
+        initialState: { initialComments: { anchors, threads } },
       }),
     ],
     initialValue: value,
@@ -112,13 +110,53 @@ export function CommentsEditor({ value, anchors, threads, users, userId }: {
 
 </Steps>
 
-## 应用数据
+## 示例
+
+### 重叠与历史
+
+点击 "overlapping" 可同时打开两个对话。编辑高亮文本，然后尝试撤销和重做。当引用文本消失后，可通过 **All comments** 找到已发布的对话。
+
+<ComponentPreview name="comment-overlap-demo" height="360px" />
+
+在范围内插入文本会扩大范围，删除文本会缩小范围；边界处插入的文本保持在范围之外。原子替换会把目标延续到替换文本上。删除目标后重新输入属于独立编辑，新文本不会继承该评论。落在被删范围两端之间的内容仍可能进入评论，例如在被清空的段落中输入的文本或移入该位置的块。当没有可显示的范围时，`attachment(id)` 返回 `unavailable`；**All comments** 保留线程及其原始摘录，不会残留过期区块计数。同一会话中的撤销和重做会恢复映射范围，包括反向选区和重叠范围。
+
+拖动带评论的短语，或在同一编辑器中剪切并立即粘贴，评论会随文本一起移动，撤销和重做也会让它来回移动。仅移动部分短语时，评论保留留下的部分，从外部带入的字符不会加入评论。在建议模式中，评论留在被划去的原文上，直到移动被接受或拒绝。粘贴复制内容，或把同一次剪切粘贴第二次，均不带评论。无格式粘贴、在其他编辑之后或跨编辑器粘贴，以及绑定同步房间的文档中的任何移动，都按位置映射评论，因此整段文本被移走的评论显示为 `unavailable`。
+
+### 保存、重载与重试
+
+保存一份快照，修改文档或添加评论，然后重新加载。新编辑器加载保存的文档、对应锚点以及内存表中的线程，并以空的本地撤销栈启动。快照之后创建的线程没有保存的锚点，因此加载后显示为不可用。打开 **All comments** 可查看已解决或目标不可用的对话。回复表单模拟一次发送失败：草稿保持不变，再次发送即可成功添加回复。
+
+选择 **Preview saved version with current comments** 可在已保存文档上预览当前对话及该版本对应的目标。快照之后创建的线程仍保留在面板中，目标显示为不可用。
+
+<ComponentPreview name="comment-persistence-demo" height="700px" />
+
+在 `CommentComposer` 的 `onSubmit` 中等待评论操作返回，并仅将 `status: 'applied'` 视为成功。遇到拒绝、中止或错误时保留富文本输入，并在等待期间阻止重复提交。通过 `initialState.mutate` 配置持久化与授权。
+
+### 只读与静态渲染
+
+在只读视图中打开 **All comments** 或选中文本点击 **Comment**，即可阅读、定位、创建线程和回复。文档只读会阻止正文编辑，并避免评论创建进入文档撤销历史。对话操作仍记录编辑器的 `userId`，并继续由 `mutate` 授权。静态快照绘制相同的初始锚点，不含线程交互控件。
+
+<ComponentPreview name="comment-review-demo" height="720px" />
+
+在 `EditorRoot` 和 `Editor` 上同时设置 `readOnly` 以禁止文档编辑。评论权限始终由应用决定；本示例允许新建评论和回复。
+
+静态渲染时，使用复制的 `comment-static` 项中的 `commentDecorationAttributes` 配置 `BaseCommentsPlugin`，然后将编辑器传给 `EditorStatic`。添加静态视图时安装以下项：
+
+```bash
+npx shadcn@latest add https://platejs.org/r/comment-static.json https://platejs.org/r/editor-static.json
+```
+
+每个独立加载的编辑器按自身文档版本解析 `CommentAnchors`。同一模型的多个视图共享已加载数据。当保存的锚点来自不同版本时，Comments 会先校验引用上下文再重新附着，未匹配的锚点保持未解析状态，而不会误落到无关文本上。
+
+## 集成
+
+### 应用数据
 
 `CommentThread` 保存对话数据、可选的单调递增 `version?: number` 以及语义目标：`{ type: 'range' }` 或 `{ type: 'change', id, incarnation?, members? }`。实时记录不包含映射后的 `Range`。消息正文使用 Plate `Value`，时间戳使用 ISO 8601 字符串。未解决线程的 `resolution` 为 `null`；已解决线程的值为 `{ resolvedAt: string | null, userId: string | null }`。
 
 线程记录和私有锚点属于共享编辑器模型。每个视图读取自己的位置：同一线程在不同投影中可以有不同范围或不可用，无需复制记录或锚点。
 
-通过使用坐标的精确视图读取插件 API。此例中的 `editor` 是消费返回坐标的视图；React UI 可通过 `useEditor()` 获取已挂载的编辑器：
+通过消费坐标的精确视图读取插件 API。此例中的 `editor` 是消费返回坐标的视图；React UI 可通过 `useEditor()` 获取已挂载的编辑器：
 
 ```ts
 import { CommentsPlugin } from "platejs/comments/react";
@@ -138,16 +176,16 @@ if (attachment?.type === "range" && attachment.status === "attached") {
 | --- | --- |
 | `{ type: 'range', status: 'attached', range, elementId, quote }` | 当前映射范围、起始块 ID 和实时引用文本可用 |
 | `{ type: 'range', status: 'unavailable' }` | 当前文档投影没有可显示的范围 |
-| `{ type: 'change', id, incarnation?, members? }` | 通过 `resolveCommentChangeTarget` 定位 authored change 或成员列表 |
+| `{ type: 'change', id, status, activeChangeId, groupId, ranges, locations, incarnation?, members? }` | 已解析的 authored change 结果（`pending`、`accepted`、`rejected`、`contested`、`deleted`，未安装 `AuthoredPlugin` 时为 `unavailable`）；在 preview 下 `ranges` 和 `locations` 为空，同时保留 `activeChangeId` 和 `groupId` |
 | `null` | 线程不存在 |
 
-`unavailable` 不能证明文本已被删除；投影隐藏目标、历史版本缺少目标，或锚点正在等待协作内容到达，也会导致此状态。**所有评论**会保留线程和原始摘录，只有附着位置可用时才显示行内高亮和区块计数。
+`unavailable` 不能证明文本已被删除；投影隐藏目标、历史版本缺少目标，或锚点正在等待协作内容到达，也会导致此状态。请保持对话数据独立于行内附着位置可见。
 
-建议不再待处理后，其上的线程仍保留 `{ type: 'change', id, incarnation?, members? }` 目标。调用 `platejs/comments` 中的 `resolveCommentChangeTarget(editor, target)`（或 `editor.plugin(AuthoredPlugin).read.outcome(id, incarnation?)`）可判断该 change 仍处于 `pending`、已被 `accepted`、`rejected`、`contested`，还是无裁决 `deleted`，见 [Authored Changes](/cn/docs/authored-changes#change-如何离开审阅)。
+建议不再待处理后，其上的线程仍保留 `{ type: 'change', id, incarnation?, members? }` 目标。`api.attachment(id)` 直接返回该建议处于 `pending`、`accepted`、`rejected`、`contested`、`deleted` 还是 `unavailable`，同时提供 `activeChangeId`、`groupId`、`ranges` 和 `locations`，见 [Authored Changes](/cn/docs/authored-changes#change-如何离开审阅)。
 
-线程可以位于命名根中，例如[白板](/docs/board)便签的文字。页面视图读取它时，范围的两端都带有便签的根。便签视图会把其他根中的线程（包括页面中的线程）读取为 `unavailable`。
+线程可以位于命名根中，例如[白板](/cn/docs/board)便签的文字。页面视图读取它时，范围的两端都带有便签的根。便签视图会把其他根中的线程（包括页面中的线程）读取为 `unavailable`。
 
-### 附加应用数据
+#### 附加应用数据
 
 线程及其每条消息都可以带 `data`，即应用自有的 JSON 对象，例如表情回应或生成评论的模型。Comments 只检查它是 JSON，随记录保存一份冻结副本，从不读取其中的键。创建线程或回复时设置它，之后用 `setData` 修改：
 
@@ -167,11 +205,11 @@ await comments.setData(threadId, null);
 
 ### 发现对话
 
-编辑器安装 Comments 时，在工具栏中渲染 `AllCommentsButton`。它按需打开分页 dialog，无需文档选区，也可用于只读视图或未安装 Suggestions 的编辑器。**全部**、**打开**和**已解决**按对话状态筛选；目标是否可用不会移除记录。
+编辑器安装 Comments 时，在工具栏中渲染 `AllCommentsButton`。它按需打开分页 dialog，无需文档选区，也可用于只读视图或未安装 Suggestions 的编辑器。**All**、**Open** 和 **Resolved** 按对话状态筛选；目标是否可用不会移除记录。
 
-每一行都会标注其目标。当前视图能显示的目标显示 **已附着到文档**，无法显示的范围显示 **此视图中目标不可用**。建议不再待处理后，其上的线程会说明审阅的结果：**建议已接受**、**建议已拒绝**、同时带有两种裁决时显示 **建议已接受并已拒绝**，没有裁决地离开审阅时显示 **建议已删除**，例如接受被划掉的表格时把它一起带走。重新加载后这些标签不变。在 preview 下，待处理建议显示 **此视图中目标不可用**，因为它的范围指向存储文档中的位置。
+每一行都会标注其目标。当前视图能显示的目标显示 **Attached to document**，无法显示的范围显示 **Target unavailable in this view**。建议不再待处理后，其上的线程会说明审阅结果：**Suggestion accepted**、**Suggestion rejected**、同时带有两种裁决时显示 **Suggestion accepted and rejected**，没有裁决地离开审阅时显示 **Suggestion deleted**，例如接受被划掉的表格时把它一起带走。重新加载后这些标签不变。在 preview 下，待处理建议显示 **Target unavailable in this view**，因为它的范围指向存储文档中的位置。
 
-只有当前挂载页会解析目标。**在文档中显示**只对已附着的目标可用。点击时和下一帧它都会重新读取目标，然后选择并滚动到当前视图中的精确范围。对于白板便签中的线程，它会选中便签文字、聚焦便签，并在便签有部分位于视野外时平移白板。有未保存的回复或编辑内容，或操作仍在等待时，dialog 会保留当前页，并阻止关闭、筛选、翻页、导航和破坏性删除，直到操作成功或用户明确取消。
+只有当前挂载页会解析目标。**Show in document** 只对已附着的目标可用。点击时和下一帧它都会重新读取目标，然后选择并滚动到当前视图中的精确范围。对于白板便签中的线程，它会选中便签文字、聚焦便签，并在便签有部分位于视野外时平移白板。有未保存的回复或编辑内容，或操作仍在等待时，dialog 会保留当前页，并阻止关闭、筛选、翻页、导航和破坏性删除，直到操作成功或用户明确取消。
 
 ### 保存和加载
 
@@ -271,7 +309,28 @@ React.useEffect(
 
 `scheduleSave` 和 `queueSave` 是应用的保存函数。
 
-显式导入整篇文档时，用导入文档构造替换编辑器，把预配置的 `initialComments` 覆盖为 `null`，用 `api.encodeAnchor(range)` 和 `applyRemote({ upserts })` 注入导入线程，准备就绪后再替换挂载的编辑器实例，然后用 `useUserDirectory().mergeUsers(importedUsers)` 合并作者资料。
+显式导入整篇文档时，用导入文档构造完整的替换编辑器，把预配置的 `initialComments` 覆盖为 `null`，用 `encodeCommentAnchor(editor, range)` 和 `applyRemote({ upserts })` 注入导入线程，准备就绪后再替换挂载的编辑器实例，然后用 `useUserDirectory().mergeUsers(importedUsers)` 合并作者资料。
+
+```ts
+import { createEditor } from 'platejs';
+import { BaseCommentsPlugin } from 'platejs/comments';
+
+const candidate = createEditor({
+  initialValue: importedDocument,
+  plugins: [
+    ...documentPlugins,
+    BaseCommentsPlugin.configure({
+      initialState: {
+        initialComments: null,
+      },
+    }),
+  ],
+  userId: editor.userId,
+});
+
+candidate.plugin(BaseCommentsPlugin).api.applyRemote({ upserts });
+setEditor(candidate);
+```
 
 普通范围评论仍不要求 Authored。普通重新加载从空的本地撤销栈开始。`getThreads()` 读取实时线程记录；应用的表保存它们的持久副本。
 
@@ -324,6 +383,29 @@ await ai.plugin(CommentsPlugin).api.createThread({
 
 新线程、其第一条消息及 `request.actorId` 记录为 `'ai'`。编辑器本身和没有 `authorId` 的视图仍使用编辑器用户。把该作者加入 `UserDirectoryProvider`，评论 UI 才能显示其名称。视图的作者只是客户端的声明；持久化前请在 `mutate` 中检查 `request.actorId`。
 
+### 历史版本
+
+除非传入 `history: 'skip'`、处于只读视图或 `writePolicy: 'propose-only'` 视图，成功创建的本地线程会进入与正文编辑相同的会话撤销顺序。History 会先等待配置的 mutation adapter，再移动分支。撤销仅删除仍未变化且只有首条消息的线程；重做恢复其已保存的目标和规范线程（并向 `mutate` 传递重放视图的 `actorId`）。若线程已有回复、编辑、解决状态、mutation 被拒绝或存储失败，本次回放会阻塞并停留在当前历史头，不会跳过线程而继续撤销下一条正文操作。
+
+解决与重新打开线程更新对话元数据，不进入文档撤销历史。回复、编辑消息、显式删除消息或线程也不会被文档撤销。撤销文本删除可以恢复高亮，但不会重建已显式删除的对话。
+
+接受或拒绝建议属于可撤销的文档操作。决定及其撤销保留讨论正文和解决状态；带有 change 目标的线程会在拆分与裁决后继续跟随其 authored change ID 和记录的成员化身。
+
+只读版本预览加载当前线程行，以及该历史文档版本保存的锚点。此例从应用的表读取 `currentThreads`：
+
+```ts
+import type { SavedComments } from "platejs/comments";
+
+const initialComments: SavedComments = {
+  anchors: revision.commentAnchors,
+  threads: currentThreads,
+};
+```
+
+用 `revision.document` 和此 `initialComments` 创建新的只读编辑器。没有保存锚点的新线程显示不可用。线程已被删除的保存锚点作为孤立锚点加载，不绘制高亮。只有该历史 Authored 文档包含对应 ID 时，change 目标才可定位。
+
+恢复历史版本时，在文档头版本检查下创建新的应用版本，保留当前线程行，只加载所选版本的锚点。随后创建本地历史为空的新编辑器。本地线程创建的撤销记录只属于当前会话，不会从保存的锚点或 `History.toJSON()` 恢复。参阅 [History](/cn/docs/history)。
+
 ### 远程同步
 
 使用 `api.applyRemote({ upserts, deletes })` 向已挂载的编辑器推入服务端增量更新：
@@ -338,6 +420,17 @@ comments.applyRemote({
 - **单调版本与墓碑：** 服务端按线程分配递增整数 `version`。`applyRemote` 会忽略版本落后于本地记录或已记录删除墓碑的旧更新和旧删除。
 - **回声对账：** 在服务端广播回声中携带发起请求的 `mutationId`。当本地 `mutate` 仍在途时，`applyRemote` 会缓冲匹配的回声，使本地完成时干净应用，不会误判 `stale` 或破坏撤销回放。
 - **快照水合与重新校验：** 若远端锚点引用的块尚未通过同步到达，Comments 会保留原始锚点，待匹配块 ID、`replace` 提交或同步快照提交（`collaboration-snapshot`）到达后延迟附着。同步快照提交还会按保存的引用重新校验受影响的实时锚点，重新绑定被移动的块，并将未匹配的锚点降级为未解析状态，避免高亮落到无关文字上。使用 `platejs/sync` 的应用可在 `mutate` 中通过 `server.broadcast` 广播评论更新，并在客户端经 `editor.api.sync.subscribeEvent` 喂给 `applyRemote`，只读文档权限的协作者同样适用。
+
+### 所有权
+
+| 所有者 | 职责 |
+| --- | --- |
+| `platejs/comments` | 管理记录、引用校验锚点、`encodeCommentAnchor`、版本化 `applyRemote`、操作、订阅、建议目标附着解析和私有原生范围句柄 |
+| `platejs/comments/react` | 添加选区命令、快捷键、高亮点击行为和 `useCommentThreadIndex` |
+| 复制的 `comment`、`comment-toolbar-button`、`user-directory` 与 `discussion` 项 | 设置高亮样式，提供作者资料，渲染表单、卡片、区块触发器、浮动讨论和文档级发现入口 |
+| 应用 | 存储线程行，随每个文档版本保存 `anchors()`，广播远程增量更新，向 `UserDirectoryProvider` 提供作者资料并授权操作 |
+
+评论消息独立于文档节点和标记。修改消息只通知该线程的订阅者，不解析锚点或刷新编辑器装饰。作者资料保存在挂载于 `EditorRoot` 上方的复制 `UserDirectoryProvider` 中；通过 `useUser(id)` 或 `useUserDirectory()` 读取，在 `writable` 为 `true` 时通过 `mergeUsers` 运行时合并资料。线程、回复和解决记录使用操作所经过视图的作者，否则使用编辑器的 `userId`；编辑器没有 `userId` 时使用本地用户 `'local'`。
 
 ## 手动用法
 
@@ -362,53 +455,7 @@ const editor = createEditor({
 });
 ```
 
-## 所有权
-
-| 所有者 | 职责 |
-| --- | --- |
-| `platejs/comments` | 管理记录、引用校验锚点、版本化 `applyRemote`、操作、订阅、`resolveCommentChangeTarget` 和私有原生范围句柄 |
-| `platejs/comments/react` | 添加选区命令、快捷键、高亮点击行为和 `useCommentThreadIndex` |
-| 复制的 `comment`、`comment-toolbar-button`、`user-directory` 与 `discussion` 项 | 设置高亮样式，提供作者资料，渲染表单、卡片、区块触发器、浮动讨论和文档级发现入口 |
-| 应用 | 存储线程行，随每个文档版本保存 `anchors()`，广播远程增量更新，向 `UserDirectoryProvider` 提供作者资料并授权操作 |
-
-评论消息独立于文档节点和标记。修改消息只通知该线程的订阅者，不解析锚点或刷新编辑器装饰。作者资料保存在挂载于 `EditorRoot` 上方的复制 `UserDirectoryProvider` 中；通过 `useUser(id)` 或 `useUserDirectory()` 读取，在 `writable` 为 `true` 时通过 `mergeUsers` 运行时合并资料。线程、回复和解决记录使用操作所经过视图的作者，否则使用编辑器的 `userId`；编辑器没有 `userId` 时使用本地用户 `'local'`。
-
-## 编辑与历史
-
-Comments 在内部使用向内关联的 `nearest` 锚点。范围内插入文本会扩大范围，删除文本会缩小范围；边界处插入的文本保持在范围之外。删除后落在范围两端之间的内容仍可能进入评论，例如在被清空的段落中输入的文本或移入该位置的块。
-
-没有可显示的范围时，`attachment(id)` 返回 `unavailable`。讨论面板保留线程与摘录，不会高亮相邻文本，上述落在范围两端之间的内容除外。同一会话中的撤销和重做恢复映射后的范围，包括反向范围和重叠范围。
-
-拖动带评论的文本，或剪切后在同一编辑器中立即粘贴，评论会随文本移动，撤销和重做会让它来回移动。只移动部分文本时，评论保留留下的部分，移动从外部带来的字母不会加入评论。在建议模式中，评论留在被划去的原文上，直到移动被接受或拒绝。粘贴复制的内容，或把同一次剪切粘贴第二次，都不带评论。无格式粘贴、在其他编辑之后或在其他编辑器中粘贴，以及绑定同步房间的文档中的任何移动，都按位置映射评论，因此整段文本被移走的评论显示为 `unavailable`。
-
-除非传入 `history: 'skip'`、处于只读视图或 `writePolicy: 'propose-only'` 视图，成功创建的本地线程会进入与正文编辑相同的会话撤销顺序。History 会先等待配置的 mutation adapter，再移动分支。撤销仅删除仍未变化且只有首条消息的线程；重做恢复其已保存的目标和规范线程（并向 `mutate` 传递重放视图的 `actorId`）。若线程已有回复、编辑、解决状态、mutation 被拒绝或存储失败，本次回放会阻塞并停留在当前历史头，不会跳过线程而继续撤销下一条正文操作。在可写视图上传入 `history: 'skip'` 时，`withHistory` 仍在未记录更新中运行；在只读视图上，历史记录与 `withHistory` 均会跳过。
-
-解决与重新打开线程更新对话元数据，不进入文档撤销历史。回复、编辑消息、显式删除消息或线程也不会被文档撤销。撤销文本删除可以恢复高亮，但不会重建已显式删除的对话。
-
-接受或拒绝建议属于可撤销的文档操作。决定及其撤销保留讨论正文和解决状态；带有 change 目标的线程会在拆分与裁决后继续跟随其 authored change ID 和记录的成员化身。
-
-### 历史版本
-
-只读版本预览加载当前线程行，以及该历史文档版本保存的锚点。此例从应用的表读取 `currentThreads`：
-
-```ts
-import type { SavedComments } from "platejs/comments";
-
-const initialComments: SavedComments = {
-  anchors: revision.commentAnchors,
-  threads: currentThreads,
-};
-```
-
-用 `revision.document` 和此 `initialComments` 创建新的只读编辑器。没有保存锚点的新线程显示不可用。线程已被删除的保存锚点作为孤立锚点加载，不绘制高亮。只有该历史 Authored 文档包含对应 ID 时，change 目标才可定位。
-
-恢复历史版本时，在文档头版本检查下创建新的应用版本，保留当前线程行，只加载所选版本的锚点。随后创建本地历史为空的新编辑器。本地线程创建的撤销记录只属于当前会话，不会从保存的锚点或 `History.toJSON()` 恢复。参阅 [History](/docs/history)。
-
-## 协作与只读审阅
-
-独立编辑器可以加载同一保存版本，并绑定各自的附着位置。运行期协作同步可通过 `api.applyRemote({ upserts, deletes })` 增量推入远程更新，并结合版本墓碑和未解析锚点延迟附着处理并发与同步水合。
-
-只读视图应同时在 `EditorRoot` 和 `Editor` 上设置 `readOnly`；在只读或预览视图中仍可通过 `begin()` 和 `createThread()` 创建评论（不写入文档撤销历史），权限由 `mutate` 授权。静态渲染使用 `BaseCommentsPlugin`，并配置复制的 `comment-static` 项提供的 `commentDecorationAttributes`。线程卡片仍属于复制的应用 UI。
+对于包含行内评论属性的已保存文档，请参阅[导入评论标注](/cn/docs/editor#导入评论标注)。
 
 ## 旧文档迁移
 
@@ -438,12 +485,12 @@ console.table(report);
 
 检查每一行报告后，保存 `migrated.output`，并把 `migrated.anchors` 中非 `null` 的条目作为它的 `CommentAnchors`。被没有该标记的可见文字拆开的线程没有范围，会以 `split-group` 报告，其中列出每一段的范围。提取器不会编造缺失的线程 ID。请离线运行迁移；运行时插件不提供旧格式回退。参见[迁移评论锚点](/cn/docs/editor#迁移评论锚点)。
 
-## 插件
-
-- `platejs/comments` 的 `BaseCommentsPlugin` 和 `resolveCommentChangeTarget` 负责无界面数据、引用校验锚点、版本化远程同步以及支持化身的建议目标解析。
-- `platejs/comments/react` 的 `CommentsPlugin` 和 `useCommentThreadIndex` 添加 React 视图交互以及按区域作用域索引的未解决线程。
-
 ## API 参考
+
+### 插件
+
+- `platejs/comments` 的 `BaseCommentsPlugin` 和 `encodeCommentAnchor` 负责无界面数据、引用校验锚点、版本化远程同步以及统一的范围与建议目标附着解析。
+- `platejs/comments/react` 的 `CommentsPlugin` 和 `useCommentThreadIndex` 添加 React 视图交互以及按区域作用域索引的未解决线程。
 
 ### 数据与锚点
 
@@ -452,17 +499,17 @@ console.table(report);
 | `api.getThreads()` | 读取不可变的语义线程记录 |
 | `api.getThread(id)` | 读取稳定的单条记录；不存在时返回 `undefined` |
 | `api.anchors()` | 读取随该文档版本保存的 `CommentAnchors`；编辑器销毁后抛出错误 |
-| `api.encodeAnchor(range)` | 把实时视图范围编码为持久 `CommentAnchor`；无效或为空时返回 `null` |
+| `encodeCommentAnchor(editor, range)` | 来自 `platejs/comments` 的无状态工具，把实时视图范围编码为持久 `CommentAnchor`；编辑器已销毁、跨根、无效或为空时返回 `null` |
 | `api.applyRemote(update)` | 应用增量版本化远程 `{ upserts, deletes }` 并按 `mutationId` 对账回声 |
 | `api.getSnapshot()` | 读取稳定的线程 ID、可见 ID、待提交输入与 `issues` |
 | `api.discardOrphan(id)` | 删除没有已加载线程的保存锚点（实时或未解析）；返回 `'discarded'` 或 `'not-orphan'` |
-| `api.attachment(id)` | 读取调用视图中的 `CommentAttachment`（已附着时含 `{ range, elementId, quote }`）；线程不存在时返回 `null` |
+| `api.attachment(id)` | 读取调用视图中的 `CommentAttachment`（已附着范围含 `{ range, elementId, quote }`，建议目标含已解析的 `{ status, activeChangeId, groupId, ranges, locations }`）；线程不存在时返回 `null` |
 | `api.idsAt(location)` | 按记录顺序读取调用视图中该位置未解决的重叠评论 ID；未指定根的位置属于该视图的根 |
 | `api.activeIds()` | 读取调用视图展示层拥有的当前活动未解决线程 ID |
 | `api.setActive(ids)` | 为调用视图展示层选择有序 ID 组；`[]` 清空选择 |
 | `api.subscribeActive(listener)` | 观察调用视图展示层的活动线程 ID 变化 |
 | `api.subscribeSnapshot(listener)` | 观察 `getSnapshot()` 的任何变化（线程、可见性、待提交输入或 `issues`） |
-| `api.subscribeAttachments(listener)` | 观察调用视图中的附着位置映射和投影变化 |
+| `api.subscribeAttachments(listener)` | 观察调用视图中的范围附着映射和投影变化（建议目标请观察 authored 审阅变化） |
 | `api.subscribeAnchors(listener)` | 观察线程获得、失去或替换保存的锚点 |
 
 ### 评论操作
@@ -485,11 +532,10 @@ console.table(report);
 `createThread` 接收 `CreateCommentThreadInput`：
 
 ```ts showLineNumbers
-import type { EditorUpdateTransaction, NamedRootKey, Range, Value } from "platejs";
+import type { NamedRootKey, Range, Value } from "platejs";
 import type {
   CommentChangeMember,
   CommentData,
-  CommentThread,
 } from "platejs/comments";
 
 export type CreateCommentThreadInput = Readonly<{
@@ -515,7 +561,6 @@ export type CreateCommentThreadInput = Readonly<{
         members?: readonly CommentChangeMember[];
         type: 'change';
       }>;
-  withHistory?: (tx: EditorUpdateTransaction, thread: CommentThread) => void;
 }>;
 ```
 
@@ -576,7 +621,7 @@ if (result.status === "applied") {
 
 `subscribeThread(id, listener)` 观察一条共享语义记录，`subscribeThreads(listener)` 只为语义记录变化报告 `{ ids }`。文档编辑映射附着位置或视图切换投影时，不重写线程，也不通知语义订阅者。
 
-通过精确视图的 API 调用 `subscribeAttachments(listener)`，观察该视图的位置变化。装饰也在同一视图中读取和观察。切换其他视图的投影不会切换此订阅的视图。取消订阅会释放视图观察，不会释放共享对话目标。
+通过精确视图的 API 调用 `subscribeAttachments(listener)`，观察该视图的范围位置变化。装饰也在同一视图中读取和观察。切换其他视图的投影不会切换此订阅的视图。取消订阅会释放视图观察，不会释放共享对话目标。
 
 `subscribeSnapshot(listener)` 观察 `getSnapshot()` 的任何变化，包括线程 ID、可见 ID、待提交输入和 `issues`。`subscribeActive(listener)` 观察调用视图展示层中 `activeIds()` 的变化。线程 ID 进入或离开 `anchors()`、某个 ID 保存的锚点被另一个替换，以及 `issues` 中的孤立锚点变化时，`subscribeAnchors` 运行。创建在提交时、`mutate` 结束之前触发它；拒绝、删除、`discardOrphan` 和 `applyRemote` 也会触发它。文档映射不会触发它。各方法均返回取消订阅函数。
 

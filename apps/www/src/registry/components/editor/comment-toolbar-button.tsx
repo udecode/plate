@@ -11,10 +11,10 @@ import {
   type Value,
 } from 'platejs';
 import { AuthoredPlugin } from 'platejs/authored';
-import { resolveCommentChangeTarget } from 'platejs/comments';
 import { CommentsPlugin } from 'platejs/comments/react';
 import {
   type Editor,
+  EditorProvider,
   useEditor,
   useEditorSelector,
   useRootEditor,
@@ -74,18 +74,14 @@ const readCommentTarget = (
       : { status: 'unavailable' };
   }
   if (attachment?.type === 'change') {
-    if (!editor.plugin(AuthoredPlugin).installed) {
-      return { status: 'unavailable' };
-    }
-    const resolved = resolveCommentChangeTarget(editor, attachment);
-    if (resolved.status === 'pending') {
+    if (attachment.status === 'pending') {
       if (previewing) return { status: 'unavailable' };
-      const range = resolved.ranges[0];
+      const range = attachment.ranges[0];
       return range
         ? { range, status: 'attached', type: 'change' }
         : { status: 'unavailable' };
     }
-    return { status: resolved.status };
+    return { status: attachment.status };
   }
   return { status: 'unavailable' };
 };
@@ -231,12 +227,14 @@ function AllCommentsButtonImpl({ editor }: { editor: Editor }) {
           </ToolbarButton>
         </DialogTrigger>
         {open && (
-          <AllCommentsDialog
-            editor={editor}
-            message={message}
-            onBlockedChange={setBlocked}
-            onNavigate={navigate}
-          />
+          <EditorProvider editor={editor}>
+            <AllCommentsDialog
+              editor={editor}
+              message={message}
+              onBlockedChange={setBlocked}
+              onNavigate={navigate}
+            />
+          </EditorProvider>
         )}
       </Dialog>
       {revealing && (

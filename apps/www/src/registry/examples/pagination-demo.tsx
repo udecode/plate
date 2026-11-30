@@ -1,7 +1,7 @@
 'use client';
 
 import { createEditor } from 'platejs';
-import type { SavedComments } from 'platejs/comments';
+import { encodeCommentAnchor, type SavedComments } from 'platejs/comments';
 import { CommentsPlugin } from 'platejs/comments/react';
 import type { PagePreset } from 'platejs/pagination';
 import {
@@ -194,7 +194,7 @@ const paginationFixture = createEditor({
 });
 const paginationValue = paginationFixture.read.value();
 
-const pagedAnchor = paginationFixture.plugin(CommentsPlugin).api.encodeAnchor({
+const pagedAnchor = encodeCommentAnchor(paginationFixture, {
   anchor: { offset: 0, path: [1, 3] },
   focus: { offset: commentText.length, path: [1, 3] },
 });

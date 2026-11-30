@@ -14,7 +14,7 @@ import {
 } from '../../core';
 
 /** Sentinel character representing an inline or block void element in comment quote streams. */
-export const COMMENT_VOID_SENTINEL = '\uFFFC';
+const COMMENT_VOID_SENTINEL = '\uFFFC';
 
 const CONTEXT_LENGTH = 32;
 const FILL_ID_PATTERN = /^fill\.\d+$/;
@@ -699,7 +699,7 @@ const streamSpanCoversContent = (
 };
 
 /** Encode a live stored `Range` against a `CommentRootStream` into a `CommentAnchor`. */
-export const encodeCommentAnchor = (
+export const encodeCommentAnchorFromStream = (
   stream: CommentRootStream,
   range: Range,
   options: Readonly<{ revision?: string; root?: NamedRootKey }> = {}

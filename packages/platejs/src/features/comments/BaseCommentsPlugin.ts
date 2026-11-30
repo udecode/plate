@@ -26,32 +26,30 @@ import {
 import {
   type AnchorValue,
   captureHistoryAnchor,
-  type EditorUpdateTransaction,
   getAnchorRuntimeId,
   getInternalEditorRuntimeOwner,
-  getViewPresentation,
   type HistoryRangeAnchor,
   isDocumentView,
+  isEditorClosingOrDestroyed,
   isProposeOnlyView,
   liftAuthoredRange,
   liftAuthoredViewRange,
   MAIN_ROOT_KEY,
   mapHistoryAnchor,
   notifyObservers,
-  onPresentationRelease,
   type ReadonlyAnchor,
   readAuthoredChangeBridge,
   readAuthoredProjectedRoot,
   readAuthoredView,
   readDocumentRange,
   recordEditorHistoryEffect,
+  refuseWritePolicy,
   registerEditorTransactionGuard,
   reportEditorLifecycleError,
   resolveStoredAnchor,
   restoreHistoryAnchor,
   type RuntimeAnyEditor,
   runEditorObserver,
-  type ViewPresentation,
   withStoredAuthoredRead,
 } from '../../facade';
 import {
@@ -63,17 +61,41 @@ import {
   type CommentAnchors,
   type CommentAnchorSchema,
   type CommentRootStream,
-  encodeCommentAnchor,
+  encodeCommentAnchorFromStream,
+  isFillElementId,
   prepareCommentAnchor,
   readRangeAttachmentMetadata,
   resolveCommentAnchor,
   resolveElementTargetRange,
 } from '../../internal/comments/comment-anchor.internal';
 import { readEditorAuthor } from '../../lib/editor/editorUser.internal';
+import { createActivePresentationRegistry } from './comment-active-presentations.internal';
+import {
+  registerCommentRangeReader,
+  unregisterCommentRangeReader,
+} from './comment-range-reader.internal';
 import {
   type CommentAttachmentChange,
   createCommentThreadIndex,
 } from './comment-thread-index.internal';
+import { createUnresolvedAnchorIndex } from './comment-unresolved-index.internal';
+import {
+  admitThreads,
+  freezeComment,
+  isCallerAbort,
+  isCommentId,
+  isValidChangeTarget,
+  isVersion,
+  normalizeBody,
+  ownValue,
+  prepareCommentData,
+  prepareCommentThread,
+  record,
+  replaceCommentData,
+  retainIds,
+  rootKeyOf,
+  sameIds,
+} from './comment-validation.internal';
 
 export type {
   CommentAnchor,
@@ -145,9 +167,20 @@ export type CommentAttachment =
     }>
   | Readonly<{ status: 'unavailable'; type: 'range' }>
   | Readonly<{
+      /** First pending authored change ID covered by this thread, or `null` when none is pending. */
+      activeChangeId: string | null;
+      /** Current authored card/group ID holding `activeChangeId`, or `null` when not pending. */
+      groupId: string | null;
+      /** Primary target change ID stored on the thread. */
       id: string;
       incarnation?: string;
+      /** Pending `(changeId, range)` placements across tracked members (empty when not pending or under preview). */
+      locations: ReadonlyArray<Readonly<{ changeId: string; range: Range }>>;
       members?: readonly CommentChangeMember[];
+      /** Stored ranges of pending tracked members (empty when not pending, absent, or under preview). */
+      ranges: readonly Range[];
+      /** Aggregated review outcome across the target's incarnation or members. */
+      status: CommentChangeTargetStatus;
       type: 'change';
     }>;
 
@@ -169,6 +202,7 @@ export type CommentThread = Readonly<{
 type CommentCreationHistoryTransition = Readonly<{
   anchorId: number | null;
   attachment: HistoryRangeAnchor | null;
+  lastEncodedAnchor?: CommentAnchor | null;
   messageId: string;
   previous: CommentThread | null;
   value: CommentThread | null;
@@ -273,11 +307,6 @@ export type CreateCommentThreadInput = Readonly<{
   /** Optional caller cancellation signal for queued or in-flight `mutate`. */
   signal?: AbortSignal;
   target: CreateCommentThreadTarget;
-  /**
-   * Record-only writes recorded in the same history batch as the created thread
-   * once `mutate` commits. Skipped on rejection, abort, throw, or a read-only view.
-   */
-  withHistory?: (tx: EditorUpdateTransaction, thread: CommentThread) => void;
 }>;
 
 /** Optional per-call controls accepted by async comment mutations. */
@@ -322,43 +351,102 @@ export type CommentChangeTargetStatus =
   | 'contested'
   | 'deleted'
   | 'pending'
-  | 'rejected';
+  | 'rejected'
+  | 'unavailable';
 
-/** Live resolution of a change-targeted comment thread against installed authored state. */
-export type ResolvedCommentChangeTarget = Readonly<{
-  /** First pending authored change ID covered by this thread, or `null` when none is pending. */
-  activeChangeId: string | null;
-  /** Current authored card/group ID holding `activeChangeId`, or `null` when not pending. */
-  groupId: string | null;
-  /** Primary target change ID stored on the thread. */
-  id: string;
-  /** Pending `(changeId, range)` placements across tracked members (empty when not pending). */
-  locations: ReadonlyArray<Readonly<{ changeId: string; range: Range }>>;
-  /** Stored ranges of pending tracked members (empty when not pending or authored plugin is absent). */
-  ranges: readonly Range[];
-  /** Aggregated review outcome across the target's incarnation or members. */
-  status: CommentChangeTargetStatus;
-}>;
+const assertTextRange = (reader: Editor, range: Range | null) => {
+  if (!range) throw new Error('Invalid comment range');
+  const root = SelectionApi.root(range);
+  const viewRoot = reader.read.view.root();
+  const children =
+    root === viewRoot
+      ? reader.read.children()
+      : root !== undefined
+        ? reader.read.root(root)
+        : null;
+  if (!children) throw new Error('Invalid comment range');
+  for (const point of [range.anchor, range.focus]) {
+    const node = NodeApi.getIf({ children, type: '' }, point.path);
+    if (!TextApi.isText(node) || point.offset > node.text.length) {
+      throw new Error('Invalid comment range');
+    }
+  }
+  return range;
+};
+
+const commandRange = (view: Editor, value: Range) =>
+  assertTextRange(
+    view,
+    readDocumentRange(value, { view: view.read.view.root() })
+  );
 
 /**
- * Resolve an incarnation- or member-aware `{ type: 'change' }` comment target
- * against the editor's authored state without requiring a direct `platejs/authored`
- * import.
+ * Encode a live range in `editor` into a durable `CommentAnchor` stamped with
+ * the current stored document revision, or `null` when the editor is destroyed,
+ * the range is invalid or empty, or it lies outside a root-scoped view.
  */
-export const resolveCommentChangeTarget = (
+export const encodeCommentAnchor = (
   editor: Editor,
-  target: Extract<CommentTarget, { type: 'change' }>
-): ResolvedCommentChangeTarget => {
-  const bridge = readAuthoredChangeBridge(editor);
+  range: Range
+): CommentAnchor | null => {
+  if (isEditorClosingOrDestroyed(editor)) return null;
+  let viewRange: Range;
+  try {
+    viewRange = commandRange(editor, range);
+  } catch {
+    return null;
+  }
+  const viewRoot = editor.read.view.root();
+  if (viewRoot !== undefined && SelectionApi.root(viewRange) !== viewRoot) {
+    return null;
+  }
+  const storedRange = liftAuthoredViewRange(editor, viewRange);
+  if (!storedRange) return null;
+  const root = SelectionApi.root(storedRange);
+  const schema: CommentAnchorSchema = {
+    isInline: (element) => editor.read.schema.isInline(element),
+    isVoid: (element) => editor.read.schema.isVoid(element),
+  };
+  return withStoredAuthoredRead(editor, () => {
+    const children =
+      root === viewRoot
+        ? editor.read.children()
+        : root !== undefined &&
+            editor.read.roots().some((entry) => entry.root === root)
+          ? editor.read.root(root)
+          : null;
+    if (!children) return null;
+    const stream = buildCommentRootStream(children, schema);
+    return encodeCommentAnchorFromStream(stream, storedRange, {
+      revision: editor.read.revision(),
+      root,
+    });
+  });
+};
+
+const resolveChangeTarget = (
+  view: Editor,
+  target: Extract<CommentTarget, { type: 'change' }>,
+  ignorePreview = false
+): Extract<CommentAttachment, { type: 'change' }> => {
+  const bridge = readAuthoredChangeBridge(view);
+  const baseTarget = {
+    id: target.id,
+    ...(target.incarnation !== undefined
+      ? { incarnation: target.incarnation }
+      : {}),
+    ...(target.members !== undefined ? { members: target.members } : {}),
+    type: 'change' as const,
+  };
 
   if (!bridge) {
     return Object.freeze({
+      ...baseTarget,
       activeChangeId: null,
       groupId: null,
-      id: target.id,
       locations: Object.freeze([]),
       ranges: Object.freeze([]),
-      status: 'deleted',
+      status: 'unavailable' as const,
     });
   }
 
@@ -379,6 +467,8 @@ export const resolveCommentChangeTarget = (
   let hasContested = false;
   let hasPending = false;
   let hasRejected = false;
+  const isPreview =
+    !ignorePreview && readAuthoredView(view)?.preview !== undefined;
   const collectedRanges: Range[] = [];
   const collectedLocations: Array<
     Readonly<{ changeId: string; range: Range }>
@@ -396,18 +486,20 @@ export const resolveCommentChangeTarget = (
       if (outcome === 'pending') {
         hasPending = true;
         activeChangeId ??= member.id;
-        const memberRanges = bridge.change(member.id, incarnation)?.ranges;
-        if (memberRanges) {
-          for (const candidate of memberRanges) {
-            if (
-              !collectedRanges.some((existing) =>
-                RangeApi.equals(existing, candidate)
-              )
-            ) {
-              collectedRanges.push(candidate);
-              collectedLocations.push(
-                Object.freeze({ changeId: member.id, range: candidate })
-              );
+        if (!isPreview) {
+          const memberRanges = bridge.change(member.id, incarnation)?.ranges;
+          if (memberRanges) {
+            for (const candidate of memberRanges) {
+              if (
+                !collectedRanges.some((existing) =>
+                  RangeApi.equals(existing, candidate)
+                )
+              ) {
+                collectedRanges.push(candidate);
+                collectedLocations.push(
+                  Object.freeze({ changeId: member.id, range: candidate })
+                );
+              }
             }
           }
         }
@@ -437,9 +529,9 @@ export const resolveCommentChangeTarget = (
   const locations = Object.freeze(collectedLocations);
 
   return Object.freeze({
+    ...baseTarget,
     activeChangeId,
     groupId,
-    id: target.id,
     locations,
     ranges,
     status,
@@ -533,252 +625,6 @@ const initialState: CommentsPluginState = {
   mutate: ({ proposed }) => ({ status: 'commit', thread: proposed }),
 };
 
-const record = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
-const isCommentId = (value: unknown): value is string =>
-  typeof value === 'string' && value.length > 0;
-const isVersion = (value: unknown): value is number =>
-  typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
-const timestamp = (value: unknown) =>
-  typeof value === 'string' &&
-  /^\d{4}-\d{2}-\d{2}T/.test(value) &&
-  Number.isFinite(Date.parse(value));
-
-const isAbortError = (error: unknown): boolean =>
-  (error instanceof Error && error.name === 'AbortError') ||
-  (typeof DOMException !== 'undefined' &&
-    error instanceof DOMException &&
-    error.name === 'AbortError');
-
-const isCallerAbort = (
-  signal: AbortSignal | undefined,
-  error: unknown
-): boolean =>
-  Boolean(signal?.aborted && (error === signal.reason || isAbortError(error)));
-
-const snapshotCommentData = (
-  value: unknown,
-  ancestors = new Set<object>()
-): unknown => {
-  if (
-    value === null ||
-    typeof value === 'string' ||
-    typeof value === 'boolean' ||
-    (typeof value === 'number' && Number.isFinite(value))
-  ) {
-    return value;
-  }
-  if (
-    !value ||
-    typeof value !== 'object' ||
-    ancestors.has(value) ||
-    (!Array.isArray(value) &&
-      Object.getPrototypeOf(value) !== Object.prototype &&
-      Object.getPrototypeOf(value) !== null)
-  ) {
-    throw new Error('Comments must contain JSON data');
-  }
-  ancestors.add(value);
-  if (
-    Array.isArray(value) &&
-    Reflect.ownKeys(value).length !== value.length + 1
-  ) {
-    throw new Error('Comments must contain dense JSON arrays');
-  }
-  const copy: unknown[] | Record<string, unknown> = Array.isArray(value)
-    ? []
-    : {};
-  for (const key of Reflect.ownKeys(value)) {
-    if (Array.isArray(value) && key === 'length') continue;
-    if (
-      Array.isArray(value) &&
-      (typeof key !== 'string' ||
-        !/^(0|[1-9]\d*)$/.test(key) ||
-        Number(key) >= value.length)
-    ) {
-      throw new Error('Comments must contain dense JSON arrays');
-    }
-    const property = Object.getOwnPropertyDescriptor(value, key);
-    if (
-      typeof key !== 'string' ||
-      !property ||
-      !Object.hasOwn(property, 'value') ||
-      !property.enumerable
-    ) {
-      throw new Error('Comments must contain JSON data');
-    }
-    Object.defineProperty(copy, key, {
-      enumerable: true,
-      value: snapshotCommentData(property.value, ancestors),
-    });
-  }
-  ancestors.delete(value);
-  return Object.freeze(copy);
-};
-
-const isValidChangeTarget = (target: Record<string, unknown>): boolean => {
-  if (target.type !== 'change' || !isCommentId(target.id)) return false;
-
-  for (const key of Object.keys(target)) {
-    if (
-      key !== 'type' &&
-      key !== 'id' &&
-      key !== 'incarnation' &&
-      key !== 'members'
-    ) {
-      return false;
-    }
-  }
-  if (target.incarnation !== undefined && !isCommentId(target.incarnation)) {
-    return false;
-  }
-  if (target.members !== undefined) {
-    if (!Array.isArray(target.members)) return false;
-
-    for (const member of target.members) {
-      if (!record(member) || !isCommentId(member.id)) return false;
-      for (const key of Object.keys(member)) {
-        if (key !== 'id' && key !== 'incarnations') return false;
-      }
-      if (
-        member.incarnations !== undefined &&
-        (!Array.isArray(member.incarnations) ||
-          !member.incarnations.every(isCommentId))
-      ) {
-        return false;
-      }
-    }
-  }
-
-  return true;
-};
-
-/** Validate the external canonical record before it becomes live state. */
-const validateThread = (input: unknown): CommentThread => {
-  if (
-    !record(input) ||
-    !isCommentId(input.id) ||
-    !isCommentId(input.userId) ||
-    !timestamp(input.createdAt) ||
-    typeof input.excerpt !== 'string' ||
-    (input.version !== undefined && !isVersion(input.version)) ||
-    !record(input.target) ||
-    (input.target.type === 'range'
-      ? Object.keys(input.target).length !== 1
-      : !isValidChangeTarget(input.target)) ||
-    (input.data !== undefined && !record(input.data)) ||
-    (input.resolution !== null &&
-      (!record(input.resolution) ||
-        (input.resolution.resolvedAt !== null &&
-          !timestamp(input.resolution.resolvedAt)) ||
-        (input.resolution.userId !== null &&
-          !isCommentId(input.resolution.userId)))) ||
-    !Array.isArray(input.messages) ||
-    input.messages.length === 0
-  ) {
-    throw new Error('Invalid comment thread');
-  }
-  const messageIds = new Set<string>();
-  for (const message of input.messages) {
-    if (
-      !record(message) ||
-      !isCommentId(message.id) ||
-      messageIds.has(message.id) ||
-      !isCommentId(message.userId) ||
-      !timestamp(message.createdAt) ||
-      (message.editedAt !== undefined && !timestamp(message.editedAt)) ||
-      (message.data !== undefined && !record(message.data)) ||
-      !NodeApi.isNodeList(message.body, { deep: true }) ||
-      !(message.body as Value)
-        .map((node) => NodeApi.string(node))
-        .join('\n')
-        .trim()
-    ) {
-      throw new Error('Invalid comment message');
-    }
-    messageIds.add(message.id);
-  }
-  return input as CommentThread;
-};
-
-const withoutNullData = (value: unknown) => {
-  if (!record(value) || value.data !== null) return value;
-  const { data: _data, ...rest } = value;
-  return Object.freeze(rest);
-};
-
-const prepareCommentThread = (input: unknown): CommentThread => {
-  const thread = withoutNullData(snapshotCommentData(input));
-  return validateThread(
-    record(thread) && Array.isArray(thread.messages)
-      ? Object.freeze({
-          ...thread,
-          messages: Object.freeze(thread.messages.map(withoutNullData)),
-        })
-      : thread
-  );
-};
-
-const prepareCommentData = (input: unknown): CommentData | null | undefined => {
-  if (input === undefined || input === null) return null;
-  try {
-    const data = snapshotCommentData(input);
-    return record(data) ? (data as CommentData) : undefined;
-  } catch {
-    return undefined;
-  }
-};
-
-const replaceCommentData = <T extends Readonly<{ data?: CommentData }>>(
-  { data: _previous, ...rest }: T,
-  data: CommentData | null
-) => (data === null ? rest : { ...rest, data });
-
-const ownValue = (value: object, key: PropertyKey) => {
-  const property = Object.getOwnPropertyDescriptor(value, key);
-  return property && Object.hasOwn(property, 'value')
-    ? property.value
-    : undefined;
-};
-
-const admitThreads = (value: unknown) => {
-  const rows = record(value) ? ownValue(value, 'threads') : undefined;
-  const anchorsObj = record(value) ? ownValue(value, 'anchors') : undefined;
-  if (!Array.isArray(rows) || !record(anchorsObj)) {
-    throw new Error(
-      'Saved comments need a threads array and an anchors record'
-    );
-  }
-  const threads = new Map<string, CommentThread>();
-  const issues: CommentsLoadIssue[] = [];
-  for (let index = 0; index < rows.length; index++) {
-    const row = ownValue(rows, index);
-    const rowId = record(row) ? ownValue(row, 'id') : undefined;
-    let thread: CommentThread;
-    try {
-      thread = prepareCommentThread(row);
-    } catch {
-      issues.push({
-        code: 'invalid-thread',
-        id: isCommentId(rowId) ? rowId : null,
-      });
-      continue;
-    }
-    if (threads.has(thread.id)) {
-      issues.push({ code: 'duplicate-thread', id: thread.id });
-    } else threads.set(thread.id, thread);
-  }
-  return { anchors: anchorsObj, issues, threads };
-};
-
-const freezeComment = <T>(value: T): T => {
-  if (value && typeof value === 'object' && !Object.isFrozen(value)) {
-    Object.freeze(value);
-    Object.values(value).forEach(freezeComment);
-  }
-  return value;
-};
-
 type InFlightMutation = {
   echoed:
     | Readonly<{
@@ -791,9 +637,6 @@ type InFlightMutation = {
   mutationId: string;
   superseded: boolean;
 };
-
-const rootKeyOf = (root: NamedRootKey | undefined): string =>
-  root ?? MAIN_ROOT_KEY;
 
 /**
  * Owns comment records and their native range lifetime for one editor.
@@ -816,10 +659,7 @@ export const BaseCommentsPlugin = definePlugin('comments', {
   // Live anchors saved while their thread is not loaded here; they paint nothing.
   const orphans = new Map<string, Anchor<Range>>();
   // Structurally valid anchors waiting for matching content to arrive.
-  const unresolvedAnchors = new Map<string, CommentAnchor>();
-  const unresolvedByRoot = new Map<string, Set<string>>();
-  const unresolvedByRootElement = new Map<string, Map<string, Set<string>>>();
-  const multiBlockUnresolvedByRoot = new Map<string, Set<string>>();
+  const unresolvedAnchors = createUnresolvedAnchorIndex();
   let stopCommitSubscription: (() => void) | null = null;
   let stopTransactionGuard: (() => void) | null = null;
   let pendingBeforeDocument: Readonly<{
@@ -832,9 +672,11 @@ export const BaseCommentsPlugin = definePlugin('comments', {
   const lastEncodedAnchors = new Map<string, CommentAnchor>();
   const rangesAwaitingMutate = new Map<string, Anchor<Range>>();
   const deletedVersions = new Map<string, number>();
+  const localUndoTombstones = new Map<string, number>();
   const inFlightMutations = new Map<string, InFlightMutation>();
   const settledMutationIds = new Set<string>();
-  const rememberSettledMutationId = (mutationId: string) => {
+  const lastSettledMutationByThread = new Map<string, string>();
+  const rememberSettledMutationId = (id: string, mutationId: string) => {
     if (settledMutationIds.has(mutationId)) {
       settledMutationIds.delete(mutationId);
     } else if (settledMutationIds.size >= 512) {
@@ -842,8 +684,8 @@ export const BaseCommentsPlugin = definePlugin('comments', {
       if (oldest !== undefined) settledMutationIds.delete(oldest);
     }
     settledMutationIds.add(mutationId);
+    lastSettledMutationByThread.set(id, mutationId);
   };
-  const isFillElementId = (id: string) => /^fill\.\d+$/.test(id);
   let sourcesByRoot = new Map<
     Anchor<Range>['root'],
     Array<{ anchor: Anchor<Range>; id: string }>
@@ -901,7 +743,7 @@ export const BaseCommentsPlugin = definePlugin('comments', {
     const stream = getRootStream(root, cache);
 
     return stream
-      ? encodeCommentAnchor(stream, range, { revision, root })
+      ? encodeCommentAnchorFromStream(stream, range, { revision, root })
       : null;
   };
 
@@ -912,7 +754,10 @@ export const BaseCommentsPlugin = definePlugin('comments', {
       deletedVersions.delete(id);
     } else if (deletedVersions.size >= MAX_TOMBSTONES) {
       const oldest = deletedVersions.keys().next().value;
-      if (oldest !== undefined) deletedVersions.delete(oldest);
+      if (oldest !== undefined) {
+        deletedVersions.delete(oldest);
+        localUndoTombstones.delete(oldest);
+      }
     }
     deletedVersions.set(id, version);
   };
@@ -959,82 +804,9 @@ export const BaseCommentsPlugin = definePlugin('comments', {
     if (dropped) releaseIfUnheld(dropped.id, dropped.anchor);
   };
 
-  const indexUnresolvedElement = (
-    rootKey: string,
-    elementId: string,
-    threadId: string
-  ) => {
-    let byElement = unresolvedByRootElement.get(rootKey);
-    if (!byElement) {
-      byElement = new Map();
-      unresolvedByRootElement.set(rootKey, byElement);
-    }
-    let set = byElement.get(elementId);
-    if (!set) {
-      set = new Set();
-      byElement.set(elementId, set);
-    }
-    set.add(threadId);
-  };
-
-  const unindexUnresolvedElement = (
-    rootKey: string,
-    elementId: string,
-    threadId: string
-  ) => {
-    const byElement = unresolvedByRootElement.get(rootKey);
-    const set = byElement?.get(elementId);
-    if (!set) return;
-    set.delete(threadId);
-    if (set.size === 0) byElement?.delete(elementId);
-    if (byElement && byElement.size === 0) {
-      unresolvedByRootElement.delete(rootKey);
-    }
-  };
-
-  const deleteUnresolvedAnchor = (id: string) => {
-    const existing = unresolvedAnchors.get(id);
-    if (!existing) return false;
-    unresolvedAnchors.delete(id);
-    const rootKey = rootKeyOf(existing.root);
-    const rootSet = unresolvedByRoot.get(rootKey);
-    if (rootSet) {
-      rootSet.delete(id);
-      if (rootSet.size === 0) unresolvedByRoot.delete(rootKey);
-    }
-    unindexUnresolvedElement(rootKey, existing.start.elementId, id);
-    if (existing.end.elementId !== existing.start.elementId) {
-      unindexUnresolvedElement(rootKey, existing.end.elementId, id);
-      const multiSet = multiBlockUnresolvedByRoot.get(rootKey);
-      if (multiSet) {
-        multiSet.delete(id);
-        if (multiSet.size === 0) multiBlockUnresolvedByRoot.delete(rootKey);
-      }
-    }
-    return true;
-  };
-
-  const setUnresolvedAnchor = (id: string, anchor: CommentAnchor) => {
-    deleteUnresolvedAnchor(id);
+  const deleteUnresolvedAnchor = (id: string) => unresolvedAnchors.delete(id);
+  const setUnresolvedAnchor = (id: string, anchor: CommentAnchor) =>
     unresolvedAnchors.set(id, anchor);
-    const rootKey = rootKeyOf(anchor.root);
-    let rootSet = unresolvedByRoot.get(rootKey);
-    if (!rootSet) {
-      rootSet = new Set();
-      unresolvedByRoot.set(rootKey, rootSet);
-    }
-    rootSet.add(id);
-    indexUnresolvedElement(rootKey, anchor.start.elementId, id);
-    if (anchor.end.elementId !== anchor.start.elementId) {
-      indexUnresolvedElement(rootKey, anchor.end.elementId, id);
-      let multiSet = multiBlockUnresolvedByRoot.get(rootKey);
-      if (!multiSet) {
-        multiSet = new Set();
-        multiBlockUnresolvedByRoot.set(rootKey, multiSet);
-      }
-      multiSet.add(id);
-    }
-  };
 
   const hasAttachedLiveAnchor = (anchor: Anchor<Range> | undefined) => {
     if (!anchor) return false;
@@ -1124,10 +896,6 @@ export const BaseCommentsPlugin = definePlugin('comments', {
     return saved;
   };
 
-  const sameIds = (left: readonly string[], right: readonly string[]) =>
-    left.length === right.length &&
-    left.every((id, index) => id === right[index]);
-
   const currentIssues = () => {
     snapshotOrphanIds = orphanIdsNow();
     return Object.freeze([
@@ -1171,11 +939,6 @@ export const BaseCommentsPlugin = definePlugin('comments', {
     announceAnchors();
   };
 
-  type CommentsViewStore = Readonly<{
-    get: (key: 'activeIds') => readonly string[];
-    set: (next: Partial<CommentsPluginViewState>) => void;
-    subscribe: (listener: () => void) => () => void;
-  }>;
   let maskedSnapshot: Readonly<{
     masked: CommentsSnapshot;
     source: CommentsSnapshot;
@@ -1190,56 +953,17 @@ export const BaseCommentsPlugin = definePlugin('comments', {
     }
     return maskedSnapshot.masked;
   };
-  const activeStores = new Map<
-    ViewPresentation,
-    Readonly<{
-      get: () => readonly string[];
-      set: (ids: readonly string[]) => void;
-    }>
-  >();
-  const registerPresentation = (view: Editor, viewStore: CommentsViewStore) => {
-    const presentation = getViewPresentation(view);
-    if (!activeStores.has(presentation)) {
-      activeStores.set(presentation, {
-        get: () => viewStore.get('activeIds'),
-        set: (ids) => viewStore.set({ activeIds: ids }),
-      });
-      onPresentationRelease(presentation, () => {
-        activeStores.delete(presentation);
-      });
-    }
-    return presentation;
-  };
-  const activeIdsOf = (view: Editor, viewStore: CommentsViewStore) => {
-    if (destroyed || isDocumentView(view)) return EMPTY_IDS;
-    return viewStore.get('activeIds');
-  };
-  const setActiveFor = (
-    view: Editor,
-    ids: readonly string[],
-    viewStore: CommentsViewStore
-  ) => {
-    if (destroyed || isDocumentView(view)) return;
-    const presentation = registerPresentation(view, viewStore);
-    const previous = viewStore.get('activeIds');
-    const live = [...new Set(ids)].filter((id) => {
+  const activePresentations = createActivePresentationRegistry({
+    emptyIds: EMPTY_IDS,
+    isDestroyed: () => destroyed,
+    isThreadActive: (id) => {
       const thread = threads.get(id);
       return Boolean(thread && !thread.resolution);
-    });
-    const next = live.length === 0 ? EMPTY_IDS : Object.freeze(live);
-    if (sameIds(previous, next)) return;
-    viewStore.set({ activeIds: next });
-    threadIndex.refreshIds([...previous, ...next], presentation);
-  };
-  const pruneActiveId = (id: string) => {
-    for (const [presentation, entry] of [...activeStores]) {
-      const previous = entry.get();
-      if (!previous.includes(id)) continue;
-      const next = previous.filter((key) => key !== id);
-      entry.set(next.length === 0 ? EMPTY_IDS : Object.freeze(next));
-      threadIndex.refreshIds([id], presentation);
-    }
-  };
+    },
+    refreshIds: (ids, presentation) =>
+      threadIndex.refreshIds(ids, presentation),
+  });
+  const { activeIdsOf, pruneActiveId, setActiveFor } = activePresentations;
   const storedText = (anchor: Anchor<Range>) =>
     withStoredAuthoredRead(editor, () =>
       textIn(editor, resolveStoredAnchor(anchor))
@@ -1263,21 +987,6 @@ export const BaseCommentsPlugin = definePlugin('comments', {
     }
     sourceOrder = new Map([...anchors.keys()].map((id, index) => [id, index]));
     threadIndex.invalidateSources();
-  };
-  const retainIds = (previous: readonly string[], next: string[]) =>
-    previous.length === next.length &&
-    previous.every((id, index) => id === next[index])
-      ? previous
-      : Object.freeze(next);
-  const normalizeBody = (body: Value) => {
-    if (!NodeApi.isNodeList(body, { deep: true })) return null;
-    const next = structuredClone(body);
-    return next
-      .map((node) => NodeApi.string(node))
-      .join('\n')
-      .trim()
-      ? freezeComment(next)
-      : null;
   };
   const anchorAt = (range: Range) =>
     withStoredAuthoredRead(editor, () =>
@@ -1316,7 +1025,7 @@ export const BaseCommentsPlugin = definePlugin('comments', {
       }
       if (destroyed) return;
       if (
-        unresolvedAnchors.size === 0 &&
+        unresolvedAnchors.size() === 0 &&
         anchors.size === 0 &&
         orphans.size === 0
       ) {
@@ -1324,7 +1033,7 @@ export const BaseCommentsPlugin = definePlugin('comments', {
       }
 
       const isSnapshotCommit = commit.tags.includes('collaboration-snapshot');
-      if (isSnapshotCommit || unresolvedAnchors.size > 0) {
+      if (isSnapshotCommit || unresolvedAnchors.size() > 0) {
         const isHydration =
           commit.changed.hasAny('replace') || isSnapshotCommit;
         const placedRoots = new Set<string>(commit.changed.rootPlacements());
@@ -1357,31 +1066,43 @@ export const BaseCommentsPlugin = definePlugin('comments', {
         const initialUnresolvedIds = new Set(unresolvedAnchors.keys());
 
         if (isSnapshotCommit && (anchors.size > 0 || orphans.size > 0)) {
-          const rootChangedPathsCache = new Map<string, readonly Path[]>();
+          const rootChangedPathsCache = new Map<
+            string,
+            Readonly<{ hasDeletedPresence: boolean; paths: readonly Path[] }>
+          >();
           const readChangedPaths = (root: NamedRootKey | undefined) => {
             const key = rootKeyOf(root);
             const cached = rootChangedPathsCache.get(key);
             if (cached) return cached;
+            const presenceKeys = new Set<NodeKey>(
+              commit.changed.nodeKeys('presence', root)
+            );
             const changedKeys = new Set<NodeKey>([
               ...commit.changed.nodeKeys('node', root),
-              ...commit.changed.nodeKeys('presence', root),
+              ...presenceKeys,
               ...commit.changed.nodeKeys('text', root),
             ]);
             const paths: Path[] = [];
+            let hasDeletedPresence = false;
             withStoredAuthoredRead(editor, () => {
               for (const nodeKey of changedKeys) {
                 const entry = editor.read.nodes.get(nodeKey);
-                if (entry) paths.push(entry[1]);
+                if (entry) {
+                  paths.push(entry[1]);
+                } else if (presenceKeys.has(nodeKey)) {
+                  hasDeletedPresence = true;
+                }
               }
             });
-            rootChangedPathsCache.set(key, paths);
-            return paths;
+            const info = { hasDeletedPresence, paths };
+            rootChangedPathsCache.set(key, info);
+            return info;
           };
           const rangeTouchedBySnapshot = (
             range: Range,
             root: NamedRootKey | undefined
           ): boolean => {
-            const paths = readChangedPaths(root);
+            const { paths } = readChangedPaths(root);
             if (paths.length === 0) return false;
             const startPath = RangeApi.start(range).path;
             const endPath = RangeApi.end(range).path;
@@ -1414,7 +1135,9 @@ export const BaseCommentsPlugin = definePlugin('comments', {
                 ? (() => {
                     const beforeStream = getBeforeRootStream(root);
                     return beforeStream
-                      ? encodeCommentAnchor(beforeStream, preRange, { root })
+                      ? encodeCommentAnchorFromStream(beforeStream, preRange, {
+                          root,
+                        })
                       : null;
                   })()
                 : null;
@@ -1439,15 +1162,128 @@ export const BaseCommentsPlugin = definePlugin('comments', {
                   () => !editor.read.ranges.isEmpty(mappedRange)
                 )
               );
+              const { hasDeletedPresence } = readChangedPaths(root);
+              const touchedByLivePaths =
+                mappedAttached && mappedRange
+                  ? rangeTouchedBySnapshot(mappedRange, root)
+                  : true;
               if (
                 mappedAttached &&
                 mappedRange &&
-                !rangeTouchedBySnapshot(mappedRange, root)
+                !touchedByLivePaths &&
+                !hasDeletedPresence
               ) {
                 continue;
               }
 
               const currentRevision = readRevision();
+
+              // When a snapshot deletes an intervening block inside a multi-block
+              // comment whose own start and end blocks survived intact, keep the
+              // live span attached and refresh its saved quote instead of
+              // detaching against the stale pre-deletion quote.
+              if (
+                mappedAttached &&
+                mappedRange &&
+                hasDeletedPresence &&
+                primary.start.elementId !== primary.end.elementId
+              ) {
+                const beforeStream = getBeforeRootStream(root);
+                const postStream = getRootStream(root, streamCache);
+                const postEncoded = postStream
+                  ? encodeCommentAnchorFromStream(postStream, mappedRange, {
+                      revision: currentRevision,
+                      root,
+                    })
+                  : null;
+                const beforeStart = beforeStream?.blocksById.get(
+                  primary.start.elementId
+                );
+                const postStart = postEncoded
+                  ? postStream?.blocksById.get(postEncoded.start.elementId)
+                  : undefined;
+                const beforeEnd = beforeStream?.blocksById.get(
+                  primary.end.elementId
+                );
+                const postEnd = postEncoded
+                  ? postStream?.blocksById.get(postEncoded.end.elementId)
+                  : undefined;
+                const beforeStartBlock =
+                  beforeStart?.length === 1 ? beforeStart[0] : undefined;
+                const postStartBlock =
+                  postStart?.length === 1 ? postStart[0] : undefined;
+                const beforeEndBlock =
+                  beforeEnd?.length === 1 ? beforeEnd[0] : undefined;
+                const postEndBlock =
+                  postEnd?.length === 1 ? postEnd[0] : undefined;
+                if (
+                  beforeStream &&
+                  postStream &&
+                  postEncoded &&
+                  beforeStartBlock &&
+                  postStartBlock &&
+                  beforeEndBlock &&
+                  postEndBlock &&
+                  postEncoded.start.elementId === primary.start.elementId &&
+                  postEncoded.end.elementId === primary.end.elementId &&
+                  beforeStartBlock.text.slice(primary.start.offset) ===
+                    postStartBlock.text.slice(postEncoded.start.offset) &&
+                  beforeEndBlock.text.slice(0, primary.end.offset) ===
+                    postEndBlock.text.slice(0, postEncoded.end.offset)
+                ) {
+                  const beforeStartIdx =
+                    beforeStream.blocks.indexOf(beforeStartBlock);
+                  const beforeEndIdx =
+                    beforeStream.blocks.indexOf(beforeEndBlock);
+                  const postStartIdx =
+                    postStream.blocks.indexOf(postStartBlock);
+                  const postEndIdx = postStream.blocks.indexOf(postEndBlock);
+                  const beforeInterior =
+                    beforeStartIdx !== -1 && beforeEndIdx > beforeStartIdx
+                      ? beforeStream.blocks.slice(
+                          beforeStartIdx + 1,
+                          beforeEndIdx
+                        )
+                      : null;
+                  const postInterior =
+                    postStartIdx !== -1 && postEndIdx > postStartIdx
+                      ? postStream.blocks.slice(postStartIdx + 1, postEndIdx)
+                      : null;
+                  let interiorPreserved =
+                    beforeInterior !== null &&
+                    postInterior !== null &&
+                    postInterior.length < beforeInterior.length;
+                  if (interiorPreserved && beforeInterior && postInterior) {
+                    let cursor = 0;
+                    for (const block of postInterior) {
+                      let matched = false;
+                      while (cursor < beforeInterior.length) {
+                        const prev = beforeInterior[cursor];
+                        cursor += 1;
+                        if (
+                          prev.elementId !== null &&
+                          prev.elementId === block.elementId &&
+                          prev.text === block.text
+                        ) {
+                          matched = true;
+                          break;
+                        }
+                      }
+                      if (!matched) {
+                        interiorPreserved = false;
+                        break;
+                      }
+                    }
+                  }
+                  if (interiorPreserved) {
+                    lastEncodedAnchors.set(id, postEncoded);
+                    lastLiveRanges.set(id, mappedRange);
+                    changedIds.add(id);
+                    continue;
+                  }
+                }
+              }
+
               const resolveCandidate = (candidate: CommentAnchor) => {
                 const candidateStream = getRootStream(
                   candidate.root,
@@ -1469,10 +1305,14 @@ export const BaseCommentsPlugin = definePlugin('comments', {
 
               if (matched) {
                 const encoded =
-                  encodeCommentAnchor(matched.stream, matched.match.range, {
-                    revision: currentRevision,
-                    root: matched.candidate.root,
-                  }) ?? matched.candidate;
+                  encodeCommentAnchorFromStream(
+                    matched.stream,
+                    matched.match.range,
+                    {
+                      revision: currentRevision,
+                      root: matched.candidate.root,
+                    }
+                  ) ?? matched.candidate;
                 if (
                   mappedAttached &&
                   mappedRange &&
@@ -1510,11 +1350,11 @@ export const BaseCommentsPlugin = definePlugin('comments', {
         if (initialUnresolvedIds.size > 0) {
           const touchedRootKeys = new Set<string>();
           if (isHydration) {
-            unresolvedByRoot.forEach((_ids, rootKey) =>
+            unresolvedAnchors.forEachRoot((_ids, rootKey) =>
               touchedRootKeys.add(rootKey)
             );
           } else {
-            unresolvedByRoot.forEach((_ids, rootKey) => {
+            unresolvedAnchors.forEachRoot((_ids, rootKey) => {
               const root = rootKey === MAIN_ROOT_KEY ? undefined : rootKey;
               if (
                 commit.changed.has('document', root) ||
@@ -1529,7 +1369,7 @@ export const BaseCommentsPlugin = definePlugin('comments', {
           if (touchedRootKeys.size > 0) {
             if (isHydration) {
               touchedRootKeys.forEach((rootKey) => {
-                unresolvedByRoot.get(rootKey)?.forEach((id) => {
+                unresolvedAnchors.forRoot(rootKey)?.forEach((id) => {
                   if (initialUnresolvedIds.has(id)) candidates.add(id);
                 });
               });
@@ -1557,8 +1397,8 @@ export const BaseCommentsPlugin = definePlugin('comments', {
                 };
 
                 touchedRootKeys.forEach((rootKey) => {
-                  const byElement = unresolvedByRootElement.get(rootKey);
-                  const multiIds = multiBlockUnresolvedByRoot.get(rootKey);
+                  const byElement = unresolvedAnchors.forRootElement(rootKey);
+                  const multiIds = unresolvedAnchors.multiBlockForRoot(rootKey);
                   if (
                     (!byElement || byElement.size === 0) &&
                     (!multiIds || multiIds.size === 0)
@@ -1567,9 +1407,12 @@ export const BaseCommentsPlugin = definePlugin('comments', {
                   }
 
                   const root = rootKey === MAIN_ROOT_KEY ? undefined : rootKey;
+                  const presenceKeys = new Set<NodeKey>(
+                    commit.changed.nodeKeys('presence', root)
+                  );
                   const changedKeys = new Set<NodeKey>([
                     ...commit.changed.nodeKeys('node', root),
-                    ...commit.changed.nodeKeys('presence', root),
+                    ...presenceKeys,
                     ...commit.changed.nodeKeys('text', root),
                   ]);
                   const hasStructure = commit.changed.has('structure', root);
@@ -1600,9 +1443,13 @@ export const BaseCommentsPlugin = definePlugin('comments', {
 
                   const visitedBlocks = new Set<number>();
                   const changedPaths: Path[] = [];
+                  let hasDeletedPresence = false;
                   for (const key of changedKeys) {
                     const entry = editor.read.nodes.get(key);
-                    if (!entry) continue;
+                    if (!entry) {
+                      if (presenceKeys.has(key)) hasDeletedPresence = true;
+                      continue;
+                    }
                     const [node, path] = entry;
                     if (multiIds && multiIds.size > 0) changedPaths.push(path);
                     if (byElement) {
@@ -1638,7 +1485,7 @@ export const BaseCommentsPlugin = definePlugin('comments', {
                   if (
                     multiIds &&
                     multiIds.size > 0 &&
-                    changedPaths.length > 0
+                    (changedPaths.length > 0 || hasDeletedPresence)
                   ) {
                     multiIds.forEach((id) => {
                       if (!initialUnresolvedIds.has(id) || candidates.has(id)) {
@@ -1658,6 +1505,10 @@ export const BaseCommentsPlugin = definePlugin('comments', {
                         rootKeyOf(startEntry.root) !== rootKey ||
                         rootKeyOf(endEntry.root) !== rootKey
                       ) {
+                        return;
+                      }
+                      if (hasDeletedPresence) {
+                        candidates.add(id);
                         return;
                       }
                       const [lowPath, highPath] =
@@ -1861,6 +1712,11 @@ export const BaseCommentsPlugin = definePlugin('comments', {
             candidates.forEach((id) => {
               const raw = unresolvedAnchors.get(id);
               if (!raw) return;
+              const existingLive = anchors.get(id);
+              if (hasAttachedLiveAnchor(existingLive)) {
+                deleteUnresolvedAnchor(id);
+                return;
+              }
               const stream = getCandidateStream(raw);
               if (!stream) return;
               const needsRevision =
@@ -1871,7 +1727,7 @@ export const BaseCommentsPlugin = definePlugin('comments', {
                 ? readRevision()
                 : undefined;
               const resolved = resolveCommentAnchor(stream, raw, {
-                allowTier3: isHydration,
+                allowTier3: isHydration && !existingLive,
                 currentRevision,
                 root: raw.root,
               });
@@ -1892,7 +1748,7 @@ export const BaseCommentsPlugin = definePlugin('comments', {
                 setOrphan(id, live);
               }
               const encoded =
-                encodeCommentAnchor(stream, resolved.range, {
+                encodeCommentAnchorFromStream(stream, resolved.range, {
                   revision: readRevision(),
                   root: raw.root,
                 }) ?? raw;
@@ -1910,6 +1766,7 @@ export const BaseCommentsPlugin = definePlugin('comments', {
       }
 
       if (anchors.size > 0 || orphans.size > 0) {
+        let clearedParked = false;
         for (const changedAnchor of commit.changed.anchors()) {
           const id = trackedAnchorIds.get(changedAnchor);
           if (!id) continue;
@@ -1923,8 +1780,25 @@ export const BaseCommentsPlugin = definePlugin('comments', {
           const nextRange = withStoredAuthoredRead(editor, () =>
             resolveStoredAnchor(anchor)
           );
-          if (nextRange) lastLiveRanges.set(id, nextRange);
-          else lastLiveRanges.delete(id);
+          if (nextRange) {
+            lastLiveRanges.set(id, nextRange);
+            if (
+              anchors.get(id) === anchor &&
+              unresolvedAnchors.has(id) &&
+              withStoredAuthoredRead(
+                editor,
+                () => !editor.read.ranges.isEmpty(nextRange)
+              )
+            ) {
+              deleteUnresolvedAnchor(id);
+              clearedParked = true;
+            }
+          } else {
+            lastLiveRanges.delete(id);
+          }
+        }
+        if (clearedParked) {
+          announceAnchors();
         }
       }
     });
@@ -1945,25 +1819,6 @@ export const BaseCommentsPlugin = definePlugin('comments', {
     ),
   });
   lastNotifiedSnapshot = snapshot;
-
-  const assertTextRange = (reader: Editor, range: Range | null) => {
-    if (!range) throw new Error('Invalid comment range');
-    const root = SelectionApi.root(range);
-    const children =
-      root === undefined ? reader.read.children() : reader.read.root(root);
-    for (const point of [range.anchor, range.focus]) {
-      const node = NodeApi.getIf({ children, type: '' }, point.path);
-      if (!TextApi.isText(node) || point.offset > node.text.length) {
-        throw new Error('Invalid comment range');
-      }
-    }
-    return range;
-  };
-  const commandRange = (view: Editor, value: Range) =>
-    assertTextRange(
-      view,
-      readDocumentRange(value, { view: view.read.view.root() })
-    );
 
   const admitAnchors = (
     {
@@ -2014,7 +1869,7 @@ export const BaseCommentsPlugin = definePlugin('comments', {
         nextEncoded.set(
           id,
           (stream &&
-            encodeCommentAnchor(stream, resolved.range, {
+            encodeCommentAnchorFromStream(stream, resolved.range, {
               revision: currentRevision,
               root: validAnchor.root,
             })) ??
@@ -2252,12 +2107,15 @@ export const BaseCommentsPlugin = definePlugin('comments', {
         const settledExisting = threads.get(id);
         const settledTombstone = deletedVersions.get(id);
         const advancesVersion =
+          settledExisting !== undefined &&
           thread.version !== undefined &&
           (settledTombstone === undefined ||
             thread.version > settledTombstone) &&
-          (settledExisting === undefined ||
-            (settledExisting.version !== undefined &&
-              thread.version > settledExisting.version));
+          (settledExisting.version !== undefined
+            ? thread.version > settledExisting.version
+            : !inFlight &&
+              lastSettledMutationByThread.get(id) === mutationId &&
+              isEqual({ ...settledExisting, version: thread.version }, thread));
         if (!advancesVersion) {
           continue;
         }
@@ -2314,6 +2172,8 @@ export const BaseCommentsPlugin = definePlugin('comments', {
       if (tombstone !== undefined) {
         deletedVersions.delete(id);
       }
+      localUndoTombstones.delete(id);
+      lastSettledMutationByThread.delete(id);
 
       if (inFlight) {
         inFlight.superseded = true;
@@ -2327,12 +2187,17 @@ export const BaseCommentsPlugin = definePlugin('comments', {
       if (thread.target.type === 'range') {
         if (hasLiveAnchor) {
           // Keep the live anchor tracking local edits instead of replacing it with a stale wire anchor.
+          deleteUnresolvedAnchor(id);
         } else if (rawAnchor) {
           const rev = readCurrentRevision();
           const stream = getRootStream(rawAnchor.root, streamCache);
+          // While a collapsed live anchor exists, resolve only Tier 1/2 (never
+          // Tier 3 cross-document teleportation) and keep the collapsed live
+          // anchor intact for local Undo while parking the wire anchor for
+          // cross-peer delete-then-undo recovery.
           const resolved = stream
             ? resolveCommentAnchor(stream, rawAnchor, {
-                allowTier3: true,
+                allowTier3: !previousAnchor,
                 currentRevision: rev,
                 root: rawAnchor.root,
               })
@@ -2345,14 +2210,16 @@ export const BaseCommentsPlugin = definePlugin('comments', {
             lastEncodedAnchors.set(
               id,
               (stream &&
-                encodeCommentAnchor(stream, resolved.range, {
+                encodeCommentAnchorFromStream(stream, resolved.range, {
                   revision: rev,
                   root: rawAnchor.root,
                 })) ??
                 rawAnchor
             );
           } else {
-            anchors.delete(id);
+            if (!previousAnchor) {
+              anchors.delete(id);
+            }
             setUnresolvedAnchor(id, rawAnchor);
           }
           anchorTouched = true;
@@ -2421,6 +2288,9 @@ export const BaseCommentsPlugin = definePlugin('comments', {
           (settledTombstone === undefined || version > settledTombstone)
         ) {
           recordTombstone(id, version);
+          if (localUndoTombstones.has(id)) {
+            localUndoTombstones.set(id, version);
+          }
         }
         continue;
       }
@@ -2452,6 +2322,8 @@ export const BaseCommentsPlugin = definePlugin('comments', {
       if (version !== undefined) {
         recordTombstone(id, version);
       }
+      localUndoTombstones.delete(id);
+      lastSettledMutationByThread.delete(id);
 
       if (inFlight) {
         inFlight.superseded = true;
@@ -2632,11 +2504,15 @@ export const BaseCommentsPlugin = definePlugin('comments', {
     {
       afterWrite,
       allowEmpty = false,
+      fallbackEncodedAnchor = null,
+      fromReplay = false,
       isCurrent = () => true,
       signal,
     }: {
       afterWrite?: (canonical: CommentThread | null) => void;
       allowEmpty?: boolean;
+      fallbackEncodedAnchor?: CommentAnchor | null;
+      fromReplay?: boolean;
       isCurrent?: () => boolean;
       signal?: AbortSignal;
     } = {}
@@ -2668,6 +2544,71 @@ export const BaseCommentsPlugin = definePlugin('comments', {
       echoed: null,
       mutationId,
       superseded: false,
+    };
+    const isReplayTombstoneAllowed = (
+      canonicalVersion: number | undefined,
+      currentTombstone: number | undefined
+    ): boolean => {
+      if (currentTombstone === undefined) return true;
+      if (
+        canonicalVersion !== undefined &&
+        canonicalVersion > currentTombstone
+      ) {
+        return true;
+      }
+      if (!fromReplay || localUndoTombstones.get(id) !== currentTombstone) {
+        return false;
+      }
+      return (
+        canonicalVersion === undefined || canonicalVersion >= currentTombstone
+      );
+    };
+    const resolveEchoWireAnchor = (
+      targetType: CommentTarget['type'],
+      echoAnchor: CommentAnchor | undefined,
+      baseLocation: Anchor<Range> | undefined,
+      baseEncoded: CommentAnchor | null
+    ): {
+      nextEncoded: CommentAnchor | null;
+      nextLocation: Anchor<Range> | undefined;
+    } => {
+      const existingLive = anchors.get(id);
+      const existingAttached = hasAttachedLiveAnchor(existingLive);
+      let nextLocation = baseLocation;
+      let nextEncoded =
+        !nextLocation && existingAttached
+          ? baseEncoded
+          : (echoAnchor ?? baseEncoded);
+      if (
+        targetType === 'range' &&
+        !nextLocation &&
+        !existingAttached &&
+        echoAnchor
+      ) {
+        const rev = storedRevision();
+        const stream = getRootStream(echoAnchor.root);
+        const resolved = stream
+          ? resolveCommentAnchor(stream, echoAnchor, {
+              allowTier3: !existingLive,
+              currentRevision: rev,
+              root: echoAnchor.root,
+            })
+          : null;
+        if (resolved) {
+          deleteUnresolvedAnchor(id);
+          nextLocation = anchorAt(resolved.range);
+          nextEncoded =
+            (stream &&
+              encodeCommentAnchorFromStream(stream, resolved.range, {
+                revision: rev,
+                root: echoAnchor.root,
+              })) ??
+            echoAnchor;
+        } else {
+          setUnresolvedAnchor(id, echoAnchor);
+        }
+      }
+      return { nextEncoded, nextLocation };
     };
     try {
       let encodedAnchor: CommentAnchor | null = null;
@@ -2703,6 +2644,8 @@ export const BaseCommentsPlugin = definePlugin('comments', {
             } else if (!allowEmpty) {
               dropUnwritten();
               return { reason: 'empty-range', status: 'invalid' };
+            } else if (fallbackEncodedAnchor) {
+              encodedAnchor = fallbackEncodedAnchor;
             }
           } else {
             dropUnwritten();
@@ -2728,11 +2671,7 @@ export const BaseCommentsPlugin = definePlugin('comments', {
 
         if (echo.kind === 'upsert') {
           const echoThread = echo.thread;
-          if (
-            currentTombstone !== undefined &&
-            (echoThread.version === undefined ||
-              echoThread.version <= currentTombstone)
-          ) {
+          if (!isReplayTombstoneAllowed(echoThread.version, currentTombstone)) {
             return { status: 'stale' };
           }
           if (
@@ -2755,46 +2694,17 @@ export const BaseCommentsPlugin = definePlugin('comments', {
           }
           if (currentTombstone !== undefined) {
             deletedVersions.delete(id);
+            localUndoTombstones.delete(id);
           }
 
-          const echoAnchor = echo.anchor;
-          const existingAttached = hasAttachedLiveAnchor(anchors.get(id));
-          let nextLocation = location;
-          let nextEncoded =
-            !nextLocation && existingAttached
-              ? encodedAnchor
-              : (echoAnchor ?? encodedAnchor);
-          if (
-            echoThread.target.type === 'range' &&
-            !nextLocation &&
-            !existingAttached &&
-            echoAnchor
-          ) {
-            const rev = storedRevision();
-            const stream = getRootStream(echoAnchor.root);
-            const resolved = stream
-              ? resolveCommentAnchor(stream, echoAnchor, {
-                  allowTier3: true,
-                  currentRevision: rev,
-                  root: echoAnchor.root,
-                })
-              : null;
-            if (resolved) {
-              deleteUnresolvedAnchor(id);
-              nextLocation = anchorAt(resolved.range);
-              nextEncoded =
-                (stream &&
-                  encodeCommentAnchor(stream, resolved.range, {
-                    revision: rev,
-                    root: echoAnchor.root,
-                  })) ??
-                echoAnchor;
-            } else {
-              setUnresolvedAnchor(id, echoAnchor);
-            }
-          }
+          const { nextEncoded, nextLocation } = resolveEchoWireAnchor(
+            echoThread.target.type,
+            echo.anchor,
+            location,
+            encodedAnchor
+          );
 
-          rememberSettledMutationId(mutationId);
+          rememberSettledMutationId(id, mutationId);
           setThread(
             id,
             echoThread,
@@ -2835,8 +2745,14 @@ export const BaseCommentsPlugin = definePlugin('comments', {
         }
         if (deleteVersion !== undefined) {
           recordTombstone(id, deleteVersion);
+          if (fromReplay) {
+            localUndoTombstones.set(id, deleteVersion);
+          } else {
+            localUndoTombstones.delete(id);
+          }
         }
-        rememberSettledMutationId(mutationId);
+        rememberSettledMutationId(id, mutationId);
+        lastSettledMutationByThread.delete(id);
         setThread(
           id,
           null,
@@ -2986,12 +2902,15 @@ export const BaseCommentsPlugin = definePlugin('comments', {
         }
         if (deleteVersion !== undefined) {
           recordTombstone(id, deleteVersion);
+          if (fromReplay) {
+            localUndoTombstones.set(id, deleteVersion);
+          } else {
+            localUndoTombstones.delete(id);
+          }
         }
       } else {
         if (
-          (currentTombstone !== undefined &&
-            (canonical.version === undefined ||
-              canonical.version <= currentTombstone)) ||
+          !isReplayTombstoneAllowed(canonical.version, currentTombstone) ||
           (currentExisting?.version !== undefined &&
             (canonical.version === undefined ||
               canonical.version < currentExisting.version))
@@ -3023,18 +2942,32 @@ export const BaseCommentsPlugin = definePlugin('comments', {
         }
         if (currentTombstone !== undefined) {
           deletedVersions.delete(id);
+          localUndoTombstones.delete(id);
         }
       }
 
-      rememberSettledMutationId(mutationId);
+      const resolvedCommitAnchor =
+        canonical !== null
+          ? resolveEchoWireAnchor(
+              canonical.target.type,
+              echoedUpsert?.anchor,
+              existingAttached && !location ? undefined : location,
+              effectiveEncodedAnchor
+            )
+          : { nextEncoded: effectiveEncodedAnchor, nextLocation: undefined };
+
+      rememberSettledMutationId(id, mutationId);
+      if (canonical === null) {
+        lastSettledMutationByThread.delete(id);
+      }
       setThread(
         id,
         canonical,
-        existingAttached && !location ? undefined : location,
+        resolvedCommitAnchor.nextLocation,
         !abortedAfterCommit && afterWrite
           ? () => afterWrite(canonical)
           : undefined,
-        effectiveEncodedAnchor
+        resolvedCommitAnchor.nextEncoded
       );
       return { status: 'applied', value: undefined };
     } finally {
@@ -3129,6 +3062,24 @@ export const BaseCommentsPlugin = definePlugin('comments', {
         const nextAttachment = removed
           ? captureHistoryAnchor(editor, removed)
           : transition.attachment;
+        const nextEncodedAnchor = removed
+          ? (() => {
+              const range = withStoredAuthoredRead(editor, () => {
+                const resolved = resolveStoredAnchor(removed);
+                return resolved && !editor.read.ranges.isEmpty(resolved)
+                  ? resolved
+                  : null;
+              });
+              return (
+                (range && encodeStoredRange(range, storedRevision())) ??
+                lastEncodedAnchors.get(thread.id) ??
+                transition.lastEncodedAnchor ??
+                null
+              );
+            })()
+          : (transition.lastEncodedAnchor ??
+            lastEncodedAnchors.get(thread.id) ??
+            null);
         const mutation = await commitMutation(
           thread.id,
           transition.value ? 'createThread' : 'removeThread',
@@ -3140,6 +3091,8 @@ export const BaseCommentsPlugin = definePlugin('comments', {
               value = canonical;
             },
             allowEmpty: true,
+            fallbackEncodedAnchor: transition.value ? nextEncodedAnchor : null,
+            fromReplay: true,
             isCurrent: () =>
               sameThread(threads.get(thread.id) ?? null, transition.previous),
           }
@@ -3168,6 +3121,7 @@ export const BaseCommentsPlugin = definePlugin('comments', {
                 ? getAnchorRuntimeId(removed)
                 : transition.anchorId,
               attachment: nextAttachment,
+              lastEncodedAnchor: nextEncodedAnchor,
               previous: current,
               value,
             }),
@@ -3198,6 +3152,37 @@ export const BaseCommentsPlugin = definePlugin('comments', {
       : { reason: `comments-${result.status}`, status: 'blocked' };
   };
 
+  const isChangeTargetInRoot = (
+    target: Extract<CommentTarget, { type: 'change' }>,
+    confinedRoot: NamedRootKey
+  ): boolean => {
+    const resolved = resolveChangeTarget(editor, target, true);
+    return (
+      resolved.ranges.length > 0 &&
+      resolved.ranges.every(
+        (range) => SelectionApi.root(range) === confinedRoot
+      )
+    );
+  };
+
+  const isThreadInConfinedRoot = (
+    commandEditor: RuntimeAnyEditor,
+    id: string,
+    thread: CommentThread
+  ): boolean => {
+    if (!isProposeOnlyView(commandEditor)) return true;
+    const confinedRoot = commandEditor.read.view.root();
+    if (confinedRoot === undefined) return true;
+    if (thread.target.type === 'change') {
+      return isChangeTargetInRoot(thread.target, confinedRoot);
+    }
+    const liveAnchor = anchors.get(id);
+    if (liveAnchor) return liveAnchor.root === confinedRoot;
+    const unresolved = unresolvedAnchors.get(id);
+    if (unresolved) return unresolved.root === confinedRoot;
+    return false;
+  };
+
   const mutateThread = (
     commandEditor: RuntimeAnyEditor,
     id: string,
@@ -3216,6 +3201,9 @@ export const BaseCommentsPlugin = definePlugin('comments', {
             const current = threads.get(id);
             if (!current) {
               return { reason: 'thread-not-found', status: 'invalid' };
+            }
+            if (!isThreadInConfinedRoot(commandEditor, id, current)) {
+              return { reason: 'wrong-root', status: 'invalid' };
             }
             const proposed = propose(current);
             if (proposed !== null && 'invalid' in proposed) {
@@ -3240,9 +3228,18 @@ export const BaseCommentsPlugin = definePlugin('comments', {
     publish();
   };
 
+  const readRangeForView = (view: Editor, id: string): Range | null => {
+    if (destroyed) return null;
+    const anchor = anchors.get(id);
+    if (!anchor) return null;
+    const cached = threadIndex.readObservedRange(view, id, anchor.root);
+    return cached !== undefined ? cached : resolveIn(view, anchor);
+  };
+
   const destroy = () => {
     if (destroyed) return;
     destroyed = true;
+    unregisterCommentRangeReader(runtimeOwner, readRangeForView);
     if (stopCommitSubscription) {
       stopCommitSubscription();
       stopCommitSubscription = null;
@@ -3258,7 +3255,7 @@ export const BaseCommentsPlugin = definePlugin('comments', {
     ) {
       COMMENT_CREATION_HISTORY_REPLAYERS.delete(runtimeOwner);
     }
-    activeStores.clear();
+    activePresentations.clear();
     threadIndex.destroy();
     new Set([
       ...(composer ? [composer.anchor] : []),
@@ -3271,11 +3268,10 @@ export const BaseCommentsPlugin = definePlugin('comments', {
     anchorIds.clear();
     orphans.clear();
     unresolvedAnchors.clear();
-    unresolvedByRoot.clear();
-    unresolvedByRootElement.clear();
-    multiBlockUnresolvedByRoot.clear();
     lastEncodedAnchors.clear();
     deletedVersions.clear();
+    localUndoTombstones.clear();
+    lastSettledMutationByThread.clear();
     inFlightMutations.clear();
     submitHolds.clear();
     rangesAwaitingMutate.clear();
@@ -3300,6 +3296,7 @@ export const BaseCommentsPlugin = definePlugin('comments', {
   };
 
   COMMENT_CREATION_HISTORY_REPLAYERS.set(runtimeOwner, replayCreation);
+  registerCommentRangeReader(runtimeOwner, readRangeForView);
 
   return {
     activate: ({ beforePublish, onCleanup }) => {
@@ -3426,6 +3423,13 @@ export const BaseCommentsPlugin = definePlugin('comments', {
           ) {
             return { ok: false, reason: 'invalid-target' };
           }
+          if (
+            isProposeOnlyView(commandEditor) &&
+            viewRoot !== undefined &&
+            !isChangeTargetInRoot(input.target, viewRoot)
+          ) {
+            return { ok: false, reason: 'wrong-root' };
+          }
           normalizedTarget = input.target;
         }
 
@@ -3483,29 +3487,14 @@ export const BaseCommentsPlugin = definePlugin('comments', {
                   afterWrite: (canonical) => {
                     if (!canonical || input.signal?.aborted) return;
                     if (commandEditor.read.view.isReadOnly()) return;
-                    const { withHistory } = input;
                     const skipHistory =
                       input.history === 'skip' ||
                       isProposeOnlyView(commandEditor);
 
-                    if (skipHistory) {
-                      if (withHistory) {
-                        commandEditor.update({ history: 'skip' }, (tx) =>
-                          withHistory(tx, canonical)
-                        );
-                      }
-                      return;
-                    }
+                    if (skipHistory) return;
 
                     const history = commandEditor.plugin(HistoryPlugin);
-                    if (!history.installed) {
-                      if (withHistory) {
-                        commandEditor.update((tx) =>
-                          withHistory(tx, canonical)
-                        );
-                      }
-                      return;
-                    }
+                    if (!history.installed) return;
                     const step = {
                       anchorId: anchor ? getAnchorRuntimeId(anchor) : null,
                       attachment: anchor
@@ -3520,7 +3509,7 @@ export const BaseCommentsPlugin = definePlugin('comments', {
                       commandEditor,
                       commentCreationHistoryEffect,
                       step,
-                      (tx) => withHistory?.(tx, canonical)
+                      () => {}
                     );
                   },
                   signal: input.signal,
@@ -3584,12 +3573,20 @@ export const BaseCommentsPlugin = definePlugin('comments', {
          * `mutationId` echo buffering, monotonic `version` guards, and
          * redo-safe tombstones.
          */
-        applyRemote: applyRemoteUpdate,
-        /** Resolve a live attachment without copying it into the conversation. */
+        applyRemote: (update: CommentRemoteUpdate): boolean => {
+          if (isDocumentView(commandEditor)) return false;
+          if (isProposeOnlyView(commandEditor)) {
+            refuseWritePolicy('comments.applyRemote');
+          }
+          return applyRemoteUpdate(update);
+        },
+        /** Resolve a live range or change attachment without copying it into the conversation. */
         attachment: (id: string): CommentAttachment | null => {
           const thread = threads.get(id);
           if (!thread) return null;
-          if (thread.target.type === 'change') return thread.target;
+          if (thread.target.type === 'change') {
+            return resolveChangeTarget(commandEditor, thread.target);
+          }
           const anchor = anchors.get(id);
           const range = anchor && resolveIn(commandEditor, anchor);
           if (!range) {
@@ -3620,7 +3617,14 @@ export const BaseCommentsPlugin = definePlugin('comments', {
          * onto stored coordinates cleanly.
          */
         begin: (at: Range | null = commandEditor.read.selection()) => {
-          if (!at || destroyed || isDocumentView(commandEditor)) return false;
+          if (
+            !at ||
+            destroyed ||
+            isDocumentView(commandEditor) ||
+            isProposeOnlyView(commandEditor)
+          ) {
+            return false;
+          }
           let range: Range | null;
           try {
             range = commandRange(commandEditor, at);
@@ -3655,7 +3659,12 @@ export const BaseCommentsPlugin = definePlugin('comments', {
          * anchor until it settles.
          */
         cancel: () => {
-          if (isDocumentView(commandEditor)) return;
+          if (
+            isDocumentView(commandEditor) ||
+            isProposeOnlyView(commandEditor)
+          ) {
+            return;
+          }
           cancelComposer();
         },
         /** Publish from the pending selection; failure or abort preserves the composer. */
@@ -3667,6 +3676,9 @@ export const BaseCommentsPlugin = definePlugin('comments', {
           if (destroyed) return { status: 'stale' };
           if (isDocumentView(commandEditor)) {
             return { reason: 'document-view', status: 'invalid' };
+          }
+          if (isProposeOnlyView(commandEditor)) {
+            return { reason: 'no-pending-comment', status: 'invalid' };
           }
           const claimed = composer;
           if (!claimed) {
@@ -3703,6 +3715,10 @@ export const BaseCommentsPlugin = definePlugin('comments', {
          * saved.
          */
         discardOrphan: (id: string): 'discarded' | 'not-orphan' => {
+          if (isDocumentView(commandEditor)) return 'not-orphan';
+          if (isProposeOnlyView(commandEditor)) {
+            refuseWritePolicy('comments.discardOrphan');
+          }
           if (destroyed || threads.has(id)) return 'not-orphan';
           const orphan = orphans.get(id);
           const hadUnresolved = unresolvedAnchors.has(id);
@@ -3752,26 +3768,11 @@ export const BaseCommentsPlugin = definePlugin('comments', {
             options.signal
           );
         },
-        /**
-         * Encode a live range in this view into a durable `CommentAnchor`
-         * stamped with the current stored document revision, or `null` when
-         * invalid or empty.
-         */
-        encodeAnchor: (range: Range): CommentAnchor | null => {
-          if (destroyed) return null;
-          let viewRange: Range;
-          try {
-            viewRange = commandRange(commandEditor, range);
-          } catch {
-            return null;
-          }
-          const storedRange = liftAuthoredViewRange(commandEditor, viewRange);
-          if (!storedRange) return null;
-          return encodeStoredRange(storedRange, storedRevision());
-        },
         /** Stable membership and pending-composer state for targeted UI reads. */
         getSnapshot: () =>
-          isDocumentView(commandEditor) ? documentViewSnapshot() : snapshot,
+          isDocumentView(commandEditor) || isProposeOnlyView(commandEditor)
+            ? documentViewSnapshot()
+            : snapshot,
         /** Read immutable conversation data; document mapping preserves identity. */
         getThread: (id: string) => threads.get(id),
         /** Read live semantic records. Save `anchors()` with the document. */
@@ -3781,7 +3782,7 @@ export const BaseCommentsPlugin = definePlugin('comments', {
           threadIndex.idsAt(commandEditor, location),
         /** Resolve the pending selection without exposing its native handle. */
         pendingRange: () =>
-          isDocumentView(commandEditor)
+          isDocumentView(commandEditor) || isProposeOnlyView(commandEditor)
             ? null
             : freezeComment(
                 structuredClone(
@@ -3954,7 +3955,6 @@ export const BaseCommentsPlugin = definePlugin('comments', {
         /** Observe active comment IDs owned by this view's presentation. */
         subscribeActive: (listener: () => void) => {
           if (destroyed || isDocumentView(commandEditor)) return () => {};
-          registerPresentation(commandEditor, viewStore);
           return viewStore.subscribe(() => {
             listener();
           });
@@ -3971,7 +3971,11 @@ export const BaseCommentsPlugin = definePlugin('comments', {
             anchorListeners.delete(listener);
           };
         },
-        /** Observe mapped attachments without rewriting semantic thread records. */
+        /**
+         * Observe mapped range attachments without rewriting semantic thread
+         * records. Change-target attachments observe authored review changes
+         * instead of this channel.
+         */
         subscribeAttachments: (
           listener: (change: CommentAttachmentChange) => void
         ) => threadIndex.subscribeAttachments(commandEditor, listener),
@@ -4018,7 +4022,7 @@ export const BaseCommentsPlugin = definePlugin('comments', {
         if (!textRange) return [];
         const activeIds = isDocumentView(view)
           ? EMPTY_IDS
-          : (activeStores.get(getViewPresentation(view))?.get() ?? EMPTY_IDS);
+          : activePresentations.readActiveIdsForPresentation(view);
         return entries.flatMap(({ id, range }) => {
           const intersection = RangeApi.intersection(range, textRange);
           return !intersection || RangeApi.isCollapsed(intersection)

@@ -662,6 +662,7 @@ const STEP_AREAS = {
   'authored-recording': ['packages/plitejs'],
   'autoformat-rules': ['apps/www', 'packages/platejs'],
   'cli-test': ['packages/cli'],
+  'comments-invariants': ['packages/platejs'],
   'delete-paste-ranges': ['packages/plitejs'],
   'deploy-beta': ['apps/www'],
   'diff-invariants': ['packages/plitejs'],
