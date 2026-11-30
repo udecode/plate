@@ -9,7 +9,7 @@ export type SyncRoomOptions<
   V extends Value = Value,
   TPlugins extends readonly unknown[] = readonly [],
   TEditor extends AnyEditor = Editor<V, TPlugins>,
-> = Omit<SyncServerOptions<V, TPlugins, TEditor>, 'storage'>;
+> = Omit<SyncServerOptions<V, TPlugins, TEditor>, 'storage' | 'unload'>;
 
 /**
  * Creates a Cloudflare Durable Object class backed by SQLite storage and

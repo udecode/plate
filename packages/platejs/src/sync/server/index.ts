@@ -20,6 +20,7 @@ export {
   type SyncConnectionSnapshot,
   type SyncConnectRequest,
   type SyncGrant,
+  type SyncMigrateContext,
   type SyncPeerMatch,
   type SyncRequest,
   type SyncRoomUpdateResult,

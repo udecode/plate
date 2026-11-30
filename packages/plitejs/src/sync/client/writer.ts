@@ -1605,8 +1605,17 @@ export const createWriter = ({
           if (event.access === 'read') {
             link?.hold(null);
           }
-          if (record.head.epoch === null) {
-            save({ head: { ...record.head, epoch: event.epoch } });
+          if (
+            record.head.epoch === null ||
+            record.head.schema !== event.schema
+          ) {
+            save({
+              head: {
+                ...record.head,
+                epoch: event.epoch,
+                schema: event.schema,
+              },
+            });
           }
           notifyCache();
           break;

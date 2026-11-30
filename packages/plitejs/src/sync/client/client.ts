@@ -396,6 +396,7 @@ const startClient = (
       offline: false,
       opened: clock.now(),
       room,
+      schema,
       stopped: false,
       writer: writerId,
     },
@@ -774,7 +775,10 @@ const startClient = (
 
   for (const claimed of adopted) {
     const adoptedId = claimed.record.head.writer;
-    const isStoppedRecord = claimed.record.head.stopped;
+    const isStoppedRecord =
+      claimed.record.head.stopped ||
+      (claimed.record.head.schema !== undefined &&
+        claimed.record.head.schema !== schema);
     const hasUnsent = claimed.record.batches.some(
       (batch) => batch.state !== 'kept'
     );
@@ -828,6 +832,7 @@ const startClient = (
     });
 
     if (isStoppedRecord) {
+      other.setOffline(true);
       if (hasUnsent) {
         other.keepUnsentOnStop();
       }
@@ -1596,6 +1601,9 @@ export const openSyncClient = async (
       oldest &&
       !oldest.record.head.adoptOnly &&
       !oldest.record.head.stopped &&
+      (oldest.record.head.epoch === null ||
+        oldest.record.head.schema === undefined ||
+        oldest.record.head.schema === schema) &&
       shows(oldest)
         ? oldest
         : undefined;

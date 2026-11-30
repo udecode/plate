@@ -22,6 +22,7 @@ export type OutboxHead = Readonly<{
   offline: boolean;
   opened: number;
   room: string;
+  schema?: string;
   stopped: boolean;
   writer: string;
 }>;

@@ -42,7 +42,10 @@ import type {
   EditorView,
   Value,
 } from '../../interfaces/editor';
-import type { EditorSchemaIdentity } from '../../interfaces/schema';
+import type {
+  EditorSchemaIdentity,
+  NamedEditorSchemaIdentity,
+} from '../../interfaces/schema';
 import { randomUuid } from '../../internal/random-uuid';
 import {
   encodePresenceServerFrame,
@@ -333,6 +336,14 @@ export type SyncServer<TEditor extends AnyEditor = Editor> = Readonly<{
   ) => Promise<void>;
 }>;
 
+/** Context passed to `SyncServerOptions.migrate` when an ascending named schema loads an older room. */
+export type SyncMigrateContext = Readonly<{
+  document: JsonEditorValue;
+  from: NamedEditorSchemaIdentity;
+  room: string;
+  to: NamedEditorSchemaIdentity;
+}>;
+
 export type SyncServerOptions<
   V extends Value = Value,
   TPlugins extends readonly unknown[] = readonly [],
@@ -346,7 +357,7 @@ export type SyncServerOptions<
   /** A fresh headless editor with the schema every tab of the room uses. */
   editor: () => TEditor;
   /**
-   * Optional checkpoint interval in entries (default 256).
+   * Optional checkpoint interval in entries (positive integer, default 256).
    */
   checkpointEvery?: number;
   /**
@@ -354,6 +365,18 @@ export type SyncServerOptions<
    * default `SYNC_MAX_MESSAGE_BYTES`.
    */
   maxChangeBytes?: number;
+  /**
+   * Optional app-boundary migration hook called when loading a room stored
+   * under an older version of the same named schema lineage. Returning `null`
+   * or `undefined` fails closed.
+   */
+  migrate?: (
+    context: SyncMigrateContext
+  ) =>
+    | Promise<JsonEditorValue | null | undefined>
+    | JsonEditorValue
+    | null
+    | undefined;
   /** Called when an inbound connection turn fails (defaults to `console.error`). */
   onError?: (error: unknown) => void;
   storage: SyncStorage;
@@ -484,12 +507,18 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
   checkpointEvery = CHECKPOINT_EVERY,
   editor: createEditor,
   maxChangeBytes = SYNC_MAX_MESSAGE_BYTES,
+  migrate,
   onError = (error) => {
     console.error('The sync room failed a turn.', error);
   },
   storage,
   unload: unloadAfter = 'idle',
 }: SyncServerOptions<Value, readonly [], TEditor>): SyncServer<TEditor> => {
+  if (!Number.isSafeInteger(checkpointEvery) || checkpointEvery < 1) {
+    throw new RangeError(
+      'checkpointEvery must be a positive safe whole number.'
+    );
+  }
   if (
     !Number.isSafeInteger(maxChangeBytes) ||
     maxChangeBytes <= 0 ||
@@ -519,6 +548,32 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
 
   const slots = new Map<string, Slot>();
 
+  const validateZeroRewrite = (
+    candidate: JsonEditorValue,
+    isSetValued: DocumentSetPropertyResolver
+  ): boolean => {
+    try {
+      const probe: AnyEditor = createRoomEditor();
+      const normalized = documentOf(candidate);
+
+      probe.read.schema.assertDocument(normalized);
+
+      const change = documentChangeBetween(valueOf(probe), normalized, {
+        isSetValued,
+      });
+
+      if (!change.empty) {
+        probe.update(REMOTE, () => {
+          applyDocumentChange(getEditorRuntimeOwner(probe), change);
+        });
+      }
+
+      return sameDocument(valueOf(probe), normalized);
+    } catch {
+      return false;
+    }
+  };
+
   const load = async (name: string): Promise<LoadedRoom> => {
     const editor = createRoomEditor();
     const { authored: roomAuthored, hasAuthored } = resolveRoomAuthored(
@@ -528,19 +583,8 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     const schema = await schemaFingerprintOf(editor);
     const schemaIdentity = editor.read.schema.identity();
     const document = valueOf(editor);
-    const stored = await storage.load(name, {
-      checkpoint: { at: Date.now(), document, version: 0 },
-      owners: () =>
-        seedOwnersOf(
-          roomAuthored.claimsIn(document),
-          roomAuthored.decidedIn(document)
-        ),
-      rules: SYNC_RULES,
-      schema,
-      schemaIdentity,
-      scopes: () => seedScopesOf(document),
-    });
-    const room: LoadedRoom = {
+    const isSetValued = setValuedIn(editor);
+    const makeRoom = (stored: StoredRoom): LoadedRoom => ({
       actorMints: new Map(),
       authored: roomAuthored,
       checkpointed: stored.floor,
@@ -551,7 +595,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       hasAuthored,
       head: stored.head,
       headEntry: null,
-      isSetValued: setValuedIn(editor),
+      isSetValued,
       logged: 0,
       name,
       revision: stored.revision,
@@ -561,39 +605,236 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       serving: false,
       upgradeVersion: stored.upgradeVersion,
       value: document,
-    };
+    });
 
-    if (stored.schema !== schema) return room;
+    for (let loadAttempt = 0; loadAttempt < 3; loadAttempt += 1) {
+      await storage.load(name, {
+        checkpoint: { at: Date.now(), document, version: 0 },
+        owners: () =>
+          seedOwnersOf(
+            roomAuthored.claimsIn(document),
+            roomAuthored.decidedIn(document)
+          ),
+        rules: SYNC_RULES,
+        schema,
+        schemaIdentity,
+        scopes: () => seedScopesOf(document),
+      });
 
-    const snapshot = await storage.readSnapshot(name);
+      const snapshot = await storage.readSnapshot(name);
 
-    if (!snapshot) {
-      throw new Error(`Room ${name} has no consistent snapshot at load.`);
+      if (!snapshot) {
+        throw new Error(`Room ${name} has no consistent snapshot at load.`);
+      }
+
+      let stored = snapshot.room;
+      const room = makeRoom(stored);
+
+      // Exact schema match: backfill legacy pre-Lane-2 rooms lacking schemaIdentity.
+      if (stored.schema === schema) {
+        if (stored.schemaIdentity === null) {
+          const backfilled = await storage.updateSchema(name, {
+            expected: {
+              epoch: stored.epoch,
+              head: stored.head,
+              revision: stored.revision,
+            },
+            expectedSchema: stored.schema,
+            rules: SYNC_RULES,
+            schema,
+            schemaIdentity,
+            upgradeVersion: stored.upgradeVersion,
+          });
+
+          if (!backfilled.ok) continue;
+          stored = backfilled.room;
+          room.revision = stored.revision;
+          room.rules = stored.rules;
+          room.schemaIdentity = stored.schemaIdentity;
+        }
+
+        const { baseValue } = replayEntries(
+          name,
+          snapshot.checkpoint,
+          snapshot.entries,
+          stored.head
+        );
+
+        room.value = baseValue;
+        room.checkpointed = snapshot.checkpoint.version;
+        room.logged = snapshot.logged;
+        serveFromHead(room);
+
+        return room;
+      }
+
+      // Lineage-ordered ascending schema evolution: requires named identity,
+      // matching lineage id, and non-decreasing version and rules.
+      const from = stored.schemaIdentity;
+
+      if (
+        !from ||
+        from.kind !== 'named' ||
+        schemaIdentity.kind !== 'named' ||
+        from.id !== schemaIdentity.id ||
+        from.version > schemaIdentity.version ||
+        stored.rules > SYNC_RULES
+      ) {
+        return room;
+      }
+
+      const { baseValue } = replayEntries(
+        name,
+        snapshot.checkpoint,
+        snapshot.entries,
+        stored.head
+      );
+      const expected = {
+        epoch: stored.epoch,
+        head: stored.head,
+        revision: stored.revision,
+      };
+
+      if (from.version < schemaIdentity.version) {
+        if (migrate) {
+          let migrated: JsonEditorValue | null | undefined;
+
+          try {
+            migrated = await migrate({
+              document: structuredClone(baseValue),
+              from,
+              room: name,
+              to: schemaIdentity,
+            });
+          } catch (error) {
+            reportError(error);
+
+            return room;
+          }
+
+          if (
+            !migrated ||
+            typeof migrated !== 'object' ||
+            !validateZeroRewrite(migrated, isSetValued)
+          ) {
+            return room;
+          }
+
+          const nextDoc = documentOf(migrated);
+
+          if (sameDocument(nextDoc, baseValue) && stored.rules === SYNC_RULES) {
+            const promoted = await storage.updateSchema(name, {
+              expected,
+              expectedSchema: stored.schema,
+              rules: SYNC_RULES,
+              schema,
+              schemaIdentity,
+              upgradeVersion: stored.head,
+            });
+
+            if (!promoted.ok) continue;
+            const promotedRoom = makeRoom(promoted.room);
+
+            promotedRoom.value = baseValue;
+            promotedRoom.checkpointed = snapshot.checkpoint.version;
+            promotedRoom.logged = snapshot.logged;
+            serveFromHead(promotedRoom);
+
+            return promotedRoom;
+          }
+
+          const resetResult = await storage.reset(
+            name,
+            {
+              checkpoint: {
+                at: Date.now(),
+                document: nextDoc,
+                version: 0,
+              },
+              owners: () =>
+                seedOwnersOf(
+                  roomAuthored.claimsIn(nextDoc),
+                  roomAuthored.decidedIn(nextDoc)
+                ),
+              rules: SYNC_RULES,
+              schema,
+              schemaIdentity,
+              scopes: () => seedScopesOf(nextDoc),
+            },
+            expected
+          );
+
+          if (!resetResult.ok) continue;
+
+          const migratedRoom = makeRoom(resetResult.room);
+
+          migratedRoom.value = nextDoc;
+          migratedRoom.checkpointed = 0;
+          migratedRoom.logged = 0;
+          serveFromHead(migratedRoom);
+
+          return migratedRoom;
+        }
+
+        if (
+          stored.rules !== SYNC_RULES ||
+          !validateZeroRewrite(baseValue, isSetValued)
+        ) {
+          return room;
+        }
+
+        const promoted = await storage.updateSchema(name, {
+          expected,
+          expectedSchema: stored.schema,
+          rules: SYNC_RULES,
+          schema,
+          schemaIdentity,
+          upgradeVersion: stored.head,
+        });
+
+        if (!promoted.ok) continue;
+
+        const promotedRoom = makeRoom(promoted.room);
+
+        promotedRoom.value = baseValue;
+        promotedRoom.checkpointed = snapshot.checkpoint.version;
+        promotedRoom.logged = snapshot.logged;
+        serveFromHead(promotedRoom);
+
+        return promotedRoom;
+      }
+
+      // Same named version: allow rules-only promotion only when fingerprint is identical.
+      if (
+        from.fingerprint === schemaIdentity.fingerprint &&
+        stored.rules < SYNC_RULES &&
+        validateZeroRewrite(baseValue, isSetValued)
+      ) {
+        const promoted = await storage.updateSchema(name, {
+          expected,
+          expectedSchema: stored.schema,
+          rules: SYNC_RULES,
+          schema,
+          schemaIdentity,
+          upgradeVersion: stored.head,
+        });
+
+        if (!promoted.ok) continue;
+
+        const promotedRoom = makeRoom(promoted.room);
+
+        promotedRoom.value = baseValue;
+        promotedRoom.checkpointed = snapshot.checkpoint.version;
+        promotedRoom.logged = snapshot.logged;
+        serveFromHead(promotedRoom);
+
+        return promotedRoom;
+      }
+
+      return room;
     }
 
-    room.epoch = snapshot.room.epoch;
-    room.floor = snapshot.room.floor;
-    room.head = snapshot.room.head;
-    room.revision = snapshot.room.revision;
-    room.rules = snapshot.room.rules;
-    room.schemaIdentity = snapshot.room.schemaIdentity;
-    room.upgradeVersion = snapshot.room.upgradeVersion;
-
-    if (snapshot.room.schema !== schema) return room;
-
-    const { baseValue } = replayEntries(
-      name,
-      snapshot.checkpoint,
-      snapshot.entries,
-      room.head
-    );
-
-    room.value = baseValue;
-    room.checkpointed = snapshot.checkpoint.version;
-    room.logged = snapshot.logged;
-    serveFromHead(room);
-
-    return room;
+    throw new Error(`Room ${name} could not resolve concurrent schema update.`);
   };
 
   const serveFromHead = (room: LoadedRoom) => {
@@ -890,7 +1131,11 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
   };
 
   const recentEntries = async (room: LoadedRoom) => {
-    const from = Math.max(room.floor, room.head - TAKE_BACK_SCAN);
+    const from = Math.max(
+      room.floor,
+      room.upgradeVersion,
+      room.head - TAKE_BACK_SCAN
+    );
     const [reach, checkpoints] = await Promise.all([
       storage.reach(room.name, READ_BYTES),
       storage.checkpoints(room.name, from),
@@ -1163,7 +1408,9 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     }
 
     if (base > room.head) return refuse('ahead');
-    if (base < room.floor) return refuse('expired');
+    if (base < room.floor || base < room.upgradeVersion) {
+      return refuse('expired');
+    }
 
     const change = attempt(() => DocumentChange.fromJSON(submit.change));
 
@@ -1488,7 +1735,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     if (version === room.head) return null;
     if (
       version !== null &&
-      version >= room.floor &&
+      version >= Math.max(room.floor, room.upgradeVersion) &&
       version < room.head &&
       version >= (await storage.reach(room.name, READ_BYTES))
     ) {

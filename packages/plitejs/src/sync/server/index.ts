@@ -9,6 +9,7 @@ import {
   type SyncConnectionSnapshot,
   type SyncConnectRequest,
   type SyncGrant,
+  type SyncMigrateContext,
   type SyncPeerMatch,
   type SyncRequest,
   type SyncServer,
@@ -50,10 +51,7 @@ export type SyncServerOptions<
   V extends Value = Value,
   TPlugins extends readonly unknown[] = readonly [],
   TEditor extends AnyEditor = Editor<V, TPlugins>,
-> = Omit<
-  InternalSyncServerOptions<V, TPlugins, TEditor>,
-  'authored' | 'checkpointEvery' | 'unload'
->;
+> = Omit<InternalSyncServerOptions<V, TPlugins, TEditor>, 'authored'>;
 
 /**
  * Creates the server authority for collaborative sync rooms. Auto-discovers
@@ -88,6 +86,7 @@ export type {
   SyncConnectionSnapshot,
   SyncConnectRequest,
   SyncGrant,
+  SyncMigrateContext,
   SyncPeerMatch,
   SyncRequest,
   SyncRoomUpdateResult,
