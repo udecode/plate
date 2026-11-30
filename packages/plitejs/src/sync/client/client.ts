@@ -62,6 +62,7 @@ import {
   setValuedIn,
 } from '../protocol';
 import { encodePresenceClientFrame } from '../wire/presence';
+import type { SyncPersistenceMode } from './browser';
 import type {
   SyncCacheEntry,
   SyncCacheGeneration,
@@ -77,6 +78,11 @@ import {
 } from './claim';
 import { type SyncDecisionOf, syncDecider, syncJudge } from './decision';
 import { type Landing, openLandingGate } from './landing';
+import {
+  attachBrowserLifecycle,
+  type SyncBrowserLifecycleTarget,
+  type SyncDocumentLifecycleTarget,
+} from './lifecycle';
 import type {
   CommitDecision,
   KeptReason,
@@ -207,8 +213,11 @@ export type ClientOptions = Readonly<{
   editor: AnyEditor;
   initialOnline?: () => boolean;
   isCancelled?: () => boolean;
+  lifecycleDoc?: SyncDocumentLifecycleTarget | null;
+  lifecycleWin?: SyncBrowserLifecycleTarget | null;
   locks: SyncLocks;
   onReady?: () => void;
+  persistence?: SyncPersistenceMode;
   reopen?: string;
   room: string;
   runOwn?: <T>(fn: () => T) => T;
@@ -334,6 +343,8 @@ const noticeOutsideUpdate = (editor: AnyEditor, tell: () => void) => {
   };
 };
 
+const PRESENCE_THROTTLE_MS = 50;
+
 const startClient = (
   {
     actor,
@@ -343,7 +354,10 @@ const startClient = (
     delegatedActors,
     editor,
     initialOnline,
+    lifecycleDoc,
+    lifecycleWin,
     onReady,
+    persistence,
     room,
     runOwn,
     runRestore,
@@ -502,23 +516,34 @@ const startClient = (
 
   const presence = createPresenceTracker();
   let lastSentPresence: string | null = null;
+  let lastPresenceSentAt = Number.NEGATIVE_INFINITY;
+  let cancelPresenceThrottle: (() => void) | null = null;
   let wasJoined = false;
+  let cachedUnsentBatchesRef: readonly SavedBatch[] | null = null;
+  let cachedUnsentChanges: readonly DocumentChange[] = [];
+  let lastProjectedDoc: unknown = null;
+  let lastProjectedBatches: readonly SavedBatch[] | null = null;
   const unsentOf = (): Readonly<{
     base: JsonEditorValue;
-    changes: DocumentChange[];
+    changes: readonly DocumentChange[];
   }> => {
     const outbox = writer.outbox();
 
-    return {
-      base: outbox.confirmed.document,
-      changes: outbox.batches.flatMap((batch) =>
+    if (outbox.batches !== cachedUnsentBatchesRef) {
+      cachedUnsentBatchesRef = outbox.batches;
+      cachedUnsentChanges = outbox.batches.flatMap((batch) =>
         batch.state === 'saved' || batch.state === 'sent'
           ? [DocumentChange.fromJSON(batch.change)]
           : []
-      ),
+      );
+    }
+
+    return {
+      base: outbox.confirmed.document,
+      changes: cachedUnsentChanges,
     };
   };
-  const sendLocalPresence = (force = false) => {
+  const emitLocalPresenceNow = (force: boolean) => {
     if (destroyed) return;
     const { joined, offline, stopped } = writer.state();
 
@@ -542,7 +567,43 @@ const startClient = (
     if (!frame) return;
     if (!force && frame === lastSentPresence) return;
     lastSentPresence = frame;
+    lastPresenceSentAt = clock.now();
     writer.sendPresence(frame);
+  };
+  const sendLocalPresence = (force = false) => {
+    if (destroyed) return;
+    const { joined, offline, stopped } = writer.state();
+
+    if (!joined || offline || stopped) {
+      lastSentPresence = null;
+      cancelPresenceThrottle?.();
+      cancelPresenceThrottle = null;
+
+      return;
+    }
+    if (force) {
+      cancelPresenceThrottle?.();
+      cancelPresenceThrottle = null;
+      emitLocalPresenceNow(true);
+
+      return;
+    }
+
+    const elapsed = clock.now() - lastPresenceSentAt;
+
+    if (elapsed >= PRESENCE_THROTTLE_MS && cancelPresenceThrottle === null) {
+      emitLocalPresenceNow(false);
+
+      return;
+    }
+    if (cancelPresenceThrottle !== null) return;
+
+    const waitMs = Math.max(1, PRESENCE_THROTTLE_MS - elapsed);
+
+    cancelPresenceThrottle = clock.wait(waitMs, () => {
+      cancelPresenceThrottle = null;
+      emitLocalPresenceNow(false);
+    });
   };
 
   const draining = new Map<Writer, SyncRelease>();
@@ -585,8 +646,11 @@ const startClient = (
     } else if ((!joined || offline || stopped) && wasJoined) {
       wasJoined = false;
       lastSentPresence = null;
+      cancelPresenceThrottle?.();
+      cancelPresenceThrottle = null;
       presence.clear();
     }
+    browserLifecycle?.syncBeforeUnload();
     gateDrainsOnEditor();
     changed();
   };
@@ -644,6 +708,7 @@ const startClient = (
     await activeCache?.freeSpace().catch(() => {});
   };
 
+  let browserLifecycle: ReturnType<typeof attachBrowserLifecycle> | null = null;
   const writer = createWriter({
     asOpened,
     changed: writerChanged,
@@ -658,38 +723,40 @@ const startClient = (
     judge,
     onConfirmedCache: scheduleCacheWrite,
     onConfirmedEntry: (entry, beforeDoc) => {
+      const currentDoc = editor.read.value();
       const unsent = unsentOf();
 
+      lastProjectedDoc = currentDoc;
+      lastProjectedBatches = writer.outbox().batches;
       presence.recordConfirmedEntry(
         entry.version,
         DocumentChange.fromJSON(entry.change),
         beforeDoc,
-        editor.read.value(),
+        currentDoc,
         unsent.changes,
         unsent.base
       );
+    },
+    onDurabilityChange: () => {
+      browserLifecycle?.syncBeforeUnload();
     },
     onEvictCache: evictCacheNow,
     onFreeSpace: freeCacheSpace,
     onPresence: (frame) => {
+      const currentDoc = editor.read.value();
       const unsent = unsentOf();
 
-      presence.handleFrame(
-        frame,
-        editor.read.value(),
-        unsent.changes,
-        unsent.base
-      );
+      lastProjectedDoc = currentDoc;
+      lastProjectedBatches = writer.outbox().batches;
+      presence.handleFrame(frame, currentDoc, unsent.changes, unsent.base);
     },
     onSnapshot: (_doc, version) => {
+      const currentDoc = editor.read.value();
       const unsent = unsentOf();
 
-      presence.recordSnapshot(
-        version,
-        editor.read.value(),
-        unsent.changes,
-        unsent.base
-      );
+      lastProjectedDoc = currentDoc;
+      lastProjectedBatches = writer.outbox().batches;
+      presence.recordSnapshot(version, currentDoc, unsent.changes, unsent.base);
     },
     rebuild,
     record,
@@ -718,6 +785,7 @@ const startClient = (
 
         if (draining.has(other) && (stopped || unsent === 0)) {
           draining.delete(other);
+          browserLifecycle?.syncBeforeUnload();
           if (stopped) {
             other.keepUnsentOnStop();
           }
@@ -745,6 +813,9 @@ const startClient = (
       gridSpec,
       isSetValued,
       judge,
+      onDurabilityChange: () => {
+        browserLifecycle?.syncBeforeUnload();
+      },
       onFreeSpace: freeCacheSpace,
       record: claimed.record,
       schema,
@@ -990,11 +1061,54 @@ const startClient = (
   const stopSelection = subscribe(editor, () => {
     if (destroyed) return;
     if (presence.remoteCursorIds().length > 0) {
-      const unsent = unsentOf();
+      const currentDoc = editor.read.value();
+      const currentBatches = writer.outbox().batches;
 
-      presence.reproject(editor.read.value(), unsent.changes, unsent.base);
+      if (
+        currentDoc !== lastProjectedDoc ||
+        currentBatches !== lastProjectedBatches
+      ) {
+        lastProjectedDoc = currentDoc;
+        lastProjectedBatches = currentBatches;
+        const unsent = unsentOf();
+
+        presence.reproject(currentDoc, unsent.changes, unsent.base);
+      }
     }
     sendLocalPresence();
+  });
+  browserLifecycle = attachBrowserLifecycle({
+    ...(lifecycleDoc === undefined ? {} : { doc: lifecycleDoc }),
+    onForeground: () => {
+      writer.ping();
+    },
+    onOnline: () => {
+      writer.wake();
+    },
+    onPageHide: () => {
+      void flushCacheNow();
+    },
+    shouldWarnBeforeUnload: () => {
+      if (destroyed || persistence !== 'indexeddb') return false;
+      const primary = writer.state();
+
+      if (primary.unsent > 0 && (primary.saveFailed || !writer.isDurable())) {
+        return true;
+      }
+      for (const other of draining.keys()) {
+        const otherState = other.state();
+
+        if (
+          otherState.unsent > 0 &&
+          (otherState.saveFailed || !other.isDurable())
+        ) {
+          return true;
+        }
+      }
+
+      return false;
+    },
+    ...(lifecycleWin === undefined ? {} : { win: lifecycleWin }),
   });
   const resumePlacement = suspendMovePlacement(getEditorRuntimeOwner(editor));
   const unbindRoom = bindSharedRoom(editor);
@@ -1007,6 +1121,10 @@ const startClient = (
   );
 
   const detach = () => {
+    browserLifecycle?.dispose();
+    browserLifecycle = null;
+    cancelPresenceThrottle?.();
+    cancelPresenceThrottle = null;
     stopSelection();
     stop();
     resumePlacement();

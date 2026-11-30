@@ -116,11 +116,19 @@ export function SyncReview({ className, editor }: SyncReviewProps) {
   if (kept.length === 0) return null;
 
   const isStopped = status.connection === 'stopped';
+  const isReadOnly = status.access === 'read';
 
   const decide = async (item: SyncKeptItem, action: SyncKeptAction) => {
     const syncApi = resolvedEditor?.api?.sync;
 
-    if (!syncApi || busyId !== null || isStopped) return;
+    if (
+      !syncApi ||
+      busyId !== null ||
+      isStopped ||
+      (action === 'apply' && isReadOnly)
+    ) {
+      return;
+    }
 
     setBusyId(item.id);
 
@@ -213,7 +221,7 @@ export function SyncReview({ className, editor }: SyncReviewProps) {
                 <div className="flex flex-wrap items-center gap-1.5">
                   <Button
                     data-sync-kept-action="apply"
-                    disabled={isBusy || isStopped}
+                    disabled={isBusy || isStopped || isReadOnly}
                     onClick={() => {
                       void decide(item, 'apply');
                     }}

@@ -22,39 +22,21 @@ const collectNodeLines = (node: JsonNode, lines: string[]): void => {
     return;
   }
 
-  const hasBlockChild = node.children.some(
-    (child) => isElementNode(child) && child.children.some(isElementNode)
-  );
-  const inlineParts: string[] = [];
+  // A node with any direct text child is a textblock or inline container; keep
+  // all of its inline descendants (including links and mentions) on one line.
+  if (node.children.some((child) => !isElementNode(child))) {
+    const inlineParts: string[] = [];
 
-  for (const child of node.children) {
-    if (!isElementNode(child)) {
-      if (child.text.length > 0) inlineParts.push(child.text);
-    } else if (
-      hasBlockChild ||
-      child.children.some((nested) => isElementNode(nested))
-    ) {
-      if (inlineParts.length > 0) {
-        lines.push(inlineParts.join(''));
-        inlineParts.length = 0;
-      }
-      collectNodeLines(child, lines);
-    } else {
-      const childParts: string[] = [];
-
-      collectNodeText(child, childParts);
-      if (childParts.length > 0) {
-        if (inlineParts.length > 0) {
-          lines.push(inlineParts.join(''));
-          inlineParts.length = 0;
-        }
-        lines.push(childParts.join(''));
-      }
+    collectNodeText(node, inlineParts);
+    if (inlineParts.length > 0) {
+      lines.push(inlineParts.join(''));
     }
+
+    return;
   }
 
-  if (inlineParts.length > 0) {
-    lines.push(inlineParts.join(''));
+  for (const child of node.children) {
+    collectNodeLines(child, lines);
   }
 };
 

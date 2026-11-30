@@ -16,6 +16,10 @@ CREATE TABLE IF NOT EXISTS sync_connections (
 CREATE INDEX IF NOT EXISTS sync_connections_deadline
   ON sync_connections (deadline)
   WHERE deadline IS NOT NULL;
+CREATE TABLE IF NOT EXISTS sync_meta (
+  key TEXT PRIMARY KEY,
+  value INTEGER NOT NULL
+) WITHOUT ROWID;
 `;
 
 type CoreStateJson =
@@ -36,7 +40,9 @@ export type DueConnection = Readonly<{
 }>;
 
 export type ConnectionStore = Readonly<{
+  clearAll: () => void;
   due: (now: number) => readonly DueConnection[];
+  getMeta: (key: string) => number | null;
   load: (peer: string) => SyncConnectionSnapshot | null;
   loadAll: () => Map<string, SyncConnectionSnapshot>;
   nextDeadline: () => number | null;
@@ -48,6 +54,7 @@ export type ConnectionStore = Readonly<{
   ) => number | null;
   remove: (peer: string) => void;
   removeMany: (peers: readonly string[]) => void;
+  setMeta: (key: string, value: number | null) => void;
 }>;
 
 export const coreStateOf = (
@@ -130,6 +137,10 @@ export const createConnectionStore = (
   };
 
   return {
+    clearAll: () => {
+      ensure();
+      sql.exec('DELETE FROM sync_connections');
+    },
     due: (now) => {
       ensure();
       const rows = sql
@@ -159,6 +170,15 @@ export const createConnectionStore = (
       }
 
       return result;
+    },
+    getMeta: (key) => {
+      ensure();
+      const rows = sql
+        .exec('SELECT value FROM sync_meta WHERE key = ?', key)
+        .toArray();
+      const value = rows[0]?.value;
+
+      return typeof value === 'number' ? value : null;
     },
     load: (peer) => {
       ensure();
@@ -243,6 +263,18 @@ export const createConnectionStore = (
           sql.exec('DELETE FROM sync_connections WHERE peer = ?', peer);
         }
       });
+    },
+    setMeta: (key, value) => {
+      ensure();
+      if (value === null) {
+        sql.exec('DELETE FROM sync_meta WHERE key = ?', key);
+      } else {
+        sql.exec(
+          'INSERT INTO sync_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
+          key,
+          value
+        );
+      }
     },
   };
 };

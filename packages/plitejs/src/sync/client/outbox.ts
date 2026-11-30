@@ -168,6 +168,7 @@ export type OutboxStore = Readonly<{
     actor: string,
     locks: SyncLocks
   ) => Promise<void>;
+  isPersistent?: () => boolean;
   list: (room: string) => Promise<readonly OutboxRecord[]>;
   load: (writer: string) => Promise<OutboxRecord | null>;
   prune?: (writer: string) => Promise<void>;
@@ -206,15 +207,23 @@ export const mergeWrites = (
   earlier: OutboxWrite,
   later: OutboxWrite
 ): OutboxWrite => {
-  const dropped = new Set([...(earlier.drop ?? []), ...(later.drop ?? [])]);
-  const put = new Map(
-    [...(earlier.put ?? []), ...(later.put ?? [])].map((batch) => [
-      batch.seq,
-      batch,
-    ])
-  );
+  const laterPutSeqs = new Set((later.put ?? []).map((batch) => batch.seq));
+  const laterDropped = new Set(later.drop);
+  const dropped = new Set<number>();
 
-  for (const seq of dropped) put.delete(seq);
+  for (const seq of earlier.drop ?? []) {
+    if (!laterPutSeqs.has(seq)) dropped.add(seq);
+  }
+  for (const seq of laterDropped) dropped.add(seq);
+
+  const put = new Map<number, SavedBatch>();
+
+  for (const batch of earlier.put ?? []) {
+    if (!laterDropped.has(batch.seq)) put.set(batch.seq, batch);
+  }
+  for (const batch of later.put ?? []) {
+    put.set(batch.seq, batch);
+  }
 
   const rebuilds = later.rebuilds ?? earlier.rebuilds;
   const alsoByWriter = new Map<string, { drop: Set<number>; prune: boolean }>();

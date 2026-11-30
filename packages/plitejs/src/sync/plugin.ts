@@ -217,14 +217,7 @@ const sameKeptList = (
   right: readonly SyncKeptItem[]
 ): boolean =>
   left.length === right.length &&
-  left.every(
-    (item, index) =>
-      item === right[index] ||
-      (item.id === right[index]?.id &&
-        item.preview === right[index]?.preview &&
-        item.text === right[index]?.text &&
-        item.reason.kind === right[index]?.reason.kind)
-  );
+  left.every((item, index) => item === right[index]);
 
 const assertCanMutateSync = (view: AnyEditor, operation: string): void => {
   if (isProposeOnlyView(view)) {
@@ -610,6 +603,7 @@ export const sync = (options: SyncPluginOptions) => {
                     setOpening(false);
                   }
                 },
+                persistence,
                 reopen,
                 room: options.room,
                 runOwn: (fn) => {

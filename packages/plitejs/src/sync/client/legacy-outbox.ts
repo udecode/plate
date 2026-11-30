@@ -7,6 +7,7 @@ const LEGACY_ROOM_INDEX = 'by-room';
 
 export type LegacyOutboxTarget = Readonly<{
   clearImportMarker: (writer: string) => Promise<void>;
+  hasWriter: (writer: string) => Promise<boolean>;
   listImportMarkers: () => Promise<readonly string[]>;
   writeImported: (record: OutboxRecord) => Promise<void>;
 }>;
@@ -48,7 +49,10 @@ const hasLegacyDatabase = async (factory: IDBFactory): Promise<boolean> => {
 const openExistingLegacyDb = (
   factory: IDBFactory,
   dbName: string
-): Promise<IDBDatabase | null> =>
+): Promise<
+  | Readonly<{ db: IDBDatabase; kind: 'open' }>
+  | Readonly<{ kind: 'absent' | 'error' }>
+> =>
   new Promise((resolve) => {
     let created = false;
     let request: IDBOpenDBRequest;
@@ -56,7 +60,7 @@ const openExistingLegacyDb = (
     try {
       request = factory.open(dbName, 1);
     } catch {
-      resolve(null);
+      resolve({ kind: 'error' });
 
       return;
     }
@@ -76,17 +80,17 @@ const openExistingLegacyDb = (
             // Best-effort cleanup if a probe opened an absent legacy DB.
           }
         }
-        resolve(null);
+        resolve({ kind: 'absent' });
 
         return;
       }
-      resolve(db);
+      resolve({ db, kind: 'open' });
     });
     request.addEventListener('error', () => {
-      resolve(null);
+      resolve({ kind: 'error' });
     });
     request.addEventListener('blocked', () => {
-      resolve(null);
+      resolve({ kind: 'error' });
     });
   });
 
@@ -136,15 +140,19 @@ export const importLegacyOutboxes = async ({
 
   if (!shouldInspect) return;
 
-  const db = await openExistingLegacyDb(factory, dbName);
+  const opened = await openExistingLegacyDb(factory, dbName);
 
-  if (!db) {
-    for (const writer of markers) {
-      await target.clearImportMarker(writer).catch(() => {});
+  if (opened.kind !== 'open') {
+    if (opened.kind === 'absent') {
+      for (const writer of markers) {
+        await target.clearImportMarker(writer).catch(() => {});
+      }
     }
 
     return;
   }
+
+  const { db } = opened;
 
   try {
     // Finish any prior crash between v2 copy and v1 delete.
@@ -186,7 +194,10 @@ export const importLegacyOutboxes = async ({
         const readDone = txDone(readTx);
         const current = (await requestToPromise(
           readTx.objectStore(LEGACY_STORE).get(writer)
-        )) as (OutboxRecord & Readonly<{ importedToV2?: true }>) | undefined;
+        )) as
+          | (OutboxRecord &
+              Readonly<{ importedToV2?: true; originalStopped?: boolean }>)
+          | undefined;
 
         await readDone;
 
@@ -195,28 +206,35 @@ export const importLegacyOutboxes = async ({
           await deleteLegacyRow(db, writer);
           continue;
         }
-        if (current.importedToV2) {
+        if (current.importedToV2 && (await target.hasWriter(writer))) {
           await deleteLegacyRow(db, writer);
           await target.clearImportMarker(writer).catch(() => {});
           continue;
         }
 
-        // Fence the v1 row first so a crash after v2 copy never resends from v1.
-        const fenceTx = db.transaction(LEGACY_STORE, 'readwrite');
-        const fenceDone = txDone(fenceTx);
+        const originalStopped = current.importedToV2
+          ? (current.originalStopped ?? true)
+          : current.head.stopped;
 
-        fenceTx.objectStore(LEGACY_STORE).put({
-          ...current,
-          head: { ...current.head, stopped: true },
-          importedToV2: true,
-        });
-        await fenceDone;
+        if (!current.importedToV2) {
+          // Fence the v1 row first so a crash after v2 copy never resends from v1.
+          const fenceTx = db.transaction(LEGACY_STORE, 'readwrite');
+          const fenceDone = txDone(fenceTx);
 
-        // Copy original record (with original `head.stopped`) + `imports` marker atomically into v2.
+          fenceTx.objectStore(LEGACY_STORE).put({
+            ...current,
+            head: { ...current.head, stopped: true },
+            importedToV2: true,
+            originalStopped,
+          });
+          await fenceDone;
+        }
+
+        // Copy original record (with preserved `head.stopped`) + `imports` marker atomically into v2.
         await target.writeImported({
           batches: current.batches,
           confirmed: current.confirmed,
-          head: current.head,
+          head: { ...current.head, stopped: originalStopped },
           rebuilds: current.rebuilds ?? [],
         });
 

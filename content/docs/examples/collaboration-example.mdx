@@ -20,10 +20,10 @@ The demo creates one in-process `createSyncServer` backed by `memoryStorage()`, 
 | Piece                 | Owner                               | Notes                                                                                                       |
 | --------------------- | ----------------------------------- | ----------------------------------------------------------------------------------------------------------- |
 | `CollaborationPlugin` | Copied `remote-cursor-overlay` file | Wraps `SyncReactPlugin` with selection highlight styles, carets, and user-directory labels.                 |
-| `SyncReview`          | Copied `sync-review` file           | Renders kept offline conflict cards with Apply, Copy, and Discard actions.                                  |
-| Local sync server     | Registry example                    | Runs `createSyncServer` with `memoryStorage()` and `loopbackTransport` for two independent peers.           |
-| Production backend    | App                                 | Own WebSocket hosting, auth tokens, durable `SyncStorage` (or Cloudflare Durable Objects), and room names.  |
-| Connection status     | `editor.api.sync`                   | Reports `connecting`, `connected`, `offline`, or `stalled` and toggles offline mode via `setOnline`.        |
+| `SyncReview`          | Copied `sync-review` file           | Renders kept offline conflict cards with Apply, Copy (full text), Export JSON, and Discard actions.          |
+| Local sync server     | Registry example                    | Runs `createSyncServer` with `memoryStorage()` and `loopbackTransport` for two independent peers.            |
+| Production backend    | App                                 | Own WebSocket hosting, auth tokens, durable `SyncStorage` (or Cloudflare Durable Objects), and room names.   |
+| Connection status     | `editor.api.sync`                   | Reports `opening`, `connecting`, `connected`, `offline`, or `stopped` (plus `stalled`, `stoppedReason`, `access`) and controls sync via `setOnline`, `restart`, `resetOutbox`, and `whenSynced`. |
 | Undo and redo         | `platejs/history`                   | Replays canonical editor changes through the same sync client without turning remote edits into local undo. |
 
 Use the full [Sync guide](/docs/sync) when wiring a WebSocket server or Cloudflare Durable Object.

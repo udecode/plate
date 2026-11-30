@@ -354,6 +354,20 @@ export const createIndexedDbSyncCache = (
       const key = pairKeyOf(entry.room, entry.actor);
       const keys = controlKeysOf(entry.room, entry.actor);
       const bytes = estimateBytes(entry.document);
+
+      if (bytes > maxBytes) {
+        // Remove any older cached snapshot for this pair so an oversized document
+        // never keeps serving a stale pre-growth snapshot offline, without evicting other rooms.
+        const dropTx = db.transaction([META_STORE, DOCS_STORE], 'readwrite');
+        const dropDone = txDone(dropTx);
+
+        dropTx.objectStore(META_STORE).delete(key);
+        dropTx.objectStore(DOCS_STORE).delete(key);
+        await dropDone;
+
+        return false;
+      }
+
       const tx = db.transaction(
         [META_STORE, DOCS_STORE, CONTROL_STORE],
         'readwrite'

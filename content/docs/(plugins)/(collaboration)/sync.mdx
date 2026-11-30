@@ -12,8 +12,8 @@ The preview runs two independent editors connected to a credential-free local sy
 
 ## Features
 
-- **Server-authoritative rooms:** `platejs/sync/server` validates every submitted change against the room schema, checks per-connection authorization grants, and sequences entries in log order.
-- **Durable offline outbox:** `platejs/sync` persists unsent local batches in IndexedDB in browsers (or memory in headless environments), rebases them on reconnect, and surfaces unmergeable edits for review.
+- **Server-authoritative rooms:** `platejs/sync/server` validates every submitted change against the room schema, enforces per-connection `'read' | 'suggest' | 'edit'` grants with optional `expiresAt` and live `updateGrant`/`disconnect`, and sequences entries in log order.
+- **Durable offline outbox and snapshot cache:** `platejs/sync` persists unsent local batches row-by-row in IndexedDB (`editor-sync-outbox-v2`), caches the latest confirmed snapshot per `(room, actor)` (`editor-sync-cache-v1`) for cold offline reopening, coalesces plain offline typing on reconnect, and surfaces unmergeable edits with full text and lossless JSON export.
 - **Remote cursors:** `platejs/sync/react` tracks ephemeral peer selections across concurrent edits and pairs with the copied `remote-cursor-overlay` component to render highlights, carets, and labels.
 - **Multi-root and authored changes:** One commit syncs primary children, named roots, and authored review marks or decisions atomically.
 - **Canonical history:** Local and remote updates share the same canonical change path. History records local edits without turning remote imports into local undo steps.
@@ -56,10 +56,20 @@ const syncServer = createSyncServer({
     const session = await verifySessionToken(token, room);
     if (!session) return null;
 
+    if (!session.canEdit && !session.canSuggest) {
+      return {
+        access: "read",
+        actor: session.userId,
+        decide: false,
+        expiresAt: session.expiresAt,
+      };
+    }
+
     return {
       access: session.canEdit ? "edit" : "suggest",
       actor: session.userId,
       decide: session.canDecide,
+      expiresAt: session.expiresAt,
     };
   },
   editor: () =>
@@ -73,7 +83,9 @@ const syncServer = createSyncServer({
 const handleSocket = webSocketHandler(syncServer);
 ```
 
-Browser WebSockets cannot set custom headers, so `webSocketTransport` sends `editor-sync.1` and the auth token in `Sec-WebSocket-Protocol`. Parse the upgrade header with `parseSyncUpgradeProtocol(request)` and echo `SYNC_WEBSOCKET_PROTOCOL` on the upgrade response before handing the socket to `handleSocket(socket, { room, token })`.
+`webSocketTransport` negotiates `Sec-WebSocket-Protocol: editor-sync.1` on upgrade and delivers auth tokens inside protocol v2 `hello` and `reauth` frames rather than in URLs or upgrade headers. Parse the upgrade header with `parseSyncUpgradeProtocol(request)` and echo `SYNC_WEBSOCKET_PROTOCOL` on the upgrade response before handing the socket to `handleSocket(socket, { room })`.
+
+Use `syncServer.updateGrant(room, match, nextGrant)` to upgrade or downgrade active connections live (such as switching an editor to `access: 'read'`), and `syncServer.disconnect(room, match)` to revoke matching sessions immediately. Pass `onError` on `createSyncServer` to report server turn errors instead of crashing the host process.
 
 Use `memoryStorage()` for local development and tests. For production Node or Bun servers, implement `SyncStorage` against your durable database, or deploy on Cloudflare Durable Objects with `platejs/sync/cloudflare`.
 
@@ -81,7 +93,7 @@ For server-side reads and mutations against a room head (including background ag
 
 ### Connect the React editor
 
-Pass `CollaborationPlugin.create(...)` from the copied `remote-cursor-overlay` component (or `SyncReactPlugin.create(...)` from `platejs/sync/react` for custom cursor UI) alongside a transport and room name. Pass each collaborator's `userId` to `createEditor`; `SyncPlugin` derives the session actor from `userId`.
+Pass `CollaborationPlugin.create(...)` from the copied `remote-cursor-overlay` component (or `SyncReactPlugin.create(...)` from `platejs/sync/react` for custom cursor UI) alongside a transport and room name. Pass each collaborator's `userId` to `createEditor`; `SyncPlugin` derives the session actor from `userId`. Editors without an explicit `userId` default to `'local'` and skip persistent `editor-sync-cache-v1` snapshots.
 
 ```tsx
 import { createEditor } from "platejs/react";
@@ -107,13 +119,13 @@ const editor = createEditor({
 });
 ```
 
-Every peer in a room must use the same compiled schema identity (`id` and `version`). A peer with a mismatched schema stalls on join instead of corrupting the room. Bump the schema `version` and run an explicit document migration when schema semantics change.
+Every peer in a room must use the same compiled schema identity (`id` and `version`). A peer with a mismatched schema stops with `stoppedReason: 'schema'` instead of corrupting the room. Bump the schema `version` and run an explicit document migration when schema semantics change.
 
-By default, `persistence` uses `'indexeddb'` in browsers and `'memory'` in headless runtimes. Pass `persistence: 'memory'` for ephemeral demos or tests.
+By default, `persistence` uses `'indexeddb'` in browsers and `'memory'` in headless runtimes. Call `clearSyncCache(room?, actor?)` from `platejs/sync` on logout to wipe cached confirmed snapshots and block stale tabs from repopulating them. Pass `persistence: 'memory'` for ephemeral demos or tests.
 
 ### Gate initial loading and render kept conflicts
 
-Subscribe to connection and outbox state with `useSyncStatus(editor)`. Keep the editable surface read-only while the initial connection opens so typing waits for room state. Render `SyncReview` from `@/components/editor/sync-review` to let users apply, copy, or discard offline edits that could not rebase automatically.
+Subscribe to connection, access, and outbox state with `useSyncStatus(editor)`. `SyncPlugin` enforces write admission in core while `connection === 'opening'`, on any terminal `connection === 'stopped'`, and when `access === 'read'`. Transient `'connecting'` and `'offline'` states remain writable so local edits queue into the outbox. Render `SyncReview` from `@/components/editor/sync-review` to apply, copy full text, export lossless JSON, or discard offline edits that could not rebase automatically.
 
 ```tsx
 import { EditorRoot } from "platejs/react";
@@ -123,14 +135,18 @@ import { SyncReview } from "@/components/editor/sync-review";
 
 function CollaborativeEditor({ editor }: { editor: AppEditor }) {
   const status = useSyncStatus(editor);
+  const locked =
+    status.connection === "opening" ||
+    status.connection === "stopped" ||
+    status.access === "read";
 
   return (
     <EditorRoot editor={editor}>
       <SyncReview editor={editor} />
       <EditorContainer>
         <Editor
-          aria-busy={status.connection === "connecting"}
-          readOnly={status.connection === "connecting"}
+          aria-busy={status.connection === "opening"}
+          readOnly={locked}
         />
       </EditorContainer>
     </EditorRoot>
@@ -138,27 +154,38 @@ function CollaborativeEditor({ editor }: { editor: AppEditor }) {
 }
 ```
 
-### Control offline mode and review decisions
+### Control offline mode, recovery, and logout
 
-Use `editor.api.sync` to toggle online state or resolve kept conflict items programmatically:
+Use `editor.api.sync` to toggle online state, await convergence, recover from terminal stops, or resolve kept conflict items programmatically:
 
 ```tsx
-// Switch offline to queue edits locally, then reconnect
+import { clearSyncCache } from "platejs/sync";
+
+// Switch offline to queue edits locally, then reconnect and wait for sync
 editor.api.sync.setOnline(false);
 editor.api.sync.setOnline(true);
+await editor.api.sync.whenSynced();
+
+// Retry after auth/open-failed stops, or reset after epoch/ahead stops
+editor.api.sync.restart();
+await editor.api.sync.resetOutbox();
 
 // Inspect or resolve kept offline conflict items
-const kept = editor.api.sync.kept();
-for (const item of kept) {
+for (const item of editor.api.sync.kept()) {
+  const fullText = item.text;
+  const rawChange = item.exportChange();
   await editor.api.sync.decide(item.id, "apply");
 }
+
+// Clear cached snapshots for a user on logout
+await clearSyncCache(undefined, currentUser.id);
 ```
 
 </Steps>
 
 ## Cloudflare Durable Objects
 
-`platejs/sync/cloudflare` exports `syncRoom`, which builds a Durable Object class backed by SQLite storage (`sqliteStorage`) and hibernatable WebSockets (`SyncRoomHost`). Name each Durable Object instance by its room ID.
+`platejs/sync/cloudflare` exports `syncRoom`, which builds a Durable Object class backed by SQLite storage (`sqliteStorage`) and hibernatable WebSockets (`SyncRoomHost`). Name each Durable Object instance by its room ID. `SyncRoomHost` keeps WebSocket attachments under 128 bytes, persists grant and presence state in private DO SQLite (`sync_connections`), responds to `ping`/`pong` via `setWebSocketAutoResponse`, enforces pre-hello (`4408`) and expiry (`4401`) deadlines inside `alarm()`, and exposes `this.server` for live `updateGrant`, `disconnect`, `run`, and `update` RPC calls.
 
 ```ts
 import { createEditor } from "platejs";
@@ -210,17 +237,20 @@ Import `SyncPlugin` from `platejs/sync` for headless editors or `SyncReactPlugin
 
 ### `editor.api.sync`
 
-| Method                                | Description                                                                         |
-| ------------------------------------- | ----------------------------------------------------------------------------------- |
-| `status()`                            | Returns `{ connection, saveFailed, unsent, version }`.                              |
-| `subscribeStatus(listener)`           | Subscribes to status snapshot changes. Returns an unsubscribe function.             |
-| `setOnline(online)`                   | Switches the sync client offline (`false`) or online (`true`).                      |
-| `kept()`                              | Returns kept conflict items (`SyncKeptItem[]`) waiting for user review.             |
-| `subscribeKept(listener)`             | Subscribes to kept conflict list changes.                                           |
-| `decide(id, action)`                  | Resolves a kept conflict item with `'apply'` or `'discard'`.                        |
-| `remoteCursor(peer)`                  | Returns the projected `SyncRemoteCursor` for `peer`, or `null`.                     |
-| `remoteCursors()`                     | Returns all active remote cursors projected onto the current document.              |
-| `subscribeRemoteCursors(listener)`    | Subscribes to remote cursor updates. Returns an unsubscribe function.               |
+| Method                             | Description                                                                                                       |
+| ---------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `status()`                         | Returns `SyncStatus`: `{ access?, connection, saveFailed, stalled, stoppedReason?, unsent, version }`.            |
+| `subscribeStatus(listener)`        | Subscribes to status snapshot changes. Returns an unsubscribe function.                                           |
+| `setOnline(online)`                | Switches the sync client offline (`false`) or online (`true`).                                                    |
+| `whenSynced()`                     | Resolves when connected, caught up, and `unsent === 0`. Rejects on stopped, offline, or destroy.                  |
+| `restart()`                        | Reconnects with a fresh token or retries a failed open. No-op on `'epoch'`, `'ahead'`, or `'invalid'` stops.      |
+| `resetOutbox()`                    | Moves unsent batches into kept cards, clears stopped base state, and reconnects fresh.                            |
+| `kept()`                           | Returns kept conflict items (`SyncKeptItem[]`, including `preview`, full `text`, and lazy `exportChange()`).      |
+| `subscribeKept(listener)`          | Subscribes to kept conflict list changes.                                                                         |
+| `decide(id, action)`               | Resolves a kept conflict item with `'apply'` or `'discard'`.                                                      |
+| `remoteCursor(peer)`               | Returns the projected `SyncRemoteCursor` for `peer`, or `null`.                                                   |
+| `remoteCursors()`                  | Returns all active remote cursors projected onto the current document.                                            |
+| `subscribeRemoteCursors(listener)` | Subscribes to remote cursor updates. Returns an unsubscribe function.                                             |
 
 ### React hooks (`platejs/sync/react`)
 

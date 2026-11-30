@@ -31,6 +31,8 @@ declare const WebSocketRequestResponsePair:
   | undefined;
 
 const PRESENCE_FLUSH_MS = 2000;
+const META_SYNC_ALARM = 'sync_alarm';
+const META_EXTERNAL_ALARM = 'external_alarm';
 
 type Attachment = Readonly<{
   peer: string;
@@ -39,7 +41,8 @@ type Attachment = Readonly<{
 
 type Held = {
   attached: boolean;
-  connection: SyncConnection;
+  connection: SyncConnection | null;
+  dropped: boolean;
   peer: string | null;
 };
 
@@ -57,6 +60,7 @@ export class SyncRoomHost<
   /** Authoritative room server for calling `updateGrant`, `disconnect`, `run`, `update`, and `resetEpoch`. */
   readonly server: TServer;
 
+  #alarmChain: Promise<void> = Promise.resolve();
   readonly #byPeer = new Map<string, RoomSocket>();
   readonly #connections: ConnectionStore;
   readonly #coreStateByPeer = new Map<string, string>();
@@ -82,9 +86,14 @@ export class SyncRoomHost<
     const room = state.id.name;
     const sockets = state.getWebSockets();
 
-    if (sockets.length === 0) return;
+    if (sockets.length === 0) {
+      this.#connections.clearAll();
+
+      return;
+    }
 
     const saved = this.#connections.loadAll();
+    const livePeers = new Set<string>();
 
     for (const socket of sockets) {
       const attachment = socket.deserializeAttachment() as Attachment | null;
@@ -97,6 +106,7 @@ export class SyncRoomHost<
         const restored = saved.get(attachment.peer);
 
         if (restored && restored.kind !== 'closed') {
+          livePeers.add(attachment.peer);
           this.#coreStateByPeer.set(attachment.peer, coreStateJsonOf(restored));
           this.#hold(socket, room, restored, attachment.peer);
         } else {
@@ -105,6 +115,15 @@ export class SyncRoomHost<
       } else {
         socket.close(1011, 'The room lost this connection.');
       }
+    }
+
+    const stalePeers: string[] = [];
+
+    for (const peer of saved.keys()) {
+      if (!livePeers.has(peer)) stalePeers.push(peer);
+    }
+    if (stalePeers.length > 0) {
+      this.#connections.removeMany(stalePeers);
     }
   }
 
@@ -144,11 +163,7 @@ export class SyncRoomHost<
       }
     }
 
-    const next = this.#connections.nextDeadline();
-
-    if (next !== null) {
-      await this.#ensureAlarm(next);
-    }
+    await this.#rearmAfterAlarm(now);
   }
 
   fetch(request: Request): Response {
@@ -182,7 +197,7 @@ export class SyncRoomHost<
 
     const held = this.#held.get(socket);
 
-    if (!held) return;
+    if (!held?.connection) return;
 
     await held.connection.receive(data);
   }
@@ -209,7 +224,8 @@ export class SyncRoomHost<
   ) {
     const held: Held = {
       attached: restoredPeer !== undefined,
-      connection: null as unknown as SyncConnection,
+      connection: null,
+      dropped: false,
       peer: restoredPeer ?? null,
     };
 
@@ -238,6 +254,9 @@ export class SyncRoomHost<
     );
 
     held.connection = connection;
+    if (held.dropped) {
+      connection.close();
+    }
   }
 
   #removeHeld(socket: RoomSocket, held: Held) {
@@ -260,8 +279,9 @@ export class SyncRoomHost<
     const { peer } = held;
 
     this.#removeHeld(socket, held);
+    held.dropped = true;
     try {
-      held.connection.close();
+      held.connection?.close();
     } catch {
       // Ignore close errors during alarm cleanup.
     }
@@ -281,8 +301,9 @@ export class SyncRoomHost<
     if (!held) return;
     const { peer } = held;
 
+    held.dropped = true;
     this.#removeHeld(socket, held);
-    held.connection.close();
+    held.connection?.close();
     if (peer !== null) {
       this.#connections.remove(peer);
     }
@@ -333,9 +354,22 @@ export class SyncRoomHost<
     const prevCoreJson = this.#coreStateByPeer.get(peer);
 
     if (prevCoreJson !== nextCoreJson) {
+      let deadline: number | null;
+
+      try {
+        deadline = this.#connections.putState(snapshot);
+      } catch (error) {
+        try {
+          socket.close(1011, 'The room failed to persist connection state.');
+        } catch {
+          // Ignore close throws on already-closed sockets.
+        }
+        this.#drop(socket);
+        throw error;
+      }
+
       this.#coreStateByPeer.set(peer, nextCoreJson);
       this.#dirtyPresence.delete(peer);
-      const deadline = this.#connections.putState(snapshot);
 
       if (deadline !== null) {
         void this.#ensureAlarm(deadline);
@@ -373,17 +407,86 @@ export class SyncRoomHost<
     this.#connections.putPresenceBatch(batch);
   }
 
-  async #ensureAlarm(deadline: number): Promise<void> {
-    if (typeof this.#state.storage.setAlarm !== 'function') return;
-    try {
-      const current = await this.#state.storage.getAlarm?.();
+  #runAlarmStep(step: () => Promise<void>): Promise<void> {
+    const next = this.#alarmChain.then(step, step);
 
-      if (current === null || current === undefined || deadline < current) {
-        await this.#state.storage.setAlarm(deadline);
-      }
-    } catch {
-      // Best-effort alarm scheduling; never crash a socket message turn.
+    this.#alarmChain = next.catch(() => {});
+
+    return next;
+  }
+
+  #ensureAlarm(deadline: number): Promise<void> {
+    if (typeof this.#state.storage.setAlarm !== 'function') {
+      return Promise.resolve();
     }
+
+    return this.#runAlarmStep(async () => {
+      try {
+        const current = await this.#state.storage.getAlarm?.();
+        const lastSyncAlarm = this.#connections.getMeta(META_SYNC_ALARM);
+
+        if (
+          current !== null &&
+          current !== undefined &&
+          current !== lastSyncAlarm
+        ) {
+          // A subclass calling `setAlarm()` replaces its own previous alarm slot.
+          this.#connections.setMeta(META_EXTERNAL_ALARM, current);
+        }
+        if (current === null || current === undefined || deadline < current) {
+          await this.#state.storage.setAlarm?.(deadline);
+          this.#connections.setMeta(META_SYNC_ALARM, deadline);
+        }
+      } catch {
+        // Best-effort alarm scheduling; never crash a socket message turn.
+      }
+    });
+  }
+
+  #rearmAfterAlarm(now: number): Promise<void> {
+    if (typeof this.#state.storage.setAlarm !== 'function') {
+      return Promise.resolve();
+    }
+
+    return this.#runAlarmStep(async () => {
+      try {
+        const nextSync = this.#connections.nextDeadline();
+        const lastSyncAlarm = this.#connections.getMeta(META_SYNC_ALARM);
+        const savedExternal = this.#connections.getMeta(META_EXTERNAL_ALARM);
+        const current = await this.#state.storage.getAlarm?.();
+        let futureExternal: number | null = null;
+
+        if (savedExternal !== null && savedExternal > now) {
+          futureExternal = savedExternal;
+        }
+        if (
+          current !== null &&
+          current !== undefined &&
+          current > now &&
+          current !== lastSyncAlarm
+        ) {
+          futureExternal = current;
+        }
+
+        if (
+          nextSync !== null &&
+          (futureExternal === null || nextSync <= futureExternal)
+        ) {
+          this.#connections.setMeta(META_EXTERNAL_ALARM, futureExternal);
+          await this.#state.storage.setAlarm?.(nextSync);
+          this.#connections.setMeta(META_SYNC_ALARM, nextSync);
+        } else if (futureExternal !== null) {
+          await this.#state.storage.setAlarm?.(futureExternal);
+          this.#connections.setMeta(META_EXTERNAL_ALARM, null);
+          this.#connections.setMeta(META_SYNC_ALARM, null);
+        } else {
+          this.#connections.setMeta(META_EXTERNAL_ALARM, null);
+          this.#connections.setMeta(META_SYNC_ALARM, null);
+        }
+      } catch {
+        // Best-effort alarm scheduling; never crash an alarm turn.
+      }
+    });
   }
 }
 

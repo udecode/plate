@@ -260,25 +260,33 @@ const queueWrites = (
   writer: string,
   saved: (ok: boolean) => void,
   onFreeSpace?: () => Promise<void>,
-  onQuotaFence?: () => OutboxWrite | null
+  onQuotaFence?: () => OutboxWrite | null,
+  onDurabilityChange?: () => void
 ) => {
   let pending: OutboxWrite | null = null;
   let queued = 0;
   let durable = 0;
   let writing = false;
-  const waiting = new Map<number, () => void>();
+  const waiting = new Map<number, Array<() => void>>();
   const idlers: Array<() => void> = [];
+
+  const isDurable = () =>
+    durable >= queued &&
+    pending === null &&
+    !writing &&
+    (store.isPersistent?.() ?? true);
 
   const settled = () => {
     if (writing) return;
     for (const idle of idlers.splice(0)) idle();
+    onDurabilityChange?.();
   };
 
   const unblockUpTo = (limit: number) => {
-    for (const [at, resolve] of waiting) {
+    for (const [at, resolvers] of waiting) {
       if (at > limit) continue;
       waiting.delete(at);
-      resolve();
+      for (const resolve of resolvers) resolve();
     }
   };
 
@@ -361,7 +369,7 @@ const queueWrites = (
                   }).catch(() => {});
                 }
                 writing = false;
-                unblockUpTo(retryRevision);
+                unblockUpTo(queued);
                 settled();
               }
             );
@@ -374,6 +382,7 @@ const queueWrites = (
     add: (write: OutboxWrite) => {
       pending = pending ? mergeWrites(pending, write) : write;
       queued += 1;
+      onDurabilityChange?.();
       flush();
 
       return queued;
@@ -382,8 +391,15 @@ const queueWrites = (
       revision <= durable
         ? Promise.resolve()
         : new Promise<void>((resolve) => {
-            waiting.set(revision, resolve);
+            const list = waiting.get(revision);
+
+            if (list) {
+              list.push(resolve);
+            } else {
+              waiting.set(revision, [resolve]);
+            }
           }),
+    isDurable,
     retrySaves: () =>
       new Promise<void>((resolve) => {
         let tried = false;
@@ -401,6 +417,7 @@ const queueWrites = (
 
         idle();
       }),
+    wasPersisted: (revision: number) => revision <= durable,
   };
 };
 
@@ -494,6 +511,7 @@ export const createWriter = ({
   judge,
   onConfirmedCache,
   onConfirmedEntry,
+  onDurabilityChange,
   onEvictCache,
   onFreeSpace,
   onPresence,
@@ -534,6 +552,7 @@ export const createWriter = ({
     before: JsonEditorValue,
     after: JsonEditorValue
   ) => void;
+  onDurabilityChange?: () => void;
   onEvictCache?: () => void;
   onFreeSpace?: () => Promise<void>;
   onPresence?: (frame: SyncPresenceServerFrame) => void;
@@ -584,7 +603,8 @@ export const createWriter = ({
     },
     onFreeSpace,
     () =>
-      destroyed ? null : { head: { ...record.head, adoptOnly: true as const } }
+      destroyed ? null : { head: { ...record.head, adoptOnly: true as const } },
+    onDurabilityChange
   );
 
   const notifyCache = () => {
@@ -1356,14 +1376,16 @@ export const createWriter = ({
           continue;
         }
 
-        const coalesced = coalescePlainOfflineRun({
-          base,
-          front,
-          maxChangeBytes,
-          record,
-          savedLive,
-          writesAuthored,
-        });
+        const coalesced = saveFailed
+          ? null
+          : coalescePlainOfflineRun({
+              base,
+              front,
+              maxChangeBytes,
+              record,
+              savedLive,
+              writesAuthored,
+            });
         const changeToSend = coalesced ? coalesced.change : change;
         const {
           actor: submitActor,
@@ -1408,16 +1430,37 @@ export const createWriter = ({
             : { takesBackSeq: front.takesBackSeq }),
         };
 
-        await writes.durable(
-          save({
-            ...(coalesced ? { drop: coalesced.drop } : {}),
-            put: [sent],
-          })
-        );
+        const saveRev = save({
+          ...(coalesced ? { drop: coalesced.drop } : {}),
+          put: [sent],
+        });
+
+        await writes.durable(saveRev);
 
         const now = batchAt(seq);
 
         if (destroyed) return;
+        if (coalesced !== null && !writes.wasPersisted(saveRev)) {
+          // Never send a coalesced frame whose merged row and absorbed-row
+          // deletions did not persist durably, or reload from the pre-failure
+          // disk rows would cross the echoed combined entry and duplicate text.
+          if (now === sent) {
+            const restored: OutboxWrite = {
+              put: [front, ...coalesced.absorbed],
+            };
+
+            record = applyWrite(record, restored);
+            writes.add(restored);
+          } else if (
+            now?.state === 'saved' ||
+            now?.state === 'sent' ||
+            now?.state === 'withheld'
+          ) {
+            keep(now, { kind: 'conflict' });
+          }
+          changed();
+          continue;
+        }
         if (now !== sent || savedLive.has(seq) !== live) {
           if (now?.state === 'sent') {
             putBack(now);
@@ -1682,6 +1725,26 @@ export const createWriter = ({
       record = applyWrite(record, { drop: [seq] });
     },
     halt: () => stop({ kind: 'invalid' }),
+    isDurable: () => writes.isDurable(),
+    ping: () => {
+      if (!destroyed && !stopped && joined) {
+        link?.ping?.();
+      }
+    },
+    wake: () => {
+      if (destroyed || stopped || record.head.offline) return;
+      if (link) {
+        if (link.wake) {
+          link.wake();
+        } else if (joined) {
+          link.ping?.();
+        } else {
+          link.rejoin();
+        }
+      } else {
+        connect();
+      }
+    },
     keepUnsentOnStop: () => {
       if (destroyed) return 0;
       if (!record.batches.some((batch) => batch.state !== 'kept')) return 0;

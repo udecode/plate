@@ -17,13 +17,40 @@ export type Clock = Readonly<{
   wait: (ms: number, fire: () => void) => () => void;
 }>;
 
+const MAX_TIMEOUT_MS = 2_147_483_647;
+
 export const systemClock: Clock = {
   now: () => Date.now(),
   random: () => Math.random(),
   wait: (ms, fire) => {
-    const timer = setTimeout(fire, ms);
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const boundedMs = Math.max(0, ms);
+    const target = Date.now() + boundedMs;
 
-    return () => clearTimeout(timer);
+    const arm = (delay: number) => {
+      timer = setTimeout(() => {
+        timer = null;
+        if (cancelled) return;
+        const left = target - Date.now();
+
+        if (left > 0 && delay === MAX_TIMEOUT_MS) {
+          arm(Math.min(left, MAX_TIMEOUT_MS));
+        } else {
+          fire();
+        }
+      }, delay);
+    };
+
+    arm(Math.min(boundedMs, MAX_TIMEOUT_MS));
+
+    return () => {
+      cancelled = true;
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+    };
   },
 };
 
@@ -53,6 +80,7 @@ export type SyncLink = Readonly<{
   ping?: () => void;
   rejoin: () => void;
   sendPresence?: (frame: string) => void;
+  wake?: () => void;
 }>;
 
 /** Client transport connecting a sync editor to a sync server room. */
@@ -69,6 +97,7 @@ const LAST_TRY = ANSWER_DEADLINES.length - 1;
 const LAST_RESEND_DEADLINE = 300_000;
 const FIRST_RECONNECT = 250;
 const LAST_RECONNECT = 10_000;
+const PONG_DEADLINE_MS = 5000;
 
 const frameDeadline = (tries: number) =>
   Math.min(
@@ -194,9 +223,24 @@ export const socketTransport = (
     let lastScheduledExpiresAt: number | null = null;
     let cancelHello = () => {};
     let cancelFrame = () => {};
+    let cancelPong = () => {};
     let cancelReconnect = () => {};
     let cancelReauth = () => {};
     let cancelStable = () => {};
+
+    const closeAndRedial = () => {
+      if (!open && socket === null) return;
+      const current = socket;
+
+      dialAttempt += 1;
+      socket = null;
+      try {
+        current?.close();
+      } catch {
+        // Ignore adapter close throws so forced redial always runs.
+      }
+      onClosed(undefined, true);
+    };
 
     const sendFrame = () => {
       cancelFrame();
@@ -234,7 +278,7 @@ export const socketTransport = (
       cancelHello = clock.wait(ANSWER_DEADLINES[helloTries], () => {
         helloTries += 1;
         if (helloTries < ANSWER_DEADLINES.length) sendHello();
-        else socket?.close();
+        else closeAndRedial();
       });
     };
 
@@ -323,6 +367,7 @@ export const socketTransport = (
       lastScheduledExpiresAt = null;
       cancelHello();
       cancelFrame();
+      cancelPong();
       cancelReauth();
       cancelStable();
       if (code === SYNC_CLOSE.refused) {
@@ -360,6 +405,7 @@ export const socketTransport = (
           },
           text: (data) => {
             if (ended || attempt !== dialAttempt) return;
+            cancelPong();
             if (data === SYNC_PONG) return;
             if (data.startsWith(SYNC_PRESENCE_PREFIX)) {
               const presence = parsePresenceServerFrame(data);
@@ -467,6 +513,21 @@ export const socketTransport = (
       }
     };
 
+    const ping = () => {
+      if (!ended && open && welcomed && socket) {
+        const attempt = dialAttempt;
+
+        // Arm the pong deadline before sending so synchronous loopback PONG cancels it cleanly.
+        cancelPong();
+        cancelPong = clock.wait(PONG_DEADLINE_MS, () => {
+          if (!ended && open && socket && attempt === dialAttempt) {
+            closeAndRedial();
+          }
+        });
+        socket.send(SYNC_PING);
+      }
+    };
+
     start();
 
     return {
@@ -478,6 +539,7 @@ export const socketTransport = (
         lastScheduledExpiresAt = null;
         cancelHello();
         cancelFrame();
+        cancelPong();
         cancelReconnect();
         cancelReauth();
         cancelStable();
@@ -490,15 +552,28 @@ export const socketTransport = (
         if (next === null) cancelFrame();
         else sendFrame();
       },
-      ping: () => {
-        if (!ended && open && welcomed && socket) {
-          socket.send(SYNC_PING);
-        }
-      },
+      ping,
       rejoin,
       sendPresence: (presenceFrame) => {
         if (!ended && open && welcomed && socket) {
           socket.send(presenceFrame);
+        }
+      },
+      wake: () => {
+        if (ended) return;
+        if (open) {
+          if (welcomed) {
+            ping();
+          } else {
+            rejoin();
+          }
+
+          return;
+        }
+        if (socket === null && !rateLimited) {
+          cancelReconnect();
+          reconnectDelay = FIRST_RECONNECT;
+          start();
         }
       },
     };

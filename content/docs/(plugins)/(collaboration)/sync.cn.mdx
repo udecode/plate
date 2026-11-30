@@ -12,8 +12,8 @@ toc: true
 
 ## 功能特性
 
-- **服务端权威房间：** `platejs/sync/server` 根据房间 schema 校验每次提交的更改，检查每个连接的授权许可，并按日志顺序排定条目。
-- **持久离线队列：** `platejs/sync` 在浏览器中用 IndexedDB（无头环境中用内存）持久化未发送的本地批次，重连时自动变基，并将无法自动合并的编辑呈现给用户审核。
+- **服务端权威房间：** `platejs/sync/server` 根据房间 schema 校验每次提交的更改，强制执行每个连接的 `'read' | 'suggest' | 'edit'` 授权许可（支持可选 `expiresAt` 以及实时 `updateGrant`/`disconnect`），并按日志顺序排定条目。
+- **持久离线队列与快照缓存：** `platejs/sync` 在浏览器中按行持久化未发送批次（`editor-sync-outbox-v2`），按 `(room, actor)` 缓存最新已确认快照（`editor-sync-cache-v1`）以支持冷启动离线打开，在重连时合并普通离线输入，并为无法自动合并的编辑提供完整文本和无损 JSON 导出。
 - **远程光标：** `platejs/sync/react` 在并发编辑期间持续投影协作者选区，配合复制的 `remote-cursor-overlay` 组件渲染选区高亮、光标和标签。
 - **多根与署名更改：** 一次提交即可原子同步主 `children`、命名 `roots` 以及署名审阅标记和裁定。
 - **规范历史记录：** 本地与远程更新走同一条规范更改路径。历史记录只将本地编辑记入本地撤销栈。
@@ -56,10 +56,20 @@ const syncServer = createSyncServer({
     const session = await verifySessionToken(token, room);
     if (!session) return null;
 
+    if (!session.canEdit && !session.canSuggest) {
+      return {
+        access: "read",
+        actor: session.userId,
+        decide: false,
+        expiresAt: session.expiresAt,
+      };
+    }
+
     return {
       access: session.canEdit ? "edit" : "suggest",
       actor: session.userId,
       decide: session.canDecide,
+      expiresAt: session.expiresAt,
     };
   },
   editor: () =>
@@ -73,7 +83,9 @@ const syncServer = createSyncServer({
 const handleSocket = webSocketHandler(syncServer);
 ```
 
-浏览器 WebSocket 无法设置自定义请求头，因此 `webSocketTransport` 通过 `Sec-WebSocket-Protocol` 发送 `editor-sync.1` 和认证令牌。升级时使用 `parseSyncUpgradeProtocol(request)` 解析请求头，并在响应中回显 `SYNC_WEBSOCKET_PROTOCOL`，再把连接交给 `handleSocket(socket, { room, token })`。
+`webSocketTransport` 在升级时协商 `Sec-WebSocket-Protocol: editor-sync.1`，并通过协议 v2 的 `hello` 和 `reauth` 帧传递认证令牌，而不是放在 URL 或升级请求头中。升级时使用 `parseSyncUpgradeProtocol(request)` 校验请求头，并在响应中回显 `SYNC_WEBSOCKET_PROTOCOL`，再把连接交给 `handleSocket(socket, { room })`。
+
+调用 `syncServer.updateGrant(room, match, nextGrant)` 可实时调整在线连接的权限（例如降级为 `access: 'read'`），调用 `syncServer.disconnect(room, match)` 可立即撤销并断开匹配的会话。向 `createSyncServer` 传入 `onError` 可捕获服务端回合错误而不会导致宿主进程崩溃。
 
 本地开发和测试可使用 `memoryStorage()`。生产环境的 Node 或 Bun 服务应基于持久化数据库实现 `SyncStorage`，或使用 `platejs/sync/cloudflare` 部署到 Cloudflare Durable Objects。
 
@@ -81,7 +93,7 @@ const handleSocket = webSocketHandler(syncServer);
 
 ### 连接 React 编辑器
 
-从复制的 `remote-cursor-overlay` 组件传入 `CollaborationPlugin.create(...)`（或在自定义光标 UI 时使用 `platejs/sync/react` 的 `SyncReactPlugin.create(...)`），并提供传输和房间名。为每位协作者向 `createEditor` 传入 `userId`，`SyncPlugin` 会自动以此作为会话参与者标识。
+从复制的 `remote-cursor-overlay` 组件传入 `CollaborationPlugin.create(...)`（或在自定义光标 UI 时使用 `platejs/sync/react` 的 `SyncReactPlugin.create(...)`），并提供传输和房间名。为每位协作者向 `createEditor` 传入 `userId`，`SyncPlugin` 会自动以此作为会话参与者标识。未显式设置 `userId` 的编辑器默认使用 `'local'`，不会读写持久化的 `editor-sync-cache-v1` 快照缓存。
 
 ```tsx
 import { createEditor } from "platejs/react";
@@ -107,13 +119,13 @@ const editor = createEditor({
 });
 ```
 
-同一房间内的所有 peer 必须使用相同的编译后 schema 身份（`id` 和 `version`）。Schema 不匹配的 peer 会在加入时进入 `stalled` 状态，不会破坏房间。当 schema 语义变化时，提升 `version` 并运行显式文档迁移。
+同一房间内的所有 peer 必须使用相同的编译后 schema 身份（`id` 和 `version`）。Schema 不匹配的 peer 会在加入时停止并报告 `stoppedReason: 'schema'`，不会破坏房间。当 schema 语义变化时，提升 `version` 并运行显式文档迁移。
 
-默认情况下，`persistence` 在浏览器中使用 `'indexeddb'`，在无头运行时中使用 `'memory'`。临时演示或测试可传入 `persistence: 'memory'`。
+默认情况下，`persistence` 在浏览器中使用 `'indexeddb'`，在无头运行时中使用 `'memory'`。用户登出时请调用 `platejs/sync` 的 `clearSyncCache(room?, actor?)` 清除缓存快照并阻止旧标签页重新写入。临时演示或测试可传入 `persistence: 'memory'`。
 
 ### 门控初始加载并渲染保留冲突
 
-使用 `useSyncStatus(editor)` 订阅连接与发送队列状态。在初始连接打开期间保持编辑区只读，等待房间状态就绪。渲染 `@/components/editor/sync-review` 中的 `SyncReview`，让用户应用、复制或丢弃无法自动变基的离线编辑。
+使用 `useSyncStatus(editor)` 订阅连接、权限与发送队列状态。`SyncPlugin` 在核心层阻止 `connection === 'opening'`、所有终止状态 `connection === 'stopped'` 以及 `access === 'read'` 时的本地写入；临时的 `'connecting'` 和 `'offline'` 状态保持可编辑，将更改排入离线队列。渲染 `@/components/editor/sync-review` 中的 `SyncReview`，让用户应用、复制完整文本、导出无损 JSON 或丢弃无法自动变基的离线编辑。
 
 ```tsx
 import { EditorRoot } from "platejs/react";
@@ -123,14 +135,18 @@ import { SyncReview } from "@/components/editor/sync-review";
 
 function CollaborativeEditor({ editor }: { editor: AppEditor }) {
   const status = useSyncStatus(editor);
+  const locked =
+    status.connection === "opening" ||
+    status.connection === "stopped" ||
+    status.access === "read";
 
   return (
     <EditorRoot editor={editor}>
       <SyncReview editor={editor} />
       <EditorContainer>
         <Editor
-          aria-busy={status.connection === "connecting"}
-          readOnly={status.connection === "connecting"}
+          aria-busy={status.connection === "opening"}
+          readOnly={locked}
         />
       </EditorContainer>
     </EditorRoot>
@@ -138,27 +154,38 @@ function CollaborativeEditor({ editor }: { editor: AppEditor }) {
 }
 ```
 
-### 控制离线模式与冲突处理
+### 控制离线模式、恢复与登出清理
 
-通过 `editor.api.sync` 切换在线状态，或以编程方式处理保留的冲突条目：
+通过 `editor.api.sync` 切换在线状态、等待同步完成、从终止状态恢复，或以编程方式处理保留的冲突条目：
 
 ```tsx
-// 切换为离线以在本地排队编辑，随后重新连接
+import { clearSyncCache } from "platejs/sync";
+
+// 切换为离线以在本地排队编辑，随后重新连接并等待同步完成
 editor.api.sync.setOnline(false);
 editor.api.sync.setOnline(true);
+await editor.api.sync.whenSynced();
+
+// 在认证或打开失败后重试，或在 epoch/ahead 停止后重置队列
+editor.api.sync.restart();
+await editor.api.sync.resetOutbox();
 
 // 检查或处理保留的离线冲突条目
-const kept = editor.api.sync.kept();
-for (const item of kept) {
+for (const item of editor.api.sync.kept()) {
+  const fullText = item.text;
+  const rawChange = item.exportChange();
   await editor.api.sync.decide(item.id, "apply");
 }
+
+// 登出时清理该用户的缓存快照
+await clearSyncCache(undefined, currentUser.id);
 ```
 
 </Steps>
 
 ## Cloudflare Durable Objects
 
-`platejs/sync/cloudflare` 导出 `syncRoom`，构建基于 SQLite 存储（`sqliteStorage`）和可休眠 WebSocket（`SyncRoomHost`）的 Durable Object 类。按房间 ID 命名每个 Durable Object 实例。
+`platejs/sync/cloudflare` 导出 `syncRoom`，构建基于 SQLite 存储（`sqliteStorage`）和可休眠 WebSocket（`SyncRoomHost`）的 Durable Object 类。按房间 ID 命名每个 Durable Object 实例。`SyncRoomHost` 将 WebSocket attachment 控制在 128 字节以内，将授权与光标状态保存在私有 DO SQLite 表（`sync_connections`）中，通过 `setWebSocketAutoResponse` 自动响应 `ping`/`pong`，在 `alarm()` 中执行握手超时（`4408`）与授权过期（`4401`）清理，并通过 `this.server` 暴露实时的 `updateGrant`、`disconnect`、`run` 和 `update` 接口。
 
 ```ts
 import { createEditor } from "platejs";
@@ -210,17 +237,20 @@ export const DocumentRoom = syncRoom({
 
 ### `editor.api.sync`
 
-| 方法                               | 说明                                                             |
-| ---------------------------------- | ---------------------------------------------------------------- |
-| `status()`                         | 返回 `{ connection, saveFailed, unsent, version }`。             |
-| `subscribeStatus(listener)`        | 订阅状态快照变更，返回取消订阅函数。                             |
-| `setOnline(online)`                | 将同步客户端切换为离线（`false`）或在线（`true`）。              |
-| `kept()`                           | 返回等待用户审核的保留冲突条目（`SyncKeptItem[]`）。             |
-| `subscribeKept(listener)`          | 订阅保留冲突列表变更。                                           |
-| `decide(id, action)`               | 以 `'apply'` 或 `'discard'` 处理一条保留冲突。                   |
-| `remoteCursor(peer)`               | 返回指定 `peer` 投影后的 `SyncRemoteCursor`，不存在时返回 `null`。 |
-| `remoteCursors()`                  | 返回投影到当前文档上的全部活跃远程光标。                         |
-| `subscribeRemoteCursors(listener)` | 订阅远程光标更新，返回取消订阅函数。                             |
+| 方法                               | 说明                                                                                              |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------- |
+| `status()`                         | 返回 `SyncStatus`：`{ access?, connection, saveFailed, stalled, stoppedReason?, unsent, version }`。 |
+| `subscribeStatus(listener)`        | 订阅状态快照变更，返回取消订阅函数。                                                              |
+| `setOnline(online)`                | 将同步客户端切换为离线（`false`）或在线（`true`）。                                               |
+| `whenSynced()`                     | 在已连接、追平且 `unsent === 0` 时兑现；在停止、离线或销毁时拒绝。                                |
+| `restart()`                        | 使用新令牌重连或重试打开失败。对 `'epoch'`、`'ahead'`、`'invalid'` 停止状态为空操作。             |
+| `resetOutbox()`                    | 将未发送批次转为保留冲突卡片、清空停止基准状态并重新连接。                                        |
+| `kept()`                           | 返回等待用户审核的保留冲突条目（`SyncKeptItem[]`，含 `preview`、完整 `text` 与 `exportChange()`）。 |
+| `subscribeKept(listener)`          | 订阅保留冲突列表变更。                                                                            |
+| `decide(id, action)`               | 以 `'apply'` 或 `'discard'` 处理一条保留冲突。                                                    |
+| `remoteCursor(peer)`               | 返回指定 `peer` 投影后的 `SyncRemoteCursor`，不存在时返回 `null`。                                |
+| `remoteCursors()`                  | 返回投影到当前文档上的全部活跃远程光标。                                                          |
+| `subscribeRemoteCursors(listener)` | 订阅远程光标更新，返回取消订阅函数。                                                              |
 
 ### React hooks (`platejs/sync/react`)
 

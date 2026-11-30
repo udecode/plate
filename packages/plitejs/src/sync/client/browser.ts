@@ -37,6 +37,7 @@ export const createMemoryOutboxStore = (): OutboxStore => {
   const records = new Map<string, OutboxRecord>();
 
   return {
+    isPersistent: () => false,
     list: (room) =>
       Promise.resolve(
         [...records.values()]
@@ -383,6 +384,21 @@ export const createIndexedDbOutboxStore = (
           tx.objectStore(IMPORTS_STORE).delete(writer);
           await done;
         },
+        hasWriter: async (writer) => {
+          const currentDb = await getDb();
+
+          if (!currentDb) return false;
+
+          const tx = currentDb.transaction(HEADS_STORE, 'readonly');
+          const done = txDone(tx);
+          const row = await requestToPromise(
+            tx.objectStore(HEADS_STORE).get(writer)
+          );
+
+          await done;
+
+          return row !== undefined;
+        },
         listImportMarkers: async () => {
           const currentDb = await getDb();
 
@@ -445,6 +461,7 @@ export const createIndexedDbOutboxStore = (
         target,
       });
     },
+    isPersistent: () => !useFallback && resolveFactory() !== undefined,
     list: async (room) => {
       const db = await getDb();
 

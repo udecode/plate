@@ -115,7 +115,8 @@ Package ownership is split deliberately:
 For collaboration, configure `createSyncServer` (or `syncRoom` for Cloudflare
 Durable Objects) with the room's exact schema and plugins, then install
 `sync({ actor, room, transport })` on each client editor. Gate initial editing
-on `useSyncStatus(editor)` while `connection === "connecting"`, and render
+on `useSyncStatus(editor)` while `connection === "opening"`,
+`connection === "stopped"`, or `access === "read"`, and render
 kept offline conflicts from `useSyncKept(editor)`.
 
 ## Step 2: create the editor
