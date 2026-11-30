@@ -934,7 +934,6 @@ export const BaseCommentsPlugin = definePlugin('comments', {
     const displaced = orphans.get(id);
     orphans.set(id, anchor);
     releaseIfUnheld(id, displaced);
-    syncCommitSubscription();
   };
   const dropComposer = () => {
     const dropped = composer;
@@ -994,7 +993,6 @@ export const BaseCommentsPlugin = definePlugin('comments', {
         if (multiSet.size === 0) multiBlockUnresolvedByRoot.delete(rootKey);
       }
     }
-    syncCommitSubscription();
     return true;
   };
 
@@ -1018,7 +1016,6 @@ export const BaseCommentsPlugin = definePlugin('comments', {
       }
       multiSet.add(id);
     }
-    syncCommitSubscription();
   };
 
   const hasAttachedLiveAnchor = (anchor: Anchor<Range> | undefined) => {
@@ -1240,7 +1237,6 @@ export const BaseCommentsPlugin = definePlugin('comments', {
     });
     sourceOrder = new Map([...anchors.keys()].map((id, index) => [id, index]));
     threadIndex.invalidateSources();
-    syncCommitSubscription();
   };
   const retainIds = (previous: readonly string[], next: string[]) =>
     previous.length === next.length &&
@@ -1262,26 +1258,19 @@ export const BaseCommentsPlugin = definePlugin('comments', {
       editor.anchor(range, { association: 'inward', deletion: 'nearest' })
     );
 
-  const hasTrackedAnchors = () =>
-    anchors.size > 0 || orphans.size > 0 || unresolvedAnchors.size > 0;
-
-  const syncCommitSubscription = () => {
-    if (destroyed || !hasTrackedAnchors()) {
-      if (stopCommitSubscription) {
-        stopCommitSubscription();
-        stopCommitSubscription = null;
-      }
-      return;
-    }
-    ensureCommitSubscription();
-  };
-
   const ensureCommitSubscription = () => {
-    if (destroyed || stopCommitSubscription || !hasTrackedAnchors()) {
+    if (destroyed || stopCommitSubscription) {
       return;
     }
     stopCommitSubscription = editor.subscribeCommit((commit) => {
       if (destroyed) return;
+      if (
+        unresolvedAnchors.size === 0 &&
+        anchors.size === 0 &&
+        orphans.size === 0
+      ) {
+        return;
+      }
 
       const isSnapshotCommit = commit.tags.includes('collaboration-snapshot');
       if (!isSnapshotCommit && unresolvedAnchors.size === 0) return;
@@ -1955,6 +1944,7 @@ export const BaseCommentsPlugin = definePlugin('comments', {
     announcedOrphanIds = snapshotOrphanIds;
     lastNotifiedSnapshot = snapshot;
     savedAnchorTokens = anchorsToSave();
+    ensureCommitSubscription();
     syncSource();
     refreshViews()();
   };
@@ -2551,7 +2541,6 @@ export const BaseCommentsPlugin = definePlugin('comments', {
       ) {
         orphans.delete(id);
         releaseIfUnheld(id, location);
-        syncCommitSubscription();
       }
     };
     const mutationId = nanoid();
@@ -3592,7 +3581,6 @@ export const BaseCommentsPlugin = definePlugin('comments', {
           if (orphan) {
             orphans.delete(id);
             releaseIfUnheld(id, orphan);
-            syncCommitSubscription();
           }
           deleteUnresolvedAnchor(id);
           lastEncodedAnchors.delete(id);
