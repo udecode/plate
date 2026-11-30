@@ -183,7 +183,7 @@ imported.source?.dispose();
 
 导入器返回批注格式事实，但不会写入应用的批注存储。`DocxComment` 可以包含富文本 Plate `body`、指向返回文档的精确 `target.range`、Word 作者与日期、durable ID、parent ID 和 resolved 状态。
 
-使用 `platejs/docx/import` 提供的 `fromDocxComments(editor, result.comments)` 将导入的 Word 批注映射到安装了 `BaseCommentsPlugin` 的编辑器，返回 `{ omitted, upserts, users }`，可直接交给 `applyRemote({ upserts })` 和 `UserDirectoryProvider`：
+使用 `platejs/docx/import` 提供的 `fromDocxComments(editor, result.comments)` 将导入的 Word 批注映射到安装了 `BaseCommentsPlugin` 的编辑器，返回 `{ imported, originals, skipped, upserts, users }`，可直接交给 `applyRemote({ upserts })`、`toDocxComments` 和 `UserDirectoryProvider`：
 
 ```ts
 import { BaseCommentsPlugin } from "platejs/comments";
@@ -369,14 +369,14 @@ blockquote 中的标题、列表、表格或其他块会在原位置导出，但
 
 ### 导出批注
 
-传入范围指向编辑器存储文档（即 `editor.read.value()` 返回的值）的批注。导出会在编译前把这些范围映射到 accepted 或 proposed 输出。使用 `platejs/docx/export` 的 `toDocxComments(editor, { author, originalComments, projection })` 将实时 `BaseCommentsPlugin` 线程转换为存储坐标下的 `DocxComment[]`：
+传入范围指向编辑器存储文档（即 `editor.read.value()` 返回的值）的批注。导出会在编译前把这些范围映射到 accepted 或 proposed 输出。使用 `platejs/docx/export` 的 `toDocxComments(editor, { getAuthor, originals, projection })` 将实时 `BaseCommentsPlugin` 线程转换为存储坐标下的 `DocxComment[]`：
 
 ```tsx
 import { exportDocx, toDocxComments } from "platejs/docx/export";
 
-const { comments, omitted } = toDocxComments(editor, {
-  author: (userId) => ({ name: users[userId]?.name ?? userId }),
-  originalComments: importedComments,
+const { comments, omittedCount } = toDocxComments(editor, {
+  getAuthor: (userId) => ({ name: users[userId]?.name ?? userId }),
+  originals: importedOriginals,
   projection: "review",
 });
 
@@ -387,7 +387,7 @@ const result = await exportDocx(editor, {
 });
 ```
 
-`toDocxComments` 会导出已附着的范围线程，并在 `review` 和 `proposed` 投影下导出待处理建议线程（`type: 'change'`）。传入 `originalComments` 可保留原 Word ID、作者、时间戳、未决 `resolved: null` 状态和原始顺序，使未修改的导出保持精确 `source` 复用，而被重新打开的 Word 批注则以 `resolved: false` 导出。
+`toDocxComments` 会导出已附着的范围线程，并在 `review` 投影下导出待处理建议线程（`type: 'change'`）。传入 `originals` 可保留原 Word ID、作者、时间戳、未决 `resolved: null` 状态和原始顺序，使未修改的导出保持精确 `source` 复用，而被重新打开的 Word 批注则以 `resolved: false` 导出。
 
 主文档和富文本批注正文使用同一套 `formats.docx` 编译器。批注可以指向主文档或任意已输出命名根中的范围，共享同一文本宿主的多个批注会保留各自的精确范围。在默认 `lossPolicy` 下，单个输出实例中范围不完整的批注会使导出失败；设置 `lossPolicy: "allow"` 时，导出会省略该批注并返回警告。
 

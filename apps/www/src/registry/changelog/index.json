@@ -147,9 +147,10 @@
         "import-toolbar-button",
         "export-toolbar-button",
         "discussion",
-        "comment-toolbar-button"
+        "comment-toolbar-button",
+        "comment"
       ],
-      "entries": 3,
+      "entries": 4,
       "diagnostics": []
     },
     {

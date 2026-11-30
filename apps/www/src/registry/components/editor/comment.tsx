@@ -392,13 +392,19 @@ export function CommentThreadCard({
   );
   if (!thread) return null;
 
+  const activeEditingId =
+    editingId !== null &&
+    thread.messages.some((message) => message.id === editingId)
+      ? editingId
+      : null;
+
   return (
     <article className="relative" data-comment-thread={id}>
       {thread.messages.map((message, index) => (
         <CommentMessageRow
           canResolve={index === 0}
           interactionBlocked={interactions.size > 0}
-          editing={editingId === message.id}
+          editing={activeEditingId === message.id}
           excerpt={thread.excerpt}
           id={id}
           index={index}
@@ -490,6 +496,17 @@ function CommentMessageRow({
   const [saving, setSaving] = React.useState(false);
   const [failed, setFailed] = React.useState(false);
   const submitting = React.useRef(false);
+  const interactionChangeRef = React.useRef(onInteractionChange);
+  React.useEffect(() => {
+    interactionChangeRef.current = onInteractionChange;
+  }, [onInteractionChange]);
+  React.useEffect(
+    () => () => {
+      interactionChangeRef.current(`${message.id}:edit`, false);
+      interactionChangeRef.current(`${message.id}:action`, false);
+    },
+    [message.id]
+  );
   const user = useUser(message.userId);
   const mutate = async (operation: 'resolve' | 'reopen' | 'remove') => {
     if (submitting.current) return;

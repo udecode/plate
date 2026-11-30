@@ -46,6 +46,12 @@
       ],
       "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
       "diagnostics": []
+    },
+    {
+      "name": "comment",
+      "files": ["apps/www/src/registry/components/editor/comment.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
     }
   ],
   "entries": [
@@ -93,6 +99,23 @@
       "source": {
         "line": 22,
         "row": 3,
+        "legacyRelease": {
+          "date": "2026-11-30",
+          "entry": "2026-11-30-comments-docx-and-discussion-fixes",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-11-30-comment-clear-deleted-message-edit-lock-9b2f4e11",
+      "kind": "fix",
+      "summary": "Clear stale edit interaction locks in `CommentThreadCard` when a message being edited is deleted remotely so All comments and thread actions never stay disabled.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["comment"],
+      "source": {
+        "line": 26,
+        "row": 4,
         "legacyRelease": {
           "date": "2026-11-30",
           "entry": "2026-11-30-comments-docx-and-discussion-fixes",
