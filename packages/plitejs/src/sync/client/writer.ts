@@ -1,9 +1,10 @@
 import type { SyncAccess } from '../../core/authored-runtime';
 import {
+  bindV4DocumentChange,
   DocumentChange,
   type DocumentChangeJson,
-  rebaseDocumentChange,
   documentChangeBetween,
+  rebaseDocumentChange,
 } from '../../core/change/document-change';
 import { jsonEqual } from '../../core/change/json';
 import type { DocumentSetPropertyResolver } from '../../core/change/root-change';
@@ -93,10 +94,173 @@ export type PreparedLand = Readonly<{
 }>;
 type InFlight = Extract<SavedBatch, { state: 'sent' | 'withheld' }>;
 
+type UnsettledBatch = Exclude<SavedBatch, { state: 'kept' }>;
+
+const MAX_COALESCE_BATCHES = 256;
+const MAX_COALESCE_BYTES = 64 * 1024;
+const DIGEST_PLACEHOLDER = '0'.repeat(64);
+
+const isPlainTextBlockChange = (
+  change: DocumentChangeJson,
+  expectedTarget?: string
+): string | null => {
+  if (change.records && Object.keys(change.records).length > 0) return null;
+  const { steps } = change;
+
+  if (!steps || steps.length === 0) return null;
+
+  let target = expectedTarget;
+
+  for (const step of steps) {
+    if (step.op === 'insert_text') {
+      if (step.marks && 'authored' in step.marks) return null;
+    } else if (step.op !== 'delete_text') {
+      return null;
+    }
+    if (target === undefined) {
+      ({ target } = step);
+    } else if (step.target !== target) {
+      return null;
+    }
+  }
+
+  return target ?? null;
+};
+
+const isPlainCoalescableBatch = (batch: UnsentBatch): boolean =>
+  batch.decision === null &&
+  batch.historyStep === undefined &&
+  batch.mergedInto === undefined &&
+  batch.takesBackSeq === undefined &&
+  batch.submitActor === undefined &&
+  batch.submitWriter === undefined &&
+  batch.submitSeq === undefined;
+
+const coalescePlainOfflineRun = ({
+  base,
+  front,
+  maxChangeBytes,
+  record,
+  savedLive,
+  writesAuthored,
+}: Readonly<{
+  base: number;
+  front: UnsentBatch;
+  maxChangeBytes: number;
+  record: OutboxRecord;
+  savedLive: ReadonlySet<number>;
+  writesAuthored?: (change: DocumentChange) => boolean;
+}>): Readonly<{
+  absorbed: readonly UnsentBatch[];
+  change: DocumentChangeJson;
+  drop: readonly number[];
+}> | null => {
+  if (savedLive.has(front.seq) || !isPlainCoalescableBatch(front)) return null;
+
+  const targetBlock = isPlainTextBlockChange(front.change);
+
+  if (!targetBlock) return null;
+
+  const frontIndex = record.batches.indexOf(front);
+
+  if (frontIndex === -1 || frontIndex >= record.batches.length - 1) return null;
+
+  const referencedTakesBack = new Set<number>();
+
+  for (const other of record.batches) {
+    if (
+      (other.state === 'saved' || other.state === 'sent') &&
+      other.takesBackSeq !== undefined
+    ) {
+      referencedTakesBack.add(other.takesBackSeq);
+    }
+  }
+
+  let curDoc: JsonEditorValue;
+  let composed: DocumentChange;
+
+  try {
+    const frontChange = DocumentChange.fromJSON(front.change);
+    const boundFront = bindV4DocumentChange(
+      frontChange,
+      record.confirmed.document
+    );
+
+    if (writesAuthored?.(boundFront)) return null;
+    composed = boundFront;
+    curDoc = boundFront.apply(record.confirmed.document);
+  } catch {
+    return null;
+  }
+
+  const maxBytes = Math.min(maxChangeBytes, MAX_COALESCE_BYTES);
+  const absorbed: UnsentBatch[] = [];
+
+  for (
+    let i = frontIndex + 1;
+    i < record.batches.length && absorbed.length + 1 < MAX_COALESCE_BATCHES;
+    i += 1
+  ) {
+    const candidate = record.batches[i];
+
+    if (
+      !candidate ||
+      candidate.state !== 'saved' ||
+      savedLive.has(candidate.seq) ||
+      !isPlainCoalescableBatch(candidate) ||
+      referencedTakesBack.has(candidate.seq)
+    ) {
+      break;
+    }
+    if (!isPlainTextBlockChange(candidate.change, targetBlock)) break;
+
+    try {
+      const nextChange = DocumentChange.fromJSON(candidate.change);
+      const boundNext = bindV4DocumentChange(nextChange, curDoc);
+
+      if (writesAuthored?.(boundNext)) break;
+
+      const combined = composed.compose(boundNext, record.confirmed.document);
+
+      if (combined.empty) break;
+
+      const candidateJson = combined.toJSON();
+      const candidateSubmit: SyncSubmit = {
+        base,
+        change: candidateJson,
+        digest: DIGEST_PLACEHOLDER,
+        seq: front.seq,
+        type: 'submit',
+        writer: record.head.writer,
+      };
+
+      if (measureMessage(JSON.stringify(candidateSubmit), maxBytes) === null) {
+        break;
+      }
+
+      composed = combined;
+      curDoc = boundNext.apply(curDoc);
+      absorbed.push(candidate);
+    } catch {
+      break;
+    }
+  }
+
+  if (absorbed.length === 0) return null;
+
+  return {
+    absorbed,
+    change: composed.toJSON(),
+    drop: absorbed.map((batch) => batch.seq),
+  };
+};
+
 const queueWrites = (
   store: OutboxStore,
   writer: string,
-  saved: (ok: boolean) => void
+  saved: (ok: boolean) => void,
+  onFreeSpace?: () => Promise<void>,
+  onQuotaFence?: () => OutboxWrite | null
 ) => {
   let pending: OutboxWrite | null = null;
   let queued = 0;
@@ -108,6 +272,14 @@ const queueWrites = (
   const settled = () => {
     if (writing) return;
     for (const idle of idlers.splice(0)) idle();
+  };
+
+  const unblockUpTo = (limit: number) => {
+    for (const [at, resolve] of waiting) {
+      if (at > limit) continue;
+      waiting.delete(at);
+      resolve();
+    }
   };
 
   const flush = () => {
@@ -124,11 +296,7 @@ const queueWrites = (
       () => {
         writing = false;
         durable = revision;
-        for (const [at, resolve] of waiting) {
-          if (at > durable) continue;
-          waiting.delete(at);
-          resolve();
-        }
+        unblockUpTo(durable);
         saved(true);
         flush();
         settled();
@@ -138,11 +306,66 @@ const queueWrites = (
         if (pending) {
           pending = mergeWrites(write, pending);
           flush();
-        } else {
-          pending = write;
+          saved(false);
+          settled();
+
+          return;
         }
+        pending = write;
         saved(false);
-        settled();
+        if (writing) return;
+        if (waiting.size === 0) {
+          settled();
+
+          return;
+        }
+
+        // Durability waiter is blocked (e.g. freeze/resetOutbox): free cache
+        // space and retry once; if persistence still fails, attempt a tiny
+        // `adoptOnly` head fence and unblock waiters so live sending never wedges.
+        writing = true;
+        void Promise.resolve(onFreeSpace?.())
+          .catch(() => {})
+          .then(async () => {
+            const retryWrite = pending;
+            const retryRevision = queued;
+
+            if (!retryWrite) {
+              writing = false;
+              settled();
+
+              return;
+            }
+            pending = null;
+
+            await new Promise<void>((resolve) => {
+              resolve(store.write(writer, retryWrite));
+            }).then(
+              () => {
+                writing = false;
+                durable = retryRevision;
+                unblockUpTo(durable);
+                saved(true);
+                flush();
+                settled();
+              },
+              async () => {
+                pending = pending
+                  ? mergeWrites(retryWrite, pending)
+                  : retryWrite;
+                const fence = onQuotaFence?.();
+
+                if (fence) {
+                  await new Promise<void>((resolve) => {
+                    resolve(store.write(writer, fence));
+                  }).catch(() => {});
+                }
+                writing = false;
+                unblockUpTo(retryRevision);
+                settled();
+              }
+            );
+          });
       }
     );
   };
@@ -265,21 +488,27 @@ export const createWriter = ({
   fits,
   fresh,
   gridSpec,
+  initialAccess,
   isComposing,
   isSetValued,
   judge,
+  onConfirmedCache,
   onConfirmedEntry,
+  onEvictCache,
+  onFreeSpace,
   onPresence,
   onSnapshot,
   rebuild,
   record: opened,
   schema,
+  seededFromCache,
   show,
   showDocument,
   store,
   subscribeComposing,
   takeBack,
   transport,
+  writesAuthored,
 }: Readonly<{
   asOpened: (document: JsonEditorValue) => JsonEditorValue;
   changed: () => void;
@@ -288,30 +517,44 @@ export const createWriter = ({
   fits: Fits;
   fresh: boolean;
   gridSpec?: GridSchemaSpec | null;
+  initialAccess?: SyncAccess;
   isComposing?: () => boolean;
   isSetValued?: DocumentSetPropertyResolver;
   judge: SyncJudge;
+  onConfirmedCache?: (
+    entry: Readonly<{
+      access?: SyncAccess;
+      document: JsonEditorValue;
+      epoch: string;
+      version: number;
+    }>
+  ) => void;
   onConfirmedEntry?: (
     entry: SyncEntry,
     before: JsonEditorValue,
     after: JsonEditorValue
   ) => void;
+  onEvictCache?: () => void;
+  onFreeSpace?: () => Promise<void>;
   onPresence?: (frame: SyncPresenceServerFrame) => void;
   onSnapshot?: (document: JsonEditorValue, version: number) => void;
   rebuild?: (entry: StepRebuild) => void;
   record: OutboxRecord;
   schema: string;
+  seededFromCache?: boolean;
   show: (change: DocumentChange) => Shown;
   showDocument: (document: JsonEditorValue) => Shown;
   store: OutboxStore;
   subscribeComposing?: (listener: () => void) => () => void;
   takeBack: (logged: DocumentChange, before: JsonEditorValue) => DocumentChange;
   transport: SyncTransport;
+  writesAuthored?: (change: DocumentChange) => boolean;
 }>) => {
   let record = opened;
   let link: SyncLink | null = null;
   let connectionEpoch = 0;
-  let access: SyncAccess | undefined;
+  let access: SyncAccess | undefined = initialAccess;
+  let cacheSeeded = Boolean(seededFromCache);
   let maxChangeBytes = SYNC_MAX_MESSAGE_BYTES;
   let joined = false;
   let target: number | null = null;
@@ -323,13 +566,43 @@ export const createWriter = ({
   let drifted = false;
   let handedOnConnection = false;
   const savedLive = new Set<number>();
+  const openedSentSeqs = new Set<number>(
+    opened.batches.flatMap((batch) =>
+      batch.state === 'sent' || batch.state === 'withheld' ? [batch.seq] : []
+    )
+  );
+  const resequenced = new Set<number>();
   const heldEvents: Array<Readonly<{ epoch: number; event: SyncEvent }>> = [];
 
-  const writes = queueWrites(store, record.head.writer, (ok) => {
-    if (destroyed || saveFailed === !ok) return;
-    saveFailed = !ok;
-    changed();
-  });
+  const writes = queueWrites(
+    store,
+    record.head.writer,
+    (ok) => {
+      if (destroyed || saveFailed === !ok) return;
+      saveFailed = !ok;
+      changed();
+    },
+    onFreeSpace,
+    () =>
+      destroyed ? null : { head: { ...record.head, adoptOnly: true as const } }
+  );
+
+  const notifyCache = () => {
+    if (
+      destroyed ||
+      stopped ||
+      record.head.epoch === null ||
+      record.confirmed.version === null
+    ) {
+      return;
+    }
+    onConfirmedCache?.({
+      ...(access === undefined ? {} : { access }),
+      document: record.confirmed.document,
+      epoch: record.head.epoch,
+      version: record.confirmed.version,
+    });
+  };
 
   const save = (write: OutboxWrite) => {
     if (destroyed) return 0;
@@ -562,7 +835,7 @@ export const createWriter = ({
   };
 
   const rebuildOf = (
-    batch: InFlight,
+    batch: UnsettledBatch,
     logged: DocumentChange,
     before: JsonEditorValue,
     document: JsonEditorValue,
@@ -585,7 +858,7 @@ export const createWriter = ({
       (batch.origin?.since.length ?? 0) > 0 ||
       (sentBase !== null && version > sentBase + 1) ||
       (decision?.kind === 'redo' &&
-        batch.state === 'sent' &&
+        (batch.state === 'sent' || batch.state === 'saved') &&
         batch.takesBackSeq !== undefined);
 
     if (decision?.step) {
@@ -616,7 +889,10 @@ export const createWriter = ({
 
     if (batch.historyStep) {
       const originalChange =
-        batch.origin?.change ?? frameChangeOf(batch.frame).toJSON();
+        batch.origin?.change ??
+        (batch.state === 'saved'
+          ? batch.change
+          : frameChangeOf(batch.frame).toJSON());
 
       if (jsonEqual(logged.toJSON(), originalChange) && !crossedSince) {
         return null;
@@ -644,13 +920,13 @@ export const createWriter = ({
   };
 
   const settle = (
-    batch: InFlight,
+    batch: UnsettledBatch,
     logged: DocumentChange | null,
     version: number
   ) => {
     const before = record.confirmed.document;
     const shown =
-      batch.state === 'sent'
+      batch.state === 'sent' || batch.state === 'saved'
         ? DocumentChange.fromJSON(batch.change).apply(before)
         : before;
     const document = logged ? logged.apply(before) : before;
@@ -663,7 +939,9 @@ export const createWriter = ({
     const takesThisBack = (other: SavedBatch): other is UnsentBatch =>
       other.state === 'saved' && other.takesBackSeq === batch.seq;
     const roomTakeBack =
-      batch.state === 'sent' && logged && tail.some(takesThisBack)
+      (batch.state === 'sent' || batch.state === 'saved') &&
+      logged &&
+      tail.some(takesThisBack)
         ? takeBack(logged, before)
         : null;
     const groups = takeBackGroups(tail);
@@ -731,6 +1009,7 @@ export const createWriter = ({
     if (entry && !destroyed) rebuild?.(entry);
     stalled = false;
     link?.hold(null);
+    notifyCache();
   };
 
   const keep = (batch: InFlight | UnsentBatch, reason: KeptReason) => {
@@ -815,6 +1094,7 @@ export const createWriter = ({
       ...forgetRebuilds(),
     });
     showExactly();
+    notifyCache();
   };
 
   const wireOf = (batch: SavedBatch) => ({
@@ -836,16 +1116,23 @@ export const createWriter = ({
 
       const beforeDoc = record.confirmed.document;
       const change = DocumentChange.fromJSON(entry.change);
-      const sent = inFlight();
-      const sentWire = sent ? wireOf(sent) : null;
+      // Settle a matching front in-flight batch, or a `'saved'` batch whose
+      // exact change matches the echoed entry (e.g. after quota fallback).
+      // A `'saved'` batch with a different change sharing `seq` must cross and
+      // re-sequence on `'reused'` instead of being dropped.
+      const front = record.batches.find(
+        (batch): batch is UnsettledBatch => batch.state !== 'kept'
+      );
+      const frontWire = front ? wireOf(front) : null;
 
       if (
-        sent &&
-        sentWire &&
-        entry.writer === sentWire.writer &&
-        sentWire.seq === entry.seq
+        front &&
+        frontWire &&
+        entry.writer === frontWire.writer &&
+        frontWire.seq === entry.seq &&
+        (front.state !== 'saved' || jsonEqual(front.change, entry.change))
       ) {
-        settle(sent, change, entry.version);
+        settle(front, change, entry.version);
       } else cross(change, entry.version);
       onConfirmedEntry?.(entry, beforeDoc, record.confirmed.document);
     }
@@ -859,6 +1146,7 @@ export const createWriter = ({
       save({ confirmed: { document, version } });
       showExactly();
       onSnapshot?.(document, version);
+      notifyCache();
 
       return;
     }
@@ -888,6 +1176,63 @@ export const createWriter = ({
       ...forgetRebuilds(),
     });
     onSnapshot?.(document, version);
+    notifyCache();
+  };
+
+  const resequenceForRetry = (batch: SentBatch) => {
+    const { head } = record;
+    let nextHead = head;
+    let nextSubmitSeq: number;
+
+    if (batch.submitActor && batch.submitWriter) {
+      const currentDelegated = head.delegated?.[batch.submitActor];
+      const baseSeq = Math.max(
+        currentDelegated?.nextSeq ?? 1,
+        (batch.submitSeq ?? batch.seq) + 1
+      );
+
+      nextSubmitSeq = baseSeq;
+      nextHead = {
+        ...head,
+        delegated: {
+          ...head.delegated,
+          [batch.submitActor]: {
+            nextSeq: baseSeq + 1,
+            writer: batch.submitWriter,
+          },
+        },
+      };
+    } else {
+      const baseSeq = Math.max(
+        head.nextSeq,
+        (batch.submitSeq ?? batch.seq) + 1
+      );
+
+      nextSubmitSeq = baseSeq;
+      nextHead = { ...head, nextSeq: baseSeq + 1 };
+    }
+
+    resequenced.add(batch.seq);
+    stalled = false;
+    savedFrame = null;
+    handedFrame = null;
+    handedOnConnection = false;
+    link?.hold(null);
+    save({
+      head: nextHead,
+      put: [
+        {
+          ...provenanceOf(batch),
+          change: batch.change,
+          ...(batch.origin ? { origin: batch.origin } : {}),
+          state: 'saved',
+          submitSeq: nextSubmitSeq,
+          ...(batch.takesBackSeq === undefined
+            ? {}
+            : { takesBackSeq: batch.takesBackSeq }),
+        },
+      ],
+    });
   };
 
   const answer = (receipt: SyncReceipt) => {
@@ -915,6 +1260,13 @@ export const createWriter = ({
         stop({ kind: receipt.reason });
       } else if (receipt.reason === 'size') {
         keep(batch, { kind: 'size' });
+      } else if (
+        receipt.reason === 'reused' &&
+        batch.state === 'sent' &&
+        !openedSentSeqs.has(batch.seq) &&
+        !resequenced.has(batch.seq)
+      ) {
+        resequenceForRetry(batch);
       } else {
         keep(batch, { kind: 'refused', reason: receipt.reason });
       }
@@ -1004,6 +1356,15 @@ export const createWriter = ({
           continue;
         }
 
+        const coalesced = coalescePlainOfflineRun({
+          base,
+          front,
+          maxChangeBytes,
+          record,
+          savedLive,
+          writesAuthored,
+        });
+        const changeToSend = coalesced ? coalesced.change : change;
         const {
           actor: submitActor,
           seq: submitSeq,
@@ -1011,7 +1372,7 @@ export const createWriter = ({
         } = wireOf(front);
         const digest = await digestOf({
           ...(submitActor === undefined ? {} : { actor: submitActor }),
-          change,
+          change: changeToSend,
           seq: submitSeq,
           writer: submitWriter,
         });
@@ -1020,7 +1381,9 @@ export const createWriter = ({
         if (
           still?.front !== front ||
           still.base !== base ||
-          savedLive.has(seq) !== live
+          savedLive.has(seq) !== live ||
+          (coalesced !== null &&
+            coalesced.absorbed.some((other) => batchAt(other.seq) !== other))
         ) {
           continue;
         }
@@ -1028,7 +1391,7 @@ export const createWriter = ({
         const submit: SyncSubmit = {
           ...(submitActor === undefined ? {} : { actor: submitActor }),
           base,
-          change,
+          change: changeToSend,
           digest,
           seq: submitSeq,
           type: 'submit',
@@ -1036,7 +1399,7 @@ export const createWriter = ({
         };
         const sent: SentBatch = {
           ...provenanceOf(front),
-          change,
+          change: changeToSend,
           frame: JSON.stringify(submit),
           ...(origin ? { origin } : {}),
           state: 'sent',
@@ -1045,7 +1408,12 @@ export const createWriter = ({
             : { takesBackSeq: front.takesBackSeq }),
         };
 
-        await writes.durable(save({ put: [sent] }));
+        await writes.durable(
+          save({
+            ...(coalesced ? { drop: coalesced.drop } : {}),
+            put: [sent],
+          })
+        );
 
         const now = batchAt(seq);
 
@@ -1090,6 +1458,7 @@ export const createWriter = ({
           if (event.access === 'read') {
             link?.hold(null);
           }
+          notifyCache();
           break;
         }
         case 'presence': {
@@ -1130,6 +1499,23 @@ export const createWriter = ({
         case 'refused': {
           connectionEpoch += 1;
           heldEvents.length = 0;
+          if (
+            event.reason === 'epoch' &&
+            cacheSeeded &&
+            record.batches.length === 0
+          ) {
+            cacheSeeded = false;
+            onEvictCache?.();
+            access = undefined;
+            joined = false;
+            target = null;
+            save({
+              confirmed: { document: record.confirmed.document, version: null },
+              head: { ...record.head, epoch: null },
+            });
+            link?.rejoin();
+            break;
+          }
           stop(
             event.reason === 'epoch'
               ? { epoch: event.epoch, kind: 'epoch' }
@@ -1149,9 +1535,26 @@ export const createWriter = ({
           const { version } = record.confirmed;
 
           if (version !== null && event.version < version) {
+            if (cacheSeeded && record.batches.length === 0) {
+              cacheSeeded = false;
+              onEvictCache?.();
+              access = undefined;
+              joined = false;
+              target = null;
+              save({
+                confirmed: {
+                  document: record.confirmed.document,
+                  version: null,
+                },
+                head: { ...record.head, epoch: null },
+              });
+              link?.rejoin();
+              break;
+            }
             stop({ kind: 'ahead' });
             break;
           }
+          cacheSeeded = false;
           ({ access, maxChangeBytes } = event);
           handedOnConnection = false;
           joined = true;
@@ -1162,6 +1565,7 @@ export const createWriter = ({
           if (record.head.epoch === null) {
             save({ head: { ...record.head, epoch: event.epoch } });
           }
+          notifyCache();
           break;
         }
       }

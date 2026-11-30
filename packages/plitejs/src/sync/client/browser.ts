@@ -1,15 +1,33 @@
 import type { SyncLocks, SyncRelease } from './claim';
 import {
+  importLegacyOutboxes,
+  LEGACY_OUTBOX_DB,
+  type LegacyOutboxTarget,
+} from './legacy-outbox';
+import {
   applyWrite,
+  type Confirmed,
+  type OutboxHead,
   type OutboxRecord,
   type OutboxStore,
   type OutboxWrite,
+  type SavedBatch,
+  type StepRebuild,
 } from './outbox';
 
-const DB_NAME = 'editor-sync-outbox-v1';
+export const OUTBOX_V2_DB = 'editor-sync-outbox-v2';
 const DB_VERSION = 1;
-const STORE_NAME = 'outboxes';
+const HEADS_STORE = 'heads';
+const CONFIRMED_STORE = 'confirmed';
+const BATCHES_STORE = 'batches';
+const IMPORTS_STORE = 'imports';
 const ROOM_INDEX = 'by-room';
+const WRITER_INDEX = 'by-writer';
+
+type HeadRow = OutboxHead & Readonly<{ rebuilds: readonly StepRebuild[] }>;
+type ConfirmedRow = Readonly<{ confirmed: Confirmed; writer: string }>;
+type BatchRow = Readonly<{ batch: SavedBatch; seq: number; writer: string }>;
+type ImportMarkerRow = Readonly<{ writer: string }>;
 
 /**
  * In-memory outbox store used in Node/Bun/headless environments and as a
@@ -204,12 +222,25 @@ const openOutboxDatabase = (
     request.addEventListener('upgradeneeded', () => {
       const db = request.result;
 
-      if (!db.objectStoreNames.contains(STORE_NAME)) {
-        const store = db.createObjectStore(STORE_NAME, {
-          keyPath: 'head.writer',
+      if (!db.objectStoreNames.contains(HEADS_STORE)) {
+        const heads = db.createObjectStore(HEADS_STORE, {
+          keyPath: 'writer',
         });
 
-        store.createIndex(ROOM_INDEX, 'head.room', { unique: false });
+        heads.createIndex(ROOM_INDEX, 'room', { unique: false });
+      }
+      if (!db.objectStoreNames.contains(CONFIRMED_STORE)) {
+        db.createObjectStore(CONFIRMED_STORE, { keyPath: 'writer' });
+      }
+      if (!db.objectStoreNames.contains(BATCHES_STORE)) {
+        const batches = db.createObjectStore(BATCHES_STORE, {
+          keyPath: ['writer', 'seq'],
+        });
+
+        batches.createIndex(WRITER_INDEX, 'writer', { unique: false });
+      }
+      if (!db.objectStoreNames.contains(IMPORTS_STORE)) {
+        db.createObjectStore(IMPORTS_STORE, { keyPath: 'writer' });
       }
     });
     request.addEventListener('success', () => {
@@ -246,28 +277,70 @@ const txDone = (tx: IDBTransaction): Promise<void> =>
     });
   });
 
+const assembleRecord = (
+  headRow: HeadRow,
+  confirmedRow: ConfirmedRow,
+  batchRows: readonly BatchRow[]
+): OutboxRecord => {
+  const { rebuilds, ...head } = headRow;
+
+  return {
+    batches: batchRows.map((row) => row.batch).sort((a, b) => a.seq - b.seq),
+    confirmed: confirmedRow.confirmed,
+    head,
+    rebuilds: rebuilds ?? [],
+  };
+};
+
+const deleteWriterRows = async (
+  headsStore: IDBObjectStore,
+  confirmedStore: IDBObjectStore,
+  batchesStore: IDBObjectStore,
+  writer: string
+): Promise<void> => {
+  headsStore.delete(writer);
+  confirmedStore.delete(writer);
+
+  const keys = await requestToPromise(
+    batchesStore.index(WRITER_INDEX).getAllKeys(writer)
+  );
+
+  for (const key of keys) {
+    batchesStore.delete(key);
+  }
+};
+
 /**
- * Browser outbox store backed by IndexedDB with empty-outbox pruning and
- * automatic private-mode fallback to an in-memory store if IndexedDB cannot
- * be opened.
+ * Row-per-batch browser outbox store backed by IndexedDB (`editor-sync-outbox-v2`)
+ * with four object stores (`heads`, `confirmed`, `batches`, `imports`),
+ * fenced legacy `v1` import, empty-outbox pruning, and automatic private-mode
+ * fallback when IndexedDB cannot be opened.
  */
 export const createIndexedDbOutboxStore = (
-  dbName: string = DB_NAME
+  dbName: string = OUTBOX_V2_DB,
+  factory?: IDBFactory,
+  legacyDbName: string | null = LEGACY_OUTBOX_DB
 ): OutboxStore => {
   const fallback = createMemoryOutboxStore();
   let dbPromise: Promise<IDBDatabase | null> | null = null;
   let useFallback = false;
 
+  const resolveFactory = (): IDBFactory | undefined =>
+    factory ?? (typeof indexedDB === 'undefined' ? undefined : indexedDB);
+
   const getDb = async (): Promise<IDBDatabase | null> => {
     if (useFallback) return null;
-    if (typeof indexedDB === 'undefined') {
+
+    const idb = resolveFactory();
+
+    if (!idb) {
       useFallback = true;
 
       return null;
     }
 
     if (!dbPromise) {
-      dbPromise = openOutboxDatabase(indexedDB, dbName)
+      dbPromise = openOutboxDatabase(idb, dbName)
         .then((db) => {
           db.addEventListener('versionchange', () => {
             db.close();
@@ -290,18 +363,124 @@ export const createIndexedDbOutboxStore = (
   };
 
   return {
+    importLegacy: async (room, actor, locks) => {
+      if (legacyDbName === null) return;
+
+      const idb = resolveFactory();
+      const db = await getDb();
+
+      if (!idb || !db) return;
+
+      const target: LegacyOutboxTarget = {
+        clearImportMarker: async (writer) => {
+          const currentDb = await getDb();
+
+          if (!currentDb) return;
+
+          const tx = currentDb.transaction(IMPORTS_STORE, 'readwrite');
+          const done = txDone(tx);
+
+          tx.objectStore(IMPORTS_STORE).delete(writer);
+          await done;
+        },
+        listImportMarkers: async () => {
+          const currentDb = await getDb();
+
+          if (!currentDb) return [];
+
+          const tx = currentDb.transaction(IMPORTS_STORE, 'readonly');
+          const done = txDone(tx);
+          const keys = (await requestToPromise(
+            tx.objectStore(IMPORTS_STORE).getAllKeys()
+          )) as string[];
+
+          await done;
+
+          return keys;
+        },
+        writeImported: async (record) => {
+          const currentDb = await getDb();
+
+          if (!currentDb) {
+            throw new Error('IndexedDB v2 outbox unavailable for import.');
+          }
+
+          const tx = currentDb.transaction(
+            [HEADS_STORE, CONFIRMED_STORE, BATCHES_STORE, IMPORTS_STORE],
+            'readwrite'
+          );
+          const done = txDone(tx);
+          const headsStore = tx.objectStore(HEADS_STORE);
+          const confirmedStore = tx.objectStore(CONFIRMED_STORE);
+          const batchesStore = tx.objectStore(BATCHES_STORE);
+          const importsStore = tx.objectStore(IMPORTS_STORE);
+          const { writer } = record.head;
+
+          headsStore.put({
+            ...record.head,
+            rebuilds: record.rebuilds,
+          } satisfies HeadRow);
+          confirmedStore.put({
+            confirmed: record.confirmed,
+            writer,
+          } satisfies ConfirmedRow);
+          for (const batch of record.batches) {
+            batchesStore.put({
+              batch,
+              seq: batch.seq,
+              writer,
+            } satisfies BatchRow);
+          }
+          importsStore.put({ writer } satisfies ImportMarkerRow);
+          await done;
+        },
+      };
+
+      await importLegacyOutboxes({
+        actor,
+        dbName: legacyDbName,
+        factory: idb,
+        locks,
+        room,
+        target,
+      });
+    },
     list: async (room) => {
       const db = await getDb();
 
       if (!db) return fallback.list(room);
 
-      const tx = db.transaction(STORE_NAME, 'readonly');
-      const index = tx.objectStore(STORE_NAME).index(ROOM_INDEX);
-      const records = (await requestToPromise(
-        index.getAll(room)
-      )) as OutboxRecord[];
+      const tx = db.transaction(
+        [HEADS_STORE, CONFIRMED_STORE, BATCHES_STORE],
+        'readonly'
+      );
+      const done = txDone(tx);
+      const headsStore = tx.objectStore(HEADS_STORE);
+      const confirmedStore = tx.objectStore(CONFIRMED_STORE);
+      const batchesStore = tx.objectStore(BATCHES_STORE);
+      const headRows = (await requestToPromise(
+        headsStore.index(ROOM_INDEX).getAll(room)
+      )) as HeadRow[];
 
-      await txDone(tx);
+      const records: OutboxRecord[] = [];
+      const loaded = await Promise.all(
+        headRows.map(async (headRow) => {
+          const [confirmedRow, batchRows] = (await Promise.all([
+            requestToPromise(confirmedStore.get(headRow.writer)),
+            requestToPromise(
+              batchesStore.index(WRITER_INDEX).getAll(headRow.writer)
+            ),
+          ])) as [ConfirmedRow | undefined, BatchRow[]];
+
+          return { batchRows, confirmedRow, headRow };
+        })
+      );
+
+      await done;
+      for (const { batchRows, confirmedRow, headRow } of loaded) {
+        if (!confirmedRow) continue;
+        records.push(assembleRecord(headRow, confirmedRow, batchRows));
+      }
 
       return records;
     },
@@ -310,14 +489,24 @@ export const createIndexedDbOutboxStore = (
 
       if (!db) return fallback.load(writer);
 
-      const tx = db.transaction(STORE_NAME, 'readonly');
-      const record = (await requestToPromise(
-        tx.objectStore(STORE_NAME).get(writer)
-      )) as OutboxRecord | undefined;
+      const tx = db.transaction(
+        [HEADS_STORE, CONFIRMED_STORE, BATCHES_STORE],
+        'readonly'
+      );
+      const done = txDone(tx);
+      const headsStore = tx.objectStore(HEADS_STORE);
+      const confirmedStore = tx.objectStore(CONFIRMED_STORE);
+      const batchesStore = tx.objectStore(BATCHES_STORE);
+      const [headRow, confirmedRow, batchRows] = (await Promise.all([
+        requestToPromise(headsStore.get(writer)),
+        requestToPromise(confirmedStore.get(writer)),
+        requestToPromise(batchesStore.index(WRITER_INDEX).getAll(writer)),
+      ])) as [HeadRow | undefined, ConfirmedRow | undefined, BatchRow[]];
 
-      await txDone(tx);
+      await done;
+      if (!headRow || !confirmedRow) return null;
 
-      return record ?? null;
+      return assembleRecord(headRow, confirmedRow, batchRows);
     },
     prune: async (writer) => {
       const db = await getDb();
@@ -328,10 +517,19 @@ export const createIndexedDbOutboxStore = (
         return;
       }
 
-      const tx = db.transaction(STORE_NAME, 'readwrite');
+      const tx = db.transaction(
+        [HEADS_STORE, CONFIRMED_STORE, BATCHES_STORE],
+        'readwrite'
+      );
+      const done = txDone(tx);
 
-      tx.objectStore(STORE_NAME).delete(writer);
-      await txDone(tx);
+      await deleteWriterRows(
+        tx.objectStore(HEADS_STORE),
+        tx.objectStore(CONFIRMED_STORE),
+        tx.objectStore(BATCHES_STORE),
+        writer
+      );
+      await done;
     },
     write: async (writer, write: OutboxWrite) => {
       const db = await getDb();
@@ -342,35 +540,84 @@ export const createIndexedDbOutboxStore = (
         return;
       }
 
-      const tx = db.transaction(STORE_NAME, 'readwrite');
-      const store = tx.objectStore(STORE_NAME);
-      const existing = (await requestToPromise(store.get(writer))) as
-        | OutboxRecord
-        | undefined;
-      const next = applyWrite(existing ?? null, write);
+      const tx = db.transaction(
+        [HEADS_STORE, CONFIRMED_STORE, BATCHES_STORE],
+        'readwrite'
+      );
+      const done = txDone(tx);
+      const headsStore = tx.objectStore(HEADS_STORE);
+      const confirmedStore = tx.objectStore(CONFIRMED_STORE);
+      const batchesStore = tx.objectStore(BATCHES_STORE);
 
-      store.put(next);
+      if (write.head !== undefined && write.rebuilds !== undefined) {
+        headsStore.put({
+          ...write.head,
+          rebuilds: write.rebuilds,
+        } satisfies HeadRow);
+      } else if (write.head !== undefined) {
+        const existingHead = (await requestToPromise(
+          headsStore.get(writer)
+        )) as HeadRow | undefined;
+
+        headsStore.put({
+          ...write.head,
+          rebuilds: existingHead?.rebuilds ?? [],
+        } satisfies HeadRow);
+      } else if (write.rebuilds !== undefined) {
+        const existingHead = (await requestToPromise(
+          headsStore.get(writer)
+        )) as HeadRow | undefined;
+
+        if (existingHead) {
+          headsStore.put({
+            ...existingHead,
+            rebuilds: write.rebuilds,
+          } satisfies HeadRow);
+        }
+      }
+
+      if (write.confirmed !== undefined) {
+        confirmedStore.put({
+          confirmed: write.confirmed,
+          writer,
+        } satisfies ConfirmedRow);
+      }
+
+      for (const seq of write.drop ?? []) {
+        batchesStore.delete([writer, seq]);
+      }
+
+      for (const batch of write.put ?? []) {
+        batchesStore.put({
+          batch,
+          seq: batch.seq,
+          writer,
+        } satisfies BatchRow);
+      }
+
       for (const also of write.also ?? []) {
         if (also.prune) {
-          store.delete(also.writer);
+          await deleteWriterRows(
+            headsStore,
+            confirmedStore,
+            batchesStore,
+            also.writer
+          );
         } else {
-          const other = (await requestToPromise(store.get(also.writer))) as
-            | OutboxRecord
-            | undefined;
-
-          if (other) {
-            store.put(applyWrite(other, { drop: also.drop }));
+          for (const seq of also.drop) {
+            batchesStore.delete([also.writer, seq]);
           }
         }
       }
-      await txDone(tx);
+
+      await done;
     },
   };
 };
 
 // Shared process-local persistence + StrictMode reopen registry.
-const SHARED_BROWSER_STORE = new WeakMap<object, OutboxStore>();
 let cachedDefaultBrowserStore: OutboxStore | null = null;
+let cachedDefaultBrowserIdb: IDBFactory | null = null;
 let cachedDefaultBrowserLocks: SyncLocks | null = null;
 const memoryStoresByScope = new Map<string, OutboxStore>();
 const memoryLocksByScope = new Map<string, SyncLocks>();
@@ -422,8 +669,14 @@ export const getSyncPersistenceDrivers = (
   scopeKey = 'default'
 ): Readonly<{ locks: SyncLocks; store: OutboxStore }> => {
   if (persistence === 'indexeddb' && typeof window !== 'undefined') {
-    if (!cachedDefaultBrowserStore) {
-      cachedDefaultBrowserStore = createIndexedDbOutboxStore();
+    const idb = typeof indexedDB === 'undefined' ? null : indexedDB;
+
+    if (!cachedDefaultBrowserStore || cachedDefaultBrowserIdb !== idb) {
+      cachedDefaultBrowserIdb = idb;
+      cachedDefaultBrowserStore = createIndexedDbOutboxStore(
+        OUTBOX_V2_DB,
+        idb ?? undefined
+      );
     }
     if (!cachedDefaultBrowserLocks) {
       cachedDefaultBrowserLocks = createBrowserLocks();
@@ -451,5 +704,3 @@ export const getSyncPersistenceDrivers = (
 
   return { locks, store };
 };
-
-export { SHARED_BROWSER_STORE };

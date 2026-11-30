@@ -1,4 +1,5 @@
 export {
+  clearSyncCache,
   type DocumentChangeJson,
   type KeptReason,
   type SyncAccess,

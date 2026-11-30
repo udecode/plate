@@ -62,6 +62,11 @@ import {
   setValuedIn,
 } from '../protocol';
 import { encodePresenceClientFrame } from '../wire/presence';
+import type {
+  SyncCacheEntry,
+  SyncCacheGeneration,
+  SyncSnapshotCache,
+} from './cache';
 import { type Fits, shownValue } from './chain';
 import {
   type ClaimedOutbox,
@@ -195,6 +200,7 @@ export class SyncOpenCancelledError extends Error {
 
 export type ClientOptions = Readonly<{
   actor: string;
+  cache?: SyncSnapshotCache | null;
   clock?: Clock;
   decisions?: SyncClientDecisions;
   delegatedActors?: readonly string[];
@@ -331,6 +337,7 @@ const noticeOutsideUpdate = (editor: AnyEditor, tell: () => void) => {
 const startClient = (
   {
     actor,
+    cache,
     clock = systemClock,
     decisions,
     delegatedActors,
@@ -345,24 +352,32 @@ const startClient = (
   }: ClientOptions,
   {
     adopted,
+    cacheGeneration,
     opened,
     release,
     schema,
+    seeded,
     writerId,
   }: Readonly<{
     adopted: readonly ClaimedOutbox[];
+    cacheGeneration: SyncCacheGeneration | null;
     opened: OutboxRecord | null;
     release: SyncRelease;
     schema: string;
+    seeded: SyncCacheEntry | null;
     writerId: string;
   }>
 ): SyncClient => {
+  const activeCache =
+    cache && actor !== 'anonymous' && actor !== 'local' ? cache : null;
   const record: OutboxRecord = opened ?? {
     batches: [],
-    confirmed: { document: documentOf(editor.read.value()), version: null },
+    confirmed: seeded
+      ? { document: seeded.document, version: seeded.version }
+      : { document: documentOf(editor.read.value()), version: null },
     head: {
       actor,
-      epoch: null,
+      epoch: seeded?.epoch ?? null,
       nextSeq: 1,
       offline: false,
       opened: clock.now(),
@@ -575,6 +590,60 @@ const startClient = (
     gateDrainsOnEditor();
     changed();
   };
+  let latestCacheEntry: SyncCacheEntry | null = null;
+  let cacheFlushQueued = false;
+  let cacheWriteChain: Promise<void> = Promise.resolve();
+  const flushCacheNow = () => {
+    if (!activeCache || !cacheGeneration || !latestCacheEntry) {
+      return cacheWriteChain;
+    }
+
+    const entry = latestCacheEntry;
+
+    latestCacheEntry = null;
+    cacheWriteChain = cacheWriteChain.then(() =>
+      activeCache.write(entry, cacheGeneration).then(
+        () => {},
+        () => {}
+      )
+    );
+
+    return cacheWriteChain;
+  };
+  const scheduleCacheWrite = (
+    update: Readonly<{
+      access?: SyncCacheEntry['access'];
+      document: JsonEditorValue;
+      epoch: string;
+      version: number;
+    }>
+  ) => {
+    if (!activeCache || !cacheGeneration) return;
+    latestCacheEntry = {
+      ...update,
+      actor,
+      room,
+      schema,
+    };
+    if (cacheFlushQueued) return;
+    cacheFlushQueued = true;
+    queueMicrotask(() => {
+      cacheFlushQueued = false;
+      void flushCacheNow();
+    });
+  };
+  const evictCacheNow = () => {
+    latestCacheEntry = null;
+    if (!activeCache) return;
+    cacheWriteChain = cacheWriteChain.then(() =>
+      activeCache.evict(room, actor).catch(() => {})
+    );
+  };
+  const freeCacheSpace = async () => {
+    latestCacheEntry = null;
+    await activeCache?.freeSpace().catch(() => {});
+  };
+
   const writer = createWriter({
     asOpened,
     changed: writerChanged,
@@ -583,9 +652,11 @@ const startClient = (
     fits,
     fresh: !opened,
     gridSpec,
+    initialAccess: seeded?.access,
     isComposing: () => isOwnerComposing(editor),
     isSetValued,
     judge,
+    onConfirmedCache: scheduleCacheWrite,
     onConfirmedEntry: (entry, beforeDoc) => {
       const unsent = unsentOf();
 
@@ -598,6 +669,8 @@ const startClient = (
         unsent.base
       );
     },
+    onEvictCache: evictCacheNow,
+    onFreeSpace: freeCacheSpace,
     onPresence: (frame) => {
       const unsent = unsentOf();
 
@@ -621,6 +694,7 @@ const startClient = (
     rebuild,
     record,
     schema,
+    seededFromCache: seeded !== null,
     show,
     showDocument,
     store,
@@ -628,6 +702,7 @@ const startClient = (
       subscribeOwnerComposition(editor, listener),
     takeBack: roomTakeBackOf,
     transport,
+    writesAuthored: resolvedDecisions.writesAuthored,
   });
 
   for (const claimed of adopted) {
@@ -670,6 +745,7 @@ const startClient = (
       gridSpec,
       isSetValued,
       judge,
+      onFreeSpace: freeCacheSpace,
       record: claimed.record,
       schema,
       show: () => 'exact',
@@ -677,6 +753,7 @@ const startClient = (
       store,
       takeBack: roomTakeBackOf,
       transport,
+      writesAuthored: resolvedDecisions.writesAuthored,
     });
 
     if (isStoppedRecord) {
@@ -941,6 +1018,7 @@ const startClient = (
   };
   const teardown = () => {
     detach();
+    void flushCacheNow();
     finish(writer, release);
     finishDrains();
     finishHeldKept();
@@ -1352,6 +1430,7 @@ export const openSyncClient = async (
 ): Promise<SyncClient> => {
   const {
     actor,
+    cache,
     clock = systemClock,
     editor,
     locks,
@@ -1359,10 +1438,16 @@ export const openSyncClient = async (
     room,
     store,
   } = options;
+  const activeCache =
+    cache && actor !== 'anonymous' && actor !== 'local' ? cache : null;
   const claiming = claimOutboxes({ actor, clock, locks, reopen, room, store });
-  const [schema, claimed] = await Promise.all([
+  const capturingGen = activeCache
+    ? activeCache.captureGeneration(room, actor).catch(() => null)
+    : Promise.resolve(null);
+  const [schema, claimed, cacheGeneration] = await Promise.all([
     schemaFingerprintOf(editor),
     claiming,
+    capturingGen,
   ]).catch(async (error: unknown) => {
     for (const { release } of await claiming.catch(() => [])) release();
     throw error;
@@ -1396,6 +1481,24 @@ export const openSyncClient = async (
       shows(oldest)
         ? oldest
         : undefined;
+    let seeded: SyncCacheEntry | null = null;
+
+    if (!opened && activeCache) {
+      const cached = await activeCache.read(room, actor).catch(() => null);
+
+      if (options.isCancelled?.()) {
+        throw new SyncOpenCancelledError();
+      }
+      if (cached && cached.schema === schema) {
+        try {
+          showDocument(cached.document);
+          seeded = cached;
+        } catch {
+          seeded = null;
+        }
+      }
+    }
+
     const adopted = claimed.filter((claim) => claim !== opened);
     const writerId = opened?.record.head.writer ?? randomUuid();
     const release =
@@ -1409,9 +1512,11 @@ export const openSyncClient = async (
 
     return startClient(options, {
       adopted,
+      cacheGeneration,
       opened: opened?.record ?? null,
       release,
       schema,
+      seeded,
       writerId,
     });
   } catch (error) {

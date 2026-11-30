@@ -22,6 +22,7 @@ import {
   resolveSyncPersistence,
   type SyncPersistenceMode,
 } from './client/browser';
+import { getDefaultSyncCache } from './client/cache';
 import {
   openSyncClient,
   type SyncClient,
@@ -247,16 +248,33 @@ const admissionBlockOf = (
 const resolveActor = (
   editor: AnyEditor,
   actor?: string | ((editor: AnyEditor) => string)
-): string => {
+): Readonly<{ actor: string; explicit: boolean }> => {
   if (typeof actor === 'function') {
     const resolved = actor(editor);
 
-    if (typeof resolved === 'string' && resolved.length > 0) return resolved;
+    if (typeof resolved === 'string' && resolved.length > 0) {
+      return {
+        actor: resolved,
+        explicit: resolved !== 'anonymous' && resolved !== 'local',
+      };
+    }
   } else if (typeof actor === 'string' && actor.length > 0) {
-    return actor;
+    return {
+      actor,
+      explicit: actor !== 'anonymous' && actor !== 'local',
+    };
   }
 
-  return resolveAuthoredAuthor(editor) ?? 'anonymous';
+  const authored = resolveAuthoredAuthor(editor);
+
+  if (authored && authored.length > 0) {
+    return {
+      actor: authored,
+      explicit: authored !== 'anonymous' && authored !== 'local',
+    };
+  }
+
+  return { actor: 'anonymous', explicit: false };
 };
 
 /**
@@ -551,12 +569,16 @@ export const sync = (options: SyncPluginOptions) => {
         let released = false;
         let openAttempt = 0;
 
-        const actor = resolveActor(editor, options.actor);
+        const { actor, explicit } = resolveActor(editor, options.actor);
         const persistence = resolveSyncPersistence(options.persistence);
         const { locks, store } = getSyncPersistenceDrivers(
           persistence,
           `${options.room}:${actor}`
         );
+        const cache =
+          persistence === 'indexeddb' && explicit
+            ? getDefaultSyncCache()
+            : null;
 
         const beginOpen = () => {
           openAttempt += 1;
@@ -577,6 +599,7 @@ export const sync = (options: SyncPluginOptions) => {
 
               return openSyncClient({
                 actor,
+                cache,
                 delegatedActors: options.delegatedActors,
                 editor,
                 initialOnline: () => desiredOnline ?? true,

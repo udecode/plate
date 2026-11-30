@@ -6,6 +6,7 @@ import type {
   JsonEditorValue,
   JsonElementNode,
 } from '../../core/change/tokens';
+import type { SyncLocks } from './claim';
 
 export type DelegatedWriterHead = Readonly<{
   nextSeq: number;
@@ -162,6 +163,11 @@ export const provenanceOf = ({
 });
 
 export type OutboxStore = Readonly<{
+  importLegacy?: (
+    room: string,
+    actor: string,
+    locks: SyncLocks
+  ) => Promise<void>;
   list: (room: string) => Promise<readonly OutboxRecord[]>;
   load: (writer: string) => Promise<OutboxRecord | null>;
   prune?: (writer: string) => Promise<void>;
