@@ -1,4 +1,4 @@
-import { type Path, PathApi } from '../interfaces/path';
+import type { Path } from '../interfaces/path';
 import type { Point } from '../interfaces/point';
 import type { Range } from '../interfaces/range';
 
@@ -138,11 +138,11 @@ const getExplicitRangeLocationRoot = (
   const anchorRoot = range.anchor.root;
   const focusRoot = range.focus.root;
 
-  if (anchorRoot && focusRoot && anchorRoot !== focusRoot) {
+  if ((anchorRoot ?? MAIN_ROOT_KEY) !== (focusRoot ?? MAIN_ROOT_KEY)) {
     return null;
   }
 
-  return anchorRoot ?? focusRoot;
+  return anchorRoot;
 };
 
 export const getCommonLocationRoot = (
@@ -247,7 +247,7 @@ export const getReaderRange = (range: Range, root: string): Range | null => {
 export const stripLocationRoots = <TLocation extends Path | Point | Range>(
   location: TLocation
 ): TLocation => {
-  if (PathApi.isPath(location)) {
+  if (Array.isArray(location)) {
     return location;
   }
 
@@ -257,8 +257,10 @@ export const stripLocationRoots = <TLocation extends Path | Point | Range>(
     return point as TLocation;
   }
 
+  const range = location as Range;
+
   return {
-    anchor: stripLocationRoots(location.anchor),
-    focus: stripLocationRoots(location.focus),
+    anchor: stripLocationRoots(range.anchor),
+    focus: stripLocationRoots(range.focus),
   } as TLocation;
 };

@@ -435,7 +435,9 @@ export const readWholeBlockLanding = (
       const text = endsInFirst
         ? range
         : {
-            anchor: RangeApi.start(range),
+            anchor: getDefined(
+              withPointRoot(RangeApi.start(range), publicRoot)
+            ),
             focus: getDefined(
               withPointRoot(state.points.end(keyAt(firstPath)), publicRoot)
             ),

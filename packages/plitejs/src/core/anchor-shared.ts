@@ -140,14 +140,13 @@ export const resolveAnchorRoot = (
   rangeValue: Range | null
 ): RootKey => {
   if (
-    rangeValue?.anchor.root &&
-    rangeValue.focus.root &&
-    rangeValue.anchor.root !== rangeValue.focus.root
+    rangeValue &&
+    (rangeValue.anchor.root ?? 'main') !== (rangeValue.focus.root ?? 'main')
   ) {
     throw new Error('A range anchor cannot cross document roots.');
   }
 
-  const rangeRoot = rangeValue?.anchor.root ?? rangeValue?.focus.root;
+  const rangeRoot = rangeValue?.anchor.root;
   const root =
     explicitRoot ?? rangeRoot ?? pointValue?.root ?? optionRoot ?? defaultRoot;
 

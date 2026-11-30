@@ -69,7 +69,7 @@ import { EditorSchemaValidationError } from './schema-validation';
 import { screenReaderAnnouncementEffect } from './screen-reader-announcement';
 import { sliceLandsEndMatter } from './slice-end-matter';
 import { type LandingSource, payloadKeyOf } from './slice-fit/provenance';
-import { aliasedRoots } from './slice-identities';
+import { type RenewedContentSlice, aliasedRoots } from './slice-identities';
 import { planPaste, writePaste } from './slice-landing';
 import {
   carryMove,
@@ -710,7 +710,11 @@ const runTransfer = (
   const runtime = getEditorRuntimeOwner(editor);
   const trackNodes = (
     paths: readonly Path[],
-    aliased: ReadonlySet<string> = new Set()
+    aliased: ReadonlySet<string> = new Set(),
+    expected?: Readonly<{
+      content: readonly Descendant[];
+      roots: JsonValue['roots'];
+    }>
   ): DraftLanding => {
     const snapshot = getDefined(getTransactionSnapshot(runtime));
     const index = snapshot.builder.getIndex(targetRoot);
@@ -718,10 +722,10 @@ const runTransfer = (
     return {
       expected: {
         aliased,
-        content,
+        content: expected ? expected.content : content,
         independent: relation === 'independent',
         kind: 'nodes',
-        roots: slice ? slice.roots : before.roots,
+        roots: expected ? expected.roots : slice ? slice.roots : before.roots,
       },
       track: trackDraftSpans(
         snapshot,
@@ -1119,7 +1123,10 @@ const runTransfer = (
 
       const [, targetPath] = target as NodeEntry;
       const boundary = insertionPath(targetPath, landing.edge.edge);
+      const targetRootsBefore =
+        relation !== 'independent' ? getEditorDocumentRoots(editor) : undefined;
       let aliased: ReadonlySet<string> = new Set();
+      let renewed: RenewedContentSlice | null = null;
 
       if (
         !asMove('landing', () =>
@@ -1131,6 +1138,7 @@ const runTransfer = (
               drop: true,
               renewed: (renewal) => {
                 aliased = aliasedRoots(renewal);
+                renewed = renewal;
               },
             }
           )
@@ -1148,9 +1156,21 @@ const runTransfer = (
       const nodes = SelectionApi.nodes(paths as [Path, ...Path[]], {
         mode: 'block',
       });
+      const baseRoots =
+        relation !== 'independent' ? targetRootsBefore : slice?.roots;
+      const renewedSliceRoots = (renewed as RenewedContentSlice | null)?.slice
+        .roots;
+      const expectedRoots: JsonValue['roots'] =
+        baseRoots || renewedSliceRoots
+          ? { ...baseRoots, ...renewedSliceRoots }
+          : undefined;
 
       landed = nodes;
-      draft.current = trackNodes(paths, aliased);
+      draft.current = trackNodes(paths, aliased, {
+        content:
+          (renewed as RenewedContentSlice | null)?.slice.content ?? content,
+        roots: expectedRoots,
+      });
       if (moved) placeMovedAnchors(runtime, moved, draft.current.track);
       holdNodes(nodes);
       if (select) tx.selection.set(nodes);

@@ -1448,12 +1448,15 @@ const reachAtomPastSpace = (
     reverse,
     unit: 'offset',
   })) {
-    const atom = getHighestNonEditable(editor, point);
+    const matchedPoint = matchPointRootVisibility(point, from);
+    const atom = getHighestNonEditable(editor, matchedPoint);
 
     if (atom) {
-      return getEditorSchema(editor).isInline(atom[0]) ? point : reach;
+      return getEditorSchema(editor).isInline(atom[0]) ? matchedPoint : reach;
     }
-    if (editorString(editor, { anchor: from, focus: point }).trim() !== '') {
+    if (
+      editorString(editor, { anchor: from, focus: matchedPoint }).trim() !== ''
+    ) {
       return reach;
     }
   }

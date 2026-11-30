@@ -25,11 +25,11 @@ export const unhangRange: EditorStaticApi['unhangRange'] = (
   const anchorRoot = range.anchor.root;
   const focusRoot = range.focus.root;
 
-  if (anchorRoot && focusRoot && anchorRoot !== focusRoot) {
+  if (anchorRoot !== focusRoot) {
     throw new Error('Cannot target multiple editor roots in one range.');
   }
 
-  const root = anchorRoot ?? focusRoot;
+  const root = anchorRoot;
   const rootedRange = {
     anchor: withPointRoot(range.anchor, root),
     focus: withPointRoot(range.focus, root),

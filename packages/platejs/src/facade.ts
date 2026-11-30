@@ -378,6 +378,7 @@ export {
   projectEditorView,
   retainViewPresentation,
   setSelectionAsView,
+  setShownSelectionAsView,
   subscribeCaretTarget,
   withMountedPresentation,
   txStored,

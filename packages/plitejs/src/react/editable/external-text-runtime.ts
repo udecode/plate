@@ -659,11 +659,16 @@ export class ExternalTextRuntime {
 
   resolveScrollTarget(target: Path | Point | Range) {
     if (this.entries.size === 0) return null;
-    if (
-      !PathApi.isPath(target) &&
-      !PointApi.isPoint(target) &&
-      !RangeApi.isRange(target)
-    ) {
+    const isScrollRange = (value: unknown): value is Range =>
+      typeof value === 'object' &&
+      value !== null &&
+      !Array.isArray(value) &&
+      'anchor' in value &&
+      'focus' in value &&
+      PointApi.isPoint(value.anchor) &&
+      PointApi.isPoint(value.focus);
+    const rangeTarget = isScrollRange(target) ? target : null;
+    if (!PathApi.isPath(target) && !PointApi.isPoint(target) && !rangeTarget) {
       return null;
     }
     const viewRoot = toInternalRoot(this.runtime.editor.read.view.root());
@@ -671,11 +676,11 @@ export class ExternalTextRuntime {
       (PointApi.isPoint(target) &&
         target.root !== undefined &&
         toInternalRoot(target.root) !== viewRoot) ||
-      (RangeApi.isRange(target) &&
-        ((target.anchor.root !== undefined &&
-          toInternalRoot(target.anchor.root) !== viewRoot) ||
-          (target.focus.root !== undefined &&
-            toInternalRoot(target.focus.root) !== viewRoot)))
+      (rangeTarget &&
+        ((rangeTarget.anchor.root !== undefined &&
+          toInternalRoot(rangeTarget.anchor.root) !== viewRoot) ||
+          (rangeTarget.focus.root !== undefined &&
+            toInternalRoot(rangeTarget.focus.root) !== viewRoot)))
     ) {
       return null;
     }

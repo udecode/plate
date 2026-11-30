@@ -1,7 +1,7 @@
 import { isDocumentRootKey } from '../core/change/document-change';
 import type { NamedRootKey } from '../interfaces/editor';
-import type { Point } from '../interfaces/point';
-import { RangeApi, type Range } from '../interfaces/range';
+import { PointApi, type Point } from '../interfaces/point';
+import type { Range } from '../interfaces/range';
 import { MAIN_ROOT_KEY } from './root-location';
 
 export type DocumentRangeSource =
@@ -34,11 +34,20 @@ const toDocumentPoint = (point: Point, root: string): Point =>
     ? { offset: point.offset, path: [...point.path] }
     : { offset: point.offset, path: [...point.path], root };
 
+const isRangeShape = (value: unknown): value is Range =>
+  typeof value === 'object' &&
+  value !== null &&
+  !Array.isArray(value) &&
+  'anchor' in value &&
+  'focus' in value &&
+  PointApi.isPoint(value.anchor) &&
+  PointApi.isPoint(value.focus);
+
 export const readDocumentRange = (
   value: unknown,
   source: DocumentRangeSource
 ): Range | null => {
-  if (!RangeApi.isRange(value)) return null;
+  if (!isRangeShape(value)) return null;
   const root = readPointRoot(value.anchor, source);
 
   if (root === null || readPointRoot(value.focus, source) !== root) {

@@ -114,6 +114,7 @@ export {
   getCaretOwner,
   holdsCaret,
   setSelectionAsView,
+  setShownSelectionAsView,
 } from '../core/view-carets';
 export { createEditorOwner } from '../core/editor-owner';
 export {

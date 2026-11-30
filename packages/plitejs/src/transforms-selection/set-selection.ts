@@ -12,7 +12,11 @@ import { type Range, RangeApi } from '../interfaces/range';
 import type { Selection } from '../interfaces/selection';
 import { SelectionApi } from '../interfaces/selection';
 import type { SelectionMutationMethods } from '../interfaces/transforms/selection';
-import { withImplicitPointRoot } from '../internal/root-location';
+import {
+  MAIN_ROOT_KEY,
+  stripLocationRoots,
+  withImplicitPointRoot,
+} from '../internal/root-location';
 
 const NON_SETTABLE_SELECTION_PROPERTIES = Object.getOwnPropertyNames(
   Object.prototype
@@ -87,6 +91,29 @@ const setSelectionProps: SelectionMutationMethods['setSelection'] = (
   }
 
   let nextSelection = { ...selection, ...newProps };
+  const anchorRoot = newProps.anchor
+    ? (newProps.anchor.root ?? updateRoot)
+    : (selection.anchor.root ?? selectionRoot);
+  const focusRoot = newProps.focus
+    ? (newProps.focus.root ?? updateRoot)
+    : (selection.focus.root ?? selectionRoot);
+
+  if (
+    anchorRoot === focusRoot &&
+    nextSelection.anchor.root !== nextSelection.focus.root
+  ) {
+    nextSelection = {
+      ...nextSelection,
+      anchor:
+        anchorRoot === MAIN_ROOT_KEY
+          ? stripLocationRoots(nextSelection.anchor)
+          : { ...nextSelection.anchor, root: anchorRoot },
+      focus:
+        focusRoot === MAIN_ROOT_KEY
+          ? stripLocationRoots(nextSelection.focus)
+          : { ...nextSelection.focus, root: focusRoot },
+    };
+  }
 
   if (
     SelectionApi.isText(selection) &&

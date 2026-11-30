@@ -280,16 +280,12 @@ export const SelectionApi = Object.freeze({
       value.kind === 'text' &&
       isStrictPoint(value.anchor) &&
       isStrictPoint(value.focus) &&
-      (value.anchor.root === undefined ||
-        value.focus.root === undefined ||
-        value.anchor.root === value.focus.root) &&
+      value.anchor.root === value.focus.root &&
       (value.affinity === undefined ||
         value.affinity === 'backward' ||
         value.affinity === 'forward') &&
       (value.marks === undefined || isMarks(value.marks)) &&
-      (value.marks === undefined ||
-        (value.anchor.offset === value.focus.offset &&
-          PathApi.equals(value.anchor.path, value.focus.path)))
+      (value.marks === undefined || PointApi.equals(value.anchor, value.focus))
     );
   },
   nodes(
@@ -358,11 +354,11 @@ export const SelectionApi = Object.freeze({
 
     if (anchorRoot !== undefined) assertNamedDocumentRootKey(anchorRoot);
     if (focusRoot !== undefined) assertNamedDocumentRootKey(focusRoot);
-    if (anchorRoot && focusRoot && anchorRoot !== focusRoot) {
+    if (anchorRoot !== focusRoot) {
       throw new Error('Cannot target multiple editor roots in one range.');
     }
 
-    return anchorRoot ?? focusRoot;
+    return anchorRoot;
   },
   text(
     range: Range,
@@ -382,7 +378,7 @@ export const SelectionApi = Object.freeze({
     const anchorRoot = parsedAnchor.root;
     const focusRoot = parsedFocus.root;
 
-    if (anchorRoot && focusRoot && anchorRoot !== focusRoot) {
+    if (anchorRoot !== focusRoot) {
       throw new Error('Cannot target multiple editor roots in one range.');
     }
     if (!isRecord(options) || !hasOnlyKeys(options, ['affinity', 'marks'])) {

@@ -13,6 +13,7 @@ import {
   ElementApi,
   PathApi,
   SelectionApi,
+  setShownSelectionAsView,
   type Descendant,
   type Element,
   type NodeSelection,
@@ -1177,11 +1178,13 @@ export function NodeSelectionDrag({
       } else if (!gesture && areaPress?.down.pointerId === event.pointerId) {
         areaPress = undefined;
       }
+      const [composedOrigin] = event.composedPath();
+      const origin = composedOrigin ?? event.target;
       if (
         gesture?.pointerId !== event.pointerId ||
         // Taking capture from the pressed element makes that element lose it.
         (event.type === 'lostpointercapture' &&
-          event.target !== editable &&
+          origin !== editable &&
           editable.hasPointerCapture?.(event.pointerId))
       ) {
         return;
@@ -1254,8 +1257,10 @@ export function NodeSelectionDrag({
         }
         areaPress = undefined;
       }
+      const [composedOrigin] = event.composedPath();
+      const origin = composedOrigin ?? event.target;
       if (
-        event.target !== editable ||
+        origin !== editable ||
         event.altKey ||
         event.ctrlKey ||
         event.metaKey ||
@@ -1323,10 +1328,18 @@ export function NodeSelectionDrag({
       for (let index = from; index <= to; index++) {
         if (isCandidate(children[index])) selected.push([...parent, index]);
       }
-      editor.update.selection.setNodes(selected, {
-        anchor: event.shiftKey ? selection.anchorPath : target,
-        focus: target,
-      });
+      const [firstSelected, ...restSelected] = selected;
+      if (firstSelected) {
+        setShownSelectionAsView(
+          editor,
+          SelectionApi.nodes([firstSelected, ...restSelected], {
+            anchorPath: event.shiftKey ? selection.anchorPath : target,
+            focusPath: target,
+            mode: 'block',
+            ...(selection.root === undefined ? {} : { root: selection.root }),
+          })
+        );
+      }
       editor.api.dom.scrollIntoView(target);
     };
     const unsubscribe = editor.subscribeCommit((commit) => {

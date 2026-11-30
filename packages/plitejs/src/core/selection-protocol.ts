@@ -103,13 +103,14 @@ const assertBuiltInSelection: (
       if (anchorRoot === MAIN_ROOT_KEY || focusRoot === MAIN_ROOT_KEY) {
         throw new Error('Omit root to target the primary document.');
       }
-      if (
-        typeof anchorRoot === 'string' &&
-        typeof focusRoot === 'string' &&
-        isDocumentRootKey(anchorRoot) &&
-        isDocumentRootKey(focusRoot) &&
-        anchorRoot !== focusRoot
-      ) {
+      const validAnchorRoot =
+        anchorRoot === undefined ||
+        (typeof anchorRoot === 'string' && isDocumentRootKey(anchorRoot));
+      const validFocusRoot =
+        focusRoot === undefined ||
+        (typeof focusRoot === 'string' && isDocumentRootKey(focusRoot));
+
+      if (validAnchorRoot && validFocusRoot && anchorRoot !== focusRoot) {
         throw new Error('Cannot target multiple editor roots in one range.');
       }
       throw new Error('Invalid text editor selection.');

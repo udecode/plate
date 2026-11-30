@@ -193,9 +193,7 @@ export const RangeApi: Readonly<RangeInterface> = Object.freeze({
       isObject(value) &&
       PointApi.isPoint(value.anchor) &&
       PointApi.isPoint(value.focus) &&
-      (value.anchor.root === undefined ||
-        value.focus.root === undefined ||
-        value.anchor.root === value.focus.root)
+      (value.anchor.root ?? 'main') === (value.focus.root ?? 'main')
     );
   },
 

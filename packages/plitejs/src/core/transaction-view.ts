@@ -2706,33 +2706,39 @@ export const getUpdateView = <
             EditorTransactionSelectionApi['setNodes']
           >
         ) => {
-          runSelectionWrite(() => {
-            if (targets.length === 0) {
+          assertActive();
+
+          if (targets.length === 0) {
+            runSelectionWrite(() => {
               deselect(editor);
-              return;
-            }
+            });
+            return;
+          }
 
-            const fallbackRoot =
-              getCurrentChildrenRoot(editor) ??
-              getActiveMutationRoot(editor) ??
-              MAIN_ROOT_KEY;
-            const directionalTargets = options?.anchor
-              ? [options.anchor, options.focus]
-              : [];
-            const targetRoots = [...targets, ...directionalTargets].map(
-              (target) =>
-                PathApi.isPath(target)
-                  ? fallbackRoot
-                  : getSelectionNodeTargetRoot(editor, target)
+          const fallbackRoot =
+            getActiveMutationRoot(editor) ??
+            (getCurrentSelection(editor)
+              ? getCurrentSelectionRoot(editor)
+              : undefined) ??
+            MAIN_ROOT_KEY;
+          const directionalTargets = options?.anchor
+            ? [options.anchor, options.focus]
+            : [];
+          const targetRoots = [...targets, ...directionalTargets].map(
+            (target) =>
+              PathApi.isPath(target)
+                ? fallbackRoot
+                : getSelectionNodeTargetRoot(editor, target)
+          );
+          const root = targetRoots[0];
+
+          if (!root || targetRoots.some((candidate) => candidate !== root)) {
+            throw new Error(
+              'Node selection targets must be live nodes in one editor root.'
             );
-            const root = targetRoots[0];
+          }
 
-            if (!root || targetRoots.some((candidate) => candidate !== root)) {
-              throw new Error(
-                'Node selection targets must be live nodes in one editor root.'
-              );
-            }
-
+          placeSelection(editor, () => {
             runWithMutationRoot(editor, root, () => {
               const resolveSelectedPath = (
                 target: (typeof targets)[number]

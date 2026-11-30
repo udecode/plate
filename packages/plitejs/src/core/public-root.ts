@@ -1,6 +1,6 @@
 import type { NamedRootKey, RootKey } from '../interfaces/editor';
 import type { Location, Span } from '../interfaces/location';
-import { RangeApi } from '../interfaces/range';
+import { type Range, RangeApi } from '../interfaces/range';
 import { SelectionApi } from '../interfaces/selection';
 import {
   getCommonLocationRoot,
@@ -58,6 +58,25 @@ export const usesImplicitSelectionLocation = (
 export const getPublicExplicitRangeRoot = (
   value: unknown
 ): string | undefined => {
+  if (
+    typeof value === 'object' &&
+    value !== null &&
+    !Array.isArray(value) &&
+    'anchor' in value &&
+    'focus' in value
+  ) {
+    const candidate = value as Range;
+
+    assertPublicLocationRoot(candidate);
+
+    if (
+      (candidate.anchor?.root ?? MAIN_ROOT_KEY) !==
+      (candidate.focus?.root ?? MAIN_ROOT_KEY)
+    ) {
+      throw new Error('Cannot target multiple editor roots in one range.');
+    }
+  }
+
   if (!RangeApi.isRange(value)) {
     return undefined;
   }
