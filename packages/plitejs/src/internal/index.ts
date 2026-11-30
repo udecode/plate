@@ -353,6 +353,7 @@ export {
 } from './root-location';
 export { readDocumentRange } from './document-range';
 export { vetoesWrite } from '../core/node-write-veto';
+export { buildDefaultChild } from '../editor/insert-default-child';
 export {
   normalizeSelectorDependencies,
   selectorDependenciesSubscriptionKey,

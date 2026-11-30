@@ -181,7 +181,7 @@ const selectionMarkdown = serializeAISelectionMarkdown(editor, {
 ## 行为说明
 
 - **选区、复制与剪切：** 用户可以在锁定区块内选择、搜索和复制（`Mod+C`）文本。粘贴出的副本会丢弃 `locked`，因此在目标位置可编辑。原生剪切（`Mod+X`）和手柄剪切会在写入剪贴板或移除区块前拒绝执行。
-- **区块边缘按 Enter：** 在锁定区块中间按 `Enter` 会被拒绝；在锁定区块的最开头或最末尾按 `Enter` 会在其前后插入新的未锁定段落。
+- **区块边缘按 Enter：** 在锁定区块中间按 `Enter` 会被拒绝；在锁定区块的最开头或最末尾按 `Enter` 会在其前后插入父容器默认的未锁定兄弟区块（在文档根层级为段落）。
 - **撤销历史与建议模式：** 单独的 `.lock()`、`.unlock()` 和 `.toggle()` 不会进入撤销栈，并在建议模式下直接生效而不生成格式建议。如果本地撤销或重做步骤会修改当前锁定的区块，该回放会被拦截且保留撤销栈。
 - **HTML、Markdown 与 DOCX：** 编程式 `editor.api.html.serialize()` 与 `editor.api.html.parse()` 会往返保留 `data-editor-html-locked="true"`，剪贴板粘贴会移除 `locked`。Markdown 序列化会输出 `markdown-property-omitted` 警告，`exportDocx` 会输出 `property-dropped` 警告。
 
@@ -241,11 +241,11 @@ const selectionMarkdown = serializeAISelectionMarkdown(editor, {
 
 ### `useIsLocked(at?)`
 
-来自 `platejs/lock/react` 的 React Hook，返回 `at` 或当前选区的生效锁定状态。
+来自 `platejs/lock/react` 的 React Hook，返回 `at` 或当前选区的生效锁定状态；未安装 `LockPlugin` 时返回 `false`。
 
 ### `useIsOwnLocked(at?)`
 
-来自 `platejs/lock/react` 的 React Hook，返回 `at` 或当前选区的自身锁定状态；传入 `NodeKey` 时仅订阅该节点。
+来自 `platejs/lock/react` 的 React Hook，返回 `at` 或当前选区的自身锁定状态；传入 `NodeKey` 时仅订阅该节点；未安装 `LockPlugin` 时返回 `false`。
 
 ### `lockWriteExemption`
 

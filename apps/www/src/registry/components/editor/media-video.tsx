@@ -1,6 +1,7 @@
 'use client';
 
 import { cn } from 'cn';
+import { useIsLocked } from 'platejs/lock/react';
 import { VideoPlugin } from 'platejs/media/react';
 import {
   EditorElement,
@@ -24,7 +25,7 @@ import {
   getMediaEmbedAspectClass,
   resolveMediaEmbed,
 } from './media-embed-static';
-import { MediaToolbar, useElementLocked } from './media-toolbar';
+import { MediaToolbar } from './media-toolbar';
 import {
   mediaResizeHandleVariants,
   Resizable,
@@ -33,7 +34,7 @@ import {
 
 export function VideoElement(props: EditorElementProps<typeof VideoPlugin>) {
   const path = usePath();
-  const locked = useElementLocked(path);
+  const locked = useIsLocked(path);
   const focused = useEditorFocused();
   const readOnly = useEditorReadOnly();
   const selected = useElementSelected({ mode: 'object' });

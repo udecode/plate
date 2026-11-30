@@ -1,14 +1,13 @@
 'use client';
 
 import { Link, TextIcon, Trash2Icon } from 'lucide-react';
-import { type Path, PLUGINS } from 'platejs';
-import { BaseLockPlugin } from 'platejs/lock';
+import { PLUGINS } from 'platejs';
+import { useIsLocked } from 'platejs/lock/react';
 import { ImagePlugin, type MediaPlugin } from 'platejs/media/react';
 import {
   useEditor,
   useElement,
   useEditorReadOnly,
-  useEditorSelector,
   useFocusedLast,
   usePath,
 } from 'platejs/react';
@@ -177,17 +176,6 @@ function MediaToolbarContent({
   );
 }
 
-export function useElementLocked(path: Path) {
-  return useEditorSelector(
-    (current) => {
-      const lock = current.plugin(BaseLockPlugin);
-
-      return lock.installed && lock.read.isLocked(path);
-    },
-    { dependsOn: ['properties', 'structure'] }
-  );
-}
-
 export function MediaToolbar({
   children,
   disabled = false,
@@ -207,7 +195,7 @@ export function MediaToolbar({
   const isFocusedLast = useFocusedLast();
   const readOnly = useEditorReadOnly();
   const path = usePath();
-  const locked = useElementLocked(path);
+  const locked = useIsLocked(path);
   const open = isFocusedLast && !readOnly && selected && !disabled && !locked;
 
   return (

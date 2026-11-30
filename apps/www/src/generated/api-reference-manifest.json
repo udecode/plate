@@ -6417,12 +6417,12 @@
         },
         "platejs:NodeWriteVeto": {
           "aliases": [],
-          "documentation": "Return true to refuse the whole update that makes the write. Remote imports\nand history replays never consult it.",
+          "documentation": "Return true to refuse the whole update that makes the write. Remote imports\nand history replays never consult it. Receives the live draft or read state\nbeing evaluated so ancestor and cross-root checks match `input.path`.",
           "entrypoint": "platejs",
           "kind": "type",
           "name": "NodeWriteVeto",
           "runtime": false,
-          "signature": "type NodeWriteVeto = (input: NodeWriteVetoInput) => boolean;",
+          "signature": "type NodeWriteVeto = (input: NodeWriteVetoInput, state: EditorCoreStateView) => boolean;",
           "source": null,
           "typeParameters": []
         },
@@ -14914,7 +14914,7 @@
         },
         "platejs/lock/react:useIsLocked": {
           "aliases": [],
-          "documentation": "Subscribe to whether the target block (or current selection) is effectively\nlocked via its own `locked` flag, an ancestor, or a locked parent root.",
+          "documentation": "Subscribe to whether the target block (or current selection) is effectively\nlocked via its own `locked` flag, an ancestor, or a locked parent root.\nReturns `false` without document-commit wakes when `LockPlugin` is not installed.",
           "entrypoint": "platejs/lock/react",
           "kind": "const",
           "name": "useIsLocked",
@@ -14925,7 +14925,7 @@
         },
         "platejs/lock/react:useIsOwnLocked": {
           "aliases": [],
-          "documentation": "Subscribe to whether the target block (or current selection) directly owns\n`locked: true`, ignoring ancestor locks. Scopes updates to `nodeKey` when a\n`NodeKey` is passed to avoid per-block selector fan-out.",
+          "documentation": "Subscribe to whether the target block (or current selection) directly owns\n`locked: true`, ignoring ancestor locks. Scopes updates to `nodeKey` when a\n`NodeKey` is passed to avoid per-block selector fan-out. Returns `false`\nwithout document-commit wakes when `LockPlugin` is not installed.",
           "entrypoint": "platejs/lock/react",
           "kind": "const",
           "name": "useIsOwnLocked",
@@ -23666,12 +23666,12 @@
         },
         "platejs/react:NodeWriteVeto": {
           "aliases": [],
-          "documentation": "Return true to refuse the whole update that makes the write. Remote imports\nand history replays never consult it.",
+          "documentation": "Return true to refuse the whole update that makes the write. Remote imports\nand history replays never consult it. Receives the live draft or read state\nbeing evaluated so ancestor and cross-root checks match `input.path`.",
           "entrypoint": "platejs/react",
           "kind": "type",
           "name": "NodeWriteVeto",
           "runtime": false,
-          "signature": "type NodeWriteVeto = (input: NodeWriteVetoInput) => boolean;",
+          "signature": "type NodeWriteVeto = (input: NodeWriteVetoInput, state: EditorCoreStateView) => boolean;",
           "source": null,
           "typeParameters": []
         },

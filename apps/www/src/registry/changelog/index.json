@@ -198,6 +198,30 @@
       "diagnostics": []
     },
     {
+      "id": "2026-11-30-lock-dnd-media-hooks",
+      "href": "/registry/changelog/2026-11-30-lock-dnd-media-hooks.json",
+      "status": "draft",
+      "kind": "fix",
+      "summary": "Use useIsLocked in media components and fix locked drag-handle menu actions",
+      "change": {
+        "type": "source",
+        "date": "2026-11-30",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": [
+        "dnd",
+        "media-toolbar",
+        "media-image",
+        "media-video",
+        "media-embed"
+      ],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-11-30-media-embeds-url-dialog-alt-text",
       "href": "/registry/changelog/2026-11-30-media-embeds-url-dialog-alt-text.json",
       "status": "draft",

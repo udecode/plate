@@ -45,6 +45,7 @@ import {
   hasCommandTargetRuntime,
   type ImplicitTargetResolution,
   isBuildingTransactionSpec,
+  isEditorDryRun,
   isInTransaction,
   isTransactionSpec,
   isTransactionSpecContinuation,
@@ -52,7 +53,11 @@ import {
   withEditorTargetRuntime,
   withTransactionSpecDraftRead,
 } from './public-state';
-import { EditorReadOnlyError } from './refusal';
+import {
+  EditorReadOnlyError,
+  EditorRefusalError,
+  publishEditorRefusal,
+} from './refusal';
 import { withViewPlacement } from './view-carets';
 
 export { defineCommand } from './command-definition';
@@ -583,6 +588,21 @@ const runPlacedCommandChain = <Input, TEditor extends BaseEditor<any, any>>(
       }
 
       return editor.update({ tags: 'semantic-command' }, run);
+    }
+
+    if (!isInTransaction(owner)) {
+      try {
+        return run();
+      } catch (error) {
+        if (error instanceof EditorRefusalError) {
+          if (!isEditorDryRun(editor)) {
+            publishEditorRefusal(editor, error.refusal);
+          }
+
+          return false;
+        }
+        throw error;
+      }
     }
 
     return run();

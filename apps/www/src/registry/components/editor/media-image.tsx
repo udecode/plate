@@ -1,6 +1,7 @@
 'use client';
 
 import { cn } from 'cn';
+import { useIsLocked } from 'platejs/lock/react';
 import { ImagePlugin } from 'platejs/media/react';
 import {
   EditorElement,
@@ -19,7 +20,7 @@ import {
   PendingRemoteMediaCard,
 } from './inert-remote-media';
 import { MediaPreviewPlugin } from './media-preview-dialog';
-import { MediaToolbar, useElementLocked } from './media-toolbar';
+import { MediaToolbar } from './media-toolbar';
 import {
   mediaResizeHandleVariants,
   Resizable,
@@ -52,7 +53,7 @@ function ImageElementView({
   ...props
 }: EditorElementProps<typeof ImagePlugin> & { previewOpen: boolean }) {
   const path = usePath();
-  const locked = useElementLocked(path);
+  const locked = useIsLocked(path);
   const focused = useEditorFocused();
   const selected = useElementSelected({ mode: 'object' });
   const textAlign = getMediaTextAlign(props.element);

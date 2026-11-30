@@ -181,7 +181,7 @@ const selectionMarkdown = serializeAISelectionMarkdown(editor, {
 ## Behavior
 
 - **Selection, copy, and Cut.** Users can select, search, and copy (`Mod+C`) text inside locked blocks. Pasted copies drop `locked` so copied clauses become editable at the destination. Native Cut (`Mod+X`) and drag-handle Cut refuse before modifying the clipboard or removing blocks.
-- **Enter at block edges.** Pressing `Enter` inside a locked block is refused. Pressing `Enter` at the exact start or end of a locked block inserts a new unlocked paragraph before or after it.
+- **Enter at block edges.** Pressing `Enter` inside a locked block is refused. Pressing `Enter` at the exact start or end of a locked block inserts a new unlocked sibling using the parent's default block (a paragraph at the document root).
 - **History and Suggesting mode.** Standalone `.lock()`, `.unlock()`, and `.toggle()` updates skip undo history and commit directly in Suggesting mode without creating a formatting suggestion. Local undo or redo steps that would edit a currently locked block are refused without dropping the undo stack.
 - **HTML, Markdown, and DOCX.** Programmatic `editor.api.html.serialize()` and `editor.api.html.parse()` round-trip `data-editor-html-locked="true"`. Clipboard paste drops `locked`. Markdown serialization reports a `markdown-property-omitted` warning, and `exportDocx` reports a `property-dropped` warning for locked blocks.
 
@@ -241,11 +241,11 @@ Return `true` only when the targeted block itself owns `locked: true`.
 
 ### `useIsLocked(at?)`
 
-React hook from `platejs/lock/react` returning the effective lock state for `at` or the current selection.
+React hook from `platejs/lock/react` returning the effective lock state for `at` or the current selection. Returns `false` when `LockPlugin` is not installed.
 
 ### `useIsOwnLocked(at?)`
 
-React hook from `platejs/lock/react` returning the own-lock state for `at` or the current selection. Passing a `NodeKey` subscribes only to that node.
+React hook from `platejs/lock/react` returning the own-lock state for `at` or the current selection. Passing a `NodeKey` subscribes only to that node. Returns `false` when `LockPlugin` is not installed.
 
 ### `lockWriteExemption`
 

@@ -249,6 +249,7 @@ export type {
 } from 'plitejs/internal';
 export type { AuthoredProjectionDiagnostic } from 'plitejs';
 export {
+  buildDefaultChild,
   canPlaceBlocksAtPath,
   landNodePropertiesAt,
   vetoesWrite,

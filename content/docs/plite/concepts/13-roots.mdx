@@ -351,7 +351,7 @@ const keepPanels = definePlugin("keepPanels", {
 });
 ```
 
-The veto receives `{ kind, node, path, root }`. `kind` is `"retype"`,
+The veto receives `{ kind, node, path, root }` and the live `state` (`EditorCoreStateView`) matching `path`. `kind` is `"retype"`,
 `"wrap"`, or `"unwrap"`, and a `"retype"` input also carries the new `type`.
 `tx.nodes.set`, `tx.blocks.set`, `tx.blocks.reset` and `tx.blocks.toggle`
 retype. `tx.nodes.wrap` and a wrapping toggle wrap. `tx.nodes.unwrap` unwraps.

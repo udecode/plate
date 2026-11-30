@@ -2,6 +2,7 @@
 
 import { cn } from 'cn';
 import { ExternalLinkIcon } from 'lucide-react';
+import { useIsLocked } from 'platejs/lock/react';
 import { MediaEmbedPlugin } from 'platejs/media/react';
 import {
   EditorElement,
@@ -26,7 +27,7 @@ import {
   parseGenericEmbedUrl,
   resolveMediaEmbed,
 } from './media-embed-static';
-import { MediaToolbar, useElementLocked } from './media-toolbar';
+import { MediaToolbar } from './media-toolbar';
 import {
   mediaResizeHandleVariants,
   Resizable,
@@ -37,7 +38,7 @@ export function MediaEmbedElement(
   props: EditorElementProps<typeof MediaEmbedPlugin>
 ) {
   const path = usePath();
-  const locked = useElementLocked(path);
+  const locked = useIsLocked(path);
   const focused = useEditorFocused();
   const readOnly = useEditorReadOnly();
   const selected = useElementSelected({ mode: 'object' });

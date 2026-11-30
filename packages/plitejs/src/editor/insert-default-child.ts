@@ -5,12 +5,14 @@ import { toPublicRoot } from '../core/public-root';
 import {
   continueTransactionSpecOrDiscardPrefix,
   getActiveUpdateRoot,
+  withEditorRootChildren,
   withTransactionSpecDraftRead,
 } from '../core/public-state';
 import type {
   AnyEditor,
   Editor,
   EditorStateView,
+  RootKey,
   TransactionSpec,
 } from '../interfaces/editor';
 import { parent as editorParent } from '../interfaces/editor';
@@ -36,15 +38,20 @@ export const lastChildChain = (landing: Element) => {
 const endsInText = (block: Element) =>
   NodeApi.isText(lastChildChain(block).at(-1)?.children.at(-1));
 
-export const buildDefaultChild = (editor: AnyEditor, at: Path) => {
+export const buildDefaultChild = (
+  editor: AnyEditor,
+  at: Path,
+  root: RootKey = getActiveUpdateRoot(editor) ?? 'main'
+) => {
   const schema = getEditorSchema(editor);
-  const root = getActiveUpdateRoot(editor) ?? 'main';
 
   if (hasReadOnlyAncestorOrOwner(editor, PathApi.parent(at), root)) {
     return null;
   }
 
-  const [parent] = editorParent(editor, at);
+  const [parent] = withEditorRootChildren(editor, root, () =>
+    editorParent(editor, at)
+  );
 
   if (NodeApi.isElement(parent) && !schema.element(parent.type)?.content) {
     return null;

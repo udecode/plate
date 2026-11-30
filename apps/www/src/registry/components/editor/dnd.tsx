@@ -427,9 +427,16 @@ function Draggable(props: RenderNodeWrapperProps) {
 
         if (!path) return false;
 
-        return path.length > 1
-          ? lock.read.isLocked(path.slice(0, -1))
-          : lock.read.isLocked(key) && !lock.read.isOwnLocked(key);
+        if (path.length > 1) {
+          const parentEntry = editor.read.nodes.parent(key);
+          const parentKey = parentEntry ? editor.key(parentEntry[0]) : null;
+
+          return parentKey
+            ? lock.read.isLocked(parentKey)
+            : lock.read.isLocked(path.slice(0, -1));
+        }
+
+        return lock.read.isLocked([]);
       });
 
     setMenu({
@@ -437,12 +444,13 @@ function Draggable(props: RenderNodeWrapperProps) {
       canDuplicate: !parentLocked,
       canMoveDown: admits('next'),
       canMoveUp: admits('previous'),
-      lockState: !lock.installed
-        ? 'none'
-        : keys.every((key) => lock.read.isOwnLocked(key))
-          ? 'own'
+      lockState:
+        !lock.installed || keys.length === 0
+          ? 'none'
           : keys.every((key) => lock.read.isLocked(key))
-            ? 'inherited'
+            ? keys.some((key) => lock.read.isOwnLocked(key))
+              ? 'own'
+              : 'inherited'
             : 'none',
       locked,
       rtl: getComputedStyle(event.currentTarget).direction === 'rtl',
