@@ -1,6 +1,5 @@
 #!/usr/bin/env node
 
-import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
@@ -12,6 +11,7 @@ import {
   publicFeatureReactEntrypoints,
   publicReactOnlyEntrypoints,
 } from '../entrypoints/entrypoint-dag.mjs';
+import { trackedFiles } from './private-files.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '../..');
 const write = process.argv.includes('--write');
@@ -240,36 +240,18 @@ const rewriteModuleDeclaration = (node, source) => {
   return statements.join('\n');
 };
 
-const listResult = spawnSync(
-  'rg',
-  [
-    '--files',
-    // A type filter keeps .gitignore in force, where an including glob would
-    // override it and list generated files such as next-env.d.ts.
-    '--type-add',
-    'scanned:*.{cjs,cts,js,jsx,mjs,mts,ts,tsx,md,mdx}',
-    '-t',
-    'scanned',
-    '-g',
-    '!apps/www/public/r/**',
-    '-g',
-    '!templates/**',
-    'apps',
-    'content',
-    'packages',
-    'tooling',
-  ],
-  { cwd: repoRoot, encoding: 'utf-8' }
-);
-if (listResult.status !== 0 && listResult.status !== 1) {
-  throw new Error(listResult.stderr);
-}
+// List via git so ignored build artifacts such as apps/www/next-env.d.ts are
+// never read (ripgrep's multi-root parallel walk misses anchored .gitignore
+// entries), matching the exact tracked set step-reads covers.
+const files = trackedFiles(repoRoot, {
+  pathspecs: ['apps', 'content', 'packages', 'tooling'],
+  untracked: true,
+});
 
 const changed = [];
-for (const relativeFilename of listResult.stdout
-  .trim()
-  .split('\n')
-  .filter(Boolean)) {
+for (const relativeFilename of files) {
+  if (relativeFilename.startsWith('apps/www/public/r/')) continue;
+
   const filename = path.join(repoRoot, relativeFilename);
   const extension = path.extname(filename);
   if (
@@ -278,6 +260,7 @@ for (const relativeFilename of listResult.stdout
   ) {
     continue;
   }
+  if (!fs.statSync(filename, { throwIfNoEntry: false })?.isFile()) continue;
 
   const source = fs.readFileSync(filename, 'utf-8');
   if (!source.includes("from 'platejs") && !source.includes('from "platejs')) {
