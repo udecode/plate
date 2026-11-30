@@ -10,7 +10,7 @@ docs:
     title: Comment Toolbar Button
 ---
 
-<ComponentPreview name="comment-demo" height="420px" />
+<ComponentPreview name="comment-demo" height="420px" caption="Click a highlighted phrase to open its thread, or select text and press Mod+Shift+M to add a comment." />
 
 Click a highlight to open its conversation. Select text and use the Comment button or `Mod+Shift+M` to start a thread. You are Alice: reply to an existing conversation, or create your own thread to try editing, deleting, and resolving comments. Press Escape to cancel a new comment.
 
@@ -116,7 +116,7 @@ export function CommentsEditor({ value, anchors, threads, users, userId }: {
 
 Click "overlapping" to open both conversations. Edit the highlighted text, then undo and redo. Use **All comments** to find published conversations after their quoted text disappears.
 
-<ComponentPreview name="comment-overlap-demo" height="360px" />
+<ComponentPreview name="comment-overlap-demo" height="360px" caption="Edit text inside and around overlapping comment ranges to see anchors expand, contract, and survive undo." />
 
 Inserting text inside a range expands it; deleting text contracts it. Text inserted at either boundary stays outside. An intentional atomic replacement carries the target to its replacement text. Deleting the target and typing later is a separate edit, so the later text does not inherit the comment. Content that lands between a deleted range's ends can still join it, such as text typed into a paragraph the range emptied or a block moved into that spot. When no range can be shown, `attachment(id)` reports `unavailable`; **All comments** keeps the thread and its original excerpt reachable without a stale block badge. Undo and redo in the live session restore mapped coverage, including backward direction and overlaps.
 
@@ -128,7 +128,7 @@ Save a snapshot, change the document or add a comment, then reload. The fresh ed
 
 Choose **Preview saved version with current comments** to open the saved document with current conversations and that revision's targets. Threads created after the snapshot remain in the panel with unavailable targets.
 
-<ComponentPreview name="comment-persistence-demo" height="700px" />
+<ComponentPreview name="comment-persistence-demo" height="700px" caption="Create or reply to a comment to test async mutation handling, optimistic state, and reload persistence." />
 
 Await the Comments mutation in `CommentComposer`'s `onSubmit` and treat only `status: 'applied'` as success. Preserve the rich-text input on rejection, abort, or an error, and block duplicate submissions while waiting. Configure persistence and authorization through `initialState.mutate`.
 
@@ -136,7 +136,7 @@ Await the Comments mutation in `CommentComposer`'s `onSubmit` and treat only `st
 
 Open **All comments** or select text and click **Comment** in a read-only view to read, navigate, create threads, and reply. Document read-only prevents text edits and keeps comment creation out of document undo history. Conversation actions still record the editor's `userId`, and `mutate` still authorizes them. The static snapshot paints the same initial anchors without thread controls.
 
-<ComponentPreview name="comment-review-demo" height="720px" />
+<ComponentPreview name="comment-review-demo" height="720px" caption="Inspect and reply to comments in a read-only document without modifying the underlying text." />
 
 Set `readOnly` on both `EditorRoot` and `Editor` to prevent document edits. Comment permissions remain an application decision; this example permits new comments and replies.
 

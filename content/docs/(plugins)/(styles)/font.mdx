@@ -8,7 +8,7 @@ docs:
     title: Font Size Toolbar Button
 ---
 
-<ComponentPreview name="font-demo" />
+<ComponentPreview name="font-demo" caption="Select text and change font family, size, text color, or background color from the toolbar." />
 
 <PackageInfo>
 
@@ -149,46 +149,38 @@ Each font plugin exposes `update.set(value)`, `update.toggle(value)`, `update.cl
 
 Set the font background color mark on the selected text.
 
-<API name="editor.update.backgroundColor.set">
-  <APIParameters>
-    <APIItem name="value" type="string">
-      The background color value to set (e.g., `'#ff0000'`, `'red'`).
-    </APIItem>
-  </APIParameters>
-</API>
+**Parameters**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `value` | `string` | The background color value to set (e.g., `'#ff0000'`, `'red'`). |
 
 ### `editor.update.color.set`
 
 Set the font color mark on the selected text.
 
-<API name="editor.update.color.set">
-  <APIParameters>
-    <APIItem name="value" type="string">
-      The color value to set (e.g., `'#0000ff'`, `'blue'`).
-    </APIItem>
-  </APIParameters>
-</API>
+**Parameters**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `value` | `string` | The color value to set (e.g., `'#0000ff'`, `'blue'`). |
 
 ### `editor.update.fontFamily.set`
 
 Set the font family mark on the selected text.
 
-<API name="editor.update.fontFamily.set">
-  <APIParameters>
-    <APIItem name="value" type="string">
-      The font family value to set (e.g., `'Arial'`, `'Times New Roman'`).
-    </APIItem>
-  </APIParameters>
-</API>
+**Parameters**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `value` | `string` | The font family value to set (e.g., `'Arial'`, `'Times New Roman'`). |
 
 ### `editor.update.fontSize.set`
 
 Set the font size mark on the selected text.
 
-<API name="editor.update.fontSize.set">
-  <APIParameters>
-    <APIItem name="value" type="string">
-      The font size value to set (e.g., `'16px'`, `'1.2em'`).
-    </APIItem>
-  </APIParameters>
-</API>
+**Parameters**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `value` | `string` | The font size value to set (e.g., `'16px'`, `'1.2em'`). |

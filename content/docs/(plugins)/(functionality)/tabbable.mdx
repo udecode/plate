@@ -3,7 +3,7 @@ title: Tabbable
 description: Manage Tab key focus navigation across void elements and editor controls.
 ---
 
-<ComponentPreview name="tabbable-demo" />
+<ComponentPreview name="tabbable-demo" caption="Press Tab and Shift+Tab to move focus cleanly through interactive void elements and editor text." />
 
 <PackageInfo>
 
@@ -167,26 +167,24 @@ insertTabbableEntries: ({ editor }) => {
 
 Plugin for managing tab order between tabbable elements.
 
-<API name="TabbablePlugin">
-<APIOptions>
-  <APIItem name="query" type="(context: TabbableEventContext) => boolean" optional>
-    Decide whether Tabbable handles an unhandled Tab key pressed in editor text. A Tab pressed on an admitted stop (an inserted entry or an in-editor tabbable accepted by `isTabbable`) skips `query` and follows the tab order.
-    - **Default:** `() => true`
-  </APIItem>
-  <APIItem name="globalEventListener" type="boolean" optional>
-    Listen on the editor's `ownerDocument` for unhandled Tab keys pressed on external entries returned by `insertTabbableEntries`.
-    - **Default:** `false`
-  </APIItem>
-  <APIItem name="insertTabbableEntries" type="(context: TabbableEventContext) => Array<{ domNode: FocusableElement; path: Path }>" optional>
-    Add additional tabbable stops outside the editor.
-    - **Default:** `() => []`
-  </APIItem>
-  <APIItem name="isTabbable" type="(context: TabbableEventContext & { entry: TabbableEntry }) => boolean" optional>
-    Determine if element should be tabbable.
-    - **Default:** `({ editor, entry }) => editor.read.schema.isVoid(entry.node)`
-  </APIItem>
-</APIOptions>
-</API>
+**Options**
+
+- `query` (`(context: TabbableEventContext) => boolean` *(optional)*):
+
+  Decide whether Tabbable handles an unhandled Tab key pressed in editor text. A Tab pressed on an admitted stop (an inserted entry or an in-editor tabbable accepted by `isTabbable`) skips `query` and follows the tab order.
+  - **Default:** `() => true`
+- `globalEventListener` (`boolean` *(optional)*):
+
+  Listen on the editor's `ownerDocument` for unhandled Tab keys pressed on external entries returned by `insertTabbableEntries`.
+  - **Default:** `false`
+- `insertTabbableEntries` (`(context: TabbableEventContext) => Array<{ domNode: FocusableElement; path: Path }>` *(optional)*):
+
+  Add additional tabbable stops outside the editor.
+  - **Default:** `() => []`
+- `isTabbable` (`(context: TabbableEventContext & { entry: TabbableEntry }) => boolean` *(optional)*):
+
+  Determine if element should be tabbable.
+  - **Default:** `({ editor, entry }) => editor.read.schema.isVoid(entry.node)`
 
 ## Types
 
@@ -194,31 +192,21 @@ Plugin for managing tab order between tabbable elements.
 
 The context every callback receives.
 
-<API name="TabbableEventContext">
-<APIAttributes>
-  <APIItem name="editor" type="Editor">
-    Editor of the view Tabbable runs in. It holds that view's caret.
-  </APIItem>
-  <APIItem name="event" type="KeyboardEvent">
-    The Tab keydown event.
-  </APIItem>
-</APIAttributes>
-</API>
+**Attributes**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `editor` | `Editor` | Editor of the view Tabbable runs in. It holds that view's caret. |
+| `event` | `KeyboardEvent` | The Tab keydown event. |
 
 ### TabbableEntry
 
 Defines the properties of a tabbable entry.
 
-<API name="TabbableEntry">
-<APIAttributes>
-  <APIItem name="domNode" type="FocusableElement">
-    Focusable HTML or SVG element representing the tabbable entry.
-  </APIItem>
-  <APIItem name="node" type="Node">
-    Corresponding Plate node.
-  </APIItem>
-  <APIItem name="path" type="Path">
-    Path to Plate node in document.
-  </APIItem>
-</APIAttributes>
-</API>
+**Attributes**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `domNode` | `FocusableElement` | Focusable HTML or SVG element representing the tabbable entry. |
+| `node` | `Node` | Corresponding Plate node. |
+| `path` | `Path` | Path to Plate node in document. |

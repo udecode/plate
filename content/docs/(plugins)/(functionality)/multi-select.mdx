@@ -5,7 +5,7 @@ docs:
   - route: /docs/components/select-editor
 ---
 
-<ComponentPreview name="select-editor-demo" />
+<ComponentPreview name="select-editor-demo" caption="Click or drag across multiple blocks to select, copy, or delete several blocks at once." />
 
 `SelectEditor` is a one-line editor whose value is a list of chips. Each picked label is an inline chip, so the caret moves between chips, Backspace or each chip's remove button deletes one, `Cmd/Ctrl+Z` undoes chip changes, and chips copy, paste and drag like text. The menu filters `items` by the typed search.
 
@@ -73,38 +73,22 @@ Edit `SelectTagPlugin` in the copied `select-editor.tsx` to change these rules, 
 
 Takes the editable's props, such as `placeholder`, `readOnly`, `onBlur` and `aria-*`, except the combobox attributes the field sets itself.
 
-<API name="SelectEditor">
-<APIProps>
-  <APIItem name="items" type="readonly SelectItem[]" optional>
-    The labels the menu offers.
-  </APIItem>
-  <APIItem name="value" type="readonly SelectItem[]" optional>
-    The chips of a controlled field.
-  </APIItem>
-  <APIItem name="defaultValue" type="readonly SelectItem[]" optional>
-    The starting chips of an uncontrolled field.
-  </APIItem>
-  <APIItem name="creatable" type="boolean" optional>
-    Allow creating new labels from typed search in the menu. Defaults to `false`.
-  </APIItem>
-  <APIItem name="limit" type="number" optional>
-    Maximum catalog options rendered in the menu. Defaults to `100`.
-  </APIItem>
-  <APIItem name="onValueChange" type="(items: SelectItem[]) => void" optional>
-    Called with the chips after each change made in the field.
-  </APIItem>
-</APIProps>
-</API>
+**Props**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `items` | `readonly SelectItem[]` *(optional)* | The labels the menu offers. |
+| `value` | `readonly SelectItem[]` *(optional)* | The chips of a controlled field. |
+| `defaultValue` | `readonly SelectItem[]` *(optional)* | The starting chips of an uncontrolled field. |
+| `creatable` | `boolean` *(optional)* | Allow creating new labels from typed search in the menu. Defaults to `false`. |
+| `limit` | `number` *(optional)* | Maximum catalog options rendered in the menu. Defaults to `100`. |
+| `onValueChange` | `(items: SelectItem[]) => void` *(optional)* | Called with the chips after each change made in the field. |
 
 ### SelectItem
 
-<API name="SelectItem">
-<APIAttributes>
-  <APIItem name="value" type="string">
-    The label.
-  </APIItem>
-  <APIItem name="url" type="string" optional>
-    The link a read-only chip renders when [`getLinkHref`](/docs/link#getlinkhref) accepts it. Stored values must pass [`linkUrlValidation`](/docs/link#linkurlvalidation).
-  </APIItem>
-</APIAttributes>
-</API>
+**Attributes**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `value` | `string` | The label. |
+| `url` | `string` *(optional)* | The link a read-only chip renders when [`getLinkHref`](/docs/link#getlinkhref) accepts it. Stored values must pass [`linkUrlValidation`](/docs/link#linkurlvalidation). |

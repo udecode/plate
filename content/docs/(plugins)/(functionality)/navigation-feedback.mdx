@@ -3,7 +3,7 @@ title: Navigation Feedback
 description: Highlight the destination of a TOC, footnote, search, or custom navigation jump.
 ---
 
-<ComponentPreview name="toc-demo" />
+<ComponentPreview name="toc-demo" caption="Click a heading in the table of contents to scroll smoothly and briefly highlight the destination block." />
 
 <PackageInfo>
 
@@ -140,14 +140,12 @@ Clearing cancels the timer and returns whether this view had an active target.
 
 ### `NavigationFeedbackPlugin`
 
-<API name="NavigationFeedbackPlugin">
-<APIOptions>
-  <APIItem name="initialState.duration" type="number" optional>
-    Default feedback duration in milliseconds.
-    - **Default:** `1600`
-  </APIItem>
-</APIOptions>
-</API>
+**Options**
+
+- `initialState.duration` (`number` *(optional)*):
+
+  Default feedback duration in milliseconds.
+  - **Default:** `1600`
 
 ## API Reference
 
@@ -156,38 +154,25 @@ Clearing cancels the timer and returns whether this view had an active target.
 Flash one live element in the calling mounted view. Replaces that view's
 current target and restarts its timer.
 
-<API name="flashTarget">
-<APIParameters>
-  <APIItem name="options" type="NavigationFlashTargetOptions">
-    <APIList>
-      <APISubListItem parent="options" name="key" type="NodeKey">
-        Element identity from the current editor and content root.
-      </APISubListItem>
-      <APISubListItem parent="options" name="attributes" type="ViewElementAttributes" optional>
-        Safe whole-element presentation for this flash.
-      </APISubListItem>
-      <APISubListItem parent="options" name="duration" type="number" optional>
-        Finite, non-negative duration in milliseconds. Defaults to the configured duration.
-      </APISubListItem>
-    </APIList>
-  </APIItem>
-</APIParameters>
-<APIReturns>
-  <APIItem name="return" type="boolean">
-    Whether the mounted view accepted the target.
-  </APIItem>
-</APIReturns>
-</API>
+**Parameters**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `options` | `NavigationFlashTargetOptions` | Navigation target flash options. |
+
+**Returns**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `return` | `boolean` | Whether the mounted view accepted the target. |
 
 ### `editor.api.navigation.clear`
 
-<API name="clear">
-<APIReturns>
-  <APIItem name="return" type="boolean">
-    Whether this mounted view had an active target to clear.
-  </APIItem>
-</APIReturns>
-</API>
+**Returns**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `return` | `boolean` | Whether this mounted view had an active target to clear. |
 
 ## Related docs
 

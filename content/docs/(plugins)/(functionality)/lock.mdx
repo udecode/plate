@@ -3,7 +3,7 @@ title: Block Lock
 description: Lock chosen blocks against edits, deletion, and drag while keeping text selectable and inline fields fillable.
 ---
 
-<ComponentPreview name="lock-demo" height="560px" />
+<ComponentPreview name="lock-demo" height="560px" caption="Try editing or dragging a locked block to see it refuse writes while keeping text selectable and fields fillable." />
 
 <PackageInfo>
 
@@ -201,31 +201,31 @@ React plugin from `platejs/lock/react` wrapping `BaseLockPlugin` for client edit
 
 Lock the targeted block or current selection.
 
-<APIParameters>
-  <APIItem name="options" type="LockTargetOptions" optional>
-    Target block location or `NodeKey` (`{ at?: Location | NodeKey }`). Defaults to the current selection.
-  </APIItem>
-</APIParameters>
+**Parameters**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `options` | `LockTargetOptions` *(optional)* | Target block location or `NodeKey` (`{ at?: Location \| NodeKey }`). Defaults to the current selection. |
 
 ### `tx.plugin(BaseLockPlugin).unlock(options?)`
 
 Unlock the targeted block or current selection.
 
-<APIParameters>
-  <APIItem name="options" type="LockTargetOptions" optional>
-    Target block location or `NodeKey` (`{ at?: Location | NodeKey }`). Defaults to the current selection.
-  </APIItem>
-</APIParameters>
+**Parameters**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `options` | `LockTargetOptions` *(optional)* | Target block location or `NodeKey` (`{ at?: Location \| NodeKey }`). Defaults to the current selection. |
 
 ### `tx.plugin(BaseLockPlugin).toggle(options?)`
 
 Toggle `locked` on the targeted block or current selection.
 
-<APIParameters>
-  <APIItem name="options" type="LockTargetOptions" optional>
-    Target block location or `NodeKey` (`{ at?: Location | NodeKey }`). Defaults to the current selection.
-  </APIItem>
-</APIParameters>
+**Parameters**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `options` | `LockTargetOptions` *(optional)* | Target block location or `NodeKey` (`{ at?: Location \| NodeKey }`). Defaults to the current selection. |
 
 ### `editor.plugin(BaseLockPlugin).read.isLocked(at?)`
 

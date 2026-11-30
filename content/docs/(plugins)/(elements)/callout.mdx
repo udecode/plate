@@ -8,7 +8,7 @@ docs:
     title: Callout Element
 ---
 
-<ComponentPreview name="callout-demo" />
+<ComponentPreview name="callout-demo" caption="Edit inside the callout block and pick a variant or emoji icon from its header controls." />
 
 <PackageInfo>
 
@@ -148,24 +148,15 @@ Callout element plugin.
 
 Insert a multi-block callout element seeded with one empty paragraph.
 
-<API name="editor.plugin(BaseCalloutPlugin).update.insert">
-<APIParameters>
-<APIItem name="props" type="NodeProps<CalloutElement>" optional>
-  <APIItem name="variant" type="string" optional>
-    Optional callout variant token (for example `'note'`, `'tip'`, `'important'`, `'warning'`, `'caution'`).
-  </APIItem>
-  <APIItem name="icon" type="string" optional>
-    Optional callout icon or emoji. Omitted unless set.
-  </APIItem>
-  <APIItem name="backgroundColor" type="string" optional>
-    Optional background color override.
-  </APIItem>
-</APIItem>
-<APIItem name="options" type="BlockInsertOptions" optional>
-  Standard block insertion options such as `at`, `after`, `before`, and `select`.
-</APIItem>
-</APIParameters>
-</API>
+**Parameters**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `props` | `NodeProps<CalloutElement>` *(optional)* | Optional callout properties. |
+| `props.variant` | `string` *(optional)* | Optional callout variant token (for example `'note'`, `'tip'`, `'important'`, `'warning'`, `'caution'`). |
+| `props.icon` | `string` *(optional)* | Optional callout icon or emoji. Omitted unless set. |
+| `props.backgroundColor` | `string` *(optional)* | Optional background color override. |
+| `options` | `BlockInsertOptions` *(optional)* | Standard block insertion options such as `at`, `after`, `before`, and `select`. |
 
 ### `editor.plugin(BaseCalloutPlugin).update.upsert`
 
@@ -193,16 +184,10 @@ import type { CalloutElement } from 'platejs/callout';
 
 `CalloutElement` is derived from `BaseCalloutPlugin`. Its schema holds block children (`min: 1`) and exposes optional `backgroundColor`, `icon`, and `variant` properties.
 
-<API name="CalloutElement">
-<APIAttributes>
-  <APIItem name="variant" type="string" optional>
-    Optional variant token of the callout.
-  </APIItem>
-  <APIItem name="icon" type="string" optional>
-    Optional icon or emoji to display.
-  </APIItem>
-  <APIItem name="backgroundColor" type="string" optional>
-    Optional background color override.
-  </APIItem>
-</APIAttributes>
-</API>
+**Attributes**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `variant` | `string` *(optional)* | Optional variant token of the callout. |
+| `icon` | `string` *(optional)* | Optional icon or emoji to display. |
+| `backgroundColor` | `string` *(optional)* | Optional background color override. |

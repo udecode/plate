@@ -8,7 +8,7 @@ docs:
     title: Toc Element
 ---
 
-<ComponentPreview name="toc-demo" />
+<ComponentPreview name="toc-demo" caption="Edit headings or click entries in the table of contents to jump smoothly to each section." />
 
 <PackageInfo>
 
@@ -203,18 +203,16 @@ a [read override](#custom-heading-list) changes them.
 
 Scroll options belong to the copied view. The heading list belongs to `TocPlugin`.
 
-<API name="TocElement">
-<APIOptions>
-  <APIItem name="isScroll" type="boolean" optional>
-    Enable scrolling behavior.
-    - **Default:** `true`
-  </APIItem>
-  <APIItem name="topOffset" type="number" optional>
-    Top offset when scrolling to heading.
-    - **Default:** `80`
-  </APIItem>
-</APIOptions>
-</API>
+**Options**
+
+- `isScroll` (`boolean` *(optional)*):
+
+  Enable scrolling behavior.
+  - **Default:** `true`
+- `topOffset` (`number` *(optional)*):
+
+  Top offset when scrolling to heading.
+  - **Default:** `80`
 
 ## API Reference
 
@@ -223,11 +221,7 @@ Scroll options belong to the copied view. The heading list belongs to `TocPlugin
 Lists the document's headings in document order. The copied TOC renders this
 list, and the static TOC and Word export read it through `BaseTocPlugin`.
 
-<API name="editor.plugin(TocPlugin).read.headings">
-<APIReturns type="Heading[]">
-  One entry per heading with text.
-</APIReturns>
-</API>
+
 
 ### `readTocHeadings`
 
@@ -239,38 +233,24 @@ text.
 import { readTocHeadings } from 'platejs/toc';
 ```
 
-<API name="readTocHeadings">
-<APIParameters>
-  <APIItem name="editor" type="Editor">
-    The editor whose heading plugin reads each level, from the same read as
-    `state`.
-  </APIItem>
-  <APIItem name="state" type="EditorStateView">
-    The document to walk, which is the `state` a plugin read receives.
-  </APIItem>
-</APIParameters>
-<APIReturns type="Heading[]">
-  One entry per heading with text, in document order.
-</APIReturns>
-</API>
+**Parameters**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `editor` | `Editor` | The editor whose heading plugin reads each level, from the same read as `state`. |
+| `state` | `EditorStateView` | The document to walk, which is the `state` a plugin read receives. |
 
 ### `Heading`
 
 One table of contents entry.
 
-<API name="Heading">
-<APIAttributes>
-  <APIItem name="key" type="NodeKey">
-    The heading's editor-scoped key. It is never saved with the document.
-  </APIItem>
-  <APIItem name="level" type="HeadingLevel">
-    The heading level, `1` to `6`.
-  </APIItem>
-  <APIItem name="title" type="string">
-    The heading's text.
-  </APIItem>
-</APIAttributes>
-</API>
+**Attributes**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `key` | `NodeKey` | The heading's editor-scoped key. It is never saved with the document. |
+| `level` | `HeadingLevel` | The heading level, `1` to `6`. |
+| `title` | `string` | The heading's text. |
 
 ## Transforms
 
@@ -284,16 +264,12 @@ import { BaseTocPlugin } from 'platejs/toc';
 editor.plugin(BaseTocPlugin).update.insert();
 ```
 
-<API name="editor.plugin(BaseTocPlugin).update.insert">
-<APIParameters>
-  <APIItem name="props" type="NodeProps<ElementOf<typeof BaseTocPlugin>>" optional>
-    Initial table-of-contents element properties.
-  </APIItem>
-  <APIItem name="options" type="NodeInsertNodesOptions" optional>
-    Standard node insertion options such as `at` and `select`.
-  </APIItem>
-</APIParameters>
-</API>
+**Parameters**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `props` | `NodeProps<ElementOf<typeof BaseTocPlugin>>` *(optional)* | Initial table-of-contents element properties. |
+| `options` | `NodeInsertNodesOptions` *(optional)* | Standard node insertion options such as `at` and `select`. |
 
 ## Registry UI
 

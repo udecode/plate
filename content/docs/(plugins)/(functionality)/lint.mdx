@@ -8,7 +8,7 @@ docs:
     title: Lint Demo
 ---
 
-<ComponentPreview name="lint-demo" />
+<ComponentPreview name="lint-demo" caption="Hover or click underlined lint ranges to inspect diagnostics and apply quick fixes." />
 
 <PackageInfo>
 
@@ -305,17 +305,12 @@ inside blocks.
 
 ### `BaseLintPlugin`
 
-<API name="BaseLintPlugin">
-<APIOptions>
-  <APIItem name="initialState.rules" type="readonly LintRule[]" optional>
-    The rules to run. Default: `[]`.
-  </APIItem>
-  <APIItem name="initialState.active" type="boolean" optional>
-    Whether the plugin lints. `clear` sets it to `false` and `run` to `true`.
-    Default: `true`.
-  </APIItem>
-</APIOptions>
-</API>
+**Options**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `initialState.rules` | `readonly LintRule[]` *(optional)* | The rules to run. Default: `[]`. |
+| `initialState.active` | `boolean` *(optional)* | Whether the plugin lints. `clear` sets it to `false` and `run` to `true`. Default: `true`. |
 
 The store also holds `version`, which moves whenever the findings list changes,
 and `error`, the last non-stale rule failure.
@@ -324,41 +319,33 @@ and `error`, the last non-stale rule failure.
 
 ### `api.findings`
 
-<API name="findings">
-<APIReturns>
-  <APIItem name="return" type="readonly LintFinding[]">
-    Findings in document order, the same array until `version` moves. Empty
-    while the plugin is cleared.
-  </APIItem>
-</APIReturns>
-</API>
+**Returns**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `return` | `readonly LintFinding[]` | Findings in document order, the same array until `version` moves. Empty while the plugin is cleared. |
 
 ### `api.at`
 
-<API name="at">
-<APIReturns>
-  <APIItem name="return" type="readonly LintFinding[]">
-    Findings under the selection focus, ordered by severity descending
-    (`error`, `warning`, `info`), read from the focus block alone and
-    reference-stable while unchanged.
-  </APIItem>
-</APIReturns>
-</API>
+**Returns**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `return` | `readonly LintFinding[]` | Findings under the selection focus, ordered by severity descending (`error`, `warning`, `info`), read from the focus block alone and reference-stable while unchanged. |
 
 ### `api.range`
 
-<API name="range">
-<APIParameters>
-  <APIItem name="id" type="string">
-    The finding's id.
-  </APIItem>
-</APIParameters>
-<APIReturns>
-  <APIItem name="return" type="Range | null">
-    The live document range for the finding, or `null` when stale.
-  </APIItem>
-</APIReturns>
-</API>
+**Parameters**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `id` | `string` | The finding's id. |
+
+**Returns**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `return` | `Range \| null` | The live document range for the finding, or `null` when stale. |
 
 ### `api.dismiss`
 
@@ -366,30 +353,27 @@ Dismiss a finding for this editor session without mutating the document.
 Dismissals survive unrelated edits in the same block and reset when the
 dismissed text is edited or on `api.run()` and `api.clear()`.
 
-<API name="dismiss">
-<APIParameters>
-  <APIItem name="id" type="string">
-    The finding's id.
-  </APIItem>
-</APIParameters>
-<APIReturns>
-  <APIItem name="return" type="boolean">
-    Whether the finding was active and dismissed.
-  </APIItem>
-</APIReturns>
-</API>
+**Parameters**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `id` | `string` | The finding's id. |
+
+**Returns**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `return` | `boolean` | Whether the finding was active and dismissed. |
 
 ### `api.run`
 
 Lint the whole document again, clear session dismissals, and repaint.
 
-<API name="run">
-<APIParameters>
-  <APIItem name="rules" type="readonly LintRule[]" optional>
-    Rules that replace the current ones.
-  </APIItem>
-</APIParameters>
-</API>
+**Parameters**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `rules` | `readonly LintRule[]` *(optional)* | Rules that replace the current ones. |
 
 ### `api.clear`
 
@@ -400,89 +384,68 @@ the next `run`.
 
 Replace a finding's text with one of its fixes, as its own undo step.
 
-<API name="fix">
-<APIParameters>
-  <APIItem name="id" type="string">
-    The finding's id.
-  </APIItem>
-  <APIItem name="index" type="number" optional>
-    The fix to apply. Default: `0`.
-  </APIItem>
-</APIParameters>
-<APIReturns>
-  <APIItem name="return" type="boolean">
-    Whether the fix was applied. Returns `false` when the finding or fix is
-    gone, the block changed before the fix ran, or the target range is locked
-    or read-only. Calling through a read-only editor view throws
-    `EditorReadOnlyError`.
-  </APIItem>
-</APIReturns>
-</API>
+**Parameters**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `id` | `string` | The finding's id. |
+| `index` | `number` *(optional)* | The fix to apply. Default: `0`. |
+
+**Returns**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `return` | `boolean` | Whether the fix was applied. Returns `false` when the finding or fix is gone, the block changed before the fix ran, or the target range is locked or read-only. Calling through a read-only editor view throws `EditorReadOnlyError`. |
 
 ### `update.select`
 
-<API name="select">
-<APIParameters>
-  <APIItem name="id" type="string">
-    The finding to select.
-  </APIItem>
-</APIParameters>
-<APIReturns>
-  <APIItem name="return" type="boolean">
-    Whether the finding still exists and was selected.
-  </APIItem>
-</APIReturns>
-</API>
+**Parameters**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `id` | `string` | The finding to select. |
+
+**Returns**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `return` | `boolean` | Whether the finding still exists and was selected. |
 
 ### `update.move`
 
-<API name="move">
-<APIParameters>
-  <APIItem name="delta" type="-1 | 1">
-    Select the previous or next distinct finding span from the selection,
-    wrapping.
-  </APIItem>
-</APIParameters>
-<APIReturns>
-  <APIItem name="return" type="boolean">
-    Whether a finding was selected.
-  </APIItem>
-</APIReturns>
-</API>
+**Parameters**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `delta` | `-1 \| 1` | Select the previous or next distinct finding span from the selection, wrapping. |
+
+**Returns**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `return` | `boolean` | Whether a finding was selected. |
 
 ### `LintFix`
 
-<API name="LintFix">
-<APIAttributes>
-  <APIItem name="text" type="string">
-    The replacement text written when the fix runs.
-  </APIItem>
-  <APIItem name="label" type="string" optional>
-    Optional button label for copied or custom UI.
-  </APIItem>
-</APIAttributes>
-</API>
+**Attributes**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `text` | `string` | The replacement text written when the fix runs. |
+| `label` | `string` *(optional)* | Optional button label for copied or custom UI. |
 
 ### `LintRule`
 
-<API name="LintRule">
-<APIAttributes>
-  <APIItem name="id" type="string">
-    The rule's id, copied to each finding as `ruleId`.
-  </APIItem>
-  <APIItem name="severity" type="'error' | 'info' | 'warning'">
-    The severity of the rule's findings.
-  </APIItem>
-  <APIItem name="check" type="(text: string, context: { block: Element; editor: Editor; signal: AbortSignal }) => Iterable<LintMatch> | PromiseLike<Iterable<LintMatch>>">
-    Checks one block's content text (with `U+FFFC` at each inline void). Each
-    `LintMatch` is `{ start, end, message, fixes? }`, with UTF-16 offsets into
-    `text` and optional `string | LintFix` fixes.
-  </APIItem>
-</APIAttributes>
-</API>
+**Attributes**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `id` | `string` | The rule's id, copied to each finding as `ruleId`. |
+| `severity` | `'error' \| 'info' \| 'warning'` | The severity of the rule's findings. |
+| `check` | `(text: string, context: { block: Element; editor: Editor; signal: AbortSignal }) => Iterable<LintMatch> \| PromiseLike<Iterable<LintMatch>>` | Checks one block's content text (with `U+FFFC` at each inline void). Each `LintMatch` is `{ start, end, message, fixes? }`, with UTF-16 offsets into `text` and optional `string \| LintFix` fixes. |
 
 ## Related docs
 
-- [Find](/docs/components/find)
+- [Find](/docs/find)
 - [Plugin Shortcuts](/docs/plugin-shortcuts)
 - [Authored Changes](/docs/authored-changes)

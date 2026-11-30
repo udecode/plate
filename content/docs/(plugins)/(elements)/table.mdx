@@ -176,7 +176,7 @@ Add [`TableToolbarButton`](/docs/components/table-toolbar-button) to your [Toolb
 
 Set `initialState.allowCellSpanEditing` to `false` to disable both operations. Existing spans can still be displayed and pasted.
 
-<ComponentPreview name="table-nomerge-demo" />
+<ComponentPreview name="table-nomerge-demo" caption="Add or delete rows and columns in a table configured with cell merging disabled." />
 
 ## Editing behavior
 
@@ -227,22 +227,14 @@ A column resize commit contains a nonempty `columns` array of `{ colIndex, width
 
 Configure these values through `initialState`:
 
-<API name="TablePlugin">
-<APIOptions>
-  <APIItem name="allowCellSpanEditing" type="boolean" optional>
-    Allows merge and split commands. Default: `true`.
-  </APIItem>
-  <APIItem name="defaultTableWidth" type="number | null" optional>
-    Supplies the table width used to resolve missing column widths. A non-null value must be positive and finite. Default: `null`.
-  </APIItem>
-  <APIItem name="expandOnPaste" type="boolean" optional>
-    Allows table paste to grow the destination. Does not restrict explicit row or column insertion. Default: `true`.
-  </APIItem>
-  <APIItem name="minColumnWidth" type="number" optional>
-    Positive finite minimum for resize gestures. Default: `48`.
-  </APIItem>
-</APIOptions>
-</API>
+**Options**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `allowCellSpanEditing` | `boolean` *(optional)* | Allows merge and split commands. Default: `true`. |
+| `defaultTableWidth` | `number \| null` *(optional)* | Supplies the table width used to resolve missing column widths. A non-null value must be positive and finite. Default: `null`. |
+| `expandOnPaste` | `boolean` *(optional)* | Allows table paste to grow the destination. Does not restrict explicit row or column insertion. Default: `true`. |
+| `minColumnWidth` | `number` *(optional)* | Positive finite minimum for resize gestures. Default: `48`. |
 
 ### TableRowPlugin
 

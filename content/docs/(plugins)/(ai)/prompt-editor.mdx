@@ -7,7 +7,7 @@ docs:
     title: Mention
 ---
 
-<ComponentPreview name="prompt-editor-demo" />
+<ComponentPreview name="prompt-editor-demo" caption="Type @ to insert a context chip and press Enter to submit the serialized prompt message." />
 
 `PromptEditor` is the message field of a chat form, in place of a text area. Typing @ opens a menu of the app's `items`, and a picked item becomes a chip. Enter presses the form's Send button. The message is a string, the typed text with each chip written as a `<mention>` tag.
 
@@ -203,72 +203,33 @@ Edit `PromptEditorPlugin` in the copied `prompt-editor.tsx` to change these rule
 
 ### PromptEditor
 
-<API name="PromptEditor">
-<APIProps>
-  <APIItem name="items" type="readonly PromptEditorItem[]" optional>
-    What the @ menu offers (`{ label, ref, description? }`). The menu displays `description` under `label` when provided and matches the start of any word in `label`, `ref`, or `description`.
-  </APIItem>
-  <APIItem name="name" type="string" optional>
-    The key the message takes in the form's `FormData`.
-  </APIItem>
-  <APIItem name="value" type="string" optional>
-    The message of a controlled field.
-  </APIItem>
-  <APIItem name="onChange" type="(message: string) => void" optional>
-    Called with the message after each change, and before Enter sends.
-  </APIItem>
-  <APIItem name="onFiles" type="(files: File[]) => void" optional>
-    Called with the files of a paste or a drop.
-  </APIItem>
-  <APIItem name="onKeyDown" type="React.KeyboardEventHandler<HTMLDivElement>" optional>
-    Runs after the @ menu and Enter send shortcuts. Call `event.preventDefault()` to claim a key.
-  </APIItem>
-  <APIItem name="placeholder" type="string" optional>
-    The text shown while the field is empty.
-  </APIItem>
-  <APIItem name="disabled" type="boolean" optional>
-    Turns off editing and file handling.
-  </APIItem>
-  <APIItem name="autoFocus" type="boolean" optional>
-    Focuses the field on mount when it is not disabled.
-  </APIItem>
-  <APIItem name="enterKeyHint" type="React.HTMLAttributes<HTMLDivElement>['enterKeyHint']" optional>
-    Virtual keyboard action label.
-    - **Default:** `'send'`
-  </APIItem>
-  <APIItem name="id" type="string" optional>
-    The `id` attribute forwarded to the editable textbox.
-  </APIItem>
-  <APIItem name="aria-label" type="string" optional>
-    Accessible name forwarded to the editable textbox.
-  </APIItem>
-  <APIItem name="aria-labelledby" type="string" optional>
-    ID reference for the accessible name of the editable textbox.
-  </APIItem>
-  <APIItem name="aria-describedby" type="string" optional>
-    ID reference for the accessible description of the editable textbox.
-  </APIItem>
-  <APIItem name="aria-invalid" type="React.AriaAttributes['aria-invalid']" optional>
-    Validation state forwarded to the editable textbox.
-  </APIItem>
-  <APIItem name="className" type="string" optional>
-    Classes for the editable.
-  </APIItem>
-  <APIItem name="ref" type="React.Ref<{ focus: () => void }>" optional>
-    Gives the app `focus()`.
-  </APIItem>
-</APIProps>
-</API>
+**Props**
+
+- `items` (`readonly PromptEditorItem[]` *(optional)*): What the @ menu offers (`{ label, ref, description? }`). The menu displays `description` under `label` when provided and matches the start of any word in `label`, `ref`, or `description`.
+- `name` (`string` *(optional)*): The key the message takes in the form's `FormData`.
+- `value` (`string` *(optional)*): The message of a controlled field.
+- `onChange` (`(message: string) => void` *(optional)*): Called with the message after each change, and before Enter sends.
+- `onFiles` (`(files: File[]) => void` *(optional)*): Called with the files of a paste or a drop.
+- `onKeyDown` (`React.KeyboardEventHandler<HTMLDivElement>` *(optional)*): Runs after the @ menu and Enter send shortcuts. Call `event.preventDefault()` to claim a key.
+- `placeholder` (`string` *(optional)*): The text shown while the field is empty.
+- `disabled` (`boolean` *(optional)*): Turns off editing and file handling.
+- `autoFocus` (`boolean` *(optional)*): Focuses the field on mount when it is not disabled.
+- `enterKeyHint` (`React.HTMLAttributes<HTMLDivElement>['enterKeyHint']` *(optional)*):
+
+  Virtual keyboard action label.
+  - **Default:** `'send'`
+- `id` (`string` *(optional)*): The `id` attribute forwarded to the editable textbox.
+- `aria-label` (`string` *(optional)*): Accessible name forwarded to the editable textbox.
+- `aria-labelledby` (`string` *(optional)*): ID reference for the accessible name of the editable textbox.
+- `aria-describedby` (`string` *(optional)*): ID reference for the accessible description of the editable textbox.
+- `aria-invalid` (`React.AriaAttributes['aria-invalid']` *(optional)*): Validation state forwarded to the editable textbox.
+- `className` (`string` *(optional)*): Classes for the editable.
+- `ref` (`React.Ref<{ focus: () => void }>` *(optional)*): Gives the app `focus()`.
 
 ### parsePromptMessage
 
-<API name="parsePromptMessage">
-<APIParameters>
-  <APIItem name="message" type="string">
-    A serialized prompt message containing plain text and `<mention ref="…">label</mention>` tags.
-  </APIItem>
-</APIParameters>
-<APIReturns type="PromptMessagePart[]">
-  Ordered text parts (`{ type: 'text', text }`, raw) and unescaped mention parts (`{ type: 'mention', ref, label }`). Import from `@/components/editor/prompt-message` in Server Components and route handlers.
-</APIReturns>
-</API>
+**Parameters**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `message` | `string` | A serialized prompt message containing plain text and `<mention ref="…">label</mention>` tags. |

@@ -10,7 +10,7 @@ docs:
     title: Floating Toolbar
 ---
 
-<ComponentPreview name="basic-nodes-demo" />
+<ComponentPreview name="basic-nodes-demo" caption="Select text to open the floating toolbar or use the fixed toolbar to format blocks and inline marks." />
 
 <PackageInfo>
 
@@ -306,22 +306,18 @@ To add an insertable item, define its typed operation in `getGroups`. The local 
 
 Plugin that renders a fixed toolbar before the editor scroll container.
 
-<API name="FixedToolbarKit">
-<APIOptions>
-  <APIItem name="slots.beforeContainer" type="ContainerSiblingComponent">
-    Renders the fixed toolbar before the editor scroll container. Contains FixedToolbarButtons by default.
-  </APIItem>
-</APIOptions>
-</API>
+**Options**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `slots.beforeContainer` | `ContainerSiblingComponent` | Renders the fixed toolbar before the editor scroll container. Contains FixedToolbarButtons by default. |
 
 ### `FloatingToolbarKit`
 
 Plugin that renders a floating toolbar that appears on text selection, or a bar above the keyboard on touch screens.
 
-<API name="FloatingToolbarKit">
-<APIOptions>
-  <APIItem name="slots.caret" type="EditableSiblingComponent">
-    Renders the floating toolbar as an overlay after the editor, on the view that holds the caret. Contains FloatingToolbarButtons by default.
-  </APIItem>
-</APIOptions>
-</API>
+**Options**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `slots.caret` | `EditableSiblingComponent` | Renders the floating toolbar as an overlay after the editor, on the view that holds the caret. Contains FloatingToolbarButtons by default. |

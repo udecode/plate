@@ -8,7 +8,7 @@ docs:
     title: Navigation Feedback
 ---
 
-<ComponentPreview name="footnote-demo" />
+<ComponentPreview name="footnote-demo" caption="Click a footnote marker or insert a new footnote to jump between inline references and numbered notes." />
 
 Footnote turns GFM footnote markup (`[^1]` references and `[^1]: text` definitions) into dedicated Plate nodes you can insert, repair, and jump between. The reference is an inline void `<sup>`; the definition is a block at the end of the document. Paired with `MarkdownPlugin` and `remark-gfm`, references and definitions round-trip as real footnote markdown instead of fallback text.
 
@@ -278,13 +278,13 @@ The package owns node semantics, ref allocation, and navigation helpers. App-lev
 
 Inline void node rendered as `<sup>`. Owns the ref registry, navigation transforms, and query API. The `[^` trigger policy (`trigger="[^"`, `triggerPreviousCharPattern={null}`) lives on `FootnoteCombobox` through [Combobox](/docs/combobox).
 
-<API name="FootnotePlugin" />
+
 
 ### `FootnoteDefinitionPlugin`
 
 Block node for footnote definitions. Lives at the bottom of the document and carries the ref + body content.
 
-<API name="FootnoteDefinitionPlugin" />
+
 
 ## Reads
 
@@ -295,111 +295,102 @@ snapshot directly.
 
 Get the first definition entry in document order for a ref.
 
-<API name="definition">
-<APIParameters>
-  <APIItem name="ref" type="string">
-    Footnote ref.
-  </APIItem>
-</APIParameters>
-<APIReturns>
-  <APIItem name="return" type="NodeEntry<Element> | undefined">
-    Canonical definition entry, or `undefined` when nothing matches.
-  </APIItem>
-</APIReturns>
-</API>
+**Parameters**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `ref` | `string` | Footnote ref. |
+
+**Returns**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `return` | `NodeEntry<Element> \| undefined` | Canonical definition entry, or `undefined` when nothing matches. |
 
 ### `editor.read.footnote.definitions`
 
 Get definition entries in document order. Pass `ref` to filter to one ref; omit `ref` (or the options object) to return every definition in the active root. When duplicates share a ref, the first entry is canonical and later entries are duplicates.
 
-<API name="definitions">
-<APIParameters>
-  <APIItem name="ref" type="string" optional>
-    Footnote ref to filter by. Omit to return all definitions.
-  </APIItem>
-</APIParameters>
-<APIReturns>
-  <APIItem name="return" type="NodeEntry<Element>[]">
-    Definition entries in document order.
-  </APIItem>
-</APIReturns>
-</API>
+**Parameters**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `ref` | `string` *(optional)* | Footnote ref to filter by. Omit to return all definitions. |
+
+**Returns**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `return` | `NodeEntry<Element>[]` | Definition entries in document order. |
 
 ### `editor.read.footnote.references`
 
 Get every reference entry that points at a ref, in document order.
 
-<API name="references">
-<APIParameters>
-  <APIItem name="ref" type="string">
-    Footnote ref.
-  </APIItem>
-</APIParameters>
-<APIReturns>
-  <APIItem name="return" type="NodeEntry<Element>[]">
-    Reference entries in document order.
-  </APIItem>
-</APIReturns>
-</API>
+**Parameters**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `ref` | `string` | Footnote ref. |
+
+**Returns**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `return` | `NodeEntry<Element>[]` | Reference entries in document order. |
 
 ### `editor.read.footnote.refs`
 
 List every ref that has at least one definition, in document order.
 
-<API name="refs">
-<APIReturns>
-  <APIItem name="return" type="string[]">
-    Defined refs.
-  </APIItem>
-</APIReturns>
-</API>
+**Returns**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `return` | `string[]` | Defined refs. |
 
 ### `editor.read.footnote.nextRef`
 
 Compute the next free numeric ref. Used by `tx.footnote.insert` when the caller doesn't supply one.
 
-<API name="nextRef">
-<APIReturns>
-  <APIItem name="return" type="string">
-    Next free ref (e.g. `'1'`, `'2'`).
-  </APIItem>
-</APIReturns>
-</API>
+**Returns**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `return` | `string` | Next free ref (e.g. `'1'`, `'2'`). |
 
 ### `editor.read.footnote.anchor`
 
 Get the fragment id of the footnote reference or definition at a path, and the
 id it links to. Static components and the HTML encoders use the same ids.
 
-<API name="anchor">
-<APIParameters>
-  <APIItem name="path" type="number[]">
-    Path of a footnote reference or definition.
-  </APIItem>
-</APIParameters>
-<APIReturns>
-  <APIItem name="return" type="{ id: string; target?: string } | undefined">
-    `{ id, target? }`, or `undefined` when no footnote is at `path`. A reference targets its canonical definition and a canonical definition targets its first reference. Unresolved references, uncited definitions, and later duplicate definitions omit `target` in both main and named roots. Inside a named root, ids scope as `fn@<root>@<ref>` and `fnref@<root>@<ref>`.
-  </APIItem>
-</APIReturns>
-</API>
+**Parameters**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `path` | `number[]` | Path of a footnote reference or definition. |
+
+**Returns**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `return` | `{ id: string; target?: string } \| undefined` | `{ id, target? }`, or `undefined` when no footnote is at `path`. A reference targets its canonical definition and a canonical definition targets its first reference. Unresolved references, uncited definitions, and later duplicate definitions omit `target` in both main and named roots. Inside a named root, ids scope as `fn@<root>@<ref>` and `fnref@<root>@<ref>`. |
 
 ### `editor.read.footnote.isDuplicateDefinition`
 
 Check whether a given definition path is a later duplicate (not the canonical one).
 
-<API name="isDuplicateDefinition">
-<APIParameters>
-  <APIItem name="path" type="number[]">
-    Path of the definition to check.
-  </APIItem>
-</APIParameters>
-<APIReturns>
-  <APIItem name="return" type="boolean">
-    `true` when the node at `path` is a footnote definition past the canonical one.
-  </APIItem>
-</APIReturns>
-</API>
+**Parameters**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `path` | `number[]` | Path of the definition to check. |
+
+**Returns**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `return` | `boolean` | `true` when the node at `path` is a footnote definition past the canonical one. |
 
 ## Updates
 
@@ -409,105 +400,84 @@ Insert a footnote reference at the current selection, create a matching definiti
 
 When the selection is expanded, the expanded fragment seeds the new definition body so you can convert selected prose into a footnote in one call.
 
-<API name="insert">
-<APIParameters>
-  <APIItem name="input" type="object" optional>
-    <APISubList>
-      <APISubListItem parent="input" name="ref" type="string" optional>
-        Reuse an existing ref. Defaults to `editor.read.footnote.nextRef()`.
-      </APISubListItem>
-      <APISubListItem parent="input" name="focusDefinition" type="boolean" optional>
-        Focus the definition body after insertion. Pass `false` to keep the caret inline after the reference.
-      </APISubListItem>
-    </APISubList>
-  </APIItem>
-  <APIItem name="options" type="NodeInsertOptions" optional>
-    Standard reference insertion options such as `at` and `select`.
-  </APIItem>
-</APIParameters>
-</API>
+**Parameters**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `input` | `object` *(optional)* | Footnote insertion options. |
+| `input.ref` | `string` *(optional)* | Reuse an existing ref. Defaults to `editor.read.footnote.nextRef()`. |
+| `input.focusDefinition` | `boolean` *(optional)* | Focus the definition body after insertion. Pass `false` to keep the caret inline after the reference. |
+| `options` | `NodeInsertOptions` *(optional)* | Standard reference insertion options such as `at` and `select`. |
 
 ### `editor.update.footnote.createDefinition`
 
 Create the missing definition for an existing ref without inserting another reference. Returns the path of the definition: the newly created one, or the existing one when the ref already resolves.
 
-<API name="createDefinition">
-<APIParameters>
-  <APIItem name="ref" type="string">
-    Ref to create a definition for.
-  </APIItem>
-  <APIItem name="focus" type="boolean" optional>
-    Focus the definition body after creation.
-    - **Default:** `true`
-  </APIItem>
-  <APIItem name="fragment" type="readonly Descendant[]" optional>
-    Initial block or inline nodes used to seed the new definition body.
-  </APIItem>
-</APIParameters>
-<APIReturns>
-  <APIItem name="return" type="number[]">
-    Path of the resolved definition.
-  </APIItem>
-</APIReturns>
-</API>
+**Parameters**
+
+- `ref` (`string`): Ref to create a definition for.
+- `focus` (`boolean` *(optional)*):
+
+  Focus the definition body after creation.
+  - **Default:** `true`
+- `fragment` (`readonly Descendant[]` *(optional)*): Initial block or inline nodes used to seed the new definition body.
+
+**Returns**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `return` | `number[]` | Path of the resolved definition. |
 
 ### `editor.update.footnote.normalizeDuplicateDefinition`
 
 Renumber a later duplicate definition so the canonical definition stays intact. Pass the path of the duplicate; optionally pass a specific `ref` to target, otherwise the update picks `editor.read.footnote.nextRef()`.
 
-<API name="normalizeDuplicateDefinition">
-<APIParameters>
-  <APIItem name="path" type="number[]">
-    Path of the duplicate definition to renumber.
-  </APIItem>
-  <APIItem name="ref" type="string" optional>
-    Target ref. Must be free. Defaults to `editor.read.footnote.nextRef()`.
-  </APIItem>
-</APIParameters>
-<APIReturns>
-  <APIItem name="return" type="false | string">
-    The assigned ref on success, or `false` when the path isn't a duplicate definition or the target ref is already taken.
-  </APIItem>
-</APIReturns>
-</API>
+**Parameters**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `path` | `number[]` | Path of the duplicate definition to renumber. |
+| `ref` | `string` *(optional)* | Target ref. Must be free. Defaults to `editor.read.footnote.nextRef()`. |
+
+**Returns**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `return` | `false \| string` | The assigned ref on success, or `false` when the path isn't a duplicate definition or the target ref is already taken. |
 
 ### `editor.update.footnote.selectDefinition`
 
 Move the selection to the start of the canonical definition for a ref without changing document content.
 
-<API name="selectDefinition">
-<APIParameters>
-  <APIItem name="ref" type="string">
-    Footnote ref.
-  </APIItem>
-</APIParameters>
-<APIReturns>
-  <APIItem name="return" type="boolean">
-    `true` when selection moved into the definition, or `false` when the definition is missing.
-  </APIItem>
-</APIReturns>
-</API>
+**Parameters**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `ref` | `string` | Footnote ref. |
+
+**Returns**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `return` | `boolean` | `true` when selection moved into the definition, or `false` when the definition is missing. |
 
 ### `editor.update.footnote.selectReference`
 
 Move the selection beside a matching reference without changing document content.
 
-<API name="selectReference">
-<APIParameters>
-  <APIItem name="ref" type="string">
-    Footnote ref.
-  </APIItem>
-  <APIItem name="index" type="number" optional>
-    Pick a specific reference in document order when several share the ref.
-    - **Default:** `0`
-  </APIItem>
-</APIParameters>
-<APIReturns>
-  <APIItem name="return" type="boolean">
-    `true` when selection moved beside the reference, or `false` when the reference is missing.
-  </APIItem>
-</APIReturns>
-</API>
+**Parameters**
+
+- `ref` (`string`): Footnote ref.
+- `index` (`number` *(optional)*):
+
+  Pick a specific reference in document order when several share the ref.
+  - **Default:** `0`
+
+**Returns**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `return` | `boolean` | `true` when selection moved beside the reference, or `false` when the reference is missing. |
 
 ## API Reference
 
@@ -515,39 +485,35 @@ Move the selection beside a matching reference without changing document content
 
 Scroll the canonical definition into view and flash it through Navigation Feedback. In an editable view, also move the selection into the definition body and focus the view.
 
-<API name="focusDefinition">
-<APIParameters>
-  <APIItem name="ref" type="string">
-    Footnote ref.
-  </APIItem>
-</APIParameters>
-<APIReturns>
-  <APIItem name="return" type="boolean">
-    `false` when the definition is missing or the calling view is unmounted; `true` after navigation, in an editable or a read-only view.
-  </APIItem>
-</APIReturns>
-</API>
+**Parameters**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `ref` | `string` | Footnote ref. |
+
+**Returns**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `return` | `boolean` | `false` when the definition is missing or the calling view is unmounted; `true` after navigation, in an editable or a read-only view. |
 
 ### `editor.api.footnote.focusReference`
 
 Scroll the matching reference into view and flash it through Navigation Feedback. In an editable view, also move the selection beside the reference and focus the view.
 
-<API name="focusReference">
-<APIParameters>
-  <APIItem name="ref" type="string">
-    Footnote ref.
-  </APIItem>
-  <APIItem name="index" type="number" optional>
-    Pick a specific reference when the definition is pointed at by several. Indexed by document order.
-    - **Default:** `0`
-  </APIItem>
-</APIParameters>
-<APIReturns>
-  <APIItem name="return" type="boolean">
-    `false` when the reference is missing or the calling view is unmounted; `true` after navigation, in an editable or a read-only view.
-  </APIItem>
-</APIReturns>
-</API>
+**Parameters**
+
+- `ref` (`string`): Footnote ref.
+- `index` (`number` *(optional)*):
+
+  Pick a specific reference when the definition is pointed at by several. Indexed by document order.
+  - **Default:** `0`
+
+**Returns**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `return` | `boolean` | `false` when the reference is missing or the calling view is unmounted; `true` after navigation, in an editable or a read-only view. |
 
 ## Exports
 

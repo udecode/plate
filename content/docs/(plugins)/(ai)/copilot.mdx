@@ -8,7 +8,7 @@ docs:
     title: Ghost Text
 ---
 
-<ComponentPreview name="copilot-demo" />
+<ComponentPreview name="copilot-demo" caption="Press Ctrl+Space or type a trailing space to stream inline ghost text, then press Tab to accept." />
 
 Copilot ghost text is transient UI, and showing a completion leaves the document and undo history unchanged. Accepting it writes the parsed inline nodes the way typing does, so they land as plain content in Editing and as a suggested insertion in Suggesting.
 
@@ -400,45 +400,33 @@ export async function POST(req: NextRequest) {
 
 Plugin for streaming inline AI text completions.
 
-<API name="CopilotPlugin">
-<APIOptions>
-  <APIItem name="autoTriggerQuery" type="(options: { editor: Editor }) => boolean" optional>
-    Additional conditions to auto-trigger Copilot on selection change.
-    - **Default:** Checks that no suggestion is active, the current block is not a code block, is non-empty, and ends with a space.
-  </APIItem>
-  <APIItem name="completeOptions" type="CopilotCompleteOptions | null">
-    Completion transport configuration. Set an explicit `api` endpoint before triggering a completion.
-  </APIItem>
-  <APIItem name="debounceDelay" type="number" optional>
-    Delay in milliseconds before debounced triggers run.
-    - **Default:** `0`
-  </APIItem>
-  <APIItem name="filter" type="EditorVisibilityFilter" optional>
-    Visibility filter applied to every block read by the default FIM `getPrompt`.
-    - **Default:** `'allow-all'`
-  </APIItem>
-  <APIItem name="getNextWord" type="(options: { text: string }) => { firstWord: string; remainingText: string }" optional>
-    Word-boundary splitter used for text leaves inside `acceptNextWord` (handles Latin and CJK boundaries).
-  </APIItem>
-  <APIItem name="getPrompt" type="(options: { editor: Editor }) => string" optional>
-    Builds the prompt sent to `completeOptions.api`.
-    - **Default:** Bounded `<prefix>` and optional `<suffix>` FIM Markdown context over visible, unlocked, non-code-block siblings in the active root.
-  </APIItem>
-  <APIItem name="renderGhostText" type="(() => React.ReactNode) | null" optional>
-    React component rendered inline after block children when the block holds a suggestion.
-  </APIItem>
-  <APIItem name="suggestionNodes" type="readonly Descendant[]">
-    Parsed inline nodes for the active ghost completion.
-  </APIItem>
-  <APIItem name="suggestionText" type="string | null">
-    Plain-text summary derived from `suggestionNodes`, or `null` when no suggestion is active.
-  </APIItem>
-  <APIItem name="triggerQuery" type="(options: { editor: Editor }) => boolean" optional>
-    Conditions required before requesting a completion.
-    - **Default:** Selection is collapsed, at block end, writable, and not inside a code block.
-  </APIItem>
-</APIOptions>
-</API>
+**Options**
+
+- `autoTriggerQuery` (`(options: { editor: Editor }) => boolean` *(optional)*):
+
+  Additional conditions to auto-trigger Copilot on selection change.
+  - **Default:** Checks that no suggestion is active, the current block is not a code block, is non-empty, and ends with a space.
+- `completeOptions` (`CopilotCompleteOptions | null`): Completion transport configuration. Set an explicit `api` endpoint before triggering a completion.
+- `debounceDelay` (`number` *(optional)*):
+
+  Delay in milliseconds before debounced triggers run.
+  - **Default:** `0`
+- `filter` (`EditorVisibilityFilter` *(optional)*):
+
+  Visibility filter applied to every block read by the default FIM `getPrompt`.
+  - **Default:** `'allow-all'`
+- `getNextWord` (`(options: { text: string }) => { firstWord: string; remainingText: string }` *(optional)*): Word-boundary splitter used for text leaves inside `acceptNextWord` (handles Latin and CJK boundaries).
+- `getPrompt` (`(options: { editor: Editor }) => string` *(optional)*):
+
+  Builds the prompt sent to `completeOptions.api`.
+  - **Default:** Bounded `<prefix>` and optional `<suffix>` FIM Markdown context over visible, unlocked, non-code-block siblings in the active root.
+- `renderGhostText` (`(() => React.ReactNode) | null` *(optional)*): React component rendered inline after block children when the block holds a suggestion.
+- `suggestionNodes` (`readonly Descendant[]`): Parsed inline nodes for the active ghost completion.
+- `suggestionText` (`string | null`): Plain-text summary derived from `suggestionNodes`, or `null` when no suggestion is active.
+- `triggerQuery` (`(options: { editor: Editor }) => boolean` *(optional)*):
+
+  Conditions required before requesting a completion.
+  - **Default:** Selection is collapsed, at block end, writable, and not inside a code block.
 
 ## Updates
 
@@ -464,13 +452,11 @@ Default shortcut: `Escape`
 
 Parses inline Markdown and sets the ghost suggestion for a writable block without writing to undo history.
 
-<API name="editor.plugin(CopilotPlugin).update.setBlockSuggestion">
-<APIParameters>
-  <APIItem name="options" type="{ key?: NodeKey | null; text: string }">
-    Target block key (defaults to the current block) and inline Markdown text to parse into `suggestionNodes`.
-  </APIItem>
-</APIParameters>
-</API>
+**Parameters**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `options` | `{ key?: NodeKey \| null; text: string }` | Target block key (defaults to the current block) and inline Markdown text to parse into `suggestionNodes`. |
 
 ## API Reference
 

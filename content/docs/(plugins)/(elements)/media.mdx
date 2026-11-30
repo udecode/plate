@@ -24,7 +24,7 @@ docs:
     title: Media Toolbar Button
 ---
 
-<ComponentPreview name="media-demo" />
+<ComponentPreview name="media-demo" caption="Insert, resize, caption, or align images, videos, audio, files, and external embeds." />
 
 <PackageInfo>
 
@@ -372,16 +372,12 @@ You can add these items to the [Insert Toolbar Button](/docs/toolbar#insert-tool
 Plugin for non-void object image elements whose direct
 inline children store captions.
 
-<API name="ImagePlugin">
-<APIOptions type="MediaPluginState">
-  <APIItem name="isUrl" type="((text: string) => boolean) | null" optional>
-    A function to check whether a text string is a valid URL.
-  </APIItem>
-  <APIItem name="transformUrl" type="((url: string) => string) | null" optional>
-    A function to transform the URL before validation and insertion.
-  </APIItem>
-</APIOptions>
-</API>
+**Options** (`MediaPluginState`)
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `isUrl` | `((text: string) => boolean) \| null` *(optional)* | A function to check whether a text string is a valid URL. |
+| `transformUrl` | `((url: string) => string) \| null` *(optional)* | A function to transform the URL before validation and insertion. |
 
 `UploadPlugin` handles pasted image files. To convert pasted image URLs into image blocks on empty lines, add [`ImageRules.autoImage({ variant: 'paste' })`](#imagerulesautoimage) to `ImagePlugin`'s `inputRules` (enabled by default in `MediaKit`).
 
@@ -419,25 +415,14 @@ Plugin for persisted media draft slots and editor-owned upload tasks. The
 headless `BaseUploadPlugin` from `platejs/upload` owns the same state machine;
 the React plugin also lands dropped files through the block-drag landing rules.
 
-<API name="UploadPlugin">
-<APIOptions type="UploadPluginState">
-  <APIItem name="upload" type="UploadHandler | null">
-    Uploads one browser `File` with `{ onProgress, signal }` and resolves to its
-    durable URL. **Default:** `null`.
-  </APIItem>
-  <APIItem name="rules" type="UploadRules">
-    Keyed by `audio | file | image | video`, with optional `accept`, `maxFiles`,
-    and `maxBytes` limits per kind. Omitting a kind disables uploading it.
-  </APIItem>
-  <APIItem name="maxFiles" type="number">
-    Maximum files in one submitted batch. **Default:**
-    `Number.POSITIVE_INFINITY`.
-  </APIItem>
-  <APIItem name="onError" type="((failure: UploadFailure) => void) | null">
-    Receives each rejected batch or failed task once. **Default:** `null`.
-  </APIItem>
-</APIOptions>
-</API>
+**Options** (`UploadPluginState`)
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `upload` | `UploadHandler \| null` | Uploads one browser `File` with `{ onProgress, signal }` and resolves to its durable URL. **Default:** `null`. |
+| `rules` | `UploadRules` | Keyed by `audio \| file \| image \| video`, with optional `accept`, `maxFiles`, and `maxBytes` limits per kind. Omitting a kind disables uploading it. |
+| `maxFiles` | `number` | Maximum files in one submitted batch. **Default:** `Number.POSITIVE_INFINITY`. |
+| `onError` | `((failure: UploadFailure) => void) \| null` | Receives each rejected batch or failed task once. **Default:** `null`. |
 
 The React `UploadPlugin` lands dropped files at the block edge under the pointer,
 through the same landing rules as a [block drag](/docs/dnd). A refused drop
@@ -451,20 +436,13 @@ like a pasted one, without landing rules or vetoes.
 Returns a [follow-up paste rule](/docs/plugin-input-rules#follow-up-paste-rules)
 for `MediaEmbedPlugin`'s `inputRules`.
 
-<API name="MediaEmbedRules.autoEmbed">
-<APIParameters>
-  <APIItem name="options.variant" type="'paste'">
-    Embeds a provider link pasted alone into an empty paragraph, as
-    [Input rules](#input-rules) describes.
-  </APIItem>
-  <APIItem name="options.enabled" type="(context) => boolean" optional>
-    Policy gate, evaluated before the rule matches.
-  </APIItem>
-  <APIItem name="options.priority" type="number" optional>
-    Sort order among the editor's paste rules.
-  </APIItem>
-</APIParameters>
-</API>
+**Parameters**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `options.variant` | `'paste'` | Embeds a provider link pasted alone into an empty paragraph, as [Input rules](#input-rules) describes. |
+| `options.enabled` | `(context) => boolean` *(optional)* | Policy gate, evaluated before the rule matches. |
+| `options.priority` | `number` *(optional)* | Sort order among the editor's paste rules. |
 
 The rule reads one `http` or `https` link with only spaces or tabs around it.
 The embed stores the provider's name in `provider`, its player URL in `url` and
@@ -494,20 +472,13 @@ more path after its id stay links.
 Returns a [follow-up paste rule](/docs/plugin-input-rules#follow-up-paste-rules)
 for `ImagePlugin`'s `inputRules`.
 
-<API name="ImageRules.autoImage">
-<APIParameters>
-  <APIItem name="options.variant" type="'paste'">
-    Converts a bare `http` or `https` web image URL pasted alone into an empty
-    paragraph into an image block above that paragraph, in its own undo step.
-  </APIItem>
-  <APIItem name="options.enabled" type="(context) => boolean" optional>
-    Policy gate, evaluated before the rule matches.
-  </APIItem>
-  <APIItem name="options.priority" type="number" optional>
-    Sort order among the editor's paste rules.
-  </APIItem>
-</APIParameters>
-</API>
+**Parameters**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `options.variant` | `'paste'` | Converts a bare `http` or `https` web image URL pasted alone into an empty paragraph into an image block above that paragraph, in its own undo step. |
+| `options.enabled` | `(context) => boolean` *(optional)* | Policy gate, evaluated before the rule matches. |
+| `options.priority` | `number` *(optional)* | Sort order among the editor's paste rules. |
 
 The rule recognizes URLs whose pathname ends in `.apng`, `.avif`, `.bmp`, `.gif`,
 `.ico`, `.jfif`, `.jpeg`, `.jpg`, `.png`, `.svg`, or `.webp`, and runs the
@@ -540,19 +511,12 @@ retaining `url` for retry. The task snapshot reports `UploadProgress` (`loaded`,
 
 ### `editor.plugin(UploadPlugin).update.submit`
 
-<API name="submit">
-<APIParameters>
-  <APIItem name="files" type="File[] | FileList">
-    The complete batch to validate and upload.
-  </APIItem>
-  <APIItem name="options" type="UploadSubmitOptions" optional>
-    Pass `{ slot: NodeKey }` to fill one existing draft. Otherwise pass
-    `BlockInsertOptions` (`at`, `before`, `after`, `replaceEmpty`, `select`) and
-    an optional `kind` (`'audio' | 'file' | 'image' | 'video'`). Slot and
-    insertion options are mutually exclusive.
-  </APIItem>
-</APIParameters>
-</API>
+**Parameters**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `files` | `File[] \| FileList` | The complete batch to validate and upload. |
+| `options` | `UploadSubmitOptions` *(optional)* | Pass `{ slot: NodeKey }` to fill one existing draft. Otherwise pass `BlockInsertOptions` (`at`, `before`, `after`, `replaceEmpty`, `select`) and an optional `kind` (`'audio' \| 'file' \| 'image' \| 'video'`). Slot and insertion options are mutually exclusive. |
 
 Slot mode reuses the first draft and inserts any additional files next to it.
 The first file must resolve to the slot's `kind`. Every mode validates the
@@ -564,32 +528,23 @@ nothing and `onError` gets a `does-not-fit` placement failure.
 
 Inserts an image element into the editor.
 
-<API name="insert">
-<APIParameters>
-  <APIItem name="input" type="ImageInsertInput">
-    Object containing `url` plus optional `alt`, `caption`, `naturalHeight`,
-    `naturalWidth`, `textAlign`, `title`, and `width`.
-  </APIItem>
-  <APIItem name="options" type="BlockInsertOptions" optional>
-    Placement (`at`, `before`, `after`, `replaceEmpty`) and `select` options.
-  </APIItem>
-</APIParameters>
-</API>
+**Parameters**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `input` | `ImageInsertInput` | Object containing `url` plus optional `alt`, `caption`, `naturalHeight`, `naturalWidth`, `textAlign`, `title`, and `width`. |
+| `options` | `BlockInsertOptions` *(optional)* | Placement (`at`, `before`, `after`, `replaceEmpty`) and `select` options. |
 
 ### `editor.plugin(BaseMediaEmbedPlugin).update.insert`
 
 Transforms and normalizes a URL or `<iframe>` snippet, then inserts a media embed.
 
-<API name="insert">
-<APIParameters>
-  <APIItem name="input" type="ProviderMediaInsertInput">
-    Object containing `url` plus optional `caption`, `textAlign`, and `width`.
-  </APIItem>
-  <APIItem name="options" type="BlockInsertOptions" optional>
-    Placement (`at`, `before`, `after`, `replaceEmpty`) and `select` options.
-  </APIItem>
-</APIParameters>
-</API>
+**Parameters**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `input` | `ProviderMediaInsertInput` | Object containing `url` plus optional `caption`, `textAlign`, and `width`. |
+| `options` | `BlockInsertOptions` *(optional)* | Placement (`at`, `before`, `after`, `replaceEmpty`) and `select` options. |
 
 Every media plugin (`BaseImagePlugin`, `BaseMediaEmbedPlugin`, `BaseAudioPlugin`,
 `BaseVideoPlugin`, and `BaseFilePlugin`) also exposes `update.upsert(input, options)`
@@ -663,19 +618,11 @@ commits the final width through its scoped plugin update.
 
 Parses a video or X (Twitter) URL into a normalized provider embed result.
 
-<API name="parseMediaEmbedUrl">
-<APIParameters>
-  <APIItem name="url" type="string">
-    The media URL to parse.
-  </APIItem>
-</APIParameters>
+**Parameters**
 
-<APIReturns type="ParsedMediaEmbed | undefined">
-  A discriminated provider embed (`kind: 'video' | 'tweet'`) with canonical
-  `url`, `provider`, `id`, and optional `sourceUrl`, or `undefined` when no
-  supported provider matches.
-</APIReturns>
-</API>
+| Name | Type | Description |
+| --- | --- | --- |
+| `url` | `string` | The media URL to parse. |
 
 ## Types
 

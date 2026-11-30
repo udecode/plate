@@ -55,19 +55,16 @@ only receive `editor`; use an exact typed plugin portal there.
 
 ## Plugin properties
 
-<API name="Properties">
-<APIAttributes>
-<APIItem name="name" type="D['name']" required>
-Unique identifier Plate uses to resolve the descriptor through `editor.plugin(MyPlugin)`.
-</APIItem>
+**Attributes**
 
-<APIItem name="targetPlugins" type="readonly (PluginReference | string)[]">
-Plugin descriptors or dynamic names targeted by the plugin's schema contributions and injected behavior.
+- `name` (`D['name']` *(required)*): Unique identifier Plate uses to resolve the descriptor through `editor.plugin(MyPlugin)`.
+- `targetPlugins` (`readonly (PluginReference | string)[]`):
 
-- **Default:** `[]`
-</APIItem>
+  Plugin descriptors or dynamic names targeted by the plugin's schema contributions and injected behavior.
 
-<APIItem name="api" type="(context: PluginContext<D>) => InferOwnApi<D>">
+  - **Default:** `[]`
+- `api` (`(context: PluginContext<D>) => InferOwnApi<D>`):
+
   Plugin-owned API functions exposed through `editor.api[MyPlugin.name]` and the
   exact `editor.plugin(MyPlugin).api` portal. Both paths reference the same
   immutable API object. Declare `api` as a factory even when it needs no
@@ -78,63 +75,51 @@ Plugin descriptors or dynamic names targeted by the plugin's schema contribution
   descriptor. Genuinely editor-wide capabilities use the same root `api` field;
   Plate projects it under the plugin name. The factory also receives
   `viewStore`, this plugin's state in the view the API is built for.
-</APIItem>
+- `read` (`(context: PluginContext<D> & { state: PluginReadState<D> }) => InferOwnRead<D>`):
 
-<APIItem
-  name="read"
-  type="(context: PluginContext<D> & { state: PluginReadState<D> }) => InferOwnRead<D>"
->
   State-bound reads owned by the plugin. Plate publishes them under
   `editor.read[name]` and through `editor.plugin(MyPlugin).read`. Declare
   `read` as a factory, even when the returned methods need no authoring context.
   Plate constructs the namespace once per plugin configuration. Return methods
   or nested method records; compute document values when a method runs. Stable
   constants and host services belong in `api`.
-</APIItem>
+- `selectors` (`PluginSelectors<InferPluginStoreState<D>>`):
 
-<APIItem name="selectors" type="PluginSelectors<InferPluginStoreState<D>>">
   Pure state-first derivations over the plugin's editor-local store. React
   consumers subscribe to them through `usePluginStore`.
-</APIItem>
+- `update` (`(context: PluginContext<D> & { context: EditorUpdateContext; tx: PluginTransaction<D> }) => InferOwnUpdate<D>`):
 
-<APIItem
-  name="update"
-  type="(context: PluginContext<D> & { context: EditorUpdateContext; tx: PluginTransaction<D> }) => InferOwnUpdate<D>"
->
   Transaction commands provided by the plugin. Call one through
   `editor.plugin(MyPlugin).update.method()` or compose it inside
   `editor.update((tx) => tx.plugin(MyPlugin).method())`. Pass `MyPlugin.name`
   instead when the caller should not depend on the descriptor's package.
   `update` is factory-only: return the command object from the callback instead
   of declaring a static object.
-</APIItem>
+- `initialState` (`Partial<InferPluginStoreState<D>> | ((context: PluginContext<D>) => InferPluginStoreState<D>)`):
 
-<APIItem name="initialState" type="Partial<InferPluginStoreState<D>> | ((context: PluginContext<D>) => InferPluginStoreState<D>)">
-The seed for this plugin's mutable editor-local store. Package authors declare
-an exported `*PluginState` beside an exported plugin and check its defaults
-through a typed constant or explicit factory return type. Use the callback form
-when the seed depends on the resolved plugin context. App consumers override
-the seed with one final `.configure({ initialState: { ... } })`. Runtime code
-reads and updates the installed store through `editor.plugin(MyPlugin).store`.
-</APIItem>
+  The seed for this plugin's mutable editor-local store. Package authors declare
+  an exported `*PluginState` beside an exported plugin and check its defaults
+  through a typed constant or explicit factory return type. Use the callback form
+  when the seed depends on the resolved plugin context. App consumers override
+  the seed with one final `.configure({ initialState: { ... } })`. Runtime code
+  reads and updates the installed store through `editor.plugin(MyPlugin).store`.
+- `initialViewState` (`() => InferPluginViewState<D>`):
 
-<APIItem name="initialViewState" type="() => InferPluginViewState<D>">
-Creates this plugin's state for one view. Plate keeps one copy for each view
-of the editor and one for the base editor. Use it for state that belongs to
-what one view shows, such as which sections are collapsed; state that every
-view shares stays in `initialState`. The `api` factory and the plugin portal
-read and write it through `viewStore`, `.extend` callbacks through
-`viewStoreOf(state)` and `viewStoreOf(tx)`, and React components through
-`useViewStore`. See [View state](/docs/plugin-context#view-state).
+  Creates this plugin's state for one view. Plate keeps one copy for each view
+  of the editor and one for the base editor. Use it for state that belongs to
+  what one view shows, such as which sections are collapsed; state that every
+  view shares stays in `initialState`. The `api` factory and the plugin portal
+  read and write it through `viewStore`, `.extend` callbacks through
+  `viewStoreOf(state)` and `viewStoreOf(tx)`, and React components through
+  `useViewStore`. See [View state](/docs/plugin-context#view-state).
 
-```ts
-initialViewState: (): BaseDetailsViewState => ({
-  openKeys: new Set(),
-}),
-```
-</APIItem>
+  ```ts
+  initialViewState: (): BaseDetailsViewState => ({
+    openKeys: new Set(),
+  }),
+  ```
+- `component` (`NodeComponent | keyof HTMLElementTagNameMap` *(optional)*):
 
-<APIItem name="component" type="NodeComponent | keyof HTMLElementTagNameMap" optional>
   The ordinary component or intrinsic HTML tag for this plugin's node. Declare it in
   `definePlugin(name, { component })` for
   static/RSC and live rendering. Replace it with one terminal
@@ -143,376 +128,289 @@ initialViewState: (): BaseDetailsViewState => ({
   Plate-layer descriptor or add Plate-only authoring; copied kits and terminal
   consumers that only configure `component` or existing fields do not call
   `toReactPlugin()`.
-</APIItem>
+- `formats` (`PluginFormatMapDeclaration | ((context: PluginFormatAuthoringContext<D>) => PluginFormatMapDeclaration)`):
 
-<APIItem
-  name="formats"
-  type="PluginFormatMapDeclaration | ((context: PluginFormatAuthoringContext<D>) => PluginFormatMapDeclaration)"
->
   Schema-aware HTML, Markdown, plain-text, and DOCX node mappings. The authoring
   context exposes `defineFormats` and static schema bindings. Use
   `defineFormats(map)` for self mappings or
   `defineFormats(TargetPlugin, map)` for foreign contributions.
-</APIItem>
+- `on` (`PluginChangeHandlers & DOMHandlers`):
 
-<APIItem name="on" type="PluginChangeHandlers & DOMHandlers">
-Lifecycle and DOM event handlers. Child names do not repeat the `on` prefix:
-use `nodeChange`, `textChange`, `keyDown`, `paste`, and their capture variants.
+  Lifecycle and DOM event handlers. Child names do not repeat the `on` prefix:
+  use `nodeChange`, `textChange`, `keyDown`, `paste`, and their capture variants.
+- `on.commit` (`EditorCommitHandler` *(optional)*): Called after an editor commit is published.
+- `on.nodeChange` (`OnNodeChange` *(optional)*):
 
-<APISubList>
-<APISubListItem parent="on" name="commit" type="EditorCommitHandler" optional>
-Called after an editor commit is published.
-</APISubListItem>
-<APISubListItem parent="on" name="nodeChange" type="OnNodeChange" optional>
-Called whenever a committed node is inserted, moved, removed, or updated.
+  Called whenever a committed node is inserted, moved, removed, or updated.
 
-```ts
-type OnNodeChange = (
-  ctx: PluginContext & EditorNodeChangeContext<Editor>
-) => HandlerReturnType;
-```
+  ```ts
+  type OnNodeChange = (
+    ctx: PluginContext & EditorNodeChangeContext<Editor>
+  ) => HandlerReturnType;
+  ```
 
-**Parameters:**
+  **Parameters:**
 
-- `kind`: `insert`, `move`, `remove`, or `update`
-- `node`: The node after the change, or `null`
-- `previousNode`: The node before the change, or `null`
-- `path` and `previousPath`: Final and previous document coordinates
-- `commit`: The published commit
+  - `kind`: `insert`, `move`, `remove`, or `update`
+  - `node`: The node after the change, or `null`
+  - `previousNode`: The node before the change, or `null`
+  - `path` and `previousPath`: Final and previous document coordinates
+  - `commit`: The published commit
+- `on.textChange` (`OnTextChange` *(optional)*):
 
-</APISubListItem>
-<APISubListItem parent="on" name="textChange" type="OnTextChange" optional>
-Called whenever committed text changes.
+  Called whenever committed text changes.
 
-```ts
-type OnTextChange = (
-  ctx: PluginContext & EditorTextChangeContext<Editor>
-) => HandlerReturnType;
-```
+  ```ts
+  type OnTextChange = (
+    ctx: PluginContext & EditorTextChangeContext<Editor>
+  ) => HandlerReturnType;
+  ```
 
-**Parameters:**
+  **Parameters:**
 
-- `node`: The parent node containing the text that changed
-- `previousText`: The text content before the operation
-- `text`: The text content after the operation
-- `path` and `previousPath`: Final and previous document coordinates
-- `commit`: The published commit
+  - `node`: The parent node containing the text that changed
+  - `previousText`: The text content before the operation
+  - `text`: The text content after the operation
+  - `path` and `previousPath`: Final and previous document coordinates
+  - `commit`: The published commit
+- `on.keyDown` (`DOMHandler` *(optional)*):
 
-</APISubListItem>
-<APISubListItem parent="on" name="keyDown" type="DOMHandler" optional>
-Handles a React `keydown` event. Return `true` to stop Plate from running
-default editor behavior, shortcuts, or later handlers for that event;
-returning `false` or `undefined` lets editor handling continue. DOM events use
-prefixless camelCase names; capture handlers use names such as `keyDownCapture`.
-</APISubListItem>
-<APISubListItem parent="on" name="paste" type="DOMHandler" optional>
-Handles a React `paste` event.
-</APISubListItem>
-<APISubListItem parent="on" name="pointerSelectionEnd" type="(ctx: PluginContext & { selection: Range }) => void" optional>
-Called once per mouse selection made in the editor's own text, with the final
-range, after the browser and the editor finish writing it, including a press
-released outside the editor. Plugins run in plugin order, each with the range
-resolved again after the previous one. It is not a DOM handler, so it has no
-event and cannot cancel anything. An edit-only plugin is skipped in a read-only
-view.
-</APISubListItem>
-</APISubList>
-</APIItem>
+  Handles a React `keydown` event. Return `true` to stop Plate from running
+  default editor behavior, shortcuts, or later handlers for that event;
+  returning `false` or `undefined` lets editor handling continue. DOM events use
+  prefixless camelCase names; capture handlers use names such as `keyDownCapture`.
+- `on.paste` (`DOMHandler` *(optional)*): Handles a React `paste` event.
+- `on.pointerSelectionEnd` (`(ctx: PluginContext & { selection: Range }) => void` *(optional)*):
 
-<APIItem name="inject" type="object">
-Defines how the plugin injects props into matching nodes. Restrict element targets with the top-level `targetPlugins` field.
+  Called once per mouse selection made in the editor's own text, with the final
+  range, after the browser and the editor finish writing it, including a press
+  released outside the editor. Plugins run in plugin order, each with the range
+  resolved again after the previous one. It is not a DOM handler, so it has no
+  event and cannot cancel anything. An edit-only plugin is skipped in a read-only
+  view.
+- `inject` (`object`): Defines how the plugin injects props into matching nodes. Restrict element targets with the top-level `targetPlugins` field.
+- `inject.nodeProps` (`InjectNodeProps<D>` *(optional)*):
 
-<APISubList>
-<APISubListItem parent="inject" name="nodeProps" type="InjectNodeProps<D>" optional>
-Injects DOM attributes into matching element, text, or leaf nodes in compiled plugin order. Queries and transforms are pure synchronous functions and cannot call React hooks.
+  Injects DOM attributes into matching element, text, or leaf nodes in compiled plugin order. Queries and transforms are pure synchronous functions and cannot call React hooks.
 
-- `nodeKey`: Node property name read from the element or text node (defaults to the plugin's compiled schema property key when declared).
-- `styleKey`: Explicit CSS style property written when the resolved value is defined. Inline styles are written only when `styleKey` is set.
-- `query`: Pure predicate receiving the plugin context, `nodeKey`, `styleKey`, and `nodeProps`.
-- `transformNodeValue`: Transforms the node property value before writing `styleKey` or passing `value` to `transformProps`.
-- `transformProps`: Returns extra DOM attributes merged into the node's `attributes` (`className` concatenates, `style` merges shallowly). Receives the accumulated `attributes` alongside per-plugin `props`.
-- `textScope`: A text injection with a transform, or one keyed on `text`, runs on every text node and re-renders it on edits. Set `textScope: 'nodeKey'` to run only on text nodes whose `nodeKey` is defined, as `AuthoredPlugin` does. A plugin extending such a plugin sets `textScope: 'all'` to paint other text.
-</APISubListItem>
+  - `nodeKey`: Node property name read from the element or text node (defaults to the plugin's compiled schema property key when declared).
+  - `styleKey`: Explicit CSS style property written when the resolved value is defined. Inline styles are written only when `styleKey` is set.
+  - `query`: Pure predicate receiving the plugin context, `nodeKey`, `styleKey`, and `nodeProps`.
+  - `transformNodeValue`: Transforms the node property value before writing `styleKey` or passing `value` to `transformProps`.
+  - `transformProps`: Returns extra DOM attributes merged into the node's `attributes` (`className` concatenates, `style` merges shallowly). Receives the accumulated `attributes` alongside per-plugin `props`.
+  - `textScope`: A text injection with a transform, or one keyed on `text`, runs on every text node and re-renders it on edits. Set `textScope: 'nodeKey'` to run only on text nodes whose `nodeKey` is defined, as `AuthoredPlugin` does. A plugin extending such a plugin sets `textScope: 'all'` to paint other text.
+- `inject.isBlock` (`boolean` *(optional)*):
 
-<APISubListItem parent="inject" name="isBlock" type="boolean" optional>
   If true, only matches block elements. Used to restrict prop injection to
   block-level nodes.
-</APISubListItem>
+- `inject.isElement` (`boolean` *(optional)*): If true, only matches element nodes. Used to restrict prop injection to element nodes.
+- `inject.isLeaf` (`boolean` *(optional)*): If true, only matches leaf nodes. Used to restrict prop injection to leaf nodes.
+- `schema` (`PluginSchema<D> | null`):
 
-<APISubListItem parent="inject" name="isElement" type="boolean" optional>
-If true, only matches element nodes. Used to restrict prop injection to element nodes.
-</APISubListItem>
-<APISubListItem parent="inject" name="isLeaf" type="boolean" optional>
-If true, only matches leaf nodes. Used to restrict prop injection to leaf nodes.
-</APISubListItem>
-</APISubList>
-</APIItem>
+  Declares the plugin's Plate model through its `element`, `mark`, keyed
+  `properties`, and `contentRoots` fields. A schema factory receives the plugin
+  `name`, its configured `initialState`, `targetElementTypes`, and Plate
+  relationship helpers. `name` identifies the capability only. Installed AST
+  identity is published through `schema.type` for an element plugin and
+  `schema.key` for a primary-mark plugin. Author callbacks may also use
+  `schema.properties.&lt;localId&gt;` for additional declared properties; consumer
+  portals do not expose that map. Behavior and aggregate-property portals omit
+  `schema`.
+  Boolean text properties use
+  `property.boolean({ default: false, omitDefault: true })`.
+  An element property's `landing` option, `'preserve' | 'rebase' | 'adopt'`
+  with `preserve` by default, says whether where content lands may change it;
+  a text drag that moves may change only `rebase` and `adopt` properties, and
+  `editorReads.transfer.adopt` may set only `adopt` ones.
+  Inside `update`, `tx.nodes.set(props, options)` accepts a typed property patch,
+  while `unset(key, options)` removes exact properties. Aliases use the exact
+  authored property handle's key in a computed patch. Prefix families and
+  cross-node behavior use semantic update methods.
+- `rules` (`object`):
 
-<APIItem name="schema" type="PluginSchema<D> | null">
-Declares the plugin's Plate model through its `element`, `mark`, keyed
-`properties`, and `contentRoots` fields. A schema factory receives the plugin
-`name`, its configured `initialState`, `targetElementTypes`, and Plate
-relationship helpers. `name` identifies the capability only. Installed AST
-identity is published through `schema.type` for an element plugin and
-`schema.key` for a primary-mark plugin. Author callbacks may also use
-`schema.properties.&lt;localId&gt;` for additional declared properties; consumer
-portals do not expose that map. Behavior and aggregate-property portals omit
-`schema`.
-Boolean text properties use
-`property.boolean({ default: false, omitDefault: true })`.
-An element property's `landing` option, `'preserve' | 'rebase' | 'adopt'`
-with `preserve` by default, says whether where content lands may change it;
-a text drag that moves may change only `rebase` and `adopt` properties, and
-`editorReads.transfer.adopt` may set only `adopt` ones.
-Inside `update`, `tx.nodes.set(props, options)` accepts a typed property patch,
-while `unset(key, options)` removes exact properties. Aliases use the exact
-authored property handle's key in a computed patch. Prefix families and
-cross-node behavior use semantic update methods.
-</APIItem>
+  Defines editing behavior for the plugin's compiled schema identity. Each
+  structural leaf accepts either its action directly or a resolver of the form
+  `(context) => action | undefined`. A returned action is final, including
+  `false`; `undefined` delegates that exact leaf to the next contributor and then
+  to the plugin compiled for the node type.
+- `rules.selection.affinity` (`'default' | 'directional' | 'outward' | 'hard'` *(optional)*):
 
-<APIItem name="rules" type="object">
-Defines editing behavior for the plugin's compiled schema identity. Each
-structural leaf accepts either its action directly or a resolver of the form
-`(context) => action | undefined`. A returned action is final, including
-`false`; `undefined` delegates that exact leaf to the next contributor and then
-to the plugin compiled for the node type.
+  Defines the selection behavior at the boundaries of nodes. See [Plugin Rules](/docs/plugin-rules#rulesselection).
 
-<APISubList>
-<APISubListItem parent="rules" name="selection.affinity" type="'default' | 'directional' | 'outward' | 'hard'" optional>
-Defines the selection behavior at the boundaries of nodes. See [Plugin Rules](/docs/plugin-rules#rulesselection).
+  - `'default'`: Uses Plate's default behavior
+  - `'directional'`: Selection affinity is determined by the direction of cursor movement. Maintains inward or outward affinity based on approach
+  - `'outward'`: Forces outward affinity. Typing at the edge of a mark will not apply the mark to new text
+  - `'hard'`: Creates a 'hard' edge that requires two key presses to move across. Uses offset-based navigation
 
-- `'default'`: Uses Plate's default behavior
-- `'directional'`: Selection affinity is determined by the direction of cursor movement. Maintains inward or outward affinity based on approach
-- `'outward'`: Forces outward affinity. Typing at the edge of a mark will not apply the mark to new text
-- `'hard'`: Creates a 'hard' edge that requires two key presses to move across. Uses offset-based navigation
+  - **Default:** `undefined` (Plate's default behavior)
+- `rules.break.empty` (`RuleDecision<'default' | 'deleteExit' | 'exit' | 'lift' | 'none' | 'reset'>` *(optional)*):
 
-- **Default:** `undefined` (Plate's default behavior)
+  Action when Enter is pressed in an empty block. See [Plugin Rules](/docs/plugin-rules).
 
-</APISubListItem>
+  - `'default'`: Default behavior
+  - `'reset'`: Reset block to default paragraph type
+  - `'exit'`: Exit the current block
+  - `'lift'`: Lift the current block out of the nearest matching ancestor
+  - `'deleteExit'`: Delete backward then exit
+  - `'none'`: Handle Enter without changing the document
+- `rules.break.emptyLineEnd` (`RuleDecision<'default' | 'deleteExit' | 'exit'>` *(optional)*):
 
-<APISubListItem parent="rules" name="break.empty" type="RuleDecision<'default' | 'deleteExit' | 'exit' | 'lift' | 'none' | 'reset'>" optional>
-Action when Enter is pressed in an empty block. See [Plugin Rules](/docs/plugin-rules).
+  Action when Enter is pressed at the end of an empty line. This is typically used with `rules.break.default: 'lineBreak'`. See [Plugin Rules](/docs/plugin-rules).
 
-- `'default'`: Default behavior
-- `'reset'`: Reset block to default paragraph type
-- `'exit'`: Exit the current block
-- `'lift'`: Lift the current block out of the nearest matching ancestor
-- `'deleteExit'`: Delete backward then exit
-- `'none'`: Handle Enter without changing the document
+  - `'default'`: Default behavior
+  - `'exit'`: Exit the current block
+  - `'deleteExit'`: Delete backward then exit
+- `rules.break.default` (`RuleDecision<'default' | 'deleteExit' | 'exit' | 'lineBreak' | 'none'>` *(optional)*):
 
-</APISubListItem>
+  Default action when Enter is pressed. Defaults to splitting the block. See [Plugin Rules](/docs/plugin-rules).
 
-<APISubListItem parent="rules" name="break.emptyLineEnd" type="RuleDecision<'default' | 'deleteExit' | 'exit'>" optional>
-Action when Enter is pressed at the end of an empty line. This is typically used with `rules.break.default: 'lineBreak'`. See [Plugin Rules](/docs/plugin-rules).
+  - `'default'`: Default behavior
+  - `'exit'`: Exit the current block
+  - `'lineBreak'`: Insert newline character
+  - `'deleteExit'`: Delete backward then exit
+  - `'none'`: Handle Enter without changing the document
+- `rules.break.splitReset` (`RuleDecision<boolean>` *(optional)*): If true, the new block after splitting will be reset to the default type. See [Plugin Rules](/docs/plugin-rules).
+- `rules.delete.start` (`RuleDecision<'default' | 'lift' | 'reset'>` *(optional)*):
 
-- `'default'`: Default behavior
-- `'exit'`: Exit the current block
-- `'deleteExit'`: Delete backward then exit
+  Action when Backspace is pressed at the start of the block. This applies whether the block is empty or not. See [Plugin Rules](/docs/plugin-rules).
 
-</APISubListItem>
+  - `'default'`: Default behavior
+  - `'lift'`: Lift the current block out of the nearest matching ancestor
+  - `'reset'`: Reset block to default paragraph type
+- `rules.delete.empty` (`RuleDecision<'default' | 'reset'>` *(optional)*):
 
-<APISubListItem parent="rules" name="break.default" type="RuleDecision<'default' | 'deleteExit' | 'exit' | 'lineBreak' | 'none'>" optional>
-Default action when Enter is pressed. Defaults to splitting the block. See [Plugin Rules](/docs/plugin-rules).
+  Action when Backspace is pressed and the block is empty. See [Plugin Rules](/docs/plugin-rules).
 
-- `'default'`: Default behavior
-- `'exit'`: Exit the current block
-- `'lineBreak'`: Insert newline character
-- `'deleteExit'`: Delete backward then exit
-- `'none'`: Handle Enter without changing the document
+  - `'default'`: Default behavior
+  - `'reset'`: Reset block to default paragraph type
+- `rules.merge.removeEmpty` (`RuleDecision<boolean>` *(optional)*):
 
-</APISubListItem>
+  Whether to remove the node when it's empty during merge operations. A merge into an empty node in a required `schema.content.prefix` slot, such as a title, keeps that node whatever this rule returns, when the next sibling's content fits that slot as it stands, no required block has to be built in its place and the update has not moved that node into its slot or replaced it. The next sibling may hold only text and inlines and may own no content root, neither node may be a void, an atom or read-only, and an empty next sibling must carry that node's text properties. That node keeps its slot and takes the content. Backspace still reads this rule before that merge. With `false` it merges at once, and with `true` the next block's delete rules, such as a heading's reset, run first. In an editor with `AuthoredPlugin`, the rule decides as usual. See [Plugin Rules](/docs/plugin-rules).
 
-<APISubListItem parent="rules" name="break.splitReset" type="RuleDecision<boolean>" optional>
-If true, the new block after splitting will be reset to the default type. See [Plugin Rules](/docs/plugin-rules).
-</APISubListItem>
-<APISubListItem parent="rules" name="delete.start" type="RuleDecision<'default' | 'lift' | 'reset'>" optional>
-Action when Backspace is pressed at the start of the block. This applies whether the block is empty or not. See [Plugin Rules](/docs/plugin-rules).
+  - **Default:** `false`
+- `rules.normalize.removeEmpty` (`RuleDecision<boolean>` *(optional)*):
 
-- `'default'`: Default behavior
-- `'lift'`: Lift the current block out of the nearest matching ancestor
-- `'reset'`: Reset block to default paragraph type
+  Whether to remove nodes with empty text during normalization. See [Plugin Rules](/docs/plugin-rules).
 
-</APISubListItem>
+  - **Default:** `false`
+- `override` (`Record<string, BasePluginOverride>`):
 
-<APISubListItem parent="rules" name="delete.empty" type="RuleDecision<'default' | 'reset'>" optional>
-Action when Backspace is pressed and the block is empty. See [Plugin Rules](/docs/plugin-rules).
+  Weakly adapts already-installed foreign plugins by name. Each key is a target
+  plugin name. Missing targets are ignored. Values cannot define `name`,
+  `dependencies`, `schema`, or another `override`. Contributors resolve by
+  priority then source order, and direct target `.configure()` values remain
+  authoritative. A peer may replace the target `component`; use
+  `{ enabled: false }` when a package plugin must disable an optional installed
+  target.
+- <span id="properties-attrs-render" />`render` (`object`): Defines rendering for the plugin's primary `component` and mounted views.
+- `render.contentAttributes` (`DecorationAttributes | null` *(optional)*):
 
-- `'default'`: Default behavior
-- `'reset'`: Reset block to default paragraph type
+  Adds render-safe attributes to the existing `EditorContent` or `EditorStatic`
+  root. Accepts `className`, `style`, and primitive `data-*` or `aria-*` values.
+  Use this field for feature-owned content styling without a wrapper:
 
-</APISubListItem>
-<APISubListItem parent="rules" name="merge.removeEmpty" type="RuleDecision<boolean>" optional>
-Whether to remove the node when it's empty during merge operations. A merge into an empty node in a required `schema.content.prefix` slot, such as a title, keeps that node whatever this rule returns, when the next sibling's content fits that slot as it stands, no required block has to be built in its place and the update has not moved that node into its slot or replaced it. The next sibling may hold only text and inlines and may own no content root, neither node may be a void, an atom or read-only, and an empty next sibling must carry that node's text properties. That node keeps its slot and takes the content. Backspace still reads this rule before that merge. With `false` it merges at once, and with `true` the next block's delete rules, such as a heading's reset, run first. In an editor with `AuthoredPlugin`, the rule decides as usual. See [Plugin Rules](/docs/plugin-rules).
+  ```tsx
+  import { AuthoredReactPlugin } from 'platejs/authored/react';
 
-- **Default:** `false`
-
-</APISubListItem>
-
-<APISubListItem parent="rules" name="normalize.removeEmpty" type="RuleDecision<boolean>" optional>
-Whether to remove nodes with empty text during normalization. See [Plugin Rules](/docs/plugin-rules).
-
-- **Default:** `false`
-
-</APISubListItem>
-</APISubList>
-</APIItem>
-
-<APIItem name="override" type="Record<string, BasePluginOverride>">
-Weakly adapts already-installed foreign plugins by name. Each key is a target
-plugin name. Missing targets are ignored. Values cannot define `name`,
-`dependencies`, `schema`, or another `override`. Contributors resolve by
-priority then source order, and direct target `.configure()` values remain
-authoritative. A peer may replace the target `component`; use
-`{ enabled: false }` when a package plugin must disable an optional installed
-target.
-</APIItem>
-
-<APIItem name="render" type="object">
-Defines rendering for the plugin's primary `component` and mounted views.
-
-<APISubList>
-<APISubListItem parent="render" name="contentAttributes" type="DecorationAttributes | null" optional>
-Adds render-safe attributes to the existing `EditorContent` or `EditorStatic`
-root. Accepts `className`, `style`, and primitive `data-*` or `aria-*` values.
-Use this field for feature-owned content styling without a wrapper:
-
-```tsx
-import { AuthoredReactPlugin } from 'platejs/authored/react';
-
-AuthoredReactPlugin.configure({
-  render: {
-    contentAttributes: {
-      className: '[&_[data-editor-authored-kind~=delete]]:line-through',
+  AuthoredReactPlugin.configure({
+    render: {
+      contentAttributes: {
+        className: '[&_[data-editor-authored-kind~=delete]]:line-through',
+      },
     },
-  },
-});
-```
+  });
+  ```
 
-Enabled plugins compose in plugin order. Class names concatenate, styles merge
-shallowly, and later attributes win. Explicit content component props take
-precedence; core-owned identity, editing controls, events, refs, and children
-remain with the content component. Set `null` to clear inherited configuration.
-This field is a static attribute object; use plugin event handlers for behavior.
-`editOnly.render` excludes the contribution from read-only views and static rendering.
-</APISubListItem>
-<APISubListItem parent="render" name="attributes" type="NodeAttributes" optional>
-Adds trusted DOM attributes to the primary element, leaf, or text renderer in
-interactive and static rendering. A function value is a pure per-node render
-callback and cannot call React hooks.
-</APISubListItem>
-<APISubListItem parent="render" name="readsDocument" type="boolean" optional>
-Whether rendering the plugin's element reads content after the element, such as
-a table of contents listing every heading. Static rendering reuses a block
-while it and every block before it are unchanged; an element that reads later
-content renders again whenever the document changes.
-</APISubListItem>
-<APISubListItem parent="render" name="useViewElementAttributes" type="UseViewElementAttributes<D>" optional>
-Plate mounts one React hook host for this enabled plugin in each content view.
-The callback receives the exact Plate root as `view` and returns sparse
-`{ key, attributes }[]` entries for whole element hosts. Return an empty array
-when no element needs attributes.
+  Enabled plugins compose in plugin order. Class names concatenate, styles merge
+  shallowly, and later attributes win. Explicit content component props take
+  precedence; core-owned identity, editing controls, events, refs, and children
+  remain with the content component. Set `null` to clear inherited configuration.
+  This field is a static attribute object; use plugin event handlers for behavior.
+  `editOnly.render` excludes the contribution from read-only views and static rendering.
+- `render.attributes` (`NodeAttributes` *(optional)*):
 
-```tsx
-import { definePlugin, usePluginStore } from "platejs/react";
+  Adds trusted DOM attributes to the primary element, leaf, or text renderer in
+  interactive and static rendering. A function value is a pure per-node render
+  callback and cannot call React hooks.
+- `render.readsDocument` (`boolean` *(optional)*):
 
-const ActiveFirstBlockPlugin = definePlugin("activeFirstBlock", {
-  initialState: { active: false },
-  render: {
-    useViewElementAttributes({ editor, plugin, view }) {
-      const active = usePluginStore(
-        editor,
-        plugin,
-        (state) => state.active
-      );
-      const key = view.key([0]);
+  Whether rendering the plugin's element reads content after the element, such as
+  a table of contents listing every heading. Static rendering reuses a block
+  while it and every block before it are unchanged; an element that reads later
+  content renders again whenever the document changes.
+- `render.useViewElementAttributes` (`UseViewElementAttributes<D>` *(optional)*):
 
-      return active && key
-        ? [{ attributes: { "data-active": "true" }, key }]
-        : [];
+  Plate mounts one React hook host for this enabled plugin in each content view.
+  The callback receives the exact Plate root as `view` and returns sparse
+  `{ key, attributes }[]` entries for whole element hosts. Return an empty array
+  when no element needs attributes.
+
+  ```tsx
+  import { definePlugin, usePluginStore } from "platejs/react";
+
+  const ActiveFirstBlockPlugin = definePlugin("activeFirstBlock", {
+    initialState: { active: false },
+    render: {
+      useViewElementAttributes({ editor, plugin, view }) {
+        const active = usePluginStore(
+          editor,
+          plugin,
+          (state) => state.active
+        );
+        const key = view.key([0]);
+
+        return active && key
+          ? [{ attributes: { "data-active": "true" }, key }]
+          : [];
+      },
     },
-  },
-});
-```
+  });
+  ```
 
-Attributes may contain `className`, `placeholder`, `style`, and primitive
-`aria-*` or `data-*` values. Reserved editor host attributes (`data-editor-node`,
-`data-editor-node-key`, `data-editor-path`, `data-editor-void`,
-`data-editor-inline`), refs, and event handlers are rejected. Plate merges
-sources in compiled plugin order, cleans them up with the mounted view, skips
-mounting the hook host when `editOnly.render` applies in a read-only view, and
-keeps publication and per-key subscriptions private. Use `decorate` for inline
-text ranges and components or slots for structure.
-</APISubListItem>
-<APISubListItem parent="render" name="mark" type="object" optional>
-Controls where a schema mark's primary `component` renders. `placement: 'leaf'`
-wraps every active leaf and is the default. `placement: 'text'` wraps the text
-node once and permits `leafComponent` as a secondary active-leaf renderer.
-`leafAttributes` and `textAttributes` merge `className` and `style` onto their
-matching hosts in plugin order, receive the plugin context and accumulated
-`attributes`, activate for any value other than `undefined`, `null`, or `false`
-(including `0`), and honor `editOnly.render`.
-</APISubListItem>
-</APISubList>
-</APIItem>
+  Attributes may contain `className`, `placeholder`, `style`, and primitive
+  `aria-*` or `data-*` values. Reserved editor host attributes (`data-editor-node`,
+  `data-editor-node-key`, `data-editor-path`, `data-editor-void`,
+  `data-editor-inline`), refs, and event handlers are rejected. Plate merges
+  sources in compiled plugin order, cleans them up with the mounted view, skips
+  mounting the hook host when `editOnly.render` applies in a read-only view, and
+  keeps publication and per-key subscriptions private. Use `decorate` for inline
+  text ranges and components or slots for structure.
+- `render.mark` (`object` *(optional)*):
 
-<APIItem name="slots" type="object">
-Defines structural composition around Plate surfaces and rendered nodes. Each slot accepts one component. Replacing a slot replaces that component; compose multiple wrappers with JSX inside the slot. A replacement `wrapRoot` owns any required feature integration and cleanup.
+  Controls where a schema mark's primary `component` renders. `placement: 'leaf'`
+  wraps every active leaf and is the default. `placement: 'text'` wraps the text
+  node once and permits `leafComponent` as a secondary active-leaf renderer.
+  `leafAttributes` and `textAttributes` merge `className` and `style` onto their
+  matching hosts in plugin order, receive the plugin context and accumulated
+  `attributes`, activate for any value other than `undefined`, `null`, or `false`
+  (including `0`), and honor `editOnly.render`.
+- `slots` (`object`): Defines structural composition around Plate surfaces and rendered nodes. Each slot accepts one component. Replacing a slot replaces that component; compose multiple wrappers with JSX inside the slot. A replacement `wrapRoot` owns any required feature integration and cleanup.
+- `slots.wrapRoot` (`({ children, editableRef }) => ReactNode` *(optional)*): Wraps the complete Plate root for the mounted Plate view and receives `{ children, editableRef }`. The ref identifies that view's actual Editable and is `null` before attachment and after detach.
+- `slots.wrapContent` (`NodeComponent` *(optional)*): Wraps Editable content and Plate lifecycle effects inside the Plate root.
+- `slots.beforeEditable` (`EditableSiblingComponent` *(optional)*): Renders before Editable and receives `{ editableRef }`.
+- `slots.afterEditable` (`EditableSiblingComponent` *(optional)*): Renders after Editable and receives `{ editableRef }`.
+- `slots.caret` (`EditableSiblingComponent` *(optional)*): Renders after Editable. While the view that holds the caret is this view or is mounted inside its Editable, such as the text of a board note, the slot's hooks and its `editableRef` prop answer for that view. Otherwise they answer for this view. See [Act where the caret is](/docs/toolbar#act-where-the-caret-is).
+- `slots.beforeContainer` (`ContainerSiblingComponent` *(optional)*): Renders before `EditorContainer` and receives `{ containerRef }`.
+- `slots.afterContainer` (`ContainerSiblingComponent` *(optional)*): Renders after `EditorContainer` and receives `{ containerRef }`.
+- `slots.wrapNode` (`RenderNodeWrapperConfig<D>` *(optional)*): Wraps the complete rendered node.
+- `slots.wrapNodeChildren` (`RenderNodeWrapper<D>` *(optional)*): Wraps a rendered node's children inside its primary component.
+- `slots.afterNodeChildren` (`(props: RenderNodeWrapperProps<D>) => React.ReactNode` *(optional)*): Renders after a node's children inside its primary component.
+- `shortcuts` (`Shortcuts`): Defines keyboard shortcuts for the plugin.
+- `inputRules` (`InputRulesConfig`):
 
-<APISubList>
-<APISubListItem parent="slots" name="wrapRoot" type="({ children, editableRef }) => ReactNode" optional>
-Wraps the complete Plate root for the mounted Plate view and receives `{ children, editableRef }`. The ref identifies that view's actual Editable and is `null` before attachment and after detach.
-</APISubListItem>
-<APISubListItem parent="slots" name="wrapContent" type="NodeComponent" optional>
-Wraps Editable content and Plate lifecycle effects inside the Plate root.
-</APISubListItem>
-<APISubListItem parent="slots" name="beforeEditable" type="EditableSiblingComponent" optional>
-Renders before Editable and receives `{ editableRef }`.
-</APISubListItem>
-<APISubListItem parent="slots" name="afterEditable" type="EditableSiblingComponent" optional>
-Renders after Editable and receives `{ editableRef }`.
-</APISubListItem>
-<APISubListItem parent="slots" name="caret" type="EditableSiblingComponent" optional>
-Renders after Editable. While the view that holds the caret is this view or is mounted inside its Editable, such as the text of a board note, the slot's hooks and its `editableRef` prop answer for that view. Otherwise they answer for this view. See [Act where the caret is](/docs/toolbar#act-where-the-caret-is).
-</APISubListItem>
-<APISubListItem parent="slots" name="beforeContainer" type="ContainerSiblingComponent" optional>
-Renders before `EditorContainer` and receives `{ containerRef }`.
-</APISubListItem>
-<APISubListItem parent="slots" name="afterContainer" type="ContainerSiblingComponent" optional>
-Renders after `EditorContainer` and receives `{ containerRef }`.
-</APISubListItem>
-<APISubListItem parent="slots" name="wrapNode" type="RenderNodeWrapperConfig<D>" optional>
-Wraps the complete rendered node.
-</APISubListItem>
-<APISubListItem parent="slots" name="wrapNodeChildren" type="RenderNodeWrapper<D>" optional>
-Wraps a rendered node's children inside its primary component.
-</APISubListItem>
-<APISubListItem parent="slots" name="afterNodeChildren" type="(props: RenderNodeWrapperProps<D>) => React.ReactNode" optional>
-Renders after a node's children inside its primary component.
-</APISubListItem>
-</APISubList>
-</APIItem>
-
-<APIItem name="shortcuts" type="Shortcuts">
-  Defines keyboard shortcuts for the plugin.
-</APIItem>
-
-<APIItem name="inputRules" type="InputRulesConfig">
   Input rules owned by this plugin. Use the typed rule factories and keep the
   rules beside the feature that owns the resulting behavior.
-</APIItem>
+- `dependencies` (`readonly PluginReference[]`):
 
-<APIItem name="dependencies" type="readonly PluginReference[]">
   Plugin or plugin descriptors that must be installed before
   this plugin. Pass the descriptor objects themselves so Plate preserves
   dependency identity and type inference.
-</APIItem>
+- `conflicts` (`readonly PluginReference[]`):
 
-<APIItem name="conflicts" type="readonly PluginReference[]">
   Plugin or plugin descriptors that cannot be installed
   with this plugin. Import both reference types from `platejs`.
-</APIItem>
+- `readMiddleware` (`PluginReadMiddlewareFactory`):
 
-<APIItem name="readMiddleware" type="PluginReadMiddlewareFactory">
   Typed middleware over declared Plate `editorReads` descriptors.
 
   Handlers run in plugin installation order, with the first installed plugin as
@@ -562,27 +460,16 @@ Renders after a node's children inside its primary component.
   takes where it lands, as `TransferPatch` entries; the
   [Drag and drop page](/docs/dnd#shape-dropped-blocks) has an example. Its
   `TransferAdoptInput` and `TransferPatch` types also come from `platejs`.
-</APIItem>
+- `commands` (`PluginDefinitionInput['commands']`):
 
-<APIItem name="commands" type="PluginDefinitionInput['commands']">
   Pure typed command interceptors declared with `handle` or `around`. DOM paste
   policy intercepts `domCommands.insertData` here and returns a transaction spec
   from `state.transaction(...)`.
-</APIItem>
+- `corrections` (`readonly EditorCorrection[]`): Deterministic changed-range structural repairs.
+- `stateFields` (`readonly EditorStateField[]`): Typed persisted or runtime state descriptors.
+- `effectTypes` (`readonly EditorEffectType[]`): Typed commit-effect descriptors and codecs.
+- `contributions` (`readonly PluginContribution[]`):
 
-<APIItem name="corrections" type="readonly EditorCorrection[]">
-  Deterministic changed-range structural repairs.
-</APIItem>
-
-<APIItem name="stateFields" type="readonly EditorStateField[]">
-  Typed persisted or runtime state descriptors.
-</APIItem>
-
-<APIItem name="effectTypes" type="readonly EditorEffectType[]">
-  Typed commit-effect descriptors and codecs.
-</APIItem>
-
-<APIItem name="contributions" type="readonly PluginContribution[]">
   Ordered values bound to typed plugin points. Use them for declarative values
   collected by a specific plugin owner. Clipboard ingress composes through the
   `domCommands.insertData` command.
@@ -590,9 +477,8 @@ Renders after a node's children inside its primary component.
   `transferVeto` refuses a drag, keyboard move or `editor.api.transfer`
   landing. `nodeWriteVeto` refuses a type change, wrap or unwrap of a node, as
   [Roots](/docs/roots#content-roots) shows. Import both from `platejs`.
-</APIItem>
+- `activate` (`PluginDefinitionInput['activate']`):
 
-<APIItem name="activate" type="PluginDefinitionInput['activate']">
   Runs early and owns synchronous in-memory resources. Register
   `context.beforePublish(callback)` for validation that needs the final
   document candidate. Its signature is
@@ -616,20 +502,17 @@ Renders after a node's children inside its primary component.
 
   Use `context.afterPublish(...)` for nonthrowing observation of published
   state. Callback errors are reported; they cannot veto or roll back publication.
-</APIItem>
+- `validate` (`PluginDefinitionInput['validate']`):
 
-<APIItem name="validate" type="PluginDefinitionInput['validate']">
   Checks the assembled detached candidate before activation. This early check
   does not observe the final initialized document. Register checks that need
   that document through `beforePublish` inside `activate`.
-</APIItem>
+- `enabled` (`boolean` *(optional)*):
 
-<APIItem name="enabled" type="boolean" optional>
   Enables or disables the plugin. Used by Plate to determine if the plugin
   should be used.
-</APIItem>
+- <span id="properties-attrs-decorate" />`decorate` (`Decorate<D>` *(optional)*):
 
-<APIItem name="decorate" type="Decorate<D>" optional>
   Supplies transient keyed ranges through `read({ entry, ...context })`.
   `observe({ refresh, ...context })` owns source invalidation and cleanup;
   static rendering reads the source without subscribing. A read depends on
@@ -652,110 +535,100 @@ Renders after a node's children inside its primary component.
   Set `static: false` to omit an editing-only decoration source (such as search
   highlights, lint underlines, or remote cursors) from `<EditorStatic>` and
   `renderStaticHtml`. Defaults to `true`.
-</APIItem>
+- `editOnly` (`boolean | EditOnlyConfig` *(optional)*):
 
-<APIItem name="editOnly" type="boolean | EditOnlyConfig" optional>
-Configures which plugin functionalities are active only when the editor is not read-only.
+  Configures which plugin functionalities are active only when the editor is not read-only.
 
-Can be either a boolean or an object configuration:
+  Can be either a boolean or an object configuration:
 
-```ts
-type EditOnlyConfig = {
-  inject?: boolean; // default: true
-  on?: boolean; // default: true
-  render?: boolean; // default: true
-  slots?: boolean; // default: true
-};
-```
+  ```ts
+  type EditOnlyConfig = {
+    inject?: boolean; // default: true
+    on?: boolean; // default: true
+    render?: boolean; // default: true
+    slots?: boolean; // default: true
+  };
+  ```
 
-When set to `true` (boolean):
+  When set to `true` (boolean):
 
-- `render`, `slots`, `on`, and `inject.nodeProps` are active only when the editor is not read-only
+  - `render`, `slots`, `on`, and `inject.nodeProps` are active only when the editor is not read-only
 
-When `editOnly.render` suppresses an element plugin in a read-only view or static rendering, Plate renders a neutral fallback host (`div` for blocks, `span` for inline elements) that preserves `children`, declared named `contentRoots`, and non-`editOnly` wrapper slots.
+  When `editOnly.render` suppresses an element plugin in a read-only view or static rendering, Plate renders a neutral fallback host (`div` for blocks, `span` for inline elements) that preserves `children`, declared named `contentRoots`, and non-`editOnly` wrapper slots.
 
-When set to an object:
+  When set to an object:
 
-- Each property can be individually configured
-- Properties default to being edit-only (`true`)
-- Set a property to `false` to keep it active regardless of read-only state
+  - Each property can be individually configured
+  - Properties default to being edit-only (`true`)
+  - Set a property to `false` to keep it active regardless of read-only state
 
-Examples:
+  Examples:
 
-```ts
-// All supported features are edit-only
-editOnly: true;
+  ```ts
+  // All supported features are edit-only
+  editOnly: true;
 
-// render stays active, others follow default behavior
-editOnly: {
-  render: false;
-}
-```
-
-</APIItem>
-</APIAttributes>
-</API>
+  // render stays active, others follow default behavior
+  editOnly: {
+    render: false;
+  }
+  ```
 
 ## Plugin methods
 
-<API name="Methods">
-<APIMethods>
-<APIItem name="configure" type="(config: PluginConfiguration<D> | ((context: PluginContext<D>) => PluginConfiguration<D>)) => ConfiguredPlugin<D>">
-Applies one terminal consumer configuration and returns a descriptor that
-cannot be configured or extended again. Use the object form for definition
-fields. The callback form can derive existing `initialState`, `on`, `render`,
-or `shortcuts` from the resolved editor context. Contextual plugins
-declared before this call read the configured values, while the configuration
-remains the final override.
+**Methods**
 
-```ts
-HeadingPlugin.configure({
-  rules: { break: { empty: 'reset' } },
-});
-```
+- `configure` (`(config: PluginConfiguration<D> | ((context: PluginContext<D>) => PluginConfiguration<D>)) => ConfiguredPlugin<D>`):
 
-</APIItem>
+  Applies one terminal consumer configuration and returns a descriptor that
+  cannot be configured or extended again. Use the object form for definition
+  fields. The callback form can derive existing `initialState`, `on`, `render`,
+  or `shortcuts` from the resolved editor context. Contextual plugins
+  declared before this call read the configured values, while the configuration
+  remains the final override.
 
-<APIItem name="extend" type="<TPlugin extends PluginExtendInput<D>>(plugin: TPlugin) => Plugin">
-Adds a contribution to an imported/prebuilt descriptor, a shared factory the
-constructor cannot access, or types introduced by an earlier contribution. Put independent
-fields directly in `definePlugin()`. Complete
-every `.extend()` call before applying consumer `.configure()`. The returned
-`Plugin` carries the contribution's inferred capabilities.
+  ```ts
+  HeadingPlugin.configure({
+    rules: { break: { empty: 'reset' } },
+  });
+  ```
+- `extend` (`<TPlugin extends PluginExtendInput<D>>(plugin: TPlugin) => Plugin`):
 
-The contribution fields have distinct owners:
+  Adds a contribution to an imported/prebuilt descriptor, a shared factory the
+  constructor cannot access, or types introduced by an earlier contribution. Put independent
+  fields directly in `definePlugin()`. Complete
+  every `.extend()` call before applying consumer `.configure()`. The returned
+  `Plugin` carries the contribution's inferred capabilities.
 
-- `api`: plugin-scoped immutable services
-- `read`: snapshot or transaction-local reads
-- `selectors`: pure projections of editor-local plugin state
-- `update`: plugin-scoped transaction-bound mutations
-- `readMiddleware`, `commands`, `corrections`, `stateFields`, `effectTypes`,
-  `contributions`, `on`, `activate`, and
-  `validate`: editor capabilities declared directly on the plugin
-- `formats`: the declaration returned by context-bound `defineFormats`
+  The contribution fields have distinct owners:
 
-Independently reusable standalone Plate descriptors use
-`definePlugin` from `platejs`. Plate plugins declare the same
-native capabilities at their root.
+  - `api`: plugin-scoped immutable services
+  - `read`: snapshot or transaction-local reads
+  - `selectors`: pure projections of editor-local plugin state
+  - `update`: plugin-scoped transaction-bound mutations
+  - `readMiddleware`, `commands`, `corrections`, `stateFields`, `effectTypes`,
+    `contributions`, `on`, `activate`, and
+    `validate`: editor capabilities declared directly on the plugin
+  - `formats`: the declaration returned by context-bound `defineFormats`
 
-Use `defineFormats(map)` for self mappings and
-`defineFormats(TargetPlugin, map)` for foreign mappings. The helper injects the
-foreign target. The semantic keys are `html`, `markdown`, `plainText`, and
-`docx`; `html` accepts one schema-aware rule or a non-empty ordered rule tuple.
-Whole-payload MIME handling belongs to `dataTransferFormats`. Do not author
-direct maps, add a manual `target`, or annotate mapping callback parameters.
+  Independently reusable standalone Plate descriptors use
+  `definePlugin` from `platejs`. Plate plugins declare the same
+  native capabilities at their root.
 
-`definePlugin()` owns every independent declaration
-field, including `api`, `read`, `selectors`, `update`, editor fields, and
-`formats`.
+  Use `defineFormats(map)` for self mappings and
+  `defineFormats(TargetPlugin, map)` for foreign mappings. The helper injects the
+  foreign target. The semantic keys are `html`, `markdown`, `plainText`, and
+  `docx`; `html` accepts one schema-aware rule or a non-empty ordered rule tuple.
+  Whole-payload MIME handling belongs to `dataTransferFormats`. Do not author
+  direct maps, add a manual `target`, or annotate mapping callback parameters.
 
-`definePlugin`, `.extend()`, `.configure()`, and `toReactPlugin()` validate their
-input keys against closed allowlists at runtime and throw a `TypeError` when an
-object contains an unknown field.
+  `definePlugin()` owns every independent declaration
+  field, including `api`, `read`, `selectors`, `update`, editor fields, and
+  `formats`.
 
-</APIItem>
-</APIMethods>
-</API>
+  `definePlugin`, `.extend()`, `.configure()`, and `toReactPlugin()` validate their
+  input keys against closed allowlists at runtime and throw a `TypeError` when an
+  object contains an unknown field.
 
 ### Parameterized plugin factories
 
@@ -768,33 +641,15 @@ options without mutating a shared plugin:
 
 ## Plugin context
 
-<API name="Context">
-  <APIAttributes>
-    <APIItem name="editor" type="Editor">
-      The current editor instance.
-    </APIItem>
-    <APIItem name="plugin" type="PluginContext<D>['plugin']">
-      The current plugin supplied by the callback. Let the constructor or
-      plugin infer it. Consumer code obtains its portal by passing the
-      descriptor to `editor.plugin(MyPlugin)` or `useEditor().plugin(MyPlugin)`.
-    </APIItem>
-    <APIItem name="store" type="PluginStore<D>">
-      Reads, updates, and subscribes to the current plugin's editor-local state.
-      Named selectors are pure functions of that state.
-    </APIItem>
-    <APIItem name="viewStore" type="PluginViewStore<D>">
-      Reads, updates, and subscribes to the current plugin's state in one view.
-      The `api` factory and the plugin portal receive it, bound to the view
-      they are built for.
-    </APIItem>
-    <APIItem name="viewStoreOf" type="PluginViewStoreOf<D>">
-      Returns the current plugin's state in the view a read state or
-      transaction runs in: a reader for a read `state`, a writer for a `tx`.
-      `.extend` callbacks receive it instead of `viewStore`, because one plugin
-      definition serves every view. It does not accept an editor.
-    </APIItem>
-  </APIAttributes>
-</API>
+**Attributes**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `editor` | `Editor` | The current editor instance. |
+| `plugin` | `PluginContext<D>['plugin']` | The current plugin supplied by the callback. Let the constructor or plugin infer it. Consumer code obtains its portal by passing the descriptor to `editor.plugin(MyPlugin)` or `useEditor().plugin(MyPlugin)`. |
+| `store` | `PluginStore<D>` | Reads, updates, and subscribes to the current plugin's editor-local state. Named selectors are pure functions of that state. |
+| `viewStore` | `PluginViewStore<D>` | Reads, updates, and subscribes to the current plugin's state in one view. The `api` factory and the plugin portal receive it, bound to the view they are built for. |
+| `viewStoreOf` | `PluginViewStoreOf<D>` | Returns the current plugin's state in the view a read state or transaction runs in: a reader for a read `state`, a writer for a `tx`. `.extend` callbacks receive it instead of `viewStore`, because one plugin definition serves every view. It does not accept an editor. |
 
 The `formats` callback receives `PluginFormatAuthoringContext<D>` instead of
 the general plugin context. It contains `defineFormats` and `schema`; it does
@@ -809,15 +664,11 @@ For more detailed information on specific aspects of Plate plugins, refer to the
 Use `DefinitionOf<typeof Plugin>` as the sole public way to extract a
 descriptor's inferred definition.
 
-<API name="GenericTypes">
-  <APIAttributes>
-    <APIItem name="D" type="BasePluginDefinition">
-      The inferred definition contract, including `name`, `initialState`,
-      `initialViewState`, `api`, `read`, `update`, selectors, dependencies, and
-      schema inference.
-    </APIItem>
-  </APIAttributes>
-</API>
+**Attributes**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `D` | `BasePluginDefinition` | The inferred definition contract, including `name`, `initialState`, `initialViewState`, `api`, `read`, `update`, selectors, dependencies, and schema inference. |
 
 Usage example:
 

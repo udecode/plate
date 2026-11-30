@@ -403,143 +403,43 @@ the copied Editor composition.
 
 Root provider for one editor instance.
 
-<API name="EditorRoot">
-  <APIProps>
-    <APIItem name="editor" type="Editor | null">
-      Editor instance. When `null`, `EditorRoot` renders nothing.
-    </APIItem>
-    <APIItem name="children" type="React.ReactNode">
-      React children that can read the selected editor context.
-    </APIItem>
-    <APIItem name="authored" type="EditorViewOptions['authored']" optional>
-      Sets this mounted authored view: an `edit` or `propose` intent, or an
-      `accepted` or `proposed` preview, which throws on a plain edit, though
-      some other writes still change the document, such as an update that
-      makes a decision, undo and redo, and remote collaboration changes.
-      Changing the view does not accept or reject pending changes.
-    </APIItem>
-    <APIItem name="readOnly" type="boolean" optional>
-      Read-only state provided to content views. Defaults to `editor.read.view.isReadOnly()`.
-    </APIItem>
-    <APIItem name="primary" type="boolean" optional>
-      Registers the editor as a primary editor for `EditorController`.
-    </APIItem>
-    <APIItem
-      name="onCommit"
-      type="({ commit, editor, snapshot }) => void"
-      optional
-    >
-      Observes every published editor commit for the lifetime of the `EditorRoot`
-      provider.
-    </APIItem>
-    <APIItem
-      name="onValueChange"
-      type="({ commit, editor, snapshot, value: EditorDocumentValue }) => void"
-      optional
-    >
-      Observes commits that change the serializable document. `value` contains
-      primary `children`, named `roots`, and persisted `meta`.
-    </APIItem>
-    <APIItem
-      name="onSelectionChange"
-      type="({ commit, editor, selection, snapshot }) => void"
-      optional
-    >
-      Observes commits that change the primary-root selection.
-    </APIItem>
-    <APIItem
-      name="onNodeChange"
-      type="({ editor, kind, node, path, previousNode, previousPath, commit }) => void"
-      optional
-    >
-      Observes canonical node changes for the lifetime of the `EditorRoot` provider.
-    </APIItem>
-    <APIItem
-      name="onTextChange"
-      type="({ editor, node, path, previousPath, previousText, text, commit }) => void"
-      optional
-    >
-      Observes canonical text changes for the lifetime of the `EditorRoot` provider.
-    </APIItem>
-    <APIItem name="suppressInstanceWarning" type="boolean" optional>
-      Turns off the warning shown when the app loads more than one copy of the `platejs` package.
-    </APIItem>
-  </APIProps>
-</API>
+**Props**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `editor` | `Editor \| null` | Editor instance. When `null`, `EditorRoot` renders nothing. |
+| `children` | `React.ReactNode` | React children that can read the selected editor context. |
+| `authored` | `EditorViewOptions['authored']` *(optional)* | Sets this mounted authored view: an `edit` or `propose` intent, or an `accepted` or `proposed` preview, which throws on a plain edit, though some other writes still change the document, such as an update that makes a decision, undo and redo, and remote collaboration changes. Changing the view does not accept or reject pending changes. |
+| `readOnly` | `boolean` *(optional)* | Read-only state provided to content views. Defaults to `editor.read.view.isReadOnly()`. |
+| `primary` | `boolean` *(optional)* | Registers the editor as a primary editor for `EditorController`. |
+| `onCommit` | `({ commit, editor, snapshot }) => void` *(optional)* | Observes every published editor commit for the lifetime of the `EditorRoot` provider. |
+| `onValueChange` | `({ commit, editor, snapshot, value: EditorDocumentValue }) => void` *(optional)* | Observes commits that change the serializable document. `value` contains primary `children`, named `roots`, and persisted `meta`. |
+| `onSelectionChange` | `({ commit, editor, selection, snapshot }) => void` *(optional)* | Observes commits that change the primary-root selection. |
+| `onNodeChange` | `({ editor, kind, node, path, previousNode, previousPath, commit }) => void` *(optional)* | Observes canonical node changes for the lifetime of the `EditorRoot` provider. |
+| `onTextChange` | `({ editor, node, path, previousPath, previousText, text, commit }) => void` *(optional)* | Observes canonical text changes for the lifetime of the `EditorRoot` provider. |
+| `suppressInstanceWarning` | `boolean` *(optional)* | Turns off the warning shown when the app loads more than one copy of the `platejs` package. |
 
 ### `EditorContent`
 
 Editable surface for an `EditorRoot` editor.
 
-<API name="EditorContent">
-  <APIProps>
-    <APIItem name="autoFocusOnEditable" type="boolean" optional>
-      Focuses the editor at the end when `readOnly` changes from `true` to
-      `false`.
-    </APIItem>
-    <APIItem name="disabled" type="boolean" optional>
-      Forces read-only state and sets `aria-disabled`.
-    </APIItem>
-    <APIItem name="readOnly" type="boolean" optional>
-      Overrides the read-only value supplied by `EditorRoot`. `disabled` always forces read-only.
-    </APIItem>
-    <APIItem name="placeholder" type="React.ReactNode" optional>
-      Placeholder content for the editable surface.
-    </APIItem>
-    <APIItem name="onPasteResult" type="(result: EditablePasteResult) => void" optional>
-      Called once for each paste that the built-in formats handle: after the paste
-      commits (`inserted: true`), or when no format can insert it
-      (`inserted: false`). `diagnostics` lists `{ impact, message }` reports;
-      `impact: 'lossy'` means pasted content was left out, including content
-      that did not fit where it lands when a simpler format inserted instead.
-    </APIItem>
-    <APIItem name="onDropResult" type="(result: EditableDropResult) => void" optional>
-      Called once for each settled drop on the editable surface:
-      `{ kind: 'data', diagnostics, inserted }` for external drops handled by
-      the built-in formats, or `{ kind: 'transfer', outcome }` for same-editor
-      drag moves and copies.
-    </APIItem>
-    <APIItem
-      name="onPointerSelectionEnd"
-      type="(selection: Range, context: EditableHandlerContext) => void"
-      optional
-    >
-      Called once per mouse selection made in the editor's own text, with the
-      final range, after the browser and the editor finish writing it. It runs
-      after the plugins' `on.pointerSelectionEnd` handlers.
-    </APIItem>
-    <APIItem
-      name="scrollSelectionIntoView"
-      type="(editor, domRange) => void"
-      optional
-    >
-      Plate selection scrolling hook.
-    </APIItem>
-    <APIItem
-      name="onDOMBeforeInput"
-      type="(event: InputEvent) => void"
-      optional
-    >
-      DOM before-input handler passed through the plugin handler pipeline.
-    </APIItem>
-    <APIItem
-      name="onKeyDown"
-      type="(event: React.KeyboardEvent) => void"
-      optional
-    >
-      Keyboard handler passed through the plugin handler pipeline.
-    </APIItem>
-    <APIItem name="disableDefaultStyles" type="boolean" optional>
-      Disable default editable styles on `EditorContent`.
-    </APIItem>
-    <APIItem name="role" type="string" optional>
-      ARIA role for the editable element.
-    </APIItem>
-    <APIItem name="style" type="React.CSSProperties" optional>
-      Style object for the editable element.
-    </APIItem>
-  </APIProps>
-</API>
+**Props**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `autoFocusOnEditable` | `boolean` *(optional)* | Focuses the editor at the end when `readOnly` changes from `true` to `false`. |
+| `disabled` | `boolean` *(optional)* | Forces read-only state and sets `aria-disabled`. |
+| `readOnly` | `boolean` *(optional)* | Overrides the read-only value supplied by `EditorRoot`. `disabled` always forces read-only. |
+| `placeholder` | `React.ReactNode` *(optional)* | Placeholder content for the editable surface. |
+| `onPasteResult` | `(result: EditablePasteResult) => void` *(optional)* | Called once for each paste that the built-in formats handle: after the paste commits (`inserted: true`), or when no format can insert it (`inserted: false`). `diagnostics` lists `{ impact, message }` reports; `impact: 'lossy'` means pasted content was left out, including content that did not fit where it lands when a simpler format inserted instead. |
+| `onDropResult` | `(result: EditableDropResult) => void` *(optional)* | Called once for each settled drop on the editable surface: `{ kind: 'data', diagnostics, inserted }` for external drops handled by the built-in formats, or `{ kind: 'transfer', outcome }` for same-editor drag moves and copies. |
+| `onPointerSelectionEnd` | `(selection: Range, context: EditableHandlerContext) => void` *(optional)* | Called once per mouse selection made in the editor's own text, with the final range, after the browser and the editor finish writing it. It runs after the plugins' `on.pointerSelectionEnd` handlers. |
+| `scrollSelectionIntoView` | `(editor, domRange) => void` *(optional)* | Plate selection scrolling hook. |
+| `onDOMBeforeInput` | `(event: InputEvent) => void` *(optional)* | DOM before-input handler passed through the plugin handler pipeline. |
+| `onKeyDown` | `(event: React.KeyboardEvent) => void` *(optional)* | Keyboard handler passed through the plugin handler pipeline. |
+| `disableDefaultStyles` | `boolean` *(optional)* | Disable default editable styles on `EditorContent`. |
+| `role` | `string` *(optional)* | ARIA role for the editable element. |
+| `style` | `React.CSSProperties` *(optional)* | Style object for the editable element. |
 
 `EditorContent` also accepts the DOM handler props listed in `DOMHandlers`, including clipboard, composition, focus, keyboard, pointer, mouse, drag, touch, media, and form handlers.
 
@@ -547,26 +447,14 @@ Editable surface for an `EditorRoot` editor.
 
 Read-only static renderer with Plate copy support.
 
-<API name="EditorPreview">
-  <APIProps>
-    <APIItem name="editor" type="Editor">
-      Editor to render.
-    </APIItem>
-    <APIItem
-      name="onCopy"
-      type="React.ClipboardEventHandler<HTMLDivElement>"
-      optional
-    >
-      Overrides the default Plate fragment copy handler.
-    </APIItem>
-    <APIItem name="className" type="string" optional>
-      Merged with the `editor-editor` class by `EditorStatic`.
-    </APIItem>
-    <APIItem name="style" type="React.CSSProperties" optional>
-      Style object passed to the static root `div`.
-    </APIItem>
-  </APIProps>
-</API>
+**Props**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `editor` | `Editor` | Editor to render. |
+| `onCopy` | `React.ClipboardEventHandler<HTMLDivElement>` *(optional)* | Overrides the default Plate fragment copy handler. |
+| `className` | `string` *(optional)* | Merged with the `editor-editor` class by `EditorStatic`. |
+| `style` | `React.CSSProperties` *(optional)* | Style object passed to the static root `div`. |
 
 ### `EditorContainer`
 
@@ -576,21 +464,12 @@ component has no scrolling styles; apply them yourself or use the styled
 [Editor registry item](/docs/components/editor). See [Editor layout](#editor-layout)
 for minimal, scrollable, and fixed-toolbar compositions.
 
-<API name="EditorContainer">
-  <APIProps>
-    <APIItem name="children" type="React.ReactNode" optional>
-      Content rendered inside the container.
-    </APIItem>
-    <APIItem
-      name="...props"
-      type="React.HTMLAttributes<HTMLDivElement>"
-      optional
-    >
-      HTML props passed to the container `div`. Sibling slots receive
-      `containerRef`, not these props.
-    </APIItem>
-  </APIProps>
-</API>
+**Props**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `children` | `React.ReactNode` *(optional)* | Content rendered inside the container. |
+| `...props` | `React.HTMLAttributes<HTMLDivElement>` *(optional)* | HTML props passed to the container `div`. Sibling slots receive `containerRef`, not these props. |
 
 ### Render primitives
 

@@ -8,7 +8,7 @@ docs:
     title: Block Draggable
 ---
 
-<ComponentPreview name="dnd-demo" />
+<ComponentPreview name="dnd-demo" caption="Hover a block to reveal its drag handle and drag it above or below another block to reorder." />
 
 <PackageInfo>
 
@@ -56,13 +56,13 @@ const editor = createEditor({
 
 ### Multiple editors
 
-<ComponentPreview name="dnd-multi-editor-demo" />
+<ComponentPreview name="dnd-multi-editor-demo" caption="Drag blocks between two separate editors to move or copy content across editor instances." />
 
 Two `EditorRoot`s over one editor are two views of one document, so a drag between them moves the block. A drop into another editor copies, and the source keeps its blocks.
 
 ### Tables and columns
 
-<ComponentPreview name="dnd-table-demo" />
+<ComponentPreview name="dnd-table-demo" caption="Drag table row handles to reorder rows and drag external blocks into or out of table cells." />
 
 The copied `table` and `column` components add their own row and column handles. Rows land only beside rows of the same table, and the table refuses a drop that would split a merged cell. Columns reorder within their group. Other blocks can drop into a cell or a column.
 
@@ -309,35 +309,22 @@ With `target`, the shell takes the target's place and the target moves into that
 
 ### `editor.api.transfer.move`
 
-<API name="move">
-<APIParameters>
-  <APIItem name="input" type="TransferInput">
-    <APISubList>
-      <APISubListItem parent="input" name="to" type="{ key: NodeKey; edge: 'before' | 'after' } | { key: NodeKey; side: 'start' | 'end' } | { point: Point } | 'next' | 'previous'">
-        Where the payload lands: before or after a block, at a block's side, at a text point, or one step past a sibling.
-      </APISubListItem>
-      <APISubListItem parent="input" name="nodes" type="NodeKey[]" optional>
-        Blocks to move, by key in `from`. **Default:** the selected blocks, or the blocks containing the selection.
-      </APISubListItem>
-      <APISubListItem parent="input" name="range" type="Range" optional>
-        Text to move instead of blocks. A move carries what deleting the range removes: a range that starts or ends inside an inline void, such as a mention, takes the void, a range that still has an edge inside any other non-editable element once an end at a block's start is pulled back to the block before refuses with `lossy`, and a range whose deletion removes nothing refuses with `no-op`.
-      </APISubListItem>
-      <APISubListItem parent="input" name="from" type="Editor" optional>
-        Source editor or view. **Default:** the editor running the transfer.
-      </APISubListItem>
-      <APISubListItem parent="input" name="announce" type="string" optional>
-        Screen-reader message announced when the transfer lands.
-      </APISubListItem>
-    </APISubList>
-  </APIItem>
-</APIParameters>
+**Parameters**
 
-<APIReturns type="TransferOutcome">
-  <APIItem name="status" type="'moved' | 'copied' | 'refused'">
-    `moved` and `copied` include the landed selection as `at`. `copied` gives its `reason`, such as `independent` for another editor. `refused` gives a `reason`: `inside-source`, `lossy`, `no-op`, `policy`, `read-only-target`, `schema` or `source-missing`.
-  </APIItem>
-</APIReturns>
-</API>
+| Name | Type | Description |
+| --- | --- | --- |
+| `input` | `TransferInput` | Drag transfer input options. |
+| `input.to` | `{ key: NodeKey; edge: 'before' \| 'after' } \| { key: NodeKey; side: 'start' \| 'end' } \| { point: Point } \| 'next' \| 'previous'` | Where the payload lands: before or after a block, at a block's side, at a text point, or one step past a sibling. |
+| `input.nodes` | `NodeKey[]` *(optional)* | Blocks to move, by key in `from`. **Default:** the selected blocks, or the blocks containing the selection. |
+| `input.range` | `Range` *(optional)* | Text to move instead of blocks. A move carries what deleting the range removes: a range that starts or ends inside an inline void, such as a mention, takes the void, a range that still has an edge inside any other non-editable element once an end at a block's start is pulled back to the block before refuses with `lossy`, and a range whose deletion removes nothing refuses with `no-op`. |
+| `input.from` | `Editor` *(optional)* | Source editor or view. **Default:** the editor running the transfer. |
+| `input.announce` | `string` *(optional)* | Screen-reader message announced when the transfer lands. |
+
+**Returns** (`TransferOutcome`)
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `status` | `'moved' \| 'copied' \| 'refused'` | `moved` and `copied` include the landed selection as `at`. `copied` gives its `reason`, such as `independent` for another editor. `refused` gives a `reason`: `inside-source`, `lossy`, `no-op`, `policy`, `read-only-target`, `schema` or `source-missing`. |
 
 ### `editor.api.transfer.copy`
 
@@ -355,22 +342,14 @@ Takes the same input as `move` and keeps the source.
 
 `useDropIndicator(): DropIndicator | null` reads the current view's drop indicator.
 
-<API name="DropIndicator">
-<APIAttributes>
-  <APIItem name="key" type="NodeKey">
-    Block beside which the drop lands.
-  </APIItem>
-  <APIItem name="edge" type="'before' | 'after'">
-    Side of that block.
-  </APIItem>
-  <APIItem name="axis" type="'x' | 'y'">
-    `y` for stacked blocks, `x` for side-by-side items such as columns and for a drop at a block's side, where `edge` names the left (`before`) or right (`after`) side.
-  </APIItem>
-  <APIItem name="line" type="{ x: number; y: number; width: number; height: number }">
-    Viewport rectangle of the edge, with zero height on `y` and zero width on `x`.
-  </APIItem>
-</APIAttributes>
-</API>
+**Attributes**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `key` | `NodeKey` | Block beside which the drop lands. |
+| `edge` | `'before' \| 'after'` | Side of that block. |
+| `axis` | `'x' \| 'y'` | `y` for stacked blocks, `x` for side-by-side items such as columns and for a drop at a block's side, where `edge` names the left (`before`) or right (`after`) side. |
+| `line` | `{ x: number; y: number; width: number; height: number }` | Viewport rectangle of the edge, with zero height on `y` and zero width on `x`. |
 
 ### DOM drag API
 

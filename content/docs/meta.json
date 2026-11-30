@@ -120,6 +120,7 @@
     "[Block Menu](/docs/block-menu)",
     "[Block Placeholder](/docs/block-placeholder)",
     "[Drag & Drop](/docs/dnd)",
+    "[Find](/docs/find)",
     "[Exit Break](/docs/exit-break)",
     "[Single Block](/docs/single-block)",
     "[Trailing Block](/docs/trailing-block)",
@@ -1133,6 +1134,11 @@
         "description": "Build inline Ask AI, sidebar agent chat, headless server agents, and WebMCP editor tools.",
         "title": "AI & Editor Agents",
         "titleCn": "AI 与编辑器智能体"
+      },
+      "/docs/find": {
+        "description": "Search and replace editable text across every content root with transient highlights and keyboard navigation.",
+        "title": "Find",
+        "titleCn": "查找与替换"
       }
     },
     "sections": {

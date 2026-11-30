@@ -160,9 +160,9 @@ const editor = createEditor({
 
 ## Examples
 
-<ComponentPreview name="mention-demo" />
-<ComponentPreview name="slash-command-demo" />
-<ComponentPreview name="emoji-demo" />
+<ComponentPreview name="mention-demo" caption="Type @ to filter people from the inline combobox and press Enter to insert a mention chip." />
+<ComponentPreview name="slash-command-demo" caption="Type / in any paragraph to open the slash menu, filter commands, and insert blocks." />
+<ComponentPreview name="emoji-demo" caption="Type : followed by a keyword to filter and insert an emoji from the inline combobox." />
 
 ## Behavior
 
@@ -180,56 +180,41 @@ Connects a popup to one editor. Import it from `platejs/combobox/react` and call
 
 While a typed trigger's query is open, the editor reports itself as a combobox. It gets `role="combobox"`, `aria-haspopup="listbox"`, `aria-autocomplete="list"`, `aria-expanded`, and a fallback `aria-label` when the editor has no accessible name, and drops `aria-multiline`. It gets its own attributes back when the query closes.
 
-<API name="useCombobox">
-<APIParameters>
-  <APIItem name="editableRef" type="React.RefObject<HTMLDivElement | null>">
-    The editor the popup serves, as passed to the slot.
-  </APIItem>
-  <APIItem name="trigger" type="string">
-    Text that opens the popup when typed, such as `'@'`, `'/'`, or `'[^'`.
-  </APIItem>
-  <APIItem name="triggerPreviousCharPattern" type="RegExp | null" optional>
-    Tested against the character before the trigger, or `''` at the start of a text. `null` allows any character.
-    - **Default:** `/^\s?$/`
-  </APIItem>
-  <APIItem name="triggerQuery" type="((editor: Editor) => boolean) | null" optional>
-    Return `false` to keep a typed trigger as plain text, for example inside code.
-    - **Default:** `null`
-  </APIItem>
-  <APIItem name="queryPattern" type="RegExp | null" optional>
-    Tested against each query character; the first failure closes the popup. `null` allows any character except a line break.
-    - **Default:** `null`
-  </APIItem>
-  <APIItem name="maxQueryLength" type="number" optional>
-    The popup closes once the query is longer.
-    - **Default:** `75`
-  </APIItem>
-  <APIItem name="label" type="string" optional>
-    Fallback `aria-label` written to the editor root while `role="combobox"` is active and neither `aria-label` nor `aria-labelledby` is set.
-    - **Default:** `'Autocomplete'`
-  </APIItem>
-  <APIItem name="onKeyDown" type="(event: React.KeyboardEvent<HTMLDivElement>) => boolean" optional>
-    Receives Enter, Tab, ArrowUp, ArrowDown and Escape while the popup is open, before editor shortcuts. Return `true` when handled. An unhandled Escape closes the popup.
-  </APIItem>
-</APIParameters>
-<APIReturns>
-  <APIItem name="match" type="ComboboxMatch | null">
-    The open query, or `null` while closed. `match.query` holds the text after the trigger, `match.range` covers the trigger and query, and `match.composing` is true during IME preedit.
-  </APIItem>
-  <APIItem name="listboxId" type="string">
-    Id for the popup's listbox, mirrored as the editor's `aria-controls`.
-  </APIItem>
-  <APIItem name="complete" type="(match: ComboboxMatch, callback: ComboboxCompletion) => boolean">
-    Replace the trigger and query through one synchronous transaction. Pass the match that offered the option. The callback can return a command's `true` or `false`; only `false` refuses and keeps the query. A match from an earlier query, a newer query, an active composition or a refused callback changes nothing and returns `false`; a thrown callback rolls back everything.
-  </APIItem>
-  <APIItem name="dismiss" type="() => void">
-    Close the popup and keep the typed text.
-  </APIItem>
-  <APIItem name="syncPopup" type="(state: ComboboxPopupState) => void">
-    Report the popup's current `open` flag and `activeOptionId` to the editor ARIA writer from a layout effect without re-passing them into `useCombobox`. Keys, `aria-controls`, and `aria-activedescendant` attach only while `open` is `true`, and `aria-expanded` follows it.
-  </APIItem>
-</APIReturns>
-</API>
+**Parameters**
+
+- `editableRef` (`React.RefObject<HTMLDivElement | null>`): The editor the popup serves, as passed to the slot.
+- `trigger` (`string`): Text that opens the popup when typed, such as `'@'`, `'/'`, or `'[^'`.
+- `triggerPreviousCharPattern` (`RegExp | null` *(optional)*):
+
+  Tested against the character before the trigger, or `''` at the start of a text. `null` allows any character.
+  - **Default:** `/^\s?$/`
+- `triggerQuery` (`((editor: Editor) => boolean) | null` *(optional)*):
+
+  Return `false` to keep a typed trigger as plain text, for example inside code.
+  - **Default:** `null`
+- `queryPattern` (`RegExp | null` *(optional)*):
+
+  Tested against each query character; the first failure closes the popup. `null` allows any character except a line break.
+  - **Default:** `null`
+- `maxQueryLength` (`number` *(optional)*):
+
+  The popup closes once the query is longer.
+  - **Default:** `75`
+- `label` (`string` *(optional)*):
+
+  Fallback `aria-label` written to the editor root while `role="combobox"` is active and neither `aria-label` nor `aria-labelledby` is set.
+  - **Default:** `'Autocomplete'`
+- `onKeyDown` (`(event: React.KeyboardEvent<HTMLDivElement>) => boolean` *(optional)*): Receives Enter, Tab, ArrowUp, ArrowDown and Escape while the popup is open, before editor shortcuts. Return `true` when handled. An unhandled Escape closes the popup.
+
+**Returns**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `match` | `ComboboxMatch \| null` | The open query, or `null` while closed. `match.query` holds the text after the trigger, `match.range` covers the trigger and query, and `match.composing` is true during IME preedit. |
+| `listboxId` | `string` | Id for the popup's listbox, mirrored as the editor's `aria-controls`. |
+| `complete` | `(match: ComboboxMatch, callback: ComboboxCompletion) => boolean` | Replace the trigger and query through one synchronous transaction. Pass the match that offered the option. The callback can return a command's `true` or `false`; only `false` refuses and keeps the query. A match from an earlier query, a newer query, an active composition or a refused callback changes nothing and returns `false`; a thrown callback rolls back everything. |
+| `dismiss` | `() => void` | Close the popup and keep the typed text. |
+| `syncPopup` | `(state: ComboboxPopupState) => void` | Report the popup's current `open` flag and `activeOptionId` to the editor ARIA writer from a layout effect without re-passing them into `useCombobox`. Keys, `aria-controls`, and `aria-activedescendant` attach only while `open` is `true`, and `aria-expanded` follows it. |
 
 ## Registry UI
 

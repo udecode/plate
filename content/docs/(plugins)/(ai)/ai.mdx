@@ -6,7 +6,7 @@ docs:
     title: Pro
 ---
 
-<ComponentPreview name="ai-demo" />
+<ComponentPreview name="ai-demo" caption="Press Cmd+J or space in an empty block to open the AI menu, or open Agent chat to edit the document." />
 
 <PackageInfo>
 
@@ -664,7 +664,7 @@ export const handler = withMcpAuth(baseHandler, verifyAuthToken);
 - **Locked blocks and remote media:** Pass `lockedBlocks` from `serializeAIEditContext(editor, { filter })` so `<Locked ref="lN" />` placeholders resolve at the Markdown AST stage with `parsePlaceholders` and refuse tampered outputs. Remote media URLs in streamed output are stripped by default unless `allowRemoteMediaUrl` returns `true`.
 - **Copilot suppression:** While `AIPlugin` is installed with `open === true` or `status` equal to `'streaming'` or `'reviewing'`, `CopilotPlugin` suppresses ghost-text triggers.
 
-<ComponentPreview name="markdown-streaming-demo" />
+<ComponentPreview name="markdown-streaming-demo" caption="Click Stream to watch incremental Markdown tokens parse and render into a live Plate document." />
 
 ## Plate Pro
 
@@ -676,18 +676,18 @@ export const handler = withMcpAuth(baseHandler, verifyAuthToken);
 
 React plugin from `platejs/ai/react` holding inline AI menu visibility and active streaming draft state.
 
-<API name="AIPlugin">
-  <APIOptions>
-    <APIItem name="anchorKey" type="NodeKey | null">Block node key anchoring the menu and detached preview.</APIItem>
-    <APIItem name="authorId" type="string">Default author ID passed to `start()` when omitted. Defaults to `'ai'`.</APIItem>
-    <APIItem name="changeId" type="string | null">Pending authored change ID when `mode` is `'suggestion'`.</APIItem>
-    <APIItem name="draftNodes" type="Value">Current parsed preview nodes for detached drafts.</APIItem>
-    <APIItem name="error" type="string | null">Latest error or refusal message shown in the menu.</APIItem>
-    <APIItem name="mode" type="AIDraftMode | null">Active session mode: `'detached'`, `'suggestion'`, or `null`.</APIItem>
-    <APIItem name="open" type="boolean">Whether the inline AI menu is open. Defaults to `false`.</APIItem>
-    <APIItem name="status" type="AIPluginStatus">Lifecycle status: `'idle'`, `'streaming'`, or `'reviewing'`.</APIItem>
-  </APIOptions>
-</API>
+**Options**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `anchorKey` | `NodeKey \| null` | Block node key anchoring the menu and detached preview. |
+| `authorId` | `string` | Default author ID passed to `start()` when omitted. Defaults to `'ai'`. |
+| `changeId` | `string \| null` | Pending authored change ID when `mode` is `'suggestion'`. |
+| `draftNodes` | `Value` | Current parsed preview nodes for detached drafts. |
+| `error` | `string \| null` | Latest error or refusal message shown in the menu. |
+| `mode` | `AIDraftMode \| null` | Active session mode: `'detached'`, `'suggestion'`, or `null`. |
+| `open` | `boolean` | Whether the inline AI menu is open. Defaults to `false`. |
+| `status` | `AIPluginStatus` | Lifecycle status: `'idle'`, `'streaming'`, or `'reviewing'`. |
 
 Access commands through `const ai = editor.plugin(AIPlugin)`:
 
@@ -710,23 +710,22 @@ Access commands through `const ai = editor.plugin(AIPlugin)`:
 
 React hook from `platejs/ai/react` that memoizes a `createEditorAgent` instance bound to the active editor and disposes it on unmount.
 
-<API name="useEditorAgent">
-<APIParameters>
-  <APIItem name="options" type="EditorAgentOptions">Agent identity, visibility `filter`, authorization `allow`, `allowRemoteMediaUrl`, `comments`, `debug`, `editorId`, `idempotencyStore`, `ink`, and `prefix`.</APIItem>
-</APIParameters>
-<APIReturns type="EditorAgent">Frozen agent handle with `execute`, `tools`, `dispose`, and catalog metadata.</APIReturns>
-</API>
+**Parameters**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `options` | `EditorAgentOptions` | Agent identity, visibility `filter`, authorization `allow`, `allowRemoteMediaUrl`, `comments`, `debug`, `editorId`, `idempotencyStore`, `ink`, and `prefix`. |
 
 ### `useWebMCP`
 
 React hook from `platejs/ai/react` that registers an `EditorAgent` with one or more WebMCP contexts while mounted and `enabled !== false`.
 
-<API name="useWebMCP">
-<APIParameters>
-  <APIItem name="agent" type="EditorAgent | null | undefined">Agent returned by `useEditorAgent` or `createEditorAgent`.</APIItem>
-  <APIItem name="options" type="UseWebMCPOptions">Required `allow` callback plus optional `enabled`, `exposedTo`, `modelContext`, and `onError`.</APIItem>
-</APIParameters>
-</API>
+**Parameters**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `agent` | `EditorAgent \| null \| undefined` | Agent returned by `useEditorAgent` or `createEditorAgent`. |
+| `options` | `UseWebMCPOptions` | Required `allow` callback plus optional `enabled`, `exposedTo`, `modelContext`, and `onError`. |
 
 ### `getEditorTools`, `createEditorAgent`, `createSyncServerAgent`, and `registerEditorTools`
 

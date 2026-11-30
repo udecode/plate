@@ -6,7 +6,7 @@ docs:
     title: Indent Toolbar Buttons
 ---
 
-<ComponentPreview name="indent-demo" />
+<ComponentPreview name="indent-demo" caption="Press Tab or Shift+Tab (or click indent controls) to adjust block indentation levels." />
 
 <PackageInfo>
 
@@ -130,28 +130,15 @@ You can add [`IndentToolbarButton`](/docs/components/indent-toolbar-button) to y
 
 Plugin for indenting block elements. It injects an `indent` prop into the elements specified by `targetPlugins` and applies `marginInlineStart` styling.
 
-<API name="IndentPlugin">
-  <APIOptions type="object">
-    <APIItem name="inject.nodeProps.styleKey" type="string" optional>
-      CSS property name for styling. **Default:** `'marginInlineStart'`
-    </APIItem>
-    <APIItem name="targetPlugins" type="readonly (PluginReference | string)[]" optional>
-      Element plugin descriptors or dynamic names targeted for indent storage and injection.
-      **Default:** `[BaseParagraphPlugin]`
-    </APIItem>
-    <APIItem name="initialState.offset" type="number" optional>
-      Indentation offset used in `(offset * element.indent) + unit`.
-      **Default:** `24`
-    </APIItem>
-    <APIItem name="initialState.unit" type="string" optional>
-      Indentation unit used in `(offset * element.indent) + unit`.
-      **Default:** `'px'`
-    </APIItem>
-    <APIItem name="initialState.indentMax" type="number" optional>
-      Maximum number of indentations allowed.
-    </APIItem>
-  </APIOptions>
-</API>
+**Options** (`object`)
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `inject.nodeProps.styleKey` | `string` *(optional)* | CSS property name for styling. **Default:** `'marginInlineStart'` |
+| `targetPlugins` | `readonly (PluginReference \| string)[]` *(optional)* | Element plugin descriptors or dynamic names targeted for indent storage and injection. **Default:** `[BaseParagraphPlugin]` |
+| `initialState.offset` | `number` *(optional)* | Indentation offset used in `(offset * element.indent) + unit`. **Default:** `24` |
+| `initialState.unit` | `string` *(optional)* | Indentation unit used in `(offset * element.indent) + unit`. **Default:** `'px'` |
+| `initialState.indentMax` | `number` *(optional)* | Maximum number of indentations allowed. |
 
 ## API Reference
 
@@ -159,46 +146,30 @@ Plugin for indenting block elements. It injects an `indent` prop into the elemen
 
 Indents the selected block(s) in the editor and returns `true` when at least one writable block changed. When `ListPlugin` is installed, list items move together with their nested items and continuation blocks.
 
-<API name="increase">
-  <APIOptions type="IndentChangeOptions" optional>
-    Flat options for targeting blocks (`at`, `match`, `mode`).
-  </APIOptions>
-</API>
+
 
 ### `editor.plugin(IndentPlugin).update.decrease`
 
 Decreases the indentation of the selected blocks and returns `true` when at least one writable block changed. When `ListPlugin` is installed, list items move together with their nested items and continuation blocks, and outer list items clear their list fields.
 
-<API name="decrease">
-  <APIOptions type="IndentChangeOptions" optional>
-    Flat options for targeting blocks (`at`, `match`, `mode`).
-  </APIOptions>
-</API>
+
 
 ### `editor.plugin(IndentPlugin).update.set`
 
 Sets a positive integer `indent` level on matching non-list blocks, clamped to `indentMax` when configured. Passing `0` or a negative number clears `indent`.
 
-<API name="set">
-  <APIParameters>
-    <APIItem name="level" type="number">
-      Target indent level.
-    </APIItem>
-    <APIItem name="options" type="IndentChangeOptions" optional>
-      Flat options for targeting blocks (`at`, `match`, `mode`).
-    </APIItem>
-  </APIParameters>
-</API>
+**Parameters**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `level` | `number` | Target indent level. |
+| `options` | `IndentChangeOptions` *(optional)* | Flat options for targeting blocks (`at`, `match`, `mode`). |
 
 ### `editor.plugin(IndentPlugin).update.clear`
 
 Removes `indent` from matching non-list blocks while leaving list items and their nested continuation blocks intact.
 
-<API name="clear">
-  <APIOptions type="IndentChangeOptions" optional>
-    Flat options for targeting blocks (`at`, `match`, `mode`).
-  </APIOptions>
-</API>
+
 
 ## Types
 
@@ -206,19 +177,13 @@ Removes `indent` from matching non-list blocks while leaving list items and thei
 
 Flat options for targeting blocks to indent, outdent, set, or clear.
 
-<API name="IndentChangeOptions">
-  <APIOptions>
-    <APIItem name="at" type="Location | NodeSelection" optional>
-      Target location or node selection; defaults to the current selection.
-    </APIItem>
-    <APIItem name="match" type="(node: Element, path: Path) => boolean" optional>
-      Additional predicate to filter target blocks.
-    </APIItem>
-    <APIItem name="mode" type="'all' | 'highest' | 'lowest'" optional>
-      Block matching mode. **Default:** `'lowest'`
-    </APIItem>
-  </APIOptions>
-</API>
+**Options**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `at` | `Location \| NodeSelection` *(optional)* | Target location or node selection; defaults to the current selection. |
+| `match` | `(node: Element, path: Path) => boolean` *(optional)* | Additional predicate to filter target blocks. |
+| `mode` | `'all' \| 'highest' \| 'lowest'` *(optional)* | Block matching mode. **Default:** `'lowest'` |
 
 ## Toolbar buttons
 

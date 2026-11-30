@@ -12,7 +12,7 @@ docs:
     title: Link Toolbar Button
 ---
 
-<ComponentPreview name="link-demo" />
+<ComponentPreview name="link-demo" caption="Click a link to open its floating toolbar for copy, edit, or unlink, or paste a URL over selected text." />
 
 <PackageInfo>
 
@@ -177,38 +177,35 @@ LinkPlugin.configure({
 });
 ```
 
-<API name="LinkPlugin">
+**Options** (`object`)
 
-<APIOptions type="object">
-<APIItem name="allowedSchemes" type="readonly string[]" optional>
-URL schemes the link feature accepts when inserting, typing, pasting, or importing a link, and that a rendered link may use. Relative URLs are always allowed. Add a scheme such as `vscode` for app deep links. Script-capable destinations (`javascript:`, `vbscript:`, `data:`, `blob:`) are never allowed. HTML and Markdown imports keep the label of a refused link and report the omitted destination. Stored links whose scheme is no longer allowed keep their URL, render without `href`, and export their stored URL.
-- **Default:** `['http', 'https', 'mailto', 'tel']`
-</APIItem>
-<APIItem name="defaultLinkAttributes" type="Record<string, unknown> & { className?: string; download?: boolean | string; rel?: string; target?: string; title?: string }" optional>
-Default HTML attributes merged onto rendered link elements. Any `href` key is ignored; `href` comes only from the admitted link URL.
-- **Default:** `{}`
-</APIItem>
-<APIItem name="keepSelectedTextOnPaste" type="boolean" optional>
-Keeps selected text as the link label when pasting a URL over an expanded selection. When `false`, pasting replaces the selection with a link whose text is the pasted URL.
-- **Default:** `true`
-</APIItem>
-<APIItem name="parseUrl" type="(text: string, defaultParseUrl: (text: string) => string | undefined) => string | undefined" optional>
-Returns the href for typed or pasted text, or `undefined` when the text is not a link. Autolink rules call it; `upsert`, the form, and imports do not. `defaultParseUrl` accepts a whole token with an explicit scheme (such as `https://example.com` or `tel:+15551234`) or a `www.` domain (such as `www.example.com`, normalized to `https://www.example.com`). The returned href still has to pass `allowedSchemes`.
-- **Default:** `(text, defaultParseUrl) => defaultParseUrl(text)`
+- `allowedSchemes` (`readonly string[]` *(optional)*):
 
-```tsx
-import { LinkPlugin } from 'platejs/react';
+  URL schemes the link feature accepts when inserting, typing, pasting, or importing a link, and that a rendered link may use. Relative URLs are always allowed. Add a scheme such as `vscode` for app deep links. Script-capable destinations (`javascript:`, `vbscript:`, `data:`, `blob:`) are never allowed. HTML and Markdown imports keep the label of a refused link and report the omitted destination. Stored links whose scheme is no longer allowed keep their URL, render without `href`, and export their stored URL.
+  - **Default:** `['http', 'https', 'mailto', 'tel']`
+- `defaultLinkAttributes` (`Record<string, unknown> & { className?: string; download?: boolean | string; rel?: string; target?: string; title?: string }` *(optional)*):
 
-LinkPlugin.configure({
-  initialState: {
-    parseUrl: (text, defaultParseUrl) =>
-      text === 'example' ? 'https://example.com' : defaultParseUrl(text),
-  },
-});
-```
-</APIItem>
-</APIOptions>
-</API>
+  Default HTML attributes merged onto rendered link elements. Any `href` key is ignored; `href` comes only from the admitted link URL.
+  - **Default:** `{}`
+- `keepSelectedTextOnPaste` (`boolean` *(optional)*):
+
+  Keeps selected text as the link label when pasting a URL over an expanded selection. When `false`, pasting replaces the selection with a link whose text is the pasted URL.
+  - **Default:** `true`
+- `parseUrl` (`(text: string, defaultParseUrl: (text: string) => string | undefined) => string | undefined` *(optional)*):
+
+  Returns the href for typed or pasted text, or `undefined` when the text is not a link. Autolink rules call it; `upsert`, the form, and imports do not. `defaultParseUrl` accepts a whole token with an explicit scheme (such as `https://example.com` or `tel:+15551234`) or a `www.` domain (such as `www.example.com`, normalized to `https://www.example.com`). The returned href still has to pass `allowedSchemes`.
+  - **Default:** `(text, defaultParseUrl) => defaultParseUrl(text)`
+
+  ```tsx
+  import { LinkPlugin } from 'platejs/react';
+
+  LinkPlugin.configure({
+    initialState: {
+      parseUrl: (text, defaultParseUrl) =>
+        text === 'example' ? 'https://example.com' : defaultParseUrl(text),
+    },
+  });
+  ```
 
 ## Updates
 
@@ -260,19 +257,12 @@ const href = getLinkHref(url, { allowedSchemes });
 
 `usePluginStore` throws when the editor does not install `LinkPlugin`. Code that may run without it checks `editor.plugin(LinkPlugin).installed` first, reads the store in a child component when installed, and otherwise calls `getLinkHref(url)` with the default schemes.
 
-<API name="getLinkHref">
-<APIParameters>
-  <APIItem name="url" type="string">
-    The stored or typed address. Surrounding spaces are trimmed. An address starting with `//` or holding a backslash or control character is refused.
-  </APIItem>
-  <APIItem name="options.allowedSchemes" type="readonly string[]" optional>
-    Schemes allowed besides relative URLs. Defaults to `['http', 'https', 'mailto', 'tel']`. Pass `LinkPlugin`'s `allowedSchemes` when the editor installs it. Script-capable schemes such as `javascript:` and `data:` are always refused.
-  </APIItem>
-</APIParameters>
-<APIReturns type="string | undefined">
-  The trimmed href, or `undefined` when the address is refused or malformed.
-</APIReturns>
-</API>
+**Parameters**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `url` | `string` | The stored or typed address. Surrounding spaces are trimmed. An address starting with `//` or holding a backslash or control character is refused. |
+| `options.allowedSchemes` | `readonly string[]` *(optional)* | Schemes allowed besides relative URLs. Defaults to `['http', 'https', 'mailto', 'tel']`. Pass `LinkPlugin`'s `allowedSchemes` when the editor installs it. Script-capable schemes such as `javascript:` and `data:` are always refused. |
 
 ### `linkUrlValidation`
 
@@ -296,16 +286,12 @@ export const TagPlugin = definePlugin('tag', {
 
 `linkUrlValidation.validate(value)` accepts the empty string, relative URLs outside `//`, and valid absolute URLs outside the script-capable floor (`javascript:`, `vbscript:`, `data:`, `blob:`, `filesystem:`), rejecting control characters and backslashes. Use `getLinkHref` when rendering to enforce `allowedSchemes`.
 
-<API name="linkUrlValidation">
-<APIAttributes>
-  <APIItem name="validate" type="(value: unknown) => value is string">
-    Returns `true` when `value` passes the stored navigation URL floor.
-  </APIItem>
-  <APIItem name="validationVersion" type="number">
-    Version tracked in the editor's compiled schema fingerprint.
-  </APIItem>
-</APIAttributes>
-</API>
+**Attributes**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `validate` | `(value: unknown) => value is string` | Returns `true` when `value` passes the stored navigation URL floor. |
+| `validationVersion` | `number` | Version tracked in the editor's compiled schema fingerprint. |
 
 ## Registry link UI
 

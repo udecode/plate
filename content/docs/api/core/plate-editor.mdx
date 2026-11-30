@@ -21,40 +21,16 @@ Import the matching `Editor` type from the same entrypoint as the constructor.
 
 The editor owns document reads, transactions, typed plugin access, DOM services, and lifecycle state.
 
-<API name="Editor">
-  <APIAttributes>
-    <APIItem name="id" type="string">
-      Unique editor instance id. `createEditor` uses the provided `id` or
-      creates one.
-    </APIItem>
-    <APIItem name="read" type="Editor['read']">
-      Read current document children with `editor.read.children()`, selection
-      with `editor.read.selection()`, and the latest published commit with
-      `editor.read.lastCommit()`.
-    </APIItem>
-    <APIItem name="api" type="Editor['api']">
-      Core Plate APIs and installed plugin APIs inferred under their plugin
-      names.
-    </APIItem>
-    <APIItem name="update" type="Editor['update']">
-      Transaction entrypoint for document, selection, history, and plugin
-      commands.
-    </APIItem>
-    <APIItem
-      name="plugin"
-      type="Editor['plugin']"
-    >
-      Return the descriptor-scoped portal for a plugin's API, update commands,
-      schema identity, and store. The descriptor supplies the inferred type.
-    </APIItem>
-    <APIItem name="userId" type="string">
-      The user this editor writes and comments as. It is the `createEditor`
-      `userId`, or the local user, `'local'`, without one, and it stays fixed
-      for the editor's life. On a view made with
-      `createEditorView(editor, { authorId })`, it reads that author.
-    </APIItem>
-  </APIAttributes>
-</API>
+**Attributes**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `id` | `string` | Unique editor instance id. `createEditor` uses the provided `id` or creates one. |
+| `read` | `Editor['read']` | Read current document children with `editor.read.children()`, selection with `editor.read.selection()`, and the latest published commit with `editor.read.lastCommit()`. |
+| `api` | `Editor['api']` | Core Plate APIs and installed plugin APIs inferred under their plugin names. |
+| `update` | `Editor['update']` | Transaction entrypoint for document, selection, history, and plugin commands. |
+| `plugin` | `Editor['plugin']` | Return the descriptor-scoped portal for a plugin's API, update commands, schema identity, and store. The descriptor supplies the inferred type. |
+| `userId` | `string` | The user this editor writes and comments as. It is the `createEditor` `userId`, or the local user, `'local'`, without one, and it stays fixed for the editor's life. On a view made with `createEditorView(editor, { authorId })`, it reads that author. |
 
 ## Runtime state
 
@@ -166,64 +142,19 @@ editor default and can be disabled by passing
 `NavigationFeedbackPlugin.configure({ enabled: false })` in `plugins`. Its API
 uses the mounted editor returned by `useEditor()`.
 
-<API name="Core plugin APIs">
-  <APIMethods>
-    <APIItem
-      name="editor.api.debug.log"
-      type="(message: string, type?: DebugErrorType, details?: any) => void"
-    >
-      Log a debug message when debug logging is enabled.
-    </APIItem>
-    <APIItem
-      name="editor.api.debug.info"
-      type="(message: string, type?: DebugErrorType, details?: any) => void"
-    >
-      Log an info message when the configured log level allows it.
-    </APIItem>
-    <APIItem
-      name="editor.api.debug.warn"
-      type="(message: string, type?: DebugErrorType, details?: any) => void"
-    >
-      Log a warning when the configured log level allows it.
-    </APIItem>
-    <APIItem
-      name="editor.api.debug.error"
-      type="(message: unknown, type?: DebugErrorType, details?: any) => void"
-    >
-      Throw an `EditorError` by default in development. Configure `DebugPlugin` to
-      change logging or `throwErrors`.
-    </APIItem>
-    <APIItem
-      name="editor.api.html.parse"
-      type="(source: string, options?: HtmlEditorParseOptions) => HtmlDocumentParseResult"
-    >
-      Parse one complete semantic HTML document with the installed target.
-    </APIItem>
-    <APIItem
-      name="editor.api.html.parseSlice"
-      type="(source: string, options?: HtmlEditorParseOptions) => HtmlSliceParseResult"
-    >
-      Parse one closed HTML insertion slice with the installed target. The
-      slice carries `roots` only for content roots a mapping decodes.
-    </APIItem>
-    <APIItem
-      name="editor.api.html.serialize"
-      type="(options?: HtmlEditorSerializeOptions) => HtmlSerializeResult"
-    >
-      Serialize the current or supplied complete document. Read `data` only
-      after checking `result.ok`.
-    </APIItem>
-    <APIItem
-      name="editor.api.navigation.flashTarget"
-      type="(options: NavigationFlashTargetOptions) => boolean"
-    >
-      Flash a live element in the calling mounted React view without a document or selection change.
-    </APIItem>
-    <APIItem name="editor.api.navigation.clear" type="() => boolean">
-      Clear this mounted view's feedback and return whether a target was active.
-    </APIItem>
-  </APIMethods>
-</API>
+**Methods**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `editor.api.debug.log` | `(message: string, type?: DebugErrorType, details?: any) => void` | Log a debug message when debug logging is enabled. |
+| `editor.api.debug.info` | `(message: string, type?: DebugErrorType, details?: any) => void` | Log an info message when the configured log level allows it. |
+| `editor.api.debug.warn` | `(message: string, type?: DebugErrorType, details?: any) => void` | Log a warning when the configured log level allows it. |
+| `editor.api.debug.error` | `(message: unknown, type?: DebugErrorType, details?: any) => void` | Throw an `EditorError` by default in development. Configure `DebugPlugin` to change logging or `throwErrors`. |
+| `editor.api.html.parse` | `(source: string, options?: HtmlEditorParseOptions) => HtmlDocumentParseResult` | Parse one complete semantic HTML document with the installed target. |
+| `editor.api.html.parseSlice` | `(source: string, options?: HtmlEditorParseOptions) => HtmlSliceParseResult` | Parse one closed HTML insertion slice with the installed target. The slice carries `roots` only for content roots a mapping decodes. |
+| `editor.api.html.serialize` | `(options?: HtmlEditorSerializeOptions) => HtmlSerializeResult` | Serialize the current or supplied complete document. Read `data` only after checking `result.ok`. |
+| `editor.api.navigation.flashTarget` | `(options: NavigationFlashTargetOptions) => boolean` | Flash a live element in the calling mounted React view without a document or selection change. |
+| `editor.api.navigation.clear` | `() => boolean` | Clear this mounted view's feedback and return whether a target was active. |
 
 ## Core transactions
 
@@ -231,43 +162,15 @@ Mutations run through `editor.update`. Core Plate commands live on the
 transaction object, and plugins contribute their keyed commands through
 the `update` field of `definePlugin`.
 
-<API name="Core transactions">
-  <APITransforms>
-    <APIItem
-      name="editor.update(policy).value.replace(input)"
-      type="(input: SnapshotInput) => void"
-    >
-      Replace primary children, named roots, persisted meta, and optionally the
-      selection through one configured Plate update, and add the input's
-      records to the editor's. It refuses any other top-level field.
-    </APIItem>
-    <APIItem
-      name="editor.update((tx) => tx.nodes.insert(node, options))"
-      type="(node: Node, options?: NodeInsertNodesOptions) => void"
-    >
-      Insert a node or fragment through the Plate node transaction group.
-    </APIItem>
-    <APIItem
-      name="editor.update((tx) => tx.nodes.set(props, options))"
-      type="(props: Partial<Node>, options?: NodeSetNodesOptions) => void"
-    >
-      Update matching nodes through the Plate node transaction group.
-    </APIItem>
-    <APIItem
-      name="editor.update((tx) => tx.marks.toggle(key, value))"
-      type="(key: string, value?: unknown) => void"
-    >
-      Toggle an inline mark through the Plate mark transaction group.
-    </APIItem>
-    <APIItem
-      name="editor.update((tx) => tx.selection.select(location))"
-      type="(location: Location) => void"
-    >
-      Update the current selection through the Plate selection transaction
-      group.
-    </APIItem>
-  </APITransforms>
-</API>
+**Transforms**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `editor.update(policy).value.replace(input)` | `(input: SnapshotInput) => void` | Replace primary children, named roots, persisted meta, and optionally the selection through one configured Plate update, and add the input's records to the editor's. It refuses any other top-level field. |
+| `editor.update((tx) => tx.nodes.insert(node, options))` | `(node: Node, options?: NodeInsertNodesOptions) => void` | Insert a node or fragment through the Plate node transaction group. |
+| `editor.update((tx) => tx.nodes.set(props, options))` | `(props: Partial<Node>, options?: NodeSetNodesOptions) => void` | Update matching nodes through the Plate node transaction group. |
+| `editor.update((tx) => tx.marks.toggle(key, value))` | `(key: string, value?: unknown) => void` | Toggle an inline mark through the Plate mark transaction group. |
+| `editor.update((tx) => tx.selection.select(location))` | `(location: Location) => void` | Update the current selection through the Plate selection transaction group. |
 
 ## Plugin pipeline effects
 

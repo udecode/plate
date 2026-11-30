@@ -74,7 +74,7 @@ export default function App() {
   `useCreateEditor` creates a memoized editor instance, ensuring stability across re-renders. For a non-memoized version, use `createEditor` from `platejs/react`.
 </Callout>
 
-<ComponentPreview name="installation-next-01-editor-demo" height="200px" />
+<ComponentPreview name="installation-next-01-editor-demo" height="200px" caption="Click into the editor and type to verify the minimal Plate React setup works." />
 
 At this point, you'll have a very basic editor capable of displaying and editing plain text.
 
@@ -137,7 +137,7 @@ export default function App() {
   Mark plugins like `BoldPlugin`, `ItalicPlugin`, and `UnderlinePlugin` come with default components that render as `<strong>`, `<em>`, and `<u>` elements respectively. You don't need to register custom components unless you want to customize their appearance.
 </Callout>
 
-<ComponentPreview name="installation-next-02-marks-demo" height="200px" />
+<ComponentPreview name="installation-next-02-marks-demo" height="200px" caption="Select text and press Mod+B, Mod+I, or Mod+U to toggle basic inline marks." />
 
 You'll need to implement your own toolbar to apply these marks. For example, to toggle bold: `editor.update.bold.toggle()`.
 
@@ -237,7 +237,7 @@ export default function App() {
   Notice how we use `Plugin.configure({ component: Component })` to register components with block element plugins like headings and blockquotes. This is the recommended approach for associating React components with Plate plugins when you need custom styling or behavior.
 </Callout>
 
-<ComponentPreview name="installation-next-03-elements-demo" height="200px" />
+<ComponentPreview name="installation-next-03-elements-demo" height="200px" caption="Click the toolbar buttons to turn blocks into headings or blockquotes." />
 
 ### Handling editor value
 
@@ -374,7 +374,7 @@ export default function App() {
   - To control the value, see [Controlled Value](/docs/controlled)
 </Callout>
 
-<ComponentPreview name="installation-next-demo" />
+<ComponentPreview name="installation-next-demo" caption="Edit formatted blocks and reload the page to confirm value persistence works." />
 
 ### Next steps
 

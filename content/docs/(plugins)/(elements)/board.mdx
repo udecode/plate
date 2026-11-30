@@ -6,7 +6,7 @@ docs:
     title: Board Element
 ---
 
-<ComponentPreview name="board-demo" />
+<ComponentPreview name="board-demo" caption="Add notes, shapes, arrows, and frames on the whiteboard block; drag items and edit note text inline." />
 
 <PackageInfo>
 
@@ -66,7 +66,7 @@ const editor = createEditor({
 
 In this example the board is the page's only block, like a whiteboard app. It fills its frame here and the whole window on [its own page](/blocks/board-page-demo). A drag on empty board draws a selection box. Pan with the wheel, or drag with the hand, with Space held or with the middle button. Zoom with Mod and the wheel.
 
-<ComponentPreview name="board-page-demo" />
+<ComponentPreview name="board-page-demo" caption="Pan, zoom, and arrange notes and shapes across a full-page board canvas." />
 
 `BoardPageKit` draws the board with `BoardPageElement`, which passes `height="100%"` to `BoardSurface`. That `height` replaces the board's stored `height` in this view and never changes the document, so the board takes the height of the editor around it. Give the editor a height, as the example does with `<Editor className="h-full" variant="none" />` inside a container of set height. Leave out kits that wrap each block or add a paragraph after the last one, such as the drag handles and the trailing block of `EditorKit`. The example installs `ImagePlugin` and `BoardImageKit`, so a pasted image link or web picture lands on its board as [Images](#images) describes. It installs no `UploadPlugin`, so its board takes no [picture files](#picture-files) and its Image button is disabled.
 

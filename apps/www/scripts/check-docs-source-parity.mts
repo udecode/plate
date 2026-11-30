@@ -302,6 +302,10 @@ function getDocsAnchors(source: string) {
     }
   }
 
+  for (const [, htmlId] of markup.matchAll(/\bid="([^"]+)"/g)) {
+    anchors.add(htmlId);
+  }
+
   return anchors;
 }
 
@@ -623,7 +627,11 @@ const INTERNAL_DOCS_LINK_REGEX = /\]\((\/docs(?:\/[^)#\s]+)?)\)/g;
 const API_REPEATED_TITLE_REGEX = /^Plate\s|API$/i;
 const ALLOWED_API_TITLES = new Set(['DOM API', 'Editor API']);
 
-async function checkPlateDocsHouseStyle(sourceRoutes: Set<string>) {
+async function checkPlateDocsHouseStyle(
+  meta: DocsMeta,
+  sourceRoutes: Set<string>
+) {
+  const metaPageHrefs = collectMetaPageHrefs(meta.pages);
   const registryFallbackUrls = new Set([
     ...registry.items
       .filter(hasComponentDocsPage)
@@ -640,8 +648,6 @@ async function checkPlateDocsHouseStyle(sourceRoutes: Set<string>) {
   ]);
   const findings: string[] = [];
   let previewsWithCaption = 0;
-  let previewsWithoutCaption = 0;
-  let legacyApiTagFiles = 0;
   let fenceCommentFiles = 0;
 
   for (const file of await getMdxFiles(CONTENT_DIR)) {
@@ -651,10 +657,20 @@ async function checkPlateDocsHouseStyle(sourceRoutes: Set<string>) {
     const isPlite = rel.startsWith('plite/');
     const isPlugin = rel.includes('(plugins)/');
     const isApi = rel.startsWith('api/');
+    const isExample = rel.startsWith('examples/');
     const isArchive =
       rel.includes('migration') ||
       rel.startsWith('releases/') ||
       rel.includes('why-this-fork');
+
+    if (!isPlite && !isArchive && !isExample) {
+      const route = sourcePathToDocsRoute(rel);
+      if (!metaPageHrefs.has(route)) {
+        findings.push(
+          `${rel}: orphan EN page "${route}" missing from content/docs/meta.json pages`
+        );
+      }
+    }
 
     const raw = await fs.readFile(file, 'utf-8');
     const parsed = matter(raw);
@@ -734,8 +750,15 @@ async function checkPlateDocsHouseStyle(sourceRoutes: Set<string>) {
     for (const match of bodyNoFences.matchAll(
       /<ComponentPreview\b([^>]*)\/>/g
     )) {
-      if (/\bcaption=/.test(match[1])) previewsWithCaption += 1;
-      else previewsWithoutCaption += 1;
+      if (/\bcaption=/.test(match[1])) {
+        previewsWithCaption += 1;
+      } else {
+        const previewName =
+          match[1].match(/\bname="([^"]+)"/)?.[1] ?? 'unknown';
+        findings.push(
+          `${rel}: <ComponentPreview name="${previewName}" /> is missing a plain-text caption`
+        );
+      }
     }
 
     if (
@@ -743,7 +766,9 @@ async function checkPlateDocsHouseStyle(sourceRoutes: Set<string>) {
         bodyNoFences
       )
     ) {
-      legacyApiTagFiles += 1;
+      findings.push(
+        `${rel}: uses legacy <API*> JSX tags instead of Markdown tables or <ApiReference>`
+      );
     }
 
     if (/```(?:tsx?|jsx?)\b[^\n]*\n[\s\S]*?^\s*\/\//m.test(body)) {
@@ -760,7 +785,7 @@ async function checkPlateDocsHouseStyle(sourceRoutes: Set<string>) {
 
   if (process.argv.includes('--audit')) {
     console.info(
-      `[plate-docs audit] tracked Wave-2 debt: previews missing caption=${previewsWithoutCaption} (with caption=${previewsWithCaption}), legacy <API*> files=${legacyApiTagFiles}, ts/tsx fences with // comments=${fenceCommentFiles}`
+      `[plate-docs audit] 0 hard blockers (${previewsWithCaption} captioned previews, 0 legacy <API*> EN files, 0 orphan EN pages; advisory: ${fenceCommentFiles} files with // lines in ts/tsx fences)`
     );
   }
 }
@@ -778,7 +803,7 @@ try {
   checkChinesePagerHrefLookup();
   await checkPackageDocs();
   await checkDocsAnchors(sourcePaths);
-  await checkPlateDocsHouseStyle(sourceRoutes.en);
+  await checkPlateDocsHouseStyle(docsMeta, sourceRoutes.en);
   console.info('Docs source parity check passed.');
 } catch (error) {
   console.error(error);
