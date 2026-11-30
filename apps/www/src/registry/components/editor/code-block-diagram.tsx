@@ -85,7 +85,7 @@ export function withDiagrams(
     const showPreview = Boolean(renderer) && view !== 'code';
     const hideSource = Boolean(renderer) && view === 'preview';
     const exportUrl =
-      showPreview && exportState?.renderer === renderer
+      showPreview && exportState && exportState.renderer === renderer
         ? exportState.url
         : null;
 
