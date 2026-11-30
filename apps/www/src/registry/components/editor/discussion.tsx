@@ -797,9 +797,26 @@ const describeSuggestion = (details: AuthoredGroupDetails | null) => {
   ];
 };
 
+const suggestionReasons = (details: AuthoredGroupDetails | null) => [
+  ...new Set(
+    (details?.changes ?? []).flatMap(({ data }) => {
+      const reason = typeof data?.reason === 'string' ? data.reason.trim() : '';
+
+      return reason ? [reason] : [];
+    })
+  ),
+];
+
 const sameLines = (left: readonly string[], right: readonly string[]) =>
   left.length === right.length &&
   left.every((line, index) => line === right[index]);
+
+const sameSuggestionText = (
+  left: Readonly<{ descriptions: readonly string[]; reasons: string[] }>,
+  right: Readonly<{ descriptions: readonly string[]; reasons: string[] }>
+) =>
+  sameLines(left.descriptions, right.descriptions) &&
+  sameLines(left.reasons, right.reasons);
 
 function SuggestionDiscussionCard({
   createdAt,
@@ -813,7 +830,7 @@ function SuggestionDiscussionCard({
   threadIds: readonly string[];
 }) {
   const editor = useEditor();
-  const { api: comments } = useEditor().plugin(CommentsPlugin);
+  const commentsPlugin = editor.plugin(CommentsPlugin);
   const readOnly = useEditorSelector(
     (current) => current.read.view.isReadOnly(),
     { dependsOn: 'readOnly' }
@@ -833,21 +850,23 @@ function SuggestionDiscussionCard({
   const shown =
     shownState.groupId === group.id ? shownState.count : DISCUSSION_PAGE_SIZE;
   const authored = editor.plugin(AuthoredPlugin);
-  const readLines = React.useCallback(
+  const readText = React.useCallback(
     (current: RuntimeEditor) => {
       const { read } = current.plugin(AuthoredPlugin);
       const details = read.groupDetails(group.id, { limit: shown });
 
-      return (
-        describeTableSuggestionGroup(current, group.id, {
-          limit: shown,
-        }) ?? describeSuggestion(details)
-      );
+      return {
+        descriptions:
+          describeTableSuggestionGroup(current, group.id, {
+            limit: shown,
+          }) ?? describeSuggestion(details),
+        reasons: suggestionReasons(details),
+      };
     },
     [group.id, shown]
   );
-  const descriptions = useEditorSelector(readLines, {
-    equalityFn: sameLines,
+  const { descriptions, reasons } = useEditorSelector(readText, {
+    equalityFn: sameSuggestionText,
     dependsOn: 'document',
   });
   const setOutcome = (result: AuthoredResult | { status: 'locked' }) =>
@@ -875,6 +894,17 @@ function SuggestionDiscussionCard({
     }
 
     if (result.status === 'applied' || result.status === 'unchanged') {
+      // A decided suggestion closes its conversation. Resolving keeps the
+      // messages, and a failed resolve must not undo the decision.
+      if (commentsPlugin.installed) {
+        for (const id of threadIds) {
+          if (commentsPlugin.api.getThread(id)?.resolution === null) {
+            void Promise.resolve()
+              .then(() => commentsPlugin.api.resolve(id))
+              .catch(() => undefined);
+          }
+        }
+      }
       onDecisionApplied();
       return;
     }
@@ -960,6 +990,18 @@ function SuggestionDiscussionCard({
             {description}
           </p>
         ))}
+        {reasons.length > 0 && (
+          <div
+            className="flex flex-col gap-1 rounded-md border-s-2 border-primary/40 bg-muted/50 px-3 py-2 text-foreground"
+            data-slot="suggestion-reason"
+          >
+            {reasons.map((reason) => (
+              <p className="leading-snug" key={reason}>
+                {reason}
+              </p>
+            ))}
+          </div>
+        )}
         {group.changeCount > shown && (
           <Button
             className="self-start"
@@ -1016,7 +1058,7 @@ function SuggestionDiscussionCard({
               incarnations: [...member.incarnations],
             })) ?? [];
 
-          return comments.createThread({
+          return commentsPlugin.api.createThread({
             body,
             excerpt: descriptions[0] ?? 'Suggestion',
             target: {

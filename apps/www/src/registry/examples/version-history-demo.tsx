@@ -340,6 +340,9 @@ export default function VersionHistoryDemo() {
     ids: readonly string[];
   }> | null>(null);
   const [status, setStatus] = React.useState<string | null>(null);
+  const [diffView, setDiffView] = React.useState<'split' | 'unified'>(
+    'unified'
+  );
 
   const selectedIndex = Math.max(
     0,
@@ -381,27 +384,41 @@ export default function VersionHistoryDemo() {
         />
       </EditorRoot>
 
-      <div className="grid items-start gap-4 md:grid-cols-2">
-        <section className="min-w-0 space-y-2">
-          <h3 className="flex min-h-8 items-center text-sm font-medium">
-            Revision {selectedIndex + 1}
-          </h3>
-          <RevisionPreview
-            key={selectedRevision.id}
-            value={selectedRevision.value}
-          />
-        </section>
+      {/* The split view's original pane already shows the selected revision,
+          so the diff takes the full width there. */}
+      <div
+        className={
+          diffView === 'split'
+            ? 'grid items-start gap-4'
+            : 'grid items-start gap-4 md:grid-cols-2'
+        }
+      >
+        {diffView === 'unified' && (
+          <section className="min-w-0 space-y-2">
+            <h3 className="flex min-h-8 items-center text-sm font-medium">
+              Revision {selectedIndex + 1}
+            </h3>
+            <RevisionPreview
+              key={selectedRevision.id}
+              value={selectedRevision.value}
+            />
+          </section>
+        )}
 
         <section aria-label="Diff" className="min-w-0">
           <DocumentDiff
             after={currentValue}
+            afterLabel="Current"
             before={selectedRevision.value}
+            beforeLabel={`Revision ${selectedIndex + 1}`}
             identity="authoritative"
             onSelectionChange={(ids, comparison) =>
               setSelectedChanges(ids.length > 0 ? { comparison, ids } : null)
             }
+            onViewChange={setDiffView}
             plugins={previewPlugins}
             showInspector
+            view={diffView}
           />
         </section>
       </div>

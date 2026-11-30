@@ -402,6 +402,7 @@
     "discussion": [
       "2026-11-30-comments-docx-and-discussion-fixes",
       "2026-11-30-comments-draft-resolve-perf",
+      "2026-11-30-diff-split-view-and-suggestion-cards",
       "2026-11-29-comments-v2-anchors-and-sync",
       "2026-11-29-overlay-clipping-and-reveal",
       "2026-11-29-table-active-resize-and-column-handles",
@@ -507,6 +508,7 @@
       "2026-11-30-diff-direct-restore",
       "2026-11-30-diff-document-diff-and-cleanup",
       "2026-11-30-diff-project-pending-authored",
+      "2026-11-30-diff-split-view-and-suggestion-cards",
       "2026-11-28-diff-two-way-only",
       "2026-11-28-inline-diff-links",
       "2026-11-28-version-history-inline-diff",
@@ -519,6 +521,7 @@
     "version-history-demo": [
       "2026-11-30-diff-direct-restore",
       "2026-11-30-diff-document-diff-and-cleanup",
+      "2026-11-30-diff-split-view-and-suggestion-cards",
       "2026-11-28-diff-two-way-only",
       "2026-11-28-version-history-inline-diff",
       "2026-11-27-diff-and-cursor-colors",
@@ -531,6 +534,14 @@
       "2026-08-13-fix-registry-install-dependencies",
       "2026-08-12-canonical-node-props",
       "2025-11-20-biome-ultracite"
+    ],
+    "suggestion-demo": [
+      "2026-11-30-diff-split-view-and-suggestion-cards",
+      "2026-10-13-editor-width-padding",
+      "2026-10-13-suggestions-review-tree",
+      "2026-10-07-editor-user",
+      "2026-09-18-comment-discovery",
+      "2026-09-12-suggestions-docs-demo"
     ],
     "dnd": [
       "2026-11-30-dnd-duplicate-can-and-rtl-dot",
@@ -2228,13 +2239,6 @@
       "2026-09-09-navigation-view-feedback",
       "2026-08-17-finalize-v54-ast-profile",
       "2026-08-17-flat-editor-registry"
-    ],
-    "suggestion-demo": [
-      "2026-10-13-editor-width-padding",
-      "2026-10-13-suggestions-review-tree",
-      "2026-10-07-editor-user",
-      "2026-09-18-comment-discovery",
-      "2026-09-12-suggestions-docs-demo"
     ],
     "suggestion-format-demo": [
       "2026-10-13-editor-width-padding",

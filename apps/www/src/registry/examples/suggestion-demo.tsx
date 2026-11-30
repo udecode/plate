@@ -53,7 +53,10 @@ export default function SuggestionDemo() {
     });
     current.update((tx) => {
       tx.history.skip();
-      tx.authored.propose({ changeId: 'removed-phrase' });
+      tx.authored.propose({
+        changeId: 'removed-phrase',
+        data: { reason: 'Tighten the sentence by removing redundant wording.' },
+      });
       tx.text.delete({
         at: {
           anchor: { offset: 10, path: [1, 0] },

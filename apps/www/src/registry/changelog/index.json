@@ -267,6 +267,29 @@
       "diagnostics": []
     },
     {
+      "id": "2026-11-30-diff-split-view-and-suggestion-cards",
+      "href": "/registry/changelog/2026-11-30-diff-split-view-and-suggestion-cards.json",
+      "status": "draft",
+      "kind": "new",
+      "summary": "Add side-by-side Split View to DocumentDiff and show suggestion reasons with auto-resolved linked threads",
+      "change": {
+        "type": "source",
+        "date": "2026-11-30",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": [
+        "diff",
+        "version-history-demo",
+        "discussion",
+        "suggestion-demo"
+      ],
+      "entries": 2,
+      "diagnostics": []
+    },
+    {
       "id": "2026-11-30-dnd-duplicate-can-and-rtl-dot",
       "href": "/registry/changelog/2026-11-30-dnd-duplicate-can-and-rtl-dot.json",
       "status": "draft",

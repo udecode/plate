@@ -2,6 +2,7 @@
 
 import { cn } from 'cn';
 import {
+  createEditorView,
   type EditorDocumentValue,
   type InitialValue,
   NodeApi,
@@ -28,6 +29,19 @@ import {
   NativeSelect,
   NativeSelectOption,
 } from '@/components/ui/native-select';
+
+const urlChangeClassName = [
+  '[&_[data-editor-authored-url-before][data-editor-authored-url-after]]:after:ml-1',
+  '[&_[data-editor-authored-url-before][data-editor-authored-url-after]]:after:inline-block',
+  '[&_[data-editor-authored-url-before][data-editor-authored-url-after]]:after:rounded-xs',
+  '[&_[data-editor-authored-url-before][data-editor-authored-url-after]]:after:bg-muted',
+  '[&_[data-editor-authored-url-before][data-editor-authored-url-after]]:after:px-1',
+  '[&_[data-editor-authored-url-before][data-editor-authored-url-after]]:after:text-xs',
+  '[&_[data-editor-authored-url-before][data-editor-authored-url-after]]:after:font-normal',
+  '[&_[data-editor-authored-url-before][data-editor-authored-url-after]]:after:text-muted-foreground',
+  '[&_[data-editor-authored-url-before][data-editor-authored-url-after]]:after:no-underline',
+  '[&_[data-editor-authored-url-before][data-editor-authored-url-after]]:after:content-[attr(data-editor-authored-url-before)_"_→_"_attr(data-editor-authored-url-after)]',
+].join(' ');
 
 export const inlineDiffClassName = [
   '[&_[data-editor-node=text][data-editor-authored-kind~=insert]]:rounded-xs',
@@ -88,17 +102,97 @@ export const inlineDiffClassName = [
   '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=unwrap]]:outline-1',
   '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=unwrap]]:outline-dashed',
   '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=unwrap]]:outline-editor-delete/70',
-  '[&_[data-editor-authored-url-before][data-editor-authored-url-after]]:after:ml-1',
-  '[&_[data-editor-authored-url-before][data-editor-authored-url-after]]:after:inline-block',
-  '[&_[data-editor-authored-url-before][data-editor-authored-url-after]]:after:rounded-xs',
-  '[&_[data-editor-authored-url-before][data-editor-authored-url-after]]:after:bg-muted',
-  '[&_[data-editor-authored-url-before][data-editor-authored-url-after]]:after:px-1',
-  '[&_[data-editor-authored-url-before][data-editor-authored-url-after]]:after:text-xs',
-  '[&_[data-editor-authored-url-before][data-editor-authored-url-after]]:after:font-normal',
-  '[&_[data-editor-authored-url-before][data-editor-authored-url-after]]:after:text-muted-foreground',
-  '[&_[data-editor-authored-url-before][data-editor-authored-url-after]]:after:no-underline',
-  '[&_[data-editor-authored-url-before][data-editor-authored-url-after]]:after:content-[attr(data-editor-authored-url-before)_"_→_"_attr(data-editor-authored-url-after)]',
+  urlChangeClassName,
 ].join(' ');
+
+// Both split panes render the same document, so each hides what its side
+// lacks. A whole block that exists on one side only stays in the other pane as
+// a hatched spacer, which keeps top-level blocks paired row by row.
+const splitBeforeClassName = [
+  '[&_[data-editor-node=text][data-editor-authored-kind~=insert]:not([data-editor-authored-kind~=delete])]:hidden',
+  '[&_[data-editor-node=element][data-editor-inline][data-editor-authored-kind~=insert]:not([data-editor-authored-kind~=delete])]:hidden',
+  '[&_[data-editor-node=text][data-editor-authored-kind~=delete]]:rounded-xs',
+  '[&_[data-editor-node=text][data-editor-authored-kind~=delete]]:bg-editor-delete/22',
+  '[&_[data-editor-node=text][data-editor-authored-kind~=delete]]:text-foreground',
+  '[&_[data-editor-node=text][data-editor-authored-kind~=format]]:underline',
+  '[&_[data-editor-node=text][data-editor-authored-kind~=format]]:decoration-dotted',
+  '[&_[data-editor-node=text][data-editor-authored-kind~=format]]:decoration-editor-delete',
+  '[&_[data-editor-node=text][data-editor-authored-kind~=format]]:underline-offset-4',
+  '[&_[data-editor-node=element][data-editor-inline][data-editor-authored-kind~=delete]]:rounded-xs',
+  '[&_[data-editor-node=element][data-editor-inline][data-editor-authored-kind~=delete]]:bg-editor-delete/22!',
+  '[&_[data-editor-node=element][data-editor-inline][data-editor-authored-kind~=delete]]:text-foreground!',
+  '[&_[data-editor-node=element][data-editor-inline][data-editor-authored-kind~=unwrap]]:rounded-xs',
+  '[&_[data-editor-node=element][data-editor-inline][data-editor-authored-kind~=unwrap]]:bg-editor-delete/22!',
+  '[&_[data-editor-node=element][data-editor-inline][data-editor-authored-kind~=unwrap]]:px-0.5',
+  '[&_[data-editor-node=element][data-editor-inline][data-editor-authored-kind~=unwrap]]:text-foreground!',
+  '[&_[data-editor-node=element][data-editor-inline][data-editor-authored-kind~=format]]:underline',
+  '[&_[data-editor-node=element][data-editor-inline][data-editor-authored-kind~=format]]:decoration-dotted',
+  '[&_[data-editor-node=element][data-editor-inline][data-editor-authored-kind~=format]]:decoration-editor-delete',
+  '[&_[data-editor-node=element][data-editor-inline][data-editor-authored-kind~=format]]:underline-offset-4',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=delete]]:rounded-xs',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=delete]]:bg-editor-delete/10',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=delete]]:outline-1',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=delete]]:outline-editor-delete/50',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=format]]:rounded-xs',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=format]]:outline-1',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=format]]:outline-dotted',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=format]]:outline-editor-delete/70',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=unwrap]]:rounded-xs',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=unwrap]]:outline-1',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=unwrap]]:outline-dashed',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=unwrap]]:outline-editor-delete/70',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=insert]:not([data-editor-authored-kind~=delete])]:pointer-events-none',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=insert]:not([data-editor-authored-kind~=delete])]:rounded-xs',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=insert]:not([data-editor-authored-kind~=delete])]:bg-[repeating-linear-gradient(135deg,var(--border)_0_1px,transparent_1px_8px)]',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=insert]:not([data-editor-authored-kind~=delete])]:select-none',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=insert]:not([data-editor-authored-kind~=delete])>*]:invisible',
+].join(' ');
+
+const splitAfterClassName = [
+  '[&_[data-editor-node=text][data-editor-authored-kind~=delete]:not([data-editor-authored-kind~=insert])]:hidden',
+  '[&_[data-editor-node=element][data-editor-inline][data-editor-authored-kind~=delete]:not([data-editor-authored-kind~=insert])]:hidden',
+  '[&_[data-editor-node=text][data-editor-authored-kind~=insert]]:rounded-xs',
+  '[&_[data-editor-node=text][data-editor-authored-kind~=insert]]:bg-editor-insert/22',
+  '[&_[data-editor-node=text][data-editor-authored-kind~=insert]]:text-foreground',
+  '[&_[data-editor-node=text][data-editor-authored-kind~=format]]:underline',
+  '[&_[data-editor-node=text][data-editor-authored-kind~=format]]:decoration-dotted',
+  '[&_[data-editor-node=text][data-editor-authored-kind~=format]]:decoration-editor-insert',
+  '[&_[data-editor-node=text][data-editor-authored-kind~=format]]:underline-offset-4',
+  '[&_[data-editor-node=element][data-editor-inline][data-editor-authored-kind~=insert]]:rounded-xs',
+  '[&_[data-editor-node=element][data-editor-inline][data-editor-authored-kind~=insert]]:bg-editor-insert/22!',
+  '[&_[data-editor-node=element][data-editor-inline][data-editor-authored-kind~=insert]]:text-foreground!',
+  '[&_[data-editor-node=element][data-editor-inline][data-editor-authored-kind~=wrap]]:rounded-xs',
+  '[&_[data-editor-node=element][data-editor-inline][data-editor-authored-kind~=wrap]]:bg-editor-insert/22!',
+  '[&_[data-editor-node=element][data-editor-inline][data-editor-authored-kind~=wrap]]:px-0.5',
+  '[&_[data-editor-node=element][data-editor-inline][data-editor-authored-kind~=wrap]]:text-primary!',
+  '[&_[data-editor-node=element][data-editor-inline][data-editor-authored-kind~=format]]:rounded-xs',
+  '[&_[data-editor-node=element][data-editor-inline][data-editor-authored-kind~=format]]:bg-editor-insert/12!',
+  '[&_[data-editor-node=element][data-editor-inline][data-editor-authored-kind~=format]]:underline',
+  '[&_[data-editor-node=element][data-editor-inline][data-editor-authored-kind~=format]]:decoration-dotted',
+  '[&_[data-editor-node=element][data-editor-inline][data-editor-authored-kind~=format]]:decoration-editor-insert',
+  '[&_[data-editor-node=element][data-editor-inline][data-editor-authored-kind~=format]]:underline-offset-4',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=insert]]:rounded-xs',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=insert]]:bg-editor-insert/10',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=insert]]:outline-1',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=insert]]:outline-editor-insert/50',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=format]]:rounded-xs',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=format]]:outline-1',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=format]]:outline-dotted',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=format]]:outline-editor-insert/70',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=wrap]]:rounded-xs',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=wrap]]:outline-1',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=wrap]]:outline-dashed',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=wrap]]:outline-editor-insert/70',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=delete]:not([data-editor-authored-kind~=insert])]:pointer-events-none',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=delete]:not([data-editor-authored-kind~=insert])]:rounded-xs',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=delete]:not([data-editor-authored-kind~=insert])]:bg-[repeating-linear-gradient(135deg,var(--border)_0_1px,transparent_1px_8px)]',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=delete]:not([data-editor-authored-kind~=insert])]:select-none',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=delete]:not([data-editor-authored-kind~=insert])>*]:invisible',
+  urlChangeClassName,
+].join(' ');
+
+const activeHunkClassName =
+  '[&_[data-diff-active-hunk=true]]:ring-2 [&_[data-diff-active-hunk=true]]:ring-primary [&_[data-diff-active-hunk=true]]:ring-offset-1';
 
 const effectLabels: Record<ComparisonEffect['kind'], string> = {
   delete: 'Deletion',
@@ -920,6 +1014,93 @@ const collectInlineHunks = (
   return hunks;
 };
 
+type DiffPane = 'after' | 'before';
+
+// What each split pane leaves out: the original has no insertions and the
+// modified document has no deletions.
+const absentFromPane: Record<DiffPane, string> = {
+  after:
+    '[data-editor-authored-kind~=delete]:not([data-editor-authored-kind~=insert])',
+  before:
+    '[data-editor-authored-kind~=insert]:not([data-editor-authored-kind~=delete])',
+};
+
+const diffPanes = ['before', 'after'] as const;
+
+const topLevelBlocksOf = (container: HTMLElement, pane: DiffPane) =>
+  Array.from(
+    container.querySelectorAll<HTMLElement>(
+      `[data-diff-pane="${pane}"] [data-editor-root] > [data-editor-node=element]`
+    )
+  );
+
+// Both panes render the same document, so their hunks pair one to one. Each
+// hunk holds one element list per pane, keeping only what that pane shows.
+const collectSplitHunks = (
+  container: HTMLElement,
+  changeIds: ReadonlySet<string>
+) => {
+  const [before, after] = diffPanes.map((pane) => {
+    const paneElement = container.querySelector<HTMLElement>(
+      `[data-diff-pane="${pane}"]`
+    );
+
+    return paneElement
+      ? collectInlineHunks(paneElement, changeIds).map((group) =>
+          group.filter((element) => !element.closest(absentFromPane[pane]))
+        )
+      : [];
+  });
+
+  return before
+    .map((group, index) => [group, after[index] ?? []])
+    .filter((hunk) => hunk.some((group) => group.length > 0));
+};
+
+// Marks one-sided top-level blocks as spacers and gives each block pair the
+// taller block's height. Writes, then reads, then writes, so layout runs once.
+const alignSplitBlocks = (container: HTMLElement) => {
+  const [before, after] = diffPanes.map((pane) => {
+    const blocks = topLevelBlocksOf(container, pane);
+
+    for (const block of blocks) {
+      block.style.minHeight = '';
+      if (block.matches(absentFromPane[pane])) {
+        block.setAttribute('data-diff-spacer', 'true');
+      } else {
+        block.removeAttribute('data-diff-spacer');
+      }
+    }
+
+    return blocks;
+  });
+  const rows = before.flatMap((block, index) =>
+    after[index] ? [[block, after[index]]] : []
+  );
+  const heights = rows.map((row) =>
+    row.map((block) => block.getBoundingClientRect().height)
+  );
+
+  rows.forEach((row, index) => {
+    const tallest = Math.max(...heights[index]);
+
+    row.forEach((block, side) => {
+      if (heights[index][side] < tallest) {
+        block.style.minHeight = `${tallest}px`;
+      }
+    });
+  });
+};
+
+const resetSplitBlocks = (container: HTMLElement) => {
+  for (const pane of diffPanes) {
+    for (const block of topLevelBlocksOf(container, pane)) {
+      block.style.minHeight = '';
+      block.removeAttribute('data-diff-spacer');
+    }
+  }
+};
+
 const touchesNamedRoot = ({ change, changes }: Comparison) =>
   change.createRoots.size > 0 ||
   change.deleteRoots.size > 0 ||
@@ -1009,16 +1190,24 @@ type DocumentDiffProps = (
     }>
 ) &
   Readonly<{
+    /** Split view label of the modified document. */
+    afterLabel?: string;
+    /** Split view label of the original document. */
+    beforeLabel?: string;
     className?: string;
+    defaultView?: 'split' | 'unified';
     onSelectionChange?: (
       changeIds: readonly string[],
       comparison: Comparison
     ) => void;
+    onViewChange?: (view: 'split' | 'unified') => void;
     /** Isolated schema and render plugins (omit live sync or suggestion-toast kits). */
     plugins?: readonly PluginReference[];
     schema?: CreateEditorOptions['schema'];
     showInspector?: boolean;
     userId?: string;
+    /** Controlled view mode; pair it with `onViewChange`. */
+    view?: 'split' | 'unified';
   }>;
 
 /**
@@ -1028,19 +1217,35 @@ type DocumentDiffProps = (
  * and validated structurally against the preview schema so snapshots saved
  * without `AuthoredPlugin` compare cleanly, and pending authored suggestions on
  * `before` and `after` are projected to their accepted state before diffing.
+ * The split view shows the original and modified documents side by side as
+ * two read-only views of the same preview editor.
  */
 export function DocumentDiff({
   after,
+  afterLabel = 'Modified',
   before,
+  beforeLabel = 'Original',
   className,
   comparison: providedComparison,
+  defaultView = 'unified',
   identity,
   onSelectionChange,
+  onViewChange,
   plugins = emptyPlugins,
   schema,
   showInspector = false,
   userId = 'diff',
+  view: controlledView,
 }: DocumentDiffProps) {
+  const [uncontrolledView, setUncontrolledView] = React.useState(defaultView);
+  const diffView = controlledView ?? uncontrolledView;
+
+  const changeView = (next: 'split' | 'unified') => {
+    if (next === diffView) return;
+    if (controlledView === undefined) setUncontrolledView(next);
+    onViewChange?.(next);
+  };
+
   const [stablePlugins, setStablePlugins] = React.useState(plugins);
 
   if (
@@ -1289,35 +1494,102 @@ export function DocumentDiff({
     []
   );
 
-  const hunksRef = React.useRef<HTMLElement[][]>([]);
+  const isSplit = diffView === 'split';
+  const splitViews = React.useMemo(
+    () =>
+      committedEditor && isSplit
+        ? {
+            after: createEditorView(committedEditor, { readOnly: true }),
+            before: createEditorView(committedEditor, { readOnly: true }),
+          }
+        : null,
+    [committedEditor, isSplit]
+  );
+
+  // Each hunk holds one element list per pane, so a split hunk highlights and
+  // scrolls on both sides at once.
+  const hunksRef = React.useRef<HTMLElement[][][]>([]);
+  const splitContainerRef = React.useRef<HTMLDivElement | null>(null);
   const [hunks, setHunks] = React.useState<Readonly<{
     active: number;
     count: number;
+    importedIds: ReadonlySet<string>;
   }> | null>(null);
 
   const importedIds = result?.importedIds;
-  // Collects hunks once the inline editor's content is in the DOM.
-  const inlineRef = React.useCallback(
+  // Collects hunks once the unified or split content is in the DOM, keeping
+  // the active hunk when only the view mode changed.
+  const hunkContainerRef = React.useCallback(
     (container: HTMLDivElement | null) => {
+      const split = container?.hasAttribute('data-split-diff')
+        ? container
+        : null;
+
+      splitContainerRef.current = split;
       hunksRef.current =
         container && importedIds
-          ? collectInlineHunks(container, importedIds)
+          ? split
+            ? collectSplitHunks(split, importedIds)
+            : collectInlineHunks(container, importedIds).map((group) => [group])
           : [];
 
-      if (container) {
-        setHunks(
-          hunksRef.current.length > 0
-            ? { active: 0, count: hunksRef.current.length }
+      if (container && importedIds) {
+        const count = hunksRef.current.length;
+
+        setHunks((current) =>
+          count > 0
+            ? {
+                active:
+                  current?.importedIds === importedIds && current.active < count
+                    ? current.active
+                    : 0,
+                count,
+                importedIds,
+              }
             : null
         );
+      } else if (container) {
+        setHunks(null);
       }
     },
     [importedIds]
   );
 
+  React.useLayoutEffect(() => {
+    const container = splitContainerRef.current;
+
+    if (!splitViews || !container) return undefined;
+
+    const align = () => alignSplitBlocks(container);
+
+    align();
+
+    if (typeof ResizeObserver === 'undefined') {
+      return () => resetSplitBlocks(container);
+    }
+
+    // Realigning in the next frame keeps the height change it causes out of
+    // the current observation, which would otherwise report a resize loop.
+    let frame = 0;
+    const observer = new ResizeObserver(() => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(align);
+    });
+
+    for (const root of container.querySelectorAll('[data-editor-root]')) {
+      observer.observe(root);
+    }
+
+    return () => {
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+      resetSplitBlocks(container);
+    };
+  }, [splitViews]);
+
   React.useEffect(() => {
-    hunksRef.current.forEach((group, index) => {
-      for (const element of group) {
+    hunksRef.current.forEach((hunk, index) => {
+      for (const element of hunk.flat()) {
         if (index === hunks?.active) {
           element.setAttribute('data-diff-active-hunk', 'true');
         } else {
@@ -1331,8 +1603,10 @@ export function DocumentDiff({
     if (!hunks) return;
     const active = (hunks.active + direction + hunks.count) % hunks.count;
 
-    setHunks({ active, count: hunks.count });
-    scrollToElement(hunksRef.current[active]?.[0]);
+    setHunks({ ...hunks, active });
+    for (const group of hunksRef.current[active] ?? []) {
+      scrollToElement(group[0]);
+    }
   };
 
   const comparison = result?.comparison ?? null;
@@ -1360,27 +1634,51 @@ export function DocumentDiff({
                 : `${visibleChangeCount} ${visibleChangeCount === 1 ? 'change' : 'changes'}`
               : 'Comparing…'}
         </span>
-        {committedEditor && hunks && (
-          <div className="flex items-center gap-1">
-            <Button
-              aria-label="Previous inline change"
-              onClick={() => navigateHunk(-1)}
-              size="sm"
-              variant="outline"
+        {committedEditor && (
+          <div className="flex flex-wrap items-center gap-2">
+            <div
+              aria-label="Diff view mode"
+              className="flex items-center gap-0.5 rounded-md border p-0.5"
+              data-slot="document-diff-view-toggle"
+              role="group"
             >
-              Previous
-            </Button>
-            <span className="min-w-12 text-center text-xs text-muted-foreground tabular-nums">
-              {hunks.active + 1} / {hunks.count}
-            </span>
-            <Button
-              aria-label="Next inline change"
-              onClick={() => navigateHunk(1)}
-              size="sm"
-              variant="outline"
-            >
-              Next
-            </Button>
+              {(['unified', 'split'] as const).map((mode) => (
+                <Button
+                  key={mode}
+                  aria-pressed={diffView === mode}
+                  data-state={diffView === mode ? 'on' : 'off'}
+                  onClick={() => changeView(mode)}
+                  size="xs"
+                  type="button"
+                  variant={diffView === mode ? 'secondary' : 'ghost'}
+                >
+                  {mode === 'unified' ? 'Unified' : 'Split'}
+                </Button>
+              ))}
+            </div>
+            {hunks && (
+              <div className="flex items-center gap-1">
+                <Button
+                  aria-label="Previous inline change"
+                  onClick={() => navigateHunk(-1)}
+                  size="sm"
+                  variant="outline"
+                >
+                  Previous
+                </Button>
+                <span className="min-w-12 text-center text-xs text-muted-foreground tabular-nums">
+                  {hunks.active + 1} / {hunks.count}
+                </span>
+                <Button
+                  aria-label="Next inline change"
+                  onClick={() => navigateHunk(1)}
+                  size="sm"
+                  variant="outline"
+                >
+                  Next
+                </Button>
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -1389,10 +1687,49 @@ export function DocumentDiff({
         <p className="min-h-28 rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm text-foreground">
           {result.error}
         </p>
+      ) : comparison && splitViews ? (
+        <div
+          key="split"
+          ref={hunkContainerRef}
+          className={cn('grid grid-cols-2 gap-3', activeHunkClassName)}
+          data-slot="document-diff-split"
+          data-split-diff={comparison.id}
+        >
+          {diffPanes.map((pane) => {
+            const label = pane === 'before' ? beforeLabel : afterLabel;
+
+            return (
+              <section
+                key={pane}
+                aria-label={label}
+                className="min-w-0 space-y-1.5"
+                data-diff-pane={pane}
+              >
+                <div
+                  className={cn('text-xs font-medium', textSides[pane].title)}
+                >
+                  {label}
+                </div>
+                <EditorRoot editor={splitViews[pane]} readOnly>
+                  <EditorContent
+                    aria-label={`${label} document`}
+                    className={cn(
+                      'min-h-28 rounded-md border p-3 text-sm outline-none',
+                      pane === 'before'
+                        ? splitBeforeClassName
+                        : splitAfterClassName
+                    )}
+                  />
+                </EditorRoot>
+              </section>
+            );
+          })}
+        </div>
       ) : comparison && committedEditor ? (
         <div
-          ref={inlineRef}
-          className="[&_[data-diff-active-hunk=true]]:ring-2 [&_[data-diff-active-hunk=true]]:ring-primary [&_[data-diff-active-hunk=true]]:ring-offset-1"
+          key="unified"
+          ref={hunkContainerRef}
+          className={activeHunkClassName}
           data-inline-diff={comparison.id}
         >
           <EditorRoot

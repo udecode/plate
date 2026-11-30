@@ -1,0 +1,82 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-11-30-diff-split-view-and-suggestion-cards",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-11-30-diff-split-view-and-suggestion-cards.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-11-30",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "new",
+  "summary": "Add side-by-side Split View to DocumentDiff and show suggestion reasons with auto-resolved linked threads",
+  "targets": [
+    {
+      "name": "diff",
+      "files": ["apps/www/src/registry/components/editor/diff.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "version-history-demo",
+      "files": ["apps/www/src/registry/examples/version-history-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "discussion",
+      "files": ["apps/www/src/registry/components/editor/discussion.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "suggestion-demo",
+      "files": ["apps/www/src/registry/examples/suggestion-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-11-30-diff-split-view-841d596b",
+      "kind": "new",
+      "summary": "Add a Unified / Split View toggle (`defaultView`, `view`, `onViewChange`, `beforeLabel`, `afterLabel`) to `DocumentDiff` with aligned block spacers and synchronized hunk navigation over two views of the single diff editor.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["diff", "version-history-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-11-30",
+          "entry": "2026-11-30-diff-split-view-and-suggestion-cards",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-11-30-discussion-reason-resolve-2e91f0a4",
+      "kind": "new",
+      "summary": "Display stored suggestion reasons (`data.reason`) on `SuggestionDiscussionCard` and best-effort resolve open linked comment threads when a suggestion is accepted or rejected.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["discussion", "suggestion-demo"],
+      "source": {
+        "line": 18,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2026-11-30",
+          "entry": "2026-11-30-diff-split-view-and-suggestion-cards",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
