@@ -305,7 +305,11 @@ export const attachInkPick = ({
       return;
     }
     event.preventDefault();
-    layer.setPointerCapture(event.pointerId);
+    try {
+      layer.setPointerCapture(event.pointerId);
+    } catch {
+      // Synthetic or ended pointers cannot be captured.
+    }
 
     const point = pointOf(event);
     const { pointerId } = event;

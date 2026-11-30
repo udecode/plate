@@ -1119,6 +1119,19 @@
         ]
       }
     ],
+    "settings-dialog": [
+      {
+        "name": "SettingsDialog",
+        "props": [
+          {
+            "name": "trigger",
+            "required": false,
+            "type": "React.ReactNode"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/settings-dialog.tsx"
+      }
+    ],
     "toc": [
       {
         "name": "TocElement",

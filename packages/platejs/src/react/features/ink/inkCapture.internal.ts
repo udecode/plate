@@ -581,7 +581,11 @@ export const attachInkCapture = ({
     savedAt = undefined;
     changedSinceCut = new Map();
     dropBefore = Number.NEGATIVE_INFINITY;
-    layer.setPointerCapture(event.pointerId);
+    try {
+      layer.setPointerCapture(event.pointerId);
+    } catch {
+      // Synthetic or ended pointers cannot be captured.
+    }
     take(event, origin, voidHit?.hit);
     draw();
   };

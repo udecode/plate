@@ -222,7 +222,11 @@ const DEFAULT_MODEL =
 
 export const AI_SETTINGS_OPEN_EVENT = 'editor-ai-settings-open';
 
-export function SettingsDialog() {
+export function SettingsDialog({
+  trigger,
+}: {
+  trigger?: React.ReactNode;
+} = {}) {
   const [tempModel, setTempModel] = React.useState(
     () => models.find((m) => m.value === getAIConfig().model) ?? DEFAULT_MODEL
   );
@@ -320,17 +324,19 @@ export function SettingsDialog() {
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
-        <Button
-          aria-label="AI Settings"
-          size="icon"
-          variant="default"
-          className={cn(
-            'group fixed end-4 bottom-4 z-50 size-10 overflow-hidden',
-            'rounded-full shadow-md hover:shadow-lg'
-          )}
-        >
-          <Settings className="size-4" />
-        </Button>
+        {trigger ?? (
+          <Button
+            aria-label="AI Settings"
+            size="icon"
+            variant="default"
+            className={cn(
+              'group fixed end-4 bottom-4 z-50 size-10 overflow-hidden',
+              'rounded-full shadow-md hover:shadow-lg'
+            )}
+          >
+            <Settings className="size-4" />
+          </Button>
+        )}
       </DialogTrigger>
       <DialogContent>
         <DialogHeader>

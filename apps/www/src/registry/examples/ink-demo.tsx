@@ -1,6 +1,6 @@
 'use client';
 
-import { MessageSquareTextIcon } from 'lucide-react';
+import { MessageSquareTextIcon, SettingsIcon } from 'lucide-react';
 import type { InitialValue, Value } from 'platejs';
 import type { SavedComments } from 'platejs/comments';
 import { CommentsPlugin } from 'platejs/comments/react';
@@ -33,7 +33,10 @@ import { InkSwitchToolbarButton } from '@/registry/components/editor/ink-switch-
 import { ModeToolbarButton } from '@/registry/components/editor/mode-toolbar-button';
 import { EditorKit } from '@/registry/components/editor/plugins';
 import { SettingsDialog } from '@/registry/components/editor/settings-dialog';
-import { ToolbarGroup } from '@/registry/components/editor/toolbar';
+import {
+  ToolbarButton,
+  ToolbarGroup,
+} from '@/registry/components/editor/toolbar';
 import { aiUser } from '@/registry/components/editor/use-chat';
 import {
   UserDirectoryProvider,
@@ -203,8 +206,9 @@ function InkDemoEditor({ initialState }: { initialState: SavedInkDemoState }) {
   }, [editor, persist]);
 
   const [chatOpen, setChatOpen] = React.useState(false);
-  const [pendingInkRequest, setPendingInkRequest] =
-    React.useState<AgentChatInkRequest | null>(null);
+  const [pendingInkRequests, setPendingInkRequests] = React.useState<
+    readonly AgentChatInkRequest[]
+  >([]);
   const nextInkRequestIdRef = React.useRef(1);
 
   React.useEffect(
@@ -214,13 +218,20 @@ function InkDemoEditor({ initialState }: { initialState: SavedInkDemoState }) {
 
         nextInkRequestIdRef.current += 1;
         setChatOpen(true);
-        setPendingInkRequest({ id, ...request });
+        setPendingInkRequests((current) => [...current, { id, ...request }]);
       }),
     [editor]
   );
 
   const handleInkRequestHandled = React.useCallback((id: number) => {
-    setPendingInkRequest((current) => (current?.id === id ? null : current));
+    setPendingInkRequests((current) =>
+      current.filter((request) => request.id !== id)
+    );
+  }, []);
+
+  const handleCloseChat = React.useCallback(() => {
+    setChatOpen(false);
+    setPendingInkRequests([]);
   }, []);
 
   return (
@@ -234,6 +245,13 @@ function InkDemoEditor({ initialState }: { initialState: SavedInkDemoState }) {
               <ModeToolbarButton />
               <CommentToolbarButton />
               <AllCommentsButton />
+              <SettingsDialog
+                trigger={
+                  <ToolbarButton aria-label="AI Settings" tooltip="AI Settings">
+                    <SettingsIcon />
+                  </ToolbarButton>
+                }
+              />
             </ToolbarGroup>
           </FixedToolbar>
           <div className="relative flex min-h-0 flex-1">
@@ -245,9 +263,9 @@ function InkDemoEditor({ initialState }: { initialState: SavedInkDemoState }) {
             {chatOpen ? (
               <AgentChat
                 className="w-80 shrink-0 border-s max-md:absolute max-md:inset-y-0 max-md:end-0 max-md:z-20 max-md:shadow-lg"
-                onClose={() => setChatOpen(false)}
+                onClose={handleCloseChat}
                 onInkRequestHandled={handleInkRequestHandled}
-                pendingInkRequest={pendingInkRequest}
+                pendingInkRequest={pendingInkRequests[0] ?? null}
               />
             ) : (
               <Button
@@ -263,7 +281,6 @@ function InkDemoEditor({ initialState }: { initialState: SavedInkDemoState }) {
               </Button>
             )}
           </div>
-          <SettingsDialog />
         </EditorRoot>
       </UserDirectoryProvider>
     </div>

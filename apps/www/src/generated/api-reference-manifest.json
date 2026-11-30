@@ -10200,7 +10200,7 @@
           "kind": "type",
           "name": "EditorReadInkResult",
           "runtime": false,
-          "signature": "type EditorReadInkResult = EditorToolErrorResult | Readonly<{\n  code: 'ok';\n  kind: 'ink';\n  more: number;\n  ok: true;\n  passages: readonly EditorInkPassage[];\n  postRevision: string;\n  preRevision: string;\n  skippedVoidMarks: number;\n  truncated: boolean;\n}>;",
+          "signature": "type EditorReadInkResult = EditorToolErrorResult | Readonly<{\n  blockRevisions: Readonly<Record<string, string>>;\n  code: 'ok';\n  kind: 'ink';\n  more: number;\n  ok: true;\n  passages: readonly EditorInkPassage[];\n  postRevision: string;\n  preRevision: string;\n  skippedVoidMarks: number;\n  truncated: boolean;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -10321,7 +10321,7 @@
           "kind": "type",
           "name": "EditorWriteReceipt",
           "runtime": false,
-          "signature": "type EditorWriteReceipt = EditorToolErrorResult | Readonly<{\n  affectedBlockIds: readonly string[];\n  changeId?: string;\n  code: 'applied';\n  commentId?: string;\n  digitized?: boolean;\n  kind: 'write';\n  markIds?: readonly string[];\n  ok: true;\n  postRevision: string;\n  preRevision: string;\n  threadId?: string;\n}>;",
+          "signature": "type EditorWriteReceipt = EditorToolErrorResult | Readonly<{\n  affectedBlockIds: readonly string[];\n  blockRevisions?: Readonly<Record<string, string>>;\n  changeId?: string;\n  code: 'applied';\n  commentId?: string;\n  digitized?: boolean;\n  kind: 'write';\n  markIds?: readonly string[];\n  ok: true;\n  postRevision: string;\n  preRevision: string;\n  threadId?: string;\n}>;",
           "source": null,
           "typeParameters": []
         },

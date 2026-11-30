@@ -260,6 +260,7 @@ export type EditorInkPassage = Readonly<{
 export type EditorReadInkResult =
   | EditorToolErrorResult
   | Readonly<{
+      blockRevisions: Readonly<Record<string, string>>;
       code: 'ok';
       kind: 'ink';
       more: number;
@@ -288,6 +289,7 @@ export type EditorWriteReceipt =
   | EditorToolErrorResult
   | Readonly<{
       affectedBlockIds: readonly string[];
+      blockRevisions?: Readonly<Record<string, string>>;
       changeId?: string;
       code: 'applied';
       commentId?: string;
@@ -3884,8 +3886,23 @@ const createEditorAgentRuntime = (
       );
     }
 
+    const blockRevisions: Record<string, string> = {};
+
+    for (const affectedBlockId of updateResult.value.affectedBlockIds) {
+      const entry = findBlockById(editor, affectedBlockId);
+
+      if (entry && isPathVisible(editor, filter, entry[1], pinnedRoot)) {
+        blockRevisions[affectedBlockId] = getBlockRevision(
+          editor,
+          entry[0],
+          affectedBlockId
+        );
+      }
+    }
+
     return Object.freeze({
       affectedBlockIds: Object.freeze(updateResult.value.affectedBlockIds),
+      blockRevisions: Object.freeze(blockRevisions),
       changeId: updateResult.value.changeId,
       code: 'applied',
       kind: 'write',
@@ -4645,6 +4662,7 @@ const createEditorAgentRuntime = (
 
     if (!ink.installed) {
       return Object.freeze({
+        blockRevisions: Object.freeze({}),
         code: 'ok',
         kind: 'ink',
         more: 0,
@@ -4744,7 +4762,32 @@ const createEditorAgentRuntime = (
       });
     });
 
+    const blockRevisions: Record<string, string> = {};
+
+    for (const passage of passages) {
+      blockRevisions[passage.blockId] = passage.revision;
+      for (const entry of passage.marks) {
+        const mark = ink.read.mark(entry.id);
+
+        if (!mark) continue;
+
+        const inspected = inspectInkMarkBlocks(mark);
+
+        if (!inspected) continue;
+        for (const block of inspected) {
+          if (!(block.blockId in blockRevisions)) {
+            blockRevisions[block.blockId] = getBlockRevision(
+              editor,
+              block.node,
+              block.blockId
+            );
+          }
+        }
+      }
+    }
+
     return Object.freeze({
+      blockRevisions: Object.freeze(blockRevisions),
       code: 'ok',
       kind: 'ink',
       more: Math.max(0, visiblePassages.length - passages.length),
@@ -4757,10 +4800,16 @@ const createEditorAgentRuntime = (
     });
   };
 
-  const runSetInkDigitized = (
-    input: Readonly<Record<string, unknown>>,
+  const validateInkMarkTargets = (
+    markIds: readonly string[],
     preRevision: string
-  ): EditorWriteReceipt => {
+  ):
+    | Readonly<{
+        affectedBlockIds: readonly string[];
+        ok: true;
+        touchedBlocks: ReadonlyMap<string, Element>;
+      }>
+    | EditorToolErrorResult => {
     const ink = editor.plugin(BaseInkPlugin);
 
     if (!ink.installed) {
@@ -4791,11 +4840,6 @@ const createEditorAgentRuntime = (
       );
     }
 
-    const markIds = [...new Set(input.markIds as string[])];
-    const digitized = input.digitized !== false;
-    const expectedRevisions = isPlainRecord(input.expectedRevisions)
-      ? (input.expectedRevisions as Readonly<Record<string, string>>)
-      : undefined;
     const affectedBlockIds: string[] = [];
     const seenBlocks = new Set<string>();
     const touchedBlocks = new Map<string, Element>();
@@ -4838,7 +4882,35 @@ const createEditorAgentRuntime = (
       }
     }
 
+    return { affectedBlockIds, ok: true, touchedBlocks };
+  };
+
+  const runSetInkDigitized = (
+    input: Readonly<Record<string, unknown>>,
+    preRevision: string
+  ): EditorWriteReceipt => {
+    const markIds = [...new Set(input.markIds as string[])];
+    const digitized = input.digitized !== false;
+    const expectedRevisions = isPlainRecord(input.expectedRevisions)
+      ? (input.expectedRevisions as Readonly<Record<string, string>>)
+      : undefined;
+    const validated = validateInkMarkTargets(markIds, preRevision);
+
+    if (!validated.ok) return validated;
+
+    const { affectedBlockIds, touchedBlocks } = validated;
+
     if (expectedRevisions) {
+      for (const blockId of touchedBlocks.keys()) {
+        if (!Object.hasOwn(expectedRevisions, blockId)) {
+          return makeError(
+            'stale',
+            `Missing expected revision for block "${blockId}".`,
+            preRevision
+          );
+        }
+      }
+
       for (const [blockId, expectedRevision] of Object.entries(
         expectedRevisions
       )) {
@@ -4869,9 +4941,35 @@ const createEditorAgentRuntime = (
       }
     }
 
-    editor.update((tx) => {
-      tx.plugin(BaseInkPlugin).setDigitized(markIds, digitized);
+    let lockedRefusal = false;
+    const unsubscribe = subscribeEditorRefusals(editor, (refusal) => {
+      if (isPlainRecord(refusal) && refusal.reason === 'locked') {
+        lockedRefusal = true;
+      }
     });
+
+    let updateResult: ReturnType<typeof editor.update.result>;
+
+    try {
+      updateResult = editor.update.result((tx) => {
+        tx.history.skip();
+        tx.plugin(BaseInkPlugin).setDigitized(markIds, digitized);
+      });
+    } finally {
+      unsubscribe();
+    }
+
+    if (lockedRefusal) {
+      return makeError('locked', 'A target block is locked.', preRevision);
+    }
+
+    if (updateResult.status === 'refused') {
+      return makeError(
+        'denied',
+        'Ink update was refused by editor policy.',
+        preRevision
+      );
+    }
 
     return Object.freeze({
       affectedBlockIds: Object.freeze(affectedBlockIds),
@@ -5083,16 +5181,18 @@ const createEditorAgentRuntime = (
               editor.read.revision()
             );
           }
-          if (
-            shortName === 'set_ink_digitized' &&
-            (readShownPreview(editor) !== undefined ||
-              isEditorDraftView(editor))
-          ) {
-            return makeError(
-              'locked',
-              'Cannot modify ink in preview or draft view.',
+          if (shortName === 'set_ink_digitized') {
+            const replayMarkIds = Array.isArray(input.markIds)
+              ? [...new Set(input.markIds as string[])]
+              : [];
+            const replayCheck = validateInkMarkTargets(
+              replayMarkIds,
               editor.read.revision()
             );
+
+            if (!replayCheck.ok) {
+              return replayCheck;
+            }
           }
         }
 

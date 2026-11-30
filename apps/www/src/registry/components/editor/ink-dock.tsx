@@ -708,7 +708,14 @@ export function InkDock() {
                 className="h-8 gap-1 px-2"
                 data-slot="ink-send-button"
                 disabled={!canEdit || liveCount === 0}
-                onClick={() => sendToAgent({})}
+                onClick={() => {
+                  const markIds = editor
+                    .plugin(InkPlugin)
+                    .read.liveMarks()
+                    .map((mark) => mark.id);
+
+                  if (markIds.length > 0) sendToAgent({ markIds });
+                }}
                 tooltip="Send ink to agent"
               >
                 <SparklesIcon />

@@ -4,7 +4,6 @@ import {
   type InkPassage,
 } from '../../../features/ink/lib';
 import {
-  inkHolds,
   inkText,
   lineStart,
   placeMark,
@@ -69,7 +68,6 @@ const capturePassage = (
   if (!Number.isFinite(maxSide) || maxSide <= 0) return null;
 
   const { read } = view.plugin(BaseInkPlugin);
-  const saved = read.copy(passage.copy);
   const blockId = passage.block;
 
   if (!blockId) return null;
@@ -90,26 +88,13 @@ const capturePassage = (
   const doc = element.ownerDocument;
   const win = doc.defaultView;
   const blockRect = element.getBoundingClientRect();
-  const canUseSavedGeometry =
-    saved !== undefined &&
-    saved.block === blockId &&
-    saved.lines.length > 0 &&
-    inkHolds(saved, now) &&
-    Math.abs(blockRect.width - saved.width) <= 1 &&
-    Math.abs(blockRect.height - saved.height) <= 1 &&
-    passage.marks.length > 0 &&
-    passage.marks.every((entry) =>
-      read.mark(entry.id)?.blocks.some((block) => block.copy === passage.copy)
-    );
-  const measuredLive = canUseSavedGeometry
-    ? undefined
-    : measureInkBlock(element, now.text, {
-        left: blockRect.left,
-        top: blockRect.top,
-      });
-  const liveLines = canUseSavedGeometry ? saved.lines : measuredLive?.lines;
+  const measuredLive = measureInkBlock(element, now.text, {
+    left: blockRect.left,
+    top: blockRect.top,
+  });
+  const liveLines = measuredLive?.lines;
 
-  if (!liveLines || liveLines.length === 0) return null;
+  if (!measuredLive || !liveLines || liveLines.length === 0) return null;
 
   const range = doc.createRange();
   const passageStart = passage.start;
@@ -206,80 +191,62 @@ const capturePassage = (
 
     if (!mark) continue;
 
-    let dx = 0;
-    let dy = 0;
-    let outlines: ReadonlyArray<ReadonlyArray<readonly [number, number]>> = [];
+    const copies = mark.blocks.flatMap((block) => {
+      const copy = read.copy(block.copy);
 
-    if (!canUseSavedGeometry && measuredLive) {
-      const copies = mark.blocks.flatMap((block) => {
-        const copy = read.copy(block.copy);
+      return copy ? [copy] : [];
+    });
 
-        return copy ? [copy] : [];
+    if (copies.length !== mark.blocks.length) continue;
+
+    const liveList = copies.map((copy) => {
+      if (copy.block === blockId) {
+        return {
+          ...measuredLive,
+          ...(now.voids !== undefined ? { voids: now.voids } : {}),
+        };
+      }
+
+      const sibling = view.read((state) => state.nodes.byId(copy.block));
+
+      if (!sibling) return undefined;
+
+      const siblingElement = view.api.dom.resolveDOMNode(sibling.key);
+
+      if (!siblingElement) return undefined;
+
+      const siblingNow = inkText(view.read.schema, sibling.node);
+      const siblingMeasured = measureInkBlock(siblingElement, siblingNow.text, {
+        left: blockRect.left,
+        top: blockRect.top,
       });
 
-      if (copies.length !== mark.blocks.length) continue;
-
-      const liveList = copies.map((copy) => {
-        if (copy.block === blockId) {
-          return {
-            ...measuredLive,
-            ...(now.voids !== undefined ? { voids: now.voids } : {}),
-          };
+      return (
+        siblingMeasured && {
+          ...siblingMeasured,
+          ...(siblingNow.voids !== undefined
+            ? { voids: siblingNow.voids }
+            : {}),
         }
-
-        const sibling = view.read((state) => state.nodes.byId(copy.block));
-
-        if (!sibling) return undefined;
-
-        const siblingElement = view.api.dom.resolveDOMNode(sibling.key);
-
-        if (!siblingElement) return undefined;
-
-        const siblingNow = inkText(view.read.schema, sibling.node);
-        const siblingMeasured = measureInkBlock(
-          siblingElement,
-          siblingNow.text,
-          {
-            left: blockRect.left,
-            top: blockRect.top,
-          }
-        );
-
-        return (
-          siblingMeasured && {
-            ...siblingMeasured,
-            ...(siblingNow.voids !== undefined
-              ? { voids: siblingNow.voids }
-              : {}),
-          }
-        );
-      });
-      const placement = placeMark({
-        copies,
-        live: liveList,
-        margins: {
-          left: Number.POSITIVE_INFINITY,
-          right: Number.POSITIVE_INFINITY,
-        },
-        mark,
-        nearby: [],
-      });
-
-      if (!placement) continue;
-      ({ dx, dy } = placement);
-      outlines = placement.strokes
-        ? inkStrokeOutlinesPoints(mark.brush, placement.strokes)
-        : [inkOutlinePoints(mark)];
-    } else {
-      const markBlock = mark.blocks.find(
-        (block) => block.copy === passage.copy
       );
+    });
+    const placement = placeMark({
+      copies,
+      live: liveList,
+      margins: {
+        left: Number.POSITIVE_INFINITY,
+        right: Number.POSITIVE_INFINITY,
+      },
+      mark,
+      nearby: [],
+    });
 
-      if (!markBlock) continue;
-      dx = -markBlock.left;
-      dy = -markBlock.top;
-      outlines = [inkOutlinePoints(mark)];
-    }
+    if (!placement) continue;
+
+    const { dx, dy } = placement;
+    const outlines = placement.strokes
+      ? inkStrokeOutlinesPoints(mark.brush, placement.strokes)
+      : [inkOutlinePoints(mark)];
 
     const nonEmpty = outlines.filter((poly) => poly.length > 0);
 
