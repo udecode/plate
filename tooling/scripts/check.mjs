@@ -1125,6 +1125,42 @@ export const steps = [
       ),
   },
   {
+    name: 'component-props',
+    land: true,
+    after: ['www'],
+    run: 'pnpm --filter www component-props:check',
+    write: 'pnpm --filter www component-props',
+    affected: (files) =>
+      touches(
+        'apps/www/scripts/build-component-props.mts',
+        'apps/www/src/__registry__/registry-metadata.json',
+        'apps/www/src/generated/component-props-manifest.json'
+      )(files) ||
+      files.some(
+        (file) =>
+          file.startsWith('apps/www/src/registry/') && file.endsWith('.tsx')
+      ),
+    key: [],
+  },
+  {
+    name: 'spec-evidence',
+    land: true,
+    private: true,
+    run: 'pnpm --filter www spec-evidence:check',
+    write: 'pnpm --filter www spec-evidence',
+    affected: (files) =>
+      touches(
+        'apps/www/scripts/build-spec-evidence.mts',
+        'apps/www/src/generated/spec-evidence-manifest.json'
+      )(files) ||
+      files.some((file) =>
+        /^(?:packages\/(?:platejs|plitejs)\/src|apps\/www\/tests)\/.*\.(?:spec|test)\.tsx?$/u.test(
+          file
+        )
+      ),
+    key: [],
+  },
+  {
     name: 'www',
     cores: 2,
     holds: [
@@ -1185,7 +1221,7 @@ export const manualOnly = {
   'bench:targets:report:check':
     'Checks generated benchmark target history report on demand during benchmark runs.',
   'check:docs':
-    'Runs commands that the www-typecheck step already runs through www typecheck.',
+    'Runs commands that the api-reference, component-props, spec-evidence and www steps already cover.',
   'check:plate-feature':
     'Validates the feature plan passed as its argument; the Build playbook runs it on that plan.',
   'check:plite':

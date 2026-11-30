@@ -555,7 +555,20 @@
           }
         ],
         "source": "apps/www/src/registry/components/editor/emoji-picker.tsx",
-        "description": "Opens an emoji picker from its child trigger and hands the picked emoji to `onEmojiSelect`, then closes. After a pick, focus returns to the editor's caret, or to the trigger when the editor has no caret."
+        "description": "Opens an emoji picker from its child trigger and hands the picked emoji to `onEmojiSelect`, then closes. After a pick, focus returns to the editor's caret, or to the trigger when there is no editor caret."
+      }
+    ],
+    "export-toolbar-button": [
+      {
+        "name": "ExportToolbarButton",
+        "props": [
+          {
+            "name": "filename",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/export-toolbar-button.tsx"
       }
     ],
     "floating-popover": [
@@ -590,6 +603,12 @@
             "type": "boolean",
             "default": "false",
             "description": "Hides the open popover and lets clicks through, without closing it."
+          },
+          {
+            "name": "boundary",
+            "required": false,
+            "type": "Element | null",
+            "description": "Optional clipping boundary for shift and flip positioning."
           },
           {
             "name": "onEscapeKeyDown",
@@ -666,14 +685,14 @@
         "name": "FontColorToolbarButton",
         "props": [
           {
-            "name": "colors",
-            "required": true,
-            "type": "readonly ColorOption[]"
-          },
-          {
             "name": "plugin",
             "required": true,
             "type": "ColorPlugin"
+          },
+          {
+            "name": "colors",
+            "required": false,
+            "type": "readonly ColorOption[]"
           },
           {
             "name": "onRecentColorsChange",
@@ -868,6 +887,32 @@
         "name": "PromptEditor",
         "props": [
           {
+            "name": "aria-describedby",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "aria-invalid",
+            "required": false,
+            "type": "React.AriaAttributes['aria-invalid']"
+          },
+          {
+            "name": "aria-label",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "aria-labelledby",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "autoFocus",
+            "required": false,
+            "type": "boolean",
+            "description": "Focuses the field on mount when it is not disabled."
+          },
+          {
             "name": "className",
             "required": false,
             "type": "string"
@@ -876,6 +921,18 @@
             "name": "disabled",
             "required": false,
             "type": "boolean"
+          },
+          {
+            "name": "enterKeyHint",
+            "required": false,
+            "type": "React.HTMLAttributes<HTMLDivElement>['enterKeyHint']",
+            "default": "'send'",
+            "description": "Virtual keyboard action hint. Defaults to `'send'`."
+          },
+          {
+            "name": "id",
+            "required": false,
+            "type": "string"
           },
           {
             "name": "items",
@@ -900,6 +957,12 @@
             "required": false,
             "type": "(files: File[]) => void",
             "description": "Called with the files of a paste or a drop, which never enter the text."
+          },
+          {
+            "name": "onKeyDown",
+            "required": false,
+            "type": "React.KeyboardEventHandler<HTMLDivElement>",
+            "description": "Runs after the `@` menu and Enter send shortcuts (`Enter`, `Ctrl+Enter`, `Meta+Enter`, and `Alt+Enter` never reach it). Call `event.preventDefault()` to claim a key such as `ArrowUp` or `Backspace`; guard IME events with `event.nativeEvent.isComposing || event.keyCode === 229`."
           },
           {
             "name": "placeholder",
