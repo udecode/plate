@@ -20,6 +20,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-11-30-dnd-gutter-selection-layout",
+      "href": "/registry/changelog/2026-11-30-dnd-gutter-selection-layout.json",
+      "status": "draft",
+      "kind": "fix",
+      "summary": "Avoid re-measuring top-level drag handle positions when block selection changes",
+      "change": {
+        "type": "source",
+        "date": "2026-11-30",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["dnd"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-11-30-slash-divider-code-veto-shortcuts",
       "href": "/registry/changelog/2026-11-30-slash-divider-code-veto-shortcuts.json",
       "status": "draft",

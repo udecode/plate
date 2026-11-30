@@ -493,13 +493,15 @@ function Draggable(props: RenderNodeWrapperProps) {
     if (!hovered) setTooltipOpen(false);
   };
 
+  const showGutter = topLevel || ownLocked || nodeSelected || selected;
+
   // Measured before paint and again on hover, never from React state, so the
   // handle shows where it rests. Nested unlocked blocks stay display: none
   // until hovered, so skip their mount read to keep large tables cheap.
   React.useLayoutEffect(() => {
     const draggable = draggableRef.current;
 
-    if (!draggable || (!topLevel && !ownLocked && !nodeSelected && !selected)) {
+    if (!draggable || !showGutter) {
       return undefined;
     }
 
@@ -508,7 +510,7 @@ function Draggable(props: RenderNodeWrapperProps) {
     return () => {
       pendingGutters.delete(draggable);
     };
-  }, [editor, element, nodeSelected, ownLocked, selected, topLevel]);
+  }, [editor, element, showGutter]);
 
   return (
     // Only the innermost hovered block shows its handle. The hovered flag is a

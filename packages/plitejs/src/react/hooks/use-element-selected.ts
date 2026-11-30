@@ -174,7 +174,6 @@ export const useElementSelected = ({
   );
 
   const selected = useInternalEditorSelector(selector, {
-    deferred: true,
     nodeKey: explicitPath ? null : watchedNodeKey,
     profileId: 'element-selected',
     runtimeEventSource: 'selection',

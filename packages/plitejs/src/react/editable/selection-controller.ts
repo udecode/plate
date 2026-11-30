@@ -49,6 +49,7 @@ import {
   getEventTargetInRoot,
   isElementFocused,
   readEditableDOMSelectionNodes,
+  shouldClearEditableDOMSelection,
 } from '../../dom/plugin/dom-root-runtime';
 import { resolveNextKeyCaret } from '../../dom/plugin/dom-view-caret';
 import { getFlatTreeParentElement } from '../../dom/utils/dom';
@@ -101,6 +102,7 @@ import type {
   ModelSelectionPreferenceReason,
   SelectionChangeOrigin,
   SelectionSource,
+  UserGestureStamp,
 } from './input-state';
 import {
   endEditableSelectionUpdate,
@@ -1988,6 +1990,14 @@ const importDOMSelectionChange = ({
   }
 };
 
+const CLEARED_NODE_SELECTION_STATE = new WeakMap<
+  HTMLElement,
+  Readonly<{
+    lastUserGesture: UserGestureStamp | null;
+    selectionChangeSeq: number;
+  }>
+>();
+
 export const syncEditableDOMSelectionToEditor = ({
   editor,
   editorElement: explicitEditorElement,
@@ -2164,6 +2174,10 @@ export const syncEditableDOMSelectionToEditor = ({
       return true;
     }
 
+    if (isReconcile || viewSelection || !SelectionApi.isNode(selection)) {
+      CLEARED_NODE_SELECTION_STATE.delete(editorElement);
+    }
+
     const preserveScroll =
       options?.preserveScroll || shouldSkipSelectionScroll(editor);
     const skipScroll = preserveScroll || options?.skipScroll;
@@ -2210,6 +2224,29 @@ export const syncEditableDOMSelectionToEditor = ({
         return true;
       }
       if (viewSelection || !projectedSelection) {
+        const isPureNodeSelection =
+          !viewSelection && SelectionApi.isNode(selection);
+
+        if (isPureNodeSelection) {
+          const { lastUserGesture, selectionChangeSeq } =
+            runtime.inputController.state;
+          const previousClear = CLEARED_NODE_SELECTION_STATE.get(editorElement);
+
+          if (
+            previousClear &&
+            previousClear.selectionChangeSeq === selectionChangeSeq &&
+            previousClear.lastUserGesture === lastUserGesture &&
+            !shouldClearEditableDOMSelection(editorElement, editor)
+          ) {
+            return true;
+          }
+
+          CLEARED_NODE_SELECTION_STATE.set(editorElement, {
+            lastUserGesture,
+            selectionChangeSeq,
+          });
+        }
+
         const label = viewSelection
           ? 'view-selection'
           : SelectionApi.isNode(selection)

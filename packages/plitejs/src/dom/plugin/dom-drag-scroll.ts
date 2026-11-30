@@ -2,7 +2,18 @@ import { getFlatTreeParentElement } from '../utils/dom';
 import { createViewportRect, type ViewportRect } from './dom-geometry';
 
 const DRAG_AUTOSCROLL_EDGE_SIZE = 48;
-const DRAG_AUTOSCROLL_MAX_DELTA = 28;
+const DRAG_AUTOSCROLL_BASE_FRAME_MS = 1000 / 60;
+const DRAG_AUTOSCROLL_MAX_SPEED = 28 * 60;
+const DRAG_AUTOSCROLL_MAX_DT_MS = 64;
+const DRAG_AUTOSCROLL_RESET_MS = 200;
+
+type DragAutoScrollState = Readonly<{
+  direction: -1 | 1;
+  lastTime: number;
+  remainder: number;
+}>;
+
+const DRAG_AUTOSCROLL_STATE = new WeakMap<Element, DragAutoScrollState>();
 const SCROLLABLE_OVERFLOW_PATTERN = /(auto|scroll|overlay)/;
 const CLIPPING_OVERFLOW_PATTERN = /^(auto|clip|hidden|overlay|scroll)$/;
 const POSITIONED_PATTERN = /^(absolute|fixed|relative|sticky)$/;
@@ -175,28 +186,56 @@ export const getVisibleRect = (element: Element): ViewportRect | null => {
     : null;
 };
 
-const getDragAutoScrollDelta = (clientY: number, box: ViewportRect) => {
+const getDragAutoScrollSpec = (clientY: number, box: ViewportRect) => {
   const edgeSize = Math.min(DRAG_AUTOSCROLL_EDGE_SIZE, box.height / 2);
   const topDistance = clientY - box.top;
   const bottomDistance = box.bottom - clientY;
 
   if (topDistance < edgeSize) {
-    const intensity = 1 - Math.max(0, topDistance) / edgeSize;
-
-    return -Math.max(1, Math.ceil(intensity * DRAG_AUTOSCROLL_MAX_DELTA));
+    return {
+      direction: -1 as const,
+      intensity: 1 - Math.max(0, topDistance) / edgeSize,
+    };
   }
 
   if (bottomDistance < edgeSize) {
-    const intensity = 1 - Math.max(0, bottomDistance) / edgeSize;
-
-    return Math.max(1, Math.ceil(intensity * DRAG_AUTOSCROLL_MAX_DELTA));
+    return {
+      direction: 1 as const,
+      intensity: 1 - Math.max(0, bottomDistance) / edgeSize,
+    };
   }
 
-  return 0;
+  return null;
+};
+
+const computeDragAutoScrollStep = (
+  element: Element,
+  direction: -1 | 1,
+  intensity: number,
+  now: number
+) => {
+  const previous = DRAG_AUTOSCROLL_STATE.get(element);
+  const elapsed =
+    previous && previous.direction === direction
+      ? now - previous.lastTime
+      : Number.POSITIVE_INFINITY;
+  const isContinuous = elapsed > 0 && elapsed <= DRAG_AUTOSCROLL_RESET_MS;
+  const dt = isContinuous
+    ? Math.min(elapsed, DRAG_AUTOSCROLL_MAX_DT_MS)
+    : DRAG_AUTOSCROLL_BASE_FRAME_MS;
+  const carry = isContinuous && previous ? previous.remainder : 0;
+  const exact =
+    direction * intensity * DRAG_AUTOSCROLL_MAX_SPEED * (dt / 1000) + carry;
+  const truncated = Math.trunc(exact);
+  const delta = truncated === 0 ? direction : truncated;
+  const remainder = truncated === 0 ? 0 : exact - truncated;
+
+  return { delta, remainder };
 };
 
 type DragScroller = Readonly<{
   box: ViewportRect;
+  element: Element;
   maxScrollTop: number;
   scrollBy: (delta: number) => void;
   scrollTop: () => number;
@@ -218,6 +257,7 @@ function* getDragScrollers(rootElement: HTMLElement): Generator<DragScroller> {
 
     yield {
       box,
+      element: scroller,
       maxScrollTop: scroller.scrollHeight - scroller.clientHeight,
       scrollBy: (delta) => {
         scroller.scrollTop += delta;
@@ -242,6 +282,7 @@ function* getDragScrollers(rootElement: HTMLElement): Generator<DragScroller> {
 
   yield {
     box: createViewportRect(0, 0, clientWidth, clientHeight),
+    element: scrollingElement,
     maxScrollTop: scrollingElement.scrollHeight - scrollingElement.clientHeight,
     scrollBy: (delta) => window.scrollBy(0, delta),
     scrollTop: () => scrollingElement.scrollTop,
@@ -251,10 +292,12 @@ function* getDragScrollers(rootElement: HTMLElement): Generator<DragScroller> {
 export const getDragAutoScrollTarget = ({
   clientX,
   clientY,
+  now,
   rootElement,
 }: {
   clientX: number;
   clientY: number;
+  now?: number;
   rootElement: HTMLElement;
 }): null | {
   clientX: number;
@@ -262,18 +305,38 @@ export const getDragAutoScrollTarget = ({
   delta: number;
   scroll: () => number;
 } => {
-  for (const { box, maxScrollTop, scrollBy, scrollTop } of getDragScrollers(
-    rootElement
-  )) {
+  const timelineNow = rootElement.ownerDocument.timeline?.currentTime;
+  const timestamp =
+    now ??
+    (typeof timelineNow === 'number' && timelineNow > 0
+      ? timelineNow
+      : (rootElement.ownerDocument.defaultView?.performance?.now() ??
+        Date.now()));
+
+  for (const {
+    box,
+    element,
+    maxScrollTop,
+    scrollBy,
+    scrollTop,
+  } of getDragScrollers(rootElement)) {
     if (clientX < box.left || clientX > box.right) continue;
 
-    const delta = getDragAutoScrollDelta(clientY, box);
+    const spec = getDragAutoScrollSpec(clientY, box);
 
-    if (delta === 0) continue;
+    if (!spec) continue;
 
-    const canMove = delta < 0 ? scrollTop() > 0 : scrollTop() < maxScrollTop;
+    const canMove =
+      spec.direction < 0 ? scrollTop() > 0 : scrollTop() < maxScrollTop;
 
     if (!canMove) continue;
+
+    const { delta, remainder } = computeDragAutoScrollStep(
+      element,
+      spec.direction,
+      spec.intensity,
+      timestamp
+    );
 
     return {
       clientX: clampDragAutoScrollCoordinate(clientX, box.left, box.right),
@@ -283,6 +346,11 @@ export const getDragAutoScrollTarget = ({
         const previousScrollTop = scrollTop();
 
         scrollBy(delta);
+        DRAG_AUTOSCROLL_STATE.set(element, {
+          direction: spec.direction,
+          lastTime: timestamp,
+          remainder,
+        });
 
         return scrollTop() - previousScrollTop;
       },

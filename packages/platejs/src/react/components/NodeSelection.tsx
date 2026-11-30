@@ -296,6 +296,8 @@ function getHighlightTargets(
   selectedNodes: readonly Element[],
   targetRevision: number
 ): readonly NodeSelectionHighlightTarget[] {
+  if (selectedNodes.length === 0) return [];
+
   return selectedNodes.flatMap((node) => {
     if (!isSelectionCandidate(editor, node)) return [];
 
@@ -775,6 +777,9 @@ export function NodeSelectionDrag({
       );
 
       const selectionElement = selectionElementRef.current;
+      let nextPaint:
+        | Readonly<{ height: number; width: number; x: number; y: number }>
+        | undefined;
 
       if (selectionElement) {
         const paint = clipRect(
@@ -798,10 +803,20 @@ export function NodeSelectionDrag({
           x: gesture.painted.x + (paint.left - placed.left) / scale.x,
           y: gesture.painted.y + (paint.top - placed.top) / scale.y,
         };
-        selectionElement.style.height = `${paint.height / scale.y}px`;
-        selectionElement.style.transform = `translate3d(${gesture.painted.x}px, ${gesture.painted.y}px, 0)`;
-        selectionElement.style.width = `${paint.width / scale.x}px`;
+        nextPaint = {
+          height: paint.height / scale.y,
+          width: paint.width / scale.x,
+          x: gesture.painted.x,
+          y: gesture.painted.y,
+        };
       }
+      const applySelectionBoxStyle = () => {
+        if (!selectionElement || !nextPaint) return;
+
+        selectionElement.style.height = `${nextPaint.height}px`;
+        selectionElement.style.transform = `translate3d(${nextPaint.x}px, ${nextPaint.y}px, 0)`;
+        selectionElement.style.width = `${nextPaint.width}px`;
+      };
       if (entries.length === 0) {
         if (gesture.lastPaths === null || gesture.lastPaths.length > 0) {
           editor.update.selection.setNodes([]);
@@ -809,13 +824,17 @@ export function NodeSelectionDrag({
         gesture.lastAnchorPath = undefined;
         gesture.lastFocusPath = undefined;
         gesture.lastPaths = [];
+        applySelectionBoxStyle();
         return;
       }
 
       const first = entries[0];
       const last = entries.at(-1);
 
-      if (!first || !last) return;
+      if (!first || !last) {
+        applySelectionBoxStyle();
+        return;
+      }
 
       const reverse =
         gesture.pointer.y < start.y ||
@@ -847,6 +866,7 @@ export function NodeSelectionDrag({
           focus: edge.path,
         });
       }
+      applySelectionBoxStyle();
     };
     const startGesture = (
       point: { x: number; y: number },

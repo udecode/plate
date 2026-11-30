@@ -1252,15 +1252,16 @@ export const scheduleEditableDOMSelectionClear = ({
     ) {
       return;
     }
-    const current = readPoints();
+    if (afterImmediate) {
+      const current = readPoints();
 
-    if (
-      afterImmediate &&
-      current &&
-      !sameDOMSelectionPoints(current, afterImmediate) &&
-      !isDOMSelectionWriteEcho(tree, current)
-    ) {
-      return;
+      if (
+        current &&
+        !sameDOMSelectionPoints(current, afterImmediate) &&
+        !isDOMSelectionWriteEcho(tree, current)
+      ) {
+        return;
+      }
     }
     if (shouldRun && !shouldRun()) return;
     if (!shouldClearEditableDOMSelection(editable, editor)) return;

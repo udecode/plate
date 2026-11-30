@@ -2086,32 +2086,46 @@ export const getSelectionMarks = <V extends Value>(
       editor,
       selection.root ?? MAIN_ROOT_KEY,
       () => {
-        const texts = selection.paths.flatMap((path) =>
-          Array.from(
-            getNodes(editor as unknown as Editor, {
-              at: path,
-              match: NodeApi.isText,
-            })
-          ).map(([node]) => node)
-        );
-        const first = texts[0];
+        let common: Record<string, unknown> | undefined;
+        let commonKeys: string[] = [];
 
-        if (!first) return {};
+        for (const path of selection.paths) {
+          for (const [text] of getNodes(editor as unknown as Editor, {
+            at: path,
+            match: NodeApi.isText,
+          })) {
+            if (!common) {
+              common = { ...text };
+              delete common.text;
+              commonKeys = Object.keys(common);
+              if (commonKeys.length === 0) {
+                return {};
+              }
+              continue;
+            }
 
-        const common: Record<string, unknown> = { ...first };
+            let remaining = 0;
 
-        delete common.text;
+            for (const key of commonKeys) {
+              if (
+                Object.hasOwn(text, key) &&
+                equalMarkValue(common[key], text[key])
+              ) {
+                commonKeys[remaining] = key;
+                remaining += 1;
+              } else {
+                delete common[key];
+              }
+            }
 
-        for (const text of texts.slice(1)) {
-          for (const key of Object.keys(common)) {
-            if (
-              !Object.hasOwn(text, key) ||
-              !equalMarkValue(common[key], text[key])
-            ) {
-              delete common[key];
+            commonKeys.length = remaining;
+            if (remaining === 0) {
+              return {};
             }
           }
         }
+
+        if (!common) return {};
 
         // Dependent package configs preserve the generic mark projection even
         // when the root type-aware lint sees the assertion as redundant.
