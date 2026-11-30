@@ -79,8 +79,9 @@ const captureSelection = (editor: Editor) => {
 };
 
 /**
- * Validates `url` for `plugin`, inserts it at the selection `anchor` held, and
- * reports a refusal. Returns whether the media was inserted.
+ * Validates `url` for `plugin`, inserts it at the selection `anchor` held (or
+ * at the end of the active root when there is no selection), and reports a
+ * refusal. Returns whether the media was inserted.
  */
 const insertMediaUrl = (
   editor: Editor,
@@ -113,7 +114,14 @@ const insertMediaUrl = (
   const range = anchor?.resolve();
 
   if (range) editor.update.selection.set(range);
-  if (!media.update.insert({ url: trimmed }, options)) {
+
+  const { replaceEmpty: _replaceEmpty, ...atOptions } = options;
+  const insertOptions =
+    range || editor.read.selection()
+      ? options
+      : { ...atOptions, at: [editor.read.children().length] };
+
+  if (!media.update.insert({ url: trimmed }, insertOptions)) {
     toast.error('This media cannot be inserted here.');
 
     return false;
@@ -124,7 +132,8 @@ const insertMediaUrl = (
 
 /**
  * Opens one URL dialog per view, mounted next to the Editable that asked for
- * it, and inserts the accepted URL where the selection was when it opened.
+ * it, and inserts the accepted URL where the selection was when it opened or at
+ * the end of the active root when unfocused.
  */
 export const MediaUrlPlugin = definePlugin('mediaUrl', {
   editOnly: true,
@@ -142,7 +151,8 @@ export const MediaUrlPlugin = definePlugin('mediaUrl', {
       close: settle,
       /**
        * Opens the dialog for `plugin`. Accept inserts with `options`, such as
-       * `{ select: true }`, at the selection held from this call.
+       * `{ select: true }`, at the selection held from this call or at the end
+       * of the active root when unfocused.
        */
       open: (plugin: MediaUrlTarget, options: MediaUrlOptions = {}) => {
         if (editor.read.view.isReadOnly()) return false;
@@ -218,7 +228,8 @@ export function MediaUrlDialog({ editableRef }: EditableSiblingProps) {
 
 /**
  * State for a URL dialog that a toolbar owns, for an editor without
- * `MediaUrlPlugin`. Accept inserts at the editor's selection.
+ * `MediaUrlPlugin`. Accept inserts at the editor's selection or at the end of
+ * the active root when unfocused.
  */
 export function useLocalMediaUrlDialog() {
   const editor = useEditor();

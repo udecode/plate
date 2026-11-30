@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-11-30-media-url-dialog-prefocus",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-11-30-media-url-dialog-prefocus.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-11-30",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Insert media at document end when MediaUrlDialog submits before first focus",
+  "targets": [
+    {
+      "name": "media-url-dialog",
+      "files": ["apps/www/src/registry/components/editor/media-url-dialog.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-11-30-media-url-dialog-insert-at-document-end-a1621fae",
+      "kind": "fix",
+      "summary": "Insert media at document end when MediaUrlDialog submits before first focus",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["media-url-dialog"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-11-30",
+          "entry": "2026-11-30-media-url-dialog-prefocus",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

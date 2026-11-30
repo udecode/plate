@@ -830,7 +830,10 @@
       "2026-08-20-improve-editor-control-accessibility",
       "2026-08-17-flat-editor-registry"
     ],
-    "media-url-dialog": ["2026-11-30-media-embeds-url-dialog-alt-text"],
+    "media-url-dialog": [
+      "2026-11-30-media-embeds-url-dialog-alt-text",
+      "2026-11-30-media-url-dialog-prefocus"
+    ],
     "media": [
       "2026-11-30-media-embeds-url-dialog-alt-text",
       "2026-11-24-media-paste-embed",

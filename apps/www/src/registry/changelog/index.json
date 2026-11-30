@@ -554,6 +554,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-11-30-media-url-dialog-prefocus",
+      "href": "/registry/changelog/2026-11-30-media-url-dialog-prefocus.json",
+      "status": "draft",
+      "kind": "fix",
+      "summary": "Insert media at document end when MediaUrlDialog submits before first focus",
+      "change": {
+        "type": "source",
+        "date": "2026-11-30",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["media-url-dialog"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-11-30-mention-trailing-space-and-span",
       "href": "/registry/changelog/2026-11-30-mention-trailing-space-and-span.json",
       "status": "draft",
