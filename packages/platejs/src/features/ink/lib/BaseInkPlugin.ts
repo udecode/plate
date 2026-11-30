@@ -1,6 +1,6 @@
 import { nanoid } from 'nanoid';
 
-import { definePlugin, txLocate } from '../../../core';
+import { definePlugin, type Editor, txLocate } from '../../../core';
 import {
   defineRuntimePlugin,
   getActiveEditorUpdateId,
@@ -56,13 +56,14 @@ import {
   readInkPlace,
 } from './inkPlaces.internal';
 import { classifyInkMark } from './inkReflow.internal';
-
-export {
+import {
   type InkPassageSvg,
   type InkPassageSvgOptions,
   type InkPassageSvgSuggestion,
-  renderInkPassageSvg,
+  renderInkPassageSvgFor,
 } from './inkSvg.internal';
+
+export type { InkPassageSvg, InkPassageSvgOptions, InkPassageSvgSuggestion };
 
 /** Which way a mark's text runs. */
 export type InkDirection = 'ltr' | 'rtl';
@@ -1978,3 +1979,21 @@ export const BaseInkPlugin = definePlugin('ink', {
     ),
   }),
 });
+
+/**
+ * Pure-JS zero-DOM SVG renderer for an `InkPassage`, producing standalone
+ * `inkAlone` and `inkOnText` SVGs, per-mark bounding boxes, and inline void
+ * labels usable in Node, sync servers, and WebMCP without a browser DOM.
+ */
+export function renderInkPassageSvg(
+  editor: Editor,
+  passage: InkPassage,
+  options?: InkPassageSvgOptions
+): InkPassageSvg | null {
+  return renderInkPassageSvgFor(
+    editor,
+    editor.plugin(BaseInkPlugin).read,
+    passage,
+    options
+  );
+}

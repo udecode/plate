@@ -14,7 +14,6 @@ import type {
   InkPassage,
   InkSample,
 } from './BaseInkPlugin';
-import { BaseInkPlugin } from './BaseInkPlugin';
 import {
   INK_VOID,
   type InkBox,
@@ -478,17 +477,15 @@ const renderTextLineSvg = (
   return parts.join('');
 };
 
-/**
- * Pure-JS zero-DOM SVG renderer for an `InkPassage`, producing standalone
- * `inkAlone` and `inkOnText` SVGs, per-mark bounding boxes, and inline void
- * labels usable in Node, sync servers, and WebMCP without a browser DOM.
- */
-export function renderInkPassageSvg(
+export function renderInkPassageSvgFor(
   editor: Editor,
+  ink: Readonly<{
+    copy: (id: string) => InkCopy | undefined;
+    mark: (id: string) => InkMark | undefined;
+  }>,
   passage: InkPassage,
   options?: InkPassageSvgOptions
 ): InkPassageSvg | null {
-  const ink = editor.plugin(BaseInkPlugin).read;
   const holder = readShownElementById(editor, passage.block);
 
   if (!holder) return null;
