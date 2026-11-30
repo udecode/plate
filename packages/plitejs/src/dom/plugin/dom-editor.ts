@@ -2345,6 +2345,7 @@ const DOMEditorImpl: DOMEditorInterface = {
 
       scrollRectIntoView({
         options,
+        primaryScrollElement: getRegisteredScrollElement(view),
         rect: toScrollRect(baseRect),
         scrollMarginTop: PathApi.isPath(scrollTarget)
           ? Math.max(
@@ -2407,62 +2408,18 @@ const DOMEditorImpl: DOMEditorInterface = {
         }
 
         revealInEditableRoot(element, target);
-        const scrollElement = getRegisteredScrollElement(activeView);
-        const optionMargin =
-          typeof options === 'object' && options !== null
-            ? resolveScrollMargin(options.scrollMargin)
-            : null;
-        const requestedScrollMarginTop = Math.max(
-          initialPathElement
-            ? initialScrollMarginTop
-            : readScrollMarginTop(element),
-          optionMargin?.top ?? 0
-        );
-        const scrollElementStyle = scrollElement
-          ? scrollElement.ownerDocument?.defaultView?.getComputedStyle(
-              scrollElement
-            )
-          : undefined;
-        const overflowX = `${scrollElementStyle?.overflowX ?? ''} ${scrollElementStyle?.overflow ?? ''}`;
-        const hasHorizontalScroll =
-          scrollElement !== undefined &&
-          scrollElement !== null &&
-          scrollElement.scrollWidth > scrollElement.clientWidth &&
-          /(auto|scroll|overlay)/.test(overflowX);
-        const usesRegisteredStartAlignment =
-          scrollElement &&
-          requestedScrollMarginTop > 0 &&
-          typeof options === 'object' &&
-          options.block === 'start' &&
-          options.scrollMode === 'always' &&
-          !hasHorizontalScroll &&
-          (optionMargin?.left ?? 0) === 0 &&
-          (optionMargin?.right ?? 0) === 0;
+        const rect = element.getBoundingClientRect();
 
-        if (usesRegisteredStartAlignment) {
-          const elementRect = element.getBoundingClientRect();
-          const scrollRect = scrollElement.getBoundingClientRect();
-
-          scrollElement.scroll({
-            behavior: options.behavior ?? 'auto',
-            left: scrollElement.scrollLeft,
-            top:
-              scrollElement.scrollTop +
-              elementRect.top -
-              scrollRect.top -
-              requestedScrollMarginTop,
+        if (isUsableScrollRect(rect)) {
+          scrollRectIntoView({
+            options,
+            primaryScrollElement: getRegisteredScrollElement(activeView),
+            rect: toScrollRect(rect),
+            scrollMarginTop: initialPathElement
+              ? Math.max(initialScrollMarginTop, readScrollMarginTop(element))
+              : undefined,
+            startElement: element,
           });
-        } else {
-          const rect = element.getBoundingClientRect();
-
-          if (isUsableScrollRect(rect)) {
-            scrollRectIntoView({
-              options,
-              rect: toScrollRect(rect),
-              scrollMarginTop: requestedScrollMarginTop,
-              startElement: element,
-            });
-          }
         }
 
         return;
@@ -2531,6 +2488,7 @@ const DOMEditorImpl: DOMEditorInterface = {
 
       scrollRectIntoView({
         options,
+        primaryScrollElement: getRegisteredScrollElement(activeView),
         rect: toScrollRect(baseRect),
         startElement: leafElement,
       });

@@ -421,11 +421,26 @@ const axisDelta = ({
   return 0;
 };
 
+const clampScrollAxisDelta = (
+  current: number,
+  delta: number,
+  maxOffset: number,
+  rtl = false
+) => {
+  if (delta === 0) return 0;
+
+  const min = rtl ? -maxOffset : 0;
+  const max = rtl ? 0 : maxOffset;
+
+  return Math.min(max, Math.max(min, current + delta)) - current;
+};
+
 const applyElementScroll = (
   el: Element,
   dx: number,
   dy: number,
-  behavior: ScrollBehavior
+  behavior: ScrollBehavior,
+  isRtl = false
 ) => {
   const prevLeft = el.scrollLeft;
   const prevTop = el.scrollTop;
@@ -433,9 +448,23 @@ const applyElementScroll = (
   const nextTop = prevTop + dy;
 
   if (behavior === 'smooth' && typeof el.scroll === 'function') {
-    el.scroll({ behavior, left: nextLeft, top: nextTop });
+    const appliedDx = clampScrollAxisDelta(
+      prevLeft,
+      dx,
+      Math.max(0, el.scrollWidth - el.clientWidth),
+      isRtl
+    );
+    const appliedDy = clampScrollAxisDelta(
+      prevTop,
+      dy,
+      Math.max(0, el.scrollHeight - el.clientHeight)
+    );
 
-    return { dx, dy };
+    if (appliedDx !== 0 || appliedDy !== 0) {
+      el.scroll({ behavior, left: nextLeft, top: nextTop });
+    }
+
+    return { dx: appliedDx, dy: appliedDy };
   }
 
   if (typeof el.scroll === 'function') {
@@ -459,18 +488,27 @@ const scrollAncestors = (
   scrollingElement: Element,
   rect: ScrollRect,
   visibleBox: ScrollRect | null,
-  options: NormalizedScrollOptions
-): { cur: ScrollRect; stopped: boolean } => {
+  options: NormalizedScrollOptions,
+  primaryScrollElement?: Element | null,
+  initialAligned?: Readonly<{ x: boolean; y: boolean }>
+): {
+  alignedPrimaryX: boolean;
+  alignedPrimaryY: boolean;
+  cur: ScrollRect;
+  stopped: boolean;
+} => {
   let cur = rect;
+  let alignedPrimaryX = initialAligned?.x ?? false;
+  let alignedPrimaryY = initialAligned?.y ?? false;
   const margin = options.defaultReveal ? MARGIN : 0;
   const startStyle = getElementStyle(startElement);
 
   if (startStyle?.position === 'fixed') {
-    return { cur, stopped: true };
+    return { alignedPrimaryX, alignedPrimaryY, cur, stopped: true };
   }
 
   if (options.boundary === startElement) {
-    return { cur, stopped: true };
+    return { alignedPrimaryX, alignedPrimaryY, cur, stopped: true };
   }
 
   for (
@@ -479,10 +517,15 @@ const scrollAncestors = (
     el = getFlatTreeParentElement(el)
   ) {
     if (typeof options.boundary === 'function' && !options.boundary(el)) {
-      return { cur, stopped: true };
+      return { alignedPrimaryX, alignedPrimaryY, cur, stopped: true };
     }
     if (el === scrollingElement) {
-      return { cur, stopped: options.boundary === el };
+      return {
+        alignedPrimaryX,
+        alignedPrimaryY,
+        cur,
+        stopped: options.boundary === el,
+      };
     }
 
     const style = getElementStyle(el);
@@ -516,11 +559,11 @@ const scrollAncestors = (
               start: cur.top,
             })
           : axisDelta({
-              align: options.block,
+              align: alignedPrimaryY ? 'nearest' : options.block,
               end: cur.bottom,
               high: own.bottom,
               low: own.top,
-              scrollMode: options.scrollMode,
+              scrollMode: alignedPrimaryY ? 'if-needed' : options.scrollMode,
               start: cur.top,
             })
         : 0;
@@ -538,12 +581,12 @@ const scrollAncestors = (
               start: cur.left,
             })
           : axisDelta({
-              align: options.inline,
+              align: alignedPrimaryX ? 'nearest' : options.inline,
               end: cur.right,
               high: own.right,
               low: own.left,
               rtl: isRtl,
-              scrollMode: options.scrollMode,
+              scrollMode: alignedPrimaryX ? 'if-needed' : options.scrollMode,
               start: cur.left,
             })
         : 0;
@@ -553,19 +596,25 @@ const scrollAncestors = (
           el,
           dx / scale.x,
           dy / scale.y,
-          options.behavior
+          options.behavior,
+          isRtl
         );
 
         cur = shiftRect(cur, applied.dx * scale.x, applied.dy * scale.y);
       }
+
+      if (el === primaryScrollElement) {
+        if (scrollY) alignedPrimaryY = true;
+        if (scrollX) alignedPrimaryX = true;
+      }
     }
 
     if (style?.position === 'fixed' || options.boundary === el) {
-      return { cur, stopped: true };
+      return { alignedPrimaryX, alignedPrimaryY, cur, stopped: true };
     }
   }
 
-  return { cur, stopped: false };
+  return { alignedPrimaryX, alignedPrimaryY, cur, stopped: false };
 };
 
 const outsideBox = (rect: ScrollRect, box: ScrollRect, tolerance = 0) =>
@@ -734,11 +783,13 @@ const mapRectIntoParentWindow = (
 
 export const scrollRectIntoView = ({
   options,
+  primaryScrollElement,
   rect,
   scrollMarginTop,
   startElement,
 }: {
   options?: ScrollIntoViewOptions;
+  primaryScrollElement?: Element | null;
   rect: ScrollRect;
   scrollMarginTop?: number;
   startElement: Element;
@@ -759,6 +810,8 @@ export const scrollRectIntoView = ({
     top: rect.top - margins.top,
   };
   let currentStart: Element = startElement;
+  let alignedPrimaryX = false;
+  let alignedPrimaryY = false;
 
   for (let depth = 0; depth < MAX_IFRAME_DEPTH; depth += 1) {
     const doc = currentStart.ownerDocument;
@@ -766,14 +819,23 @@ export const scrollRectIntoView = ({
 
     if (!scrollingElement) return;
 
-    const { cur: afterAncestors, stopped } = scrollAncestors(
+    const {
+      alignedPrimaryX: nextAlignedX,
+      alignedPrimaryY: nextAlignedY,
+      cur: afterAncestors,
+      stopped,
+    } = scrollAncestors(
       currentStart,
       scrollingElement,
       cur,
       null,
-      normalized
+      normalized,
+      depth === 0 ? primaryScrollElement : null,
+      { x: alignedPrimaryX, y: alignedPrimaryY }
     );
 
+    alignedPrimaryX = nextAlignedX;
+    alignedPrimaryY = nextAlignedY;
     cur = afterAncestors;
     if (stopped) return;
 
@@ -787,31 +849,51 @@ export const scrollRectIntoView = ({
     const dy =
       scrollingElement.scrollHeight > scrollingElement.clientHeight
         ? axisDelta({
-            align: normalized.block,
+            align: alignedPrimaryY ? 'nearest' : normalized.block,
             end: cur.bottom,
             high: visible.bottom,
             low: visible.top,
-            scrollMode: normalized.scrollMode,
+            scrollMode: alignedPrimaryY ? 'if-needed' : normalized.scrollMode,
             start: cur.top,
           })
         : 0;
     const dx =
       scrollingElement.scrollWidth > scrollingElement.clientWidth
         ? axisDelta({
-            align: normalized.inline,
+            align: alignedPrimaryX ? 'nearest' : normalized.inline,
             end: cur.right,
             high: visible.right,
             low: visible.left,
             rtl: isRtl,
-            scrollMode: normalized.scrollMode,
+            scrollMode: alignedPrimaryX ? 'if-needed' : normalized.scrollMode,
             start: cur.left,
           })
         : 0;
 
     if (dy !== 0 || dx !== 0) {
       if (normalized.behavior === 'smooth') {
-        win.scrollBy({ behavior: 'smooth', left: dx, top: dy });
-        cur = shiftRect(cur, dx, dy);
+        const appliedDx = clampScrollAxisDelta(
+          win.scrollX,
+          dx,
+          Math.max(
+            0,
+            scrollingElement.scrollWidth - scrollingElement.clientWidth
+          ),
+          isRtl
+        );
+        const appliedDy = clampScrollAxisDelta(
+          win.scrollY,
+          dy,
+          Math.max(
+            0,
+            scrollingElement.scrollHeight - scrollingElement.clientHeight
+          )
+        );
+
+        if (appliedDx !== 0 || appliedDy !== 0) {
+          win.scrollBy({ behavior: 'smooth', left: dx, top: dy });
+          cur = shiftRect(cur, appliedDx, appliedDy);
+        }
       } else {
         const prevY = win.scrollY;
         const prevX = win.scrollX;
