@@ -1995,18 +1995,24 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend(({ store }) => ({
                 view.root === undefined
                   ? path
                   : { offset: 0, path, root: view.root };
-              const sourceChildren = sources.flatMap((anchor) =>
-                anchor.cell.children.map((_, index) =>
-                  tx.key(atPath(view.tablePath.concat(anchor.path, index)))
+              const sourceChildren = sources
+                .flatMap((anchor) =>
+                  hasDefaultCellContent(editor, anchor.cell)
+                    ? []
+                    : anchor.cell.children.map((_, index) =>
+                        tx.key(
+                          atPath(view.tablePath.concat(anchor.path, index))
+                        )
+                      )
                 )
-              );
+                .filter((key) => key !== null);
 
               if (
                 sourceChildren.length > 0 &&
                 hasDefaultCellContent(editor, destination.cell)
               ) {
                 const placeholderKey = tx.key(
-                  view.tablePath.concat(destination.path, 0)
+                  atPath(view.tablePath.concat(destination.path, 0))
                 );
 
                 if (placeholderKey) tx.nodes.remove({ at: placeholderKey });

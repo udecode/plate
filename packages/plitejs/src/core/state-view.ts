@@ -1,7 +1,6 @@
 import { node as getNode } from '../editor/node';
 import { nodes as getNodes } from '../editor/nodes';
 import { readTextEdge } from '../editor/point';
-import { range as getRange } from '../editor/range';
 import type {
   CreateEditorOptions,
   AnyEditor as Editor,
@@ -1263,13 +1262,20 @@ export const readPointEdge = (
   edge: 'start' | 'end'
 ): Point | undefined => readPoint(editor, at, { edge });
 
+const hasLocationTextEdge = (editor: Editor, at: Location): boolean =>
+  hasLocationPath(editor, at) &&
+  (!PathApi.isPath(at) || readTextEdge(editor, at, 'start') !== null);
+
 const readAdjacentPoint = (
   editor: Editor,
   at: Location,
   direction: 'after' | 'before',
   options = {}
 ): Point | undefined => {
-  if (!hasLocationPath(editor, at)) {
+  if (
+    !hasLocationTextEdge(editor, at) ||
+    readTextEdge(editor, [], 'start') === null
+  ) {
     return undefined;
   }
 
@@ -1282,7 +1288,7 @@ const readRangeEdges = (
   editor: Editor,
   at: Location
 ): readonly [Point, Point] | undefined => {
-  if (!hasLocationPath(editor, at)) return undefined;
+  if (!hasLocationTextEdge(editor, at)) return undefined;
 
   return getEditorRuntime(editor).edges(at);
 };
@@ -1292,7 +1298,10 @@ const readRange = (
   at: Location,
   to?: Location
 ): Range | undefined => {
-  if (!hasLocationPath(editor, at) || (to && !hasLocationPath(editor, to))) {
+  if (
+    !hasLocationTextEdge(editor, at) ||
+    (to && !hasLocationTextEdge(editor, to))
+  ) {
     return undefined;
   }
 
@@ -3035,9 +3044,10 @@ export const getStateView = <
             !full || !at || coveredPath || SelectionApi.isNode(at)
               ? null
               : LocationApi.isSpan(at)
-                ? getRange(editor, at[0], at[1])
-                : getRange(editor, at);
+                ? readRange(editor, at[0], at[1])
+                : readRange(editor, at);
 
+          if (coveredRange === undefined) return [];
           if (coveredRange && RangeApi.isCollapsed(coveredRange)) return [];
 
           return withOptionsRootRead(editor, queryOptions, () => {
@@ -3329,7 +3339,7 @@ export const getStateView = <
             assertInTargetRoot(root, point);
 
             return (
-              hasLocationPath(editor, at) &&
+              hasLocationTextEdge(editor, at) &&
               getEditorRuntime(editor).isEdge(point, at)
             );
           }),
@@ -3338,7 +3348,7 @@ export const getStateView = <
             assertInTargetRoot(root, point);
 
             return (
-              hasLocationPath(editor, at) &&
+              hasLocationTextEdge(editor, at) &&
               getEditorRuntime(editor).isEnd(point, at)
             );
           }),
@@ -3347,7 +3357,7 @@ export const getStateView = <
             assertInTargetRoot(root, point);
 
             return (
-              hasLocationPath(editor, at) &&
+              hasLocationTextEdge(editor, at) &&
               getEditorRuntime(editor).isStart(point, at)
             );
           }),

@@ -85,6 +85,11 @@ export type TableOperation =
       path: Path;
     }>
   | Readonly<{
+      kind: 'move-node';
+      path: Path;
+      to: Path;
+    }>
+  | Readonly<{
       kind: 'remove-node';
       path: Path;
     }>
@@ -214,6 +219,11 @@ type MutableOperation =
       path: Path;
     }
   | {
+      kind: 'move-node';
+      path: Path;
+      to: Path;
+    }
+  | {
       kind: 'remove-node';
       path: Path;
     }
@@ -255,6 +265,7 @@ const freezeOperation = (operation: MutableOperation): TableOperation => {
   const frozen = cloneDeep(operation);
 
   if ('path' in frozen) frozen.path = freezePath(frozen.path);
+  if ('to' in frozen) frozen.to = freezePath(frozen.to);
 
   return deepFreeze(frozen);
 };
@@ -676,7 +687,7 @@ const planInsertRow = (
     const sourceRowIsFullHeader = rowIsHeader(sourceRow);
     const header =
       intent.header ??
-      (sourceRowIsFullHeader && !intent.before
+      (sourceRowIsFullHeader && !firstRow
         ? isColumnHeaderInBody(anchor.col, anchor.row)
         : cellIsHeader(anchor.cell));
     const cell = cloneMutableCell(
@@ -824,10 +835,7 @@ const planRemoveRow = (
   }
 
   const operations: MutableOperation[] = [];
-  const moved: Array<{
-    anchor: TableGridAnchor;
-    cell: RuntimeTableCellElement;
-  }> = [];
+  const moved: TableGridAnchor[] = [];
 
   for (const anchor of context.grid.anchors) {
     const anchorEnd = anchor.row + anchor.rowSpan - 1;
@@ -840,10 +848,10 @@ const planRemoveRow = (
         ...spanOperations(context, anchor, 'rowSpan', anchor.rowSpan - overlap)
       );
     } else if (anchorEnd > end) {
-      const cell = cloneMutableCell(anchor.cell);
-
-      setSpan(cell, 'rowSpan', anchor.rowSpan - overlap);
-      moved.push({ anchor, cell });
+      operations.push(
+        ...spanOperations(context, anchor, 'rowSpan', anchor.rowSpan - overlap)
+      );
+      moved.push(anchor);
     }
   }
 
@@ -855,26 +863,28 @@ const planRemoveRow = (
       | undefined;
 
     if (targetRow) {
-      const cells = [
-        ...(targetRow.children as readonly TableCellElement[]).map(
-          (cell, index) => ({
-            cell,
-            col:
-              context.grid.byCell.get(cell)?.col ??
-              context.grid.byPath.get(`${targetRowIndex},${index}`)?.col ??
-              Number.MAX_SAFE_INTEGER,
-          })
-        ),
-        ...moved.map(({ anchor, cell }) => ({ cell, col: anchor.col })),
-      ]
-        .sort((left, right) => left.col - right.col)
-        .map(({ cell }) => cell);
+      const targetCols = (
+        targetRow.children as readonly TableCellElement[]
+      ).map(
+        (cell, index) =>
+          context.grid.byCell.get(cell)?.col ??
+          context.grid.byPath.get(`${targetRowIndex},${index}`)?.col ??
+          Number.MAX_SAFE_INTEGER
+      );
 
-      operations.push({
-        children: cells,
-        kind: 'replace-children',
-        path: absolutePath(context, [targetRowIndex]),
-      });
+      for (const anchor of moved.toSorted((left, right) =>
+        comparePaths(right.path, left.path)
+      )) {
+        const nextIndex = targetCols.findIndex((col) => col > anchor.col);
+        const insertIndex = nextIndex === -1 ? targetCols.length : nextIndex;
+
+        operations.push({
+          kind: 'move-node',
+          path: absolutePath(context, anchor.path),
+          to: absolutePath(context, [targetRowIndex, insertIndex]),
+        });
+        targetCols.splice(insertIndex, 0, anchor.col);
+      }
     }
   }
 
@@ -1189,6 +1199,30 @@ const applyOperations = (
       parent.children.splice(index, 0, cloneMutableElement(operation.node));
       continue;
     }
+    if (operation.kind === 'move-node') {
+      const fromParent = mutableNodeAt(next, relative.slice(0, -1));
+      const fromIndex = relative.at(-1);
+      const toRelative = operation.to.slice(tablePath.length);
+      const toParent = mutableNodeAt(next, toRelative.slice(0, -1));
+      const toIndex = toRelative.at(-1);
+
+      if (
+        !fromParent ||
+        fromIndex === undefined ||
+        !fromParent.children[fromIndex] ||
+        !toParent ||
+        toIndex === undefined
+      ) {
+        throw new Error(
+          `Invalid table move path ${operation.path} -> ${operation.to}`
+        );
+      }
+
+      const [movedNode] = fromParent.children.splice(fromIndex, 1);
+
+      toParent.children.splice(toIndex, 0, movedNode);
+      continue;
+    }
     if (operation.kind === 'remove-node') {
       const parent = mutableNodeAt(next, relative.slice(0, -1));
       const index = relative.at(-1);
@@ -1238,6 +1272,10 @@ export const applyTableMutationPlan = (
           ...operation.options,
           at: operation.path,
         });
+        break;
+      }
+      case 'move-node': {
+        tx.nodes.move({ at: operation.path, to: operation.to });
         break;
       }
       case 'remove-node':
