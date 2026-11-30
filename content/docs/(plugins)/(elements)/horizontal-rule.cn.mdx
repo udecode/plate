@@ -1,5 +1,6 @@
 ---
 title: 水平分隔线
+description: 渲染为水平分隔线的 void 块元素。
 docs:
   - route: /docs/components/horizontal-rule
     title: Hr 元素
@@ -12,7 +13,8 @@ docs:
 ## 功能特性
 
 - 插入水平线来分隔内容或表示主题转换
-- 在独占一行时输入三个破折号 (`---`) 可自动转换为水平分隔线
+- 在独占一行时输入 `---`、`___ ` 或 `*** ` 可自动转换为水平分隔线
+- 使用 `{ select: true }` 调用 `insert` 或 `upsert` 时，光标会落入分隔线后的可编辑块中
 - 默认渲染为 `<hr>` HTML 元素
 
 </PackageInfo>
@@ -76,36 +78,40 @@ const editor = createEditor({
 
 ### 配置插件
 
-你可以配置 `HorizontalRulePlugin` 的自动格式化规则，将输入的特定模式（如 `---`）自动转换为水平分隔线。
+你可以配置 `HorizontalRulePlugin` 的自动格式化规则，将独占一行的 `---`、`___ ` 和 `*** ` 自动转换为水平分隔线。可通过 `variants`（默认 `['-', '_', '*']`）限定启用的标记。
 
 ```tsx
-import { HorizontalRulePlugin } from 'platejs/react';
-import { createEditor } from 'platejs/react';
+import { HorizontalRuleRules } from 'platejs';
+import { createEditor, HorizontalRulePlugin } from 'platejs/react';
 
 const editor = createEditor({
   plugins: [
     // ...otherPlugins,
     HorizontalRulePlugin.configure({
-      inputRules: [HorizontalRuleRules.markdown({ variant: '-' })],
+      inputRules: [HorizontalRuleRules.markdown()],
     }),
   ],
 });
 ```
 
-- `HorizontalRuleRules.markdown({ variant: '-' })`: 启用 `---`
+- `HorizontalRuleRules.markdown()`: 默认启用 `---`、`___ ` 和 `*** `；传入 `{ variants: ['-'] }` 可仅启用破折号。
 
 分隔线标记必须是块中唯一的内容；在已有文本旁输入（如 `---abc`）或在提及等行内元素旁输入，都会保持原样。转换后，光标进入分隔线之后的新块。这个块是容器声明的默认块，与光标在分隔线上时按 Enter 添加的块相同：大多数编辑器中是段落，引用块内是引用的默认块。如果 schema 不允许在此放置分隔线，或分隔线之后放不下新块，标记也保持原样。
 
 ### 插入工具栏按钮
 
-你可以将此项目添加到 [插入工具栏按钮](/docs/toolbar#insert-toolbar-button) 中来插入水平分隔线：
+调用 `tx.plugin(BaseHorizontalRulePlugin).insert({}, { select: true })` 或 `upsert({}, { select: true })` 插入分隔线，并将光标落入随后的可编辑块：
 
 ```tsx
-{
+import { BaseHorizontalRulePlugin, PLUGINS } from 'platejs';
+
+const insertItem = {
   icon: <MinusIcon />,
   label: 'Divider',
   value: PLUGINS.horizontalRule,
-}
+  insert: (tx) =>
+    tx.plugin(BaseHorizontalRulePlugin).insert({}, { select: true }),
+};
 ```
 
 </Steps>

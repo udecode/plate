@@ -8025,6 +8025,7 @@
         "source-hash:partition:root",
         "source-hash:partition:standard-basic-nodes",
         "source-hash:partition:standard-basic-nodes-react",
+        "source-hash:partition:standard-code-block",
         "source-hash:partition:standard-indent",
         "source-hash:partition:standard-link",
         "source-hash:partition:standard-list",
@@ -8579,11 +8580,15 @@
         "plitejs#source-hash:partition:authored",
         "plitejs#source-hash:partition:core",
         "plitejs#source-hash:partition:testing",
+        "source-hash:partition:callout",
         "source-hash:partition:core",
         "source-hash:partition:details",
+        "source-hash:partition:lock",
+        "source-hash:partition:markdown",
         "source-hash:partition:standard-basic-nodes",
         "source-hash:partition:standard-code-block",
         "source-hash:partition:standard-list",
+        "source-hash:partition:table",
         "source-hash:partition:testing"
       ],
       "inputs": [

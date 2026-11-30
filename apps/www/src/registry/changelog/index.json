@@ -2,6 +2,24 @@
   "schemaVersion": 1,
   "events": [
     {
+      "id": "2026-11-30-basic-blocks-hr-rule",
+      "href": "/registry/changelog/2026-11-30-basic-blocks-hr-rule.json",
+      "status": "draft",
+      "kind": "behavior",
+      "summary": "Support dash, underscore, and asterisk divider rules in BasicBlocksKit, disable omitted heading levels in turn-into menus, and add as const to BaseBasicBlocksKit",
+      "change": {
+        "type": "source",
+        "date": "2026-11-30",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["basic-blocks", "basic-blocks-static", "turn-into-block"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-11-30-callout-container-and-details-reveal",
       "href": "/registry/changelog/2026-11-30-callout-container-and-details-reveal.json",
       "status": "draft",

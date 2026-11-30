@@ -1,0 +1,61 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-11-30-basic-blocks-hr-rule",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-11-30-basic-blocks-hr-rule.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-11-30",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Support dash, underscore, and asterisk divider rules in BasicBlocksKit, disable omitted heading levels in turn-into menus, and add as const to BaseBasicBlocksKit",
+  "targets": [
+    {
+      "name": "basic-blocks",
+      "files": ["apps/www/src/registry/components/editor/basic-blocks.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "basic-blocks-static",
+      "files": [
+        "apps/www/src/registry/components/editor/basic-blocks-static.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "turn-into-block",
+      "files": ["apps/www/src/registry/lib/turn-into-block.ts"],
+      "definitionFiles": ["apps/www/src/registry/registry-lib.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-11-30-basic-blocks-hr-rule-01",
+      "kind": "behavior",
+      "summary": "Convert dash, underscore, and asterisk thematic breaks to a divider through one `HorizontalRuleRules.markdown()` rule in `BasicBlocksKit`, disable heading levels omitted from `BaseHeadingPlugin` `initialState.levels` even when active, and infer `BaseBasicBlocksKit` as a readonly tuple with `as const`.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["basic-blocks", "basic-blocks-static", "turn-into-block"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-11-30",
+          "entry": "2026-11-30-basic-blocks-hr-rule",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

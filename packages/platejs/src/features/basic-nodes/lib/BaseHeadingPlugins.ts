@@ -5,6 +5,7 @@ import {
   ElementApi,
   defineInputRule,
   definePlugin,
+  locateAt,
   matchBlockStart,
   type InsertTextInputRuleReadContext,
   property,
@@ -13,13 +14,38 @@ import {
   PLUGINS,
   txLocate,
 } from '../../../core';
+import {
+  applyBlockInsertion,
+  hasInsertionTarget,
+  matchesGeneratedBlockInsertion,
+} from '../../../internal/plugin/blockInsertion';
 import { getCompiledPlatePlugin } from '../../../internal/plugin/compilePlateModel';
+import type {
+  BlockInsertOptions,
+  BlockUpsertOptions,
+} from '../../../lib/editor/pluginRuntimeTypes';
 import { SPACE_TRIGGERS } from '../../../lib/plugins/input-rules/inputRules.internal';
 
 export type HeadingLevel = 1 | 2 | 3 | 4 | 5 | 6;
 
+/** Configurable runtime state for {@link BaseHeadingPlugin}. */
+export type HeadingPluginState = {
+  levels: readonly HeadingLevel[];
+};
+
 export type ToggleHeadingOptions = {
   level: HeadingLevel;
+};
+
+type HeadingInsertProperties = {
+  level: HeadingLevel;
+  [key: string]: unknown;
+};
+
+const DEFAULT_HEADING_LEVELS: readonly HeadingLevel[] = [1, 2, 3, 4, 5, 6];
+
+const initialState: HeadingPluginState = {
+  levels: DEFAULT_HEADING_LEVELS,
 };
 
 const isHeadingLevel = (value: unknown): value is HeadingLevel =>
@@ -27,6 +53,12 @@ const isHeadingLevel = (value: unknown): value is HeadingLevel =>
   Number.isInteger(value) &&
   value >= 1 &&
   value <= 6;
+
+const isAllowedHeadingLevel = (
+  levels: readonly HeadingLevel[] | undefined,
+  value: unknown
+): value is HeadingLevel =>
+  isHeadingLevel(value) && (levels ?? DEFAULT_HEADING_LEVELS).includes(value);
 
 const levelProps =
   (level: HeadingLevel, type: string, detailsTitleType: string | undefined) =>
@@ -40,6 +72,7 @@ const rules = {
 } satisfies NonNullable<BasePluginDefinitionInput['rules']>;
 
 export const BaseHeadingPlugin = definePlugin(PLUGINS.heading, {
+  initialState,
   schema: {
     element: {
       ...schema.element.textBlock(),
@@ -73,11 +106,18 @@ export const BaseHeadingPlugin = definePlugin(PLUGINS.heading, {
         node: 'heading',
       },
       html: {
-        decode: ({ element, registry }) =>
-          element.parentElement?.tagName === 'SUMMARY' &&
-          registry.has(PLUGINS.detailsSummary)
-            ? undefined
-            : { level: Number(element.tagName.slice(1)) as HeadingLevel },
+        decode: ({ element, registry }) => {
+          if (
+            element.parentElement?.tagName === 'SUMMARY' &&
+            registry.has(PLUGINS.detailsSummary)
+          ) {
+            return undefined;
+          }
+
+          const level = Number(element.tagName.slice(1));
+
+          return isHeadingLevel(level) ? { level } : undefined;
+        },
         encode: ({ content, node, preserve }) => {
           preserve('level');
 
@@ -146,7 +186,7 @@ export const BaseHeadingPlugin = definePlugin(PLUGINS.heading, {
       },
     }),
   rules,
-  read: ({ editor, schema: { type }, state }) => {
+  read: ({ editor, schema: { type }, state, store }) => {
     const detailsTitleType = () => {
       const summary = getCompiledPlatePlugin(editor, PLUGINS.detailsSummary);
       const summarySchema = summary ? editor.plugin(summary).schema : undefined;
@@ -163,10 +203,12 @@ export const BaseHeadingPlugin = definePlugin(PLUGINS.heading, {
           ? node.level
           : undefined,
       /**
-       * Whether `setLevel(level)` can apply: the schema lets every selected
-       * block take the level where it sits.
+       * Whether `setLevel(level)` can apply: `level` is enabled and the schema
+       * lets every selected block take the level where it sits.
        */
       canSetLevel: (level: HeadingLevel) => {
+        if (!isAllowedHeadingLevel(store.get().levels, level)) return false;
+
         const blocks = state.nodes.blocks();
         const props = levelProps(level, type, detailsTitleType());
         const root = state.view.root();
@@ -185,12 +227,47 @@ export const BaseHeadingPlugin = definePlugin(PLUGINS.heading, {
     };
   },
 }).extend(({ read }) => ({
-  update: ({ editor, tx, schema: { type } }) => {
+  update: ({ editor, name, store, tx, schema: { type } }) => {
     const summary = getCompiledPlatePlugin(editor, PLUGINS.detailsSummary);
     const summarySchema = summary ? editor.plugin(summary).schema : undefined;
     const detailsTitleType =
       summarySchema && 'type' in summarySchema ? summarySchema.type : undefined;
+    const insertHeading = (
+      mode: 'insert' | 'upsert',
+      properties: HeadingInsertProperties,
+      options: BlockInsertOptions | BlockUpsertOptions = {}
+    ) => {
+      if (!isAllowedHeadingLevel(store.get().levels, properties.level)) {
+        return false;
+      }
+
+      if (!hasInsertionTarget(tx, options)) {
+        return false;
+      }
+
+      const element = tx.schema.create(type, properties);
+
+      return applyBlockInsertion({
+        editor,
+        insert: (blockOptions) =>
+          tx.blocks.insert(element, blockOptions) !== undefined,
+        matches: (source) =>
+          matchesGeneratedBlockInsertion({
+            editor,
+            pluginName: name,
+            properties,
+            source,
+            target: element,
+            tx,
+          }),
+        mode,
+        options,
+        tx,
+      });
+    };
     const setLevel = txLocate(false, (level: HeadingLevel) => {
+      if (!isAllowedHeadingLevel(store.get().levels, level)) return false;
+
       const blocks = tx.nodes.blocks();
 
       if (blocks.length === 0) return false;
@@ -202,11 +279,27 @@ export const BaseHeadingPlugin = definePlugin(PLUGINS.heading, {
     });
 
     return {
+      insert: txLocate(
+        locateAt(1, 'at', 'after', 'before'),
+        (properties: HeadingInsertProperties, options?: BlockInsertOptions) =>
+          insertHeading('insert', properties, options)
+      ),
       setLevel,
-      toggle: txLocate(false, ({ level }: ToggleHeadingOptions) =>
-        tx.nodes.blocks().some(([node]) => read.level(node) === level)
+      toggle: txLocate(false, ({ level }: ToggleHeadingOptions) => {
+        if (!isAllowedHeadingLevel(store.get().levels, level)) return false;
+
+        const blocks = tx.nodes.blocks();
+
+        if (blocks.length === 0) return false;
+
+        return blocks.every(([node]) => read.level(node) === level)
           ? tx.blocks.reset({ unset: 'level' })
-          : setLevel(level)
+          : setLevel(level);
+      }),
+      upsert: txLocate(
+        locateAt(1, 'after', 'before'),
+        (properties: HeadingInsertProperties, options?: BlockUpsertOptions) =>
+          insertHeading('upsert', properties, options)
       ),
     };
   },
@@ -225,15 +318,24 @@ export const HeadingRules = {
       trigger: SPACE_TRIGGERS,
       enabled,
       priority,
-      resolve: (context) =>
-        matchBlockStart(context, {
+      resolve: (context) => {
+        const heading = context.editor.plugin(BaseHeadingPlugin);
+
+        if (!heading.installed) return undefined;
+
+        const allowedLevels = heading.store.get().levels;
+
+        return matchBlockStart(context, {
           match: /^(#{1,6})$/,
           resolveMatch: ({ match }) => {
             const level = (match as RegExpMatchArray)[1].length;
 
-            return isHeadingLevel(level) ? { level } : undefined;
+            return isAllowedHeadingLevel(allowedLevels, level)
+              ? { level }
+              : undefined;
           },
-        }),
+        });
+      },
       apply: ({ decline, editor, tx }, match) => {
         const block = tx.nodes.block();
         if (

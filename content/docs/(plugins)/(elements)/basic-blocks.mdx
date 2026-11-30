@@ -111,7 +111,7 @@ plugin selection, rendering, input rules, and shortcuts editable.
 | Paragraph | `ParagraphPlugin` | `ParagraphElement` | Comes from `platejs/react`; the registry kit adds the UI component. |
 | Heading 1-6 | `HeadingPlugin` | `HeadingElement` | Takes `level` 1 to 6; each level has a `mod+alt+<level>` shortcut. |
 | Blockquote | `BlockquotePlugin` | `BlockquoteElement` | Uses a wrapping transform and `mod+shift+period`. |
-| Horizontal rule | `HorizontalRulePlugin` | `HrElement` | Void block; supports dash and underscore markdown rules. |
+| Horizontal rule | `HorizontalRulePlugin` | `HrElement` | Void block; supports dash, underscore, and asterisk markdown rules. |
 
 ## Markdown shortcuts
 
@@ -121,6 +121,7 @@ plugin selection, rendering, input rules, and shortcuts editable.
 | `> ` | Wraps the current block in a blockquote. |
 | `---` | Converts the current block into a horizontal rule, then inserts a paragraph after it. |
 | `___ ` | Converts the current block into a horizontal rule, then inserts a paragraph after it. |
+| `*** ` | Converts the current block into a horizontal rule, then inserts a paragraph after it. |
 
 See [`Plugin Input Rules`](/docs/plugin-input-rules) for the rule engine and trigger model.
 
@@ -151,6 +152,9 @@ export const editor = createEditor({
     ParagraphPlugin,
     HeadingPlugin.configure({
       inputRules: [HeadingRules.markdown()],
+      rules: {
+        break: { empty: 'reset' },
+      },
       shortcuts: {
         toggleHeading1: {
           handler: ({ editor }) => {
@@ -195,10 +199,7 @@ export const editor = createEditor({
       shortcuts: { toggle: { keys: 'mod+shift+period' } },
     }),
     HorizontalRulePlugin.configure({
-      inputRules: [
-        HorizontalRuleRules.markdown({ variant: '-' }),
-        HorizontalRuleRules.markdown({ variant: '_' }),
-      ],
+      inputRules: [HorizontalRuleRules.markdown()],
     }),
   ],
 });
@@ -212,4 +213,4 @@ export const editor = createEditor({
 | `BaseBasicBlocksKit` from `@/components/editor/basic-blocks-static` | App-owned static/base preset for the same block family. |
 | `HeadingRules.markdown()` | Creates one block-start rule for `# ` through `###### ` that sets the matching heading level. |
 | `BlockquoteRules.markdown()` | Creates the `> ` block-start rule. |
-| `HorizontalRuleRules.markdown({ variant })` | Creates dash or underscore thematic-break rules. |
+| `HorizontalRuleRules.markdown({ variants })` | Creates one thematic-break rule for `---`, `___ `, and `*** ` (filtered by `variants`). |

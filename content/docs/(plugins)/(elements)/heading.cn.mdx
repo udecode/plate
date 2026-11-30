@@ -27,8 +27,9 @@ docs:
 ## Kit 用法
 
 ~~~tsx
-import { BasicBlocksKit } from '@/components/editor/plugins/basic-blocks-kit';
 import { createEditor } from 'platejs/react';
+
+import { BasicBlocksKit } from '@/components/editor/basic-blocks';
 
 const editor = createEditor({
   plugins: [...BasicBlocksKit],
@@ -44,16 +45,25 @@ import { HeadingPlugin } from 'platejs/react';
 const plugins = [
   HeadingPlugin.configure({
     component: HeadingElement,
+    initialState: { levels: [1, 2, 3] },
     inputRules: [HeadingRules.markdown()],
   }),
 ];
 ~~~
 
+`initialState.levels` 默认为 `[1, 2, 3, 4, 5, 6]`。收窄 `levels` 会同时约束 `canSetLevel`、`setLevel`、`toggle`、`insert`、`upsert` 和 `HeadingRules.markdown()`，同时保留 HTML 与 Markdown 解码对 H1 到 H6 的完整支持。
+
 组件读取 element.level 并选择对应标签。
 
 ~~~tsx
-export function HeadingElement(props) {
-  const tag = `h${props.element.level}`;
+import type { EditorElementProps } from 'platejs/react';
+import { EditorElement, HeadingPlugin } from 'platejs/react';
+
+export function HeadingElement(
+  props: EditorElementProps<typeof HeadingPlugin>
+) {
+  const tag = `h${props.element.level}` as const;
+
   return <EditorElement as={tag} {...props} />;
 }
 ~~~
@@ -78,20 +88,21 @@ HTML Codec 将 level 映射到 h1 到 h6 标签。Markdown Codec 将它映射到
 editor.plugin(HeadingPlugin).update.toggle({ level: 2 });
 ~~~
 
-使用当前级别会把标题重置为根默认块；使用其他级别会修改同一标题类型的 level。
+当所有选中块都已是目标级别时，`toggle` 会将它们重置为根默认块；否则会将所有选中块设置为目标级别。
 
 ~~~ts
 editor.plugin(HeadingPlugin).read.canSetLevel(2);
 ~~~
 
-`canSetLevel` 回答每个选中的块能否在原位置取得该等级，规则与 `setLevel` 执行的一致。菜单可以据此禁用光标所在父级无法容纳的等级，复制的 Turn into 菜单就是这样做的。
+`canSetLevel` 检查该等级是否在 `initialState.levels` 中启用，且每个选中的块能否按 schema 取得该等级。如果菜单还需要检查锁定、只读和写入策略，请使用 `editor.can((tx) => tx.plugin(HeadingPlugin).setLevel(2))`。
 
 ## API
 
 | API | 用途 |
 | --- | --- |
-| BaseHeadingPlugin | 无 React 的标题 Schema、行为、Codec 和更新。 |
-| HeadingPlugin | BaseHeadingPlugin 的 React 适配器。 |
-| HeadingRules.markdown() | 处理 # 到 ###### 的单个输入规则。 |
-| HeadingLevel | 1、2、3、4、5 或 6。 |
+| `BaseHeadingPlugin` | 无 React 的标题 Schema、行为、Codec 和更新。 |
+| `HeadingPlugin` | `BaseHeadingPlugin` 的 React 适配器。 |
+| `HeadingPluginState` | 可配置状态（`{ levels: readonly HeadingLevel[] }`，默认 `[1, 2, 3, 4, 5, 6]`）。 |
+| `HeadingRules.markdown()` | 处理 `# ` 到 `###### ` 的单个输入规则，遵循 `initialState.levels`。 |
+| `HeadingLevel` | `1`、`2`、`3`、`4`、`5` 或 `6`。 |
 

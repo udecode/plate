@@ -67,9 +67,6 @@ export const BasicBlocksKit = [
   }),
   HorizontalRulePlugin.configure({
     component: HrElement,
-    inputRules: [
-      HorizontalRuleRules.markdown({ variant: '-' }),
-      HorizontalRuleRules.markdown({ variant: '_' }),
-    ],
+    inputRules: [HorizontalRuleRules.markdown()],
   }),
 ] as const;

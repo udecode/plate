@@ -21,9 +21,10 @@ Horizontal Rule adds a void `horizontalRule` block for separating sections. The 
 - Void block `horizontalRule` element.
 - HTML deserialization from `<hr>`.
 - Default render tag of `<hr>`.
-- `---` and `___ ` input rules through `HorizontalRuleRules.markdown()`, on a line of their own.
+- `---`, `___ `, and `*** ` input rules in one `HorizontalRuleRules.markdown()` call, on a line of their own.
+- `insert` and `upsert` with `{ select: true }` land the caret in an editable block after the divider.
 - Editable and static registry divider components.
-- Insert toolbar item labeled `Divider`.
+- Insert toolbar and slash menu items labeled `Divider`.
 
 </PackageInfo>
 
@@ -33,7 +34,7 @@ Horizontal Rule adds a void `horizontalRule` block for separating sections. The 
 
 ### Add basic blocks
 
-`BasicBlocksKit` installs `HorizontalRulePlugin` with the registry `HrElement` and both default input rules.
+`BasicBlocksKit` installs `HorizontalRulePlugin` with the registry `HrElement` and `HorizontalRuleRules.markdown()`.
 
 <ComponentSource name="basic-blocks" />
 
@@ -67,12 +68,12 @@ Use `BaseBasicBlocksKit` when rendering read-only content with `platejs/static`.
 |-------|-------|--------------|
 | `platejs` | Package | Exports `BaseHorizontalRulePlugin` and `HorizontalRuleRules`. |
 | `platejs/react` | Package | Exports `HorizontalRulePlugin`. |
-| `basic-blocks` | Registry | Adds `HorizontalRulePlugin` with dash and underscore input rules plus `HrElement`. |
+| `basic-blocks` | Registry | Adds `HorizontalRulePlugin` with `HorizontalRuleRules.markdown()` plus `HrElement`. |
 | `basic-blocks-static` | Registry | Adds `BaseHorizontalRulePlugin.configure({ component: HrElementStatic })`. |
 | `horizontal-rule` | Registry UI | Renders editable and static divider components. |
-| Insert toolbar | Registry UI | Uses `PLUGINS.horizontalRule` to select the horizontal-rule capability, then inserts its resolved schema type through the generic `insertBlock` path. |
+| Insert toolbar and Slash menu | Registry UI | Call `tx.plugin(BaseHorizontalRulePlugin).insert({}, { select: true })` and `upsert({}, { select: true })`. |
 
-There is no package-specific `insertHorizontalRule` helper. App UI usually passes `PLUGINS.horizontalRule` to the same descriptor-aware block insertion helper used by other registry blocks.
+Passing `{ select: true }` to `insert` or `upsert` places the caret in the following replaceable empty block when one exists, or inserts the container's default block after the divider so typing continues immediately. Without `select`, only the divider node is inserted.
 
 ## Manual setup
 
@@ -90,8 +91,7 @@ Use the React plugin when the editor renders the divider UI.
 
 ```tsx
 import { HorizontalRuleRules } from 'platejs';
-import { HorizontalRulePlugin } from 'platejs/react';
-import { createEditor } from 'platejs/react';
+import { createEditor, HorizontalRulePlugin } from 'platejs/react';
 
 import { HrElement } from '@/components/editor/horizontal-rule';
 
@@ -99,10 +99,7 @@ export const editor = createEditor({
   plugins: [
     HorizontalRulePlugin.configure({
       component: HrElement,
-      inputRules: [
-        HorizontalRuleRules.markdown({ variant: '-' }),
-        HorizontalRuleRules.markdown({ variant: '_' }),
-      ],
+      inputRules: [HorizontalRuleRules.markdown()],
     }),
   ],
 });
@@ -156,12 +153,13 @@ const value = [
 
 ## Input rules
 
-`HorizontalRuleRules.markdown()` turns a block that holds only its marker into a `horizontalRule` block, then puts the caret in a new block after it.
+`HorizontalRuleRules.markdown()` turns a block that holds only its marker into a `horizontalRule` block, then puts the caret in a new block after it. Pass `variants` (default `['-', '_', '*']`) to restrict which thematic-break markers are active.
 
-| Rule | Trigger | Behavior |
-|------|---------|----------|
-| `HorizontalRuleRules.markdown({ variant: '-' })` | type the third `-` after `--` | Converts `---` to `horizontalRule`, then adds the block after it. |
-| `HorizontalRuleRules.markdown({ variant: '_' })` | type a space after `___` | Converts `___ ` to `horizontalRule`, then adds the block after it. |
+| Variant | Trigger | Behavior |
+|---------|---------|----------|
+| `'-'` | type the third `-` after `--` (or `-` after `—`) | Converts `---` or `—-` to `horizontalRule`, then adds the block after it. |
+| `'_'` | type a space after `___` | Converts `___ ` to `horizontalRule`, then adds the block after it. |
+| `'*'` | type a space after `***` | Converts `*** ` to `horizontalRule`, then adds the block after it. |
 
 The marker must be the block's only content. Typed beside existing text, as in `---abc`, or beside an inline element such as a mention, it stays as typed. The block after the divider is the one its container declares as default, the same block Enter adds with the caret on a divider: a paragraph in most editors, a `title` in an app whose root defaults to `title`, the quote's default block inside a blockquote. Where the schema refuses a divider, or no block can follow it, the marker stays as typed.
 
@@ -175,7 +173,7 @@ The rule resolves `BaseHorizontalRulePlugin` through the editor and passes its `
 | Selected + focused | Adds a focus ring around the divider. |
 | Read-only | Removes the pointer cursor from the editable component. |
 | Static element | Renders the same divider inside `EditorElement`. |
-| Insert toolbar | Adds a `Divider` item with `MinusIcon`; `PLUGINS.horizontalRule` selects the capability. |
+| Insert toolbar and Slash menu | Add a `Divider` item calling `insert({}, { select: true })` or `upsert({}, { select: true })`. |
 
 The divider component renders `{props.children}` after the non-editable wrapper so Plate can still keep the void child mounted.
 
@@ -183,7 +181,7 @@ The divider component renders `{props.children}` after the non-editable wrapper 
 
 | API | Package | Use |
 |-----|---------|-----|
-| `BaseHorizontalRulePlugin` | `platejs` | Headless void `horizontalRule` block with HTML deserialization and default render tag. |
+| `BaseHorizontalRulePlugin` | `platejs` | Headless void `horizontalRule` block with HTML/Markdown/DOCX codecs and `insert`/`upsert` caret landing. |
 | `HorizontalRulePlugin` | `platejs/react` | React horizontal rule plugin. |
-| `HorizontalRuleRules.markdown({ variant: '-' })` | `platejs` | Creates the dash input rule for `---`. |
-| `HorizontalRuleRules.markdown({ variant: '_' })` | `platejs` | Creates the underscore input rule for `___ `. |
+| `HorizontalRuleRules.markdown({ variants })` | `platejs` | Creates one thematic-break input rule for `---`, `___ `, and `*** ` (default `['-', '_', '*']`). |
+| `HorizontalRuleMarkdownVariant` | `platejs` | `'-' \| '_' \| '*'`. |

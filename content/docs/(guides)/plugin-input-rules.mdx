@@ -163,21 +163,18 @@ export const BlockquoteInputRulesPlugin = BlockquotePlugin.configure({
 });
 ```
 
-**Horizontal rule.** `HorizontalRuleRules.markdown()` takes a `variant` so you can register more than one trigger.
+**Horizontal rule.** `HorizontalRuleRules.markdown()` registers `---`, `___ `, and `*** ` in one rule by default, or filters them with `variants`.
 
 ```tsx showLineNumbers
 import { HorizontalRuleRules } from 'platejs';
 import { HorizontalRulePlugin } from 'platejs/react';
 
 export const HorizontalRuleInputRulesPlugin = HorizontalRulePlugin.configure({
-  inputRules: [
-    HorizontalRuleRules.markdown({ variant: '-' }),
-    HorizontalRuleRules.markdown({ variant: '_' }),
-  ],
+  inputRules: [HorizontalRuleRules.markdown()],
 });
 ```
 
-`---` and `___` both create a horizontal rule. Register only the variants you want to support.
+`---`, `___ `, and `*** ` each create a horizontal rule. Pass `{ variants: ['-'] }` (or any subset of `['-', '_', '*']`) to enable only the markers you want.
 
 ### Basic marks
 
@@ -975,7 +972,7 @@ Every family below is a single export from its package. Each `.markdown()` (or `
 | ------ | ------- | ----------- |
 | `HeadingRules` | `platejs` | Markdown prefix rules for resolved persisted types `h1` through `h6` |
 | `BlockquoteRules` | `platejs` | `>` block-wrap rule |
-| `HorizontalRuleRules` | `platejs` | `---` and `___` variant rules |
+| `HorizontalRuleRules` | `platejs` | `---`, `___ `, and `*** ` thematic-break rule (`variants`) |
 | `BoldRules` | `platejs` | `**x**` / `__x__` mark rule |
 | `ItalicRules` | `platejs` | `*x*` / `_x_` mark rule |
 | `UnderlineRules` | `platejs` | `__x__` mark rule |

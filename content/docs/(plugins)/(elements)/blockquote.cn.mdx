@@ -1,5 +1,6 @@
 ---
 title: 引用块
+description: 支持 Markdown 快捷输入、嵌套块内容和移出命令的容器引用块。
 docs:
   - route: /docs/components/blockquote
     title: 引用块元素
@@ -13,7 +14,9 @@ docs:
 
 - 创建引用块以强调重要信息或突出显示来自外部来源的引用。
 - 默认渲染为 `<blockquote>` HTML 元素。
-- 支持段落、列表、嵌套引用块等嵌套块内容。
+- 支持段落、标题、列表、嵌套引用块等嵌套块内容。
+- 通过 `BlockquoteRules.markdown()` 支持 `> ` Markdown 快捷输入。
+- 支持空行回车、块首退格和 `shift+tab`（`untab`）将直接子块移出引用块。
 
 </PackageInfo>
 
@@ -75,12 +78,12 @@ const editor = createEditor({
 
 ### 配置插件
 
-使用应用的渲染组件和快捷键配置 `BlockquotePlugin`。`toggle` 快捷键会调用
-插件拥有的结构化切换命令。
+使用应用的渲染组件、输入规则和快捷键配置 `BlockquotePlugin`。`toggle` 快捷键会调用插件拥有的结构化切换命令，`shift+tab` 默认绑定到 `untab`。
 
 ```tsx
-import { BlockquotePlugin } from 'platejs/react';
-import { createEditor } from 'platejs/react';
+import { BlockquoteRules } from 'platejs';
+import { BlockquotePlugin, createEditor } from 'platejs/react';
+
 import { BlockquoteElement } from '@/components/editor/blockquote';
 
 const editor = createEditor({
@@ -88,6 +91,7 @@ const editor = createEditor({
     // ...其他插件,
     BlockquotePlugin.configure({
       component: BlockquoteElement,
+      inputRules: [BlockquoteRules.markdown()],
       shortcuts: { toggle: { keys: 'mod+shift+period' } },
     }),
   ],
@@ -95,6 +99,7 @@ const editor = createEditor({
 ```
 
 - `.configure({ component })`: 分配 [`BlockquoteElement`](/docs/components/blockquote) 来渲染引用块元素。
+- `inputRules`: 注册 `BlockquoteRules.markdown()` 启用 `> ` 块首规则。
 - `shortcuts.toggle`: 调用 `editor.plugin(BlockquotePlugin).update.toggle()`。
 
 ### 转换为工具栏按钮
@@ -152,6 +157,7 @@ const insertItem = {
 ### `editor.plugin(BlockquotePlugin).update.wrap()`
 
 将选中的区块包裹进引用块。相邻的选中区块共用一个引用块，已在引用块内的区块保持不变。
+如果无可包裹区块或任意选中区块被锁定或被 schema 拒绝，则不做修改并返回 `false`。
 可传入 `at` 指定位置或节点选区。
 
 ```tsx
@@ -164,4 +170,12 @@ editor.plugin(BlockquotePlugin).update.wrap();
 
 ```tsx
 editor.plugin(BlockquotePlugin).update.toggle();
+```
+
+### `editor.plugin(BlockquotePlugin).update.untab()`
+
+将选中的直接子块（如段落和标题）移出父级引用块，跳过缩进项、列表项、嵌套容器和代码块。默认绑定到 `shift+tab`（优先级低于代码块、列表和表格），至少移出一个块时返回 `true`。
+
+```tsx
+editor.plugin(BlockquotePlugin).update.untab();
 ```

@@ -1,5 +1,6 @@
 ---
 title: Blockquote
+description: Container blockquotes with Markdown shortcuts, nested content, and lift commands.
 docs:
   - route: /docs/components/blockquote
     title: Blockquote Element
@@ -13,7 +14,9 @@ docs:
 
 - Create blockquotes to emphasize important information or highlight quotes from external sources.
 - Renders as `<blockquote>` HTML element by default.
-- Supports nested block content such as paragraphs, lists, and nested blockquotes.
+- Supports nested block content such as paragraphs, headings, lists, and nested blockquotes.
+- `> ` Markdown shortcut through `BlockquoteRules.markdown()`.
+- Lifts direct children out of the quote on empty Enter, Backspace at block start, and `shift+tab` (`untab`).
 
 </PackageInfo>
 
@@ -75,12 +78,13 @@ const editor = createEditor({
 
 ### Configure plugin
 
-Configure `BlockquotePlugin` with the component and shortcut used by your app.
-The `toggle` shortcut dispatches the plugin's structural toggle command.
+Configure `BlockquotePlugin` with the component, input rule, and shortcut used by your app.
+The `toggle` shortcut dispatches the plugin's structural toggle command, and `shift+tab` dispatches `untab` by default.
 
 ```tsx
-import { BlockquotePlugin } from 'platejs/react';
-import { createEditor } from 'platejs/react';
+import { BlockquoteRules } from 'platejs';
+import { BlockquotePlugin, createEditor } from 'platejs/react';
+
 import { BlockquoteElement } from '@/components/editor/blockquote';
 
 const editor = createEditor({
@@ -88,6 +92,7 @@ const editor = createEditor({
     // ...otherPlugins,
     BlockquotePlugin.configure({
       component: BlockquoteElement,
+      inputRules: [BlockquoteRules.markdown()],
       shortcuts: { toggle: { keys: 'mod+shift+period' } },
     }),
   ],
@@ -95,6 +100,7 @@ const editor = createEditor({
 ```
 
 - `.configure({ component })`: Assigns [`BlockquoteElement`](/docs/components/blockquote) to render blockquote elements.
+- `inputRules`: Registers `BlockquoteRules.markdown()` for the `> ` block-start rule.
 - `shortcuts.toggle`: Dispatches `editor.plugin(BlockquotePlugin).update.toggle()`.
 
 ### Turn into toolbar button
@@ -152,8 +158,10 @@ Plugin for blockquote container elements. Renders as `<blockquote>` HTML element
 ### `editor.plugin(BlockquotePlugin).update.wrap()`
 
 Wrap the selected blocks in blockquotes. Adjacent selected blocks share one
-blockquote, and blocks already in a quote stay as they are. Pass `at` to target
-a location or node selection.
+blockquote, and blocks already in a quote stay as they are. Returns `false`
+without changing the document when no block can be wrapped or any selected block
+is locked or disallowed by the schema. Pass `at` to target a location or node
+selection.
 
 ```tsx
 editor.plugin(BlockquotePlugin).update.wrap();
@@ -166,4 +174,15 @@ blocks in one blockquote. If the selection is already inside a blockquote, it un
 
 ```tsx
 editor.plugin(BlockquotePlugin).update.toggle();
+```
+
+### `editor.plugin(BlockquotePlugin).update.untab()`
+
+Lifts selected direct children (such as paragraphs and headings) out of their
+parent blockquote, skipping indented items, list items, and nested containers or
+code blocks. Bound to `shift+tab` at lower priority than code blocks, lists, and
+tables. Returns `true` when at least one block lifted.
+
+```tsx
+editor.plugin(BlockquotePlugin).update.untab();
 ```

@@ -21,4 +21,4 @@ export const BaseBasicBlocksKit = [
   BaseHorizontalRulePlugin.configure({
     component: HrElementStatic,
   }),
-];
+] as const;

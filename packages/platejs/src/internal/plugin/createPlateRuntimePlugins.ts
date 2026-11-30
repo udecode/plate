@@ -30,6 +30,7 @@ import { getPluginSourceReferences } from '../utils/mergePlugins';
 import { snapshotApiValue } from '../utils/snapshotApiValue';
 import {
   applyBlockInsertion,
+  hasInsertionTarget,
   matchesGeneratedBlockInsertion,
 } from './blockInsertion';
 import {
@@ -397,12 +398,7 @@ export const createPlateRuntimePlugins = (
                 properties: Readonly<Record<string, unknown>> = {},
                 insertOptions: BlockInsertOptions | BlockUpsertOptions = {}
               ) => {
-                if (
-                  !context.tx.selection() &&
-                  insertOptions.after === undefined &&
-                  insertOptions.before === undefined &&
-                  !('at' in insertOptions && insertOptions.at !== undefined)
-                ) {
+                if (!hasInsertionTarget(context.tx, insertOptions)) {
                   return isBlockElement ? false : undefined;
                 }
 

@@ -100,7 +100,7 @@ const editor = createEditor({
       inputRules: [BlockquoteRules.markdown()],
     }),
     HorizontalRulePlugin.configure({
-      inputRules: [HorizontalRuleRules.markdown({ variant: '-' })],
+      inputRules: [HorizontalRuleRules.markdown({ variants: ['-'] })],
     }),
     CodeBlockPlugin.configure({
       inputRules: [

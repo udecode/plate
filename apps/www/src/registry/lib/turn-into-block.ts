@@ -118,11 +118,17 @@ export const turnIntoLeaf = defineCommand<
   locate: false,
 });
 
-const isLeafFormatInstalled = (editor: Editor, format: LeafFormat) =>
-  isListFormat(format)
-    ? editor.plugin(BaseListPlugin).installed
-    : headingLevelOf(format) === undefined ||
-      editor.plugin(BaseHeadingPlugin).installed;
+const isLeafFormatAvailable = (editor: Editor, format: LeafFormat) => {
+  if (isListFormat(format)) return editor.plugin(BaseListPlugin).installed;
+
+  const level = headingLevelOf(format);
+
+  if (level === undefined) return true;
+
+  const heading = editor.plugin(BaseHeadingPlugin);
+
+  return heading.installed && heading.store.get().levels.includes(level);
+};
 
 const leafInput = (editor: Editor, format: LeafFormat) => ({
   format,
@@ -136,7 +142,7 @@ export const setLeafFormat = (
 ) => {
   if (
     editor.read.view.isReadOnly() ||
-    !isLeafFormatInstalled(editor, format) ||
+    !isLeafFormatAvailable(editor, format) ||
     (skipIfActive &&
       !isListFormat(format) &&
       isLeafFormatActive(editor, format) &&
@@ -153,8 +159,8 @@ export const setLeafFormat = (
 
 /**
  * The formats the editor refuses for the selection. Each one is a dry run, so
- * call it only while a menu is open. The current format stays selectable,
- * though turning into it changes nothing.
+ * call it only while a menu is open. The current format stays selectable when
+ * enabled, though turning into it changes nothing.
  */
 export const getRefusedLeafFormats = (
   editor: Editor,
@@ -162,7 +168,7 @@ export const getRefusedLeafFormats = (
 ) =>
   formats.filter(
     (format) =>
-      !isLeafFormatInstalled(editor, format) ||
+      !isLeafFormatAvailable(editor, format) ||
       (!isLeafFormatActive(editor, format) &&
         !editor.can.command(turnIntoLeaf, leafInput(editor, format)))
   );

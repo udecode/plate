@@ -26,11 +26,12 @@ Heading uses one element type and one plugin. The required level property select
 
 ## Kit usage
 
-BasicBlocksKit includes HeadingPlugin, the dynamic HeadingElement, all six keyboard shortcuts, and HeadingRules.markdown().
+`BasicBlocksKit` includes `HeadingPlugin`, the dynamic `HeadingElement`, all six keyboard shortcuts, and `HeadingRules.markdown()`.
 
 ~~~tsx
-import { BasicBlocksKit } from '@/components/editor/plugins/basic-blocks-kit';
 import { createEditor } from 'platejs/react';
+
+import { BasicBlocksKit } from '@/components/editor/basic-blocks';
 
 const editor = createEditor({
   plugins: [...BasicBlocksKit],
@@ -46,10 +47,13 @@ import { HeadingPlugin } from 'platejs/react';
 const plugins = [
   HeadingPlugin.configure({
     component: HeadingElement,
+    initialState: { levels: [1, 2, 3] },
     inputRules: [HeadingRules.markdown()],
   }),
 ];
 ~~~
+
+`initialState.levels` defaults to `[1, 2, 3, 4, 5, 6]`. Restricting `levels` gates `canSetLevel`, `setLevel`, `toggle`, `insert`, `upsert`, and `HeadingRules.markdown()` so menus and shortcuts allow only those levels, while HTML and Markdown decoding continue to read H1 through H6 losslessly.
 
 A renderer reads element.level and chooses the matching intrinsic element.
 
@@ -87,19 +91,20 @@ level is semantic Plate data. The HTML mapping maps it to an h1 through h6 tag. 
 editor.plugin(HeadingPlugin).update.toggle({ level: 2 });
 ~~~
 
-Calling toggle with the active level resets the selected heading to the root default block. Calling it with another level changes the level on the same heading type.
+Calling `toggle` resets the selected headings to the root default block when every selected block is already at that level. Otherwise, it promotes every selected block to that level.
 
 ~~~ts
 editor.plugin(HeadingPlugin).read.canSetLevel(2);
 ~~~
 
-`canSetLevel` answers whether every selected block can take that level where it sits, under the rule `setLevel` enforces. A menu can disable a level the caret's parent cannot hold, as the copied Turn into menu does.
+`canSetLevel` checks whether `level` is enabled in `initialState.levels` and every selected block can take that level under the schema. Use `editor.can((tx) => tx.plugin(HeadingPlugin).setLevel(2))` when a menu also needs lock, read-only, and write-policy eligibility.
 
 ## API Reference
 
 | API | Purpose |
 | --- | --- |
-| BaseHeadingPlugin | Headless heading schema, behavior, format mappings, and update. |
-| HeadingPlugin | React adapter for BaseHeadingPlugin. |
-| HeadingRules.markdown() | One block-start rule for # through ######. |
-| HeadingLevel | 1, 2, 3, 4, 5, or 6. |
+| `BaseHeadingPlugin` | Headless heading schema, behavior, format mappings, and updates. |
+| `HeadingPlugin` | React adapter for `BaseHeadingPlugin`. |
+| `HeadingPluginState` | Configurable state (`{ levels: readonly HeadingLevel[] }`, default `[1, 2, 3, 4, 5, 6]`). |
+| `HeadingRules.markdown()` | One block-start rule for `# ` through `###### ` honoring `initialState.levels`. |
+| `HeadingLevel` | `1`, `2`, `3`, `4`, `5`, or `6`. |

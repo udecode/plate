@@ -33,16 +33,26 @@ type ApplyBlockInsertionOptions = Readonly<{
   tx: EditorCanTransaction | EditorUpdateTransaction;
 }>;
 
+/** Whether a block insert or upsert has a caret or explicit target location. */
+export const hasInsertionTarget = (
+  tx: Pick<EditorUpdateTransaction, 'selection'>,
+  options: BlockInsertOptions | BlockUpsertOptions = {}
+) =>
+  Boolean(tx.selection()) ||
+  options.after !== undefined ||
+  options.before !== undefined ||
+  ('at' in options && options.at !== undefined);
+
 /** An empty structural block, such as a Details title, keeps its slot. */
 export const isReplaceableEmptyBlock = (
   editor: Editor,
-  tx: Pick<EditorUpdateTransaction, 'nodes' | 'schema'>,
-  [block, path]: NodeEntry<Element>
+  tx: Pick<EditorUpdateTransaction, 'key' | 'nodes' | 'schema'>,
+  [block]: NodeEntry<Element>
 ) =>
   NodeApi.isText(block.children[0]) &&
   isPlateBlockContent(tx.schema, block) &&
   !tx.schema.isReadOnly(block) &&
-  !hasNonWritableAt(editor, path) &&
+  !hasNonWritableAt(editor, tx.key(block)) &&
   tx.nodes.isEmpty(block);
 
 export const applyBlockInsertion = ({
