@@ -28,10 +28,10 @@ export function DetailsToolbarButton(
     const isActive =
       targetBlocks.length > 0 &&
       targetBlocks.every(
-        ([node, path]) =>
+        ([node]) =>
           node.type === detailsType ||
           !!innerEditor.read.nodes.above({
-            at: path,
+            at: innerEditor.key(node),
             type: BaseDetailsPlugin,
           })
       );

@@ -1216,8 +1216,6 @@ export const BaseDetailsPlugin = definePlugin(PLUGINS.details, {
             if (!selection || !RangeApi.isCollapsed(selection)) return;
 
             const closedDetails = tx.nodes.above({
-              at: selection,
-              type: plugin,
               match: (node) => {
                 const key = tx.key(node);
                 return (
@@ -1232,6 +1230,7 @@ export const BaseDetailsPlugin = definePlugin(PLUGINS.details, {
                 );
               },
               mode: 'highest',
+              type: plugin,
             });
             if (
               !closedDetails ||
