@@ -1125,9 +1125,33 @@ const findElementByIdInNodes = (
   return null;
 };
 
+export type ElementTargetRangeFailureReason =
+  | 'ambiguous-quote'
+  | 'element-not-found'
+  | 'empty-range'
+  | 'invalid-occurrence'
+  | 'invalid-target'
+  | 'occurrence-out-of-range'
+  | 'quote-not-found';
+
+export type ElementTargetRangeResult =
+  | Readonly<{ ok: true; range: Range }>
+  | Readonly<{ ok: false; reason: ElementTargetRangeFailureReason }>;
+
+const decodeElementTargetSpan = (
+  subtreeStream: CommentRootStream,
+  start: number,
+  end: number,
+  root?: NamedRootKey
+): ElementTargetRangeResult => {
+  const range = decodeStreamSpan(subtreeStream, start, end, root);
+
+  return range ? { ok: true, range } : { ok: false, reason: 'empty-range' };
+};
+
 /**
  * Resolve `{ type: 'element', id, quote?, occurrence? }` inside a root's
- * children array (stored or projected) to a concrete `Range`.
+ * children array (stored or projected) to a concrete `Range` or structured reason.
  */
 export const resolveElementTargetRange = (
   children: readonly Descendant[],
@@ -1138,25 +1162,25 @@ export const resolveElementTargetRange = (
     quote?: string;
     root?: NamedRootKey;
   }>
-): Range | null => {
+): ElementTargetRangeResult => {
   const { id, occurrence, quote, root } = options;
 
-  if (!id) return null;
+  if (!id) return { ok: false, reason: 'invalid-target' };
   if (
     occurrence !== undefined &&
     (!Number.isInteger(occurrence) || occurrence < 1)
   ) {
-    return null;
+    return { ok: false, reason: 'invalid-occurrence' };
   }
 
   const found = findElementByIdInNodes(children, id, [], null, schema);
 
-  if (!found) return null;
+  if (!found) return { ok: false, reason: 'element-not-found' };
 
   const isInlineTarget = schema.isInline(found.element);
   const host = isInlineTarget ? found.enclosingBlock : found;
 
-  if (!host) return null;
+  if (!host) return { ok: false, reason: 'element-not-found' };
 
   const blocks: CommentRootStreamBlock[] = [];
   const blocksById = new Map<string, CommentRootStreamBlock[]>();
@@ -1182,7 +1206,7 @@ export const resolveElementTargetRange = (
   });
 
   if (subtreeStream.text.length === 0 || subtreeStream.blocks.length === 0) {
-    return null;
+    return { ok: false, reason: 'empty-range' };
   }
 
   let spanStart = 0;
@@ -1191,7 +1215,9 @@ export const resolveElementTargetRange = (
   if (isInlineTarget) {
     const hostBlock = subtreeStream.blocks[0];
 
-    if (!hostBlock || hostBlock.kind !== 'block') return null;
+    if (!hostBlock || hostBlock.kind !== 'block') {
+      return { ok: false, reason: 'empty-range' };
+    }
 
     let minOffset = Number.POSITIVE_INFINITY;
     let maxOffset = -1;
@@ -1212,7 +1238,9 @@ export const resolveElementTargetRange = (
       }
     }
 
-    if (!Number.isFinite(minOffset) || maxOffset <= minOffset) return null;
+    if (!Number.isFinite(minOffset) || maxOffset <= minOffset) {
+      return { ok: false, reason: 'empty-range' };
+    }
 
     spanStart = minOffset;
     spanEnd = maxOffset;
@@ -1220,15 +1248,17 @@ export const resolveElementTargetRange = (
 
   const haystack = subtreeStream.text.slice(spanStart, spanEnd);
 
-  if (haystack.length === 0) return null;
+  if (haystack.length === 0) return { ok: false, reason: 'empty-range' };
 
   if (quote === undefined) {
-    if (occurrence !== undefined) return null;
+    if (occurrence !== undefined) {
+      return { ok: false, reason: 'invalid-occurrence' };
+    }
 
-    return decodeStreamSpan(subtreeStream, spanStart, spanEnd, root);
+    return decodeElementTargetSpan(subtreeStream, spanStart, spanEnd, root);
   }
 
-  if (quote.length === 0) return null;
+  if (quote.length === 0) return { ok: false, reason: 'invalid-target' };
 
   const hits: Array<Readonly<{ end: number; start: number }>> = [];
 
@@ -1243,21 +1273,23 @@ export const resolveElementTargetRange = (
     });
   }
 
+  if (hits.length === 0) return { ok: false, reason: 'quote-not-found' };
+
   if (occurrence !== undefined) {
     const picked = hits[occurrence - 1];
 
     return picked
-      ? decodeStreamSpan(subtreeStream, picked.start, picked.end, root)
-      : null;
+      ? decodeElementTargetSpan(subtreeStream, picked.start, picked.end, root)
+      : { ok: false, reason: 'occurrence-out-of-range' };
   }
 
-  if (hits.length !== 1) return null;
+  if (hits.length > 1) return { ok: false, reason: 'ambiguous-quote' };
 
   const [only] = hits;
 
   return only
-    ? decodeStreamSpan(subtreeStream, only.start, only.end, root)
-    : null;
+    ? decodeElementTargetSpan(subtreeStream, only.start, only.end, root)
+    : { ok: false, reason: 'quote-not-found' };
 };
 
 /**

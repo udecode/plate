@@ -81,6 +81,29 @@
       "diagnostics": []
     },
     {
+      "id": "2026-11-30-comments-docx-and-discussion-fixes",
+      "href": "/registry/changelog/2026-11-30-comments-docx-and-discussion-fixes.json",
+      "status": "draft",
+      "kind": "fix",
+      "summary": "Adopt shared DOCX comment helpers and fix discussion and cross-root comment reveal",
+      "change": {
+        "type": "source",
+        "date": "2026-11-30",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": [
+        "import-toolbar-button",
+        "export-toolbar-button",
+        "discussion",
+        "comment-toolbar-button"
+      ],
+      "entries": 3,
+      "diagnostics": []
+    },
+    {
       "id": "2026-11-30-comments-draft-resolve-perf",
       "href": "/registry/changelog/2026-11-30-comments-draft-resolve-perf.json",
       "status": "draft",

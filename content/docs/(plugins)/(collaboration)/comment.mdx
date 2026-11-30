@@ -181,7 +181,7 @@ if (attachment?.type === "range" && attachment.status === "attached") {
 
 An unavailable attachment does not prove deletion. It can also mean that a projection hides the target, a historical revision lacks the target, or an anchor is still waiting for collaborative hydration. Keep conversation data visible independently of inline placement.
 
-A thread on a suggestion keeps its `{ type: 'change', id, incarnation?, members? }` target after the change stops being pending. Call `resolveCommentChangeTarget(editor, target)` from `platejs/comments/react` (or `editor.plugin(AuthoredPlugin).read.outcome(id, incarnation?)`) to read whether the suggestion is `pending`, `accepted`, `rejected`, `contested`, or `deleted`, as [Authored Changes](/docs/authored-changes#how-a-change-left-the-review) describes.
+A thread on a suggestion keeps its `{ type: 'change', id, incarnation?, members? }` target after the change stops being pending. Call `resolveCommentChangeTarget(editor, target)` from `platejs/comments` (or `editor.plugin(AuthoredPlugin).read.outcome(id, incarnation?)`) to read whether the suggestion is `pending`, `accepted`, `rejected`, `contested`, or `deleted`, as [Authored Changes](/docs/authored-changes#how-a-change-left-the-review) describes.
 
 A thread can sit in a named root, such as the text of a [board](/docs/board) note. The page's view reads it with the note's root on both points of its range. A note's view reads a thread in any other root, the page's included, as unavailable.
 
@@ -425,8 +425,8 @@ comments.applyRemote({
 
 | Owner | Responsibility |
 | --- | --- |
-| `platejs/comments` | Own records, quote-verified anchors, versioned `applyRemote`, actions, subscriptions, and private native range handles |
-| `platejs/comments/react` | Add selection commands, shortcuts, highlight clicks, `resolveCommentChangeTarget`, and `useCommentThreadIndex` |
+| `platejs/comments` | Own records, quote-verified anchors, versioned `applyRemote`, actions, subscriptions, `resolveCommentChangeTarget`, and private native range handles |
+| `platejs/comments/react` | Add selection commands, shortcuts, highlight clicks, and `useCommentThreadIndex` |
 | Copied `comment`, `comment-toolbar-button`, `user-directory`, and `discussion` items | Style highlights; supply author profiles; render forms, cards, live block triggers, Floating Discussion, and document-level discovery |
 | Your application | Store thread rows, save `anchors()` with each document revision, broadcast incremental remote updates, supply author profiles to `UserDirectoryProvider`, and authorize mutations |
 
@@ -489,8 +489,8 @@ Review every report row, then save `migrated.output` together with the non-null 
 
 ### Plugins
 
-- `BaseCommentsPlugin` from `platejs/comments` owns headless data, quote-verified anchors, and versioned remote reconciliation.
-- `CommentsPlugin`, `useCommentThreadIndex`, and `resolveCommentChangeTarget` from `platejs/comments/react` add React view interactions, an area-scoped thread index, and incarnation-aware suggestion target resolution.
+- `BaseCommentsPlugin` and `resolveCommentChangeTarget` from `platejs/comments` own headless data, quote-verified anchors, versioned remote reconciliation, and incarnation-aware suggestion target resolution.
+- `CommentsPlugin` and `useCommentThreadIndex` from `platejs/comments/react` add React view interactions and an area-scoped thread index.
 
 ### Data and anchors
 
@@ -573,13 +573,39 @@ Pass ranges from the calling view to `begin` and `createThread`. A range without
 `create` and `createThread` return `Promise<CommentMutationResult<string>>`. All other durable methods return `Promise<CommentMutationResult<undefined>>`. `begin` and `cancel` stay local.
 
 ```ts
+export type CommentInvalidReason =
+  | 'ambiguous-quote'
+  | 'anchor-unavailable'
+  | 'document-view'
+  | 'duplicate-id'
+  | 'element-not-found'
+  | 'empty-body'
+  | 'empty-range'
+  | 'invalid-data'
+  | 'invalid-id'
+  | 'invalid-occurrence'
+  | 'invalid-projection'
+  | 'invalid-range'
+  | 'invalid-target'
+  | 'message-not-found'
+  | 'no-pending-comment'
+  | 'not-resolved'
+  | 'occurrence-out-of-range'
+  | 'quote-not-found'
+  | 'root-not-found'
+  | 'thread-not-found'
+  | 'thread-resolved'
+  | 'wrong-root';
+
 export type CommentMutationResult<T = undefined> =
   | Readonly<{ status: 'applied'; value: T }>
   | Readonly<{ status: 'aborted' }>
-  | Readonly<{ status: 'invalid' }>
+  | Readonly<{ reason: CommentInvalidReason; status: 'invalid' }>
   | Readonly<{ code?: string; status: 'rejected' }>
   | Readonly<{ status: 'stale' }>;
 ```
+
+When `status` is `'invalid'`, `reason` identifies which validation check failed (for example `'element-not-found'`, `'quote-not-found'`, `'ambiguous-quote'`, `'thread-resolved'`, or `'empty-body'`). Calls against a destroyed editor return `{ status: 'stale' }`.
 
 Await the result before clearing input or updating selection:
 

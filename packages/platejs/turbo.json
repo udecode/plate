@@ -3762,6 +3762,7 @@
       "cache": true,
       "dependsOn": [
         "source-hash:partition:authored",
+        "source-hash:partition:comments",
         "source-hash:partition:core",
         "source-hash:partition:docx-internal",
         "source-hash:partition:standard-list",
@@ -3803,6 +3804,7 @@
       "cache": true,
       "dependsOn": [
         "source-hash:partition:authored",
+        "source-hash:partition:comments",
         "source-hash:partition:core",
         "source-hash:partition:docx-internal"
       ],
@@ -6380,6 +6382,7 @@
         "source-hash:partition:board",
         "source-hash:partition:callout",
         "source-hash:partition:column",
+        "source-hash:partition:comments",
         "source-hash:partition:core",
         "source-hash:partition:details",
         "source-hash:partition:docx-export",
@@ -6503,6 +6506,7 @@
         "plitejs#source-hash:partition:core",
         "plitejs#source-hash:partition:testing",
         "source-hash:partition:authored",
+        "source-hash:partition:comments",
         "source-hash:partition:core",
         "source-hash:partition:docx-export",
         "source-hash:partition:docx-import",

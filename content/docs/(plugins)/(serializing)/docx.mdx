@@ -184,7 +184,21 @@ Exact export admits a closed set of passive package content:
 
 ### Import comments
 
-The importer returns comment format facts without writing app comment storage. Each `DocxComment` can include a rich Plate `body`, an exact `target.range` that addresses the returned document, Word author and date metadata, a durable ID, a parent ID, and resolved state. Map those records to your app identities explicitly.
+The importer returns comment format facts without writing app comment storage. Each `DocxComment` can include a rich Plate `body`, an exact `target.range` that addresses the returned document, Word author and date metadata, a durable ID, a parent ID, and resolved state.
+
+Use `fromDocxComments(editor, result.comments)` from `platejs/docx/import` to map imported Word comments onto an editor that installs `BaseCommentsPlugin`, returning `{ omitted, upserts, users }` ready for `applyRemote({ upserts })` and `UserDirectoryProvider`:
+
+```ts
+import { BaseCommentsPlugin } from "platejs/comments";
+import { fromDocxComments, importDocx } from "platejs/docx/import";
+
+const imported = await importDocx(file, { plugins: BaseEditorKit });
+if (imported.ok) {
+  editor.update.value.replace(imported.document);
+  const { upserts, users } = fromDocxComments(editor, imported.comments);
+  editor.plugin(BaseCommentsPlugin).api.applyRemote({ upserts });
+}
+```
 
 ### Import tracked revisions
 
@@ -358,14 +372,25 @@ When regeneration is required, omitted `comments` means that no comments are gen
 
 ### Export comments
 
-Pass comments whose ranges address the editor's stored document, the value `editor.read.value()` returns. Export maps those ranges into accepted or proposed output before compiling:
+Pass comments whose ranges address the editor's stored document, the value `editor.read.value()` returns. Export maps those ranges into accepted or proposed output before compiling. Use `toDocxComments(editor, { author, originalComments, projection })` from `platejs/docx/export` to convert live `BaseCommentsPlugin` threads into `DocxComment[]` in stored coordinates:
 
 ```tsx
+import { exportDocx, toDocxComments } from "platejs/docx/export";
+
+const { comments, omitted } = toDocxComments(editor, {
+  author: (userId) => ({ name: users[userId]?.name ?? userId }),
+  originalComments: importedComments,
+  projection: "review",
+});
+
 const result = await exportDocx(editor, {
   comments,
   projection: "review",
+  source: importedSource,
 });
 ```
+
+`toDocxComments` exports attached range threads and, for `review` and `proposed` projections, pending suggestion threads (`type: 'change'`). Passing `originalComments` preserves original Word IDs, authors, timestamps, unresolved `resolved: null` state, and array order so unchanged exports keep exact `source` reuse, while a reopened Word comment exports with `resolved: false`.
 
 The same `formats.docx` compiler handles the main document and rich comment bodies. Comments may target ranges in the main document or in any emitted named root, and multiple comments sharing one text host preserve their exact ranges. Under the default `lossPolicy`, a comment without a complete range in a single emitted occurrence fails the export; with `lossPolicy: "allow"` the export omits it with a warning.
 
@@ -411,8 +436,8 @@ Equations export as Word math built from KaTeX's MathML, with `katex` loaded laz
 | Surface                         | Import path           |
 | ------------------------------- | --------------------- |
 | `WordPastePlugin`               | `platejs/docx/paste`  |
-| `importDocx` and import types   | `platejs/docx/import` |
-| `exportDocx` and export types | `platejs/docx/export` |
+| `importDocx`, `fromDocxComments`, and import types | `platejs/docx/import` |
+| `exportDocx`, `toDocxComments`, and export types | `platejs/docx/export` |
 
 ### `importDocx`
 

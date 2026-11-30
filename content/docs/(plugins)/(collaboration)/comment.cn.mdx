@@ -143,7 +143,7 @@ if (attachment?.type === "range" && attachment.status === "attached") {
 
 `unavailable` 不能证明文本已被删除；投影隐藏目标、历史版本缺少目标，或锚点正在等待协作内容到达，也会导致此状态。**所有评论**会保留线程和原始摘录，只有附着位置可用时才显示行内高亮和区块计数。
 
-建议不再待处理后，其上的线程仍保留 `{ type: 'change', id, incarnation?, members? }` 目标。调用 `platejs/comments/react` 中的 `resolveCommentChangeTarget(editor, target)`（或 `editor.plugin(AuthoredPlugin).read.outcome(id, incarnation?)`）可判断该 change 仍处于 `pending`、已被 `accepted`、`rejected`、`contested`，还是无裁决 `deleted`，见 [Authored Changes](/cn/docs/authored-changes#change-如何离开审阅)。
+建议不再待处理后，其上的线程仍保留 `{ type: 'change', id, incarnation?, members? }` 目标。调用 `platejs/comments` 中的 `resolveCommentChangeTarget(editor, target)`（或 `editor.plugin(AuthoredPlugin).read.outcome(id, incarnation?)`）可判断该 change 仍处于 `pending`、已被 `accepted`、`rejected`、`contested`，还是无裁决 `deleted`，见 [Authored Changes](/cn/docs/authored-changes#change-如何离开审阅)。
 
 线程可以位于命名根中，例如[白板](/docs/board)便签的文字。页面视图读取它时，范围的两端都带有便签的根。便签视图会把其他根中的线程（包括页面中的线程）读取为 `unavailable`。
 
@@ -366,8 +366,8 @@ const editor = createEditor({
 
 | 所有者 | 职责 |
 | --- | --- |
-| `platejs/comments` | 管理记录、引用校验锚点、版本化 `applyRemote`、操作、订阅和私有原生范围句柄 |
-| `platejs/comments/react` | 添加选区命令、快捷键、高亮点击行为、`resolveCommentChangeTarget` 和 `useCommentThreadIndex` |
+| `platejs/comments` | 管理记录、引用校验锚点、版本化 `applyRemote`、操作、订阅、`resolveCommentChangeTarget` 和私有原生范围句柄 |
+| `platejs/comments/react` | 添加选区命令、快捷键、高亮点击行为和 `useCommentThreadIndex` |
 | 复制的 `comment`、`comment-toolbar-button`、`user-directory` 与 `discussion` 项 | 设置高亮样式，提供作者资料，渲染表单、卡片、区块触发器、浮动讨论和文档级发现入口 |
 | 应用 | 存储线程行，随每个文档版本保存 `anchors()`，广播远程增量更新，向 `UserDirectoryProvider` 提供作者资料并授权操作 |
 
@@ -440,8 +440,8 @@ console.table(report);
 
 ## 插件
 
-- `platejs/comments` 的 `BaseCommentsPlugin` 负责无界面数据、引用校验锚点与版本化远程同步。
-- `platejs/comments/react` 的 `CommentsPlugin`、`useCommentThreadIndex` 和 `resolveCommentChangeTarget` 添加 React 视图交互、按区域作用域索引的未解决线程以及支持化身的建议目标解析。
+- `platejs/comments` 的 `BaseCommentsPlugin` 和 `resolveCommentChangeTarget` 负责无界面数据、引用校验锚点、版本化远程同步以及支持化身的建议目标解析。
+- `platejs/comments/react` 的 `CommentsPlugin` 和 `useCommentThreadIndex` 添加 React 视图交互以及按区域作用域索引的未解决线程。
 
 ## API 参考
 
@@ -526,13 +526,39 @@ export type CreateCommentThreadInput = Readonly<{
 `create` 和 `createThread` 返回 `Promise<CommentMutationResult<string>>`。其他持久化操作返回 `Promise<CommentMutationResult<undefined>>`。`begin` 和 `cancel` 仅在本地执行。
 
 ```ts
+export type CommentInvalidReason =
+  | 'ambiguous-quote'
+  | 'anchor-unavailable'
+  | 'document-view'
+  | 'duplicate-id'
+  | 'element-not-found'
+  | 'empty-body'
+  | 'empty-range'
+  | 'invalid-data'
+  | 'invalid-id'
+  | 'invalid-occurrence'
+  | 'invalid-projection'
+  | 'invalid-range'
+  | 'invalid-target'
+  | 'message-not-found'
+  | 'no-pending-comment'
+  | 'not-resolved'
+  | 'occurrence-out-of-range'
+  | 'quote-not-found'
+  | 'root-not-found'
+  | 'thread-not-found'
+  | 'thread-resolved'
+  | 'wrong-root';
+
 export type CommentMutationResult<T = undefined> =
   | Readonly<{ status: 'applied'; value: T }>
   | Readonly<{ status: 'aborted' }>
-  | Readonly<{ status: 'invalid' }>
+  | Readonly<{ reason: CommentInvalidReason; status: 'invalid' }>
   | Readonly<{ code?: string; status: 'rejected' }>
   | Readonly<{ status: 'stale' }>;
 ```
+
+`status` 为 `'invalid'` 时，`reason` 指明具体未通过的校验项（例如 `'element-not-found'`、`'quote-not-found'`、`'ambiguous-quote'`、`'thread-resolved'` 或 `'empty-body'`）。对已销毁编辑器发起的调用返回 `{ status: 'stale' }`。
 
 等待结果后再清空输入或更新选区：
 

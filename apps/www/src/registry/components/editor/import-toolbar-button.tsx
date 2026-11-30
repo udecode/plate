@@ -3,19 +3,13 @@
 import { ArrowUpToLineIcon } from 'lucide-react';
 import {
   createEditor,
-  NodeApi,
   type BasePluginInput,
   type Editor,
   type EditorDocumentValue,
-  type Range,
 } from 'platejs';
-import {
-  BaseCommentsPlugin,
-  type CommentRemoteUpsert,
-  type CommentThread,
-} from 'platejs/comments';
+import { BaseCommentsPlugin } from 'platejs/comments';
 import { CommentsPlugin } from 'platejs/comments/react';
-import type { DocxComment } from 'platejs/docx/import';
+import type { ImportedDocxComments } from 'platejs/docx/import';
 import { MarkdownPlugin } from 'platejs/markdown';
 import { useEditor, useModelEditor } from 'platejs/react';
 import * as React from 'react';
@@ -31,10 +25,7 @@ import {
   DropdownMenuTrigger,
 } from '@/registry/components/editor/dropdown-menu';
 import { ToolbarButton } from '@/registry/components/editor/toolbar';
-import {
-  type UserProfile,
-  useUserDirectory,
-} from '@/registry/components/editor/user-directory';
+import { useUserDirectory } from '@/registry/components/editor/user-directory';
 
 const MAX_DETAIL_WARNINGS = 2;
 
@@ -106,132 +97,6 @@ const toastLosses = <
     );
   }
   if (messages.length > 0) toast.warning(messages.join(' '));
-};
-
-const docxCommentText = (comment: DocxComment) =>
-  comment.body
-    .map((node) => NodeApi.string(node))
-    .join('\n')
-    .trim();
-
-const docxCommentUser = (
-  comment: DocxComment,
-  users: Record<string, UserProfile>
-) => {
-  const name = comment.author?.name.trim() || 'Unknown';
-  const id = `word:${JSON.stringify([name, comment.author?.initials ?? ''])}`;
-
-  users[id] ??= Object.freeze({ id, name });
-
-  return id;
-};
-
-const importDocxComments = (editor: Editor, source: readonly DocxComment[]) => {
-  const importedAt = new Date().toISOString();
-  const timestamp = (value: string | null) =>
-    value &&
-    /^\d{4}-\d{2}-\d{2}T/.test(value) &&
-    Number.isFinite(Date.parse(value))
-      ? value
-      : importedAt;
-  const byId = new Map(source.map((comment) => [comment.id, comment]));
-  const groups = new Map<string, DocxComment[]>();
-  const rootOf = (comment: DocxComment) => {
-    let current = comment;
-    const seen = new Set([comment.id]);
-
-    while (current.parentId) {
-      const parent = byId.get(current.parentId);
-
-      if (!parent || seen.has(parent.id)) break;
-      seen.add(parent.id);
-      current = parent;
-    }
-
-    return current;
-  };
-
-  source.forEach((comment) => {
-    const root = rootOf(comment);
-    const group = groups.get(root.id) ?? [];
-
-    group.push(comment);
-    groups.set(root.id, group);
-  });
-
-  const commentsApi = editor.plugin(CommentsPlugin).api;
-  const users: Record<string, UserProfile> = {};
-  const upserts: CommentRemoteUpsert[] = [];
-  const originals = new Map<string, DocxComment>();
-  let imported = 0;
-
-  groups.forEach((group, rootId) => {
-    const root = byId.get(rootId) ?? group[0];
-    const target =
-      root.target ?? group.find((comment) => comment.target)?.target;
-    const kept = [root, ...group.filter((comment) => comment !== root)].filter(
-      (comment) => docxCommentText(comment)
-    );
-    const messages = kept.map((comment) => ({
-      body: structuredClone(comment.body),
-      createdAt: timestamp(comment.createdAt),
-      id: `word:${comment.id}`,
-      userId: docxCommentUser(comment, users),
-    }));
-
-    if (!target || messages.length === 0) return;
-
-    let range: Range | null;
-
-    try {
-      const anchor = editor.anchor(target.range, {
-        association: 'inward',
-        deletion: 'nearest',
-      });
-
-      try {
-        range = anchor.resolve();
-      } finally {
-        anchor.release();
-      }
-    } catch {
-      return;
-    }
-    if (!range) return;
-
-    const encodedAnchor = commentsApi.encodeAnchor(range);
-    if (!encodedAnchor) return;
-
-    const userId = docxCommentUser(root, users);
-    const createdAt = timestamp(root.createdAt);
-    const id = `word:${root.id}`;
-    const thread: CommentThread = Object.freeze({
-      createdAt,
-      excerpt: editor.read.text.string(target.range),
-      id,
-      messages: Object.freeze(messages),
-      resolution:
-        root.resolved === true
-          ? Object.freeze({ resolvedAt: null, userId: null })
-          : null,
-      target: Object.freeze({ type: 'range' }),
-      userId,
-    });
-
-    kept.forEach((comment, index) => {
-      originals.set(`${id}:${messages[index].id}`, comment);
-    });
-    upserts.push(Object.freeze({ anchor: encodedAnchor, thread }));
-    imported += messages.length;
-  });
-
-  return Object.freeze({
-    imported,
-    originals,
-    skipped: source.length - imported,
-    upserts: Object.freeze(upserts),
-    users: Object.freeze(users),
-  });
 };
 
 export function ImportToolbarButton({
@@ -425,10 +290,11 @@ export function ImportToolbarButton({
         plainFiles,
         'The Word document could not be imported.',
         async (file) => {
-          const [{ importDocx }, arrayBuffer] = await Promise.all([
-            import('platejs/docx/import'),
-            file.arrayBuffer(),
-          ]);
+          const [{ fromDocxComments, importDocx }, arrayBuffer] =
+            await Promise.all([
+              import('platejs/docx/import'),
+              file.arrayBuffer(),
+            ]);
 
           if (!mountedRef.current) return;
           const result = await importDocx(arrayBuffer, {
@@ -452,14 +318,14 @@ export function ImportToolbarButton({
               return;
             }
 
-            let adopted: ReturnType<typeof importDocxComments> | null = null;
+            let adopted: ImportedDocxComments | null = null;
             let importedEditor: Editor;
 
             try {
               importedEditor = createImportedEditor(result.document, true);
 
               if (commentsInstalled) {
-                adopted = importDocxComments(importedEditor, result.comments);
+                adopted = fromDocxComments(importedEditor, result.comments);
 
                 const comments = importedEditor.plugin(CommentsPlugin);
 

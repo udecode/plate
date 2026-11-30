@@ -11996,6 +11996,17 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/comments:CommentChangeTargetStatus": {
+          "aliases": [],
+          "documentation": "Aggregated authored outcome of a change-targeted comment thread.",
+          "entrypoint": "platejs/comments",
+          "kind": "type",
+          "name": "CommentChangeTargetStatus",
+          "runtime": false,
+          "signature": "type CommentChangeTargetStatus = 'accepted' | 'contested' | 'deleted' | 'pending' | 'rejected';",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/comments:CommentData": {
           "aliases": [],
           "documentation": "App-owned JSON object on a thread or message, such as reactions or the model\nthat wrote it. Plate validates it as JSON, stores it with the record and\nreturns it unchanged; it never reads its keys.",
@@ -12026,6 +12037,17 @@
           "name": "CommentDataValue",
           "runtime": false,
           "signature": "type CommentDataValue = boolean | null | number | string | CommentDataList | CommentData;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/comments:CommentInvalidReason": {
+          "aliases": [],
+          "documentation": "Machine-readable reason why a comment mutation returned `{ status: 'invalid' }`.",
+          "entrypoint": "platejs/comments",
+          "kind": "type",
+          "name": "CommentInvalidReason",
+          "runtime": false,
+          "signature": "type CommentInvalidReason = 'ambiguous-quote' | 'anchor-unavailable' | 'document-view' | 'duplicate-id' | 'element-not-found' | 'empty-body' | 'empty-range' | 'invalid-data' | 'invalid-id' | 'invalid-occurrence' | 'invalid-projection' | 'invalid-range' | 'invalid-target' | 'message-not-found' | 'no-pending-comment' | 'not-resolved' | 'occurrence-out-of-range' | 'quote-not-found' | 'root-not-found' | 'thread-not-found' | 'thread-resolved' | 'wrong-root';",
           "source": null,
           "typeParameters": []
         },
@@ -12080,7 +12102,7 @@
           "kind": "type",
           "name": "CommentMutationResult",
           "runtime": false,
-          "signature": "type CommentMutationResult<T = undefined> = Readonly<{\n  status: 'applied';\n  value: T;\n}> | Readonly<{\n  status: 'aborted';\n}> | Readonly<{\n  status: 'invalid';\n}> | Readonly<{\n  code?: string;\n  status: 'rejected';\n}> | Readonly<{\n  status: 'stale';\n}>;",
+          "signature": "type CommentMutationResult<T = undefined> = Readonly<{\n  status: 'applied';\n  value: T;\n}> | Readonly<{\n  status: 'aborted';\n}> | Readonly<{\n  reason: CommentInvalidReason;\n  status: 'invalid';\n}> | Readonly<{\n  code?: string;\n  status: 'rejected';\n}> | Readonly<{\n  status: 'stale';\n}>;",
           "source": null,
           "typeParameters": [
             "T = undefined"
@@ -12251,6 +12273,28 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/comments:resolveCommentChangeTarget": {
+          "aliases": [],
+          "documentation": "Resolve an incarnation- or member-aware `{ type: 'change' }` comment target\nagainst the editor's authored state without requiring a direct `platejs/authored`\nimport.",
+          "entrypoint": "platejs/comments",
+          "kind": "const",
+          "name": "resolveCommentChangeTarget",
+          "runtime": true,
+          "signature": "resolveCommentChangeTarget: (editor: Editor, target: Extract<CommentTarget, {\n  type: 'change';\n}>) => ResolvedCommentChangeTarget",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/comments:ResolvedCommentChangeTarget": {
+          "aliases": [],
+          "documentation": "Live resolution of a change-targeted comment thread against installed authored state.",
+          "entrypoint": "platejs/comments",
+          "kind": "type",
+          "name": "ResolvedCommentChangeTarget",
+          "runtime": false,
+          "signature": "type ResolvedCommentChangeTarget = Readonly<{\n  /** First pending authored change ID covered by this thread, or `null` when none is pending. */\n  activeChangeId: string | null;\n  /** Current authored card/group ID holding `activeChangeId`, or `null` when not pending. */\n  groupId: string | null;\n  /** Primary target change ID stored on the thread. */\n  id: string;\n  /** Pending `(changeId, range)` placements across tracked members (empty when not pending). */\n  locations: ReadonlyArray<Readonly<{\n    changeId: string;\n    range: Range;\n  }>>;\n  /** Stored ranges of pending tracked members (empty when not pending or authored plugin is absent). */\n  ranges: readonly Range[];\n  /** Aggregated review outcome across the target's incarnation or members. */\n  status: CommentChangeTargetStatus;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/comments:SavedComments": {
           "aliases": [],
           "documentation": "Thread rows from the app's own tables and durable quote-verified anchors\nsaved beside the document. Ordinary reload starts fresh undo.",
@@ -12259,17 +12303,6 @@
           "name": "SavedComments",
           "runtime": false,
           "signature": "type SavedComments = Readonly<{\n  anchors: CommentAnchors;\n  threads: readonly CommentThread[];\n}>;",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/comments/react:CommentChangeTargetStatus": {
-          "aliases": [],
-          "documentation": "Aggregated authored outcome of a change-targeted comment thread.",
-          "entrypoint": "platejs/comments/react",
-          "kind": "type",
-          "name": "CommentChangeTargetStatus",
-          "runtime": false,
-          "signature": "type CommentChangeTargetStatus = 'accepted' | 'contested' | 'deleted' | 'pending' | 'rejected';",
           "source": null,
           "typeParameters": []
         },
@@ -12292,28 +12325,6 @@
           "name": "CommentThreadIndex",
           "runtime": false,
           "signature": "type CommentThreadIndex = Readonly<{\n  /** Top-level block index in this area that contains `point`, or `undefined` when outside or owned by a standalone root. */\n  areaBlockIndexOf: (point: Point) => number | undefined;\n  /** Unresolved range-attached thread IDs grouped by top-level block key in this area. */\n  blockThreads: ReadonlyMap<NodeKey, readonly string[]>;\n  /** Unresolved change-attached thread IDs grouped by authored change or card ID. */\n  changeThreads: ReadonlyMap<string, readonly string[]>;\n  /** Top-level block keys in this area where each unresolved range thread appears. */\n  threadBlocks: ReadonlyMap<string, readonly NodeKey[]>;\n}>;",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/comments/react:resolveCommentChangeTarget": {
-          "aliases": [],
-          "documentation": "Resolve an incarnation- or member-aware `{ type: 'change' }` comment target\nagainst the editor's authored state without requiring a direct `platejs/authored`\nimport.",
-          "entrypoint": "platejs/comments/react",
-          "kind": "const",
-          "name": "resolveCommentChangeTarget",
-          "runtime": true,
-          "signature": "resolveCommentChangeTarget: (editor: Editor, target: Extract<CommentTarget, {\n  type: 'change';\n}>) => ResolvedCommentChangeTarget",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/comments/react:ResolvedCommentChangeTarget": {
-          "aliases": [],
-          "documentation": "Live resolution of a change-targeted comment thread against installed authored state.",
-          "entrypoint": "platejs/comments/react",
-          "kind": "type",
-          "name": "ResolvedCommentChangeTarget",
-          "runtime": false,
-          "signature": "type ResolvedCommentChangeTarget = Readonly<{\n  /** First pending authored change ID covered by this thread, or `null` when none is pending. */\n  activeChangeId: string | null;\n  /** Current authored card/group ID holding `activeChangeId`, or `null` when not pending. */\n  groupId: string | null;\n  /** Primary target change ID stored on the thread. */\n  id: string;\n  /** Pending `(changeId, range)` placements across tracked members (empty when not pending). */\n  locations: ReadonlyArray<Readonly<{\n    changeId: string;\n    range: Range;\n  }>>;\n  /** Stored ranges of pending tracked members (empty when not pending or authored plugin is absent). */\n  ranges: readonly Range[];\n  /** Aggregated review outcome across the target's incarnation or members. */\n  status: CommentChangeTargetStatus;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -12722,6 +12733,17 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/docx/export:DocxCommentAuthor": {
+          "aliases": [],
+          "documentation": "Author name and optional initials supplied when exporting Plate comments to DOCX.",
+          "entrypoint": "platejs/docx/export",
+          "kind": "type",
+          "name": "DocxCommentAuthor",
+          "runtime": false,
+          "signature": "type DocxCommentAuthor = Readonly<{\n  initials?: string;\n  name: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/docx/export:DocxDiagnostic": {
           "aliases": [],
           "documentation": "",
@@ -12832,6 +12854,17 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/docx/export:ExportedDocxComments": {
+          "aliases": [],
+          "documentation": "Result of adapting `BaseCommentsPlugin` threads into `DocxComment[]`.",
+          "entrypoint": "platejs/docx/export",
+          "kind": "type",
+          "name": "ExportedDocxComments",
+          "runtime": false,
+          "signature": "type ExportedDocxComments = Readonly<{\n  /** Ready-to-export `DocxComment[]` in stored document coordinates. */\n  comments: readonly DocxComment[];\n  /** Number of threads omitted because they have no exportable stored range for `projection`. */\n  omittedCount: number;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/docx/export:Margins": {
           "aliases": [],
           "documentation": "Page margin dimensions in twips (twentieths of a point) or CSS unit strings.",
@@ -12854,6 +12887,28 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/docx/export:toDocxComments": {
+          "aliases": [],
+          "documentation": "Convert live `BaseCommentsPlugin` threads on `editor` into stored-coordinate\n`DocxComment[]` records for `exportDocx`, preserving unmodified Word metadata\nfor passive source reuse, honoring reopened thread status, and exporting\npending suggestion (`type: 'change'`) threads in `'review'` mode.",
+          "entrypoint": "platejs/docx/export",
+          "kind": "const",
+          "name": "toDocxComments",
+          "runtime": true,
+          "signature": "toDocxComments: (editor: Editor, options: ToDocxCommentsOptions) => ExportedDocxComments",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/docx/export:ToDocxCommentsOptions": {
+          "aliases": [],
+          "documentation": "Options for converting `BaseCommentsPlugin` threads into `DocxComment[]` for `exportDocx`.",
+          "entrypoint": "platejs/docx/export",
+          "kind": "type",
+          "name": "ToDocxCommentsOptions",
+          "runtime": false,
+          "signature": "type ToDocxCommentsOptions = Readonly<{\n  /** Resolve display name and optional initials for a Plate `userId`. */\n  getAuthor?: (userId: string) => DocxCommentAuthor | null | undefined;\n  /** Original `DocxComment` records from `fromDocxComments` for lossless ID, timestamp, author, and order reuse. */\n  originals?: ReadonlyMap<string, DocxComment> | null;\n  /** Target DOCX projection; must match the `projection` passed to `exportDocx`. */\n  projection: DocxExportOptions['projection'];\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/docx/import:DocxComment": {
           "aliases": [],
           "documentation": "",
@@ -12862,6 +12917,17 @@
           "name": "DocxComment",
           "runtime": false,
           "signature": "type DocxComment = Readonly<{\n  author: Readonly<{\n    initials?: string;\n    name: string;\n  }> | null;\n  body: Value;\n  createdAt: string | null;\n  durableId: string | null;\n  id: string;\n  parentId: string | null;\n  resolved: boolean | null;\n  target: Readonly<{\n    range: Range;\n  }> | null;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/docx/import:DocxCommentUser": {
+          "aliases": [],
+          "documentation": "Author profile generated for one imported Word comment.",
+          "entrypoint": "platejs/docx/import",
+          "kind": "type",
+          "name": "DocxCommentUser",
+          "runtime": false,
+          "signature": "type DocxCommentUser = Readonly<{\n  id: string;\n  name: string;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -12957,6 +13023,17 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/docx/import:fromDocxComments": {
+          "aliases": [],
+          "documentation": "Convert imported `DocxComment[]` records into quote-verified\n`BaseCommentsPlugin` remote upserts, synthetic `word:` author profiles, and\noriginal-record mappings for lossless DOCX round-trips.",
+          "entrypoint": "platejs/docx/import",
+          "kind": "const",
+          "name": "fromDocxComments",
+          "runtime": true,
+          "signature": "fromDocxComments: (editor: Editor, source: readonly DocxComment[]) => ImportedDocxComments",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/docx/import:importDocx": {
           "aliases": [],
           "documentation": "Import a bounded DOCX package against one synchronously captured target.",
@@ -12969,6 +13046,17 @@
           "typeParameters": [
             "const TRetainSource extends boolean = false"
           ]
+        },
+        "platejs/docx/import:ImportedDocxComments": {
+          "aliases": [],
+          "documentation": "Result of adapting imported `DocxComment[]` into `BaseCommentsPlugin` remote upserts.",
+          "entrypoint": "platejs/docx/import",
+          "kind": "type",
+          "name": "ImportedDocxComments",
+          "runtime": false,
+          "signature": "type ImportedDocxComments = Readonly<{\n  /** Number of imported comment messages across all adopted threads. */\n  imported: number;\n  /** Original `DocxComment` records keyed by `${threadId}:${messageId}` in Word order for round-trip reuse. */\n  originals: ReadonlyMap<string, DocxComment>;\n  /** Number of input Word comments omitted because of missing anchors, empty bodies, or duplicates. */\n  skipped: number;\n  /** Ready-to-apply upserts for `comments.api.applyRemote({ upserts })`. */\n  upserts: readonly CommentRemoteUpsert[];\n  /** Synthetic `word:` author profiles referenced by `upserts`. */\n  users: Readonly<Record<string, DocxCommentUser>>;\n}>;",
+          "source": null,
+          "typeParameters": []
         },
         "platejs/docx/paste:WordPastePlugin": {
           "aliases": [],

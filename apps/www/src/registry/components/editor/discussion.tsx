@@ -32,10 +32,10 @@ import {
   useActiveAuthored,
   useAuthoredGroups,
 } from 'platejs/authored/react';
+import { resolveCommentChangeTarget } from 'platejs/comments';
 import {
   CommentsPlugin,
   type CommentThreadIndex,
-  resolveCommentChangeTarget,
   useCommentThreadIndex,
 } from 'platejs/comments/react';
 import {
@@ -1689,8 +1689,51 @@ function DiscussionPopover({
                     <DiscussionCard
                       item={item}
                       onDecisionApplied={() => {
-                        if (!snapshot.target && item.kind === 'suggestion') {
-                          comments.setActive(item.threadIds);
+                        if (item.kind === 'suggestion') {
+                          const remainingActiveIds = comments
+                            .activeIds()
+                            .filter((id) => {
+                              const attachment = comments.attachment(id);
+
+                              if (attachment?.type === 'range') {
+                                return attachment.status === 'attached';
+                              }
+                              if (
+                                attachment?.type === 'change' &&
+                                suggestions
+                              ) {
+                                return (
+                                  resolveCommentChangeTarget(editor, attachment)
+                                    .status === 'pending'
+                                );
+                              }
+
+                              return false;
+                            });
+
+                          comments.setActive(remainingActiveIds);
+
+                          const activeGroupStillPending =
+                            activeSuggestionId !== null &&
+                            Boolean(
+                              editor
+                                .plugin(AuthoredPlugin)
+                                .read.groupOf(activeSuggestionId)
+                            );
+
+                          if (!activeGroupStillPending) {
+                            setActiveSuggestionId?.(null);
+                          }
+
+                          if (
+                            !snapshot.target &&
+                            remainingActiveIds.length === 0 &&
+                            !activeGroupStillPending
+                          ) {
+                            focusEditor();
+                            return;
+                          }
+
                           requestAnimationFrame(() => {
                             popoverRef.current?.focus();
                           });

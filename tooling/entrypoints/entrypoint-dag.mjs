@@ -320,6 +320,7 @@ export const entrypointDags = {
           [
             'authored',
             'standard/basic-nodes',
+            'comments',
             'core',
             'docx-internal',
             'standard/list',
@@ -332,9 +333,14 @@ export const entrypointDags = {
         )
       ),
       'docx/import': client(
-        directory('docx/import', ['authored', 'core', 'docx-internal'], [], {
-          peerDependencies: ['jszip'],
-        })
+        directory(
+          'docx/import',
+          ['authored', 'comments', 'core', 'docx-internal'],
+          [],
+          {
+            peerDependencies: ['jszip'],
+          }
+        )
       ),
       'docx-html': client(
         privateDirectory('docx/html', ['core', 'docx-internal'])

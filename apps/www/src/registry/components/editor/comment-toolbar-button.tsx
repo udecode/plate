@@ -5,15 +5,20 @@ import { MessageSquareTextIcon, MessagesSquareIcon } from 'lucide-react';
 import {
   createEditorView,
   getEditorRuntimeOwner,
+  type NamedRootKey,
   type Range,
+  RangeApi,
   type Value,
 } from 'platejs';
 import { AuthoredPlugin } from 'platejs/authored';
+import { resolveCommentChangeTarget } from 'platejs/comments';
+import { CommentsPlugin } from 'platejs/comments/react';
 import {
-  CommentsPlugin,
-  resolveCommentChangeTarget,
-} from 'platejs/comments/react';
-import { type Editor, useEditor, useEditorSelector } from 'platejs/react';
+  type Editor,
+  useEditor,
+  useEditorSelector,
+  useRootEditor,
+} from 'platejs/react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -162,7 +167,12 @@ function AllCommentsButtonImpl({ editor }: { editor: Editor }) {
   const [open, setOpen] = React.useState(false);
   const [blocked, setBlocked] = React.useState(false);
   const [message, setMessage] = React.useState<string | null>(null);
-  const [revealing, setRevealing] = React.useState(false);
+  const [revealing, setRevealing] = React.useState<Readonly<{
+    root: NamedRootKey | undefined;
+  }> | null>(null);
+  const handleRevealed = React.useCallback(() => {
+    setRevealing(null);
+  }, []);
   const navigate = React.useCallback(
     (id: string) => {
       const target = readCommentTarget(editor, id);
@@ -191,7 +201,10 @@ function AllCommentsButtonImpl({ editor }: { editor: Editor }) {
           return;
         }
         model.update.selection.set(range);
-        setRevealing(true);
+        const { root } = RangeApi.start(range);
+        setRevealing({
+          root: root && root !== 'main' ? root : undefined,
+        });
       });
     },
     [editor]
@@ -226,13 +239,25 @@ function AllCommentsButtonImpl({ editor }: { editor: Editor }) {
           />
         )}
       </Dialog>
-      {revealing && <RevealSelection onRevealed={() => setRevealing(false)} />}
+      {revealing && (
+        <RevealSelection
+          key={revealing.root ?? '__main__'}
+          onRevealed={handleRevealed}
+          root={revealing.root}
+        />
+      )}
     </>
   );
 }
 
-function RevealSelection({ onRevealed }: { onRevealed: () => void }) {
-  const editor = useEditor();
+function RevealSelection({
+  onRevealed,
+  root,
+}: {
+  onRevealed: () => void;
+  root: NamedRootKey | undefined;
+}) {
+  const editor = useRootEditor(root);
 
   React.useEffect(() => {
     const selection = editor.read.selection();

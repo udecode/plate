@@ -66,6 +66,12 @@ import type {
   DocxRunStyle,
 } from './styles';
 
+export {
+  type DocxCommentAuthor,
+  type ExportedDocxComments,
+  toDocxComments,
+  type ToDocxCommentsOptions,
+} from './docxComments';
 export type {
   DocxComment,
   DocxDiagnostic,

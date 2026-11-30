@@ -1,0 +1,105 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-11-30-comments-docx-and-discussion-fixes",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-11-30-comments-docx-and-discussion-fixes.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-11-30",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Adopt shared DOCX comment helpers and fix discussion and cross-root comment reveal",
+  "targets": [
+    {
+      "name": "import-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/import-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "export-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/export-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "discussion",
+      "files": ["apps/www/src/registry/components/editor/discussion.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "comment-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/comment-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-11-30-import-toolbar-adopt-shared-docx-comment-e8cb1fb9",
+      "kind": "fix",
+      "summary": "Use `fromDocxComments` and `toDocxComments` from `platejs/docx/import` and `platejs/docx/export` so reopened Word comments and review suggestion comments export cleanly while preserving exact source reuse.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["import-toolbar-button", "export-toolbar-button"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-11-30",
+          "entry": "2026-11-30-comments-docx-and-discussion-fixes",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-11-30-discussion-prune-decided-suggestion-active-ids-a41d8f20",
+      "kind": "fix",
+      "summary": "Prune decided suggestion thread IDs and clear the active suggestion ID after accepting or rejecting a suggestion without dropping overlapping range comments, and restore editor focus when closing.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["discussion"],
+      "source": {
+        "line": 18,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2026-11-30",
+          "entry": "2026-11-30-comments-docx-and-discussion-fixes",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-11-30-comment-toolbar-cross-root-reveal-c83e4a12",
+      "kind": "fix",
+      "summary": "Resolve comments in named roots through `useRootEditor` during Show in document and import `resolveCommentChangeTarget` from `platejs/comments`.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["comment-toolbar-button"],
+      "source": {
+        "line": 22,
+        "row": 3,
+        "legacyRelease": {
+          "date": "2026-11-30",
+          "entry": "2026-11-30-comments-docx-and-discussion-fixes",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

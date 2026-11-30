@@ -24,6 +24,9 @@
       "path": "./authored.json"
     },
     {
+      "path": "./comments.json"
+    },
+    {
       "path": "./core.json"
     },
     {

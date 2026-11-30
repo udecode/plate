@@ -39,6 +39,7 @@ import {
   notifyObservers,
   onPresentationRelease,
   type ReadonlyAnchor,
+  readAuthoredChangeBridge,
   readAuthoredProjectedRoot,
   readAuthoredView,
   readDocumentRange,
@@ -313,10 +314,165 @@ export type CommentMutationDecision =
     }>
   | Readonly<{ code?: string; status: 'reject' }>;
 
+/** Aggregated authored outcome of a change-targeted comment thread. */
+export type CommentChangeTargetStatus =
+  | 'accepted'
+  | 'contested'
+  | 'deleted'
+  | 'pending'
+  | 'rejected';
+
+/** Live resolution of a change-targeted comment thread against installed authored state. */
+export type ResolvedCommentChangeTarget = Readonly<{
+  /** First pending authored change ID covered by this thread, or `null` when none is pending. */
+  activeChangeId: string | null;
+  /** Current authored card/group ID holding `activeChangeId`, or `null` when not pending. */
+  groupId: string | null;
+  /** Primary target change ID stored on the thread. */
+  id: string;
+  /** Pending `(changeId, range)` placements across tracked members (empty when not pending). */
+  locations: ReadonlyArray<Readonly<{ changeId: string; range: Range }>>;
+  /** Stored ranges of pending tracked members (empty when not pending or authored plugin is absent). */
+  ranges: readonly Range[];
+  /** Aggregated review outcome across the target's incarnation or members. */
+  status: CommentChangeTargetStatus;
+}>;
+
+/**
+ * Resolve an incarnation- or member-aware `{ type: 'change' }` comment target
+ * against the editor's authored state without requiring a direct `platejs/authored`
+ * import.
+ */
+export const resolveCommentChangeTarget = (
+  editor: Editor,
+  target: Extract<CommentTarget, { type: 'change' }>
+): ResolvedCommentChangeTarget => {
+  const bridge = readAuthoredChangeBridge(editor);
+
+  if (!bridge) {
+    return Object.freeze({
+      activeChangeId: null,
+      groupId: null,
+      id: target.id,
+      locations: Object.freeze([]),
+      ranges: Object.freeze([]),
+      status: 'deleted',
+    });
+  }
+
+  const members =
+    target.members && target.members.length > 0
+      ? target.members
+      : [
+          {
+            id: target.id,
+            ...(target.incarnation !== undefined
+              ? { incarnations: [target.incarnation] }
+              : {}),
+          },
+        ];
+
+  let activeChangeId: string | null = null;
+  let hasAccepted = false;
+  let hasContested = false;
+  let hasPending = false;
+  let hasRejected = false;
+  const collectedRanges: Range[] = [];
+  const collectedLocations: Array<
+    Readonly<{ changeId: string; range: Range }>
+  > = [];
+
+  for (const member of members) {
+    const incarnations =
+      member.incarnations && member.incarnations.length > 0
+        ? member.incarnations
+        : [undefined];
+
+    for (const incarnation of incarnations) {
+      const outcome = bridge.outcome(member.id, incarnation);
+
+      if (outcome === 'pending') {
+        hasPending = true;
+        activeChangeId ??= member.id;
+        const memberRanges = bridge.change(member.id, incarnation)?.ranges;
+        if (memberRanges) {
+          for (const candidate of memberRanges) {
+            if (
+              !collectedRanges.some((existing) =>
+                RangeApi.equals(existing, candidate)
+              )
+            ) {
+              collectedRanges.push(candidate);
+              collectedLocations.push(
+                Object.freeze({ changeId: member.id, range: candidate })
+              );
+            }
+          }
+        }
+      } else if (outcome === 'contested') {
+        hasContested = true;
+      } else if (outcome === 'accepted') {
+        hasAccepted = true;
+      } else if (outcome === 'rejected') {
+        hasRejected = true;
+      }
+    }
+  }
+
+  const status: CommentChangeTargetStatus = hasPending
+    ? 'pending'
+    : hasContested || (hasAccepted && hasRejected)
+      ? 'contested'
+      : hasAccepted
+        ? 'accepted'
+        : hasRejected
+          ? 'rejected'
+          : 'deleted';
+  const groupId = activeChangeId
+    ? (bridge.groupOf(activeChangeId)?.id ?? null)
+    : null;
+  const ranges = Object.freeze(collectedRanges);
+  const locations = Object.freeze(collectedLocations);
+
+  return Object.freeze({
+    activeChangeId,
+    groupId,
+    id: target.id,
+    locations,
+    ranges,
+    status,
+  });
+};
+
+/** Machine-readable reason why a comment mutation returned `{ status: 'invalid' }`. */
+export type CommentInvalidReason =
+  | 'ambiguous-quote'
+  | 'anchor-unavailable'
+  | 'document-view'
+  | 'duplicate-id'
+  | 'element-not-found'
+  | 'empty-body'
+  | 'empty-range'
+  | 'invalid-data'
+  | 'invalid-id'
+  | 'invalid-occurrence'
+  | 'invalid-projection'
+  | 'invalid-range'
+  | 'invalid-target'
+  | 'message-not-found'
+  | 'no-pending-comment'
+  | 'not-resolved'
+  | 'occurrence-out-of-range'
+  | 'quote-not-found'
+  | 'root-not-found'
+  | 'thread-not-found'
+  | 'thread-resolved'
+  | 'wrong-root';
+
 export type CommentMutationResult<T = undefined> =
   | Readonly<{ status: 'applied'; value: T }>
   | Readonly<{ status: 'aborted' }>
-  | Readonly<{ status: 'invalid' }>
+  | Readonly<{ reason: CommentInvalidReason; status: 'invalid' }>
   | Readonly<{ code?: string; status: 'rejected' }>
   | Readonly<{ status: 'stale' }>;
 
@@ -2264,19 +2420,19 @@ export const BaseCommentsPlugin = definePlugin('comments', {
               );
               if (!encodedAnchor && !allowEmpty) {
                 dropUnwritten();
-                return { status: 'invalid' };
+                return { reason: 'anchor-unavailable', status: 'invalid' };
               }
             } else if (!allowEmpty) {
               dropUnwritten();
-              return { status: 'invalid' };
+              return { reason: 'empty-range', status: 'invalid' };
             }
           } else {
             dropUnwritten();
-            return { status: 'invalid' };
+            return { reason: 'anchor-unavailable', status: 'invalid' };
           }
         } else {
           dropUnwritten();
-          return { status: 'invalid' };
+          return { reason: 'anchor-unavailable', status: 'invalid' };
         }
       }
       if (signal?.aborted) {
@@ -2768,7 +2924,9 @@ export const BaseCommentsPlugin = definePlugin('comments', {
     id: string,
     operation: CommentOperation,
     actorId: string,
-    propose: (thread: CommentThread) => CommentThread | null | undefined,
+    propose: (
+      thread: CommentThread
+    ) => CommentThread | null | Readonly<{ invalid: CommentInvalidReason }>,
     signal?: AbortSignal
   ): Promise<CommentMutationResult> =>
     enqueue(
@@ -2776,10 +2934,12 @@ export const BaseCommentsPlugin = definePlugin('comments', {
       async () => {
         const current = threads.get(id);
         if (!current) {
-          return { status: 'invalid' };
+          return { reason: 'thread-not-found', status: 'invalid' };
         }
         const proposed = propose(current);
-        if (proposed === undefined) return { status: 'invalid' };
+        if (proposed !== null && 'invalid' in proposed) {
+          return { reason: proposed.invalid, status: 'invalid' };
+        }
         return commitMutation(
           id,
           operation,
@@ -2863,14 +3023,26 @@ export const BaseCommentsPlugin = definePlugin('comments', {
       const prepareCreation = (
         input: CreateCommentThreadInput,
         pending?: Anchor<Range>
-      ) => {
-        if (destroyed || isDocumentView(commandEditor)) return null;
-        const id = input.id ?? nanoid();
-        const body = normalizeBody(input.body);
-        const data = prepareCommentData(input.data);
-        if (!id || !body || data === undefined || threads.has(id)) {
-          return null;
+      ):
+        | Readonly<{
+            anchor?: Anchor<Range>;
+            ok: true;
+            thread: CommentThread;
+          }>
+        | Readonly<{ ok: false; reason: CommentInvalidReason }>
+        | Readonly<{ ok: false; stale: true }> => {
+        if (destroyed) return { ok: false, stale: true };
+        if (isDocumentView(commandEditor)) {
+          return { ok: false, reason: 'document-view' };
         }
+        const id = input.id ?? nanoid();
+        if (!isCommentId(id)) return { ok: false, reason: 'invalid-id' };
+        if (threads.has(id)) return { ok: false, reason: 'duplicate-id' };
+        const body = normalizeBody(input.body);
+        if (!body) return { ok: false, reason: 'empty-body' };
+        const data = prepareCommentData(input.data);
+        if (data === undefined) return { ok: false, reason: 'invalid-data' };
+
         const viewRoot = commandEditor.read.view.root();
         let storedRange: Range | undefined;
         let anchor: Anchor<Range> | undefined;
@@ -2884,23 +3056,23 @@ export const BaseCommentsPlugin = definePlugin('comments', {
             try {
               viewRange = commandRange(commandEditor, input.target.range);
             } catch {
-              return null;
+              return { ok: false, reason: 'invalid-range' };
             }
             if (
               viewRoot !== undefined &&
               SelectionApi.root(viewRange) !== viewRoot
             ) {
-              return null;
+              return { ok: false, reason: 'wrong-root' };
             }
             const lifted = liftAuthoredViewRange(commandEditor, viewRange);
-            if (!lifted) return null;
+            if (!lifted) return { ok: false, reason: 'empty-range' };
             storedRange = lifted;
           }
           normalizedTarget = { type: 'range' };
         } else if (input.target.type === 'element') {
           const targetRoot = input.target.root ?? viewRoot;
           if (viewRoot !== undefined && targetRoot !== viewRoot) {
-            return null;
+            return { ok: false, reason: 'wrong-root' };
           }
           const viewAuthored = readAuthoredView(commandEditor);
           const projection =
@@ -2910,10 +3082,13 @@ export const BaseCommentsPlugin = definePlugin('comments', {
             projection !== 'proposed' &&
             projection !== 'stored'
           ) {
-            return null;
+            return { ok: false, reason: 'invalid-projection' };
           }
           let children: readonly Descendant[] | null = null;
           if (projection === 'proposed' || projection === 'accepted') {
+            if (!viewAuthored) {
+              return { ok: false, reason: 'invalid-projection' };
+            }
             children = readAuthoredProjectedRoot(
               commandEditor,
               projection,
@@ -2928,8 +3103,8 @@ export const BaseCommentsPlugin = definePlugin('comments', {
               return exists ? editor.read.root(targetRoot) : null;
             });
           }
-          if (!children) return null;
-          const viewRange = resolveElementTargetRange(
+          if (!children) return { ok: false, reason: 'root-not-found' };
+          const resolved = resolveElementTargetRange(
             children,
             schemaOf(editor),
             {
@@ -2939,25 +3114,31 @@ export const BaseCommentsPlugin = definePlugin('comments', {
               root: targetRoot,
             }
           );
-          if (!viewRange) return null;
+          if (!resolved.ok) return resolved;
+          const viewRange = resolved.range;
           if (projection === 'proposed' || projection === 'accepted') {
             const lifted = liftAuthoredRange(
               commandEditor,
               projection,
               viewRange
             );
-            if (!lifted) return null;
+            if (!lifted) return { ok: false, reason: 'empty-range' };
             storedRange = lifted;
           } else {
             const isEmpty = withStoredAuthoredRead(editor, () =>
               editor.read.ranges.isEmpty(viewRange)
             );
-            if (isEmpty) return null;
+            if (isEmpty) return { ok: false, reason: 'empty-range' };
             storedRange = viewRange;
           }
           normalizedTarget = { type: 'range' };
         } else {
-          if (!input.target.id) return null;
+          if (
+            input.target.type !== 'change' ||
+            !isValidChangeTarget(input.target)
+          ) {
+            return { ok: false, reason: 'invalid-target' };
+          }
           normalizedTarget = input.target;
         }
 
@@ -2976,12 +3157,12 @@ export const BaseCommentsPlugin = definePlugin('comments', {
             ...(data && { data }),
           });
         } catch {
-          return null;
+          return { ok: false, reason: 'invalid-target' };
         }
         const liveAnchor =
           anchor ?? (storedRange ? anchorAt(storedRange) : undefined);
 
-        return { anchor: liveAnchor, thread };
+        return { anchor: liveAnchor, ok: true, thread };
       };
 
       const submit = async (
@@ -2990,7 +3171,11 @@ export const BaseCommentsPlugin = definePlugin('comments', {
       ): Promise<CommentMutationResult<string>> => {
         if (input.signal?.aborted) return { status: 'aborted' };
         const prepared = prepareCreation(input, claimed?.anchor);
-        if (!prepared) return { status: 'invalid' };
+        if (!prepared.ok) {
+          return 'stale' in prepared
+            ? { status: 'stale' }
+            : { reason: prepared.reason, status: 'invalid' };
+        }
         const { anchor, thread } = prepared;
         const actorId = readEditorAuthor(commandEditor);
         hold(anchor);
@@ -2998,7 +3183,9 @@ export const BaseCommentsPlugin = definePlugin('comments', {
           return await enqueue(
             thread.id,
             async () => {
-              if (threads.has(thread.id)) return { status: 'invalid' };
+              if (threads.has(thread.id)) {
+                return { reason: 'duplicate-id', status: 'invalid' };
+              }
               const result = await commitMutation(
                 thread.id,
                 'createThread',
@@ -3190,21 +3377,33 @@ export const BaseCommentsPlugin = definePlugin('comments', {
           options: CommentMutationOptions = {}
         ): Promise<CommentMutationResult<string>> => {
           if (options.signal?.aborted) return { status: 'aborted' };
-          if (isDocumentView(commandEditor)) return { status: 'invalid' };
+          if (destroyed) return { status: 'stale' };
+          if (isDocumentView(commandEditor)) {
+            return { reason: 'document-view', status: 'invalid' };
+          }
           const claimed = composer;
-          const range = claimed && resolveIn(commandEditor, claimed.anchor);
-          return claimed && range
-            ? submit(
-                {
-                  body,
-                  excerpt: claimed.excerpt,
-                  id: claimed.id,
-                  signal: options.signal,
-                  target: { range, type: 'range' },
-                },
-                claimed
-              )
-            : { status: 'invalid' };
+          if (!claimed) {
+            return { reason: 'no-pending-comment', status: 'invalid' };
+          }
+          const range = resolveIn(commandEditor, claimed.anchor);
+          if (!range) {
+            const viewRoot = commandEditor.read.view.root();
+            const reason: CommentInvalidReason =
+              viewRoot !== undefined && claimed.anchor.root !== viewRoot
+                ? 'wrong-root'
+                : 'empty-range';
+            return { reason, status: 'invalid' };
+          }
+          return submit(
+            {
+              body,
+              excerpt: claimed.excerpt,
+              id: claimed.id,
+              signal: options.signal,
+              target: { range, type: 'range' },
+            },
+            claimed
+          );
         },
         /**
          * Persist and publish at an explicit range, element target, or authored
@@ -3242,23 +3441,26 @@ export const BaseCommentsPlugin = definePlugin('comments', {
             id,
             'edit',
             readEditorAuthor(commandEditor),
-            (thread) =>
-              !value || !thread.messages.some((item) => item.id === messageId)
-                ? undefined
-                : {
-                    ...thread,
-                    messages: Object.freeze(
-                      thread.messages.map((item) =>
-                        item.id === messageId
-                          ? Object.freeze({
-                              ...item,
-                              body: value,
-                              editedAt: new Date().toISOString(),
-                            })
-                          : item
-                      )
-                    ),
-                  },
+            (thread) => {
+              if (!value) return { invalid: 'empty-body' };
+              if (!thread.messages.some((item) => item.id === messageId)) {
+                return { invalid: 'message-not-found' };
+              }
+              return {
+                ...thread,
+                messages: Object.freeze(
+                  thread.messages.map((item) =>
+                    item.id === messageId
+                      ? Object.freeze({
+                          ...item,
+                          body: value,
+                          editedAt: new Date().toISOString(),
+                        })
+                      : item
+                  )
+                ),
+              };
+            },
             options.signal
           );
         },
@@ -3310,7 +3512,7 @@ export const BaseCommentsPlugin = definePlugin('comments', {
             readEditorAuthor(commandEditor),
             (thread) =>
               !thread.messages.some((message) => message.id === messageId)
-                ? undefined
+                ? { invalid: 'message-not-found' }
                 : thread.messages.length === 1
                   ? null
                   : {
@@ -3343,7 +3545,9 @@ export const BaseCommentsPlugin = definePlugin('comments', {
             'reopen',
             readEditorAuthor(commandEditor),
             (thread) =>
-              thread.resolution ? { ...thread, resolution: null } : undefined,
+              thread.resolution
+                ? { ...thread, resolution: null }
+                : { invalid: 'not-resolved' },
             options.signal
           ),
         /**
@@ -3365,22 +3569,24 @@ export const BaseCommentsPlugin = definePlugin('comments', {
             id,
             'reply',
             actorId,
-            (current) =>
-              !value || data === undefined || current.resolution
-                ? undefined
-                : {
-                    ...current,
-                    messages: Object.freeze([
-                      ...current.messages,
-                      Object.freeze({
-                        body: value,
-                        createdAt: new Date().toISOString(),
-                        id: nanoid(),
-                        userId: actorId,
-                        ...(data && { data }),
-                      }),
-                    ]),
-                  },
+            (current) => {
+              if (!value) return { invalid: 'empty-body' };
+              if (data === undefined) return { invalid: 'invalid-data' };
+              if (current.resolution) return { invalid: 'thread-resolved' };
+              return {
+                ...current,
+                messages: Object.freeze([
+                  ...current.messages,
+                  Object.freeze({
+                    body: value,
+                    createdAt: new Date().toISOString(),
+                    id: nanoid(),
+                    userId: actorId,
+                    ...(data && { data }),
+                  }),
+                ]),
+              };
+            },
             options.signal
           );
         },
@@ -3396,7 +3602,7 @@ export const BaseCommentsPlugin = definePlugin('comments', {
             actorId,
             (thread) =>
               thread.resolution
-                ? undefined
+                ? { invalid: 'thread-resolved' }
                 : {
                     ...thread,
                     resolution: {
@@ -3429,21 +3635,25 @@ export const BaseCommentsPlugin = definePlugin('comments', {
             id,
             'setData',
             readEditorAuthor(commandEditor),
-            (thread) =>
-              next === undefined
-                ? undefined
-                : messageId === undefined
-                  ? replaceCommentData(thread, next)
-                  : thread.messages.some((message) => message.id === messageId)
-                    ? {
-                        ...thread,
-                        messages: thread.messages.map((message) =>
-                          message.id === messageId
-                            ? replaceCommentData(message, next)
-                            : message
-                        ),
-                      }
-                    : undefined,
+            (thread) => {
+              if (next === undefined) return { invalid: 'invalid-data' };
+              if (messageId === undefined) {
+                return replaceCommentData(thread, next);
+              }
+              if (
+                !thread.messages.some((message) => message.id === messageId)
+              ) {
+                return { invalid: 'message-not-found' };
+              }
+              return {
+                ...thread,
+                messages: thread.messages.map((message) =>
+                  message.id === messageId
+                    ? replaceCommentData(message, next)
+                    : message
+                ),
+              };
+            },
             signal
           );
         },

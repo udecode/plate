@@ -111,6 +111,11 @@ import {
 } from './wordStyles';
 
 export { DocxSource } from '../../internal/source';
+export {
+  type DocxCommentUser,
+  fromDocxComments,
+  type ImportedDocxComments,
+} from './docxComments';
 export type {
   DocxComment,
   DocxDiagnostic,

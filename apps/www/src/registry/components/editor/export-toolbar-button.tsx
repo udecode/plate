@@ -4,7 +4,6 @@ import { ArrowDownToLineIcon } from 'lucide-react';
 import { type Editor, NodeApi } from 'platejs';
 import { AuthoredPlugin, projectAuthoredDocument } from 'platejs/authored';
 import { CommentsPlugin } from 'platejs/comments/react';
-import type { DocxComment } from 'platejs/docx/export';
 import { MarkdownPlugin } from 'platejs/markdown';
 import { useEditor, useEditorSelector, useModelEditor } from 'platejs/react';
 import { renderStaticHtml } from 'platejs/static';
@@ -350,7 +349,8 @@ export function ExportToolbarButton({ filename }: { filename?: string } = {}) {
       try {
         // Load the exporter before reading comments or pending state, so edits
         // made while it loads cannot shift ranges or leak new suggestions.
-        const { exportDocx } = await import('platejs/docx/export');
+        const { exportDocx, toDocxComments } =
+          await import('platejs/docx/export');
         if (!mountedRef.current) return;
 
         const authored = model.plugin(AuthoredPlugin);
@@ -362,73 +362,21 @@ export function ExportToolbarButton({ filename }: { filename?: string } = {}) {
           (unresolvedNow
             ? (projectionChoice ?? (unresolved ? projection : 'accepted'))
             : ('review' as const));
-        let omittedCommentCount = 0;
-        const docxComments: DocxComment[] = [];
         const hasComments =
           commentsInstalled && model.plugin(CommentsPlugin).installed;
-        const importedComments = docxSourceRef.current?.importedComments;
-
-        if (hasComments) {
-          const comments = model.plugin(CommentsPlugin);
-          const users = userDirectory.getUsers();
-
-          comments.api.getThreads().forEach((thread) => {
-            const attachment = comments.api.attachment(thread.id);
-
-            if (
-              attachment?.type !== 'range' ||
-              attachment.status !== 'attached'
-            ) {
-              omittedCommentCount += 1;
-
-              return;
-            }
-            const rootMessage = thread.messages[0];
-            const rootOriginal = rootMessage
-              ? importedComments?.get(`${thread.id}:${rootMessage.id}`)
-              : undefined;
-            const parentId = rootMessage
-              ? (rootOriginal?.id ?? `${thread.id}:${rootMessage.id}`)
-              : null;
-
-            thread.messages.forEach((message, index) => {
-              const original = importedComments?.get(
-                `${thread.id}:${message.id}`
-              );
-              const user = users[message.userId];
-              const name = user?.name ?? 'Unknown';
-              const initials = name
-                .split(/\s+/)
-                .filter(Boolean)
-                .map((part) => part[0])
-                .join('')
-                .slice(0, 4);
-
-              docxComments.push({
-                author:
-                  original && message.userId.startsWith('word:')
-                    ? original.author
-                    : { ...(initials ? { initials } : {}), name },
-                body: message.body,
-                createdAt: message.createdAt,
-                durableId: original?.durableId ?? null,
-                id: original?.id ?? `${thread.id}:${message.id}`,
-                parentId: index === 0 ? null : parentId,
-                resolved:
-                  index === 0
-                    ? thread.resolution !== null
-                      ? true
-                      : (original?.resolved ?? false)
-                    : null,
-                target: { range: attachment.range },
-              });
-            });
-          });
-        }
+        const users = hasComments ? userDirectory.getUsers() : undefined;
+        const exportedComments = hasComments
+          ? toDocxComments(model, {
+              getAuthor: (userId) => users?.[userId],
+              originals: docxSourceRef.current?.importedComments,
+              projection: wordProjection,
+            })
+          : null;
+        const omittedCommentCount = exportedComments?.omittedCount ?? 0;
         const { stem } = naming(wordProjection);
         const source = docxSourceRef.current?.source;
         const result = await exportDocx(model, {
-          ...(hasComments ? { comments: docxComments } : {}),
+          ...(exportedComments ? { comments: exportedComments.comments } : {}),
           lossPolicy: 'allow',
           projection: wordProjection,
           source,
