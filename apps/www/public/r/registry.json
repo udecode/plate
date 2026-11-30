@@ -2720,6 +2720,7 @@
       "dependencies": [
         "platejs",
         "class-variance-authority",
+        "cn",
         "diff-match-patch-ts@^0.6.0"
       ],
       "registryDependencies": [

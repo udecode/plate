@@ -20,6 +20,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-11-30-toc-anchors-and-navigation",
+      "href": "/registry/changelog/2026-11-30-toc-anchors-and-navigation.json",
+      "status": "draft",
+      "kind": "fix",
+      "summary": "Add static TOC anchor links, relative heading indentation, and clean scroll margins",
+      "change": {
+        "type": "source",
+        "date": "2026-11-30",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["toc", "toc-static", "heading-static", "details-static"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-11-29-ai-agent-and-webmcp",
       "href": "/registry/changelog/2026-11-29-ai-agent-and-webmcp.json",
       "status": "draft",

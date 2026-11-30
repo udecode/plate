@@ -17,7 +17,7 @@ import * as React from 'react';
 import { Button } from '@/components/ui/button';
 
 const headingItemVariants = cva(
-  'block h-auto w-full cursor-pointer truncate rounded-none px-0.5 py-1.5 text-start font-medium text-muted-foreground underline decoration-[0.5px] underline-offset-4 hover:bg-accent hover:text-foreground',
+  'block h-auto w-full cursor-pointer truncate rounded-sm px-0.5 py-1.5 text-start font-medium text-muted-foreground underline decoration-[0.5px] underline-offset-4 hover:bg-accent hover:text-foreground',
   {
     variants: {
       level: {
@@ -32,6 +32,8 @@ const headingItemVariants = cva(
   }
 );
 
+const indentLevels = [1, 2, 3, 4, 5, 6] as const;
+
 export function TocElement({
   isScroll = true,
   topOffset = 80,
@@ -41,7 +43,7 @@ export function TocElement({
   topOffset?: number;
 }) {
   const editor = useEditor();
-  const navigation = useEditor().plugin(NavigationFeedbackPlugin);
+  const navigation = editor.plugin(NavigationFeedbackPlugin);
   const details = editor.plugin(BaseDetailsPlugin);
   const openDetailsHolding = (key: NodeKey) => {
     const path = (details.installed && editor.read.nodes.path(key)) || [];
@@ -83,9 +85,15 @@ export function TocElement({
     }
   );
 
+  const minLevel =
+    headingList.length > 0
+      ? Math.min(...headingList.map((item) => item.level))
+      : 1;
+
   return (
     <EditorElement {...props} className="mb-1 p-0">
-      <div
+      <nav
+        aria-label="Table of contents"
         className="rounded-sm data-[selected=true]:bg-primary/10"
         contentEditable={false}
         data-selected={selected}
@@ -95,7 +103,9 @@ export function TocElement({
             <Button
               key={item.key}
               variant="ghost"
-              className={headingItemVariants({ level: item.level })}
+              className={headingItemVariants({
+                level: indentLevels[item.level - minLevel] ?? 1,
+              })}
               onClick={(event) => {
                 event.preventDefault();
 
@@ -103,12 +113,6 @@ export function TocElement({
                   const entry = editor.read.nodes.get(item.key);
 
                   if (!entry) return;
-
-                  const element = editor.api.dom.resolveDOMNode(entry[0]);
-
-                  if (!element) return;
-
-                  element.style.scrollMarginTop = `${topOffset}px`;
 
                   if (isScroll) {
                     editor.api.dom.scrollIntoView(entry[1], {
@@ -118,6 +122,7 @@ export function TocElement({
                         ? 'auto'
                         : 'smooth',
                       block: 'start',
+                      scrollMargin: { top: topOffset },
                       scrollMode: 'always',
                     });
                   }
@@ -144,7 +149,7 @@ export function TocElement({
             Create a heading to display the table of contents.
           </div>
         )}
-      </div>
+      </nav>
       {props.children}
     </EditorElement>
   );

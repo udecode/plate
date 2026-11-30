@@ -29,6 +29,46 @@
       "2026-11-30-slash-divider-code-veto-shortcuts",
       "2026-11-18-slash-app-items"
     ],
+    "toc": [
+      "2026-11-30-toc-anchors-and-navigation",
+      "2026-11-27-dark-mode-editor-chrome",
+      "2026-11-27-selector-depends-on",
+      "2026-11-22-create-base-color-tw-prefix",
+      "2026-11-20-fix-reduced-motion-scroll",
+      "2026-11-19-rtl-editor-ui",
+      "2026-10-19-toc-six-heading-levels",
+      "2026-10-14-block-void-selection",
+      "2026-10-14-toc-no-active-heading",
+      "2026-10-13-details-heading-titles",
+      "2026-09-09-navigation-view-feedback",
+      "2026-09-07-docx-bookmarks",
+      "2026-09-07-toc-observer",
+      "2026-08-29-fix-toc-scroll-navigation",
+      "2026-08-17-flat-editor-registry"
+    ],
+    "toc-static": [
+      "2026-11-30-toc-anchors-and-navigation",
+      "2026-11-22-create-base-color-tw-prefix",
+      "2026-11-19-rtl-editor-ui",
+      "2026-10-19-toc-six-heading-levels",
+      "2026-08-17-flat-editor-registry"
+    ],
+    "heading-static": [
+      "2026-11-30-toc-anchors-and-navigation",
+      "2026-11-29-direct-ooxml-docx-export",
+      "2026-11-29-static-math-and-docx-cleanup",
+      "2026-10-13-details-heading-titles",
+      "2026-09-07-docx-bookmarks",
+      "2026-08-31-inline-component-props",
+      "2026-08-17-finalize-v54-ast-profile",
+      "2026-08-17-flat-editor-registry"
+    ],
+    "details-static": [
+      "2026-11-30-toc-anchors-and-navigation",
+      "2026-11-17-cn-package",
+      "2026-10-13-details-heading-titles",
+      "2026-08-29-semantic-details"
+    ],
     "ai": [
       "2026-11-29-ai-agent-and-webmcp",
       "2026-11-23-ai-preview-live-source",
@@ -331,15 +371,6 @@
       "2026-11-29-static-math-and-docx-cleanup",
       "2026-11-19-rtl-editor-ui",
       "2026-11-17-cn-package",
-      "2026-08-17-flat-editor-registry"
-    ],
-    "heading-static": [
-      "2026-11-29-direct-ooxml-docx-export",
-      "2026-11-29-static-math-and-docx-cleanup",
-      "2026-10-13-details-heading-titles",
-      "2026-09-07-docx-bookmarks",
-      "2026-08-31-inline-component-props",
-      "2026-08-17-finalize-v54-ast-profile",
       "2026-08-17-flat-editor-registry"
     ],
     "exit-break": [
@@ -1417,22 +1448,6 @@
     "lock": ["2026-11-27-add-lock-kit"],
     "lock-static": ["2026-11-27-add-lock-kit"],
     "highlight-style": ["2026-11-27-dark-highlight-token"],
-    "toc": [
-      "2026-11-27-dark-mode-editor-chrome",
-      "2026-11-27-selector-depends-on",
-      "2026-11-22-create-base-color-tw-prefix",
-      "2026-11-20-fix-reduced-motion-scroll",
-      "2026-11-19-rtl-editor-ui",
-      "2026-10-19-toc-six-heading-levels",
-      "2026-10-14-block-void-selection",
-      "2026-10-14-toc-no-active-heading",
-      "2026-10-13-details-heading-titles",
-      "2026-09-09-navigation-view-feedback",
-      "2026-09-07-docx-bookmarks",
-      "2026-09-07-toc-observer",
-      "2026-08-29-fix-toc-scroll-navigation",
-      "2026-08-17-flat-editor-registry"
-    ],
     "lint": [
       "2026-11-27-dark-mode-editor-chrome",
       "2026-11-19-popovers-hide-with-text",
@@ -1612,12 +1627,6 @@
       "2026-08-20-improve-editor-control-accessibility",
       "2026-08-17-flat-editor-registry"
     ],
-    "toc-static": [
-      "2026-11-22-create-base-color-tw-prefix",
-      "2026-11-19-rtl-editor-ui",
-      "2026-10-19-toc-six-heading-levels",
-      "2026-08-17-flat-editor-registry"
-    ],
     "find-demo": [
       "2026-11-22-find-touch-opener",
       "2026-09-09-find-view-ownership",
@@ -1777,11 +1786,6 @@
       "2026-09-07-playground-details",
       "2026-08-14-author-editor-runtime",
       "2026-07-23-explicit-editor-kit-composition"
-    ],
-    "details-static": [
-      "2026-11-17-cn-package",
-      "2026-10-13-details-heading-titles",
-      "2026-08-29-semantic-details"
     ],
     "editor-static": [
       "2026-11-17-cn-package",

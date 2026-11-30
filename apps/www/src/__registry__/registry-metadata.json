@@ -1,5 +1,5 @@
 {
-  "generation": "464f9bef0051e0c67499d1dcbce69d0074239ab7a4116d53dc4c7c8dc4db31fe",
+  "generation": "0bc9d5b0bf69bb1912fb066d0581be0a55f89bd0adffae11b62b18dbad1b1e27",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -2757,6 +2757,7 @@
           "dependencies": [
             "platejs",
             "class-variance-authority",
+            "cn",
             "diff-match-patch-ts@^0.6.0"
           ],
           "files": [
@@ -11123,6 +11124,7 @@
           "dependencies": [
             "platejs",
             "class-variance-authority",
+            "cn",
             "diff-match-patch-ts@^0.6.0"
           ],
           "files": [

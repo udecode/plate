@@ -1337,8 +1337,6 @@
       "TestEditorFixture",
       "unhangRange",
       "voidChildren"
-    ],
-    "platejs/toc": ["BaseTocPlugin", "Heading", "TocDefinition"],
-    "platejs/toc/react": ["TocPlugin"]
+    ]
   }
 }

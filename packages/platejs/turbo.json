@@ -9546,6 +9546,7 @@
         "source-hash:partition:core",
         "source-hash:partition:details",
         "source-hash:partition:standard-basic-nodes",
+        "source-hash:partition:testing",
         "source-hash:partition:toc"
       ],
       "inputs": [

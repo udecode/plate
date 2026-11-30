@@ -26,7 +26,19 @@ export function DetailsSummaryElementStatic(
   const { level } = props.element;
   const Heading = level ? (`h${level}` as const) : null;
   return (
-    <EditorElement {...props} as="summary" className="font-medium">
+    <EditorElement
+      {...props}
+      as="summary"
+      className={level ? 'scroll-mt-20 font-medium' : 'font-medium'}
+      attributes={
+        level && props.element.id
+          ? {
+              ...props.attributes,
+              id: `heading-${props.element.id}`,
+            }
+          : props.attributes
+      }
+    >
       {Heading ? (
         <Heading className={cn(headingVariants({ level }), 'm-0 inline')}>
           {props.children}

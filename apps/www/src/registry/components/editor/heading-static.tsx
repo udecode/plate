@@ -3,7 +3,7 @@ import type { BaseHeadingPlugin } from 'platejs';
 import { type EditorElementProps, EditorElement } from 'platejs/static';
 import * as React from 'react';
 
-export const headingVariants = cva('relative mb-1', {
+export const headingVariants = cva('relative mb-1 scroll-mt-20', {
   variants: {
     level: {
       1: 'mt-[1.6em] pb-1 font-bold font-heading text-4xl',
@@ -23,7 +23,15 @@ export function HeadingElementStatic(
   const tag = `h${level}` as const;
 
   return (
-    <EditorElement as={tag} className={headingVariants({ level })} {...props}>
+    <EditorElement
+      as={tag}
+      className={headingVariants({ level })}
+      {...props}
+      attributes={{
+        ...props.attributes,
+        ...(props.element.id ? { id: `heading-${props.element.id}` } : {}),
+      }}
+    >
       {props.children}
     </EditorElement>
   );

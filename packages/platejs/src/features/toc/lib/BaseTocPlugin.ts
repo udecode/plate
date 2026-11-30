@@ -1,26 +1,47 @@
 import {
   definePlugin,
   ElementApi,
-  NodeApi,
   PLUGINS,
+  TextApi,
   type DefinitionOf,
+  type Descendant,
   type Editor,
   type EditorStateView,
   type NodeKey,
 } from '../../../core';
 import { BaseHeadingPlugin, type HeadingLevel } from '../../basic-nodes';
 
+/** One heading entry in a table of contents. */
 export type Heading = {
   key: NodeKey;
   level: HeadingLevel;
   title: string;
 };
 
+const readContentText = (node: Descendant, state: EditorStateView): string => {
+  if (TextApi.isText(node)) {
+    return state.nodes.isContent(node) ? node.text : '';
+  }
+
+  if (!state.nodes.isContent(node) || state.schema.isVoid(node)) {
+    return '';
+  }
+
+  let text = '';
+
+  for (const child of node.children) {
+    text += readContentText(child, state);
+  }
+
+  return text;
+};
+
 /**
- * Lists every titled heading in `state`, in document order, at the level the
- * installed `BaseHeadingPlugin` reads. A read override filters this list to
- * change which headings a table of contents shows. `editor`'s heading plugin
- * reads each level, so pass the `editor` and `state` of one read.
+ * Lists every titled content heading in `state`, in document order, at the
+ * level the installed `BaseHeadingPlugin` reads. Skips non-content subtrees,
+ * inline void text, and whitespace-only titles. A read override filters this
+ * list to change which headings a table of contents shows. `editor`'s heading
+ * plugin reads each level, so pass the `editor` and `state` of one read.
  */
 export const readTocHeadings = ({
   editor,
@@ -32,24 +53,33 @@ export const readTocHeadings = ({
 
   const headings: Heading[] = [];
 
-  for (const [node] of state.nodes.entries({
-    at: [],
-    match: ElementApi.isElement,
-  })) {
-    const level = heading.read.level(node);
+  const visit = (nodes: readonly Descendant[]) => {
+    for (const node of nodes) {
+      if (!ElementApi.isElement(node)) continue;
+      if (!state.nodes.isContent(node)) continue;
 
-    if (level === undefined) continue;
+      const level = heading.read.level(node);
 
-    const title = NodeApi.string(node);
+      if (level !== undefined) {
+        const title = readContentText(node, state).trim();
 
-    if (title) {
-      headings.push({ key: state.key(node), level, title });
+        if (title) {
+          headings.push({ key: state.key(node), level, title });
+        }
+      }
+
+      if (!state.schema.isVoid(node)) {
+        visit(node.children);
+      }
     }
-  }
+  };
+
+  visit(state.children());
 
   return headings;
 };
 
+/** Headless table of contents plugin owning the void `toc` block, `read.headings()`, and HTML, Markdown, and DOCX format mappings. */
 export const BaseTocPlugin = definePlugin(PLUGINS.toc, {
   read: ({ editor, state }) => ({
     headings: () => readTocHeadings({ editor, state }),
@@ -110,4 +140,5 @@ export const BaseTocPlugin = definePlugin(PLUGINS.toc, {
   }),
 }));
 
+/** Inferred plugin definition type of `BaseTocPlugin`. */
 export type TocDefinition = DefinitionOf<typeof BaseTocPlugin>;

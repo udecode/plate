@@ -1,0 +1,65 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-11-30-toc-anchors-and-navigation",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-11-30-toc-anchors-and-navigation.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-11-30",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Add static TOC anchor links, relative heading indentation, and clean scroll margins",
+  "targets": [
+    {
+      "name": "toc",
+      "files": ["apps/www/src/registry/components/editor/toc.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "toc-static",
+      "files": ["apps/www/src/registry/components/editor/toc-static.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "heading-static",
+      "files": ["apps/www/src/registry/components/editor/heading-static.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "details-static",
+      "files": ["apps/www/src/registry/components/editor/details-static.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-11-30-toc-anchor-links-relative-heading-d79fa716",
+      "kind": "fix",
+      "summary": "Render live and static table-of-contents blocks in a `<nav aria-label=\"Table of contents\">` landmark with relative heading indentation, pass `scrollMargin` directly to `scrollIntoView` instead of mutating heading inline styles, and render navigable `<a href=\"#id\">` links in static TOC blocks paired with `id` attributes on static headings and leveled Details summaries.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["toc", "toc-static", "heading-static", "details-static"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-11-30",
+          "entry": "2026-11-30-toc-anchors-and-navigation",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
