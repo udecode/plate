@@ -117,6 +117,7 @@ vitest.config.*
 /tooling/scripts/check-plite-docs.*
 /tooling/scripts/check-plite-release-artifacts.test.mjs
 /tooling/scripts/check-removed-api-teaching.*
+/tooling/scripts/fix-first-principles.*
 /tooling/scripts/formal-intake-due.*
 /tooling/scripts/hand-drive.*
 /tooling/scripts/knowledge/
