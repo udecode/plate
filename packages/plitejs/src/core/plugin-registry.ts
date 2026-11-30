@@ -82,7 +82,6 @@ export type CompiledReadRegistry = Readonly<{
 }>;
 
 export type PluginRegistry<TEditor extends Editor = Editor> = {
-  apiGroups: Map<string, unknown[]>;
   commands: CompiledCommandRegistry;
   commitListeners: Set<EditorCommitListener<ValueOf<TEditor>>>;
   configurationRevision: number;
@@ -194,7 +193,6 @@ export const createPluginRegistry = <TEditor extends Editor = Editor>(
     stateFieldIdentities?: ReadonlyMap<string, EditorStateField<any>>;
   }> = {}
 ): PluginRegistry<TEditor> => ({
-  apiGroups: new Map(),
   commands: {
     byDescriptor: new Map(),
     byId: new Map(),
@@ -214,9 +212,7 @@ export const createPluginRegistry = <TEditor extends Editor = Editor>(
     byId: new Map(),
     revision: options.configurationRevision ?? 0,
   },
-  schemaContributions: createSchemaContributionRegistry(
-    options.schemaRevision ?? 0
-  ),
+  schemaContributions: createSchemaContributionRegistry(),
   schemaRevision: options.schemaRevision ?? 0,
   stateGroups: new Map(),
   stateFieldIdentities: new Map(options.stateFieldIdentities),
@@ -289,7 +285,6 @@ export const finalizePluginRegistry = <TEditor extends Editor>(
 ): PluginRegistry<TEditor> =>
   Object.freeze({
     ...registry,
-    apiGroups: freezeArrayMap(registry.apiGroups),
     commands: finalizeCommandRegistry(registry.commands),
     commitListeners: freezeSet(registry.commitListeners),
     contributions: freezeArrayMap(registry.contributions),
@@ -513,7 +508,6 @@ const mergeRegistries = (
     );
 
     return finalizePluginRegistry({
-      apiGroups: mergeArrayMap(configured.apiGroups, base.apiGroups),
       commands: mergeCommandRegistries(
         configured.commands,
         base.commands,
@@ -727,25 +721,6 @@ export const validateConfiguredPluginRegistry = <TEditor extends Editor>(
       getPluginRegistryStore(editor).current.schemaContributions,
     options
   ) as PluginRegistry<TEditor>;
-
-export const finalizeMergedPluginRegistryApiGroups = <TEditor extends Editor>(
-  editor: TEditor,
-  merged: PluginRegistry<TEditor>,
-  configured: PluginRegistry<TEditor>
-): PluginRegistry<TEditor> => {
-  if (configured.apiGroups.size === 0) {
-    return merged;
-  }
-
-  const { base } = getPluginRegistryStore(editor);
-
-  return Object.freeze({
-    ...merged,
-    apiGroups: freezeArrayMap(
-      mergeArrayMap(configured.apiGroups, base.apiGroups)
-    ),
-  });
-};
 
 export const initializeBasePluginRegistry = <TEditor extends Editor>(
   editor: TEditor,
@@ -968,34 +943,6 @@ export const registerEffectTypeInRegistry = <TEditor extends Editor>(
 
 export const inheritPluginRegistry = (editor: Editor, source: Editor) => {
   PLUGIN_REGISTRIES.set(editor, getPluginRegistryStore(source));
-};
-
-export const registerApiGroupInRegistry = <TEditor extends Editor>(
-  registry: PluginRegistry<TEditor>,
-  name: string,
-  value: unknown
-) => {
-  const values = registry.apiGroups.get(name) ?? [];
-
-  values.push(value);
-  registry.apiGroups.set(name, values);
-
-  return () => {
-    const current = registry.apiGroups.get(name);
-
-    if (!current) {
-      return;
-    }
-
-    const index = current.indexOf(value);
-    if (index !== -1) {
-      current.splice(index, 1);
-    }
-
-    if (current.length === 0) {
-      registry.apiGroups.delete(name);
-    }
-  };
 };
 
 export const registerPluginContributionInRegistry = <TEditor extends Editor>(

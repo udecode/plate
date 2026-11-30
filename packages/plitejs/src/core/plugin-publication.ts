@@ -90,7 +90,6 @@ import {
   acquirePluginRecords,
   activatePluginRecord,
   deactivatePluginRecord,
-  flushAfterAcquisition,
   isEditorClosingOrDestroyed,
   runPluginAfterPublish,
 } from './plugin-lifecycle';
@@ -103,7 +102,6 @@ import {
 import {
   assertCanMutatePlugins,
   createPluginRegistry,
-  finalizeMergedPluginRegistryApiGroups,
   finalizePluginRegistry,
   getConfiguredPluginRegistry,
   getPluginContributions,
@@ -115,7 +113,6 @@ import {
   publishConfiguredPluginRegistry,
   runWithCandidatePluginRegistry,
   runWithPluginPublicationGuard,
-  registerApiGroupInRegistry,
   registerCommitListenerInRegistry,
   registerEffectTypeInRegistry,
   registerPluginContributionInRegistry,
@@ -165,23 +162,6 @@ const rejectMigratedDocument = (issue: EditorRecordIssue): never => {
     );
   }
   return rejectEditorRecord('Schema migration result')(issue);
-};
-
-const registerPluginApiSlots = <TEditor extends Editor>(
-  registry: PluginRegistry<TEditor>,
-  api: PluginApiMap | null
-) => {
-  const cleanups: Array<() => void> = [];
-
-  for (const [name, value] of Object.entries(api ?? {})) {
-    const values = Array.isArray(value) ? value : [value];
-
-    for (const innerValue of values) {
-      cleanups.push(registerApiGroupInRegistry(registry, name, innerValue));
-    }
-  }
-
-  return cleanups;
 };
 
 const registerPluginSlots = <TEditor extends Editor>(
@@ -480,7 +460,7 @@ const buildConfiguredRegistry = <TEditor extends Editor>(
     throw error;
   }
 
-  const mergedWithoutApis = validateConfiguredPluginRegistry(
+  const mergedCandidate = validateConfiguredPluginRegistry(
     editor,
     registry,
     previousCurrentRegistry.schemaContributions,
@@ -489,13 +469,13 @@ const buildConfiguredRegistry = <TEditor extends Editor>(
   const previousIdentity =
     previousCurrentRegistry.schemaContributions.compiled?.identity ?? null;
   const nextIdentity =
-    mergedWithoutApis.schemaContributions.compiled?.identity ?? null;
+    mergedCandidate.schemaContributions.compiled?.identity ?? null;
   const declarativeSchemaChanged = !areEditorSchemaIdentitiesEqual(
     previousIdentity,
     nextIdentity
   );
 
-  registry.schemaRevision = mergedWithoutApis.schemaRevision;
+  registry.schemaRevision = mergedCandidate.schemaRevision;
 
   const candidateApis = new Map<PluginReference, PluginApiMap>();
 
@@ -513,25 +493,16 @@ const buildConfiguredRegistry = <TEditor extends Editor>(
       const { definition, descriptor } = record;
       const api = resolvePluginApi(
         definition,
-        createPluginApiFactoryContext(
-          record.editor as TEditor,
-          mergedWithoutApis
-        )
+        createPluginApiFactoryContext(record.editor as TEditor, mergedCandidate)
       );
 
       resolvedApis.set(descriptor.name, api);
       for (const reference of getPluginLookupReferences(record)) {
         candidateApis.set(reference, api);
       }
-      cleanups.push(...registerPluginApiSlots(registry, api));
     }
 
     const candidate = finalizePluginRegistry(registry);
-    const mergedCandidate = finalizeMergedPluginRegistryApiGroups(
-      editor,
-      mergedWithoutApis,
-      candidate
-    );
     const schema: InternalEditorSchemaApi<ValueOf<TEditor>> =
       createEditorSchema<ValueOf<TEditor>>(
         () => editor,
@@ -1175,7 +1146,6 @@ const prepareRecordPublication = <TEditor extends Editor>(
         } catch (error) {
           const failure = error as PluginPublicationError;
 
-          getPluginState(editor).afterAcquisition = [];
           throw new PluginPublicationError(
             failure.pluginName,
             failure.cause,
@@ -1280,7 +1250,6 @@ const prepareRecordPublication = <TEditor extends Editor>(
       if (phase !== 'finalized' || afterPublishCalled) return;
       afterPublishCalled = true;
 
-      flushAfterAcquisition(editor);
       for (const record of activatedRecords) {
         if (isEditorClosingOrDestroyed(editor)) {
           break;

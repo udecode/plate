@@ -4,14 +4,12 @@ export {
 } from './lifecycle-error';
 export {
   brandPluginDescriptor,
-  carryPluginFactoryType,
   compilePlugin,
   compilePluginInput,
   defineEditorSchema,
   definePlugin,
   getCompiledEditorConfiguration,
   getInstalledPlugin,
-  getInstalledPluginApi,
   isPlugin,
   PluginPublicationError,
   resolveInstalledPlugin,
@@ -21,7 +19,6 @@ export {
   destroyEditor,
   isEditorClosingOrDestroyed,
   markEditorDormant,
-  queueAfterPluginAcquisition,
   releaseEditor,
   startEditor,
 } from './plugin-lifecycle';

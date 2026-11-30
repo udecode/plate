@@ -3784,27 +3784,6 @@ export interface PluginTypeLambda {
   readonly output: PluginTypes;
 }
 
-/** Internal type lambda for input-sensitive plugin constructors. */
-export interface PluginFactoryTypeLambda {
-  readonly input: object;
-  readonly output: PluginReference;
-}
-
-/** Internal relation carried by an input-sensitive plugin constructor. */
-export declare class PluginFactoryTypeProvider<
-  TProvider extends PluginFactoryTypeLambda,
-> {
-  protected readonly pluginFactoryTypes: TProvider;
-}
-
-/** Recover the input/output relation carried by a plugin constructor. */
-export type PluginFactoryTypeProviderOf<TFactory> =
-  TFactory extends PluginFactoryTypeProvider<
-    infer TProvider extends PluginFactoryTypeLambda
-  >
-    ? TProvider
-    : never;
-
 /** Fixed capabilities contributed by an plugin regardless of editor value. */
 export interface PluginCapabilities<TOutput extends PluginTypes> {
   readonly input: Value;

@@ -15,7 +15,6 @@ import {
 import {
   assertSynchronousLifecycleResult,
   CANONICAL_PLUGINS,
-  getInstalledPluginApi,
   getPluginState,
   isPlugin,
   PLUGIN_PORTAL_FACTORIES,
@@ -285,13 +284,15 @@ export const createEditorViewPluginApis = <TEditor extends Editor>(
         const pluginApi =
           record.definition.api === undefined
             ? {}
-            : resolvePluginApi(
-                record.definition,
-                createPluginApiFactoryContext(
-                  editor,
-                  registry as PluginRegistry<TEditor>
-                )
-              );
+            : editor === record.editor && record.api !== null
+              ? record.api
+              : resolvePluginApi(
+                  record.definition,
+                  createPluginApiFactoryContext(
+                    editor,
+                    registry as PluginRegistry<TEditor>
+                  )
+                );
 
         descriptorApis.set(descriptor, pluginApi);
 
@@ -341,13 +342,14 @@ export const createEditorViewPluginApis = <TEditor extends Editor>(
           registered.name
         )
       : undefined;
+
+    if (record?.createPortal && record.descriptor === requested) {
+      return record.createPortal(editor, requested);
+    }
     const authoredPortal = PLUGIN_PORTAL_FACTORIES.get(requested);
 
     if (authoredPortal) {
       return authoredPortal(editor, requested);
-    }
-    if (record?.createPortal && record.descriptor === requested) {
-      return record.createPortal(editor, requested);
     }
     const installedName = requested.name;
     const installedAtCreation =
@@ -394,12 +396,7 @@ export const createEditorViewPluginApis = <TEditor extends Editor>(
             `Editor plugin "${installedName}" is not installed on this editor.`
           );
         }
-        return resolveValue(
-          installedName,
-          descriptorApis.get(installed) ??
-            getInstalledPluginApi(editor, installedName) ??
-            {}
-        );
+        return resolveValue(installedName, descriptorApis.get(installed) ?? {});
       },
       get read() {
         assertCurrentDescriptor();

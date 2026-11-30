@@ -55,14 +55,20 @@ const cacheSchema = (key: string, compiled: CompiledEditorSchema) => {
 };
 
 const EMPTY_SCHEMA_DECLARATION_KEY = getEditorSchemaDeclarationKey([]);
+let emptyBaseSchema: CompiledEditorSchema | null = null;
 
 const getDerivedBaseSchema = (revision: number) => {
+  if (revision === 0 && emptyBaseSchema) {
+    return emptyBaseSchema;
+  }
+
   const cached = getCachedSchema(EMPTY_SCHEMA_DECLARATION_KEY);
   const compiled = cached
     ? rebindCompiledEditorSchemaRuntimeValidations(cached, [], revision)
     : compileEditorSchemaContributions([], { revision });
 
   if (!cached) cacheSchema(EMPTY_SCHEMA_DECLARATION_KEY, compiled);
+  if (revision === 0) emptyBaseSchema = compiled;
 
   return compiled;
 };

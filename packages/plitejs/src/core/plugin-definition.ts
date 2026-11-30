@@ -8,8 +8,6 @@ import type {
   PluginCleanupContext,
   PluginDefinition,
   PluginDefinitionInput,
-  PluginFactoryTypeLambda,
-  PluginFactoryTypeProvider,
   PluginInput,
   EditorValueFromPlugins,
 } from '../interfaces/editor';
@@ -65,9 +63,6 @@ export type PluginRuntimeDefinition = PluginDefinitionInput &
   Readonly<{ name: string }>;
 
 export type PluginState = {
-  afterAcquisition: Array<
-    Readonly<{ callback: () => void; pluginName: string }>
-  >;
   nextOrder: number;
   records: Map<string, PluginRecord>;
 };
@@ -194,7 +189,6 @@ export const getPluginState = (editor: Editor) => {
 
   if (!state) {
     state = {
-      afterAcquisition: [],
       nextOrder: 0,
       records: new Map(),
     };
@@ -563,16 +557,6 @@ export const definePlugin = ((
   return canonicalizePlugin({ ...definition, name });
 }) as DefinePlugin;
 
-export function carryPluginFactoryType<
-  TProvider extends PluginFactoryTypeLambda,
-  TFactory extends (...args: never[]) => PluginReference,
->(factory: TFactory): TFactory & PluginFactoryTypeProvider<TProvider>;
-export function carryPluginFactoryType(
-  factory: (...args: never[]) => PluginReference
-): (...args: never[]) => PluginReference {
-  return factory;
-}
-
 /** Define one complete schema as a nominal editor plugin. */
 export const defineEditorSchema = <
   const N extends string,
@@ -605,17 +589,6 @@ export const resolveInstalledPlugin = (
 
   return installed;
 };
-
-/**
- * Read the resolved API map for one installed plugin name.
- *
- * @internal
- */
-export const getInstalledPluginApi = (
-  editor: Editor,
-  name: string
-): PluginApiMap | undefined =>
-  getPluginState(editor).records.get(name)?.api ?? undefined;
 
 export const getInstalledPlugin = (
   editor: Editor,

@@ -131,7 +131,6 @@ export {
   compilePluginInput,
   getCompiledEditorConfiguration,
   getInstalledPlugin,
-  getInstalledPluginApi,
   isPlugin,
   reportEditorLifecycleError,
   resolveInstalledPlugin,

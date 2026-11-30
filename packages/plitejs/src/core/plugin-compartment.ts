@@ -4,7 +4,7 @@ import type {
   PluginReference,
 } from '../interfaces/editor';
 import type { SchemaPluginsOf } from '../interfaces/schema';
-import { definePlugin } from './plugin-definition';
+import { definePlugin, isPlugin } from './plugin-definition';
 import type { EditorSchemaPluginProvider } from './schema-source.internal';
 
 declare const PLUGIN_COMPARTMENT: unique symbol;
@@ -74,6 +74,11 @@ export const getPluginCompartmentOwner = (
   plugin: PluginReference
 ): PluginCompartment | undefined => PLUGIN_COMPARTMENT_OWNERS.get(plugin);
 
+type CompartmentSequenceNode = {
+  children?: WeakMap<PluginReference, CompartmentSequenceNode>;
+  value?: PluginReference;
+};
+
 /**
  * Define a named plugin compartment that can be replaced as one atomic unit
  * inside an update via `tx.plugins.reconfigure`.
@@ -83,22 +88,63 @@ export const definePluginCompartment = <const TKey extends string>(
 ): PluginCompartment<TKey> => {
   if (!key) throw new Error('Editor plugin compartment key cannot be empty.');
   const values = new WeakMap<object, PluginReference>();
+  const sequenceRoot: CompartmentSequenceNode = {};
+
+  const createDescriptor = (storedInput: PluginInput) => {
+    const plugin = definePlugin(`compartment:${key}`, {});
+
+    PLUGIN_COMPARTMENT_INPUTS.set(plugin, storedInput);
+    PLUGIN_COMPARTMENT_OWNERS.set(plugin, compartment);
+
+    return plugin;
+  };
 
   const compartment = Object.freeze({
     key,
     of<const TInput extends PluginInput>(input: TInput) {
+      const sequence = Array.isArray(input)
+        ? input.every(isPlugin)
+          ? input
+          : null
+        : isPlugin(input)
+          ? [input]
+          : null;
+
+      if (sequence) {
+        let node = sequenceRoot;
+
+        for (const item of sequence) {
+          let { children } = node;
+
+          if (!children) {
+            children = new WeakMap();
+            node.children = children;
+          }
+          let next = children.get(item);
+
+          if (!next) {
+            next = {};
+            children.set(item, next);
+          }
+          node = next;
+        }
+        if (node.value) {
+          return node.value as unknown as PluginCompartmentValue<TKey, TInput>;
+        }
+        const plugin = createDescriptor(Object.freeze([...sequence]));
+
+        node.value = plugin;
+
+        return plugin as unknown as PluginCompartmentValue<TKey, TInput>;
+      }
+
       const known = values.get(input);
 
       if (known) {
         return known as unknown as PluginCompartmentValue<TKey, TInput>;
       }
-      const plugin = definePlugin(`compartment:${key}`, {});
+      const plugin = createDescriptor(input);
 
-      PLUGIN_COMPARTMENT_INPUTS.set(plugin, input);
-      PLUGIN_COMPARTMENT_OWNERS.set(
-        plugin,
-        compartment as unknown as PluginCompartment
-      );
       values.set(input, plugin);
 
       return plugin as unknown as PluginCompartmentValue<TKey, TInput>;

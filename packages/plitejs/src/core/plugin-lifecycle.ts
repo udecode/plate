@@ -151,32 +151,6 @@ export const isEditorClosingOrDestroyed = (editor: Editor): boolean =>
   getEditorLifetime(editor) === 'destroyed' ||
   getPluginTeardown(editor) !== null;
 
-export const flushAfterAcquisition = (editor: Editor) => {
-  const state = getPluginState(editor);
-  const callbacks = state.afterAcquisition;
-
-  state.afterAcquisition = [];
-  for (const { callback, pluginName } of callbacks) {
-    if (isEditorClosingOrDestroyed(editor)) {
-      break;
-    }
-    try {
-      callback();
-    } catch (error) {
-      reportPluginLifecycleError(editor, pluginName, 'afterPublish', error);
-    }
-  }
-};
-
-/** @internal */
-export const queueAfterPluginAcquisition = (
-  editor: Editor,
-  pluginName: string,
-  callback: () => void
-) => {
-  getPluginState(editor).afterAcquisition.push({ callback, pluginName });
-};
-
 /** @internal */
 export const markEditorDormant = (editor: Editor) => {
   if (
@@ -193,16 +167,10 @@ export const startEditor = (editor: Editor) => {
 
   if (getEditorLifetime(editor) !== 'dormant') return;
 
-  try {
-    runWithPluginPublicationGuard(editor, () => {
-      acquirePluginRecords(editor, getInstalledRecordsInOrder(state));
-    });
-  } catch (error) {
-    state.afterAcquisition = [];
-    throw error;
-  }
+  runWithPluginPublicationGuard(editor, () => {
+    acquirePluginRecords(editor, getInstalledRecordsInOrder(state));
+  });
   setEditorLifetime(editor, 'live');
-  flushAfterAcquisition(editor);
 };
 
 const runEditorTeardown = (editor: Editor, destroy: boolean) => {
