@@ -2,6 +2,24 @@
   "schemaVersion": 1,
   "events": [
     {
+      "id": "2026-11-30-combobox-shadow-dom-and-anchor",
+      "href": "/registry/changelog/2026-11-30-combobox-shadow-dom-and-anchor.json",
+      "status": "draft",
+      "kind": "fix",
+      "summary": "Fix nested Shadow DOM scroll invalidation and outside-focus dismissal in InlineCombobox",
+      "change": {
+        "type": "source",
+        "date": "2026-11-30",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["inline-combobox"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-11-30-slash-divider-code-veto-shortcuts",
       "href": "/registry/changelog/2026-11-30-slash-divider-code-veto-shortcuts.json",
       "status": "draft",

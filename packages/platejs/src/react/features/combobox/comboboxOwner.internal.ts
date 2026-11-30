@@ -60,6 +60,38 @@ const occurrenceOf = new WeakMap<ComboboxMatch, Occurrence>();
 const isThenable = (value: unknown) =>
   typeof (value as PromiseLike<unknown> | null)?.then === 'function';
 
+const getDeepActiveElement = (doc: Document) => {
+  let active = doc.activeElement;
+
+  while (active?.shadowRoot?.activeElement) {
+    active = active.shadowRoot.activeElement;
+  }
+
+  return active;
+};
+
+const getShadowRoots = (
+  node: Node,
+  view: (Window & typeof globalThis) | null
+) => {
+  const roots: ShadowRoot[] = [];
+
+  if (!view) return roots;
+
+  let current: Node | null = node;
+
+  while (current) {
+    const root: Node = current.getRootNode();
+
+    if (!(root instanceof view.ShadowRoot)) break;
+
+    roots.push(root);
+    current = root.host;
+  }
+
+  return roots;
+};
+
 const sameOffer = (a: ComboboxMatch, b: ComboboxMatch) =>
   a.query === b.query && a.trigger === b.trigger;
 
@@ -256,7 +288,7 @@ class ComboboxOwner {
   }
 
   private isAnotherEditorFocused() {
-    const active = this.element.ownerDocument.activeElement;
+    const active = getDeepActiveElement(this.element.ownerDocument);
 
     return (
       !!active?.closest('[data-editor="true"]') &&
@@ -448,6 +480,7 @@ class ComboboxOwner {
     );
 
     const { ownerDocument } = this.element;
+    const shadowRoots = getShadowRoots(this.element, ownerDocument.defaultView);
     const refreshPreview = () => {
       if (this.occurrence && this.view.api.react.isComposing()) {
         this.refresh();
@@ -458,6 +491,9 @@ class ComboboxOwner {
       this.element.addEventListener(type, refreshPreview);
     }
     ownerDocument.addEventListener('focusin', refresh);
+    for (const shadowRoot of shadowRoots) {
+      shadowRoot.addEventListener('focusin', refresh);
+    }
 
     this.stop = () => {
       unsubscribeCommit();
@@ -468,6 +504,9 @@ class ComboboxOwner {
         this.element.removeEventListener(type, refreshPreview);
       }
       ownerDocument.removeEventListener('focusin', refresh);
+      for (const shadowRoot of shadowRoots) {
+        shadowRoot.removeEventListener('focusin', refresh);
+      }
       this.close();
     };
   }
