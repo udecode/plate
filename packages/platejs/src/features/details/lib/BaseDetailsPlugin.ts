@@ -174,12 +174,11 @@ export type BaseDetailsViewState = {
   openKeys: Set<NodeKey>;
 };
 
-type PendingOpenChange = {
+type PendingOpenChange = Readonly<{
   key: NodeKey;
   open: boolean;
   presentation: object;
-  superseded: boolean;
-};
+}>;
 
 const OPEN_STATE_HANDLERS = new WeakMap<() => void, PendingOpenChange>();
 
@@ -261,25 +260,14 @@ const scheduleOpenState = (
     return;
   }
 
-  const existing = getActiveTransactionEndedHandlers(editor);
-
   for (const key of list) {
-    for (const handler of existing) {
-      const prior = OPEN_STATE_HANDLERS.get(handler);
-
-      if (prior && prior.presentation === presentation && prior.key === key) {
-        prior.superseded = true;
-      }
-    }
-
     const change: PendingOpenChange = {
       key,
       open,
       presentation,
-      superseded: false,
     };
     const flush = () => {
-      if (change.superseded || isEditorDryRun(editor)) return;
+      if (isEditorDryRun(editor)) return;
 
       applyOpenState(viewStore, [key], open);
     };
@@ -1237,8 +1225,8 @@ export const BaseDetailsPlugin = definePlugin(PLUGINS.details, {
                   key !== null &&
                   !isKeyOpenInView(
                     editor,
-                    presentationOfState(editor, tx),
-                    viewStoreOf(tx),
+                    presentationOfState(editor, state),
+                    viewStoreOf(state),
                     key
                   )
                 );
@@ -1269,20 +1257,17 @@ export const BaseDetailsPlugin = definePlugin(PLUGINS.details, {
           at: selection,
           type: BaseDetailsSummaryPlugin,
         });
-        const details = summary
-          ? state.nodes.parent(summary[1], { type: plugin })
-          : state.nodes.above({ at: selection, type: plugin });
+        const details = state.nodes.above({ at: selection, type: plugin });
 
         if (!details) return next();
 
         const detailsKey = state.key(details[0]);
         const paragraphType = editor.plugin(BaseParagraphPlugin).schema.type;
-        const afterDetails = PathApi.next(details[1]);
         const insertParagraphAfterDetails = () =>
           state.transaction((tx) => {
-            tx.nodes.insert(
+            tx.blocks.insert(
               { children: [{ text: '' }], type: paragraphType },
-              { at: afterDetails, select: true }
+              { after: detailsKey, select: true }
             );
           });
 
@@ -1295,8 +1280,12 @@ export const BaseDetailsPlugin = definePlugin(PLUGINS.details, {
               detailsKey
             )
           ) {
-            const point = state.nodes.get(afterDetails)
-              ? state.points.start(afterDetails)
+            const nextSibling = state.nodes.next({
+              at: detailsKey,
+              from: 'after',
+            });
+            const point = nextSibling
+              ? state.points.start(nextSibling[0])
               : undefined;
 
             return point
@@ -1306,16 +1295,19 @@ export const BaseDetailsPlugin = definePlugin(PLUGINS.details, {
               : insertParagraphAfterDetails();
           }
 
-          if (state.points.isEnd(selection.anchor, summary[1])) {
-            const firstBodyPoint = state.points.start(details[1].concat(1));
+          if (state.points.isEnd(selection.anchor, summary[0])) {
+            const firstBody = details[0].children[1];
+            const firstBodyPoint = ElementApi.isElement(firstBody)
+              ? state.points.start(firstBody)
+              : undefined;
 
             return state.transaction((tx) => {
               if (firstBodyPoint) {
                 tx.selection.set(firstBodyPoint);
               } else {
-                tx.nodes.insert(
+                tx.blocks.insert(
                   { children: [{ text: '' }], type: paragraphType },
-                  { at: details[1].concat(1), select: true }
+                  { after: state.key(summary[0]), select: true }
                 );
               }
             });
@@ -1332,7 +1324,7 @@ export const BaseDetailsPlugin = definePlugin(PLUGINS.details, {
           childIndex === details[0].children.length - 1 &&
           childIndex > 0 &&
           NodeApi.string(block[0]) === '' &&
-          state.points.isEnd(selection.anchor, block[1])
+          state.points.isEnd(selection.anchor, block[0])
         ) {
           return insertParagraphAfterDetails();
         }
@@ -1355,7 +1347,7 @@ export const BaseDetailsPlugin = definePlugin(PLUGINS.details, {
           input.direction === 'backward' &&
           !summary &&
           block &&
-          state.points.isStart(selection.anchor, block[1])
+          state.points.isStart(selection.anchor, block[0])
         ) {
           const previous = state.points.before(selection.anchor);
           const closedDetails =
@@ -1389,26 +1381,24 @@ export const BaseDetailsPlugin = definePlugin(PLUGINS.details, {
                 ) &&
                 state.nodes.isEmpty(block[0])
               ) {
-                tx.nodes.remove({ at: block[1] });
+                tx.nodes.remove({ at: state.key(block[0]) });
               }
               tx.selection.set(point);
             });
           }
         }
 
-        const details = summary
-          ? state.nodes.parent(summary[1], { type: plugin })
-          : state.nodes.above({ at: selection, type: plugin });
+        const details = state.nodes.above({ at: selection, type: plugin });
 
         if (!details) return false;
 
         if (
           input.direction === 'backward' &&
           summary &&
-          state.points.isStart(selection.anchor, summary[1])
+          state.points.isStart(selection.anchor, summary[0])
         ) {
           return state.transaction((tx) => {
-            tx.plugin(plugin).unwrap({ at: details[1] });
+            tx.plugin(plugin).unwrap({ at: selection });
           });
         }
 
@@ -1416,7 +1406,7 @@ export const BaseDetailsPlugin = definePlugin(PLUGINS.details, {
           input.direction === 'backward' &&
           block &&
           PathApi.equals(block[1], details[1].concat(1)) &&
-          state.points.isStart(selection.anchor, block[1])
+          state.points.isStart(selection.anchor, block[0])
         ) {
           const detailsSummary = details[0].children[0];
           const point = ElementApi.isElement(detailsSummary)
@@ -1439,10 +1429,13 @@ export const BaseDetailsPlugin = definePlugin(PLUGINS.details, {
             viewStoreOf(state),
             state.key(details[0])
           ) &&
-          state.points.isEnd(selection.anchor, summary[1])
+          state.points.isEnd(selection.anchor, summary[0])
         ) {
-          const next = state.nodes.next({ at: details[1], from: 'after' });
-          const point = next ? state.points.start(next[1]) : undefined;
+          const next = state.nodes.next({
+            at: state.key(details[0]),
+            from: 'after',
+          });
+          const point = next ? state.points.start(next[0]) : undefined;
 
           return state.transaction((tx) => {
             tx.selection.set(point ?? selection);

@@ -42,7 +42,7 @@ export function DetailsToolbarButton(
       (selectedNodes.some(
         ([node]) => !innerEditor.read.schema.isBlockContent(node)
       ) ||
-        !editor.can((tx) => tx.plugin(BaseDetailsPlugin).toggle()));
+        !innerEditor.can((tx) => tx.plugin(BaseDetailsPlugin).toggle()));
 
     return {
       disabled: hasInvalidNodeSelection,

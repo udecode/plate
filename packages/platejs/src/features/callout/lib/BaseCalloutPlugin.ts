@@ -14,11 +14,17 @@ import {
   PathApi,
   PLUGINS,
   property,
+  SelectionApi,
   type StructuralRuleContext,
   TextApi,
   txLocate,
 } from '../../../core';
-import { hasNonWritableAt, MAIN_ROOT_KEY, vetoesWrite } from '../../../facade';
+import {
+  canPlaceBlocksAtPath,
+  hasNonWritableAt,
+  MAIN_ROOT_KEY,
+  vetoesWrite,
+} from '../../../facade';
 import { applyBlockInsertion } from '../../../internal/plugin/blockInsertion';
 import { hasEscapedTextInRange } from '../../../internal/plugin/markdownEscapes';
 import {
@@ -415,7 +421,7 @@ export const BaseCalloutPlugin = definePlugin(PLUGINS.callout, {
       const target = at ?? tx.selection();
       let sources: ReturnType<typeof tx.nodes.toArray>;
 
-      if (at && 'paths' in at) {
+      if (SelectionApi.isNode(at)) {
         sources = tx.nodes.toArray({ at });
       } else if (selected.length > 0) {
         sources = [...selected];
@@ -455,7 +461,7 @@ export const BaseCalloutPlugin = definePlugin(PLUGINS.callout, {
 
       if (targets.length === 0) return false;
 
-      const root = editor.read.view.root();
+      const root = tx.view.root();
       const rootKey = root ?? MAIN_ROOT_KEY;
 
       for (const [key, path] of targets) {
@@ -463,7 +469,10 @@ export const BaseCalloutPlugin = definePlugin(PLUGINS.callout, {
 
         if (
           !entry ||
-          !tx.schema.canPlace(entry[0].children, { at: path, replace: true }) ||
+          !canPlaceBlocksAtPath(tx.schema, path, entry[0].children, {
+            removing: [path.at(-1) ?? 0],
+            root,
+          }) ||
           hasNonWritableAt(editor, key) ||
           hasNonWritableAt(editor, path, { root }) ||
           vetoesWrite(editor, {
@@ -536,8 +545,9 @@ export const BaseCalloutPlugin = definePlugin(PLUGINS.callout, {
 
       if (runs.length === 0) return false;
 
-      const root = editor.read.view.root();
+      const root = tx.view.root();
       const rootKey = root ?? MAIN_ROOT_KEY;
+      const namedRoot = root && root !== MAIN_ROOT_KEY ? root : undefined;
 
       for (const run of runs) {
         for (const path of run) {
@@ -559,7 +569,7 @@ export const BaseCalloutPlugin = definePlugin(PLUGINS.callout, {
                 children: [entry[0]],
                 type,
               },
-              { at: path }
+              { at: path, ...(namedRoot ? { root: namedRoot } : {}) }
             )
           ) {
             return false;

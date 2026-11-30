@@ -153,7 +153,6 @@ const getStructuralState = (editor: Editor): StructuralState => {
     ? entries.map((entry) => hasWrapper(editor, entry, BaseDetailsPlugin))
     : [];
   const detailsActive = hasSelection && detailsMembership.every(Boolean);
-  const detailsMixed = detailsMembership.some(Boolean) && !detailsActive;
   const codeMembership = code.installed
     ? entries.map(([node]) => !node.listType && node.type === code.schema.type)
     : [];
@@ -207,7 +206,6 @@ const getStructuralState = (editor: Editor): StructuralState => {
       active: detailsActive,
       eligible:
         details.installed &&
-        !detailsMixed &&
         (detailsActive ||
           (!hasContainerNodeSelection && isContiguousSiblingRun(entries))),
     },
