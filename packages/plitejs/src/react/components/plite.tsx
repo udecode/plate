@@ -23,6 +23,7 @@ import {
 } from '../..';
 import {
   readAuthoredView,
+  readAuthoredViewKey,
   requestAuthoredView,
   readShownPreview,
 } from '../../core/authored-runtime';
@@ -179,6 +180,7 @@ export type EditorRootProps<
 
 type EditorRuntimeViewProps<E extends ReactEditorType<any, any>> = {
   authored?: EditorViewOptions['authored'];
+  authoredSource?: AnyEditor;
   authorId?: string;
   children: React.ReactNode;
   decorations?: ReadonlyArray<DecorationSource<E>> | null;
@@ -285,11 +287,19 @@ const EditorRootContent = <
   const enclosingLock = useContext(ViewLockScopeContext);
   const carried = getCarriedMount(editor);
   const followsEnclosingLock = carried !== undefined && !carried.mountedIn;
+  const authoredSource =
+    !carried &&
+    props.authored === undefined &&
+    !isDocumentView(editor) &&
+    editor !== owner
+      ? editor
+      : undefined;
   const content = (
     <EditorRuntimeView
       {...viewProps}
       // A carried presentation already holds its editor root's mode and lock.
       authored={carried ? undefined : (props.authored ?? defaults.authored)}
+      authoredSource={authoredSource}
       authorId={defaults.authorId}
       lifetime={editor}
       lockLink={followsEnclosingLock ? enclosingLock : undefined}
@@ -313,6 +323,7 @@ export const EditorRuntimeView = <
   E extends ReactEditorType<any, any> = ReactEditorType<any, any>,
 >({
   authored,
+  authoredSource,
   authorId,
   children,
   decorations = null,
@@ -380,6 +391,25 @@ export const EditorRuntimeView = <
       (authored.intent !== undefined ? authored.intent : authored.preview),
     reactEditor,
   ]);
+  useIsomorphicLayoutEffect(() => {
+    if (!authoredSource) return undefined;
+
+    let lastKey = readAuthoredViewKey(authoredSource);
+    const initial = readAuthoredView(authoredSource);
+
+    if (initial && readAuthoredViewKey(reactEditor) !== lastKey) {
+      requestAuthoredView(reactEditor, initial);
+    }
+
+    return subscribeSharedEditorViewState(authoredSource, 'authored', () => {
+      const next = readAuthoredView(authoredSource);
+      const nextKey = readAuthoredViewKey(authoredSource);
+
+      if (!next || nextKey === lastKey) return;
+      lastKey = nextKey;
+      requestAuthoredView(reactEditor, next);
+    });
+  }, [authoredSource, reactEditor]);
   useInsertionEffect(
     () => () => setEditorReadOnly(reactEditor, true),
     [reactEditor]

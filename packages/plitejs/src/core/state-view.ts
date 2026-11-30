@@ -237,6 +237,7 @@ import {
 import {
   lookupElementId,
   readUniqueHolder,
+  registerDocumentValueRoots,
   shownRootIndex,
 } from './unique-directory';
 import {
@@ -482,6 +483,8 @@ export const createEditorDocumentValue = <V extends Value>({
   if (hasExtraRoots) value.roots = Object.freeze(extraRoots);
 
   const documentValue = Object.freeze(value) as EditorDocumentValue<V>;
+
+  registerDocumentValueRoots(documentValue, roots);
 
   if (Object.isFrozen(roots)) {
     const owner = getEditorRuntimeOwner(editor);

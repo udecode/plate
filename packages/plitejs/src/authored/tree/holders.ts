@@ -22,6 +22,7 @@ import {
   keepsPending,
   type ReviewFacts,
 } from '../facts/facts';
+import { EVENTS, META } from '../facts/records';
 import { rootOf } from '../ledger/roots';
 import { tagValues } from './holds';
 import type { FormatTag } from './layers';
@@ -61,9 +62,10 @@ export type Standing = Readonly<{
  *   ancestors give its {@link Standing}, its unbuilt spares their holders, its
  *   type and parents the place check, its `type` and `childRoots` the roots
  *   it owns, and its properties what it stores, shows and restores.
- * - No record is written: a verdict decides a mark of `waitsOn`, a context
- *   record lists the insertions `waitsOn` names, and a root spare record is a
- *   stuck holder.
+ * - No readiness-affecting record is written: a verdict decides a mark of
+ *   `waitsOn`, a context record lists the insertions `waitsOn` names, and a
+ *   root spare record is a stuck holder. `authored-events` and `authored-meta`
+ *   do not affect readiness and are ignored here.
  * - No root is created or deleted: a root no element owns goes with no
  *   element change, and with it the holders it keeps.
  * - It decides no incarnation, by {@link decidedIn}: an insertion count that
@@ -83,8 +85,8 @@ export const quietCommit = (
     indexOf: (root: string) => DocumentIndex;
   }>
 ) => {
-  for (const ops of getInternalDocumentChangeRecords(change).values()) {
-    if (ops.size > 0) return false;
+  for (const [setName, ops] of getInternalDocumentChangeRecords(change)) {
+    if (ops.size > 0 && setName !== EVENTS && setName !== META) return false;
   }
 
   const roots = visitRootNames(before.roots);

@@ -2396,6 +2396,11 @@ export const createAuthoredPlugin = (
             if (!update) {
               throw new Error('Authored proposals require an active update.');
             }
+            if (state.forced.has(update)) {
+              throw unrepresentable(
+                'tx.authored.propose() can only be called once per update.'
+              );
+            }
 
             const phase = state.phases.get(update);
 
@@ -3712,10 +3717,11 @@ export const createAuthoredPlugin = (
               ? content.compose(owned.change, before)
               : content;
             const recordedIndexes = owned?.indexes ?? writtenIndexes;
+            const recordedChangeId = forced?.changeId ?? changeId;
             const eventMember =
               forced?.inc === undefined
-                ? { at, change: changeId }
-                : { at, change: changeId, inc: forced.inc };
+                ? { at, change: recordedChangeId }
+                : { at, change: recordedChangeId, inc: forced.inc };
             const eventId = eventIdOf(eventMember);
             const wroteOwnMarkInChange = () => {
               let found = false;
@@ -3735,7 +3741,7 @@ export const createAuthoredPlugin = (
                     if (
                       readAuthoredMarks(node).some(
                         (authoredMark) =>
-                          authoredMark.change === changeId &&
+                          authoredMark.change === recordedChangeId &&
                           authoredMark.at === at &&
                           authoredMark.inc === forced?.inc
                       )

@@ -392,6 +392,7 @@ import {
 import {
   admitTransactionDraft,
   advanceStoredRootDirectory,
+  registerDocumentValueRoots,
   rootsThatCanMoveHolders,
   seedUniqueMaps,
 } from './unique-directory';
@@ -6053,13 +6054,17 @@ export const runEditorTransaction = <R>(
               }
             });
 
+            const committedRoots =
+              getTransactionRunnerHost().getEditorDocumentRoots(editor);
+
             committed = change;
+            registerDocumentValueRoots(afterValue, committedRoots);
             COMMIT_DOCUMENT_VALUE_SOURCES.set(change, {
               editor,
               fields: new Map(getStateFieldIdentityMap(editor)),
               meta: getDocumentState(editor),
               records: getEditorDocumentRecords(editor),
-              roots: getTransactionRunnerHost().getEditorDocumentRoots(editor),
+              roots: committedRoots,
             });
 
             advanceStoredRootDirectory(

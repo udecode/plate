@@ -61,6 +61,7 @@ vitest.config.*
 /packages/plitejs/scripts/authored-decision-order*
 /packages/plitejs/scripts/effect-ledger*
 /packages/plitejs/scripts/authored-recording-order*
+/packages/plitejs/scripts/authored-safety*
 /packages/plitejs/scripts/authored-documents.ts
 /packages/plitejs/scripts/undo-long-line*
 /packages/plitejs/scripts/undo-redo-history*

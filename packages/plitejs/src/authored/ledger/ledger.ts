@@ -57,6 +57,7 @@ import type {
 } from '../../core/schema-compiler';
 import { EditorSchemaValidationError } from '../../core/schema-validation';
 import type { SelectionModeSchema } from '../../core/selection-protocol';
+import { setProjectedChangedRoots } from '../../core/unique-directory';
 import { countCoreWork } from '../../core/work';
 import type {
   AnyEditor as Editor,
@@ -148,28 +149,50 @@ const projectedValueOf = (
   dropped: ReadonlySet<string>
 ) => {
   const value = deriveValue(stored, {}) as Record<string, unknown>;
-  const named = copyFields({}, stored.roots ?? {});
-  let renamed = dropped.size > 0;
+  let named: Record<string, unknown> | undefined;
+  let changedNamedRoots: Set<string> | undefined;
 
-  for (const [root, { index }] of roots) {
-    if (dropped.has(root)) {
-      delete named[root];
-      continue;
+  const ensureNamed = () => {
+    if (!named) {
+      named = copyFields({}, stored.roots ?? {});
     }
+
+    return named;
+  };
+  const markChangedNamed = (root: string) => {
+    if (!changedNamedRoots) changedNamedRoots = new Set();
+    changedNamedRoots.add(root);
+  };
+
+  for (const root of dropped) {
+    if (root === 'main') continue;
+    const copy = ensureNamed();
+
+    if (Object.hasOwn(copy, root)) {
+      delete copy[root];
+      markChangedNamed(root);
+    }
+  }
+  for (const [root, { index }] of roots) {
+    if (dropped.has(root)) continue;
     if (index === rootOf(stored, root)) continue;
     if (root === 'main') {
       setLazyRoot(value, 'children', index);
     } else {
-      setLazyRoot(named, root, index);
-      renamed = true;
+      setLazyRoot(ensureNamed(), root, index);
+      markChangedNamed(root);
     }
   }
-  if (renamed) {
+  if (named) {
     if (Object.keys(named).length > 0) value.roots = Object.freeze(named);
     else delete value.roots;
   }
 
-  return Object.freeze(value) as JsonEditorValue;
+  const projection = Object.freeze(value) as JsonEditorValue;
+
+  setProjectedChangedRoots(projection, stored, changedNamedRoots ?? NO_ROOTS);
+
+  return projection;
 };
 
 const NO_ROOTS: ReadonlySet<string> = new Set();

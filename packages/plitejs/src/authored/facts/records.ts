@@ -599,22 +599,62 @@ export type MetaRecord = Readonly<{
   inc?: string;
 }>;
 
+export const AUTHORED_MAX_META_BYTES = 16 * 1024;
+const AUTHORED_MAX_META_RECORD_BYTES = AUTHORED_MAX_META_BYTES + 2048;
+const META_FIELDS = new Set(['at', 'author', 'change', 'data', 'inc']);
+
+const META_TEXT_ENCODER = new TextEncoder();
+
+const hasForbiddenMetaKey = (value: unknown): boolean => {
+  if (Array.isArray(value)) {
+    return value.some(hasForbiddenMetaKey);
+  }
+  if (!isRecord(value)) return false;
+  if (Object.hasOwn(value, '__proto__')) return true;
+
+  for (const key of Object.keys(value)) {
+    if (hasForbiddenMetaKey(value[key])) return true;
+  }
+
+  return false;
+};
+
 export const isMetaDataObject = (value: unknown): value is EditorJsonObject => {
   if (!isRecord(value) || Array.isArray(value)) return false;
 
   const prototype = Object.getPrototypeOf(value);
 
+  if (
+    (prototype !== Object.prototype && prototype !== null) ||
+    !isEditorJsonValue(value) ||
+    hasForbiddenMetaKey(value)
+  ) {
+    return false;
+  }
+
   return (
-    (prototype === Object.prototype || prototype === null) &&
-    isEditorJsonValue(value)
+    META_TEXT_ENCODER.encode(JSON.stringify(value)).byteLength <=
+    AUTHORED_MAX_META_BYTES
   );
 };
 
 export const parseMeta = (id: string, json: string): MetaRecord | null => {
+  if (
+    META_TEXT_ENCODER.encode(json).byteLength > AUTHORED_MAX_META_RECORD_BYTES
+  ) {
+    return null;
+  }
+
   try {
     const raw: unknown = JSON.parse(json);
 
-    if (!isRecord(raw)) return null;
+    if (
+      !isRecord(raw) ||
+      Object.hasOwn(raw, '__proto__') ||
+      !Object.keys(raw).every((key) => META_FIELDS.has(key))
+    ) {
+      return null;
+    }
 
     const { at, author, change, data, inc } = raw;
 

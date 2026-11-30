@@ -157,6 +157,14 @@ const onlyRemovesHolders = (change: DocumentChange, root: string) =>
     (inserted, index) => index % 2 === 0 || inserted === -1 || inserted === 0
   ) === true;
 
+const OWNER_DIRECTORY_ROOTS = new WeakMap<
+  Editor,
+  Readonly<{
+    directory: RootDirectory;
+    roots: Readonly<Record<string, readonly Descendant[]>>;
+  }>
+>();
+
 export const advanceStoredRootDirectory = (
   owner: Editor,
   changed: (() => Iterable<string>) | null,
@@ -173,7 +181,11 @@ export const advanceStoredRootDirectory = (
       : stored;
   const rebuild = !changed || !known || known.uniqueProperties !== properties;
 
-  if (!rebuild && properties.length === 0) return;
+  if (!rebuild && properties.length === 0) {
+    if (known) OWNER_DIRECTORY_ROOTS.set(owner, { directory: known, roots });
+
+    return;
+  }
   let directory = rebuild ? emptyRootDirectory(owner) : known;
 
   if (properties.length > 0) {
@@ -187,6 +199,7 @@ export const advanceStoredRootDirectory = (
     }
   }
   store.rootDirectory = directory;
+  OWNER_DIRECTORY_ROOTS.set(owner, { directory, roots });
 };
 
 export const seedUniqueMaps = (editor: Editor) => {
@@ -209,6 +222,36 @@ export const shownRootIndex = (owner: Editor, root: string) =>
     )
   );
 
+const DOCUMENT_VALUE_ROOTS = new WeakMap<
+  EditorDocumentValue | JsonEditorValue,
+  Readonly<Record<string, readonly Descendant[]>>
+>();
+
+export const registerDocumentValueRoots = (
+  value: EditorDocumentValue | JsonEditorValue,
+  roots: Readonly<Record<string, readonly Descendant[]>>
+) => {
+  DOCUMENT_VALUE_ROOTS.set(value, roots);
+};
+
+type ProjectedRootDelta = Readonly<{
+  changed: ReadonlySet<string>;
+  stored: EditorDocumentValue | JsonEditorValue;
+}>;
+
+const PROJECTED_ROOT_DELTAS = new WeakMap<
+  EditorDocumentValue | JsonEditorValue,
+  ProjectedRootDelta
+>();
+
+export const setProjectedChangedRoots = (
+  projection: EditorDocumentValue | JsonEditorValue,
+  stored: EditorDocumentValue | JsonEditorValue,
+  changed: ReadonlySet<string>
+) => {
+  PROJECTED_ROOT_DELTAS.set(projection, { changed, stored });
+};
+
 // Like a transaction's, a view's directory can still name a root the view
 // drops.
 export const projectedRootDirectory = (
@@ -227,19 +270,48 @@ export const projectedRootDirectory = (
 
   if (known?.uniqueProperties === properties) return known;
   const stored = store.rootDirectory;
-  let directory =
-    stored?.uniqueProperties === properties
-      ? stored
-      : emptyRootDirectory(owner);
+  const hasStored = stored?.uniqueProperties === properties;
+  const delta = hasStored ? PROJECTED_ROOT_DELTAS.get(projection) : undefined;
+  const directorySource = hasStored
+    ? OWNER_DIRECTORY_ROOTS.get(owner)
+    : undefined;
+  const matchesStored =
+    delta !== undefined &&
+    directorySource !== undefined &&
+    directorySource.directory === stored &&
+    DOCUMENT_VALUE_ROOTS.get(delta.stored) === directorySource.roots;
 
-  for (const root of visitRootNames(projection.roots)) {
-    directory = advanceRootDirectory(
-      owner,
-      directory,
-      root,
-      valueRootNodes(projection, root),
-      shownRootIndex(owner, root)
-    );
+  if (matchesStored && delta.changed.size === 0) {
+    directories.set(projection, stored);
+
+    return stored;
+  }
+
+  let directory = hasStored ? stored : emptyRootDirectory(owner);
+
+  if (matchesStored) {
+    for (const root of delta.changed) {
+      const present =
+        projection.roots !== undefined && Object.hasOwn(projection.roots, root);
+
+      directory = advanceRootDirectory(
+        owner,
+        directory,
+        root,
+        present ? valueRootNodes(projection, root) : null,
+        present ? shownRootIndex(owner, root) : undefined
+      );
+    }
+  } else {
+    for (const root of visitRootNames(projection.roots)) {
+      directory = advanceRootDirectory(
+        owner,
+        directory,
+        root,
+        valueRootNodes(projection, root),
+        shownRootIndex(owner, root)
+      );
+    }
   }
   directories.set(projection, directory);
 

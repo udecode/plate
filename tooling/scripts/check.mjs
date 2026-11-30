@@ -654,6 +654,23 @@ export const steps = [
     key: [],
   },
   {
+    name: 'authored-safety',
+    cores: 1,
+    private: true,
+    run: 'pnpm check:authored-safety',
+    light: 'pnpm check:authored-safety --light',
+    affected: runsScript(
+      'packages/plitejs/scripts/authored-safety.ts',
+      'packages/plitejs/src/authored/',
+      'packages/plitejs/src/core/authored-runtime.ts',
+      'packages/plitejs/src/core/change/v4/extract.ts',
+      'packages/plitejs/src/core/unique-directory.ts',
+      'packages/plitejs/src/core/view-presentation.ts',
+      'packages/plitejs/src/sync/server/v4-admission.ts'
+    ),
+    key: [],
+  },
+  {
     name: 'diff-invariants',
     cores: 2,
     run: 'pnpm check:diff-invariants',

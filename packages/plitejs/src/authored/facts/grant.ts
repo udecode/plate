@@ -9,15 +9,18 @@ import type {
 } from '../../core/authored-runtime';
 import {
   bindV4DocumentChange,
-  type DocumentChange,
+  DocumentChange,
   getInternalDocumentChangeRecords,
+  getV4RegisterSteps,
   getV4Steps,
+  isLoweredV4DocumentChange,
   isUnboundV4DocumentChange,
   rebaseDocumentChange,
   withDocumentChangeRecords,
 } from '../../core/change/document-change';
 import type { DocumentSetPropertyResolver } from '../../core/change/root-change';
 import type { JsonEditorValue, JsonNode } from '../../core/change/tokens';
+import { extractV4Between } from '../../core/change/v4/extract';
 import { gridSchemaSpecOf } from '../../core/change/v4/grid';
 import { collectIntroducedIdsOfSteps } from '../../core/change/v4/ids';
 import { rootsOwnedOnlyWithin } from '../../core/element-owned-root-index';
@@ -47,6 +50,7 @@ import {
 } from '../tree/layers';
 import {
   AUTHORED_MARKS_KEY,
+  isAuthoredSetValued,
   isClaim,
   type MarkBase,
   readAuthoredMarks,
@@ -897,6 +901,48 @@ const setValuedFromSchema =
       context
     ) === 'set';
 
+const compoundResidualChangeOf = (
+  step: AuthoredStep,
+  decided: Readonly<{ change: DocumentChange; value: JsonEditorValue }>,
+  schema: CompiledEditorSchema
+): DocumentChange => {
+  const mid = decided.value;
+  const composed = stripNoopRecordOps(
+    decided.change.invert(step.before).compose(step.change, mid),
+    mid
+  );
+
+  if (
+    !isLoweredV4DocumentChange(step.change) ||
+    getV4RegisterSteps(composed).length > 0
+  ) {
+    return composed;
+  }
+
+  const schemaSetValued = setValuedFromSchema(schema);
+  const isSetValued: DocumentSetPropertyResolver = (node, key, context) =>
+    isAuthoredSetValued(node, key) || schemaSetValued(node, key, context);
+
+  try {
+    const steps = extractV4Between(mid, step.after, { isSetValued });
+
+    if (steps.length === 0) return composed;
+
+    const residual = withDocumentChangeRecords(
+      bindV4DocumentChange(DocumentChange.fromJSON({ steps, version: 4 }), mid),
+      getInternalDocumentChangeRecords(composed)
+    );
+
+    if (!sameDocument(residual.apply(mid), step.after)) {
+      return composed;
+    }
+
+    return residual;
+  } catch {
+    return composed;
+  }
+};
+
 const splitCompoundWithdrawalProposal = (
   step: AuthoredStep,
   actor: string,
@@ -954,10 +1000,7 @@ const splitCompoundWithdrawalProposal = (
   if (!decidedW) return null;
 
   const mid = decidedW.value;
-  const residualP = stripNoopRecordOps(
-    decidedW.change.invert(boundStep.before).compose(boundStep.change, mid),
-    mid
-  );
+  const residualP = compoundResidualChangeOf(boundStep, decidedW, schema);
 
   if (residualP.empty) return null;
 
