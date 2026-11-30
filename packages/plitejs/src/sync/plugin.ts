@@ -33,12 +33,14 @@ import {
   getSyncMemoryDrivers,
   rememberReopenWriter,
 } from './client/browser';
+import type { SyncLocks } from './client/claim';
 import {
   openSyncClient,
   type SyncClient,
   type SyncKeptItem,
   SyncOpenCancelledError,
 } from './client/client';
+import type { OutboxStore } from './client/outbox';
 import type { SyncRemoteCursor } from './client/presence';
 import {
   refused,
@@ -48,7 +50,26 @@ import {
 import type { SyncStop } from './client/writer';
 import { readPresenceMeta, type SyncPresenceMeta } from './wire/presence';
 import type { SyncDocumentSnapshot, SyncRoomEvent } from './wire/protocol';
-import type { SyncTransport } from './wire/transport';
+import type { Clock, SyncTransport } from './wire/transport';
+
+/** Internal non-public test-driver injection for deterministic multi-tab simulations. */
+export type SyncTestDrivers = Readonly<{
+  clock?: Clock;
+  locks: SyncLocks;
+  onClient?: (client: SyncClient | null) => void;
+  reopen?: () => string | undefined;
+  store: OutboxStore;
+}>;
+
+const SYNC_TEST_DRIVERS = new WeakMap<SyncTransport, SyncTestDrivers>();
+
+/** Registers per-tab test drivers keyed by transport without widening public `SyncPluginOptions`. */
+export const registerSyncTestDrivers = (
+  transport: SyncTransport,
+  drivers: SyncTestDrivers
+): void => {
+  SYNC_TEST_DRIVERS.set(transport, drivers);
+};
 
 /** Connection lifecycle phase of a sync session. */
 export type SyncConnectionState =
@@ -806,15 +827,17 @@ export const sync = (options: SyncPluginOptions) => {
 
         const { actor } = resolveActor(editor, options.actor);
         resolvedActor = actor;
-        const { locks, store } = getSyncMemoryDrivers(
-          `${options.room}:${actor}`
-        );
+        const injected = SYNC_TEST_DRIVERS.get(options.transport);
+        const { locks, store } =
+          injected ?? getSyncMemoryDrivers(`${options.room}:${actor}`);
 
         const beginOpen = () => {
           openAttempt += 1;
 
           const attemptId = openAttempt;
-          const reopen = consumeReopenWriter(options.room, actor);
+          const reopen = injected
+            ? injected.reopen?.()
+            : consumeReopenWriter(options.room, actor);
 
           setOpening(true);
           setStatus(INITIAL_STATUS, false, Object.freeze([]));
@@ -829,6 +852,7 @@ export const sync = (options: SyncPluginOptions) => {
 
               return openSyncClient({
                 actor,
+                ...(injected?.clock ? { clock: injected.clock } : {}),
                 delegatedActors: options.delegatedActors,
                 editor,
                 ...(options.initial === undefined
@@ -864,6 +888,7 @@ export const sync = (options: SyncPluginOptions) => {
               }
 
               client = openedClient;
+              injected?.onClient?.(openedClient);
               setOpening(false);
 
               stopClientSub = openedClient.subscribe(syncSnapshots);
@@ -951,9 +976,12 @@ export const sync = (options: SyncPluginOptions) => {
           );
           stopPerPeerSubs.clear();
           if (client) {
-            rememberReopenWriter(options.room, actor, client.state().writer);
+            if (!injected) {
+              rememberReopenWriter(options.room, actor, client.state().writer);
+            }
             client.destroy();
             client = null;
+            injected?.onClient?.(null);
           }
           setStatus(INITIAL_STATUS, false, Object.freeze([]));
           if (cachedKept.length > 0) {

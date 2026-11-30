@@ -344,7 +344,6 @@ export const commitAuthoredActors = (
       }
       case 'claimed': {
         actors.add(write.claim.author);
-        mintedActors.add(write.claim.author);
         break;
       }
       case 'released': {
@@ -402,18 +401,15 @@ export const commitAuthoredActors = (
 
         if (record) {
           actors.add(record.member.author);
-          if (write.op === 'put') mintedActors.add(record.member.author);
         }
         break;
       }
       case 'reserve': {
         actors.add(write.base.author);
-        if (write.op === 'put') mintedActors.add(write.base.author);
         break;
       }
       case 'end': {
         actors.add(write.end.author);
-        if (write.op === 'put') mintedActors.add(write.end.author);
         break;
       }
       case 'landed':

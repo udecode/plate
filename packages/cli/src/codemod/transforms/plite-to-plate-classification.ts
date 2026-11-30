@@ -256,6 +256,8 @@ export const PLITE_ONLY_DIAGNOSTICS: Readonly<Record<string, string>> = {
     'SyncPlugin in platejs/sync is a runtime plugin value (not Plite SyncPlugin type); use typeof SyncPlugin from platejs/sync.',
   'plitejs/sync#sync':
     'sync() was replaced by SyncPlugin.create(...) from platejs/sync (actor is derived from editor userId).',
+  'plitejs/sync/react#remoteCursorDecoration':
+    'remoteCursorDecoration is Plite-only low-level decoration API; use useSyncRemoteCursorGeometry or the copied RemoteCursorOverlay component in Plate.',
 };
 
 /**

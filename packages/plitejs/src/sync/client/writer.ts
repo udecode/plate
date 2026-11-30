@@ -729,6 +729,12 @@ export const createWriter = ({
 
   let savedFrame = inFlight()?.frame ?? null;
   let handedFrame = savedFrame;
+  let heldOnLink: string | null = null;
+
+  const holdOnLink = (next: string | null) => {
+    heldOnLink = next;
+    link?.hold(next);
+  };
 
   if (fresh) save({ confirmed: record.confirmed, head: record.head });
 
@@ -738,8 +744,9 @@ export const createWriter = ({
     const sent = inFlight();
 
     if (!sent || sent.frame !== savedFrame) return;
+    if (heldOnLink === sent.frame) return;
     if (measureMessage(sent.frame, maxChangeBytes) !== null) {
-      link?.hold(sent.frame);
+      holdOnLink(sent.frame);
     } else {
       keep(sent, { kind: 'size' });
       changed();
@@ -752,6 +759,7 @@ export const createWriter = ({
     joined = false;
     handedOnConnection = false;
     savedLive.clear();
+    heldOnLink = null;
     link?.close();
     link = null;
     if (reason.kind === 'epoch' || reason.kind === 'ahead') {
@@ -1006,7 +1014,7 @@ export const createWriter = ({
     savedFrame = null;
     handedFrame = null;
     handedOnConnection = false;
-    link?.hold(null);
+    holdOnLink(null);
     save({
       ...(drop.length > 0 ? { drop } : {}),
       ...(put.length > 0 ? { put } : {}),
@@ -1283,7 +1291,7 @@ export const createWriter = ({
     showExactly();
     if (entry && !destroyed) rebuild?.(entry);
     stalled = false;
-    link?.hold(null);
+    holdOnLink(null);
   };
 
   const keep = (batch: InFlight | UnsentBatch, reason: KeptReason) => {
@@ -1337,7 +1345,7 @@ export const createWriter = ({
       showExactly();
     }
     stalled = false;
-    link?.hold(null);
+    holdOnLink(null);
   };
 
   const cross = (change: DocumentChange, version: number) => {
@@ -1436,7 +1444,23 @@ export const createWriter = ({
         (front.state !== 'saved' || jsonEqual(front.change, entry.change))
       ) {
         settle(front, change, entry.version);
-      } else cross(change, entry.version);
+      } else {
+        cross(change, entry.version);
+        // Drop any stale kept card whose (writer, seq) was admitted on a retry
+        // or before a transient refusal arrived, preventing duplicate recovery cards.
+        const admittedKept = record.batches
+          .filter((batch) => {
+            if (batch.state !== 'kept') return false;
+            const wire = wireOf(batch);
+
+            return wire.writer === entry.writer && wire.seq === entry.seq;
+          })
+          .map((batch) => batch.seq);
+
+        if (admittedKept.length > 0) {
+          save({ drop: admittedKept });
+        }
+      }
       onConfirmedEntry?.(entry, beforeDoc, record.confirmed.document);
     }
   };
@@ -1562,7 +1586,7 @@ export const createWriter = ({
     savedFrame = null;
     handedFrame = null;
     handedOnConnection = false;
-    link?.hold(null);
+    holdOnLink(null);
     save({
       head: nextHead,
       put: [
@@ -1917,7 +1941,9 @@ export const createWriter = ({
             save({ head: withProjectedHead(record.head, projected) });
           }
           if (event.access === 'read') {
-            link?.hold(null);
+            holdOnLink(null);
+          } else {
+            release();
           }
           break;
         }
@@ -2103,7 +2129,9 @@ export const createWriter = ({
             joined = true;
             target = event.version;
             if (event.access === 'read') {
-              link?.hold(null);
+              holdOnLink(null);
+            } else {
+              release();
             }
             save({
               confirmed: {
@@ -2130,7 +2158,9 @@ export const createWriter = ({
           joined = true;
           target = event.version;
           if (event.access === 'read') {
-            link?.hold(null);
+            holdOnLink(null);
+          } else {
+            release();
           }
           if (
             record.head.epoch === null ||
@@ -2252,6 +2282,7 @@ export const createWriter = ({
       return;
     }
     link = created;
+    heldOnLink = null;
     release();
   };
 
@@ -2273,6 +2304,7 @@ export const createWriter = ({
         stopComposing?.();
         savedLive.clear();
         handedOnConnection = false;
+        heldOnLink = null;
         link?.close();
         link = null;
       }
@@ -2429,6 +2461,7 @@ export const createWriter = ({
       savedFrame = null;
       handedFrame = null;
       handedOnConnection = false;
+      heldOnLink = null;
       link?.close();
       link = null;
       stopped = null;

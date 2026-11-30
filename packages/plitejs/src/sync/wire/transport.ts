@@ -578,8 +578,16 @@ export const socketTransport = (
               reconnectDelay = FIRST_RECONNECT;
               cancelStable();
             }
+            const heldBefore = frame;
+
             peer.receive(message);
-            if (message.type === 'welcome') sendFrame();
+            if (
+              message.type === 'welcome' &&
+              frame !== null &&
+              frame === heldBefore
+            ) {
+              sendFrame();
+            }
           },
         });
 

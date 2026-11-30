@@ -978,9 +978,7 @@ const startClient = (
         only === undefined ? undefined : delegatedWriters.get(only);
 
       if (only !== undefined && delegatedWriter !== undefined) {
-        const hasOtherActor = info.actors.some((name) => name !== only);
-
-        if (info.hasPlainEdit || hasOtherActor) {
+        if (info.hasPlainEdit) {
           throw new Error(
             'A single commit cannot mix human and delegated actor writes.'
           );
