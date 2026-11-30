@@ -78,8 +78,8 @@ import {
   range as editorRange,
   leaf as editorLeaf,
   next as editorNext,
+  setEditorMarks,
 } from '../../editable/runtime-editor-api';
-import { writeRuntimeMarks } from '../../editable/runtime-mutation-state';
 import { readRuntimeSelectionRange } from '../../editable/runtime-selection-state';
 import type { RuntimeSelectionChangeHandler } from '../../editable/selection-timers';
 import { isTypingInputType } from '../../editable/typed-text';
@@ -380,7 +380,7 @@ export function createAndroidInputManager({
 
       if (pendingMarks !== undefined) {
         EDITOR_TO_PENDING_INSERTION_MARKS.delete(editor);
-        writeRuntimeMarks(editor, pendingMarks);
+        setEditorMarks(editor, pendingMarks);
       }
 
       if (pendingMarks && insertPositionHint === false) {
@@ -541,7 +541,7 @@ export function createAndroidInputManager({
     EDITOR_TO_USER_MARKS.delete(editor);
     if (userMarks !== undefined && selectionTakesMarks) {
       editor.update(() => {
-        writeRuntimeMarks(editor, userMarks);
+        setEditorMarks(editor, userMarks);
       });
     }
   };

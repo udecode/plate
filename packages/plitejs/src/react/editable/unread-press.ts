@@ -90,6 +90,11 @@ export class UnreadPress {
     this.track(null);
   }
 
+  reset() {
+    this.held = false;
+    this.track(null);
+  }
+
   private track(seen: Seen | null) {
     this.seen = seen;
     if (seen) unreadPresses.add(this);

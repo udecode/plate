@@ -178,9 +178,15 @@ export type HiddenAnchorPress = Readonly<{
   receipt: number;
 }>;
 
+export type ClearedNodeSelectionState = Readonly<{
+  lastUserGesture: UserGestureStamp | null;
+  selectionChangeSeq: number;
+}>;
+
 export type EditableInputControllerState = {
   activeIntent: InputIntent | null;
   activeSelectionExport: ActiveSelectionExport | null;
+  clearedNodeSelectionState: ClearedNodeSelectionState | null;
   compositionReceipt: CompositionReceipt | null;
   readonly compositionSession: {
     modelCommitted: boolean;
@@ -365,6 +371,7 @@ export const createEditableInputControllerState = (
     {
       activeIntent: null,
       activeSelectionExport: null,
+      clearedNodeSelectionState: null,
       compositionReceipt: null,
       compositionSession: null,
       draggedBlock: false,

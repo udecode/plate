@@ -1604,6 +1604,10 @@ export class DOMRootRuntime<TRoot extends HTMLElement = HTMLElement> {
         this.unregisterRootOwner();
       },
       () => {
+        this.rootRef.current = null;
+        this.facts = null;
+      },
+      () => {
         this.domInputRuntime.reset();
       },
       () => {

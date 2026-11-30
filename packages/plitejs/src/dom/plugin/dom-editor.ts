@@ -147,6 +147,7 @@ import {
   listenEditorDOMScope,
   movedFocusElsewhere,
   notifyEditorDOMScopeListeners,
+  readEditableDOMSelectionPoints,
   resolveDOMReach,
   resolveDOMTargetView,
   resolveInnermostElementAtPoint,
@@ -3589,7 +3590,12 @@ export const createDOMEditorCapability = <
     const domPoint = DOMEditor.resolveRawDOMPoint(view, point);
 
     if (!root || !domPoint) return null;
-    const selection = root.ownerDocument.getSelection();
+    const rootNode = root.getRootNode();
+    const tree =
+      rootNode.nodeType === 9 || rootNode.nodeType === 11
+        ? (rootNode as Document | ShadowRoot)
+        : root.ownerDocument;
+    const selection = getSelection(tree);
     const modify = selection
       ? (
           selection as globalThis.Selection & {
@@ -3603,8 +3609,18 @@ export const createDOMEditorCapability = <
       : undefined;
 
     if (!selection || !modify) return null;
-    const saved =
-      selection.anchorNode && selection.focusNode
+    const savedShadowPoints =
+      tree.nodeType === 11
+        ? readEditableDOMSelectionPoints(root, selection)
+        : null;
+    const saved = savedShadowPoints
+      ? {
+          anchorNode: savedShadowPoints.anchor[0],
+          anchorOffset: savedShadowPoints.anchor[1],
+          focusNode: savedShadowPoints.focus[0],
+          focusOffset: savedShadowPoints.focus[1],
+        }
+      : selection.anchorNode && selection.focusNode
         ? {
             anchorNode: selection.anchorNode,
             anchorOffset: selection.anchorOffset,
@@ -3621,11 +3637,17 @@ export const createDOMEditorCapability = <
         options.unit,
       ]);
 
-      if (!selection.focusNode) return null;
-      const nextDOMPoint: DOMPoint = [
-        selection.focusNode,
-        selection.focusOffset,
-      ];
+      const movedShadowPoints =
+        tree.nodeType === 11
+          ? readEditableDOMSelectionPoints(root, selection)
+          : null;
+      const nextDOMPoint: DOMPoint | null = movedShadowPoints
+        ? movedShadowPoints.focus
+        : selection.focusNode
+          ? [selection.focusNode, selection.focusOffset]
+          : null;
+
+      if (!nextDOMPoint) return null;
 
       const rawNext = DOMEditorImpl.resolvePoint(view, nextDOMPoint, {
         exactMatch: false,

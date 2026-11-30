@@ -7,7 +7,7 @@ import {
   type EditableInputController,
   getDeferredSelectionWriteStatus,
 } from './input-state';
-import { writeTargetRuntime } from './runtime-mutation-state';
+import { setEditorTargetRuntime } from './runtime-editor-api';
 
 export const useRuntimeTargetBridge = ({
   domPhaseScheduler,
@@ -23,7 +23,7 @@ export const useRuntimeTargetBridge = ({
   syncDOMSelectionToEditor: () => void;
 }) => {
   useIsomorphicLayoutEffect(() => {
-    writeTargetRuntime(editor, {
+    setEditorTargetRuntime(editor, {
       resolveImplicitTarget(_editor, request) {
         return resolveEditableImplicitTarget({
           editor,
@@ -57,7 +57,7 @@ export const useRuntimeTargetBridge = ({
     });
 
     return () => {
-      writeTargetRuntime(editor, null);
+      setEditorTargetRuntime(editor, null);
     };
   }, [
     domPhaseScheduler,

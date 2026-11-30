@@ -1,7 +1,6 @@
 export {
   observeDataTransferInsertion,
   recordDataTransferOutcome,
-  type DataTransferInsertionListener,
 } from '../plugin/data-transfer-format';
 export {
   domCommands,
@@ -81,7 +80,6 @@ export {
 export {
   DOMIntegrityObserver,
   type DOMIntegrityDiagnostics,
-  type DOMIntegrityMutationEvidence,
   type DOMIntegrityMutationOwner,
   type DOMIntegrityObserverOptions,
   type DOMIntegrityRepairEvidence,
@@ -89,13 +87,10 @@ export {
 export {
   enableKernelTraceRetention,
   selectDOMInputDefaultActionPhase,
-  type DOMInputDefaultActionPhase,
-  type DOMInputDefaultActionPhaseInput,
 } from '../plugin/dom-input-runtime';
 export {
   canWriteEditableDOMSelection,
   clearEditableDOMSelection,
-  type ClearEditableDOMSelectionOptions,
   documentOf,
   DOMRootRuntime,
   type DOMRootRuntimeOptions,
@@ -111,17 +106,13 @@ export {
   isEventInsideRoot,
   isSelectionOwnedByEditable,
   observeRootBoundaryEvent,
-  type ObserveRootBoundaryEventOptions,
   readEditableDOMSelectionPoints,
   resolveDOMReach,
   resolveDOMTargetView,
-  type RootBoundaryEventInfo,
   writeEditableDOMSelection,
-  type WriteEditableDOMSelectionOptions,
 } from '../plugin/dom-root-runtime';
 export {
   ensureDOMStringDisplaySentinel,
-  formatDisplayedDOMStringData,
   formatDOMStringText,
   isCanonicalDOMTextHostDisplay,
   readDOMStringModelText,
@@ -130,7 +121,6 @@ export {
 export {
   isUsableScrollRect,
   scrollDOMRangeFocusIntoViewIfNeeded,
-  scrollRectIntoViewIfNeeded,
   toScrollRect,
 } from '../plugin/dom-scroll-into-view';
 export {
@@ -153,7 +143,6 @@ export {
 } from '../plugin/dom-sync-mutation-ownership';
 export {
   releaseDOMTextFlowRecordIndex,
-  releaseDOMTextFlowIndex,
   isDOMTextFlowSegmentSynchronized,
   resolveDOMTextFlowEntry,
   resolveDOMTextFlowInsertTarget,
@@ -164,14 +153,11 @@ export {
   resolveDOMTextFlowStringOffset,
   setDOMTextFlowRecordIndex,
   setDOMTextFlowRecordIndexes,
-  setDOMTextFlowIndex,
 } from '../plugin/dom-text-flow-index';
 export { auditDOMTextProofs } from '../plugin/dom-text-proofs';
 export type {
   DOMPhase,
-  DOMPhaseScheduleOptions,
   DOMPhaseScheduler,
-  DOMPhaseSchedulerDiagnostic,
   DOMPhaseSchedulerDiagnostics,
   DOMPhaseTiming,
 } from '../plugin/dom-phase-scheduler';
@@ -224,11 +210,9 @@ export {
   EDITOR_TO_WINDOW,
   ELEMENT_TO_NODE,
   IS_NODE_MAP_DIRTY,
-  MARK_PLACEHOLDER_SYMBOL,
   NODE_TO_ELEMENT,
   NODE_TO_INDEX,
   NODE_TO_KEY,
   NODE_TO_PARENT,
-  PLACEHOLDER_SYMBOL,
   resolveLastEditorWindow,
 } from '../utils/weak-maps';

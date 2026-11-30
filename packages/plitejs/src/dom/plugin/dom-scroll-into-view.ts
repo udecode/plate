@@ -952,16 +952,6 @@ export const scrollRectIntoView = ({
   }
 };
 
-export const scrollRectIntoViewIfNeeded = ({
-  rect,
-  startElement,
-}: {
-  rect: ScrollRect;
-  startElement: Element;
-}) => {
-  scrollRectIntoView({ rect, startElement });
-};
-
 export const scrollDOMRangeFocusIntoViewIfNeeded = (
   domRange: DOMRange,
   isBackward = false
@@ -985,7 +975,7 @@ export const scrollDOMRangeFocusIntoViewIfNeeded = (
 
   if (!isUsableScrollRect(targetRect)) return;
 
-  scrollRectIntoViewIfNeeded({
+  scrollRectIntoView({
     rect: toScrollRect(targetRect),
     startElement: leafEl,
   });

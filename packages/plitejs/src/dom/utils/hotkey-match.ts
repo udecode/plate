@@ -19,6 +19,7 @@ export {
   type KeyboardEventLike,
 };
 
+const MAX_MATCHER_CACHE_SIZE = 512;
 const MATCHER_CACHE = new Map<string, HotkeyMatcher>();
 
 const getCachedHotkeyMatcher = (
@@ -33,6 +34,13 @@ const getCachedHotkeyMatcher = (
 
   if (!matcher) {
     matcher = createCompiledHotkeyMatcher(hotkey, snapshot);
+    if (MATCHER_CACHE.size >= MAX_MATCHER_CACHE_SIZE) {
+      const oldestKey = MATCHER_CACHE.keys().next().value;
+
+      if (oldestKey !== undefined) {
+        MATCHER_CACHE.delete(oldestKey);
+      }
+    }
     MATCHER_CACHE.set(cacheKey, matcher);
   }
 

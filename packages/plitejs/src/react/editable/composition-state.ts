@@ -66,10 +66,10 @@ import {
   editorCommands,
   getNodeKey as editorGetNodeKey,
   getRestorableMarks,
+  setEditorMarks,
   toInternalRoot,
 } from './runtime-editor-api';
 import { readRuntimeText } from './runtime-live-state';
-import { writeRuntimeMarks } from './runtime-mutation-state';
 import {
   readRuntimeSelection,
   readRuntimeSelectionRange,
@@ -846,7 +846,7 @@ export const commitChromeCompositionEndFallback = ({
           editor,
           editor.read(() => getRestorableMarks(editor))
         );
-        writeRuntimeMarks(editor, placeholderMarks);
+        setEditorMarks(editor, placeholderMarks);
       }
 
       const landing = getUserTextLanding(editor, {
@@ -1258,7 +1258,7 @@ export const applyEditableCompositionStart = ({
       !continuesCaretText(marks as Text)
     ) {
       EDITOR_TO_PENDING_INSERTION_MARKS.set(editor, marks);
-      writeRuntimeMarks(editor, marks);
+      setEditorMarks(editor, marks);
     }
   }
 };

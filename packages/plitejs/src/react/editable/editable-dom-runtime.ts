@@ -837,7 +837,11 @@ export class EditableDOMRuntime {
           () => {
             this.disconnectVerticalGoalOwner();
           },
-          () => this.unreadPress.markRead(),
+          () => this.unreadPress.reset(),
+          () => endSelectionImport(this.inputController),
+          () => {
+            this.inputController.state.clearedNodeSelectionState = null;
+          },
           () => this.pressFence.cancel(),
         ]);
       },
@@ -2385,6 +2389,8 @@ export class EditableDOMRuntime {
       ownerWindow?.removeEventListener('pointercancel', cancelPress, true);
       ownerWindow?.removeEventListener('mouseup', releasePress, true);
       ownerWindow?.removeEventListener('blur', cancelPress);
+      this.unreadPress.reset();
+      endSelectionImport(this.inputController);
       this.pressFence.cancel();
       this.nonMousePressHeld = false;
       this.nonMousePressStartSelection = null;
@@ -2441,6 +2447,9 @@ export class EditableDOMRuntime {
         this.cancelUserInputFrame();
         this.externalMouseGesture = false;
         this.cancelPressTask?.();
+        this.unreadPress.reset();
+        endSelectionImport(this.inputController);
+        this.inputController.state.clearedNodeSelectionState = null;
         this.pendingDeferredCompositionWrites.clear();
         this.compositionLease.release({ flushDeferred: false });
       },

@@ -41,7 +41,7 @@ import {
   type EditableDOMRuntime,
   getMountedEditableDOMRuntime,
 } from './editable-dom-runtime';
-import type { EditableInputController, UserGestureStamp } from './input-state';
+import type { EditableInputController } from './input-state';
 import {
   endEditableSelectionUpdate,
   exportEditableDOMSelection,
@@ -216,14 +216,6 @@ const preserveScrollAround = (startElement: HTMLElement, write: () => void) => {
     window.scrollTo(scrollingElement.scrollLeft, scrollingElement.scrollTop);
   }
 };
-
-const CLEARED_NODE_SELECTION_STATE = new WeakMap<
-  HTMLElement,
-  Readonly<{
-    lastUserGesture: UserGestureStamp | null;
-    selectionChangeSeq: number;
-  }>
->();
 
 export const syncEditableDOMSelectionToEditor = ({
   editor,
@@ -411,7 +403,7 @@ export const syncEditableDOMSelectionToEditor = ({
     }
 
     if (isReconcile || viewSelection || !SelectionApi.isNode(selection)) {
-      CLEARED_NODE_SELECTION_STATE.delete(editorElement);
+      runtime.inputController.state.clearedNodeSelectionState = null;
     }
 
     const preserveScroll =
@@ -464,9 +456,11 @@ export const syncEditableDOMSelectionToEditor = ({
           !viewSelection && SelectionApi.isNode(selection);
 
         if (isPureNodeSelection) {
-          const { lastUserGesture, selectionChangeSeq } =
-            runtime.inputController.state;
-          const previousClear = CLEARED_NODE_SELECTION_STATE.get(editorElement);
+          const {
+            clearedNodeSelectionState: previousClear,
+            lastUserGesture,
+            selectionChangeSeq,
+          } = runtime.inputController.state;
 
           if (
             previousClear &&
@@ -477,10 +471,10 @@ export const syncEditableDOMSelectionToEditor = ({
             return true;
           }
 
-          CLEARED_NODE_SELECTION_STATE.set(editorElement, {
+          runtime.inputController.state.clearedNodeSelectionState = {
             lastUserGesture,
             selectionChangeSeq,
-          });
+          };
         }
 
         const label = viewSelection

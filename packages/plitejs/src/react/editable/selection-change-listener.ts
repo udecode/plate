@@ -2,7 +2,9 @@ import { getSelection } from '../../dom';
 import {
   findDOMRootRuntime,
   isSelectionOwnedByEditable,
+  readEditableDOMSelectionPoints,
 } from '../../dom/internal';
+import { isDOMHTMLElement } from '../../dom/utils/dom';
 import type { EditableInputController } from './input-controller';
 import { markPendingDOMSelectionImport } from './input-state';
 import type { AnyEditor } from './runtime-editor-api';
@@ -20,15 +22,13 @@ const DOCUMENT_TO_SELECTION_TRANSPORT = new WeakMap<
 const createSelectionTransport = (document: Document) => {
   const registrations = new Map<HTMLElement, SelectionChangeRegistration>();
   const shadows = new Map<Element, { count: number; root: ShadowRoot }>();
-  const HTMLElementConstructor = document.defaultView?.HTMLElement;
   let previousOwners = new Set<HTMLElement>();
   let singleRegistration: SelectionChangeRegistration | undefined;
 
   const handleNativeSelectionChange = ({ target }: Event) => {
     // Chrome can emit selectionchange for newly appended form fields.
     if (
-      HTMLElementConstructor &&
-      target instanceof HTMLElementConstructor &&
+      isDOMHTMLElement(target) &&
       (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')
     ) {
       return;
@@ -70,6 +70,31 @@ const createSelectionTransport = (document: Document) => {
     };
 
     resolveTree(document);
+    if (shadows.size > 0) {
+      shadows.forEach(({ root: shadow }) => {
+        resolveTree(shadow);
+      });
+      registrations.forEach((registration) => {
+        if (nextOwners.has(registration.root)) return;
+
+        const rootNode = registration.root.getRootNode();
+
+        if (rootNode.nodeType !== 11) return;
+
+        const selection = getSelection(rootNode as ShadowRoot);
+        const points = readEditableDOMSelectionPoints(
+          registration.root,
+          selection
+        );
+
+        if (points) {
+          resolveNode(points.anchor[0]);
+          if (points.focus[0] !== points.anchor[0]) {
+            resolveNode(points.focus[0]);
+          }
+        }
+      });
+    }
     const owners = previousOwners;
 
     previousOwners = nextOwners;

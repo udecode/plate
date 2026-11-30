@@ -93,15 +93,6 @@ export const EDITOR_TO_USER_MARKS = new WeakMap<
   Partial<Text> | null
 >();
 
-/**
- * Symbols.
- */
-
-export const PLACEHOLDER_SYMBOL = Symbol('placeholder') as unknown as string;
-export const MARK_PLACEHOLDER_SYMBOL = Symbol(
-  'mark-placeholder'
-) as unknown as string;
-
 export const resolveLastEditorWindow = (
   editor: AnyPluginEditor
 ): Window | null => EDITOR_TO_WINDOW.get(editor) ?? null;

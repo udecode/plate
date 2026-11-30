@@ -24,7 +24,10 @@ import {
   setEditorDOMRootElement,
   supportsDOMBeforeInput,
 } from '../../dom/internal';
-import { getEventTargetInRoot } from '../../dom/plugin/dom-root-runtime';
+import {
+  getEventTargetInRoot,
+  readEditableDOMSelectionPoints,
+} from '../../dom/plugin/dom-root-runtime';
 import { containsShadowAware, isDOMHTMLElement } from '../../dom/utils/dom';
 import { clearDragSession } from '../../dom/utils/drag-session';
 import { publishDropIndicator } from '../../dom/utils/drop-indicator';
@@ -415,10 +418,19 @@ const getReadOnlyDOMStringLengths = ({
     return lengths;
   }
 
-  const selection = rootElement.ownerDocument.getSelection();
-  const selectionElement = isDOMElement(selection?.anchorNode)
-    ? selection.anchorNode
-    : selection?.anchorNode?.parentElement;
+  const rootNode = rootElement.getRootNode();
+  const selection = getSelection(
+    rootNode.nodeType === 9 || rootNode.nodeType === 11
+      ? (rootNode as Document | ShadowRoot)
+      : rootElement.ownerDocument
+  );
+  const anchorNode =
+    readEditableDOMSelectionPoints(rootElement, selection)?.anchor[0] ??
+    selection?.anchorNode ??
+    null;
+  const selectionElement = isDOMElement(anchorNode)
+    ? anchorNode
+    : anchorNode?.parentElement;
   const selectedString = selectionElement?.closest(
     '[data-editor-string="true"]'
   );

@@ -308,26 +308,6 @@ export const releaseDOMTextFlowRecordIndex = (
   if (index.records.size === 0) TEXT_HOST_TO_FLOW_INDEX.delete(host);
 };
 
-export const setDOMTextFlowIndex = (
-  host: HTMLElement,
-  segments: readonly DOMTextFlowSegment[]
-) => {
-  setDOMTextFlowRecordIndex(host, {
-    nodeKey: DEFAULT_RECORD_KEY,
-    path: [],
-    segments,
-  });
-};
-
-export const releaseDOMTextFlowIndex = (host: HTMLElement) => {
-  const index = TEXT_HOST_TO_FLOW_INDEX.get(host);
-
-  index?.records.forEach(releaseRecordBindings);
-  index?.records.clear();
-  index?.dirtySegments.clear();
-  TEXT_HOST_TO_FLOW_INDEX.delete(host);
-};
-
 export const resolveDOMTextFlowPoint = (
   host: HTMLElement,
   offset: number,
