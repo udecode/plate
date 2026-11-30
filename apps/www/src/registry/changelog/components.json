@@ -579,7 +579,28 @@
       "2026-08-16-direct-react-component-families",
       "2026-07-23-rich-media-caption-children"
     ],
+    "mention": [
+      "2026-11-30-mention-trailing-space-and-span",
+      "2026-11-28-inline-combobox-trigger-props",
+      "2026-11-17-cn-package",
+      "2026-11-13-rank-menu-matches",
+      "2026-10-19-slash-local-plugin",
+      "2026-10-14-block-void-selection",
+      "2026-10-01-ordinary-text-combobox",
+      "2026-09-08-inline-combobox-input",
+      "2026-08-18-complete-v54-ast-contracts",
+      "2026-08-17-colocate-editor-component-families",
+      "2026-08-17-flat-editor-registry"
+    ],
+    "mention-static": [
+      "2026-11-30-mention-trailing-space-and-span",
+      "2026-11-17-cn-package",
+      "2026-10-08-registry-install-dependencies",
+      "2026-08-18-complete-v54-ast-contracts",
+      "2026-08-17-flat-editor-registry"
+    ],
     "prompt-editor": [
+      "2026-11-30-mention-trailing-space-and-span",
       "2026-11-30-prompt-editor-codec-and-ergonomics",
       "2026-11-29-prompt-editor-placeholder-min-height",
       "2026-11-28-inline-combobox-trigger-props",
@@ -1548,18 +1569,6 @@
       "2026-08-13-fix-registry-install-dependencies",
       "2026-03-28-render-url-videos-media-node"
     ],
-    "mention": [
-      "2026-11-28-inline-combobox-trigger-props",
-      "2026-11-17-cn-package",
-      "2026-11-13-rank-menu-matches",
-      "2026-10-19-slash-local-plugin",
-      "2026-10-14-block-void-selection",
-      "2026-10-01-ordinary-text-combobox",
-      "2026-09-08-inline-combobox-input",
-      "2026-08-18-complete-v54-ast-contracts",
-      "2026-08-17-colocate-editor-component-families",
-      "2026-08-17-flat-editor-registry"
-    ],
     "link-static": [
       "2026-11-28-link-toolbar-redesign",
       "2026-10-08-registry-install-dependencies",
@@ -1894,12 +1903,6 @@
       "2026-10-18-layout-style-values",
       "2026-10-14-block-void-selection",
       "2026-10-13-media-caption-preview",
-      "2026-08-17-flat-editor-registry"
-    ],
-    "mention-static": [
-      "2026-11-17-cn-package",
-      "2026-10-08-registry-install-dependencies",
-      "2026-08-18-complete-v54-ast-contracts",
       "2026-08-17-flat-editor-registry"
     ],
     "paragraph-static": [

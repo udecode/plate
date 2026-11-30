@@ -756,7 +756,19 @@ const createEncodeContext = (
     encodeLine: (children) =>
       encodeMarkdownLine(convertNodesSerialize(children, options), report),
     encodePhrasing: (children) => {
-      const encoded = convertNodesSerialize(children, options);
+      const fallbackNode =
+        ElementApi.isElement(node) &&
+        options.state.schema.isMarkableVoid(node) &&
+        node.children.length === 1
+          ? node.children[0]
+          : node;
+      const encoded = convertNodesSerialize(children, {
+        ...options,
+        modelLocation: (target) =>
+          options.modelLocation(target) ??
+          options.modelLocation(fallbackNode) ??
+          options.modelLocation(node),
+      });
 
       if (!encoded.every(isMdPhrasingContent)) {
         throw new Error(

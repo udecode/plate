@@ -1833,10 +1833,10 @@
       ]
     ]
   },
-  "fingerprint": "fnv1a64:dfde9c5baba23b16",
+  "fingerprint": "fnv1a64:6d49385a91922530",
   "formatVersion": 2,
   "identity": {
-    "fingerprint": "fnv1a64:dfde9c5baba23b16",
+    "fingerprint": "fnv1a64:6d49385a91922530",
     "kind": "derived"
   },
   "primaryRoot": {
@@ -2245,7 +2245,8 @@
         "descriptor": {
           "kind": "string",
           "omitDefault": false,
-          "required": false
+          "required": false,
+          "validationVersion": 1
         },
         "exclusiveGroupIds": [],
         "id": "element:label@1a006ba1885943ec",

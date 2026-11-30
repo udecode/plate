@@ -84,7 +84,7 @@ const toValue = (message: string, mentionType: string) =>
 
         children.push({
           children: [{ text: '' }],
-          label: part.label,
+          ...(part.label.trim().length > 0 ? { label: part.label } : {}),
           ref: part.ref,
           type: mentionType,
         });
@@ -231,10 +231,13 @@ function PromptEditorOptions() {
           key={item.ref}
           className="h-auto flex-col items-start gap-0 py-1"
           onSelect={(tx) => {
-            tx.plugin(MentionPlugin).insert({
-              label: item.label,
-              ref: item.ref,
-            });
+            tx.plugin(MentionPlugin).insert(
+              {
+                label: item.label,
+                ref: item.ref,
+              },
+              { trailingSpace: true }
+            );
           }}
         >
           <span className="max-w-full truncate">{item.label}</span>
@@ -309,9 +312,6 @@ export function PromptEditor({
       plugins: [
         MentionPlugin.configure({
           component: MentionElement,
-          initialState: {
-            insertSpaceAfterMention: true,
-          },
           slots: { afterEditable: PromptEditorCombobox },
         }),
         PromptEditorPlugin,

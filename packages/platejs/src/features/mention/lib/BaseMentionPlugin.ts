@@ -2,11 +2,14 @@ import {
   definePlugin,
   type DefinitionOf,
   type ElementOf,
+  locateAt,
   type NodeInsertOptions,
+  PathApi,
   PLUGINS,
   property,
+  type Text,
+  TextApi,
   txLocate,
-  locateAt,
 } from '../../../core';
 import {
   getCaretInline,
@@ -15,36 +18,41 @@ import {
 
 const MENTION_URL_PREFIX = 'mention:';
 
-const isNonBlankRef = (value: unknown): value is string =>
+const isNonBlankString = (value: unknown): value is string =>
   typeof value === 'string' && value.trim().length > 0;
 
-export type TMentionItemBase<TRef = string> = {
-  label: string;
-  ref: TRef;
+/** Options for inserting a mention node through `BaseMentionPlugin`. */
+export type MentionInsertOptions = NodeInsertOptions & {
+  /**
+   * Insert a trailing space when inserting at the current selection at the end
+   * of a block.
+   */
+  trailingSpace?: boolean;
 };
 
-export type MentionPluginState = {
-  insertSpaceAfterMention: boolean;
-};
+const getLeafMarkEntries = (leaf: Text) =>
+  Object.entries(leaf).filter(
+    ([key, value]) => key !== 'text' && value !== undefined
+  );
 
-/** Enables support for autocompleting @mentions. */
+/** Enables support for inline markable void @mentions. */
 export const BaseMentionPlugin = definePlugin(PLUGINS.mention, {
   schema: {
     element: {
       properties: {
-        label: property.string(),
+        label: property.string({
+          validate: isNonBlankString,
+          validationVersion: 1,
+        }),
         ref: property.string({
           required: true,
-          validate: isNonBlankRef,
+          validate: isNonBlankString,
           validationVersion: 1,
         }),
       },
       void: 'markable-inline',
     },
   },
-  initialState: (): MentionPluginState => ({
-    insertSpaceAfterMention: false,
-  }),
   formats: ({ defineFormats, schema: { type } }) =>
     defineFormats({
       docx: {
@@ -60,7 +68,7 @@ export const BaseMentionPlugin = definePlugin(PLUGINS.mention, {
         decode: ({ element, preserve }) => {
           const ref = element.getAttribute('data-editor-html-mention-ref');
 
-          if (!isNonBlankRef(ref)) return undefined;
+          if (!isNonBlankString(ref)) return undefined;
 
           const label = element.getAttribute('data-editor-html-mention-label');
 
@@ -72,7 +80,7 @@ export const BaseMentionPlugin = definePlugin(PLUGINS.mention, {
 
           return {
             children: [{ text: '' }],
-            ...(label === null ? {} : { label }),
+            ...(isNonBlankString(label) ? { label } : {}),
             ref,
           };
         },
@@ -99,7 +107,7 @@ export const BaseMentionPlugin = definePlugin(PLUGINS.mention, {
         // `[label](mention:ref)` links; any other link falls through to Link.
         node: 'link',
         priority: 10,
-        decode: ({ node }) => {
+        decode: ({ decode, marks, node, report }) => {
           if (!node.url.startsWith(MENTION_URL_PREFIX)) return undefined;
           let ref: string;
 
@@ -108,80 +116,150 @@ export const BaseMentionPlugin = definePlugin(PLUGINS.mention, {
           } catch {
             return undefined;
           }
-          if (!isNonBlankRef(ref)) return undefined;
-          const [first] = node.children;
-          const label =
-            node.children.length === 1 && first?.type === 'text'
-              ? first.value
-              : undefined;
+          if (!isNonBlankString(ref)) return undefined;
+
+          if (node.children.length === 0) {
+            return {
+              children: [{ ...marks, text: '' }],
+              ref,
+              type,
+            };
+          }
+
+          const decoded = decode(node.children, marks);
+          const leaves: Text[] = [];
+          let hasNonText = false;
+
+          for (const child of decoded) {
+            if (TextApi.isText(child)) {
+              leaves.push(child);
+            } else {
+              hasNonText = true;
+            }
+          }
+
+          if (hasNonText) {
+            report({
+              action: 'dropped',
+              kind: 'element',
+              message:
+                'Markdown mention link cannot contain non-text inline elements.',
+              nodeType: 'link',
+            });
+          }
+
+          const rawLabel = leaves.map((leaf) => leaf.text).join('');
+          const nonEmptyLeaves = leaves.filter((leaf) => leaf.text.length > 0);
+          let resolvedMarks: Record<string, unknown>;
+
+          if (nonEmptyLeaves.length === 0) {
+            resolvedMarks = { ...marks };
+          } else {
+            const firstEntries = getLeafMarkEntries(nonEmptyLeaves[0]);
+            const shared: Record<string, unknown> = {};
+
+            for (const [key, value] of firstEntries) {
+              if (
+                nonEmptyLeaves.every(
+                  (leaf) =>
+                    Object.hasOwn(leaf, key) && Object.is(leaf[key], value)
+                )
+              ) {
+                shared[key] = value;
+              }
+            }
+
+            const hasPartialMarks = nonEmptyLeaves.some((leaf) =>
+              getLeafMarkEntries(leaf).some(
+                ([key, value]) =>
+                  !Object.hasOwn(shared, key) || !Object.is(shared[key], value)
+              )
+            );
+
+            if (hasPartialMarks) {
+              report({
+                action: 'dropped',
+                kind: 'property',
+                message:
+                  'Markdown mention link cannot preserve partial formatting across its label.',
+                nodeType: 'link',
+              });
+            }
+
+            resolvedMarks = shared;
+          }
 
           return {
-            ...(label && label !== ref ? { label } : {}),
-            children: [{ text: '' }],
+            ...(isNonBlankString(rawLabel) && rawLabel !== ref
+              ? { label: rawLabel }
+              : {}),
+            children: [{ ...resolvedMarks, text: '' }],
             ref,
             type,
           };
         },
-        encode: ({ node, preserve }) => {
+        encode: ({ encodePhrasing, node, preserve }) => {
           // Without a distinct label, the reference is the label.
           preserve('label', 'ref');
           const encodedId = encodeURIComponent(node.ref)
             .replace(/\(/g, '%28')
             .replace(/\)/g, '%29');
+          const [leaf] = node.children;
+          const text = node.label ?? node.ref;
 
           return {
-            children: [{ type: 'text', value: node.label ?? node.ref }],
+            children: encodePhrasing([{ ...leaf, text }]),
             type: 'link',
             url: `${MENTION_URL_PREFIX}${encodedId}`,
           };
         },
       },
     }),
-  update: ({ store, tx, schema: { type } }) => ({
+  update: ({ tx, schema: { type } }) => ({
     insert: txLocate(
       locateAt(1),
       (
         { label, ref }: { ref: string; label?: string },
-        options: NodeInsertOptions = {}
+        options: MentionInsertOptions = {}
       ) => {
-        if (!isNonBlankRef(ref)) {
+        if (!isNonBlankString(ref)) {
           throw new TypeError('Mention ref must be a non-empty string.');
         }
 
-        const selection =
-          options.at === undefined && tx.selection.nodes().length === 0
-            ? tx.selection()
-            : undefined;
-        const blockPath = selection
-          ? tx.nodes.block({ at: selection.focus })?.[1]
-          : undefined;
-        const insertSpaceAfter =
-          store.get().insertSpaceAfterMention &&
-          blockPath &&
-          selection &&
-          tx.points.isEnd(selection.anchor, blockPath);
+        const { trailingSpace, ...insertOptions } = options;
         const mention = {
           children: [{ text: '' }],
-          ...(label === undefined ? {} : { label }),
+          ...(isNonBlankString(label) ? { label } : {}),
           ref,
           type,
         };
 
-        tx.nodes.insert(
-          insertSpaceAfter ? [mention, { text: ' ' }] : mention,
-          options
-        );
+        tx.nodes.insert(mention, insertOptions);
 
-        if (options.at !== undefined || options.select) return;
+        if (
+          insertOptions.at !== undefined ||
+          insertOptions.select !== undefined
+        ) {
+          return;
+        }
 
-        if (insertSpaceAfter && blockPath) {
-          const at = tx.points.end(blockPath);
+        const inline = getCaretInline(tx, type);
 
-          if (at) tx.selection.set(at);
-        } else {
-          const inline = getCaretInline(tx, type);
+        if (!inline) return;
 
-          if (inline) selectAfterInline(tx, inline);
+        const blockPath = tx.nodes.block({ at: inline })?.[1];
+        const after = tx.points.after(inline);
+        const isAtBlockEnd =
+          Boolean(trailingSpace) &&
+          blockPath !== undefined &&
+          (!after ||
+            !PathApi.isDescendant(after.path, blockPath) ||
+            tx.points.isEnd(after, blockPath));
+
+        selectAfterInline(tx, inline);
+
+        if (isAtBlockEnd) {
+          tx.text.insert(' ');
         }
       }
     ),

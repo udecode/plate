@@ -12,7 +12,7 @@ docs:
     title: Prompt Editor
 ---
 
-Typing `@` opens a popup that filters on the text typed after it. Selecting an item replaces that text with a markable void `mention` node. The package owns mention insertion, selection movement and Markdown mention serialization. The registry owns the `@` trigger policy, the demo item list and the popup UI.
+Typing `@` opens a popup that filters on the text typed after it. Selecting an item replaces that text with a markable void `mention` node. The package owns mention insertion, selection movement, and HTML, Markdown, DOCX, and plain-text serialization. The registry owns the `@` trigger policy, the demo item list, and the popup UI.
 
 <ComponentPreview name="mention-demo" />
 
@@ -20,12 +20,12 @@ Typing `@` opens a popup that filters on the text typed after it. Selecting an i
 
 ## Features
 
-- Inline void `mention` nodes with required `ref` and optional `label`.
+- Inline void `mention` nodes with a required non-blank `ref` and an optional non-blank `label`.
 - A popup over the text typed after `@`, through [Combobox](/docs/combobox).
 - Configurable trigger strings, previous-character rules, and trigger queries on `InlineCombobox`.
-- Markable void rendering so bold, italic, and underline can style a mention.
-- Optional trailing space after selected mention items.
-- Markdown format through `[display text](mention:ref)` links.
+- Markable void rendering and export so bold, italic, underline, strikethrough, and other marks style a mention and survive HTML, Markdown, and DOCX conversion.
+- Optional trailing space on `insert()` via `trailingSpace: true` when landing at the end of a block.
+- Portable HTML (`data-editor-html-mention*`), Markdown (`[label](mention:ref)`), DOCX (`@label`), and plain-text (`@label`) formats.
 
 </PackageInfo>
 
@@ -67,8 +67,8 @@ export const editor = createEditor({
 
 | Layer | Owner | What It Does |
 |-------|-------|--------------|
-| `platejs` | Package | Exports `BaseMentionPlugin` and the scoped mention update. |
-| `platejs/react` | Package | Exports `MentionPlugin`. |
+| `platejs/mention` | Package | Exports `BaseMentionPlugin`, `MentionInsertOptions`, `MentionDefinition`, `MentionElement`, and the scoped mention update. |
+| `platejs/mention/react` | Package | Exports `MentionPlugin`. |
 | `platejs/combobox/react` | Package | Exports `useCombobox`, which opens the popup on a typed trigger. |
 | `mention` | Registry | Adds `MentionPlugin` with the mention node and popup. |
 | `mention-static` | Registry | Adds `BaseMentionPlugin.configure({ component: MentionElementStatic })`. |
@@ -111,15 +111,18 @@ export const editor = createEditor({
 
 ### Select an item
 
-Call the mention update from the item's `onSelect`. The popup first removes the typed `@` and query in the same transaction. The update inserts the mention, moves the cursor after it, and inserts a trailing space only when `insertSpaceAfterMention` is enabled and the mention lands at the end of the block.
+Call the mention update from the item's `onSelect`. The popup removes the typed `@` and query in the same transaction. Pass `{ trailingSpace: true }` to insert a trailing space when the mention lands at the end of a block; otherwise `insert()` places the cursor right after the mention.
 
 ```tsx
 <InlineComboboxItem
   onSelect={(tx) => {
-    tx.plugin(MentionPlugin).insert({
-      label: item.label,
-      ref: item.ref,
-    });
+    tx.plugin(MentionPlugin).insert(
+      {
+        label: item.label,
+        ref: item.ref,
+      },
+      { trailingSpace: true }
+    );
   }}
 >
   {item.label}
@@ -154,12 +157,13 @@ const value = [
 | Field | Type | Notes |
 |-------|------|-------|
 | `type` | `'mention'` | Inline void mention node. |
-| `ref` | `string` | Required persisted association with the mentioned entity. |
-| `label` | `string` | Optional visible text; rendering falls back to `ref`. |
+| `ref` | `string` | Required non-blank persisted association with the mentioned entity. |
+| `label` | `string` | Optional non-blank visible text; rendering and exports fall back to `ref`. |
 | `children` | `[{ text: '' }]` | Empty child required for Plate inline void nodes. |
 
 The mention element declares `schema.element.void: 'markable-inline'`, so marks
-on its empty child can style the rendered mention.
+on its empty child style the rendered mention and carry through HTML, Markdown,
+and DOCX exports.
 
 ## Trigger
 
@@ -173,22 +177,28 @@ The popup opens when the user types `@` and the [combobox rules](/docs/combobox#
 
 Until an item is selected, `@` and the query are ordinary text in the document. Escape closes the popup and keeps that text.
 
-## Markdown
+## Formats
 
-`platejs/markdown` writes a mention as a link. The URL is `mention:` followed by the URL-encoded `ref`, and the link text is `label ?? ref`.
+### Markdown
 
-```md
-Hello [Jane Smith](mention:user_123).
-```
+`platejs/markdown` writes a mention as a link with URL `mention:` followed by the URL-encoded `ref` and link text `label ?? ref` (for example `Hello [Jane Smith](mention:user_123).` or `[**Jane Smith**](mention:user_123)` when formatted). Parsing reads `mention:` links back into mention nodes, keeping outer and uniform inner marks while leaving ordinary links such as `[@docs](/docs/mention)` and bare `@alice` text untouched.
 
-Parsing reads `mention:` links back into mention nodes. Other links such as `[@docs](/docs/mention)` stay links, and bare `@alice` text stays text.
+### HTML
+
+Serializes as `<span data-editor-html-mention data-editor-html-mention-label="..." data-editor-html-mention-ref="...">@label</span>`, wrapped by any mark tags on the mention's child leaf, and parses back with marks intact.
+
+### DOCX and plain text
+
+Exports with a fixed `@` prefix (`@${label ?? ref}`). DOCX export carries installed run marks onto the mention run. Define a separate domain plugin if another inline entity needs a different export prefix.
 
 ## API Reference
 
 | API | Package | Use |
 |-----|---------|-----|
-| `BaseMentionPlugin` | `platejs` | Headless inline markable void mention plugin with insertion and codec rules. |
-| `MentionPlugin` | `platejs/react` | React mention plugin. |
-| `editor.plugin(MentionPlugin).update.insert({ ref, label? })` | `BaseMentionPlugin` update | Inserts the mention node at the current selection. |
+| `BaseMentionPlugin` | `platejs/mention` | Stateless headless inline markable void mention plugin with insertion and format mappings. |
+| `MentionInsertOptions` | `platejs/mention` | Extends `NodeInsertOptions` with `trailingSpace?: boolean`. |
+| `MentionDefinition`, `MentionElement` | `platejs/mention` | Derived definition and element types for `BaseMentionPlugin`. |
+| `MentionPlugin` | `platejs/mention/react` | React mention plugin. |
+| `editor.plugin(MentionPlugin).update.insert({ ref, label? }, options?)` | `BaseMentionPlugin` update | Inserts the mention node at the current selection (or `options.at`), optionally adding a trailing space at block end when `options.trailingSpace` is `true`. |
 | `useCombobox` | `platejs/combobox/react` | Opens the popup on a typed `@` and completes the query. |
 | `inline-combobox` | Copied registry UI | Handles the listbox and keyboard navigation for the mention popup, and exports the `rankOptions` that orders its items. |

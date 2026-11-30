@@ -10,6 +10,7 @@ import {
   type Point,
   RangeApi,
   type Text,
+  TextApi,
 } from '../../../core';
 import {
   type CompiledEditorSchema,
@@ -1345,27 +1346,11 @@ const compileStorySync = (
   const readBlockDecorations = (root: string, node: Element, path: Path) =>
     storyRuntime.decorations(root, node, path);
 
-  const compileTextLeaf = (
+  const resolveTextLeafMarks = (
     textNode: Text,
     root: string,
-    path: Path,
-    occurrence: number,
-    decorations: readonly DecorationSlice[],
-    rootsUsed: Set<string>
-  ): PendingInline[] => {
-    rootsUsed.add(root);
-    const pathKey = path.join(',');
-    orderCounter += 1;
-    const order = orderCounter;
-    const provenance: TextProvenance = {
-      length: textNode.text.length,
-      occurrence,
-      order,
-      path,
-      pathKey,
-      root,
-    };
-
+    path: Path
+  ): DocxRunMarks | undefined => {
     const marks: Record<string, unknown> = {};
 
     for (const [key, value] of Object.entries(textNode)) {
@@ -1420,8 +1405,31 @@ const compileStorySync = (
       }
     }
 
-    const resolvedMarks: DocxRunMarks | undefined =
-      Object.keys(marks).length > 0 ? marks : undefined;
+    return Object.keys(marks).length > 0 ? marks : undefined;
+  };
+
+  const compileTextLeaf = (
+    textNode: Text,
+    root: string,
+    path: Path,
+    occurrence: number,
+    decorations: readonly DecorationSlice[],
+    rootsUsed: Set<string>
+  ): PendingInline[] => {
+    rootsUsed.add(root);
+    const pathKey = path.join(',');
+    orderCounter += 1;
+    const order = orderCounter;
+    const provenance: TextProvenance = {
+      length: textNode.text.length,
+      occurrence,
+      order,
+      path,
+      pathKey,
+      root,
+    };
+
+    const resolvedMarks = resolveTextLeafMarks(textNode, root, path);
     const reviewRun = review?.runsByTarget.get(
       reviewTargetKey(root, 'text', path)
     );
@@ -2256,7 +2264,13 @@ const compileStorySync = (
         return voidAnchors;
       }
       const list = Array.isArray(rawResult) ? rawResult : [rawResult];
-      const lowered = lowerInlines(list as DocxInline[], rootsUsed);
+      const voidMarks =
+        readSchema.isMarkableVoid(element) &&
+        element.children.length === 1 &&
+        TextApi.isText(element.children[0])
+          ? resolveTextLeafMarks(element.children[0], root, [...path, 0])
+          : undefined;
+      const lowered = lowerInlines(list as DocxInline[], rootsUsed, voidMarks);
       const combined = [...voidAnchors, ...lowered];
 
       return reviewRun

@@ -8,7 +8,6 @@ import {
   type EditorElementProps,
   EditorElement,
   useEditorFocused,
-  useEditorReadOnly,
   useElementSelected,
 } from 'platejs/react';
 import * as React from 'react';
@@ -35,20 +34,24 @@ export function MentionElement(
   const selected = useElementSelected({ mode: 'text' });
   const focused = useEditorFocused();
   const mounted = useMounted();
-  const readOnly = useEditorReadOnly();
   const label = element.label ?? element.ref;
+  const leaf = element.children[0];
+  const hasUnderline = leaf.underline === true;
+  const hasStrikethrough = leaf.strikethrough === true;
 
   return (
     <EditorElement
       {...props}
+      as="span"
       className={cn(
         'inline-block rounded-md bg-muted px-1.5 py-0.5 align-baseline font-medium text-sm',
         inlineSuggestionVariants(),
-        !readOnly && 'cursor-pointer',
         selected && focused && 'ring-2 ring-ring',
-        element.children[0].bold === true && 'font-bold',
-        element.children[0].italic === true && 'italic',
-        element.children[0].underline === true && 'underline'
+        leaf.bold === true && 'font-bold',
+        leaf.italic === true && 'italic',
+        hasUnderline && hasStrikethrough
+          ? '[text-decoration-line:underline_line-through]'
+          : cn(hasUnderline && 'underline', hasStrikethrough && 'line-through')
       )}
       attributes={{
         ...props.attributes,
@@ -102,10 +105,13 @@ function MentionComboboxContent() {
           <InlineComboboxItem
             key={item.ref}
             onSelect={(tx) => {
-              tx.plugin(MentionPlugin).insert({
-                label: item.label,
-                ref: item.ref,
-              });
+              tx.plugin(MentionPlugin).insert(
+                {
+                  label: item.label,
+                  ref: item.ref,
+                },
+                { trailingSpace: true }
+              );
             }}
           >
             {item.label}

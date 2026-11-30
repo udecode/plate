@@ -1,0 +1,62 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-11-30-mention-trailing-space-and-span",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-11-30-mention-trailing-space-and-span.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-11-30",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Render MentionElement as a span, style strikethrough, and pass trailingSpace from comboboxes",
+  "targets": [
+    {
+      "name": "mention",
+      "files": ["apps/www/src/registry/components/editor/mention.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "mention-static",
+      "files": ["apps/www/src/registry/components/editor/mention-static.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "prompt-editor",
+      "files": [
+        "apps/www/src/registry/components/editor/prompt-editor.tsx",
+        "apps/www/src/registry/components/editor/prompt-message.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-11-30-mention-render-mentionelement-span-style-7d5bc079",
+      "kind": "behavior",
+      "summary": "Render MentionElement as a span, style strikethrough, and pass trailingSpace from comboboxes",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["mention", "mention-static", "prompt-editor"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-11-30",
+          "entry": "2026-11-30-mention-trailing-space-and-span",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

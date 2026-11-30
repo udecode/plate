@@ -757,8 +757,23 @@ export const encodeCompiledHtml = (
         return 'tag' in child ? placedRoots(child) : [];
       });
 
-    if (TextApi.isText(node)) {
-      const wrappers: Array<
+    const collectTextWrappers = (
+      textNode: Text,
+      textParentType: string | null,
+      textModelPath: Path,
+      textSourcePath: Path,
+      textContentRoot: (slot: string) => HtmlContentToken
+    ) => {
+      const textPath = state.nodes.path(textNode) ?? textSourcePath;
+      const textOnLoss = reportLoss(textPath, root);
+      const textOnUnsafe = (removal: HtmlUnsafeRemoval) =>
+        operation.onUnsafe(
+          Object.freeze({
+            ...removal,
+            model: Object.freeze({ path: textPath, root }),
+          })
+        );
+      const collected: Array<
         Readonly<{
           root: MutableHtmlNode;
           rule: CompiledHtmlRule;
@@ -767,41 +782,44 @@ export const encodeCompiledHtml = (
       const handled = new Set<string>();
       const claimed = new Set<string>();
 
-      for (const rule of parentType
-        ? (serializerIndex.marksByParentType.get(parentType) ?? [])
+      for (const rule of textParentType
+        ? (serializerIndex.marksByParentType.get(textParentType) ?? [])
         : []) {
         const pending = rule.properties.filter(
           (property) =>
             !handled.has(property.id) &&
-            propertyValue(node, property, state, parentType) !== undefined
+            propertyValue(textNode, property, state, textParentType) !==
+              undefined
         );
 
         if (pending.length === 0) continue;
         const invocation = encodeContext(
           rule,
-          node,
+          textNode,
           state,
-          parentType,
+          textParentType,
           document,
-          modelPath,
+          textModelPath,
           root,
           operation.getFormatContext,
           operation.operationKey,
-          contentRoot,
-          onLoss
+          textContentRoot,
+          textOnLoss
         );
         const wrapperRoot = encodeWithRule(
           editor,
           rule,
-          node,
-          parentType,
+          textNode,
+          textParentType,
           () => {
             const value = (
               rule.declaration.encode ??
               failInvariant('Expected value to be defined')
             )(invocation.context);
 
-            return value === null ? null : compileWrapperSpec(value, onUnsafe);
+            return value === null
+              ? null
+              : compileWrapperSpec(value, textOnUnsafe);
           },
           reportMappingErrors
         );
@@ -810,17 +828,29 @@ export const encodeCompiledHtml = (
           handled.add(id);
         });
         if (wrapperRoot === null) continue;
-        wrappers.push(Object.freeze({ root: wrapperRoot, rule }));
+        collected.push(Object.freeze({ root: wrapperRoot, rule }));
         invocation.retain(claimed);
       }
       reportUnclaimedProperties(
-        node,
-        parentType,
+        textNode,
+        textParentType,
         claimed,
         state,
-        path,
+        textPath,
         root,
-        onLoss
+        textOnLoss
+      );
+
+      return collected;
+    };
+
+    if (TextApi.isText(node)) {
+      const wrappers = collectTextWrappers(
+        node,
+        parentType,
+        modelPath,
+        sourcePath,
+        contentRoot
       );
       let html = escapeHtmlText(node.text);
 
@@ -1029,7 +1059,22 @@ export const encodeCompiledHtml = (
       root,
       onLoss
     );
-    const content = encodeChildren();
+    const markableVoidChild =
+      state.schema.isMarkableVoid(node) &&
+      node.children.length === 1 &&
+      TextApi.isText(node.children[0])
+        ? node.children[0]
+        : undefined;
+    const markableVoidWrappers = markableVoidChild
+      ? collectTextWrappers(
+          markableVoidChild,
+          node.type,
+          [...modelPath, 0],
+          [...path, 0],
+          contentRoot
+        )
+      : [];
+    const content = markableVoidChild ? '' : encodeChildren();
     const rootContent = new Map(
       placedRoots(innerSpec).map(([token, named]) => {
         operation.readRoots?.add(named);
@@ -1063,6 +1108,21 @@ export const encodeCompiledHtml = (
         () => renderNodeSpec(wrapper.root, html),
         reportMappingErrors
       );
+    }
+
+    if (markableVoidChild) {
+      for (let index = markableVoidWrappers.length - 1; index >= 0; index--) {
+        const wrapper = markableVoidWrappers[index];
+
+        html = encodeWithRule(
+          editor,
+          wrapper.rule,
+          markableVoidChild,
+          node.type,
+          () => renderNodeSpec(wrapper.root, html),
+          reportMappingErrors
+        );
+      }
     }
 
     return html;

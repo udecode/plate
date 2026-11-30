@@ -15669,12 +15669,12 @@
         },
         "platejs/mention:BaseMentionPlugin": {
           "aliases": [],
-          "documentation": "Enables support for autocompleting",
+          "documentation": "Enables support for inline markable void",
           "entrypoint": "platejs/mention",
           "kind": "const",
           "name": "BaseMentionPlugin",
           "runtime": true,
-          "signature": "BaseMentionPlugin: BasePlugin<Readonly<{\n  formats: true;\n}> & Readonly<{\n  name: \"mention\";\n}> & Readonly<Record<never, never>> & Readonly<{\n  initialState: {\n    readonly insertSpaceAfterMention: boolean;\n  };\n}> & Readonly<{\n  update: {\n    readonly insert: TxDeclaredMethod<({ label, ref }: {\n      ref: string;\n      label?: string;\n    }, options?: NodeInsertOptions) => void>;\n  };\n}> & Readonly<{\n  __pluginWritableProperties: Readonly<{\n    descriptor: PropertyStringDescriptor<PropertyValueOptions<string>>;\n    key: \"label\";\n    localId: \"label\";\n    ownerName: \"mention\";\n    placement: \"element\";\n    unaliased: true;\n    value: string;\n  }> | Readonly<{\n    descriptor: PropertyStringDescriptor<{\n      readonly required: true;\n      readonly validate: typeof isNonBlankRef;\n      readonly validationVersion: 1;\n    }>;\n    key: \"ref\";\n    localId: \"ref\";\n    ownerName: \"mention\";\n    placement: \"element\";\n    unaliased: true;\n    value: string;\n  }>;\n  schema: {\n    readonly element: {\n      readonly properties: {\n        label: PropertyStringDescriptor<PropertyValueOptions<string>>;\n        ref: PropertyStringDescriptor<{\n          readonly required: true;\n          readonly validate: typeof isNonBlankRef;\n          readonly validationVersion: 1;\n        }>;\n      };\n      readonly void: \"markable-inline\";\n    };\n  };\n}>>",
+          "signature": "BaseMentionPlugin: BasePlugin<Readonly<{\n  formats: true;\n}> & Readonly<{\n  name: \"mention\";\n}> & Readonly<Record<never, never>> & Readonly<{\n  update: {\n    readonly insert: TxDeclaredMethod<({ label, ref }: {\n      ref: string;\n      label?: string;\n    }, options?: MentionInsertOptions) => void>;\n  };\n}> & Readonly<{\n  __pluginWritableProperties: Readonly<{\n    descriptor: PropertyStringDescriptor<{\n      readonly validate: typeof isNonBlankString;\n      readonly validationVersion: 1;\n    }>;\n    key: \"label\";\n    localId: \"label\";\n    ownerName: \"mention\";\n    placement: \"element\";\n    unaliased: true;\n    value: string;\n  }> | Readonly<{\n    descriptor: PropertyStringDescriptor<{\n      readonly required: true;\n      readonly validate: typeof isNonBlankString;\n      readonly validationVersion: 1;\n    }>;\n    key: \"ref\";\n    localId: \"ref\";\n    ownerName: \"mention\";\n    placement: \"element\";\n    unaliased: true;\n    value: string;\n  }>;\n  schema: {\n    readonly element: {\n      readonly properties: {\n        label: PropertyStringDescriptor<{\n          readonly validate: typeof isNonBlankString;\n          readonly validationVersion: 1;\n        }>;\n        ref: PropertyStringDescriptor<{\n          readonly required: true;\n          readonly validate: typeof isNonBlankString;\n          readonly validationVersion: 1;\n        }>;\n      };\n      readonly void: \"markable-inline\";\n    };\n  };\n}>>",
           "source": null,
           "typeParameters": []
         },
@@ -15700,29 +15700,16 @@
           "source": null,
           "typeParameters": []
         },
-        "platejs/mention:MentionPluginState": {
+        "platejs/mention:MentionInsertOptions": {
           "aliases": [],
-          "documentation": "",
+          "documentation": "Options for inserting a mention node through `BaseMentionPlugin`.",
           "entrypoint": "platejs/mention",
           "kind": "type",
-          "name": "MentionPluginState",
+          "name": "MentionInsertOptions",
           "runtime": false,
-          "signature": "type MentionPluginState = {\n  insertSpaceAfterMention: boolean;\n};",
+          "signature": "type MentionInsertOptions = NodeInsertOptions & {\n  /**\n   * Insert a trailing space when inserting at the current selection at the end\n   * of a block.\n   */\n  trailingSpace?: boolean;\n};",
           "source": null,
           "typeParameters": []
-        },
-        "platejs/mention:TMentionItemBase": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/mention",
-          "kind": "type",
-          "name": "TMentionItemBase",
-          "runtime": false,
-          "signature": "type TMentionItemBase<TRef = string> = {\n  label: string;\n  ref: TRef;\n};",
-          "source": null,
-          "typeParameters": [
-            "TRef = string"
-          ]
         },
         "platejs/mention/react:MentionPlugin": {
           "aliases": [],
@@ -15731,7 +15718,7 @@
           "kind": "const",
           "name": "MentionPlugin",
           "runtime": true,
-          "signature": "MentionPlugin: Plugin<Readonly<{\n  formats: true;\n}> & Readonly<{\n  name: \"mention\";\n}> & Readonly<Record<never, never>> & Readonly<{\n  initialState: {\n    readonly insertSpaceAfterMention: boolean;\n  };\n}> & Readonly<{\n  update: {\n    readonly insert: TxDeclaredMethod<({ label, ref }: {\n      ref: string;\n      label?: string;\n    }, options?: NodeInsertOptions) => void>;\n  };\n}> & Readonly<{\n  __pluginWritableProperties: Readonly<{\n    descriptor: PropertyStringDescriptor<PropertyValueOptions<string>>;\n    key: \"label\";\n    localId: \"label\";\n    ownerName: \"mention\";\n    placement: \"element\";\n    unaliased: true;\n    value: string;\n  }> | Readonly<{\n    descriptor: PropertyStringDescriptor<{\n      readonly required: true;\n      readonly validate: (value: unknown) => value is string;\n      readonly validationVersion: 1;\n    }>;\n    key: \"ref\";\n    localId: \"ref\";\n    ownerName: \"mention\";\n    placement: \"element\";\n    unaliased: true;\n    value: string;\n  }>;\n  schema: {\n    readonly element: {\n      readonly properties: {\n        label: PropertyStringDescriptor<PropertyValueOptions<string>>;\n        ref: PropertyStringDescriptor<{\n          readonly required: true;\n          readonly validate: (value: unknown) => value is string;\n          readonly validationVersion: 1;\n        }>;\n      };\n      readonly void: \"markable-inline\";\n    };\n  };\n}>>",
+          "signature": "MentionPlugin: Plugin<Readonly<{\n  formats: true;\n}> & Readonly<{\n  name: \"mention\";\n}> & Readonly<Record<never, never>> & Readonly<{\n  update: {\n    readonly insert: TxDeclaredMethod<({ label, ref }: {\n      ref: string;\n      label?: string;\n    }, options?: MentionInsertOptions) => void>;\n  };\n}> & Readonly<{\n  __pluginWritableProperties: Readonly<{\n    descriptor: PropertyStringDescriptor<{\n      readonly validate: (value: unknown) => value is string;\n      readonly validationVersion: 1;\n    }>;\n    key: \"label\";\n    localId: \"label\";\n    ownerName: \"mention\";\n    placement: \"element\";\n    unaliased: true;\n    value: string;\n  }> | Readonly<{\n    descriptor: PropertyStringDescriptor<{\n      readonly required: true;\n      readonly validate: (value: unknown) => value is string;\n      readonly validationVersion: 1;\n    }>;\n    key: \"ref\";\n    localId: \"ref\";\n    ownerName: \"mention\";\n    placement: \"element\";\n    unaliased: true;\n    value: string;\n  }>;\n  schema: {\n    readonly element: {\n      readonly properties: {\n        label: PropertyStringDescriptor<{\n          readonly validate: (value: unknown) => value is string;\n          readonly validationVersion: 1;\n        }>;\n        ref: PropertyStringDescriptor<{\n          readonly required: true;\n          readonly validate: (value: unknown) => value is string;\n          readonly validationVersion: 1;\n        }>;\n      };\n      readonly void: \"markable-inline\";\n    };\n  };\n}>>",
           "source": null,
           "typeParameters": []
         },

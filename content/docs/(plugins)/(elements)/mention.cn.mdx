@@ -1,13 +1,18 @@
 ---
 title: 提及功能
+description: 通过触发字符输入的文本补全行内可标记 void 提及节点。
 docs:
   - route: /docs/combobox
     title: 组合框
   - route: /docs/components/mention
     title: 提及节点
+  - route: /docs/components/inline-combobox
+    title: 行内组合框
   - route: /docs/prompt-editor
     title: Prompt Editor
 ---
+
+输入 `@` 会打开弹出框，并按 `@` 之后输入的文本进行过滤。选择条目后，该文本会替换为行内可标记 void `mention` 节点。核心包负责提及插入、选区移动以及 HTML、Markdown、DOCX 和纯文本序列化；注册表代码负责 `@` 触发策略、示例数据列表和弹出框 UI。
 
 <ComponentPreview name="mention-demo" />
 
@@ -15,43 +20,61 @@ docs:
 
 ## 功能特性
 
-- 输入 `@` 打开弹出框，按 `@` 之后输入的文本过滤
-- 选中后用带 `ref` 和可选 `label` 的行内 void `mention` 节点替换输入的文本
-- 可在 `InlineCombobox` 上配置的触发字符串、前置字符规则和触发查询
-- 可标记的 void 渲染，加粗、斜体和下划线可以作用于提及
-- 可选的提及后空格
-- 通过 `[显示文本](mention:ref)` 链接支持 Markdown
+- 行内 void `mention` 节点，包含必填的非空 `ref` 和可选的非空 `label`。
+- 基于 [组合框](/docs/combobox) 在 `@` 后输入文本时弹出候选列表。
+- 可在 `InlineCombobox` 上配置触发字符串、前置字符规则和触发查询。
+- 可标记 void 渲染与导出，支持加粗、斜体、下划线、删除线等标记，并在 HTML、Markdown 和 DOCX 之间保留。
+- 通过 `insert()` 的 `trailingSpace: true` 选项，在块末尾插入提及时自动追加空格。
+- 支持 HTML（`data-editor-html-mention*`）、Markdown（`[label](mention:ref)`）、DOCX（`@label`）和纯文本（`@label`）格式。
 
 </PackageInfo>
 
-## 套件使用方式
+## 快速开始
 
 <Steps>
 
-### 安装
+### 添加套件
 
-最快捷的添加提及功能方式是使用 `MentionKit`，它包含预配置的 `MentionPlugin` 以及它的 [Plate UI](/docs/installation/plate-ui) 组件。
+`MentionKit` 预配置了 `MentionPlugin`、提及节点渲染组件和提及弹出框，允许 `@` 出现在行首、空白字符或引号之后。
 
 <ComponentSource name="mention" />
 
-- [`MentionElement`](/docs/components/mention)：渲染提及元素
-- `MentionCombobox`：在 `@` 处渲染提及弹出框
-
-### 添加套件
-
 ```tsx
 import { createEditor } from 'platejs/react';
+
 import { MentionKit } from '@/components/editor/mention';
 
-const editor = createEditor({
-  plugins: [
-    // ...其他插件
-    ...MentionKit,
-  ],
+export const editor = createEditor({
+  plugins: MentionKit,
 });
 ```
 
+### 渲染提及
+
+`mention` 渲染提及节点和 `MentionCombobox` 弹出框。示例数据位于该注册表文件中，可替换为你应用中的用户、页面或记录。
+
+<ComponentSource name="mention" />
+
+### 添加静态渲染
+
+`mention-static` 使用 `BaseMentionPlugin` 和静态提及节点进行只读渲染。
+
+<ComponentSource name="mention-static" />
+
 </Steps>
+
+## 所有权
+
+| 层级 | 所有者 | 职责 |
+|------|--------|------|
+| `platejs/mention` | 包 | 导出 `BaseMentionPlugin`、`MentionInsertOptions`、`MentionDefinition`、`MentionElement` 和作用域提及更新。 |
+| `platejs/mention/react` | 包 | 导出 `MentionPlugin`。 |
+| `platejs/combobox/react` | 包 | 导出 `useCombobox`，按输入触发打开弹出框。 |
+| `mention` | 注册表 | 组合 `MentionPlugin`、提及节点与弹出框。 |
+| `mention-static` | 注册表 | 导出 `BaseMentionPlugin.configure({ component: MentionElementStatic })`。 |
+| `mention` | 注册表 UI | 渲染提及原子节点、弹出框和示例条目。 |
+| `inline-combobox` | 注册表 UI | 渲染触发位置处的浮动列表框、分组、条目和空状态。 |
+| `platejs/markdown` | 包 | 将提及序列化为 `mention:` 链接并解析回提及节点。 |
 
 ## 手动配置方式
 
@@ -70,36 +93,36 @@ npm install platejs
 ```tsx
 import { MentionPlugin } from 'platejs/mention/react';
 import { createEditor } from 'platejs/react';
-import { MentionCombobox, MentionElement } from '@/components/editor/mention';
 
-const editor = createEditor({
+import {
+  MentionCombobox,
+  MentionElement,
+} from '@/components/editor/mention';
+
+export const editor = createEditor({
   plugins: [
-    // ...其他插件
     MentionPlugin.configure({
       component: MentionElement,
-      initialState: {
-        insertSpaceAfterMention: false,
-      },
       slots: { afterEditable: MentionCombobox },
     }),
   ],
 });
 ```
 
-- `initialState.insertSpaceAfterMention`：提及位于块末尾时是否在其后插入空格
-- `slots.afterEditable`：渲染弹出框的组件（`MentionCombobox` 通过 `InlineCombobox` 传入 `trigger="@"` 和 `triggerPreviousCharPattern={/^$|^[\s"']$/}`）
-
 ### 选择条目
 
-在条目的 `onSelect` 中调用提及更新。弹出框会在同一个事务中先删除输入的 `@` 和查询。
+在条目的 `onSelect` 中调用提及更新。弹出框会在同一个事务中先删除输入的 `@` 和查询。传入 `{ trailingSpace: true }` 可在提及位于块末尾时插入尾随空格；否则 `insert()` 会将光标放在提及之后。
 
 ```tsx
 <InlineComboboxItem
   onSelect={(tx) => {
-    tx.plugin(MentionPlugin).insert({
-      label: item.label,
-      ref: item.ref,
-    });
+    tx.plugin(MentionPlugin).insert(
+      {
+        label: item.label,
+        ref: item.ref,
+      },
+      { trailingSpace: true }
+    );
   }}
 >
   {item.label}
@@ -108,38 +131,71 @@ const editor = createEditor({
 
 </Steps>
 
-## 插件说明
+## 数据结构
 
-### MentionPlugin
+`PLUGINS.mention` 标识该能力，默认持久化的元素类型为 `mention`。可复用代码应通过插件门户的 `schema.type` 读取配置后的类型。
 
-提供提及功能的插件，包含节点 schema、插入更新和序列化规则。触发策略由 `MentionCombobox` 传给 `InlineCombobox`（`useCombobox`）。
+```tsx
+const value = [
+  {
+    children: [
+      { text: 'Assigned to ' },
+      {
+        children: [{ text: '' }],
+        label: 'Jane Smith',
+        ref: 'user_123',
+        type: 'mention',
+      },
+      { text: '.' },
+    ],
+    type: 'paragraph',
+  },
+];
+```
 
-<API name="MentionPlugin">
-<APIOptions>
-  <APIItem name="insertSpaceAfterMention" type="boolean" optional>
-    提及位于块末尾时是否在其后插入空格。
-    - **默认值:** `false`
-  </APIItem>
-</APIOptions>
-</API>
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `type` | `'mention'` | 行内 void 提及节点。 |
+| `ref` | `string` | 必填的非空持久化实体关联标识。 |
+| `label` | `string` | 可选的非空显示文本；缺省时渲染和导出回退到 `ref`。 |
+| `children` | `[{ text: '' }]` | Plate 行内 void 节点所需的空文本子节点。 |
 
-## API接口
+提及元素声明了 `schema.element.void: 'markable-inline'`，因此其空子节点上的文本标记既可作用于渲染样式，也会在 HTML、Markdown 和 DOCX 导出中保留。
 
-### editor.plugin(MentionPlugin).update.insert
+## 触发规则
 
-在当前选区插入提及元素，并把光标移到其后。
+当用户输入 `@` 且满足 [组合框规则](/docs/combobox#behavior) 时打开弹出框。
 
-<API name="editor.plugin(MentionPlugin).update.insert">
-<APIParameters>
-  <APIItem name="options" type="object">
-    <APISubList>
-      <APISubListItem parent="options" name="ref" type="string">
-        与被提及实体的持久关联，不能为空。
-      </APISubListItem>
-      <APISubListItem parent="options" name="label" type="string" optional>
-        可见文本；缺省时渲染使用 `ref`。
-      </APISubListItem>
-    </APISubList>
-  </APIItem>
-</APIParameters>
-</API>
+| 条件 | 来源 |
+|------|------|
+| 输入文本匹配 `trigger` | `InlineCombobox` 的 `string` 属性（`MentionCombobox` 中为 `'@'`）。 |
+| 前置字符匹配 `triggerPreviousCharPattern` | 默认为 `/^\s?$/`；`MentionCombobox` 使用 `/^$\|^[\s"']$/`。 |
+| `triggerQuery(editor)` 返回 `true` | 可选的应用级上下文守卫。 |
+
+在选中条目前，`@` 和查询文本都保留为普通文档文本。按 Escape 会关闭弹出框并保留这些文本。
+
+## 格式转换
+
+### Markdown
+
+`platejs/markdown` 将提及写为 URL 以 `mention:` 开头、编码 `ref` 且链接文本为 `label ?? ref` 的链接（例如 `Hello [Jane Smith](mention:user_123).` 或带格式的 `[**Jane Smith**](mention:user_123)`）。解析会将 `mention:` 链接还原为提及节点并保留外层和统一的内层标记，同时保留 `[@docs](/docs/mention)` 等普通链接与纯文本 `@alice`。
+
+### HTML
+
+序列化为 `<span data-editor-html-mention data-editor-html-mention-label="..." data-editor-html-mention-ref="...">@label</span>`，外层包裹子节点上的文本标记标签，解析时完整还原标记。
+
+### DOCX 与纯文本
+
+固定使用 `@` 前缀导出（`@${label ?? ref}`）。DOCX 导出会保留已安装的文本运行标记。若其他行内实体需要不同的导出前缀，请定义独立的领域插件。
+
+## API 参考
+
+| API | 包 | 用途 |
+|-----|----|------|
+| `BaseMentionPlugin` | `platejs/mention` | 无状态无头行内可标记 void 提及插件，提供插入和格式映射。 |
+| `MentionInsertOptions` | `platejs/mention` | 扩展 `NodeInsertOptions`，增加 `trailingSpace?: boolean`。 |
+| `MentionDefinition`、`MentionElement` | `platejs/mention` | `BaseMentionPlugin` 派生的定义与元素类型。 |
+| `MentionPlugin` | `platejs/mention/react` | React 提及插件。 |
+| `editor.plugin(MentionPlugin).update.insert({ ref, label? }, options?)` | `BaseMentionPlugin` 更新 | 在当前选区（或 `options.at`）插入提及节点；当 `options.trailingSpace` 为 `true` 且位于块末尾时追加空格。 |
+| `useCombobox` | `platejs/combobox/react` | 在输入 `@` 时打开弹出框并完成查询替换。 |
+| `inline-combobox` | 复制的注册表 UI | 提供提及弹出框的列表框、键盘导航和用于排序的 `rankOptions`。 |

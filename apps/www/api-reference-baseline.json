@@ -656,12 +656,7 @@
       "MediaEmbedPlugin",
       "VideoPlugin"
     ],
-    "platejs/mention": [
-      "MentionDefinition",
-      "MentionElement",
-      "MentionPluginState",
-      "TMentionItemBase"
-    ],
+    "platejs/mention": ["MentionDefinition", "MentionElement"],
     "platejs/mention/react": ["MentionPlugin"],
     "platejs/migrations": [
       "DocumentMigration",
