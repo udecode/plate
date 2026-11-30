@@ -1,22 +1,27 @@
-import type { Value } from '../../interfaces/editor';
-import type { SyncServerOptions } from '../server/index';
+import type { AnyEditor, Editor, Value } from '../../interfaces/editor';
+import type { SyncServer, SyncServerOptions } from '../server/index';
 import type { RoomSocket, RoomState, RoomStorage, SqlValue } from './platform';
 import { SyncRoomHost, syncRoom as createSyncRoom } from './room';
 import { sqliteStorage } from './storage';
 
-/** Public options for `syncRoom`. */
+/** Public options for `syncRoom`, derived from public `SyncServerOptions`. */
 export type SyncRoomOptions<
-  V extends Value,
-  TPlugins extends readonly unknown[],
-> = Omit<SyncServerOptions<V, TPlugins>, 'storage'>;
+  V extends Value = Value,
+  TPlugins extends readonly unknown[] = readonly [],
+  TEditor extends AnyEditor = Editor<V, TPlugins>,
+> = Omit<SyncServerOptions<V, TPlugins, TEditor>, 'storage'>;
 
 /**
  * Creates a Cloudflare Durable Object class backed by SQLite storage and
  * hibernatable WebSockets for one collaborative sync room.
  */
-export const syncRoom = <V extends Value, TPlugins extends readonly unknown[]>(
-  options: SyncRoomOptions<V, TPlugins>
-): new (state: RoomState, env: unknown) => SyncRoomHost =>
+export const syncRoom = <
+  V extends Value = Value,
+  TPlugins extends readonly unknown[] = readonly [],
+  TEditor extends AnyEditor = Editor<V, TPlugins>,
+>(
+  options: SyncRoomOptions<V, TPlugins, TEditor>
+): new (state: RoomState, env: unknown) => SyncRoomHost<SyncServer<TEditor>> =>
   createSyncRoom(options);
 
 export { sqliteStorage, SyncRoomHost };

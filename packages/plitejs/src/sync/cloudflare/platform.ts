@@ -3,6 +3,9 @@ export type SqlValue = ArrayBuffer | number | string | null;
 
 /** Minimal SQLite storage interface of a Cloudflare Durable Object state. */
 export type RoomStorage = {
+  deleteAlarm?(): Promise<void>;
+  getAlarm?(): Promise<number | null>;
+  setAlarm?(scheduledTime: Date | number): Promise<void>;
   readonly sql: {
     exec(
       query: string,
@@ -27,5 +30,8 @@ export type RoomState = {
   acceptWebSocket(socket: RoomSocket): void;
   getWebSockets(): RoomSocket[];
   readonly id: Readonly<{ name?: string }>;
+  setWebSocketAutoResponse?(
+    pair?: Readonly<{ request: string; response: string }>
+  ): void;
   readonly storage: RoomStorage;
 };

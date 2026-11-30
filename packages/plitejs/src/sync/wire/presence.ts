@@ -5,9 +5,6 @@ export const SYNC_PRESENCE_PREFIX = 'p:';
 /** Max UTF-8 bytes allowed on the wire for any single ephemeral presence frame. */
 export const SYNC_MAX_PRESENCE_BYTES = 4096;
 
-/** Max UTF-8 bytes of compact presence data stored on a Durable Object socket attachment. */
-export const SYNC_DO_ATTACHMENT_PRESENCE_BYTES = 512;
-
 export type SyncWirePoint = Readonly<{
   id: string;
   offset: number;

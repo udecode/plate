@@ -1,54 +1,153 @@
-import type { Value } from '../../interfaces/editor';
+import type { AnyEditor, Editor, Value } from '../../interfaces/editor';
 import {
   createSyncServer,
   type SyncConnect,
   type SyncConnection,
   type SyncConnectionSnapshot,
-  type SyncServerOptions,
+  type SyncServer,
+  type SyncServerOptions as InternalSyncServerOptions,
 } from '../server/server';
 import type { SyncStorage } from '../server/storage';
 import {
   parseSyncUpgradeProtocol,
   SYNC_WEBSOCKET_PROTOCOL,
 } from '../server/websocket';
+import type { SyncPresencePeerState } from '../wire/presence';
+import { SYNC_CLOSE, SYNC_PING, SYNC_PONG } from '../wire/protocol';
+import {
+  type ConnectionStore,
+  coreStateJsonOf,
+  createConnectionStore,
+} from './connections';
 import type { RoomSocket, RoomState } from './platform';
 import { sqliteStorage } from './storage';
 
 declare const WebSocketPair: new () => { 0: unknown; 1: RoomSocket };
+declare const WebSocketRequestResponsePair:
+  | (new (
+      request: string,
+      response: string
+    ) => Readonly<{ request: string; response: string }>)
+  | undefined;
+
+const PRESENCE_FLUSH_MS = 2000;
 
 type Attachment = Readonly<{
-  connection: SyncConnectionSnapshot;
-  version: 1;
+  peer: string;
+  version: 2;
 }>;
 
-type Held = Readonly<{ connection: SyncConnection }>;
+type Held = {
+  attached: boolean;
+  connection: SyncConnection;
+  peer: string | null;
+};
 
 const answer = (status: number) => new Response(null, { status });
 
 /**
  * Runs a sync room's connections on a Durable Object's hibernatable sockets.
- * Each socket keeps its connection as an attachment, so a socket that
- * outlives the object's memory goes on where it was when the object wakes.
+ * Each socket keeps only a tiny `{ peer, version: 2 }` attachment (`< 128 B`),
+ * while durable grant, state, deadline, and presence data live in the private
+ * DO SQLite `sync_connections` table.
  */
-export class SyncRoomHost {
+export class SyncRoomHost<
+  TServer extends Readonly<{ connect: SyncConnect }> = SyncServer,
+> {
+  /** Authoritative room server for calling `updateGrant`, `disconnect`, `run`, `update`, and `resetEpoch`. */
+  readonly server: TServer;
+
+  readonly #byPeer = new Map<string, RoomSocket>();
+  readonly #connections: ConnectionStore;
+  readonly #coreStateByPeer = new Map<string, string>();
+  readonly #dirtyPresence = new Map<string, SyncPresencePeerState | null>();
   readonly #held = new Map<RoomSocket, Held>();
-  readonly #server: Readonly<{ connect: SyncConnect }>;
+  #presenceTimer: ReturnType<typeof setTimeout> | null = null;
   readonly #state: RoomState;
 
-  constructor(state: RoomState, server: Readonly<{ connect: SyncConnect }>) {
-    this.#server = server;
+  constructor(state: RoomState, server: TServer) {
+    this.server = server;
     this.#state = state;
+    this.#connections = createConnectionStore(state.storage);
+
+    if (
+      typeof state.setWebSocketAutoResponse === 'function' &&
+      typeof WebSocketRequestResponsePair === 'function'
+    ) {
+      state.setWebSocketAutoResponse(
+        new WebSocketRequestResponsePair(SYNC_PING, SYNC_PONG)
+      );
+    }
 
     const room = state.id.name;
+    const sockets = state.getWebSockets();
 
-    for (const socket of state.getWebSockets()) {
+    if (sockets.length === 0) return;
+
+    const saved = this.#connections.loadAll();
+
+    for (const socket of sockets) {
       const attachment = socket.deserializeAttachment() as Attachment | null;
 
-      if (attachment?.version === 1 && room) {
-        this.#hold(socket, room, attachment.connection);
+      if (
+        attachment?.version === 2 &&
+        typeof attachment.peer === 'string' &&
+        room
+      ) {
+        const restored = saved.get(attachment.peer);
+
+        if (restored && restored.kind !== 'closed') {
+          this.#coreStateByPeer.set(attachment.peer, coreStateJsonOf(restored));
+          this.#hold(socket, room, restored, attachment.peer);
+        } else {
+          socket.close(1011, 'The room lost this connection.');
+        }
       } else {
         socket.close(1011, 'The room lost this connection.');
       }
+    }
+  }
+
+  /**
+   * Enforces pre-hello (`4408`) and grant-expiry (`4401`) deadlines, cleans up
+   * orphaned rows lacking a live socket, and schedules the next sync alarm
+   * without ever clearing or overwriting an earlier subclass alarm.
+   */
+  async alarm(): Promise<void> {
+    this.#flushDirtyPresence();
+
+    const now = Date.now();
+    const dueRows = this.#connections.due(now);
+    const orphaned: string[] = [];
+
+    for (const row of dueRows) {
+      const socket = this.#byPeer.get(row.peer);
+      const held = socket ? this.#held.get(socket) : undefined;
+
+      if (socket && held) {
+        const code =
+          row.kind === 'pending' ? SYNC_CLOSE.timeout : SYNC_CLOSE.unauthorized;
+        const reason =
+          row.kind === 'pending' ? 'Hello timed out.' : 'Grant expired.';
+
+        this.#cleanupSocket(socket, held, code, reason);
+      } else {
+        orphaned.push(row.peer);
+      }
+    }
+
+    if (orphaned.length > 0) {
+      this.#connections.removeMany(orphaned);
+      for (const peer of orphaned) {
+        this.#coreStateByPeer.delete(peer);
+        this.#dirtyPresence.delete(peer);
+      }
+    }
+
+    const next = this.#connections.nextDeadline();
+
+    if (next !== null) {
+      await this.#ensureAlarm(next);
     }
   }
 
@@ -90,7 +189,11 @@ export class SyncRoomHost {
 
   /** Before compatibility date 2026-04-07 the platform does not answer the close itself. */
   webSocketClose(socket: RoomSocket) {
-    socket.close();
+    try {
+      socket.close();
+    } catch {
+      // Ignore already-closed sockets.
+    }
     this.#drop(socket);
   }
 
@@ -98,8 +201,24 @@ export class SyncRoomHost {
     this.#drop(socket);
   }
 
-  #hold(socket: RoomSocket, room: string, restored?: SyncConnectionSnapshot) {
-    const connection = this.#server.connect(
+  #hold(
+    socket: RoomSocket,
+    room: string,
+    restored?: SyncConnectionSnapshot,
+    restoredPeer?: string
+  ) {
+    const held: Held = {
+      attached: restoredPeer !== undefined,
+      connection: null as unknown as SyncConnection,
+      peer: restoredPeer ?? null,
+    };
+
+    this.#held.set(socket, held);
+    if (restoredPeer !== undefined) {
+      this.#byPeer.set(restoredPeer, socket);
+    }
+
+    const connection = this.server.connect(
       {
         close: (code, reason) => {
           try {
@@ -107,10 +226,10 @@ export class SyncRoomHost {
           } catch {
             // Ignore close throws from already-closed sockets.
           }
-          this.#held.delete(socket);
+          this.#removeHeld(socket, held);
         },
         onSnapshot: (snapshot) => {
-          this.#saveConnection(socket, snapshot);
+          this.#onSnapshot(socket, held, snapshot);
         },
         send: (data) => socket.send(data),
       },
@@ -118,57 +237,171 @@ export class SyncRoomHost {
       restored
     );
 
-    this.#held.set(socket, { connection });
+    held.connection = connection;
+  }
+
+  #removeHeld(socket: RoomSocket, held: Held) {
+    this.#held.delete(socket);
+    if (held.peer !== null) {
+      if (this.#byPeer.get(held.peer) === socket) {
+        this.#byPeer.delete(held.peer);
+      }
+      this.#coreStateByPeer.delete(held.peer);
+      this.#dirtyPresence.delete(held.peer);
+    }
+  }
+
+  #cleanupSocket(
+    socket: RoomSocket,
+    held: Held,
+    code?: number,
+    reason?: string
+  ) {
+    const { peer } = held;
+
+    this.#removeHeld(socket, held);
+    try {
+      held.connection.close();
+    } catch {
+      // Ignore close errors during alarm cleanup.
+    }
+    try {
+      socket.close(code, reason);
+    } catch {
+      // Ignore already-closed sockets.
+    }
+    if (peer !== null) {
+      this.#connections.remove(peer);
+    }
   }
 
   #drop(socket: RoomSocket) {
-    this.#held.get(socket)?.connection.close();
-    this.#held.delete(socket);
+    const held = this.#held.get(socket);
+
+    if (!held) return;
+    const { peer } = held;
+
+    this.#removeHeld(socket, held);
+    held.connection.close();
+    if (peer !== null) {
+      this.#connections.remove(peer);
+    }
   }
 
-  #saveConnection(socket: RoomSocket, snapshot: SyncConnectionSnapshot) {
-    if (snapshot.kind === 'closed') return;
+  #onSnapshot(
+    socket: RoomSocket,
+    held: Held,
+    snapshot: SyncConnectionSnapshot
+  ) {
+    if (snapshot.kind === 'closed') {
+      if (held.peer !== null) {
+        const { peer } = held;
 
-    const attachment: Attachment = {
-      connection: snapshot,
-      version: 1,
-    };
-
-    try {
-      socket.serializeAttachment(attachment);
-    } catch {
-      // Presence is ephemeral; drop it before ever closing a live socket on attachment size.
-      if (snapshot.kind === 'joined' && snapshot.presence !== null) {
-        try {
-          socket.serializeAttachment({
-            connection: { ...snapshot, presence: null },
-            version: 1,
-          });
-
-          return;
-        } catch {
-          // Fall through to close only if the core connection state itself cannot fit.
-        }
+        this.#dirtyPresence.delete(peer);
+        this.#coreStateByPeer.delete(peer);
+        this.#connections.remove(peer);
       }
-      socket.close(1009, 'The connection outgrew what the room can keep.');
-      this.#drop(socket);
+
+      return;
+    }
+
+    const { peer } = snapshot;
+
+    if (held.peer !== peer) {
+      if (held.peer !== null && this.#byPeer.get(held.peer) === socket) {
+        this.#byPeer.delete(held.peer);
+      }
+      held.peer = peer;
+      this.#byPeer.set(peer, socket);
+    }
+
+    if (!held.attached) {
+      const attachment: Attachment = { peer, version: 2 };
+
+      try {
+        socket.serializeAttachment(attachment);
+        held.attached = true;
+      } catch {
+        socket.close(1009, 'The connection outgrew what the room can keep.');
+        this.#drop(socket);
+
+        return;
+      }
+    }
+
+    const nextCoreJson = coreStateJsonOf(snapshot);
+    const prevCoreJson = this.#coreStateByPeer.get(peer);
+
+    if (prevCoreJson !== nextCoreJson) {
+      this.#coreStateByPeer.set(peer, nextCoreJson);
+      this.#dirtyPresence.delete(peer);
+      const deadline = this.#connections.putState(snapshot);
+
+      if (deadline !== null) {
+        void this.#ensureAlarm(deadline);
+      }
+
+      return;
+    }
+
+    // Core grant/state is unchanged: trail presence-only updates by 2 s in one transaction.
+    this.#dirtyPresence.set(
+      peer,
+      snapshot.kind === 'joined' ? snapshot.presence : null
+    );
+    this.#schedulePresenceFlush();
+  }
+
+  #schedulePresenceFlush() {
+    if (this.#presenceTimer !== null) return;
+    this.#presenceTimer = setTimeout(() => {
+      this.#presenceTimer = null;
+      this.#flushDirtyPresence();
+    }, PRESENCE_FLUSH_MS);
+  }
+
+  #flushDirtyPresence() {
+    if (this.#presenceTimer !== null) {
+      clearTimeout(this.#presenceTimer);
+      this.#presenceTimer = null;
+    }
+    if (this.#dirtyPresence.size === 0) return;
+
+    const batch = new Map(this.#dirtyPresence);
+
+    this.#dirtyPresence.clear();
+    this.#connections.putPresenceBatch(batch);
+  }
+
+  async #ensureAlarm(deadline: number): Promise<void> {
+    if (typeof this.#state.storage.setAlarm !== 'function') return;
+    try {
+      const current = await this.#state.storage.getAlarm?.();
+
+      if (current === null || current === undefined || deadline < current) {
+        await this.#state.storage.setAlarm(deadline);
+      }
+    } catch {
+      // Best-effort alarm scheduling; never crash a socket message turn.
     }
   }
 }
 
-export type SyncRoomOptions<
-  V extends Value,
-  TPlugins extends readonly unknown[],
-> = Omit<SyncServerOptions<V, TPlugins>, 'storage' | 'unload'>;
+export type InternalSyncRoomOptions<
+  V extends Value = Value,
+  TPlugins extends readonly unknown[] = readonly [],
+  TEditor extends AnyEditor = Editor<V, TPlugins>,
+> = Omit<InternalSyncServerOptions<V, TPlugins, TEditor>, 'storage' | 'unload'>;
 
 export const roomServer = <
-  V extends Value,
-  TPlugins extends readonly unknown[],
+  V extends Value = Value,
+  TPlugins extends readonly unknown[] = readonly [],
+  TEditor extends AnyEditor = Editor<V, TPlugins>,
 >(
   state: RoomState,
-  options: SyncRoomOptions<V, TPlugins>,
+  options: InternalSyncRoomOptions<V, TPlugins, TEditor>,
   storage: (real: SyncStorage) => SyncStorage = (real) => real
-) =>
+): SyncServer<TEditor> =>
   createSyncServer({
     ...options,
     storage: storage(sqliteStorage(state.id.name ?? '', state.storage)),
@@ -177,13 +410,16 @@ export const roomServer = <
 
 /**
  * A Durable Object class that holds one sync room, named by the object's
- * name, in the object's SQLite storage. A tab connects with the WebSocket
- * subprotocols `editor-sync.1` and its token.
+ * name, in the object's SQLite storage.
  */
-export const syncRoom = <V extends Value, TPlugins extends readonly unknown[]>(
-  options: SyncRoomOptions<V, TPlugins>
-): new (state: RoomState, env: unknown) => SyncRoomHost =>
-  class SyncRoom extends SyncRoomHost {
+export const syncRoom = <
+  V extends Value = Value,
+  TPlugins extends readonly unknown[] = readonly [],
+  TEditor extends AnyEditor = Editor<V, TPlugins>,
+>(
+  options: InternalSyncRoomOptions<V, TPlugins, TEditor>
+): new (state: RoomState, env: unknown) => SyncRoomHost<SyncServer<TEditor>> =>
+  class SyncRoom extends SyncRoomHost<SyncServer<TEditor>> {
     constructor(state: RoomState, _env: unknown) {
       super(state, roomServer(state, options));
     }
