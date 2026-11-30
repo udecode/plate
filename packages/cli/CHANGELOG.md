@@ -1,5 +1,11 @@
 # @platejs/cli
 
+## 54.0.0-beta.10
+
+### Patch Changes
+
+- [`c006703`](https://github.com/udecode/plate/commit/c006703caf41807bc7e3e95bb3846430aa3b9c3b) by [@zbeyens](https://github.com/zbeyens) – Report removed `plitejs/dom` helpers in `plate codemod` diagnostics.
+
 ## 54.0.0-beta.9
 
 ### Patch Changes

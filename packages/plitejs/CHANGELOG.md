@@ -1,5 +1,45 @@
 # plite
 
+## 54.0.0-beta.10
+
+### Patch Changes
+
+- [`abfc9a4`](https://github.com/udecode/plate/commit/abfc9a41572dc4dd5e46ed7014c1c51df12e9dbe) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Classify WAI-ARIA widgets inside `contenteditable="false"` chrome (including SVG role widgets) as interactive controls so outer editor focus and keyboard handlers yield to them.
+  - Resolve live-region speaker focus per focused browsing context across iframes.
+  - Gate `aria-multiline` and `aria-readonly` on `EditorContent` by WAI-ARIA 1.2 role compatibility when a caller overrides `role`.
+  - Resolve void nodes across open Shadow DOM boundaries in `DOMEditor.resolveNode`.
+
+- [`c591cd0`](https://github.com/udecode/plate/commit/c591cd0613a1f001ec0b934b4556ea5f779a551a) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Keep `editor.can` dry runs from firing plugin `on.transactionChange` listeners, marking the live DOM node map dirty, or advancing the live element ID counter.
+  - Resolve `joinKeepsPrefixOccupant` against the provided state's root when evaluating the main root while the editor's live selection is in a named root.
+
+- [`951e6b1`](https://github.com/udecode/plate/commit/951e6b1bffba2ddee0d72d2fcd9e4e8b6af6d367) by [@zbeyens](https://github.com/zbeyens) – Return `undefined` or `false` instead of throwing when reading ranges, adjacent points, or edge checks on an empty container element such as a `rowSpan`-covered table row.
+
+- [`91be3d4`](https://github.com/udecode/plate/commit/91be3d4d8c3f5defee24353a5e88f9df3c5cf378) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Forward caller `onInputCapture` and `onKeyDownCapture` handlers on editable roots
+
+- [`0a9ee2d`](https://github.com/udecode/plate/commit/0a9ee2d18f087f37fd5d642071ebc683c863f7bb) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Add `access: 'read'`, optional `expiresAt`, `server.updateGrant`, `server.disconnect`, and `onError` to `plitejs/sync/server`
+  - Move auth tokens out of `Sec-WebSocket-Protocol` into protocol v2 `hello` and `reauth` frames (`SYNC_PROTOCOL = 2`)
+  - Add discriminated `SyncStatus` (`opening | connecting | connected | offline | stopped`), core write admission, `restart()`, `whenSynced()`, `resetOutbox()`, and lossless `SyncKeptItem.text` / `exportChange()` to `plitejs/sync`
+  - Add row-per-batch IndexedDB outbox (`editor-sync-outbox-v2`), cold-boot `(room, actor)` LRU snapshot cache (`clearSyncCache`), drain-time plain text coalescing, and browser lifecycle / 50 ms presence throttling
+  - Persist Cloudflare Durable Object connection state in SQLite (`sync_connections`) with `< 128 B` attachments, subclass-safe `alarm()`, `ping`/`pong` auto-response, and typed `SyncRoomHost<TServer>.server`
+
+- [`3dd2aca`](https://github.com/udecode/plate/commit/3dd2aca24c8ed6b341f9ac265f906e0999c957e4) by [@zbeyens](https://github.com/zbeyens) – Normalize drag auto-scroll speed by elapsed frame time and avoid redundant selection clears and full-document mark scans during block selection drags.
+
+- [`5b82e78`](https://github.com/udecode/plate/commit/5b82e78d4060c83c3151151639af8eeb5d090614) by [@zbeyens](https://github.com/zbeyens) – Rebase v4 steps over an incremental mutable state instead of re-indexing and cloning the document per pair, and skip stale deferred mouseup selection imports after a newer edit or selection placement.
+
+- [`70edc57`](https://github.com/udecode/plate/commit/70edc57be833ec64ff65067c9d3bb2a19763e190) by [@zbeyens](https://github.com/zbeyens) – Escalate colliding created element IDs across all v4 element-creating step pairs (`insert_node`, `split_node`, `wrap_inline`) during `rebaseV4Changes`, and read `state.records` dynamically in `docViewFromMutableState` so multi-step register rebases see prior register updates.
+
+- [`c006703`](https://github.com/udecode/plate/commit/c006703caf41807bc7e3e95bb3846430aa3b9c3b) by [@zbeyens](https://github.com/zbeyens) – Drop the `lodash` runtime dependency so `plitejs` ships with zero runtime dependencies, and remove eight low-level DOM helpers (`CAN_USE_DOM`, `closestShadowAware`, `getActiveElement`, `hasShadowRoot`, `isAfter`, `isBefore`, `isDOMSelection`, `normalizeDOMPoint`) from `plitejs/dom`.
+
+  **Migration:** Replace those removed `plitejs/dom` helpers with standard browser DOM APIs or `editor.api.dom.*`.
+
 ## 54.0.0-beta.9
 
 ### Minor Changes
