@@ -157,11 +157,29 @@ const onlyRemovesHolders = (change: DocumentChange, root: string) =>
     (inserted, index) => index % 2 === 0 || inserted === -1 || inserted === 0
   ) === true;
 
+type DocumentRoots = Readonly<Record<string, readonly Descendant[]>>;
+
+let nextRootsId = 1;
+const ROOTS_IDS = new WeakMap<DocumentRoots, number>();
+
+const rootsIdOf = (roots: DocumentRoots): number => {
+  const existing = ROOTS_IDS.get(roots);
+
+  if (existing !== undefined) return existing;
+
+  const id = nextRootsId;
+
+  nextRootsId += 1;
+  ROOTS_IDS.set(roots, id);
+
+  return id;
+};
+
 const OWNER_DIRECTORY_ROOTS = new WeakMap<
   Editor,
   Readonly<{
     directory: RootDirectory;
-    roots: Readonly<Record<string, readonly Descendant[]>>;
+    rootsId: number;
   }>
 >();
 
@@ -182,7 +200,12 @@ export const advanceStoredRootDirectory = (
   const rebuild = !changed || !known || known.uniqueProperties !== properties;
 
   if (!rebuild && properties.length === 0) {
-    if (known) OWNER_DIRECTORY_ROOTS.set(owner, { directory: known, roots });
+    if (known) {
+      OWNER_DIRECTORY_ROOTS.set(owner, {
+        directory: known,
+        rootsId: rootsIdOf(roots),
+      });
+    }
 
     return;
   }
@@ -199,7 +222,7 @@ export const advanceStoredRootDirectory = (
     }
   }
   store.rootDirectory = directory;
-  OWNER_DIRECTORY_ROOTS.set(owner, { directory, roots });
+  OWNER_DIRECTORY_ROOTS.set(owner, { directory, rootsId: rootsIdOf(roots) });
 };
 
 export const seedUniqueMaps = (editor: Editor) => {
@@ -222,16 +245,18 @@ export const shownRootIndex = (owner: Editor, root: string) =>
     )
   );
 
+// Store a numeric roots id rather than the `roots` object so values held in
+// history do not pin `roots` (and via `DOCUMENT_VALUES`, materialized records).
 const DOCUMENT_VALUE_ROOTS = new WeakMap<
   EditorDocumentValue | JsonEditorValue,
-  Readonly<Record<string, readonly Descendant[]>>
+  number
 >();
 
 export const registerDocumentValueRoots = (
   value: EditorDocumentValue | JsonEditorValue,
-  roots: Readonly<Record<string, readonly Descendant[]>>
+  roots: DocumentRoots
 ) => {
-  DOCUMENT_VALUE_ROOTS.set(value, roots);
+  DOCUMENT_VALUE_ROOTS.set(value, rootsIdOf(roots));
 };
 
 type ProjectedRootDelta = Readonly<{
@@ -279,7 +304,7 @@ export const projectedRootDirectory = (
     delta !== undefined &&
     directorySource !== undefined &&
     directorySource.directory === stored &&
-    DOCUMENT_VALUE_ROOTS.get(delta.stored) === directorySource.roots;
+    DOCUMENT_VALUE_ROOTS.get(delta.stored) === directorySource.rootsId;
 
   if (matchesStored && delta.changed.size === 0) {
     directories.set(projection, stored);
