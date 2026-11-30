@@ -10,7 +10,7 @@ export const codeBlockDiagramValue: Value = (
     <hheading level={2}>Diagrams</hheading>
     <hp>
       A code block in a diagram language draws its picture below the source.
-      Switch a block between Code and Both from its toolbar.
+      Switch a block between Code, Preview, and Both from its toolbar.
     </hp>
     <hcodeblock language="mermaid">
       {'graph TD\n'}

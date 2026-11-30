@@ -130,8 +130,8 @@ npx shadcn@latest add @plate/code-block-diagram @plate/code-block-diagram-mermai
 
 | 条目 | 渲染器 | 语言 | 依赖包 |
 | --- | --- | --- | --- |
-| `code-block-diagram-mermaid` | `mermaidRenderer` | `mermaid` | `pele` |
-| `code-block-diagram-graphviz` | `graphvizRenderer` | `graphviz`、`dot` | `viz.js`、`@types/viz.js` |
+| `code-block-diagram-mermaid` | `mermaidRenderer` | `mermaid`、`mmd` | `pele` |
+| `code-block-diagram-graphviz` | `graphvizRenderer` | `graphviz`、`dot` | `@viz-js/viz` |
 | `code-block-diagram-flowchart` | `flowchartRenderer` | `flowchart` | `flowchart.js` |
 | `code-block-diagram-plantuml` | `createPlantUmlRenderer({ server })` | `plantuml`、`puml` | `plantuml-encoder`、`@types/plantuml-encoder` |
 
@@ -179,16 +179,19 @@ const plantUmlRenderer = createPlantUmlRenderer({
 
 ### 视图
 
-图表代码块的工具栏在 Code 和 Both 之间切换：Code 只显示源码，Both 在源码下方显示图片。
-可编辑和只读编辑器中默认都是 Both。视图保存在组件中，文档只存储代码块的文本和语言。
-Export PNG 会把已绘制的图片保存为 `diagram.png`。
+图表代码块的工具栏在 Code（仅源码）、Preview（仅图片）和 Both（源码下方显示图片）之间
+切换。可编辑编辑器默认使用 Both，只读编辑器默认使用 Preview。在可编辑状态下，点击
+Preview 模式中的图片会切换到 Both 以便编辑源码。视图保存在组件中，文档只存储代码块的
+文本和语言。Export PNG 会把已绘制的图片绘制在白色背景上并保存为 `diagram.png`。
 
 代码块接近视口且浏览器空闲时才开始绘制。每个代码块同时只运行一次渲染，只有最新的源码
 会等待下一次渲染。
 
-- 图片是渲染器输出的 SVG 图像，以语言作为替代文本。Export PNG 按 SVG 声明的尺寸绘制；
-  SVG 未声明尺寸时，采用浏览器的默认尺寸。
-- Mermaid 图片不绘制背景，因此在深色主题下，它的深色线条直接显示在页面上。
+- 图片在白色画布背景中以渲染器输出的 SVG 图像展示，既保证深色主题下所有引擎清晰可读，
+  也避免把不受信任的 SVG 直接注入页面。Export PNG 按 SVG 声明的尺寸绘制；SVG 未声明
+  尺寸时，采用浏览器的默认尺寸。
+- 在 Preview 模式下，隐藏的源码保留在内容边界内，全选和复制仍包含图表源码。
+- 在使用 `AuthoredPlugin` 提出修改建议时，渲染图表会跳过待删除文本。
 - 渲染失败时，错误显示在源码下方；不是 SVG 的输出也显示为错误。
 - 没有渲染器声明的语言仍是普通代码块。
 - 图表代码块与其他块一样删除。

@@ -6,7 +6,7 @@ import type { DiagramRenderer } from '@/registry/components/editor/code-block-di
  */
 export const mermaidRenderer: DiagramRenderer = {
   label: 'Mermaid',
-  languages: ['mermaid'],
+  languages: ['mermaid', 'mmd'],
   render: async (source) => {
     const { renderAsync } = await import('pele/lazy');
 

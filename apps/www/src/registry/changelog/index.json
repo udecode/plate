@@ -154,6 +154,28 @@
       "diagnostics": []
     },
     {
+      "id": "2026-11-30-code-block-diagram",
+      "href": "/registry/changelog/2026-11-30-code-block-diagram.json",
+      "status": "draft",
+      "kind": "fix",
+      "summary": "Add Preview view and dark-mode backdrop to code-block diagrams, replace deprecated viz.js with @viz-js/viz, upgrade Pele to 1.13.0, and fix Suggesting and alias handling.",
+      "change": {
+        "type": "source",
+        "date": "2026-11-30",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": [
+        "code-block-diagram",
+        "code-block-diagram-graphviz",
+        "code-block-diagram-mermaid"
+      ],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-11-30-combobox-shadow-dom-and-anchor",
       "href": "/registry/changelog/2026-11-30-combobox-shadow-dom-and-anchor.json",
       "status": "draft",

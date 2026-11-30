@@ -4,10 +4,7 @@
   "title": "Code Block Diagram Graphviz",
   "description": "Draw Graphviz DOT code blocks.",
   "dependencies": [
-    "viz.js@2.1.2"
-  ],
-  "devDependencies": [
-    "@types/viz.js"
+    "@viz-js/viz@3.31.0"
   ],
   "registryDependencies": [
     "https://platejs.org/r/code-block-diagram.json"
@@ -15,7 +12,7 @@
   "files": [
     {
       "path": "src/registry/components/editor/code-block-diagram-graphviz.ts",
-      "content": "import type { DiagramRenderer } from '@/registry/components/editor/code-block-diagram';\n\nexport const graphvizRenderer: DiagramRenderer = {\n  label: 'Graphviz',\n  languages: ['graphviz', 'dot'],\n  render: async (source, { signal }) => {\n    const [{ default: Viz }, workerModule] = await Promise.all([\n      import('viz.js'),\n      import('viz.js/full.render.js'),\n    ]);\n\n    signal.throwIfAborted();\n\n    // A viz.js instance that failed once cannot draw again.\n    const viz = new Viz(\n      'default' in workerModule ? workerModule.default : workerModule\n    );\n\n    return viz.renderString(source, { engine: 'dot', format: 'svg' });\n  },\n};\n",
+      "content": "import type { DiagramRenderer } from '@/registry/components/editor/code-block-diagram';\n\nlet vizPromise: Promise<\n  Awaited<ReturnType<(typeof import('@viz-js/viz'))['instance']>>\n> | null = null;\n\nconst getViz = () => {\n  vizPromise ??= import('@viz-js/viz')\n    .then(({ instance }) => instance())\n    .catch((error: unknown) => {\n      vizPromise = null;\n\n      throw error;\n    });\n\n  return vizPromise;\n};\n\nexport const graphvizRenderer: DiagramRenderer = {\n  label: 'Graphviz',\n  languages: ['graphviz', 'dot'],\n  render: async (source, { signal }) => {\n    const viz = await getViz();\n\n    signal.throwIfAborted();\n\n    return viz.renderString(source, { engine: 'dot', format: 'svg' });\n  },\n};\n",
       "type": "registry:component",
       "target": "@components/editor/code-block-diagram-graphviz.ts"
     }

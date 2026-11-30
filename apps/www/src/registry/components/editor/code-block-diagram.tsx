@@ -2,8 +2,13 @@
 
 import { cn } from 'cn';
 import { DownloadIcon } from 'lucide-react';
-import { NodeApi } from 'platejs';
-import { useEditor, useEditorSelector, usePath } from 'platejs/react';
+import { ElementApi, NodeApi } from 'platejs';
+import {
+  useEditor,
+  useEditorReadOnly,
+  useEditorSelector,
+  usePath,
+} from 'platejs/react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -24,16 +29,19 @@ export type DiagramRenderer = Readonly<{
   render: (source: string, options: { signal: AbortSignal }) => Promise<string>;
 }>;
 
-type DiagramView = 'both' | 'code';
+type DiagramView = 'both' | 'code' | 'preview';
 
 const diagramViews: ReadonlyArray<{ label: string; value: DiagramView }> = [
   { label: 'Code', value: 'code' },
+  { label: 'Preview', value: 'preview' },
   { label: 'Both', value: 'both' },
 ];
 
 type DiagramPicture = Readonly<{ error: string | null; url: string | null }>;
 
 const emptyPicture: DiagramPicture = { error: null, url: null };
+
+const normalizeLanguage = (language: string) => language.trim().toLowerCase();
 
 /** Draw the code blocks whose language one of `renderers` claims. */
 export function withDiagrams(
@@ -44,29 +52,41 @@ export function withDiagrams(
 
   for (const renderer of renderers) {
     for (const language of renderer.languages) {
-      if (rendererByLanguage.has(language)) {
-        throw new Error(`Two diagram renderers claim "${language}".`);
+      const normalized = normalizeLanguage(language);
+
+      if (rendererByLanguage.has(normalized)) {
+        throw new Error(`Two diagram renderers claim "${normalized}".`);
       }
 
-      rendererByLanguage.set(language, renderer);
+      rendererByLanguage.set(normalized, renderer);
     }
   }
 
   const languageOptions = renderers.map((renderer) => ({
+    aliases:
+      renderer.languages.length > 1 ? renderer.languages.slice(1) : undefined,
     label: renderer.label,
     value: renderer.languages[0],
   }));
 
   return function DiagramCodeBlockElement(props: CodeBlockElementProps) {
-    const renderer = rendererByLanguage.get(props.element.language ?? '');
+    const readOnly = useEditorReadOnly();
+    const renderer = rendererByLanguage.get(
+      normalizeLanguage(props.element.language ?? '')
+    );
     const containerRef = React.useRef<HTMLDivElement>(null);
-    const [view, setView] = React.useState<DiagramView>('both');
+    const [pickedView, setPickedView] = React.useState<DiagramView | null>(
+      null
+    );
     const [exportState, setExportState] = React.useState<Readonly<{
       renderer: DiagramRenderer;
       url: string;
     }> | null>(null);
     const outerOptions = props.addon?.languageOptions;
     const outerWrapSource = props.addon?.wrapSource;
+    const view: DiagramView = pickedView ?? (readOnly ? 'preview' : 'both');
+    const showPreview = Boolean(renderer) && view !== 'code';
+    const hideSource = Boolean(renderer) && view === 'preview';
     const exportUrl =
       renderer && exportState?.renderer === renderer ? exportState.url : null;
 
@@ -81,34 +101,56 @@ export function withDiagrams(
           toolbar: renderer ? (
             <>
               {props.addon?.toolbar}
-              <DiagramViewToggle view={view} onPick={setView} />
+              <DiagramViewToggle view={view} onPick={setPickedView} />
               {exportUrl && <DiagramExportButton url={exportUrl} />}
             </>
           ) : (
             props.addon?.toolbar
           ),
-          wrapSource: (body) => (
-            <div ref={containerRef}>
-              {outerWrapSource ? outerWrapSource(body) : body}
-              {/* The editor restores child nodes added or removed beside the
-                  source, so the picture area stays mounted and only hides. */}
-              <div
-                className="border-t border-border/60 px-8 py-4"
-                contentEditable={false}
-                hidden={!renderer || view === 'code'}
-              >
-                {renderer && (
-                  <DiagramPreview
-                    containerRef={containerRef}
-                    element={props.element}
-                    onExportUrl={setExportState}
-                    renderer={renderer}
-                    view={view}
-                  />
-                )}
+          wrapSource: (body) => {
+            const sourceBody = outerWrapSource ? outerWrapSource(body) : body;
+
+            return (
+              <div ref={containerRef}>
+                {hideSource
+                  ? props.slots.contentBoundary({
+                      copyPolicy: 'model',
+                      mounted: false,
+                      onMaterialize: () => setPickedView('both'),
+                      reason: 'app-collapse',
+                      renderPlaceholder: () => null,
+                      scope: { type: 'self' },
+                      selectionPolicy: 'skip',
+                    })
+                  : sourceBody}
+                {/* The editor restores child nodes added or removed beside the
+                    source, so the picture area stays mounted and only hides. */}
+                <div
+                  className={cn(
+                    'px-4 pb-4',
+                    hideSource ? 'pt-9' : 'border-t border-border/60 pt-4'
+                  )}
+                  contentEditable={false}
+                  hidden={!showPreview}
+                >
+                  {renderer && (
+                    <DiagramPreview
+                      containerRef={containerRef}
+                      element={props.element}
+                      onEditSource={
+                        hideSource && !readOnly
+                          ? () => setPickedView('both')
+                          : undefined
+                      }
+                      onExportUrl={setExportState}
+                      renderer={renderer}
+                      view={view}
+                    />
+                  )}
+                </div>
               </div>
-            </div>
-          ),
+            );
+          },
         }}
       />
     );
@@ -118,12 +160,14 @@ export function withDiagrams(
 function DiagramPreview({
   containerRef,
   element,
+  onEditSource,
   onExportUrl,
   renderer,
   view,
 }: {
   containerRef: React.RefObject<HTMLDivElement | null>;
   element: CodeBlockElementProps['element'];
+  onEditSource?: () => void;
   onExportUrl: React.Dispatch<
     React.SetStateAction<Readonly<{
       renderer: DiagramRenderer;
@@ -135,10 +179,11 @@ function DiagramPreview({
 }) {
   const nearViewport = useNearViewport(containerRef);
   const source = useLiveSource(element);
+  const showPreview = view !== 'code';
   const picture = useDiagramPicture(
     renderer,
     source,
-    view === 'both' && nearViewport
+    showPreview && nearViewport
   );
 
   React.useEffect(() => {
@@ -147,23 +192,50 @@ function DiagramPreview({
 
   React.useEffect(() => () => onExportUrl(null), [onExportUrl]);
 
-  if (view !== 'both') return null;
+  if (!showPreview) return null;
 
   return (
     <>
       {picture.url && (
-        // oxlint-disable-next-line nextjs/no-img-element -- [P1 local-invariant] toDataUrl turns every rendered SVG into a data URL; optimization and remote loading do not apply.
-        <img
-          alt={element.language ?? renderer.label}
-          className="mx-auto max-h-96 max-w-full"
-          draggable={false}
-          src={picture.url}
-        />
+        <div
+          className={cn(
+            'mx-auto flex w-fit max-w-full justify-center rounded-sm bg-white p-4 ring-1 ring-border/60 dark:bg-zinc-100',
+            onEditSource && 'transition-colors hover:ring-ring/50'
+          )}
+        >
+          {onEditSource ? (
+            <button
+              aria-label={`Edit ${renderer.label} source`}
+              className="flex max-w-full cursor-pointer justify-center transition-opacity hover:opacity-85 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+              onClick={onEditSource}
+              onMouseDown={(event) => event.preventDefault()}
+              title="Click to edit source"
+              type="button"
+            >
+              {/* oxlint-disable-next-line nextjs/no-img-element -- [P1 local-invariant] toDataUrl turns every rendered SVG into a data URL; optimization and remote loading do not apply. */}
+              <img
+                alt={renderer.label}
+                className="max-h-96 max-w-full"
+                draggable={false}
+                src={picture.url}
+              />
+            </button>
+          ) : (
+            // oxlint-disable-next-line nextjs/no-img-element -- [P1 local-invariant] toDataUrl turns every rendered SVG into a data URL; optimization and remote loading do not apply.
+            <img
+              alt={renderer.label}
+              className="max-h-96 max-w-full"
+              draggable={false}
+              src={picture.url}
+            />
+          )}
+        </div>
       )}
       <DiagramStatus
         empty={source.trim().length === 0}
         error={picture.error}
         loading={!picture.url && !picture.error}
+        onEditSource={onEditSource}
       />
     </>
   );
@@ -177,7 +249,11 @@ function DiagramViewToggle({
   onPick: (view: DiagramView) => void;
 }) {
   return (
-    <div className="flex items-center rounded-md" role="group">
+    <div
+      aria-label="Diagram view"
+      className="flex items-center rounded-md"
+      role="group"
+    >
       {diagramViews.map((option) => (
         <Button
           key={option.value}
@@ -212,6 +288,9 @@ function DiagramExportButton({ url }: { url: string }) {
           'load',
           () => {
             const { naturalHeight, naturalWidth } = image;
+
+            if (naturalWidth <= 0 || naturalHeight <= 0) return;
+
             // A canvas past the browser's size limit exports as `data:,`. These
             // bounds sit within every engine's, iOS Safari's 16,777,216 px included.
             const scale = Math.min(
@@ -222,9 +301,14 @@ function DiagramExportButton({ url }: { url: string }) {
             const canvas = ownerDocument.createElement('canvas');
             canvas.width = Math.max(1, Math.floor(naturalWidth * scale));
             canvas.height = Math.max(1, Math.floor(naturalHeight * scale));
-            canvas
-              .getContext('2d')
-              ?.drawImage(image, 0, 0, canvas.width, canvas.height);
+
+            const context = canvas.getContext('2d');
+
+            if (!context) return;
+
+            context.fillStyle = '#ffffff';
+            context.fillRect(0, 0, canvas.width, canvas.height);
+            context.drawImage(image, 0, 0, canvas.width, canvas.height);
 
             const link = ownerDocument.createElement('a');
             link.href = canvas.toDataURL('image/png');
@@ -238,6 +322,7 @@ function DiagramExportButton({ url }: { url: string }) {
       onMouseDown={(event) => event.preventDefault()}
       title="Export PNG"
     >
+      <span className="sr-only">Export PNG</span>
       <DownloadIcon className="!size-3.5" />
     </Button>
   );
@@ -247,19 +332,39 @@ function DiagramStatus({
   empty,
   error,
   loading,
+  onEditSource,
 }: {
   empty: boolean;
   error: string | null;
   loading: boolean;
+  onEditSource?: () => void;
 }) {
   if (empty) {
-    return (
+    return onEditSource ? (
+      <button
+        className="block cursor-pointer text-sm text-muted-foreground hover:text-foreground"
+        onClick={onEditSource}
+        onMouseDown={(event) => event.preventDefault()}
+        type="button"
+      >
+        Empty diagram
+      </button>
+    ) : (
       <span className="block text-sm text-muted-foreground">Empty diagram</span>
     );
   }
   if (error) {
-    return (
-      <span className="block text-sm whitespace-pre-wrap text-destructive">
+    return onEditSource ? (
+      <button
+        className="block cursor-pointer text-left font-mono text-xs whitespace-pre-wrap text-destructive hover:underline"
+        onClick={onEditSource}
+        onMouseDown={(event) => event.preventDefault()}
+        type="button"
+      >
+        {error}
+      </button>
+    ) : (
+      <span className="block font-mono text-xs whitespace-pre-wrap text-destructive">
         {error}
       </span>
     );
@@ -279,7 +384,23 @@ function useLiveSource(element: CodeBlockElementProps['element']) {
   const nodeKey = editor.key(element);
 
   return useEditorSelector(
-    (current) => NodeApi.string(current.read.nodes.get(path)?.[0] ?? element),
+    (current) => {
+      const node = current.read.nodes.get(path)?.[0] ?? element;
+
+      if (!ElementApi.isElement(node)) {
+        return NodeApi.string(node);
+      }
+
+      let text = '';
+
+      for (const child of node.children) {
+        if (current.read.nodes.isContent(child)) {
+          text += NodeApi.string(child);
+        }
+      }
+
+      return text;
+    },
     { dependsOn: { nodeKey } }
   );
 }
@@ -346,6 +467,16 @@ function useDiagramPicture(
   const [picture, setPicture] = React.useState<
     DiagramPicture & { drawnBy: DiagramRenderer | null }
   >({ ...emptyPicture, drawnBy: null });
+  const empty = source.trim().length === 0;
+  const [wasEmpty, setWasEmpty] = React.useState(empty);
+
+  if (empty !== wasEmpty) {
+    setWasEmpty(empty);
+    if (empty) {
+      setPicture({ ...emptyPicture, drawnBy: null });
+    }
+  }
+
   const singleFlight = React.useRef<{
     enabled: boolean;
     next: string | null;
@@ -353,7 +484,6 @@ function useDiagramPicture(
     requested: string | null;
     unsettled: AbortController | null;
   }>({ enabled, next: null, renderer, requested: null, unsettled: null });
-  const empty = source.trim().length === 0;
 
   React.useEffect(() => {
     const { current } = singleFlight;

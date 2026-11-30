@@ -1,5 +1,5 @@
 {
-  "generation": "963a6e27c45853767892d0bd1907a8643fae39c4f6c311fdfec73696a852670e",
+  "generation": "07fbd603937d3a447cd6c30ffffc64c4c66cabf8a4a8063d6dba892e8b938249",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -3392,7 +3392,7 @@
           ],
           "name": "code-block-diagram",
           "type": "registry:component",
-          "description": "Draw code blocks in diagram languages, with Code and Both views.",
+          "description": "Draw code blocks in diagram languages, with Code, Preview, and Both views.",
           "title": "Code Block Diagram",
           "meta": {
             "docs": [
@@ -3417,7 +3417,7 @@
         },
         {
           "dependencies": [
-            "pele@1.9.0"
+            "pele@1.13.0"
           ],
           "files": [
             {
@@ -3446,10 +3446,7 @@
         },
         {
           "dependencies": [
-            "viz.js@2.1.2"
-          ],
-          "devDependencies": [
-            "@types/viz.js"
+            "@viz-js/viz@3.31.0"
           ],
           "files": [
             {
@@ -11894,7 +11891,7 @@
           ],
           "name": "code-block-diagram",
           "type": "registry:component",
-          "description": "Draw code blocks in diagram languages, with Code and Both views.",
+          "description": "Draw code blocks in diagram languages, with Code, Preview, and Both views.",
           "title": "Code Block Diagram",
           "meta": {
             "docs": [
@@ -11919,7 +11916,7 @@
         },
         {
           "dependencies": [
-            "pele@1.9.0"
+            "pele@1.13.0"
           ],
           "files": [
             {
@@ -11948,10 +11945,7 @@
         },
         {
           "dependencies": [
-            "viz.js@2.1.2"
-          ],
-          "devDependencies": [
-            "@types/viz.js"
+            "@viz-js/viz@3.31.0"
           ],
           "files": [
             {

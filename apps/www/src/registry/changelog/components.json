@@ -349,6 +349,27 @@
       "2026-11-18-registry-icon-library",
       "2026-08-29-semantic-details"
     ],
+    "code-block-diagram": [
+      "2026-11-30-code-block-diagram",
+      "2026-11-28-code-block-ui-split",
+      "2026-11-28-fix-link-dismiss-and-diagram-mount",
+      "2026-11-27-selector-depends-on",
+      "2026-11-18-registry-icon-library",
+      "2026-11-17-cn-package",
+      "2026-11-09-pass-view-root-to-key-questions",
+      "2026-10-16-code-block-diagrams"
+    ],
+    "code-block-diagram-graphviz": [
+      "2026-11-30-code-block-diagram",
+      "2026-10-20-pin-diagram-engines",
+      "2026-10-16-code-block-diagrams"
+    ],
+    "code-block-diagram-mermaid": [
+      "2026-11-30-code-block-diagram",
+      "2026-10-24-mermaid-pele-1-9",
+      "2026-10-20-pin-diagram-engines",
+      "2026-10-16-code-block-diagrams"
+    ],
     "inline-combobox": [
       "2026-11-30-combobox-shadow-dom-and-anchor",
       "2026-11-30-menu-focus-and-overlay-portals",
@@ -1747,15 +1768,6 @@
       "2026-09-03-huge-code-block-demo"
     ],
     "code-block-languages": ["2026-11-28-code-block-ui-split"],
-    "code-block-diagram": [
-      "2026-11-28-code-block-ui-split",
-      "2026-11-28-fix-link-dismiss-and-diagram-mount",
-      "2026-11-27-selector-depends-on",
-      "2026-11-18-registry-icon-library",
-      "2026-11-17-cn-package",
-      "2026-11-09-pass-view-root-to-key-questions",
-      "2026-10-16-code-block-diagrams"
-    ],
     "code-block": [
       "2026-11-28-code-block-ui-split",
       "2026-11-28-code-block-webkit-word-selection",
@@ -2176,20 +2188,11 @@
       "2026-01-20-add-docx-file-import-word-export-support",
       "2025-10-17-fix-react-decouple"
     ],
-    "code-block-diagram-mermaid": [
-      "2026-10-24-mermaid-pele-1-9",
-      "2026-10-20-pin-diagram-engines",
-      "2026-10-16-code-block-diagrams"
-    ],
     "date-static": [
       "2026-10-20-date-copied-labels",
       "2026-10-08-registry-install-dependencies",
       "2026-08-18-complete-v54-ast-contracts",
       "2026-08-17-flat-editor-registry"
-    ],
-    "code-block-diagram-graphviz": [
-      "2026-10-20-pin-diagram-engines",
-      "2026-10-16-code-block-diagrams"
     ],
     "code-block-diagram-flowchart": [
       "2026-10-20-pin-diagram-engines",

@@ -1,0 +1,69 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-11-30-code-block-diagram",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-11-30-code-block-diagram.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-11-30",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Add Preview view and dark-mode backdrop to code-block diagrams, replace deprecated viz.js with @viz-js/viz, upgrade Pele to 1.13.0, and fix Suggesting and alias handling.",
+  "targets": [
+    {
+      "name": "code-block-diagram",
+      "files": [
+        "apps/www/src/registry/components/editor/code-block-diagram.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "code-block-diagram-graphviz",
+      "files": [
+        "apps/www/src/registry/components/editor/code-block-diagram-graphviz.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "code-block-diagram-mermaid",
+      "files": [
+        "apps/www/src/registry/components/editor/code-block-diagram-mermaid.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-11-30-code-block-diagram-preview-dark-viz-8b1e2c4a",
+      "kind": "fix",
+      "summary": "Add a `Preview` view (default in read-only mode, click-to-edit when editable), add a light paper backdrop for dark mode and PNG exports, replace deprecated `viz.js` with `@viz-js/viz@3.31.0`, upgrade `pele` to `1.13.0` with `mmd` alias support, filter struck `AuthoredPlugin` deletions from rendered source, normalize renderer language aliases, and clear stale images after emptying a block.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": [
+        "code-block-diagram",
+        "code-block-diagram-graphviz",
+        "code-block-diagram-mermaid"
+      ],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-11-30",
+          "entry": "2026-11-30-code-block-diagram",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

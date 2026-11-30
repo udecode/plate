@@ -1,0 +1,14 @@
+---
+id: 2026-11-30-code-block-diagram
+date: 2026-11-30
+status: draft
+kind: fix
+summary: 'Add Preview view and dark-mode backdrop to code-block diagrams, replace deprecated viz.js with @viz-js/viz, upgrade Pele to 1.13.0, and fix Suggesting and alias handling.'
+change: { 'type': 'source', 'date': '2026-11-30', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2026-11-30-code-block-diagram-preview-dark-viz-8b1e2c4a","kind":"fix","migrationNotes":[]} -->
+
+- **`code-block-diagram`**, **`code-block-diagram-graphviz`**, **`code-block-diagram-mermaid`**: Add a `Preview` view (default in read-only mode, click-to-edit when editable), add a light paper backdrop for dark mode and PNG exports, replace deprecated `viz.js` with `@viz-js/viz@3.31.0`, upgrade `pele` to `1.13.0` with `mmd` alias support, filter struck `AuthoredPlugin` deletions from rendered source, normalize renderer language aliases, and clear stale images after emptying a block.

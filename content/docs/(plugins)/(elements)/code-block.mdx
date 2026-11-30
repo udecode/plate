@@ -237,8 +237,8 @@ npx shadcn@latest add @plate/code-block-diagram @plate/code-block-diagram-mermai
 
 | Item | Renderer | Languages | Packages |
 | --- | --- | --- | --- |
-| `code-block-diagram-mermaid` | `mermaidRenderer` | `mermaid` | `pele` |
-| `code-block-diagram-graphviz` | `graphvizRenderer` | `graphviz`, `dot` | `viz.js`, `@types/viz.js` |
+| `code-block-diagram-mermaid` | `mermaidRenderer` | `mermaid`, `mmd` | `pele` |
+| `code-block-diagram-graphviz` | `graphvizRenderer` | `graphviz`, `dot` | `@viz-js/viz` |
 | `code-block-diagram-flowchart` | `flowchartRenderer` | `flowchart` | `flowchart.js` |
 | `code-block-diagram-plantuml` | `createPlantUmlRenderer({ server })` | `plantuml`, `puml` | `plantuml-encoder`, `@types/plantuml-encoder` |
 
@@ -289,20 +289,24 @@ const plantUmlRenderer = createPlantUmlRenderer({
 
 ### Views
 
-A diagram block's toolbar switches between Code, which shows only the source,
-and Both, which shows the picture below it. Both is the default in editable and
-read-only editors. The view lives in the component; the document stores only the
-code block's text and language. Export PNG saves the drawn picture as
-`diagram.png`.
+A diagram block's toolbar switches between Code (source only), Preview (picture
+only), and Both (picture below the source). Editable editors default to Both,
+and read-only editors default to Preview. Clicking the picture in Preview mode
+when editable switches to Both so you can edit the source. The view lives in the
+component; the document stores only the code block's text and language. Export
+PNG saves the drawn picture on a white background as `diagram.png`.
 
 A block draws once it is near the viewport and the browser is idle. Each block
 runs one render at a time, and only its latest source waits for the next one.
 
-- The picture is an image of the renderer's SVG, with the language as its alt
-  text. Export PNG draws it at the size the SVG states, or at the browser's
-  default size for an SVG that states none.
-- A Mermaid picture paints no background, so in a dark theme its dark lines sit
-  directly on the page.
+- The picture renders as an image of the renderer's SVG inside a white backdrop,
+  so dark-mode pages keep every engine legible without injecting untrusted SVG
+  into the page. Export PNG draws it at the size the SVG states, or at the
+  browser's default size for an SVG that states none.
+- In Preview mode, hidden source stays inside a content boundary so select-all
+  and copy still include the diagram source.
+- While suggesting edits with `AuthoredPlugin`, struck deletions are excluded
+  from the rendered diagram source.
 - A failed render shows its error below the source, and output that is not SVG
   shows as an error too.
 - A language that no renderer claims stays an ordinary code block.

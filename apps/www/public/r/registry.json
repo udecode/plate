@@ -3339,7 +3339,7 @@
     {
       "name": "code-block-diagram",
       "title": "Code Block Diagram",
-      "description": "Draw code blocks in diagram languages, with Code and Both views.",
+      "description": "Draw code blocks in diagram languages, with Code, Preview, and Both views.",
       "dependencies": [
         "cn",
         "diff-match-patch-ts@^0.6.0",
@@ -3373,7 +3373,7 @@
       "title": "Code Block Diagram Mermaid",
       "description": "Draw Mermaid code blocks.",
       "dependencies": [
-        "pele@1.9.0"
+        "pele@1.13.0"
       ],
       "registryDependencies": [
         "https://platejs.org/r/code-block-diagram.json"
@@ -3402,10 +3402,7 @@
       "title": "Code Block Diagram Graphviz",
       "description": "Draw Graphviz DOT code blocks.",
       "dependencies": [
-        "viz.js@2.1.2"
-      ],
-      "devDependencies": [
-        "@types/viz.js"
+        "@viz-js/viz@3.31.0"
       ],
       "registryDependencies": [
         "https://platejs.org/r/code-block-diagram.json"

@@ -323,6 +323,9 @@ importers:
       '@tabler/icons-react':
         specifier: 3.34.0
         version: 3.34.0(react@19.2.8)
+      '@viz-js/viz':
+        specifier: 3.31.0
+        version: 3.31.0
       ai:
         specifier: ^7.0.184
         version: 7.0.184(zod@4.6.6)
@@ -426,8 +429,8 @@ importers:
         specifier: 2.4.3
         version: 2.4.3(next@16.4.6(@babel/core@8.0.1)(@playwright/test@1.61.0)(@types/node@24.12.0)(babel-plugin-react-compiler@1.0.0)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(sass@1.89.2))(react@19.2.8)
       pele:
-        specifier: 1.9.0
-        version: 1.9.0
+        specifier: 1.13.0
+        version: 1.13.0
       plantuml-encoder:
         specifier: 1.4.0
         version: 1.4.0
@@ -521,9 +524,6 @@ importers:
       use-file-picker:
         specifier: 2.1.2
         version: 2.1.2(react@19.2.8)
-      viz.js:
-        specifier: 2.1.2
-        version: 2.1.2
       zod:
         specifier: 4.6.6
         version: 4.6.6
@@ -555,9 +555,6 @@ importers:
       '@types/unist':
         specifier: ^3.0.3
         version: 3.0.3
-      '@types/viz.js':
-        specifier: ^2.1.5
-        version: 2.1.5
       '@typescript/typescript6':
         specifier: 6.0.2
         version: 6.0.2
@@ -4688,9 +4685,6 @@ packages:
   '@types/validate-npm-package-name@4.0.2':
     resolution: {integrity: sha512-lrpDziQipxCEeK5kWxvljWYhUvOiB2A9izZd9B2AFarYAkqZshb4lPbRs7zKEic6eGtH8V/2qJW+dPp9OtF6bw==}
 
-  '@types/viz.js@2.1.5':
-    resolution: {integrity: sha512-4gbs5vQ4hAP4mPfsiGIXWUmS3vjyicYPoR6kp5tVedHCQKmFW9trg5DlXKVTaF4mRhPW1nlI7mHYGQouZGMSRg==}
-
   '@types/whatwg-mimetype@3.0.2':
     resolution: {integrity: sha512-c2AKvDT8ToxLIOUlN51gTiHXflsfIFisS4pO7pDPoKouJCESkhZnEy623gwP9laCy5lnLDAw1vAzu2vM2YLOrA==}
 
@@ -4884,6 +4878,9 @@ packages:
 
   '@vitest/utils@4.1.9':
     resolution: {integrity: sha512-A51o8ymO5PpqlWNnBP9ZHPXDIpuMtTLlGSjN7la4US+LJzoUMyhwjA5QXlm39JexgwHKW4Xjs8Z2d3dLCXOeuA==}
+
+  '@viz-js/viz@3.31.0':
+    resolution: {integrity: sha512-r7zlQdRvcwvIpjHGgs+KNWHeE/P5/Dq7k8ZAKaMCbZqomxCBJV78gVuQYaHzFVca+kB0mX0fMW9UFevCOBG50A==}
 
   '@workflow/serde@4.1.0':
     resolution: {integrity: sha512-pav4F2BoirECWR7Nf1TKt+2eETcBj7jj4cBefQ8VXQCA6NPkaKeLfj/zMgi+3zYV5ZIBT4GuUiphsj0/b9hPQQ==}
@@ -8429,8 +8426,8 @@ packages:
     resolution: {integrity: sha512-Q3CG/cYvCO1ye4QKkuH7EXxs3VC/rI1/trd+qX2+PolbaKG0H+bgcZzrTt96mMyRtejk+JMCiLUn3y29W8qmFQ==}
     engines: {node: '>= 0.10'}
 
-  pele@1.9.0:
-    resolution: {integrity: sha512-KUmBt7P5JduVKQaP6FKfXiRgH3LBVIKsmdgPJZU7jD3ye6F+Z8fbms+OjivE7rWY09Qx+5X65VKe/9ywKFJ9Sw==}
+  pele@1.13.0:
+    resolution: {integrity: sha512-Ie8UKY9x00MsuR3jO6AzUwzK2Z6MIV3Tf4EDdITiuk8Uaz8K7g0R082WqsqNaSU8DdgkrRvZThzhit83mi/uiw==}
     engines: {node: '>=20'}
 
   pend@1.2.0:
@@ -10035,10 +10032,6 @@ packages:
         optional: true
       jsdom:
         optional: true
-
-  viz.js@2.1.2:
-    resolution: {integrity: sha512-UO6CPAuEMJ8oNR0gLLNl+wUiIzQUsyUOp8SyyDKTqVRBtq7kk1VnFmIZW8QufjxGrGEuI+LVR7p/C7uEKy0LQw==}
-    deprecated: 2.x is no longer supported, 3.x published as @viz-js/viz
 
   w3c-keyname@2.2.8:
     resolution: {integrity: sha512-dpojBhNsCNN7T82Tm7k26A6G9ML3NkhDsnw9n/eoxSRlVBB4CEtIQ/KTCLI2Fwf3ataSXRhYFkQi3SlnFwPvPQ==}
@@ -13996,8 +13989,6 @@ snapshots:
 
   '@types/validate-npm-package-name@4.0.2': {}
 
-  '@types/viz.js@2.1.5': {}
-
   '@types/whatwg-mimetype@3.0.2': {}
 
   '@types/which@3.0.4': {}
@@ -14157,6 +14148,8 @@ snapshots:
       '@vitest/pretty-format': 4.1.9
       convert-source-map: 2.0.0
       tinyrainbow: 3.1.0
+
+  '@viz-js/viz@3.31.0': {}
 
   '@workflow/serde@4.1.0': {}
 
@@ -18129,7 +18122,7 @@ snapshots:
       sha.js: 2.4.12
       to-buffer: 1.2.2
 
-  pele@1.9.0: {}
+  pele@1.13.0: {}
 
   pend@1.2.0: {}
 
@@ -20126,8 +20119,6 @@ snapshots:
       - terser
       - tsx
       - yaml
-
-  viz.js@2.1.2: {}
 
   w3c-keyname@2.2.8: {}
 

@@ -517,7 +517,7 @@ export const registryFeatures: Registry['items'] = [
     name: 'code-block-diagram',
     type: 'registry:component',
     description:
-      'Draw code blocks in diagram languages, with Code and Both views.',
+      'Draw code blocks in diagram languages, with Code, Preview, and Both views.',
     title: 'Code Block Diagram',
     meta: {
       docs: [{ route: '/docs/code-block#diagrams' }],
@@ -525,7 +525,7 @@ export const registryFeatures: Registry['items'] = [
     },
   },
   {
-    dependencies: ['pele@1.9.0'],
+    dependencies: ['pele@1.13.0'],
     files: [
       {
         path: 'components/editor/code-block-diagram-mermaid.ts',
@@ -542,8 +542,7 @@ export const registryFeatures: Registry['items'] = [
     },
   },
   {
-    dependencies: ['viz.js@2.1.2'],
-    devDependencies: ['@types/viz.js'],
+    dependencies: ['@viz-js/viz@3.31.0'],
     files: [
       {
         path: 'components/editor/code-block-diagram-graphviz.ts',
