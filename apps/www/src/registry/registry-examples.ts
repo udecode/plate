@@ -335,6 +335,17 @@ export const examples: Registry['items'] = [
     type: 'registry:example',
   },
   {
+    dependencies: ['platejs'],
+    files: [
+      {
+        path: 'examples/merge-demo.tsx',
+        type: 'registry:example',
+      },
+    ],
+    name: 'merge-demo',
+    type: 'registry:example',
+  },
+  {
     dependencies: ['platejs', '@platejs/test', 'prismjs'],
     files: [
       {

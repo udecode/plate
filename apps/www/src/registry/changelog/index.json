@@ -625,6 +625,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-11-30-merge-view-and-demo",
+      "href": "/registry/changelog/2026-11-30-merge-view-and-demo.json",
+      "status": "draft",
+      "kind": "behavior",
+      "summary": "Add MergeView three-way conflict resolution component and Merge demo",
+      "change": {
+        "type": "source",
+        "date": "2026-11-30",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["merge-view", "merge-demo"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-11-30-prompt-editor-codec-and-ergonomics",
       "href": "/registry/changelog/2026-11-30-prompt-editor-codec-and-ergonomics.json",
       "status": "draft",

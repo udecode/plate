@@ -114,6 +114,33 @@
       "type": "registry:component"
     },
     {
+      "name": "merge-view",
+      "title": "Merge View",
+      "description": "Three-way merge workspace: MergeView previews merged output, lists conflicts with keep-current, take-incoming, keep-both, and custom controls, and commits directly without suggestions.",
+      "dependencies": [
+        "platejs",
+        "cn",
+        "diff-match-patch-ts@^0.6.0"
+      ],
+      "registryDependencies": [
+        "https://platejs.org/r/diff-colors.json",
+        "button"
+      ],
+      "files": [
+        {
+          "path": "src/registry/components/editor/merge-view.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/merge-view.tsx"
+        }
+      ],
+      "meta": {
+        "examples": [
+          "merge-demo"
+        ]
+      },
+      "type": "registry:component"
+    },
+    {
       "name": "ai-menu",
       "title": "AI Menu",
       "description": "A menu for AI-powered content generation and insertion.",
@@ -5940,6 +5967,26 @@
       "files": [
         {
           "path": "src/registry/examples/version-history-demo.tsx",
+          "type": "registry:example"
+        }
+      ],
+      "type": "registry:example"
+    },
+    {
+      "name": "merge-demo",
+      "dependencies": [
+        "platejs",
+        "diff-match-patch-ts@^0.6.0"
+      ],
+      "registryDependencies": [
+        "https://platejs.org/r/align.json",
+        "https://platejs.org/r/basic-marks.json",
+        "https://platejs.org/r/merge-view.json",
+        "button"
+      ],
+      "files": [
+        {
+          "path": "src/registry/examples/merge-demo.tsx",
           "type": "registry:example"
         }
       ],

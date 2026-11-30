@@ -1117,6 +1117,8 @@
       "2026-08-17-finalize-v54-ast-profile",
       "2026-08-17-flat-editor-registry"
     ],
+    "merge-view": ["2026-11-30-merge-view-and-demo"],
+    "merge-demo": ["2026-11-30-merge-view-and-demo"],
     "prompt-editor-demo": [
       "2026-11-30-prompt-editor-codec-and-ergonomics",
       "2026-11-21-prompt-editor"

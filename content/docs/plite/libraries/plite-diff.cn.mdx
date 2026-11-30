@@ -68,4 +68,32 @@ if (prepared.kind === "ready") {
 - `applyDiff` 会校验写权限策略、单机房间状态与基线（`schema`、`document`、`envelope`），使用实时 editor 的 ID 生成器为新引入元素重新分配 ID，保留实时 `meta` 和 `records`，并在安装 history 时合并为一次可撤销更新；返回 `{ kind: "applied" | "unchanged" }`、`{ kind: "stale", reason }` 或 `{ kind: "blocked", reason }`。
 - `applyDiff` 会拒绝已绑定实时同步房间的 editor（`{ kind: "blocked", reason: "room-unavailable" }`），以及只读或建议模式视图（`{ kind: "blocked", reason: "write-policy" }`）。
 
+## 三方合并
+
+使用 `merge` 在不修改 editor 状态的情况下合并共同基线 `base`、当前快照 `current` 与分叉快照 `incoming`（包括无 ID 的 AI 或 Markdown 草稿）：
+
+```ts
+import { applyDiff, merge } from "plitejs/diff";
+
+const merged = await merge({
+  base,
+  current: editor.read.value(),
+  incoming,
+  resolutions,
+  schema: editor.read.schema,
+});
+
+if (merged.kind === "ready") {
+  const outcome = await applyDiff({
+    editor,
+    diff: merged.diff,
+  });
+}
+```
+
+- `merge` 是纯函数且无状态：将确定性的 `resolutions`（`"current"`、`"incoming"`、`"both"` 或 `"custom"` 对应的闭合 `ContentSlice`）在后续调用中传回，直到返回 `merged.kind === "ready"`。
+- 两条分支上互不重叠的改动（包括同一段落内分隔的文本编辑和并发的相同文本插入）会自动合并。
+- 重叠改动会返回 `{ kind: "conflicts", preview, conflicts }`，每个 `MergeConflict` 包含确定性 `id`、`reason`（`"text-overlap"`、`"property"`、`"delete-edit"`、`"placement"`、`"structure"`、`"root"` 或 `"schema"`）、适用时的冲突 `properties`、可选 `choices` 以及 `previewSpans`。
+- 非法输入、schema 冲突、过期 resolution 或超出步数预算会返回 `{ kind: "blocked", reason }`。
+
 要把 `Comparison` 发布为实时 editor 中的原生待审阅建议，请调用 [Authored Changes](/cn/docs/plite/libraries/plite-authored#导入比较结果) 中的 `editor.api.authored.proposeComparison({ comparison })`。

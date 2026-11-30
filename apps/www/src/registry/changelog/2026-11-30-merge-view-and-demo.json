@@ -1,0 +1,53 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-11-30-merge-view-and-demo",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-11-30-merge-view-and-demo.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-11-30",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Add MergeView three-way conflict resolution component and Merge demo",
+  "targets": [
+    {
+      "name": "merge-view",
+      "files": ["apps/www/src/registry/components/editor/merge-view.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "merge-demo",
+      "files": ["apps/www/src/registry/examples/merge-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-11-30-merge-view-mergeview-three-way-conflict-cfe95b83",
+      "kind": "behavior",
+      "summary": "Add MergeView three-way conflict resolution component and Merge demo",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["merge-view", "merge-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-11-30",
+          "entry": "2026-11-30-merge-view-and-demo",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

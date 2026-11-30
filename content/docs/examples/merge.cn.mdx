@@ -1,0 +1,45 @@
+---
+title: 三方合并
+description: 对分叉文档草稿进行三方合并、解决冲突，并在不写入建议标记的情况下直接应用。
+---
+
+此示例在捕获的基线快照、可编辑的实时文档与传入 AI 草稿之间执行三方合并。互不重叠的改动会自动合并，重叠改动会以结构化冲突卡片展示，解决后可在不写入建议标记的情况下通过一次可撤销更新直接落地。
+
+## 示例
+
+<ComponentPreview name="merge-demo" height="900px" />
+
+## 源码
+
+<ComponentSource name="merge-demo" />
+
+## 用法
+
+- 来自 `platejs/diff` 的 `merge({ base, current, incoming, resolutions, schema })` 按稳定元素 ID 合并三份文档快照，并兼容无 ID 草稿（例如 AI 或 Markdown 输出）。
+- 来自 `platejs/diff` 的 `applyDiff({ editor, diff })` 可在不为实时 editor 安装 `AuthoredPlugin` 的情况下，以一次可撤销更新直接提交已解决的 `PreparedDiff`。
+- `MergeView` 在传入草稿生成期间展示非阻塞状态、原地更新单个只读合并预览 editor、提供 **Keep current** / **Take incoming** / **Keep both** / **Custom** 冲突解决控件，并在实时文档变动时防护过期写入。
+- `BasicMarksKit` 和 `AlignKit` 配置可编辑文档与合并预览。
+
+## 解决冲突并直接合并
+
+使用最新 `resolutions` 数组反复调用无状态的 `merge()`，直到返回 `result.kind === "ready"`，再将 `result.diff` 传给 `applyDiff()`：
+
+```tsx
+import { applyDiff, merge, type MergeResolution } from "platejs/diff";
+
+const result = await merge({
+  base,
+  current: editor.read.value(),
+  incoming: aiDraft,
+  resolutions: selectedResolutions as readonly MergeResolution[],
+  schema: editor.read.schema,
+});
+
+if (result.kind === "ready") {
+  await applyDiff({ diff: result.diff, editor });
+}
+```
+
+审阅冲突期间如果实时文档在无关段落发生编辑，确定性的冲突 ID 会保留已做出的选择。如果实时文档在 `applyDiff` 提交前发生变动，`applyDiff` 会返回 `{ kind: "stale" }` 而不会覆盖最新编辑。
+
+查看[版本历史](/cn/docs/examples/version-history)了解两方版本对比与按组恢复，或查看 [Authored Changes](/cn/docs/authored-changes) 了解以待审阅建议模式处理改动。

@@ -860,6 +860,12 @@
               "titleCn": "版本历史"
             },
             {
+              "description": "Merge diverged document drafts with conflict resolution and direct apply.",
+              "href": "/docs/examples/merge",
+              "title": "Merge",
+              "titleCn": "三方合并"
+            },
+            {
               "description": "Nest editors in void nodes.",
               "href": "/docs/examples/editable-voids",
               "title": "Editable Voids",
@@ -2736,6 +2742,11 @@
         "description": "Show a diff of two different points in a Plate document's history.",
         "title": "Version History",
         "titleCn": "版本历史"
+      },
+      "/docs/examples/merge": {
+        "description": "Merge diverged document drafts with conflict resolution and direct apply.",
+        "title": "Merge",
+        "titleCn": "三方合并"
       },
       "/docs/examples/editable-voids": {
         "title": "Editable Voids Demo",

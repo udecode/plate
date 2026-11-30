@@ -68,4 +68,32 @@ if (prepared.kind === "ready") {
 - `applyDiff` checks write policy, solo room state, and exact baseline (`schema`, `document`, `envelope`), remints newly introduced element IDs through the live editor's ID mint, preserves live `meta` and `records`, and commits in one undoable update when history is installed. It returns `{ kind: "applied" | "unchanged" }`, `{ kind: "stale", reason }`, or `{ kind: "blocked", reason }`.
 - `applyDiff` refuses editors attached to a live sync room (`{ kind: "blocked", reason: "room-unavailable" }`), read-only views, and proposing/suggesting views (`{ kind: "blocked", reason: "write-policy" }`).
 
+## Three-way merge
+
+Use `merge` to combine a common `base` snapshot, a live `current` snapshot, and a diverged `incoming` snapshot (including ID-less AI or Markdown drafts) without mutating editor state:
+
+```ts
+import { applyDiff, merge } from "plitejs/diff";
+
+const merged = await merge({
+  base,
+  current: editor.read.value(),
+  incoming,
+  resolutions,
+  schema: editor.read.schema,
+});
+
+if (merged.kind === "ready") {
+  const outcome = await applyDiff({
+    editor,
+    diff: merged.diff,
+  });
+}
+```
+
+- `merge` is pure and stateless: pass deterministic `resolutions` (`"current"`, `"incoming"`, `"both"`, or a closed `ContentSlice` for `"custom"`) back on subsequent calls until `merged.kind === "ready"`.
+- Disjoint edits on both branches (including separated text edits inside one paragraph and concurrent identical-text inserts) merge automatically.
+- Overlapping edits return `{ kind: "conflicts", preview, conflicts }` where each `MergeConflict` carries a deterministic `id`, `reason` (`"text-overlap"`, `"property"`, `"delete-edit"`, `"placement"`, `"structure"`, `"root"`, or `"schema"`), conflicting `properties` when applicable, `choices`, and `previewSpans`.
+- Invalid inputs, schema violations, stale resolutions, or exceeded step budgets return `{ kind: "blocked", reason }`.
+
 To turn a `Comparison` into a native pending suggestion on a live editor instead, call `editor.api.authored.proposeComparison({ comparison })` from [Authored Changes](/docs/plite/libraries/plite-authored#import-a-comparison).

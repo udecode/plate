@@ -52,6 +52,20 @@ export const editorComponents: Registry['items'] = [
     type: 'registry:component',
   },
   {
+    dependencies: ['platejs'],
+    description:
+      'Three-way merge workspace: MergeView previews merged output, lists conflicts with keep-current, take-incoming, keep-both, and custom controls, and commits directly without suggestions.',
+    files: [
+      { path: 'components/editor/merge-view.tsx', type: 'registry:component' },
+    ],
+    meta: {
+      examples: ['merge-demo'],
+    },
+    name: 'merge-view',
+    title: 'Merge View',
+    type: 'registry:component',
+  },
+  {
     dependencies: ['platejs', 'cmdk'],
     description: 'A menu for AI-powered content generation and insertion.',
     files: [
