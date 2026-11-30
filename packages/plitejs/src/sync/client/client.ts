@@ -1354,12 +1354,13 @@ const startClient = (
 
     if (cached) return cached;
 
+    const text = textOfChange(batch.change);
     const item: SyncKeptItem = Object.freeze({
       exportChange: () => structuredClone(batch.change),
       id: keptIdOf(targetId, batch.seq),
-      preview: previewOfChange(batch.change),
+      preview: previewOfChange(batch.change, text),
       reason: batch.reason,
-      text: textOfChange(batch.change),
+      text,
     });
 
     keptItemCache.set(batch, item);

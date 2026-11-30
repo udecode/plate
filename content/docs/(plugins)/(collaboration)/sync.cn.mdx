@@ -88,9 +88,9 @@ const syncServer = createSyncServer({
 const handleSocket = webSocketHandler(syncServer);
 ```
 
-`webSocketTransport` 在升级时协商 `Sec-WebSocket-Protocol: editor-sync.1`，并通过协议 v2 的 `hello` 和 `reauth` 帧传递认证令牌，而不是放在 URL 或升级请求头中。升级时使用 `parseSyncUpgradeProtocol(request)` 校验请求头，并在响应中回显 `SYNC_WEBSOCKET_PROTOCOL`，再把连接交给 `handleSocket(socket, { room })`。
+`webSocketTransport` 在升级时协商 `Sec-WebSocket-Protocol: editor-sync.1`，并通过协议 v2 的 `hello` 和 `reauth` 帧传递认证令牌，而不是放在 URL 或升级请求头中。在 `token()` 中返回 `{ stop: 'auth' }` 或 `{ stop: 'room' }` 可在永久失去访问权限时立即停止重连（对应 `SyncStatus.stoppedReason`），抛出错误则按退避策略重试临时故障。升级时使用 `parseSyncUpgradeProtocol(request)` 校验请求头，并在响应中回显 `SYNC_WEBSOCKET_PROTOCOL`，再把连接交给 `handleSocket(socket, { room })`。
 
-调用 `syncServer.updateGrant(room, match, nextGrant)` 可实时调整在线连接的权限（例如降级为 `access: 'read'`），调用 `syncServer.disconnect(room, match)` 可立即撤销并断开匹配的会话。向 `createSyncServer` 传入 `onError` 可捕获服务端回合与观察者错误而不会导致宿主进程崩溃。
+调用 `syncServer.listPeers(room)` 可读取当前已加入连接及其授权，调用 `syncServer.updateGrant(room, match, nextGrant)` 可实时调整在线连接的权限（例如降级为 `access: 'read'`），调用 `syncServer.disconnect(room, match?)` 可立即撤销并断开匹配的会话（省略 `match` 时断开房间内全部连接）。向 `createSyncServer` 传入 `onError` 可捕获服务端回合与观察者错误而不会导致宿主进程崩溃。
 
 **部署拓扑：** `createSyncServer` 采用每房间单写入者模型，需要按房间粘性路由（Cloudflare Durable Objects 或连接 PostgreSQL 的一致性哈希 Node/Bun 实例）。持久化的 `(epoch, head, revision)` CAS 围栏可在滚动部署、故障切换或意外脑裂时防止数据损坏，但不负责跨独立双活进程的实时广播或吊销扇出。
 
@@ -226,7 +226,7 @@ const syncServer = createSyncServer({
 
 ## Cloudflare Durable Objects
 
-`platejs/sync/cloudflare` 导出 `syncRoom`，构建基于 SQLite 存储（`sqliteStorage`）和可休眠 WebSocket（`SyncRoomHost`）的 Durable Object 类。按房间 ID 命名每个 Durable Object 实例。`SyncRoomHost` 将 WebSocket attachment 控制在 128 字节以内，将授权与光标状态保存在私有 DO SQLite 表（`sync_connections`）中，通过 `setWebSocketAutoResponse` 自动响应 `ping`/`pong`，在 `alarm()` 中执行握手超时（`4408`）与授权过期（`4401`）清理，并通过 `this.server` 暴露实时的 `updateGrant`、`disconnect`、`getDocument`、`run` 和 `update` 接口。
+`platejs/sync/cloudflare` 导出 `syncRoom`，构建基于 SQLite 存储（`sqliteStorage`）和可休眠 WebSocket（`SyncRoomHost`）的 Durable Object 类。按房间 ID 命名每个 Durable Object 实例。`SyncRoomHost` 将 WebSocket attachment 控制在 128 字节以内，将授权与光标状态保存在私有 DO SQLite 表（`sync_connections`）中，通过 `setWebSocketAutoResponse` 自动响应 `ping`/`pong`，在 `alarm()` 中执行握手超时（`4408`）与授权过期（`4401`）清理，并通过 `this.server` 暴露实时的 `listPeers`、`updateGrant`、`disconnect`、`getDocument`、`run` 和 `update` 接口。
 
 ```ts
 import { createEditor } from "platejs";

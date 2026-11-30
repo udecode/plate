@@ -17,6 +17,7 @@ export {
   type SyncRoomEvent,
   type SyncStatus,
   type SyncStoppedReason,
+  type SyncTokenResult,
   type SyncTransport,
   webSocketTransport,
   type WebSocketTransportOptions,

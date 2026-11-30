@@ -306,12 +306,18 @@ export type SyncPeerMatch =
   | Readonly<{ actor?: string; peer: string }>;
 
 /**
- * Selects live joined peers for `SyncServer.broadcast`.
- * Predicate functions must be synchronous and return literal `true` to deliver.
+ * Selects live joined peers for `SyncServer.broadcast` and `SyncServer.disconnect`.
+ * Predicate functions must be synchronous and return literal `true` to match.
  */
 export type SyncBroadcastMatch =
   | SyncPeerMatch
   | ((grant: SyncGrant, peer: string) => boolean);
+
+/** Snapshot of one live joined peer connected to a sync room. */
+export type SyncConnectedPeer = Readonly<{
+  grant: SyncGrant;
+  peer: string;
+}>;
 
 /**
  * What a connection holds between two messages, as plain data, so a host
@@ -393,11 +399,13 @@ export type SyncServer<TEditor extends AnyEditor = Editor> = Readonly<{
     match?: SyncBroadcastMatch
   ) => Promise<void>;
   connect: SyncConnect;
-  disconnect: (name: string, match: SyncPeerMatch) => Promise<void>;
+  disconnect: (name: string, match?: SyncBroadcastMatch) => Promise<void>;
   getDocument: (
     name: string,
     options?: SyncGetDocumentOptions
   ) => Promise<SyncDocumentSnapshot | null>;
+  /** Returns a frozen snapshot of live joined peers and their grants in `name`. */
+  listPeers: (name: string) => readonly SyncConnectedPeer[];
   resetEpoch: (name: string) => Promise<StoredRoom>;
   run: <T>(
     name: string,
@@ -1375,15 +1383,25 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     return true;
   };
 
-  const freezeGrantForPredicate = (grant: SyncGrant): SyncGrant =>
-    grant.access === 'read'
-      ? Object.freeze({ ...grant })
+  const freezeGrantForPredicate = (grant: SyncGrant): SyncGrant => {
+    const meta =
+      grant.meta === undefined
+        ? undefined
+        : Object.freeze(structuredClone(grant.meta));
+
+    return grant.access === 'read'
+      ? Object.freeze({
+          ...grant,
+          ...(meta === undefined ? {} : { meta }),
+        })
       : Object.freeze({
           ...grant,
           ...(grant.delegatedActors === undefined
             ? {}
             : { delegatedActors: Object.freeze([...grant.delegatedActors]) }),
+          ...(meta === undefined ? {} : { meta }),
         });
+  };
 
   const refuseOtherEpochsForEpoch = (epoch: string, slot: Slot) => {
     const now = Date.now();
@@ -3875,10 +3893,52 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
   };
 
   /**
-   * Refuses and closes every connected peer in `name` matching `match` inside
-   * the room's serialized turn queue.
+   * Returns a frozen snapshot of live joined peers and their grants in `name`.
    */
-  const disconnect = (name: string, match: SyncPeerMatch): Promise<void> => {
+  const listPeers = (name: string): readonly SyncConnectedPeer[] => {
+    const slot = slots.get(name);
+
+    if (!slot || slot.peers.size === 0) return Object.freeze([]);
+
+    const now = Date.now();
+    const result: SyncConnectedPeer[] = [];
+
+    for (const peer of slot.peers) {
+      if (
+        !peer.open ||
+        peer.grant === null ||
+        isGrantExpired(peer.grant, now)
+      ) {
+        continue;
+      }
+      result.push(
+        Object.freeze({
+          grant: freezeGrantForPredicate(peer.grant),
+          peer: peer.id,
+        })
+      );
+    }
+
+    return Object.freeze(result);
+  };
+
+  /**
+   * Refuses and closes every connected peer in `name` matching `match` (or all
+   * connected peers when `match` is omitted) inside the room's serialized turn
+   * queue.
+   */
+  const disconnect = (
+    name: string,
+    match?: SyncBroadcastMatch
+  ): Promise<void> => {
+    if (
+      match !== undefined &&
+      typeof match !== 'function' &&
+      !isPlainObject(match)
+    ) {
+      return Promise.reject(new TypeError('Invalid sync disconnect matcher.'));
+    }
+
     const slot = slotOf(name);
 
     touch(name, slot);
@@ -3886,6 +3946,57 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
 
     const task = slot.turn.then(() => {
       slot.grantEpoch += 1;
+      if (match === undefined) {
+        for (const peer of [...slot.connections]) {
+          peer.grantRevision += 1;
+          peer.deliver({ reason: 'unauthorized', type: 'refused' });
+          peer.teardown(
+            SYNC_CLOSE.unauthorized,
+            'The sync session was disconnected.'
+          );
+        }
+
+        return;
+      }
+      if (typeof match === 'function') {
+        for (const peer of slot.connections) {
+          if (peer.grant === null) {
+            peer.grantRevision += 1;
+          }
+        }
+        for (const peer of [...slot.peers]) {
+          const now = Date.now();
+
+          if (!peer.open || peer.grant === null || !live(peer, now)) {
+            continue;
+          }
+
+          let matched = false;
+
+          try {
+            const verdict: unknown = match(
+              freezeGrantForPredicate(peer.grant),
+              peer.id
+            );
+
+            matched = verdict === true;
+          } catch (error: unknown) {
+            reportError(error);
+            continue;
+          }
+          if (!matched || !slot.connections.has(peer) || !peer.open) {
+            continue;
+          }
+          peer.grantRevision += 1;
+          peer.deliver({ reason: 'unauthorized', type: 'refused' });
+          peer.teardown(
+            SYNC_CLOSE.unauthorized,
+            'The sync session was disconnected.'
+          );
+        }
+
+        return;
+      }
       if (match.actor !== undefined) {
         slot.actorGrantEpoch.set(match.actor, slot.grantEpoch);
       }
@@ -4403,6 +4514,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     connect,
     disconnect,
     getDocument,
+    listPeers,
     resetEpoch,
     run,
     setPresence,

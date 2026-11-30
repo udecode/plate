@@ -62,9 +62,9 @@ const server = createSyncServer({
 const attachSocket = webSocketHandler(server);
 ```
 
-On an HTTP Upgrade request, validate `Sec-WebSocket-Protocol` with `parseSyncUpgradeProtocol(request)`. Echo `SYNC_WEBSOCKET_PROTOCOL` (`'editor-sync.1'`) in the upgrade response and call `attachSocket(socket, { room })`; auth tokens arrive inside protocol v2 `hello` and `reauth` frames.
+On an HTTP Upgrade request, validate `Sec-WebSocket-Protocol` with `parseSyncUpgradeProtocol(request)`. Echo `SYNC_WEBSOCKET_PROTOCOL` (`'editor-sync.1'`) in the upgrade response and call `attachSocket(socket, { room })`; auth tokens arrive inside protocol v2 `hello` and `reauth` frames. Return `{ stop: 'auth' }` or `{ stop: 'room' }` from `webSocketTransport`'s `token()` callback to halt reconnects with a terminal stop instead of retrying transient errors.
 
-Use `server.updateGrant(room, match, grant)` and `server.disconnect(room, match)` to update or revoke live connections, and pass `onError` on `createSyncServer` to handle turn and observer failures without unhandled rejections.
+Use `server.listPeers(room)` to read live joined peers and their grants, `server.updateGrant(room, match, grant)` to update active grants, and `server.disconnect(room, match?)` to revoke matching peers or every connection when `match` is omitted. Pass `onError` on `createSyncServer` to handle turn and observer failures without unhandled rejections.
 
 **Deployment topology:** `createSyncServer` uses a single-writer-per-room model with sticky room routing (such as Cloudflare Durable Objects or consistent-hashed Node/Bun pods backed by PostgreSQL). Durable monotonic `(epoch, head, revision)` CAS fencing across `settle`, `updateSchema`, and `reset` protects rolling deploys, failover handoffs, and accidental split-brain writes against data corruption; it does not fan out live updates or revocations across independent active-active processes.
 
@@ -129,7 +129,7 @@ await clearSyncCache(undefined, session.user.id);
 
 By default, `persistence` resolves to `'indexeddb'` in browsers and `'memory'` in headless runtimes. Pass `persistence: 'memory'` when running ephemeral tests or in-memory demos.
 
-`sync()` enforces core write admission while `connection === 'opening'`, on any terminal `connection === 'stopped'`, and under `access === 'read'`. Transient `'connecting'` and `'offline'` states stay writable. Unsent local batches persist row-by-row in `editor-sync-outbox-v2`, plain offline typing coalesces on reconnect, and named actors cache the latest confirmed snapshot in `editor-sync-cache-v1` for cold offline reopening (omitted `'anonymous'` actors skip persistent snapshot caching).
+`sync()` enforces core write admission while `connection === 'opening'`, on any terminal `connection === 'stopped'`, and under `access === 'read'`. Transient `'connecting'` and `'offline'` states stay writable. Unsent local batches persist row-by-row in `editor-sync-outbox-v2`, contiguous offline edits coalesce on reconnect and when converted into `SyncKeptItem` cards, and named actors cache the latest confirmed snapshot in `editor-sync-cache-v1` for cold offline reopening (omitted `'anonymous'` actors skip persistent snapshot caching).
 
 Pass `initial?: SyncDocumentSnapshot` from `server.getDocument(room)` (or `server.getDocument(room, { grant })` when `projectRead` is active) to hydrate first paint before the socket connects. `sync()` verifies `initial.schema` and SHA-256 `initial.digest`, applies precedence (`opened` outbox > fresher same-epoch cache > SSR > stale cache), and sends `digest` in `hello` so the server avoids redundant snapshots at matching versions and streams only delta entries when behind. Stale SSR epochs or ahead versions preserve offline drafts in `kept()` and rejoin cleanly without evicting unrelated caches. Projected SSR snapshots (`projected: true`) start read-only and stay isolated from canonical caches.
 
@@ -233,7 +233,7 @@ const server = createSyncServer({ authorize, editor, storage });
 
 ## Cloudflare Durable Objects
 
-`plitejs/sync/cloudflare` exports `syncRoom(options)`, returning a Durable Object class backed by `sqliteStorage` and `SyncRoomHost` hibernatable WebSockets. `SyncRoomHost` keeps socket attachments under 128 bytes, persists grant and presence state in private DO SQLite (`sync_connections`), enforces pre-hello (`4408`) and grant-expiry (`4401`) deadlines via `alarm()`, answers `ping`/`pong` through `setWebSocketAutoResponse`, and exposes `this.server` for typed `updateGrant`, `disconnect`, `getDocument`, `run`, and `update` calls.
+`plitejs/sync/cloudflare` exports `syncRoom(options)`, returning a Durable Object class backed by `sqliteStorage` and `SyncRoomHost` hibernatable WebSockets. `SyncRoomHost` keeps socket attachments under 128 bytes, persists grant and presence state in private DO SQLite (`sync_connections`), enforces pre-hello (`4408`) and grant-expiry (`4401`) deadlines via `alarm()`, answers `ping`/`pong` through `setWebSocketAutoResponse`, and exposes `this.server` for typed `listPeers`, `updateGrant`, `disconnect`, `getDocument`, `run`, and `update` calls.
 
 ```ts
 import { createEditor } from "plitejs";

@@ -40,4 +40,4 @@ export {
   type SyncPresenceMeta,
 } from './wire/presence';
 export type { SyncDocumentSnapshot, SyncRoomEvent } from './wire/protocol';
-export type { SyncTransport } from './wire/transport';
+export type { SyncTokenResult, SyncTransport } from './wire/transport';

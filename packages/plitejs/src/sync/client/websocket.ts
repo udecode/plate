@@ -2,13 +2,14 @@ import { SYNC_WEBSOCKET_PROTOCOL } from '../wire/protocol';
 import {
   type Clock,
   socketTransport,
+  type SyncTokenResult,
   type SyncTransport,
   systemClock,
 } from '../wire/transport';
 
 /** Options for `webSocketTransport`. */
 export type WebSocketTransportOptions = Readonly<{
-  token: string | (() => Promise<string> | string);
+  token: string | (() => Promise<SyncTokenResult> | SyncTokenResult);
   url: string;
 }>;
 

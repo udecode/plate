@@ -69,7 +69,7 @@ const roomLeaseHookKeyOf = (server: object): object => {
 export class SyncRoomHost<
   TServer extends Readonly<{ connect: SyncConnect }> = SyncServer,
 > {
-  /** Authoritative room server for calling `broadcast`, `setPresence`, `updateGrant`, `disconnect`, `run`, `update`, and `resetEpoch`. */
+  /** Authoritative room server for calling `broadcast`, `listPeers`, `setPresence`, `updateGrant`, `disconnect`, `run`, `update`, and `resetEpoch`. */
   readonly server: TServer;
 
   #alarmChain: Promise<void> = Promise.resolve();

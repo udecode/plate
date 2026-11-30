@@ -94,14 +94,24 @@ const clipPreview = (text: string): string => {
  * Extracts a deterministic human-readable excerpt from a kept v4 change's
  * steps, working even when `origin.gap` is true or a conflict occurred.
  */
-export const previewOfChange = (change: DocumentChangeJson): string => {
+export const previewOfChange = (
+  change: DocumentChangeJson,
+  precomputedText?: string
+): string => {
   const { steps } = change;
 
   if (!steps || steps.length === 0) {
     return change.records ? 'Updated document data' : 'Document edit';
   }
 
-  const inserted: string[] = [];
+  const insertedText = precomputedText ?? textOfChange(change);
+
+  if (insertedText.length > 0) {
+    const excerpt = clipPreview(insertedText);
+
+    if (excerpt.length > 0) return excerpt;
+  }
+
   let hasDeleteText = false;
   let hasRemoveNode = false;
   let hasFormat = false;
@@ -112,14 +122,6 @@ export const previewOfChange = (change: DocumentChangeJson): string => {
 
   for (const step of steps) {
     switch (step.op) {
-      case 'insert_text': {
-        if (step.text.length > 0) inserted.push(step.text);
-        break;
-      }
-      case 'insert_node': {
-        collectNodeText(step.node, inserted);
-        break;
-      }
       case 'delete_text': {
         hasDeleteText = true;
         break;
@@ -154,12 +156,6 @@ export const previewOfChange = (change: DocumentChangeJson): string => {
         break;
       }
     }
-  }
-
-  if (inserted.length > 0) {
-    const excerpt = clipPreview(inserted.join(' '));
-
-    if (excerpt.length > 0) return excerpt;
   }
 
   if (hasDeleteText) return 'Deleted text';

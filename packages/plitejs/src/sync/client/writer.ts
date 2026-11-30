@@ -772,18 +772,189 @@ export const createWriter = ({
     }
   };
 
+  const isKeptCoalescableBatch = (
+    batch: SavedBatch,
+    referencedTakesBack: ReadonlySet<number>
+  ): batch is UnsentBatch =>
+    batch.state === 'saved' &&
+    batch.decision === null &&
+    batch.takesBackSeq === undefined &&
+    !referencedTakesBack.has(batch.seq);
+
+  const coalesceSavedRunForKept = ({
+    batches,
+    gapSaved,
+    positions,
+    reason,
+    referencedTakesBack,
+    startIndex,
+  }: Readonly<{
+    batches: readonly SavedBatch[];
+    gapSaved: boolean;
+    positions: ReadonlyMap<number, JsonEditorValue>;
+    reason: KeptReason;
+    referencedTakesBack: ReadonlySet<number>;
+    startIndex: number;
+  }>): Readonly<{
+    drop: readonly number[];
+    kept: SavedBatch | null;
+    nextIndex: number;
+  }> => {
+    const first = batches[startIndex] as UnsentBatch;
+    const before0 = positions.get(first.seq);
+
+    if (
+      before0 === undefined ||
+      !isKeptCoalescableBatch(first, referencedTakesBack)
+    ) {
+      return {
+        drop: [],
+        kept: leaving(first, before0, reason, undefined, gapSaved),
+        nextIndex: startIndex + 1,
+      };
+    }
+
+    let composed: DocumentChange;
+    let curDoc: JsonEditorValue;
+    let runAuthored: boolean;
+
+    try {
+      const firstChange = DocumentChange.fromJSON(first.change);
+
+      runAuthored = writesAuthored
+        ? writesAuthored(bindV4DocumentChange(firstChange, before0))
+        : false;
+      composed = firstChange;
+      curDoc = firstChange.apply(before0);
+    } catch {
+      return {
+        drop: [],
+        kept: leaving(first, before0, reason, undefined, gapSaved),
+        nextIndex: startIndex + 1,
+      };
+    }
+
+    const {
+      actor: submitActor,
+      seq: submitSeq,
+      writer: submitWriter,
+    } = wireOf(first);
+    const absorbed: UnsentBatch[] = [];
+    let index = startIndex + 1;
+
+    while (index < batches.length) {
+      const candidate = batches[index];
+
+      if (
+        !candidate ||
+        !isKeptCoalescableBatch(candidate, referencedTakesBack) ||
+        candidate.submitActor !== first.submitActor ||
+        candidate.submitWriter !== first.submitWriter
+      ) {
+        break;
+      }
+
+      try {
+        const nextChange = DocumentChange.fromJSON(candidate.change);
+        const nextAuthored = writesAuthored
+          ? writesAuthored(bindV4DocumentChange(nextChange, curDoc))
+          : false;
+
+        if (nextAuthored !== runAuthored) break;
+
+        const combined = composed.compose(nextChange, before0);
+        const nextDoc = nextChange.apply(curDoc);
+
+        if (!combined.empty) {
+          const candidateSubmit: SyncSubmit = {
+            ...(submitActor === undefined ? {} : { actor: submitActor }),
+            base: record.confirmed.version ?? 0,
+            change: combined.toJSON(),
+            digest: DIGEST_PLACEHOLDER,
+            seq: submitSeq,
+            type: 'submit',
+            writer: submitWriter,
+          };
+
+          if (
+            measureMessage(JSON.stringify(candidateSubmit), maxChangeBytes) ===
+            null
+          ) {
+            break;
+          }
+        }
+
+        composed = combined;
+        curDoc = nextDoc;
+        absorbed.push(candidate);
+        index += 1;
+      } catch {
+        break;
+      }
+    }
+
+    if (absorbed.length === 0) {
+      return {
+        drop: [],
+        kept: leaving(first, before0, reason, undefined, gapSaved),
+        nextIndex: startIndex + 1,
+      };
+    }
+
+    const absorbedSeqs = absorbed.map((batch) => batch.seq);
+
+    if (composed.empty || sameDocument(curDoc, before0)) {
+      return {
+        drop: [first.seq, ...absorbedSeqs],
+        kept: null,
+        nextIndex: index,
+      };
+    }
+
+    const composedBatch: UnsentBatch = {
+      ...provenanceOf(first),
+      change: composed.toJSON(),
+      state: 'saved',
+    };
+
+    return {
+      drop: absorbedSeqs,
+      kept: leaving(composedBatch, before0, reason, undefined, gapSaved),
+      nextIndex: index,
+    };
+  };
+
   const convertBatchesToKept = (
     reason: KeptReason,
     options: Readonly<{ gapSaved: boolean; keepWithheldRecords?: boolean }>
-  ): SavedBatch[] => {
+  ): Readonly<{ drop: readonly number[]; nextBatches: SavedBatch[] }> => {
     const positions = shownAt(record.batches, record.confirmed.document);
+    const referencedTakesBack = new Set<number>();
 
-    return record.batches.map((batch): SavedBatch => {
-      if (batch.state === 'kept') return batch;
+    for (const other of record.batches) {
+      if (
+        (other.state === 'saved' || other.state === 'sent') &&
+        other.takesBackSeq !== undefined
+      ) {
+        referencedTakesBack.add(other.takesBackSeq);
+      }
+    }
+
+    const nextBatches: SavedBatch[] = [];
+    const drop: number[] = [];
+
+    for (let i = 0; i < record.batches.length;) {
+      const batch = record.batches[i];
+
+      if (batch.state === 'kept') {
+        nextBatches.push(batch);
+        i += 1;
+        continue;
+      }
       if (batch.state === 'withheld') {
         const changeJson = frameChangeOf(batch.frame).toJSON();
 
-        return {
+        nextBatches.push({
           ...provenanceOf(batch),
           change: changeJson,
           frame: batch.frame,
@@ -795,17 +966,33 @@ export const createWriter = ({
               ? conflictOn(batch.records)
               : reason,
           state: 'kept',
-        };
+        });
+        i += 1;
+        continue;
+      }
+      if (batch.state === 'sent') {
+        nextBatches.push(
+          leaving(batch, positions.get(batch.seq), reason, undefined, true)
+        );
+        i += 1;
+        continue;
       }
 
-      return leaving(
-        batch,
-        positions.get(batch.seq),
+      const coalesced = coalesceSavedRunForKept({
+        batches: record.batches,
+        gapSaved: options.gapSaved,
+        positions,
         reason,
-        undefined,
-        batch.state === 'sent' ? true : options.gapSaved
-      );
-    });
+        referencedTakesBack,
+        startIndex: i,
+      });
+
+      if (coalesced.kept !== null) nextBatches.push(coalesced.kept);
+      for (const seq of coalesced.drop) drop.push(seq);
+      i = coalesced.nextIndex;
+    }
+
+    return { drop, nextBatches };
   };
 
   const convertReadOnlyDrafts = () => {
@@ -813,13 +1000,13 @@ export const createWriter = ({
     if (handedOnConnection && inFlight()) return;
     if (!record.batches.some((batch) => batch.state !== 'kept')) return;
 
-    const nextBatches = convertBatchesToKept(
+    const { drop, nextBatches } = convertBatchesToKept(
       { kind: 'refused', reason: 'grant' },
       { gapSaved: false }
     );
     const put = replaced(record.batches, nextBatches);
 
-    if (put.length === 0) return;
+    if (put.length === 0 && drop.length === 0) return;
 
     drifted = showDocument(record.confirmed.document) === 'rewritten';
     stalled = false;
@@ -828,7 +1015,8 @@ export const createWriter = ({
     handedOnConnection = false;
     link?.hold(null);
     save({
-      put,
+      ...(drop.length > 0 ? { drop } : {}),
+      ...(put.length > 0 ? { put } : {}),
       ...forgetRebuilds(),
     });
     showExactly();
@@ -1247,25 +1435,61 @@ export const createWriter = ({
 
     const groups = takeBackGroups(record.batches);
     const positions = shownAt(record.batches, record.confirmed.document);
-    const batches = record.batches.flatMap((batch): SavedBatch[] => {
-      if (!isShown(batch)) return [batch];
-      if (groups.has(batch.seq)) return [];
+    const referencedTakesBack = new Set<number>();
 
-      return [
-        leaving(
-          batch,
-          positions.get(batch.seq),
-          batch.state === 'saved' ? { kind: 'expired' } : movedDecision(batch),
-          undefined,
-          true
-        ),
-      ];
-    });
+    for (const other of record.batches) {
+      if (
+        (other.state === 'saved' || other.state === 'sent') &&
+        other.takesBackSeq !== undefined
+      ) {
+        referencedTakesBack.add(other.takesBackSeq);
+      }
+    }
+
+    const remaining = record.batches.filter((batch) => !groups.has(batch.seq));
+    const batches: SavedBatch[] = [];
+    const drop = [...groups.keys()];
+
+    for (let i = 0; i < remaining.length;) {
+      const batch = remaining[i];
+
+      if (!isShown(batch)) {
+        batches.push(batch);
+        i += 1;
+        continue;
+      }
+      if (batch.state === 'sent') {
+        batches.push(
+          leaving(
+            batch,
+            positions.get(batch.seq),
+            movedDecision(batch),
+            undefined,
+            true
+          )
+        );
+        i += 1;
+        continue;
+      }
+
+      const coalesced = coalesceSavedRunForKept({
+        batches: remaining,
+        gapSaved: true,
+        positions,
+        reason: { kind: 'expired' },
+        referencedTakesBack,
+        startIndex: i,
+      });
+
+      if (coalesced.kept !== null) batches.push(coalesced.kept);
+      for (const seq of coalesced.drop) drop.push(seq);
+      i = coalesced.nextIndex;
+    }
 
     drifted = showDocument(document, { snapshot: true }) === 'rewritten';
     save({
       confirmed: { document, version },
-      drop: [...groups.keys()],
+      drop,
       put: replaced(record.batches, batches),
       ...forgetRebuilds(),
     });
@@ -1666,15 +1890,18 @@ export const createWriter = ({
               access = undefined;
               joined = false;
               target = null;
-              const nextBatches = record.batches.some(
+              const converted = record.batches.some(
                 (batch) => batch.state !== 'kept'
               )
                 ? convertBatchesToKept(
                     { kind: 'expired' },
                     { gapSaved: true, keepWithheldRecords: true }
                   )
-                : record.batches;
-              const put = replaced(record.batches, nextBatches);
+                : {
+                    drop: [] as readonly number[],
+                    nextBatches: record.batches,
+                  };
+              const put = replaced(record.batches, converted.nextBatches);
 
               savedFrame = null;
               handedFrame = null;
@@ -1685,9 +1912,13 @@ export const createWriter = ({
                   version: null,
                 },
                 head: withProjectedHead({ ...record.head, epoch: null }, false),
-                ...(put.length > 0 ? { put, ...forgetRebuilds() } : {}),
+                ...(converted.drop.length > 0 ? { drop: converted.drop } : {}),
+                ...(put.length > 0 ? { put } : {}),
+                ...(put.length > 0 || converted.drop.length > 0
+                  ? forgetRebuilds()
+                  : {}),
               });
-              if (put.length > 0) {
+              if (put.length > 0 || converted.drop.length > 0) {
                 drifted = true;
                 showExactly();
               }
@@ -1741,15 +1972,18 @@ export const createWriter = ({
                 access = undefined;
                 joined = false;
                 target = null;
-                const nextBatches = record.batches.some(
+                const converted = record.batches.some(
                   (batch) => batch.state !== 'kept'
                 )
                   ? convertBatchesToKept(
                       { kind: 'expired' },
                       { gapSaved: true, keepWithheldRecords: true }
                     )
-                  : record.batches;
-                const put = replaced(record.batches, nextBatches);
+                  : {
+                      drop: [] as readonly number[],
+                      nextBatches: record.batches,
+                    };
+                const put = replaced(record.batches, converted.nextBatches);
 
                 savedFrame = null;
                 handedFrame = null;
@@ -1763,9 +1997,15 @@ export const createWriter = ({
                     { ...record.head, epoch: null },
                     false
                   ),
-                  ...(put.length > 0 ? { put, ...forgetRebuilds() } : {}),
+                  ...(converted.drop.length > 0
+                    ? { drop: converted.drop }
+                    : {}),
+                  ...(put.length > 0 ? { put } : {}),
+                  ...(put.length > 0 || converted.drop.length > 0
+                    ? forgetRebuilds()
+                    : {}),
                 });
-                if (put.length > 0) {
+                if (put.length > 0 || converted.drop.length > 0) {
                   drifted = true;
                   showExactly();
                 }
@@ -1920,7 +2160,7 @@ export const createWriter = ({
     connectionEpoch += 1;
     heldEvents.length = 0;
     stalled = false;
-    link = transport.connect({
+    const created = transport.connect({
       hello: () => {
         const omitProjectedVersion = projected && seedDigest === undefined;
         const version = omitProjectedVersion ? null : record.confirmed.version;
@@ -1945,6 +2185,13 @@ export const createWriter = ({
         handedOnConnection = true;
       },
     });
+
+    if (stopped || destroyed || record.head.offline || link !== null) {
+      created.close();
+
+      return;
+    }
+    link = created;
     release();
   };
 
@@ -2012,20 +2259,21 @@ export const createWriter = ({
 
       const reason: KeptReason =
         stopped?.kind === 'invalid' ? { kind: 'invalid' } : { kind: 'expired' };
-      const nextBatches = convertBatchesToKept(reason, {
+      const { drop, nextBatches } = convertBatchesToKept(reason, {
         gapSaved: true,
         keepWithheldRecords: true,
       });
       const put = replaced(record.batches, nextBatches);
 
-      if (put.length === 0) return 0;
+      if (put.length === 0 && drop.length === 0) return 0;
 
       savedFrame = null;
       handedFrame = null;
       handedOnConnection = false;
 
       return save({
-        put,
+        ...(drop.length > 0 ? { drop } : {}),
+        ...(put.length > 0 ? { put } : {}),
         ...forgetRebuilds(),
       });
     },
@@ -2097,7 +2345,7 @@ export const createWriter = ({
       seedSource = null;
       seedDigest = undefined;
 
-      const nextBatches = convertBatchesToKept(
+      const { drop, nextBatches } = convertBatchesToKept(
         { kind: 'expired' },
         { gapSaved: true, keepWithheldRecords: true }
       );
@@ -2108,6 +2356,7 @@ export const createWriter = ({
       const rev = save({
         confirmed: { document: record.confirmed.document, version: null },
         head: { ...restHead, epoch: null, stopped: false },
+        ...(drop.length > 0 ? { drop } : {}),
         ...(put.length > 0 ? { put } : {}),
         ...forgetRebuilds(),
       });

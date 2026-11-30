@@ -22,6 +22,7 @@ export {
   type SyncBeforeCompactContext,
   type SyncBroadcastMatch,
   type SyncConnect,
+  type SyncConnectedPeer,
   type SyncConnection,
   type SyncConnectionSnapshot,
   type SyncConnectRequest,

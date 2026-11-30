@@ -88,9 +88,9 @@ const syncServer = createSyncServer({
 const handleSocket = webSocketHandler(syncServer);
 ```
 
-`webSocketTransport` negotiates `Sec-WebSocket-Protocol: editor-sync.1` on upgrade and delivers auth tokens inside protocol v2 `hello` and `reauth` frames rather than in URLs or upgrade headers. Parse the upgrade header with `parseSyncUpgradeProtocol(request)` and echo `SYNC_WEBSOCKET_PROTOCOL` on the upgrade response before handing the socket to `handleSocket(socket, { room })`.
+`webSocketTransport` negotiates `Sec-WebSocket-Protocol: editor-sync.1` on upgrade and delivers auth tokens inside protocol v2 `hello` and `reauth` frames rather than in URLs or upgrade headers. Return `{ stop: 'auth' }` or `{ stop: 'room' }` from `token()` to stop reconnects immediately on permanent access loss (`SyncStatus.stoppedReason`), or throw to retry transient failures with backoff. Parse the upgrade header with `parseSyncUpgradeProtocol(request)` and echo `SYNC_WEBSOCKET_PROTOCOL` on the upgrade response before handing the socket to `handleSocket(socket, { room })`.
 
-Use `syncServer.updateGrant(room, match, nextGrant)` to upgrade or downgrade active connections live (such as switching an editor to `access: 'read'`), and `syncServer.disconnect(room, match)` to revoke matching sessions immediately. Pass `onError` on `createSyncServer` to report server turn and observer errors instead of crashing the host process.
+Use `syncServer.listPeers(room)` to inspect live joined peers and their grants, `syncServer.updateGrant(room, match, nextGrant)` to upgrade or downgrade active connections live (such as switching an editor to `access: 'read'`), and `syncServer.disconnect(room, match?)` to revoke matching sessions or all connections when `match` is omitted. Pass `onError` on `createSyncServer` to report server turn and observer errors instead of crashing the host process.
 
 **Deployment topology:** `createSyncServer` uses a single-writer-per-room model with sticky room routing (Cloudflare Durable Objects or consistent-hashed Node/Bun pods backed by PostgreSQL). Durable `(epoch, head, revision)` CAS fencing protects rolling deploys, failover handoffs, and accidental split-brain writes against data corruption; it does not fan out live broadcasts or revocations across independent active-active server processes.
 
@@ -226,7 +226,7 @@ const syncServer = createSyncServer({
 
 ## Cloudflare Durable Objects
 
-`platejs/sync/cloudflare` exports `syncRoom`, which builds a Durable Object class backed by SQLite storage (`sqliteStorage`) and hibernatable WebSockets (`SyncRoomHost`). Name each Durable Object instance by its room ID. `SyncRoomHost` keeps WebSocket attachments under 128 bytes, persists grant and presence state in private DO SQLite (`sync_connections`), responds to `ping`/`pong` via `setWebSocketAutoResponse`, enforces pre-hello (`4408`) and expiry (`4401`) deadlines inside `alarm()`, and exposes `this.server` for live `updateGrant`, `disconnect`, `getDocument`, `run`, and `update` RPC calls.
+`platejs/sync/cloudflare` exports `syncRoom`, which builds a Durable Object class backed by SQLite storage (`sqliteStorage`) and hibernatable WebSockets (`SyncRoomHost`). Name each Durable Object instance by its room ID. `SyncRoomHost` keeps WebSocket attachments under 128 bytes, persists grant and presence state in private DO SQLite (`sync_connections`), responds to `ping`/`pong` via `setWebSocketAutoResponse`, enforces pre-hello (`4408`) and expiry (`4401`) deadlines inside `alarm()`, and exposes `this.server` for live `listPeers`, `updateGrant`, `disconnect`, `getDocument`, `run`, and `update` RPC calls.
 
 ```ts
 import { createEditor } from "platejs";

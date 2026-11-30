@@ -91,8 +91,16 @@ export type SyncTransport = Readonly<{
   connect: (peer: SyncPeer) => SyncLink;
 }>;
 
+/**
+ * Value returned by `WebSocketTransportOptions.token`.
+ * Return a token string to connect or reauthenticate, or `{ stop: 'auth' | 'room' }`
+ * to halt reconnects with `SyncStatus.stoppedReason` `'auth'` or `'room'`.
+ * Throwing or rejecting signals a transient failure and retries with backoff.
+ */
+export type SyncTokenResult = string | Readonly<{ stop: 'auth' | 'room' }>;
+
 export type SocketTransportOptions = Readonly<{
-  token?: string | (() => Promise<string> | string);
+  token?: string | (() => Promise<SyncTokenResult> | SyncTokenResult);
 }>;
 
 const ANSWER_DEADLINES = [5000, 10_000, 20_000];
@@ -251,6 +259,19 @@ export const readServerMessage = (data: string): SyncServerMessage | null => {
   return valid ? (message as SyncServerMessage) : null;
 };
 
+const readTokenStop = (value: unknown): 'room' | 'unauthorized' | null => {
+  if (typeof value !== 'object' || value === null || !('stop' in value)) {
+    return null;
+  }
+
+  const { stop } = value as { stop?: unknown };
+
+  if (stop === 'auth') return 'unauthorized';
+  if (stop === 'room') return 'room';
+
+  return null;
+};
+
 export const socketTransport = (
   dial: Dial,
   clock: Clock = systemClock,
@@ -344,8 +365,32 @@ export const socketTransport = (
       cancelReconnect = clock.wait(delay, start);
     };
 
+    const stopWithRefusal = (reason: 'room' | 'unauthorized') => {
+      if (ended) return;
+      ended = true;
+      dialAttempt += 1;
+      open = false;
+      welcomed = false;
+      lastScheduledExpiresAt = null;
+      cancelHello();
+      cancelFrame();
+      cancelPong();
+      cancelReconnect();
+      cancelReauth();
+      cancelStable();
+      const current = socket;
+
+      socket = null;
+      try {
+        current?.close();
+      } catch {
+        // Ignore close throws during permanent auth/room stop.
+      }
+      peer.receive({ reason, type: 'refused' });
+    };
+
     const resolveReauthToken = async (
-      tokenSource: string | (() => Promise<string> | string),
+      tokenSource: string | (() => Promise<SyncTokenResult> | SyncTokenResult),
       attempt: number
     ) => {
       const resolved =
@@ -364,8 +409,20 @@ export const socketTransport = (
         const resolved = await resolveReauthToken(tokenSource, attempt);
 
         if (resolved === null) return;
-        currentToken = resolved;
-        socket?.send(JSON.stringify({ token: resolved, type: 'reauth' }));
+        if (typeof resolved === 'string') {
+          currentToken = resolved;
+          socket?.send(JSON.stringify({ token: resolved, type: 'reauth' }));
+
+          return;
+        }
+        const refused = readTokenStop(resolved);
+
+        if (refused !== null) {
+          stopWithRefusal(refused);
+
+          return;
+        }
+        throw new TypeError('Invalid sync token result.');
       } catch {
         if (ended || !open || !welcomed || attempt !== dialAttempt) return;
         const left = targetExpiresAt - clock.now();
@@ -536,26 +593,40 @@ export const socketTransport = (
         return;
       }
 
-      try {
-        const next = tokenSource();
-
-        if (typeof next === 'string') {
-          currentToken = next;
+      const handleToken = (resolved: SyncTokenResult) => {
+        if (ended || attempt !== dialAttempt) return;
+        if (typeof resolved === 'string') {
+          currentToken = resolved;
           openDial(attempt);
 
           return;
         }
-        void next.then(
-          (resolved) => {
-            if (ended || attempt !== dialAttempt) return;
-            currentToken = resolved;
-            openDial(attempt);
-          },
-          () => {
+        const refused = readTokenStop(resolved);
+
+        if (refused !== null) {
+          stopWithRefusal(refused);
+
+          return;
+        }
+        redial();
+      };
+
+      try {
+        const next = tokenSource();
+
+        if (
+          next !== null &&
+          typeof next === 'object' &&
+          'then' in next &&
+          typeof next.then === 'function'
+        ) {
+          void next.then(handleToken, () => {
             if (ended || attempt !== dialAttempt) return;
             redial();
-          }
-        );
+          });
+        } else {
+          handleToken(next as SyncTokenResult);
+        }
       } catch {
         redial();
       }
