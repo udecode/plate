@@ -140,12 +140,6 @@
     "packages/plitejs/src/core/anchor.ts": [
       "return view.read.nodes.path(node as never) ?? null;"
     ],
-    "packages/plitejs/src/core/editor-read-runtime.ts": [
-      "() => above(editor, innerOptions as never),",
-      "() => levels(editor, innerOptions7 as never),",
-      "() => next(editor, innerOptions8 as never),",
-      "() => previous(editor, innerOptions13 as never),"
-    ],
     "packages/plitejs/src/core/schema-definition.ts": [
       "cloneFrozenDeclaration(",
       "return combineContent('any', references, {"
