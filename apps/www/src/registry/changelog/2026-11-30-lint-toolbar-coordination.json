@@ -1,0 +1,59 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-11-30-lint-toolbar-coordination",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-11-30-lint-toolbar-coordination.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-11-30",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Coordinate lint popover with floating toolbar, clamp popover to editor bounds, and polish lint panel",
+  "targets": [
+    {
+      "name": "lint",
+      "files": ["apps/www/src/registry/components/editor/lint.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "floating-popover",
+      "files": ["apps/www/src/registry/components/editor/floating-popover.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "floating-toolbar",
+      "files": ["apps/www/src/registry/components/editor/floating-toolbar.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-11-30-lint-coordinate-popover-floating-toolbar-c938af59",
+      "kind": "behavior",
+      "summary": "Coordinate lint popover with floating toolbar, clamp popover to editor bounds, and polish lint panel",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["lint", "floating-popover", "floating-toolbar"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-11-30",
+          "entry": "2026-11-30-lint-toolbar-coordination",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

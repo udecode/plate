@@ -137,6 +137,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-11-30-lint-toolbar-coordination",
+      "href": "/registry/changelog/2026-11-30-lint-toolbar-coordination.json",
+      "status": "draft",
+      "kind": "behavior",
+      "summary": "Coordinate lint popover with floating toolbar, clamp popover to editor bounds, and polish lint panel",
+      "change": {
+        "type": "source",
+        "date": "2026-11-30",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["lint", "floating-popover", "floating-toolbar"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-11-30-media-embeds-url-dialog-alt-text",
       "href": "/registry/changelog/2026-11-30-media-embeds-url-dialog-alt-text.json",
       "status": "draft",

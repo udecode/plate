@@ -426,10 +426,12 @@ function TextFloatingToolbar({
     null
   );
   const [ownedOverlayOpen, setOwnedOverlayOpen] = React.useState(false);
+  const [inlinePopoverOpen, setInlinePopoverOpen] = React.useState(false);
   // WebKit clears the DOM selection when an owned overlay takes focus, so the overlay alone holds the toolbar.
   const open =
     !isFloatingLinkOpen &&
     !isAIMenuOpen &&
+    !inlinePopoverOpen &&
     !readOnly &&
     mouseDownOpen !== false &&
     (ownedOverlayOpen ||
@@ -443,39 +445,52 @@ function TextFloatingToolbar({
   }, [open]);
 
   React.useEffect(() => {
-    const document = editableRef.current?.ownerDocument;
+    const editable = editableRef.current;
+    const document = editable?.ownerDocument;
 
-    if (!document) return undefined;
+    if (!editable || !document) return undefined;
+
+    let inlineOpen = editable.hasAttribute('data-inline-popover-open');
+    let latestSelection: Range | null = null;
+
+    setInlinePopoverOpen(inlineOpen);
+
+    const syncInlinePopover = () => {
+      const nextOpen = editable.hasAttribute('data-inline-popover-open');
+
+      if (inlineOpen && !nextOpen && latestSelection) {
+        setDismissedSelection(latestSelection);
+      }
+      inlineOpen = nextOpen;
+      setInlinePopoverOpen(nextOpen);
+    };
 
     const readSelection = () => {
-      const editable = editableRef.current;
-      const root = editable?.getRootNode() as Document | ShadowRoot | undefined;
+      syncInlinePopover();
+      const root = editable.getRootNode() as Document | ShadowRoot;
       const selection =
-        root && 'getSelection' in root
-          ? root.getSelection()
-          : document.getSelection();
+        'getSelection' in root ? root.getSelection() : document.getSelection();
       const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
       const next =
         range &&
         !range.collapsed &&
         selection?.toString() &&
-        editable?.contains(range.startContainer) &&
+        editable.contains(range.startContainer) &&
         editable.contains(range.endContainer)
           ? range
           : null;
-      setSelectionRange((previous) => {
-        if (!next) return null;
-        if (
-          previous &&
-          previous.startContainer === next.startContainer &&
-          previous.startOffset === next.startOffset &&
-          previous.endContainer === next.endContainer &&
-          previous.endOffset === next.endOffset
-        ) {
-          return previous;
-        }
-        return next.cloneRange();
-      });
+      const same =
+        latestSelection &&
+        next &&
+        latestSelection.startContainer === next.startContainer &&
+        latestSelection.startOffset === next.startOffset &&
+        latestSelection.endContainer === next.endContainer &&
+        latestSelection.endOffset === next.endOffset;
+
+      if (!same) {
+        latestSelection = next ? next.cloneRange() : null;
+        setSelectionRange(latestSelection);
+      }
     };
     const onMouseUp = () => {
       readSelection();
@@ -485,12 +500,23 @@ function TextFloatingToolbar({
       setMouseDownOpen(openStateRef.current);
     };
 
+    const view = document.defaultView;
+    const observer = view?.MutationObserver
+      ? new view.MutationObserver(syncInlinePopover)
+      : null;
+
+    observer?.observe(editable, {
+      attributeFilter: ['data-inline-popover-open'],
+      attributes: true,
+    });
+
     document.addEventListener('mouseup', onMouseUp);
     document.addEventListener('mousedown', onMouseDown);
     document.addEventListener('selectionchange', readSelection);
     readSelection();
 
     return () => {
+      observer?.disconnect();
       document.removeEventListener('mouseup', onMouseUp);
       document.removeEventListener('mousedown', onMouseDown);
       document.removeEventListener('selectionchange', readSelection);

@@ -1,13 +1,22 @@
 'use client';
 
-import { BaseCodeBlockPlugin, type Editor, type Element } from 'platejs';
+import {
+  BaseCodeBlockPlugin,
+  type Editor,
+  type Element,
+  RangeApi,
+} from 'platejs';
 import { BaseLintPlugin, type LintRule } from 'platejs/lint';
+import { BaseLockPlugin } from 'platejs/lock';
 import {
   type EditableSiblingProps,
   toReactPlugin,
   useEditor,
+  useEditorEditableElement,
   useEditorFocused,
   useEditorReadOnly,
+  useEditorSelector,
+  useIsomorphicLayoutEffect,
   usePluginStore,
 } from 'platejs/react';
 import * as React from 'react';
@@ -65,9 +74,15 @@ export const commaSpacing: LintRule = {
           start: match.index,
           end: match.index + match[0].length,
           message: 'Remove the space before commas.',
-          fixes: [', '],
+          fixes: [{ label: 'Remove space', text: ', ' }],
         }))
       : [],
+};
+
+const SEVERITY_DOT: Record<'error' | 'info' | 'warning', string> = {
+  error: 'bg-destructive',
+  info: 'bg-sky-600 dark:bg-sky-400',
+  warning: 'bg-amber-600 dark:bg-amber-400',
 };
 
 /** Findings in document order, read again whenever the list changes. */
@@ -108,8 +123,39 @@ export function LintPopover({ editableRef }: EditableSiblingProps) {
   const version = usePluginStore(BaseLintPlugin, 'version');
   const focused = useEditorFocused();
   const readOnly = useEditorReadOnly();
+  const editableElement = useEditorEditableElement(editor);
   const primary = findings[0];
   const primaryId = primary?.id;
+  const { locked, manualRange } = useEditorSelector(
+    (current) => {
+      const selection = current.read.selection();
+      const currentLint = current.plugin(BaseLintPlugin);
+      const currentFindings = currentLint.api.at();
+      const range =
+        primaryId === undefined ? null : currentLint.api.range(primaryId);
+      const lock = current.plugin(BaseLockPlugin);
+      const expanded =
+        selection !== null &&
+        RangeApi.isRange(selection) &&
+        !RangeApi.isCollapsed(selection);
+      const matchesFinding =
+        expanded &&
+        currentFindings.some((item) => {
+          const itemRange = currentLint.api.range(item.id);
+
+          return itemRange !== null && RangeApi.equals(selection, itemRange);
+        });
+
+      return {
+        locked: Boolean(lock.installed && range && lock.read.isLocked(range)),
+        manualRange: expanded && !matchesFinding,
+      };
+    },
+    {
+      equalityFn: (a, b) =>
+        a.locked === b.locked && a.manualRange === b.manualRange,
+    }
+  );
   const [closed, setClosed] = React.useState<Readonly<{
     id: string;
     ruleId: string;
@@ -177,7 +223,23 @@ export function LintPopover({ editableRef }: EditableSiblingProps) {
   }, [closed, editableRef, editor, lint]);
 
   const isOpen =
-    primary !== undefined && focused && !readOnly && closed === null;
+    primary !== undefined &&
+    focused &&
+    !readOnly &&
+    !manualRange &&
+    closed === null;
+
+  useIsomorphicLayoutEffect(() => {
+    const editable = editableRef.current;
+
+    if (!editable || !isOpen) return undefined;
+
+    editable.setAttribute('data-inline-popover-open', '');
+
+    return () => {
+      editable.removeAttribute('data-inline-popover-open');
+    };
+  }, [editableRef, isOpen]);
 
   React.useEffect(() => {
     if (!isOpen) return undefined;
@@ -237,6 +299,7 @@ export function LintPopover({ editableRef }: EditableSiblingProps) {
       <FloatingPopoverContent
         align="start"
         anchorHidden={hidden}
+        boundary={editableElement}
         className="flex w-auto max-w-80 flex-col gap-2 divide-y p-3"
         data-severity={primary.severity}
         data-slot="lint-popover"
@@ -258,20 +321,32 @@ export function LintPopover({ editableRef }: EditableSiblingProps) {
             data-finding-severity={finding.severity}
             key={finding.id}
           >
-            <p className="text-sm">{finding.message}</p>
-            <p className="text-xs text-muted-foreground">{finding.ruleId}</p>
+            <div className="flex items-start gap-2">
+              <span
+                aria-hidden="true"
+                className={`mt-1.5 size-2 shrink-0 rounded-full ${SEVERITY_DOT[finding.severity]}`}
+              />
+              <div className="flex flex-col gap-0.5">
+                <p className="text-sm">{finding.message}</p>
+                <p className="text-xs text-muted-foreground">
+                  {finding.ruleId}
+                </p>
+              </div>
+            </div>
             <div className="flex flex-wrap gap-1">
-              {finding.fixes.map((fix, index) => (
-                <Button
-                  key={`${finding.id}:${fix.label ?? ''}:${fix.text}:${index}`}
-                  onClick={() => lint.update.fix(finding.id, index)}
-                  size="sm"
-                  variant="secondary"
-                >
-                  {fix.label ?? (fix.text.trim() === '' ? 'Remove' : fix.text)}
-                </Button>
-              ))}
-              {finding.fixes.length > 0 && (
+              {!locked &&
+                finding.fixes.map((fix, index) => (
+                  <Button
+                    key={`${finding.id}:${fix.label ?? ''}:${fix.text}`}
+                    onClick={() => lint.update.fix(finding.id, index)}
+                    size="sm"
+                    variant="secondary"
+                  >
+                    {fix.label ??
+                      (fix.text.trim() === '' ? 'Remove' : fix.text)}
+                  </Button>
+                ))}
+              {!locked && finding.fixes.length > 0 && (
                 <Button
                   onClick={() => {
                     if (lint.update.fix(finding.id)) lint.update.move(1);

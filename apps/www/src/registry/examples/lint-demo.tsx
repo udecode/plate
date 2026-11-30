@@ -22,6 +22,7 @@ import {
   isProse,
   LintKit,
   useLintFindings,
+  useLintFindingsAt,
 } from '@/registry/components/editor/lint';
 import { EditorKit } from '@/registry/components/editor/plugins';
 
@@ -30,6 +31,12 @@ const TERMS = [
   { pattern: /\be-mail\b/gi, fix: 'email' },
   { pattern: /\bweb site\b/gi, fix: 'website' },
 ];
+
+const SEVERITY_DOT: Record<'error' | 'info' | 'warning', string> = {
+  error: 'bg-destructive',
+  info: 'bg-sky-600 dark:bg-sky-400',
+  warning: 'bg-amber-600 dark:bg-amber-400',
+};
 
 // A stand-in for a server check: it runs in this page and answers after
 // SERVER_DELAY milliseconds.
@@ -87,6 +94,8 @@ function LintPanel() {
   const editor = useEditor();
   const lint = editor.plugin(BaseLintPlugin);
   const findings = useLintFindings();
+  const activeFindings = useLintFindingsAt();
+  const activeIds = new Set(activeFindings.map((finding) => finding.id));
   const error = usePluginStore(BaseLintPlugin, 'error');
   const firstFixable = findings.find((finding) => finding.fixes.length > 0);
 
@@ -140,22 +149,42 @@ function LintPanel() {
       </p>
       {error && <p className="text-sm text-destructive">{error.message}</p>}
       <ol className="flex flex-col gap-1">
-        {findings.slice(0, 50).map((finding) => (
-          <li key={finding.id}>
-            <button
-              className="w-full rounded-sm px-2 py-1 text-left text-sm hover:bg-muted"
-              data-severity={finding.severity}
-              onClick={() => {
-                lint.update.select(finding.id);
-                editor.api.dom.focus();
-              }}
-              type="button"
-            >
-              <span className="font-medium">{finding.text.trim()}</span>{' '}
-              <span className="text-muted-foreground">{finding.message}</span>
-            </button>
-          </li>
-        ))}
+        {findings.slice(0, 50).map((finding) => {
+          const active = activeIds.has(finding.id);
+
+          return (
+            <li key={finding.id}>
+              <button
+                aria-current={active ? 'true' : undefined}
+                className={`flex w-full items-start gap-2 rounded-sm px-2 py-1 text-left text-sm hover:bg-muted ${active ? 'bg-muted' : ''}`}
+                data-severity={finding.severity}
+                onClick={() => {
+                  const range = lint.api.range(finding.id);
+
+                  lint.update.select(finding.id);
+                  if (range) {
+                    editor.api.dom.scrollIntoView(range, {
+                      scrollMode: 'if-needed',
+                    });
+                  }
+                  editor.api.dom.focus();
+                }}
+                type="button"
+              >
+                <span
+                  aria-hidden="true"
+                  className={`mt-1.5 size-2 shrink-0 rounded-full ${SEVERITY_DOT[finding.severity]}`}
+                />
+                <span>
+                  <span className="font-medium">{finding.text.trim()}</span>{' '}
+                  <span className="text-muted-foreground">
+                    {finding.message}
+                  </span>
+                </span>
+              </button>
+            </li>
+          );
+        })}
       </ol>
       {findings.length > 50 && (
         <p className="text-xs text-muted-foreground">

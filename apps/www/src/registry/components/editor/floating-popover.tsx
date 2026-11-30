@@ -478,7 +478,14 @@ export function FloatingPopover({
 
     // Listen on window so document-level Escape handlers on portaled child menus run first.
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
+      if (
+        event.key !== 'Escape' ||
+        event.isComposing ||
+        // oxlint-disable-next-line typescript/no-deprecated -- Safari can clear isComposing before the final IME key event.
+        event.keyCode === 229
+      ) {
+        return;
+      }
 
       const preventedInReactTree = escapePreventedInReactTreeRef.current;
 
@@ -710,6 +717,7 @@ export function FloatingPopoverContent({
   align = 'center',
   alignOffset,
   anchorHidden = false,
+  boundary,
   className,
   onEscapeKeyDown,
   onFinalFocus,
@@ -725,6 +733,8 @@ export function FloatingPopoverContent({
   alignOffset?: number;
   /** Hides the open popover and lets clicks through, without closing it. */
   anchorHidden?: boolean;
+  /** Optional clipping boundary for shift and flip positioning. */
+  boundary?: Element | null;
   onEscapeKeyDown?: (event: KeyboardEvent) => void;
   onFinalFocus?: (event: Event) => void;
   onInitialFocus?: (event: Event) => void;
@@ -746,8 +756,13 @@ export function FloatingPopoverContent({
   const { floatingStyles, isPositioned, placement, refs } = useFloating({
     middleware: [
       offset({ alignmentAxis: alignOffset, mainAxis: sideOffset }),
-      shift({ crossAxis: false, limiter: limitShift() }),
-      flip(),
+      shift({
+        boundary: boundary ?? undefined,
+        crossAxis: false,
+        limiter: limitShift(),
+        padding: boundary ? 8 : 0,
+      }),
+      flip(boundary ? { boundary } : undefined),
       size({
         apply: ({ availableHeight, elements, rects }) => {
           elements.floating.style.setProperty(
