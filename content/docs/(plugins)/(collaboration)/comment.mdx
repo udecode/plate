@@ -33,14 +33,14 @@ For comments alongside proposed edits, see [Discussion](/docs/discussion).
 
 </PackageInfo>
 
-## Kit Usage
+## Kit usage
 
 <Steps>
 
 ### Installation
 
 ```bash
-npx shadcn@latest add https://platejs.org/r/basic-blocks.json https://platejs.org/r/link.json https://platejs.org/r/discussion.json https://platejs.org/r/comment-toolbar-button.json
+npx shadcn@latest add @plate/basic-blocks @plate/link @plate/discussion @plate/comment-toolbar-button
 ```
 
 `DiscussionKit` supplies comment styling, block buttons, and the floating thread view. Add `SuggestionKit` only when the editor reviews authored changes. The example uses comments without suggestions.
@@ -143,7 +143,7 @@ Set `readOnly` on both `EditorRoot` and `Editor` to prevent document edits. Comm
 For static rendering, configure `BaseCommentsPlugin` with `commentDecorationAttributes` from the copied `comment-static` item, then pass the editor to `EditorStatic`. Install those items when adding a static view:
 
 ```bash
-npx shadcn@latest add https://platejs.org/r/comment-static.json https://platejs.org/r/editor-static.json
+npx shadcn@latest add @plate/comment-static @plate/editor-static
 ```
 
 Each independently loaded editor resolves `CommentAnchors` against its document revision. Views of one model share that loaded data. When a saved anchor comes from a different revision, Comments verifies the quote context before reattaching and leaves unmatched anchors unresolved rather than relocating them onto unrelated text.

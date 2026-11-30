@@ -609,6 +609,162 @@ function checkChinesePagerHrefLookup() {
   );
 }
 
+const NON_VERB_DESC_REGEX =
+  /^(A |An |The |This |Documentation |API reference |Overview |Guide )/i;
+const LEGACY_SHADCN_ADD_REGEX =
+  /npx\s+shadcn(?:@latest)?\s+add\b[^\n]*https:\/\/platejs\.org\/r\//;
+const RETIRED_PLATE_PLUS_REGEX = /^##\s+Plate Plus\b/m;
+const DRIFTED_PLUGIN_H2_REGEX =
+  /^##\s+(Kit Usage|Fast path|Manual setup|API reference|API)$/gm;
+const CURLY_QUOTE_REGEX = /[“”‘’]/;
+const AI_SLOP_REGEX =
+  /\b(seamless|seamlessly|leverage|leveraging|comprehensive|out-of-the-box|out of the box|delve|streamline|effortless|effortlessly|tailored|in order to)\b/i;
+const INTERNAL_DOCS_LINK_REGEX = /\]\((\/docs(?:\/[^)#\s]+)?)\)/g;
+const API_REPEATED_TITLE_REGEX = /^Plate\s|API$/i;
+const ALLOWED_API_TITLES = new Set(['DOM API', 'Editor API']);
+
+async function checkPlateDocsHouseStyle(sourceRoutes: Set<string>) {
+  const registryFallbackUrls = new Set([
+    ...registry.items
+      .filter(hasComponentDocsPage)
+      .map((item) => `/docs/components/${item.name}`),
+    ...registryExamples.map(
+      (item) => `/docs/examples/${registryExampleSlug(item.name)}`
+    ),
+  ]);
+  const validRoutes = new Set([
+    ...appOnlyDocsRoutes,
+    ...registryFallbackUrls,
+    ...sourceRoutes,
+    '/docs/examples/huge-document',
+  ]);
+  const findings: string[] = [];
+  let previewsWithCaption = 0;
+  let previewsWithoutCaption = 0;
+  let legacyApiTagFiles = 0;
+  let fenceCommentFiles = 0;
+
+  for (const file of await getMdxFiles(CONTENT_DIR)) {
+    if (file.endsWith('.cn.mdx')) continue;
+
+    const rel = path.relative(CONTENT_DIR, file);
+    const isPlite = rel.startsWith('plite/');
+    const isPlugin = rel.includes('(plugins)/');
+    const isApi = rel.startsWith('api/');
+    const isArchive =
+      rel.includes('migration') ||
+      rel.startsWith('releases/') ||
+      rel.includes('why-this-fork');
+
+    const raw = await fs.readFile(file, 'utf-8');
+    const parsed = matter(raw);
+    const body = parsed.content;
+    const bodyNoFences = body.replace(/```[\s\S]*?```/g, '');
+
+    if (!isPlite && !isArchive) {
+      const desc =
+        typeof parsed.data.description === 'string'
+          ? parsed.data.description.trim()
+          : '';
+      if (!desc) {
+        findings.push(`${rel}: missing frontmatter description`);
+      } else if (NON_VERB_DESC_REGEX.test(desc)) {
+        findings.push(`${rel}: non-verb frontmatter description "${desc}"`);
+      }
+    }
+
+    if (isApi) {
+      const title =
+        typeof parsed.data.title === 'string' ? parsed.data.title.trim() : '';
+      if (
+        title &&
+        API_REPEATED_TITLE_REGEX.test(title) &&
+        !ALLOWED_API_TITLES.has(title)
+      ) {
+        findings.push(
+          `${rel}: API title "${title}" repeats Plate or API suffix`
+        );
+      }
+    }
+
+    if (LEGACY_SHADCN_ADD_REGEX.test(body)) {
+      findings.push(
+        `${rel}: uses legacy https://platejs.org/r/... install URL instead of @plate/<name>`
+      );
+    }
+
+    if (RETIRED_PLATE_PLUS_REGEX.test(bodyNoFences)) {
+      findings.push(
+        `${rel}: uses retired "## Plate Plus" heading instead of "## Plate Pro"`
+      );
+    }
+
+    if (isPlugin) {
+      for (const match of bodyNoFences.matchAll(DRIFTED_PLUGIN_H2_REGEX)) {
+        findings.push(
+          `${rel}: drifted plugin H2 "${match[0]}" (use "## Kit usage", "## Manual usage", or "## API Reference")`
+        );
+      }
+    }
+
+    if (!isArchive) {
+      if (CURLY_QUOTE_REGEX.test(bodyNoFences)) {
+        findings.push(`${rel}: contains curly quotes in prose`);
+      }
+      const slopMatch = AI_SLOP_REGEX.exec(bodyNoFences);
+      if (slopMatch) {
+        findings.push(`${rel}: contains AI-slop filler "${slopMatch[0]}"`);
+      }
+    }
+
+    for (const match of bodyNoFences.matchAll(INTERNAL_DOCS_LINK_REGEX)) {
+      const target = match[1].replace(/\.md$/, '');
+      if (
+        target === '/docs' ||
+        target.startsWith('/docs/plite') ||
+        target.startsWith('/docs/releases/') ||
+        target.startsWith('/docs/migration/') ||
+        validRoutes.has(target)
+      ) {
+        continue;
+      }
+      findings.push(`${rel}: broken internal docs link "${match[1]}"`);
+    }
+
+    for (const match of bodyNoFences.matchAll(
+      /<ComponentPreview\b([^>]*)\/>/g
+    )) {
+      if (/\bcaption=/.test(match[1])) previewsWithCaption += 1;
+      else previewsWithoutCaption += 1;
+    }
+
+    if (
+      /<API(Parameters|Options|Returns|Props|Methods|Transforms|State|Attributes|List|Item)\b/.test(
+        bodyNoFences
+      )
+    ) {
+      legacyApiTagFiles += 1;
+    }
+
+    if (/```(?:tsx?|jsx?)\b[^\n]*\n[\s\S]*?^\s*\/\//m.test(body)) {
+      fenceCommentFiles += 1;
+    }
+  }
+
+  assert(
+    findings.length === 0,
+    `$plate-docs house-style audit found ${findings.length} violation(s):\n${findings
+      .map((line) => `- ${line}`)
+      .join('\n')}`
+  );
+
+  if (process.argv.includes('--audit')) {
+    console.info(
+      `[plate-docs audit] tracked Wave-2 debt: previews missing caption=${previewsWithoutCaption} (with caption=${previewsWithCaption}), legacy <API*> files=${legacyApiTagFiles}, ts/tsx fences with // comments=${fenceCommentFiles}`
+    );
+  }
+}
+
 try {
   const sourcePaths = [...new Set(await getGeneratedSourcePaths())];
   const sourceRoutes = getSourceRoutes(sourcePaths);
@@ -622,6 +778,7 @@ try {
   checkChinesePagerHrefLookup();
   await checkPackageDocs();
   await checkDocsAnchors(sourcePaths);
+  await checkPlateDocsHouseStyle(sourceRoutes.en);
   console.info('Docs source parity check passed.');
 } catch (error) {
   console.error(error);

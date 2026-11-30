@@ -7,7 +7,7 @@ docs:
   - route: /docs/components/equation-toolbar-button
     title: Equation Toolbar Button
   - route: https://pro.platejs.org/docs/examples/equation
-    title: Plus
+    title: Pro
 ---
 
 Equation adds block and inline void nodes for LaTeX expressions. Both nodes store source in `latex` and render through KaTeX. This page covers kit setup, block versus inline ownership, insertion, input rules, Markdown serialization, HTML copy and paste, and registry UI behavior.
@@ -28,7 +28,7 @@ Equation adds block and inline void nodes for LaTeX expressions. Both nodes stor
 
 </PackageInfo>
 
-## Fast path
+## Kit usage
 
 <Steps>
 
@@ -79,7 +79,7 @@ export const editor = createEditor({
 
 Block and inline equations share the `EquationElement` shape, but they are different node types with different plugin names.
 
-## Manual setup
+## Manual usage
 
 <Steps>
 
@@ -253,7 +253,7 @@ An editor reads math markup only when it has an equation plugin. Inside a `math`
 
 With only `BaseInlineEquationPlugin`, all pasted math becomes `inlineEquation`. With only `BaseEquationPlugin`, display math becomes `equation`. Plate drops inline math, and display math in a list item or heading, with a diagnostic. A dropped KaTeX formula leaves its drawn glyphs as text.
 
-## Plate Plus
+## Plate Pro
 
 <ComponentPreviewPro name="equation-pro" />
 

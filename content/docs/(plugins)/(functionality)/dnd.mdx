@@ -3,7 +3,7 @@ title: Drag & Drop
 description: Drag blocks to move them within a document or copy them between editors.
 docs:
   - route: https://pro.platejs.org/docs/examples/dnd
-    title: Plus
+    title: Pro
   - route: /docs/components/dnd
     title: Block Draggable
 ---
@@ -305,7 +305,7 @@ around(editorReads.transfer.side, ({ input, next }) =>
 
 With `target`, the shell takes the target's place and the target moves into that slot. Without it, return `ancestor` and `edge` to land the shell before or after the target, or its ancestor that many levels up, as Column does to add a column beside a block's column. The dragged blocks move into the slot at `payload`, all in one undo step. A target whose feature family reaches past it, such as a list item with nested items, refuses. The schema checks the filled shell and each slot, and every veto runs with `wrap` set; a wrap that takes the target's place also runs the vetoes with the target as the payload.
 
-## API reference
+## API Reference
 
 ### `editor.api.transfer.move`
 

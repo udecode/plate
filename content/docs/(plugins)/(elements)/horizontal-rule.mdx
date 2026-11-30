@@ -7,7 +7,7 @@ docs:
   - route: /docs/basic-blocks
     title: Basic Blocks
   - route: https://pro.platejs.org/docs/components/horizontal-rule
-    title: Plus
+    title: Pro
 ---
 
 Horizontal Rule adds a void `horizontalRule` block for separating sections. The package owns the element type, HTML parser, default `<hr>` render tag, and Markdown-style input rules. The registry kit adds the Plate UI divider component, static renderer, and insert toolbar item.
@@ -28,7 +28,7 @@ Horizontal Rule adds a void `horizontalRule` block for separating sections. The 
 
 </PackageInfo>
 
-## Fast path
+## Kit usage
 
 <Steps>
 
@@ -75,7 +75,7 @@ Use `BaseBasicBlocksKit` when rendering read-only content with `platejs/static`.
 
 Passing `{ select: true }` to `insert` or `upsert` places the caret in the following replaceable empty block when one exists, or inserts the container's default block after the divider so typing continues immediately. Without `select`, only the divider node is inserted.
 
-## Manual setup
+## Manual usage
 
 <Steps>
 
