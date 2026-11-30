@@ -12,12 +12,14 @@ export const SYNC_MAX_PRESENCE_META_BYTES = 256;
 /** Plain JSON object advertised with a peer's ephemeral presence (`<= 256 B`). */
 export type SyncPresenceMeta = Readonly<Record<string, unknown>>;
 
+/** Wire-encoded selection endpoint addressed by element ID, text-stream offset, and optional named root. */
 export type SyncWirePoint = Readonly<{
   id: string;
   offset: number;
   root?: string;
 }>;
 
+/** Wire-encoded selection range sent in ephemeral sync presence updates. */
 export type SyncWireSelection = Readonly<{
   anchor: SyncWirePoint;
   focus: SyncWirePoint;
