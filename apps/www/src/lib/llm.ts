@@ -129,10 +129,12 @@ ${includeRegistryUrls ? PLATE_REGISTRY_MARKDOWN : ''}${content}`;
 
 export const getPlateLLMPageMarkdownFromPage = async ({
   docUrl,
+  includeRegistryUrls,
   page,
   textKind = 'processed',
 }: {
   docUrl?: string;
+  includeRegistryUrls?: boolean;
   page: PlateLLMPage;
   textKind?: 'processed' | 'raw';
 }) => {
@@ -155,7 +157,8 @@ export const getPlateLLMPageMarkdownFromPage = async ({
   return getPlateLLMPageMarkdown({
     content: processMdxForLLMs(content),
     docUrl: docUrl ?? getAbsoluteUrl(page.url),
-    includeRegistryUrls: isMainDocsHref(getDocsSidebar(), page.url),
+    includeRegistryUrls:
+      includeRegistryUrls ?? isMainDocsHref(getDocsSidebar(), page.url),
     title: await getPageTitle(page),
   });
 };
@@ -294,6 +297,7 @@ export async function getSectionBundleMarkdown({
     chunks.push(
       await getPlateLLMPageMarkdownFromPage({
         docUrl: getAbsoluteUrl(href),
+        includeRegistryUrls: false,
         page,
       })
     );
@@ -302,14 +306,42 @@ export async function getSectionBundleMarkdown({
   if (chunks.length === 0) return null;
 
   const meta = SECTION_BUNDLE_META[section];
-
-  return [
+  const headerLines = [
     `<!-- ${meta.title}: ${meta.intro} -->`,
     `# ${meta.title}`,
     '',
     `> ${meta.intro}`,
     '',
-    chunks.join('\n\n---\n\n'),
+  ];
+
+  if (section !== 'plite') {
+    headerLines.push(PLATE_REGISTRY_MARKDOWN, '');
+  }
+
+  return [...headerLines, chunks.join('\n\n---\n\n')].join('\n');
+}
+
+const DOCS_LINK_REGEX = /(\[[^\]]+\]\((\/docs(?:\/[^)#\s]+)?)\))/g;
+
+function appendMarkdownHints(indexBlock: string) {
+  return indexBlock.replace(DOCS_LINK_REGEX, '$1 ([.md]($2.md))');
+}
+
+function renderToolbarButtonsCatalogMarkdown() {
+  const rows = [...COMPONENT_DOCS_BY_NAME.values()]
+    .filter((item) => item.name.endsWith('-toolbar-button'))
+    .sort((a, b) => (a.title || a.name).localeCompare(b.title || b.name))
+    .map(
+      (item) =>
+        `| [${item.title || item.name}](/docs/components/${item.name}.md) | ${item.description ?? ''} | \`npx shadcn@latest add @plate/${item.name}\` |`
+    );
+
+  if (rows.length === 0) return '';
+
+  return [
+    '| Button | Purpose | Install |',
+    '| --- | --- | --- |',
+    ...rows,
   ].join('\n');
 }
 
@@ -324,6 +356,20 @@ export function getPlateLLMsIndex<C extends LoaderConfig>(
     `# ${title}`,
     '',
     '> Package: `platejs` | Copied UI: `npx shadcn@latest add @plate/<name>` | Skill: `npx skills add udecode/plate --skill plate` | Local docs: `node_modules/platejs/dist/docs/llms.txt`',
+    '',
+    'Full page Markdown is available at each `.md` URL or with `Accept: text/markdown`.',
+    '',
+    '## Core Loop',
+    '',
+    '```tsx',
+    "import { Plate, PlateContent, useCreateEditor } from 'platejs/react';",
+    "import { BasicBlocksKit } from '@/components/editor/plugins/basic-blocks-kit';",
+    '',
+    'export function MyEditor() {',
+    '  const editor = useCreateEditor({ plugins: [...BasicBlocksKit] });',
+    "  return <Plate editor={editor} initialValue={[{ children: [{ text: 'Hello Plate.' }], type: 'p' }]}><PlateContent /></Plate>;",
+    '}',
+    '```',
     '',
     '## Section Bundles',
     '',
@@ -340,7 +386,18 @@ export function getPlateLLMsIndex<C extends LoaderConfig>(
   }
 
   for (const child of stripNestedRootNodes(pageTree.children)) {
-    lines.push(formatter.indexNode(child, lang));
+    lines.push(appendMarkdownHints(formatter.indexNode(child, lang)));
+  }
+
+  const componentLines = [...COMPONENT_DOCS_BY_NAME.values()]
+    .sort((a, b) => a.name.localeCompare(b.name))
+    .map(
+      (item) =>
+        `- [${item.title || item.name}](/docs/components/${item.name}) ([.md](/docs/components/${item.name}.md)): \`npx shadcn@latest add @plate/${item.name}\`${item.description ? ` - ${item.description}` : ''}`
+    );
+
+  if (componentLines.length > 0) {
+    lines.push('', '## Copied UI Components', '', ...componentLines);
   }
 
   return lines.join('\n');
@@ -505,10 +562,12 @@ export function getRegistryDocLLMPageMarkdown({
 
 export const getPlateLLMFullMarkdown = async (pages: PlateLLMPage[]) => {
   const content = await Promise.all(
-    pages.map((page) => getPlateLLMPageMarkdownFromPage({ page }))
+    pages.map((page) =>
+      getPlateLLMPageMarkdownFromPage({ includeRegistryUrls: false, page })
+    )
   );
 
-  return content.join('\n\n');
+  return [PLATE_REGISTRY_MARKDOWN, ...content].join('\n\n');
 };
 
 export const stripMarkdownSuffixFromSlug = (slug: string[] = []) => {
@@ -520,6 +579,8 @@ export const stripMarkdownSuffixFromSlug = (slug: string[] = []) => {
 
   return [...slug.slice(0, -1), last.slice(0, -3)];
 };
+
+const TOOLBAR_BUTTONS_CATALOG_REGEX = /<ToolbarButtonsCatalog\s*\/>/g;
 
 export const processMdxForLLMs = (content: string) =>
   replaceReferenceTags(
@@ -585,4 +646,6 @@ export const processMdxForLLMs = (content: string) =>
 
       return '';
     }
+  ).replace(TOOLBAR_BUTTONS_CATALOG_REGEX, () =>
+    renderToolbarButtonsCatalogMarkdown()
   );

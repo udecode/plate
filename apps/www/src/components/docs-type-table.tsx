@@ -20,6 +20,10 @@ export type TypeNode = {
   default?: ReactNode;
   deprecated?: boolean;
   description?: ReactNode;
+  example?: {
+    href: string;
+    label: string;
+  };
   experimental?: boolean;
   parameters?: ParameterNode[];
   required?: boolean;
@@ -78,6 +82,17 @@ function DescriptionCell({ item }: { item: TypeNode }) {
       {item.returns ? (
         <div className="text-xs text-muted-foreground">
           Returns: {item.returns}
+        </div>
+      ) : null}
+      {item.example ? (
+        <div className="text-xs text-muted-foreground">
+          Example:{' '}
+          <a
+            className="text-foreground/85 underline decoration-border underline-offset-4 transition-colors hover:decoration-foreground"
+            href={item.example.href}
+          >
+            {item.example.label}
+          </a>
         </div>
       ) : null}
     </div>

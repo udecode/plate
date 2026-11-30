@@ -26,14 +26,38 @@ function formatCompactSignature(signature: string) {
   return firstLine.length > 140 ? `${firstLine.slice(0, 137)}...` : firstLine;
 }
 
+function toExampleLink(target: string) {
+  if (target.startsWith('#') || target.startsWith('/')) {
+    return {
+      href: target,
+      label: target.replace(/^#/, '').replaceAll('-', ' '),
+    };
+  }
+
+  const slug = target
+    .toLowerCase()
+    .replaceAll(/[^a-z0-9\s-]/g, '')
+    .trim()
+    .replaceAll(/\s+/g, '-');
+
+  return {
+    href: `#${slug}`,
+    label: target,
+  };
+}
+
 export function ApiReference({
   className,
   entrypoint,
+  examples,
   kind,
   prefix,
   runtimeOnly = false,
   symbols,
-}: ApiReferenceQuery & { className?: string }) {
+}: ApiReferenceQuery & {
+  className?: string;
+  examples?: Record<string, string>;
+}) {
   const entries = queryApiReferenceSymbols({
     entrypoint,
     kind,
@@ -113,7 +137,18 @@ export function ApiReference({
                     </code>
                   </TableCell>
                   <TableCell className="align-top text-xs leading-relaxed break-words whitespace-normal text-muted-foreground">
-                    {entry.documentation || '—'}
+                    <div>{entry.documentation || '—'}</div>
+                    {examples?.[entry.name] ? (
+                      <div className="mt-1">
+                        Example:{' '}
+                        <a
+                          className="text-foreground/85 underline decoration-border underline-offset-4 transition-colors hover:decoration-foreground"
+                          href={toExampleLink(examples[entry.name]).href}
+                        >
+                          {toExampleLink(examples[entry.name]).label}
+                        </a>
+                      </div>
+                    ) : null}
                   </TableCell>
                 </TableRow>
               );
@@ -127,10 +162,12 @@ export function ApiReference({
 
 export function ComponentProps({
   className,
+  examples,
   heading = false,
   name,
 }: {
   className?: string;
+  examples?: Record<string, string>;
   heading?: boolean;
   name: string;
 }) {
@@ -159,6 +196,9 @@ export function ComponentProps({
             default: prop.default,
             deprecated: prop.deprecated,
             description: prop.description,
+            example: examples?.[prop.name]
+              ? toExampleLink(examples[prop.name])
+              : undefined,
             experimental: prop.experimental,
             required: prop.required,
             type: prop.type,
@@ -166,7 +206,7 @@ export function ComponentProps({
         }
 
         return (
-          <div key={exp.name} className="space-y-2">
+          <div key={exp.name} className="space-y-3">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
               <h3 className="font-heading text-base font-semibold tracking-tight">
                 <code>{exp.name}</code>
@@ -188,7 +228,44 @@ export function ComponentProps({
             {exp.description && (
               <p className="text-sm text-muted-foreground">{exp.description}</p>
             )}
-            <TypeTable className="my-2" type={typeRecord} />
+            {exp.props.length > 0 ? (
+              <TypeTable className="my-2" type={typeRecord} />
+            ) : null}
+            {exp.dataAttributes?.length ? (
+              <div className="overflow-x-auto rounded-lg border">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead className="w-[220px]">
+                        Data attribute
+                      </TableHead>
+                      <TableHead>Values</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {exp.dataAttributes.map((attr) => (
+                      <TableRow key={attr.name}>
+                        <TableCell className="font-mono text-xs whitespace-normal">
+                          <code>[{attr.name}]</code>
+                        </TableCell>
+                        <TableCell className="text-xs whitespace-normal text-muted-foreground">
+                          {attr.values?.length
+                            ? attr.values.map((val, idx) => (
+                                <span key={val}>
+                                  {idx > 0 ? ' | ' : ''}
+                                  <code className="rounded bg-muted px-1 py-0.5 font-mono text-[11px] text-foreground">
+                                    {val}
+                                  </code>
+                                </span>
+                              ))
+                            : 'Present / dynamic'}
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </div>
+            ) : null}
           </div>
         );
       })}

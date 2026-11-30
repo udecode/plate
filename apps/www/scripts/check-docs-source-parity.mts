@@ -433,12 +433,6 @@ function checkDocsMetaOverlay(meta: DocsMeta) {
     'Expected content/docs/meta.json to carry localized item labels'
   );
   assert(
-    meta._plate?.docSections?.[0]?.items?.some(
-      (item) => item.value === 'component' && item.href === '/docs/components'
-    ),
-    'Expected content/docs/meta.json to carry docs category switcher metadata'
-  );
-  assert(
     meta._plate?.categoryGroups?.component?.some((group) =>
       collectDocsHrefs([group]).has('/docs/components')
     ),

@@ -32,7 +32,13 @@ export type ExtractedProp = {
   type: string;
 };
 
+export type ExtractedDataAttribute = {
+  name: string;
+  values?: string[];
+};
+
 export type ExtractedComponentExport = {
+  dataAttributes?: ExtractedDataAttribute[];
   description?: string;
   extends?: string[];
   name: string;
@@ -193,32 +199,46 @@ export function renderComponentPropsMarkdown(name: string): string {
       );
     }
 
-    lines.push(
-      '',
-      '| Prop | Type | Default | Description |',
-      '| --- | --- | --- | --- |'
-    );
-
-    for (const prop of exp.props) {
-      const badges = [
-        prop.required ? '_(required)_' : '',
-        prop.deprecated ? '_(deprecated)_' : '',
-        prop.experimental ? '_(experimental)_' : '',
-      ]
-        .filter(Boolean)
-        .join(' ');
-      const propCell = badges
-        ? `\`${prop.name}\` ${badges}`
-        : `\`${prop.name}\``;
-      const typeCell = `\`${escapeMarkdownCell(prop.type)}\``;
-      const defaultCell = prop.default
-        ? `\`${escapeMarkdownCell(prop.default)}\``
-        : '—';
-      const descCell = escapeMarkdownCell(prop.description || '—');
-
+    if (exp.props.length > 0) {
       lines.push(
-        `| ${propCell} | ${typeCell} | ${defaultCell} | ${descCell} |`
+        '',
+        '| Prop | Type | Default | Description |',
+        '| --- | --- | --- | --- |'
       );
+
+      for (const prop of exp.props) {
+        const badges = [
+          prop.required ? '_(required)_' : '',
+          prop.deprecated ? '_(deprecated)_' : '',
+          prop.experimental ? '_(experimental)_' : '',
+        ]
+          .filter(Boolean)
+          .join(' ');
+        const propCell = badges
+          ? `\`${prop.name}\` ${badges}`
+          : `\`${prop.name}\``;
+        const typeCell = `\`${escapeMarkdownCell(prop.type)}\``;
+        const defaultCell = prop.default
+          ? `\`${escapeMarkdownCell(prop.default)}\``
+          : '—';
+        const descCell = escapeMarkdownCell(prop.description || '—');
+
+        lines.push(
+          `| ${propCell} | ${typeCell} | ${defaultCell} | ${descCell} |`
+        );
+      }
+    }
+
+    if (exp.dataAttributes?.length) {
+      lines.push('', '| Data attribute | Values |', '| --- | --- |');
+
+      for (const attr of exp.dataAttributes) {
+        const valuesCell = attr.values?.length
+          ? attr.values.map((v) => `\`${escapeMarkdownCell(v)}\``).join(' \\| ')
+          : '_present / dynamic_';
+
+        lines.push(`| \`[${attr.name}]\` | ${valuesCell} |`);
+      }
     }
 
     blocks.push(lines.join('\n'));

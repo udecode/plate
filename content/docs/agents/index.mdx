@@ -42,9 +42,17 @@ See [Skills](/docs/agents/skills) for well-known site installs and the included 
 
 ### Registry MCP and Markdown endpoints
 
-- **shadcn MCP:** Use [MCP Server](/docs/agents/mcp) to give coding tools access to `@plate` registry items, kits, and examples. Docs stay local in `node_modules/platejs/dist/docs/` rather than behind a remote docs MCP server.
-- **Markdown routes:** Append `.md` to any docs URL (including `/docs/components/<name>.md` and `/docs/examples/<name>.md`), send `Accept: text/markdown`, or fetch `/llms.txt` and `/llms-full.txt`.
-- **Copied UI changelog:** Agents can read `/registry/changelog/index.json` and `/registry/changelog/components.json` to merge upstream Plate UI updates without overwriting local edits.
+Pick the smallest surface that covers your task instead of loading the entire documentation site into context:
+
+| Surface | When to use |
+| --- | --- |
+| `node_modules/platejs/dist/docs/llms.txt` | Default in an installed repo. Version-matched local index and Markdown pages. |
+| `/llms.txt` | Remote single-shot orientation: core loop, section bundles, `.md` URLs, and every `@plate/<name>` install command. |
+| `/docs/agents.md`, `/docs/guides.md`, `/docs/plugins.md` | Section bundles for reading one whole lane in a single fetch. |
+| `/docs/<path>.md` (or `Accept: text/markdown`) | Targeted single-page Markdown for any guide, plugin, component, or example. |
+| `/registry/changelog/index.json` & `components.json` | Machine-readable Plate UI update history for merging upstream copied UI changes safely. |
+
+Use [MCP Server](/docs/agents/mcp) to give coding tools direct access to `@plate` registry items, kits, and examples via the shadcn MCP server.
 
 ## Connect a runtime agent to your editor
 

@@ -42,7 +42,166 @@
           }
         ],
         "source": "apps/www/src/registry/components/editor/agent-chat.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "agent-chat",
+              "agent-chat-clear",
+              "agent-chat-error",
+              "agent-chat-ink-notice",
+              "agent-chat-selection",
+              "agent-chat-thinking"
+            ]
+          },
+          {
+            "name": "data-status"
+          }
+        ],
         "description": "A sidebar chat with an agent that reads the document and proposes edits through the editor tools. Every edit lands as a suggestion reviewed in the editor, so the panel has no approve or reject buttons. Render it inside the editor's `EditorRoot`."
+      }
+    ],
+    "board": [
+      {
+        "name": "BoardArrowElement",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/board.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-board-arrow-halo"
+          },
+          {
+            "name": "data-board-arrow-path"
+          },
+          {
+            "name": "data-board-ink"
+          }
+        ],
+        "extends": [
+          "EditorElementProps<typeof BoardArrowPlugin>"
+        ]
+      },
+      {
+        "name": "BoardArrowElementStatic",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/board-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-board-arrow-label"
+          }
+        ],
+        "extends": [
+          "EditorElementProps<typeof BaseBoardArrowPlugin, typeof BaseBoardPlugin>"
+        ]
+      },
+      {
+        "name": "BoardFrameElement",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/board.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-board-frame-name"
+          }
+        ],
+        "extends": [
+          "EditorElementProps<typeof BoardFramePlugin>"
+        ]
+      },
+      {
+        "name": "BoardGeoElement",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/board.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-board-geo-outline"
+          }
+        ],
+        "extends": [
+          "EditorElementProps<typeof BoardGeoPlugin>"
+        ]
+      },
+      {
+        "name": "BoardImageElementStatic",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/board-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-board-image-unreadable"
+          }
+        ],
+        "extends": [
+          "EditorElementProps<typeof BaseBoardImagePlugin, typeof BaseBoardPlugin>"
+        ]
+      },
+      {
+        "name": "BoardNoteElement",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/board.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-board-note-paper"
+          }
+        ],
+        "extends": [
+          "EditorElementProps<typeof BoardNotePlugin>"
+        ]
+      },
+      {
+        "name": "BoardNoteElementStatic",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/board-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-board-text"
+          }
+        ],
+        "extends": [
+          "EditorElementProps<typeof BaseBoardNotePlugin, typeof BaseBoardPlugin>"
+        ]
+      },
+      {
+        "name": "BoardStrokeElement",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/board.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-board-ink"
+          },
+          {
+            "name": "data-board-stroke-path"
+          }
+        ],
+        "extends": [
+          "EditorElementProps<typeof BoardStrokePlugin>"
+        ]
+      },
+      {
+        "name": "BoardTextElementStatic",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/board-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-board-text"
+          }
+        ],
+        "extends": [
+          "EditorElementProps<typeof BaseBoardTextPlugin, typeof BaseBoardPlugin>"
+        ]
+      }
+    ],
+    "callout-static": [
+      {
+        "name": "CalloutElementStatic",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/callout-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-editor-prevent-deserialization"
+          }
+        ],
+        "extends": [
+          "EditorElementProps<typeof BaseCalloutPlugin>"
+        ]
       }
     ],
     "caption": [
@@ -72,6 +231,11 @@
           }
         ],
         "source": "apps/www/src/registry/components/editor/caption.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-placeholder"
+          }
+        ],
         "extends": [
           "React.ComponentProps<'figcaption'>"
         ]
@@ -146,6 +310,24 @@
         ]
       }
     ],
+    "column": [
+      {
+        "name": "ColumnElement",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/column.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "column"
+            ]
+          }
+        ],
+        "extends": [
+          "EditorElementProps<typeof ColumnItemPlugin>"
+        ]
+      }
+    ],
     "comment": [
       {
         "name": "CommentComposer",
@@ -213,7 +395,45 @@
             "default": "true"
           }
         ],
-        "source": "apps/www/src/registry/components/editor/comment.tsx"
+        "source": "apps/www/src/registry/components/editor/comment.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-comment-thread"
+          }
+        ]
+      }
+    ],
+    "details": [
+      {
+        "name": "DetailsElement",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/details.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-icon"
+          },
+          {
+            "name": "data-node-selection-target"
+          }
+        ],
+        "extends": [
+          "EditorElementProps<typeof DetailsPlugin>"
+        ]
+      }
+    ],
+    "details-toolbar-button": [
+      {
+        "name": "DetailsToolbarButton",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/details-toolbar-button.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-icon"
+          }
+        ],
+        "extends": [
+          "React.ComponentProps<typeof ToolbarButton>"
+        ]
       }
     ],
     "diff": [
@@ -236,7 +456,44 @@
             "type": "(changeIds: readonly string[]) => void"
           }
         ],
-        "source": "apps/www/src/registry/components/editor/diff.tsx"
+        "source": "apps/www/src/registry/components/editor/diff.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-comparison-change"
+          },
+          {
+            "name": "data-comparison-effect"
+          },
+          {
+            "name": "data-comparison-id"
+          },
+          {
+            "name": "data-diagnostic"
+          },
+          {
+            "name": "data-effect-kind"
+          }
+        ]
+      },
+      {
+        "name": "DocumentDiff",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/diff.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-inline-diff"
+          },
+          {
+            "name": "data-slot",
+            "values": [
+              "document-diff"
+            ]
+          }
+        ],
+        "description": "Compares two documents (or renders a pre-computed `Comparison`) inline as read-only suggestion marks, falling back to the structured `<Diff>` when the comparison cannot be shown inline. `PersistedDocument` inputs are unwrapped and validated structurally against the preview schema so snapshots saved without `AuthoredPlugin` compare cleanly.",
+        "extends": [
+          "Readonly<{ className?: string; onSelectionChange?: ( changeIds: readonly string[], comparison: Comparison ) => void; /** Isolated schema and render plugins (omit live sync or suggestion-toast kits). */ plugins?: readonly PluginReference[]; schema?: CreateEditorOptions['schema']; showInspector?: boolean; userId?: string; }>"
+        ]
       }
     ],
     "dnd": [
@@ -315,6 +572,30 @@
           }
         ],
         "source": "apps/www/src/registry/components/editor/editor.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "editor-container"
+            ]
+          }
+        ],
+        "extends": [
+          "React.ComponentProps<'div'>"
+        ]
+      },
+      {
+        "name": "EditorFrame",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/editor.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "editor-frame"
+            ]
+          }
+        ],
         "extends": [
           "React.ComponentProps<'div'>"
         ]
@@ -591,6 +872,47 @@
         "source": "apps/www/src/registry/components/editor/export-toolbar-button.tsx"
       }
     ],
+    "field": [
+      {
+        "name": "FieldElement",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/field.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "field-warning"
+            ]
+          }
+        ],
+        "extends": [
+          "EditorElementProps<typeof FieldPlugin>"
+        ]
+      }
+    ],
+    "fixed-toolbar": [
+      {
+        "name": "FixedToolbar",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/fixed-toolbar.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-editor-keep-selection-visible"
+          },
+          {
+            "name": "data-slot",
+            "values": [
+              "fixed-toolbar",
+              "fixed-toolbar-fade-start",
+              "fixed-toolbar-scroll-controls"
+            ]
+          }
+        ],
+        "extends": [
+          "React.ComponentProps<typeof Toolbar>"
+        ]
+      }
+    ],
     "floating-popover": [
       {
         "name": "FloatingPopoverAnchor",
@@ -665,6 +987,29 @@
           }
         ],
         "source": "apps/www/src/registry/components/editor/floating-popover.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-align"
+          },
+          {
+            "name": "data-open"
+          },
+          {
+            "name": "data-side"
+          },
+          {
+            "name": "data-slot",
+            "values": [
+              "floating-popover"
+            ]
+          },
+          {
+            "name": "data-state",
+            "values": [
+              "open"
+            ]
+          }
+        ],
         "extends": [
           "Omit<React.ComponentProps<'div'>, 'onAbort'>"
         ]
@@ -733,6 +1078,86 @@
         "source": "apps/www/src/registry/components/editor/font-color-toolbar-button.tsx"
       }
     ],
+    "footnote": [
+      {
+        "name": "FootnoteDefinitionElement",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/footnote.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "footnote-backlink",
+              "footnote-definition-label",
+              "footnote-duplicate-badge"
+            ]
+          },
+          {
+            "name": "data-state",
+            "values": [
+              "uncited"
+            ]
+          }
+        ],
+        "extends": [
+          "EditorElementProps<typeof FootnoteDefinitionPlugin>"
+        ]
+      },
+      {
+        "name": "FootnoteReferenceElement",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/footnote.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "footnote-preview",
+              "footnote-reference"
+            ]
+          },
+          {
+            "name": "data-state"
+          }
+        ],
+        "extends": [
+          "EditorElementProps<typeof FootnotePlugin>"
+        ]
+      }
+    ],
+    "footnote-static": [
+      {
+        "name": "FootnoteDefinitionElementStatic",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/footnote-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-editor-footnote-body"
+          },
+          {
+            "name": "data-editor-html-footnote-chrome",
+            "values": [
+              "label"
+            ]
+          }
+        ],
+        "extends": [
+          "EditorElementProps<typeof BaseFootnoteDefinitionPlugin>"
+        ]
+      },
+      {
+        "name": "FootnoteReferenceElementStatic",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/footnote-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-editor-html-footnote-ref"
+          }
+        ],
+        "extends": [
+          "EditorElementProps<typeof BaseFootnotePlugin>"
+        ]
+      }
+    ],
     "import-toolbar-button": [
       {
         "name": "ImportToolbarButton",
@@ -773,7 +1198,54 @@
           }
         ],
         "source": "apps/www/src/registry/components/editor/inert-remote-media.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "pending-remote-media"
+            ]
+          }
+        ],
         "description": "The inert stand-in for remote media that must not load."
+      }
+    ],
+    "link-toolbar-button": [
+      {
+        "name": "LinkToolbarButton",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/link-toolbar-button.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-editor-keep-selection-visible"
+          }
+        ],
+        "extends": [
+          "React.ComponentProps<typeof ToolbarButton>"
+        ]
+      }
+    ],
+    "lint": [
+      {
+        "name": "LintPopover",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/lint.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-finding-severity"
+          },
+          {
+            "name": "data-severity"
+          },
+          {
+            "name": "data-slot",
+            "values": [
+              "lint-popover"
+            ]
+          }
+        ],
+        "extends": [
+          "EditableSiblingProps"
+        ]
       }
     ],
     "math": [
@@ -787,6 +1259,11 @@
           }
         ],
         "source": "apps/www/src/registry/components/editor/math.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-selected"
+          }
+        ],
         "extends": [
           "EditorElementProps<typeof EquationPlugin>"
         ]
@@ -870,6 +1347,21 @@
         "description": "The URL dialog. `onSubmit` returns whether it inserted; the dialog stays open when it did not. Closing gives focus back to the editor."
       }
     ],
+    "media-video": [
+      {
+        "name": "VideoElement",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/media-video.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-ink-box"
+          }
+        ],
+        "extends": [
+          "EditorElementProps<typeof VideoPlugin>"
+        ]
+      }
+    ],
     "mention": [
       {
         "name": "MentionElement",
@@ -913,6 +1405,36 @@
           }
         ],
         "source": "apps/www/src/registry/components/editor/menu-close-focus.tsx"
+      }
+    ],
+    "merge-view": [
+      {
+        "name": "MergeView",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/merge-view.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-conflict-id"
+          },
+          {
+            "name": "data-conflict-reason"
+          },
+          {
+            "name": "data-slot",
+            "values": [
+              "merge-conflict",
+              "merge-conflict-list",
+              "merge-status",
+              "merge-view"
+            ]
+          },
+          {
+            "name": "data-state"
+          }
+        ],
+        "extends": [
+          "Readonly<{ /** Common ancestor document snapshot where the incoming draft branched. */ base: EditorDocumentValue; className?: string; /** Latest local document snapshot to merge against. */ current: EditorDocumentValue; /** Display label for the local branch. Defaults to `\"Current\"`. */ currentLabel?: string; /** Optional live editor to receive direct `applyDiff` commits. */ editor?: Editor; /** Incoming document or ID-less draft snapshot. Pass `null` while drafting. */ incoming: EditorDocumentValue | InitialValue | null; /** Display label for the incoming branch. Defaults to `\"Incoming\"`. */ incomingLabel?: string; /** Called after `applyDiff` finishes on `editor`. */ onApplied?: (outcome: ApplyDiffResult) => void; /** Called when the user clicks refresh after a stale apply refusal. */ onRefresh?: () => void; /** Called whenever a new `MergeResult` finishes computing. */ onResultChange?: (result: MergeResult) => void; /** Plugins used to render the read-only merged preview and schema fallback. */ plugins?: readonly PluginReference[]; /** Pass `\"drafting\"` while an incoming AI or remote draft is still streaming. */ status?: 'drafting' | 'ready'; }>"
+        ]
       }
     ],
     "prompt-editor": [
@@ -1010,6 +1532,17 @@
           }
         ],
         "source": "apps/www/src/registry/components/editor/prompt-editor.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-drag-over"
+          },
+          {
+            "name": "data-slot",
+            "values": [
+              "input-group-control"
+            ]
+          }
+        ],
         "description": "A message field for a chat form: a text area that also holds chips. Enter presses the form's Send button, and the message is the typed text with each chip as `<mention ref=\"…\">label</mention>`."
       }
     ],
@@ -1024,6 +1557,11 @@
           }
         ],
         "source": "apps/www/src/registry/components/editor/remote-cursor-overlay.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-remote-cursor-overlay"
+          }
+        ],
         "extends": [
           "EditableSiblingProps"
         ]
@@ -1111,7 +1649,95 @@
             "type": "React.ReactNode"
           }
         ],
-        "source": "apps/www/src/registry/components/editor/settings-dialog.tsx"
+        "source": "apps/www/src/registry/components/editor/settings-dialog.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-1p-ignore"
+          }
+        ]
+      }
+    ],
+    "sync-review": [
+      {
+        "name": "SyncReview",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/sync-review.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-icon",
+            "values": [
+              "inline-start"
+            ]
+          },
+          {
+            "name": "data-sync-kept-action",
+            "values": [
+              "apply",
+              "copy",
+              "discard",
+              "export"
+            ]
+          },
+          {
+            "name": "data-sync-kept-id"
+          },
+          {
+            "name": "data-sync-kept-preview"
+          },
+          {
+            "name": "data-sync-kept-reason"
+          },
+          {
+            "name": "data-sync-kept-refusal"
+          },
+          {
+            "name": "data-sync-review"
+          }
+        ],
+        "description": "Displays kept offline edits that could not automatically rebase onto the shared room, with Apply, Copy, Export JSON, and Discard actions.",
+        "extends": [
+          "Readonly<{ className?: string; editor?: SyncReviewEditor; }>"
+        ]
+      }
+    ],
+    "table": [
+      {
+        "name": "TableElement",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/table.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-table-control-col"
+          }
+        ],
+        "extends": [
+          "EditorElementProps<typeof TablePlugin>"
+        ]
+      },
+      {
+        "name": "TableRowElement",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/table.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-editor-page-gap-row",
+            "values": [
+              "true"
+            ]
+          },
+          {
+            "name": "data-editor-root-chrome-ignore",
+            "values": [
+              "true"
+            ]
+          },
+          {
+            "name": "data-table-control-col"
+          }
+        ],
+        "extends": [
+          "EditorElementProps<typeof TableRowPlugin>"
+        ]
       }
     ],
     "toc": [
@@ -1132,6 +1758,11 @@
           }
         ],
         "source": "apps/www/src/registry/components/editor/toc.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-selected"
+          }
+        ],
         "extends": [
           "EditorElementProps<typeof TocPlugin>"
         ]
@@ -1187,6 +1818,14 @@
           }
         ],
         "source": "apps/www/src/registry/bases/base/toolbar.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-icon"
+          },
+          {
+            "name": "data-state"
+          }
+        ],
         "extends": [
           "Omit<ToolbarPrimitive.Button.Props, 'render'>",
           "VariantProps<typeof toggleVariants>"
@@ -1216,8 +1855,27 @@
           }
         ],
         "source": "apps/www/src/registry/bases/base/toolbar.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-pressed"
+          }
+        ],
         "extends": [
           "React.ComponentPropsWithoutRef<'div'>"
+        ]
+      },
+      {
+        "name": "ToolbarSplitButtonSecondary",
+        "props": [],
+        "source": "apps/www/src/registry/bases/base/toolbar.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-icon"
+          }
+        ],
+        "extends": [
+          "React.ComponentPropsWithoutRef<typeof ToolbarPrimitive.Button>",
+          "VariantProps<typeof toggleVariants>"
         ]
       }
     ],
@@ -1237,6 +1895,21 @@
           }
         ],
         "source": "apps/www/src/registry/components/editor/toolbar-overlay.tsx"
+      }
+    ],
+    "upload": [
+      {
+        "name": "UploadElement",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/upload.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-selected"
+          }
+        ],
+        "extends": [
+          "EditorElementProps<typeof UploadPlugin>"
+        ]
       }
     ],
     "user-directory": [

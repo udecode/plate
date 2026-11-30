@@ -59,8 +59,8 @@ export default async function CNIndexPage() {
         </PageHeaderDescription>
         <PageActions className="justify-center **:data-[slot=button]:shadow-none">
           <Button asChild className="h-[31px] rounded-lg text-xs" size="sm">
-            <Link href="/create">
-              立即构建
+            <Link href={{ pathname: '/cn/docs' }}>
+              开始使用
               <ArrowRightIcon className="size-3.5" />
             </Link>
           </Button>
@@ -69,14 +69,6 @@ export default async function CNIndexPage() {
             variant="outline"
             className="h-[31px] rounded-lg text-xs"
           />
-          <Button
-            asChild
-            className="h-[31px] rounded-lg text-xs"
-            size="sm"
-            variant="ghost"
-          >
-            <Link href={{ pathname: '/cn/docs' }}>开始使用</Link>
-          </Button>
         </PageActions>
       </PageHeader>
 

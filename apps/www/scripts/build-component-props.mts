@@ -14,7 +14,13 @@ export type ExtractedProp = {
   type: string;
 };
 
+export type ExtractedDataAttribute = {
+  name: string;
+  values?: string[];
+};
+
 export type ExtractedComponentExport = {
+  dataAttributes?: ExtractedDataAttribute[];
   description?: string;
   extends?: string[];
   name: string;
@@ -462,6 +468,53 @@ function collectPropsFromTypeNode({
   }
 }
 
+function collectDataAttributes(
+  fn: ts.FunctionLikeDeclaration,
+  sourceFile: ts.SourceFile
+): ExtractedDataAttribute[] {
+  const attrs = new Map<string, Set<string>>();
+
+  const visit = (node: ts.Node) => {
+    if (ts.isJsxAttribute(node)) {
+      const attrName = node.name.getText(sourceFile);
+
+      if (attrName.startsWith('data-')) {
+        let values = attrs.get(attrName);
+
+        if (!values) {
+          values = new Set<string>();
+          attrs.set(attrName, values);
+        }
+
+        if (node.initializer) {
+          if (ts.isStringLiteral(node.initializer) && node.initializer.text) {
+            values.add(node.initializer.text);
+          } else if (
+            ts.isJsxExpression(node.initializer) &&
+            node.initializer.expression &&
+            ts.isStringLiteral(node.initializer.expression) &&
+            node.initializer.expression.text
+          ) {
+            values.add(node.initializer.expression.text);
+          }
+        }
+      }
+    }
+
+    ts.forEachChild(node, visit);
+  };
+
+  if (fn.body) visit(fn.body);
+
+  return [...attrs.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([name, values]) => {
+      const sorted = [...values].sort();
+
+      return sorted.length > 0 ? { name, values: sorted } : { name };
+    });
+}
+
 function hasExportModifier(node: ts.Node) {
   return Boolean(
     ts.canHaveModifiers(node) &&
@@ -513,7 +566,9 @@ function extractFileExports(filePath: string): ExtractedComponentExport[] {
       typeNode: firstParam.type,
     });
 
-    if (propsMap.size === 0) return;
+    const dataAttributes = collectDataAttributes(fn, sourceFile);
+
+    if (propsMap.size === 0 && dataAttributes.length === 0) return;
 
     const props = [...propsMap.values()].sort((a, b) => {
       if (a.required !== b.required) return a.required ? -1 : 1;
@@ -528,6 +583,7 @@ function extractFileExports(filePath: string): ExtractedComponentExport[] {
       source: relative(repoRoot, filePath).replaceAll('\\', '/'),
     };
 
+    if (dataAttributes.length > 0) entry.dataAttributes = dataAttributes;
     if (meta.description) entry.description = meta.description;
     if (extendsList.size > 0) entry.extends = [...extendsList];
 

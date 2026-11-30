@@ -10,6 +10,7 @@ import { ComponentInstallation } from '@/components/component-installation';
 import { File, Files, Folder } from '@/components/docs-files';
 import { TypeTable } from '@/components/docs-type-table';
 import { SpecList } from '@/components/spec-list';
+import { ToolbarButtonsCatalog } from '@/components/toolbar-buttons-catalog';
 import {
   type CalloutType,
   type CalloutVariant,
@@ -237,6 +238,7 @@ export const mdxComponents = {
       {...props}
     />
   ),
+  ToolbarButtonsCatalog,
 };
 
 // Fumadocs
