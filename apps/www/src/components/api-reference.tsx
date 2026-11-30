@@ -73,7 +73,7 @@ export function ApiReference({
 
               return (
                 <TableRow key={`${entry.entrypoint}:${entry.name}`}>
-                  <TableCell className="align-top">
+                  <TableCell className="align-top whitespace-normal">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <code className="font-mono text-xs font-medium">
                         {entry.name}
@@ -104,15 +104,15 @@ export function ApiReference({
                       )}
                     </div>
                   </TableCell>
-                  <TableCell className="align-top font-mono text-xs text-muted-foreground">
+                  <TableCell className="align-top font-mono text-xs whitespace-normal text-muted-foreground">
                     {entry.kind}
                   </TableCell>
-                  <TableCell className="align-top">
+                  <TableCell className="align-top whitespace-normal">
                     <code className="block max-w-[320px] font-mono text-xs break-words text-muted-foreground">
                       {formatCompactSignature(entry.signature)}
                     </code>
                   </TableCell>
-                  <TableCell className="align-top text-xs leading-relaxed text-muted-foreground">
+                  <TableCell className="align-top text-xs leading-relaxed break-words whitespace-normal text-muted-foreground">
                     {entry.documentation || '—'}
                   </TableCell>
                 </TableRow>

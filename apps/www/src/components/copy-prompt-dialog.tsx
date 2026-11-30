@@ -13,6 +13,7 @@ import {
   DialogTrigger,
 } from '@/components/ui/dialog';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
+import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard';
 import {
   QUICKSTART_FRAMEWORKS,
   QUICKSTART_SETUPS,
@@ -21,14 +22,6 @@ import {
   buildSetupPrompt,
 } from '@/lib/setup-prompts';
 import { cn } from '@/lib/utils';
-
-function copyText(value: string) {
-  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-    return navigator.clipboard.writeText(value);
-  }
-
-  return Promise.resolve();
-}
 
 function PromptPickerBody({
   framework,
@@ -41,24 +34,15 @@ function PromptPickerBody({
   onSetupChange: (value: QuickstartSetupId) => void;
   setup: QuickstartSetupId;
 }) {
-  const [copied, setCopied] = React.useState(false);
+  const { copyToClipboard, isCopied: copied } = useCopyToClipboard();
   const idPrefix = React.useId();
   const prompt = React.useMemo(
     () => buildSetupPrompt({ framework, setup }),
     [framework, setup]
   );
 
-  React.useEffect(() => {
-    if (!copied) return undefined;
-    const timeout = window.setTimeout(() => setCopied(false), 2000);
-
-    return () => {
-      window.clearTimeout(timeout);
-    };
-  }, [copied]);
-
   const handleCopy = () => {
-    void copyText(prompt).then(() => setCopied(true));
+    copyToClipboard(prompt);
   };
 
   return (

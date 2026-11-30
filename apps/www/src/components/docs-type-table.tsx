@@ -104,7 +104,7 @@ export function TypeTable({
         <TableBody>
           {Object.entries(type).map(([name, item]) => (
             <TableRow key={name}>
-              <TableCell className="align-top">
+              <TableCell className="align-top whitespace-normal">
                 <div className="flex flex-wrap items-center gap-1.5">
                   <code>{name}</code>
                   {item.required ? (
@@ -133,10 +133,10 @@ export function TypeTable({
                   ) : null}
                 </div>
               </TableCell>
-              <TableCell className="align-top">
+              <TableCell className="max-w-[320px] align-top break-words whitespace-normal">
                 <TypeCell item={item} />
               </TableCell>
-              <TableCell className="align-top">
+              <TableCell className="align-top break-words whitespace-normal">
                 <DescriptionCell item={item} />
               </TableCell>
             </TableRow>
