@@ -19,14 +19,13 @@ description: 保存文档版本、比较它们，并恢复其中一个。
 
 - `editor.read.value()` 把完整文档捕获为一个版本。
 - `tx.value.replace(revision)` 以一次可撤销的更新恢复已保存的版本。
-- `platejs/diff` 的 `compare(...)` 比较所选版本与当前文档，不修改 editor。
-- `AuthoredPlugin.api.proposeComparison(...)` 在只读预览 editor 中把比较结果渲染为内联富文本差异。
-- 复制的 `Diff` 组件用于检查比较 group、effect、筛选和导航。
-- 复制的 `BasicMarksKit` 为可编辑文档与预览提供富文本 mark。
+- `DocumentDiff` 使用 `platejs/diff` 的 `compare(...)` 比较两个版本，在隔离的只读预览 editor 中通过 `AuthoredPlugin.api.proposeComparison(...)` 渲染内联富文本差异、在内联改动之间跳转，并在无法内联展示时回退到 `Diff`。
+- `Diff` 用于检查结构化比较 group、effect、筛选和选中依赖。
+- `BasicMarksKit` 为可编辑文档与预览提供富文本 mark。
 
 ## 比较保存的版本
 
-演示会先将初始快照保存为 Revision 1。编辑文档或点击 **Save revision** 新增快照后，可在 **Revision to compare** 中任选已保存版本。左侧显示所选版本，右侧通过 [`editor.plugin(AuthoredPlugin).api.proposeComparison(...)`](/cn/docs/authored-changes#导入比较得到的版本) 渲染与当前文档的内联富文本差异。展开 **Inspect structured diff** 可在 `Diff` 中查看每个比较 group 和 effect。
+演示会先将初始快照保存为 Revision 1。编辑文档或点击 **Save revision** 新增快照后，可在 **Revision to compare** 中任选已保存版本。左侧显示所选版本，右侧通过 [`editor.plugin(AuthoredPlugin).api.proposeComparison(...)`](/cn/docs/authored-changes#导入比较得到的版本) 在 `<DocumentDiff>` 中渲染与当前文档的内联富文本差异。点击 **Previous** 和 **Next** 可在内联改动之间跳转，展开 **Inspect structured diff** 可在 `Diff` 中查看每个比较 group 和 effect。
 
 ## 恢复版本
 

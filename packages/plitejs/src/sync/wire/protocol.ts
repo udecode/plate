@@ -150,6 +150,7 @@ export type SyncSubmit = Readonly<{
 
 export type SyncClientMessage = SyncHello | SyncReauth | SyncSubmit;
 
+/** Reason code returned when a sync server refuses a room join request. */
 export type SyncJoinRefusal =
   | 'protocol'
   | 'room'
@@ -157,6 +158,7 @@ export type SyncJoinRefusal =
   | 'size'
   | 'unauthorized';
 
+/** Reason code returned when a sync server refuses a submitted batch. */
 export type SyncSubmitRefusal =
   | 'ahead'
   | 'digest'
@@ -176,6 +178,7 @@ export type SyncSubmitRefusal =
 
 export type SyncSettled = 'accepted' | 'duplicate' | 'satisfied';
 
+/** Server acknowledgement settling or refusing a submitted sync batch. */
 export type SyncReceipt = Readonly<{
   seq: number;
   type: 'receipt';

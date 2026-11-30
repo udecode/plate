@@ -22,15 +22,12 @@ import type {
   ComparisonCorrespondence,
   ComparisonDiagnostic,
   ComparisonEffect,
-  ComparisonEvidence,
   ComparisonSpan,
 } from './comparison-types';
 
 type PrimaryRelation = Readonly<{
   after: readonly number[];
-  ambiguous: boolean;
   before: readonly number[];
-  evidence: ComparisonEvidence;
   kind: 'join' | 'many' | 'match' | 'split';
 }>;
 
@@ -41,9 +38,8 @@ type CopyRelation = Readonly<{
 
 type NodePair = Readonly<{
   after: number;
-  ambiguous: boolean;
   before: number;
-  evidence: ComparisonEvidence;
+  exact: boolean;
 }>;
 
 type Candidate = Readonly<{
@@ -66,20 +62,6 @@ export type ComparisonMatchResult = Readonly<{
   localAlignmentCells: number;
   visibleEquivalent: boolean;
 }>;
-
-/** Native owners may supply only already-validated retained correspondence. */
-export type ComparisonRecordedLineage =
-  | Readonly<{
-      kind: 'complete';
-      relations: ReadonlyArray<
-        Readonly<{
-          after: readonly ComparisonSpan[];
-          before: readonly ComparisonSpan[];
-          operationIds: readonly string[];
-        }>
-      >;
-    }>
-  | Readonly<{ kind: 'expired' }>;
 
 const CANDIDATES_PER_NODE = 24;
 const DIRECT_CANDIDATES_PER_NODE = 8;
@@ -464,11 +446,7 @@ const longestIncreasingPairKeys = (
     }
     const prior = query(position - 1);
     const sequence: Sequence = {
-      exact:
-        (prior?.exact ?? 0) +
-        (pair.evidence.kind === 'inferred' && pair.evidence.basis === 'exact'
-          ? 1
-          : 0),
+      exact: (prior?.exact ?? 0) + (pair.exact ? 1 : 0),
       length: (prior?.length ?? 0) + 1,
       pairIndex,
     };
@@ -1318,11 +1296,10 @@ export const matchComparison = async (
   options: Readonly<{
     createdRoots: ReadonlySet<string>;
     deletedRoots: ReadonlySet<string>;
-    lineage?: ComparisonRecordedLineage;
     signal?: AbortSignal;
   }>
 ): Promise<ComparisonMatchResult> => {
-  const { createdRoots, deletedRoots, lineage, signal } = options;
+  const { createdRoots, deletedRoots, signal } = options;
   const beforeElements = before.nodes.filter(
     ({ kind, root }) => kind === 'element' && !deletedRoots.has(root ?? '')
   );
@@ -1344,98 +1321,18 @@ export const matchComparison = async (
   const recordPair = (
     source: ComparisonIndexNode,
     target: ComparisonIndexNode,
-    duplicate: boolean,
-    evidence: ComparisonEvidence = Object.freeze({
-      basis: 'exact',
-      kind: 'inferred',
-    })
+    exact = true
   ) => {
     pairs.push(
       Object.freeze({
         after: target.index,
-        ambiguous: duplicate,
         before: source.index,
-        evidence,
+        exact,
       })
     );
     matchedBefore.add(source.index);
     matchedAfter.add(target.index);
   };
-
-  if (lineage?.kind === 'expired') {
-    diagnostics.push(
-      Object.freeze({
-        code: 'expired-lineage',
-        message:
-          'Recorded continuity is no longer available; this comparison uses content inference without historical attribution.',
-        severity: 'warning',
-      })
-    );
-  } else if (lineage?.kind === 'complete') {
-    const beforeBySpan = new Map(
-      beforeElements.map((node) => [spanKey(node.span), node])
-    );
-    const afterBySpan = new Map(
-      afterElements.map((node) => [spanKey(node.span), node])
-    );
-
-    for (const relation of lineage.relations) {
-      const sourceNodes = relation.before.map((value) =>
-        beforeBySpan.get(spanKey(value))
-      );
-      const targetNodes = relation.after.map((value) =>
-        afterBySpan.get(spanKey(value))
-      );
-      const valid =
-        relation.operationIds.length > 0 &&
-        sourceNodes.length > 0 &&
-        targetNodes.length > 0 &&
-        sourceNodes.every((node) => node !== undefined) &&
-        targetNodes.every((node) => node !== undefined) &&
-        sourceNodes.every((node) => !matchedBefore.has(node.index)) &&
-        targetNodes.every((node) => !matchedAfter.has(node.index));
-
-      if (!valid) {
-        diagnostics.push(
-          Object.freeze({
-            code: 'identity-hint-rejected',
-            message:
-              'A recorded correspondence did not bind unique endpoint spans and was ignored.',
-            severity: 'warning',
-            spans: Object.freeze([...relation.before, ...relation.after]),
-          })
-        );
-        continue;
-      }
-      const sources = sourceNodes as ComparisonIndexNode[];
-      const targets = targetNodes as ComparisonIndexNode[];
-      const evidence: ComparisonEvidence = Object.freeze({
-        kind: 'recorded',
-        operationIds: Object.freeze([...relation.operationIds]),
-      });
-
-      if (sources.length === 1 && targets.length === 1) {
-        recordPair(sources[0], targets[0], false, evidence);
-      } else {
-        structuralRelations.push(
-          Object.freeze({
-            after: Object.freeze(targets.map(({ index }) => index)),
-            ambiguous: false,
-            before: Object.freeze(sources.map(({ index }) => index)),
-            evidence,
-            kind:
-              sources.length === 1
-                ? 'split'
-                : targets.length === 1
-                  ? 'join'
-                  : 'many',
-          })
-        );
-        sources.forEach(({ index }) => matchedBefore.add(index));
-        targets.forEach(({ index }) => matchedAfter.add(index));
-      }
-    }
-  }
 
   for (const member of pairSetMembers(
     before,
@@ -1446,15 +1343,7 @@ export const matchComparison = async (
     const source = before.nodes[member.before];
     const target = after.nodes[member.after];
 
-    recordPair(
-      source,
-      target,
-      false,
-      Object.freeze({
-        basis: source.exactHash === target.exactHash ? 'exact' : 'structure',
-        kind: 'inferred',
-      })
-    );
+    recordPair(source, target, source.exactHash === target.exactHash);
   }
 
   const memberPairs = new Map(
@@ -1513,7 +1402,7 @@ export const matchComparison = async (
       !matchedBefore.has(beforeBucket[0].index) &&
       !matchedAfter.has(afterBucket[0].index)
     ) {
-      recordPair(beforeBucket[0], afterBucket[0], false);
+      recordPair(beforeBucket[0], afterBucket[0]);
       continue;
     }
     const byCanonicalBefore = Map.groupBy(
@@ -1539,7 +1428,7 @@ export const matchComparison = async (
         availableSources.length > 1 || availableTargets.length > 1;
 
       if (availableSources.length === 1 && availableTargets.length === 1) {
-        recordPair(availableSources[0], availableTargets[0], false);
+        recordPair(availableSources[0], availableTargets[0]);
         continue;
       }
       const sortedSources = availableSources.toSorted(compareNodeOrder);
@@ -1554,7 +1443,7 @@ export const matchComparison = async (
         const target = targetByPath.get(nodeKey(source));
 
         if (target && !usedTargets.has(target.index)) {
-          recordPair(source, target, duplicate);
+          recordPair(source, target);
           usedTargets.add(target.index);
         } else {
           remainingSources.push(source);
@@ -1569,7 +1458,7 @@ export const matchComparison = async (
         index < Math.min(remainingSources.length, remainingTargets.length);
         index += 1
       ) {
-        recordPair(remainingSources[index], remainingTargets[index], duplicate);
+        recordPair(remainingSources[index], remainingTargets[index]);
       }
       ambiguous ||=
         duplicate &&
@@ -1631,12 +1520,7 @@ export const matchComparison = async (
         );
 
       if (!candidates[0] || candidates[0][1] === candidates[1]?.[1]) continue;
-      recordPair(
-        source,
-        after.nodes[candidates[0][0]],
-        false,
-        Object.freeze({ basis: 'structure', kind: 'inferred' })
-      );
+      recordPair(source, after.nodes[candidates[0][0]], false);
       matchedGridParent = true;
     }
   }
@@ -1813,9 +1697,7 @@ export const matchComparison = async (
         structuralRelations.push(
           Object.freeze({
             after: Object.freeze([...target]),
-            ambiguous: (targetWindowCounts.get(text) ?? 0) > 1,
             before: Object.freeze([...window]),
-            evidence: Object.freeze({ basis: 'structure', kind: 'inferred' }),
             kind: 'many',
           })
         );
@@ -1860,9 +1742,7 @@ export const matchComparison = async (
       structuralRelations.push(
         Object.freeze({
           after: Object.freeze(target),
-          ambiguous: (targetWindowCounts.get(source.text) ?? 0) > 1,
           before: Object.freeze([sourceIndex]),
-          evidence: Object.freeze({ basis: 'structure', kind: 'inferred' }),
           kind: 'split',
         })
       );
@@ -1905,9 +1785,7 @@ export const matchComparison = async (
       structuralRelations.push(
         Object.freeze({
           after: Object.freeze([targetIndex]),
-          ambiguous: (sourceWindows.get(target.text)?.length ?? 0) > 1,
           before: Object.freeze(source),
-          evidence: Object.freeze({ basis: 'structure', kind: 'inferred' }),
           kind: 'join',
         })
       );
@@ -2027,9 +1905,8 @@ export const matchComparison = async (
       }
       const pair: NodePair = Object.freeze({
         after: candidate.after,
-        ambiguous: false,
         before: candidate.before,
-        evidence: Object.freeze({ basis: 'unique-content', kind: 'inferred' }),
+        exact: false,
       });
 
       pairs.push(pair);
@@ -2079,12 +1956,7 @@ export const matchComparison = async (
       ) {
         continue;
       }
-      recordPair(
-        sourceChild,
-        targetChild,
-        false,
-        Object.freeze({ basis: 'structure', kind: 'inferred' })
-      );
+      recordPair(sourceChild, targetChild, false);
     }
   }
 
@@ -2092,9 +1964,7 @@ export const matchComparison = async (
     ...pairs.map((pair) =>
       Object.freeze({
         after: Object.freeze([pair.after]),
-        ambiguous: pair.ambiguous,
         before: Object.freeze([pair.before]),
-        evidence: pair.evidence,
         kind: 'match' as const,
       })
     ),
@@ -2151,9 +2021,7 @@ export const matchComparison = async (
         relations.push(
           Object.freeze({
             after: Object.freeze(window),
-            ambiguous: false,
             before: Object.freeze([source.index]),
-            evidence: Object.freeze({ basis: 'structure', kind: 'inferred' }),
             kind: 'split',
           })
         );
@@ -2194,9 +2062,7 @@ export const matchComparison = async (
         relations.push(
           Object.freeze({
             after: Object.freeze([target.index]),
-            ambiguous: false,
             before: Object.freeze(window),
-            evidence: Object.freeze({ basis: 'structure', kind: 'inferred' }),
             kind: 'join',
           })
         );
@@ -2260,11 +2126,9 @@ export const matchComparison = async (
   const changes: ComparedChange[] = [];
   let changeIndex = 0;
   let effectIndex = 0;
-  let correspondenceIndex = 0;
   const addChange = (
     beforeSpans: readonly ComparisonSpan[],
     afterSpans: readonly ComparisonSpan[],
-    evidence: ComparisonEvidence,
     buildEffects: (add: (effect: EffectInput) => void) => void,
     kind: ComparisonCorrespondence['kind'] = 'primary'
   ) => {
@@ -2284,19 +2148,15 @@ export const matchComparison = async (
     const correspondence: ComparisonCorrespondence = Object.freeze({
       after: Object.freeze([...afterSpans]),
       before: Object.freeze([...beforeSpans]),
-      evidence,
-      id: `${comparisonId}:correspondence:${correspondenceIndex}`,
       kind,
     });
 
-    correspondenceIndex += 1;
     changes.push(
       Object.freeze({
         after: correspondence.after,
         before: correspondence.before,
         correspondence: Object.freeze([correspondence]),
         effects: Object.freeze(effects),
-        evidence,
         id: `${comparisonId}:change:${changeIndex}`,
         requiredChangeIds: Object.freeze([]),
       })
@@ -2342,7 +2202,7 @@ export const matchComparison = async (
         after
       );
 
-      addChange(beforeSpans, afterSpans, relation.evidence, (add) => {
+      addChange(beforeSpans, afterSpans, (add) => {
         if (relation.kind === 'split') {
           add({
             after: afterSpans,
@@ -2439,7 +2299,7 @@ export const matchComparison = async (
       continue;
     }
 
-    addChange(beforeSpans, afterSpans, relation.evidence, (add) => {
+    addChange(beforeSpans, afterSpans, (add) => {
       if (ownPlacement) {
         add({
           after: afterSpans,
@@ -2498,47 +2358,35 @@ export const matchComparison = async (
     const beforeSpans = Object.freeze([source.span]);
     const wrapper = beforeWrapperNodes.has(source.index);
 
-    addChange(
-      beforeSpans,
-      Object.freeze([]),
-      Object.freeze({
-        basis: wrapper ? 'structure' : 'replacement',
-        kind: 'inferred',
-      }),
-      (add) =>
-        add(
-          wrapper
-            ? {
-                action: 'remove',
-                after: [],
-                before: beforeSpans,
-                kind: 'wrapper',
-                type: source.type,
-              }
-            : {
-                after: [],
-                before: beforeSpans,
-                beforeText: blockText(before, source),
-                kind: 'delete',
-              }
-        )
+    addChange(beforeSpans, Object.freeze([]), (add) =>
+      add(
+        wrapper
+          ? {
+              action: 'remove',
+              after: [],
+              before: beforeSpans,
+              kind: 'wrapper',
+              type: source.type,
+            }
+          : {
+              after: [],
+              before: beforeSpans,
+              beforeText: blockText(before, source),
+              kind: 'delete',
+            }
+      )
     );
   }
   for (const target of unmatchedAfterNodes) {
     const afterSpans = Object.freeze([target.span]);
     const copy = copyByAfter.get(target.index);
     const wrapper = afterWrapperNodes.has(target.index);
-    const evidence: ComparisonEvidence = Object.freeze({
-      basis: copy ? 'unique-content' : wrapper ? 'structure' : 'replacement',
-      kind: 'inferred',
-    });
 
     addChange(
       copy
         ? Object.freeze([before.nodes[copy.before].span])
         : Object.freeze([]),
       afterSpans,
-      evidence,
       (add) =>
         add(
           wrapper
@@ -2566,12 +2414,8 @@ export const matchComparison = async (
       Object.freeze({ from: 0, root, to: rootIndex?.length ?? 0 }),
     ]);
 
-    addChange(
-      beforeSpans,
-      Object.freeze([]),
-      Object.freeze({ basis: 'structure', kind: 'inferred' }),
-      (add) =>
-        add({ after: [], before: beforeSpans, kind: 'root-delete', root })
+    addChange(beforeSpans, Object.freeze([]), (add) =>
+      add({ after: [], before: beforeSpans, kind: 'root-delete', root })
     );
   }
   for (const root of [...createdRoots].sort()) {
@@ -2580,11 +2424,8 @@ export const matchComparison = async (
       Object.freeze({ from: 0, root, to: rootIndex?.length ?? 0 }),
     ]);
 
-    addChange(
-      Object.freeze([]),
-      afterSpans,
-      Object.freeze({ basis: 'structure', kind: 'inferred' }),
-      (add) => add({ after: afterSpans, before: [], kind: 'root-create', root })
+    addChange(Object.freeze([]), afterSpans, (add) =>
+      add({ after: afterSpans, before: [], kind: 'root-create', root })
     );
   }
 

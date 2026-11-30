@@ -10299,7 +10299,7 @@
           "kind": "type",
           "name": "EditorToolErrorResult",
           "runtime": false,
-          "signature": "type EditorToolErrorResult = Readonly<{\n  code: EditorToolErrorCode;\n  ok: false;\n  postRevision: string;\n  preRevision: string;\n  reason: string;\n}>;",
+          "signature": "type EditorToolErrorResult = Readonly<{\n  code: EditorToolErrorCode;\n  ok: false;\n  policyCode?: string;\n  postRevision: string;\n  preRevision: string;\n  reason: string;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -10475,7 +10475,7 @@
           "kind": "type",
           "name": "SyncServerAgentGrant",
           "runtime": false,
-          "signature": "type SyncServerAgentGrant = Readonly<{\n  access: 'edit' | 'suggest';\n  actor: string;\n  decide: boolean;\n  delegatedActors?: readonly string[];\n}>;",
+          "signature": "type SyncServerAgentGrant = Readonly<{\n  access: 'edit' | 'suggest';\n  actor: string;\n  decide: boolean;\n  delegatedActors?: readonly string[];\n  expiresAt?: number;\n  meta?: Readonly<Record<string, unknown>>;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -10497,7 +10497,7 @@
           "kind": "type",
           "name": "SyncServerAgentOptions",
           "runtime": false,
-          "signature": "type SyncServerAgentOptions = Readonly<{\n  allow?: EditorAgentOptions['allow'];\n  allowRemoteMediaUrl?: EditorAgentOptions['allowRemoteMediaUrl'];\n  authorId: string;\n  debug?: boolean;\n  editorId?: string;\n  filter: EditorVisibilityFilter;\n  idempotencyStore?: EditorIdempotencyStore;\n  prefix?: string;\n  room: string;\n  root?: RootKey;\n}>;",
+          "signature": "type SyncServerAgentOptions = Readonly<{\n  allow?: EditorAgentOptions['allow'];\n  allowRemoteMediaUrl?: EditorAgentOptions['allowRemoteMediaUrl'];\n  authorId: string;\n  debug?: boolean;\n  editorId?: string;\n  expiresAt?: number;\n  filter: EditorVisibilityFilter;\n  grantMeta?: Readonly<Record<string, unknown>>;\n  idempotencyStore?: EditorIdempotencyStore;\n  prefix?: string;\n  room: string;\n  root?: RootKey;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -10508,7 +10508,7 @@
           "kind": "type",
           "name": "SyncServerAgentReceipt",
           "runtime": false,
-          "signature": "type SyncServerAgentReceipt = Readonly<{\n  reason?: string;\n  status: string;\n}>;",
+          "signature": "type SyncServerAgentReceipt = Readonly<{\n  code?: string;\n  reason?: string;\n  status: string;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -12695,7 +12695,7 @@
           "kind": "type",
           "name": "ComparedChange",
           "runtime": false,
-          "signature": "type ComparedChange = Readonly<{\n  after: readonly ComparisonSpan[];\n  before: readonly ComparisonSpan[];\n  correspondence: readonly ComparisonCorrespondence[];\n  effects: readonly ComparisonEffect[];\n  evidence: ComparisonEvidence;\n  id: string;\n  /**\n   * Groups that must be selected with this one. The list is not closed: select\n   * what each listed group requires too, transitively. Groups with edits in\n   * one run require each other this way, and a container's group requires the\n   * edits inside it that it repeats, such as bold applied across a quote, each\n   * of which still selects alone.\n   */\n  requiredChangeIds: readonly string[];\n}>;",
+          "signature": "type ComparedChange = Readonly<{\n  after: readonly ComparisonSpan[];\n  before: readonly ComparisonSpan[];\n  correspondence: readonly ComparisonCorrespondence[];\n  effects: readonly ComparisonEffect[];\n  id: string;\n  /**\n   * Groups that must be selected with this one. The list is not closed: select\n   * what each listed group requires too, transitively. Groups with edits in\n   * one run require each other this way, and a container's group requires the\n   * edits inside it that it repeats, such as bold applied across a quote, each\n   * of which still selects alone.\n   */\n  requiredChangeIds: readonly string[];\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -12706,7 +12706,7 @@
           "kind": "type",
           "name": "Comparison",
           "runtime": false,
-          "signature": "type Comparison<V extends Value = Value> = Readonly<{\n  after: ComparisonSnapshot<V>;\n  before: ComparisonSnapshot<V>;\n  change: DocumentChange;\n  changes: readonly ComparedChange[];\n  diagnostics: readonly ComparisonDiagnostic[];\n  id: string;\n  policy: Readonly<{\n    id: 'structural-diff';\n    version: 1;\n  }>;\n}>;",
+          "signature": "type Comparison<V extends Value = Value> = Readonly<{\n  after: ComparisonSnapshot<V>;\n  before: ComparisonSnapshot<V>;\n  change: DocumentChange;\n  changes: readonly ComparedChange[];\n  diagnostics: readonly ComparisonDiagnostic[];\n  id: string;\n}>;",
           "source": null,
           "typeParameters": [
             "V extends Value = Value"
@@ -12719,7 +12719,7 @@
           "kind": "type",
           "name": "ComparisonCorrespondence",
           "runtime": false,
-          "signature": "type ComparisonCorrespondence = Readonly<{\n  after: readonly ComparisonSpan[];\n  before: readonly ComparisonSpan[];\n  evidence: ComparisonEvidence;\n  id: string;\n  /** Copies explain origin without inheriting source identity or provenance. */\n  kind: 'copy' | 'primary';\n}>;",
+          "signature": "type ComparisonCorrespondence = Readonly<{\n  after: readonly ComparisonSpan[];\n  before: readonly ComparisonSpan[];\n  /** Copies explain origin without inheriting source identity or provenance. */\n  kind: 'copy' | 'primary';\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -12730,7 +12730,7 @@
           "kind": "type",
           "name": "ComparisonDiagnostic",
           "runtime": false,
-          "signature": "type ComparisonDiagnostic = Readonly<{\n  code: 'ambiguous' | 'coarse-replacement' | 'expired-lineage' | 'identity-hint-rejected' | 'incompatible-schema' | 'unsupported-structure' | 'work-limit';\n  message: string;\n  severity: 'info' | 'warning';\n  spans?: readonly ComparisonSpan[];\n}>;",
+          "signature": "type ComparisonDiagnostic = Readonly<{\n  code: 'ambiguous' | 'coarse-replacement' | 'unsupported-structure' | 'work-limit';\n  message: string;\n  severity: 'info' | 'warning';\n  spans?: readonly ComparisonSpan[];\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -12745,17 +12745,6 @@
           "source": null,
           "typeParameters": []
         },
-        "platejs/diff:ComparisonEvidence": {
-          "aliases": [],
-          "documentation": "Provenance describing how a correspondence or group was established.",
-          "entrypoint": "platejs/diff",
-          "kind": "type",
-          "name": "ComparisonEvidence",
-          "runtime": false,
-          "signature": "type ComparisonEvidence = Readonly<{\n  kind: 'inferred';\n  basis: 'exact' | 'replacement' | 'structure' | 'unique-content';\n}> | Readonly<{\n  kind: 'recorded';\n  operationIds: readonly string[];\n}>;",
-          "source": null,
-          "typeParameters": []
-        },
         "platejs/diff:ComparisonSnapshot": {
           "aliases": [],
           "documentation": "Detached document snapshot captured at one side of a comparison.",
@@ -12763,7 +12752,7 @@
           "kind": "type",
           "name": "ComparisonSnapshot",
           "runtime": false,
-          "signature": "type ComparisonSnapshot<V extends Value = Value> = Readonly<{\n  document: Pick<EditorDocumentValue<V>, 'children' | 'roots'>;\n  /** Exact non-content input envelope used only for stale-import detection. */\n  envelopeFingerprint: string | null;\n  fingerprint: string;\n  projection: 'accepted' | 'proposed';\n  schema: EditorSchemaIdentity;\n}>;",
+          "signature": "type ComparisonSnapshot<V extends Value = Value> = Readonly<{\n  document: Pick<EditorDocumentValue<V>, 'children' | 'roots'>;\n  /** Exact non-content input envelope used only for stale-import detection. */\n  envelopeFingerprint: string | null;\n  schema: EditorSchemaIdentity;\n}>;",
           "source": null,
           "typeParameters": [
             "V extends Value = Value"
@@ -28564,7 +28553,7 @@
           "kind": "type",
           "name": "KeptReason",
           "runtime": false,
-          "signature": "type KeptReason = Readonly<{\n  check: 'judge' | 'moved' | 'stale' | 'structure' | 'threw';\n  kind: 'decision';\n}> | Readonly<{\n  kind: 'conflict';\n  records?: ConflictRecords;\n}> | Readonly<{\n  kind: 'expired';\n}> | Readonly<{\n  kind: 'invalid';\n}> | Readonly<{\n  kind: 'judged';\n  verdict: 'contested' | 'lost' | 'unjudged';\n}> | Readonly<{\n  kind: 'refused';\n  reason: string;\n}> | Readonly<{\n  kind: 'size';\n}>;",
+          "signature": "type KeptReason = Readonly<{\n  check: 'judge' | 'moved' | 'stale' | 'structure' | 'threw';\n  kind: 'decision';\n}> | Readonly<{\n  kind: 'conflict';\n  records?: ConflictRecords;\n}> | Readonly<{\n  kind: 'expired';\n}> | Readonly<{\n  kind: 'invalid';\n}> | Readonly<{\n  kind: 'judged';\n  verdict: 'contested' | 'lost' | 'unjudged';\n}> | Readonly<{\n  code?: string;\n  kind: 'refused';\n  reason: string;\n}> | Readonly<{\n  kind: 'size';\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -28830,7 +28819,7 @@
           "kind": "type",
           "name": "SyncRoomOptions",
           "runtime": false,
-          "signature": "type SyncRoomOptions<V extends Value = Value, TPlugins extends readonly unknown[] = readonly [], TEditor extends AnyEditor = Editor<V, TPlugins>> = Omit<SyncServerOptions<V, TPlugins, TEditor>, 'storage'>;",
+          "signature": "type SyncRoomOptions<V extends Value = Value, TPlugins extends readonly unknown[] = readonly [], TEditor extends AnyEditor = Editor<V, TPlugins>> = Omit<SyncServerOptions<V, TPlugins, TEditor>, 'storage' | 'unload'>;",
           "source": null,
           "typeParameters": [
             "V extends Value = Value",
@@ -29080,6 +29069,17 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/sync/server:SYNC_MAX_ENTRY_META_BYTES": {
+          "aliases": [],
+          "documentation": "Maximum serialized UTF-8 byte size allowed for entry metadata on a sync submission.",
+          "entrypoint": "platejs/sync/server",
+          "kind": "const",
+          "name": "SYNC_MAX_ENTRY_META_BYTES",
+          "runtime": true,
+          "signature": "SYNC_MAX_ENTRY_META_BYTES = 4096",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/sync/server:SYNC_WEBSOCKET_PROTOCOL": {
           "aliases": [],
           "documentation": "WebSocket subprotocol identifier negotiated on sync room upgrades.",
@@ -29099,6 +29099,28 @@
           "name": "SyncAccess",
           "runtime": false,
           "signature": "type SyncAccess = 'read' | 'suggest' | 'edit';",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/sync/server:SyncAdmitContext": {
+          "aliases": [],
+          "documentation": "Context passed to `SyncServerOptions.onAdmit` for non-empty candidate writes.",
+          "entrypoint": "platejs/sync/server",
+          "kind": "type",
+          "name": "SyncAdmitContext",
+          "runtime": false,
+          "signature": "type SyncAdmitContext = Readonly<{\n  after: JsonEditorValue;\n  before: JsonEditorValue;\n  change: DocumentChangeJson;\n  epoch: string;\n  grant: SyncGrant;\n  principal: string;\n  room: string;\n  source: 'peer' | 'server';\n  version: number;\n  writer: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/sync/server:SyncAdmitDecision": {
+          "aliases": [],
+          "documentation": "Decision returned by `SyncServerOptions.onAdmit`.",
+          "entrypoint": "platejs/sync/server",
+          "kind": "type",
+          "name": "SyncAdmitDecision",
+          "runtime": false,
+          "signature": "type SyncAdmitDecision = Readonly<{\n  allow: true;\n  entryMeta?: Readonly<Record<string, unknown>>;\n}> | Readonly<{\n  allow: false;\n  code?: string;\n  reason: 'grant' | 'policy';\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -29153,7 +29175,29 @@
           "kind": "type",
           "name": "SyncGrant",
           "runtime": false,
-          "signature": "type SyncGrant = Readonly<{\n  /** Immutable actor identity for this session (1..256 chars, no NUL). */\n  actor: string;\n  /** Optional Unix epoch milliseconds when this grant expires. */\n  expiresAt?: number;\n}> & (Readonly<{\n  access: 'read';\n  decide: false;\n  delegatedActors?: readonly [];\n}> | Readonly<{\n  access: 'edit' | 'suggest';\n  decide: boolean;\n  /** Optional delegated actors this session may propose on behalf of (always downgraded to suggest-only). */\n  delegatedActors?: readonly string[];\n}>);",
+          "signature": "type SyncGrant = Readonly<{\n  /** Immutable actor identity for this session (1..256 chars, no NUL). */\n  actor: string;\n  /** Optional Unix epoch milliseconds when this grant expires. */\n  expiresAt?: number;\n  /** Optional caller-defined JSON metadata (validated & frozen inside the 1024 B grant budget). */\n  meta?: Readonly<Record<string, unknown>>;\n}> & (Readonly<{\n  access: 'read';\n  decide: false;\n  delegatedActors?: readonly [];\n}> | Readonly<{\n  access: 'edit' | 'suggest';\n  decide: boolean;\n  /** Optional delegated actors this session may propose on behalf of (always downgraded to suggest-only). */\n  delegatedActors?: readonly string[];\n}>);",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/sync/server:SyncJoinRefusal": {
+          "aliases": [],
+          "documentation": "Reason code returned when a sync server refuses a room join request.",
+          "entrypoint": "platejs/sync/server",
+          "kind": "type",
+          "name": "SyncJoinRefusal",
+          "runtime": false,
+          "signature": "type SyncJoinRefusal = 'protocol' | 'room' | 'schema' | 'size' | 'unauthorized';",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/sync/server:SyncMigrateContext": {
+          "aliases": [],
+          "documentation": "Context passed to `SyncServerOptions.migrate` when an ascending named schema loads an older room.",
+          "entrypoint": "platejs/sync/server",
+          "kind": "type",
+          "name": "SyncMigrateContext",
+          "runtime": false,
+          "signature": "type SyncMigrateContext = Readonly<{\n  document: JsonEditorValue;\n  from: NamedEditorSchemaIdentity;\n  room: string;\n  to: NamedEditorSchemaIdentity;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -29165,6 +29209,17 @@
           "name": "SyncPeerMatch",
           "runtime": false,
           "signature": "type SyncPeerMatch = Readonly<{\n  actor: string;\n  peer?: string;\n}> | Readonly<{\n  actor?: string;\n  peer: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/sync/server:SyncReceipt": {
+          "aliases": [],
+          "documentation": "Server acknowledgement settling or refusing a submitted sync batch.",
+          "entrypoint": "platejs/sync/server",
+          "kind": "type",
+          "name": "SyncReceipt",
+          "runtime": false,
+          "signature": "type SyncReceipt = Readonly<{\n  seq: number;\n  type: 'receipt';\n  version: number;\n  writer: string;\n}> & (Readonly<{\n  /** The change the room appended, when its bytes differ from the batch. */\n  published?: DocumentChangeJson;\n  status: SyncSettled;\n}> | Readonly<{\n  code?: string;\n  reason: SyncSubmitRefusal;\n  status: 'refused';\n}> | Readonly<{\n  epoch: string;\n  reason: 'epoch';\n  status: 'refused';\n}>);",
           "source": null,
           "typeParameters": []
         },
@@ -29234,7 +29289,7 @@
           "kind": "type",
           "name": "SyncServerOptions",
           "runtime": false,
-          "signature": "type SyncServerOptions<V extends Value = Value, TPlugins extends readonly unknown[] = readonly [], TEditor extends AnyEditor = Editor<V, TPlugins>> = Omit<SyncServerOptions$1<V, TPlugins, TEditor>, 'authored' | 'checkpointEvery' | 'unload'>;",
+          "signature": "type SyncServerOptions<V extends Value = Value, TPlugins extends readonly unknown[] = readonly [], TEditor extends AnyEditor = Editor<V, TPlugins>> = Omit<SyncServerOptions$1<V, TPlugins, TEditor>, 'authored'>;",
           "source": null,
           "typeParameters": [
             "V extends Value = Value",
@@ -29318,6 +29373,17 @@
           "name": "SyncStorageLimits",
           "runtime": false,
           "signature": "type SyncStorageLimits = Readonly<{\n  maxDeletedIdBytes?: number;\n  maxDeletedIdRows?: number;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/sync/server:SyncSubmitRefusal": {
+          "aliases": [],
+          "documentation": "Reason code returned when a sync server refuses a submitted batch.",
+          "entrypoint": "platejs/sync/server",
+          "kind": "type",
+          "name": "SyncSubmitRefusal",
+          "runtime": false,
+          "signature": "type SyncSubmitRefusal = 'ahead' | 'digest' | 'expired' | 'grant' | 'hello' | 'invalid' | 'lost' | 'normalized' | 'policy' | 'record' | 'reused' | 'root-lifecycle' | 'schema' | 'size' | 'writer';",
           "source": null,
           "typeParameters": []
         },

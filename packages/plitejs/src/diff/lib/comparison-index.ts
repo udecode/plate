@@ -30,7 +30,6 @@ export type ComparisonIndexNode = Readonly<{
   canonical: string;
   childIndexes: readonly number[];
   contentFrom: number;
-  contentHash: string;
   contentTo: number;
   exactHash: string;
   from: number;
@@ -171,14 +170,6 @@ export const createComparisonIndex = <V extends Value>(
         canonical,
         childIndexes: Object.freeze(childIndexes),
         contentFrom,
-        contentHash: comparisonHash(
-          stableStringify({
-            kind: isElementNode(node) ? 'element' : 'text',
-            properties,
-            text,
-            type,
-          })
-        ),
         contentTo,
         exactHash: comparisonHash(canonical),
         from,

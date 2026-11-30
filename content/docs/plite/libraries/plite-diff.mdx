@@ -31,13 +31,14 @@ const comparison = await compare({
 Each returned `Comparison` contains:
 
 - `change`: the canonical `DocumentChange` from `before` to `after`.
-- `changes`: grouped `ComparedChange` entries with spans, effects, and evidence.
-- `diagnostics`: warnings or fallback notices such as `coarse-replacement` or `work-limit`.
-- `before` and `after`: fingerprinted `ComparisonSnapshot` values.
+- `changes`: grouped `ComparedChange` entries with spans, correspondence, effects, and `requiredChangeIds`.
+- `diagnostics`: warnings or notices such as `ambiguous`, `coarse-replacement`, `unsupported-structure`, or `work-limit`.
+- `before` and `after`: `ComparisonSnapshot` values holding the validated document, schema identity, and non-content envelope fingerprint.
 
-Pass `projection: { before, after }` (`"accepted"` or `"proposed"`) when
-comparing documents that hold authored review marks, and pass `signal` to cancel
-long comparisons with an `AbortSignal`.
+Pass `signal` to cancel long comparisons with an `AbortSignal`. When comparing
+clean views of documents that hold pending authored review marks, project each
+side first with `projectAuthoredDocument` from
+[Authored Changes](/docs/plite/libraries/plite-authored).
 
 To turn a `Comparison` into a native pending suggestion on a live editor,
 call `editor.api.authored.proposeComparison({ comparison })` from

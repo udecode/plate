@@ -1,18 +1,28 @@
 'use client';
 
 import { cn } from 'cn';
-import type {
-  ComparedChange,
-  Comparison,
-  ComparisonEffect,
-  ComparisonEvidence,
-  ComparisonSpan,
+import type { InitialValue, PluginReference } from 'platejs';
+import { AuthoredPlugin } from 'platejs/authored';
+import {
+  type ComparedChange,
+  type Comparison,
+  type ComparisonEffect,
+  compare,
 } from 'platejs/diff';
+import {
+  type CreateEditorOptions,
+  createEditor,
+  type Editor,
+  EditorContent,
+  EditorRoot,
+} from 'platejs/react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
-
-export type DiffGranularity = 'grapheme' | 'line' | 'section' | 'word';
+import {
+  NativeSelect,
+  NativeSelectOption,
+} from '@/components/ui/native-select';
 
 export const inlineDiffClassName = [
   '[&_[data-editor-node=text][data-editor-authored-kind~=insert]]:rounded-xs',
@@ -77,37 +87,6 @@ const effectLabels: Record<ComparisonEffect['kind'], string> = {
   wrapper: 'Wrapper',
 };
 
-const segmentText = (
-  text: string,
-  granularity: DiffGranularity,
-  locale?: string
-): ReadonlyArray<Readonly<{ index: number; segment: string }>> => {
-  if (granularity === 'section' || text.length === 0) {
-    return [{ index: 0, segment: text }];
-  }
-  if (granularity === 'line') {
-    return Array.from(
-      text.matchAll(/[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+$/gu),
-      ({ 0: segment, index }) => ({ index, segment })
-    );
-  }
-
-  return Array.from(
-    new Intl.Segmenter(locale, { granularity }).segment(text),
-    ({ index, segment }) => ({ index, segment })
-  );
-};
-
-const evidenceLabel = (evidence: ComparisonEvidence) =>
-  evidence.kind === 'recorded'
-    ? `Recorded · ${evidence.operationIds.length} operation${
-        evidence.operationIds.length === 1 ? '' : 's'
-      }`
-    : `Inferred · ${evidence.basis}`;
-
-const formatSpan = ({ from, root, to }: ComparisonSpan) =>
-  `${root ?? 'document'}:${from}–${to}`;
-
 const closeOverRequired = (
   changesById: ReadonlyMap<string, ComparedChange>,
   picks: Iterable<string>
@@ -121,6 +100,16 @@ const closeOverRequired = (
   }
 
   return selected;
+};
+
+const prefersReducedMotion = () =>
+  window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+const scrollToElement = (element: Element | null | undefined) => {
+  element?.scrollIntoView({
+    behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+    block: 'nearest',
+  });
 };
 
 const textSides = {
@@ -143,13 +132,9 @@ const textSides = {
 };
 
 function TextSide({
-  granularity,
-  locale,
   side,
   text,
 }: {
-  granularity: DiffGranularity;
-  locale?: string;
   side: keyof typeof textSides;
   text: string;
 }) {
@@ -161,87 +146,225 @@ function TextSide({
         {style.label}
       </div>
       <div className={cn('whitespace-pre-wrap', style.text)}>
-        {segmentText(text, granularity, locale).map(({ index, segment }) => (
-          <mark
-            key={index}
-            className={cn('text-inherit', style.mark)}
-            data-diff-segment={granularity}
-          >
-            {segment}
-          </mark>
-        ))}
+        <mark className={cn('text-inherit', style.mark)}>{text}</mark>
       </div>
     </div>
   );
 }
 
-function EffectDetails({
-  effect,
-  granularity,
-  locale,
+const canonicalJson = (value: unknown): string => {
+  if (value === undefined) return 'undefined';
+  if (Array.isArray(value)) {
+    return `[${value
+      .map((item) => (item === undefined ? 'null' : canonicalJson(item)))
+      .join(',')}]`;
+  }
+  if (value && typeof value === 'object') {
+    const entries = Object.entries(value as Record<string, unknown>)
+      .filter(([, entryValue]) => entryValue !== undefined)
+      .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0));
+
+    return `{${entries
+      .map(
+        ([key, entryValue]) =>
+          `${JSON.stringify(key)}:${canonicalJson(entryValue)}`
+      )
+      .join(',')}}`;
+  }
+
+  return JSON.stringify(value) ?? 'undefined';
+};
+
+const formatPropertyValue = (value: unknown) => {
+  if (value === undefined) return 'unset';
+  if (typeof value === 'string') return value;
+
+  return canonicalJson(value);
+};
+
+const diffPropertyRecord = (
+  beforeRecord: Readonly<Record<string, unknown>>,
+  afterRecord: Readonly<Record<string, unknown>>
+) =>
+  [...new Set([...Object.keys(beforeRecord), ...Object.keys(afterRecord)])]
+    .filter(
+      (key) =>
+        canonicalJson(beforeRecord[key]) !== canonicalJson(afterRecord[key])
+    )
+    .sort();
+
+const cancelMatchingRecords = (
+  beforeRecords: ReadonlyArray<Readonly<Record<string, unknown>>>,
+  afterRecords: ReadonlyArray<Readonly<Record<string, unknown>>>
+) => {
+  const afterCounts = new Map<string, number>();
+
+  for (const record of afterRecords) {
+    const signature = canonicalJson(record);
+
+    afterCounts.set(signature, (afterCounts.get(signature) ?? 0) + 1);
+  }
+
+  const unmatchedBefore: Array<Readonly<Record<string, unknown>>> = [];
+  const cancelledAfter = new Map<string, number>();
+
+  for (const record of beforeRecords) {
+    const signature = canonicalJson(record);
+    const remaining = afterCounts.get(signature) ?? 0;
+
+    if (remaining > 0) {
+      afterCounts.set(signature, remaining - 1);
+      cancelledAfter.set(signature, (cancelledAfter.get(signature) ?? 0) + 1);
+    } else {
+      unmatchedBefore.push(record);
+    }
+  }
+
+  const unmatchedAfter: Array<Readonly<Record<string, unknown>>> = [];
+
+  for (const record of afterRecords) {
+    const signature = canonicalJson(record);
+    const toSkip = cancelledAfter.get(signature) ?? 0;
+
+    if (toSkip > 0) {
+      cancelledAfter.set(signature, toSkip - 1);
+    } else {
+      unmatchedAfter.push(record);
+    }
+  }
+
+  return { unmatchedAfter, unmatchedBefore };
+};
+
+// `before` and `after` store `[...elementProps, ...textRunProps]`, with the
+// leading `beforeElementCount` / `afterElementCount` entries belonging to the
+// matched or split/joined elements. Cancelling identical records avoids false
+// positives when a split shifts unchanged runs.
+function PropertyChanges({
+  after,
+  afterElementCount,
+  before,
+  beforeElementCount,
 }: {
-  effect: ComparisonEffect;
-  granularity: DiffGranularity;
-  locale?: string;
+  after: ReadonlyArray<Readonly<Record<string, unknown>>>;
+  afterElementCount: number;
+  before: ReadonlyArray<Readonly<Record<string, unknown>>>;
+  beforeElementCount: number;
 }) {
+  const sections: Array<{
+    afterRecord: Readonly<Record<string, unknown>>;
+    beforeRecord: Readonly<Record<string, unknown>>;
+    keys: string[];
+    label: string;
+  }> = [];
+
+  const beforeElements = before.slice(0, beforeElementCount);
+  const afterElements = after.slice(0, afterElementCount);
+  const elementDiff = cancelMatchingRecords(beforeElements, afterElements);
+  const elementCount = Math.max(
+    elementDiff.unmatchedBefore.length,
+    elementDiff.unmatchedAfter.length
+  );
+
+  for (let index = 0; index < elementCount; index += 1) {
+    const beforeElement =
+      elementDiff.unmatchedBefore[index] ?? beforeElements[0] ?? {};
+    const afterElement =
+      elementDiff.unmatchedAfter[index] ?? afterElements[0] ?? {};
+    const keys = diffPropertyRecord(beforeElement, afterElement);
+
+    if (keys.length > 0) {
+      sections.push({
+        afterRecord: afterElement,
+        beforeRecord: beforeElement,
+        keys,
+        label: elementCount > 1 ? `Element ${index + 1}` : 'Element',
+      });
+    }
+  }
+
+  const beforeRuns = before.slice(beforeElementCount);
+  const afterRuns = after.slice(afterElementCount);
+  const runDiff = cancelMatchingRecords(beforeRuns, afterRuns);
+  const runCount = Math.max(
+    runDiff.unmatchedBefore.length,
+    runDiff.unmatchedAfter.length
+  );
+
+  for (let index = 0; index < runCount; index += 1) {
+    const beforeRun = runDiff.unmatchedBefore[index] ?? {};
+    const afterRun = runDiff.unmatchedAfter[index] ?? {};
+    const keys = diffPropertyRecord(beforeRun, afterRun);
+
+    if (keys.length > 0) {
+      sections.push({
+        afterRecord: afterRun,
+        beforeRecord: beforeRun,
+        keys,
+        label:
+          runCount > 1 ? `Text formatting ${index + 1}` : 'Text formatting',
+      });
+    }
+  }
+
+  if (sections.length === 0) {
+    return (
+      <p className="text-sm text-muted-foreground">
+        Formatting boundaries changed across text runs.
+      </p>
+    );
+  }
+
+  return (
+    <div className="space-y-2">
+      {sections.map(({ afterRecord, beforeRecord, keys, label }) => (
+        <div key={label} className="space-y-1">
+          {sections.length > 1 && (
+            <p className="text-xs font-medium text-muted-foreground">{label}</p>
+          )}
+          <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs">
+            {keys.map((key) => (
+              <React.Fragment key={key}>
+                <dt className="font-mono text-muted-foreground">{key}</dt>
+                <dd className="flex min-w-0 flex-wrap items-center gap-1 text-foreground">
+                  <span className="rounded-xs bg-editor-delete/22 px-1 break-all line-through">
+                    {formatPropertyValue(beforeRecord[key])}
+                  </span>
+                  <span aria-hidden="true">→</span>
+                  <span className="rounded-xs bg-editor-insert/22 px-1 break-all">
+                    {formatPropertyValue(afterRecord[key])}
+                  </span>
+                </dd>
+              </React.Fragment>
+            ))}
+          </dl>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function EffectDetails({ effect }: { effect: ComparisonEffect }) {
   if (effect.kind === 'text') {
     if (effect.beforeText.length === 0) {
-      return (
-        <TextSide
-          granularity={granularity}
-          locale={locale}
-          side="after"
-          text={effect.afterText}
-        />
-      );
+      return <TextSide side="after" text={effect.afterText} />;
     }
     if (effect.afterText.length === 0) {
-      return (
-        <TextSide
-          granularity={granularity}
-          locale={locale}
-          side="before"
-          text={effect.beforeText}
-        />
-      );
+      return <TextSide side="before" text={effect.beforeText} />;
     }
 
     return (
       <div className="grid gap-2 sm:grid-cols-2">
-        <TextSide
-          granularity={granularity}
-          locale={locale}
-          side="before"
-          text={effect.beforeText}
-        />
-        <TextSide
-          granularity={granularity}
-          locale={locale}
-          side="after"
-          text={effect.afterText}
-        />
+        <TextSide side="before" text={effect.beforeText} />
+        <TextSide side="after" text={effect.afterText} />
       </div>
     );
   }
   if (effect.kind === 'insert') {
-    return (
-      <TextSide
-        granularity={granularity}
-        locale={locale}
-        side="after"
-        text={effect.afterText}
-      />
-    );
+    return <TextSide side="after" text={effect.afterText} />;
   }
   if (effect.kind === 'delete') {
-    return (
-      <TextSide
-        granularity={granularity}
-        locale={locale}
-        side="before"
-        text={effect.beforeText}
-      />
-    );
+    return <TextSide side="before" text={effect.beforeText} />;
   }
   if (effect.kind === 'placement') {
     return (
@@ -253,14 +376,12 @@ function EffectDetails({
   }
   if (effect.kind === 'property') {
     return (
-      <div className="grid gap-2 text-xs sm:grid-cols-2">
-        <pre className="overflow-x-auto rounded-md border border-editor-delete/25 bg-editor-delete/10 p-2 text-foreground">
-          {JSON.stringify(effect.beforeProperties, null, 2)}
-        </pre>
-        <pre className="overflow-x-auto rounded-md border border-editor-insert/25 bg-editor-insert/10 p-2 text-foreground">
-          {JSON.stringify(effect.afterProperties, null, 2)}
-        </pre>
-      </div>
+      <PropertyChanges
+        after={effect.afterProperties}
+        afterElementCount={effect.after.length}
+        before={effect.beforeProperties}
+        beforeElementCount={effect.before.length}
+      />
     );
   }
   if (effect.kind === 'split' || effect.kind === 'join') {
@@ -288,24 +409,34 @@ function EffectDetails({
     return <p className="text-sm text-muted-foreground">Root: {effect.root}</p>;
   }
 
-  return null;
+  return (
+    <p className="text-sm text-muted-foreground">
+      Document structure or child order changed.
+    </p>
+  );
 }
 
 export function Diff({
   className,
   comparison,
-  locale,
   onSelectionChange,
 }: {
   className?: string;
   comparison: Comparison;
-  locale?: string;
   onSelectionChange?: (changeIds: readonly string[]) => void;
 }) {
-  const [filter, setFilter] = React.useState<'all' | ComparisonEffect['kind']>(
-    'all'
-  );
-  const [granularity, setGranularity] = React.useState<DiffGranularity>('word');
+  const sectionRef = React.useRef<HTMLElement>(null);
+  const [filterDraft, setFilterDraft] = React.useState<{
+    comparisonId: string;
+    kind: 'all' | ComparisonEffect['kind'];
+  }>(() => ({ comparisonId: comparison.id, kind: 'all' }));
+
+  if (filterDraft.comparisonId !== comparison.id) {
+    setFilterDraft({ comparisonId: comparison.id, kind: 'all' });
+  }
+
+  const filter =
+    filterDraft.comparisonId === comparison.id ? filterDraft.kind : 'all';
   const [selectionDraft, setSelectionDraft] = React.useState<{
     comparisonId: string;
     picks: ReadonlySet<string>;
@@ -325,13 +456,16 @@ export function Diff({
       ).sort(),
     [comparison]
   );
+  const activeFilter =
+    filter === 'all' || effectKinds.includes(filter) ? filter : 'all';
   const visibleChanges = React.useMemo(
     () =>
       comparison.changes.filter(
         ({ effects }) =>
-          filter === 'all' || effects.some(({ kind }) => kind === filter)
+          activeFilter === 'all' ||
+          effects.some(({ kind }) => kind === activeFilter)
       ),
-    [comparison, filter]
+    [activeFilter, comparison]
   );
   const [selectedChangeId, setSelectedChangeId] = React.useState<string | null>(
     null
@@ -352,15 +486,33 @@ export function Diff({
   const visibleEffects = visibleChanges.reduce(
     (total, { effects }) =>
       total +
-      (filter === 'all'
+      (activeFilter === 'all'
         ? effects.length
-        : effects.filter(({ kind }) => kind === filter).length),
+        : effects.filter(({ kind }) => kind === activeFilter).length),
     0
   );
-  const changesById = React.useMemo(
-    () => new Map(comparison.changes.map((change) => [change.id, change])),
-    [comparison]
-  );
+  const { changesById, requiredBy } = React.useMemo(() => {
+    const dependents = new Map<string, string[]>();
+
+    for (const change of comparison.changes) {
+      for (const required of change.requiredChangeIds) {
+        const list = dependents.get(required);
+
+        if (list) {
+          list.push(change.id);
+        } else {
+          dependents.set(required, [change.id]);
+        }
+      }
+    }
+
+    return {
+      changesById: new Map(
+        comparison.changes.map((change) => [change.id, change])
+      ),
+      requiredBy: dependents,
+    };
+  }, [comparison]);
   const selectedChangeIds = closeOverRequired(changesById, picks);
 
   const publishPicks = (nextPicks: ReadonlySet<string>) => {
@@ -374,14 +526,22 @@ export function Diff({
     );
   };
 
+  // A pick that requires the unchecked group, directly or through a chain,
+  // cannot stay selected without it.
   const uncheck = (changeId: string) => {
-    publishPicks(
-      new Set(
-        [...picks].filter(
-          (pick) => !closeOverRequired(changesById, [pick]).has(changeId)
-        )
-      )
-    );
+    const released = new Set([changeId]);
+    const queue = [changeId];
+
+    for (const id of queue) {
+      for (const dependent of requiredBy.get(id) ?? []) {
+        if (!released.has(dependent)) {
+          released.add(dependent);
+          queue.push(dependent);
+        }
+      }
+    }
+
+    publishPicks(new Set([...picks].filter((pick) => !released.has(pick))));
   };
 
   const navigate = (direction: -1 | 1) => {
@@ -392,12 +552,14 @@ export function Diff({
 
     setSelectedChangeId(next.id);
     requestAnimationFrame(() => {
-      document.getElementById(`diff-${next.id}`)?.scrollIntoView({
-        behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches
-          ? 'auto'
-          : 'smooth',
-        block: 'nearest',
-      });
+      scrollToElement(
+        Array.from(
+          sectionRef.current?.querySelectorAll('[data-comparison-change]') ?? []
+        ).find(
+          (element) =>
+            element.getAttribute('data-comparison-change') === next.id
+        )
+      );
     });
   };
 
@@ -405,6 +567,7 @@ export function Diff({
 
   return (
     <section
+      ref={sectionRef}
       aria-label="Document comparison"
       className={cn('space-y-3 rounded-md border p-3', className)}
       data-comparison-id={comparison.id}
@@ -415,42 +578,29 @@ export function Diff({
           {visibleEffects} of {totalEffects} effects
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <label className="text-xs text-muted-foreground">
-            Effect{' '}
-            <select
-              aria-label="Filter comparison effects"
-              className="rounded-md border bg-background px-2 py-1 text-foreground"
-              value={filter}
-              onChange={(event) =>
-                setFilter(
-                  event.target.value as 'all' | ComparisonEffect['kind']
-                )
-              }
-            >
-              <option value="all">All</option>
-              {effectKinds.map((kind) => (
-                <option key={kind} value={kind}>
-                  {effectLabels[kind]}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="text-xs text-muted-foreground">
-            Detail{' '}
-            <select
-              aria-label="Comparison text granularity"
-              className="rounded-md border bg-background px-2 py-1 text-foreground"
-              value={granularity}
-              onChange={(event) =>
-                setGranularity(event.target.value as DiffGranularity)
-              }
-            >
-              <option value="section">Section</option>
-              <option value="line">Line</option>
-              <option value="word">Word</option>
-              <option value="grapheme">Character</option>
-            </select>
-          </label>
+          <NativeSelect
+            aria-label="Filter comparison effects"
+            onChange={(event) => {
+              const next = event.target.value;
+
+              setFilterDraft({
+                comparisonId: comparison.id,
+                kind:
+                  next === 'all'
+                    ? 'all'
+                    : (effectKinds.find((kind) => kind === next) ?? 'all'),
+              });
+            }}
+            size="sm"
+            value={activeFilter}
+          >
+            <NativeSelectOption value="all">All effects</NativeSelectOption>
+            {effectKinds.map((kind) => (
+              <NativeSelectOption key={kind} value={kind}>
+                {effectLabels[kind]}
+              </NativeSelectOption>
+            ))}
+          </NativeSelect>
           <Button
             aria-label="Previous comparison group"
             disabled={visibleChanges.length === 0}
@@ -528,13 +678,12 @@ export function Diff({
         <ol className="space-y-3">
           {visibleChanges.map((change, index) => {
             const visibleChangeEffects =
-              filter === 'all'
+              activeFilter === 'all'
                 ? change.effects
-                : change.effects.filter(({ kind }) => kind === filter);
+                : change.effects.filter(({ kind }) => kind === activeFilter);
 
             return (
               <li
-                id={`diff-${change.id}`}
                 key={change.id}
                 className={cn(
                   'scroll-m-3 rounded-md border p-3',
@@ -543,39 +692,25 @@ export function Diff({
                 )}
                 data-comparison-change={change.id}
               >
-                <div className="mb-2 flex w-full flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 font-medium">
-                    {selectable && (
-                      <input
-                        aria-label={`Select change ${index + 1}`}
-                        checked={selectedChangeIds.has(change.id)}
-                        onChange={(event) =>
-                          event.target.checked
-                            ? publishPicks(new Set([...picks, change.id]))
-                            : uncheck(change.id)
-                        }
-                        type="checkbox"
-                      />
-                    )}
-                    <button
-                      onClick={() => setSelectedChangeId(change.id)}
-                      type="button"
-                    >
-                      Change {index + 1}
-                    </button>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-1">
-                    <span className="rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground">
-                      {evidenceLabel(change.evidence)}
-                    </span>
-                  </div>
-                </div>
-                <div className="mb-3 flex flex-wrap gap-1 text-xs text-muted-foreground">
-                  <span>
-                    Before: {change.before.map(formatSpan).join(', ')}
-                  </span>
-                  <span aria-hidden="true">·</span>
-                  <span>After: {change.after.map(formatSpan).join(', ')}</span>
+                <div className="mb-2 flex items-center gap-2 font-medium">
+                  {selectable && (
+                    <input
+                      aria-label={`Select change ${index + 1}`}
+                      checked={selectedChangeIds.has(change.id)}
+                      onChange={(event) =>
+                        event.target.checked
+                          ? publishPicks(new Set([...picks, change.id]))
+                          : uncheck(change.id)
+                      }
+                      type="checkbox"
+                    />
+                  )}
+                  <button
+                    onClick={() => setSelectedChangeId(change.id)}
+                    type="button"
+                  >
+                    Change {index + 1}
+                  </button>
                 </div>
                 <div className="space-y-3">
                   {visibleChangeEffects.map((effect) => (
@@ -589,11 +724,7 @@ export function Diff({
                       <h3 className="text-sm font-medium">
                         {effectLabels[effect.kind]}
                       </h3>
-                      <EffectDetails
-                        effect={effect}
-                        granularity={granularity}
-                        locale={locale}
-                      />
+                      <EffectDetails effect={effect} />
                     </article>
                   ))}
                 </div>
@@ -603,5 +734,503 @@ export function Diff({
         </ol>
       )}
     </section>
+  );
+}
+
+const isInlineZeroWidth = (node: Node) =>
+  (node.nodeType === Node.TEXT_NODE ||
+    (node instanceof HTMLElement &&
+      node.getAttribute('data-editor-node') === 'text')) &&
+  (node.textContent ?? '').replaceAll('\uFEFF', '').length === 0;
+
+// Change IDs are joined with spaces in `data-editor-authored-change`, and a
+// caller-supplied `userId` may itself contain spaces.
+const hasChangeId = (attr: string | null, changeIds: ReadonlySet<string>) => {
+  if (!attr) return false;
+
+  for (const id of changeIds) {
+    if (!id) continue;
+    if (attr === id) return true;
+
+    let offset = attr.indexOf(id);
+
+    while (offset !== -1) {
+      const beforeOk = offset === 0 || attr[offset - 1] === ' ';
+      const end = offset + id.length;
+      const afterOk = end === attr.length || attr[end] === ' ';
+
+      if (beforeOk && afterOk) return true;
+      offset = attr.indexOf(id, offset + 1);
+    }
+  }
+
+  return false;
+};
+
+// Inline hunks are the outermost marked inline or leaf-block nodes of one
+// proposal, with directly adjacent marked siblings (such as a deleted word
+// followed by its replacement) merged into one stop.
+const collectInlineHunks = (
+  container: HTMLElement,
+  changeIds: ReadonlySet<string>
+) => {
+  const marked = Array.from(
+    container.querySelectorAll<HTMLElement>('[data-editor-authored-kind]')
+  ).filter((element) =>
+    hasChangeId(element.getAttribute('data-editor-authored-change'), changeIds)
+  );
+  const markedSet = new Set(marked);
+  const hasMarkedDescendant = new Set<HTMLElement>();
+
+  for (const element of marked) {
+    let ancestor = element.parentElement;
+
+    while (ancestor && ancestor !== container) {
+      if (markedSet.has(ancestor)) {
+        hasMarkedDescendant.add(ancestor);
+      }
+      ancestor = ancestor.parentElement;
+    }
+  }
+
+  const leafMarked = new Set(
+    marked.filter((element) => {
+      const isBlock =
+        element.getAttribute('data-editor-node') === 'element' &&
+        !element.hasAttribute('data-editor-inline');
+
+      return !isBlock || !hasMarkedDescendant.has(element);
+    })
+  );
+  const hunks: HTMLElement[][] = [];
+
+  for (const element of leafMarked) {
+    let ancestor = element.parentElement;
+
+    while (ancestor && ancestor !== container && !leafMarked.has(ancestor)) {
+      ancestor = ancestor.parentElement;
+    }
+    if (ancestor && ancestor !== container) continue;
+
+    const current = hunks.at(-1);
+    let sibling = current?.at(-1)?.nextSibling ?? null;
+
+    while (sibling && sibling !== element && isInlineZeroWidth(sibling)) {
+      sibling = sibling.nextSibling;
+    }
+
+    if (current && sibling === element) {
+      current.push(element);
+    } else {
+      hunks.push([element]);
+    }
+  }
+
+  return hunks;
+};
+
+const touchesNamedRoot = ({ change, changes }: Comparison) =>
+  change.createRoots.size > 0 ||
+  change.deleteRoots.size > 0 ||
+  changes.some(({ after, before }) =>
+    [...before, ...after].some(({ root }) => root !== null)
+  );
+
+const unwrapDocumentValue = (value: InitialValue) => {
+  if (
+    !Array.isArray(value) &&
+    typeof value === 'object' &&
+    value !== null &&
+    'document' in value &&
+    !('children' in value)
+  ) {
+    return value.document;
+  }
+
+  return value;
+};
+
+const destroyedEditors = new WeakSet<Editor>();
+const retiredEditors = new WeakSet<Editor>();
+const disconnectedEditors = new WeakSet<Editor>();
+const editorIds = new WeakMap<Editor, number>();
+let nextEditorId = 0;
+
+const editorKeyOf = (editor: Editor) => {
+  let id = editorIds.get(editor);
+
+  if (id === undefined) {
+    nextEditorId += 1;
+    id = nextEditorId;
+    editorIds.set(editor, id);
+  }
+
+  return id;
+};
+
+const destroyEditor = (editor: Editor | null | undefined) => {
+  if (!editor || destroyedEditors.has(editor)) return;
+  destroyedEditors.add(editor);
+  editor.destroy();
+};
+
+const emptyPlugins: readonly PluginReference[] = [];
+
+/**
+ * Compares two documents and shows the result inline as read-only suggestion
+ * marks, falling back to the structured `<Diff>` when the comparison cannot be
+ * shown inline. `PersistedDocument` inputs are unwrapped and validated
+ * structurally against the preview schema so snapshots saved without
+ * `AuthoredPlugin` compare cleanly.
+ */
+export function DocumentDiff({
+  after,
+  before,
+  className,
+  plugins = emptyPlugins,
+  schema,
+  showInspector = false,
+  userId = 'diff',
+}: {
+  after: InitialValue;
+  before: InitialValue;
+  className?: string;
+  /** Isolated schema and render plugins (omit live sync or suggestion-toast kits). */
+  plugins?: readonly PluginReference[];
+  schema?: CreateEditorOptions['schema'];
+  showInspector?: boolean;
+  userId?: string;
+}) {
+  const [stablePlugins, setStablePlugins] = React.useState(plugins);
+
+  if (
+    plugins !== stablePlugins &&
+    (plugins.length !== stablePlugins.length ||
+      plugins.some((plugin, index) => plugin !== stablePlugins[index]))
+  ) {
+    setStablePlugins(plugins);
+  }
+
+  const resolvedPlugins = React.useMemo(
+    () =>
+      stablePlugins.some(({ name }) => name === AuthoredPlugin.name)
+        ? stablePlugins
+        : [...stablePlugins, AuthoredPlugin],
+    [stablePlugins]
+  );
+  const [result, setResult] = React.useState<Readonly<{
+    comparison: Comparison | null;
+    editor: Editor | null;
+    error: string | null;
+    importedIds: ReadonlySet<string>;
+  }> | null>(null);
+  // The last editor handed to state, destroyed on real unmount even when its
+  // render never committed.
+  const handedOffRef = React.useRef<Editor | null>(null);
+  const committedEditorRef = React.useRef<Editor | null>(null);
+  const completedInputsRef = React.useRef<Readonly<{
+    after: InitialValue;
+    before: InitialValue;
+    resolvedPlugins: readonly PluginReference[];
+    schema: CreateEditorOptions['schema'];
+    userId: string;
+  }> | null>(null);
+
+  React.useEffect(() => {
+    const prev = completedInputsRef.current;
+
+    if (
+      prev &&
+      prev.after === after &&
+      prev.before === before &&
+      prev.resolvedPlugins === resolvedPlugins &&
+      prev.schema === schema &&
+      prev.userId === userId
+    ) {
+      return undefined;
+    }
+
+    const controller = new AbortController();
+    let previewEditor: Editor | null = null;
+    let handedOff = false;
+
+    const releaseUncommittedHandOff = () => {
+      if (
+        handedOffRef.current &&
+        handedOffRef.current !== committedEditorRef.current
+      ) {
+        destroyEditor(handedOffRef.current);
+        handedOffRef.current = null;
+      }
+    };
+
+    const run = async () => {
+      try {
+        previewEditor = createEditor({
+          initialValue: unwrapDocumentValue(before),
+          plugins: resolvedPlugins,
+          ...(schema ? { schema } : {}),
+          userId,
+        });
+
+        const comparison = await compare({
+          after: unwrapDocumentValue(after),
+          before: previewEditor.read.value(),
+          schema: previewEditor.read.schema,
+          signal: controller.signal,
+        });
+
+        if (controller.signal.aborted) {
+          destroyEditor(previewEditor);
+          return;
+        }
+
+        const authored = previewEditor.plugin(AuthoredPlugin);
+        // `<EditorContent>` shows only the primary root, so a change in a
+        // named root would be invisible inline.
+        const imported =
+          authored.installed && !touchesNamedRoot(comparison)
+            ? authored.api.proposeComparison({ comparison })
+            : null;
+        const inline =
+          imported?.status === 'applied' || imported?.status === 'unchanged';
+
+        releaseUncommittedHandOff();
+
+        if (inline) {
+          handedOff = true;
+          handedOffRef.current = previewEditor;
+        } else {
+          destroyEditor(previewEditor);
+        }
+
+        completedInputsRef.current = {
+          after,
+          before,
+          resolvedPlugins,
+          schema,
+          userId,
+        };
+        setResult({
+          comparison,
+          editor: inline ? previewEditor : null,
+          error: null,
+          importedIds: new Set(inline ? imported.ids : []),
+        });
+      } catch (error) {
+        destroyEditor(previewEditor);
+
+        if (controller.signal.aborted) return;
+
+        releaseUncommittedHandOff();
+        setResult({
+          comparison: null,
+          editor: null,
+          error: error instanceof Error ? error.message : 'Comparison failed.',
+          importedIds: new Set(),
+        });
+      }
+    };
+
+    void run();
+
+    return () => {
+      controller.abort();
+      if (!handedOff) {
+        destroyEditor(previewEditor);
+      }
+    };
+  }, [after, before, resolvedPlugins, schema, userId]);
+
+  const committedEditor = result?.editor ?? null;
+
+  // Insertion effects survive `<Activity>` hides and StrictMode replays, while
+  // passive effects run after `<EditorRoot>` unmounts. Destroying only once
+  // both have cleaned up keeps a hidden `<Activity>` editor live for reveal
+  // and still destroys it on replacement or real unmount (even while hidden).
+  React.useInsertionEffect(
+    () => () => {
+      if (!committedEditor) return;
+      retiredEditors.add(committedEditor);
+      if (disconnectedEditors.has(committedEditor)) {
+        if (committedEditorRef.current === committedEditor) {
+          committedEditorRef.current = null;
+        }
+        if (handedOffRef.current === committedEditor) {
+          handedOffRef.current = null;
+        }
+        destroyEditor(committedEditor);
+      }
+    },
+    [committedEditor]
+  );
+
+  React.useEffect(() => {
+    committedEditorRef.current = committedEditor;
+    if (committedEditor) disconnectedEditors.delete(committedEditor);
+
+    return () => {
+      if (!committedEditor) return;
+      disconnectedEditors.add(committedEditor);
+      if (retiredEditors.has(committedEditor)) {
+        if (committedEditorRef.current === committedEditor) {
+          committedEditorRef.current = null;
+        }
+        if (handedOffRef.current === committedEditor) {
+          handedOffRef.current = null;
+        }
+        destroyEditor(committedEditor);
+      }
+    };
+  }, [committedEditor]);
+
+  React.useInsertionEffect(
+    () => () => {
+      if (
+        handedOffRef.current &&
+        handedOffRef.current !== committedEditorRef.current
+      ) {
+        destroyEditor(handedOffRef.current);
+      }
+      handedOffRef.current = null;
+    },
+    []
+  );
+
+  const hunksRef = React.useRef<HTMLElement[][]>([]);
+  const [hunks, setHunks] = React.useState<Readonly<{
+    active: number;
+    count: number;
+  }> | null>(null);
+
+  const importedIds = result?.importedIds;
+  // Collects hunks once the inline editor's content is in the DOM.
+  const inlineRef = React.useCallback(
+    (container: HTMLDivElement | null) => {
+      hunksRef.current =
+        container && importedIds
+          ? collectInlineHunks(container, importedIds)
+          : [];
+
+      if (container) {
+        setHunks(
+          hunksRef.current.length > 0
+            ? { active: 0, count: hunksRef.current.length }
+            : null
+        );
+      }
+    },
+    [importedIds]
+  );
+
+  React.useEffect(() => {
+    hunksRef.current.forEach((group, index) => {
+      for (const element of group) {
+        if (index === hunks?.active) {
+          element.setAttribute('data-diff-active-hunk', 'true');
+        } else {
+          element.removeAttribute('data-diff-active-hunk');
+        }
+      }
+    });
+  }, [hunks]);
+
+  const navigateHunk = (direction: -1 | 1) => {
+    if (!hunks) return;
+    const active = (hunks.active + direction + hunks.count) % hunks.count;
+
+    setHunks({ active, count: hunks.count });
+    scrollToElement(hunksRef.current[active]?.[0]);
+  };
+
+  const comparison = result?.comparison ?? null;
+  const changeCount = comparison?.changes.length ?? 0;
+  const visibleChangeCount =
+    committedEditor && hunks ? hunks.count : changeCount;
+
+  return (
+    <div
+      className={cn('min-w-0 space-y-2', className)}
+      data-slot="document-diff"
+    >
+      <div className="flex min-h-8 flex-wrap items-center justify-between gap-2">
+        <span aria-live="polite" className="text-xs text-muted-foreground">
+          {result?.error
+            ? 'Comparison failed'
+            : comparison
+              ? visibleChangeCount === 0
+                ? 'No changes'
+                : `${visibleChangeCount} ${visibleChangeCount === 1 ? 'change' : 'changes'}`
+              : 'Comparing…'}
+        </span>
+        {committedEditor && hunks && (
+          <div className="flex items-center gap-1">
+            <Button
+              aria-label="Previous inline change"
+              onClick={() => navigateHunk(-1)}
+              size="sm"
+              variant="outline"
+            >
+              Previous
+            </Button>
+            <span className="min-w-12 text-center text-xs text-muted-foreground tabular-nums">
+              {hunks.active + 1} / {hunks.count}
+            </span>
+            <Button
+              aria-label="Next inline change"
+              onClick={() => navigateHunk(1)}
+              size="sm"
+              variant="outline"
+            >
+              Next
+            </Button>
+          </div>
+        )}
+      </div>
+
+      {result?.error ? (
+        <p className="min-h-28 rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm text-foreground">
+          {result.error}
+        </p>
+      ) : comparison && committedEditor ? (
+        <div
+          ref={inlineRef}
+          className="[&_[data-diff-active-hunk=true]]:ring-2 [&_[data-diff-active-hunk=true]]:ring-primary [&_[data-diff-active-hunk=true]]:ring-offset-1"
+          data-inline-diff={comparison.id}
+        >
+          <EditorRoot
+            key={editorKeyOf(committedEditor)}
+            editor={committedEditor}
+            readOnly
+          >
+            <EditorContent
+              aria-label="Document diff"
+              className={cn(
+                'min-h-28 rounded-md border p-3 text-sm outline-none',
+                inlineDiffClassName
+              )}
+            />
+          </EditorRoot>
+        </div>
+      ) : comparison ? (
+        <Diff comparison={comparison} />
+      ) : (
+        <p className="min-h-28 rounded-md border p-3 text-sm text-muted-foreground">
+          Comparing documents…
+        </p>
+      )}
+
+      {showInspector && comparison && committedEditor && (
+        <details className="rounded-md border">
+          <summary className="cursor-pointer px-3 py-2 text-xs font-medium text-muted-foreground select-none hover:text-foreground">
+            Inspect structured diff ({changeCount}{' '}
+            {changeCount === 1 ? 'group' : 'groups'})
+          </summary>
+          <div className="border-t p-3">
+            <Diff comparison={comparison} />
+          </div>
+        </details>
+      )}
+    </div>
   );
 }

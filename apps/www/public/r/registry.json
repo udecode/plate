@@ -88,7 +88,7 @@
     {
       "name": "diff",
       "title": "Diff",
-      "description": "Structural document comparison with evidence, diagnostics, filtering, navigation, and text granularity.",
+      "description": "Document comparison: DocumentDiff renders inline suggestion marks with change navigation, Diff lists filterable change groups, and inlineDiffClassName styles the marks.",
       "dependencies": [
         "platejs",
         "cn",
@@ -96,7 +96,8 @@
       ],
       "registryDependencies": [
         "https://platejs.org/r/diff-colors.json",
-        "button"
+        "button",
+        "native-select"
       ],
       "files": [
         {

@@ -246,6 +246,32 @@
       "2026-09-18-comment-discovery",
       "2026-09-10-comment-examples"
     ],
+    "diff": [
+      "2026-11-30-diff-document-diff-and-cleanup",
+      "2026-11-28-diff-two-way-only",
+      "2026-11-28-inline-diff-links",
+      "2026-11-28-version-history-inline-diff",
+      "2026-11-27-diff-and-cursor-colors",
+      "2026-11-23-fix-diff-paragraph-text",
+      "2026-11-20-fix-reduced-motion-scroll",
+      "2026-11-17-cn-package",
+      "2026-09-15-structural-diff"
+    ],
+    "version-history-demo": [
+      "2026-11-30-diff-document-diff-and-cleanup",
+      "2026-11-28-diff-two-way-only",
+      "2026-11-28-version-history-inline-diff",
+      "2026-11-27-diff-and-cursor-colors",
+      "2026-11-27-fix-base-and-phosphor-installs",
+      "2026-10-13-suggestions-review-tree",
+      "2026-10-07-editor-user",
+      "2026-09-15-structural-diff",
+      "2026-08-31-inline-component-props",
+      "2026-08-20-format-version-history-values",
+      "2026-08-13-fix-registry-install-dependencies",
+      "2026-08-12-canonical-node-props",
+      "2025-11-20-biome-ultracite"
+    ],
     "dnd": [
       "2026-11-30-dnd-gutter-selection-layout",
       "2026-11-30-lock-dnd-media-hooks",
@@ -1554,30 +1580,6 @@
       "2026-08-24-react-compiler-owned-editor-state",
       "2026-08-18-complete-v54-ast-contracts",
       "2026-08-17-flat-editor-registry"
-    ],
-    "diff": [
-      "2026-11-28-diff-two-way-only",
-      "2026-11-28-inline-diff-links",
-      "2026-11-28-version-history-inline-diff",
-      "2026-11-27-diff-and-cursor-colors",
-      "2026-11-23-fix-diff-paragraph-text",
-      "2026-11-20-fix-reduced-motion-scroll",
-      "2026-11-17-cn-package",
-      "2026-09-15-structural-diff"
-    ],
-    "version-history-demo": [
-      "2026-11-28-diff-two-way-only",
-      "2026-11-28-version-history-inline-diff",
-      "2026-11-27-diff-and-cursor-colors",
-      "2026-11-27-fix-base-and-phosphor-installs",
-      "2026-10-13-suggestions-review-tree",
-      "2026-10-07-editor-user",
-      "2026-09-15-structural-diff",
-      "2026-08-31-inline-component-props",
-      "2026-08-20-format-version-history-values",
-      "2026-08-13-fix-registry-install-dependencies",
-      "2026-08-12-canonical-node-props",
-      "2025-11-20-biome-ultracite"
     ],
     "use-floating-rect": [
       "2026-11-28-fix-link-dismiss-and-diagram-mount",

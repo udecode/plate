@@ -1,0 +1,39 @@
+---
+title: "Diff"
+description: "在不修改 editor 状态的情况下比较两个不可变 Plite 文档。"
+---
+
+`plitejs/diff` 在不修改 editor 状态的情况下比较两个不可变、符合 schema 的 Plite 文档。
+
+## 安装
+
+`plitejs/diff` 需要 `diff-match-patch-ts` 作为可选 peer 依赖：
+
+```bash
+npm install plitejs diff-match-patch-ts
+```
+
+## 比较文档
+
+向 `compare` 传入 `before`、`after` 以及 editor 的 schema：
+
+```ts
+import { compare } from "plitejs/diff";
+
+const comparison = await compare({
+  before: previousDocument,
+  after: nextDocument,
+  schema: editor.read.schema,
+});
+```
+
+返回的 `Comparison` 包含：
+
+- `change`：从 `before` 到 `after` 的规范 `DocumentChange`。
+- `changes`：按组划分的 `ComparedChange` 条目，包含 span、correspondence、effect 和 `requiredChangeIds`。
+- `diagnostics`：警告或提示，例如 `ambiguous`、`coarse-replacement`、`unsupported-structure` 或 `work-limit`。
+- `before` 和 `after`：保存已校验文档、schema 标识和非内容信封指纹的 `ComparisonSnapshot`。
+
+传入 `signal` 可通过 `AbortSignal` 取消耗时较长的比较。比较包含待审阅 authored 标记的干净视图时，先使用 [Authored Changes](/cn/docs/plite/libraries/plite-authored) 中的 `projectAuthoredDocument` 对文档做投影。
+
+要把 `Comparison` 发布为实时 editor 中的原生待审阅建议，请调用 [Authored Changes](/cn/docs/plite/libraries/plite-authored#导入比较结果) 中的 `editor.api.authored.proposeComparison({ comparison })`。

@@ -1,5 +1,5 @@
 {
-  "generation": "b552257eb9d9249aee3f342be47e3da916ad72c557b498c4b2c4a3caaadbcc87",
+  "generation": "4ad0d5b1a33ad2b2a46c733d2496f16326a0e1f4a59f41b10c510f58dd6dbb93",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -93,7 +93,7 @@
             "cn",
             "diff-match-patch-ts@^0.6.0"
           ],
-          "description": "Structural document comparison with evidence, diagnostics, filtering, navigation, and text granularity.",
+          "description": "Document comparison: DocumentDiff renders inline suggestion marks with change navigation, Diff lists filterable change groups, and inlineDiffClassName styles the marks.",
           "files": [
             {
               "path": "components/editor/diff.tsx",
@@ -111,7 +111,8 @@
           "type": "registry:component",
           "registryDependencies": [
             "@plate/diff-colors",
-            "button"
+            "button",
+            "native-select"
           ]
         },
         {
@@ -8492,7 +8493,7 @@
             "cn",
             "diff-match-patch-ts@^0.6.0"
           ],
-          "description": "Structural document comparison with evidence, diagnostics, filtering, navigation, and text granularity.",
+          "description": "Document comparison: DocumentDiff renders inline suggestion marks with change navigation, Diff lists filterable change groups, and inlineDiffClassName styles the marks.",
           "files": [
             {
               "path": "components/editor/diff.tsx",
@@ -8510,7 +8511,8 @@
           "type": "registry:component",
           "registryDependencies": [
             "@plate/diff-colors",
-            "button"
+            "button",
+            "native-select"
           ]
         },
         {

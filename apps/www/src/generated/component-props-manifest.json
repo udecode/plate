@@ -220,17 +220,58 @@
             "type": "string"
           },
           {
-            "name": "locale",
-            "required": false,
-            "type": "string"
-          },
-          {
             "name": "onSelectionChange",
             "required": false,
             "type": "(changeIds: readonly string[]) => void"
           }
         ],
         "source": "apps/www/src/registry/components/editor/diff.tsx"
+      },
+      {
+        "name": "DocumentDiff",
+        "props": [
+          {
+            "name": "after",
+            "required": true,
+            "type": "InitialValue"
+          },
+          {
+            "name": "before",
+            "required": true,
+            "type": "InitialValue"
+          },
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "plugins",
+            "required": false,
+            "type": "readonly PluginReference[]",
+            "default": "emptyPlugins",
+            "description": "Isolated schema and render plugins (omit live sync or suggestion-toast kits)."
+          },
+          {
+            "name": "schema",
+            "required": false,
+            "type": "CreateEditorOptions['schema']"
+          },
+          {
+            "name": "showInspector",
+            "required": false,
+            "type": "boolean",
+            "default": "false"
+          },
+          {
+            "name": "userId",
+            "required": false,
+            "type": "string",
+            "default": "'diff'"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/diff.tsx",
+        "description": "Compares two documents and shows the result inline as read-only suggestion marks, falling back to the structured `<Diff>` when the comparison cannot be shown inline. `PersistedDocument` inputs are unwrapped and validated structurally against the preview schema so snapshots saved without `AuthoredPlugin` compare cleanly."
       }
     ],
     "dnd": [

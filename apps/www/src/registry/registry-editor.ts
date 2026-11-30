@@ -42,7 +42,7 @@ export const editorComponents: Registry['items'] = [
   {
     dependencies: ['platejs'],
     description:
-      'Structural document comparison with evidence, diagnostics, filtering, navigation, and text granularity.',
+      'Document comparison: DocumentDiff renders inline suggestion marks with change navigation, Diff lists filterable change groups, and inlineDiffClassName styles the marks.',
     files: [{ path: 'components/editor/diff.tsx', type: 'registry:component' }],
     meta: {
       examples: ['version-history-demo'],

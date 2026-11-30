@@ -2,9 +2,7 @@
 
 import type { EditorDocumentValue, Value } from 'platejs';
 import { AuthoredPlugin } from 'platejs/authored';
-import { compare, type Comparison } from 'platejs/diff';
 import {
-  createEditor,
   EditorContent,
   EditorRoot,
   useCreateEditor,
@@ -18,23 +16,14 @@ import {
   NativeSelectOption,
 } from '@/components/ui/native-select';
 import { BasicMarksKit } from '@/registry/components/editor/basic-marks';
-import { Diff, inlineDiffClassName } from '@/registry/components/editor/diff';
+import { DocumentDiff } from '@/registry/components/editor/diff';
 
 type SavedRevision = Readonly<{
   id: number;
   value: EditorDocumentValue;
 }>;
 
-const previewPlugins = [...BasicMarksKit, AuthoredPlugin] as const;
-
-const createPreviewEditor = (value: EditorDocumentValue) =>
-  createEditor({
-    initialValue: value,
-    plugins: previewPlugins,
-    userId: 'diff',
-  });
-
-type DiffPreviewEditor = ReturnType<typeof createPreviewEditor>;
+const previewPlugins = [...BasicMarksKit, AuthoredPlugin];
 
 const initialValue: Value = [
   {
@@ -64,145 +53,6 @@ function RevisionPreview({ value }: { value: EditorDocumentValue }) {
         className="min-h-28 rounded-md border bg-muted/20 p-3 text-sm outline-none"
       />
     </EditorRoot>
-  );
-}
-
-type DiffPreviewState = Readonly<{
-  after: EditorDocumentValue;
-  before: EditorDocumentValue;
-  comparison: Comparison | null;
-  editor: DiffPreviewEditor | null;
-  error: string | null;
-  inlineSupported: boolean;
-}>;
-
-function DocumentDiff({
-  after,
-  before,
-  revisionLabel,
-}: {
-  after: EditorDocumentValue;
-  before: EditorDocumentValue;
-  revisionLabel: string;
-}) {
-  const [result, setResult] = React.useState<DiffPreviewState | null>(null);
-
-  React.useEffect(() => {
-    const controller = new AbortController();
-    const previewEditor = createPreviewEditor(before);
-    const beforeSnapshot = previewEditor.read.value();
-
-    void compare({
-      after,
-      before: beforeSnapshot,
-      schema: previewEditor.read.schema,
-      signal: controller.signal,
-    }).then(
-      (comparison) => {
-        if (controller.signal.aborted) return;
-
-        const imported = previewEditor
-          .plugin(AuthoredPlugin)
-          .api.proposeComparison({ comparison });
-
-        setResult({
-          after,
-          before,
-          comparison,
-          editor: previewEditor,
-          error: null,
-          inlineSupported:
-            imported.status === 'applied' || imported.status === 'unchanged',
-        });
-      },
-      (error: unknown) => {
-        if (
-          !controller.signal.aborted &&
-          !(error instanceof Error && error.name === 'AbortError')
-        ) {
-          setResult({
-            after,
-            before,
-            comparison: null,
-            editor: null,
-            error:
-              error instanceof Error ? error.message : 'Comparison failed.',
-            inlineSupported: false,
-          });
-        }
-      }
-    );
-
-    return () => controller.abort();
-  }, [after, before]);
-
-  const changeCount = result?.comparison?.changes.length ?? 0;
-
-  return (
-    <div className="space-y-4">
-      <div className="grid gap-4 md:grid-cols-2">
-        <section className="space-y-2">
-          <h3 className="text-sm font-medium">{revisionLabel}</h3>
-          <RevisionPreview key={revisionLabel} value={before} />
-        </section>
-
-        <section className="space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <h3 className="text-sm font-medium">Diff</h3>
-            {result?.comparison && (
-              <span
-                aria-live="polite"
-                className="text-xs text-muted-foreground"
-              >
-                {changeCount === 0
-                  ? 'No changes'
-                  : `${changeCount} ${changeCount === 1 ? 'change' : 'changes'}`}
-              </span>
-            )}
-          </div>
-
-          {result?.error ? (
-            <p className="min-h-28 rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm text-foreground">
-              {result.error}
-            </p>
-          ) : result?.comparison && result.editor && result.inlineSupported ? (
-            <div data-inline-diff={result.comparison.id}>
-              <EditorRoot
-                key={result.comparison.id}
-                editor={result.editor}
-                readOnly
-              >
-                <EditorContent
-                  aria-label="Document diff"
-                  className={`min-h-28 rounded-md border p-3 text-sm outline-none ${inlineDiffClassName}`}
-                />
-              </EditorRoot>
-            </div>
-          ) : result?.comparison ? (
-            <Diff comparison={result.comparison} />
-          ) : (
-            <p
-              aria-live="polite"
-              className="min-h-28 rounded-md border p-3 text-sm text-muted-foreground"
-            >
-              Comparing revisions…
-            </p>
-          )}
-        </section>
-      </div>
-
-      {result?.comparison && result.inlineSupported && (
-        <details className="rounded-md border">
-          <summary className="cursor-pointer px-3 py-2 text-xs font-medium text-muted-foreground select-none hover:text-foreground">
-            Inspect structured diff ({changeCount}{' '}
-            {changeCount === 1 ? 'group' : 'groups'})
-          </summary>
-          <div className="border-t p-3">
-            <Diff comparison={result.comparison} />
-          </div>
-        </details>
-      )}
-    </div>
   );
 }
 
@@ -319,11 +169,26 @@ export default function VersionHistoryDemo() {
         />
       </EditorRoot>
 
-      <DocumentDiff
-        after={currentValue}
-        before={selectedRevision.value}
-        revisionLabel={`Revision ${selectedIndex + 1}`}
-      />
+      <div className="grid items-start gap-4 md:grid-cols-2">
+        <section className="min-w-0 space-y-2">
+          <h3 className="flex min-h-8 items-center text-sm font-medium">
+            Revision {selectedIndex + 1}
+          </h3>
+          <RevisionPreview
+            key={selectedRevision.id}
+            value={selectedRevision.value}
+          />
+        </section>
+
+        <section aria-label="Diff" className="min-w-0">
+          <DocumentDiff
+            after={currentValue}
+            before={selectedRevision.value}
+            plugins={previewPlugins}
+            showInspector
+          />
+        </section>
+      </div>
     </div>
   );
 }

@@ -19,6 +19,7 @@ const MAX_ACTOR_LENGTH = 256;
 const MAX_DELEGATED_ACTORS = 32;
 const MAX_META_DEPTH = 32;
 export const SYNC_MAX_GRANT_BYTES = 1024;
+/** Maximum serialized UTF-8 byte size allowed for entry metadata on a sync submission. */
 export const SYNC_MAX_ENTRY_META_BYTES = 4096;
 
 const ENCODER = new TextEncoder();

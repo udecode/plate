@@ -19,14 +19,13 @@ For application revision previews and restores with comments, see [Comments and 
 
 - `editor.read.value()` captures the complete document as one revision.
 - `tx.value.replace(revision)` restores a saved revision as one undoable update.
-- `compare(...)` from `platejs/diff` compares the selected revision against the current document without changing the editor.
-- `AuthoredPlugin.api.proposeComparison(...)` renders the comparison as an inline rich-text diff in a read-only preview editor.
-- The copied `Diff` component inspects comparison groups, effects, filters, and navigation.
-- The copied `BasicMarksKit` provides rich-text marks for the editable document and previews.
+- `DocumentDiff` compares two revisions with `compare(...)` from `platejs/diff`, renders the inline rich-text diff in an isolated read-only preview editor via `AuthoredPlugin.api.proposeComparison(...)`, navigates between inline changes, and falls back to `Diff` when a diff cannot be shown inline.
+- `Diff` inspects structured comparison groups, effects, filters, and selection dependencies.
+- `BasicMarksKit` provides rich-text marks for the editable document and previews.
 
 ## Compare saved revisions
 
-The demo captures an initial snapshot as Revision 1. Edit the document or select **Save revision** to add another snapshot, then pick any saved revision from **Revision to compare**. The left pane shows the selected revision and the right pane renders the inline diff against the current document through [`editor.plugin(AuthoredPlugin).api.proposeComparison(...)`](/docs/authored-changes#import-a-compared-revision). Expand **Inspect structured diff** to browse each comparison group and effect in `Diff`.
+The demo captures an initial snapshot as Revision 1. Edit the document or select **Save revision** to add another snapshot, then pick any saved revision from **Revision to compare**. The left pane shows the selected revision and the right pane renders `<DocumentDiff>` against the current document through [`editor.plugin(AuthoredPlugin).api.proposeComparison(...)`](/docs/authored-changes#import-a-compared-revision). Use **Previous** and **Next** to step through inline changes, or expand **Inspect structured diff** to browse each comparison group and effect in `Diff`.
 
 ## Restore a revision
 

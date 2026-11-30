@@ -18,8 +18,6 @@ export type ComparisonSnapshot<V extends Value = Value> = Readonly<{
   document: Pick<EditorDocumentValue<V>, 'children' | 'roots'>;
   /** Exact non-content input envelope used only for stale-import detection. */
   envelopeFingerprint: string | null;
-  fingerprint: string;
-  projection: 'accepted' | 'proposed';
   schema: EditorSchemaIdentity;
 }>;
 
@@ -28,9 +26,6 @@ export type ComparisonDiagnostic = Readonly<{
   code:
     | 'ambiguous'
     | 'coarse-replacement'
-    | 'expired-lineage'
-    | 'identity-hint-rejected'
-    | 'incompatible-schema'
     | 'unsupported-structure'
     | 'work-limit';
   message: string;
@@ -38,23 +33,10 @@ export type ComparisonDiagnostic = Readonly<{
   spans?: readonly ComparisonSpan[];
 }>;
 
-/** Provenance describing how a correspondence or group was established. */
-export type ComparisonEvidence =
-  | Readonly<{
-      kind: 'inferred';
-      basis: 'exact' | 'replacement' | 'structure' | 'unique-content';
-    }>
-  | Readonly<{
-      kind: 'recorded';
-      operationIds: readonly string[];
-    }>;
-
 /** One primary or explanatory relationship between endpoint content spans. */
 export type ComparisonCorrespondence = Readonly<{
   after: readonly ComparisonSpan[];
   before: readonly ComparisonSpan[];
-  evidence: ComparisonEvidence;
-  id: string;
   /** Copies explain origin without inheriting source identity or provenance. */
   kind: 'copy' | 'primary';
 }>;
@@ -133,7 +115,6 @@ export type ComparedChange = Readonly<{
   before: readonly ComparisonSpan[];
   correspondence: readonly ComparisonCorrespondence[];
   effects: readonly ComparisonEffect[];
-  evidence: ComparisonEvidence;
   id: string;
   /**
    * Groups that must be selected with this one. The list is not closed: select
@@ -153,5 +134,4 @@ export type Comparison<V extends Value = Value> = Readonly<{
   changes: readonly ComparedChange[];
   diagnostics: readonly ComparisonDiagnostic[];
   id: string;
-  policy: Readonly<{ id: 'structural-diff'; version: 1 }>;
 }>;

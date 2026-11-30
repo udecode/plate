@@ -319,28 +319,25 @@ export const fillComparisonElementIds = <V extends Value>(
   });
 };
 
+export const comparisonSnapshotHash = <V extends Value>(
+  snapshot: ComparisonSnapshot<V>
+): string =>
+  fingerprintEditorJson({
+    document: snapshot.document,
+    envelopeFingerprint: snapshot.envelopeFingerprint,
+    schema: snapshot.schema,
+  });
+
 export const createComparisonSnapshot = <V extends Value>(
   document: ComparisonDocument<V>,
   schema: EditorStateSchemaApi<V>,
-  projection: 'accepted' | 'proposed',
   envelopeFingerprint: string | null
-): ComparisonSnapshot<V> => {
-  const identity = schema.identity();
-  const fingerprint = fingerprintEditorJson({
+): ComparisonSnapshot<V> =>
+  Object.freeze({
     document,
     envelopeFingerprint,
-    projection,
-    schema: identity,
+    schema: schema.identity(),
   });
-
-  return Object.freeze({
-    document,
-    envelopeFingerprint,
-    fingerprint,
-    projection,
-    schema: identity,
-  });
-};
 
 export const comparisonDocumentsEqual = (
   left: ComparisonDocument,
@@ -404,7 +401,7 @@ export const mergeGroups = (
 
     if (!merge) return absorbed.has(index) ? [] : [change];
     const merged = merge.members.map((member) => changes[member]);
-    const { evidence, id } = changes[merge.owner];
+    const { id } = changes[merge.owner];
 
     return [
       Object.freeze({
@@ -414,7 +411,6 @@ export const mergeGroups = (
           merged.flatMap(({ correspondence }) => correspondence)
         ),
         effects: Object.freeze(merged.flatMap(({ effects }) => effects)),
-        evidence,
         id,
         requiredChangeIds: Object.freeze([
           ...new Set(

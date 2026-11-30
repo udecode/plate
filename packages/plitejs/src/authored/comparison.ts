@@ -43,6 +43,7 @@ import type { SpeculativeUpdate } from '../core/update-policy';
 import {
   COMPARISON_POLICY,
   comparisonChangeHashPayload,
+  comparisonSnapshotHash,
   detachComparisonEnvelope,
 } from '../diff/lib/comparison-internal';
 import {
@@ -90,19 +91,25 @@ export type AuthoredComparisonProposer = Readonly<{
 const validComparison = (comparison: Comparison): boolean => {
   try {
     if (
-      !jsonEqual(comparison.policy, COMPARISON_POLICY) ||
+      !comparison?.before ||
+      !comparison.after ||
       !DocumentChange.isDocumentChange(comparison.change) ||
       !Array.isArray(comparison.changes) ||
       !Array.isArray(comparison.diagnostics) ||
-      comparison.before.projection !== 'accepted'
+      comparison.diagnostics.some(
+        (diagnostic) =>
+          typeof diagnostic !== 'object' ||
+          diagnostic === null ||
+          typeof diagnostic.code !== 'string'
+      )
     ) {
       return false;
     }
 
     const prefix = `comparison:${fingerprintEditorJson({
-      after: comparison.after.fingerprint,
-      before: comparison.before.fingerprint,
-      policy: comparison.policy,
+      after: comparisonSnapshotHash(comparison.after),
+      before: comparisonSnapshotHash(comparison.before),
+      policy: COMPARISON_POLICY,
     })}`;
     if (
       comparison.id !==

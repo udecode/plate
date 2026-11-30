@@ -6,6 +6,7 @@ import {
   comparisonChangeHashPayload,
   comparisonDocumentsEqual,
   comparisonHash,
+  comparisonSnapshotHash,
   createComparisonSnapshot,
   detachComparisonDocument,
   detachComparisonEnvelope,
@@ -21,17 +22,12 @@ import type {
   Comparison,
   ComparisonDiagnostic,
   ComparisonEffect,
-  ComparisonEvidence,
   ComparisonSpan,
 } from './comparison-types';
 
 type CompareInput<V extends Value> = Readonly<{
   after: unknown;
   before: unknown;
-  projection?: Readonly<{
-    after: 'accepted' | 'proposed';
-    before: 'accepted' | 'proposed';
-  }>;
   schema: EditorStateSchemaApi<V>;
   signal?: AbortSignal;
 }>;
@@ -52,10 +48,6 @@ const coarseFallback = (
 ): Readonly<{ change: ComparedChange; diagnostic: ComparisonDiagnostic }> => {
   const beforeSpans = allRootSpans(before);
   const afterSpans = allRootSpans(after);
-  const evidence: ComparisonEvidence = Object.freeze({
-    basis: 'replacement',
-    kind: 'inferred',
-  });
   const effect: ComparisonEffect = Object.freeze({
     after: afterSpans,
     before: beforeSpans,
@@ -71,13 +63,10 @@ const coarseFallback = (
         Object.freeze({
           after: afterSpans,
           before: beforeSpans,
-          evidence,
-          id: `${id}:correspondence:0`,
           kind: 'primary',
         }),
       ]),
       effects: Object.freeze([effect]),
-      evidence,
       id: `${id}:change:0`,
       requiredChangeIds: Object.freeze([]),
     }),
@@ -105,11 +94,6 @@ const rekeyComparedChanges = (
     changes.map((group) =>
       Object.freeze({
         ...group,
-        correspondence: Object.freeze(
-          group.correspondence.map((item) =>
-            Object.freeze({ ...item, id: rekey(item.id) })
-          )
-        ),
         effects: Object.freeze(
           group.effects.map((effect) =>
             Object.freeze({ ...effect, id: rekey(effect.id) })
@@ -135,7 +119,6 @@ export async function compare<V extends Value>(
   const before = createComparisonSnapshot(
     beforeDocument,
     input.schema,
-    input.projection?.before ?? 'accepted',
     beforeEnvelopeFingerprint
   );
   const beforeRoots = beforeDocument.roots ?? {};
@@ -191,12 +174,11 @@ export async function compare<V extends Value>(
     after = createComparisonSnapshot(
       afterDocument,
       input.schema,
-      input.projection?.after ?? 'accepted',
       afterEnvelopeFingerprint
     );
     id = `comparison:${comparisonHash({
-      after: after.fingerprint,
-      before: before.fingerprint,
+      after: comparisonSnapshotHash(after),
+      before: comparisonSnapshotHash(before),
       policy: COMPARISON_POLICY,
     })}`;
     beforeIndex = createComparisonIndex(beforeDocument, input.schema);
@@ -207,13 +189,12 @@ export async function compare<V extends Value>(
     after = createComparisonSnapshot(
       afterDocument,
       input.schema,
-      input.projection?.after ?? 'accepted',
       afterEnvelopeFingerprint
     );
     await yieldComparisonWork(input.signal);
     id = `comparison:${comparisonHash({
-      after: after.fingerprint,
-      before: before.fingerprint,
+      after: comparisonSnapshotHash(after),
+      before: comparisonSnapshotHash(before),
       policy: COMPARISON_POLICY,
     })}`;
     beforeIndex = createComparisonIndex(beforeDocument, input.schema);
@@ -272,6 +253,5 @@ export async function compare<V extends Value>(
     changes,
     diagnostics,
     id: comparisonId,
-    policy: COMPARISON_POLICY,
   });
 }
