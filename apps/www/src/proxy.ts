@@ -6,6 +6,7 @@ const markdownRewrites = [
   rewritePath('/cn/docs{/*path}', '/cn/llm{/*path}'),
   rewritePath('/docs{/*path}', '/llm{/*path}'),
 ];
+const PRICING_MARKDOWN_PATHS = new Set(['/pricing', '/cn/pricing']);
 
 function parseMediaQuality(header: string, targetType: string): number | null {
   let best: number | null = null;
@@ -49,6 +50,10 @@ export function getMarkdownRewrite(pathname: string) {
     ? pathname.replace(MARKDOWN_EXTENSION_REGEX, '')
     : pathname;
 
+  if (PRICING_MARKDOWN_PATHS.has(docsPathname)) {
+    return '/pricing.md';
+  }
+
   for (const rewriteEntry of markdownRewrites) {
     const rewrittenPathname = rewriteEntry.rewrite(docsPathname);
 
@@ -65,6 +70,7 @@ export function proxy(request: NextRequest) {
 
   if (
     !pathname ||
+    pathname === request.nextUrl.pathname ||
     (!request.nextUrl.pathname.endsWith('.md') &&
       !prefersMarkdown(request.headers.get('accept')))
   ) {
@@ -85,5 +91,8 @@ export const config = {
     '/cn/docs',
     '/cn/docs.md',
     '/cn/docs/:path*',
+    '/pricing',
+    '/cn/pricing',
+    '/cn/pricing.md',
   ],
 };

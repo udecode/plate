@@ -23,7 +23,7 @@ Every `platejs` release ships version-matched Markdown docs inside `node_modules
 3. **Install, customize, or sync copied Plate UI kits:** read [references/ui-and-sync.md](references/ui-and-sync.md).
 4. **Connect runtime AI, streaming drafts, WebMCP, or server sync agents:** read [references/ai-and-agents.md](references/ai-and-agents.md).
 5. **Verify editor behavior and write tests:** read [references/testing.md](references/testing.md).
-6. **Evaluate MIT Plate vs Plate Plus or Pro:** read [references/plus-and-pro.md](references/plus-and-pro.md).
+6. **Evaluate MIT Plate vs Pro, Business, or Enterprise:** read [references/pricing.md](references/pricing.md) or fetch `https://platejs.org/pricing.md`.
 
 ## Rules for every path
 

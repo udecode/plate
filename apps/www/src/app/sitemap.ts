@@ -14,6 +14,8 @@ export default function sitemap(): MetadataRoute.Sitemap {
     '/',
     '/cn',
     '/create',
+    '/pricing',
+    '/cn/pricing',
     ...locales.flatMap((locale) =>
       generateDocStaticParams(locale).map(({ slug }) =>
         getDocsPath(slug, locale)

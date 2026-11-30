@@ -58,6 +58,13 @@ export function SiteFooter() {
             <span> · </span>
             <Link
               className="font-medium underline underline-offset-4"
+              href="/pricing"
+            >
+              Pricing
+            </Link>
+            <span> · </span>
+            <Link
+              className="font-medium underline underline-offset-4"
               href="/docs/plite"
             >
               Plite

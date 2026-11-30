@@ -386,6 +386,7 @@ export function getPlateLLMsIndex<C extends LoaderConfig>(
     '- [Guides bundle](/docs/guides.md): Get Started, Installation, Guides, and Core Concepts',
     '- [Plugins bundle](/docs/plugins.md): Plate plugin documentation',
     '- [Plite engine bundle](/docs/plite.md): Low-level Plite engine concepts and API',
+    '- [Pricing](/pricing.md): Free (MIT), Pro ($149/mo), Business ($499/mo), Enterprise, and Founding Plus',
     '- [Full docs](/llms-full.txt): Complete Plate documentation',
     '',
   ];

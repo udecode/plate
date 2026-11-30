@@ -22,22 +22,8 @@ const COMMAND_NAV_ITEMS = [
     title: item.label,
     titleCn: item.labelCn,
   })),
-  {
-    href: siteConfig.links.platePro,
-    external: true,
-    title: 'Templates',
-    titleCn: 'Templates',
-  },
 ];
-const DESKTOP_NAV_ITEMS = [
-  ...siteConfig.navItems,
-  {
-    external: true,
-    href: siteConfig.links.platePro,
-    label: 'Templates',
-    labelCn: 'Templates',
-  },
-];
+const DESKTOP_NAV_ITEMS = [...siteConfig.navItems];
 
 export function SiteHeader() {
   const pluginHrefs = getDocsPluginHrefs();

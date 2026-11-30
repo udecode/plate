@@ -41,6 +41,11 @@ export const siteConfig = {
       label: 'Create',
       labelCn: '创建',
     },
+    {
+      href: '/pricing',
+      label: 'Pricing',
+      labelCn: '定价',
+    },
   ],
   ogImage: 'https://platejs.org/og.png',
   url:

@@ -154,7 +154,7 @@ export function ComponentInstallation({
               if (isPro) {
                 return (
                   <React.Fragment key={example.name}>
-                    <H3>Plate Plus</H3>
+                    <H3>Plate Pro</H3>
 
                     <ComponentPreviewPro
                       id={example.name.replace('-pro', '')}
