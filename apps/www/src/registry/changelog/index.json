@@ -56,6 +56,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-11-30-export-toolbar-ergonomics",
+      "href": "/registry/changelog/2026-11-30-export-toolbar-ergonomics.json",
+      "status": "draft",
+      "kind": "behavior",
+      "summary": "Add projected filenames, Copy as Markdown, Print / Save as PDF, and export demo to ExportToolbarButton",
+      "change": {
+        "type": "source",
+        "date": "2026-11-30",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["export-toolbar-button", "export-demo"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-11-30-fix-export-toolbar-button",
       "href": "/registry/changelog/2026-11-30-fix-export-toolbar-button.json",
       "status": "draft",

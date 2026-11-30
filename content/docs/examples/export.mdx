@@ -1,17 +1,18 @@
 ---
 title: Export
-description: Export a Plate document to HTML, Markdown, or Word.
+description: Export a Plate document to HTML, Markdown, Word, clipboard Markdown, or print.
 docs:
   - route: https://pro.platejs.org/docs/examples/export
     title: Plus
 ---
 
 The registry `export-toolbar-button` downloads the current document as HTML,
-Markdown, or Word from the browser. The demo mounts it in the fixed toolbar.
+Markdown, or Word, copies Markdown to the clipboard, or prints through the
+browser's print and Save as PDF dialog. The demo mounts it in the fixed toolbar.
 
 ## Demo
 
-<ComponentPreview name="docx-demo" />
+<ComponentPreview name="export-demo" />
 
 ## Toolbar source
 
@@ -20,13 +21,20 @@ component to add the menu to an editor toolbar.
 
 <ComponentSource name="export-toolbar-button" />
 
+Pass an optional `filename` prop to override the download stem and HTML title.
+Without `filename`, the button names downloads after the first heading in the
+exported projection (using `proposed` for `review` exports) and falls back to
+`document`.
+
 ## Export formats
 
-| Format   | Implementation | Output |
-| -------- | -------------- | ------ |
-| HTML     | `renderStaticHtml(model, { component: EditorStatic, presentation: BaseEditorKit, projection })` from `platejs/static` | `document.html` |
-| Markdown | `model.plugin(MarkdownPlugin).api.serialize({ projection })` (shown when `MarkdownPlugin` is installed) | `document.md` |
-| Word     | `exportDocx(model, { projection, source, styles })` from `platejs/docx/export` (omits `styles` when `source` is retained for `review`) | `document.docx` |
+| Action               | Implementation | Output |
+| -------------------- | -------------- | ------ |
+| Export as HTML       | `renderStaticHtml(model, { component: EditorStatic, presentation: BaseEditorKit, projection })` from `platejs/static` | `<stem>.html` |
+| Export as Markdown   | `model.plugin(MarkdownPlugin).api.serialize({ projection })` (shown when `MarkdownPlugin` is installed) | `<stem>.md` |
+| Export as Word       | `exportDocx(model, { projection, source, styles })` from `platejs/docx/export` (omits `styles` when `source` is retained for `review`) | `<stem>.docx` |
+| Copy as Markdown     | `model.plugin(MarkdownPlugin).api.serialize({ projection })` written via `navigator.clipboard.writeText` (shown when `MarkdownPlugin` is installed) | Clipboard text |
+| Print / Save as PDF  | `renderStaticHtml(...)` rendered in a light-mode hidden iframe with `@page` margins and `window.print()` | Browser print dialog |
 
 Every format captures the same complete document and explicit authored
 projection from `useModelEditor()`. Export reads model content rather than the
@@ -34,15 +42,16 @@ DOM, so selection, placeholders, and review decorations do not enter the file.
 The current editor supplies its compiled schema, format mappings, and plugin
 settings.
 
-For HTML, the editor's own components are editing UI, so `renderStaticHtml`
-passes the app's static kit as `presentation` and draws each node with the
-static component of the same plugin name. When a plugin has no static
-component, HTML export draws its content without one and adds a
+For HTML and print, the editor's own components are editing UI, so
+`renderStaticHtml` passes the app's static kit as `presentation` and draws each
+node with the static component of the same plugin name. When a plugin has no
+static component, HTML export draws its content without one and adds a
 `missing-static-presentation` warning. Word export compiles the model directly
 to OOXML through installed `formats.docx` mappings and optional typed `styles`.
 
 The HTML file inlines the app's own stylesheets and copies the page's `body`
-classes. Cross-origin stylesheets stay as links.
+classes. Cross-origin stylesheets stay as links. Print / Save as PDF always
+prints on white paper regardless of the app's dark mode setting.
 
 ## Suggestions
 
@@ -54,10 +63,11 @@ an **Unresolved suggestions** choice:
 | Include suggested changes | `proposed` | The document with pending suggestions applied |
 | Exclude suggested changes | `accepted` | The document without pending suggestions    |
 
-The initial choice follows the mounted view. HTML, Markdown, and Word use the
-same choice. **Export as Word with tracked changes** uses `review`, which writes
-pending suggestions as Word revisions. A conflict has no faithful Word
-revision, so review export returns an error until the conflict is resolved.
+The initial choice follows the mounted view. HTML, Markdown, Word, Copy as
+Markdown, and Print / Save as PDF use the same choice. **Export as Word with
+tracked changes** uses `review`, which writes pending suggestions as Word
+revisions. A conflict has no faithful Word revision, so review export returns an
+error until the conflict is resolved.
 
 Without unresolved suggestions, Word export uses `review`. A retained,
 unchanged imported DOCX can then be returned byte for byte. Each exporter

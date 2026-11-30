@@ -22,16 +22,17 @@ import {
   type XmlRaw,
 } from '../../internal/xmlWriter';
 import { parseCssColorToHex } from './colors';
-import type {
-  CompiledBlock,
-  CompiledComment,
-  CompiledDocxDocument,
-  CompiledFootnote,
-  CompiledInline,
-  CompiledParagraph,
-  CompiledTable,
-  CompiledTableRow,
-  DocxListItem,
+import {
+  isQuoteParagraphBlock,
+  type CompiledBlock,
+  type CompiledComment,
+  type CompiledDocxDocument,
+  type CompiledFootnote,
+  type CompiledInline,
+  type CompiledParagraph,
+  type CompiledTable,
+  type CompiledTableRow,
+  type DocxListItem,
 } from './compileAst';
 import type { ResolvedDocxImage } from './outputSafety';
 import type { DocxRevision, ReviewRun } from './reviewProjection';
@@ -391,7 +392,8 @@ class DocxNumberingRegistry {
     const restart = marker.kind === 'numbered' && marker.restart;
     const next =
       listState.counters[level]?.next ?? rules.get(level)?.start ?? 1;
-    let numberingId = listState.definitionId;
+    let numberingId =
+      listState.counters[level]?.numberingId ?? listState.definitionId;
 
     if (type === 'ol' && (start !== next || restart)) {
       this.lastId += 1;
@@ -2356,6 +2358,7 @@ export const buildOoxmlDocx = async (
           const isFirstPlainPara =
             firstChild.kind === 'paragraph' &&
             !firstChild.listItem &&
+            !firstChild.isCodeBlock &&
             !firstChild.style;
           const firstTakesListMarker =
             isFirstPlainPara ||
@@ -2383,14 +2386,8 @@ export const buildOoxmlDocx = async (
           quoteBlocks.forEach((child, index) => {
             const isFirst = index === 0;
             const isLast = index === quoteBlocks.length - 1;
-            const isQuotePara =
-              child.kind === 'paragraph' &&
-              !child.listItem &&
-              (!child.style ||
-                child.style === 'Normal' ||
-                child.style === 'Quote');
 
-            if (isQuotePara) {
+            if (isQuoteParagraphBlock(child)) {
               out.push(
                 buildParagraphXml(
                   {

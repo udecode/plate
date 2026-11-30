@@ -368,7 +368,29 @@ type PendingBlockBase = {
   reviewBlockEnd?: string[];
   reviewBlockStart?: string[];
   roots: Set<string>;
+  sourcePath?: Path;
+  sourceRoot?: string;
 };
+
+/**
+ * Shared predicate deciding whether a block stays inside Word's flat `Quote`
+ * paragraph style or leaves the quote. Used by both OOXML emission and
+ * `quote-structure` diagnostics so warnings always match the emitted file.
+ */
+export const isQuoteParagraphBlock = <
+  T extends Readonly<{
+    isCodeBlock?: boolean;
+    kind: string;
+    listItem?: unknown;
+    style?: string;
+  }>,
+>(
+  block: T
+): block is Extract<T, Readonly<{ kind: 'paragraph' }>> =>
+  block.kind === 'paragraph' &&
+  !block.listItem &&
+  !block.isCodeBlock &&
+  (!block.style || block.style === 'Normal' || block.style === 'Quote');
 
 type PendingBlock =
   | (PendingBlockBase & {
@@ -1202,14 +1224,29 @@ const compileStorySync = (
         return result;
       },
       key: (root, target) => {
-        const view = getRootView(root);
+        const loc = nodeLocations.get(target);
+        const keyView = getRootView(loc?.root ?? root);
 
         try {
-          return withDocumentViewRead(view, () =>
-            view.read((state) => state.key(target))
+          return withDocumentViewRead(keyView, () =>
+            keyView.read((state) => {
+              try {
+                return state.key(target);
+              } catch {
+                const viewNode = loc
+                  ? state.nodes.get(loc.path)?.[0]
+                  : undefined;
+
+                return ElementApi.isElement(viewNode)
+                  ? state.key(viewNode)
+                  : undefined;
+              }
+            })
           );
         } catch {
-          return undefined;
+          return loc
+            ? `${storyName}:${loc.root}:${loc.path.join('.')}`
+            : undefined;
         }
       },
       listOrdinal: (root, _element, path) => {
@@ -2467,11 +2504,17 @@ const compileStorySync = (
           rootsUsed
         );
 
-        if (root === MAIN_ROOT_KEY && parentPath.length === 0) {
-          for (const block of compiled) {
-            if (block.mainBlockIndex === undefined) {
-              block.mainBlockIndex = childPath[0];
-            }
+        for (const block of compiled) {
+          if (block.sourcePath === undefined) {
+            block.sourcePath = childPath;
+            block.sourceRoot = root;
+          }
+          if (
+            root === MAIN_ROOT_KEY &&
+            parentPath.length === 0 &&
+            block.mainBlockIndex === undefined
+          ) {
+            block.mainBlockIndex = childPath[0];
           }
         }
         out.push(...compiled);
@@ -3677,6 +3720,91 @@ const extractMainStoryFootnotes = (
   return { blocks: pruned, footnotes };
 };
 
+const writesQuoteParagraphAt = (
+  block: PendingBlock | undefined,
+  end: -1 | 0
+): boolean => {
+  if (!block || block.kind !== 'blockquote') return false;
+  if (block.children.length === 0) return true;
+  const child = block.children.at(end);
+
+  return (
+    child !== undefined &&
+    (isQuoteParagraphBlock(child) ||
+      (child.kind === 'blockquote' && writesQuoteParagraphAt(child, end)))
+  );
+};
+
+const collectQuoteDiagnostics = (
+  blocks: readonly PendingBlock[],
+  commentId?: string
+): DocxDiagnostic[] => {
+  const diagnostics: DocxDiagnostic[] = [];
+  const place = (path: Path) =>
+    commentId === undefined
+      ? path.join('.')
+      : `${path.join('.')} in comment ${commentId}`;
+  const warn = (path: Path, message: string) => {
+    diagnostics.push({
+      code: 'lossy-content',
+      feature: 'quote-structure',
+      impact: 'lossy',
+      message,
+      path,
+      severity: 'warning',
+      ...(commentId === undefined ? {} : { sourceId: commentId }),
+    });
+  };
+  const visit = (items: readonly PendingBlock[], parentPath: Path) => {
+    items.forEach((block, index) => {
+      const path = block.sourcePath ?? [...parentPath, index];
+
+      if (block.kind === 'blockquote') {
+        const previous = items[index - 1];
+
+        if (
+          previous?.kind === 'blockquote' &&
+          writesQuoteParagraphAt(previous, -1) &&
+          writesQuoteParagraphAt(block, 0)
+        ) {
+          warn(
+            path,
+            `The quote at ${place(path)} joins the quote before it in Word.`
+          );
+        }
+        block.children.forEach((child, childIndex) => {
+          const childPath = child.sourcePath ?? [...path, childIndex];
+
+          if (child.kind === 'blockquote') {
+            warn(
+              childPath,
+              `The quote at ${place(childPath)} merges into the quote around it in Word.`
+            );
+          } else if (!isQuoteParagraphBlock(child)) {
+            warn(
+              childPath,
+              `The block at ${place(childPath)} exports outside its quote.`
+            );
+          }
+        });
+        visit(block.children, path);
+      } else if (block.kind === 'table') {
+        for (const row of block.rows) {
+          for (const cell of row.cells) {
+            visit(cell.children, path);
+          }
+        }
+      } else if (block.kind === 'footnoteDefinition') {
+        visit(block.children, path);
+      }
+    });
+  };
+
+  visit(blocks, []);
+
+  return diagnostics;
+};
+
 export type PendingCompiledDocx = Readonly<{
   diagnostics: DocxDiagnostic[];
   mainStory: StoryCompileResult;
@@ -3688,6 +3816,7 @@ export type PendingCompiledDocx = Readonly<{
       story: StoryCompileResult;
     }>
   >;
+  quoteDiagnostics: readonly DocxDiagnostic[];
   reviewBindings: readonly PreparedDocxReviewBinding[];
   reviewRecords: EditorDocumentRecords | undefined;
 }>;
@@ -3725,6 +3854,12 @@ export const compileDocxAstSync = (
     diagnostics,
     detachedSchema
   );
+  const quoteDiagnostics: DocxDiagnostic[] = [
+    ...collectQuoteDiagnostics(mainStory.blocks),
+    ...[
+      ...new Set(mainStory.footnotes.map((footnote) => footnote.blocks)),
+    ].flatMap((blocks) => collectQuoteDiagnostics(blocks)),
+  ];
   const anchoredComments = anchorCommentsOnAst(
     mainStory.blocks,
     mainStory.textSpans,
@@ -3736,10 +3871,11 @@ export const compileDocxAstSync = (
     mainStory.mainBlockRecords,
     diagnostics
   );
-
-  const pendingCommentStories = anchoredComments.map((entry) => ({
-    ...entry,
-    story: compileStorySync(
+  const anchoredIds = new Set(
+    anchoredComments.map((entry) => entry.comment.id)
+  );
+  const pendingCommentStories = anchoredComments.map((entry) => {
+    const story = compileStorySync(
       editor,
       { children: entry.comment.body },
       `comment:${entry.comment.id}`,
@@ -3748,13 +3884,48 @@ export const compileDocxAstSync = (
       undefined,
       diagnostics,
       detachedSchema
-    ),
-  }));
+    );
+
+    quoteDiagnostics.push(
+      ...collectQuoteDiagnostics(story.blocks, entry.comment.id)
+    );
+
+    return {
+      ...entry,
+      story,
+    };
+  });
+
+  // Comments with a target that failed anchoring still report quote-structure
+  // losses on their bodies when their body compiles; a throwing encoder on a
+  // discarded comment never aborts the export.
+  for (const comment of comments) {
+    if (!comment.target || anchoredIds.has(comment.id)) continue;
+    try {
+      const unanchoredStory = compileStorySync(
+        editor,
+        { children: comment.body },
+        `comment:${comment.id}`,
+        formats,
+        styles,
+        undefined,
+        [],
+        detachedSchema
+      );
+
+      quoteDiagnostics.push(
+        ...collectQuoteDiagnostics(unanchoredStory.blocks, comment.id)
+      );
+    } catch {
+      // Discarded comments already carry a comment-range warning.
+    }
+  }
 
   return Object.freeze({
     diagnostics,
     mainStory,
     pendingCommentStories,
+    quoteDiagnostics,
     reviewBindings,
     reviewRecords: review?.stored.records,
   });

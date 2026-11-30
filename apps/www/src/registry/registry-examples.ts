@@ -1800,6 +1800,28 @@ export const demoExamples: Registry['items'] = (
       type: 'registry:example',
     },
     {
+      dependencies: ['platejs'],
+      description:
+        'Export a document as HTML, Markdown, or Word, copy it as Markdown, or print it as a PDF.',
+      files: [{ path: 'examples/export-demo.tsx', type: 'registry:example' }],
+      name: 'export-demo',
+      registryDependencies: [
+        '@plate/docx',
+        '@plate/docx-source',
+        '@plate/editor',
+        '@plate/editor-plugins',
+        '@plate/export-toolbar-button',
+        '@plate/fixed-toolbar',
+        '@plate/import-toolbar-button',
+        '@plate/toolbar',
+        '@plate/user-directory',
+        '@plate/ai',
+        '@plate/dnd',
+      ],
+      title: 'Export',
+      type: 'registry:example',
+    },
+    {
       dependencies: ['@platejs/test'],
       description: 'Copy paste from DOCX to Plate.',
       files: [

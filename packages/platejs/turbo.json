@@ -3802,7 +3802,6 @@
         "source-hash:partition:authored",
         "source-hash:partition:core",
         "source-hash:partition:docx-internal",
-        "source-hash:partition:standard-basic-nodes",
         "source-hash:partition:standard-list",
         "source-hash:partition:table"
       ],

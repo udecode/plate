@@ -340,7 +340,7 @@
     {
       "name": "export-toolbar-button",
       "title": "Export Toolbar Button",
-      "description": "A toolbar button for exporting editor content as HTML, Markdown, or Word.",
+      "description": "A toolbar button that exports HTML, Markdown, or Word named after the document heading, copies Markdown, and prints or saves a PDF.",
       "dependencies": [
         "platejs",
         "sonner",
@@ -376,6 +376,7 @@
           }
         ],
         "examples": [
+          "export-demo",
           "docx-demo"
         ],
         "label": "New"

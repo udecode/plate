@@ -1,16 +1,16 @@
 ---
 title: 导出
-description: 将 Plate 文档导出为 HTML、Markdown 或 Word。
+description: 将 Plate 文档导出为 HTML、Markdown、Word、剪贴板 Markdown 或打印。
 docs:
   - route: https://pro.platejs.org/docs/examples/export
     title: Plus
 ---
 
-registry 中的 `export-toolbar-button` 在浏览器中将当前文档下载为 HTML、Markdown 或 Word。示例将它挂载在固定工具栏中。
+registry 中的 `export-toolbar-button` 在浏览器中将当前文档下载为 HTML、Markdown 或 Word，将 Markdown 复制到剪贴板，或打开浏览器的打印与另存为 PDF 对话框。示例将它挂载在固定工具栏中。
 
 ## 示例
 
-<ComponentPreview name="docx-demo" />
+<ComponentPreview name="export-demo" />
 
 ## 工具栏源码
 
@@ -18,26 +18,30 @@ registry 中的 `export-toolbar-button` 在浏览器中将当前文档下载为 
 
 <ComponentSource name="export-toolbar-button" />
 
+传入可选的 `filename` prop 可覆盖下载文件名和 HTML 标题。未传入 `filename` 时，按钮会从当前导出 projection 中的第一个标题生成文件名（`review` 导出使用 `proposed`），若无标题则回退为 `document`。
+
 ## 导出格式
 
-| 格式 | 实现 | 输出 |
+| 操作 | 实现 | 输出 |
 | ---- | ---- | ---- |
-| HTML | `platejs/static` 的 `renderStaticHtml(model, { component: EditorStatic, presentation: BaseEditorKit, projection })` | `document.html` |
-| Markdown | `model.plugin(MarkdownPlugin).api.serialize({ projection })`（安装 `MarkdownPlugin` 时显示） | `document.md` |
-| Word | `platejs/docx/export` 的 `exportDocx(model, { projection, source, styles })`（在保留 `source` 的 `review` 导出中省略 `styles`） | `document.docx` |
+| Export as HTML | `platejs/static` 的 `renderStaticHtml(model, { component: EditorStatic, presentation: BaseEditorKit, projection })` | `<stem>.html` |
+| Export as Markdown | `model.plugin(MarkdownPlugin).api.serialize({ projection })`（安装 `MarkdownPlugin` 时显示） | `<stem>.md` |
+| Export as Word | `platejs/docx/export` 的 `exportDocx(model, { projection, source, styles })`（在保留 `source` 的 `review` 导出中省略 `styles`） | `<stem>.docx` |
+| Copy as Markdown | 通过 `navigator.clipboard.writeText` 写入 `model.plugin(MarkdownPlugin).api.serialize({ projection })`（安装 `MarkdownPlugin` 时显示） | 剪贴板文本 |
+| Print / Save as PDF | 在浅色隐藏 iframe 中渲染 `renderStaticHtml(...)` 并附带 `@page` 页边距后调用 `window.print()` | 浏览器打印对话框 |
 
 所有格式都从 `useModelEditor()` 捕获同一份完整 document 和明确的 authored
 projection。导出读取 model，而不是 DOM，因此 selection、placeholder 和 review
 decoration 不会进入文件。当前 editor 提供已编译的 schema、format mapping 和插件设置。
 
-对于 HTML，editor 自身的组件是编辑 UI，因此 `renderStaticHtml` 把应用的 static kit
+对于 HTML 和打印，editor 自身的组件是编辑 UI，因此 `renderStaticHtml` 把应用的 static kit
 作为 `presentation` 传入，并用同名插件的 static 组件绘制每个节点。插件没有
 static 组件时，HTML 导出不带组件绘制其内容，并添加 `missing-static-presentation` 警告。
 Word 导出直接通过已安装的 `formats.docx` mapping 和可选的类型化 `styles` 把 model
 编译为 OOXML。
 
 HTML 文件内联应用自身的 stylesheet，并复制页面的 `body` class。跨域
-stylesheet 保留为 link。
+stylesheet 保留为 link。Print / Save as PDF 无论应用是否处于深色模式，始终使用白底打印。
 
 ## Suggestions
 
@@ -49,7 +53,7 @@ stylesheet 保留为 link。
 | Include suggested changes | `proposed` | 应用 pending suggestion 的 document |
 | Exclude suggested changes | `accepted` | 不含 pending suggestion 的 document |
 
-初始选项跟随已挂载的 view。HTML、Markdown 和 Word 使用同一个选择。
+初始选项跟随已挂载的 view。HTML、Markdown、Word、Copy as Markdown 与 Print / Save as PDF 使用同一个选择。
 **Export as Word with tracked changes** 使用 `review`，把 pending suggestion
 写成 Word revision。Conflict 无法忠实表示为 Word revision，因此 review
 导出会返回错误，直到 conflict 被解决。

@@ -167,7 +167,7 @@ export const editorComponents: Registry['items'] = [
   {
     dependencies: ['platejs', 'sonner'],
     description:
-      'A toolbar button for exporting editor content as HTML, Markdown, or Word.',
+      'A toolbar button that exports HTML, Markdown, or Word named after the document heading, copies Markdown, and prints or saves a PDF.',
     files: [
       {
         path: 'components/editor/export-toolbar-button.tsx',
@@ -176,7 +176,7 @@ export const editorComponents: Registry['items'] = [
     ],
     meta: {
       docs: [{ route: '/docs/examples/export', title: 'Export' }],
-      examples: ['docx-demo'],
+      examples: ['export-demo', 'docx-demo'],
       label: 'New',
     },
     name: 'export-toolbar-button',

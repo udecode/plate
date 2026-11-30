@@ -1,5 +1,5 @@
 {
-  "generation": "416b484dc5ca99eff90a16f02da960d10d654176013d1d387b958fae38bf1b90",
+  "generation": "62bc298007bda1e7829219b3c9597fc299546d581dd1c296b737f01dd6fa3182",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -356,7 +356,7 @@
             "remark-stringify@^11.0.0",
             "unified@^11.0.5"
           ],
-          "description": "A toolbar button for exporting editor content as HTML, Markdown, or Word.",
+          "description": "A toolbar button that exports HTML, Markdown, or Word named after the document heading, copies Markdown, and prints or saves a PDF.",
           "files": [
             {
               "path": "components/editor/export-toolbar-button.tsx",
@@ -372,6 +372,7 @@
               }
             ],
             "examples": [
+              "export-demo",
               "docx-demo"
             ],
             "label": "New"
@@ -7901,6 +7902,37 @@
         },
         {
           "dependencies": [
+            "platejs"
+          ],
+          "description": "Export a document as HTML, Markdown, or Word, copy it as Markdown, or print it as a PDF.",
+          "files": [
+            {
+              "path": "examples/export-demo.tsx",
+              "type": "registry:example"
+            }
+          ],
+          "name": "export-demo",
+          "registryDependencies": [
+            "@plate/docx",
+            "@plate/docx-source",
+            "@plate/editor",
+            "@plate/editor-plugins",
+            "@plate/export-toolbar-button",
+            "@plate/fixed-toolbar",
+            "@plate/import-toolbar-button",
+            "@plate/toolbar",
+            "@plate/user-directory",
+            "@plate/ai",
+            "@plate/dnd"
+          ],
+          "title": "Export",
+          "type": "registry:example",
+          "meta": {
+            "registry": false
+          }
+        },
+        {
+          "dependencies": [
             "@platejs/test"
           ],
           "description": "Copy paste from DOCX to Plate.",
@@ -8765,7 +8797,7 @@
             "remark-stringify@^11.0.0",
             "unified@^11.0.5"
           ],
-          "description": "A toolbar button for exporting editor content as HTML, Markdown, or Word.",
+          "description": "A toolbar button that exports HTML, Markdown, or Word named after the document heading, copies Markdown, and prints or saves a PDF.",
           "files": [
             {
               "path": "components/editor/export-toolbar-button.tsx",
@@ -8781,6 +8813,7 @@
               }
             ],
             "examples": [
+              "export-demo",
               "docx-demo"
             ],
             "label": "New"
@@ -16299,6 +16332,37 @@
             "@plate/ai",
             "@plate/dnd"
           ],
+          "type": "registry:example",
+          "meta": {
+            "registry": false
+          }
+        },
+        {
+          "dependencies": [
+            "platejs"
+          ],
+          "description": "Export a document as HTML, Markdown, or Word, copy it as Markdown, or print it as a PDF.",
+          "files": [
+            {
+              "path": "examples/export-demo.tsx",
+              "type": "registry:example"
+            }
+          ],
+          "name": "export-demo",
+          "registryDependencies": [
+            "@plate/docx",
+            "@plate/docx-source",
+            "@plate/editor",
+            "@plate/editor-plugins",
+            "@plate/export-toolbar-button",
+            "@plate/fixed-toolbar",
+            "@plate/import-toolbar-button",
+            "@plate/toolbar",
+            "@plate/user-directory",
+            "@plate/ai",
+            "@plate/dnd"
+          ],
+          "title": "Export",
           "type": "registry:example",
           "meta": {
             "registry": false

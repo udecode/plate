@@ -1,0 +1,55 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-11-30-export-toolbar-ergonomics",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-11-30-export-toolbar-ergonomics.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-11-30",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Add projected filenames, Copy as Markdown, Print / Save as PDF, and export demo to ExportToolbarButton",
+  "targets": [
+    {
+      "name": "export-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/export-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "export-demo",
+      "files": ["apps/www/src/registry/examples/export-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-11-30-export-toolbar-projected-filenames-copy-markdown-81780022",
+      "kind": "behavior",
+      "summary": "Add `filename` override with projected heading filenames, Copy as Markdown, light-mode Print / Save as PDF, fresh pending-suggestion checks after lazy DOCX loading, and a dedicated `export-demo` example.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["export-toolbar-button", "export-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-11-30",
+          "entry": "2026-11-30-export-toolbar-ergonomics",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

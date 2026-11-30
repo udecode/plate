@@ -2,7 +2,6 @@ import { dequal } from 'dequal';
 
 import type { AuthoredProjectionDiagnostic } from '../../../authored';
 import {
-  BaseParagraphPlugin,
   type Descendant,
   DocumentChange,
   type Editor,
@@ -23,8 +22,7 @@ import {
   projectAuthoredRange,
   type RuntimePluginReference,
 } from '../../../facade';
-import { BaseBlockquotePlugin } from '../../../features/basic-nodes';
-import { BaseTablePlugin } from '../../../features/table';
+import { BaseTablePlugin, type TableElement } from '../../../features/table';
 import type { TableWidthState } from '../../../features/table/lib/internal/widths';
 import {
   getCompiledPlateModel,
@@ -327,9 +325,7 @@ const captureExportFromSnapshot = (
         ...(liveTable?.installed
           ? {
               readColumnWidths: (table) =>
-                liveTable.api.columnWidths(
-                  table as Parameters<typeof liveTable.api.columnWidths>[0]
-                ),
+                liveTable.api.columnWidths(table as TableElement),
             }
           : {}),
         ...(authored
@@ -423,194 +419,116 @@ const canShareListWithOtherKind = (node: Element) =>
   node.listType !== 'bulleted' || typeof node.listId === 'string';
 
 const listDiagnostics = (
-  document: EditorDocumentValue
+  document: EditorDocumentValue,
+  renderedRoots?: ReadonlySet<string>
 ): readonly DocxDiagnostic[] => {
   const diagnostics: DocxDiagnostic[] = [];
-  const styles = new Map<string, unknown>();
-  const kinds = new Map<string, string>();
-  const rules = new Map<string, string>();
-  const firstLevels = new Map<string, unknown>();
-  const warn = (
-    feature: 'list-marker' | 'list-start' | 'list-structure',
-    path: Path,
-    message: string
-  ) => {
-    diagnostics.push({
-      code: 'lossy-content',
-      feature,
-      impact: 'lossy',
-      message,
-      path,
-      severity: 'warning',
-    });
-  };
-  const visit = (nodes: readonly Descendant[], parentPath: Path) => {
-    nodes.forEach((node, index) => {
-      if (!ElementApi.isElement(node)) return;
+  const collectRoot = (nodes: readonly Descendant[], root?: string) => {
+    const styles = new Map<string, unknown>();
+    const kinds = new Map<string, string>();
+    const rules = new Map<string, string>();
+    const firstLevels = new Map<string, unknown>();
+    const warn = (
+      feature: 'list-marker' | 'list-start' | 'list-structure',
+      path: Path,
+      message: string
+    ) => {
+      diagnostics.push({
+        code: 'lossy-content',
+        feature,
+        impact: 'lossy',
+        message,
+        path,
+        ...(root === undefined ? {} : { root }),
+        severity: 'warning',
+      });
+    };
+    const visit = (items: readonly Descendant[], parentPath: Path) => {
+      items.forEach((node, index) => {
+        if (!ElementApi.isElement(node)) return;
 
-      const path = [...parentPath, index];
-
-      if (
-        node.listType === 'numbered' ||
-        node.listType === 'bulleted' ||
-        node.listType === 'task'
-      ) {
-        const listId = typeof node.listId === 'string' ? node.listId : '';
-        const indent = typeof node.indent === 'number' ? node.indent : 1;
-        const level = `${listId}:${indent}`;
-        const numbered = node.listType === 'numbered';
-        const levelRules = JSON.stringify(node.listLevels ?? null);
-
-        if (canShareListWithOtherKind(node)) {
-          const kind = numbered ? 'numbered' : 'unordered';
-          const first = kinds.get(level);
-
-          if (first === undefined) {
-            kinds.set(level, kind);
-          } else if (first !== kind) {
-            warn(
-              'list-structure',
-              path,
-              `The list item at ${path.join('.')} is not part of its list in Word, because the first item at its list level is ${first}.`
-            );
-          }
-        }
-        if (isNumberedOrTask(node)) {
-          if (!firstLevels.has(listId)) {
-            firstLevels.set(listId, node.listLevels);
-          }
-          if (!rules.has(listId)) {
-            rules.set(listId, levelRules);
-          } else if (rules.get(listId) !== levelRules) {
-            warn(
-              'list-structure',
-              path,
-              `The list item at ${path.join('.')} takes the level rules of its list's first item in Word.`
-            );
-          }
-          if (
-            typeof node.listStart === 'number' &&
-            node.listStart !==
-              (toWordLevelRules(firstLevels.get(listId)).get(indent - 1)
-                ?.start ?? 1)
-          ) {
-            warn(
-              'list-start',
-              path,
-              `Word keeps no start that applies only when an item opens its level, so the list item at ${path.join('.')} exports its shown number without its listStart.`
-            );
-          }
-        }
-        if (numbered) {
-          const style = node.listStyle ?? 'decimal';
-
-          if (!styles.has(level)) {
-            styles.set(level, style);
-          } else if (styles.get(level) !== style) {
-            warn(
-              'list-marker',
-              path,
-              `The list item at ${path.join('.')} shows the marker style of its list level's first item in Word.`
-            );
-          }
-        }
-      }
-      visit(node.children, path);
-    });
-  };
-
-  visit(document.children, []);
-
-  return diagnostics;
-};
-
-const quoteDiagnostics = (
-  editor: Editor,
-  children: readonly Descendant[],
-  commentId?: string
-): readonly DocxDiagnostic[] => {
-  const quoteType = getCompiledElementType(editor, BaseBlockquotePlugin.name);
-
-  if (!quoteType) return [];
-
-  const paragraphType = getCompiledElementType(
-    editor,
-    BaseParagraphPlugin.name
-  );
-  const diagnostics: DocxDiagnostic[] = [];
-  const place = (path: Path) =>
-    commentId === undefined
-      ? path.join('.')
-      : `${path.join('.')} in comment ${commentId}`;
-  const warn = (path: Path, message: string) => {
-    diagnostics.push({
-      code: 'lossy-content',
-      feature: 'quote-structure',
-      impact: 'lossy',
-      message,
-      path,
-      severity: 'warning',
-      ...(commentId === undefined ? {} : { sourceId: commentId }),
-    });
-  };
-  const mergesIntoQuote = (child: Descendant) =>
-    ElementApi.isElement(child) && child.type === quoteType;
-  const leavesQuote = (child: Descendant) =>
-    ElementApi.isElement(child) &&
-    !mergesIntoQuote(child) &&
-    (child.type !== paragraphType || child.listType !== undefined);
-  const writesQuoteParagraphAt = (node: Descendant, end: -1 | 0): boolean => {
-    const child = ElementApi.isElement(node)
-      ? node.children.at(end)
-      : undefined;
-
-    return (
-      child !== undefined &&
-      !leavesQuote(child) &&
-      (!mergesIntoQuote(child) || writesQuoteParagraphAt(child, end))
-    );
-  };
-  const visit = (nodes: readonly Descendant[], parentPath: Path) => {
-    nodes.forEach((node, index) => {
-      if (!ElementApi.isElement(node)) return;
-
-      const path = [...parentPath, index];
-
-      if (node.type === quoteType) {
-        const previous = nodes[index - 1];
+        const path = [...parentPath, index];
 
         if (
-          ElementApi.isElement(previous) &&
-          previous.type === quoteType &&
-          writesQuoteParagraphAt(previous, -1) &&
-          writesQuoteParagraphAt(node, 0)
+          node.listType === 'numbered' ||
+          node.listType === 'bulleted' ||
+          node.listType === 'task'
         ) {
-          warn(
-            path,
-            `The quote at ${place(path)} joins the quote before it in Word.`
-          );
-        }
-        node.children.forEach((child, childIndex) => {
-          const childPath = [...path, childIndex];
+          const listId = typeof node.listId === 'string' ? node.listId : '';
+          const indent = typeof node.indent === 'number' ? node.indent : 1;
+          const level = `${listId}:${indent}`;
+          const numbered = node.listType === 'numbered';
+          const levelRules = JSON.stringify(node.listLevels ?? null);
 
-          if (mergesIntoQuote(child)) {
-            warn(
-              childPath,
-              `The quote at ${place(childPath)} merges into the quote around it in Word.`
-            );
-          } else if (leavesQuote(child)) {
-            warn(
-              childPath,
-              `The block at ${place(childPath)} exports outside its quote.`
-            );
+          if (canShareListWithOtherKind(node)) {
+            const kind = numbered ? 'numbered' : 'unordered';
+            const first = kinds.get(level);
+
+            if (first === undefined) {
+              kinds.set(level, kind);
+            } else if (first !== kind) {
+              warn(
+                'list-structure',
+                path,
+                `The list item at ${path.join('.')} is not part of its list in Word, because the first item at its list level is ${first}.`
+              );
+            }
           }
-        });
-      }
-      visit(node.children, path);
-    });
+          if (isNumberedOrTask(node)) {
+            if (!firstLevels.has(listId)) {
+              firstLevels.set(listId, node.listLevels);
+            }
+            if (!rules.has(listId)) {
+              rules.set(listId, levelRules);
+            } else if (rules.get(listId) !== levelRules) {
+              warn(
+                'list-structure',
+                path,
+                `The list item at ${path.join('.')} takes the level rules of its list's first item in Word.`
+              );
+            }
+            if (
+              typeof node.listStart === 'number' &&
+              node.listStart !==
+                (toWordLevelRules(firstLevels.get(listId)).get(indent - 1)
+                  ?.start ?? 1)
+            ) {
+              warn(
+                'list-start',
+                path,
+                `Word keeps no start that applies only when an item opens its level, so the list item at ${path.join('.')} exports its shown number without its listStart.`
+              );
+            }
+          }
+          if (numbered) {
+            const style = node.listStyle ?? 'decimal';
+
+            if (!styles.has(level)) {
+              styles.set(level, style);
+            } else if (styles.get(level) !== style) {
+              warn(
+                'list-marker',
+                path,
+                `The list item at ${path.join('.')} shows the marker style of its list level's first item in Word.`
+              );
+            }
+          }
+        }
+        visit(node.children, path);
+      });
+    };
+
+    visit(nodes, []);
   };
 
-  visit(children, []);
+  collectRoot(document.children);
+  if (document.roots && renderedRoots) {
+    for (const [root, children] of Object.entries(document.roots)) {
+      if (renderedRoots.has(root)) {
+        collectRoot(children, root);
+      }
+    }
+  }
 
   return diagnostics;
 };
@@ -822,17 +740,6 @@ const prepareSyncDocxExport = (
     };
   }
 
-  const diagnostics: DocxDiagnostic[] = [
-    ...sourceResolution.diagnostics,
-    ...metadata,
-    ...listDiagnostics(capture.document),
-    ...quoteDiagnostics(editor, capture.document.children),
-    ...capture.comments.flatMap(({ body, id, target }) =>
-      target ? quoteDiagnostics(editor, body, id) : []
-    ),
-    ...snapshot.diagnostics,
-    ...capture.diagnostics,
-  ];
   const pending = compileDocxAstSync(editor, {
     comments: capture.comments,
     detachedSchema,
@@ -840,6 +747,14 @@ const prepareSyncDocxExport = (
     review: capture.review,
     styles: captured.styles,
   });
+  const diagnostics: DocxDiagnostic[] = [
+    ...sourceResolution.diagnostics,
+    ...metadata,
+    ...listDiagnostics(capture.document, pending.mainStory.renderedRoots),
+    ...pending.quoteDiagnostics,
+    ...snapshot.diagnostics,
+    ...capture.diagnostics,
+  ];
 
   return {
     diagnostics,
@@ -881,7 +796,10 @@ export async function exportDocx(
     throw new TypeError('lossPolicy must be "allow" or "reject".');
   }
   const isEditorSource =
-    typeof source === 'object' && source !== null && 'read' in source;
+    typeof source === 'object' &&
+    source !== null &&
+    'read' in source &&
+    !('children' in source);
 
   if (isEditorSource) {
     const extra = options as Partial<DocxDocumentExportOptions>;
