@@ -7,7 +7,9 @@ import {
 } from 'platejs/react';
 import * as React from 'react';
 
-export function getOwnerWindow(node?: Node | null): Window | null {
+export function getOwnerWindow(
+  node?: Node | null
+): (Window & typeof globalThis) | null {
   if (node) {
     const doc = node.nodeType === 9 ? (node as Document) : node.ownerDocument;
 

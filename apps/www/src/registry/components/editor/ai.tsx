@@ -1,6 +1,11 @@
 'use client';
 
-import { type BasePluginInput, BaseParagraphPlugin, RangeApi } from 'platejs';
+import {
+  type BasePluginInput,
+  BaseParagraphPlugin,
+  type Element,
+  RangeApi,
+} from 'platejs';
 import { AIPlugin } from 'platejs/ai/react';
 import {
   useEditorSelector,
@@ -8,6 +13,7 @@ import {
   type RenderNodeWrapperProps,
   type WrapRootProps,
 } from 'platejs/react';
+import type * as React from 'react';
 
 import {
   AIChatEditor,
@@ -23,7 +29,9 @@ function AIInlinePreview({
   children,
   element,
   presentation,
-}: RenderNodeWrapperProps<typeof AIPlugin> & {
+}: {
+  children: React.ReactNode;
+  element: Element;
   presentation?: readonly BasePluginInput[];
 }) {
   const replacesEmptyParagraph = useEditorSelector((editor) => {
@@ -140,10 +148,15 @@ export const createAIKit = (options?: {
 }) => {
   const presentation = options?.presentation;
 
-  if (presentation === undefined) return [AIInlinePlugin];
+  if (presentation === undefined) return [AIInlinePlugin] as const;
 
-  const Preview = (props: RenderNodeWrapperProps<typeof AIPlugin>) => (
-    <AIInlinePreview {...props} presentation={presentation} />
+  const Preview = ({
+    children,
+    element,
+  }: RenderNodeWrapperProps<typeof AIInlinePlugin>) => (
+    <AIInlinePreview element={element} presentation={presentation}>
+      {children}
+    </AIInlinePreview>
   );
 
   return [
@@ -163,7 +176,7 @@ export const createAIKit = (options?: {
         },
       },
     }),
-  ];
+  ] as const;
 };
 
-export const AIKit = createAIKit();
+export const AIKit = [AIInlinePlugin] as const;
