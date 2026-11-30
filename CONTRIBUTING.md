@@ -4,7 +4,6 @@
 
 - **GitHub:** https://github.com/udecode/plate
 - **Docs:** https://platejs.org/docs
-- **Discussions:** https://github.com/udecode/plate/discussions
 - **Discord:** https://discord.gg/mAZRuBzGM3
 
 ## Maintainers
@@ -39,8 +38,8 @@ pnpm check --affected
 ## How to Contribute
 
 1. **Bugs** -> Open a bug report with a real reproduction, or pair it with a Draft PR into `next` that reproduces or prototypes the fix. The team prioritizes bugs with a public repro.
-2. **Features** -> Open a feature request, a Draft PR spike, or start a [GitHub Discussion](https://github.com/udecode/plate/discussions) first for a larger idea.
-3. **Questions** -> Use [Discussions](https://github.com/udecode/plate/discussions) or [Discord](https://discord.gg/mAZRuBzGM3).
+2. **Features** -> Open a [feature request](https://github.com/udecode/plate/issues/new/choose) or a Draft PR spike.
+3. **Questions** -> Use the [Docs](https://platejs.org/docs) (or MCP server) or [Discord](https://discord.gg/mAZRuBzGM3).
 4. **Security** -> Report vulnerabilities privately through [a security advisory](https://github.com/udecode/plate/security/advisories/new).
 
 ## Bug Reports Are Agent Intake

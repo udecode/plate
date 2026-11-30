@@ -9,6 +9,6 @@
 ## 如何参与
 
 1. **错误**：提交一个附带真实复现的错误报告。团队优先修复附带公开复现的错误。
-2. **功能**：提交功能请求；较大的想法请先在 [GitHub Discussions](https://github.com/udecode/plate/discussions) 中讨论。
-3. **问题**：请使用 [Discussions](https://github.com/udecode/plate/discussions) 或 [Discord](https://discord.gg/mAZRuBzGM3)。
+2. **功能**：提交[功能请求](https://github.com/udecode/plate/issues/new/choose)或 Draft PR 原型。
+3. **问题**：请查看[文档](https://platejs.org/docs)或在 [Discord](https://discord.gg/mAZRuBzGM3) 提问。
 4. **安全问题**：请通过[安全公告](https://github.com/udecode/plate/security/advisories/new)私下报告漏洞。

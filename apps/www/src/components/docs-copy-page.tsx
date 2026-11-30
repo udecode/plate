@@ -40,12 +40,7 @@ const getGitHubSourceUrl = (sourcePath: string | undefined) =>
         .join('/')}`
     : undefined;
 
-const getGitHubDiscussionUrl = ({ product, url }: DocsCopyPageItemContext) =>
-  `https://github.com/udecode/plate/discussions/new?${new URLSearchParams({
-    body: `I have a question about the ${product} documentation at ${url}.`,
-    category: 'q-a',
-    title: '',
-  })}`;
+const DISCORD_URL = 'https://discord.gg/mAZRuBzGM3';
 
 const getLLMPromptUrl = (
   baseUrl: string,
@@ -85,10 +80,10 @@ const menuItems = [
     label: 'Ask in Claude',
   },
   {
-    getHref: getGitHubDiscussionUrl,
-    icon: Icons.gitHub,
-    key: 'github',
-    label: 'Ask in GitHub',
+    getHref: () => DISCORD_URL,
+    icon: Icons.discord,
+    key: 'discord',
+    label: 'Ask in Discord',
   },
 ] as const;
 
