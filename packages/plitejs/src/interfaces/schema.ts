@@ -581,7 +581,7 @@ export type SchemaElement<
 
 export type SchemaTextBlockOptions = Omit<
   SchemaElementInput,
-  'content' | 'inline' | 'void'
+  'content' | 'inline' | 'structure' | 'void'
 >;
 
 /** Immutable compiled content facts exposed by `state.schema.element()`. */

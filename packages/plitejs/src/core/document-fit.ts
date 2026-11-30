@@ -33,6 +33,7 @@ import {
   isLoadedDocumentCanonical,
   type RepresentationSchema,
 } from './representation';
+import { mintFreshReservedElementId } from './reserved-element-id';
 import type {
   CompiledEditorSchema,
   CompiledSchemaContentProgram,
@@ -342,17 +343,8 @@ export const compileDocumentFitter = <V extends Value>(
     if (duplicateOrInvalid) return null;
     if (!missing) return document;
 
-    const mint = (): string => {
-      let fresh = generateReservedElementId();
-
-      while (fresh === undefined || seen.has(fresh)) {
-        if (fresh === undefined) return '';
-        fresh = generateReservedElementId();
-      }
-      seen.add(fresh);
-
-      return fresh;
-    };
+    const mint = (): string =>
+      mintFreshReservedElementId(generateReservedElementId, seen);
 
     const fillList = <T extends readonly Descendant[]>(children: T): T => {
       let changed = false;

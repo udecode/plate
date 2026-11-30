@@ -43,6 +43,12 @@ const cloneSharedBufferView = (
   return new Ctor(bytes.buffer);
 };
 
+const isPlainObject = (value: object): boolean => {
+  const proto = Object.getPrototypeOf(value);
+
+  return proto === Object.prototype || proto === null;
+};
+
 const containsSharedArrayBuffer = (
   value: unknown,
   depth = 0,
@@ -52,29 +58,17 @@ const containsSharedArrayBuffer = (
     return false;
   }
 
+  const isArray = Array.isArray(value);
+  const isPlain = !isArray && isPlainObject(value);
   let nextSeen = seen;
 
-  if (depth > 16) {
+  if (depth > 16 || (!isArray && !isPlain)) {
     nextSeen ??= new WeakSet<object>();
     if (nextSeen.has(value)) return false;
     nextSeen.add(value);
   }
 
-  if (Array.isArray(value)) {
-    for (const item of value) {
-      if (
-        item !== null &&
-        typeof item === 'object' &&
-        containsSharedArrayBuffer(item, depth + 1, nextSeen)
-      ) {
-        return true;
-      }
-    }
-
-    return false;
-  }
-
-  if (value.constructor === Object) {
+  if (isArray || isPlain) {
     for (const key in value) {
       if (!Object.hasOwn(value, key)) continue;
       const child = (value as Record<string, unknown>)[key];
@@ -101,9 +95,6 @@ const containsSharedArrayBuffer = (
     return false;
   }
   if (value instanceof Map) {
-    nextSeen ??= new WeakSet<object>();
-    if (nextSeen.has(value)) return false;
-    nextSeen.add(value);
     for (const [k, v] of value.entries()) {
       if (
         containsSharedArrayBuffer(k, depth + 1, nextSeen) ||
@@ -116,9 +107,6 @@ const containsSharedArrayBuffer = (
     return false;
   }
   if (value instanceof Set) {
-    nextSeen ??= new WeakSet<object>();
-    if (nextSeen.has(value)) return false;
-    nextSeen.add(value);
     for (const item of value.values()) {
       if (containsSharedArrayBuffer(item, depth + 1, nextSeen)) return true;
     }
@@ -171,11 +159,15 @@ const cloneDetachingSharedBuffers = (
     return structuredClone(value);
   }
   if (Array.isArray(value)) {
-    const copy: unknown[] = [];
+    const copy: unknown[] = new Array(value.length);
 
     clones.set(value, copy);
-    for (const item of value) {
-      copy.push(cloneDetachingSharedBuffers(item, clones));
+    for (const key of Object.keys(value)) {
+      Reflect.set(
+        copy,
+        key,
+        cloneDetachingSharedBuffers(Reflect.get(value, key), clones)
+      );
     }
 
     return copy;
@@ -291,55 +283,38 @@ export const cloneValue = <T>(value: T): T => {
   return structuredClone(value);
 };
 
+type CycleState = { hit: boolean };
+
 const freezeAndTagMutableBuiltins = (
   value: unknown,
   depth = 0,
-  seen?: WeakSet<object>
+  seen?: WeakSet<object>,
+  cycleState?: CycleState
 ): boolean => {
   if (value === null || typeof value !== 'object') return false;
-  if (SAFE_FROZEN_VALUES.has(value)) return false;
+  if (SAFE_FROZEN_VALUES.has(value) || OWNED_ARRAYS.has(value)) return false;
   if (CONTAINS_MUTABLE_BUILTIN.has(value)) return true;
 
+  const isArray = Array.isArray(value);
+  const isPlain = !isArray && isPlainObject(value);
   let nextSeen = seen;
+  let nextCycle = cycleState;
 
-  if (depth > 16) {
+  if (depth > 16 || (!isArray && !isPlain)) {
     nextSeen ??= new WeakSet<object>();
-    if (nextSeen.has(value)) return CONTAINS_MUTABLE_BUILTIN.has(value);
+    nextCycle ??= { hit: false };
+    if (nextSeen.has(value)) {
+      nextCycle.hit = true;
+
+      return CONTAINS_MUTABLE_BUILTIN.has(value);
+    }
     nextSeen.add(value);
   }
 
-  if (Array.isArray(value)) {
-    if (OWNED_ARRAYS.has(value) || Object.isFrozen(value)) {
-      return false;
-    }
-
+  if (isArray || isPlain) {
     let hasMutable = false;
 
-    Object.freeze(value);
-
-    for (const item of value) {
-      if (
-        item !== null &&
-        typeof item === 'object' &&
-        freezeAndTagMutableBuiltins(item, depth + 1, nextSeen)
-      ) {
-        hasMutable = true;
-      }
-    }
-
-    if (hasMutable) CONTAINS_MUTABLE_BUILTIN.add(value);
-
-    return hasMutable;
-  }
-
-  if (value.constructor === Object) {
-    if (Object.isFrozen(value)) {
-      return false;
-    }
-
-    let hasMutable = false;
-
-    Object.freeze(value);
+    if (!Object.isFrozen(value)) Object.freeze(value);
 
     for (const key in value) {
       if (!Object.hasOwn(value, key)) continue;
@@ -348,13 +323,14 @@ const freezeAndTagMutableBuiltins = (
       if (
         child !== null &&
         typeof child === 'object' &&
-        freezeAndTagMutableBuiltins(child, depth + 1, nextSeen)
+        freezeAndTagMutableBuiltins(child, depth + 1, nextSeen, nextCycle)
       ) {
         hasMutable = true;
       }
     }
 
     if (hasMutable) CONTAINS_MUTABLE_BUILTIN.add(value);
+    else if (!nextCycle?.hit) SAFE_FROZEN_VALUES.add(value);
 
     return hasMutable;
   }
@@ -366,14 +342,10 @@ const freezeAndTagMutableBuiltins = (
     return true;
   }
 
-  nextSeen ??= new WeakSet<object>();
-  if (nextSeen.has(value)) return CONTAINS_MUTABLE_BUILTIN.has(value);
-  nextSeen.add(value);
-
   if (value instanceof Map) {
     for (const [k, v] of value.entries()) {
-      freezeAndTagMutableBuiltins(k, depth + 1, nextSeen);
-      freezeAndTagMutableBuiltins(v, depth + 1, nextSeen);
+      freezeAndTagMutableBuiltins(k, depth + 1, nextSeen, nextCycle);
+      freezeAndTagMutableBuiltins(v, depth + 1, nextSeen, nextCycle);
     }
     if (!Object.isFrozen(value)) Object.freeze(value);
     CONTAINS_MUTABLE_BUILTIN.add(value);
@@ -383,7 +355,7 @@ const freezeAndTagMutableBuiltins = (
 
   if (value instanceof Set) {
     for (const item of value.values()) {
-      freezeAndTagMutableBuiltins(item, depth + 1, nextSeen);
+      freezeAndTagMutableBuiltins(item, depth + 1, nextSeen, nextCycle);
     }
     if (!Object.isFrozen(value)) Object.freeze(value);
     CONTAINS_MUTABLE_BUILTIN.add(value);
@@ -401,16 +373,82 @@ const freezeAndTagMutableBuiltins = (
     if (
       child !== null &&
       typeof child === 'object' &&
-      freezeAndTagMutableBuiltins(child, depth + 1, nextSeen)
+      freezeAndTagMutableBuiltins(child, depth + 1, nextSeen, nextCycle)
     ) {
       hasMutable = true;
     }
   }
 
   if (hasMutable) CONTAINS_MUTABLE_BUILTIN.add(value);
-  else SAFE_FROZEN_VALUES.add(value);
+  else if (!nextCycle?.hit) SAFE_FROZEN_VALUES.add(value);
 
   return hasMutable;
+};
+
+const isDeeplyFrozenAndSafe = (
+  value: unknown,
+  depth = 0,
+  seen?: WeakSet<object>,
+  cycleState?: CycleState
+): boolean => {
+  if (value === null || typeof value !== 'object') return true;
+  if (SAFE_FROZEN_VALUES.has(value) || OWNED_ARRAYS.has(value)) return true;
+  if (CONTAINS_MUTABLE_BUILTIN.has(value)) return false;
+  if (isMutableBuiltin(value)) {
+    CONTAINS_MUTABLE_BUILTIN.add(value);
+
+    return false;
+  }
+  if (!Object.isFrozen(value)) return false;
+
+  const isArray = Array.isArray(value);
+  const isPlain = !isArray && isPlainObject(value);
+  let nextSeen = seen;
+  let nextCycle = cycleState;
+
+  if (depth > 16 || (!isArray && !isPlain)) {
+    nextSeen ??= new WeakSet<object>();
+    nextCycle ??= { hit: false };
+    if (nextSeen.has(value)) {
+      nextCycle.hit = true;
+
+      return true;
+    }
+    nextSeen.add(value);
+  }
+
+  if (isArray || isPlain) {
+    for (const key in value) {
+      if (!Object.hasOwn(value, key)) continue;
+      const child = (value as Record<string, unknown>)[key];
+
+      if (
+        child !== null &&
+        typeof child === 'object' &&
+        !isDeeplyFrozenAndSafe(child, depth + 1, nextSeen, nextCycle)
+      ) {
+        return false;
+      }
+    }
+    if (!nextCycle?.hit) SAFE_FROZEN_VALUES.add(value);
+
+    return true;
+  }
+
+  for (const key of Object.keys(value)) {
+    const child = (value as Record<string, unknown>)[key];
+
+    if (
+      child !== null &&
+      typeof child === 'object' &&
+      !isDeeplyFrozenAndSafe(child, depth + 1, nextSeen, nextCycle)
+    ) {
+      return false;
+    }
+  }
+  if (!nextCycle?.hit) SAFE_FROZEN_VALUES.add(value);
+
+  return true;
 };
 
 export const freezeFresh = <T>(value: T): T => {
@@ -440,7 +478,13 @@ export const containsMutableBuiltin = (value: unknown): boolean =>
 export const isolateReadValue = <T>(value: T): T => {
   if (value === null || typeof value !== 'object') return value;
   if (SAFE_FROZEN_VALUES.has(value) || OWNED_ARRAYS.has(value)) return value;
-  if (!CONTAINS_MUTABLE_BUILTIN.has(value) && Object.isFrozen(value)) {
+  if (
+    !CONTAINS_MUTABLE_BUILTIN.has(value) &&
+    Object.isFrozen(value) &&
+    isDeeplyFrozenAndSafe(value)
+  ) {
+    SAFE_FROZEN_VALUES.add(value);
+
     return value;
   }
 

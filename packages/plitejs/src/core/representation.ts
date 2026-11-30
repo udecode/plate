@@ -61,7 +61,6 @@ import type {
   CompiledEditorSchema,
   CompiledSchemaContentProgram,
 } from './schema-compiler';
-import { EditorSchemaValidationError } from './schema-validation';
 import type { RepresentationRepairSink } from './slice-fit/fit-report';
 import { textPropertiesEqual } from './value-codec';
 
@@ -451,45 +450,40 @@ const canonicalizeNode = (
   return canonical;
 };
 
-/**
- * Fits one imported top-level block as fitting the whole document would:
- * `fitRootChildren`'s pass, then its element's content grammar. The root is
- * never completed, so the caller checks where the block sits. Throws when the
- * content cannot fit.
- *
- * @internal
- */
-export const fitImportedBlock = (
-  editor: Editor,
-  node: Descendant,
-  root: string
-): Descendant => {
-  const schema = resolveRepresentationSchema(editor);
-  const [properties] = schema.canonicalizeChildren([node], root, [], false);
-  const [canonical] = schema.canonicalizeChildren(
-    [canonicalizeNode(editor, getDefined(properties), root, { schema })],
-    root,
-    [],
-    false
+const sameElementOwnProps = (left: Element, right: Element): boolean => {
+  const leftKeys = Object.keys(left).filter((key) => key !== 'children');
+  const rightKeys = Object.keys(right).filter((key) => key !== 'children');
+
+  if (leftKeys.length !== rightKeys.length) return false;
+
+  return leftKeys.every(
+    (key) =>
+      Object.hasOwn(right, key) &&
+      jsonEqual(
+        (left as Record<string, unknown>)[key],
+        (right as Record<string, unknown>)[key]
+      )
   );
-  const block = getDefined(canonical);
+};
 
-  if (!ElementApi.isElement(block) || !schema.getElementContent(block.type)) {
-    return block;
+const chainRebuiltElements = (
+  before: readonly Descendant[],
+  after: readonly Descendant[],
+  rebuilt: Map<Descendant, Descendant>
+) => {
+  if (before === after || before.length !== after.length) return;
+
+  for (let index = 0; index < before.length; index += 1) {
+    const prev = before[index];
+    const next = after[index];
+
+    if (!ElementApi.isElement(prev) || !ElementApi.isElement(next)) continue;
+    if (prev !== next) {
+      if (!sameElementOwnProps(prev, next)) continue;
+      rebuilt.set(next, rebuilt.get(prev) ?? prev);
+    }
+    chainRebuiltElements(prev.children, next.children, rebuilt);
   }
-
-  const children = schema.fitContent(ContentSliceValue.closed(block.children), {
-    parent: block,
-    root,
-  });
-
-  if (children === null) {
-    throw new EditorSchemaValidationError(
-      `Editor element "${block.type}" cannot fit its imported content.`
-    );
-  }
-
-  return jsonEqual(children, block.children) ? block : { ...block, children };
 };
 
 const sameChildren = (
@@ -1565,6 +1559,7 @@ const replaceCanonicalChildWindow = (
     propertyCanonical,
     options.preserveInlineSpacersAdjacentTo
   );
+  const windowRebuilt = new Map<Descendant, Descendant>();
   const representationCanonical = ElementApi.isElement(parent)
     ? inlineContent
       ? canonicalizeInlineChildren(propertyCanonical, {
@@ -1583,7 +1578,7 @@ const replaceCanonicalChildWindow = (
             parent,
             propertyCanonical,
             root,
-            { schema },
+            { rebuilt: windowRebuilt, schema },
             ancestors.slice(1)
           )
     : contentSpec
@@ -1591,6 +1586,7 @@ const replaceCanonicalChildWindow = (
           ElementApi.isElement(child)
         )
       : canonicalizeDirectChildren(editor, parent, propertyCanonical, root, {
+          rebuilt: windowRebuilt,
           schema,
         });
   const canonical = schema.canonicalizeChildren(
@@ -1601,7 +1597,8 @@ const replaceCanonicalChildWindow = (
     baselineAt(from)
   );
 
-  writeKeepingElements(draft, path, from, written, canonical);
+  chainRebuiltElements(representationCanonical, canonical, windowRebuilt);
+  writeKeepingElements(draft, path, from, written, canonical, windowRebuilt);
 
   if (!contentSpec) return;
 
@@ -1707,6 +1704,10 @@ const fitRootChildren = (
     representationCanonical === propertyCanonical
       ? propertyCanonical
       : schema.canonicalizeChildren(representationCanonical, root, [], false);
+
+  if (options.rebuilt && canonical !== representationCanonical) {
+    chainRebuiltElements(representationCanonical, canonical, options.rebuilt);
+  }
 
   return {
     canonical: sameChildren(canonical, current) ? current : canonical,

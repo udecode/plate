@@ -345,10 +345,6 @@ type ValueElement<V extends Value> = Extract<ValueDescendant<V>, Element>;
 
 type ValueText<V extends Value> = Extract<ValueDescendant<V>, Text>;
 
-type ValueNode<V extends Value> = [SchemaDescendantInValue<V>] extends [never]
-  ? Extract<NodeIn<V>, Node>
-  : ValueDescendant<V>;
-
 type ValueTreeNode<_V extends Value> = Node;
 
 type NodeForSelectorItem<TItem> =
@@ -376,13 +372,6 @@ type NodeInsertSplitTarget<
   TType extends NodeTypeSelector | undefined,
 > = undefined extends TType
   ? NodeIn<V>
-  : NodeForTypeSelector<Extract<TType, NodeTypeSelector>>;
-
-export type EditorNodeForType<
-  V extends Value,
-  TType extends NodeTypeSelector | undefined,
-> = undefined extends TType
-  ? ValueNode<V>
   : NodeForTypeSelector<Extract<TType, NodeTypeSelector>>;
 
 export type RootKey = string;
@@ -422,24 +411,40 @@ export type EditorDocumentRecords = Readonly<
   Record<string, Readonly<Record<string, Readonly<Record<string, unknown>>>>>
 >;
 
-export type EditorDocumentValue<V extends Value = Value> = Readonly<{
+export type EditorDocumentRoots<TRoots> = object & {
+  readonly [Symbol.iterator]?: never;
+} & {
+  readonly [K in keyof TRoots]: Value;
+};
+
+type EditorDocumentRootsShape<TRoots> = {
+  readonly [K in keyof TRoots]: TRoots[K];
+};
+
+export type EditorDocumentValue<
+  V extends Value = Value,
+  TRoots extends EditorDocumentRoots<TRoots> = Readonly<Record<RootKey, V>>,
+> = Readonly<{
   children: V;
   meta?: Readonly<Record<string, unknown>>;
   /** Omitted when no record set holds a record. */
   records?: EditorDocumentRecords;
-  roots?: Readonly<Record<RootKey, V>>;
+  roots?: EditorDocumentRootsShape<TRoots>;
 }>;
 
 /** Schema-owned structural document content, excluding state-field metadata. */
-export type EditorSchemaDocumentValue<V extends Value = Value> = Readonly<{
+export type EditorSchemaDocumentValue<
+  V extends Value = Value,
+  TRoots extends EditorDocumentRoots<TRoots> = Readonly<Record<RootKey, V>>,
+> = Readonly<{
   children: V;
-  roots?: Readonly<Record<RootKey, V>>;
+  roots?: EditorDocumentRootsShape<TRoots>;
 }>;
 
-export type InitialValue<V extends Value = Value> =
-  | V
-  | EditorDocumentValue<V>
-  | PersistedDocument<V>;
+export type InitialValue<
+  V extends Value = Value,
+  TRoots extends EditorDocumentRoots<TRoots> = Readonly<Record<RootKey, V>>,
+> = V | EditorDocumentValue<V, TRoots> | PersistedDocument<V, TRoots>;
 
 /**
  * An element's stored `id` as a target. An object is one only when `id` is
@@ -896,8 +901,11 @@ export type PersistedSelection<
 > = Selection<TSelection> | 'end' | 'start';
 
 /** Application persistence envelope for one complete external document. */
-export type PersistedDocument<V extends Value = Value> = Readonly<{
-  document: EditorDocumentValue<V>;
+export type PersistedDocument<
+  V extends Value = Value,
+  TRoots extends EditorDocumentRoots<TRoots> = Readonly<Record<RootKey, V>>,
+> = Readonly<{
+  document: EditorDocumentValue<V, TRoots>;
   schema: EditorSchemaIdentity;
   selection?: PersistedSelection;
 }>;
@@ -1870,8 +1878,13 @@ export type EditorStateSchemaApi<V extends Value = Value> = {
   /** Read immutable compiled facts for one declared element type. */
   element: (type: string) => EditorSchemaElement | null;
   /** Fit one external document through the candidate schema without publishing it. */
-  fitDocument: <TValue extends Value>(
-    value: EditorDocumentValue<TValue>
+  fitDocument: <
+    TValue extends Value,
+    TRoots extends EditorDocumentRoots<TRoots> = Readonly<
+      Record<RootKey, TValue>
+    >,
+  >(
+    value: EditorDocumentValue<TValue, TRoots>
   ) => EditorDocumentValue<V>;
   findWrapping: (
     parent: Element,
@@ -2511,7 +2524,7 @@ export type CreateEditorOptions<
   /** Stable logical identity for this editor instance. */
   id?: string;
   initialSelection?: PersistedSelection;
-  initialValue?: InitialValue<V>;
+  initialValue?: InitialValue<V, Readonly<Record<RootKey, Value>>>;
   /**
    * Receives errors the editor catches so they cannot stop it: throws from
    * plugin lifecycle observers, history replays and their handlers,

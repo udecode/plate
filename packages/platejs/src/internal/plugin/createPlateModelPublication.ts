@@ -1,6 +1,7 @@
 import type {
   EditorStateSchemaApi,
   RuntimePluginReference,
+  SchemaPropertyHandle,
 } from '../../facade';
 import {
   getCompiledEditorSchemaFromApi,
@@ -118,57 +119,55 @@ const publishCompiledSchemaHandles = (
         }) as typeof property;
       })
     );
-    const propertyHandles = Object.fromEntries(
-      Object.entries(binding.propertyHandles).map(([localId, handle]) => {
-        if (!handle) return [localId, handle];
-        const exact = compiledProperties.filter(
-          (property) =>
-            property.owner === binding.name && property.id === handle.id
-        );
-        const matches =
-          exact.length === 1
-            ? exact
-            : compiledProperties.filter(
+    const propertyHandles: Record<string, SchemaPropertyHandle> =
+      Object.create(null);
+
+    for (const [localId, handle] of Object.entries(binding.propertyHandles)) {
+      if (!handle) continue;
+      const exact = compiledProperties.filter(
+        (property) =>
+          property.owner === binding.name && property.id === handle.id
+      );
+      const matches =
+        exact.length === 1
+          ? exact
+          : compiledProperties.filter(
+              (property) =>
+                property.owner === binding.name &&
+                property.placement === handle.placement &&
+                (typeof property.key === 'string'
+                  ? property.key === handle.key
+                  : typeof handle.key !== 'string' &&
+                    property.key.prefix === handle.key.prefix)
+            );
+
+      if (matches.length !== 1) {
+        throw new Error(
+          `Plate plugin "${binding.name}" schema property "${localId}" (${
+            handle.id
+          }) did not resolve to one compiled property. Compiled owner candidates: ${
+            compiledProperties
+              .filter((property) => property.owner === binding.name)
+              .map(
                 (property) =>
-                  property.owner === binding.name &&
-                  property.placement === handle.placement &&
-                  (typeof property.key === 'string'
-                    ? property.key === handle.key
-                    : typeof handle.key !== 'string' &&
-                      property.key.prefix === handle.key.prefix)
-              );
+                  `${property.id}:${
+                    typeof property.key === 'string'
+                      ? property.key
+                      : `${property.key.prefix}*`
+                  }`
+              )
+              .join(', ') || 'none'
+          }.`
+        );
+      }
 
-        if (matches.length !== 1) {
-          throw new Error(
-            `Plate plugin "${binding.name}" schema property "${localId}" (${
-              handle.id
-            }) did not resolve to one compiled property. Compiled owner candidates: ${
-              compiledProperties
-                .filter((property) => property.owner === binding.name)
-                .map(
-                  (property) =>
-                    `${property.id}:${
-                      typeof property.key === 'string'
-                        ? property.key
-                        : `${property.key.prefix}*`
-                    }`
-                )
-                .join(', ') || 'none'
-            }.`
-          );
-        }
-
-        return [
-          localId,
-          Object.freeze({
-            id: matches[0].id,
-            key: matches[0].key,
-            kind: 'schema-property' as const,
-            placement: matches[0].placement,
-          }),
-        ];
-      })
-    );
+      propertyHandles[localId] = Object.freeze({
+        id: matches[0].id,
+        key: matches[0].key,
+        kind: 'schema-property' as const,
+        placement: matches[0].placement,
+      });
+    }
     const primaryPropertyHandle = binding.textPropertyId
       ? Object.values(propertyHandles).find(
           (handle) => handle?.id === binding.textPropertyId
@@ -199,11 +198,14 @@ const publishCompiledSchemaHandles = (
             }
           : {}),
         properties: Object.freeze(
-          Object.fromEntries(
-            Object.keys(binding.schema.properties).map((localId) => [
-              localId,
-              propertyHandles[localId],
-            ])
+          Object.assign(
+            Object.create(null) as Record<string, SchemaPropertyHandle>,
+            Object.fromEntries(
+              Object.keys(binding.schema.properties).map((localId) => [
+                localId,
+                propertyHandles[localId],
+              ])
+            )
           )
         ),
       }),

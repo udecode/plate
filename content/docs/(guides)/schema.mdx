@@ -45,7 +45,7 @@ const editor = createEditor({
 
 Omit `root` for Plate's standard nonempty paragraph grammar. A custom root must require at least one child, either through `min` or a required prefix. Pass the installed plugin descriptor to `schema.content.element`; use `schema.content.elements` for several permitted element families. Its first descriptor supplies the construction default.
 
-Structural children use the same content grammar. Set `blockContent: false` on internal structures that must not participate in normal-flow block content. Use `plugins.blockContent(...)` when a container accepts normal-flow blocks.
+Structural children use the same content grammar. Set `blockContent: false` on internal structures that must not participate in normal-flow block content. Inside a plugin's `schema: ({ plugins }) => ...` callback, use `plugins.blockContent(...)` when a container accepts normal-flow blocks.
 
 ## Content rules
 

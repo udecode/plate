@@ -582,6 +582,22 @@ const compileMark = (key: string, mark: PluginSchemaMark): SchemaProperty => {
  *
  * @internal
  */
+const fromNullProtoEntries = <T>(
+  entries: Iterable<readonly [string, T]>
+): Record<string, T> => {
+  const record: Record<string, T> = Object.create(null);
+
+  for (const [key, value] of entries) {
+    record[key] = value;
+  }
+
+  return record;
+};
+
+const hasOwnSchemaPropertyKey = (
+  property: object
+): property is SchemaProperty => Object.hasOwn(property, 'key');
+
 export const getAuthoredPluginPropertyHandle = (
   editor: Editor,
   plugin: AnyBasePlugin,
@@ -591,7 +607,11 @@ export const getAuthoredPluginPropertyHandle = (
 
   if (!declaration) return undefined;
 
-  const elementProperty = declaration.element?.properties?.[localId];
+  const elementProperties = declaration.element?.properties;
+  const elementProperty =
+    elementProperties && Object.hasOwn(elementProperties, localId)
+      ? elementProperties[localId]
+      : undefined;
 
   if (elementProperty) {
     return schema.handle.property(
@@ -604,12 +624,18 @@ export const getAuthoredPluginPropertyHandle = (
     );
   }
 
-  const property = declaration.properties?.[localId];
+  const declaredProperties = declaration.properties;
+  const property =
+    declaredProperties && Object.hasOwn(declaredProperties, localId)
+      ? declaredProperties[localId]
+      : undefined;
 
   if (!property) return undefined;
 
   return schema.handle.property(
-    'key' in property ? property : Object.freeze({ ...property, key: localId })
+    hasOwnSchemaPropertyKey(property)
+      ? property
+      : Object.freeze({ ...property, key: localId })
   );
 };
 
@@ -661,23 +687,20 @@ const resolvePluginElementSource = (
   return target.type;
 };
 
-const lowerPluginContentRule = (
+type ResolveElementSource = (source: string, authoredSource: unknown) => string;
+
+const lowerSchemaContentRule = (
   rule: SchemaContentRule,
-  owner: string,
-  elementTypes: ReadonlyMap<string, AuthoredElementSource>,
-  references: PendingReference[]
+  resolveSource: ResolveElementSource
 ): SchemaContentRule => {
   switch (rule.kind) {
     case 'type': {
       return 'source' in rule && typeof rule.source === 'string'
         ? Object.freeze({
             kind: 'type' as const,
-            type: resolvePluginElementSource(
+            type: resolveSource(
               rule.source,
-              getSchemaElementSourceReference(rule),
-              owner,
-              elementTypes,
-              references
+              getSchemaElementSourceReference(rule)
             ),
           })
         : rule;
@@ -688,7 +711,7 @@ const lowerPluginContentRule = (
         ...rule,
         rules: Object.freeze(
           rule.rules.map((child) =>
-            lowerPluginContentRule(child, owner, elementTypes, references)
+            lowerSchemaContentRule(child, resolveSource)
           )
         ),
       });
@@ -696,12 +719,7 @@ const lowerPluginContentRule = (
     case 'not': {
       return Object.freeze({
         ...rule,
-        rule: lowerPluginContentRule(
-          rule.rule,
-          owner,
-          elementTypes,
-          references
-        ),
+        rule: lowerSchemaContentRule(rule.rule, resolveSource),
       });
     }
     default: {
@@ -710,25 +728,59 @@ const lowerPluginContentRule = (
   }
 };
 
-const lowerPluginContent = (
+const findContentDefaultReference = (
+  rule: SchemaContentRule,
+  type: string,
+  negated = false
+): SchemaElementSourceReference | null => {
+  switch (rule.kind) {
+    case 'type': {
+      return !negated && 'source' in rule && rule.source === type
+        ? (rule as SchemaElementSourceReference)
+        : null;
+    }
+    case 'not': {
+      return findContentDefaultReference(rule.rule, type, !negated);
+    }
+    case 'all':
+    case 'any': {
+      for (const child of rule.rules) {
+        const reference = findContentDefaultReference(child, type, negated);
+
+        if (reference) return reference;
+      }
+
+      return null;
+    }
+    default: {
+      return null;
+    }
+  }
+};
+
+const lowerSchemaContent = (
   content: SchemaContent,
-  owner: string,
-  elementTypes: ReadonlyMap<string, AuthoredElementSource>,
-  references: PendingReference[]
+  resolveSource: ResolveElementSource
 ): SchemaContent => {
-  const allowed = lowerPluginContentRule(
-    content.allowed,
-    owner,
-    elementTypes,
-    references
-  );
-  const resolvedType =
-    content.allowed.kind === 'type' &&
-    'source' in content.allowed &&
-    typeof content.allowed.source === 'string' &&
-    allowed.kind === 'type'
-      ? allowed.type
+  const resolvedTypes = new Map<unknown, string>();
+  const trackingResolveSource: ResolveElementSource = (source, reference) => {
+    const resolved = resolveSource(source, reference);
+
+    if (reference !== undefined) resolvedTypes.set(reference, resolved);
+
+    return resolved;
+  };
+  const defaultReference =
+    content.default !== undefined && content.default !== 'text'
+      ? findContentDefaultReference(content.allowed, content.default.type)
       : null;
+  const allowed = lowerSchemaContentRule(
+    content.allowed,
+    trackingResolveSource
+  );
+  const defaultAuthoredReference = defaultReference
+    ? getSchemaElementSourceReference(defaultReference)
+    : undefined;
 
   return Object.freeze({
     ...content,
@@ -742,41 +794,45 @@ const lowerPluginContent = (
                 element:
                   typeof slot.element === 'string'
                     ? slot.element
-                    : resolvePluginElementSource(
+                    : resolveSource(
                         slot.element.source,
-                        getSchemaElementSourceReference(slot.element),
-                        owner,
-                        elementTypes,
-                        references
+                        getSchemaElementSourceReference(slot.element)
                       ),
               })
             )
           ),
         }
       : {}),
-    ...(resolvedType && content.default !== 'text'
-      ? { default: Object.freeze({ type: resolvedType }) }
+    ...(defaultReference &&
+    content.default !== undefined &&
+    content.default !== 'text'
+      ? {
+          default: Object.freeze({
+            ...content.default,
+            type:
+              (defaultAuthoredReference !== undefined
+                ? resolvedTypes.get(defaultAuthoredReference)
+                : undefined) ??
+              resolveSource(defaultReference.source, defaultAuthoredReference),
+          }),
+        }
       : {}),
   });
 };
 
-const lowerPluginTarget = (
+const lowerSchemaTarget = (
   target: SchemaTarget,
-  owner: string,
-  elementTypes: ReadonlyMap<string, AuthoredElementSource>,
-  references: PendingReference[]
+  resolveSource: ResolveElementSource,
+  invalidSourceMessage: string
 ): SchemaTarget => {
   switch (target.kind) {
     case 'type': {
       return 'source' in target && typeof target.source === 'string'
         ? Object.freeze({
             kind: 'type' as const,
-            type: resolvePluginElementSource(
+            type: resolveSource(
               target.source,
-              getSchemaElementSourceReference(target),
-              owner,
-              elementTypes,
-              references
+              getSchemaElementSourceReference(target)
             ),
           })
         : target;
@@ -790,19 +846,14 @@ const lowerPluginTarget = (
           types: Object.freeze(
             target.sources.map((source, index) => {
               if (typeof source !== 'string') {
-                throw new Error(
-                  `Plate plugin "${owner}" schema relationship contains an invalid element source.`
-                );
+                throw new Error(invalidSourceMessage);
               }
 
-              return resolvePluginElementSource(
+              return resolveSource(
                 source,
                 Array.isArray(authoredSources)
                   ? authoredSources[index]
-                  : undefined,
-                owner,
-                elementTypes,
-                references
+                  : undefined
               );
             })
           ),
@@ -817,7 +868,7 @@ const lowerPluginTarget = (
         ...target,
         targets: Object.freeze(
           target.targets.map((child) =>
-            lowerPluginTarget(child, owner, elementTypes, references)
+            lowerSchemaTarget(child, resolveSource, invalidSourceMessage)
           )
         ),
       });
@@ -826,11 +877,10 @@ const lowerPluginTarget = (
     case 'parent': {
       return Object.freeze({
         ...target,
-        target: lowerPluginTarget(
+        target: lowerSchemaTarget(
           target.target,
-          owner,
-          elementTypes,
-          references
+          resolveSource,
+          invalidSourceMessage
         ),
       });
     }
@@ -839,6 +889,41 @@ const lowerPluginTarget = (
     }
   }
 };
+
+const lowerPluginContent = (
+  content: SchemaContent,
+  owner: string,
+  elementTypes: ReadonlyMap<string, AuthoredElementSource>,
+  references: PendingReference[]
+): SchemaContent =>
+  lowerSchemaContent(content, (source, authoredSource) =>
+    resolvePluginElementSource(
+      source,
+      authoredSource,
+      owner,
+      elementTypes,
+      references
+    )
+  );
+
+const lowerPluginTarget = (
+  target: SchemaTarget,
+  owner: string,
+  elementTypes: ReadonlyMap<string, AuthoredElementSource>,
+  references: PendingReference[]
+): SchemaTarget =>
+  lowerSchemaTarget(
+    target,
+    (source, authoredSource) =>
+      resolvePluginElementSource(
+        source,
+        authoredSource,
+        owner,
+        elementTypes,
+        references
+      ),
+    `Plate plugin "${owner}" schema relationship contains an invalid element source.`
+  );
 
 const lowerPluginProperty = <
   TProperty extends Readonly<{ target?: SchemaTarget }>,
@@ -1068,7 +1153,7 @@ export const compilePlateModel = (editor: Editor): CompiledPlateModel => {
           localId,
           property: Object.freeze({
             ...property,
-            ...('key' in property ? {} : { key: localId }),
+            ...(hasOwnSchemaPropertyKey(property) ? {} : { key: localId }),
           }) as SchemaProperty,
         })
       )
@@ -1157,11 +1242,11 @@ export const compilePlateModel = (editor: Editor): CompiledPlateModel => {
       propertyHandles[localId] = schema.handle.property(property);
     }
     const additionalPropertyHandles = Object.freeze(
-      Object.fromEntries(
+      fromNullProtoEntries(
         propertyEntries.flatMap(({ localId }) =>
           textProperty && localId === propertyKey
             ? []
-            : [[localId, propertyHandles[localId]]]
+            : [[localId, propertyHandles[localId]] as const]
         )
       )
     );
@@ -1331,190 +1416,24 @@ const resolveApplicationElementSourceByName = (
   return binding.elementType;
 };
 
-const resolveApplicationElementSource = (
-  model: CompiledPlateModel,
-  reference: SchemaElementSourceReference
-) =>
-  resolveApplicationElementSourceByName(
-    model,
-    reference.source,
-    getSchemaElementSourceReference(reference)
-  );
-
-const lowerApplicationContentRule = (
-  model: CompiledPlateModel,
-  rule: SchemaContentRule
-): SchemaContentRule => {
-  switch (rule.kind) {
-    case 'type': {
-      return 'source' in rule
-        ? Object.freeze({
-            kind: 'type' as const,
-            type: resolveApplicationElementSource(
-              model,
-              rule as SchemaElementSourceReference
-            ),
-          })
-        : rule;
-    }
-    case 'all':
-    case 'any': {
-      return Object.freeze({
-        ...rule,
-        rules: Object.freeze(
-          rule.rules.map((child) => lowerApplicationContentRule(model, child))
-        ),
-      });
-    }
-    case 'not': {
-      return Object.freeze({
-        ...rule,
-        rule: lowerApplicationContentRule(model, rule.rule),
-      });
-    }
-    default: {
-      return rule;
-    }
-  }
-};
-
-const findApplicationContentDefaultReference = (
-  rule: SchemaContentRule,
-  type: string
-): SchemaElementSourceReference | null => {
-  switch (rule.kind) {
-    case 'type': {
-      return 'source' in rule && rule.source === type
-        ? (rule as SchemaElementSourceReference)
-        : null;
-    }
-    case 'all':
-    case 'any': {
-      for (const child of rule.rules) {
-        const reference = findApplicationContentDefaultReference(child, type);
-
-        if (reference) return reference;
-      }
-
-      return null;
-    }
-    case 'not': {
-      return findApplicationContentDefaultReference(rule.rule, type);
-    }
-    default: {
-      return null;
-    }
-  }
-};
-
 const lowerApplicationContent = (
   model: CompiledPlateModel,
   content: SchemaContent
-): SchemaContent => {
-  const defaultReference =
-    content.default !== undefined && content.default !== 'text'
-      ? findApplicationContentDefaultReference(
-          content.allowed,
-          content.default.type
-        )
-      : null;
-
-  return Object.freeze({
-    ...content,
-    allowed: lowerApplicationContentRule(model, content.allowed),
-    ...(content.prefix
-      ? {
-          prefix: Object.freeze(
-            content.prefix.map((slot) =>
-              Object.freeze({
-                ...slot,
-                element:
-                  typeof slot.element === 'string'
-                    ? slot.element
-                    : resolveApplicationElementSource(
-                        model,
-                        slot.element as SchemaElementSourceReference
-                      ),
-              })
-            )
-          ),
-        }
-      : {}),
-    ...(defaultReference
-      ? {
-          default: {
-            type: resolveApplicationElementSource(model, defaultReference),
-          },
-        }
-      : {}),
-  });
-};
+): SchemaContent =>
+  lowerSchemaContent(content, (source, authoredSource) =>
+    resolveApplicationElementSourceByName(model, source, authoredSource)
+  );
 
 const lowerApplicationTarget = (
   model: CompiledPlateModel,
   target: SchemaTarget
-): SchemaTarget => {
-  switch (target.kind) {
-    case 'type': {
-      return 'source' in target
-        ? Object.freeze({
-            kind: 'type' as const,
-            type: resolveApplicationElementSource(
-              model,
-              target as SchemaElementSourceReference
-            ),
-          })
-        : target;
-    }
-    case 'types': {
-      if ('sources' in target && Array.isArray(target.sources)) {
-        const authoredSources = getSchemaElementSourceReference(target);
-
-        return Object.freeze({
-          kind: 'types' as const,
-          types: Object.freeze(
-            target.sources.map((source, index) => {
-              if (typeof source !== 'string') {
-                throw new Error(
-                  'Editor schema relationship contains an invalid element source.'
-                );
-              }
-
-              return resolveApplicationElementSourceByName(
-                model,
-                source,
-                Array.isArray(authoredSources)
-                  ? authoredSources[index]
-                  : undefined
-              );
-            })
-          ),
-        });
-      }
-
-      return target;
-    }
-    case 'and':
-    case 'or': {
-      return Object.freeze({
-        ...target,
-        targets: Object.freeze(
-          target.targets.map((child) => lowerApplicationTarget(model, child))
-        ),
-      });
-    }
-    case 'not':
-    case 'parent': {
-      return Object.freeze({
-        ...target,
-        target: lowerApplicationTarget(model, target.target),
-      });
-    }
-    default: {
-      return target;
-    }
-  }
-};
+): SchemaTarget =>
+  lowerSchemaTarget(
+    target,
+    (source, authoredSource) =>
+      resolveApplicationElementSourceByName(model, source, authoredSource),
+    'Editor schema relationship contains an invalid element source.'
+  );
 
 /**
  * Lower one closed editor policy against the authored plugin model.
@@ -1614,7 +1533,7 @@ export const compileEditorApplicationSchema = (
     ([localId, property]) => {
       const authored = Object.freeze({
         ...property,
-        ...('key' in property ? {} : { key: localId }),
+        ...(hasOwnSchemaPropertyKey(property) ? {} : { key: localId }),
       }) as SchemaProperty;
       const lowered = {
         ...authored,
@@ -1692,11 +1611,10 @@ export const applyEditorApplicationSchema = (
             }
           : {}),
         properties: Object.freeze(
-          Object.fromEntries(
-            Object.keys(binding.schema.properties).map((localId) => [
-              localId,
-              propertyHandles[localId],
-            ])
+          fromNullProtoEntries(
+            Object.keys(binding.schema.properties).map(
+              (localId) => [localId, propertyHandles[localId]] as const
+            )
           )
         ),
         ...(type ? { type } : {}),

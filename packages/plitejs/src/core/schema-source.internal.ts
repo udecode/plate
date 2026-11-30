@@ -80,7 +80,7 @@ export type SchemaDescendantInValue<V extends readonly unknown[]> =
             Element | Text
           >
         : never
-      : never;
+      : SchemaElementInNode<V[number]> | SchemaTextInNode<V[number]>;
 
 /** @internal */
 export interface EditorSchemaPluginProvider<

@@ -14,7 +14,9 @@ const NON_STORED_PROJECTION_LANES: readonly NonStoredProjectionLane[] = [
 export type SpecNodeKeyOverlay = Readonly<{
   parent: SpecNodeKeyOverlay | null;
   projected: Map<object, Map<NonStoredProjectionLane, NodeKey>>;
+  projectedOverwrites: Map<object, Set<NonStoredProjectionLane>>;
   stored: Map<object, NodeKey>;
+  storedOverwrites: Set<object>;
 }>;
 
 const NODE_OWNERS = new WeakMap<object, Editor>();
@@ -34,12 +36,33 @@ export const createSpecNodeKeyOverlay = (
 ): SpecNodeKeyOverlay => ({
   parent,
   projected: new Map(),
+  projectedOverwrites: new Map(),
   stored: new Map(),
+  storedOverwrites: new Set(),
 });
 
-export const getActiveSpecNodeKeyOverlay = (
+const getActiveSpecNodeKeyOverlay = (
   editor: Editor
 ): SpecNodeKeyOverlay | null => ACTIVE_SPEC_KEY_OVERLAY.get(editor) ?? null;
+
+export const hasActiveSpecNodeKeyOverlay = (editor: Editor): boolean =>
+  ACTIVE_SPEC_KEY_OVERLAY.has(editor);
+
+export const hasOverlayNodeKey = (
+  node: object,
+  editor: Editor,
+  lane: ProjectionLane = 'stored'
+): boolean => {
+  const overlay = ACTIVE_SPEC_KEY_OVERLAY.get(editor) ?? null;
+
+  if (!overlay) return false;
+  if (lane !== 'stored') {
+    if (getOverlayOwnNodeKey(overlay, node, lane) !== null) return true;
+    if (PROJECTION_NODE_KEYS.get(node)?.get(editor)?.has(lane)) return false;
+  }
+
+  return getOverlayOwnNodeKey(overlay, node, 'stored') !== null;
+};
 
 export const setActiveSpecNodeKeyOverlay = (
   editor: Editor,
@@ -295,7 +318,6 @@ export const getOrCreateNodeKey = (
     if (existing) return existing;
 
     const nodeKey = allocateNodeKey(editor);
-
     getProjectionNodeKeys(node, editor).set(lane, nodeKey);
     return nodeKey;
   }
@@ -326,7 +348,8 @@ export const setNodeKey = (
   node: object,
   editor: Editor,
   nodeKey: NodeKey,
-  lane: ProjectionLane = 'stored'
+  lane: ProjectionLane = 'stored',
+  overwrite = true
 ) => {
   if (
     nodeKey.startsWith('r') &&
@@ -347,10 +370,20 @@ export const setNodeKey = (
         overlay.projected.set(node, byLane);
       }
       byLane.set(lane, nodeKey);
+      if (overwrite) {
+        let lanes = overlay.projectedOverwrites.get(node);
+
+        if (!lanes) {
+          lanes = new Set();
+          overlay.projectedOverwrites.set(node, lanes);
+        }
+        lanes.add(lane);
+      }
       advanceNextNodeKey(editor, nodeKey);
       return;
     }
     overlay.stored.set(node, nodeKey);
+    if (overwrite) overlay.storedOverwrites.add(node);
     advanceNextNodeKey(editor, nodeKey);
     return;
   }
@@ -372,7 +405,7 @@ export const bindNodeKeyOnce = (
 ) => {
   const currentNodeKey = getOwnNodeKeyForLane(node, editor, lane);
 
-  if (currentNodeKey === null) setNodeKey(node, editor, nodeKey, lane);
+  if (currentNodeKey === null) setNodeKey(node, editor, nodeKey, lane, false);
 
   return currentNodeKey === null || currentNodeKey === nodeKey;
 };
@@ -382,11 +415,21 @@ export const promoteSpecNodeKeyOverlay = (
   overlay: SpecNodeKeyOverlay
 ) => {
   for (const [node, nodeKey] of overlay.stored) {
-    bindNodeKeyOnce(node, editor, nodeKey, 'stored');
+    if (overlay.storedOverwrites.has(node)) {
+      setNodeKey(node, editor, nodeKey, 'stored', true);
+    } else {
+      bindNodeKeyOnce(node, editor, nodeKey, 'stored');
+    }
   }
   for (const [node, byLane] of overlay.projected) {
+    const overwrites = overlay.projectedOverwrites.get(node);
+
     for (const [lane, nodeKey] of byLane) {
-      bindNodeKeyOnce(node, editor, nodeKey, lane);
+      if (overwrites?.has(lane)) {
+        setNodeKey(node, editor, nodeKey, lane, true);
+      } else {
+        bindNodeKeyOnce(node, editor, nodeKey, lane);
+      }
     }
   }
 };
@@ -418,13 +461,7 @@ export const assignFreshNodeKey = (
 ): NodeKey => {
   const nodeKey = allocateNodeKey(editor);
 
-  if (lane !== 'stored') {
-    getProjectionNodeKeys(node, editor).set(lane, nodeKey);
-    return nodeKey;
-  }
-
-  NODE_OWNERS.set(node, editor);
-  getNodeKeys(node).set(editor, nodeKey);
+  setNodeKey(node, editor, nodeKey, lane, true);
 
   return nodeKey;
 };

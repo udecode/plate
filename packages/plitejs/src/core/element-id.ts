@@ -16,7 +16,10 @@ import {
   showsValueRecords,
   showValueRecords,
 } from './record-store';
-import { assertValidElementId } from './reserved-element-id';
+import {
+  assertValidElementId,
+  mintFreshReservedElementId,
+} from './reserved-element-id';
 import {
   type CompiledEditorSchema,
   uniquePropertiesOf,
@@ -136,19 +139,7 @@ export const loadElementIds = (
       };
       const fillId = () => {
         if (mode === 'mint' && nextId) {
-          let value = nextId();
-
-          while (value === undefined || reserved.has(value)) {
-            const candidate = nextId();
-
-            if (candidate === undefined) break;
-            value = candidate;
-          }
-          if (value !== undefined && !reserved.has(value)) {
-            reserved.add(value);
-
-            return value;
-          }
+          return mintFreshReservedElementId(nextId, reserved);
         }
         while (reserved.has(`fill.${next}`)) next += 1;
         const value = `fill.${next}`;
@@ -341,7 +332,7 @@ const longestRising = (pairs: Pairs): Pairs => {
   return rising.reverse();
 };
 
-export const keepElementIdsInLists = <N extends JsonNode>(
+const keepElementIdsInLists = <N extends JsonNode>(
   lists: ReadonlyArray<
     readonly [old: readonly JsonNode[], incoming: readonly N[]]
   >

@@ -122,6 +122,38 @@ export const parseScopedElementId = (id: string): ScopedElementId | null => {
   return { counter, scope };
 };
 
+export const ELEMENT_ID_MINT_DRAWS = 8;
+
+export const mintFreshReservedElementId = (
+  generate: () => string | undefined,
+  seen: Set<string>
+): string => {
+  const tried = new Set<string>();
+  let staleDraws = 0;
+  const maxDraws = seen.size + ELEMENT_ID_MINT_DRAWS;
+
+  for (let attempt = 0; attempt < maxDraws; attempt += 1) {
+    const candidate = generate();
+
+    if (candidate === undefined) break;
+    if (isValidElementId(candidate) && !seen.has(candidate)) {
+      seen.add(candidate);
+
+      return candidate;
+    }
+    if (!isValidElementId(candidate) || tried.has(candidate)) {
+      staleDraws += 1;
+      if (staleDraws >= ELEMENT_ID_MINT_DRAWS) break;
+    } else {
+      tried.add(candidate);
+    }
+  }
+
+  throw new Error(
+    'Element id generator did not produce a fresh non-empty string id.'
+  );
+};
+
 export const isValidElementId = (value: unknown): value is string =>
   typeof value === 'string' && value.length > 0;
 

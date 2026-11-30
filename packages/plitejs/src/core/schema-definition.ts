@@ -279,6 +279,45 @@ const clonePropertyDescriptor = <TDescriptor extends object>(
   return cloneFrozenDeclaration(descriptor, owner);
 };
 
+const PROPERTY_VALUE_OPTION_KEYS = [
+  'default',
+  'generate',
+  'omitDefault',
+  'required',
+  'validate',
+  'validationVersion',
+] as const;
+
+const assertPropertyCommonOptions = (
+  options: PropertyValueOptions<unknown>,
+  owner: string
+) => {
+  assertOnlyKeys(options, PROPERTY_VALUE_OPTION_KEYS, owner);
+  assertPropertyValidation(options, owner);
+
+  const hasDefault = Object.hasOwn(options, 'default');
+  const hasGenerate = Object.hasOwn(options, 'generate');
+
+  if (options.omitDefault === true && !hasDefault) {
+    throw new Error(`${owner} omitDefault requires a default.`);
+  }
+  if (options.required === true && (hasDefault || options.omitDefault)) {
+    throw new Error(
+      `${owner} required cannot be combined with default or omitDefault.`
+    );
+  }
+  if (hasGenerate && (hasDefault || options.omitDefault || options.required)) {
+    throw new Error(
+      `${owner} generate cannot be combined with default, omitDefault, or required.`
+    );
+  }
+  if (hasGenerate && typeof options.generate !== 'function') {
+    throw new Error(`${owner} generate must be a function.`);
+  }
+
+  return { hasDefault, hasGenerate };
+};
+
 const defineValue = <
   TValue,
   TKind extends Exclude<PropertyValueKind, 'set'>,
@@ -287,39 +326,10 @@ const defineValue = <
   kind: TKind,
   options: PropertyValueOptions<TValue> & TOptions = {} as TOptions
 ): PropertyValueDescriptor<TValue, TKind, TOptions> => {
-  assertOnlyKeys(
+  const { hasDefault } = assertPropertyCommonOptions(
     options,
-    [
-      'default',
-      'generate',
-      'omitDefault',
-      'required',
-      'validate',
-      'validationVersion',
-    ],
     `property.${kind}`
   );
-  assertPropertyValidation(options, `property.${kind}`);
-
-  const hasDefault = Object.hasOwn(options, 'default');
-  const hasGenerate = Object.hasOwn(options, 'generate');
-
-  if (options.omitDefault === true && !hasDefault) {
-    throw new Error(`property.${kind} omitDefault requires a default.`);
-  }
-  if (options.required === true && (hasDefault || options.omitDefault)) {
-    throw new Error(
-      `property.${kind} required cannot be combined with default or omitDefault.`
-    );
-  }
-  if (hasGenerate && (hasDefault || options.omitDefault || options.required)) {
-    throw new Error(
-      `property.${kind} generate cannot be combined with default, omitDefault, or required.`
-    );
-  }
-  if (hasGenerate && typeof options.generate !== 'function') {
-    throw new Error(`property.${kind} generate must be a function.`);
-  }
 
   const defaultValue = hasDefault
     ? (cloneDescriptorValue(
@@ -365,38 +375,7 @@ const defineSet = <
     TOptions = {} as TOptions
 ): PropertySetDescriptor<TItemDescriptor, TOptions> => {
   assertPropertyDescriptorValidations(item, 'property.set');
-  assertOnlyKeys(
-    options,
-    [
-      'default',
-      'generate',
-      'omitDefault',
-      'required',
-      'validate',
-      'validationVersion',
-    ],
-    'property.set'
-  );
-  assertPropertyValidation(options, 'property.set');
-  const hasDefault = Object.hasOwn(options, 'default');
-  const hasGenerate = Object.hasOwn(options, 'generate');
-
-  if (options.omitDefault === true && !hasDefault) {
-    throw new Error('property.set omitDefault requires a default.');
-  }
-  if (options.required === true && (hasDefault || options.omitDefault)) {
-    throw new Error(
-      'property.set required cannot be combined with default or omitDefault.'
-    );
-  }
-  if (hasGenerate && (hasDefault || options.omitDefault || options.required)) {
-    throw new Error(
-      'property.set generate cannot be combined with default, omitDefault, or required.'
-    );
-  }
-  if (hasGenerate && typeof options.generate !== 'function') {
-    throw new Error('property.set generate must be a function.');
-  }
+  const { hasDefault } = assertPropertyCommonOptions(options, 'property.set');
 
   let defaultValue: ReadonlyArray<PropertyValueOf<TItemDescriptor>> | undefined;
 
@@ -452,19 +431,7 @@ const defineEnum = <
   values: TValues,
   options: PropertyValueOptions<TValues[number]> & TOptions = {} as TOptions
 ): PropertyEnumDescriptor<TValues, TOptions> => {
-  assertOnlyKeys(
-    options,
-    [
-      'default',
-      'generate',
-      'omitDefault',
-      'required',
-      'validate',
-      'validationVersion',
-    ],
-    'property.enum'
-  );
-  assertPropertyValidation(options, 'property.enum');
+  const { hasDefault } = assertPropertyCommonOptions(options, 'property.enum');
 
   if (!Array.isArray(values) || values.length === 0) {
     throw new Error('property.enum values cannot be empty.');
@@ -477,25 +444,6 @@ const defineEnum = <
   }
 
   const clonedValues = Object.freeze([...values]) as unknown as TValues;
-  const hasDefault = Object.hasOwn(options, 'default');
-  const hasGenerate = Object.hasOwn(options, 'generate');
-
-  if (options.omitDefault === true && !hasDefault) {
-    throw new Error('property.enum omitDefault requires a default.');
-  }
-  if (options.required === true && (hasDefault || options.omitDefault)) {
-    throw new Error(
-      'property.enum required cannot be combined with default or omitDefault.'
-    );
-  }
-  if (hasGenerate && (hasDefault || options.omitDefault || options.required)) {
-    throw new Error(
-      'property.enum generate cannot be combined with default, omitDefault, or required.'
-    );
-  }
-  if (hasGenerate && typeof options.generate !== 'function') {
-    throw new Error('property.enum generate must be a function.');
-  }
 
   const descriptor = {
     kind: 'enum' as const,
@@ -580,19 +528,6 @@ function defineJson<
 >(
   options: PropertyJsonOptions<TValue> = {}
 ): PropertyJsonDescriptor<TValue, TOptions> {
-  assertOnlyKeys(
-    options,
-    [
-      'default',
-      'generate',
-      'omitDefault',
-      'required',
-      'validate',
-      'validationVersion',
-    ],
-    'property.json'
-  );
-
   return defineValue<TValue, 'json', TOptions>('json', options);
 }
 
@@ -1244,9 +1179,23 @@ type TextBlockContent = SchemaContent<
   Readonly<{ default: 'text'; min: 1 }>
 >;
 
+type ForbiddenTextBlockOptionKeys = 'content' | 'inline' | 'structure' | 'void';
+
+type KeysOfUnion<T> = T extends unknown ? keyof T : never;
+
 function textBlock(): SchemaElement<{ content: TextBlockContent }>;
 function textBlock<const TOptions extends SchemaTextBlockOptions>(
-  options: TOptions
+  options: [
+    Extract<KeysOfUnion<TOptions>, ForbiddenTextBlockOptionKeys>,
+  ] extends [never]
+    ? TOptions
+    : SchemaTextBlockOptions &
+        Readonly<
+          Record<
+            Extract<KeysOfUnion<TOptions>, ForbiddenTextBlockOptionKeys>,
+            never
+          >
+        >
 ): SchemaElement<TOptions & { content: TextBlockContent }>;
 function textBlock(
   options: SchemaTextBlockOptions = {}
@@ -1351,114 +1300,107 @@ function propertyHandle(
   });
 }
 
-type SchemaContentApi = (<
-  const TAllowed extends SchemaContent['allowed'],
-  const TOptions extends SchemaContentOptions = {},
->(
-  allowed: TAllowed,
-  options?: TOptions
-) => SchemaContent<TAllowed, TOptions>) &
-  Readonly<{
-    all: <
-      const TInputs extends readonly [
-        SchemaContentInput,
-        ...SchemaContentInput[],
-      ],
-      const TOptions extends SchemaContentOptions = {},
-    >(
-      inputs: TInputs,
-      options?: TOptions
-    ) => SchemaContent<CombinedContentRule<'all', TInputs>, TOptions>;
-    any: <
-      const TInputs extends readonly [
-        SchemaContentInput,
-        ...SchemaContentInput[],
-      ],
-      const TOptions extends SchemaContentOptions = {},
-    >(
-      inputs: TInputs,
-      options?: TOptions
-    ) => SchemaContent<CombinedContentRule<'any', TInputs>, TOptions>;
-    group: <
-      const TGroup extends string,
-      const TOptions extends SchemaContentOptions = {},
-    >(
-      group: TGroup,
-      options?: TOptions
-    ) => SchemaContent<Readonly<{ group: TGroup; kind: 'group' }>, TOptions>;
-    prefix: <
-      const TRequired extends readonly [PrefixInput, ...PrefixInput[]],
-      const TRest extends SchemaContent,
-    >(
-      required: TRequired & CheckedPrefixInputs<TRequired>,
-      rest: TRest
-    ) => TRest & Readonly<{ prefix: readonly SchemaContentPrefixSlot[] }>;
-    element: <
-      const TSource extends string | Readonly<{ name: string }>,
-      const TOptions extends SchemaElementContentOptions = {},
-    >(
-      source: TSource,
-      options?: TOptions
-    ) => SchemaContent<
+type SchemaContentApi = Readonly<{
+  all: <
+    const TInputs extends readonly [
+      SchemaContentInput,
+      ...SchemaContentInput[],
+    ],
+    const TOptions extends SchemaContentOptions = {},
+  >(
+    inputs: TInputs,
+    options?: TOptions
+  ) => SchemaContent<CombinedContentRule<'all', TInputs>, TOptions>;
+  any: <
+    const TInputs extends readonly [
+      SchemaContentInput,
+      ...SchemaContentInput[],
+    ],
+    const TOptions extends SchemaContentOptions = {},
+  >(
+    inputs: TInputs,
+    options?: TOptions
+  ) => SchemaContent<CombinedContentRule<'any', TInputs>, TOptions>;
+  group: <
+    const TGroup extends string,
+    const TOptions extends SchemaContentOptions = {},
+  >(
+    group: TGroup,
+    options?: TOptions
+  ) => SchemaContent<Readonly<{ group: TGroup; kind: 'group' }>, TOptions>;
+  prefix: <
+    const TRequired extends readonly [PrefixInput, ...PrefixInput[]],
+    const TRest extends SchemaContent,
+  >(
+    required: TRequired & CheckedPrefixInputs<TRequired>,
+    rest: TRest
+  ) => TRest & Readonly<{ prefix: readonly SchemaContentPrefixSlot[] }>;
+  element: <
+    const TSource extends string | Readonly<{ name: string }>,
+    const TOptions extends SchemaElementContentOptions = {},
+  >(
+    source: TSource,
+    options?: TOptions
+  ) => SchemaContent<
+    Readonly<{
+      kind: 'type';
+      source: SchemaElementSourceName<TSource>;
+      type: SchemaElementSourceName<TSource>;
+    }>,
+    TOptions &
       Readonly<{
-        kind: 'type';
-        source: SchemaElementSourceName<TSource>;
-        type: SchemaElementSourceName<TSource>;
-      }>,
-      TOptions &
-        Readonly<{
-          default: Readonly<{ type: SchemaElementSourceName<TSource> }>;
-        }>
-    >;
-    elements: <
-      const TSources extends readonly [
-        string | Readonly<{ name: string }>,
-        ...Array<string | Readonly<{ name: string }>>,
-      ],
-      const TOptions extends SchemaElementContentOptions = {},
-    >(
-      sources: TSources,
-      options?: TOptions
-    ) => SchemaContent<
-      CombinedContentRule<'any', SchemaElementContentRules<TSources>>,
-      TOptions &
-        Readonly<{
-          default: Readonly<{
-            type: SchemaElementSourceName<TSources[0]>;
-          }>;
-        }>
-    >;
-    not: <
-      const TInput extends SchemaContentInput,
-      const TOptions extends SchemaContentOptions = {},
-    >(
-      input: TInput,
-      options?: TOptions
-    ) => SchemaContent<
-      Readonly<{ kind: 'not'; rule: ContentRuleOf<TInput> }>,
-      TOptions
-    >;
-    openBlocks: <const TOptions extends SchemaBlockContentOptions = {}>(
-      options?: TOptions
-    ) => SchemaContent<Readonly<{ kind: 'open-blocks' }>, TOptions>;
-    text: <const TOptions extends SchemaContentOptions = {}>(
-      options?: TOptions
-    ) => SchemaContent<Readonly<{ kind: 'text' }>, TOptions>;
-    type: <
-      const TType extends string,
-      const TOptions extends SchemaContentOptions = {},
-    >(
-      type: TType,
-      options?: TOptions
-    ) => SchemaContent<Readonly<{ kind: 'type'; type: TType }>, TOptions>;
-    types: <
-      const TTypes extends readonly string[],
-      const TOptions extends SchemaContentOptions = {},
-    >(
-      types: TTypes,
-      options?: TOptions
-    ) => SchemaContent<Readonly<{ kind: 'types'; types: TTypes }>, TOptions>;
-  }>;
+        default: Readonly<{ type: SchemaElementSourceName<TSource> }>;
+      }>
+  >;
+  elements: <
+    const TSources extends readonly [
+      string | Readonly<{ name: string }>,
+      ...Array<string | Readonly<{ name: string }>>,
+    ],
+    const TOptions extends SchemaElementContentOptions = {},
+  >(
+    sources: TSources,
+    options?: TOptions
+  ) => SchemaContent<
+    CombinedContentRule<'any', SchemaElementContentRules<TSources>>,
+    TOptions &
+      Readonly<{
+        default: Readonly<{
+          type: SchemaElementSourceName<TSources[0]>;
+        }>;
+      }>
+  >;
+  not: <
+    const TInput extends SchemaContentInput,
+    const TOptions extends SchemaContentOptions = {},
+  >(
+    input: TInput,
+    options?: TOptions
+  ) => SchemaContent<
+    Readonly<{ kind: 'not'; rule: ContentRuleOf<TInput> }>,
+    TOptions
+  >;
+  openBlocks: <const TOptions extends SchemaBlockContentOptions = {}>(
+    options?: TOptions
+  ) => SchemaContent<Readonly<{ kind: 'open-blocks' }>, TOptions>;
+  text: <const TOptions extends SchemaContentOptions = {}>(
+    options?: TOptions
+  ) => SchemaContent<Readonly<{ kind: 'text' }>, TOptions>;
+  type: <
+    const TType extends string,
+    const TOptions extends SchemaContentOptions = {},
+  >(
+    type: TType,
+    options?: TOptions
+  ) => SchemaContent<Readonly<{ kind: 'type'; type: TType }>, TOptions>;
+  types: <
+    const TTypes extends readonly string[],
+    const TOptions extends SchemaContentOptions = {},
+  >(
+    types: TTypes,
+    options?: TOptions
+  ) => SchemaContent<Readonly<{ kind: 'types'; types: TTypes }>, TOptions>;
+}>;
 
 type SchemaDefinitionApi = Readonly<{
   content: SchemaContentApi;
@@ -1509,7 +1451,7 @@ const schemaOverride = <
     'schema.override'
   ) as never;
 
-const schemaContent: SchemaContentApi = Object.assign(content, {
+const schemaContent: SchemaContentApi = {
   all: <
     const TInputs extends readonly [
       SchemaContentInput,
@@ -1660,7 +1602,7 @@ const schemaContent: SchemaContentApi = Object.assign(content, {
       }),
       options
     ),
-});
+};
 
 /** Placement, key, grammar, and root declaration builders. */
 export const schema: SchemaDefinitionApi = Object.freeze({

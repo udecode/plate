@@ -15,6 +15,8 @@ import {
   getNodeKeyMark,
   getOrCreateNodeKey,
   getOwnNodeKeyForLane,
+  hasActiveSpecNodeKeyOverlay,
+  hasOverlayNodeKey,
   type ProjectionLane,
   setNodeKey,
   wasNodeKeyMintedSince,
@@ -1065,9 +1067,15 @@ export const snapshotIndexOf = (
   if (known) return known;
   countCoreWork('snapshotIndexes');
   const used = lane === 'stored' ? null : new Set<NodeKey>();
+  const overlayActive = hasActiveSpecNodeKeyOverlay(editor);
+  let usesOverlayKeys = false;
   const index = versionOf(
     admitList(editor, children, (node) => {
       const candidate = getOrCreateNodeKey(node, editor, lane);
+
+      if (overlayActive && hasOverlayNodeKey(node, editor, lane)) {
+        usesOverlayKeys = true;
+      }
 
       if (!used) return candidate;
       if (!used.has(candidate)) {
@@ -1077,13 +1085,14 @@ export const snapshotIndexOf = (
 
       const fresh = allocateNodeKey(editor);
 
+      if (overlayActive) usesOverlayKeys = true;
       used.add(fresh);
       return fresh;
     }),
     editor
   );
 
-  register(editor, children, index, lane);
+  if (!usesOverlayKeys) register(editor, children, index, lane);
   return index;
 };
 

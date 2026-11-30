@@ -390,8 +390,8 @@ export type InternalEditorSchemaApi<V extends Value = Value> =
     ) => boolean;
     /**
      * `canPlaceAt` at a slot path of `root`'s current document, except that a
-     * parent without a compiled content program takes any fit. A missing
-     * parent refuses.
+     * non-void parent without a compiled content program enforces block-vs-inline
+     * non-mixing over the post-removal child list. A missing parent refuses.
      */
     canPlaceAtPath: (
       at: Path,
@@ -2212,23 +2212,52 @@ export const createEditorSchema = <V extends Value = Value>(
           ? ownDescriptor.value
           : undefined;
 
-      if (ownValue !== undefined) return ownValue;
       if (ElementApi.isElement(node)) {
+        if (ownValue !== undefined) return ownValue;
         const resolved = resolveElementProperty(node, key, options);
 
         return resolved ? getPropertyDefault(resolved) : undefined;
       }
       const schema = getDeclarativeSchema();
+      const parentType = options.parent ? getElementType(options.parent) : null;
+      const parentDisallowsContentMarks =
+        !!schema &&
+        !!parentType &&
+        schema.elements.byType.get(parentType)?.behavior.contentMarks === false;
+
+      if (parentDisallowsContentMarks) {
+        const targetContext = toCompiledTargetContext(parentType, options);
+        const resolved = resolveCompiledSchemaProperty(
+          schema,
+          'text',
+          key,
+          targetContext
+        );
+
+        if (resolved) {
+          if (resolved.role === 'content') return undefined;
+
+          return ownValue !== undefined
+            ? ownValue
+            : getPropertyDefault(resolved);
+        }
+        if (
+          getCompiledPropertyCandidates(schema, 'text', key).some(
+            (candidate) => candidate.role === 'content'
+          )
+        ) {
+          return undefined;
+        }
+      }
+
+      if (ownValue !== undefined) return ownValue;
       const resolved = schema
         ? options.parent
           ? resolveCompiledSchemaProperty(
               schema,
               'text',
               key,
-              toCompiledTargetContext(
-                getElementType(options.parent) ?? '',
-                options
-              )
+              toCompiledTargetContext(parentType ?? '', options)
             )
           : (getCompiledPropertyCandidates(schema, 'text', key).find(
               (candidate) => candidate.target === null
@@ -2548,7 +2577,33 @@ export const createEditorSchema = <V extends Value = Value>(
 
     const [parent] = ancestors;
 
-    if (parent && !getCompiledElement(parent)?.content) return true;
+    if (parent && !getCompiledElement(parent)?.content) {
+      if (getElementBehavior(parent).void) return false;
+
+      const removedIndexes = new Set(removing);
+      let expectedKind: 'block' | 'inline' | null = null;
+      const acceptsChild = (child: Descendant) => {
+        const kind =
+          ElementApi.isElement(child) && !getElementBehavior(child).inline
+            ? 'block'
+            : 'inline';
+
+        if (expectedKind === null) {
+          expectedKind = kind;
+
+          return true;
+        }
+
+        return expectedKind === kind;
+      };
+
+      for (let position = 0; position < parent.children.length; position += 1) {
+        if (removedIndexes.has(position)) continue;
+        if (!acceptsChild(parent.children[position])) return false;
+      }
+
+      return fit.every(acceptsChild);
+    }
 
     return canPlaceIn(
       ancestors,
@@ -3195,9 +3250,13 @@ export const createEditorSchema = <V extends Value = Value>(
   const generateReservedElementId = () => {
     const compiled = getDeclarativeSchema();
 
-    return compiled?.reservedElementId
-      ? String(generatePropertyValue(compiled.reservedElementId, 'element'))
-      : undefined;
+    if (!compiled?.reservedElementId) return undefined;
+    const generated = generatePropertyValue(
+      compiled.reservedElementId,
+      'element'
+    );
+
+    return typeof generated === 'string' ? generated : undefined;
   };
   const sliceFitter = createCompiledSliceFitterDelegate<V>(() => ({
     canContain,
