@@ -387,6 +387,11 @@ export type SyncGetDocumentOptions =
   | Readonly<{ grant: SyncGrant; raw?: false; version?: number }>
   | Readonly<{ grant?: undefined; raw: true; version?: number }>;
 
+/** Conditional head guard for `server.run` and `server.update`. */
+export type SyncServerTurnOptions = Readonly<{
+  ifHead?: Readonly<{ epoch: string; version: number }>;
+}>;
+
 /** Authoritative sync server returned by `createSyncServer`. */
 export type SyncServer<TEditor extends AnyEditor = Editor> = Readonly<{
   /**
@@ -411,7 +416,8 @@ export type SyncServer<TEditor extends AnyEditor = Editor> = Readonly<{
   run: <T>(
     name: string,
     grant: SyncGrant,
-    fn: (view: SyncServerEditorView<TEditor>) => T
+    fn: (view: SyncServerEditorView<TEditor>) => T,
+    options?: SyncServerTurnOptions
   ) => Promise<SyncServerRunResult<T>>;
   /**
    * Publishes or clears (`presence: null`) an ephemeral non-socket presence lease
@@ -429,7 +435,8 @@ export type SyncServer<TEditor extends AnyEditor = Editor> = Readonly<{
     fn: (
       tx: SyncServerUpdateTransaction<TEditor>,
       view: SyncServerEditorView<TEditor>
-    ) => void
+    ) => void,
+    options?: SyncServerTurnOptions
   ) => Promise<SyncReceipt | null>;
   updateGrant: (
     name: string,
@@ -1804,6 +1811,19 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         version: prior.version,
         writer,
       });
+    }
+
+    if (
+      submit.exactHead === true &&
+      ((submit.expectedEpoch !== undefined &&
+        submit.expectedEpoch !== room.epoch) ||
+        base !== room.head)
+    ) {
+      return {
+        countAbuse: false,
+        kind: 'receipt',
+        receipt: refusal(submit, 'room-head', room.head),
+      };
     }
 
     if (base > room.head) return refuse('ahead');
@@ -3627,166 +3647,220 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
    * without touching storage; committing turns admit their change through the
    * same grant, schema, and broadcast pipeline as a connected peer.
    */
+  const readTurnIfHead = (options?: SyncServerTurnOptions) => {
+    const ifHead = options?.ifHead;
+
+    if (ifHead === undefined) return null;
+    if (
+      typeof ifHead !== 'object' ||
+      ifHead === null ||
+      typeof ifHead.epoch !== 'string' ||
+      ifHead.epoch.length === 0 ||
+      typeof ifHead.version !== 'number' ||
+      !Number.isSafeInteger(ifHead.version) ||
+      ifHead.version < 0
+    ) {
+      throw new TypeError(
+        'Sync server ifHead must have a non-empty string epoch and non-negative integer version.'
+      );
+    }
+
+    return ifHead;
+  };
+
   const run = <T>(
     name: string,
     grant: SyncGrant,
-    fn: (view: SyncServerEditorView<TEditor>) => T
-  ): Promise<SyncServerRunResult<T>> =>
-    writeTurn(name, async (room, slot): Promise<SyncServerRunResult<T>> => {
-      const checkedGrant = readSyncGrant(grant, Date.now());
-      const failRun = (receipt: SyncReceipt): SyncServerRunResult<T> => {
-        if (receipt.status === 'refused') {
-          emitRefused({
-            ...(checkedGrant ? { actor: checkedGrant.actor } : {}),
-            ...('code' in receipt && receipt.code !== undefined
-              ? { code: receipt.code }
-              : {}),
-            ...('epoch' in receipt ? { epoch: receipt.epoch } : {}),
-            kind: 'run',
-            reason: receipt.reason,
-            room: name,
-            seq: receipt.seq,
-            writer: receipt.writer,
-          });
-        }
+    fn: (view: SyncServerEditorView<TEditor>) => T,
+    options?: SyncServerTurnOptions
+  ): Promise<SyncServerRunResult<T>> => {
+    const ifHead = readTurnIfHead(options);
 
-        return { ok: false, receipt };
-      };
-
-      if (!checkedGrant) {
-        return failRun(
-          refusal({ seq: 0, writer: SERVER_WRITER }, 'grant', room.head)
-        );
-      }
-
-      const writer = `server:${checkedGrant.actor}`;
-      const nextSeq = async () =>
-        (await storage.lastSeq(room.name, writer)) + 1;
-
-      if (!room.serving) {
-        return failRun(
-          refusal({ seq: await nextSeq(), writer }, 'schema', room.head)
-        );
-      }
-
-      if (projectRead && checkedGrant.access === 'read') {
-        return failRun(
-          refusal({ seq: await nextSeq(), writer }, 'grant', room.head)
-        );
-      }
-
-      const editor = room.editor as TEditor;
-      const hasAuthored = readAuthoredView(editor) !== undefined;
-
-      if (checkedGrant.access === 'suggest' && !hasAuthored) {
-        return failRun(
-          refusal({ seq: await nextSeq(), writer }, 'grant', room.head)
-        );
-      }
-
-      const view = createAuthoredEditorView(editor, {
-        authorId: checkedGrant.actor,
-        ...(hasAuthored
-          ? {
-              authored: {
-                intent: checkedGrant.access === 'suggest' ? 'propose' : 'edit',
-              },
-              ...(checkedGrant.access === 'suggest' && !checkedGrant.decide
-                ? { writePolicy: 'propose-only' as const }
+    return writeTurn(
+      name,
+      async (room, slot): Promise<SyncServerRunResult<T>> => {
+        const checkedGrant = readSyncGrant(grant, Date.now());
+        const failRun = (receipt: SyncReceipt): SyncServerRunResult<T> => {
+          if (receipt.status === 'refused') {
+            emitRefused({
+              ...(checkedGrant ? { actor: checkedGrant.actor } : {}),
+              ...('code' in receipt && receipt.code !== undefined
+                ? { code: receipt.code }
                 : {}),
-            }
-          : {}),
-      }) as SyncServerEditorView<TEditor>;
-      let changes: DocumentChange | undefined;
-      const stop = editor.subscribeCommit((commit) => {
-        if (commit.changes.empty) return;
-        changes = changes ? changes.compose(commit.changes) : commit.changes;
-      });
-      const stopScope = registerSyncWriterScope(editor, (actor) =>
-        actor === checkedGrant.actor ? writer : null
-      );
-      const stopMint = registerSyncActorElementMint(editor, (actor) =>
-        actor === checkedGrant.actor ? actorMintOf(room, actor) : null
-      );
+              ...('epoch' in receipt ? { epoch: receipt.epoch } : {}),
+              kind: 'run',
+              reason: receipt.reason,
+              room: name,
+              seq: receipt.seq,
+              writer: receipt.writer,
+            });
+          }
 
-      let value: T;
-
-      try {
-        value = fn(view);
-      } catch (error) {
-        renewEditor(room);
-        throw error;
-      } finally {
-        stopMint();
-        stopScope();
-        stop();
-      }
-
-      if (!changes || changes.empty) {
-        return {
-          epoch: room.epoch,
-          ok: true,
-          receipt: null,
-          value,
-          version: room.head,
+          return { ok: false, receipt };
         };
-      }
 
-      rollbackRoomEditor(room, changes);
-
-      if (checkedGrant.access === 'read') {
-        return failRun(
-          refusal({ seq: await nextSeq(), writer }, 'grant', room.head)
-        );
-      }
-
-      const submit = {
-        base: room.head,
-        change: changes.toJSON(),
-        seq: await nextSeq(),
-        writer,
-      };
-      const outcome = await settleIn(
-        room,
-        { epoch: room.epoch, grant: checkedGrant, schema: room.schema },
-        { ...submit, digest: await digestOf(submit), type: 'submit' },
-        'server',
-        () => !isGrantExpired(checkedGrant, Date.now())
-      );
-
-      if (outcome.kind === 'conflict') {
-        slot.room = null;
-        if (outcome.actual && outcome.actual.epoch !== room.epoch) {
-          return failRun({
-            epoch: outcome.actual.epoch,
-            reason: 'epoch',
-            seq: submit.seq,
-            status: 'refused',
-            type: 'receipt',
-            version: outcome.actual.head,
-            writer,
-          });
+        if (!checkedGrant) {
+          return failRun(
+            refusal({ seq: 0, writer: SERVER_WRITER }, 'grant', room.head)
+          );
         }
 
-        return failRun(
-          refusal(
-            { seq: submit.seq, writer },
-            'lost',
-            outcome.actual?.head ?? room.head
-          )
+        const writer = `server:${checkedGrant.actor}`;
+        const nextSeq = async () =>
+          (await storage.lastSeq(room.name, writer)) + 1;
+
+        if (!room.serving) {
+          return failRun(
+            refusal({ seq: await nextSeq(), writer }, 'schema', room.head)
+          );
+        }
+
+        if (projectRead && checkedGrant.access === 'read') {
+          return failRun(
+            refusal({ seq: await nextSeq(), writer }, 'grant', room.head)
+          );
+        }
+
+        const editor = room.editor as TEditor;
+        const hasAuthored = readAuthoredView(editor) !== undefined;
+
+        if (checkedGrant.access === 'suggest' && !hasAuthored) {
+          return failRun(
+            refusal({ seq: await nextSeq(), writer }, 'grant', room.head)
+          );
+        }
+
+        if (ifHead) {
+          if (room.epoch !== ifHead.epoch) {
+            return failRun({
+              epoch: room.epoch,
+              reason: 'epoch',
+              seq: await nextSeq(),
+              status: 'refused',
+              type: 'receipt',
+              version: room.head,
+              writer,
+            });
+          }
+          if (room.head !== ifHead.version) {
+            return failRun(
+              refusal({ seq: await nextSeq(), writer }, 'room-head', room.head)
+            );
+          }
+        }
+
+        const view = createAuthoredEditorView(editor, {
+          authorId: checkedGrant.actor,
+          ...(hasAuthored
+            ? {
+                authored: {
+                  intent:
+                    checkedGrant.access === 'suggest' ? 'propose' : 'edit',
+                },
+                ...(checkedGrant.access === 'suggest' && !checkedGrant.decide
+                  ? { writePolicy: 'propose-only' as const }
+                  : {}),
+              }
+            : {}),
+        }) as SyncServerEditorView<TEditor>;
+        let changes: DocumentChange | undefined;
+        const stop = editor.subscribeCommit((commit) => {
+          if (commit.changes.empty) return;
+          changes = changes ? changes.compose(commit.changes) : commit.changes;
+        });
+        const stopScope = registerSyncWriterScope(editor, (actor) =>
+          actor === checkedGrant.actor ? writer : null
         );
-      }
-
-      const { receipt } = outcome;
-
-      if (!receipt || receipt.status === 'refused') {
-        return failRun(
-          receipt ?? refusal({ seq: submit.seq, writer }, 'grant', room.head)
+        const stopMint = registerSyncActorElementMint(editor, (actor) =>
+          actor === checkedGrant.actor ? actorMintOf(room, actor) : null
         );
-      }
 
-      return { epoch: room.epoch, ok: true, receipt, value };
-    });
+        let value: T;
+
+        try {
+          value = fn(view);
+        } catch (error) {
+          renewEditor(room);
+          throw error;
+        } finally {
+          stopMint();
+          stopScope();
+          stop();
+        }
+
+        if (!changes || changes.empty) {
+          return {
+            epoch: room.epoch,
+            ok: true,
+            receipt: null,
+            value,
+            version: room.head,
+          };
+        }
+
+        rollbackRoomEditor(room, changes);
+
+        if (checkedGrant.access === 'read') {
+          return failRun(
+            refusal({ seq: await nextSeq(), writer }, 'grant', room.head)
+          );
+        }
+
+        const submit = {
+          base: room.head,
+          change: changes.toJSON(),
+          ...(ifHead
+            ? { exactHead: true as const, expectedEpoch: ifHead.epoch }
+            : {}),
+          seq: await nextSeq(),
+          writer,
+        };
+        const outcome = await settleIn(
+          room,
+          { epoch: room.epoch, grant: checkedGrant, schema: room.schema },
+          { ...submit, digest: await digestOf(submit), type: 'submit' },
+          'server',
+          () => !isGrantExpired(checkedGrant, Date.now())
+        );
+
+        if (outcome.kind === 'conflict') {
+          slot.room = null;
+          if (
+            outcome.actual &&
+            outcome.actual.epoch !== (ifHead?.epoch ?? room.epoch)
+          ) {
+            return failRun({
+              epoch: outcome.actual.epoch,
+              reason: 'epoch',
+              seq: submit.seq,
+              status: 'refused',
+              type: 'receipt',
+              version: outcome.actual.head,
+              writer,
+            });
+          }
+
+          return failRun(
+            refusal(
+              { seq: submit.seq, writer },
+              ifHead ? 'room-head' : 'lost',
+              outcome.actual?.head ?? room.head
+            )
+          );
+        }
+
+        const { receipt } = outcome;
+
+        if (!receipt || receipt.status === 'refused') {
+          return failRun(
+            receipt ?? refusal({ seq: submit.seq, writer }, 'grant', room.head)
+          );
+        }
+
+        return { epoch: room.epoch, ok: true, receipt, value };
+      }
+    );
+  };
 
   /**
    * Runs `fn` on the room editor at the head, then admits its change as a
@@ -3798,13 +3872,19 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     fn: (
       tx: SyncServerUpdateTransaction<TEditor>,
       view: SyncServerEditorView<TEditor>
-    ) => void
+    ) => void,
+    options?: SyncServerTurnOptions
   ): Promise<SyncReceipt | null> =>
-    run(name, grant, (view) => {
-      (view as AnyEditor).update((tx) => {
-        fn(tx as SyncServerUpdateTransaction<TEditor>, view);
-      });
-    }).then((outcome) => outcome.receipt);
+    run(
+      name,
+      grant,
+      (view) => {
+        (view as AnyEditor).update((tx) => {
+          fn(tx as SyncServerUpdateTransaction<TEditor>, view);
+        });
+      },
+      options
+    ).then((outcome) => outcome.receipt);
 
   /**
    * Atomically resets a room's stored epoch and history to the current

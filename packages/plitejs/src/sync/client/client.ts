@@ -3,7 +3,9 @@ import {
   getAuthoredSyncCapability,
   getAuthoredUpdateView,
   readAuthoredView,
+  readEditorSyncPolicy,
   type SyncAccess,
+  withAuthoredUpdateView,
 } from '../../core/authored-runtime';
 import {
   bindV4DocumentChange,
@@ -17,7 +19,10 @@ import { jsonEqual } from '../../core/change/json';
 import type { JsonEditorValue } from '../../core/change/tokens';
 import { gridSchemaSpecOf, stepsTouchGrid } from '../../core/change/v4/grid';
 import { getEditorLifetime } from '../../core/editor-lifetime';
-import { getEditorRuntimeOwner } from '../../core/editor-runtime';
+import {
+  getEditorRuntime,
+  getEditorRuntimeOwner,
+} from '../../core/editor-runtime';
 import { notifyObservers } from '../../core/lifecycle-error';
 import { suspendMovePlacement } from '../../core/moved-anchors';
 import { getCompiledEditorSchema } from '../../core/plugin-registry';
@@ -49,13 +54,19 @@ import {
   bindSharedRoom,
   registerSyncActorElementMint,
   registerSyncWriterScope,
+  type SharedRoomCommitState,
+  type SharedRoomConditionalCommitResult,
+  type SharedRoomHead,
 } from '../../core/shared-room';
 import { withoutUpdateTagContext } from '../../core/update-context';
 import {
   REMOTE_SNAPSHOT_UPDATE,
   REMOTE_UPDATE,
 } from '../../core/update-policy';
-import { getViewAuthor } from '../../editor-runtime-view';
+import {
+  createAuthoredEditorView,
+  getViewAuthor,
+} from '../../editor-runtime-view';
 import type { AnyEditor, EditorCommit } from '../../interfaces/editor';
 import { randomUuid } from '../../internal/random-uuid';
 import {
@@ -193,6 +204,13 @@ export type SyncClientDecisions = Readonly<{
 }>;
 
 export type SyncClient = Readonly<{
+  commitConditional: (
+    input: Readonly<{
+      change: DocumentChange;
+      expectedHead: SharedRoomHead;
+      view: AnyEditor;
+    }>
+  ) => Promise<SharedRoomConditionalCommitResult>;
   decide: (
     seq: number,
     action: SyncKeptAction,
@@ -205,6 +223,8 @@ export type SyncClient = Readonly<{
   ) => Promise<SyncKeptResult>;
   destroy: () => void;
   keptItems: () => readonly SyncKeptItem[];
+  readCommitState: () => SharedRoomCommitState;
+  readHead: () => SharedRoomHead | null;
   remoteCursor: (peer: string) => SyncRemoteCursor | null;
   remoteCursorIds: () => readonly string[];
   remoteCursors: () => readonly SyncRemoteCursor[];
@@ -1235,7 +1255,17 @@ const startClient = (
       return { status: 'discarded' };
     }
     if (kept.decision) return refused('decision');
-    if (proposing(view)) return refused('suggesting');
+    if (action === 'suggest') {
+      if (readAuthoredView(editor) === undefined) return refused('suggesting');
+      if (
+        writer.state().access === 'read' ||
+        readEditorSyncPolicy(view)?.access === 'read'
+      ) {
+        return refused('blocked');
+      }
+    } else if (proposing(view)) {
+      return refused('suggesting');
+    }
 
     const rebased = rebasedKept(
       writer.outbox(),
@@ -1258,6 +1288,10 @@ const startClient = (
       freshChange === rebased.change
         ? rebased.draft
         : freshChange.apply(rebased.view);
+    const landingView =
+      action === 'suggest' && !proposing(view)
+        ? createAuthoredEditorView(view, { authored: { intent: 'propose' } })
+        : view;
 
     const { landedSeq, refusal, thrown, verdict } = landNow(
       {
@@ -1265,15 +1299,16 @@ const startClient = (
         draft: freshDraft,
         head: rebased.view,
         kept,
+        mode: action === 'suggest' ? 'suggest' : 'apply',
         seq,
       },
-      view
+      landingView
     );
 
     if (landedSeq !== undefined) {
       return {
         seq: landedSeq,
-        status: 'applied',
+        status: action === 'suggest' ? 'suggested' : 'applied',
         ...(thrown ? { threw: true } : {}),
       };
     }
@@ -1379,7 +1414,17 @@ const startClient = (
     }
 
     if (kept.decision) return refused('decision');
-    if (proposing(view)) return refused('suggesting');
+    if (action === 'suggest') {
+      if (readAuthoredView(editor) === undefined) return refused('suggesting');
+      if (
+        writer.state().access === 'read' ||
+        readEditorSyncPolicy(view)?.access === 'read'
+      ) {
+        return refused('blocked');
+      }
+    } else if (proposing(view)) {
+      return refused('suggesting');
+    }
 
     const rebased = rebasedKept(
       targetWriter.outbox(),
@@ -1426,6 +1471,10 @@ const startClient = (
       freshChange === targetChange
         ? targetDraft
         : freshChange.apply(targetHead);
+    const landingView =
+      action === 'suggest' && !proposing(view)
+        ? createAuthoredEditorView(view, { authored: { intent: 'propose' } })
+        : view;
 
     const { landedRevision, landedSeq, refusal, thrown, verdict } = landNow(
       {
@@ -1433,10 +1482,11 @@ const startClient = (
         draft: freshDraft,
         head: targetHead,
         kept,
+        mode: action === 'suggest' ? 'suggest' : 'apply',
         seq,
         sourceWriter: targetId,
       },
-      view
+      landingView
     );
 
     if (landedSeq !== undefined) {
@@ -1449,7 +1499,7 @@ const startClient = (
 
       return {
         seq: landedSeq,
-        status: 'applied',
+        status: action === 'suggest' ? 'suggested' : 'applied',
         ...(thrown ? { threw: true } : {}),
       };
     }
@@ -1506,6 +1556,47 @@ const startClient = (
   }
 
   return {
+    commitConditional: ({ change, expectedHead, view }) => {
+      if (destroyed) {
+        return Promise.resolve({ kind: 'blocked', reason: 'room-unavailable' });
+      }
+      if (!viewOf(view)) {
+        return Promise.resolve({ kind: 'blocked', reason: 'write-policy' });
+      }
+
+      return writer.submitConditional({
+        change,
+        expectedHead,
+        onApply: (logged) => {
+          const owner = getEditorRuntimeOwner(editor);
+          const run = () => {
+            withoutUpdateTagContext(editor, () =>
+              withAuthoredUpdateView(editor, view, () =>
+                gate.suppressCapture(() =>
+                  getEditorRuntime(editor).update(
+                    () => {
+                      applyDocumentChange(owner, logged);
+                    },
+                    {
+                      skipCorrections: true,
+                      tags: [
+                        'history-isolate',
+                        'skip-dom-selection',
+                        'skip-selection-focus',
+                        'skip-scroll-into-view',
+                      ],
+                    }
+                  )
+                )
+              )
+            );
+          };
+
+          if (runOwn) runOwn(run);
+          else run();
+        },
+      });
+    },
     decide: (seq, action, view) => {
       const decided = deciding.then(() => {
         try {
@@ -1540,6 +1631,9 @@ const startClient = (
       if (!landing) teardown();
     },
     keptItems: collectKeptItems,
+    readCommitState: () =>
+      destroyed ? { kind: 'unavailable' } : writer.readCommitState(),
+    readHead: () => (destroyed ? null : writer.readHead()),
     remoteCursor: presence.remoteCursor,
     remoteCursorIds: presence.remoteCursorIds,
     remoteCursors: presence.remoteCursors,

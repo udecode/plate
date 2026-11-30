@@ -151,6 +151,8 @@ export type SyncSubmit = Readonly<{
   base: number;
   change: DocumentChangeJson;
   digest: string;
+  exactHead?: true;
+  expectedEpoch?: string;
   seq: number;
   type: 'submit';
   writer: string;
@@ -179,6 +181,7 @@ export type SyncSubmitRefusal =
   | 'policy'
   | 'record'
   | 'reused'
+  | 'room-head'
   | 'root-lifecycle'
   | 'schema'
   | 'size'
@@ -265,20 +268,27 @@ export const documentDigestOf = (value: JsonEditorValue) =>
 export const digestOf = ({
   actor,
   change,
+  exactHead,
+  expectedEpoch,
   seq,
   writer,
 }: Readonly<{
   actor?: string;
   change: DocumentChangeJson;
+  exactHead?: true;
+  expectedEpoch?: string;
   seq: number;
   writer: string;
 }>) =>
   sha256(
-    JSON.stringify(
-      actor === undefined
-        ? { writer, seq, change }
-        : { writer, seq, actor, change }
-    )
+    JSON.stringify({
+      writer,
+      seq,
+      ...(actor === undefined ? {} : { actor }),
+      change,
+      ...(exactHead === true ? { exactHead: true } : {}),
+      ...(expectedEpoch === undefined ? {} : { expectedEpoch }),
+    })
   );
 
 export const schemaFingerprintOf = async (editor: AnyEditor) =>

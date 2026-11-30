@@ -16,8 +16,10 @@ import {
 } from '../../core/change/v4/grid';
 import { getCompiledEditorSchemaFromApi } from '../../core/editor-schema';
 import { schemaSetValuedResolver } from '../../core/schema-compiler';
+import { readSharedRoomHead } from '../../core/shared-room';
 import { storedElementIdOf } from '../../core/stored-element-id';
 import { snapshotEditorJsonValue } from '../../core/value-codec';
+import { isEditor } from '../../editor/is-editor';
 import { readNamedRootChildren } from '../../internal/root-location';
 import { createComparisonIndex } from './comparison-index';
 import {
@@ -331,6 +333,10 @@ export async function merge<V extends Value>(
   }>
 ): Promise<MergeResult<V>> {
   const { signal } = input;
+  const roomHead =
+    input.editor && isEditor(input.editor)
+      ? (readSharedRoomHead(input.editor) ?? undefined)
+      : undefined;
   const schema: EditorStateSchemaApi<V> = input.schema;
   const budget = createMergeBudget(
     input.workLimit ?? DEFAULT_MERGE_WORK_LIMIT,
@@ -1654,6 +1660,7 @@ export async function merge<V extends Value>(
       after: finalDoc,
       before: beforeSnapshot,
       change,
+      ...(roomHead ? { roomHead } : {}),
     });
 
     return Object.freeze({ diff, kind: 'ready' as const });

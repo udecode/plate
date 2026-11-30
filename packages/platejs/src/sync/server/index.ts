@@ -47,6 +47,7 @@ export {
   type SyncServerPresenceInput,
   type SyncServerPresenceOptions,
   type SyncServerRunResult,
+  type SyncServerTurnOptions,
   type SyncSettledEvent,
   type SyncSettleResult,
   type SyncStorage,

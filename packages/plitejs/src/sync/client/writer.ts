@@ -14,6 +14,11 @@ import type { DocumentSetPropertyResolver } from '../../core/change/root-change'
 import type { JsonEditorValue } from '../../core/change/tokens';
 import type { GridSchemaSpec } from '../../core/change/v4/grid';
 import type { CompiledEditorSchema } from '../../core/schema-compiler';
+import type {
+  SharedRoomCommitState,
+  SharedRoomConditionalCommitResult,
+  SharedRoomHead,
+} from '../../core/shared-room';
 import {
   digestOf,
   dispositionOf,
@@ -582,6 +587,23 @@ export const createWriter = ({
   let destroyed = false;
   let drifted = false;
   let handedOnConnection = false;
+  type PendingConditional = Readonly<{
+    change: DocumentChange;
+    epoch: string;
+    expectedVersion: number;
+    onApply: (logged: DocumentChange, afterDoc: JsonEditorValue) => void;
+    resolve: (result: SharedRoomConditionalCommitResult) => void;
+    seq: number;
+    writer: string;
+  }>;
+  let pendingConditional: PendingConditional | null = null;
+  const settleConditional = (result: SharedRoomConditionalCommitResult) => {
+    const active = pendingConditional;
+
+    if (!active) return;
+    pendingConditional = null;
+    active.resolve(result);
+  };
   const savedLive = new Set<number>();
   const openedSentSeqs = new Set<number>(
     opened.batches.flatMap((batch) =>
@@ -725,6 +747,7 @@ export const createWriter = ({
   };
 
   const stop = (reason: SyncStop) => {
+    settleConditional({ kind: 'blocked', reason: 'room-unavailable' });
     stopped = reason;
     joined = false;
     handedOnConnection = false;
@@ -1366,6 +1389,36 @@ export const createWriter = ({
 
       const beforeDoc = record.confirmed.document;
       const change = DocumentChange.fromJSON(entry.change);
+
+      if (pendingConditional) {
+        if (
+          entry.writer === pendingConditional.writer &&
+          entry.seq === pendingConditional.seq &&
+          record.head.epoch === pendingConditional.epoch
+        ) {
+          const active = pendingConditional;
+
+          pendingConditional = null;
+          if (record.batches.some((batch) => batch.state !== 'kept')) {
+            cross(change, entry.version);
+          } else {
+            const afterDoc = change.apply(beforeDoc);
+
+            save({
+              confirmed: { document: afterDoc, version: entry.version },
+              ...forgetRebuilds(),
+            });
+            active.onApply(change, afterDoc);
+          }
+          onConfirmedEntry?.(entry, beforeDoc, record.confirmed.document);
+          active.resolve({ kind: 'applied' });
+          continue;
+        }
+        if (entry.version > pendingConditional.expectedVersion) {
+          settleConditional({ kind: 'stale', reason: 'room-head' });
+        }
+      }
+
       // Settle a matching front in-flight batch, or a `'saved'` batch whose
       // exact change matches the echoed entry (e.g. after quota fallback).
       // A `'saved'` batch with a different change sharing `seq` must cross and
@@ -1389,6 +1442,9 @@ export const createWriter = ({
   };
 
   const installSnapshot = (document: JsonEditorValue, version: number) => {
+    if (pendingConditional && version !== pendingConditional.expectedVersion) {
+      settleConditional({ kind: 'stale', reason: 'room-head' });
+    }
     if (
       sameDocument(document, record.confirmed.document) ||
       sameDocument(asOpened(document), record.confirmed.document)
@@ -1524,7 +1580,71 @@ export const createWriter = ({
     });
   };
 
-  const answer = (receipt: SyncReceipt) => {
+  const answer = (receipt: SyncReceipt): boolean => {
+    if (
+      pendingConditional &&
+      receipt.writer === pendingConditional.writer &&
+      receipt.seq === pendingConditional.seq
+    ) {
+      const active = pendingConditional;
+
+      pendingConditional = null;
+      if (receipt.status === 'refused') {
+        if (receipt.reason === 'room-head' || receipt.reason === 'epoch') {
+          active.resolve({ kind: 'stale', reason: 'room-head' });
+        } else if (receipt.reason === 'grant' || receipt.reason === 'policy') {
+          active.resolve({ kind: 'blocked', reason: 'write-policy' });
+        } else if (receipt.reason === 'hello' || receipt.reason === 'schema') {
+          active.resolve({ kind: 'blocked', reason: 'room-unavailable' });
+        } else {
+          active.resolve({ kind: 'blocked', reason: 'rewritten' });
+        }
+
+        return true;
+      }
+
+      const { version } = record.confirmed;
+
+      if (
+        receipt.status === 'satisfied' ||
+        (version !== null && receipt.version <= version)
+      ) {
+        active.resolve({ kind: 'applied' });
+
+        return true;
+      }
+
+      const beforeDoc = record.confirmed.document;
+      const logged = receipt.published
+        ? DocumentChange.fromJSON(receipt.published)
+        : active.change;
+
+      if (record.batches.some((batch) => batch.state !== 'kept')) {
+        cross(logged, receipt.version);
+      } else {
+        const afterDoc = logged.apply(beforeDoc);
+
+        save({
+          confirmed: { document: afterDoc, version: receipt.version },
+          ...forgetRebuilds(),
+        });
+        active.onApply(logged, afterDoc);
+      }
+      onConfirmedEntry?.(
+        {
+          change: logged.toJSON(),
+          seq: receipt.seq,
+          version: receipt.version,
+          writer: receipt.writer,
+        },
+        beforeDoc,
+        record.confirmed.document
+      );
+      active.resolve({ kind: 'applied' });
+
+      return true;
+    }
+
     const batch = inFlight();
     const batchWire = batch ? wireOf(batch) : null;
     const { version } = record.confirmed;
@@ -1536,7 +1656,7 @@ export const createWriter = ({
       receipt.writer !== batchWire.writer ||
       receipt.seq !== batchWire.seq
     ) {
-      return;
+      return false;
     }
 
     if (receipt.status === 'refused') {
@@ -1578,6 +1698,8 @@ export const createWriter = ({
         receipt.version
       );
     }
+
+    return false;
   };
 
   const verdictOf = (
@@ -1597,6 +1719,7 @@ export const createWriter = ({
 
     return destroyed ||
       stopped ||
+      pendingConditional !== null ||
       access === 'read' ||
       !link ||
       !joined ||
@@ -1759,6 +1882,7 @@ export const createWriter = ({
     try {
       switch (event.type) {
         case 'closed': {
+          settleConditional({ kind: 'blocked', reason: 'room-unavailable' });
           connectionEpoch += 1;
           heldEvents.length = 0;
           joined = false;
@@ -1805,9 +1929,10 @@ export const createWriter = ({
         case 'receipt': {
           const prevVersion = record.confirmed.version;
           const prevDoc = record.confirmed.document;
+          const handledConditional = answer(event);
 
-          answer(event);
           if (
+            !handledConditional &&
             event.status !== 'refused' &&
             event.status !== 'satisfied' &&
             record.confirmed.version !== null &&
@@ -1833,6 +1958,7 @@ export const createWriter = ({
           break;
         }
         case 'refused': {
+          settleConditional({ kind: 'blocked', reason: 'room-unavailable' });
           connectionEpoch += 1;
           heldEvents.length = 0;
           if (event.reason === 'epoch' && seedSource === 'ssr') {
@@ -2135,6 +2261,7 @@ export const createWriter = ({
       const sent = inFlight();
 
       try {
+        settleConditional({ kind: 'blocked', reason: 'room-unavailable' });
         if (sent && sent.frame !== handedFrame) {
           if (sent.state === 'sent') putBack(sent);
           else keep(sent, { kind: 'conflict' });
@@ -2259,10 +2386,40 @@ export const createWriter = ({
         },
       };
     },
+    readCommitState: (): SharedRoomCommitState => {
+      const { epoch } = record.head;
+      const { version } = record.confirmed;
+
+      if (
+        destroyed ||
+        stopped !== null ||
+        record.head.offline ||
+        !joined ||
+        !caughtUp() ||
+        epoch === null ||
+        version === null
+      ) {
+        return { kind: 'unavailable' };
+      }
+
+      return {
+        confirmedDocument: record.confirmed.document,
+        head: { epoch, version },
+        kind: 'ready',
+        unsent: record.batches.filter((batch) => batch.state !== 'kept').length,
+      };
+    },
+    readHead: (): SharedRoomHead | null => {
+      const { epoch } = record.head;
+      const { version } = record.confirmed;
+
+      return epoch !== null && version !== null ? { epoch, version } : null;
+    },
     rebuilds: () => record.rebuilds,
     recover: async () => {
       if (destroyed) return;
 
+      settleConditional({ kind: 'blocked', reason: 'room-unavailable' });
       connectionEpoch += 1;
       heldEvents.length = 0;
       joined = false;
@@ -2316,6 +2473,7 @@ export const createWriter = ({
         return;
       }
 
+      settleConditional({ kind: 'blocked', reason: 'room-unavailable' });
       connectionEpoch += 1;
       heldEvents.length = 0;
       stopped = null;
@@ -2429,6 +2587,7 @@ export const createWriter = ({
       if (destroyed) return;
       save({ head: { ...record.head, offline } });
       if (offline) {
+        settleConditional({ kind: 'blocked', reason: 'room-unavailable' });
         connectionEpoch += 1;
         heldEvents.length = 0;
         joined = false;
@@ -2458,6 +2617,99 @@ export const createWriter = ({
       version: record.confirmed.version,
       writer: record.head.writer,
     }),
+    submitConditional: async ({
+      change,
+      expectedHead,
+      onApply,
+    }: Readonly<{
+      change: DocumentChange;
+      expectedHead: SharedRoomHead;
+      onApply: (logged: DocumentChange, afterDoc: JsonEditorValue) => void;
+    }>): Promise<SharedRoomConditionalCommitResult> => {
+      const checkReady = (): SharedRoomConditionalCommitResult | null => {
+        if (
+          destroyed ||
+          stopped !== null ||
+          record.head.offline ||
+          !link ||
+          !joined ||
+          !caughtUp() ||
+          record.head.epoch === null ||
+          record.confirmed.version === null
+        ) {
+          return { kind: 'blocked', reason: 'room-unavailable' };
+        }
+        if (access !== 'edit') {
+          return { kind: 'blocked', reason: 'write-policy' };
+        }
+        if (
+          pendingConditional !== null ||
+          record.batches.some((batch) => batch.state !== 'kept') ||
+          record.head.epoch !== expectedHead.epoch ||
+          record.confirmed.version !== expectedHead.version
+        ) {
+          return { kind: 'stale', reason: 'room-head' };
+        }
+
+        return null;
+      };
+
+      const initialProblem = checkReady();
+
+      if (initialProblem) return initialProblem;
+
+      const seq = record.head.nextSeq;
+      const writerId = record.head.writer;
+      const submitBase = {
+        base: expectedHead.version,
+        change: change.toJSON(),
+        exactHead: true as const,
+        expectedEpoch: expectedHead.epoch,
+        seq,
+        writer: writerId,
+      };
+      const digest = await digestOf(submitBase);
+      const afterDigestProblem = checkReady();
+
+      if (afterDigestProblem) return afterDigestProblem;
+      if (record.head.nextSeq !== seq) {
+        return { kind: 'stale', reason: 'room-head' };
+      }
+
+      const submitMessage: SyncSubmit = {
+        ...submitBase,
+        digest,
+        type: 'submit',
+      };
+      const frame = JSON.stringify(submitMessage);
+
+      if (measureMessage(frame, maxChangeBytes) === null) {
+        return { kind: 'blocked', reason: 'rewritten' };
+      }
+
+      save({ head: { ...record.head, nextSeq: seq + 1 } });
+
+      return new Promise<SharedRoomConditionalCommitResult>((resolve) => {
+        pendingConditional = {
+          change,
+          epoch: expectedHead.epoch,
+          expectedVersion: expectedHead.version,
+          onApply,
+          resolve: (result) => {
+            resolve(result);
+            changed();
+            void freeze();
+          },
+          seq,
+          writer: writerId,
+        };
+        const sent = link?.sendOnce ? link.sendOnce(frame) : false;
+
+        if (!sent) {
+          settleConditional({ kind: 'blocked', reason: 'room-unavailable' });
+        }
+      });
+    },
     waitDurable: (revision: number) => writes.durable(revision),
   };
 };

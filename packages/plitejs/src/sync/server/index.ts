@@ -41,6 +41,7 @@ import {
   type SyncServerPresenceInput,
   type SyncServerPresenceOptions,
   type SyncServerRunResult,
+  type SyncServerTurnOptions,
   type SyncSettledEvent,
 } from './server';
 import type {
@@ -141,6 +142,7 @@ export type {
   SyncServerPresenceInput,
   SyncServerPresenceOptions,
   SyncServerRunResult,
+  SyncServerTurnOptions,
   SyncSettledEvent,
   SyncSettleResult,
   SyncStorage,

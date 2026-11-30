@@ -108,8 +108,8 @@ const dropOrphanedInheritedAuthoredMarks = (
   });
 };
 
-/** Action applied to a kept offline edit card (`'apply'` or `'discard'`). */
-export type SyncKeptAction = 'apply' | 'discard';
+/** Action applied to a kept edit card (`'apply'`, `'discard'`, or `'suggest'`). */
+export type SyncKeptAction = 'apply' | 'discard' | 'suggest';
 
 /** Reason a `decide(id, action)` call refused to resolve a kept edit. */
 export type SyncKeptRefusal =
@@ -130,6 +130,7 @@ export type SyncKeptRefusal =
 export type SyncKeptResult =
   | Readonly<{ status: 'applied'; seq: number; threw?: true }>
   | Readonly<{ status: 'discarded' }>
+  | Readonly<{ status: 'suggested'; seq: number; threw?: true }>
   | Readonly<{ reason: SyncKeptRefusal; status: 'refused'; threw?: true }>;
 
 export const refused = (

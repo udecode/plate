@@ -34,6 +34,7 @@ import { fingerprintEditorJson } from '../../core/json-fingerprint';
 import { getCompiledEditorSchema } from '../../core/plugin-registry';
 import { recordOpsToJson } from '../../core/record-store';
 import { schemaSetValuedResolver } from '../../core/schema-compiler';
+import type { SharedRoomHead } from '../../core/shared-room';
 import { storedElementIdOf } from '../../core/stored-element-id';
 import { snapshotEditorJsonValue } from '../../core/value-codec';
 import type { AnyEditor } from '../../interfaces/editor';
@@ -842,6 +843,7 @@ export type PreparedDiffPayload<V extends Value = Value> = Readonly<{
   after: ComparisonDocument<V>;
   before: ComparisonSnapshot<V>;
   change: DocumentChange;
+  roomHead?: SharedRoomHead;
 }>;
 
 export type DiffTarget<V extends Value> = Readonly<{

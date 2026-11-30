@@ -82,6 +82,7 @@ export type SyncLink = Readonly<{
   hold: (frame: string | null) => void;
   ping?: () => void;
   rejoin: () => void;
+  sendOnce?: (frame: string) => boolean;
   sendPresence?: (frame: string) => void;
   wake?: () => void;
 }>;
@@ -700,6 +701,12 @@ export const socketTransport = (
       },
       ping,
       rejoin,
+      sendOnce: (oneShotFrame) => {
+        if (ended || !open || !welcomed || !socket) return false;
+        socket.send(oneShotFrame);
+
+        return true;
+      },
       sendPresence: (presenceFrame) => {
         if (!ended && open && welcomed && socket) {
           socket.send(presenceFrame);

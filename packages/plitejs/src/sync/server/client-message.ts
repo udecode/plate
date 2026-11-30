@@ -108,11 +108,29 @@ export const readClientMessage = (
       : null;
   }
   if (type === 'submit') {
-    const { actor, base, change, digest, seq, writer } = message;
+    const {
+      actor,
+      base,
+      change,
+      digest,
+      exactHead,
+      expectedEpoch,
+      seq,
+      writer,
+    } = message;
 
     if (typeof writer !== 'string' || !isInteger(seq)) return null;
 
     const validActor = actor === undefined || isSafeIdentifier(actor);
+    const validExactHead = exactHead === undefined || exactHead === true;
+    const validExpectedEpoch =
+      expectedEpoch === undefined ||
+      (exactHead === true &&
+        typeof expectedEpoch === 'string' &&
+        expectedEpoch.length > 0 &&
+        expectedEpoch.length <= MAX_WRITER_LENGTH &&
+        !expectedEpoch.includes('\0') &&
+        !hasLoneSurrogate(expectedEpoch));
     const validWriter =
       writer.length <= MAX_WRITER_LENGTH &&
       !writer.includes('\0') &&
@@ -123,12 +141,16 @@ export const readClientMessage = (
       typeof digest === 'string' &&
       isCount(seq) &&
       validWriter &&
-      validActor
+      validActor &&
+      validExactHead &&
+      validExpectedEpoch
       ? {
           ...(actor === undefined ? {} : { actor }),
           base,
           change,
           digest,
+          ...(exactHead === true ? { exactHead: true as const } : {}),
+          ...(expectedEpoch === undefined ? {} : { expectedEpoch }),
           seq,
           type,
           writer,

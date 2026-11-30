@@ -20,7 +20,10 @@ import {
   registerOwnerReadOnlyContributor,
 } from '../core/public-state';
 import { EditorRefusalError } from '../core/refusal';
-import { bindSharedRoom } from '../core/shared-room';
+import {
+  bindSharedRoom,
+  registerSharedRoomCommitHandler,
+} from '../core/shared-room';
 import { refuseWritePolicy } from '../core/view-presentation';
 import { getViewAuthor, isProposeOnlyView } from '../editor-runtime-view';
 import type { AnyEditor } from '../interfaces/editor';
@@ -722,6 +725,18 @@ export const sync = (options: SyncPluginOptions) => {
         editor,
         () => ownWrites === 0 && isSyncReadOnly()
       );
+      const unregisterCommitHandler = registerSharedRoomCommitHandler(editor, {
+        commitConditional: (input) =>
+          client
+            ? client.commitConditional(input)
+            : Promise.resolve({
+                kind: 'blocked' as const,
+                reason: 'room-unavailable' as const,
+              }),
+        readHead: () => client?.readHead() ?? null,
+        readState: () =>
+          client ? client.readCommitState() : { kind: 'unavailable' as const },
+      });
 
       // Block user writes while opening, on every terminal stop, under a
       // read-only grant, or when a delegated view actor has been revoked.
@@ -953,6 +968,7 @@ export const sync = (options: SyncPluginOptions) => {
         rejectPreOpenWaiters(new Error('Sync session was destroyed.'));
         setOpening(false);
         unregisterAdmissionCheck();
+        unregisterCommitHandler();
         unregisterReadOnlyContributor();
         unregisterSyncPolicy();
         unregisterSyncAccess();

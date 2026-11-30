@@ -2,6 +2,7 @@ import type { EditorStateSchemaApi, Value } from '../..';
 import {
   isAuthoredPreview,
   readAuthoredView,
+  readEditorSyncPolicy,
 } from '../../core/authored-runtime';
 import {
   DocumentChange,
@@ -18,7 +19,13 @@ import { isDocumentView } from '../../core/document-view-read';
 import { getEditorRuntime } from '../../core/editor-runtime';
 import { getCompiledEditorSchema } from '../../core/plugin-registry';
 import { uniquePropertiesOf } from '../../core/schema-compiler';
-import { isBoundToSharedRoom } from '../../core/shared-room';
+import {
+  commitSharedRoomConditional,
+  isBoundToSharedRoom,
+  readSharedRoomCommitState,
+  readSharedRoomHead,
+} from '../../core/shared-room';
+import { runTrustedUpdate } from '../../core/transaction-runner';
 import type { SpeculativeUpdate } from '../../core/update-policy';
 import { isProposeOnlyView } from '../../editor-runtime-view';
 import { isEditor } from '../../editor/is-editor';
@@ -110,6 +117,10 @@ export function prepareDiff<V extends Value>(
   }>
 ): PrepareDiffResult<V> {
   const { comparison } = input;
+  const roomHead =
+    input.editor && isEditor(input.editor)
+      ? (readSharedRoomHead(input.editor) ?? undefined)
+      : undefined;
   const schema: EditorStateSchemaApi<V> = input.schema;
 
   if (!validComparison(comparison)) {
@@ -173,6 +184,7 @@ export function prepareDiff<V extends Value>(
       after: comparison.before.document,
       before: comparison.before,
       change: DocumentChange.empty,
+      ...(roomHead ? { roomHead } : {}),
     });
 
     return { diff, kind: 'ready' };
@@ -200,6 +212,7 @@ export function prepareDiff<V extends Value>(
     after: target,
     before: comparison.before,
     change,
+    ...(roomHead ? { roomHead } : {}),
   });
 
   return { diff, kind: 'ready' };
@@ -227,19 +240,24 @@ export function applyDiff<V extends Value>(
   }
 
   const liveEditor = input.editor as unknown as AnyEditor;
+  const bound = isBoundToSharedRoom(liveEditor);
+  const roomState = bound ? readSharedRoomCommitState(liveEditor) : null;
+
+  if (bound && roomState?.kind !== 'ready') {
+    return Promise.resolve({ kind: 'blocked', reason: 'room-unavailable' });
+  }
+
+  const syncPolicy = bound ? readEditorSyncPolicy(liveEditor) : undefined;
 
   if (
     liveEditor.read.view.isReadOnly() ||
     isDocumentView(liveEditor) ||
     isAuthoredPreview(liveEditor) ||
     isProposeOnlyView(liveEditor) ||
-    readAuthoredView(liveEditor)?.intent === 'propose'
+    readAuthoredView(liveEditor)?.intent === 'propose' ||
+    (syncPolicy !== undefined && syncPolicy.access !== 'edit')
   ) {
     return Promise.resolve({ kind: 'blocked', reason: 'write-policy' });
-  }
-
-  if (isBoundToSharedRoom(liveEditor)) {
-    return Promise.resolve({ kind: 'blocked', reason: 'room-unavailable' });
   }
 
   if (!jsonEqual(liveEditor.read.schema.identity(), payload.before.schema)) {
@@ -291,6 +309,67 @@ export function applyDiff<V extends Value>(
       throw REWRITTEN_REFUSAL;
     }
   };
+
+  if (bound && roomState?.kind === 'ready') {
+    if (roomState.unsent > 0) {
+      return Promise.resolve({ kind: 'stale', reason: 'room-head' });
+    }
+
+    let targetHead = payload.roomHead;
+
+    if (targetHead) {
+      if (
+        targetHead.epoch !== roomState.head.epoch ||
+        targetHead.version !== roomState.head.version
+      ) {
+        return Promise.resolve({ kind: 'stale', reason: 'room-head' });
+      }
+    } else {
+      const confirmed = roomState.confirmedDocument;
+      const confirmedContent = documentContentOf(confirmed);
+      const confirmedEnvelopeMatches =
+        payload.before.envelopeFingerprint !== null
+          ? detachComparisonEnvelope(confirmed) ===
+            payload.before.envelopeFingerprint
+          : confirmed.records === undefined ||
+            Object.keys(confirmed.records).length === 0;
+
+      if (
+        !jsonEqual(confirmedContent, payload.before.document) ||
+        !confirmedEnvelopeMatches
+      ) {
+        return Promise.resolve({ kind: 'stale', reason: 'room-head' });
+      }
+      targetHead = roomState.head;
+    }
+
+    try {
+      const allowed = liveEditor.can(() => {
+        runTrustedUpdate(liveEditor, (rawTx) => {
+          registerEditorDraftGuard(
+            liveEditor,
+            guard,
+            'recorded',
+            'transaction'
+          );
+          rawTx.changes.apply(reminted);
+        });
+      });
+
+      if (!allowed) {
+        return Promise.resolve({ kind: 'blocked', reason: 'rewritten' });
+      }
+    } catch {
+      return Promise.resolve({ kind: 'blocked', reason: 'rewritten' });
+    }
+
+    return commitSharedRoomConditional(liveEditor, {
+      change: reminted,
+      expectedHead: targetHead,
+      view: liveEditor,
+    });
+  }
+
   const trial: SpeculativeUpdate = { committed: false };
 
   try {

@@ -28846,12 +28846,12 @@
         },
         "platejs/sync:SyncKeptAction": {
           "aliases": [],
-          "documentation": "Action applied to a kept offline edit card (`'apply'` or `'discard'`).",
+          "documentation": "Action applied to a kept edit card (`'apply'`, `'discard'`, or `'suggest'`).",
           "entrypoint": "platejs/sync",
           "kind": "type",
           "name": "SyncKeptAction",
           "runtime": false,
-          "signature": "type SyncKeptAction = 'apply' | 'discard';",
+          "signature": "type SyncKeptAction = 'apply' | 'discard' | 'suggest';",
           "source": null,
           "typeParameters": []
         },
@@ -28884,7 +28884,7 @@
           "kind": "type",
           "name": "SyncKeptResult",
           "runtime": false,
-          "signature": "type SyncKeptResult = Readonly<{\n  status: 'applied';\n  seq: number;\n  threw?: true;\n}> | Readonly<{\n  status: 'discarded';\n}> | Readonly<{\n  reason: SyncKeptRefusal;\n  status: 'refused';\n  threw?: true;\n}>;",
+          "signature": "type SyncKeptResult = Readonly<{\n  status: 'applied';\n  seq: number;\n  threw?: true;\n}> | Readonly<{\n  status: 'discarded';\n}> | Readonly<{\n  status: 'suggested';\n  seq: number;\n  threw?: true;\n}> | Readonly<{\n  reason: SyncKeptRefusal;\n  status: 'refused';\n  threw?: true;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -29726,7 +29726,7 @@
           "kind": "type",
           "name": "SyncServer",
           "runtime": false,
-          "signature": "type SyncServer<TEditor extends AnyEditor = Editor> = Readonly<{\n  /**\n   * Pushes one ephemeral JSON room event to live joined peers on this server\n   * instance without writing to `SyncStorage`. Serialized after prior turns in\n   * `name`; best-effort and does not certify catch-up after a host restart.\n   */\n  broadcast: (name: string, event: SyncRoomEvent, match?: SyncBroadcastMatch) => Promise<void>;\n  connect: SyncConnect;\n  disconnect: (name: string, match?: SyncBroadcastMatch) => Promise<void>;\n  getDocument: (name: string, options?: SyncGetDocumentOptions) => Promise<SyncDocumentSnapshot | null>;\n  /** Returns a frozen snapshot of live joined peers and their grants in `name`. */\n  listPeers: (name: string) => readonly SyncConnectedPeer[];\n  resetEpoch: (name: string) => Promise<StoredRoom>;\n  run: <T>(name: string, grant: SyncGrant, fn: (view: SyncServerEditorView<TEditor>) => T) => Promise<SyncServerRunResult<T>>;\n  /**\n   * Publishes or clears (`presence: null`) an ephemeral non-socket presence lease\n   * for a server actor without writing to `SyncStorage`.\n   */\n  setPresence: (name: string, grant: SyncGrant, presence: SyncServerPresenceInput | null, options?: SyncServerPresenceOptions) => Promise<void>;\n  update: (name: string, grant: SyncGrant, fn: (tx: SyncServerUpdateTransaction<TEditor>, view: SyncServerEditorView<TEditor>) => void) => Promise<SyncReceipt | null>;\n  updateGrant: (name: string, match: SyncPeerMatch, grant: SyncGrant) => Promise<void>;\n}>;",
+          "signature": "type SyncServer<TEditor extends AnyEditor = Editor> = Readonly<{\n  /**\n   * Pushes one ephemeral JSON room event to live joined peers on this server\n   * instance without writing to `SyncStorage`. Serialized after prior turns in\n   * `name`; best-effort and does not certify catch-up after a host restart.\n   */\n  broadcast: (name: string, event: SyncRoomEvent, match?: SyncBroadcastMatch) => Promise<void>;\n  connect: SyncConnect;\n  disconnect: (name: string, match?: SyncBroadcastMatch) => Promise<void>;\n  getDocument: (name: string, options?: SyncGetDocumentOptions) => Promise<SyncDocumentSnapshot | null>;\n  /** Returns a frozen snapshot of live joined peers and their grants in `name`. */\n  listPeers: (name: string) => readonly SyncConnectedPeer[];\n  resetEpoch: (name: string) => Promise<StoredRoom>;\n  run: <T>(name: string, grant: SyncGrant, fn: (view: SyncServerEditorView<TEditor>) => T, options?: SyncServerTurnOptions) => Promise<SyncServerRunResult<T>>;\n  /**\n   * Publishes or clears (`presence: null`) an ephemeral non-socket presence lease\n   * for a server actor without writing to `SyncStorage`.\n   */\n  setPresence: (name: string, grant: SyncGrant, presence: SyncServerPresenceInput | null, options?: SyncServerPresenceOptions) => Promise<void>;\n  update: (name: string, grant: SyncGrant, fn: (tx: SyncServerUpdateTransaction<TEditor>, view: SyncServerEditorView<TEditor>) => void, options?: SyncServerTurnOptions) => Promise<SyncReceipt | null>;\n  updateGrant: (name: string, match: SyncPeerMatch, grant: SyncGrant) => Promise<void>;\n}>;",
           "source": null,
           "typeParameters": [
             "TEditor extends AnyEditor = Editor"
@@ -29794,6 +29794,17 @@
           "typeParameters": [
             "T"
           ]
+        },
+        "platejs/sync/server:SyncServerTurnOptions": {
+          "aliases": [],
+          "documentation": "Conditional head guard for `server.run` and `server.update`.",
+          "entrypoint": "platejs/sync/server",
+          "kind": "type",
+          "name": "SyncServerTurnOptions",
+          "runtime": false,
+          "signature": "type SyncServerTurnOptions = Readonly<{\n  ifHead?: Readonly<{\n    epoch: string;\n    version: number;\n  }>;\n}>;",
+          "source": null,
+          "typeParameters": []
         },
         "platejs/sync/server:SyncSettledEvent": {
           "aliases": [],
@@ -29879,7 +29890,7 @@
           "kind": "type",
           "name": "SyncSubmitRefusal",
           "runtime": false,
-          "signature": "type SyncSubmitRefusal = 'ahead' | 'digest' | 'expired' | 'grant' | 'hello' | 'invalid' | 'lost' | 'normalized' | 'policy' | 'record' | 'reused' | 'root-lifecycle' | 'schema' | 'size' | 'writer';",
+          "signature": "type SyncSubmitRefusal = 'ahead' | 'digest' | 'expired' | 'grant' | 'hello' | 'invalid' | 'lost' | 'normalized' | 'policy' | 'record' | 'reused' | 'room-head' | 'root-lifecycle' | 'schema' | 'size' | 'writer';",
           "source": null,
           "typeParameters": []
         },
