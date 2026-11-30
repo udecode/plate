@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-11-30-drop-link-same-attributes",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-11-30-drop-link-same-attributes.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-11-30",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Drop the redundant equalityFn from LinkElement so copied link components typecheck when strictFunctionTypes is disabled",
+  "targets": [
+    {
+      "name": "link",
+      "files": ["apps/www/src/registry/components/editor/link.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-11-30-link-drop-redundant-equalityfn-from-2573ba3d",
+      "kind": "fix",
+      "summary": "Drop the redundant equalityFn from LinkElement so copied link components typecheck when strictFunctionTypes is disabled",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["link"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-11-30",
+          "entry": "2026-11-30-drop-link-same-attributes",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

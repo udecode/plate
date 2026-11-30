@@ -51,26 +51,11 @@ import {
 } from '@/registry/hooks/use-floating-rect';
 import { inlineSuggestionVariants } from '@/registry/lib/inline-suggestion';
 
-const sameAttributes = (left: object | null, right: object) => {
-  if (!left) return false;
-  const entries = Object.entries(left);
-
-  return (
-    entries.length === Object.keys(right).length &&
-    entries.every(
-      ([key, value]) =>
-        Object.hasOwn(right, key) && Reflect.get(right, key) === value
-    )
-  );
-};
-
 export function LinkElement(props: EditorElementProps<typeof LinkPlugin>) {
   const { api } = props.editor.plugin(LinkPlugin);
   const readOnly = useEditorReadOnly();
-  const attributes = usePluginStore(
-    LinkPlugin,
-    () => api.getAttributes(props.element),
-    { equalityFn: sameAttributes }
+  const attributes = usePluginStore(LinkPlugin, () =>
+    api.getAttributes(props.element)
   );
 
   return (

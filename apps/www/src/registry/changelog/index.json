@@ -140,6 +140,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-11-30-drop-link-same-attributes",
+      "href": "/registry/changelog/2026-11-30-drop-link-same-attributes.json",
+      "status": "draft",
+      "kind": "fix",
+      "summary": "Drop the redundant equalityFn from LinkElement so copied link components typecheck when strictFunctionTypes is disabled",
+      "change": {
+        "type": "source",
+        "date": "2026-11-30",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["link"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-11-30-emoji-ergonomics",
       "href": "/registry/changelog/2026-11-30-emoji-ergonomics.json",
       "status": "draft",
