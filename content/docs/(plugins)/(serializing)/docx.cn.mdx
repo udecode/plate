@@ -195,7 +195,7 @@ Word 中带编号和项目符号的段落会转换为列表项，每项加入其
 
 ## 导出 DOCX 文件
 
-`exportDocx` 在异步序列化前只捕获一次编辑器。必须显式传入可见投影。
+`exportDocx` 可以直接作用于运行中的编辑器，或配合 `plugins` 作用于已存储的 `EditorDocumentValue`。它会在异步序列化前同步捕获文档和选项。必须显式传入可见投影。
 
 ```bash
 npm install platejs jszip
@@ -233,6 +233,23 @@ export async function downloadEditorDocx() {
   return result.diagnostics;
 }
 ```
+
+在服务端或 worker 中，传入已存储的 `EditorDocumentValue` 与 `plugins`（以及可选的 `schema`），无需激活编辑器运行时或插件即可编译 DOCX：
+
+```ts title="app/api/export-docx/route.ts"
+import type { EditorDocumentValue } from "platejs";
+import { exportDocx } from "platejs/docx/export";
+import { BaseEditorKit } from "@/components/editor/plugins-static";
+
+export async function exportStoredDocx(document: EditorDocumentValue) {
+  return exportDocx(document, {
+    plugins: BaseEditorKit,
+    projection: "accepted",
+  });
+}
+```
+
+在 detached 模式下，`formats.docx.encode` 中的 `readPlugin()` 返回 `undefined`，并且跳过运行期编辑器装饰来源（例如代码块语法高亮装饰）。
 
 `accepted` 忽略待定变更，`proposed` 应用待定变更，`review` 写入 Word tracked-change 标记。Accepted 与 proposed 导出会警告它们决定的待处理 change。
 
@@ -436,6 +453,11 @@ class DocxSource {
 
 ```ts
 exportDocx(
+  document: EditorDocumentValue,
+  options: DocxDocumentExportOptions
+): Promise<DocxExportResult>
+
+exportDocx(
   editor: Editor,
   options: DocxExportOptions
 ): Promise<DocxExportResult>
@@ -444,6 +466,8 @@ exportDocx(
 | 选项                    | 类型                                     | 说明                             |
 | ----------------------- | ---------------------------------------- | -------------------------------- |
 | `projection`            | `'accepted' \| 'proposed' \| 'review'`   | 必填的可见文档投影               |
+| `plugins`               | `readonly RuntimePluginReference[]`      | 导出独立 `EditorDocumentValue` 时必填；导出运行中 `Editor` 时省略 |
+| `schema`                | `EditorApplicationSchema`                | 与独立 `EditorDocumentValue` 匹配的可选应用 schema |
 | `comments`              | `readonly DocxComment[]`                 | 范围指向存储文档的批注记录 |
 | `allowRemoteImages`     | `boolean`                                | 获取远程 HTTP(S) 图片并嵌入；默认 `false` |
 | `fontFamily`            | `string`                                 | 省略 `styles.body.run.fontFamily` 时的文档正文字体；会重新生成未改动的 `source` |

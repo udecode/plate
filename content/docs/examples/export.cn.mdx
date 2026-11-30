@@ -23,8 +23,8 @@ registry 中的 `export-toolbar-button` 在浏览器中将当前文档下载为 
 | 格式 | 实现 | 输出 |
 | ---- | ---- | ---- |
 | HTML | `platejs/static` 的 `renderStaticHtml(model, { component: EditorStatic, presentation: BaseEditorKit, projection })` | `document.html` |
-| Markdown | `model.api.markdown.serialize({ projection })` | `document.md` |
-| Word | `platejs/docx/export` 的 `exportDocx(model, { projection, styles: DOCX_EXPORT_STYLES })` | `document.docx` |
+| Markdown | `model.plugin(MarkdownPlugin).api.serialize({ projection })`（安装 `MarkdownPlugin` 时显示） | `document.md` |
+| Word | `platejs/docx/export` 的 `exportDocx(model, { projection, source, styles })`（在保留 `source` 的 `review` 导出中省略 `styles`） | `document.docx` |
 
 所有格式都从 `useModelEditor()` 捕获同一份完整 document 和明确的 authored
 projection。导出读取 model，而不是 DOM，因此 selection、placeholder 和 review

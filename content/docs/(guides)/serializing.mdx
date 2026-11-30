@@ -142,13 +142,18 @@ if (result.ok) {
 }
 ```
 
-DOCX export captures a configured editor because `formats.docx` mappings,
-comments, retained source, and Word revisions are part of its package workflow.
+DOCX export works both detached (for server or worker jobs) and against a live
+editor:
 
 ```ts
 import { exportDocx } from 'platejs/docx/export';
 
-const result = await exportDocx(editor, {
+const detached = await exportDocx(document, {
+  plugins: EditorKit,
+  projection: 'accepted',
+});
+
+const fromEditor = await exportDocx(editor, {
   projection: 'review',
 });
 ```

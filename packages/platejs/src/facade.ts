@@ -241,6 +241,8 @@ export type {
   EditorSchemaPluginProvider,
 } from 'plitejs/internal';
 export type {
+  AuthoredDocumentReview,
+  AuthoredDocumentReviewMark,
   NativeAuthoredDocumentCapability,
   StructuralPlainTextDiagnostic,
 } from 'plitejs/internal';

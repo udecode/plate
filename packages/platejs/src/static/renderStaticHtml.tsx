@@ -113,7 +113,7 @@ export const renderStaticHtml = async <
   );
   const renderEditor = projectEditorView(plateEditor, {
     document: projected.document,
-  }) as unknown as Editor;
+  });
 
   if (projection === 'proposed') {
     recordStaticPendingMedia(plateEditor, document, renderEditor);

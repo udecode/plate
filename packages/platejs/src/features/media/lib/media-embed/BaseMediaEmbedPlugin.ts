@@ -93,6 +93,18 @@ export const BaseMediaEmbedPlugin = definePlugin(PLUGINS.mediaEmbed, {
 
   formats: ({ defineFormats, schema: { type } }) =>
     defineFormats({
+      plainText: {
+        encode: ({ children, node }) => {
+          const destination = node.sourceUrl || node.url;
+          const caption = children.trim();
+
+          if (!destination) return caption;
+
+          return caption && caption !== destination
+            ? `${caption} (${destination})`
+            : destination;
+        },
+      },
       docx: {
         encode: ({ encodeInlines, node }) => {
           const destination = node.sourceUrl || node.url;

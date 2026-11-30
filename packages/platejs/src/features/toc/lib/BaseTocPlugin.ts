@@ -6,10 +6,94 @@ import {
   type DefinitionOf,
   type Descendant,
   type Editor,
+  type EditorDocumentValue,
   type EditorStateView,
   type NodeKey,
+  type PluginFormatRegistry,
+  type PluginFormatSchemaView,
 } from '../../../core';
 import { BaseHeadingPlugin, type HeadingLevel } from '../../basic-nodes';
+
+const isTocHeadingLevel = (value: unknown): value is HeadingLevel =>
+  value === 1 ||
+  value === 2 ||
+  value === 3 ||
+  value === 4 ||
+  value === 5 ||
+  value === 6;
+
+const readDetachedContentText = (
+  node: Descendant,
+  schema: PluginFormatSchemaView
+): string => {
+  if (TextApi.isText(node)) return node.text;
+  if (schema.getElementBehavior(node)?.void) return '';
+
+  let text = '';
+
+  for (const child of node.children) {
+    text += readDetachedContentText(child, schema);
+  }
+
+  return text;
+};
+
+const readDetachedTocHeadings = ({
+  document,
+  key,
+  registry,
+  root,
+  schema,
+}: Readonly<{
+  document: EditorDocumentValue;
+  key: (node?: Descendant) => string | undefined;
+  registry: PluginFormatRegistry;
+  root: string;
+  schema: PluginFormatSchemaView;
+}>): Heading[] => {
+  const headingType = registry.type(BaseHeadingPlugin);
+
+  if (!headingType) return [];
+  const summaryType = registry.type(PLUGINS.detailsSummary);
+  const headings: Heading[] = [];
+
+  const visit = (nodes: readonly Descendant[]) => {
+    for (const node of nodes) {
+      if (!ElementApi.isElement(node)) continue;
+      if (
+        (node.type === headingType || node.type === summaryType) &&
+        isTocHeadingLevel(node.level)
+      ) {
+        const title = readDetachedContentText(node, schema).trim();
+
+        if (title) {
+          const nodeKey = key(node);
+
+          if (nodeKey) {
+            headings.push({
+              key: nodeKey as NodeKey,
+              level: node.level,
+              title,
+            });
+          }
+        }
+      }
+      if (!schema.getElementBehavior(node)?.void) {
+        visit(node.children);
+      }
+    }
+  };
+
+  visit(
+    root === 'main'
+      ? document.children
+      : document.roots && Object.hasOwn(document.roots, root)
+        ? document.roots[root]
+        : []
+  );
+
+  return headings;
+};
 
 /** One heading entry in a table of contents. */
 export type Heading = {
@@ -93,8 +177,10 @@ export const BaseTocPlugin = definePlugin(PLUGINS.toc, {
 }).extend(({ defineFormats, schema: { type } }) => ({
   formats: defineFormats({
     docx: {
-      encode: ({ readPlugin }) => {
-        const headings = readPlugin().headings();
+      encode: ({ document, key, readPlugin, registry, root, schema }) => {
+        const headings =
+          readPlugin()?.headings() ??
+          readDetachedTocHeadings({ document, key, registry, root, schema });
 
         if (headings.length === 0) {
           return {

@@ -3,6 +3,7 @@ import {
   type Editor,
   type EditorDocumentRecords,
   type EditorDocumentValue,
+  type EditorStateSchemaApi,
   type Element,
   ElementApi,
   type Path,
@@ -11,13 +12,17 @@ import {
   type Text,
 } from '../../../core';
 import {
+  type CompiledEditorSchema,
+  createDetachedEditorSchema,
   MAIN_ROOT_KEY,
   getReaderRange,
   projectEditorView,
   readNamedRootChildren,
   withDocumentViewRead,
+  withEditorDocumentProjection,
 } from '../../../facade';
 import { BaseListPlugin, type ListElement } from '../../../features/list';
+import { getDocumentListOrdinal } from '../../../features/list/lib/listIndex.internal';
 import { getPlateNodeMappingContributions } from '../../../internal/plugin/collectPlateNodeMappings';
 import {
   getCompiledPlateModel,
@@ -838,12 +843,12 @@ const resolveSyntaxStyle = (
 };
 
 const listItemOf = (
-  view: Editor,
+  listInstalled: boolean,
+  ordinal: () => number,
   element: Element,
-  path: Path,
   list: DocxListItem['list']
 ): DocxListItem | undefined => {
-  if (!view.plugin(BaseListPlugin).installed) return undefined;
+  if (!listInstalled) return undefined;
   const listElement = element as ListElement;
   const base = {
     level: Math.max(0, (listElement.indent ?? 1) - 1),
@@ -863,7 +868,7 @@ const listItemOf = (
         ...base,
         marker: {
           kind: 'numbered',
-          number: view.plugin(BaseListPlugin).read.ordinal(path) ?? 1,
+          number: ordinal(),
           restart: listElement.listRestart !== undefined,
           style: listElement.listStyle ?? 'decimal',
         },
@@ -1007,6 +1012,30 @@ type StoryCompileResult = Readonly<{
   textSpans: readonly TextSpanRecord[];
 }>;
 
+type DecorationSlice = Readonly<{
+  className: string;
+  end: number;
+  pathKey: string;
+  start: number;
+}>;
+
+type DocxStoryRuntime = Readonly<{
+  decorations: (
+    root: string,
+    node: Element,
+    path: Path
+  ) => readonly DecorationSlice[];
+  key: (root: string, target: Descendant) => string | undefined;
+  listOrdinal: (root: string, element: Element, path: Path) => number;
+  readFormatContext: (
+    root: string,
+    ownerName: string
+  ) => ReturnType<ReturnType<typeof createPluginFormatOperationContext>>;
+  readPlugin: (root: string, target: PluginReference | undefined) => unknown;
+  runInRoot: <T>(root: string, fn: () => T) => T;
+  schema: EditorStateSchemaApi;
+}>;
+
 const compileStorySync = (
   editor: Editor,
   storyDocument: EditorDocumentValue,
@@ -1014,21 +1043,9 @@ const compileStorySync = (
   formats: CollectedDocxFormats,
   styles: DocxExportStyles | undefined,
   review: ReviewProjection | undefined,
-  diagnostics: DocxDiagnostic[]
+  diagnostics: DocxDiagnostic[],
+  detachedSchema?: CompiledEditorSchema
 ): StoryCompileResult => {
-  const baseView = projectEditorView(editor, { document: storyDocument });
-  const rootViews = new Map<string, Editor>([[MAIN_ROOT_KEY, baseView]]);
-  const getRootView = (root: string): Editor => {
-    let view = rootViews.get(root);
-
-    if (!view) {
-      view = projectEditorView(baseView, { root });
-      rootViews.set(root, view);
-    }
-
-    return view;
-  };
-
   const nodeLocations = new WeakMap<object, NodeLocation>();
   const childrenLocations = new WeakMap<
     readonly Descendant[],
@@ -1048,7 +1065,202 @@ const compileStorySync = (
     }
   }
 
-  const decorationSources = getPlateDecorationSources(baseView);
+  const runtime = getPlateRuntime(editor);
+  const compiledModel = getCompiledPlateModel(editor);
+  const listInstalled =
+    runtime.plugins[BaseListPlugin.name] !== undefined &&
+    runtime.plugins[BaseListPlugin.name].enabled !== false;
+
+  const storyRuntime: DocxStoryRuntime = (() => {
+    const operationKey = {};
+
+    if (detachedSchema) {
+      const storySchema = createDetachedEditorSchema(
+        detachedSchema,
+        storyDocument
+      );
+      const getOperationContext = createPluginFormatOperationContext(
+        editor,
+        compiledModel,
+        runtime.pluginList
+      );
+      const formatContextCache = new Map<
+        string,
+        ReturnType<typeof getOperationContext>
+      >();
+
+      return {
+        decorations: () => [],
+        key: (_root, target) => {
+          const loc = nodeLocations.get(target);
+
+          return loc
+            ? `${storyName}:${loc.root}:${loc.path.join('.')}`
+            : undefined;
+        },
+        listOrdinal: (root, element) =>
+          getDocumentListOrdinal(storyDocument, root, element) ?? 1,
+        readFormatContext: (_root, ownerName) => {
+          const cached = formatContextCache.get(ownerName);
+
+          if (cached) return cached;
+          const ownerPlugin = runtime.plugins[ownerName];
+
+          if (!ownerPlugin) {
+            throw new Error(
+              `DOCX format owner "${ownerName}" is not installed.`
+            );
+          }
+          const resolved = withEditorDocumentProjection(
+            editor,
+            storyDocument,
+            () =>
+              editor.read((state) =>
+                getOperationContext(
+                  ownerPlugin,
+                  Object.freeze({
+                    ...state,
+                    schema: storySchema,
+                    value: () =>
+                      storyDocument as ReturnType<typeof state.value>,
+                  }),
+                  operationKey
+                )
+              )
+          );
+
+          formatContextCache.set(ownerName, resolved);
+
+          return resolved;
+        },
+        readPlugin: () => undefined,
+        runInRoot: (_root, fn) => fn(),
+        schema: storySchema,
+      };
+    }
+
+    const baseView = projectEditorView(editor, { document: storyDocument });
+    const rootViews = new Map<string, Editor>([[MAIN_ROOT_KEY, baseView]]);
+    const getRootView = (root: string): Editor => {
+      let view = rootViews.get(root);
+
+      if (!view) {
+        view = projectEditorView(baseView, { root });
+        rootViews.set(root, view);
+      }
+
+      return view;
+    };
+    const decorationSources = getPlateDecorationSources(baseView);
+    const getOperationContext = createPluginFormatOperationContext(
+      baseView,
+      getCompiledPlateModel(baseView),
+      runtime.pluginList
+    );
+    const formatContextCache = new Map<
+      Editor,
+      Map<string, ReturnType<typeof getOperationContext>>
+    >();
+
+    return {
+      decorations: (root, node, path) => {
+        if (decorationSources.length === 0 || !styles?.codeBlock?.syntax) {
+          return [];
+        }
+        const view = getRootView(root);
+        const result: DecorationSlice[] = [];
+
+        for (const source of decorationSources) {
+          const output = source.read({ editor: view, entry: [node, path] });
+
+          for (const decoration of output) {
+            const className =
+              typeof decoration.attributes?.className === 'string'
+                ? decoration.attributes.className
+                : undefined;
+
+            if (!className) continue;
+            const range = getReaderRange(decoration.range, root);
+
+            if (!range) continue;
+            const [start, end] = RangeApi.edges(range);
+
+            if (
+              start.path.join(',') === end.path.join(',') &&
+              end.offset > start.offset
+            ) {
+              result.push({
+                className,
+                end: end.offset,
+                pathKey: start.path.join(','),
+                start: start.offset,
+              });
+            }
+          }
+        }
+
+        return result;
+      },
+      key: (root, target) => {
+        const view = getRootView(root);
+
+        try {
+          return withDocumentViewRead(view, () =>
+            view.read((state) => state.key(target))
+          );
+        } catch {
+          return undefined;
+        }
+      },
+      listOrdinal: (root, _element, path) => {
+        const view = getRootView(root);
+
+        return withDocumentViewRead(
+          view,
+          () => view.plugin(BaseListPlugin).read.ordinal(path) ?? 1
+        );
+      },
+      readFormatContext: (root, ownerName) => {
+        const view = getRootView(root);
+        let byOwner = formatContextCache.get(view);
+
+        if (!byOwner) {
+          byOwner = new Map();
+          formatContextCache.set(view, byOwner);
+        }
+        const cached = byOwner.get(ownerName);
+
+        if (cached) return cached;
+        const ownerPlugin = runtime.plugins[ownerName];
+
+        if (!ownerPlugin) {
+          throw new Error(`DOCX format owner "${ownerName}" is not installed.`);
+        }
+        const resolved = withDocumentViewRead(view, () =>
+          view.read((state) =>
+            getOperationContext(ownerPlugin, state, operationKey)
+          )
+        );
+
+        byOwner.set(ownerName, resolved);
+
+        return resolved;
+      },
+      readPlugin: (root, target) => {
+        if (!target) return undefined;
+        const view = getRootView(root);
+
+        return withDocumentViewRead(view, () => {
+          const handle = view.plugin(target);
+
+          return handle.installed ? handle.read : undefined;
+        });
+      },
+      runInRoot: (root, fn) => withDocumentViewRead(getRootView(root), fn),
+      schema: baseView.read.schema,
+    };
+  })();
+
   const occurrenceCounter = new Map<string, number>();
   let orderCounter = 0;
   const textSpans: TextSpanRecord[] = [];
@@ -1091,104 +1303,16 @@ const compileStorySync = (
     return current;
   };
 
-  const runtime = getPlateRuntime(baseView);
-  const getOperationContext = createPluginFormatOperationContext(
-    baseView,
-    getCompiledPlateModel(baseView),
-    runtime.pluginList
-  );
-  const operationKey = {};
-  const formatContextCache = new Map<
-    Editor,
-    Map<string, ReturnType<typeof getOperationContext>>
-  >();
-  const readFormatContext = (view: Editor, ownerName: string) => {
-    let byOwner = formatContextCache.get(view);
-
-    if (!byOwner) {
-      byOwner = new Map();
-      formatContextCache.set(view, byOwner);
-    }
-    const cached = byOwner.get(ownerName);
-
-    if (cached) return cached;
-    const ownerPlugin = runtime.plugins[ownerName];
-
-    if (!ownerPlugin) {
-      throw new Error(`DOCX format owner "${ownerName}" is not installed.`);
-    }
-    const resolved = withDocumentViewRead(view, () =>
-      view.read((state) =>
-        getOperationContext(ownerPlugin, state, operationKey)
-      )
-    );
-
-    byOwner.set(ownerName, resolved);
-
-    return resolved;
-  };
-
-  const readBlockDecorations = (
-    view: Editor,
-    root: string,
-    node: Element,
-    path: Path
-  ) => {
-    if (decorationSources.length === 0 || !styles?.codeBlock?.syntax) {
-      return [];
-    }
-    const result: Array<{
-      className: string;
-      end: number;
-      pathKey: string;
-      start: number;
-    }> = [];
-
-    for (const source of decorationSources) {
-      const output = source.read({ editor: view, entry: [node, path] });
-
-      for (const decoration of output) {
-        const className =
-          typeof decoration.attributes?.className === 'string'
-            ? decoration.attributes.className
-            : undefined;
-
-        if (!className) continue;
-        const range = getReaderRange(decoration.range, root);
-
-        if (!range) continue;
-        const [start, end] = RangeApi.edges(range);
-
-        if (
-          start.path.join(',') === end.path.join(',') &&
-          end.offset > start.offset
-        ) {
-          result.push({
-            className,
-            end: end.offset,
-            pathKey: start.path.join(','),
-            start: start.offset,
-          });
-        }
-      }
-    }
-
-    return result;
-  };
-
-  type DecorationSlice = Readonly<{
-    className: string;
-    end: number;
-    pathKey: string;
-    start: number;
-  }>;
+  const readFormatContext = (root: string, ownerName: string) =>
+    storyRuntime.readFormatContext(root, ownerName);
+  const readBlockDecorations = (root: string, node: Element, path: Path) =>
+    storyRuntime.decorations(root, node, path);
 
   const compileTextLeaf = (
     textNode: Text,
     root: string,
     path: Path,
     occurrence: number,
-    view: Editor,
     decorations: readonly DecorationSlice[],
     rootsUsed: Set<string>
   ): PendingInline[] => {
@@ -1214,7 +1338,7 @@ const compileStorySync = (
       const markEncoder = formats.markEncoders.get(key);
 
       if (markEncoder) {
-        const formatContext = readFormatContext(view, markEncoder.owner);
+        const formatContext = readFormatContext(root, markEncoder.owner);
         const encoded = markEncoder.encode({
           ...formatContext,
           node: textNode,
@@ -1386,8 +1510,7 @@ const compileStorySync = (
   const collectElementProperties = (
     element: Element,
     root: string,
-    path: Path,
-    view: Editor
+    path: Path
   ): DocxBlockProps => {
     let props: DocxBlockProps = {};
 
@@ -1396,7 +1519,7 @@ const compileStorySync = (
 
       if (value === undefined || value === false) continue;
       for (const entry of encoders) {
-        const formatContext = readFormatContext(view, entry.owner);
+        const formatContext = readFormatContext(root, entry.owner);
         const encoded = entry.encode({
           ...formatContext,
           key: property,
@@ -1890,11 +2013,10 @@ const compileStorySync = (
     path: Path,
     occurrence: number,
     rootStack: readonly string[],
-    view: Editor,
     encoder: ElementEncoderEntry,
     decorations: readonly DecorationSlice[]
   ): DocxEncodeContext => {
-    const readSchema = view.read.schema;
+    const readSchema = storyRuntime.schema;
     const resolveChildrenLocation = (
       children: readonly Descendant[] | undefined
     ): Readonly<{
@@ -1903,7 +2025,6 @@ const compileStorySync = (
       parentPath: Path;
       root: string;
       stack: readonly string[];
-      view: Editor;
     }> => {
       const targetNodes = children ?? element.children;
       const loc = childrenLocations.get(targetNodes);
@@ -1918,7 +2039,6 @@ const compileStorySync = (
           parentPath: loc.parentPath,
           root: targetRoot,
           stack: isNewRoot ? [...rootStack, targetRoot] : rootStack,
-          view: isNewRoot ? getRootView(targetRoot) : view,
         };
       }
 
@@ -1935,7 +2055,6 @@ const compileStorySync = (
             parentPath: firstLoc.path.slice(0, -1),
             root: targetRoot,
             stack: isNewRoot ? [...rootStack, targetRoot] : rootStack,
-            view: isNewRoot ? getRootView(targetRoot) : view,
           };
         }
       }
@@ -1946,11 +2065,10 @@ const compileStorySync = (
         parentPath: path,
         root,
         stack: rootStack,
-        view,
       };
     };
 
-    const formatContext = readFormatContext(view, encoder.owner);
+    const formatContext = readFormatContext(root, encoder.owner);
     const modelView = createPluginFormatModelView(
       storyDocument,
       element,
@@ -2001,7 +2119,6 @@ const compileStorySync = (
           resolved.parentPath,
           resolved.occ,
           resolved.stack,
-          resolved.view,
           rootsUsed
         );
 
@@ -2018,7 +2135,6 @@ const compileStorySync = (
           resolved.parentPath,
           resolved.occ,
           resolved.stack,
-          resolved.view,
           decorations,
           rootsUsed
         );
@@ -2027,26 +2143,13 @@ const compileStorySync = (
           ? [createFragment({ inlines, kind: 'inlines', rootsUsed })]
           : [];
       },
-      key: () => {
-        try {
-          return withDocumentViewRead(view, () =>
-            view.read((state) => state.key(element))
-          );
-        } catch {
-          return undefined;
-        }
-      },
+      key: (target?: Descendant) => storyRuntime.key(root, target ?? element),
       node: element,
-      readPlugin: ((plugin?: PluginReference) => {
-        const target = plugin ?? runtime.plugins[encoder.plugin];
-
-        return withDocumentViewRead(view, () => {
-          if (!target) return undefined;
-          const handle = view.plugin(target);
-
-          return handle.installed ? handle.read : undefined;
-        });
-      }) as DocxEncodeContext['readPlugin'],
+      readPlugin: ((plugin?: PluginReference) =>
+        storyRuntime.readPlugin(
+          root,
+          plugin ?? runtime.plugins[encoder.plugin]
+        )) as DocxEncodeContext['readPlugin'],
       report: (input: DocxFormatDiagnosticInput) =>
         pushFormatDiagnostic(input, root, path),
     };
@@ -2058,12 +2161,11 @@ const compileStorySync = (
     path: Path,
     occurrence: number,
     rootStack: readonly string[],
-    view: Editor,
     decorations: readonly DecorationSlice[],
     rootsUsed: Set<string>
   ): PendingInline[] => {
     rootsUsed.add(root);
-    const readSchema = view.read.schema;
+    const readSchema = storyRuntime.schema;
     const isVoid = readSchema.isVoid(element);
     const reviewRun = isVoid
       ? review?.runsByTarget.get(reviewTargetKey(root, 'element', path))
@@ -2104,11 +2206,10 @@ const compileStorySync = (
         path,
         occurrence,
         rootStack,
-        view,
         encoder,
         decorations
       );
-      const rawResult = withDocumentViewRead(view, () => encoder.encode(ctx));
+      const rawResult = storyRuntime.runInRoot(root, () => encoder.encode(ctx));
 
       if (rawResult === null || rawResult === undefined) {
         return voidAnchors;
@@ -2141,7 +2242,6 @@ const compileStorySync = (
       path,
       occurrence,
       rootStack,
-      view,
       decorations,
       rootsUsed
     );
@@ -2153,7 +2253,6 @@ const compileStorySync = (
     parentPath: Path,
     occurrence: number,
     rootStack: readonly string[],
-    view: Editor,
     decorations: readonly DecorationSlice[],
     rootsUsed: Set<string>
   ): PendingInline[] => {
@@ -2172,7 +2271,6 @@ const compileStorySync = (
             childPath,
             occurrence,
             rootStack,
-            view,
             decorations,
             rootsUsed
           )
@@ -2184,7 +2282,6 @@ const compileStorySync = (
             root,
             childPath,
             occurrence,
-            view,
             decorations,
             rootsUsed
           )
@@ -2201,22 +2298,26 @@ const compileStorySync = (
     path: Path,
     occurrence: number,
     rootStack: readonly string[],
-    view: Editor,
     rootsUsed: Set<string>
   ): PendingBlock[] => {
     rootsUsed.add(root);
-    const readSchema = view.read.schema;
+    const readSchema = storyRuntime.schema;
     const isVoid = readSchema.isVoid(element);
-    const blockProps = collectElementProperties(element, root, path, view);
-    const listItem = listItemOf(view, element, path, {
-      id: typeof element.listId === 'string' ? element.listId : '',
-      root,
-      story: storyName,
-    });
+    const blockProps = collectElementProperties(element, root, path);
+    const listItem = listItemOf(
+      listInstalled,
+      () => storyRuntime.listOrdinal(root, element, path),
+      element,
+      {
+        id: typeof element.listId === 'string' ? element.listId : '',
+        root,
+        story: storyName,
+      }
+    );
     const structureRevision = review?.structuresByTarget.get(
       reviewTargetKey(root, 'element', path)
     );
-    const blockDecorations = readBlockDecorations(view, root, element, path);
+    const blockDecorations = readBlockDecorations(root, element, path);
 
     const textFormat = formats.elementTextFormats.get(element.type);
 
@@ -2261,11 +2362,10 @@ const compileStorySync = (
         path,
         occurrence,
         rootStack,
-        view,
         encoder,
         blockDecorations
       );
-      const rawResult = withDocumentViewRead(view, () => encoder.encode(ctx));
+      const rawResult = storyRuntime.runInRoot(root, () => encoder.encode(ctx));
 
       if (rawResult === null || rawResult === undefined) {
         return [];
@@ -2316,7 +2416,6 @@ const compileStorySync = (
         path,
         occurrence,
         rootStack,
-        view,
         rootsUsed
       );
 
@@ -2331,7 +2430,6 @@ const compileStorySync = (
       path,
       occurrence,
       rootStack,
-      view,
       blockDecorations,
       rootsUsed
     );
@@ -2350,7 +2448,6 @@ const compileStorySync = (
     parentPath: Path,
     occurrence: number,
     rootStack: readonly string[],
-    view: Editor,
     rootsUsed: Set<string>
   ): PendingBlock[] => {
     const out: PendingBlock[] = [];
@@ -2367,7 +2464,6 @@ const compileStorySync = (
           childPath,
           occurrence,
           rootStack,
-          view,
           rootsUsed
         );
 
@@ -2385,7 +2481,6 @@ const compileStorySync = (
           root,
           childPath,
           occurrence,
-          view,
           [],
           rootsUsed
         );
@@ -2411,7 +2506,6 @@ const compileStorySync = (
     [],
     mainOccurrence,
     [MAIN_ROOT_KEY],
-    baseView,
     topRoots
   );
   const extractedFootnotes =
@@ -3583,29 +3677,42 @@ const extractMainStoryFootnotes = (
   return { blocks: pruned, footnotes };
 };
 
+export type PendingCompiledDocx = Readonly<{
+  diagnostics: DocxDiagnostic[];
+  mainStory: StoryCompileResult;
+  pendingCommentStories: ReadonlyArray<
+    Readonly<{
+      comment: DocxComment;
+      id: number;
+      paragraphId: string;
+      story: StoryCompileResult;
+    }>
+  >;
+  reviewBindings: readonly PreparedDocxReviewBinding[];
+  reviewRecords: EditorDocumentRecords | undefined;
+}>;
+
 /**
- * Compile one captured editor document and its comment bodies synchronously
- * through plugin `formats.docx` encoders, then resolve async resources
- * (images and KaTeX OMML equations) into a `CompiledDocxDocument`.
+ * Compile one captured document and its comment bodies synchronously through
+ * plugin `formats.docx` encoders, returning an immutable pending IR holding no
+ * editor reference.
  */
-export const compileDocxDocument = async (
+export const compileDocxAstSync = (
   editor: Editor,
   {
-    allowRemoteImages = false,
     comments,
+    detachedSchema,
     document,
     review,
-    signal,
     styles,
   }: Readonly<{
-    allowRemoteImages?: boolean;
     comments: readonly DocxComment[];
+    detachedSchema?: CompiledEditorSchema;
     document: EditorDocumentValue;
     review: ReviewProjection | undefined;
-    signal?: AbortSignal;
     styles?: DocxExportStyles;
   }>
-): Promise<CompiledDocxDocument> => {
+): PendingCompiledDocx => {
   const formats = collectDocxFormats(editor);
   const diagnostics: DocxDiagnostic[] = [...(review?.diagnostics ?? [])];
   const mainStory = compileStorySync(
@@ -3615,7 +3722,8 @@ export const compileDocxDocument = async (
     formats,
     styles,
     review,
-    diagnostics
+    diagnostics,
+    detachedSchema
   );
   const anchoredComments = anchorCommentsOnAst(
     mainStory.blocks,
@@ -3638,9 +3746,38 @@ export const compileDocxDocument = async (
       formats,
       styles,
       undefined,
-      diagnostics
+      diagnostics,
+      detachedSchema
     ),
   }));
+
+  return Object.freeze({
+    diagnostics,
+    mainStory,
+    pendingCommentStories,
+    reviewBindings,
+    reviewRecords: review?.stored.records,
+  });
+};
+
+/** Resolve async images and KaTeX OMML equations on a synchronously compiled DOCX AST. */
+export const resolveCompiledDocxDocument = async (
+  pending: PendingCompiledDocx,
+  {
+    allowRemoteImages = false,
+    signal,
+  }: Readonly<{
+    allowRemoteImages?: boolean;
+    signal?: AbortSignal;
+  }>
+): Promise<CompiledDocxDocument> => {
+  const {
+    diagnostics,
+    mainStory,
+    pendingCommentStories,
+    reviewBindings,
+    reviewRecords,
+  } = pending;
 
   throwIfDocxAborted(signal);
 
@@ -3693,6 +3830,6 @@ export const compileDocxDocument = async (
     footnotes: resolvedFootnotes,
     renderedRoots: mainStory.renderedRoots,
     reviewBindings,
-    reviewRecords: review?.stored.records,
+    reviewRecords,
   });
 };

@@ -6443,6 +6443,7 @@
         "source-hash:partition:callout",
         "source-hash:partition:column",
         "source-hash:partition:core",
+        "source-hash:partition:details",
         "source-hash:partition:docx-export",
         "source-hash:partition:docx-import",
         "source-hash:partition:docx-internal",

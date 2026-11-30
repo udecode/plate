@@ -446,20 +446,25 @@ export type DocxEncodeContext<
     encodeInlines: (
       children?: readonly Descendant[]
     ) => readonly DocxEncodedFragment[];
-    /** Stable node key in the current story's projected state view. */
-    key: () => string | undefined;
+    /**
+     * Stable node key in the current story's projected view (or deterministic
+     * story position key in detached exports). Defaults to the current node.
+     */
+    key: (node?: Descendant) => string | undefined;
     /** Element node narrowed to this plugin's schema contribution. */
     node: PluginFormatNode<D>;
     /**
-     * Read an installed plugin's projected `read` methods on this story's state
-     * view, or pass no argument for this plugin's own `read` API.
+     * Read an installed plugin's projected `read` methods on a live editor's
+     * story view, or pass no argument for this plugin's own `read` API.
+     * Returns `undefined` during detached `exportDocx(document, options)` calls
+     * because detached exports compile plugins without activating them.
      */
     readPlugin: <T extends PluginReference = never>(
       plugin?: T
     ) => [T] extends [never]
       ? D extends Readonly<{ read: infer TRead extends object }>
-        ? TRead
-        : Readonly<Record<string, unknown>>
+        ? TRead | undefined
+        : Readonly<Record<string, unknown>> | undefined
       : T extends PluginDefinitionWitness<infer TD>
         ? TD extends Readonly<{ read: infer TRead extends object }>
           ? TRead | undefined

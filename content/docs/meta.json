@@ -449,7 +449,7 @@
               "titleCn": "Import Toolbar Button"
             },
             {
-              "description": "A toolbar button for exporting editor content in various formats (HTML, PDF, Image, Markdown).",
+              "description": "A toolbar button for exporting editor content to HTML, Markdown, or Word.",
               "href": "/docs/components/export-toolbar-button",
               "title": "Export Toolbar Button",
               "titleCn": "Export Toolbar Button"
@@ -2677,7 +2677,7 @@
         "titleCn": "Import Toolbar Button"
       },
       "/docs/components/export-toolbar-button": {
-        "description": "A toolbar button for exporting editor content in various formats (HTML, PDF, Image, Markdown).",
+        "description": "A toolbar button for exporting editor content to HTML, Markdown, or Word.",
         "title": "Export Toolbar Button",
         "titleCn": "Export Toolbar Button"
       },

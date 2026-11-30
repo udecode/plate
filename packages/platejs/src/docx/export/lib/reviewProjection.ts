@@ -1,19 +1,22 @@
-import {
-  type AuthoredMark,
-  AuthoredPlugin,
-  type AuthoredReview,
-} from '../../../authored';
+import type { AuthoredMark } from '../../../authored';
 import {
   type Descendant,
-  type Editor,
   type EditorDocumentRecords,
   type EditorDocumentValue,
   type Element as EditorElement,
+  type EditorStateSchemaApi,
   ElementApi,
   type Path,
   type Value,
 } from '../../../core';
-import { BaseTablePlugin, type TableElement } from '../../../features/table';
+import type {
+  AuthoredDocumentReview,
+  AuthoredDocumentReviewMark,
+} from '../../../facade';
+import {
+  getResolvedColumnWidthsForReview,
+  type TableWidthState,
+} from '../../../features/table/lib/internal/widths';
 import type { DocxDiagnostic } from '../../internal/types';
 
 /** A change as Word stores it; `id` numbers the change across the file. */
@@ -22,7 +25,8 @@ export type DocxRevision = Readonly<{ at: number; author: string; id: number }>;
 export type ReviewRun = Readonly<{
   deletion: DocxRevision | null;
   format:
-    | (DocxRevision & Readonly<{ previous: AuthoredReview['accepted'] }>)
+    | (DocxRevision &
+        Readonly<{ previous: AuthoredDocumentReview['accepted'] }>)
     | null;
   insertionsOuterFirst: readonly DocxRevision[];
 }>;
@@ -76,18 +80,42 @@ const holdsMarks = (node: Descendant): boolean =>
   'authored' in node ||
   (ElementApi.isElement(node) && node.children.some(holdsMarks));
 
+export type ReviewProjectionContext = Readonly<{
+  readColumnWidths?: (table: EditorElement) => readonly number[] | undefined;
+  reviewOf?: (node: unknown) => AuthoredDocumentReview;
+  schema: EditorStateSchemaApi;
+  tableType?: string;
+  tableWidthState?: TableWidthState;
+}>;
+
+const DEFAULT_TABLE_WIDTH_STATE: TableWidthState = {
+  defaultTableWidth: null,
+  minColumnWidth: 48,
+};
+
 /**
  * Read the review marks of a stored document as Word revisions. Paths are the
  * stored document's, so ranges into it need no mapping.
  */
 export const createReviewProjection = (
-  editor: Editor,
+  {
+    readColumnWidths,
+    reviewOf: readReview,
+    schema,
+    tableType,
+    tableWidthState = DEFAULT_TABLE_WIDTH_STATE,
+  }: ReviewProjectionContext,
   stored: EditorDocumentValue
 ): ReviewProjection => {
-  const reviewOf = (node: Descendant) =>
-    editor.plugin(AuthoredPlugin).read.reviewOf(node);
-  const tablePlugin = editor.plugin(BaseTablePlugin);
-  const { schema } = editor.read;
+  const reviewOf = (node: Descendant) => {
+    if (!readReview) {
+      throw new TypeError(
+        'Exporting a document with suggestions requires AuthoredPlugin.'
+      );
+    }
+
+    return readReview(node);
+  };
   const isInlineVoid = (node: Descendant) =>
     schema.isVoid(node) && schema.isInline(node);
   const gridRoleOf = (node: EditorElement) => {
@@ -97,9 +125,9 @@ export const createReviewProjection = (
   };
   const marksOf = (node: Descendant) =>
     'authored' in node && node.authored ? reviewOf(node).marks : [];
-  const isPlacement = ({ kind }: AuthoredMark) =>
+  const isPlacement = ({ kind }: AuthoredDocumentReviewMark) =>
     kind === 'insert' || kind === 'delete';
-  const placementOf = ({ at, change, inc, kind }: AuthoredMark) =>
+  const placementOf = ({ at, change, inc, kind }: AuthoredDocumentReviewMark) =>
     JSON.stringify([kind, change, inc ?? at]);
   const partsOf = (node: EditorElement): EditorElement[] =>
     node.children.flatMap((child) => {
@@ -130,7 +158,11 @@ export const createReviewProjection = (
   const runsByTarget = new Map<string, ReviewRun>();
   const structures: ReviewStructureEntry[] = [];
   const structuresByTarget = new Map<string, DocxRevision>();
-  const revisionOf = ({ at, author, change }: AuthoredMark): DocxRevision => {
+  const revisionOf = ({
+    at,
+    author,
+    change,
+  }: AuthoredDocumentReviewMark): DocxRevision => {
     let id = revisionIds.get(change);
 
     if (id === undefined) {
@@ -217,12 +249,20 @@ export const createReviewProjection = (
       // The projection drops the marks the table plugin reads, so a table whose
       // column change waits keeps the widths the editor shows.
       const shownWidths =
-        tablePlugin.installed &&
-        node.type === tablePlugin.schema.type &&
+        tableType !== undefined &&
+        node.type === tableType &&
         marks.some(
           (mark) => mark.kind === 'format' && mark.key === 'columnWidths'
         )
-          ? { columnWidths: tablePlugin.api.columnWidths(node as TableElement) }
+          ? {
+              columnWidths:
+                readColumnWidths?.(node) ??
+                getResolvedColumnWidthsForReview(
+                  node,
+                  readReview,
+                  tableWidthState
+                ),
+            }
           : {};
 
       return {

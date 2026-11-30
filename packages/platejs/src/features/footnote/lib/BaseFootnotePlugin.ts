@@ -398,6 +398,10 @@ export const BaseFootnoteDefinitionPlugin = withStaticReuseKey(
           }),
           node: 'footnoteDefinition',
         },
+        plainText: {
+          encode: ({ children, node }) =>
+            children ? `[${node.ref}]: ${children}` : `[${node.ref}]:`,
+        },
         html: {
           priority: 70,
           match: [
@@ -798,6 +802,9 @@ export const BaseFootnotePlugin = withStaticReuseKey(
 
             return { identifier: node.ref, type: 'footnoteReference' };
           },
+        },
+        plainText: {
+          encode: ({ node }) => `[${node.ref}]`,
         },
       }),
     read: ({ editor, schema, state }) => {

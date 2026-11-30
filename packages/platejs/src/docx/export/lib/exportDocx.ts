@@ -6,15 +6,34 @@ import {
   type Descendant,
   DocumentChange,
   type Editor,
+  type EditorApplicationSchema,
   type EditorDocumentValue,
+  type EditorSchemaIdentity,
+  type EditorStateSchemaApi,
   type Element,
   ElementApi,
   type Path,
   type Range,
 } from '../../../core';
-import { projectAuthoredRange } from '../../../facade';
+import {
+  type CompiledEditorSchema,
+  getCompiledEditorSchema,
+  getEditorAuthoredDocumentCapability,
+  type NativeAuthoredDocumentCapability,
+  projectAuthoredRange,
+  type RuntimePluginReference,
+} from '../../../facade';
 import { BaseBlockquotePlugin } from '../../../features/basic-nodes';
-import { projectPlateFormatDocument } from '../../../lib/editor/withPlite';
+import { BaseTablePlugin } from '../../../features/table';
+import type { TableWidthState } from '../../../features/table/lib/internal/widths';
+import {
+  getCompiledPlateModel,
+  getPlateRuntime,
+} from '../../../internal/plugin/compilePlateModel';
+import {
+  projectPlateFormatDocument,
+  withPlateFormatCompilation,
+} from '../../../lib/editor/withPlite';
 import { throwIfDocxAborted } from '../../internal/abort';
 import { isDocxExportContentLoss } from '../../internal/diagnostics';
 import {
@@ -29,7 +48,11 @@ import type {
   DocxErrorDiagnostic,
   DocxWarningDiagnostic,
 } from '../../internal/types';
-import { compileDocxDocument } from './compileAst';
+import {
+  compileDocxAstSync,
+  type PendingCompiledDocx,
+  resolveCompiledDocxDocument,
+} from './compileAst';
 import {
   buildOoxmlDocx,
   toWordLevelRules,
@@ -114,6 +137,103 @@ export type DocxExportOptions = Readonly<{
   title?: string;
 }>;
 
+/** Options for detached `exportDocx(document, options)` without a live editor. */
+export type DocxDocumentExportOptions = DocxExportOptions &
+  Readonly<{
+    /** Plugins whose schema and `formats.docx` mappings compile this export. */
+    plugins: readonly RuntimePluginReference[];
+    /** Optional application schema override matching the stored document. */
+    schema?: EditorApplicationSchema;
+  }>;
+
+type CapturedOutputOptions = Readonly<{
+  allowRemoteImages: boolean;
+  fontFamily: string | undefined;
+  lossPolicy: 'allow' | 'reject';
+  margins: Margins | undefined;
+  orientation: 'landscape' | 'portrait' | undefined;
+  pageNumber: boolean;
+  pageSize: PageSize | undefined;
+  projection: DocxExportOptions['projection'];
+  signal: AbortSignal | undefined;
+  source: DocxSource | null | undefined;
+  styles: DocxExportStyles | undefined;
+  title: string | undefined;
+}>;
+
+const snapshotOutputOptions = (
+  options: DocxExportOptions
+): CapturedOutputOptions =>
+  Object.freeze({
+    allowRemoteImages: options.allowRemoteImages === true,
+    fontFamily: options.fontFamily,
+    lossPolicy: options.lossPolicy ?? 'reject',
+    margins:
+      options.margins === undefined
+        ? undefined
+        : Object.freeze({ ...options.margins }),
+    orientation: options.orientation,
+    pageNumber: options.pageNumber === true,
+    pageSize:
+      options.pageSize === undefined
+        ? undefined
+        : Object.freeze({ ...options.pageSize }),
+    projection: options.projection,
+    signal: options.signal,
+    source: options.source,
+    styles:
+      options.styles === undefined
+        ? undefined
+        : structuredClone(options.styles),
+    title: options.title,
+  });
+
+const getCompiledElementType = (
+  editor: Editor,
+  pluginName: string
+): string | undefined => {
+  const runtime = getPlateRuntime(editor);
+  const plugin = runtime.plugins[pluginName];
+
+  if (!plugin || plugin.enabled === false) return undefined;
+
+  return (
+    getCompiledPlateModel(editor).bindings.find(
+      (binding) => binding.name === pluginName
+    )?.elementType ?? undefined
+  );
+};
+
+const getTableWidthState = (
+  editor: Editor,
+  detached: boolean
+): TableWidthState | undefined => {
+  const runtime = getPlateRuntime(editor);
+  const plugin = runtime.plugins[BaseTablePlugin.name];
+
+  if (!plugin || plugin.enabled === false) return undefined;
+  if (!detached) {
+    const portal = editor.plugin(BaseTablePlugin);
+
+    if (portal.installed) {
+      const { defaultTableWidth, minColumnWidth } = portal.store.get();
+
+      return { defaultTableWidth, minColumnWidth };
+    }
+  }
+  const initial = plugin.initialState as Partial<TableWidthState> | undefined;
+
+  return {
+    defaultTableWidth:
+      typeof initial?.defaultTableWidth === 'number' ||
+      initial?.defaultTableWidth === null
+        ? initial.defaultTableWidth
+        : null,
+    minColumnWidth:
+      typeof initial?.minColumnWidth === 'number' ? initial.minColumnWidth : 48,
+  };
+};
+
 /** Result returned by `exportDocx`. */
 export type DocxExportResult =
   | Readonly<{
@@ -183,15 +303,47 @@ const mapCommentRanges = (
     })
   );
 
-const captureExport = (
+const captureExportFromSnapshot = (
   editor: Editor,
-  options: DocxExportOptions,
-  comments: readonly DocxComment[]
+  snapshot: CapturedExportSnapshot,
+  projection: DocxExportOptions['projection'],
+  comments: readonly DocxComment[],
+  {
+    authored,
+    compiledSchema,
+    detached,
+    schema,
+  }: Readonly<{
+    authored: NativeAuthoredDocumentCapability | undefined;
+    compiledSchema: CompiledEditorSchema;
+    detached: boolean;
+    schema: EditorStateSchemaApi;
+  }>
 ): ExportCapture => {
-  const snapshot = captureExportSnapshot(editor, options.projection);
-
-  if (options.projection === 'review') {
-    const review = createReviewProjection(editor, snapshot.stored);
+  if (projection === 'review') {
+    const liveTable = !detached ? editor.plugin(BaseTablePlugin) : undefined;
+    const review = createReviewProjection(
+      {
+        ...(liveTable?.installed
+          ? {
+              readColumnWidths: (table) =>
+                liveTable.api.columnWidths(
+                  table as Parameters<typeof liveTable.api.columnWidths>[0]
+                ),
+            }
+          : {}),
+        ...(authored
+          ? {
+              reviewOf: (node: unknown) =>
+                authored.reviewOf(snapshot.stored, node, compiledSchema),
+            }
+          : {}),
+        schema,
+        tableType: getCompiledElementType(editor, BaseTablePlugin.name),
+        tableWidthState: getTableWidthState(editor, detached),
+      },
+      snapshot.stored
+    );
 
     return Object.freeze({
       comments,
@@ -212,7 +364,7 @@ const captureExport = (
     if (comment.target === null && comments[index]?.target) {
       diagnostics.push({
         code: 'authored-lossy-projection',
-        message: `The ${options.projection} projection omits comment ${comment.id} because it excludes all of the annotated content.`,
+        message: `The ${projection} projection omits comment ${comment.id} because it excludes all of the annotated content.`,
         severity: 'warning',
       });
     } else {
@@ -377,11 +529,14 @@ const quoteDiagnostics = (
   children: readonly Descendant[],
   commentId?: string
 ): readonly DocxDiagnostic[] => {
-  const quote = editor.plugin(BaseBlockquotePlugin);
+  const quoteType = getCompiledElementType(editor, BaseBlockquotePlugin.name);
 
-  if (!quote.installed) return [];
+  if (!quoteType) return [];
 
-  const paragraphType = editor.plugin(BaseParagraphPlugin).schema.type;
+  const paragraphType = getCompiledElementType(
+    editor,
+    BaseParagraphPlugin.name
+  );
   const diagnostics: DocxDiagnostic[] = [];
   const place = (path: Path) =>
     commentId === undefined
@@ -399,7 +554,7 @@ const quoteDiagnostics = (
     });
   };
   const mergesIntoQuote = (child: Descendant) =>
-    ElementApi.isElement(child) && child.type === quote.schema.type;
+    ElementApi.isElement(child) && child.type === quoteType;
   const leavesQuote = (child: Descendant) =>
     ElementApi.isElement(child) &&
     !mergesIntoQuote(child) &&
@@ -421,12 +576,12 @@ const quoteDiagnostics = (
 
       const path = [...parentPath, index];
 
-      if (node.type === quote.schema.type) {
+      if (node.type === quoteType) {
         const previous = nodes[index - 1];
 
         if (
           ElementApi.isElement(previous) &&
-          previous.type === quote.schema.type &&
+          previous.type === quoteType &&
           writesQuoteParagraphAt(previous, -1) &&
           writesQuoteParagraphAt(node, 0)
         ) {
@@ -494,9 +649,10 @@ const sourceUnavailableDiagnostic = (
 });
 
 const resolveSourceExport = (
-  editor: Editor,
+  schemaIdentity: EditorSchemaIdentity,
   capture: ExportCapture,
-  options: DocxExportOptions,
+  options: CapturedOutputOptions,
+  hasCommentsOption: boolean,
   comments: readonly DocxComment[]
 ): SourceExportResolution => {
   if (!options.source) return renderWithoutSource([]);
@@ -509,11 +665,11 @@ const resolveSourceExport = (
   }
   const { lease } = acquisition;
   const omitted =
-    options.comments === undefined && lease.comments.length > 0
+    !hasCommentsOption && lease.comments.length > 0
       ? [omittedCommentsDiagnostic]
       : [];
 
-  if (!docxSourceSchemaMatches(lease.schema, editor.read.schema.identity())) {
+  if (!docxSourceSchemaMatches(lease.schema, schemaIdentity)) {
     return renderWithoutSource([
       sourceUnavailableDiagnostic('schema-mismatch'),
       ...omitted,
@@ -527,7 +683,7 @@ const resolveSourceExport = (
   if (!DocumentChange.between(lease.document, capture.snapshot.stored).empty) {
     reasons.push('document-changed');
   }
-  if (options.comments !== undefined && !dequal(comments, lease.comments)) {
+  if (hasCommentsOption && !dequal(comments, lease.comments)) {
     reasons.push('comments-changed');
   }
   if (
@@ -579,9 +735,9 @@ const failedDocxExport = (
 
 const rejectedLoss = (
   diagnostics: readonly DocxDiagnostic[],
-  options: DocxExportOptions
+  lossPolicy: 'allow' | 'reject'
 ): DocxExportFailure | null => {
-  const reject = (options.lossPolicy ?? 'reject') === 'reject';
+  const reject = lossPolicy === 'reject';
   const policyDiagnostics = diagnostics.map((diagnostic) =>
     reject &&
     diagnostic.severity === 'warning' &&
@@ -611,10 +767,105 @@ class DocxGenerationError extends Error {
   }
 }
 
+type SyncDocxCaptureResult =
+  | Readonly<{
+      kind: 'exact';
+      result: DocxExportResult;
+    }>
+  | Readonly<{
+      diagnostics: DocxDiagnostic[];
+      kind: 'render';
+      lease?: DocxSourceLease;
+      pending: PendingCompiledDocx;
+      stored: EditorDocumentValue;
+    }>;
+
+const prepareSyncDocxExport = (
+  editor: Editor,
+  capture: ExportCapture,
+  schemaIdentity: EditorSchemaIdentity,
+  captured: CapturedOutputOptions,
+  hasCommentsOption: boolean,
+  comments: readonly DocxComment[],
+  detachedSchema?: CompiledEditorSchema
+): SyncDocxCaptureResult => {
+  const sourceResolution = resolveSourceExport(
+    schemaIdentity,
+    capture,
+    captured,
+    hasCommentsOption,
+    comments
+  );
+  const { snapshot } = capture;
+  const metadata = metadataDiagnostics(snapshot.stored);
+
+  if (sourceResolution.kind === 'exact') {
+    throwIfDocxAborted(captured.signal);
+    const exactDiagnostics = [
+      ...namedRootDiagnostics(snapshot.stored, new Set()),
+      ...metadata,
+      ...(capture.review?.diagnostics ?? []),
+    ];
+    const rejected = rejectedLoss(exactDiagnostics, captured.lossPolicy);
+
+    return {
+      kind: 'exact',
+      result:
+        rejected ??
+        Object.freeze({
+          blob: sourceResolution.lease.blob,
+          diagnostics: Object.freeze(
+            exactDiagnostics as readonly DocxWarningDiagnostic[]
+          ),
+          ok: true,
+        }),
+    };
+  }
+
+  const diagnostics: DocxDiagnostic[] = [
+    ...sourceResolution.diagnostics,
+    ...metadata,
+    ...listDiagnostics(capture.document),
+    ...quoteDiagnostics(editor, capture.document.children),
+    ...capture.comments.flatMap(({ body, id, target }) =>
+      target ? quoteDiagnostics(editor, body, id) : []
+    ),
+    ...snapshot.diagnostics,
+    ...capture.diagnostics,
+  ];
+  const pending = compileDocxAstSync(editor, {
+    comments: capture.comments,
+    detachedSchema,
+    document: capture.document,
+    review: capture.review,
+    styles: captured.styles,
+  });
+
+  return {
+    diagnostics,
+    kind: 'render',
+    ...(sourceResolution.lease ? { lease: sourceResolution.lease } : {}),
+    pending,
+    stored: snapshot.stored,
+  };
+};
+
+/**
+ * Convert one detached document to a deliberate DOCX projection without
+ * constructing or activating an editor runtime.
+ */
+export async function exportDocx(
+  document: EditorDocumentValue,
+  options: DocxDocumentExportOptions
+): Promise<DocxExportResult>;
 /** Convert one immutable editor snapshot to a deliberate DOCX projection. */
 export async function exportDocx(
   editor: Editor,
-  options: DocxExportOptions
+  options: DocxExportOptions & Readonly<{ plugins?: never; schema?: never }>
+): Promise<DocxExportResult>;
+export async function exportDocx(
+  source: Editor | EditorDocumentValue,
+  options: DocxDocumentExportOptions | DocxExportOptions
 ): Promise<DocxExportResult> {
   if (
     !options ||
@@ -629,7 +880,24 @@ export async function exportDocx(
   ) {
     throw new TypeError('lossPolicy must be "allow" or "reject".');
   }
-  throwIfDocxAborted(options.signal);
+  const isEditorSource =
+    typeof source === 'object' && source !== null && 'read' in source;
+
+  if (isEditorSource) {
+    const extra = options as Partial<DocxDocumentExportOptions>;
+
+    if (extra.plugins !== undefined || extra.schema !== undefined) {
+      throw new TypeError(
+        'DOCX export from a live editor does not accept plugins or schema options.'
+      );
+    }
+  } else if (!('plugins' in options) || !Array.isArray(options.plugins)) {
+    throw new TypeError('Detached DOCX export requires plugins configuration.');
+  }
+  const captured = snapshotOutputOptions(options);
+
+  throwIfDocxAborted(captured.signal);
+  const hasCommentsOption = options.comments !== undefined;
   const comments = Object.freeze(
     (options.comments ?? []).map((comment) => structuredClone(comment))
   );
@@ -637,61 +905,141 @@ export async function exportDocx(
   if (new Set(comments.map(({ id }) => id)).size !== comments.length) {
     throw new TypeError('DOCX comment identities must be unique.');
   }
-  const capture = captureExport(editor, options, comments);
-  const sourceResolution = resolveSourceExport(
-    editor,
-    capture,
-    options,
-    comments
-  );
-  const { snapshot } = capture;
-  const metadata = metadataDiagnostics(snapshot.stored);
 
-  if (sourceResolution.kind === 'exact') {
-    throwIfDocxAborted(options.signal);
-    const exactDiagnostics = [
-      ...namedRootDiagnostics(snapshot.stored, new Set()),
-      ...metadata,
-      ...(capture.review?.diagnostics ?? []),
-    ];
-    const rejected = rejectedLoss(exactDiagnostics, options);
+  const prepared: SyncDocxCaptureResult = isEditorSource
+    ? (() => {
+        const snapshot = captureExportSnapshot(source, captured.projection);
+        const capture = captureExportFromSnapshot(
+          source,
+          snapshot,
+          captured.projection,
+          comments,
+          {
+            authored: getEditorAuthoredDocumentCapability(source),
+            compiledSchema: getCompiledEditorSchema(source),
+            detached: false,
+            schema: source.read.schema,
+          }
+        );
 
-    if (rejected) return rejected;
+        return prepareSyncDocxExport(
+          source,
+          capture,
+          source.read.schema.identity(),
+          captured,
+          hasCommentsOption,
+          comments
+        );
+      })()
+    : (() => {
+        const detachedOptions = options as DocxDocumentExportOptions;
 
-    return Object.freeze({
-      blob: sourceResolution.lease.blob,
-      diagnostics: Object.freeze(
-        exactDiagnostics as readonly DocxWarningDiagnostic[]
-      ),
-      ok: true,
-    });
+        return withPlateFormatCompilation(
+          {
+            plugins: detachedOptions.plugins,
+            ...(detachedOptions.schema
+              ? { schema: detachedOptions.schema }
+              : {}),
+          },
+          ({
+            assertDocument,
+            authored,
+            editor,
+            readDocument,
+            schema: compiledSchema,
+          }) => {
+            if (captured.projection === 'review') {
+              const validated = assertDocument(source);
+              const snapshot: CapturedExportSnapshot = Object.freeze({
+                diagnostics: Object.freeze([]),
+                document: validated.document,
+                stored: validated.document,
+              });
+              const capture = captureExportFromSnapshot(
+                editor,
+                snapshot,
+                'review',
+                comments,
+                {
+                  authored,
+                  compiledSchema,
+                  detached: true,
+                  schema: validated.schema,
+                }
+              );
+
+              return prepareSyncDocxExport(
+                editor,
+                capture,
+                validated.schema.identity(),
+                captured,
+                hasCommentsOption,
+                comments,
+                compiledSchema
+              );
+            }
+
+            return readDocument(
+              source,
+              captured.projection,
+              (state, projectedDocument, projectionDiagnostics) => {
+                const storedSnapshot: EditorDocumentValue = Object.freeze({
+                  children: source.children,
+                  ...(source.meta ? { meta: source.meta } : {}),
+                  ...(source.roots
+                    ? {
+                        roots: Object.freeze({ ...source.roots }),
+                      }
+                    : {}),
+                });
+                const snapshot: CapturedExportSnapshot = Object.freeze({
+                  diagnostics: projectionDiagnostics,
+                  document: projectedDocument,
+                  stored: storedSnapshot,
+                });
+                const capture = captureExportFromSnapshot(
+                  editor,
+                  snapshot,
+                  captured.projection,
+                  comments,
+                  {
+                    authored,
+                    compiledSchema,
+                    detached: true,
+                    schema: state.schema,
+                  }
+                );
+
+                return prepareSyncDocxExport(
+                  editor,
+                  capture,
+                  state.schema.identity(),
+                  captured,
+                  hasCommentsOption,
+                  comments,
+                  compiledSchema
+                );
+              }
+            );
+          }
+        );
+      })();
+
+  if (prepared.kind === 'exact') {
+    return prepared.result;
   }
 
-  const diagnostics: DocxDiagnostic[] = [
-    ...sourceResolution.diagnostics,
-    ...metadata,
-    ...listDiagnostics(capture.document),
-    ...quoteDiagnostics(editor, capture.document.children),
-    ...capture.comments.flatMap(({ body, id, target }) =>
-      target ? quoteDiagnostics(editor, body, id) : []
-    ),
-    ...snapshot.diagnostics,
-    ...capture.diagnostics,
-  ];
+  const { diagnostics, lease, pending, stored } = prepared;
 
   try {
-    const compiled = await compileDocxDocument(editor, {
-      allowRemoteImages: options.allowRemoteImages,
-      comments: capture.comments,
-      document: capture.document,
-      review: capture.review,
-      signal: options.signal,
-      styles: options.styles,
+    const compiled = await resolveCompiledDocxDocument(pending, {
+      allowRemoteImages: captured.allowRemoteImages,
+      signal: captured.signal,
     });
 
-    throwIfDocxAborted(options.signal);
+    throwIfDocxAborted(captured.signal);
     diagnostics.push(
-      ...namedRootDiagnostics(snapshot.stored, compiled.renderedRoots),
+      ...namedRootDiagnostics(stored, compiled.renderedRoots),
       ...compiled.diagnostics
     );
 
@@ -699,37 +1047,37 @@ export async function exportDocx(
 
     try {
       blob = await buildOoxmlDocx(compiled, {
-        fontFamily: options.fontFamily,
-        margins: options.margins,
-        orientation: options.orientation,
-        pageNumber: options.pageNumber,
-        pageSize: options.pageSize,
-        signal: options.signal,
-        styles: options.styles,
-        title: options.title,
+        fontFamily: captured.fontFamily,
+        margins: captured.margins,
+        orientation: captured.orientation,
+        pageNumber: captured.pageNumber,
+        pageSize: captured.pageSize,
+        signal: captured.signal,
+        styles: captured.styles,
+        title: captured.title,
       });
     } catch (error) {
-      throwIfDocxAborted(options.signal);
+      throwIfDocxAborted(captured.signal);
       throw new DocxGenerationError(error);
     }
 
-    throwIfDocxAborted(options.signal);
-    if (sourceResolution.lease) {
+    throwIfDocxAborted(captured.signal);
+    if (lease) {
       const { blob: preservedBlob, diagnostics: preservationDiagnostics } =
-        await preserveDocxSource(blob, sourceResolution.lease, options.signal);
+        await preserveDocxSource(blob, lease, captured.signal);
 
-      throwIfDocxAborted(options.signal);
+      throwIfDocxAborted(captured.signal);
       blob = preservedBlob;
       diagnostics.push(...preservationDiagnostics);
     }
-    const outputFailure = await checkDocxOutput(blob, options.signal);
+    const outputFailure = await checkDocxOutput(blob, captured.signal);
 
-    throwIfDocxAborted(options.signal);
+    throwIfDocxAborted(captured.signal);
     if (outputFailure) {
       return failedDocxExport(outputFailure, diagnostics);
     }
 
-    const rejected = rejectedLoss(diagnostics, options);
+    const rejected = rejectedLoss(diagnostics, captured.lossPolicy);
 
     if (rejected) return rejected;
 
@@ -741,7 +1089,7 @@ export async function exportDocx(
       ok: true,
     });
   } catch (error) {
-    if (options.signal?.aborted) throwIfDocxAborted(options.signal);
+    if (captured.signal?.aborted) throwIfDocxAborted(captured.signal);
     if (!(error instanceof DocxGenerationError)) throw error;
     const diagnostic: DocxErrorDiagnostic = {
       code: 'decode-failed',

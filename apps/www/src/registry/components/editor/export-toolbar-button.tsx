@@ -72,25 +72,31 @@ const escapeHtmlAttribute = (value: string) =>
 const plural = (count: number, noun: string) =>
   `${count} ${noun}${count === 1 ? '' : 's'}`;
 
+const MAX_DETAIL_WARNINGS = 2;
+
 const toastWarnings = (
   diagnostics: ReadonlyArray<
     Readonly<{
       feature?: string;
       impact?: string;
+      message?: string;
       plugin?: string;
       severity: 'error' | 'warning';
     }>
   >
 ) => {
   const lost = new Set<string>();
+  const details = new Set<string>();
   let other = 0;
 
-  for (const { feature, impact, plugin, severity } of diagnostics) {
+  for (const { feature, impact, message, plugin, severity } of diagnostics) {
     if (severity !== 'warning' || impact === 'lossless') continue;
     const label = feature ?? plugin;
 
     if (label) {
       lost.add(label.replaceAll('-', ' '));
+    } else if (message?.trim()) {
+      details.add(message.trim());
     } else {
       other += 1;
     }
@@ -100,6 +106,14 @@ const toastWarnings = (
 
   if (lost.size > 0) {
     messages.push(`Lost on export: ${[...lost].join(', ')}.`);
+  }
+  const detailList = [...details];
+
+  for (const detail of detailList.slice(0, MAX_DETAIL_WARNINGS)) {
+    messages.push(detail);
+  }
+  if (detailList.length > MAX_DETAIL_WARNINGS) {
+    other += detailList.length - MAX_DETAIL_WARNINGS;
   }
   if (other > 0) {
     messages.push(
@@ -115,8 +129,16 @@ export function ExportToolbarButton() {
   const editor = useEditor();
   const model = useModelEditor();
   const commentsInstalled = editor.plugin(CommentsPlugin).installed;
+  const markdownInstalled = editor.plugin(MarkdownPlugin).installed;
   const docxSource = useDocxSource();
+  const docxSourceRef = React.useRef(docxSource);
+
+  React.useLayoutEffect(() => {
+    docxSourceRef.current = docxSource;
+  }, [docxSource]);
   const userDirectory = useUserDirectory();
+  const exportingRef = React.useRef(false);
+  const [isExporting, setIsExporting] = React.useState(false);
   const [open, setOpen] = React.useState(false);
   const [projectionChoice, setProjectionChoice] =
     React.useState<CleanProjection>();
@@ -140,12 +162,20 @@ export function ExportToolbarButton() {
     (mountedProjection === 'accepted' ? 'accepted' : 'proposed');
 
   const exportToHtml = async () => {
+    if (exportingRef.current) return;
+    exportingRef.current = true;
+    setIsExporting(true);
+
     try {
       const result = await renderStaticHtml(model, {
         component: EditorStatic,
         presentation: BaseEditorKit,
         projection,
-        props: { style: { padding: '0 calc(50% - 350px)' } },
+        props: {
+          style: {
+            padding: '0 max(clamp(24px, 12.5%, 64px), calc(50% - 350px))',
+          },
+        },
       });
 
       const isDark = document.documentElement.classList.contains('dark');
@@ -155,6 +185,7 @@ export function ExportToolbarButton() {
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="${isDark ? 'dark' : 'light'}" />
     ${readAppStyles()}
   </head>
   <body class="${bodyClass}">
@@ -167,35 +198,60 @@ export function ExportToolbarButton() {
     } catch (error) {
       console.error('Could not export HTML.', error);
       toast.error('The HTML file could not be exported.');
+    } finally {
+      exportingRef.current = false;
+      setIsExporting(false);
     }
   };
 
   const exportToMarkdown = () => {
-    const result = model.plugin(MarkdownPlugin).api.serialize({ projection });
+    if (exportingRef.current) return;
+    const markdown = model.plugin(MarkdownPlugin);
 
-    if (!result.ok) {
-      toast.error(
-        result.diagnostics.find(({ severity }) => severity === 'error')
-          ?.message ?? 'Markdown export failed.'
-      );
+    if (!markdown.installed) {
+      toast.error('Markdown export is not available in this editor.');
 
       return;
     }
-    downloadBlob(
-      new Blob([result.data], { type: 'text/markdown' }),
-      'document.md'
-    );
-    toastWarnings(result.diagnostics);
+
+    try {
+      const result = markdown.api.serialize({ projection });
+
+      if (!result.ok) {
+        toast.error(
+          result.diagnostics.find(({ severity }) => severity === 'error')
+            ?.message ?? 'Markdown export failed.'
+        );
+
+        return;
+      }
+      downloadBlob(
+        new Blob([result.data], { type: 'text/markdown' }),
+        'document.md'
+      );
+      toastWarnings(result.diagnostics);
+    } catch (error) {
+      console.error('Could not export Markdown.', error);
+      toast.error('The Markdown file could not be exported.');
+    }
   };
 
   const exportToWord = async (
     requestedProjection?: CleanProjection | 'review'
   ) => {
+    if (exportingRef.current) return;
+    exportingRef.current = true;
+    setIsExporting(true);
+
     try {
+      const { exportDocx } = await import('platejs/docx/export');
       let omittedCommentCount = 0;
       const docxComments: DocxComment[] = [];
+      const hasComments =
+        commentsInstalled && model.plugin(CommentsPlugin).installed;
+      const importedComments = docxSourceRef.current?.importedComments;
 
-      if (commentsInstalled) {
+      if (hasComments) {
         const comments = model.plugin(CommentsPlugin);
         const users = userDirectory.getUsers();
 
@@ -210,11 +266,18 @@ export function ExportToolbarButton() {
 
             return;
           }
-          const parentId = thread.messages[0]
-            ? `${thread.id}:${thread.messages[0].id}`
+          const rootMessage = thread.messages[0];
+          const rootOriginal = rootMessage
+            ? importedComments?.get(`${thread.id}:${rootMessage.id}`)
+            : undefined;
+          const parentId = rootMessage
+            ? (rootOriginal?.id ?? `${thread.id}:${rootMessage.id}`)
             : null;
 
           thread.messages.forEach((message, index) => {
+            const original = importedComments?.get(
+              `${thread.id}:${message.id}`
+            );
             const user = users[message.userId];
             const name = user?.name ?? 'Unknown';
             const initials = name
@@ -225,13 +288,21 @@ export function ExportToolbarButton() {
               .slice(0, 4);
 
             docxComments.push({
-              author: { ...(initials ? { initials } : {}), name },
+              author:
+                original && message.userId.startsWith('word:')
+                  ? original.author
+                  : { ...(initials ? { initials } : {}), name },
               body: message.body,
               createdAt: message.createdAt,
-              durableId: null,
-              id: `${thread.id}:${message.id}`,
+              durableId: original?.durableId ?? null,
+              id: original?.id ?? `${thread.id}:${message.id}`,
               parentId: index === 0 ? null : parentId,
-              resolved: index === 0 ? thread.resolution !== null : null,
+              resolved:
+                index === 0
+                  ? thread.resolution !== null
+                    ? true
+                    : (original?.resolved ?? false)
+                  : null,
               target: { range: attachment.range },
             });
           });
@@ -239,13 +310,15 @@ export function ExportToolbarButton() {
       }
       const wordProjection =
         requestedProjection ?? (unresolved ? projection : ('review' as const));
-      const { exportDocx } = await import('platejs/docx/export');
+      const source = docxSourceRef.current?.source;
       const result = await exportDocx(model, {
-        comments: docxComments,
+        ...(hasComments ? { comments: docxComments } : {}),
         lossPolicy: 'allow',
         projection: wordProjection,
-        source: docxSource?.source,
-        styles: DOCX_EXPORT_STYLES,
+        source,
+        ...(source && wordProjection === 'review'
+          ? {}
+          : { styles: DOCX_EXPORT_STYLES }),
       });
 
       if (!result.ok) {
@@ -267,6 +340,9 @@ export function ExportToolbarButton() {
     } catch (error) {
       console.error('Could not export Word.', error);
       toast.error('The Word document could not be exported.');
+    } finally {
+      exportingRef.current = false;
+      setIsExporting(false);
     }
   };
 
@@ -314,17 +390,28 @@ export function ExportToolbarButton() {
           </>
         )}
         <DropdownMenuGroup>
-          <DropdownMenuItem onSelect={exportToHtml}>
+          <DropdownMenuItem disabled={isExporting} onSelect={exportToHtml}>
             Export as HTML
           </DropdownMenuItem>
-          <DropdownMenuItem onSelect={exportToMarkdown}>
-            Export as Markdown
-          </DropdownMenuItem>
-          <DropdownMenuItem onSelect={() => exportToWord()}>
+          {markdownInstalled && (
+            <DropdownMenuItem
+              disabled={isExporting}
+              onSelect={exportToMarkdown}
+            >
+              Export as Markdown
+            </DropdownMenuItem>
+          )}
+          <DropdownMenuItem
+            disabled={isExporting}
+            onSelect={() => exportToWord()}
+          >
             Export as Word
           </DropdownMenuItem>
           {unresolved && (
-            <DropdownMenuItem onSelect={() => exportToWord('review')}>
+            <DropdownMenuItem
+              disabled={isExporting}
+              onSelect={() => exportToWord('review')}
+            >
               Export as Word with tracked changes
             </DropdownMenuItem>
           )}

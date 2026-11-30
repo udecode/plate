@@ -134,6 +134,7 @@ import {
   orphanedValueRoots,
   rootsDeletedByName,
 } from '../core/root-ownership';
+import type { CompiledEditorSchema } from '../core/schema-compiler';
 import {
   crossesUniqueTarget,
   holdsUniqueKey,
@@ -1932,6 +1933,33 @@ export const createAuthoredPlugin = (
     };
   };
 
+  const reviewNodeInDocument = (
+    document: EditorDocumentValue,
+    node: unknown,
+    schema: CompiledEditorSchema
+  ): AuthoredReview => {
+    const facts = factsOf(document);
+    const marks = marksOf(node, facts);
+
+    return Object.freeze({
+      accepted: Object.freeze(
+        acceptedValues(
+          node as Readonly<Record<string, unknown>>,
+          standingClaimsOf(node, facts, facts).filter(
+            (mark): mark is FormatTag => mark.kind === 'format'
+          ),
+          {
+            accepted: (member) => isAccepted(facts, member),
+            landed: facts.landed,
+            output: elementSplitOutput(schema),
+          }
+        )
+      ),
+      hidden: isSettledDeletion(node, facts),
+      marks,
+    });
+  };
+
   return definePlugin('authored', {
     dependencies: [authoredRecords],
     schema: authoredMarksSchema,
@@ -1979,6 +2007,7 @@ export const createAuthoredPlugin = (
                 })
               : null
           ),
+        reviewOf: reviewNodeInDocument,
         spareBlock,
         spareRoot,
       }),
@@ -2175,28 +2204,12 @@ export const createAuthoredPlugin = (
           isGridLocked(storedValue(editor), node as JsonNode, gridRoles)
         );
       },
-      reviewOf: (node: unknown): AuthoredReview => {
-        const facts = factsOf(storedValue(editor));
-        const marks = marksOf(node, facts);
-
-        return Object.freeze({
-          accepted: Object.freeze(
-            acceptedValues(
-              node as Readonly<Record<string, unknown>>,
-              standingClaimsOf(node, facts, facts).filter(
-                (mark): mark is FormatTag => mark.kind === 'format'
-              ),
-              {
-                accepted: (member) => isAccepted(facts, member),
-                landed: facts.landed,
-                output: elementSplitOutput(getCompiledEditorSchema(editor)),
-              }
-            )
-          ),
-          hidden: isSettledDeletion(node, facts),
-          marks,
-        });
-      },
+      reviewOf: (node: unknown): AuthoredReview =>
+        reviewNodeInDocument(
+          storedValue(editor) as EditorDocumentValue,
+          node,
+          getCompiledEditorSchema(editor)
+        ),
     }),
     update: ({ editor, tx }) => {
       const apply = (

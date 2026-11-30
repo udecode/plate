@@ -1,6 +1,10 @@
 import { AuthoredPlugin } from '../../../../authored';
 import type { Editor, Element } from '../../../../core';
 import type {
+  AuthoredDocumentReview,
+  AuthoredDocumentReviewMark,
+} from '../../../../facade';
+import type {
   TableColumnResize,
   TableResize,
   TableResizeTarget,
@@ -35,6 +39,21 @@ export const getFallbackColumnWidth = ({
     : minimum;
 };
 
+export type NodeReviewReader = (node: unknown) => AuthoredDocumentReview;
+
+const getColumnWidthsWriteFromReader = (
+  reviewOf: NodeReviewReader | undefined,
+  table: Element
+) => {
+  if (!('authored' in table) || !reviewOf) return null;
+  const review = reviewOf(table);
+  const write = review.marks.find(
+    (mark) => mark.kind === 'format' && mark.key === 'columnWidths'
+  );
+
+  return write ? { review, reviewOf, write } : null;
+};
+
 export const getColumnWidthsWrite = (editor: Editor, table: Element) => {
   const authored = editor.plugin(AuthoredPlugin);
 
@@ -51,19 +70,19 @@ const struckColumnsCache = new WeakMap<
   Element,
   Readonly<{
     struck: readonly boolean[];
-    write: NonNullable<ReturnType<typeof getColumnWidthsWrite>>['write'];
+    write: AuthoredDocumentReviewMark;
   }>
 >();
 
-export const getShownColumnSizes = (
-  editor: Editor,
-  table: Element
+export const getShownColumnSizesForReview = (
+  table: Element,
+  reviewOf: NodeReviewReader | undefined
 ): ReadonlyArray<number | null> | undefined => {
   const stored = getTableColumnSizes(table);
-  const pending = getColumnWidthsWrite(editor, table);
+  const pending = getColumnWidthsWriteFromReader(reviewOf, table);
 
   if (!pending) return stored;
-  const { read, review, write } = pending;
+  const { review, write } = pending;
   const accepted = review.accepted.columnWidths;
   const replaced = isTableColumnSizes(accepted) ? accepted : undefined;
   const cached = struckColumnsCache.get(table);
@@ -78,7 +97,7 @@ export const getShownColumnSizes = (
 
         return (
           !!cell &&
-          read
+          pending
             .reviewOf(cell)
             .marks.some(
               (mark) => mark.change === write.change && mark.kind === 'delete'
@@ -98,13 +117,25 @@ export const getShownColumnSizes = (
   });
 };
 
-export const getResolvedColumnWidths = (
+export const getShownColumnSizes = (
   editor: Editor,
+  table: Element
+): ReadonlyArray<number | null> | undefined => {
+  const authored = editor.plugin(AuthoredPlugin);
+
+  return getShownColumnSizesForReview(
+    table,
+    authored.installed ? (node) => authored.read.reviewOf(node) : undefined
+  );
+};
+
+export const getResolvedColumnWidthsForReview = (
   table: Element,
+  reviewOf: NodeReviewReader | undefined,
   state: TableWidthState
 ): readonly number[] => {
   const columnCount = compileTableGrid(table).width;
-  const columnWidths = getShownColumnSizes(editor, table);
+  const columnWidths = getShownColumnSizesForReview(table, reviewOf);
   const fallbackWidth = getFallbackColumnWidth({
     columnCount,
     defaultTableWidth: state.defaultTableWidth,
@@ -114,6 +145,20 @@ export const getResolvedColumnWidths = (
   return Array.from(
     { length: columnCount },
     (_, index) => columnWidths?.[index] ?? fallbackWidth
+  );
+};
+
+export const getResolvedColumnWidths = (
+  editor: Editor,
+  table: Element,
+  state: TableWidthState
+): readonly number[] => {
+  const authored = editor.plugin(AuthoredPlugin);
+
+  return getResolvedColumnWidthsForReview(
+    table,
+    authored.installed ? (node) => authored.read.reviewOf(node) : undefined,
+    state
   );
 };
 

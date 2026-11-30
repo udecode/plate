@@ -3,6 +3,7 @@ import type {
   EditorDocumentValue,
   PluginPoint,
 } from '../interfaces/editor';
+import type { EditorJsonValue } from '../interfaces/json';
 import type { Descendant, Node } from '../interfaces/node';
 import type { DocumentChange } from './change/document-change';
 import type { DocumentAdmission } from './document-admission';
@@ -71,6 +72,31 @@ export type AuthoredBlocksProjection = Readonly<{
   ok: true;
 }>;
 
+/** Minimal authored mark view exposed through the private authored document capability. */
+export type AuthoredDocumentReviewMark = Readonly<{
+  at: number;
+  author: string;
+  change: string;
+  inc?: string;
+  key?: string;
+  kind:
+    | 'delete'
+    | 'format'
+    | 'insert'
+    | 'join'
+    | 'joined'
+    | 'split'
+    | 'unwrap'
+    | 'wrap';
+}>;
+
+/** Pending authored review state of one node inside a stored document. */
+export type AuthoredDocumentReview = Readonly<{
+  accepted: Readonly<Record<string, EditorJsonValue | undefined>>;
+  hidden: boolean;
+  marks: readonly AuthoredDocumentReviewMark[];
+}>;
+
 /**
  * How an editor with suggestions exports its document with them decided, and
  * which nodes hold a pending line break.
@@ -124,6 +150,12 @@ export type NativeAuthoredDocumentCapability = Readonly<{
     schema: CompiledEditorSchema,
     options?: Readonly<{ elementIds?: ElementIdLoadMode }>
   ) => Readonly<{ change: DocumentChange; document: EditorDocumentValue }>;
+  /** Pending authored review marks and accepted format values for `node` in `document`. */
+  reviewOf: (
+    document: EditorDocumentValue,
+    node: unknown,
+    schema: CompiledEditorSchema
+  ) => AuthoredDocumentReview;
   /**
    * A top-level block of `root` read from a shared room, with each container
    * in it that lacks a required child built from its unbuilt spare, which it

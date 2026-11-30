@@ -1,0 +1,67 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-11-30-fix-export-toolbar-button",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-11-30-fix-export-toolbar-button.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-11-30",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Preserve exact DOCX reuse, guard missing MarkdownPlugin, block overlapping exports, surface readable warning toasts, and fix mobile HTML export padding",
+  "targets": [
+    {
+      "name": "docx-source",
+      "files": ["apps/www/src/registry/components/editor/docx-source.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "import-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/import-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "export-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/export-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-11-30-export-toolbar-preserve-exact-docx-reuse-6b1ac1fe",
+      "kind": "fix",
+      "summary": "Preserve exact DOCX reuse (including retained Word comment provenance), guard missing MarkdownPlugin, block overlapping exports, surface readable warning toasts, and fix mobile HTML export padding.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": [
+        "docx-source",
+        "import-toolbar-button",
+        "export-toolbar-button"
+      ],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-11-30",
+          "entry": "2026-11-30-fix-export-toolbar-button",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

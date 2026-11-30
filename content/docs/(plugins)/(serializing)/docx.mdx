@@ -198,7 +198,7 @@ Numbered and bulleted Word paragraphs become list items, and each item joins the
 
 ## Export a DOCX file
 
-`exportDocx` captures the editor once before asynchronous serialization. Pass the visible projection explicitly.
+`exportDocx` runs directly against either a live editor or a stored `EditorDocumentValue` with `plugins`. It captures the document and options synchronously before asynchronous serialization. Pass the visible projection explicitly.
 
 ```bash
 npm install platejs jszip
@@ -236,6 +236,23 @@ export async function downloadEditorDocx() {
   return result.diagnostics;
 }
 ```
+
+On the server or in a worker, pass a stored `EditorDocumentValue` with `plugins` (and optional `schema`) to compile DOCX output without activating an editor runtime or plugins:
+
+```ts title="app/api/export-docx/route.ts"
+import type { EditorDocumentValue } from "platejs";
+import { exportDocx } from "platejs/docx/export";
+import { BaseEditorKit } from "@/components/editor/plugins-static";
+
+export async function exportStoredDocx(document: EditorDocumentValue) {
+  return exportDocx(document, {
+    plugins: BaseEditorKit,
+    projection: "accepted",
+  });
+}
+```
+
+In detached mode, `formats.docx.encode` receives `readPlugin()` returning `undefined` and skips live editor decoration sources (such as code-block syntax highlight decorations).
 
 Choose `accepted` to omit pending changes, `proposed` to apply them, or `review` to write Word tracked-change markup. Accepted and proposed exports warn about the pending changes they decided.
 
@@ -441,6 +458,11 @@ Only `importDocx` creates a `DocxSource`. The object is process-local and cannot
 
 ```ts
 exportDocx(
+  document: EditorDocumentValue,
+  options: DocxDocumentExportOptions
+): Promise<DocxExportResult>
+
+exportDocx(
   editor: Editor,
   options: DocxExportOptions
 ): Promise<DocxExportResult>
@@ -449,6 +471,8 @@ exportDocx(
 | Option                  | Type                                     | Description                                        |
 | ----------------------- | ---------------------------------------- | -------------------------------------------------- |
 | `projection`            | `'accepted' \| 'proposed' \| 'review'`   | Required visible document projection               |
+| `plugins`               | `readonly RuntimePluginReference[]`      | Required when exporting a detached `EditorDocumentValue`; omitted when exporting a live `Editor` |
+| `schema`                | `EditorApplicationSchema`                | Optional application schema matching a detached `EditorDocumentValue` |
 | `comments`              | `readonly DocxComment[]`                 | Comment records whose ranges address the stored document |
 | `allowRemoteImages`     | `boolean`                                | Fetch remote HTTP(S) images to embed; defaults to `false` |
 | `fontFamily`            | `string`                                 | Document body font when `styles.body.run.fontFamily` is omitted; rebuilds an unchanged `source` |

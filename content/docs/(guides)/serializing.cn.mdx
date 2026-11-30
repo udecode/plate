@@ -137,13 +137,17 @@ if (result.ok) {
 }
 ```
 
-DOCX export 捕获配置好的 editor，因为 `formats.docx` mapping、comment、retained
-source 与 Word revision 都属于 package workflow。
+DOCX export 既支持 detached 调用（用于服务端或 worker 任务），也支持对运行中的 editor 调用：
 
 ```ts
 import { exportDocx } from 'platejs/docx/export';
 
-const result = await exportDocx(editor, {
+const detached = await exportDocx(document, {
+  plugins: EditorKit,
+  projection: 'accepted',
+});
+
+const fromEditor = await exportDocx(editor, {
   projection: 'review',
 });
 ```

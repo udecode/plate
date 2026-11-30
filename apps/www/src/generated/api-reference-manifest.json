@@ -1585,7 +1585,7 @@
           "kind": "type",
           "name": "DocxEncodeContext",
           "runtime": false,
-          "signature": "type DocxEncodeContext<D extends AnyBasePluginDefinition = AnyBasePluginDefinition> = PluginFormatContext<D> & Omit<PluginFormatModelView, 'node'> & Readonly<{\n  /**\n   * Read the descendants of a named content root owned by this element slot.\n   * Passing them to `encodeBlocks` or `encodeInlines` records the root as\n   * rendered and tracks provenance.\n   */\n  contentRoot: (slot: string) => readonly Descendant[];\n  /** Compile child descendants into opaque block fragments. */\n  encodeBlocks: (children?: readonly Descendant[]) => readonly DocxEncodedFragment[];\n  /** Compile child descendants into opaque inline fragments. */\n  encodeInlines: (children?: readonly Descendant[]) => readonly DocxEncodedFragment[];\n  /** Stable node key in the current story's projected state view. */\n  key: () => string | undefined;\n  /** Element node narrowed to this plugin's schema contribution. */\n  node: PluginFormatNode<D>;\n  /**\n   * Read an installed plugin's projected `read` methods on this story's state\n   * view, or pass no argument for this plugin's own `read` API.\n   */\n  readPlugin: <T extends PluginReference = never>(plugin?: T) => [T] extends [never] ? D extends Readonly<{\n    read: infer TRead extends object;\n  }> ? TRead : Readonly<Record<string, unknown>> : T extends PluginDefinitionWitness<infer TD> ? TD extends Readonly<{\n    read: infer TRead extends object;\n  }> ? TRead | undefined : undefined : Readonly<Record<string, unknown>> | undefined;\n  /** Report an export diagnostic attributed to this node. */\n  report: (diagnostic: DocxFormatDiagnosticInput) => void;\n}>;",
+          "signature": "type DocxEncodeContext<D extends AnyBasePluginDefinition = AnyBasePluginDefinition> = PluginFormatContext<D> & Omit<PluginFormatModelView, 'node'> & Readonly<{\n  /**\n   * Read the descendants of a named content root owned by this element slot.\n   * Passing them to `encodeBlocks` or `encodeInlines` records the root as\n   * rendered and tracks provenance.\n   */\n  contentRoot: (slot: string) => readonly Descendant[];\n  /** Compile child descendants into opaque block fragments. */\n  encodeBlocks: (children?: readonly Descendant[]) => readonly DocxEncodedFragment[];\n  /** Compile child descendants into opaque inline fragments. */\n  encodeInlines: (children?: readonly Descendant[]) => readonly DocxEncodedFragment[];\n  /**\n   * Stable node key in the current story's projected view (or deterministic\n   * story position key in detached exports). Defaults to the current node.\n   */\n  key: (node?: Descendant) => string | undefined;\n  /** Element node narrowed to this plugin's schema contribution. */\n  node: PluginFormatNode<D>;\n  /**\n   * Read an installed plugin's projected `read` methods on a live editor's\n   * story view, or pass no argument for this plugin's own `read` API.\n   * Returns `undefined` during detached `exportDocx(document, options)` calls\n   * because detached exports compile plugins without activating them.\n   */\n  readPlugin: <T extends PluginReference = never>(plugin?: T) => [T] extends [never] ? D extends Readonly<{\n    read: infer TRead extends object;\n  }> ? TRead | undefined : Readonly<Record<string, unknown>> | undefined : T extends PluginDefinitionWitness<infer TD> ? TD extends Readonly<{\n    read: infer TRead extends object;\n  }> ? TRead | undefined : undefined : Readonly<Record<string, unknown>> | undefined;\n  /** Report an export diagnostic attributed to this node. */\n  report: (diagnostic: DocxFormatDiagnosticInput) => void;\n}>;",
           "source": null,
           "typeParameters": [
             "D extends AnyBasePluginDefinition = AnyBasePluginDefinition"
@@ -12769,6 +12769,17 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/docx/export:DocxDocumentExportOptions": {
+          "aliases": [],
+          "documentation": "Options for detached `exportDocx(document, options)` without a live editor.",
+          "entrypoint": "platejs/docx/export",
+          "kind": "type",
+          "name": "DocxDocumentExportOptions",
+          "runtime": false,
+          "signature": "type DocxDocumentExportOptions = DocxExportOptions & Readonly<{\n  /** Plugins whose schema and `formats.docx` mappings compile this export. */\n  plugins: readonly PluginReference[];\n  /** Optional application schema override matching the stored document. */\n  schema?: EditorApplicationSchema;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/docx/export:DocxErrorDiagnostic": {
           "aliases": [],
           "documentation": "Error-severity diagnostic reported by DOCX import or export.",
@@ -12848,12 +12859,12 @@
         },
         "platejs/docx/export:exportDocx": {
           "aliases": [],
-          "documentation": "Convert one immutable editor snapshot to a deliberate DOCX projection.",
+          "documentation": "Convert one detached document to a deliberate DOCX projection without\nconstructing or activating an editor runtime.\nConvert one immutable editor snapshot to a deliberate DOCX projection.",
           "entrypoint": "platejs/docx/export",
           "kind": "function",
           "name": "exportDocx",
           "runtime": true,
-          "signature": "declare function exportDocx(editor: Editor, options: DocxExportOptions): Promise<DocxExportResult>;",
+          "signature": "declare function exportDocx(document: EditorDocumentValue, options: DocxDocumentExportOptions): Promise<DocxExportResult>;\ndeclare function exportDocx(editor: Editor, options: DocxExportOptions & Readonly<{\n  plugins?: never;\n  schema?: never;\n}>): Promise<DocxExportResult>;",
           "source": null,
           "typeParameters": []
         },
@@ -17960,7 +17971,7 @@
           "kind": "type",
           "name": "DocxEncodeContext",
           "runtime": false,
-          "signature": "type DocxEncodeContext<D extends AnyBasePluginDefinition = AnyBasePluginDefinition> = PluginFormatContext<D> & Omit<PluginFormatModelView, 'node'> & Readonly<{\n  /**\n   * Read the descendants of a named content root owned by this element slot.\n   * Passing them to `encodeBlocks` or `encodeInlines` records the root as\n   * rendered and tracks provenance.\n   */\n  contentRoot: (slot: string) => readonly Descendant[];\n  /** Compile child descendants into opaque block fragments. */\n  encodeBlocks: (children?: readonly Descendant[]) => readonly DocxEncodedFragment[];\n  /** Compile child descendants into opaque inline fragments. */\n  encodeInlines: (children?: readonly Descendant[]) => readonly DocxEncodedFragment[];\n  /** Stable node key in the current story's projected state view. */\n  key: () => string | undefined;\n  /** Element node narrowed to this plugin's schema contribution. */\n  node: PluginFormatNode<D>;\n  /**\n   * Read an installed plugin's projected `read` methods on this story's state\n   * view, or pass no argument for this plugin's own `read` API.\n   */\n  readPlugin: <T extends PluginReference = never>(plugin?: T) => [T] extends [never] ? D extends Readonly<{\n    read: infer TRead extends object;\n  }> ? TRead : Readonly<Record<string, unknown>> : T extends PluginDefinitionWitness<infer TD> ? TD extends Readonly<{\n    read: infer TRead extends object;\n  }> ? TRead | undefined : undefined : Readonly<Record<string, unknown>> | undefined;\n  /** Report an export diagnostic attributed to this node. */\n  report: (diagnostic: DocxFormatDiagnosticInput) => void;\n}>;",
+          "signature": "type DocxEncodeContext<D extends AnyBasePluginDefinition = AnyBasePluginDefinition> = PluginFormatContext<D> & Omit<PluginFormatModelView, 'node'> & Readonly<{\n  /**\n   * Read the descendants of a named content root owned by this element slot.\n   * Passing them to `encodeBlocks` or `encodeInlines` records the root as\n   * rendered and tracks provenance.\n   */\n  contentRoot: (slot: string) => readonly Descendant[];\n  /** Compile child descendants into opaque block fragments. */\n  encodeBlocks: (children?: readonly Descendant[]) => readonly DocxEncodedFragment[];\n  /** Compile child descendants into opaque inline fragments. */\n  encodeInlines: (children?: readonly Descendant[]) => readonly DocxEncodedFragment[];\n  /**\n   * Stable node key in the current story's projected view (or deterministic\n   * story position key in detached exports). Defaults to the current node.\n   */\n  key: (node?: Descendant) => string | undefined;\n  /** Element node narrowed to this plugin's schema contribution. */\n  node: PluginFormatNode<D>;\n  /**\n   * Read an installed plugin's projected `read` methods on a live editor's\n   * story view, or pass no argument for this plugin's own `read` API.\n   * Returns `undefined` during detached `exportDocx(document, options)` calls\n   * because detached exports compile plugins without activating them.\n   */\n  readPlugin: <T extends PluginReference = never>(plugin?: T) => [T] extends [never] ? D extends Readonly<{\n    read: infer TRead extends object;\n  }> ? TRead | undefined : Readonly<Record<string, unknown>> | undefined : T extends PluginDefinitionWitness<infer TD> ? TD extends Readonly<{\n    read: infer TRead extends object;\n  }> ? TRead | undefined : undefined : Readonly<Record<string, unknown>> | undefined;\n  /** Report an export diagnostic attributed to this node. */\n  report: (diagnostic: DocxFormatDiagnosticInput) => void;\n}>;",
           "source": null,
           "typeParameters": [
             "D extends AnyBasePluginDefinition = AnyBasePluginDefinition"

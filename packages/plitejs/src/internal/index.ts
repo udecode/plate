@@ -201,7 +201,11 @@ export {
   withMintingFitDocument,
 } from '../core/editor-schema';
 export type { InternalEditorSchemaApi } from '../core/editor-schema';
-export type { NativeAuthoredDocumentCapability } from '../core/authored-document-capability';
+export type {
+  AuthoredDocumentReview,
+  AuthoredDocumentReviewMark,
+  NativeAuthoredDocumentCapability,
+} from '../core/authored-document-capability';
 export type {
   EditorSchemaSourceProvider,
   EditorSchemaPluginProvider,

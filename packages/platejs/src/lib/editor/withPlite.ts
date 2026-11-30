@@ -1186,7 +1186,7 @@ export const withProjectedFormatEditor = <T>(
   const projected = projectPlateFormatDocument(editor, document, projection);
   const view = projectEditorView(editor, {
     document: projected.document,
-  }) as unknown as Editor;
+  });
 
   return view.read((state) =>
     read(view, state, projected.document, projected.diagnostics)
@@ -1201,6 +1201,10 @@ export const withPlateFormatCompilation = <T>(
   >,
   run: (
     context: Readonly<{
+      assertDocument: (document: EditorDocumentValue) => Readonly<{
+        document: EditorDocumentValue;
+        schema: EditorStateSchemaApi;
+      }>;
       authored: NativeAuthoredDocumentCapability | undefined;
       editor: Editor;
       readState: <R>(read: (state: EditorCoreStateView) => R) => R;
@@ -1226,6 +1230,16 @@ export const withPlateFormatCompilation = <T>(
 
     return run(
       Object.freeze({
+        assertDocument: (document) => {
+          detachedSchema.assertDocument(document);
+          const owned = cloneEditorJsonValue(document);
+          const operationSchema = createDetachedEditorSchema(schema, owned);
+
+          return Object.freeze({
+            document: owned,
+            schema: operationSchema,
+          });
+        },
         authored,
         editor,
         readState: (read) =>

@@ -208,6 +208,9 @@ export const BaseDatePlugin = definePlugin(PLUGINS.date, {
         ],
         priority: 8,
       },
+      plainText: {
+        encode: ({ node }) => node.value,
+      },
     }),
   schema: {
     element: {

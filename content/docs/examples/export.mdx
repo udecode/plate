@@ -25,8 +25,8 @@ component to add the menu to an editor toolbar.
 | Format   | Implementation | Output |
 | -------- | -------------- | ------ |
 | HTML     | `renderStaticHtml(model, { component: EditorStatic, presentation: BaseEditorKit, projection })` from `platejs/static` | `document.html` |
-| Markdown | `model.api.markdown.serialize({ projection })` | `document.md` |
-| Word     | `exportDocx(model, { projection, styles: DOCX_EXPORT_STYLES })` from `platejs/docx/export` | `document.docx` |
+| Markdown | `model.plugin(MarkdownPlugin).api.serialize({ projection })` (shown when `MarkdownPlugin` is installed) | `document.md` |
+| Word     | `exportDocx(model, { projection, source, styles })` from `platejs/docx/export` (omits `styles` when `source` is retained for `review`) | `document.docx` |
 
 Every format captures the same complete document and explicit authored
 projection from `useModelEditor()`. Export reads model content rather than the

@@ -196,7 +196,7 @@ export const getStaticRootView = (reader: Editor, root: string): Editor => {
     return cached.view;
   }
 
-  const view = projectEditorView(base, { root }) as unknown as Editor;
+  const view = projectEditorView(base, { root });
 
   inheritStaticPresentation(base, view);
   inheritStaticPendingMedia(base, view);

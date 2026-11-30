@@ -38,6 +38,28 @@
       "diagnostics": []
     },
     {
+      "id": "2026-11-30-fix-export-toolbar-button",
+      "href": "/registry/changelog/2026-11-30-fix-export-toolbar-button.json",
+      "status": "draft",
+      "kind": "fix",
+      "summary": "Preserve exact DOCX reuse, guard missing MarkdownPlugin, block overlapping exports, surface readable warning toasts, and fix mobile HTML export padding",
+      "change": {
+        "type": "source",
+        "date": "2026-11-30",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": [
+        "docx-source",
+        "import-toolbar-button",
+        "export-toolbar-button"
+      ],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-11-30-media-embeds-url-dialog-alt-text",
       "href": "/registry/changelog/2026-11-30-media-embeds-url-dialog-alt-text.json",
       "status": "draft",

@@ -140,20 +140,22 @@ const importDocxComments = (editor: Editor, source: readonly DocxComment[]) => {
   const commentsApi = editor.plugin(CommentsPlugin).api;
   const users: Record<string, UserProfile> = {};
   const upserts: CommentRemoteUpsert[] = [];
+  const originals = new Map<string, DocxComment>();
   let imported = 0;
 
   groups.forEach((group, rootId) => {
     const root = byId.get(rootId) ?? group[0];
     const target =
       root.target ?? group.find((comment) => comment.target)?.target;
-    const messages = [root, ...group.filter((comment) => comment !== root)]
-      .filter((comment) => docxCommentText(comment))
-      .map((comment) => ({
-        body: structuredClone(comment.body),
-        createdAt: timestamp(comment.createdAt),
-        id: `word:${comment.id}`,
-        userId: docxCommentUser(comment, users),
-      }));
+    const kept = [root, ...group.filter((comment) => comment !== root)].filter(
+      (comment) => docxCommentText(comment)
+    );
+    const messages = kept.map((comment) => ({
+      body: structuredClone(comment.body),
+      createdAt: timestamp(comment.createdAt),
+      id: `word:${comment.id}`,
+      userId: docxCommentUser(comment, users),
+    }));
 
     if (!target || messages.length === 0) return;
 
@@ -194,12 +196,16 @@ const importDocxComments = (editor: Editor, source: readonly DocxComment[]) => {
       userId,
     });
 
+    kept.forEach((comment, index) => {
+      originals.set(`${id}:${messages[index].id}`, comment);
+    });
     upserts.push(Object.freeze({ anchor: encodedAnchor, thread }));
     imported += messages.length;
   });
 
   return Object.freeze({
     imported,
+    originals,
     skipped: source.length - imported,
     upserts: Object.freeze(upserts),
     users: Object.freeze(users),
@@ -395,7 +401,7 @@ export function ImportToolbarButton({
 
       onImport(importedEditor);
       if (docxSource && 'source' in result) {
-        docxSource.replaceSource(result.source);
+        docxSource.replaceSource(result.source, adopted?.originals ?? null);
       }
 
       if (hasAdoptedUsers && !userDirectory.writable) {
