@@ -147,7 +147,9 @@ export const applyInsertTextCommand: EditorStaticApi['insertText'] = (
         const caret = LocationApi.isPoint(target)
           ? SelectionApi.text({ anchor: target, focus: target })
           : LocationApi.isRange(target)
-            ? SelectionApi.text(target)
+            ? SelectionApi.isText(target)
+              ? target
+              : SelectionApi.text(target)
             : null;
 
         // Restating the caret the crediting view holds would count as a

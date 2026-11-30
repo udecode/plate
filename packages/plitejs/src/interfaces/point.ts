@@ -82,7 +82,8 @@ export const PointApi: Readonly<PointInterface> = Object.freeze({
   isPoint(value: unknown): value is Point {
     return (
       isObject(value) &&
-      typeof value.offset === 'number' &&
+      Number.isSafeInteger(value.offset) &&
+      (value.offset as number) >= 0 &&
       (value.root === undefined ||
         (typeof value.root === 'string' && isDocumentRootKey(value.root))) &&
       PathApi.isPath(value.path)

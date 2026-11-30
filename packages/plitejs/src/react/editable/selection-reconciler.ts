@@ -65,7 +65,6 @@ import {
 import { getInputEventTargetRanges } from './dom-input-event';
 import type { EditableDOMRuntime } from './editable-dom-runtime';
 import {
-  type EditableDOMSelectionSyncOptions,
   type EditableInputController,
   executeEditableSelectionExport,
   isEditableOutsideFocusBoundarySettling,
@@ -74,7 +73,6 @@ import {
   isSelectionInEditorView,
   type SelectionChangeOrigin,
   setEditableModelSelectionPreference,
-  syncEditableDOMSelectionToEditor,
 } from './input-controller';
 import {
   beginEditableNativeSelectionImport,
@@ -105,6 +103,10 @@ import {
   withViewPointRoot,
   withViewRangeRoot,
 } from './selection-dom-range';
+import {
+  type EditableDOMSelectionSyncOptions,
+  syncEditableDOMSelectionToEditor,
+} from './selection-export';
 import {
   shouldSkipDOMSelection,
   shouldSkipSelectionFocus,
@@ -909,8 +911,8 @@ export const syncSelectionForBeforeInput = ({
     const targetRangeBelongsToEditor =
       !!targetRange &&
       (textHostRange
-        ? editorElement.contains(targetRange.startContainer) &&
-          editorElement.contains(targetRange.endContainer)
+        ? containsShadowAware(editorElement, targetRange.startContainer) &&
+          containsShadowAware(editorElement, targetRange.endContainer)
         : ReactEditor.hasSelectableTarget(editor, targetRange.startContainer) &&
           ReactEditor.hasSelectableTarget(editor, targetRange.endContainer));
     if (
@@ -1474,6 +1476,7 @@ export const useEditableSelectionReconciler = ({
             editor,
             editorElement: rootRef.current ?? undefined,
             options,
+            runtime,
             scrollSelectionIntoView,
             viewportBackedSelection,
             state,
@@ -1484,7 +1487,14 @@ export const useEditableSelectionReconciler = ({
 
       return exported;
     },
-    [editor, rootRef, scrollSelectionIntoView, viewportBackedSelection, state]
+    [
+      editor,
+      rootRef,
+      runtime,
+      scrollSelectionIntoView,
+      viewportBackedSelection,
+      state,
+    ]
   );
 
   return { syncDOMSelectionToEditor };

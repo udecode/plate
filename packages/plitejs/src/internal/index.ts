@@ -227,6 +227,10 @@ export {
   withEditorUpdateRootScope,
 } from '../core/public-state';
 export type { ElementPropertyWrite } from '../core/public-state';
+export type {
+  EditorTargetRuntime,
+  TargetFreshnessRequest,
+} from '../interfaces/editor';
 export { projectRangeInSnapshot } from '../range-projection';
 export {
   EditorRefusalError,

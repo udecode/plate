@@ -424,15 +424,6 @@ export const changedBookmarks = (book: CaretBook, base: CaretBook) => {
   return changed;
 };
 
-export const forEachBookmark = (
-  book: CaretBook,
-  visit: (presentation: ViewPresentation, bookmark: Bookmark) => void
-) => {
-  for (const [presentation, byRoot] of book.marks) {
-    for (const bookmark of byRoot.values()) visit(presentation, bookmark);
-  }
-};
-
 const firstTextPath = (children: readonly Descendant[], path: Path) => {
   let nodes = children;
   let node: Descendant | undefined;

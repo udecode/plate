@@ -36,7 +36,8 @@ import {
   getAnchorRuntimeId,
   hasRoot,
   indexedRoot,
-  pointRoot,
+  normalizeCapturedRangeRoot,
+  resolveAnchorRoot,
   resolveStoredAnchor,
   rootNodes,
   withPublicPointRoot,
@@ -593,24 +594,23 @@ export function createAnchor<TValue extends AnchorValue>(
   const rawPointValue = kind === 'point' ? (rawCapturedValue as Point) : null;
   const rawRangeValue = kind === 'range' ? (rawCapturedValue as Range) : null;
 
-  const firstPoint = rawPointValue ?? rawRangeValue?.anchor ?? null;
-  const root =
-    explicitRoot ??
-    firstPoint?.root ??
-    options.root ??
-    getEditorUpdateRoot(viewEditor);
-  assertDocumentRootKey(root);
-
-  if (rawRangeValue && pointRoot(rawRangeValue.focus, root) !== root) {
-    throw new Error('A range anchor cannot cross document roots.');
-  }
+  const root = resolveAnchorRoot(
+    explicitRoot,
+    options.root,
+    getEditorUpdateRoot(viewEditor),
+    rawPointValue,
+    rawRangeValue
+  );
+  const normalizedRawValue = rawRangeValue
+    ? normalizeCapturedRangeRoot(rawRangeValue, root)
+    : rawCapturedValue;
 
   const association =
     options.association ?? (kind === 'range' ? 'inward' : 'forward');
   const capturedValue = mapFromAuthoredView(
     viewEditor,
     root,
-    rawCapturedValue,
+    normalizedRawValue,
     association,
     options.deletion
   );

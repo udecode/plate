@@ -712,9 +712,15 @@ const FROZEN_NODE_SELECTION_RANGES = new WeakMap<
 const computeNodeSelectionRange = (
   editor: Editor,
   selection: Extract<EditorSelection, { kind: 'node' }>,
-  documentValue: EditorDocumentValue
+  documentValue: EditorDocumentValue,
+  fallbackRoot?: string
 ): Range | null => {
-  const ranges = getSelectionRanges(editor, selection, documentValue);
+  const ranges = getSelectionRanges(
+    editor,
+    selection,
+    documentValue,
+    fallbackRoot
+  );
   const anchorIndex = selection.paths.findIndex((path) =>
     PathApi.equals(path, selection.anchorPath)
   );
@@ -739,7 +745,8 @@ const computeNodeSelectionRange = (
 export const getSelectionRange = (
   editor: Editor,
   selection: Selection,
-  documentValue?: EditorDocumentValue
+  documentValue?: EditorDocumentValue,
+  fallbackRoot?: string
 ): Range | null => {
   if (!selection) return null;
 
@@ -758,10 +765,15 @@ export const getSelectionRange = (
   const resolvedDocumentValue = documentValue ?? editor.read.value();
 
   if (!Object.isFrozen(selection)) {
-    return computeNodeSelectionRange(editor, selection, resolvedDocumentValue);
+    return computeNodeSelectionRange(
+      editor,
+      selection,
+      resolvedDocumentValue,
+      fallbackRoot
+    );
   }
 
-  const root = SelectionApi.root(selection) ?? 'main';
+  const root = SelectionApi.root(selection) ?? fallbackRoot ?? 'main';
   const rootChildren =
     readDocumentRootChildren(resolvedDocumentValue, root) ?? null;
   const cached = FROZEN_NODE_SELECTION_RANGES.get(selection);
@@ -773,7 +785,8 @@ export const getSelectionRange = (
   const nextRange = computeNodeSelectionRange(
     editor,
     selection,
-    resolvedDocumentValue
+    resolvedDocumentValue,
+    fallbackRoot
   );
   const range =
     cached?.range && nextRange && RangeApi.equals(cached.range, nextRange)

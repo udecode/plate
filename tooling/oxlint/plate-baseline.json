@@ -94,12 +94,16 @@
     ],
     "packages/plitejs/src/react/editable/selection-controller.ts": [
       "(getMountedEditableDOMRuntime(editor)?.domCoverage.getBoundariesForRange(",
-      "const editorElement = explicitEditorElement ?? ReactEditor.editable(editor);",
+      "const editorElement = ReactEditor.editable(editor);",
+      "const root = ReactEditor.resolveDocumentOrShadowRoot(editor);"
+    ],
+    "packages/plitejs/src/react/editable/selection-export.ts": [
+      ": ReactEditor.resolveDocumentOrShadowRoot(editor);",
+      "ReactEditor.editable(editor);"
+    ],
+    "packages/plitejs/src/react/editable/selection-import.ts": [
       "const editorElement = ReactEditor.editable(editor);",
       "const editorElement = ReactEditor.editable(editor);",
-      "const editorElement = ReactEditor.editable(editor);",
-      "const root = ReactEditor.resolveDocumentOrShadowRoot(editor);",
-      "const root = ReactEditor.resolveDocumentOrShadowRoot(editor);",
       "const root = ReactEditor.resolveDocumentOrShadowRoot(editor);",
       "const root = ReactEditor.resolveDocumentOrShadowRoot(editor);"
     ],

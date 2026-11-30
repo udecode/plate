@@ -24,7 +24,10 @@ import { RangeApi } from '../interfaces/range';
 import { type NodeSelection, SelectionApi } from '../interfaces/selection';
 import { getLocationRoot } from '../internal/root-location';
 import { deleteText } from '../transforms-text/delete-text';
-import { deleteNodeSelection } from './delete-backward';
+import {
+  deleteNodeSelection,
+  refusesGridStructureNodeSelection,
+} from './delete-backward';
 import {
   refusesReadOnlyNodeSelection,
   refusesReadOnlyWrite,
@@ -45,7 +48,10 @@ export const applyDeleteSlice = (
     const selection = tx.resolveTarget({ at });
 
     if (SelectionApi.isNode(selection)) {
-      if (refusesReadOnlyNodeSelection(editor, selection)) {
+      if (
+        refusesReadOnlyNodeSelection(editor, selection) ||
+        refusesGridStructureNodeSelection(editor, selection)
+      ) {
         return;
       }
 

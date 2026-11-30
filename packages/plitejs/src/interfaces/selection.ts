@@ -63,40 +63,75 @@ const hasOnlyKeys = (
   return Object.keys(value).every((key) => keySet.has(key));
 };
 
+const readStrictPath = (value: unknown): Path | null => {
+  if (!Array.isArray(value)) return null;
+
+  const copy: number[] = [];
+
+  for (let index = 0; index < value.length; index += 1) {
+    if (!(index in value)) return null;
+    const segment = value[index];
+
+    if (!Number.isSafeInteger(segment) || segment < 0) return null;
+    copy.push(segment);
+  }
+
+  return copy;
+};
+
 const isStrictPath = (value: unknown): value is Path =>
-  Array.isArray(value) &&
-  value.every(
-    (segment) => Number.isSafeInteger(segment) && (segment as number) >= 0
-  );
+  readStrictPath(value) !== null;
 
 const compareExactPaths = (left: Path, right: Path) =>
   PathApi.compare(left, right) || left.length - right.length;
 
 const isCanonicalPaths = (
   value: unknown
-): value is readonly [Path, ...Path[]] =>
-  Array.isArray(value) &&
-  value.length > 0 &&
-  value.every(isStrictPath) &&
-  value.every(
-    (path, index) =>
-      index === 0 ||
-      (compareExactPaths(value[index - 1], path) < 0 &&
-        !PathApi.isAncestor(value[index - 1], path))
-  );
+): value is readonly [Path, ...Path[]] => {
+  if (!Array.isArray(value) || value.length === 0) return false;
+
+  for (let index = 0; index < value.length; index += 1) {
+    if (!(index in value)) return false;
+    const path = value[index];
+
+    if (!isStrictPath(path)) return false;
+    if (
+      index > 0 &&
+      (compareExactPaths(value[index - 1], path) >= 0 ||
+        PathApi.isAncestor(value[index - 1], path))
+    ) {
+      return false;
+    }
+  }
+
+  return true;
+};
 
 const canonicalizePaths = (
   paths: readonly [Path, ...Path[]]
 ): [Path, ...Path[]] => {
-  if (!paths.every(isStrictPath)) {
+  if (!Array.isArray(paths)) {
     throw new Error('Node selection paths must be valid editor paths.');
+  }
+
+  const copied: Path[] = [];
+
+  for (let index = 0; index < paths.length; index += 1) {
+    if (!(index in paths)) {
+      throw new Error('Node selection paths must be valid editor paths.');
+    }
+    const candidate = readStrictPath(paths[index]);
+
+    if (!candidate) {
+      throw new Error('Node selection paths must be valid editor paths.');
+    }
+
+    copied.push(candidate);
   }
 
   const canonical: Path[] = [];
 
-  for (const path of paths
-    .map((candidate) => [...candidate] as Path)
-    .sort(compareExactPaths)) {
+  for (const path of copied.sort(compareExactPaths)) {
     const last = canonical.at(-1);
 
     if (
@@ -127,16 +162,42 @@ type NodeSelectionOptions = Readonly<
 const hasExactPath = (paths: readonly Path[], target: Path) =>
   paths.some((path) => PathApi.equals(path, target));
 
+const findExactPath = (paths: readonly Path[], target: Path) =>
+  paths.find((path) => PathApi.equals(path, target));
+
+const readStrictPoint = (value: unknown): Point | null => {
+  if (!isRecord(value) || !hasOnlyKeys(value, ['offset', 'path', 'root'])) {
+    return null;
+  }
+
+  const { offset } = value;
+
+  if (!Number.isSafeInteger(offset) || (offset as number) < 0) {
+    return null;
+  }
+
+  const path = readStrictPath(value.path);
+
+  if (!path) return null;
+
+  const { root } = value;
+
+  if (
+    root !== undefined &&
+    (typeof root !== 'string' || root === 'main' || !isDocumentRootKey(root))
+  ) {
+    return null;
+  }
+
+  return {
+    offset: offset as number,
+    path,
+    ...(root === undefined ? {} : { root }),
+  };
+};
+
 const isStrictPoint = (value: unknown): value is Point =>
-  isRecord(value) &&
-  hasOnlyKeys(value, ['offset', 'path', 'root']) &&
-  Number.isSafeInteger(value.offset) &&
-  (value.offset as number) >= 0 &&
-  isStrictPath(value.path) &&
-  (value.root === undefined ||
-    (typeof value.root === 'string' &&
-      value.root !== 'main' &&
-      isDocumentRootKey(value.root)));
+  readStrictPoint(value) !== null;
 
 const isMarks = (value: unknown): value is Readonly<Record<string, unknown>> =>
   isRecord(value);
@@ -226,7 +287,9 @@ export const SelectionApi = Object.freeze({
         value.affinity === 'backward' ||
         value.affinity === 'forward') &&
       (value.marks === undefined || isMarks(value.marks)) &&
-      (value.marks === undefined || PointApi.equals(value.anchor, value.focus))
+      (value.marks === undefined ||
+        (value.anchor.offset === value.focus.offset &&
+          PathApi.equals(value.anchor.path, value.focus.path)))
     );
   },
   nodes(
@@ -248,23 +311,37 @@ export const SelectionApi = Object.freeze({
       throw new Error('An object node selection holds exactly one path.');
     }
 
-    const anchorPath = options.anchorPath ?? canonicalPaths[0];
-    const focusPath = options.focusPath ?? canonicalPaths.at(-1);
+    const anchorPath =
+      options.anchorPath === undefined
+        ? canonicalPaths[0]
+        : (() => {
+            const parsed = readStrictPath(options.anchorPath);
 
-    if (!anchorPath || !hasExactPath(canonicalPaths, anchorPath)) {
+            return parsed ? findExactPath(canonicalPaths, parsed) : undefined;
+          })();
+    const focusPath =
+      options.focusPath === undefined
+        ? canonicalPaths.at(-1)
+        : (() => {
+            const parsed = readStrictPath(options.focusPath);
+
+            return parsed ? findExactPath(canonicalPaths, parsed) : undefined;
+          })();
+
+    if (!anchorPath) {
       throw new Error(
         'Node selection anchorPath must be an exact selected path.'
       );
     }
-    if (!focusPath || !hasExactPath(canonicalPaths, focusPath)) {
+    if (!focusPath) {
       throw new Error(
         'Node selection focusPath must be an exact selected path.'
       );
     }
 
     return Object.freeze({
-      anchorPath: Object.freeze([...anchorPath]),
-      focusPath: Object.freeze([...focusPath]),
+      anchorPath,
+      focusPath,
       kind: 'node',
       mode,
       paths: canonicalPaths,
@@ -291,6 +368,100 @@ export const SelectionApi = Object.freeze({
     range: Range,
     options: Omit<TextSelection, keyof Range | 'kind'> = {}
   ): TextSelection {
-    return { ...range, ...options, kind: 'text' };
+    if (!isRecord(range)) {
+      throw new Error('Invalid text editor selection.');
+    }
+
+    const parsedAnchor = readStrictPoint(range.anchor);
+    const parsedFocus = readStrictPoint(range.focus);
+
+    if (!parsedAnchor || !parsedFocus) {
+      throw new Error('Invalid text editor selection.');
+    }
+
+    const anchorRoot = parsedAnchor.root;
+    const focusRoot = parsedFocus.root;
+
+    if (anchorRoot && focusRoot && anchorRoot !== focusRoot) {
+      throw new Error('Cannot target multiple editor roots in one range.');
+    }
+    if (!isRecord(options) || !hasOnlyKeys(options, ['affinity', 'marks'])) {
+      throw new Error('Invalid text selection options.');
+    }
+
+    let inheritedAffinity: SelectionAssociation | undefined;
+    let inheritedMarks: Readonly<Record<string, unknown>> | undefined;
+
+    if ('kind' in range && range.kind === 'text') {
+      if (
+        !hasOnlyKeys(range, ['affinity', 'anchor', 'focus', 'kind', 'marks'])
+      ) {
+        throw new Error('Invalid text editor selection.');
+      }
+
+      const rangeAffinity = range.affinity;
+      const rangeMarks = range.marks;
+
+      if (
+        (rangeAffinity !== undefined &&
+          rangeAffinity !== 'backward' &&
+          rangeAffinity !== 'forward') ||
+        (rangeMarks !== undefined &&
+          (!isMarks(rangeMarks) ||
+            parsedAnchor.offset !== parsedFocus.offset ||
+            !PathApi.equals(parsedAnchor.path, parsedFocus.path)))
+      ) {
+        throw new Error('Invalid text editor selection.');
+      }
+
+      inheritedAffinity = rangeAffinity;
+      inheritedMarks = rangeMarks;
+    }
+
+    const affinity = Object.hasOwn(options, 'affinity')
+      ? options.affinity
+      : inheritedAffinity;
+    const marks = Object.hasOwn(options, 'marks')
+      ? options.marks
+      : inheritedMarks;
+
+    if (
+      affinity !== undefined &&
+      affinity !== 'backward' &&
+      affinity !== 'forward'
+    ) {
+      throw new Error('Invalid text selection affinity.');
+    }
+
+    const resolvedRoot = anchorRoot ?? focusRoot;
+    const anchor: Point = Object.freeze({
+      offset: parsedAnchor.offset,
+      path: Object.freeze(parsedAnchor.path),
+      ...(resolvedRoot === undefined ? {} : { root: resolvedRoot }),
+    });
+    const focus: Point = Object.freeze({
+      offset: parsedFocus.offset,
+      path: Object.freeze(parsedFocus.path),
+      ...(resolvedRoot === undefined ? {} : { root: resolvedRoot }),
+    });
+
+    if (marks !== undefined) {
+      if (!isMarks(marks)) {
+        throw new Error('Invalid text selection marks.');
+      }
+      if (!PointApi.equals(anchor, focus)) {
+        throw new Error(
+          'Only collapsed text selections can carry insertion marks.'
+        );
+      }
+    }
+
+    return Object.freeze({
+      ...(affinity === undefined ? {} : { affinity }),
+      anchor,
+      focus,
+      kind: 'text',
+      ...(marks === undefined ? {} : { marks: Object.freeze({ ...marks }) }),
+    });
   },
 });

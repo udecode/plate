@@ -55,7 +55,7 @@ const sameSelected = (left: boolean, right: boolean) => left === right;
  * Selection match mode for `useElementSelected`:
  *
  * - `intersects`: any selection reaches the element.
- * - `collapsed`: a collapsed selection reaches the element.
+ * - `collapsed`: a collapsed text selection reaches the element; any node selection is false.
  * - `text`: a text selection reaches the element; any node selection is false.
  * - `node`: a node selection holds the element.
  * - `object`: an object node selection holds the element itself.
@@ -119,7 +119,12 @@ export const useElementSelected = ({
           )
         );
       }
-      if (mode === 'text' && SelectionApi.isNode(selection)) return false;
+      if (
+        (mode === 'text' || mode === 'collapsed') &&
+        SelectionApi.isNode(selection)
+      ) {
+        return false;
+      }
       if (mode === 'collapsed' && !runtime.read.selection.isCollapsed()) {
         return false;
       }

@@ -9,6 +9,7 @@ import {
   writeDOMSelection,
 } from '../../dom/plite-dom.internal';
 import {
+  closestShadowAware,
   ElementApi,
   PathApi,
   SelectionApi,
@@ -305,7 +306,7 @@ function getHighlightTargets(
     const target = editor.api.dom.resolveDOMNode(nodeKey);
 
     return target &&
-      editable.contains(target) &&
+      containsShadowAware(editable, target) &&
       target.dataset.nodeSelectionHighlight !== 'self'
       ? [{ key: `${targetRevision}:${nodeKey}`, target }]
       : [];
@@ -1041,13 +1042,18 @@ export function NodeSelectionDrag({
       SelectionApi.isNode(selection) &&
       selection.root === editor.read.view.root();
     const onPointerDown = (event: PointerEvent) => {
+      const path = event.composedPath();
+      const [composedOrigin] = path;
+      const origin = composedOrigin ?? event.target;
+
       if (
         event.button === 2 &&
         isViewNodeSelection(editor.read.runtime.snapshot().selection) &&
-        event.target instanceof ownerWindow.Element &&
-        editable.contains(event.target)
+        origin instanceof ownerWindow.Element &&
+        containsShadowAware(editable, origin) &&
+        !isNestedEditableOrInput(editable, origin)
       ) {
-        const element = event.target.closest(EDITOR_ELEMENT_SELECTOR);
+        const element = closestShadowAware(origin, EDITOR_ELEMENT_SELECTOR);
         const node = element ? editor.api.dom.resolveNode(element) : null;
         if (
           ElementApi.isElement(node) &&
@@ -1062,7 +1068,7 @@ export function NodeSelectionDrag({
         return;
       }
       areaPress = undefined;
-      if (event.target === editable) {
+      if (origin === editable) {
         startGesture(
           { x: event.clientX, y: event.clientY },
           {
@@ -1077,13 +1083,13 @@ export function NodeSelectionDrag({
         return;
       }
 
-      const path = event.composedPath();
       const [pressed] = path;
 
       if (
         !(pressed instanceof ownerWindow.Element) ||
-        !container?.contains(pressed) ||
-        editable.contains(pressed) ||
+        !container ||
+        !containsShadowAware(container, pressed) ||
+        containsShadowAware(editable, pressed) ||
         (pressed.getAttribute(START_ATTRIBUTE) ??
           (pressed === container ? '' : 'false')) === 'false' ||
         event.pointerType === 'touch' ||

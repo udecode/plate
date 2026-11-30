@@ -2597,9 +2597,30 @@ export const asSelectionMotion = <T>(editor: Editor, run: () => T): T => {
   }
 };
 
+const normalizeDraftCaretSelection = (
+  selection: SettledCaret['selection'],
+  root: string
+): SettledCaret['selection'] => {
+  if (SelectionApi.isNode(selection)) {
+    const targetRoot = root === MAIN_ROOT_KEY ? undefined : root;
+
+    return selection.root === targetRoot
+      ? selection
+      : (SelectionApi.nodes(selection.paths, {
+          anchorPath: selection.anchorPath,
+          focusPath: selection.focusPath,
+          mode: selection.mode,
+          ...(targetRoot === undefined ? {} : { root: targetRoot }),
+        }) as SettledCaret['selection']);
+  }
+
+  return selection;
+};
+
 export const storeCaret = (editor: Editor, caret: SettledCaret) => {
   const context = getTransactionSpecContext(editor);
-  const { root, selection, session, inSetRoot } = caret;
+  const { root, session, inSetRoot } = caret;
+  const selection = normalizeDraftCaretSelection(caret.selection, root);
 
   if (context) {
     context.caret = { ...context.caret, root, selection, session, inSetRoot };
@@ -2885,7 +2906,12 @@ export const getPublicSelection = (editor: Editor): Range | null => {
 
   if (selection === undefined || selection === null) return null;
   if (SelectionApi.isNode(selection)) {
-    return getSelectionRange(owner, selection, getEditorDocumentValue(owner));
+    return getSelectionRange(
+      owner,
+      selection,
+      getEditorDocumentValue(owner),
+      getCurrentSelectionRoot(owner)
+    );
   }
 
   return getSelectionRange(owner, selection);
@@ -2897,16 +2923,16 @@ export const setCurrentSelection = (
   root?: string
 ) => {
   const owner = getEditorRuntimeOwner(editor);
+  const explicitRoot = selection ? SelectionApi.root(selection) : undefined;
   const targetRoot =
-    root ?? getActiveUpdateRoot(owner) ?? getCurrentSelectionRoot(owner);
+    explicitRoot ??
+    root ??
+    getActiveUpdateRoot(owner) ??
+    getCurrentSelectionRoot(owner);
   const snapshot = getTransactionSnapshot(owner);
 
   if (snapshot && selection) {
-    assertRootPlaced(
-      owner,
-      snapshot,
-      SelectionApi.root(selection) ?? targetRoot
-    );
+    assertRootPlaced(owner, snapshot, targetRoot);
   }
   assertSelectionSupported(
     owner,
@@ -2955,22 +2981,26 @@ export const setCurrentCaret = (editor: Editor, caret: SettledCaret) => {
 export const initializeEditorSchemaSelection = (
   editor: Editor,
   selection: Selection,
-  root = getCurrentSelectionRoot(editor)
+  root?: string
 ) => {
   const owner = getEditorRuntimeOwner(editor);
+  const targetRoot =
+    (selection ? SelectionApi.root(selection) : undefined) ??
+    root ??
+    getCurrentSelectionRoot(editor);
 
   assertSelectionSupported(
     owner,
     selection,
     getEditorDocumentValue(owner),
-    root
+    targetRoot
   );
   storeCaret(
     owner,
     settleCaret(
       getSetSite(owner),
       { ...NO_CARET, session: getSelectionStateCaret(owner).session },
-      { root, selection: cloneValue(selection) },
+      { root: targetRoot, selection: cloneValue(selection) },
       'place'
     )
   );
@@ -3405,12 +3435,13 @@ export const setSpeculativeTransactionSelection = (
 
   if (!context || !snapshot) return false;
 
-  const selectionValue: EditorSelection = SelectionApi.isSelection(selection)
-    ? selection
-    : SelectionApi.text(selection);
+  let selectionValue: EditorSelection;
   let explicitRoot: ReturnType<typeof SelectionApi.root>;
 
   try {
+    selectionValue = SelectionApi.isSelection(selection)
+      ? selection
+      : SelectionApi.text(selection);
     explicitRoot = SelectionApi.root(selectionValue);
   } catch {
     return false;

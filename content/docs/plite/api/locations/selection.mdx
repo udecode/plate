@@ -47,6 +47,25 @@ Range predicates such as `selection.isExpanded()`, `isWithinBlock()`, and
 exact node-selection membership instead of treating those predicates as a
 selection-kind test.
 
+#### `editor.read.selection.value() => Selection`
+
+Read the complete serializable selection (`TextSelection | NodeSelection | null`).
+On a model editor, this returns the active selection in any root, preserving
+named roots and exact `NodeSelection` fields. On a root-scoped view editor, it
+returns the selection for that view's root or `null`. Use `state.selection.value()`
+or `tx.selection.value()` inside a read or update callback.
+
+#### `editor.read.selection.nodeMode() => NodeSelectionMode | null`
+
+Read how the current node selection was made: `'block'` for block gestures or
+`'object'` for one selected object. Text selections and a missing selection
+return `null`. Use `state.selection.nodeMode()` or `tx.selection.nodeMode()`
+inside a read or update callback.
+
+```typescript
+type NodeSelectionMode = "block" | "object";
+```
+
 #### `editor.read.selection.ranges() => readonly Range[]`
 
 Read every exact range in the current selection. Text selections return one
@@ -66,8 +85,17 @@ of selected ancestors. An empty collection clears the selection. A missing or
 foreign target rejects the whole update.
 
 Pass `{ anchor, focus }` when gesture direction matters. Both endpoints must be
-members of the exact selected targets. Omit the options for deterministic
+members of the exact selected targets. Omit them for deterministic
 document-order endpoints.
+
+`mode` defaults to `'block'`. Pass `{ mode: 'object' }` when the user selected one
+object itself, such as an image or focused media controls. An object selection
+must hold one selectable element that is not void and whose schema marks it
+`object` or `atom`; any other target rejects the update.
+
+```typescript
+editor.update.selection.setNodes([image], { mode: "object" });
+```
 
 Use `tx.selection.setNodes(targets)` when earlier writes in the same transaction
 create or move the targets.

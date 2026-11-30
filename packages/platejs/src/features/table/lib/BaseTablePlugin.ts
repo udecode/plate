@@ -19,6 +19,7 @@ import {
   type ElementOf,
   type Location,
   locateAt,
+  type NamedRootKey,
   type Node,
   NodeApi,
   type Path,
@@ -1303,12 +1304,13 @@ const clearTableCellEntries = (
     nodes: {
       replaceChildren: (
         children: readonly Descendant[],
-        options: { at: Path }
+        options: { at: Path; root?: NamedRootKey }
       ) => void;
     };
   },
   entries: ReadonlyArray<ElementEntry<TableCellElement>>,
-  forceAll = false
+  forceAll = false,
+  root?: NamedRootKey
 ) => {
   const paragraphType = editor.plugin(BaseParagraphPlugin).schema.type;
   let changed = false;
@@ -1318,11 +1320,116 @@ const clearTableCellEntries = (
     changed = true;
     tx.nodes.replaceChildren(
       [{ children: [{ text: '' }], type: paragraphType }],
-      { at: path }
+      { at: path, ...(root === undefined ? {} : { root }) }
     );
   }
 
   return changed;
+};
+
+const hasReadOnlyTableTarget = (
+  state: EditorStateView,
+  view: NonNullable<ReturnType<typeof readTableSelection>>
+): boolean => {
+  if (state.view.isReadOnly()) return true;
+
+  const isReadOnlyAt = (path: Path, root: NamedRootKey | undefined) => {
+    const entry = state.nodes.get(
+      root === undefined ? path : { offset: 0, path, root }
+    );
+
+    return (
+      !!entry &&
+      ElementApi.isElement(entry[0]) &&
+      state.schema.isReadOnly(entry[0])
+    );
+  };
+
+  if (view.root !== undefined) {
+    const entries = new Map(state.roots().map((entry) => [entry.root, entry]));
+    const visited = new Set<string>();
+    const stack: string[] = [view.root];
+
+    while (stack.length > 0) {
+      const currentRoot = stack.pop();
+
+      if (!currentRoot || visited.has(currentRoot)) continue;
+      visited.add(currentRoot);
+
+      const rootEntry = entries.get(currentRoot);
+
+      if (!rootEntry) continue;
+
+      for (const owner of rootEntry.owners) {
+        const ownerRoot = owner.root === 'main' ? undefined : owner.root;
+
+        for (let depth = owner.path.length; depth >= 1; depth--) {
+          if (isReadOnlyAt(owner.path.slice(0, depth), ownerRoot)) return true;
+        }
+        if (ownerRoot !== undefined) stack.push(ownerRoot);
+      }
+    }
+  }
+
+  for (let depth = view.tablePath.length; depth >= 1; depth--) {
+    if (isReadOnlyAt(view.tablePath.slice(0, depth), view.root)) return true;
+  }
+
+  const checkedRows = new Set<string>();
+
+  for (const [cell, cellPath] of view.cellEntries) {
+    if (state.schema.isReadOnly(cell)) return true;
+    const rowPath = PathApi.parent(cellPath);
+    const rowKey = rowPath.join('.');
+
+    if (!checkedRows.has(rowKey)) {
+      checkedRows.add(rowKey);
+      if (isReadOnlyAt(rowPath, view.root)) return true;
+    }
+  }
+
+  return false;
+};
+
+const isEditableTableCellOrRowSelection = (
+  state: EditorStateView,
+  view: ReturnType<typeof readTableSelection>
+): view is NonNullable<ReturnType<typeof readTableSelection>> => {
+  if (!view?.selectsCells || view.cellEntries.length === 0) return false;
+  if (
+    SelectionApi.isNode(view.selection) &&
+    !view.selection.paths.every(
+      (path) =>
+        path.length === view.tablePath.length + 1 ||
+        path.length === view.tablePath.length + 2
+    )
+  ) {
+    return false;
+  }
+
+  return !hasReadOnlyTableTarget(state, view);
+};
+
+const setTableCellNodeSelection = (
+  tx: {
+    selection: {
+      set: (selection: ReturnType<typeof SelectionApi.nodes>) => void;
+    };
+  },
+  view: NonNullable<ReturnType<typeof readTableSelection>>
+) => {
+  const cellPaths = view.cellEntries.map(([, path]) => path);
+
+  if (cellPaths.length === 0) return;
+
+  tx.selection.set(
+    SelectionApi.nodes(cellPaths as [Path, ...Path[]], {
+      anchorPath: view.tablePath.concat(view.anchor.path),
+      focusPath: view.tablePath.concat(view.focus.path),
+      mode: 'block',
+      ...(view.root === undefined ? {} : { root: view.root }),
+    })
+  );
 };
 
 export type TableCellElement = ElementOf<typeof BaseTableCellPlugin>;
@@ -2754,17 +2861,13 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend(({ store }) => ({
               const changed = clearTableCellEntries(
                 editor,
                 tx,
-                view.cellEntries
+                view.cellEntries,
+                false,
+                view.root
               );
 
               if (changed && options.at === undefined && view.selectsCells) {
-                const cellPaths = view.cellEntries.map(([, path]) => path);
-
-                tx.selection.setNodes(cellPaths, {
-                  anchor: view.tablePath.concat(view.anchor.path),
-                  focus: view.tablePath.concat(view.focus.path),
-                  ...(view.root === undefined ? {} : { root: view.root }),
-                });
+                setTableCellNodeSelection(tx, view);
               }
 
               return changed;
@@ -3454,11 +3557,33 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend(({ store }) => ({
         handle(editorCommands.delete, ({ input, state }) => {
           const selection = state.selection();
 
-          if (
-            !selection ||
-            SelectionApi.isNode(selection) ||
-            !state.selection.isCollapsed()
-          ) {
+          if (!selection) return false;
+
+          if (state.selection.nodeMode() !== null) {
+            const view = readTableSelection(state, {
+              cellTypes: [
+                context.editor.plugin(BaseTableCellPlugin).schema.type,
+              ],
+              tableType: context.schema.type,
+            });
+
+            if (!isEditableTableCellOrRowSelection(state, view)) {
+              return false;
+            }
+
+            return state.transaction((tx) => {
+              clearTableCellEntries(
+                context.editor,
+                tx,
+                view.cellEntries,
+                false,
+                view.root
+              );
+              setTableCellNodeSelection(tx, view);
+            });
+          }
+
+          if (!state.selection.isCollapsed()) {
             return false;
           }
 
@@ -3494,17 +3619,19 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend(({ store }) => ({
             tableType: context.schema.type,
           });
 
-          if (!view?.selectsCells) return false;
+          if (!isEditableTableCellOrRowSelection(state, view)) {
+            return false;
+          }
 
           return state.transaction((tx) => {
-            const cellPaths = view.cellEntries.map(([, path]) => path);
-
-            clearTableCellEntries(context.editor, tx, view.cellEntries);
-            tx.selection.setNodes(cellPaths, {
-              anchor: view.tablePath.concat(view.anchor.path),
-              focus: view.tablePath.concat(view.focus.path),
-              ...(view.root === undefined ? {} : { root: view.root }),
-            });
+            clearTableCellEntries(
+              context.editor,
+              tx,
+              view.cellEntries,
+              false,
+              view.root
+            );
+            setTableCellNodeSelection(tx, view);
           });
         }),
         around(editorCommands.replaceSlice, ({ input, state, next }) => {
@@ -3776,7 +3903,13 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend(({ store }) => ({
           const focusPath = view.tablePath.concat(view.focus.path);
           const focus = state.points.start(focusPath);
           const transaction = state.transaction((tx) => {
-            clearTableCellEntries(context.editor, tx, view.cellEntries);
+            clearTableCellEntries(
+              context.editor,
+              tx,
+              view.cellEntries,
+              false,
+              view.root
+            );
 
             if (focus) tx.selection.set({ anchor: focus, focus });
           });

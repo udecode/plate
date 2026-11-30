@@ -1,5 +1,5 @@
-import type { EditorMarks, EditorTargetRuntime } from '../..';
-import type { AnyEditor } from '../../interfaces/editor';
+import type { EditorMarks } from '../..';
+import type { EditorTargetRuntime, AnyEditor } from '../../interfaces/editor';
 import { setEditorMarks, setEditorTargetRuntime } from './runtime-editor-api';
 
 export const writeRuntimeMarks = (

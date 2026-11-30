@@ -1,5 +1,5 @@
 import { NodeApi } from '../interfaces';
-import type { EditorStaticApi } from '../interfaces/editor';
+import type { EditorStaticApi, NamedRootKey } from '../interfaces/editor';
 import {
   above as editorAbove,
   after as editorAfter,
@@ -9,8 +9,12 @@ import {
   void as editorVoid,
 } from '../interfaces/editor';
 import { PathApi } from '../interfaces/path';
+import type { Point } from '../interfaces/point';
 import { RangeApi } from '../interfaces/range';
 import { nodes } from './nodes';
+
+const withPointRoot = (point: Point, root: NamedRootKey | undefined): Point =>
+  root === undefined || point.root === root ? point : { ...point, root };
 
 export const unhangRange: EditorStaticApi['unhangRange'] = (
   editor,
@@ -18,10 +22,23 @@ export const unhangRange: EditorStaticApi['unhangRange'] = (
   options = {}
 ) => {
   const { character = false, unhang = true, voids = false } = options;
+  const anchorRoot = range.anchor.root;
+  const focusRoot = range.focus.root;
+
+  if (anchorRoot && focusRoot && anchorRoot !== focusRoot) {
+    throw new Error('Cannot target multiple editor roots in one range.');
+  }
+
+  const root = anchorRoot ?? focusRoot;
+  const rootedRange = {
+    anchor: withPointRoot(range.anchor, root),
+    focus: withPointRoot(range.focus, root),
+  };
   const inputRange = { anchor: range.anchor, focus: range.focus };
+  const backward = RangeApi.isBackward(rootedRange);
 
   if (character) {
-    let [start, end] = RangeApi.edges(range);
+    let [start, end] = RangeApi.edges(rootedRange);
 
     if (PathApi.equals(start.path, end.path)) {
       return inputRange;
@@ -31,31 +48,33 @@ export const unhangRange: EditorStaticApi['unhangRange'] = (
       const pointAfter = editorAfter(editor, start, { voids });
 
       if (pointAfter) {
-        end = pointAfter;
+        end = withPointRoot(pointAfter, root);
       }
     } else {
       const pointBefore = editorBefore(editor, end, { voids });
 
       if (pointBefore) {
-        start = pointBefore;
+        start = withPointRoot(pointBefore, root);
       }
     }
 
-    return { anchor: start, focus: end };
+    return backward
+      ? { anchor: end, focus: start }
+      : { anchor: start, focus: end };
   }
 
   if (!unhang) {
     return inputRange;
   }
 
-  const [start, initialEnd] = RangeApi.edges(range);
+  const [start, initialEnd] = RangeApi.edges(rootedRange);
   let end = initialEnd;
 
   // PERF: exit early if we can guarantee that the range isn't hanging.
   if (
     start.offset !== 0 ||
     end.offset !== 0 ||
-    RangeApi.isCollapsed(range) ||
+    RangeApi.isCollapsed(rootedRange) ||
     PathApi.hasPrevious(end.path)
   ) {
     return inputRange;
@@ -69,8 +88,8 @@ export const unhangRange: EditorStaticApi['unhangRange'] = (
   const blockPath = endBlock ? endBlock[1] : [];
   const first = editorPoint(editor, start, { edge: 'start' });
   const before = {
-    anchor: { offset: first.offset, path: first.path },
-    focus: { offset: end.offset, path: end.path },
+    anchor: withPointRoot({ offset: first.offset, path: first.path }, root),
+    focus: withPointRoot({ offset: end.offset, path: end.path }, root),
   };
   let skip = true;
 
@@ -88,16 +107,21 @@ export const unhangRange: EditorStaticApi['unhangRange'] = (
     if (
       node.text === '' &&
       voids &&
-      editorVoid(editor, { at: path, mode: 'highest' })
+      editorVoid(editor, {
+        at: root === undefined ? path : { offset: 0, path, root },
+        mode: 'highest',
+      })
     ) {
       continue;
     }
 
     if (node.text !== '' || PathApi.isBefore(path, blockPath)) {
-      end = { path, offset: node.text.length };
+      end = withPointRoot({ path, offset: node.text.length }, root);
       break;
     }
   }
 
-  return { anchor: start, focus: end };
+  return backward
+    ? { anchor: end, focus: start }
+    : { anchor: start, focus: end };
 };

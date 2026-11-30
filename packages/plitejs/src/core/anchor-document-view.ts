@@ -4,7 +4,6 @@ import type { Path } from '../interfaces/path';
 import { PointApi, type Point } from '../interfaces/point';
 import { RangeApi, type Range } from '../interfaces/range';
 import { getDefined } from '../internal/get-defined';
-import { assertDocumentRootKey } from '../internal/root-location';
 import {
   ANCHOR_STORED_RESOLVERS,
   type Anchor,
@@ -13,7 +12,8 @@ import {
   assertAnchorView,
   cloneAnchorValue,
   hasRoot,
-  pointRoot,
+  normalizeCapturedRangeRoot,
+  resolveAnchorRoot,
 } from './anchor-shared';
 import { valueRootIndex } from './change/document-change';
 import type { JsonEditorValue } from './change/tokens';
@@ -44,18 +44,18 @@ export function createDocumentViewAnchor<TValue extends AnchorValue>(
   const capturedValue = cloneAnchorValue(value) as AnchorValue;
   const pathValue = kind === 'path' ? (capturedValue as Path) : null;
   const pointValue = kind === 'point' ? (capturedValue as Point) : null;
-  const rangeValue = kind === 'range' ? (capturedValue as Range) : null;
-  const firstPoint = pointValue ?? rangeValue?.anchor ?? null;
-  const root =
-    explicitRoot ??
-    firstPoint?.root ??
-    options.root ??
-    getEditorRuntimeRoot(viewEditor);
-  assertDocumentRootKey(root);
-
-  if (rangeValue && pointRoot(rangeValue.focus, root) !== root) {
-    throw new Error('A range anchor cannot cross document roots.');
-  }
+  const rawRangeValue = kind === 'range' ? (capturedValue as Range) : null;
+  const root = resolveAnchorRoot(
+    explicitRoot,
+    options.root,
+    getEditorRuntimeRoot(viewEditor),
+    pointValue,
+    rawRangeValue
+  );
+  const rangeValue = rawRangeValue
+    ? normalizeCapturedRangeRoot(rawRangeValue, root)
+    : null;
+  const normalizedCapturedValue: AnchorValue = rangeValue ?? capturedValue;
 
   const association =
     options.association ?? (kind === 'range' ? 'inward' : 'forward');
@@ -99,7 +99,7 @@ export function createDocumentViewAnchor<TValue extends AnchorValue>(
   let current: AnchorValue | null =
     pathValue?.length === 0 && !hasRoot(sourceValue, root)
       ? null
-      : capturedValue;
+      : normalizedCapturedValue;
 
   const resolveRawValue = (): TValue | null =>
     released ? null : (cloneAnchorValue(current) as TValue | null);

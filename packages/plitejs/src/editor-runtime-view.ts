@@ -705,7 +705,20 @@ const withViewSelection = (
   selectionRoot: RootKey
 ): Selection => {
   if (selectionRoot !== viewState.root || !selection) return null;
-  if (viewState.root === MAIN_ROOT_KEY || !RangeApi.isRange(selection)) {
+  if (viewState.root === MAIN_ROOT_KEY) {
+    return selection;
+  }
+  if (SelectionApi.isNode(selection)) {
+    return selection.root === viewState.root
+      ? selection
+      : SelectionApi.nodes(selection.paths, {
+          anchorPath: selection.anchorPath,
+          focusPath: selection.focusPath,
+          mode: selection.mode,
+          root: viewState.root,
+        });
+  }
+  if (!RangeApi.isRange(selection)) {
     return selection;
   }
 

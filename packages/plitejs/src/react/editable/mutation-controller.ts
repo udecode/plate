@@ -109,11 +109,11 @@ import {
 } from './runtime-selection-state';
 import {
   armModelOwnedTextInputGuard,
-  type EditableDOMSelectionSyncOptions,
   isEditableModelSelectionPreferred,
   setEditableModelSelectionPreference,
   shouldUseModelBackedSelectAllSelection,
 } from './selection-controller';
+import type { EditableDOMSelectionSyncOptions } from './selection-export';
 import { shouldSkipSelectionFocus } from './selection-side-effect-policy';
 import { withTypedTextIntent } from './typed-text';
 import { claimPageSelection } from './unread-press';

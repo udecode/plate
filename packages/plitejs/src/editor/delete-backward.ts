@@ -2,6 +2,7 @@ import { createScopedAnchor } from '../core/anchor';
 import { dispatchCommand } from '../core/command-registry';
 import { type DeleteCommand, editorCommands } from '../core/editor-commands';
 import { getEditorSchema } from '../core/editor-runtime';
+import { isGridStructureElement } from '../core/node-selection';
 import { refuseVetoedWrite } from '../core/node-write-veto';
 import { hasReadOnlyAncestorOrOwner } from '../core/non-writable';
 import {
@@ -33,6 +34,24 @@ import {
 } from './element-read-only';
 import { node as editorNode } from './node';
 
+export const refusesGridStructureNodeSelection = (
+  editor: Editor,
+  selection: NodeSelection
+): boolean => {
+  const root = selection.root ?? getEditorUpdateRoot(editor);
+  const schema = getEditorSchema(editor);
+
+  return withEditorUpdateRootScope(editor, root, () => {
+    const state = getEditorStateView(editor);
+
+    return selection.paths.some((path) => {
+      const entry = state.nodes.get(path);
+
+      return !!entry && isGridStructureElement(schema, entry[0]);
+    });
+  });
+};
+
 export const deleteNodeSelection = (
   editor: Editor,
   tx: {
@@ -44,9 +63,14 @@ export const deleteNodeSelection = (
   direction: DeleteCommand['direction'],
   writesSelection = true
 ) => {
-  if (refusesReadOnlyNodeSelection(editor, selection)) return;
+  if (
+    refusesReadOnlyNodeSelection(editor, selection) ||
+    refusesGridStructureNodeSelection(editor, selection)
+  ) {
+    return;
+  }
 
-  const root = selection.root ?? editor.read.view.root() ?? 'main';
+  const root = selection.root ?? getEditorUpdateRoot(editor);
 
   withEditorUpdateRootScope(editor, root, () => {
     const { paths } = selection;

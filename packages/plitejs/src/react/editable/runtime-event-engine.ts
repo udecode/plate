@@ -32,7 +32,7 @@ import type { useRuntimeKernelTraceEngine } from './runtime-kernel-trace';
 import { useRuntimeKeyboardEvents } from './runtime-keyboard-events';
 import type { RuntimeSelectionImportController } from './runtime-selection-engine';
 import { useRuntimeTargetBridge } from './runtime-target-bridge';
-import type { EditableDOMSelectionSyncOptions } from './selection-controller';
+import type { EditableDOMSelectionSyncOptions } from './selection-export';
 
 type EditableRootCallbackProps = Pick<
   ComponentPropsWithRef<'div'>,

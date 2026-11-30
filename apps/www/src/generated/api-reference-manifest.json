@@ -3478,7 +3478,7 @@
           "kind": "type",
           "name": "EditorStateSelectionApi",
           "runtime": false,
-          "signature": "type EditorStateSelectionApi<TSelection extends EditorSelection = EditorSelection, V extends Value = Value> = (() => Range | null) & {\n  contains: (target: NodeTarget) => boolean;\n  intersects: (target: NodeTarget) => boolean;\n  isAcrossBlocks: (options?: EditorSelectionBlockOptions) => boolean;\n  isAtBlockEnd: (options?: EditorSelectionBlockOptions) => boolean;\n  isAtBlockStart: (options?: EditorSelectionBlockOptions) => boolean;\n  /** Whether the active representative range is collapsed. */\n  isCollapsed: () => boolean;\n  /** Whether the active representative range is expanded. */\n  isExpanded: () => boolean;\n  isValid: (value: unknown) => value is Selection<TSelection>;\n  isWithinBlock: (options?: EditorSelectionBlockOptions) => boolean;\n  /** How the current node selection was made, or `null` without one. */\n  nodeMode: () => NodeSelectionMode | null;\n  /** Exact live entries in the current node selection. */\n  nodes: () => ReadonlyArray<NodeEntry<ReadDescendant<ValueDescendant<V>>>>;\n  ranges: () => readonly Range[];\n  /** Return the raw semantic selection (`Range`, `NodeSelection`, or `null`), preserving root metadata. */\n  value: () => Selection<TSelection>;\n};",
+          "signature": "type EditorStateSelectionApi<TSelection extends EditorSelection = EditorSelection, V extends Value = Value> = (() => Range | null) & {\n  contains: (target: NodeTarget) => boolean;\n  intersects: (target: NodeTarget) => boolean;\n  isAcrossBlocks: (options?: EditorSelectionBlockOptions) => boolean;\n  isAtBlockEnd: (options?: EditorSelectionBlockOptions) => boolean;\n  isAtBlockStart: (options?: EditorSelectionBlockOptions) => boolean;\n  /** Whether the active representative range is collapsed. */\n  isCollapsed: () => boolean;\n  /** Whether the active representative range is expanded. */\n  isExpanded: () => boolean;\n  isValid: (value: unknown) => value is Selection<TSelection>;\n  isWithinBlock: (options?: EditorSelectionBlockOptions) => boolean;\n  /** How the current node selection was made, or `null` without one. */\n  nodeMode: () => NodeSelectionMode | null;\n  /** Exact live entries in the current node selection. */\n  nodes: () => ReadonlyArray<NodeEntry<ReadDescendant<ValueDescendant<V>>>>;\n  ranges: () => readonly Range[];\n  /** Return the complete semantic selection (`TextSelection`, `NodeSelection`, or `null`), preserving root metadata. */\n  value: () => Selection<TSelection>;\n};",
           "source": null,
           "typeParameters": [
             "TSelection extends EditorSelection = EditorSelection",
@@ -3555,17 +3555,6 @@
           "name": "EditorStateViewApi",
           "runtime": false,
           "signature": "type EditorStateViewApi = {\n  isComposing: () => boolean;\n  isFocused: () => boolean;\n  isReadOnly: () => boolean;\n  /**\n   * Whether this view's editor root is in Viewing, set through\n   * `setEditorViewing` or by a lock on the outermost view. A nested view's own\n   * lock makes it read-only without putting its editor root in Viewing. An\n   * editor that no editor root shows, such as the one `createEditor` returns,\n   * is in Viewing exactly while it is locked.\n   */\n  isViewing: () => boolean;\n  /** Named view root, or `undefined` for the primary document. */\n  root: () => NamedRootKey | undefined;\n};",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs:EditorTargetRuntime": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs",
-          "kind": "type",
-          "name": "EditorTargetRuntime",
-          "runtime": false,
-          "signature": "type EditorTargetRuntime = {\n  resolveImplicitTarget: (editor: Editor, request: TargetFreshnessRequest) => Selection;\n};",
           "source": null,
           "typeParameters": []
         },
@@ -9060,17 +9049,6 @@
           "name": "target",
           "runtime": true,
           "signature": "target: Readonly<{\n  and: <const TTargets extends readonly [SchemaTarget, SchemaTarget, ...SchemaTarget[]]>(...targets: TTargets) => Readonly<{\n    kind: \"and\";\n    targets: TTargets;\n  }>;\n  group: typeof groupTarget;\n  element: typeof elementTarget;\n  elements: typeof elementTargets;\n  not: <const TTarget extends SchemaTarget>(innerTarget: TTarget) => {\n    kind: 'not';\n    target: TTarget;\n  };\n  or: <const TTargets extends readonly [SchemaTarget, SchemaTarget, ...SchemaTarget[]]>(...targets: TTargets) => Readonly<{\n    kind: \"or\";\n    targets: TTargets;\n  }>;\n  parent: <const TTarget extends SchemaTarget>(innerTarget2: TTarget) => {\n    kind: 'parent';\n    target: TTarget;\n  };\n  root: typeof rootTarget;\n  type: typeof typeTarget;\n  types: typeof typesTarget;\n}>",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs:TargetFreshnessRequest": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs",
-          "kind": "type",
-          "name": "TargetFreshnessRequest",
-          "runtime": false,
-          "signature": "type TargetFreshnessRequest = {\n  fallback: Selection;\n  reason: 'implicit-target';\n};",
           "source": null,
           "typeParameters": []
         },
@@ -20270,7 +20248,7 @@
           "kind": "type",
           "name": "EditorStateSelectionApi",
           "runtime": false,
-          "signature": "type EditorStateSelectionApi<TSelection extends EditorSelection = EditorSelection, V extends Value = Value> = (() => Range | null) & {\n  contains: (target: NodeTarget) => boolean;\n  intersects: (target: NodeTarget) => boolean;\n  isAcrossBlocks: (options?: EditorSelectionBlockOptions) => boolean;\n  isAtBlockEnd: (options?: EditorSelectionBlockOptions) => boolean;\n  isAtBlockStart: (options?: EditorSelectionBlockOptions) => boolean;\n  /** Whether the active representative range is collapsed. */\n  isCollapsed: () => boolean;\n  /** Whether the active representative range is expanded. */\n  isExpanded: () => boolean;\n  isValid: (value: unknown) => value is Selection<TSelection>;\n  isWithinBlock: (options?: EditorSelectionBlockOptions) => boolean;\n  /** How the current node selection was made, or `null` without one. */\n  nodeMode: () => NodeSelectionMode | null;\n  /** Exact live entries in the current node selection. */\n  nodes: () => ReadonlyArray<NodeEntry<ReadDescendant<ValueDescendant<V>>>>;\n  ranges: () => readonly Range[];\n  /** Return the raw semantic selection (`Range`, `NodeSelection`, or `null`), preserving root metadata. */\n  value: () => Selection<TSelection>;\n};",
+          "signature": "type EditorStateSelectionApi<TSelection extends EditorSelection = EditorSelection, V extends Value = Value> = (() => Range | null) & {\n  contains: (target: NodeTarget) => boolean;\n  intersects: (target: NodeTarget) => boolean;\n  isAcrossBlocks: (options?: EditorSelectionBlockOptions) => boolean;\n  isAtBlockEnd: (options?: EditorSelectionBlockOptions) => boolean;\n  isAtBlockStart: (options?: EditorSelectionBlockOptions) => boolean;\n  /** Whether the active representative range is collapsed. */\n  isCollapsed: () => boolean;\n  /** Whether the active representative range is expanded. */\n  isExpanded: () => boolean;\n  isValid: (value: unknown) => value is Selection<TSelection>;\n  isWithinBlock: (options?: EditorSelectionBlockOptions) => boolean;\n  /** How the current node selection was made, or `null` without one. */\n  nodeMode: () => NodeSelectionMode | null;\n  /** Exact live entries in the current node selection. */\n  nodes: () => ReadonlyArray<NodeEntry<ReadDescendant<ValueDescendant<V>>>>;\n  ranges: () => readonly Range[];\n  /** Return the complete semantic selection (`TextSelection`, `NodeSelection`, or `null`), preserving root metadata. */\n  value: () => Selection<TSelection>;\n};",
           "source": null,
           "typeParameters": [
             "TSelection extends EditorSelection = EditorSelection",
@@ -20347,17 +20325,6 @@
           "name": "EditorStateViewApi",
           "runtime": false,
           "signature": "type EditorStateViewApi = {\n  isComposing: () => boolean;\n  isFocused: () => boolean;\n  isReadOnly: () => boolean;\n  /**\n   * Whether this view's editor root is in Viewing, set through\n   * `setEditorViewing` or by a lock on the outermost view. A nested view's own\n   * lock makes it read-only without putting its editor root in Viewing. An\n   * editor that no editor root shows, such as the one `createEditor` returns,\n   * is in Viewing exactly while it is locked.\n   */\n  isViewing: () => boolean;\n  /** Named view root, or `undefined` for the primary document. */\n  root: () => NamedRootKey | undefined;\n};",
-          "source": null,
-          "typeParameters": []
-        },
-        "platejs/react:EditorTargetRuntime": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/react",
-          "kind": "type",
-          "name": "EditorTargetRuntime",
-          "runtime": false,
-          "signature": "type EditorTargetRuntime = {\n  resolveImplicitTarget: (editor: Editor, request: TargetFreshnessRequest) => Selection;\n};",
           "source": null,
           "typeParameters": []
         },
@@ -26661,17 +26628,6 @@
           "source": null,
           "typeParameters": []
         },
-        "platejs/react:TargetFreshnessRequest": {
-          "aliases": [],
-          "documentation": "",
-          "entrypoint": "platejs/react",
-          "kind": "type",
-          "name": "TargetFreshnessRequest",
-          "runtime": false,
-          "signature": "type TargetFreshnessRequest = {\n  fallback: Selection;\n  reason: 'implicit-target';\n};",
-          "source": null,
-          "typeParameters": []
-        },
         "platejs/react:TaskListRules": {
           "aliases": [],
           "documentation": "",
@@ -27762,7 +27718,7 @@
         },
         "platejs/react:UseElementSelectedMode": {
           "aliases": [],
-          "documentation": "Selection match mode for `useElementSelected`:\n\n- `intersects`: any selection reaches the element.\n- `collapsed`: a collapsed selection reaches the element.\n- `text`: a text selection reaches the element; any node selection is false.\n- `node`: a node selection holds the element.\n- `object`: an object node selection holds the element itself.",
+          "documentation": "Selection match mode for `useElementSelected`:\n\n- `intersects`: any selection reaches the element.\n- `collapsed`: a collapsed text selection reaches the element; any node selection is false.\n- `text`: a text selection reaches the element; any node selection is false.\n- `node`: a node selection holds the element.\n- `object`: an object node selection holds the element itself.",
           "entrypoint": "platejs/react",
           "kind": "type",
           "name": "UseElementSelectedMode",

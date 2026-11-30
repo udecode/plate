@@ -7,7 +7,10 @@ import { LocationApi } from '../interfaces/location';
 import type { Path } from '../interfaces/path';
 import { PointApi, type Point } from '../interfaces/point';
 import type { Range } from '../interfaces/range';
-import { readDocumentRootChildren } from '../internal/root-location';
+import {
+  assertDocumentRootKey,
+  readDocumentRootChildren,
+} from '../internal/root-location';
 import { DocumentIndex } from './change/document-index';
 import type { JsonEditorValue } from './change/tokens';
 import { getDocumentViewDocument, isDocumentView } from './document-view-read';
@@ -129,6 +132,38 @@ export const indexedRoot = (value: JsonEditorValue, root: string) =>
 export const pointRoot = (point: Point, fallback: RootKey) =>
   point.root ?? fallback;
 
+export const resolveAnchorRoot = (
+  explicitRoot: RootKey | undefined,
+  optionRoot: RootKey | undefined,
+  defaultRoot: RootKey,
+  pointValue: Point | null,
+  rangeValue: Range | null
+): RootKey => {
+  if (
+    rangeValue?.anchor.root &&
+    rangeValue.focus.root &&
+    rangeValue.anchor.root !== rangeValue.focus.root
+  ) {
+    throw new Error('A range anchor cannot cross document roots.');
+  }
+
+  const rangeRoot = rangeValue?.anchor.root ?? rangeValue?.focus.root;
+  const root =
+    explicitRoot ?? rangeRoot ?? pointValue?.root ?? optionRoot ?? defaultRoot;
+
+  assertDocumentRootKey(root);
+
+  if (
+    rangeValue &&
+    (pointRoot(rangeValue.anchor, root) !== root ||
+      pointRoot(rangeValue.focus, root) !== root)
+  ) {
+    throw new Error('A range anchor cannot cross document roots.');
+  }
+
+  return root;
+};
+
 export const withPublicPointRoot = (
   point: Point,
   root: RootKey,
@@ -138,6 +173,21 @@ export const withPublicPointRoot = (
   path: [...point.path],
   ...(includeRoot ? { root } : {}),
 });
+
+export const normalizeCapturedRangeRoot = (
+  range: Range,
+  root: RootKey
+): Range => {
+  const includeRoot =
+    range.anchor.root !== undefined || range.focus.root !== undefined;
+
+  if (!includeRoot) return range;
+
+  return {
+    anchor: withPublicPointRoot(range.anchor, root, true),
+    focus: withPublicPointRoot(range.focus, root, true),
+  };
+};
 
 export const cloneAnchorValue = (
   anchorValue: AnchorValue | null

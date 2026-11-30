@@ -2252,11 +2252,12 @@ type SelectionQueryState<V extends Value = Value> = Pick<
 export const getSelectionNodeEntries = <V extends Value>(
   editor: Editor<V>,
   state: Pick<EditorCoreStateView<V>, 'nodes'>,
-  selection: Selection
+  selection: Selection,
+  fallbackRoot: string = MAIN_ROOT_KEY
 ): ReadonlyArray<NodeEntry<DescendantIn<V>>> => {
   if (!SelectionApi.isNode(selection)) return [];
 
-  const root = selection.root ?? MAIN_ROOT_KEY;
+  const root = selection.root ?? fallbackRoot;
   const entries = withEditorRootChildren(editor, root, () =>
     selection.paths.flatMap((path) => {
       const entry = state.nodes.get(path, {
@@ -2795,7 +2796,12 @@ export const getStateView = <
       get: getSlice,
     }) satisfies EditorStateSliceApi<V>;
     const selectionNodes = () =>
-      getSelectionNodeEntries(editor, state, getCurrentSelection(editor));
+      getSelectionNodeEntries(
+        editor,
+        state,
+        getCurrentSelection(editor),
+        getCurrentSelectionRoot(editor)
+      );
     const selectionApi = Object.freeze(
       Object.assign(() => getPublicSelection(editor), {
         contains: (target: NodeTarget) => {
@@ -2808,7 +2814,8 @@ export const getStateView = <
             getSelectionRanges(
               editor,
               selection,
-              getEditorDocumentValue(editor)
+              getEditorDocumentValue(editor),
+              getCurrentSelectionRoot(editor)
             )
           );
         },
@@ -2822,7 +2829,8 @@ export const getStateView = <
             getSelectionRanges(
               editor,
               selection,
-              getEditorDocumentValue(editor)
+              getEditorDocumentValue(editor),
+              getCurrentSelectionRoot(editor)
             )
           );
         },
@@ -2864,7 +2872,8 @@ export const getStateView = <
           getSelectionRanges(
             editor,
             getCurrentSelection(editor),
-            getEditorDocumentValue(editor)
+            getEditorDocumentValue(editor),
+            getCurrentSelectionRoot(editor)
           ),
         value: () => getCurrentSelection(editor),
       }) satisfies EditorStateSelectionApi<EditorSelection, V>

@@ -76,6 +76,7 @@ import {
   asBlockEntries,
   getCurrentNodeSelection,
   getNodeSelectionReplacement,
+  isGridStructureElement,
   replaceSelectedBlocks,
 } from './node-selection';
 import { hasReadOnlyAncestorOrOwner } from './non-writable';
@@ -558,6 +559,12 @@ const resolveSliceFitPlace = (
     };
   }
 
+  const schema = getInternalEditorSchemaFromApi(state.schema);
+
+  if (entries.some(([node]) => isGridStructureElement(schema, node))) {
+    return false;
+  }
+
   const [first, ...rest] = entries;
   const firstRange = first ? state.ranges.get(state.key(first[0])) : undefined;
 
@@ -1035,6 +1042,20 @@ const getWholeBlockReplacements = (
   return replacements.every((node) => node !== null) ? { replacements } : null;
 };
 
+const refusesEmptyBlockSiteRemoval = (
+  state: EditorStateView,
+  blocks: ReadonlyArray<NodeEntry<Element>>
+): boolean => {
+  const schema = getInternalEditorSchemaFromApi(state.schema);
+  const parentPath = PathApi.parent(getDefined(blocks[0])[1]);
+
+  return blocks.some(
+    ([block, path]) =>
+      !PathApi.equals(PathApi.parent(path), parentPath) ||
+      isGridStructureElement(schema, block)
+  );
+};
+
 const replaceBlocksAtSite = (
   editor: Editor,
   transaction: EditorTransactionSpecBuilder,
@@ -1053,6 +1074,10 @@ const replaceBlocksAtSite = (
   }
 
   if (slice.content.length === 0) {
+    if (refusesEmptyBlockSiteRemoval(state, place.blocks)) {
+      return false;
+    }
+
     const [first, ...rest] = place.blocks.map(([block]) =>
       transaction.key(block)
     );
@@ -1177,6 +1202,13 @@ const landSlice = (
       ? { ...place, range: { anchor: landing, focus: landing } }
       : place;
   const state = getSliceFitHost().getStateView(editor);
+  if (
+    site.kind === 'blocks' &&
+    flow.content.length === 0 &&
+    refusesEmptyBlockSiteRemoval(state, site.blocks)
+  ) {
+    return false;
+  }
   const root = site.root ?? MAIN_ROOT_KEY;
   const children = root === MAIN_ROOT_KEY ? state.children() : state.root(root);
   const sitePath = writesSite

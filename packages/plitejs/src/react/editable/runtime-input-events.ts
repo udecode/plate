@@ -25,10 +25,8 @@ import {
 } from './model-input-strategy';
 import type { EditableEventRuntime } from './runtime-event-engine';
 import { readRuntimeSelection } from './runtime-selection-state';
-import {
-  armModelOwnedTextInputGuard,
-  type EditableDOMSelectionSyncOptions,
-} from './selection-controller';
+import { armModelOwnedTextInputGuard } from './selection-controller';
+import type { EditableDOMSelectionSyncOptions } from './selection-export';
 
 type InputHandler = (event: ReactInputEvent<HTMLDivElement>) => boolean | void;
 

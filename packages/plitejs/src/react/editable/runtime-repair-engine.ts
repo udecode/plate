@@ -22,7 +22,7 @@ import {
   focusEditableRepairTarget,
 } from './mutation-controller';
 import { readRuntimeText } from './runtime-live-state';
-import type { EditableDOMSelectionSyncOptions } from './selection-controller';
+import type { EditableDOMSelectionSyncOptions } from './selection-export';
 
 type PendingModelSelectionExport = {
   selection: Selection;

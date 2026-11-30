@@ -69,14 +69,11 @@ export {
   type EditableRepairRequest,
 } from './mutation-controller';
 export {
-  applyEditableDOMSelectionChange,
   armModelOwnedTextInputGuard,
   completeEditableSelectionChangeImport,
-  type EditableDOMSelectionSyncOptions,
   type EditableSelectionController,
   executeEditableSelectionExport,
   executeEditableSelectionImport,
-  exportDOMCoverageSelection,
   isEditableModelSelectionPreferred,
   isEditableModelSelectionPreferredForInput,
   isSelectionInEditorView,
@@ -84,9 +81,8 @@ export {
   resolveEditableImplicitTarget,
   setEditableModelSelectionPreference,
   shouldForceModelOwnedTextInput,
-  syncEditableDOMSelectionToEditor,
-  syncEditorSelectionFromDOM,
 } from './selection-controller';
+export type { EditableDOMSelectionSyncOptions } from './selection-export';
 
 type DocumentBoundaryKeyboardEvent = Pick<
   KeyboardEvent,

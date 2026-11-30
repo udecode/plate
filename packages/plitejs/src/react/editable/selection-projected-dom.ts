@@ -7,7 +7,7 @@ import {
   type RootKey,
   TextApi,
 } from '../..';
-import { isDOMElement, isDOMText } from '../../dom';
+import { containsShadowAware, isDOMElement, isDOMText } from '../../dom';
 import { ELEMENT_TO_NODE } from '../../dom/internal';
 import { resolveDOMPointInRoot } from '../../dom/plugin/dom-editor';
 import { isDOMHTMLElement } from '../../dom/utils/dom';
@@ -300,8 +300,8 @@ export const resolveProjectedDOMSelection = ({
   if (
     !anchorEditorElement ||
     !focusEditorElement ||
-    !editorElement.contains(anchorEditorElement) ||
-    !editorElement.contains(focusEditorElement)
+    !containsShadowAware(editorElement, anchorEditorElement) ||
+    !containsShadowAware(editorElement, focusEditorElement)
   ) {
     return null;
   }

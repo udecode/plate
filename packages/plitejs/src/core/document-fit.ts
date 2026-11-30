@@ -244,9 +244,15 @@ export const compileDocumentFitter = <V extends Value>(
         selection.paths.every((path) => getDescendant(children, path) !== null)
       );
     }
-    const text = Object.hasOwn(selection, 'kind')
-      ? selection
-      : SelectionApi.text(selection);
+    let text: unknown;
+
+    try {
+      text = Object.hasOwn(selection, 'kind')
+        ? selection
+        : SelectionApi.text(selection);
+    } catch {
+      return false;
+    }
 
     if (!SelectionApi.isText(text)) return false;
 

@@ -659,6 +659,13 @@ export class ExternalTextRuntime {
 
   resolveScrollTarget(target: Path | Point | Range) {
     if (this.entries.size === 0) return null;
+    if (
+      !PathApi.isPath(target) &&
+      !PointApi.isPoint(target) &&
+      !RangeApi.isRange(target)
+    ) {
+      return null;
+    }
     const viewRoot = toInternalRoot(this.runtime.editor.read.view.root());
     if (
       (PointApi.isPoint(target) &&

@@ -356,7 +356,7 @@ export const applyDOMCoverageSelectionPolicy = ({
   exportSelection: (
     points: DOMSelectionPoints | null,
     modelOwned: boolean
-  ) => void;
+  ) => boolean | void;
   inputController: EditableInputController;
   selection: ModelRange;
 }) => {
@@ -400,13 +400,15 @@ export const applyDOMCoverageSelectionPolicy = ({
 
   // Chromium answers a key on an empty DOM selection with a caret at the
   // editable's start, so a range the browser shows nothing of stays model-owned.
-  exportSelection(points, parked || !points);
+  const exported = exportSelection(points, parked || !points);
 
-  if (parked) {
-    inputController.state.parkedExport = {
-      breaks: getRangeBreakCount(editor),
-      points,
-    };
+  if (parked && exported !== false) {
+    inputController.state.parkedExport = points
+      ? {
+          breaks: getRangeBreakCount(editor),
+          points,
+        }
+      : null;
   }
 
   return true;

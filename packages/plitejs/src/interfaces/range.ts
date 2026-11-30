@@ -1,5 +1,5 @@
 import { isObject } from '../utils/is-object';
-import { type Location, LocationApi } from './location';
+import type { Location } from './location';
 import { PathApi } from './path';
 import { type Point, PointApi, type PointEntry } from './point';
 
@@ -127,7 +127,7 @@ export const RangeApi: Readonly<RangeInterface> = Object.freeze({
   },
 
   includes(range: Range, target: Location): boolean {
-    if (LocationApi.isRange(target)) {
+    if (RangeApi.isRange(target)) {
       if (
         RangeApi.includes(range, target.anchor) ||
         RangeApi.includes(range, target.focus)
@@ -144,12 +144,14 @@ export const RangeApi: Readonly<RangeInterface> = Object.freeze({
     let isAfterStart = false;
     let isBeforeEnd = false;
 
-    if (LocationApi.isPoint(target)) {
+    if (PointApi.isPoint(target)) {
       isAfterStart = PointApi.compare(target, start) >= 0;
       isBeforeEnd = PointApi.compare(target, end) <= 0;
-    } else {
+    } else if (PathApi.isPath(target)) {
       isAfterStart = PathApi.compare(target, start.path) >= 0;
       isBeforeEnd = PathApi.compare(target, end.path) <= 0;
+    } else {
+      return false;
     }
 
     return isAfterStart && isBeforeEnd;
@@ -190,7 +192,10 @@ export const RangeApi: Readonly<RangeInterface> = Object.freeze({
     return (
       isObject(value) &&
       PointApi.isPoint(value.anchor) &&
-      PointApi.isPoint(value.focus)
+      PointApi.isPoint(value.focus) &&
+      (value.anchor.root === undefined ||
+        value.focus.root === undefined ||
+        value.anchor.root === value.focus.root)
     );
   },
 

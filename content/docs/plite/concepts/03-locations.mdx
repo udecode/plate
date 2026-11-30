@@ -154,8 +154,10 @@ const headerRange = {
 
 The editor selection is `EditorSelection | null`: one text selection or one
 directional exact node selection. Core owns mapping, serialization, and DOM
-projection. `state.selection()` returns its representative `Range | null`;
-`state.runtime.snapshot().selection` exposes the complete selection.
+projection. `state.selection()` returns its representative `Range | null`,
+`state.selection.value()` returns the complete `TextSelection | NodeSelection | null`,
+`state.selection.nodes()` and `state.selection.ranges()` expose exact node
+membership, and `state.selection.nodeMode()` reads `'block'`, `'object'`, or `null`.
 
 ```ts
 const selection = editor.read((state) => state.selection());
@@ -191,7 +193,8 @@ const unhung = editor.read((state) => {
 ```
 
 Use [Path API](../api/locations/path), [Point API](../api/locations/point),
-and [Range API](../api/locations/range) for the full helper list.
+[Range API](../api/locations/range), and
+[Selection API](../api/locations/selection) for the full helper list.
 
 ## Anchors
 

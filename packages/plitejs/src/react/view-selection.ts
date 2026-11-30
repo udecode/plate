@@ -145,16 +145,6 @@ export const createMainRootPliteViewSelection = (
   });
 };
 
-export const extendPliteViewSelection = (
-  graph: PliteViewBoundaryGraphModel,
-  selection: PliteViewSelection,
-  focus: PliteViewBoundaryPoint
-): PliteViewSelection =>
-  createPliteViewSelection(graph, {
-    anchor: selection.anchor,
-    focus,
-  });
-
 export const isPliteViewSelectionCollapsed = (selection: PliteViewSelection) =>
   selection.segments.parts.length === 1 &&
   (selection.segments.parts[0].nodes[0]?.text ||
@@ -246,7 +236,10 @@ export const readPliteViewSelection = (
 export const mountPliteViewSelection = (editor: object) => {
   const key = getViewSelectionStoreKey(editor);
   VIEW_SELECTION_MOUNTS.set(key, (VIEW_SELECTION_MOUNTS.get(key) ?? 0) + 1);
+  let disposed = false;
   return () => {
+    if (disposed) return;
+    disposed = true;
     const remaining = (VIEW_SELECTION_MOUNTS.get(key) ?? 1) - 1;
     if (remaining) VIEW_SELECTION_MOUNTS.set(key, remaining);
     else {

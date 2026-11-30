@@ -67,30 +67,6 @@ type TableSelectionState = Pick<
   'key' | 'nodes' | 'ranges' | 'runtime' | 'selection' | 'view'
 >;
 
-// The public selection read answers a node selection with its endpoint range,
-// whose anchor and focus lie in the selected nodes that keep its direction.
-const readCurrentNodeSelection = (
-  state: TableSelectionState,
-  range: Range
-): NodeSelection | null => {
-  const [first, ...rest] = state.selection.nodes().map(([, path]) => path);
-
-  if (!first) return null;
-  const paths = [first, ...rest] as const;
-  const selectedAt = (point: Path) =>
-    paths.find(
-      (path) => PathApi.equals(path, point) || PathApi.isAncestor(path, point)
-    ) ?? failInvariant('Expected a node selection endpoint in its nodes');
-  const root = SelectionApi.root(range);
-
-  return SelectionApi.nodes(paths, {
-    anchorPath: selectedAt(range.anchor.path),
-    focusPath: selectedAt(range.focus.path),
-    mode: 'block',
-    ...(root === undefined ? {} : { root }),
-  });
-};
-
 export type TableSelectionViewMetrics = Readonly<{
   cacheHitCount: number;
   compileCount: number;
@@ -253,7 +229,7 @@ export const readTableSelection = (
   }: ReadTableSelectionOptions
 ): TableSelectionView | null => {
   const snapshot = state.runtime.snapshot();
-  const currentSelection = state.selection();
+  const currentSelection = state.selection.value();
   const cacheable = !isTransactionState(state);
   const cacheKey =
     cacheable && at === undefined
@@ -283,10 +259,7 @@ export const readTableSelection = (
 
     return view;
   };
-  const requested =
-    at ??
-    (currentSelection && readCurrentNodeSelection(state, currentSelection)) ??
-    currentSelection;
+  const requested = at ?? currentSelection;
   const location =
     requested === undefined ||
     requested === null ||

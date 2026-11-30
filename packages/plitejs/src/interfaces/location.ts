@@ -50,19 +50,38 @@ export const LocationApi: Readonly<LocationInterface> = Object.freeze({
   },
 
   isPath(at: Location): at is Path {
-    return Array.isArray(at);
+    return Array.isArray(at) && (at.length === 0 || typeof at[0] === 'number');
   },
 
   isPoint(at: Location): at is Point {
-    return 'offset' in at;
+    return (
+      typeof at === 'object' &&
+      at !== null &&
+      !Array.isArray(at) &&
+      'offset' in at &&
+      'path' in at
+    );
   },
 
   isRange(at: Location): at is Range {
-    return 'anchor' in at;
+    return (
+      typeof at === 'object' &&
+      at !== null &&
+      !Array.isArray(at) &&
+      'anchor' in at &&
+      'focus' in at
+    );
   },
 
   isSpan(at: unknown): at is Span {
-    return Array.isArray(at) && at.length === 2 && at.every(PathApi.isPath);
+    return (
+      Array.isArray(at) &&
+      at.length === 2 &&
+      0 in at &&
+      1 in at &&
+      PathApi.isPath(at[0]) &&
+      PathApi.isPath(at[1])
+    );
   },
 });
 

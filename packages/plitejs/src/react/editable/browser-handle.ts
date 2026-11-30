@@ -101,9 +101,9 @@ import {
   executeEditableSelectionImport,
   isEditableModelSelectionPreferred,
   setEditableModelSelectionPreference,
-  syncEditableDOMSelectionToEditor,
-  syncEditorSelectionFromDOM,
 } from './selection-controller';
+import { syncEditableDOMSelectionToEditor } from './selection-export';
+import { syncEditorSelectionFromDOM } from './selection-import';
 
 export type PliteBrowserHandle = {
   applyChange: (

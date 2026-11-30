@@ -255,7 +255,16 @@ export const PathApi: Readonly<PathInterface> = Object.freeze({
   },
 
   isPath(value: unknown): value is Path {
-    return Array.isArray(value) && value.every((n) => typeof n === 'number');
+    if (!Array.isArray(value)) return false;
+
+    for (let index = 0; index < value.length; index += 1) {
+      if (!(index in value)) return false;
+      const segment = value[index];
+
+      if (!Number.isSafeInteger(segment) || segment < 0) return false;
+    }
+
+    return true;
   },
 
   isSibling(path: Path, another: Path): boolean {

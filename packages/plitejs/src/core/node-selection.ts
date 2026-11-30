@@ -17,6 +17,7 @@ import { getDefined } from '../internal/get-defined';
 import {
   canPlaceBlocksAtPath,
   getInternalEditorSchemaFromApi,
+  type InternalEditorSchemaApi,
 } from './editor-schema';
 import { toPublicRoot } from './public-root';
 import { sealsText, valueSite } from './set-root';
@@ -31,34 +32,31 @@ export type SelectedBlocksReplacement = Readonly<{
   selection: TextSelection;
 }>;
 
+export const getGridStructure = (
+  schema: Pick<InternalEditorSchemaApi, 'element'>,
+  node: unknown
+) => {
+  if (!NodeApi.isElement(node)) return null;
+  const structure = schema.element(node.type)?.structure;
+
+  return structure?.kind === 'grid' ? structure : null;
+};
+
+export const isGridStructureElement = (
+  schema: Pick<InternalEditorSchemaApi, 'element'>,
+  node: unknown
+) => {
+  const role = getGridStructure(schema, node)?.role;
+
+  return role === 'cell' || role === 'row';
+};
+
 export const getCurrentNodeSelection = (
   state: EditorStateView
 ): NodeSelection | null => {
-  const paths = state.selection.nodes().map(([, path]) => path);
-  const first = paths[0];
+  const current = state.selection.value();
 
-  if (!first) return null;
-
-  const selection = state.selection();
-  const last = paths.at(-1) ?? first;
-  const selectedPathAt = (path: Path | undefined, fallback: Path) =>
-    path
-      ? (paths.find(
-          (candidate) =>
-            PathApi.equals(candidate, path) ||
-            PathApi.isAncestor(candidate, path)
-        ) ?? fallback)
-      : fallback;
-  const anchorPath = selectedPathAt(selection?.anchor.path, first);
-  const focusPath = selectedPathAt(selection?.focus.path, last);
-  const root = SelectionApi.root(selection);
-
-  return SelectionApi.nodes([first, ...paths.slice(1)], {
-    anchorPath,
-    focusPath,
-    mode: 'block',
-    ...(root === undefined ? {} : { root }),
-  });
+  return SelectionApi.isNode(current) ? current : null;
 };
 
 export const asBlockEntries = (
@@ -106,23 +104,79 @@ export const getNodeSelectionReplacement = (
 
   if (!textEntry) return null;
 
+  const parentPath = PathApi.parent(firstPath);
+  const index = getDefined(firstPath.at(-1));
+  const publicRoot = toPublicRoot(root);
+
+  if (
+    blocks.some(([, path]) => !PathApi.equals(PathApi.parent(path), parentPath))
+  ) {
+    return null;
+  }
+
+  let hasGridCell = false;
+
+  for (const [block] of blocks) {
+    const role = getGridStructure(schema, block)?.role;
+
+    if (role === 'row') return null;
+    if (role === 'cell') hasGridCell = true;
+  }
+
   const dividesTextCell =
     replacements.length > blocks.length &&
     blocks.some(([block]) => isTextCell(schema, block));
 
   if (dividesTextCell) return null;
 
-  const parentPath = PathApi.parent(firstPath);
-  const index = getDefined(firstPath.at(-1));
-  const publicRoot = toPublicRoot(root);
+  let nextReplacements = replacements;
+
+  if (hasGridCell) {
+    if (
+      replacements.length !== blocks.length ||
+      !blocks.every(
+        ([, path], offset) => getDefined(path.at(-1)) === index + offset
+      )
+    ) {
+      return null;
+    }
+
+    nextReplacements = replacements.map((replacement, offset) => {
+      if (!NodeApi.isElement(replacement)) return replacement;
+      const [sourceBlock] = getDefined(blocks[offset]);
+      const structure = getGridStructure(schema, sourceBlock);
+
+      if (!structure) return replacement;
+
+      const next = { ...replacement } as Record<string, unknown>;
+      let changed = false;
+
+      for (const spanHandle of [structure.rowSpan, structure.columnSpan]) {
+        const spanKey =
+          typeof spanHandle === 'string' ? spanHandle : spanHandle?.key;
+
+        if (!spanKey) continue;
+
+        if (Object.hasOwn(sourceBlock, spanKey)) {
+          const sourceSpan = (sourceBlock as Record<string, unknown>)[spanKey];
+
+          if (next[spanKey] !== sourceSpan) {
+            next[spanKey] = sourceSpan;
+            changed = true;
+          }
+        } else if (Object.hasOwn(next, spanKey)) {
+          delete next[spanKey];
+          changed = true;
+        }
+      }
+
+      return changed ? (next as Descendant) : replacement;
+    });
+  }
 
   if (
-    !canPlaceBlocksAtPath(state.schema, firstPath, replacements, {
-      removing: blocks.flatMap(([, path]) =>
-        PathApi.equals(PathApi.parent(path), parentPath)
-          ? [getDefined(path.at(-1))]
-          : []
-      ),
+    !canPlaceBlocksAtPath(state.schema, firstPath, nextReplacements, {
+      removing: blocks.map(([, path]) => getDefined(path.at(-1))),
       root,
     })
   ) {
@@ -131,7 +185,7 @@ export const getNodeSelectionReplacement = (
 
   const point: Point = {
     offset: textEntry[0].text.length,
-    path: [...parentPath, index + replacements.length - 1, ...textEntry[1]],
+    path: [...parentPath, index + nextReplacements.length - 1, ...textEntry[1]],
     ...(publicRoot ? { root: publicRoot } : {}),
   };
 
@@ -139,7 +193,7 @@ export const getNodeSelectionReplacement = (
     index,
     keys: blocks.map(([block]) => state.key(block)),
     parentPath,
-    replacements,
+    replacements: nextReplacements,
     root: publicRoot,
     selection: { anchor: point, focus: point, kind: 'text' },
   };

@@ -32,13 +32,15 @@ import {
 import { getSelection as editorGetSelection } from './runtime-editor-api';
 import { readRuntimeSelection } from './runtime-selection-state';
 import {
-  applyEditableDOMSelectionChange,
   completeEditableSelectionChangeImport,
   executeEditableSelectionImport,
   isEditableModelSelectionPreferred,
   setEditableModelSelectionPreference,
-  syncEditorSelectionFromDOM,
 } from './selection-controller';
+import {
+  applyEditableDOMSelectionChange,
+  syncEditorSelectionFromDOM,
+} from './selection-import';
 import {
   createDebouncedAction,
   createThrottledAction,
