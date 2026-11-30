@@ -26,6 +26,7 @@ import { type InkText, inkHolds, inkText } from './inkMatch.internal';
 export const COPIES = 'ink-copies';
 export const DIGITIZED = 'ink-digitized';
 export const MARKS = 'ink-marks';
+export const ROUNDS = 'ink-rounds';
 
 export const isInkMarkShown = (
   digitized: RecordSetVersion | undefined,

@@ -219,6 +219,7 @@ export {
   getUpdateStartValue,
   isEditorDraftView,
   markRootViewInteraction,
+  readEditorSyncAccess,
   readRootViewUse,
   readShownDocument,
   readShownElementById,

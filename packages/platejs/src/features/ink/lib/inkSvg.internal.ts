@@ -1,0 +1,725 @@
+import type { Editor } from '../../../core';
+import {
+  type Element,
+  ElementApi,
+  type Node,
+  readShownElementById,
+  TextApi,
+} from '../../../facade';
+import { strokePolygon } from '../../../internal/penStroke.internal';
+import type {
+  InkCopy,
+  InkLine,
+  InkMark,
+  InkPassage,
+  InkSample,
+} from './BaseInkPlugin';
+import { BaseInkPlugin } from './BaseInkPlugin';
+import {
+  INK_VOID,
+  type InkBox,
+  type InkLiveBlock,
+  inkHolds,
+  inkText,
+  lineOf,
+  lineStart,
+  placeMark,
+} from './inkMatch.internal';
+
+const INK_THINNING = 0.25;
+const CROP_PADDING = 8;
+const DEFAULT_MAX_SIDE = 2048;
+const INK_PAPER_COLOR = '#1a1a1a';
+const INK_TEXT_COLOR = '#111111';
+const DELETE_TEXT_COLOR = '#b91c1c';
+const DELETE_BG_COLOR = '#fee2e2';
+const INSERT_TEXT_COLOR = '#15803d';
+const INSERT_BG_COLOR = '#dcfce7';
+const VOID_PILL_COLOR = '#f3f4f6';
+const VOID_TEXT_COLOR = '#374151';
+const PRIOR_OPACITY = 0.4;
+const PAPER_LUMINANCE_MAX = 0.85;
+const FALLBACK_LINE_HEIGHT = 22;
+const FALLBACK_CHAR_WIDTH = 8.4;
+
+const HEX_COLOR_RE = /^#(?:[0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
+const RGB_COLOR_RE =
+  /^rgba?\(\s*\d{1,3}%?\s*,\s*\d{1,3}%?\s*,\s*\d{1,3}%?(?:\s*,\s*(?:0|1|0?\.\d+))?\s*\)$/i;
+
+/** One authored suggestion highlight span inside a passage's live text. */
+export type InkPassageSvgSuggestion = Readonly<{
+  /** Exclusive character offset in the block's `inkText`. */
+  end: number;
+  /** Whether the span represents a pending deletion or insertion. */
+  kind: 'delete' | 'insert';
+  /** Inclusive character offset in the block's `inkText`. */
+  start: number;
+}>;
+
+/** Options for pure-JS headless SVG rendering of an `InkPassage`. */
+export type InkPassageSvgOptions = Readonly<{
+  /** Longest output SVG dimension in CSS pixels. Defaults to `2048`. */
+  maxSide?: number;
+  /** Mark ids rendered faded (`0.4` opacity) beneath fresh marks as prior-round context. */
+  priorMarkIds?: readonly string[];
+  /** Pending authored suggestion spans painted onto `inkOnText`. */
+  suggestions?: readonly InkPassageSvgSuggestion[];
+}>;
+
+/** Pure-JS zero-DOM SVG renders and metadata for one `InkPassage`. */
+export type InkPassageSvg = Readonly<{
+  /** Mark id -> `[left, top, right, bottom]` bounding box in SVG coordinates. */
+  boxes: Readonly<Record<string, readonly [number, number, number, number]>>;
+  /** Standalone SVG containing only the ink marks on a white background. */
+  inkAlone: string;
+  /** Standalone SVG containing the passage text, void pills, optional suggestion highlights, and ink marks. */
+  inkOnText: string;
+  /** Passage word index -> inline void label. */
+  voids: Readonly<Record<number, string>>;
+}>;
+
+const parseRgb = (color: string): readonly [number, number, number] | null => {
+  if (HEX_COLOR_RE.test(color)) {
+    const hex = color.slice(1);
+
+    if (hex.length === 3 || hex.length === 4) {
+      return [
+        Number.parseInt(hex[0] + hex[0], 16),
+        Number.parseInt(hex[1] + hex[1], 16),
+        Number.parseInt(hex[2] + hex[2], 16),
+      ];
+    }
+
+    return [
+      Number.parseInt(hex.slice(0, 2), 16),
+      Number.parseInt(hex.slice(2, 4), 16),
+      Number.parseInt(hex.slice(4, 6), 16),
+    ];
+  }
+  if (RGB_COLOR_RE.test(color)) {
+    const parts = color
+      .slice(color.indexOf('(') + 1, color.lastIndexOf(')'))
+      .split(',')
+      .slice(0, 3)
+      .map((part) => {
+        const trimmed = part.trim();
+
+        if (trimmed.endsWith('%')) {
+          return Math.round(
+            (Math.min(100, Math.max(0, Number.parseFloat(trimmed))) / 100) * 255
+          );
+        }
+
+        return Math.min(255, Math.max(0, Number.parseInt(trimmed, 10)));
+      });
+
+    if (parts.length === 3 && parts.every((n) => Number.isFinite(n))) {
+      return [parts[0], parts[1], parts[2]];
+    }
+  }
+
+  return null;
+};
+
+const relativeLuminance = ([r, g, b]: readonly [number, number, number]) => {
+  const channel = (value: number) => {
+    const s = value / 255;
+
+    return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+  };
+
+  return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b);
+};
+
+/**
+ * Validates and adapts an ink brush color for rendering onto a `#ffffff` VLM
+ * surface. Rejects unsafe CSS/SVG strings, resolves `currentColor` to
+ * `#1a1a1a`, exempts translucent highlighters (`opacity < 1`), and darkens
+ * bright dark-mode pen colors (`luminance > 0.85`) to `#1a1a1a`.
+ */
+export const paperColor = (color: string, opacity: number): string => {
+  const trimmed = color.trim();
+
+  if (trimmed.toLowerCase() === 'currentcolor') return INK_PAPER_COLOR;
+
+  const isSafe = HEX_COLOR_RE.test(trimmed) || RGB_COLOR_RE.test(trimmed);
+
+  if (!isSafe) return INK_PAPER_COLOR;
+  if (opacity < 1) return trimmed;
+
+  const rgb = parseRgb(trimmed);
+
+  if (!rgb) return INK_PAPER_COLOR;
+
+  return relativeLuminance(rgb) > PAPER_LUMINANCE_MAX
+    ? INK_PAPER_COLOR
+    : trimmed;
+};
+
+const escapeXml = (text: string): string =>
+  text
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
+
+const round2 = (value: number) => Math.round(value * 100) / 100;
+
+const voidLabelOf = (element: Element): string => {
+  const record = element as Record<string, unknown>;
+
+  for (const key of ['label', 'value', 'name', 'title', 'alt', 'type']) {
+    const value = record[key];
+
+    if (typeof value === 'string' && value.trim().length > 0) {
+      return value.trim();
+    }
+  }
+
+  return 'item';
+};
+
+const collectInlineVoidLabels = (
+  schema: Readonly<{
+    isInline: (node: Node) => boolean;
+    isVoid: (node: Node) => boolean;
+  }>,
+  block: Node
+): ReadonlyMap<number, string> => {
+  const labels = new Map<number, string>();
+  let offset = 0;
+
+  const walk = (node: Node) => {
+    if (TextApi.isText(node)) {
+      offset += node.text.length;
+
+      return;
+    }
+    if (!ElementApi.isElement(node)) return;
+    if (schema.isInline(node) && schema.isVoid(node)) {
+      labels.set(offset, voidLabelOf(node));
+      offset += 1;
+
+      return;
+    }
+    for (const child of node.children) {
+      walk(child);
+    }
+  };
+
+  if (ElementApi.isElement(block)) {
+    for (const child of block.children) {
+      walk(child);
+    }
+  }
+
+  return labels;
+};
+
+const averageMetricsOf = (
+  copy: InkCopy | undefined
+): Readonly<{ charWidth: number; lineHeight: number; width: number }> => {
+  if (!copy || copy.lines.length === 0) {
+    return {
+      charWidth: FALLBACK_CHAR_WIDTH,
+      lineHeight: FALLBACK_LINE_HEIGHT,
+      width: 640,
+    };
+  }
+
+  let totalChars = 0;
+  let totalWidth = 0;
+  let totalHeight = 0;
+
+  for (let index = 0; index < copy.lines.length; index++) {
+    const line = copy.lines[index];
+    const start = lineStart(copy.lines, index);
+    const chars = Math.max(0, line.end - start);
+
+    totalChars += chars;
+    totalWidth += line.width;
+    totalHeight += line.height;
+  }
+
+  const lineHeight =
+    totalHeight > 0 ? totalHeight / copy.lines.length : FALLBACK_LINE_HEIGHT;
+  const charWidth =
+    totalChars > 0 && totalWidth > 0
+      ? Math.max(4, Math.min(20, totalWidth / totalChars))
+      : FALLBACK_CHAR_WIDTH;
+
+  return {
+    charWidth,
+    lineHeight: Math.max(14, lineHeight),
+    width: Math.max(120, copy.width),
+  };
+};
+
+const synthesizeLines = (
+  text: string,
+  metrics: Readonly<{ charWidth: number; lineHeight: number; width: number }>
+): readonly InkLine[] => {
+  if (text.length === 0) return [];
+
+  const maxChars = Math.max(8, Math.floor(metrics.width / metrics.charWidth));
+  const lines: InkLine[] = [];
+  let cursor = 0;
+  let top = 0;
+
+  while (cursor < text.length) {
+    let end = Math.min(text.length, cursor + maxChars);
+
+    if (end < text.length) {
+      const spaceAt = text.lastIndexOf(' ', end);
+
+      if (spaceAt > cursor) {
+        end = spaceAt + 1;
+      }
+    }
+
+    const slice = text.slice(cursor, end);
+
+    lines.push({
+      end,
+      height: metrics.lineHeight,
+      left: 0,
+      top,
+      width: Math.min(
+        metrics.width,
+        Math.max(metrics.charWidth, slice.length * metrics.charWidth)
+      ),
+    });
+    cursor = end;
+    top += metrics.lineHeight;
+  }
+
+  return lines;
+};
+
+const createSyntheticLiveBlock = (
+  text: string,
+  voids: string | undefined,
+  lines: readonly InkLine[],
+  width: number
+): InkLiveBlock => {
+  const lastLine = lines.at(-1);
+  const height = lastLine
+    ? lastLine.top + lastLine.height
+    : FALLBACK_LINE_HEIGHT;
+  const box: InkBox = { height, left: 0, top: 0, width };
+
+  return {
+    box,
+    line: (offset) => {
+      if (lines.length === 0) return undefined;
+
+      const index = lineOf(lines, Math.max(0, Math.min(text.length, offset)));
+
+      return lines[index];
+    },
+    measure: (start, end) => {
+      if (lines.length === 0) return undefined;
+
+      const safeStart = Math.max(0, Math.min(text.length, start));
+      const safeEnd = Math.max(safeStart, Math.min(text.length, end));
+      const lineIndex = lineOf(lines, safeStart);
+      const line = lines[lineIndex];
+
+      if (!line) return undefined;
+
+      const lStart = lineStart(lines, lineIndex);
+      const len = Math.max(1, line.end - lStart);
+      const charW = line.width / len;
+      const clampedEnd = Math.min(line.end, safeEnd);
+
+      return {
+        height: line.height,
+        left: line.left + (safeStart - lStart) * charW,
+        top: line.top,
+        width: Math.max(charW * 0.5, (clampedEnd - safeStart) * charW),
+      };
+    },
+    text,
+    voids,
+  };
+};
+
+type PlacedStroke = Readonly<{
+  box: readonly [number, number, number, number];
+  color: string;
+  id: string;
+  opacity: number;
+  paths: readonly string[];
+  prior: boolean;
+}>;
+
+const strokePathFor = (
+  samples: readonly InkSample[],
+  size: number,
+  dx: number,
+  dy: number
+): Readonly<{
+  box: readonly [number, number, number, number];
+  d: string;
+}> | null => {
+  if (samples.length === 0) return null;
+
+  const shifted = samples.map(
+    ([x, y, pressure]) => [x + dx, y + dy, pressure] as const
+  );
+  const d = strokePolygon(shifted, { size, thinning: INK_THINNING }, true);
+
+  if (!d) return null;
+
+  const radius = size / 2;
+  let minX = Number.POSITIVE_INFINITY;
+  let minY = Number.POSITIVE_INFINITY;
+  let maxX = Number.NEGATIVE_INFINITY;
+  let maxY = Number.NEGATIVE_INFINITY;
+
+  for (const [x, y] of shifted) {
+    if (x - radius < minX) minX = x - radius;
+    if (y - radius < minY) minY = y - radius;
+    if (x + radius > maxX) maxX = x + radius;
+    if (y + radius > maxY) maxY = y + radius;
+  }
+
+  return { box: [minX, minY, maxX, maxY], d };
+};
+
+const renderTextLineSvg = (
+  lineText: string,
+  lineStartOffset: number,
+  line: InkLine,
+  voidLabels: ReadonlyMap<number, string>,
+  suggestions: readonly InkPassageSvgSuggestion[]
+): string => {
+  if (lineText.length === 0) return '';
+
+  const len = Math.max(1, lineText.length);
+  const charW = line.width / len;
+  const fontSize = Math.max(10, Math.min(20, Math.round(line.height * 0.72)));
+  const baseline = round2(line.top + line.height * 0.78);
+  const parts: string[] = [];
+
+  // Split line into contiguous segments with uniform void / suggestion kind.
+  type SegKind = 'delete' | 'insert' | 'plain' | 'void';
+  const kindAt = (offset: number, ch: string): SegKind => {
+    if (ch === INK_VOID) return 'void';
+    let hasInsert = false;
+
+    for (const s of suggestions) {
+      if (offset >= s.start && offset < s.end) {
+        if (s.kind === 'delete') return 'delete';
+        hasInsert = true;
+      }
+    }
+
+    return hasInsert ? 'insert' : 'plain';
+  };
+
+  let cursor = 0;
+
+  while (cursor < lineText.length) {
+    const absOffset = lineStartOffset + cursor;
+    const segKind = kindAt(absOffset, lineText[cursor]);
+    let end = cursor + 1;
+
+    if (segKind !== 'void') {
+      while (
+        end < lineText.length &&
+        kindAt(lineStartOffset + end, lineText[end]) === segKind
+      ) {
+        end += 1;
+      }
+    }
+
+    const x = round2(line.left + cursor * charW);
+    const w = round2(Math.max(charW * 0.6, (end - cursor) * charW));
+
+    if (segKind === 'void') {
+      const label = voidLabels.get(absOffset) ?? 'item';
+      const pillW = round2(Math.max(w, label.length * fontSize * 0.58 + 10));
+
+      parts.push(
+        `<rect x="${x}" y="${round2(line.top + 2)}" width="${pillW}" height="${round2(line.height - 4)}" rx="4" fill="${VOID_PILL_COLOR}" />` +
+          `<text x="${round2(x + 5)}" y="${baseline}" font-family="system-ui, sans-serif" font-size="${round2(fontSize * 0.85)}" fill="${VOID_TEXT_COLOR}">${escapeXml(label)}</text>`
+      );
+    } else {
+      const segmentText = lineText.slice(cursor, end);
+
+      if (segKind === 'delete') {
+        const strikeY = round2(line.top + line.height * 0.54);
+
+        parts.push(
+          `<rect x="${x}" y="${round2(line.top + 1)}" width="${w}" height="${round2(line.height - 2)}" rx="2" fill="${DELETE_BG_COLOR}" />` +
+            `<text x="${x}" y="${baseline}" font-family="system-ui, sans-serif" font-size="${fontSize}" fill="${DELETE_TEXT_COLOR}" xml:space="preserve">${escapeXml(segmentText)}</text>` +
+            `<line x1="${x}" y1="${strikeY}" x2="${round2(x + w)}" y2="${strikeY}" stroke="${DELETE_TEXT_COLOR}" stroke-width="1.25" />`
+        );
+      } else if (segKind === 'insert') {
+        const underY = round2(line.top + line.height * 0.9);
+
+        parts.push(
+          `<rect x="${x}" y="${round2(line.top + 1)}" width="${w}" height="${round2(line.height - 2)}" rx="2" fill="${INSERT_BG_COLOR}" />` +
+            `<text x="${x}" y="${baseline}" font-family="system-ui, sans-serif" font-size="${fontSize}" fill="${INSERT_TEXT_COLOR}" xml:space="preserve">${escapeXml(segmentText)}</text>` +
+            `<line x1="${x}" y1="${underY}" x2="${round2(x + w)}" y2="${underY}" stroke="${INSERT_TEXT_COLOR}" stroke-width="1.25" />`
+        );
+      } else {
+        parts.push(
+          `<text x="${x}" y="${baseline}" font-family="system-ui, sans-serif" font-size="${fontSize}" fill="${INK_TEXT_COLOR}" xml:space="preserve">${escapeXml(segmentText)}</text>`
+        );
+      }
+    }
+
+    cursor = end;
+  }
+
+  return parts.join('');
+};
+
+/**
+ * Pure-JS zero-DOM SVG renderer for an `InkPassage`, producing standalone
+ * `inkAlone` and `inkOnText` SVGs, per-mark bounding boxes, and inline void
+ * labels usable in Node, sync servers, and WebMCP without a browser DOM.
+ */
+export function renderInkPassageSvg(
+  editor: Editor,
+  passage: InkPassage,
+  options?: InkPassageSvgOptions
+): InkPassageSvg | null {
+  const ink = editor.plugin(BaseInkPlugin).read;
+  const holder = readShownElementById(editor, passage.block);
+
+  if (!holder) return null;
+
+  const savedCopy = ink.copy(passage.copy);
+  const now = inkText(editor.read.schema, holder.node);
+  const voidLabels = collectInlineVoidLabels(editor.read.schema, holder.node);
+  const priorSet = new Set(options?.priorMarkIds);
+  const suggestions = options?.suggestions ?? [];
+
+  const marks: InkMark[] = [];
+
+  for (const pm of passage.marks) {
+    const mark = ink.mark(pm.id);
+
+    if (mark) marks.push(mark);
+  }
+  if (marks.length === 0) return null;
+
+  const allExactSingleCopy =
+    savedCopy !== undefined &&
+    savedCopy.lines.length > 0 &&
+    inkHolds(savedCopy, now) &&
+    marks.every((mark) =>
+      mark.blocks.every((block) => block.copy === savedCopy.id)
+    );
+
+  const metrics = averageMetricsOf(savedCopy);
+  const liveLines = allExactSingleCopy
+    ? savedCopy.lines
+    : synthesizeLines(now.text, metrics);
+
+  if (liveLines.length === 0) return null;
+
+  const syntheticLive = createSyntheticLiveBlock(
+    now.text,
+    now.voids,
+    liveLines,
+    metrics.width
+  );
+
+  // Filter lines overlapping `[passage.start, passage.start + passage.text.length]`.
+  const passageEnd = passage.start + passage.text.length;
+  const visibleLines: Array<{ index: number; line: InkLine; start: number }> =
+    [];
+
+  for (let index = 0; index < liveLines.length; index++) {
+    const start = lineStart(liveLines, index);
+    const line = liveLines[index];
+
+    if (line.end <= passage.start || start >= passageEnd) continue;
+    visibleLines.push({ index, line, start });
+  }
+
+  let minX = Number.POSITIVE_INFINITY;
+  let minY = Number.POSITIVE_INFINITY;
+  let maxX = Number.NEGATIVE_INFINITY;
+  let maxY = Number.NEGATIVE_INFINITY;
+
+  const expand = (left: number, top: number, right: number, bottom: number) => {
+    if (left < minX) minX = left;
+    if (top < minY) minY = top;
+    if (right > maxX) maxX = right;
+    if (bottom > maxY) maxY = bottom;
+  };
+
+  for (const { line } of visibleLines) {
+    expand(line.left, line.top, line.left + line.width, line.top + line.height);
+  }
+
+  const placedStrokes: PlacedStroke[] = [];
+
+  for (const mark of marks) {
+    const copies = mark.blocks.map((block) => ink.copy(block.copy));
+
+    if (copies.some((c) => c === undefined)) continue;
+
+    const resolvedCopies = copies as InkCopy[];
+    const blockEntry = mark.blocks.find((block) => {
+      const c = ink.copy(block.copy);
+
+      return c?.block === passage.block;
+    });
+
+    if (!blockEntry) continue;
+
+    let dx = -blockEntry.left;
+    let dy = -blockEntry.top;
+    let strokes: ReadonlyArray<readonly InkSample[]> = [mark.samples];
+
+    if (!allExactSingleCopy) {
+      const liveForMark = resolvedCopies.map((c) =>
+        c.block === passage.block ? syntheticLive : undefined
+      );
+      const placed = placeMark({
+        copies: resolvedCopies,
+        live: liveForMark,
+        margins: { left: 160, right: 160 },
+        mark,
+      });
+
+      if (!placed) continue;
+      ({ dx, dy } = placed);
+      if (placed.strokes && placed.strokes.length > 0) {
+        ({ strokes } = placed);
+      }
+    }
+
+    const paths: string[] = [];
+    let mMinX = Number.POSITIVE_INFINITY;
+    let mMinY = Number.POSITIVE_INFINITY;
+    let mMaxX = Number.NEGATIVE_INFINITY;
+    let mMaxY = Number.NEGATIVE_INFINITY;
+
+    for (const stroke of strokes) {
+      const rendered = strokePathFor(stroke, mark.brush.size, dx, dy);
+
+      if (!rendered) continue;
+      paths.push(rendered.d);
+      const [l, t, r, b] = rendered.box;
+
+      if (l < mMinX) mMinX = l;
+      if (t < mMinY) mMinY = t;
+      if (r > mMaxX) mMaxX = r;
+      if (b > mMaxY) mMaxY = b;
+    }
+
+    if (paths.length === 0) continue;
+
+    expand(mMinX, mMinY, mMaxX, mMaxY);
+    placedStrokes.push({
+      box: [mMinX, mMinY, mMaxX, mMaxY],
+      color: paperColor(mark.brush.color, mark.brush.opacity),
+      id: mark.id,
+      opacity: mark.brush.opacity,
+      paths,
+      prior: priorSet.has(mark.id),
+    });
+  }
+
+  if (
+    placedStrokes.length === 0 ||
+    !Number.isFinite(minX) ||
+    !Number.isFinite(minY)
+  ) {
+    return null;
+  }
+
+  const originX = minX - CROP_PADDING;
+  const originY = minY - CROP_PADDING;
+  const rawW = Math.max(1, maxX - minX + CROP_PADDING * 2);
+  const rawH = Math.max(1, maxY - minY + CROP_PADDING * 2);
+  const maxSide =
+    typeof options?.maxSide === 'number' &&
+    Number.isFinite(options.maxSide) &&
+    options.maxSide > 0
+      ? options.maxSide
+      : DEFAULT_MAX_SIDE;
+  const scale = Math.min(1, maxSide / Math.max(rawW, rawH));
+  const outW = Math.max(1, Math.round(rawW * scale));
+  const outH = Math.max(1, Math.round(rawH * scale));
+
+  const boxes: Record<string, readonly [number, number, number, number]> = {};
+
+  for (const stroke of placedStrokes) {
+    boxes[stroke.id] = [
+      round2((stroke.box[0] - originX) * scale),
+      round2((stroke.box[1] - originY) * scale),
+      round2((stroke.box[2] - originX) * scale),
+      round2((stroke.box[3] - originY) * scale),
+    ];
+  }
+
+  const voids: Record<number, string> = {};
+
+  for (const [index, word] of passage.words.entries()) {
+    if (word.end - word.start === 1 && now.text[word.start] === INK_VOID) {
+      voids[index] = voidLabels.get(word.start) ?? 'item';
+    }
+  }
+
+  const renderStrokePaths = (items: readonly PlacedStroke[]) =>
+    items
+      .map((item) =>
+        item.paths
+          .map(
+            (d) =>
+              `<path data-ink-id="${escapeXml(item.id)}" d="${d}" fill="${item.color}" fill-opacity="${round2(item.opacity)}" />`
+          )
+          .join('')
+      )
+      .join('');
+
+  const priorHighlights = placedStrokes.filter((s) => s.prior && s.opacity < 1);
+  const freshHighlights = placedStrokes.filter(
+    (s) => !s.prior && s.opacity < 1
+  );
+  const priorPens = placedStrokes.filter((s) => s.prior && s.opacity >= 1);
+  const freshPens = placedStrokes.filter((s) => !s.prior && s.opacity >= 1);
+
+  const highlightLayers =
+    (priorHighlights.length > 0
+      ? `<g data-ink-prior="true" opacity="${PRIOR_OPACITY}" style="mix-blend-mode:multiply">${renderStrokePaths(priorHighlights)}</g>`
+      : '') +
+    (freshHighlights.length > 0
+      ? `<g style="mix-blend-mode:multiply">${renderStrokePaths(freshHighlights)}</g>`
+      : '');
+
+  const penLayers =
+    (priorPens.length > 0
+      ? `<g data-ink-prior="true" opacity="${PRIOR_OPACITY}">${renderStrokePaths(priorPens)}</g>`
+      : '') +
+    (freshPens.length > 0 ? `<g>${renderStrokePaths(freshPens)}</g>` : '');
+
+  const textLayer = visibleLines
+    .map(({ line, start }) =>
+      renderTextLineSvg(
+        now.text.slice(start, line.end),
+        start,
+        line,
+        voidLabels,
+        suggestions
+      )
+    )
+    .join('');
+
+  const viewBox = `${round2(originX)} ${round2(originY)} ${round2(rawW)} ${round2(rawH)}`;
+  const bg = `<rect x="${round2(originX)}" y="${round2(originY)}" width="${round2(rawW)}" height="${round2(rawH)}" fill="#ffffff" />`;
+
+  const inkAlone = `<svg xmlns="http://www.w3.org/2000/svg" width="${outW}" height="${outH}" viewBox="${viewBox}">${bg}${highlightLayers}${penLayers}</svg>`;
+  const inkOnText = `<svg xmlns="http://www.w3.org/2000/svg" width="${outW}" height="${outH}" viewBox="${viewBox}">${bg}${highlightLayers}<g data-ink-text="true">${textLayer}</g>${penLayers}</svg>`;
+
+  return { boxes, inkAlone, inkOnText, voids };
+}
