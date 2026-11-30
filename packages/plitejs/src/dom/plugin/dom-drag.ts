@@ -650,13 +650,14 @@ const edgeOf = (
       : 'after';
   }
 
-  return (
+  const before =
     axis === 'y'
       ? input.clientY < rect.top + rect.height / 2
-      : input.clientX < rect.left + rect.width / 2
-  )
-    ? 'before'
-    : 'after';
+      : host !== null && isRtl(host)
+        ? input.clientX >= rect.left + rect.width / 2
+        : input.clientX < rect.left + rect.width / 2;
+
+  return before ? 'before' : 'after';
 };
 
 /**
@@ -931,7 +932,13 @@ export const indicateDOMDropTarget = (
     return;
   }
 
-  let line = lineOf(host, target.axis, target.edge);
+  const visualEdge =
+    target.axis === 'x' && isRtl(host)
+      ? target.edge === 'before'
+        ? 'after'
+        : 'before'
+      : target.edge;
+  let line = lineOf(host, target.axis, visualEdge);
 
   // Stabilize the indicator for adjacent vertical edges: compute the gap
   // center between this block and its neighbor so that "P1 after" and
@@ -977,7 +984,7 @@ export const indicateDOMDropTarget = (
     }
   }
 
-  publishDropIndicator(editor, { ...target, line });
+  publishDropIndicator(editor, { ...target, edge: visualEdge, line });
 };
 
 const previewOf = (host: HTMLElement) => {

@@ -307,12 +307,18 @@ const openAtEdge = (
   ((atStart && edgeDepth([node], firstOf) > closed.start) ||
     (atEnd && edgeDepth([node], lastOf) > closed.end));
 
-export const textTokens = (
+type TextCopyItem =
+  | { kind: 'close' }
+  | { kind: 'open'; node: Element }
+  | { kind: 'text'; node: Descendant }
+  | { children: readonly Descendant[]; kind: 'void-children' };
+
+const textCopyItems = (
   fragment: readonly Descendant[],
   closed: ClosedEdges,
   kind: LandedKind
-) => {
-  const tokens: string[] = [];
+): TextCopyItem[] => {
+  const items: TextCopyItem[] = [];
   const visit = (
     nodes: readonly Descendant[],
     onStart: boolean,
@@ -322,7 +328,7 @@ export const textTokens = (
 
     list.forEach((node, index) => {
       if (NodeApi.isText(node)) {
-        tokens.push(canonicalJsonKey(node));
+        items.push({ kind: 'text', node });
         return;
       }
 
@@ -330,23 +336,91 @@ export const textTokens = (
       const atEnd = onEnd && index === list.length - 1;
       const open = openAtEdge(node, atStart, atEnd, closed);
 
-      if (!open) {
-        const { children: _children, ...props } = node;
-
-        tokens.push(`<${canonicalJsonKey(props)}>`);
-      }
+      if (!open) items.push({ kind: 'open', node });
       if (kind(node) === 'void') {
-        for (const child of node.children) tokens.push(canonicalJsonKey(child));
+        items.push({ children: node.children, kind: 'void-children' });
       } else {
         visit(node.children, atStart, atEnd);
       }
-      if (!open) tokens.push('</>');
+      if (!open) items.push({ kind: 'close' });
     });
   };
 
   visit(fragment, true, true);
 
-  return tokens.join('\u0000');
+  return items;
+};
+
+const sameTextCopy = (
+  want: Copied,
+  got: Copied,
+  closed: ClosedEdges,
+  kind: LandedKind,
+  dropped: DroppedKeys,
+  held: ReadonlySet<string>
+): boolean => {
+  const wantItems = textCopyItems(want.nodes, closed, kind);
+  const gotItems = textCopyItems(got.nodes, closed, kind);
+
+  if (wantItems.length !== gotItems.length) return false;
+
+  const pairs = rootPairs();
+  const droppedFor = (source: object) => dropped(want.inputOf(source));
+
+  return wantItems.every((a, index) => {
+    const b = gotItems[index];
+
+    if (a.kind !== b.kind) return false;
+    if (a.kind === 'close') return true;
+    if (a.kind === 'text' && b.kind === 'text') {
+      return (
+        canonicalJsonKey(withoutDropped(a.node, b.node, droppedFor(a.node))) ===
+        canonicalJsonKey(b.node)
+      );
+    }
+    if (a.kind === 'void-children' && b.kind === 'void-children') {
+      return sameContents(
+        a.children,
+        want.roots,
+        b.children,
+        got.roots,
+        droppedFor,
+        held,
+        pairs
+      );
+    }
+    if (a.kind === 'open' && b.kind === 'open') {
+      const {
+        children: _aChildren,
+        childRoots: aChildRoots,
+        ...aProps
+      } = a.node as Element & { childRoots?: Record<string, string> };
+      const {
+        children: _bChildren,
+        childRoots: bChildRoots,
+        ...bProps
+      } = b.node as Element & { childRoots?: Record<string, string> };
+
+      if (
+        canonicalJsonKey(withoutDropped(aProps, bProps, droppedFor(a.node))) !==
+        canonicalJsonKey(bProps)
+      ) {
+        return false;
+      }
+
+      return sameOwnedRoots(
+        aChildRoots,
+        want.roots,
+        bChildRoots,
+        got.roots,
+        droppedFor,
+        held,
+        pairs
+      );
+    }
+
+    return false;
+  });
 };
 
 type LandedKind = (element: Element) => 'block' | 'inline' | 'void';
@@ -450,62 +524,6 @@ const belowCarried = (
       };
 };
 
-const sameOwnedRootsOfTextCopy = (
-  fragment: readonly Descendant[],
-  wantRoots: JsonValue['roots'],
-  gotRoots: JsonValue['roots'],
-  closed: ClosedEdges,
-  kind: LandedKind,
-  held: ReadonlySet<string>
-): boolean => {
-  const pairs = rootPairs();
-  const visit = (
-    nodes: readonly Descendant[],
-    onStart: boolean,
-    onEnd: boolean
-  ): boolean => {
-    const list = nonEmpty(nodes);
-
-    for (let index = 0; index < list.length; index += 1) {
-      const node = list[index];
-
-      if (NodeApi.isText(node)) continue;
-
-      const atStart = onStart && index === 0;
-      const atEnd = onEnd && index === list.length - 1;
-      const open = openAtEdge(node, atStart, atEnd, closed);
-
-      if (!open) {
-        const { childRoots } = node as Element & {
-          childRoots?: Record<string, string>;
-        };
-
-        if (
-          childRoots &&
-          !sameOwnedRoots(
-            childRoots,
-            wantRoots,
-            childRoots,
-            gotRoots,
-            noDroppedKeys,
-            held,
-            pairs
-          )
-        ) {
-          return false;
-        }
-      }
-      if (kind(node) !== 'void' && !visit(node.children, atStart, atEnd)) {
-        return false;
-      }
-    }
-
-    return true;
-  };
-
-  return visit(fragment, true, true);
-};
-
 const shellOf = (element: Element, skip: (key: string) => boolean) => {
   const {
     childRoots: _childRoots,
@@ -555,7 +573,9 @@ export const carryMove = ({
     inherited:
       head && replaced
         ? Object.fromEntries(
-            Object.entries(replaced).filter(([key]) => !(key in head))
+            Object.entries(replaced).filter(
+              ([key]) => !Object.hasOwn(head, key)
+            )
           )
         : null,
     items: payloadItems(moved.content, new Set(movedChain.slice(0, uncarried))),
@@ -837,7 +857,7 @@ export const copyNormalizer = (
       const out = list.map((node) => {
         if (!ElementApi.isElement(node)) return node;
         const context = toCompiledNodeContext(node, ancestors, at);
-        const renamed: Record<string, EditorJsonValue> = {};
+        const renamed = Object.create(null) as Record<string, EditorJsonValue>;
 
         for (const [key, value] of Object.entries(node)) {
           const references = resolveCompiledSchemaProperty(
@@ -969,6 +989,32 @@ export const trackedPaths = (
     return entry && entry.to === to ? [...entry.path] : null;
   });
 
+const sameLiveAliasedRoots = (
+  aliased: ReadonlySet<string>,
+  landed: readonly Descendant[],
+  expectedRoots: JsonValue['roots'],
+  landedRoots: JsonValue['roots']
+) => {
+  if (aliased.size === 0) return true;
+
+  const named = rootsNamedBy(landed, landedRoots);
+  const livePairs = rootPairs();
+
+  return [...aliased].every(
+    (name) =>
+      !named.has(name) ||
+      sameContents(
+        readNamedRootChildren(expectedRoots, name) ?? [],
+        expectedRoots,
+        readNamedRootChildren(landedRoots, name) ?? [],
+        landedRoots,
+        noDroppedKeys,
+        NO_KEYS,
+        livePairs
+      )
+  );
+};
+
 export const landingHolds = (
   expected: LandingExpectation,
   { children, dropped, index, roots, spans }: LandingSample,
@@ -998,13 +1044,27 @@ export const landingHolds = (
     const want = asCopied(expected.content, expected.roots, of);
     const landed = asCopied(nodes as Descendant[], roots, of);
 
-    return sameContents(
-      want.nodes,
-      want.roots,
-      landed.nodes,
-      landed.roots,
-      (source) => dropped(want.inputOf(source)),
-      expected.independent ? NO_KEYS : expected.aliased
+    if (
+      !sameContents(
+        want.nodes,
+        want.roots,
+        landed.nodes,
+        landed.roots,
+        (source) => dropped(want.inputOf(source)),
+        expected.independent ? NO_KEYS : expected.aliased
+      )
+    ) {
+      return false;
+    }
+
+    return (
+      expected.independent ||
+      sameLiveAliasedRoots(
+        expected.aliased,
+        nodes as Descendant[],
+        expected.roots,
+        roots
+      )
     );
   }
 
@@ -1037,40 +1097,15 @@ export const landingHolds = (
   const got = asCopied(landed, roots, { aliased, closed });
   const want = asCopied(expected.content, expected.roots, { aliased, closed });
 
-  if (
-    textTokens(got.nodes, closed, landedKind) !==
-      textTokens(want.nodes, closed, landedKind) ||
-    !sameOwnedRootsOfTextCopy(
-      want.nodes,
-      want.roots,
-      got.roots,
-      closed,
-      landedKind,
-      aliased
-    )
-  ) {
+  if (!sameTextCopy(want, got, closed, landedKind, dropped, aliased)) {
     return false;
   }
 
-  const named = rootsNamedBy(landed, roots);
-
   if (!independent) {
-    const livePairs = rootPairs();
-
-    return [...aliased].every(
-      (name) =>
-        !named.has(name) ||
-        sameContents(
-          readNamedRootChildren(expected.roots, name) ?? [],
-          expected.roots,
-          readNamedRootChildren(roots, name) ?? [],
-          roots,
-          noDroppedKeys,
-          NO_KEYS,
-          livePairs
-        )
-    );
+    return sameLiveAliasedRoots(aliased, landed, expected.roots, roots);
   }
+
+  const named = rootsNamedBy(landed, roots);
 
   const pairs = rootPairs();
   const keepsSource = (name: string) => {

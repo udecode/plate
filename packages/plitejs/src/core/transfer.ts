@@ -536,6 +536,8 @@ const admit = (
   input: TransferInput,
   method: TransferIntent
 ): Admission => {
+  if (editor.read.view.isReadOnly()) refuse('read-only-target');
+
   const from = input.from ?? editor;
   const { payload, slices, source } = resolvePayload(from, input);
   const relation = relationOf(from, editor);
@@ -544,7 +546,6 @@ const admit = (
       ? 'copy'
       : 'move';
 
-  if (editor.read.view.isReadOnly()) refuse('read-only-target');
   if (source.kind === 'text' && intent === 'move') {
     const { deleted } = source;
 
@@ -553,6 +554,19 @@ const admit = (
     else if (hasNonWritableAt(from, deleted, { includeReadOnly: false })) {
       refuse('policy');
     }
+  } else if (
+    source.kind === 'nodes' &&
+    intent === 'move' &&
+    hasNonWritableAt(
+      from,
+      SelectionApi.nodes(
+        source.entries.map(([, path]) => path) as [Path, ...Path[]],
+        { mode: 'block' }
+      ),
+      { includeReadOnly: false, root: source.root }
+    )
+  ) {
+    refuse('policy');
   }
 
   const slice =
@@ -1254,11 +1268,14 @@ const checkKey = (
     input.nodes?.join('\u0000') ?? JSON.stringify(input.range ?? null),
     editor.read.runtime.snapshot(),
     from.read.runtime.snapshot(),
+    getEditorRuntimeRoot(editor),
+    getEditorRuntimeRoot(from),
     editor.read.view.isReadOnly(),
     from.read.view.isReadOnly(),
     authoredIdentity(editor),
     authoredIdentity(from),
     getConfiguredPluginRegistry(editor).configurationRevision,
+    getConfiguredPluginRegistry(from).configurationRevision,
   ];
 };
 

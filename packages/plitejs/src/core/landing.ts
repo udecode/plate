@@ -12,6 +12,7 @@ import { SelectionApi } from '../interfaces/selection';
 import { readNamedRootChildren } from '../internal/root-location';
 import { editorReads } from './editor-reads';
 import { getEditorRuntimeRoot, getEditorSchema } from './editor-runtime';
+import { hasNonWritableAt } from './non-writable';
 import { definePluginPoint } from './plugin-point';
 import {
   getCompiledEditorSchema,
@@ -389,6 +390,9 @@ export const judgeLanding = (
   { edge, input, target: [, path] }: ResolvedLanding,
   adopted: Adopted | null
 ): Landed => {
+  if (hasNonWritableAt(editor, path.slice(0, -1), { includeReadOnly: false })) {
+    refuse('policy');
+  }
   checkPlacement(
     editor,
     adopted ? { ...request, fit: adopted.fit } : request,
@@ -565,6 +569,21 @@ export const landBeside = (
 
   const anchorEntry = liveTarget(editor, anchor);
   const [, anchorPath] = anchorEntry;
+
+  if (
+    hasNonWritableAt(editor, anchorPath.slice(0, -1), {
+      includeReadOnly: false,
+    }) ||
+    (replaced &&
+      hasNonWritableAt(
+        editor,
+        SelectionApi.nodes([targetPath], { mode: 'block' }),
+        { includeReadOnly: false }
+      ))
+  ) {
+    refuse('policy');
+  }
+
   const filled = withSlot(wrap.shell, wrap.payload, request.fit);
 
   checkPlacement(

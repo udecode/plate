@@ -334,6 +334,7 @@
       "2025-11-20-biome-ultracite"
     ],
     "dnd": [
+      "2026-11-30-dnd-duplicate-can-and-rtl-dot",
       "2026-11-30-dnd-gutter-selection-layout",
       "2026-11-30-lock-dnd-media-hooks",
       "2026-11-28-clipboard-cut-dnd-block-menu",

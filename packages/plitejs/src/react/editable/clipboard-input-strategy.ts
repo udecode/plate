@@ -883,17 +883,27 @@ export const applyEditableDragStart = ({
         NodeApi.isElement(voidNode) && !editorIsInline(editor, voidNode);
       // An inline void's own range is collapsed inside its empty text and
       // starts no move session. It moves as the range between the texts that
-      // always sit on both of its sides.
-      draggedRange = draggedBlock
-        ? range
-        : {
-            anchor: editorPoint(editor, PathApi.previous(voidPath), {
+      // sit on both of its sides when present.
+      const prevPath = PathApi.hasPrevious(voidPath)
+        ? PathApi.previous(voidPath)
+        : null;
+      const nextPath = PathApi.next(voidPath);
+      const hasAdjacentTexts =
+        !draggedBlock &&
+        prevPath !== null &&
+        Boolean(editor.read.nodes.get(prevPath)) &&
+        Boolean(editor.read.nodes.get(nextPath));
+
+      draggedRange = hasAdjacentTexts
+        ? {
+            anchor: editorPoint(editor, prevPath, {
               edge: 'end',
             }),
-            focus: editorPoint(editor, PathApi.next(voidPath), {
+            focus: editorPoint(editor, nextPath, {
               edge: 'start',
             }),
-          };
+          }
+        : range;
     }
 
     state.draggedBlock = draggedBlock;

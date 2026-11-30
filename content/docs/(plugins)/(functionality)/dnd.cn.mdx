@@ -2,6 +2,8 @@
 title: 拖拽功能
 description: 拖拽区块，在同一文档内移动，或复制到另一个编辑器。
 docs:
+  - route: https://pro.platejs.org/docs/examples/dnd
+    title: Plus
   - route: /docs/components/dnd
     title: 可拖拽区块组件
 ---
@@ -86,7 +88,7 @@ function DragHandle({ children, editor, element }: RenderNodeWrapperProps) {
     <div className="relative [&>[data-editor-dragging]]:opacity-50">
       <button
         aria-label="Drag block"
-        className="absolute -left-6 cursor-grab"
+        className="absolute -start-6 cursor-grab"
         contentEditable={false}
         draggable
         type="button"
@@ -108,16 +110,25 @@ function DropIndicator() {
 
   if (!indicator) return null;
 
-  const { line } = indicator;
+  const { axis, line } = indicator;
 
   return (
     <div
       aria-hidden
-      className="pointer-events-none fixed top-0 left-0 h-0.5 bg-blue-500"
-      style={{
-        transform: `translate(${line.x}px, ${line.y - 1}px)`,
-        width: line.width,
-      }}
+      className="pointer-events-none fixed top-0 left-0 bg-blue-500"
+      style={
+        axis === 'y'
+          ? {
+              height: 2,
+              transform: `translate(${line.x}px, ${line.y - 1}px)`,
+              width: line.width,
+            }
+          : {
+              height: line.height,
+              transform: `translate(${line.x - 1}px, ${line.y}px)`,
+              width: 2,
+            }
+      }
     />
   );
 }
@@ -157,7 +168,14 @@ onDragStart={(event) => {
 
   image.style.cssText = `position:fixed;pointer-events:none;left:${rect?.left ?? 0}px;top:${rect?.top ?? 0}px;width:${rect?.width ?? 0}px;`;
   image.className = 'flow-root opacity-50';
-  image.append(...drag.previews);
+  image.append(...drag.previews.slice(0, 3));
+
+  if (drag.previews.length > 3) {
+    const more = document.createElement('div');
+    more.textContent = `+${drag.previews.length - 3} more`;
+    image.append(more);
+  }
+
   document.body.append(image);
   event.dataTransfer.setDragImage(image, drag.origin.x, drag.origin.y);
   // The browser snapshots the image during dragstart.

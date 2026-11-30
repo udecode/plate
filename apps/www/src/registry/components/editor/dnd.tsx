@@ -419,30 +419,15 @@ function Draggable(props: RenderNodeWrapperProps) {
     const locked = lock.installed && lock.read.containsLocked(keys);
     const admits = (to: 'next' | 'previous') =>
       !locked && editor.read.transfer.check({ nodes: keys, to }).admitted;
-
-    const parentLocked =
-      lock.installed &&
-      keys.some((key) => {
-        const path = editor.read.nodes.path(key);
-
-        if (!path) return false;
-
-        if (path.length > 1) {
-          const parent = editor.read.nodes.parent(key)?.[0];
-          const parentKey =
-            parent && ElementApi.isElement(parent) ? editor.key(parent) : null;
-
-          return parentKey
-            ? lock.read.isLocked(parentKey)
-            : lock.read.isLocked(path.slice(0, -1));
-        }
-
-        return lock.read.isLocked([]);
-      });
+    const at = blockSelection();
 
     setMenu({
       beside: locked ? [] : besideOf(keys),
-      canDuplicate: !parentLocked,
+      canDuplicate:
+        Boolean(at) &&
+        editor.can((tx) => {
+          if (at) tx.blocks.duplicate({ at });
+        }),
       canMoveDown: admits('next'),
       canMoveUp: admits('previous'),
       lockState:
@@ -735,7 +720,7 @@ function DropIndicator() {
         className={cn(
           'absolute size-2 rounded-full border-2 border-editor-primary bg-background',
           axis === 'y'
-            ? '-left-1 -translate-y-1/2 top-1/2'
+            ? '-start-1 -translate-y-1/2 top-1/2'
             : '-top-1 -translate-x-1/2 left-1/2'
         )}
         data-drop-indicator-terminal
