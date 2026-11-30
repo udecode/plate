@@ -337,88 +337,92 @@ const tableBlockArb = fc
     fc.integer({ max: 3, min: 1 }),
     fc.boolean(),
     fc.boolean(),
+    fc.boolean(),
     fc.option(fc.constantFrom(16, 36), { nil: undefined })
   )
-  .chain(([rowCount, colCount, mergeTop, includeWidths, marginLeft]) =>
-    fc
-      .tuple(
-        fc.array(textWordArb, {
-          maxLength: rowCount * colCount,
-          minLength: rowCount * colCount,
-        }),
-        fc.array(fc.option(fc.constantFrom(28, 42), { nil: undefined }), {
-          maxLength: rowCount,
-          minLength: rowCount,
-        }),
-        fc.array(
-          fc.tuple(
-            fc.option(fc.constantFrom(...BG_COLORS), { nil: undefined }),
-            fc.option(cellBordersArb, { nil: undefined })
-          ),
-          {
+  .chain(
+    ([rowCount, colCount, mergeTop, includeWidths, hasHeaderRow, marginLeft]) =>
+      fc
+        .tuple(
+          fc.array(textWordArb, {
             maxLength: rowCount * colCount,
             minLength: rowCount * colCount,
-          }
-        ),
-        includeWidths
-          ? fc.oneof(
-              fc.array(fc.constantFrom(10, 20, 120, 240, 620, 1000), {
-                maxLength: colCount,
-                minLength: colCount,
-              }),
-              fc.array(fc.integer({ max: 300, min: 60 }), {
-                maxLength: colCount,
-                minLength: colCount,
-              })
-            )
-          : fc.constant(undefined)
-      )
-      .map(([texts, rowHeights, cellStyles, columnWidths]) => {
-        let cursor = 0;
-        const nextCell = () => {
-          const text = texts[cursor];
-          const [backgroundColor, borders] = cellStyles[cursor];
+          }),
+          fc.array(fc.option(fc.constantFrom(28, 42), { nil: undefined }), {
+            maxLength: rowCount,
+            minLength: rowCount,
+          }),
+          fc.array(
+            fc.tuple(
+              fc.option(fc.constantFrom(...BG_COLORS), { nil: undefined }),
+              fc.option(cellBordersArb, { nil: undefined })
+            ),
+            {
+              maxLength: rowCount * colCount,
+              minLength: rowCount * colCount,
+            }
+          ),
+          includeWidths
+            ? fc.oneof(
+                fc.array(fc.constantFrom(10, 20, 120, 240, 620, 1000), {
+                  maxLength: colCount,
+                  minLength: colCount,
+                }),
+                fc.array(fc.integer({ max: 300, min: 60 }), {
+                  maxLength: colCount,
+                  minLength: colCount,
+                })
+              )
+            : fc.constant(undefined)
+        )
+        .map(([texts, rowHeights, cellStyles, columnWidths]) => {
+          let cursor = 0;
+          const nextCell = (header: boolean) => {
+            const text = texts[cursor];
+            const [backgroundColor, borders] = cellStyles[cursor];
 
-          cursor += 1;
+            cursor += 1;
+
+            return {
+              ...(backgroundColor ? { backgroundColor } : {}),
+              ...(borders ? { borders } : {}),
+              children: [{ children: [{ text }], type: 'paragraph' }],
+              ...(header ? { header: true } : {}),
+              type: 'tableCell',
+            };
+          };
+          const rows = Array.from({ length: rowCount }, (_, r) => {
+            const cells: Array<Record<string, unknown>> = [];
+            const header = r === 0 && hasHeaderRow;
+
+            if (r === 0 && mergeTop && colCount >= 2) {
+              cells.push({
+                ...nextCell(header),
+                colSpan: 2,
+              });
+              for (let c = 2; c < colCount; c += 1) {
+                cells.push(nextCell(header));
+              }
+            } else {
+              for (let c = 0; c < colCount; c += 1) {
+                cells.push(nextCell(header));
+              }
+            }
+
+            return {
+              children: cells,
+              ...(rowHeights[r] === undefined ? {} : { height: rowHeights[r] }),
+              type: 'tableRow',
+            };
+          });
 
           return {
-            ...(backgroundColor ? { backgroundColor } : {}),
-            ...(borders ? { borders } : {}),
-            children: [{ children: [{ text }], type: 'paragraph' }],
-            type: 'tableCell',
+            children: rows,
+            ...(columnWidths ? { columnWidths } : {}),
+            ...(marginLeft === undefined ? {} : { marginLeft }),
+            type: 'table',
           };
-        };
-        const rows = Array.from({ length: rowCount }, (_, r) => {
-          const cells: Array<Record<string, unknown>> = [];
-
-          if (r === 0 && mergeTop && colCount >= 2) {
-            cells.push({
-              ...nextCell(),
-              colSpan: 2,
-            });
-            for (let c = 2; c < colCount; c += 1) {
-              cells.push(nextCell());
-            }
-          } else {
-            for (let c = 0; c < colCount; c += 1) {
-              cells.push(nextCell());
-            }
-          }
-
-          return {
-            children: cells,
-            ...(rowHeights[r] === undefined ? {} : { height: rowHeights[r] }),
-            type: 'tableRow',
-          };
-        });
-
-        return {
-          children: rows,
-          ...(columnWidths ? { columnWidths } : {}),
-          ...(marginLeft === undefined ? {} : { marginLeft }),
-          type: 'table',
-        };
-      })
+        })
   );
 
 const blockEquationArb = fc.constantFrom(...LATEX_EXPRESSIONS).map((latex) => ({
@@ -560,6 +564,17 @@ const withDomDisabled = async <T>(fn: () => Promise<T>): Promise<T> => {
   }
 };
 
+const STYLED_TABLE_EXPORT_STYLES = {
+  table: {
+    borderColor: '#cccccc',
+    cell: { align: 'left' as const },
+    header: {
+      backgroundColor: '#f5f5f5',
+      bold: true,
+    },
+  },
+} as const;
+
 const checkRoundTripAndIdempotency = async (
   runs: number,
   seed: number
@@ -567,103 +582,130 @@ const checkRoundTripAndIdempotency = async (
   let count = 0;
 
   await fc.assert(
-    fc.asyncProperty(documentValueArb, async (initialValue) => {
-      count += 1;
-      const editor = createEditor({
-        initialValue,
-        plugins: [...FULL_PLUGINS],
-      });
+    fc.asyncProperty(
+      documentValueArb,
+      fc.boolean(),
+      async (initialValue, useTableHeaderStyles) => {
+        count += 1;
+        const styles = useTableHeaderStyles
+          ? STYLED_TABLE_EXPORT_STYLES
+          : undefined;
+        const editor = createEditor({
+          initialValue,
+          plugins: [...FULL_PLUGINS],
+        });
 
-      const exported1 = await exportDocx(editor, {
-        lossPolicy: 'reject',
-        projection: 'proposed',
-      });
+        const exported1 = await exportDocx(editor, {
+          lossPolicy: 'reject',
+          projection: 'proposed',
+          ...(styles ? { styles } : {}),
+        });
 
-      if (!exported1.ok) {
-        throw new Error(
-          `exportDocx round 1 failed: ${JSON.stringify(exported1.diagnostics)}`
+        if (!exported1.ok) {
+          throw new Error(
+            `exportDocx round 1 failed: ${JSON.stringify(exported1.diagnostics)}`
+          );
+        }
+
+        // Property 6: exported package must pass passive source eligibility
+        const pkg = await readBoundedDocxPackage(
+          exported1.blob,
+          DEFAULT_DOCX_IMPORT_LIMITS
         );
-      }
+        const violations = findDocxSourceViolations(pkg);
 
-      // Property 6: exported package must pass passive source eligibility
-      const pkg = await readBoundedDocxPackage(
-        exported1.blob,
-        DEFAULT_DOCX_IMPORT_LIMITS
-      );
-      const violations = findDocxSourceViolations(pkg);
+        if (violations.length > 0) {
+          throw new Error(
+            `Source eligibility violations on exported DOCX: ${JSON.stringify(violations)}`
+          );
+        }
 
-      if (violations.length > 0) {
-        throw new Error(
-          `Source eligibility violations on exported DOCX: ${JSON.stringify(violations)}`
+        const imported1 = await importDocx(exported1.blob, {
+          lossPolicy: 'reject',
+          plugins: [...FULL_PLUGINS],
+          retainSource: true,
+        });
+
+        if (!imported1.ok) {
+          throw new Error(
+            `importDocx round 1 failed: ${JSON.stringify(imported1.diagnostics)}`
+          );
+        }
+        if (!imported1.source) {
+          throw new Error(
+            'Expected non-null DocxSource when retainSource: true'
+          );
+        }
+        if (
+          useTableHeaderStyles &&
+          imported1.diagnostics.some((d) => d.code === 'property-dropped')
+        ) {
+          throw new Error(
+            `Unexpected property-dropped diagnostic with table header styles: ${JSON.stringify(imported1.diagnostics)}`
+          );
+        }
+        if (
+          useTableHeaderStyles &&
+          JSON.stringify(imported1.document.children).includes('#f5f5f5')
+        ) {
+          throw new Error(
+            `Header style backgroundColor leaked onto imported document: ${JSON.stringify(imported1.document.children)}`
+          );
+        }
+
+        // Visible text must survive round 1
+        const expectedText = collectVisibleText(
+          editor.read((s) => s.value()).children
         );
-      }
+        const actualText1 = collectVisibleText(imported1.document.children);
 
-      const imported1 = await importDocx(exported1.blob, {
-        lossPolicy: 'reject',
-        plugins: [...FULL_PLUGINS],
-        retainSource: true,
-      });
+        if (actualText1 !== expectedText) {
+          throw new Error(
+            `Text drift on round 1:\nexpected: ${JSON.stringify(expectedText)}\nactual:   ${JSON.stringify(actualText1)}`
+          );
+        }
 
-      if (!imported1.ok) {
-        throw new Error(
-          `importDocx round 1 failed: ${JSON.stringify(imported1.diagnostics)}`
+        // Idempotency: round 2 must match round 1 structurally
+        const editor2 = createEditor({
+          initialValue: imported1.document.children,
+          plugins: [...FULL_PLUGINS],
+        });
+        const exported2 = await exportDocx(editor2, {
+          lossPolicy: 'reject',
+          projection: 'proposed',
+          ...(styles ? { styles } : {}),
+        });
+
+        if (!exported2.ok) {
+          throw new Error(
+            `exportDocx round 2 failed: ${JSON.stringify(exported2.diagnostics)}`
+          );
+        }
+        const imported2 = await importDocx(exported2.blob, {
+          lossPolicy: 'reject',
+          plugins: [...FULL_PLUGINS],
+        });
+
+        if (!imported2.ok) {
+          throw new Error(
+            `importDocx round 2 failed: ${JSON.stringify(imported2.diagnostics)}`
+          );
+        }
+
+        const norm1 = JSON.stringify(
+          stripVolatileIds(imported1.document.children)
         );
-      }
-      if (!imported1.source) {
-        throw new Error('Expected non-null DocxSource when retainSource: true');
-      }
-
-      // Visible text must survive round 1
-      const expectedText = collectVisibleText(
-        editor.read((s) => s.value()).children
-      );
-      const actualText1 = collectVisibleText(imported1.document.children);
-
-      if (actualText1 !== expectedText) {
-        throw new Error(
-          `Text drift on round 1:\nexpected: ${JSON.stringify(expectedText)}\nactual:   ${JSON.stringify(actualText1)}`
+        const norm2 = JSON.stringify(
+          stripVolatileIds(imported2.document.children)
         );
+
+        if (norm1 !== norm2) {
+          throw new Error(
+            `Round-trip not idempotent:\nround 1: ${norm1}\nround 2: ${norm2}`
+          );
+        }
       }
-
-      // Idempotency: round 2 must match round 1 structurally
-      const editor2 = createEditor({
-        initialValue: imported1.document.children,
-        plugins: [...FULL_PLUGINS],
-      });
-      const exported2 = await exportDocx(editor2, {
-        lossPolicy: 'reject',
-        projection: 'proposed',
-      });
-
-      if (!exported2.ok) {
-        throw new Error(
-          `exportDocx round 2 failed: ${JSON.stringify(exported2.diagnostics)}`
-        );
-      }
-      const imported2 = await importDocx(exported2.blob, {
-        lossPolicy: 'reject',
-        plugins: [...FULL_PLUGINS],
-      });
-
-      if (!imported2.ok) {
-        throw new Error(
-          `importDocx round 2 failed: ${JSON.stringify(imported2.diagnostics)}`
-        );
-      }
-
-      const norm1 = JSON.stringify(
-        stripVolatileIds(imported1.document.children)
-      );
-      const norm2 = JSON.stringify(
-        stripVolatileIds(imported2.document.children)
-      );
-
-      if (norm1 !== norm2) {
-        throw new Error(
-          `Round-trip not idempotent:\nround 1: ${norm1}\nround 2: ${norm2}`
-        );
-      }
-    }),
+    ),
     { numRuns: runs, seed }
   );
 

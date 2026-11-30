@@ -225,6 +225,7 @@ const HEADING_STYLE_ID_RE = /^Heading([1-6])$/i;
 const QUOTE_STYLE_NAMES = new Set(['block text', 'intense quote', 'quote']);
 const QUOTE_STYLE_IDS = new Set(['BlockText', 'IntenseQuote', 'Quote']);
 const PLATE_LOOK_RE = /^Plate Look(?: \d+)?$/i;
+const PLATE_LOOK_TABLE_RE = /^Plate Look Table(?: \d+)?$/i;
 const HTML_CODE_RE = /^HTML Code(?: \d+)?$/i;
 const HTML_KBD_RE = /^HTML Keyboard(?: \d+)?$/i;
 const HTML_CODE_KBD_RE = /^HTML Code Keyboard(?: \d+)?$/i;
@@ -264,12 +265,18 @@ const classifyStyle = (
   id: string,
   name: string | undefined,
   pPr: XmlElement | undefined,
-  nameHasValPrefixNamespace: boolean
+  nameHasValPrefixNamespace: boolean,
+  type: RawStyle['type'] = 'paragraph'
 ): WordStyleSemantic | undefined => {
   const normalizedName = name?.trim();
   const matchNameOrId = (nameRe: RegExp, idRe: RegExp) =>
     normalizedName ? nameRe.test(normalizedName) : idRe.test(id);
 
+  if (type === 'table') {
+    return matchNameOrId(PLATE_LOOK_TABLE_RE, /^PlateLookTable\d*$/i)
+      ? { kind: 'presentation-look' }
+      : undefined;
+  }
   if (matchNameOrId(PLATE_LOOK_RE, /^PlateLook\d*$/i)) {
     return { kind: 'presentation-look' };
   }
@@ -615,7 +622,7 @@ export const createWordStyleIndex = (
         nameHasValPrefixNamespace,
         ...(pPr ? { pPr } : {}),
         ...(rPr ? { rPr } : {}),
-        semantic: classifyStyle(id, name, pPr, nameHasValPrefixNamespace),
+        semantic: classifyStyle(id, name, pPr, nameHasValPrefixNamespace, type),
         styleElement: styleEl,
         type,
       });
@@ -652,7 +659,11 @@ export const createWordStyleIndex = (
 
     if (cached !== undefined) return cached;
     const chain = collectChain(resolvedId);
-    const result = chain.some((style) => setsAnyShading(style.styleElement));
+    const result = chain.some(
+      (style) =>
+        style.semantic?.kind !== 'presentation-look' &&
+        setsAnyShading(style.styleElement)
+    );
 
     tableShadingCache.set(resolvedId, result);
 

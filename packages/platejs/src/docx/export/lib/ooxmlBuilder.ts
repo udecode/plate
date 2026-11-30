@@ -1834,7 +1834,21 @@ export const buildOoxmlDocx = async (
     }
 
     const totalTableWidth = colWidthsTwips.reduce((sum, w) => sum + w, 0);
+    const styleHeaderBgHex = table.isCallout
+      ? undefined
+      : parseCssColorToHex(styles?.table?.header?.backgroundColor);
+    const tableHeaderStyleId =
+      styleHeaderBgHex !== undefined &&
+      table.rows[0]?.header === true &&
+      table.rows[0].cells.some(
+        (cell) => !parseCssColorToHex(cell.backgroundColor)
+      )
+        ? wordStyles.tableHeaderStyle(styleHeaderBgHex)
+        : undefined;
     const tblPrChildren: XmlChild[] = [
+      tableHeaderStyleId
+        ? el('w:tblStyle', { 'w:val': tableHeaderStyleId })
+        : null,
       el('w:tblW', { 'w:w': totalTableWidth, 'w:type': 'dxa' }),
       el('w:jc', { 'w:val': 'center' }),
       el('w:tblCellSpacing', { 'w:type': 'dxa', 'w:w': '0' }),
@@ -1927,6 +1941,16 @@ export const buildOoxmlDocx = async (
         el('w:bottom', { 'w:type': 'dxa', 'w:w': Math.round(cellMargin / 2) }),
         el('w:right', { 'w:type': 'dxa', 'w:w': cellMargin }),
       ]),
+      tableHeaderStyleId
+        ? el('w:tblLook', {
+            'w:firstColumn': '0',
+            'w:firstRow': '1',
+            'w:lastColumn': '0',
+            'w:lastRow': '0',
+            'w:noHBand': '1',
+            'w:noVBand': '1',
+          })
+        : null,
     ];
 
     const tblGrid = el(
@@ -2019,8 +2043,8 @@ export const buildOoxmlDocx = async (
             parseCssColorToHex(cell.backgroundColor) ??
             (table.isCallout
               ? parseCssColorToHex(styles?.callout?.backgroundColor)
-              : cell.header
-                ? parseCssColorToHex(styles?.table?.header?.backgroundColor)
+              : cell.header && !(isFirstRow && tableHeaderStyleId)
+                ? styleHeaderBgHex
                 : undefined);
 
           const borderEdges: XmlChild[] = [];

@@ -56,6 +56,7 @@ const SEMANTIC_STYLES: Readonly<
 };
 
 const LOOK_FAMILY = 'Plate Look';
+const TABLE_LOOK_FAMILY = `${LOOK_FAMILY} Table`;
 
 type HeadingSpec = Readonly<{
   afterTwips?: number;
@@ -256,6 +257,10 @@ export class WordStyles {
     after?: number;
     before?: number;
   }>;
+  private readonly tableLooks = new Map<
+    string,
+    Readonly<{ headerBackgroundColor: string; id: string; name: string }>
+  >();
 
   constructor(
     styles: DocxExportStyles | undefined,
@@ -423,6 +428,26 @@ export class WordStyles {
     return style.id;
   }
 
+  tableHeaderStyle(backgroundColor: string): string {
+    const key = backgroundColor.toUpperCase();
+    let style = this.tableLooks.get(key);
+
+    if (!style) {
+      const size = this.tableLooks.size + 1;
+      const name =
+        size === 1 ? TABLE_LOOK_FAMILY : `${TABLE_LOOK_FAMILY} ${size}`;
+
+      style = {
+        headerBackgroundColor: key,
+        id: name.replaceAll(' ', ''),
+        name,
+      };
+      this.tableLooks.set(key, style);
+    }
+
+    return style.id;
+  }
+
   buildStylesXml({
     bodyFont,
     bodyFontSizeHalfPt,
@@ -575,6 +600,25 @@ export class WordStyles {
       : [];
 
     const derivedNodes = [...this.derived.values()].map(characterStyleXml);
+    const tableLookNodes = [...this.tableLooks.values()].map(
+      ({ headerBackgroundColor, id, name }) =>
+        el(
+          'w:style',
+          { 'w:customStyle': '1', 'w:styleId': id, 'w:type': 'table' },
+          [
+            el('w:name', { 'w:val': name }),
+            el('w:tblStylePr', { 'w:type': 'firstRow' }, [
+              el('w:tcPr', undefined, [
+                el('w:shd', {
+                  'w:color': 'auto',
+                  'w:fill': headerBackgroundColor,
+                  'w:val': 'clear',
+                }),
+              ]),
+            ]),
+          ]
+        )
+    );
 
     return xmlDocument(
       el('w:styles', { 'xmlns:r': REL_NS, 'xmlns:w': WORD_NS }, [
@@ -623,6 +667,7 @@ export class WordStyles {
         quoteStyle,
         ...semanticNodes,
         ...derivedNodes,
+        ...tableLookNodes,
       ])
     );
   }
