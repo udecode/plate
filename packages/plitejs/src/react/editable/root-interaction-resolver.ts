@@ -2,6 +2,7 @@ import type { Range } from '../..';
 import { resolveDOMTargetView } from '../../dom/internal';
 import {
   CHROME_ARIA_WIDGET_SELECTOR,
+  CHROME_LINK_SELECTOR,
   closestShadowAware,
   containsShadowAware,
   FOREIGN_CONTENTEDITABLE_SELECTOR,
@@ -16,6 +17,7 @@ import { getExternalTextHostOwner } from './interaction-owner';
 const INTERACTIVE_CHROME_TARGET = [
   NATIVE_INTERACTIVE_CONTROL_SELECTOR,
   CHROME_ARIA_WIDGET_SELECTOR,
+  CHROME_LINK_SELECTOR,
   '[role="application"]',
   '[role="toolbar"]',
   FOREIGN_CONTENTEDITABLE_SELECTOR,

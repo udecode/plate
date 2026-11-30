@@ -10,6 +10,7 @@ import {
 } from '../../dom/plugin/dom-root-runtime';
 import {
   CHROME_ARIA_WIDGET_SELECTOR,
+  CHROME_LINK_SELECTOR,
   closestShadowAware,
   containsShadowAware,
   FOREIGN_CONTENTEDITABLE_SELECTOR,
@@ -89,7 +90,7 @@ export const resolveEditableClickTarget = (
   }
 };
 
-const NON_SELECTABLE_CHROME_SELECTOR = `${CHROME_ARIA_WIDGET_SELECTOR}, ${FOREIGN_CONTENTEDITABLE_SELECTOR}, [role="application"], [role="toolbar"], [data-editor-content-root-slot]`;
+const NON_SELECTABLE_CHROME_SELECTOR = `${CHROME_ARIA_WIDGET_SELECTOR}, ${CHROME_LINK_SELECTOR}, ${FOREIGN_CONTENTEDITABLE_SELECTOR}, [role="application"], [role="toolbar"], [data-editor-content-root-slot]`;
 
 export const isNonSelectableControlOrChrome = (
   target: EventTarget | null,

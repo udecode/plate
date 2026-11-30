@@ -466,13 +466,14 @@ export const NATIVE_INTERACTIVE_CONTROL_SELECTOR =
 export const FOREIGN_CONTENTEDITABLE_SELECTOR =
   '[contenteditable]:not([contenteditable="false" i]):not([contenteditable="inherit" i]):not([data-editor="true"])';
 
+export const CHROME_LINK_SELECTOR =
+  'a[href]:not([data-editor-inline="true"]), [role="link"]:not([data-editor-inline="true"])';
+
 export const CHROME_ARIA_WIDGET_SELECTOR = [
   'label',
   'summary',
-  'a[href]:not([data-editor-inline="true"])',
   '[role="checkbox"]',
   '[role="combobox"]',
-  '[role="link"]:not([data-editor-inline="true"])',
   '[role="listbox"]',
   '[role="menu"]',
   '[role="menubar"]',
