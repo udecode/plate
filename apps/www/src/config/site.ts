@@ -32,9 +32,9 @@ export const siteConfig = {
       labelCn: '组件',
     },
     {
-      href: '/docs/agents',
-      label: 'Agents',
-      labelCn: 'Agents',
+      href: '/docs/api',
+      label: 'API',
+      labelCn: 'API',
     },
     {
       href: '/create',

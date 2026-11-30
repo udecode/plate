@@ -1,8 +1,12 @@
-import { normalizeDocsHref } from '@/lib/docs-nav-metadata';
+import {
+  type DocsCategory,
+  getSidebarSectionCategory,
+  normalizeDocsHref,
+} from '@/lib/docs-nav-metadata';
 import type { SidebarNavItem } from '@/types/nav';
 
 export type DocsSidebarLane =
-  | 'agents'
+  | 'api'
   | 'components'
   | 'docs'
   | 'plite'
@@ -25,6 +29,16 @@ export type DocsSidebarView = {
   nested?: { title: string };
   rootHrefs: string[];
   sections: SidebarNavItem[];
+};
+
+const LANE_TO_CATEGORY: Record<
+  Exclude<DocsSidebarLane, 'plite'>,
+  DocsCategory
+> = {
+  api: 'api',
+  components: 'component',
+  docs: 'guide',
+  plugins: 'plugin',
 };
 
 const isUnder = (pathname: string, href: string) =>
@@ -62,71 +76,21 @@ function sectionHasHref(
   return false;
 }
 
-function unwrapSectionIntoGroups(section: SidebarNavItem): SidebarNavItem[] {
-  const items = section.items ?? [];
-  const groups: SidebarNavItem[] = [];
-  let looseItems: SidebarNavItem[] = [];
-
-  const flushLoose = () => {
-    if (!looseItems.length) return;
-    groups.push({
-      items: looseItems,
-      title: groups.length === 0 ? section.title : undefined,
-      titleCn: groups.length === 0 ? section.titleCn : undefined,
-    });
-    looseItems = [];
-  };
-
-  for (const item of items) {
-    if (item.items?.length) {
-      flushLoose();
-      groups.push(
-        item.href && !item.href.includes('#')
-          ? {
-              items: [
-                {
-                  description: item.description,
-                  href: item.href,
-                  title: 'Overview',
-                  titleCn: '概览',
-                },
-                ...item.items,
-              ],
-              title: item.title,
-              titleCn: item.titleCn,
-            }
-          : item
-      );
-    } else {
-      looseItems.push(item);
-    }
-  }
-
-  flushLoose();
-
-  return groups;
-}
-
 function detectMainLane(
   sections: SidebarNavItem[],
   pathname: string
 ): Exclude<DocsSidebarLane, 'plite'> {
-  if (isUnder(pathname, '/docs/agents')) return 'agents';
+  if (isUnder(pathname, '/docs/api')) return 'api';
   if (isUnder(pathname, '/docs/components')) return 'components';
   if (isUnder(pathname, '/docs/plugins')) return 'plugins';
 
-  const pluginsSection = sections.find(
-    (section) => section.title === 'Plugins'
-  );
-  if (pluginsSection && sectionHasHref(pluginsSection.items, pathname)) {
-    return 'plugins';
-  }
+  for (const section of sections) {
+    if (!sectionHasHref(section.items, pathname)) continue;
 
-  const componentsSection = sections.find(
-    (section) => section.title === 'Components'
-  );
-  if (componentsSection && sectionHasHref(componentsSection.items, pathname)) {
-    return 'components';
+    const category = getSidebarSectionCategory(section.title);
+    if (category === 'plugin') return 'plugins';
+    if (category === 'component') return 'components';
+    if (category === 'api') return 'api';
   }
 
   return 'docs';
@@ -136,29 +100,11 @@ function selectMainLaneSections(
   sections: SidebarNavItem[],
   lane: Exclude<DocsSidebarLane, 'plite'>
 ): SidebarNavItem[] {
-  if (lane === 'agents') {
-    const agents = sections.find((section) => section.title === 'Agents');
+  const category = LANE_TO_CATEGORY[lane];
 
-    return agents ? [agents] : [];
-  }
-
-  if (lane === 'plugins') {
-    const plugins = sections.find((section) => section.title === 'Plugins');
-
-    return plugins ? unwrapSectionIntoGroups(plugins) : [];
-  }
-
-  if (lane === 'components') {
-    const components = sections.find(
-      (section) => section.title === 'Components'
-    );
-
-    return components ? unwrapSectionIntoGroups(components) : [];
-  }
-
-  const excludedTitles = new Set(['Agents', 'Components', 'Plugins']);
-
-  return sections.filter((section) => !excludedTitles.has(section.title ?? ''));
+  return sections.filter(
+    (section) => getSidebarSectionCategory(section.title) === category
+  );
 }
 
 export function selectDocsSidebar(

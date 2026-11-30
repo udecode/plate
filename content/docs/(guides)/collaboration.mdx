@@ -1,0 +1,136 @@
+---
+title: Collaboration
+description: Combine real-time sync, comments, suggestions, authored changes, and block locks in one collaborative editor.
+docs:
+  - route: /docs/sync
+    title: Sync
+  - route: /docs/comment
+    title: Comments
+  - route: /docs/suggestion
+    title: Suggestions
+  - route: /docs/discussion
+    title: Discussion
+  - route: /docs/authored-changes
+    title: Authored Changes
+  - route: /docs/lock
+    title: Block Lock
+---
+
+Build collaborative editing by composing independent layers instead of coupling transport, comments, and review UI into one monolith. Start with the smallest layer your product needs and add the rest without changing your document format.
+
+## Choose your stack
+
+| Need | Entrypoint or kit | Guide |
+| --- | --- | --- |
+| Real-time rooms, offline outbox, remote cursors | `platejs/sync`, `platejs/sync/react`, `platejs/sync/server` | [Sync](/docs/sync) |
+| PostgreSQL or Cloudflare Durable Objects room storage | `platejs/sync/postgres`, `platejs/sync/cloudflare` | [Sync](/docs/sync) |
+| Proposed edits and review decisions in the document | `platejs/authored`, `SuggestionKit` | [Suggestions](/docs/suggestion), [Authored Changes](/docs/authored-changes) |
+| Anchored comment threads and replies | `platejs/comments`, `platejs/comments/react` | [Comments](/docs/comment) |
+| Combined per-block comment and suggestion cards | `DiscussionKit`, `UserDirectoryProvider` | [Discussion](/docs/discussion) |
+| Client-side edit protection on chosen blocks | `LockPlugin`, `LockKit` | [Block Lock](/docs/lock) |
+
+## How the layers compose
+
+Every layer owns a distinct slice of state and writes canonical document changes:
+
+- **Sync sequences document and review mutations.** `platejs/sync/server` runs an authoritative room using the same plugins and named schema as clients, validates each submitted batch, and enforces per-connection `'read' | 'suggest' | 'edit'` grants. Primary blocks, named roots, authored review marks, and ink marks sync atomically in one commit.
+- **Authored changes own proposals.** `AuthoredPlugin` stores pending insertions, deletions, formatting, and structural changes inside the document with stable change IDs. `SuggestionKit` adds suggesting-mode UX and review highlights on top of the same record format.
+- **Comments stay in your database.** `CommentsPlugin` keeps quote-verified anchors (`api.anchors()`) alongside each document revision while your app stores thread rows and authorizes writes through `initialState.mutate`. A comment thread can target either a text range or an authored change (`{ type: 'change', id }`).
+- **Discussion joins review UI.** Copied `DiscussionKit` renders block indicators and Floating Discussion cards for both comments and authored changes, reading author names and avatars from `UserDirectoryProvider`.
+- **Presence stays ephemeral.** `platejs/sync/react` tracks remote selections and bounded presence metadata (`setPresenceMeta`) without writing to document history, paired with the copied `remote-cursor-overlay` component.
+
+## Quick composition
+
+Install `platejs` and copy the collaborative UI items you need:
+
+```bash
+npm install platejs
+npx shadcn@latest add @plate/discussion @plate/suggestion @plate/remote-cursor-overlay @plate/sync-review
+```
+
+Pass a stable authenticated `userId` and named `schema` to `useCreateEditor` whenever more than one person edits a document:
+
+```tsx title="collaborative-editor.tsx"
+import { EditorRoot, useCreateEditor } from 'platejs/react';
+import { webSocketTransport } from 'platejs/sync';
+import { useSyncStatus } from 'platejs/sync/react';
+
+import { BasicBlocksKit } from '@/components/editor/basic-blocks';
+import { DiscussionKit } from '@/components/editor/discussion';
+import { Editor, EditorContainer } from '@/components/editor/editor';
+import { CollaborationPlugin } from '@/components/editor/remote-cursor-overlay';
+import { SuggestionKit } from '@/components/editor/suggestion';
+import { SyncReview } from '@/components/editor/sync-review';
+import { UserDirectoryProvider } from '@/components/editor/user-directory';
+
+export function CollaborativeEditor({
+  fetchSyncToken,
+  roomId,
+  user,
+  users,
+}: {
+  fetchSyncToken: (room: string) => Promise<string>;
+  roomId: string;
+  user: { id: string; name: string };
+  users: Record<string, { avatarUrl?: string; id: string; name: string }>;
+}) {
+  const editor = useCreateEditor(
+    {
+      id: `doc-${roomId}`,
+      plugins: [
+        ...BasicBlocksKit,
+        ...SuggestionKit,
+        ...DiscussionKit,
+        CollaborationPlugin.create({
+          room: roomId,
+          transport: webSocketTransport({
+            token: () => fetchSyncToken(roomId),
+            url: `wss://sync.example.com/rooms/${roomId}`,
+          }),
+        }),
+      ],
+      schema: { id: 'workspace-doc', version: 1 },
+      userId: user.id,
+    },
+    [roomId, user.id]
+  );
+
+  const status = useSyncStatus(editor);
+  const readOnly =
+    status.connection === 'opening' ||
+    status.connection === 'stopped' ||
+    status.access === 'read';
+
+  return (
+    <UserDirectoryProvider initialUsers={users}>
+      <EditorRoot editor={editor}>
+        <SyncReview editor={editor} />
+        <EditorContainer>
+          <Editor
+            aria-busy={status.connection === 'opening'}
+            readOnly={readOnly}
+          />
+        </EditorContainer>
+      </EditorRoot>
+    </UserDirectoryProvider>
+  );
+}
+```
+
+Wire the matching authoritative server with `createSyncServer` from `platejs/sync/server` using `postgresStorage` (`platejs/sync/postgres`) or `syncRoom` (`platejs/sync/cloudflare`). See [Sync](/docs/sync) for the complete server setup and offline conflict handling.
+
+## Authorization and safety boundaries
+
+Do not rely on UI mode or client-side plugins for access control:
+
+- **Enforce write rights on the sync server.** Return a `SyncGrant` with `'read'`, `'suggest'`, or `'edit'` from `authorize` in `createSyncServer`, and use `onAdmit` for custom policy checks and `projectRead` to redact restricted content before it leaves the server.
+- **Keep `'suggest'` grants propose-only.** A peer or agent granted `'suggest'` can propose authored changes and cannot commit direct edits.
+- **Treat block locks as editing ergonomics.** [Block Lock](/docs/lock) prevents accidental edits, drags, and AI rewrites on locked clauses in the client, but does not enforce server-side per-user authorization.
+- **Authorize comment mutations in your API.** `CommentsPlugin` delegates durable creates, replies, edits, and resolutions to your `mutate` handler so your backend checks permissions before persisting rows.
+
+## Next steps
+
+- Set up real-time rooms, storage adapters, and offline recovery in [Sync](/docs/sync).
+- Configure proposing, accepting, and rejecting edits in [Suggestions](/docs/suggestion) and [Authored Changes](/docs/authored-changes).
+- Attach threaded conversations to text ranges or proposals in [Comments](/docs/comment) and [Discussion](/docs/discussion).
+- Protect template regions against accidental edits in [Block Lock](/docs/lock).

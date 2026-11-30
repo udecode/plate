@@ -1,0 +1,88 @@
+---
+title: AI & Editor Agents
+description: Build inline Ask AI, sidebar agent chat, headless server agents, and WebMCP editor tools.
+docs:
+  - route: /docs/ai
+    title: AI
+  - route: /docs/copilot
+    title: Copilot
+  - route: /docs/prompt-editor
+    title: Prompt Editor
+  - route: /docs/ink
+    title: Ink
+  - route: /docs/agents
+    title: For Coding Agents
+---
+
+Plate ships AI capabilities for end users inside your editor as a layered stack: inline generation and editing, multi-turn sidebar agents, headless document tools for server workers, browser WebMCP registration, pen-markup review, and ghost-text completions.
+
+> Looking for skills, MCP setup, and `/llms.txt` to help coding agents build your app with Plate? See [For Coding Agents](/docs/agents).
+
+## Choose the right surface
+
+| Workflow | Entrypoint or kit | Page |
+| --- | --- | --- |
+| Inline Ask AI menu, draft preview, and suggestion diffs | `AIKit`, `AIPlugin`, `AIMenu`, `AILoadingBar` | [AI](/docs/ai) |
+| Multi-turn sidebar chat with `@` block mentions and tool markers | `AgentChat`, `PromptEditor` | [AI](/docs/ai), [Prompt Editor](/docs/prompt-editor) |
+| Headless document tools and server-side sync agents | `getEditorTools`, `createEditorAgent`, `createSyncServerAgent` (`platejs/ai`) | [AI](/docs/ai) |
+| Expose editor tools to browser agents and in-app MCP clients | `registerEditorTools`, `useWebMCP` (`platejs/ai`) | [AI](/docs/ai) |
+| Pen markup over text and media with 1-tap Send to `AgentChat` | `InkKit`, `useEditorAgent({ ink: true })` | [Ink](/docs/ink) |
+| Streaming inline ghost-text completions | `CopilotKit`, `CopilotPlugin`, `GhostText` | [Copilot](/docs/copilot) |
+
+## How editor AI works
+
+All Plate AI surfaces share the same document model, visibility filters, and review primitives:
+
+- **One tool catalog across UI, browser, and server.** `platejs/ai` exports zero-React, zero-AI-SDK document tools (`getEditorTools`) so your sidebar `AgentChat`, WebMCP browser clients (`registerEditorTools`), and headless sync workers (`createSyncServerAgent`) execute the same structured operations against the editor schema.
+- **Reviewable proposals instead of silent overwrites.** Selection edits, multi-cell table edits, and Ink-to-Agent replies land as authored proposals (`AuthoredPlugin`) or anchored comments (`CommentsPlugin`) so users accept or reject changes with full undo support.
+- **Consistent safety boundaries.** Recursive visibility filtering (`filter`), `<Locked ref="lN" />` placeholders for [locked blocks](/docs/lock), and default-deny remote media guards (`allowRemoteMediaUrl`, `InertRemoteMediaPlugin`) prevent hidden content leaks and unsafe writes.
+
+## Quick setup
+
+Install `platejs` and add the copied AI kits you need:
+
+```bash
+npm install platejs
+npx shadcn@latest add @plate/ai @plate/agent-chat
+```
+
+Mount `AIKit` in your editor and render `AgentChat` inside the same `EditorRoot`:
+
+```tsx title="ai-editor.tsx"
+import { EditorContent, EditorRoot, useCreateEditor } from 'platejs/react';
+
+import { AgentChat } from '@/components/editor/agent-chat';
+import { AIKit } from '@/components/editor/ai';
+import { BasicBlocksKit } from '@/components/editor/basic-blocks';
+
+export function AIEditor() {
+  const editor = useCreateEditor({
+    initialValue: [{ children: [{ text: '' }], type: 'paragraph' }],
+    plugins: [...BasicBlocksKit, ...AIKit],
+  });
+
+  return (
+    <EditorRoot editor={editor}>
+      <div className="flex h-full min-w-0">
+        <EditorContent />
+        <AgentChat />
+      </div>
+    </EditorRoot>
+  );
+}
+```
+
+Add the backing `/api/ai/command` route and model credentials from [AI](/docs/ai).
+
+## Pair AI with collaboration and pen markup
+
+- **Run agents inside real-time sync rooms.** Use `createSyncServerAgent` from `platejs/ai` alongside [Sync](/docs/sync) with a `'suggest'` grant so server agents propose reviewable edits under their own author identity without direct-edit privileges.
+- **Send handwritten markup straight to the agent.** Pair [Ink](/docs/ink) with `AgentChat` and `useEditorAgent({ ink: true })` to capture visible passages plus Canvas 2D snapshots and receive inline suggestions or anchored comments without locking typing.
+- **Build custom `@`-mention prompt inputs.** Use [Prompt Editor](/docs/prompt-editor) to serialize `@` context chips into `<mention>` tags for any chat form or command bar.
+
+## Next steps
+
+- Configure inline Ask AI, `AgentChat`, headless tools, and WebMCP in [AI](/docs/ai).
+- Add ghost-text autocomplete in [Copilot](/docs/copilot).
+- Add pen markup and 1-tap Send to the document agent in [Ink](/docs/ink).
+- Combine AI suggestions with real-time rooms and permissions in [Collaboration](/docs/collaboration).

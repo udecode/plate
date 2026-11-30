@@ -4,87 +4,101 @@
     "---Get Started---",
     "[Introduction](/docs)",
     "[Installation](/docs/installation)",
-    "[Releases](/docs/releases)",
-    "---Agents---",
-    "[Overview](/docs/agents)",
-    "[Skills](/docs/agents/skills)",
-    "[MCP Server](/docs/agents/mcp)",
-    "---Installation---",
     "[Plate UI](/docs/installation/plate-ui)",
     "[Next.js](/docs/installation/next)",
     "[React](/docs/installation/react)",
     "[Manual](/docs/installation/manual)",
     "[RSC](/docs/installation/rsc)",
     "[Node.js](/docs/installation/node)",
+    "[Releases](/docs/releases)",
+    "---For Coding Agents---",
+    "[Overview](/docs/agents)",
+    "[Skills](/docs/agents/skills)",
+    "[MCP Server](/docs/agents/mcp)",
     "---Guides---",
-    "[Feature Kits](/docs/feature-kits)",
+    "[Collaboration](/docs/collaboration)",
+    "[AI & Editor Agents](/docs/ai-agents)",
+    "[Import & Export](/docs/serializing)",
+    "[Clipboard and Paste](/docs/clipboard)",
     "[Upload Files](/docs/upload)",
+    "[Feature Kits](/docs/feature-kits)",
+    "[Authored Changes](/docs/authored-changes)",
+    "[Static Rendering](/docs/static)",
+    "[Performance](/docs/performance)",
+    "[Form](/docs/form)",
+    "[Right-to-left](/docs/rtl)",
+    "---Building Plugins---",
     "[Plugin](/docs/plugin)",
     "[Plugin Methods](/docs/plugin-methods)",
     "[Plugin Shortcuts](/docs/plugin-shortcuts)",
     "[Plugin Context](/docs/plugin-context)",
     "[Plugin Components](/docs/plugin-components)",
     "[Plugin Rules](/docs/plugin-rules)",
-    "[Editing Behavior](/docs/editing-behavior)",
-    "[Authored Changes](/docs/authored-changes)",
     "[Plugin Input Rules](/docs/plugin-input-rules)",
+    "[Editing Behavior](/docs/editing-behavior)",
+    "---Core Concepts---",
     "[Editor](/docs/editor)",
-    "[Selection](/docs/selection)",
-    "[Document Model](/docs/document-model)",
     "[Editor Methods](/docs/editor-methods)",
     "[Controlled Value](/docs/controlled)",
-    "[Performance](/docs/performance)",
-    "[Static Rendering](/docs/static)",
-    "[Form](/docs/form)",
-    "[Right-to-left](/docs/rtl)",
-    "[TypeScript](/docs/typescript)",
-    "[Debugging](/docs/debugging)",
-    "[Unit Testing](/docs/unit-testing)",
-    "[Browser](/docs/browser)",
-    "[Troubleshooting](/docs/troubleshooting)",
-    "---Core Concepts---",
+    "[Document Model](/docs/document-model)",
+    "[Selection](/docs/selection)",
     "[Locations](/docs/locations)",
     "[Transactions](/docs/transactions)",
-    "[Serializing](/docs/serializing)",
     "[Roots](/docs/roots)",
     "[Document Meta](/docs/document-meta)",
-    "[Clipboard and Paste](/docs/clipboard)",
-    "[Decorations and annotations](/docs/decorations)",
     "[Schema](/docs/schema)",
     "[History](/docs/history)",
-    "[Pagination](/docs/pagination)",
+    "[Decorations and annotations](/docs/decorations)",
     "[Annotations](/docs/annotations)",
     "[DOM Coverage](/docs/dom-coverage)",
     "[External Text Views](/docs/external-text)",
     "[Virtualized Rendering](/docs/virtualized-rendering)",
+    "---Testing & Debugging---",
+    "[TypeScript](/docs/typescript)",
+    "[Unit Testing](/docs/unit-testing)",
+    "[Browser](/docs/browser)",
+    "[Debugging](/docs/debugging)",
+    "[Troubleshooting](/docs/troubleshooting)",
     "---Plugins---",
     "[Overview](/docs/plugins)",
-    "[Stream](/docs/ai)",
+    "---AI---",
+    "[AI](/docs/ai)",
     "[Copilot](/docs/copilot)",
     "[Prompt Editor](/docs/prompt-editor)",
+    "---Collaboration & Review---",
+    "[Sync](/docs/sync)",
     "[Comments](/docs/comment)",
     "[Discussion](/docs/discussion)",
     "[Suggestions](/docs/suggestion)",
+    "[Block Lock](/docs/lock)",
+    "---Visual & Canvas---",
+    "[Board](/docs/board)",
+    "[Ink](/docs/ink)",
+    "[Pagination](/docs/pagination)",
+    "---Blocks---",
     "[Basic Blocks](/docs/basic-blocks)",
     "[Blockquote](/docs/blockquote)",
     "[Heading](/docs/heading)",
     "[Horizontal Rule](/docs/horizontal-rule)",
-    "[Board](/docs/board)",
-    "[Ink](/docs/ink)",
     "[Callout](/docs/callout)",
     "[Code Block](/docs/code-block)",
     "[Column](/docs/column)",
-    "[Date](/docs/date)",
-    "[Equation](/docs/equation)",
-    "[Field](/docs/field)",
-    "[Link](/docs/link)",
-    "[Media](/docs/media)",
-    "[Mention](/docs/mention)",
+    "[Details](/docs/details)",
     "[Table](/docs/table)",
     "[Table of Contents](/docs/toc)",
     "[Footnote](/docs/footnote)",
-    "[Details](/docs/details)",
-    "[Marks](/docs/basic-marks)",
+    "[Media](/docs/media)",
+    "---Inline---",
+    "[Link](/docs/link)",
+    "[Mention](/docs/mention)",
+    "[Date](/docs/date)",
+    "[Equation](/docs/equation)",
+    "[Emoji](/docs/emoji)",
+    "[Field](/docs/field)",
+    "[Combobox](/docs/combobox)",
+    "[Slash Command](/docs/slash-command)",
+    "---Marks & Styles---",
+    "[Basic Marks](/docs/basic-marks)",
     "[Bold](/docs/bold)",
     "[Italic](/docs/italic)",
     "[Underline](/docs/underline)",
@@ -97,30 +111,29 @@
     "[Font](/docs/font)",
     "[Line Height](/docs/line-height)",
     "[Text Align](/docs/text-align)",
-    "[Clear Formatting](/docs/clear-formatting)",
-    "[Format Painter](/docs/format-painter)",
     "[Indent](/docs/indent)",
     "[List](/docs/list)",
-    "[Exit Break](/docs/exit-break)",
-    "[Single Block](/docs/single-block)",
-    "[Trailing Block](/docs/trailing-block)",
+    "[Clear Formatting](/docs/clear-formatting)",
+    "[Format Painter](/docs/format-painter)",
+    "---Editor Behavior---",
     "[Autoformat](/docs/autoformat)",
     "[Block Menu](/docs/block-menu)",
     "[Block Placeholder](/docs/block-placeholder)",
-    "[Combobox](/docs/combobox)",
-    "[Emoji](/docs/emoji)",
-    "[Slash Command](/docs/slash-command)",
     "[Drag & Drop](/docs/dnd)",
-    "[Block Lock](/docs/lock)",
-    "[Navigation Feedback](/docs/navigation-feedback)",
+    "[Exit Break](/docs/exit-break)",
+    "[Single Block](/docs/single-block)",
+    "[Trailing Block](/docs/trailing-block)",
     "[Linting](/docs/lint)",
+    "[Multi Select](/docs/multi-select)",
+    "[Navigation Feedback](/docs/navigation-feedback)",
     "[Tabbable](/docs/tabbable)",
     "[Toolbar](/docs/toolbar)",
-    "[Sync](/docs/sync)",
-    "[Multi Select](/docs/multi-select)",
+    "---Serializing---",
+    "[Markdown](/docs/markdown)",
+    "[HTML](/docs/html)",
     "[DOCX](/docs/docx)",
     "---Components---",
-    "[Components](/docs/components)",
+    "[Overview](/docs/components)",
     "[AI](/docs/components/ai)",
     "[AI Menu](/docs/components/ai-menu)",
     "[Toolbar Buttons](/docs/components/toolbar-buttons)",
@@ -140,7 +153,7 @@
     "[Resize Handle](/docs/components/resize-handle)",
     "[Remote Cursor Overlay](/docs/components/remote-cursor-overlay)",
     "[Toolbar](/docs/components/toolbar)",
-    "[Node Components](/docs/components#node-components)",
+    "---Node Components---",
     "[List](/docs/components/block-list)",
     "[Blockquote Element](/docs/components/blockquote)",
     "[Board Element](/docs/components/board)",
@@ -173,14 +186,20 @@
     "[Table Element](/docs/components/table)",
     "[TOC Element](/docs/components/toc)",
     "[Details Element](/docs/components/details)",
-    "---Examples---",
-    "[Overview](/docs/examples)",
-    "[HTML Export](/docs/examples/html-export)",
-    "[Server-Side](/docs/examples/server-side)",
-    "[Markdown Streaming](/docs/examples/markdown-streaming)",
     "---API---",
     "[Overview](/docs/api)",
     "[Plate](/docs/api/plate)",
+    "[Plate Core](/docs/api/core)",
+    "[Plate Components](/docs/api/core/plate-components)",
+    "[Plate Editor](/docs/api/core/plate-editor)",
+    "[Plate Plugin](/docs/api/core/plate-plugin)",
+    "[Editor Context](/docs/api/core/plate-store)",
+    "[Plate Controller](/docs/api/core/plate-controller)",
+    "[Plate Utils](/docs/api/utils)",
+    "[Resizable](/docs/api/resizable)",
+    "[DOM API](/docs/api/dom)",
+    "[React Hooks](/docs/api/react-hooks)",
+    "---Document API---",
     "[Editor API](/docs/api/editor-api)",
     "[Editor Transforms](/docs/api/editor-transforms)",
     "[Node](/docs/api/node)",
@@ -191,1354 +210,12 @@
     "[Range](/docs/api/range)",
     "[Location](/docs/api/location)",
     "[Location Ref](/docs/api/anchor)",
-    "[Document Change](/docs/api/document-change)",
-    "[Plate Core](/docs/api/core)",
-    "[Plate Components](/docs/api/core/plate-components)",
-    "[Plate Editor](/docs/api/core/plate-editor)",
-    "[Plate Plugin](/docs/api/core/plate-plugin)",
-    "[Editor Context](/docs/api/core/plate-store)",
-    "[Plate Controller](/docs/api/core/plate-controller)",
-    "[Plate Utils](/docs/api/utils)",
-    "[Resizable](/docs/api/resizable)",
     "[Selection](/docs/api/selection)",
-    "[DOM API](/docs/api/dom)",
-    "[React Hooks](/docs/api/react-hooks)",
+    "[Document Change](/docs/api/document-change)",
+    "---Engine---",
     "plite"
   ],
   "_plate": {
-    "categoryGroups": {
-      "api": [
-        {
-          "items": [
-            {
-              "description": "Plate API.",
-              "href": "/docs/api/plate",
-              "title": "Plate"
-            },
-            {
-              "href": "/docs/api/editor-api",
-              "title": "Editor API",
-              "titleCn": "编辑器 API"
-            },
-            {
-              "href": "/docs/api/editor-transforms",
-              "title": "Editor Transforms",
-              "titleCn": "编辑器事务"
-            },
-            {
-              "href": "/docs/api/node",
-              "title": "Node",
-              "titleCn": "节点"
-            },
-            {
-              "href": "/docs/api/element",
-              "title": "Element",
-              "titleCn": "元素"
-            },
-            {
-              "href": "/docs/api/text",
-              "title": "Text",
-              "titleCn": "文本"
-            },
-            {
-              "href": "/docs/api/path",
-              "title": "Path",
-              "titleCn": "路径"
-            },
-            {
-              "href": "/docs/api/point",
-              "title": "Point",
-              "titleCn": "点"
-            },
-            {
-              "href": "/docs/api/range",
-              "title": "Range",
-              "titleCn": "范围"
-            },
-            {
-              "href": "/docs/api/location",
-              "title": "Location",
-              "titleCn": "位置"
-            },
-            {
-              "href": "/docs/api/anchor",
-              "title": "Anchor",
-              "titleCn": "锚点"
-            },
-            {
-              "href": "/docs/api/selection",
-              "title": "Selection",
-              "titleCn": "选择"
-            },
-            {
-              "href": "/docs/api/document-change",
-              "title": "Document Change",
-              "titleCn": "文档变更"
-            },
-            {
-              "href": "/docs/api/dom",
-              "title": "DOM API",
-              "titleCn": "DOM API"
-            },
-            {
-              "href": "/docs/api/react-hooks",
-              "title": "React Hooks",
-              "titleCn": "React Hooks"
-            },
-            {
-              "description": "Core utilities for Plate.",
-              "href": "/docs/api/core",
-              "items": [
-                {
-                  "href": "/docs/api/core/plate-components",
-                  "title": "Plate Components",
-                  "titleCn": "Plate 组件"
-                },
-                {
-                  "href": "/docs/api/core/plate-editor",
-                  "title": "Plate Editor",
-                  "titleCn": "Plate 编辑器"
-                },
-                {
-                  "href": "/docs/api/core/plate-plugin",
-                  "title": "Plate Plugin",
-                  "titleCn": "Plate 插件"
-                },
-                {
-                  "href": "/docs/api/core/plate-store",
-                  "title": "Editor Context",
-                  "titleCn": "编辑器上下文"
-                },
-                {
-                  "href": "/docs/api/core/plate-controller",
-                  "title": "Plate Controller",
-                  "titleCn": "Plate 控制器"
-                }
-              ],
-              "title": "Plate Core",
-              "titleCn": "Plate 核心"
-            },
-            {
-              "description": "Additional utilities for Plate.",
-              "href": "/docs/api/utils",
-              "title": "Plate Utils",
-              "titleCn": "Plate 工具"
-            },
-            {
-              "description": "API reference for platejs/react",
-              "href": "/docs/api/resizable",
-              "title": "Resizable",
-              "titleCn": "Resizable"
-            }
-          ]
-        }
-      ],
-      "component": [
-        {
-          "items": [
-            {
-              "href": "/docs/components",
-              "title": "Overview",
-              "titleCn": "概览"
-            },
-            {
-              "href": "/docs/components/ai",
-              "title": "AI",
-              "titleCn": "AI"
-            },
-            {
-              "href": "/docs/components/ai-menu",
-              "title": "AI Menu",
-              "titleCn": "AI Menu"
-            },
-            {
-              "href": "/docs/components/block-menu",
-              "title": "Block Menu",
-              "titleCn": "Block Menu"
-            },
-            {
-              "description": "A text field for adding captions to media elements.",
-              "href": "/docs/components/caption",
-              "title": "Caption",
-              "titleCn": "Caption"
-            },
-            {
-              "href": "/docs/components/copilot",
-              "title": "Copilot",
-              "titleCn": "Copilot"
-            },
-            {
-              "description": "A block wrapper with a drag handle for moving editor blocks.",
-              "href": "/docs/components/dnd",
-              "title": "Drag and Drop",
-              "titleCn": "Drag and Drop"
-            },
-            {
-              "description": "A container for the editor content and styling.",
-              "href": "/docs/components/editor",
-              "title": "Editor",
-              "titleCn": "Editor"
-            },
-            {
-              "description": "A fixed toolbar that stays at the top of the editor.",
-              "href": "/docs/components/fixed-toolbar",
-              "title": "Fixed Toolbar",
-              "titleCn": "Fixed Toolbar"
-            },
-            {
-              "description": "A contextual toolbar that appears over selected text.",
-              "href": "/docs/components/floating-toolbar",
-              "title": "Floating Toolbar",
-              "titleCn": "Floating Toolbar"
-            },
-            {
-              "href": "/docs/components/inline-combobox",
-              "title": "Inline Combobox",
-              "titleCn": "Inline Combobox"
-            },
-            {
-              "description": "Show toast notifications for media uploads.",
-              "href": "/docs/components/media",
-              "title": "Media",
-              "titleCn": "Media"
-            },
-            {
-              "href": "/docs/components/media-toolbar",
-              "title": "Media Toolbar",
-              "titleCn": "Media Toolbar"
-            },
-            {
-              "description": "A chat message field that holds @ chips.",
-              "href": "/docs/components/prompt-editor",
-              "title": "Prompt Editor",
-              "titleCn": "Prompt Editor"
-            },
-            {
-              "description": "A cursor overlay to display multiplayer cursors for collaborative sync.",
-              "href": "/docs/components/remote-cursor-overlay",
-              "title": "Remote Cursor Overlay",
-              "titleCn": "Remote Cursor Overlay"
-            },
-            {
-              "href": "/docs/components/resize-handle",
-              "title": "Resize Handle",
-              "titleCn": "Resize Handle"
-            },
-            {
-              "href": "/docs/components/select-editor",
-              "title": "Select Editor",
-              "titleCn": "Select Editor"
-            },
-            {
-              "href": "/docs/components/toolbar",
-              "title": "Toolbar",
-              "titleCn": "Toolbar"
-            },
-            {
-              "href": "/docs/components/toolbar-buttons",
-              "title": "Toolbar Buttons",
-              "titleCn": "工具栏按钮"
-            }
-          ],
-          "title": "Components",
-          "titleCn": "组件"
-        },
-        {
-          "href": "/docs/components#node-components",
-          "items": [
-            {
-              "href": "/docs/components/blockquote",
-              "title": "Blockquote",
-              "titleCn": "Blockquote"
-            },
-            {
-              "description": "A whiteboard block whose notes, shapes, arrows, frames and pen lines are document blocks.",
-              "href": "/docs/components/board",
-              "title": "Board",
-              "titleCn": "白板"
-            },
-            {
-              "href": "/docs/components/callout",
-              "title": "Callout",
-              "titleCn": "Callout"
-            },
-            {
-              "href": "/docs/components/code",
-              "title": "Code",
-              "titleCn": "Code"
-            },
-            {
-              "href": "/docs/components/code-block",
-              "title": "Code Block",
-              "titleCn": "Code Block"
-            },
-            {
-              "href": "/docs/components/column",
-              "title": "Column",
-              "titleCn": "Column"
-            },
-            {
-              "description": "Application-owned comment threads attached to durable editor ranges.",
-              "href": "/docs/components/comment",
-              "title": "Comments UI",
-              "titleCn": "Comments UI"
-            },
-            {
-              "href": "/docs/components/date",
-              "title": "Date",
-              "titleCn": "Date"
-            },
-            {
-              "href": "/docs/components/details",
-              "title": "Details",
-              "titleCn": "详细信息"
-            },
-            {
-              "description": "An input component for emoji search and insertion.",
-              "href": "/docs/components/emoji",
-              "title": "Emoji",
-              "titleCn": "Emoji"
-            },
-            {
-              "description": "Search editable text with transient highlights and keyboard navigation.",
-              "href": "/docs/components/find",
-              "title": "Find",
-              "titleCn": "查找"
-            },
-            {
-              "description": "Inline footnote references, definitions, and input UI.",
-              "href": "/docs/components/footnote",
-              "title": "Footnote",
-              "titleCn": "Footnote"
-            },
-            {
-              "href": "/docs/components/heading",
-              "title": "Heading",
-              "titleCn": "Heading"
-            },
-            {
-              "href": "/docs/components/highlight",
-              "title": "Highlight",
-              "titleCn": "Highlight"
-            },
-            {
-              "href": "/docs/components/horizontal-rule",
-              "title": "Horizontal Rule",
-              "titleCn": "Horizontal Rule"
-            },
-            {
-              "description": "Pen markup on document text and media with blended highlighters and 1-tap Send to the document agent.",
-              "href": "/docs/components/ink",
-              "title": "Ink",
-              "titleCn": "墨迹"
-            },
-            {
-              "href": "/docs/components/kbd",
-              "title": "Keyboard Input",
-              "titleCn": "Keyboard Input"
-            },
-            {
-              "href": "/docs/components/link",
-              "title": "Link Element",
-              "titleCn": "Link Element"
-            },
-            {
-              "description": "Lint kit with example rules, severity underlines and a caret popover with fixes.",
-              "href": "/docs/components/lint",
-              "title": "Lint",
-              "titleCn": "文本检查"
-            },
-            {
-              "href": "/docs/components/block-list",
-              "title": "List",
-              "titleCn": "List"
-            },
-            {
-              "href": "/docs/components/math",
-              "title": "Math",
-              "titleCn": "Math"
-            },
-            {
-              "href": "/docs/components/media-audio",
-              "title": "Media Audio",
-              "titleCn": "Media Audio"
-            },
-            {
-              "href": "/docs/components/media-embed",
-              "title": "Media Embed",
-              "titleCn": "Media Embed"
-            },
-            {
-              "href": "/docs/components/media-file",
-              "title": "Media File",
-              "titleCn": "Media File"
-            },
-            {
-              "href": "/docs/components/media-image",
-              "title": "Media Image",
-              "titleCn": "Media Image"
-            },
-            {
-              "href": "/docs/components/media-preview-dialog",
-              "title": "Media Preview Dialog",
-              "titleCn": "Media Preview Dialog"
-            },
-            {
-              "href": "/docs/components/media-video",
-              "title": "Media Video",
-              "titleCn": "Media Video"
-            },
-            {
-              "href": "/docs/components/mention",
-              "title": "Mention",
-              "titleCn": "Mention"
-            },
-            {
-              "href": "/docs/components/paragraph",
-              "title": "Paragraph",
-              "titleCn": "Paragraph"
-            },
-            {
-              "href": "/docs/components/slash",
-              "title": "Slash Command",
-              "titleCn": "Slash Command"
-            },
-            {
-              "description": "Copied UI for native authored-change highlighting and review controls.",
-              "href": "/docs/components/suggestion",
-              "title": "Suggestion UI",
-              "titleCn": "建议 UI"
-            },
-            {
-              "href": "/docs/components/table",
-              "title": "Table",
-              "titleCn": "Table"
-            },
-            {
-              "href": "/docs/components/toc",
-              "title": "Table of Contents",
-              "titleCn": "Table of Contents"
-            }
-          ],
-          "title": "Node Components",
-          "titleCn": "节点组件"
-        }
-      ],
-      "example": [
-        {
-          "items": [
-            {
-              "href": "/docs/examples",
-              "title": "Overview",
-              "titleCn": "概览"
-            },
-            {
-              "description": "Export editor content to HTML.",
-              "href": "/docs/examples/html-export",
-              "title": "HTML Export",
-              "titleCn": "HTML 导出"
-            },
-            {
-              "description": "Export a Plate document to a file.",
-              "href": "/docs/examples/export",
-              "title": "Export",
-              "titleCn": "导出"
-            },
-            {
-              "description": "Server-side rendering.",
-              "href": "/docs/examples/server-side",
-              "title": "Server-Side",
-              "titleCn": "服务端"
-            },
-            {
-              "description": "Retain accepted changes by author and selectively revert one contribution.",
-              "href": "/docs/examples/version-history",
-              "title": "Version History",
-              "titleCn": "版本历史"
-            },
-            {
-              "description": "Merge diverged document drafts with conflict resolution and direct apply.",
-              "href": "/docs/examples/merge",
-              "title": "Merge",
-              "titleCn": "三方合并"
-            },
-            {
-              "description": "Nest editors in void nodes.",
-              "href": "/docs/examples/editable-voids",
-              "title": "Editable Voids",
-              "titleCn": "可编辑的空节点"
-            },
-            {
-              "description": "Compare Plate and Plate on a large document.",
-              "href": "/docs/examples/huge-document",
-              "title": "Huge Document",
-              "titleCn": "大型文档"
-            },
-            {
-              "description": "Render hundreds of editors.",
-              "href": "/docs/examples/hundreds-editors",
-              "title": "Hundreds Editors",
-              "titleCn": "数百个编辑器"
-            },
-            {
-              "description": "Streaming markdown to editor.",
-              "href": "/docs/examples/markdown-streaming",
-              "title": "Markdown Streaming",
-              "titleCn": "Markdown 流式"
-            },
-            {
-              "description": "Decorate texts with markdown preview.",
-              "href": "/docs/examples/preview-markdown",
-              "title": "Preview Markdown",
-              "titleCn": "Markdown 预览"
-            },
-            {
-              "description": "Collaborative editing.",
-              "href": "/docs/examples/collaboration",
-              "title": "Collaboration Demo",
-              "titleCn": "协作演示"
-            }
-          ]
-        }
-      ],
-      "guide": [
-        {
-          "items": [
-            {
-              "href": "/docs",
-              "title": "Introduction",
-              "titleCn": "介绍"
-            },
-            {
-              "href": "/docs/installation",
-              "title": "Installation",
-              "titleCn": "安装"
-            },
-            {
-              "href": "/docs/releases",
-              "title": "Releases",
-              "titleCn": "版本更新"
-            }
-          ],
-          "title": "Overview",
-          "titleCn": "概览"
-        },
-        {
-          "items": [
-            {
-              "href": "/docs/agents",
-              "title": "Overview",
-              "titleCn": "概览"
-            },
-            {
-              "href": "/docs/agents/skills",
-              "title": "Skills",
-              "titleCn": "Skills"
-            },
-            {
-              "href": "/docs/agents/mcp",
-              "title": "MCP Server",
-              "titleCn": "MCP"
-            }
-          ],
-          "title": "Agents",
-          "titleCn": "Agents"
-        },
-        {
-          "items": [
-            {
-              "href": "/docs/installation/plate-ui",
-              "items": [
-                {
-                  "href": "/docs/installation/next",
-                  "title": "Next.js",
-                  "titleCn": "Next.js"
-                },
-                {
-                  "href": "/docs/installation/react",
-                  "title": "React",
-                  "titleCn": "React"
-                }
-              ],
-              "title": "Plate UI",
-              "titleCn": "Plate UI"
-            },
-            {
-              "href": "/docs/installation/manual",
-              "title": "Manual",
-              "titleCn": "手动安装"
-            },
-            {
-              "href": "/docs/installation/rsc",
-              "title": "RSC",
-              "titleCn": "RSC"
-            },
-            {
-              "href": "/docs/installation/node",
-              "title": "Node.js",
-              "titleCn": "Node.js"
-            }
-          ],
-          "title": "Installation",
-          "titleCn": "安装"
-        },
-        {
-          "items": [
-            {
-              "href": "/docs/feature-kits",
-              "title": "Feature Kits",
-              "titleCn": "功能套件"
-            },
-            {
-              "href": "/docs/upload",
-              "title": "Upload Files",
-              "titleCn": "上传文件"
-            },
-            {
-              "href": "/docs/plugin",
-              "items": [
-                {
-                  "href": "/docs/plugin-methods",
-                  "title": "Plugin Methods",
-                  "titleCn": "插件方法"
-                },
-                {
-                  "href": "/docs/plugin-shortcuts",
-                  "title": "Plugin Shortcuts",
-                  "titleCn": "插件快捷键"
-                },
-                {
-                  "href": "/docs/plugin-context",
-                  "title": "Plugin Context",
-                  "titleCn": "插件上下文"
-                },
-                {
-                  "href": "/docs/plugin-components",
-                  "title": "Plugin Components",
-                  "titleCn": "插件组件"
-                },
-                {
-                  "href": "/docs/plugin-rules",
-                  "title": "Plugin Rules",
-                  "titleCn": "插件规则"
-                },
-                {
-                  "href": "/docs/editing-behavior",
-                  "label": "New",
-                  "title": "Editing Behavior",
-                  "titleCn": "编辑行为"
-                },
-                {
-                  "href": "/docs/plugin-input-rules",
-                  "title": "Plugin Input Rules",
-                  "label": "New",
-                  "titleCn": "插件输入规则"
-                }
-              ],
-              "title": "Plugin",
-              "titleCn": "插件"
-            },
-            {
-              "href": "/docs/editor",
-              "items": [
-                {
-                  "href": "/docs/editor-methods",
-                  "title": "Editor Methods",
-                  "titleCn": "编辑器方法"
-                },
-                {
-                  "href": "/docs/controlled",
-                  "title": "Controlled Value",
-                  "titleCn": "受控值"
-                }
-              ],
-              "title": "Editor",
-              "titleCn": "编辑器"
-            },
-            {
-              "href": "/docs/authored-changes",
-              "keywords": [
-                "review",
-                "history"
-              ],
-              "title": "Authored Changes",
-              "titleCn": "Authored Changes"
-            },
-            {
-              "href": "/docs/performance",
-              "label": "New",
-              "title": "Performance",
-              "titleCn": "性能",
-              "description": "Compare Plate and Slate on a large document."
-            },
-            {
-              "href": "/docs/static",
-              "title": "Static Rendering",
-              "titleCn": "静态渲染"
-            },
-            {
-              "href": "/docs/form",
-              "title": "Form",
-              "titleCn": "表单"
-            },
-            {
-              "href": "/docs/rtl",
-              "keywords": [
-                "rtl",
-                "arabic",
-                "hebrew",
-                "direction",
-                "bidi"
-              ],
-              "title": "Right-to-left",
-              "titleCn": "从右到左"
-            },
-            {
-              "href": "/docs/typescript",
-              "title": "TypeScript",
-              "titleCn": "TypeScript"
-            },
-            {
-              "href": "/docs/debugging",
-              "title": "Debugging",
-              "titleCn": "调试"
-            },
-            {
-              "href": "/docs/unit-testing",
-              "title": "Unit Testing",
-              "titleCn": "单元测试"
-            },
-            {
-              "href": "/docs/browser",
-              "title": "Browser",
-              "titleCn": "Browser"
-            },
-            {
-              "href": "/docs/troubleshooting",
-              "keywords": [
-                "dependencies"
-              ],
-              "title": "Troubleshooting",
-              "titleCn": "故障排除"
-            }
-          ],
-          "title": "Guides",
-          "titleCn": "指南"
-        },
-        {
-          "items": [
-            {
-              "href": "/docs/locations",
-              "title": "Locations",
-              "titleCn": "位置"
-            },
-            {
-              "href": "/docs/transactions",
-              "title": "Transactions",
-              "titleCn": "事务"
-            },
-            {
-              "href": "/docs/serializing",
-              "title": "Serializing",
-              "titleCn": "序列化"
-            },
-            {
-              "href": "/docs/roots",
-              "title": "Roots",
-              "titleCn": "根"
-            },
-            {
-              "href": "/docs/document-meta",
-              "title": "Document Meta",
-              "titleCn": "文档元数据"
-            },
-            {
-              "href": "/docs/clipboard",
-              "title": "Clipboard and Paste",
-              "titleCn": "剪贴板与粘贴"
-            },
-            {
-              "href": "/docs/decorations",
-              "title": "Decorations and annotations",
-              "titleCn": "装饰、注释和浮层"
-            },
-            {
-              "href": "/docs/schema",
-              "title": "Schema",
-              "titleCn": "Schema"
-            },
-            {
-              "href": "/docs/history",
-              "title": "History",
-              "titleCn": "撤销与重做"
-            },
-            {
-              "href": "/docs/pagination",
-              "title": "Pagination",
-              "titleCn": "分页"
-            },
-            {
-              "href": "/docs/annotations",
-              "title": "Annotations",
-              "titleCn": "注释"
-            },
-            {
-              "href": "/docs/dom-coverage",
-              "title": "DOM Coverage",
-              "titleCn": "DOM 覆盖"
-            },
-            {
-              "href": "/docs/external-text",
-              "title": "External Text Views",
-              "titleCn": "外部文本视图"
-            },
-            {
-              "href": "/docs/virtualized-rendering",
-              "title": "Virtualized Rendering",
-              "titleCn": "虚拟化渲染"
-            }
-          ],
-          "title": "Core Concepts",
-          "titleCn": "核心概念"
-        }
-      ],
-      "plugin": [
-        {
-          "items": [
-            {
-              "href": "/docs/plugins",
-              "title": "Overview",
-              "titleCn": "概览"
-            },
-            {
-              "items": [
-                {
-                  "description": "AI menu with commands, streaming responses in a preview or directly into the editor.",
-                  "href": "/docs/ai",
-                  "keywords": [
-                    "ai"
-                  ],
-                  "title": "Stream",
-                  "titleCn": "Stream"
-                },
-                {
-                  "description": "Render AI suggestions ghost text as you type.",
-                  "href": "/docs/copilot",
-                  "title": "Copilot",
-                  "titleCn": "Copilot",
-                  "keywords": [
-                    "ai"
-                  ]
-                },
-                {
-                  "href": "/docs/prompt-editor",
-                  "title": "Prompt Editor",
-                  "titleCn": "Prompt Editor",
-                  "keywords": [
-                    "ai",
-                    "chat",
-                    "prompt input"
-                  ]
-                }
-              ],
-              "title": "AI"
-            },
-            {
-              "items": [
-                {
-                  "description": "Attach application-owned comment threads to durable editor ranges.",
-                  "href": "/docs/comment",
-                  "keywords": [
-                    "annotations"
-                  ],
-                  "title": "Comments",
-                  "titleCn": "评论"
-                },
-                {
-                  "href": "/docs/discussion",
-                  "keywords": [
-                    "collaboration",
-                    "review"
-                  ],
-                  "title": "Discussion",
-                  "titleCn": "讨论"
-                },
-                {
-                  "description": "Record native authored changes and review them with copied Plate UI.",
-                  "href": "/docs/suggestion",
-                  "keywords": [
-                    "editing"
-                  ],
-                  "title": "Suggestions",
-                  "titleCn": "建议"
-                }
-              ],
-              "title": "Collaboration",
-              "titleCn": "协作"
-            },
-            {
-              "items": [
-                {
-                  "description": "Enhance your editor with essential formatting elements.",
-                  "href": "/docs/basic-blocks",
-                  "items": [
-                    {
-                      "description": "Create blockquotes to emphasize important information.",
-                      "href": "/docs/blockquote",
-                      "title": "Blockquote",
-                      "keywords": [
-                        "element"
-                      ]
-                    },
-                    {
-                      "description": "Create headings of various levels to structure content.",
-                      "href": "/docs/heading",
-                      "title": "Heading",
-                      "keywords": [
-                        "element"
-                      ]
-                    },
-                    {
-                      "description": "Visually divide and organize content sections with a horizontal line.",
-                      "href": "/docs/horizontal-rule",
-                      "title": "Horizontal Rule",
-                      "keywords": [
-                        "element"
-                      ]
-                    }
-                  ],
-                  "title": "Basic Blocks",
-                  "titleCn": "Basic Blocks",
-                  "keywords": [
-                    "element"
-                  ]
-                },
-                {
-                  "description": "Place notes, shapes, arrows, frames and pen lines on a whiteboard block.",
-                  "href": "/docs/board",
-                  "title": "Board",
-                  "titleCn": "白板",
-                  "keywords": [
-                    "element",
-                    "whiteboard",
-                    "canvas"
-                  ]
-                },
-                {
-                  "description": "Pen markup over document text and media with 1-tap Send to the document agent.",
-                  "href": "/docs/ink",
-                  "title": "Ink",
-                  "titleCn": "墨迹",
-                  "keywords": [
-                    "element",
-                    "ink",
-                    "draw",
-                    "handwriting",
-                    "agent"
-                  ]
-                },
-                {
-                  "description": "Highlight important information or add special notes.",
-                  "href": "/docs/callout",
-                  "title": "Callout",
-                  "titleCn": "Callout",
-                  "keywords": [
-                    "element"
-                  ]
-                },
-                {
-                  "description": "Display code with syntax highlighting.",
-                  "href": "/docs/code-block",
-                  "title": "Code Block",
-                  "titleCn": "Code Block",
-                  "keywords": [
-                    "element"
-                  ]
-                },
-                {
-                  "description": "Add columns to your document.",
-                  "href": "/docs/column",
-                  "title": "Column",
-                  "titleCn": "Column",
-                  "keywords": [
-                    "element"
-                  ]
-                },
-                {
-                  "description": "Insert and format dates in your document.",
-                  "href": "/docs/date",
-                  "title": "Date",
-                  "titleCn": "Date",
-                  "keywords": [
-                    "element"
-                  ]
-                },
-                {
-                  "description": "Enables the insertion and rendering of LaTeX equations in your editor.",
-                  "href": "/docs/equation",
-                  "title": "Equation",
-                  "titleCn": "Equation",
-                  "keywords": [
-                    "element"
-                  ]
-                },
-                {
-                  "description": "Add typed blanks that one role fills, with conditions on other fields.",
-                  "href": "/docs/field",
-                  "title": "Field",
-                  "titleCn": "字段",
-                  "keywords": [
-                    "element",
-                    "template",
-                    "signature"
-                  ]
-                },
-                {
-                  "description": "Insert and manage hyperlinks.",
-                  "href": "/docs/link",
-                  "title": "Link",
-                  "titleCn": "Link",
-                  "keywords": [
-                    "element"
-                  ]
-                },
-                {
-                  "description": "Embed medias like videos or tweets into your document.",
-                  "href": "/docs/media",
-                  "title": "Media",
-                  "titleCn": "Media",
-                  "keywords": [
-                    "element"
-                  ]
-                },
-                {
-                  "description": "Enable autocompletion for user mentions.",
-                  "href": "/docs/mention",
-                  "title": "Mention",
-                  "titleCn": "Mention",
-                  "keywords": [
-                    "element"
-                  ]
-                },
-                {
-                  "description": "Organize and display data in a structured and resizable tabular format.",
-                  "href": "/docs/table",
-                  "title": "Table",
-                  "titleCn": "Table",
-                  "keywords": [
-                    "element"
-                  ]
-                },
-                {
-                  "description": "Renders a table of contents element with clickable links to headings in the document.",
-                  "href": "/docs/toc",
-                  "title": "Table of Contents",
-                  "titleCn": "Table of Contents",
-                  "keywords": [
-                    "element"
-                  ]
-                },
-                {
-                  "description": "Parse and edit GFM footnote references and definitions as dedicated nodes.",
-                  "href": "/docs/footnote",
-                  "title": "Footnote",
-                  "titleCn": "Footnote",
-                  "keywords": [
-                    "element"
-                  ]
-                },
-                {
-                  "description": "Add semantic disclosure blocks with editable summaries.",
-                  "href": "/docs/details",
-                  "title": "Details",
-                  "titleCn": "详细信息",
-                  "keywords": [
-                    "element"
-                  ]
-                }
-              ],
-              "title": "Elements",
-              "titleCn": "Elements"
-            },
-            {
-              "description": "Set of essential text formatting options.",
-              "href": "/docs/basic-marks",
-              "items": [
-                {
-                  "description": "Apply bold formatting to emphasize important text.",
-                  "href": "/docs/bold",
-                  "title": "Bold",
-                  "titleCn": "Bold",
-                  "keywords": [
-                    "leaf"
-                  ]
-                },
-                {
-                  "description": "Apply italic formatting for emphasis or stylistic purposes.",
-                  "href": "/docs/italic",
-                  "title": "Italic",
-                  "titleCn": "Italic",
-                  "keywords": [
-                    "leaf"
-                  ]
-                },
-                {
-                  "description": "Apply underline formatting to text.",
-                  "href": "/docs/underline",
-                  "title": "Underline",
-                  "titleCn": "Underline",
-                  "keywords": [
-                    "leaf"
-                  ]
-                },
-                {
-                  "description": "Format inline code snippets and technical terms.",
-                  "href": "/docs/code",
-                  "title": "Code",
-                  "titleCn": "Code",
-                  "keywords": [
-                    "leaf"
-                  ]
-                },
-                {
-                  "description": "Highlight important text with background colors.",
-                  "href": "/docs/highlight",
-                  "title": "Highlight",
-                  "titleCn": "Highlight",
-                  "keywords": [
-                    "leaf"
-                  ]
-                },
-                {
-                  "description": "Display keyboard shortcuts and key combinations.",
-                  "href": "/docs/kbd",
-                  "title": "Keyboard Input",
-                  "titleCn": "Keyboard Input",
-                  "keywords": [
-                    "leaf"
-                  ]
-                },
-                {
-                  "description": "Apply strikethrough formatting to indicate deleted content.",
-                  "href": "/docs/strikethrough",
-                  "title": "Strikethrough",
-                  "titleCn": "Strikethrough",
-                  "keywords": [
-                    "leaf"
-                  ]
-                },
-                {
-                  "description": "Format text as subscript for mathematical expressions.",
-                  "href": "/docs/subscript",
-                  "title": "Subscript",
-                  "titleCn": "Subscript",
-                  "keywords": [
-                    "leaf"
-                  ]
-                },
-                {
-                  "description": "Format text as superscript for mathematical expressions.",
-                  "href": "/docs/superscript",
-                  "title": "Superscript",
-                  "titleCn": "Superscript",
-                  "keywords": [
-                    "leaf"
-                  ]
-                }
-              ],
-              "title": "Marks",
-              "titleCn": "Marks"
-            },
-            {
-              "items": [
-                {
-                  "items": [
-                    {
-                      "description": "Set font styles to your content.",
-                      "href": "/docs/font",
-                      "title": "Font"
-                    },
-                    {
-                      "description": "Adjust the height between lines of text.",
-                      "href": "/docs/line-height",
-                      "title": "Line Height"
-                    },
-                    {
-                      "description": "Align your content to different positions.",
-                      "href": "/docs/text-align",
-                      "title": "Text Align"
-                    },
-                    {
-                      "href": "/docs/clear-formatting",
-                      "title": "Clear Formatting"
-                    },
-                    {
-                      "href": "/docs/format-painter",
-                      "title": "Format Painter"
-                    }
-                  ],
-                  "title": "Basic Styles",
-                  "titleCn": "Basic Styles"
-                },
-                {
-                  "description": "Customize text indentation.",
-                  "href": "/docs/indent",
-                  "title": "Indent",
-                  "titleCn": "Indent"
-                },
-                {
-                  "description": "Turn any block into a list item.",
-                  "href": "/docs/list",
-                  "title": "List",
-                  "titleCn": "List"
-                }
-              ],
-              "title": "Styles"
-            },
-            {
-              "items": [
-                {
-                  "items": [
-                    {
-                      "description": "Exit a large block using a shortcut.",
-                      "href": "/docs/exit-break",
-                      "title": "Exit Break"
-                    },
-                    {
-                      "description": "Restrict the editor to a single block.",
-                      "href": "/docs/single-block",
-                      "title": "Single Block"
-                    },
-                    {
-                      "description": "Ensure a trailing block is always present in the document.",
-                      "href": "/docs/trailing-block",
-                      "title": "Trailing Block"
-                    }
-                  ],
-                  "title": "Utils",
-                  "titleCn": "Utils"
-                },
-                {
-                  "description": "Apply formatting automatically using shortcodes.",
-                  "href": "/docs/autoformat",
-                  "title": "Autoformat",
-                  "titleCn": "Autoformat"
-                },
-                {
-                  "description": "Provides quick access to block-specific actions.",
-                  "href": "/docs/block-menu",
-                  "title": "Block Menu",
-                  "titleCn": "Block Menu"
-                },
-                {
-                  "description": "Show placeholder when a block is empty.",
-                  "href": "/docs/block-placeholder",
-                  "title": "Block Placeholder",
-                  "titleCn": "Block Placeholder"
-                },
-                {
-                  "description": "Utilities for adding combobox to your editor.",
-                  "href": "/docs/combobox",
-                  "items": [
-                    {
-                      "description": "Insert emoji inline.",
-                      "href": "/docs/emoji",
-                      "title": "Emoji"
-                    },
-                    {
-                      "description": "Slash command menu for quick insertion of various content types.",
-                      "href": "/docs/slash-command",
-                      "title": "Slash Command"
-                    }
-                  ],
-                  "title": "Combobox",
-                  "titleCn": "Combobox"
-                },
-                {
-                  "description": "Allows movement of blocks, such as paragraph or tables, within the editor.",
-                  "href": "/docs/dnd",
-                  "title": "Drag & Drop",
-                  "titleCn": "Drag & Drop"
-                },
-                {
-                  "description": "Flash the landed target after TOC, footnote, search, or custom navigation jumps.",
-                  "href": "/docs/navigation-feedback",
-                  "title": "Navigation Feedback",
-                  "titleCn": "Navigation Feedback"
-                },
-                {
-                  "description": "Check text blocks with your own rules and fix findings from a popover or a list.",
-                  "href": "/docs/lint",
-                  "title": "Linting",
-                  "titleCn": "文本检查"
-                },
-                {
-                  "description": "Maintain a consistent tab order for tabbable elements.",
-                  "href": "/docs/tabbable",
-                  "title": "Tabbable",
-                  "titleCn": "Tabbable"
-                },
-                {
-                  "description": "Add a toolbar to your editor.",
-                  "href": "/docs/toolbar",
-                  "title": "Toolbar",
-                  "titleCn": "Toolbar"
-                },
-                {
-                  "description": "Collaborate with others in a single document.",
-                  "href": "/docs/sync",
-                  "title": "Sync",
-                  "titleCn": "实时同步"
-                },
-                {
-                  "description": "A rich multi-select editor.",
-                  "href": "/docs/multi-select",
-                  "label": "Editor",
-                  "title": "Multi Select",
-                  "titleCn": "Multi Select"
-                }
-              ],
-              "title": "Functionality"
-            },
-            {
-              "items": [
-                {
-                  "description": "Paste from Word, import DOCX files, and export to Word.",
-                  "href": "/docs/docx",
-                  "title": "DOCX",
-                  "titleCn": "DOCX"
-                },
-                {
-                  "description": "Copy paste from HTML to Plate.",
-                  "href": "/docs/html",
-                  "title": "HTML",
-                  "titleCn": "HTML"
-                },
-                {
-                  "description": "Copy paste from Markdown to Plate.",
-                  "href": "/docs/markdown",
-                  "title": "Markdown",
-                  "titleCn": "Markdown"
-                }
-              ],
-              "title": "Serializing",
-              "titleCn": "Serializing"
-            }
-          ]
-        }
-      ]
-    },
-    "sections": {
-      "Get Started": "开始",
-      "Agents": "Agents",
-      "Installation": "安装",
-      "Guides": "指南",
-      "Core Concepts": "核心概念",
-      "Plugins": "插件",
-      "Components": "组件",
-      "Examples": "示例",
-      "API": "API"
-    },
     "items": {
       "/docs": {
         "titleCn": "介绍"
@@ -1674,8 +351,8 @@
         "titleCn": "概览"
       },
       "/docs/ai": {
-        "title": "Stream",
-        "titleCn": "Stream",
+        "title": "AI",
+        "titleCn": "AI",
         "description": "AI menu with commands, streaming responses in a preview or directly into the editor.",
         "keywords": [
           "ai"
@@ -2394,7 +1071,8 @@
         "titleCn": "事务"
       },
       "/docs/serializing": {
-        "titleCn": "序列化"
+        "titleCn": "导入与导出",
+        "title": "Import & Export"
       },
       "/docs/roots": {
         "titleCn": "根"
@@ -2445,7 +1123,40 @@
       },
       "/docs/components/toolbar-buttons": {
         "titleCn": "工具栏按钮"
+      },
+      "/docs/collaboration": {
+        "description": "Combine real-time sync, comments, suggestions, authored changes, and block locks in one collaborative editor.",
+        "title": "Collaboration",
+        "titleCn": "协作"
+      },
+      "/docs/ai-agents": {
+        "description": "Build inline Ask AI, sidebar agent chat, headless server agents, and WebMCP editor tools.",
+        "title": "AI & Editor Agents",
+        "titleCn": "AI 与编辑器智能体"
       }
+    },
+    "sections": {
+      "AI": "AI",
+      "API": "API",
+      "Blocks": "块元素",
+      "Building Plugins": "构建插件",
+      "Collaboration & Review": "协作与审阅",
+      "Components": "组件",
+      "Core Concepts": "核心概念",
+      "Document API": "文档 API",
+      "Editor Behavior": "编辑器行为",
+      "Engine": "引擎",
+      "For Coding Agents": "编程智能体",
+      "Get Started": "开始",
+      "Guides": "指南",
+      "Inline": "行内元素",
+      "Marks & Styles": "标记与样式",
+      "Node Components": "节点组件",
+      "Overview": "概览",
+      "Plugins": "插件",
+      "Serializing": "序列化",
+      "Testing & Debugging": "测试与调试",
+      "Visual & Canvas": "可视化与画布"
     }
   }
 }

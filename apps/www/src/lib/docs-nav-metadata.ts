@@ -3,6 +3,8 @@ import type { SidebarNavItem } from '@/types/nav';
 import docsMeta from '../../../../content/docs/meta.json';
 
 const CN_DOCS_PREFIX_REGEX = /^\/cn(?=\/docs)/;
+const SEPARATOR_REGEX = /^---(.+)---$/;
+const LINK_REGEX = /^\[([^\]]+)\]\(([^)]+)\)$/;
 
 export type DocsCategory = 'api' | 'component' | 'example' | 'guide' | 'plugin';
 
@@ -16,16 +18,14 @@ type DocsMetaOverlayItem = {
 };
 
 type DocsMetaOverlay = {
-  categoryGroups?: Partial<Record<DocsCategory, SidebarNavItem[]>>;
-  docSections?: SidebarNavItem[];
   items?: Record<string, DocsMetaOverlayItem>;
   sections?: Record<string, string>;
 };
 
-const fallbackDocSections: SidebarNavItem[] = [
+const DOC_SECTIONS: SidebarNavItem[] = [
   {
     items: [
-      { href: '/docs', title: 'Guides', titleCn: '指南', value: 'guide' },
+      { href: '/docs', title: 'Docs', titleCn: '文档', value: 'guide' },
       {
         href: '/docs/plugins',
         title: 'Plugins',
@@ -39,12 +39,6 @@ const fallbackDocSections: SidebarNavItem[] = [
         value: 'component',
       },
       {
-        href: '/docs/examples',
-        title: 'Examples',
-        titleCn: '示例',
-        value: 'example',
-      },
-      {
         href: '/docs/api',
         title: 'API Reference',
         titleCn: 'API 参考',
@@ -54,7 +48,59 @@ const fallbackDocSections: SidebarNavItem[] = [
   },
 ];
 
+const EXAMPLE_FALLBACK_GROUPS: SidebarNavItem[] = [
+  {
+    items: [
+      {
+        description: 'Render Plate documents to static HTML.',
+        href: '/docs/examples/html-export',
+        title: 'HTML Export',
+        titleCn: 'HTML 导出',
+      },
+      {
+        description: 'Create and transform Plate documents in Node.js.',
+        href: '/docs/examples/server-side',
+        title: 'Server-Side',
+        titleCn: '服务端',
+      },
+      {
+        description: 'Stream Markdown chunks into a live Plate document.',
+        href: '/docs/examples/markdown-streaming',
+        title: 'Markdown Streaming',
+        titleCn: 'Markdown 流式渲染',
+      },
+    ],
+    title: 'Examples',
+    titleCn: '示例',
+  },
+];
+
+const SECTION_CATEGORY_BY_TITLE: Record<string, DocsCategory> = {
+  AI: 'plugin',
+  API: 'api',
+  Blocks: 'plugin',
+  'Building Plugins': 'guide',
+  'Collaboration & Review': 'plugin',
+  Components: 'component',
+  'Core Concepts': 'guide',
+  'Document API': 'api',
+  'Editor Behavior': 'plugin',
+  Engine: 'api',
+  'For Coding Agents': 'guide',
+  'Get Started': 'guide',
+  Guides: 'guide',
+  Inline: 'plugin',
+  'Marks & Styles': 'plugin',
+  'Node Components': 'component',
+  Overview: 'guide',
+  Plugins: 'plugin',
+  Serializing: 'plugin',
+  'Testing & Debugging': 'guide',
+  'Visual & Canvas': 'plugin',
+};
+
 const docsOverlay = (docsMeta as { _plate?: DocsMetaOverlay })._plate ?? {};
+const rawPages = (docsMeta as { pages?: string[] }).pages ?? [];
 
 export function normalizeDocsHref(href: string) {
   return href.replace(CN_DOCS_PREFIX_REGEX, '');
@@ -69,73 +115,72 @@ export function getDocsSectionTitleCn(title: string) {
 }
 
 export function getDocSections() {
-  return docsOverlay.docSections?.length
-    ? docsOverlay.docSections
-    : fallbackDocSections;
+  return DOC_SECTIONS;
 }
 
-export function getDocsCategoryGroups(category: string) {
+export function getSidebarSectionCategory(
+  title: string | undefined
+): DocsCategory | undefined {
+  return title ? SECTION_CATEGORY_BY_TITLE[title] : undefined;
+}
+
+function parseMetaPagesToSections(): SidebarNavItem[] {
+  const sections: SidebarNavItem[] = [];
+  let current: SidebarNavItem | undefined;
+
+  for (const entry of rawPages) {
+    const sep = SEPARATOR_REGEX.exec(entry);
+    if (sep) {
+      const title = sep[1].trim();
+      current = {
+        items: [],
+        title,
+        titleCn: getDocsSectionTitleCn(title),
+      };
+      sections.push(current);
+      continue;
+    }
+
+    const link = LINK_REGEX.exec(entry);
+    if (!link) continue;
+
+    const [, rawTitle, rawHref] = link;
+    const href = normalizeDocsHref(rawHref);
+    const overlay = getDocsNavMeta(href);
+
+    if (!current) {
+      current = {
+        items: [],
+        title: 'Overview',
+        titleCn: getDocsSectionTitleCn('Overview'),
+      };
+      sections.push(current);
+    }
+
+    current.items?.push({
+      description: overlay?.description,
+      experimental: overlay?.experimental,
+      href,
+      keywords: overlay?.keywords,
+      label: overlay?.label,
+      title: rawTitle,
+      titleCn: overlay?.titleCn,
+    });
+  }
+
+  return sections.filter(
+    (section) => section.items && section.items.length > 0
+  );
+}
+
+const parsedSections = parseMetaPagesToSections();
+
+export function getDocsCategoryGroups(category: string): SidebarNavItem[] {
   if (!isDocsCategory(category)) return [];
+  if (category === 'example') return EXAMPLE_FALLBACK_GROUPS;
 
-  return docsOverlay.categoryGroups?.[category] ?? [];
-}
-
-const guideSidebarSections: Record<string, string> = {
-  Agents: 'Agents',
-  'Core Concepts': 'Core Concepts',
-  'Get Started': 'Overview',
-  Guides: 'Guides',
-  Installation: 'Installation',
-  Migration: 'Migration',
-  Migrations: 'Migration',
-  Overview: 'Overview',
-};
-
-const categorySidebarSections: Record<string, DocsCategory> = {
-  API: 'api',
-  'API Reference': 'api',
-  Components: 'component',
-  Examples: 'example',
-  Plugins: 'plugin',
-};
-
-function unwrapSingleUntitledGroup(items: SidebarNavItem[]) {
-  const [group] = items;
-
-  if (
-    items.length === 1 &&
-    group &&
-    !group.href &&
-    !group.title &&
-    group.items?.length
-  ) {
-    return group.items;
-  }
-
-  return items;
-}
-
-export function getSidebarSectionCategory(title: string | undefined) {
-  return title ? categorySidebarSections[title] : undefined;
-}
-
-export function getSidebarCategoryItems(title: string | undefined) {
-  if (!title) return undefined;
-
-  const guideSectionTitle = guideSidebarSections[title];
-
-  if (guideSectionTitle) {
-    return docsOverlay.categoryGroups?.guide?.find(
-      (group) => group.title === guideSectionTitle
-    )?.items;
-  }
-
-  const category = getSidebarSectionCategory(title);
-
-  if (!category) return undefined;
-
-  return unwrapSingleUntitledGroup(
-    docsOverlay.categoryGroups?.[category] ?? []
+  return parsedSections.filter(
+    (section) => getSidebarSectionCategory(section.title) === category
   );
 }
 
@@ -165,18 +210,14 @@ function navGroupsHaveHref(items: SidebarNavItem[], href: string): boolean {
   return false;
 }
 
+const pluginHrefs = getDocsCategoryGroups('plugin').flatMap((section) =>
+  (section.items ?? [])
+    .map((item) => (item.href ? normalizeDocsHref(item.href) : null))
+    .filter((href): href is string => href !== null)
+);
+
 export function getDocsPluginHrefs(): string[] {
-  const hrefs: string[] = [];
-  const collect = (items: SidebarNavItem[] | undefined) => {
-    for (const item of items ?? []) {
-      if (item.href) hrefs.push(normalizeDocsHref(item.href));
-      collect(item.items);
-    }
-  };
-
-  collect(getDocsCategoryGroups('plugin'));
-
-  return hrefs;
+  return pluginHrefs;
 }
 
 export function slugToCategory(slug?: string[]): DocsCategory {

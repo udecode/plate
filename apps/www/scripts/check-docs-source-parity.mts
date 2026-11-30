@@ -433,17 +433,28 @@ function checkDocsMetaOverlay(meta: DocsMeta) {
     'Expected content/docs/meta.json to carry localized item labels'
   );
   assert(
-    meta._plate?.categoryGroups?.component?.some((group) =>
-      collectDocsHrefs([group]).has('/docs/components')
-    ),
-    'Expected content/docs/meta.json to carry component category groups'
+    !meta._plate?.categoryGroups,
+    'Expected content/docs/meta.json to use pages as the single navigation tree without _plate.categoryGroups'
   );
   assert(
-    meta._plate?.categoryGroups?.plugin?.some((group) =>
-      collectDocsHrefs([group]).has('/docs/table')
-    ),
-    'Expected content/docs/meta.json to carry plugin category groups'
+    meta.pages?.includes('plite'),
+    'Expected content/docs/meta.json pages to link the nested Plite root'
   );
+  const pageHrefs = collectMetaPageHrefs(meta.pages);
+  for (const requiredHref of [
+    '/docs/collaboration',
+    '/docs/ai-agents',
+    '/docs/components',
+    '/docs/table',
+    '/docs/lock',
+    '/docs/markdown',
+    '/docs/html',
+  ]) {
+    assert(
+      pageHrefs.has(requiredHref),
+      `Expected content/docs/meta.json pages to include ${requiredHref}`
+    );
+  }
 }
 
 function getSourceRoutes(sourcePaths: string[]) {

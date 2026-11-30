@@ -9,6 +9,7 @@ import {
 import { registryExamples } from '@/registry/registry-examples';
 
 import { replaceComponentTags, replaceReferenceTags } from './docs-markdown';
+import { getSidebarSectionCategory } from './docs-nav-metadata';
 import { getDocsSidebar } from './docs-page-tree';
 import {
   renderApiReferenceMarkdown,
@@ -263,20 +264,25 @@ export async function getSectionBundleMarkdown({
     const plite = sidebar.nested.find((root) => root.href === '/docs/plite');
     collectSidebarHrefs(plite?.sections, seen, hrefs);
   } else if (section === 'agents') {
-    const agents = sidebar.main.sections.find((s) => s.title === 'Agents');
+    const agents = sidebar.main.sections.find(
+      (s) => s.title === 'For Coding Agents'
+    );
     collectSidebarHrefs(agents ? [agents] : [], seen, hrefs);
   } else if (section === 'plugins') {
-    const plugins = sidebar.main.sections.find((s) => s.title === 'Plugins');
-    collectSidebarHrefs(plugins ? [plugins] : [], seen, hrefs);
-  } else {
-    const guideTitles = new Set([
-      'Core Concepts',
-      'Guides',
-      'Installation',
-      'Overview',
-    ]);
     collectSidebarHrefs(
-      sidebar.main.sections.filter((s) => guideTitles.has(s.title ?? '')),
+      sidebar.main.sections.filter(
+        (s) => getSidebarSectionCategory(s.title) === 'plugin'
+      ),
+      seen,
+      hrefs
+    );
+  } else {
+    collectSidebarHrefs(
+      sidebar.main.sections.filter(
+        (s) =>
+          getSidebarSectionCategory(s.title) === 'guide' &&
+          s.title !== 'For Coding Agents'
+      ),
       seen,
       hrefs
     );
@@ -362,12 +368,15 @@ export function getPlateLLMsIndex<C extends LoaderConfig>(
     '## Core Loop',
     '',
     '```tsx',
-    "import { Plate, PlateContent, useCreateEditor } from 'platejs/react';",
-    "import { BasicBlocksKit } from '@/components/editor/plugins/basic-blocks-kit';",
+    "import { EditorContent, EditorRoot, useCreateEditor } from 'platejs/react';",
+    "import { BasicBlocksKit } from '@/components/editor/basic-blocks';",
     '',
     'export function MyEditor() {',
-    '  const editor = useCreateEditor({ plugins: [...BasicBlocksKit] });',
-    "  return <Plate editor={editor} initialValue={[{ children: [{ text: 'Hello Plate.' }], type: 'p' }]}><PlateContent /></Plate>;",
+    '  const editor = useCreateEditor({',
+    "    initialValue: [{ children: [{ text: 'Hello Plate.' }], type: 'paragraph' }],",
+    '    plugins: [...BasicBlocksKit],',
+    '  });',
+    '  return <EditorRoot editor={editor}><EditorContent /></EditorRoot>;',
     '}',
     '```',
     '',

@@ -45,7 +45,7 @@ export function MainNav({
     isUnder(normalizedPathname, '/docs/plugins') ||
     pluginHrefSet.has(normalizedPathname);
   const isComponentsRoute = isUnder(normalizedPathname, '/docs/components');
-  const isAgentsRoute = isUnder(normalizedPathname, '/docs/agents');
+  const isApiRoute = isUnder(normalizedPathname, '/docs/api');
   const isPliteRoute = isUnder(normalizedPathname, '/docs/plite');
 
   return (
@@ -59,14 +59,14 @@ export function MainNav({
             isUnder(normalizedPathname, '/docs') &&
             !isPluginsRoute &&
             !isComponentsRoute &&
-            !isAgentsRoute &&
+            !isApiRoute &&
             !isPliteRoute;
         } else if (item.href === '/docs/plugins') {
           isActive = isPluginsRoute;
         } else if (item.href === '/docs/components') {
           isActive = isComponentsRoute;
-        } else if (item.href === '/docs/agents') {
-          isActive = isAgentsRoute;
+        } else if (item.href === '/docs/api') {
+          isActive = isApiRoute;
         } else {
           isActive =
             normalizedPathname === item.href ||

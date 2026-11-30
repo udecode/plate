@@ -9,7 +9,6 @@ import {
   type DocsCategory,
   getDocsNavMeta,
   getDocsSectionTitleCn,
-  getSidebarCategoryItems,
   getSidebarSectionCategory,
   normalizeDocsHref,
 } from '@/lib/docs-nav-metadata';
@@ -43,15 +42,6 @@ function withDocsOverlay(item: SidebarNavItem): SidebarNavItem {
     keywords: item.keywords ?? overlay?.keywords,
     label: item.label ?? overlay?.label,
     titleCn: item.titleCn ?? overlay?.titleCn,
-  };
-}
-
-function withDocsOverlayDeep(item: SidebarNavItem): SidebarNavItem {
-  const overlaid = withDocsOverlay(item);
-
-  return {
-    ...overlaid,
-    items: overlaid.items?.map(withDocsOverlayDeep),
   };
 }
 
@@ -108,10 +98,7 @@ function pageTreeNodeToNavItem(node: PageTreeNode): SidebarNavItem | null {
   });
 }
 
-function toSidebarSections(
-  nodes: PageTreeNode[],
-  getCategoryItems?: typeof getSidebarCategoryItems
-) {
+function toSidebarSections(nodes: PageTreeNode[]) {
   const sections: SidebarNavItem[] = [];
   let currentSection: SidebarNavItem | undefined;
 
@@ -149,34 +136,12 @@ function toSidebarSections(
   }
 
   return sections
-    .map((section) => {
-      const overlayItems = getCategoryItems?.(section.title);
-
-      if (!overlayItems?.length) return section;
-
-      return {
-        ...section,
-        items: [
-          ...overlayItems.map(withDocsOverlayDeep),
-          ...(section.items?.filter((item) => item.opensRoot) ?? []),
-        ],
-      };
-    })
     .filter((section) => section.items?.length)
     .map((section, index) =>
       index === 0 && section.title === 'Get Started'
         ? { ...section, title: 'Overview', titleCn: '概览' }
         : section
     );
-}
-
-function stripRootLinks(sections: SidebarNavItem[]) {
-  return sections
-    .map((section) => ({
-      ...section,
-      items: section.items?.filter((item) => !item.opensRoot) ?? [],
-    }))
-    .filter((section) => section.items.length > 0);
 }
 
 export function getDocsSidebar(locale = 'en'): DocsSidebar {
@@ -190,9 +155,7 @@ export function getDocsSidebar(locale = 'en'): DocsSidebar {
   return {
     main: {
       href: '/docs',
-      sections: stripRootLinks(
-        toSidebarSections(tree.children, getSidebarCategoryItems)
-      ),
+      sections: toSidebarSections(tree.children),
       title: 'Plate',
     },
     nested,
@@ -202,11 +165,10 @@ export function getDocsSidebar(locale = 'en'): DocsSidebar {
 export function getDocsRootLinks(category: DocsCategory, locale = 'en') {
   const tree = source.getPageTree(locale);
 
-  return toSidebarSections(tree.children, getSidebarCategoryItems).flatMap(
-    (section) =>
-      getSidebarSectionCategory(section.title) === category
-        ? (section.items?.filter((item) => item.opensRoot) ?? [])
-        : []
+  return toSidebarSections(tree.children).flatMap((section) =>
+    getSidebarSectionCategory(section.title) === category
+      ? (section.items?.filter((item) => item.opensRoot) ?? [])
+      : []
   );
 }
 

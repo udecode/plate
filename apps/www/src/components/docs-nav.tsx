@@ -91,13 +91,26 @@ export function DocsNav({ sidebar }: { sidebar: DocsSidebar }) {
     () => selectDocsSidebar(sidebar, normalizedPathname),
     [sidebar, normalizedPathname]
   );
-  const navSections = React.useMemo(
-    () =>
-      view.lane === 'agents'
-        ? [...view.sections, AGENTS_EXPORTS_SECTION]
-        : view.sections,
-    [view]
-  );
+  const isAgentsPage =
+    normalizedPathname === '/docs/agents' ||
+    normalizedPathname.startsWith('/docs/agents/');
+  const navSections = React.useMemo(() => {
+    if (!isAgentsPage) return view.sections;
+
+    const agentsIndex = view.sections.findIndex(
+      (section) => section.title === 'For Coding Agents'
+    );
+
+    if (agentsIndex === -1) {
+      return [...view.sections, AGENTS_EXPORTS_SECTION];
+    }
+
+    return [
+      ...view.sections.slice(0, agentsIndex + 1),
+      AGENTS_EXPORTS_SECTION,
+      ...view.sections.slice(agentsIndex + 1),
+    ];
+  }, [isAgentsPage, view.sections]);
 
   React.useLayoutEffect(() => {
     restoreDocsNavScroll(DOCS_NAV_SCROLL_KEY);
