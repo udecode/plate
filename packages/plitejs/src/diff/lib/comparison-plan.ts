@@ -95,12 +95,20 @@ type PairContext = Readonly<{
 
 type Reading = Readonly<{ marks: readonly string[]; text: string }>;
 
+type MarksDelegation = Readonly<{
+  level: number;
+  owner: string;
+  windowFrom: number;
+  windowTo: number;
+}>;
+
 type WalkState = {
   readonly described: DescribedPairs;
   failures: string[];
   readonly groupOrder: ReadonlyMap<string, number>;
   readonly index: Sides<ComparisonDocumentIndex>;
   levels: number;
+  marksDelegated: MarksDelegation[];
   partitioned: boolean;
   requirements: Array<readonly [string, readonly string[]]>;
   windows: PlanWindow[];
@@ -362,17 +370,21 @@ const explain = (pair: PairContext | null, before: Unit, after: Unit) => {
 
 const truncate = (
   state: WalkState,
-  mark: Readonly<[number, number, number]>
+  mark: Readonly<[number, number, number, number]>
 ) => {
   state.windows.length = mark[0];
   state.requirements.length = mark[1];
   state.failures.length = mark[2];
+  state.marksDelegated.length = mark[3];
 };
 
-const markOf = (state: WalkState): Readonly<[number, number, number]> => [
+const markOf = (
+  state: WalkState
+): Readonly<[number, number, number, number]> => [
   state.windows.length,
   state.requirements.length,
   state.failures.length,
+  state.marksDelegated.length,
 ];
 
 const elementPair = (
@@ -512,15 +524,66 @@ const elementPair = (
     );
     return;
   }
+  const descendantsTo = state.windows.length;
   const descendants = state.windows.slice(descendantsFrom);
   const atLevel = descendants.filter((window) => window.level === childLevel);
+  const childDelegated = state.marksDelegated.filter(
+    (entry) =>
+      entry.level === childLevel &&
+      entry.windowFrom >= descendantsFrom &&
+      entry.windowTo <= descendantsTo
+  );
 
   for (const { effect, owner } of ownEffects) {
+    if (changesRuns(effect)) {
+      const ids = new Set<string>();
+
+      for (const entry of childDelegated) {
+        if (entry.owner !== owner) ids.add(entry.owner);
+      }
+      for (let index = descendantsFrom; index < descendantsTo; index += 1) {
+        const window = state.windows[index];
+
+        if (!window.marks) continue;
+        if (
+          childDelegated.some(
+            (entry) => index >= entry.windowFrom && index < entry.windowTo
+          )
+        ) {
+          continue;
+        }
+        for (const id of window.owners) {
+          if (id !== owner) ids.add(id);
+        }
+      }
+      if (ids.size === 0) {
+        const addsOrRemovesAtLevel = atLevel.filter(
+          ({ addsOrRemoves }) => addsOrRemoves
+        );
+        const fallbackTargets =
+          addsOrRemovesAtLevel.length > 0 ? addsOrRemovesAtLevel : descendants;
+
+        for (const window of fallbackTargets) {
+          for (const id of window.owners) {
+            if (id !== owner) ids.add(id);
+          }
+        }
+      }
+      state.requirements.push([owner, [...ids]]);
+      if (ids.size > 0 && jsonEqual(before.properties, after.properties)) {
+        state.marksDelegated.push({
+          level,
+          owner,
+          windowFrom: descendantsFrom,
+          windowTo: descendantsTo,
+        });
+      }
+      continue;
+    }
+
     let targets: readonly PlanWindow[];
 
-    if (changesRuns(effect)) {
-      targets = descendants.filter(({ marks }) => marks);
-    } else if (effect.kind === 'structure') {
+    if (effect.kind === 'structure') {
       targets = atLevel.filter(({ structural }) => structural);
     } else if (effect.kind === 'text') {
       targets = descendants.filter(({ text }) => text);
@@ -697,6 +760,7 @@ const walkPlan = (input: PlanInput): ComparisonPlan => {
     groupOrder: new Map(groups.map(({ id }, index) => [id, index])),
     index: { after: afterIndex, before: beforeIndex },
     levels: 0,
+    marksDelegated: [],
     partitioned: true,
     requirements: [],
     windows: [],

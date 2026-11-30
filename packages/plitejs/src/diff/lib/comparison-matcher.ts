@@ -112,10 +112,23 @@ const graphemeSegmenter =
     ? new Intl.Segmenter('und', { granularity: 'grapheme' })
     : null;
 
+const LIST_ENUM_PREFIX =
+  /^\s*(?:\(\d{1,3}\)|\d{1,3}[.)]|\([a-zA-Z]\)|(?:i{1,3}|iv|vi{0,3}|ix|x|[a-zA-Z])[.)])\s+(?![a-zA-Z]\.)/u;
+
+const stripListPrefix = (text: string) => {
+  const match = LIST_ENUM_PREFIX.exec(text);
+
+  if (!match) return text;
+  const rest = text.slice(match[0].length);
+
+  return rest.trim().length > 0 ? rest : text;
+};
+
 const semanticTokensFromSegments = (segments: readonly string[]) => {
   const tokens = new Set<string>();
+  const normalizedSegments = segments.map(stripListPrefix);
 
-  for (const segment of segments) {
+  for (const segment of normalizedSegments) {
     if (segment.length === 0) continue;
     const lower = segment.toLocaleLowerCase('und');
 
@@ -127,7 +140,7 @@ const semanticTokensFromSegments = (segments: readonly string[]) => {
     }
     if (tokens.size >= 96) break;
   }
-  for (const segment of segments) {
+  for (const segment of normalizedSegments) {
     if (segment.length === 0) continue;
     const compact = segment.toLocaleLowerCase('und').replaceAll(/\s/gu, '');
     const characters = graphemeSegmenter
@@ -348,15 +361,17 @@ const candidateScore = (
 ) => {
   if (before.blockContainer !== after.blockContainer) return 0;
   if (!compatibleVoidKind(before, after)) return 0;
+  const beforeText = stripListPrefix(before.text);
+  const afterText = stripListPrefix(after.text);
   const text = Math.max(
     semanticSimilarity(beforeTokens, afterTokens),
-    shortTextSimilarity(before.text, after.text)
+    shortTextSimilarity(beforeText, afterText)
   );
   const length =
-    before.text.length === 0 && after.text.length === 0
+    beforeText.length === 0 && afterText.length === 0
       ? 1
-      : Math.min(before.text.length, after.text.length) /
-        Math.max(before.text.length, after.text.length, 1);
+      : Math.min(beforeText.length, afterText.length) /
+        Math.max(beforeText.length, afterText.length, 1);
   const properties = propertySimilarity(before, after);
   const type = before.type === after.type ? 1 : 0;
   const structure =
@@ -369,19 +384,23 @@ const candidateScore = (
 
   if (
     text < 0.24 &&
-    position === 0 &&
-    !(before.text.length === 0 && properties === 1 && type === 1)
+    !(
+      beforeText.length === 0 &&
+      afterText.length === 0 &&
+      properties === 1 &&
+      type === 1
+    )
   ) {
     return 0;
   }
 
   return (
-    text * 0.45 +
-    length * 0.15 +
+    text * 0.58 +
+    length * 0.14 +
     properties * 0.1 +
-    type * 0.15 +
+    type * 0.12 +
     structure * 0.05 +
-    position * 0.25
+    position * 0.06
   );
 };
 
@@ -1289,6 +1308,148 @@ const composeSetMemberGroups = (
     : Object.freeze(mergeGroups(changes, merges));
 };
 
+type GridCellSlot = Readonly<{
+  cellIndex: number;
+  col: number;
+  colSpan: number;
+  rowSpan: number;
+  spanning: boolean;
+}>;
+
+const isGridRole = (node: ComparisonIndexNode, role: 'cell' | 'grid' | 'row') =>
+  node.structure?.kind === 'grid' && node.structure.role === role;
+
+const readGridSpan = (node: ComparisonIndexNode, key: string | null) => {
+  if (!key) return 1;
+  const raw = node.properties[key];
+
+  return typeof raw === 'number' && Number.isInteger(raw) && raw > 1 ? raw : 1;
+};
+
+const buildVirtualTableGrid = (
+  table: ComparisonIndexNode,
+  index: ComparisonDocumentIndex
+) => {
+  const rows = table.childIndexes.filter((childIndex) =>
+    isGridRole(index.nodes[childIndex], 'row')
+  );
+  const occupied = new Set<string>();
+  const slotsByRow = new Map<number, Map<number, GridCellSlot>>();
+  let maxCol = 0;
+
+  for (let rowAt = 0; rowAt < rows.length; rowAt += 1) {
+    const rowIndex = rows[rowAt];
+    const rowNode = index.nodes[rowIndex];
+    const cells = rowNode.childIndexes.filter((childIndex) =>
+      isGridRole(index.nodes[childIndex], 'cell')
+    );
+    const rowSlots = new Map<number, GridCellSlot>();
+    let col = 0;
+
+    for (const cellIndex of cells) {
+      while (occupied.has(`${rowAt}:${col}`)) col += 1;
+      const cell = index.nodes[cellIndex];
+      const cellStructure =
+        cell.structure?.kind === 'grid' ? cell.structure : null;
+      const colSpan = readGridSpan(
+        cell,
+        cellStructure?.columnSpan?.key ?? null
+      );
+      const rowSpan = readGridSpan(cell, cellStructure?.rowSpan?.key ?? null);
+      const slot: GridCellSlot = Object.freeze({
+        cellIndex,
+        col,
+        colSpan,
+        rowSpan,
+        spanning: colSpan > 1 || rowSpan > 1,
+      });
+
+      rowSlots.set(col, slot);
+      for (let dr = 0; dr < rowSpan; dr += 1) {
+        for (let dc = 0; dc < colSpan; dc += 1) {
+          occupied.add(`${rowAt + dr}:${col + dc}`);
+        }
+      }
+      col += colSpan;
+      if (col > maxCol) maxCol = col;
+    }
+    slotsByRow.set(rowIndex, rowSlots);
+  }
+
+  return Object.freeze({ maxCol, rows, slotsByRow });
+};
+
+const gridRowCellSimilarity = (
+  beforeRow: ComparisonIndexNode,
+  afterRow: ComparisonIndexNode,
+  before: ComparisonDocumentIndex,
+  after: ComparisonDocumentIndex,
+  tokenCacheBefore: Map<number, ReadonlySet<string>>,
+  tokenCacheAfter: Map<number, ReadonlySet<string>>
+) => {
+  const beforeCells = beforeRow.childIndexes
+    .map((childIndex) => before.nodes[childIndex])
+    .filter((child) => isGridRole(child, 'cell'));
+  const afterCells = afterRow.childIndexes
+    .map((childIndex) => after.nodes[childIndex])
+    .filter((child) => isGridRole(child, 'cell'));
+  const maxCells = Math.max(beforeCells.length, afterCells.length);
+
+  if (maxCells === 0) return 0;
+  const cachedTokens = (
+    cache: Map<number, ReadonlySet<string>>,
+    node: ComparisonIndexNode,
+    doc: ComparisonDocumentIndex
+  ) => {
+    let tokens = cache.get(node.index);
+
+    if (!tokens) {
+      tokens = nodeSemanticTokens(node, doc);
+      cache.set(node.index, tokens);
+    }
+
+    return tokens;
+  };
+  const cellEdges: Array<{ a: number; b: number; score: number }> = [];
+
+  for (let b = 0; b < beforeCells.length; b += 1) {
+    const bCell = beforeCells[b];
+    const bText = stripListPrefix(bCell.text);
+
+    for (let a = 0; a < afterCells.length; a += 1) {
+      const aCell = afterCells[a];
+      const aText = stripListPrefix(aCell.text);
+      let score = 0;
+
+      if (bText.length > 0 && bText === aText) {
+        score = 1;
+      } else if (bText.length > 0 && aText.length > 0) {
+        score = Math.max(
+          semanticSimilarity(
+            cachedTokens(tokenCacheBefore, bCell, before),
+            cachedTokens(tokenCacheAfter, aCell, after)
+          ),
+          shortTextSimilarity(bText, aText)
+        );
+      }
+      if (score >= 0.4) cellEdges.push({ a, b, score });
+    }
+  }
+  cellEdges.sort((left, right) => right.score - left.score);
+  const usedBefore = new Set<number>();
+  const usedAfter = new Set<number>();
+  let total = 0;
+
+  for (const edge of cellEdges) {
+    if (usedBefore.has(edge.b) || usedAfter.has(edge.a)) continue;
+    usedBefore.add(edge.b);
+    usedAfter.add(edge.a);
+    total += edge.score;
+  }
+
+  return total / maxCells;
+};
+
 export const matchComparison = async (
   before: ComparisonDocumentIndex,
   after: ComparisonDocumentIndex,
@@ -1391,6 +1552,13 @@ export const matchComparison = async (
     exactAfter.set(key, values);
   }
 
+  const deferredDuplicateCells: Array<
+    Readonly<{
+      sources: readonly ComparisonIndexNode[];
+      targets: readonly ComparisonIndexNode[];
+    }>
+  > = [];
+
   for (const [hash, beforeBucket] of exactBefore) {
     const afterBucket = exactAfter.get(hash);
 
@@ -1429,6 +1597,19 @@ export const matchComparison = async (
 
       if (availableSources.length === 1 && availableTargets.length === 1) {
         recordPair(availableSources[0], availableTargets[0]);
+        continue;
+      }
+      if (
+        duplicate &&
+        availableSources.length > 0 &&
+        availableTargets.length > 0 &&
+        availableSources.every((node) => isGridRole(node, 'cell')) &&
+        availableTargets.every((node) => isGridRole(node, 'cell'))
+      ) {
+        deferredDuplicateCells.push({
+          sources: availableSources,
+          targets: availableTargets,
+        });
         continue;
       }
       const sortedSources = availableSources.toSorted(compareNodeOrder);
@@ -1525,17 +1706,365 @@ export const matchComparison = async (
     }
   }
 
+  // Pair remaining unmatched tables by scope + content similarity, then run
+  // column-order-invariant row pairing and virtual-grid column alignment.
+  {
+    const unmatchedBeforeTables = beforeElements.filter(
+      (node) => !matchedBefore.has(node.index) && isGridRole(node, 'grid')
+    );
+    const unmatchedAfterTables = afterElements.filter(
+      (node) => !matchedAfter.has(node.index) && isGridRole(node, 'grid')
+    );
+
+    if (
+      unmatchedBeforeTables.length > 0 &&
+      unmatchedAfterTables.length > 0 &&
+      unmatchedBeforeTables.length * unmatchedAfterTables.length <= 256
+    ) {
+      const tableEdges: Array<{
+        after: ComparisonIndexNode;
+        before: ComparisonIndexNode;
+        score: number;
+      }> = [];
+
+      for (const bTable of unmatchedBeforeTables) {
+        const bTokens = nodeSemanticTokens(bTable, before);
+
+        for (const aTable of unmatchedAfterTables) {
+          if (!sameScope(bTable, aTable) || bTable.type !== aTable.type) {
+            continue;
+          }
+          localAlignmentCells += 1;
+          const score = candidateScore(
+            bTable,
+            aTable,
+            bTokens,
+            nodeSemanticTokens(aTable, after)
+          );
+
+          if (score >= 0.45) {
+            tableEdges.push({ after: aTable, before: bTable, score });
+          }
+        }
+      }
+      tableEdges.sort(
+        (left, right) =>
+          right.score - left.score ||
+          compareNodeOrder(left.before, right.before) ||
+          compareNodeOrder(left.after, right.after)
+      );
+      for (const edge of tableEdges) {
+        if (
+          matchedBefore.has(edge.before.index) ||
+          matchedAfter.has(edge.after.index)
+        ) {
+          continue;
+        }
+        recordPair(edge.before, edge.after, false);
+      }
+    }
+
+    const tokenCacheBefore = new Map<number, ReadonlySet<string>>();
+    const tokenCacheAfter = new Map<number, ReadonlySet<string>>();
+    const cachedTokens = (
+      cache: Map<number, ReadonlySet<string>>,
+      node: ComparisonIndexNode,
+      doc: ComparisonDocumentIndex
+    ) => {
+      let tokens = cache.get(node.index);
+
+      if (!tokens) {
+        tokens = nodeSemanticTokens(node, doc);
+        cache.set(node.index, tokens);
+      }
+
+      return tokens;
+    };
+    const matchedTablePairs = pairs.filter(
+      (pair) =>
+        isGridRole(before.nodes[pair.before], 'grid') &&
+        isGridRole(after.nodes[pair.after], 'grid')
+    );
+
+    for (const tablePair of matchedTablePairs) {
+      const beforeTable = before.nodes[tablePair.before];
+      const afterTable = after.nodes[tablePair.after];
+      const beforeGrid = buildVirtualTableGrid(beforeTable, before);
+      const afterGrid = buildVirtualTableGrid(afterTable, after);
+      const unmatchedBeforeRows = beforeGrid.rows.filter(
+        (rowIndex) => !matchedBefore.has(rowIndex)
+      );
+      const unmatchedAfterRows = afterGrid.rows.filter(
+        (rowIndex) => !matchedAfter.has(rowIndex)
+      );
+
+      if (
+        unmatchedBeforeRows.length > 0 &&
+        unmatchedAfterRows.length > 0 &&
+        unmatchedBeforeRows.length * unmatchedAfterRows.length <= 4096
+      ) {
+        const beforeRowPos = new Map(
+          beforeGrid.rows.map((rowIndex, at) => [rowIndex, at])
+        );
+        const afterRowPos = new Map(
+          afterGrid.rows.map((rowIndex, at) => [rowIndex, at])
+        );
+        const rowEdges: Array<{
+          after: number;
+          before: number;
+          score: number;
+        }> = [];
+
+        for (const bRowIndex of unmatchedBeforeRows) {
+          const bRow = before.nodes[bRowIndex];
+
+          for (const aRowIndex of unmatchedAfterRows) {
+            const aRow = after.nodes[aRowIndex];
+
+            if (bRow.type !== aRow.type) continue;
+            localAlignmentCells += 1;
+            const sim = gridRowCellSimilarity(
+              bRow,
+              aRow,
+              before,
+              after,
+              tokenCacheBefore,
+              tokenCacheAfter
+            );
+            const samePos =
+              beforeRowPos.get(bRowIndex) === afterRowPos.get(aRowIndex)
+                ? 0.02
+                : 0;
+
+            if (sim >= 0.45) {
+              rowEdges.push({
+                after: aRowIndex,
+                before: bRowIndex,
+                score: sim + samePos,
+              });
+            }
+          }
+        }
+        rowEdges.sort(
+          (left, right) =>
+            right.score - left.score ||
+            compareNodeOrder(
+              before.nodes[left.before],
+              before.nodes[right.before]
+            ) ||
+            compareNodeOrder(after.nodes[left.after], after.nodes[right.after])
+        );
+        for (const edge of rowEdges) {
+          if (matchedBefore.has(edge.before) || matchedAfter.has(edge.after)) {
+            continue;
+          }
+          recordPair(before.nodes[edge.before], after.nodes[edge.after], false);
+        }
+      }
+
+      const pairByBeforeNow = new Map(pairs.map((pair) => [pair.before, pair]));
+      const matchedRowPairs: Array<readonly [number, number]> = [];
+
+      for (const bRowIndex of beforeGrid.rows) {
+        const rowPair = pairByBeforeNow.get(bRowIndex);
+
+        if (rowPair && afterGrid.slotsByRow.has(rowPair.after)) {
+          matchedRowPairs.push([bRowIndex, rowPair.after]);
+        }
+      }
+
+      if (
+        matchedRowPairs.length === 0 ||
+        beforeGrid.maxCol === 0 ||
+        afterGrid.maxCol === 0 ||
+        beforeGrid.maxCol > 32 ||
+        afterGrid.maxCol > 32
+      ) {
+        continue;
+      }
+
+      const colEdges: Array<{
+        afterCol: number;
+        beforeCol: number;
+        score: number;
+      }> = [];
+
+      for (let bc = 0; bc < beforeGrid.maxCol; bc += 1) {
+        for (let ac = 0; ac < afterGrid.maxCol; ac += 1) {
+          let score = 0;
+
+          for (const [bRowIndex, aRowIndex] of matchedRowPairs) {
+            const bSlot = beforeGrid.slotsByRow.get(bRowIndex)?.get(bc);
+            const aSlot = afterGrid.slotsByRow.get(aRowIndex)?.get(ac);
+
+            if (!bSlot || !aSlot || bSlot.spanning || aSlot.spanning) continue;
+            localAlignmentCells += 1;
+            const bCell = before.nodes[bSlot.cellIndex];
+            const aCell = after.nodes[aSlot.cellIndex];
+
+            if (
+              pairByBeforeNow.get(bSlot.cellIndex)?.after === aSlot.cellIndex
+            ) {
+              score += 2;
+            } else if (bCell.text.length > 0 && bCell.text === aCell.text) {
+              score += 1.5;
+            } else if (bCell.text.length > 0 && aCell.text.length > 0) {
+              const sim = Math.max(
+                semanticSimilarity(
+                  cachedTokens(tokenCacheBefore, bCell, before),
+                  cachedTokens(tokenCacheAfter, aCell, after)
+                ),
+                shortTextSimilarity(
+                  stripListPrefix(bCell.text),
+                  stripListPrefix(aCell.text)
+                )
+              );
+
+              if (sim >= 0.4) score += sim;
+            }
+          }
+          if (score >= 0.9) {
+            colEdges.push({
+              afterCol: ac,
+              beforeCol: bc,
+              score: score + (bc === ac ? 0.01 : 0),
+            });
+          }
+        }
+      }
+      colEdges.sort(
+        (left, right) =>
+          right.score - left.score ||
+          left.beforeCol - right.beforeCol ||
+          left.afterCol - right.afterCol
+      );
+      const alignedCol = new Map<number, number>();
+      const usedAfterCols = new Set<number>();
+
+      for (const edge of colEdges) {
+        if (
+          alignedCol.has(edge.beforeCol) ||
+          usedAfterCols.has(edge.afterCol)
+        ) {
+          continue;
+        }
+        alignedCol.set(edge.beforeCol, edge.afterCol);
+        usedAfterCols.add(edge.afterCol);
+      }
+      if (
+        beforeGrid.maxCol === afterGrid.maxCol &&
+        alignedCol.size === beforeGrid.maxCol - 1
+      ) {
+        let missingBefore = -1;
+        let missingAfter = -1;
+
+        for (let col = 0; col < beforeGrid.maxCol; col += 1) {
+          if (!alignedCol.has(col)) missingBefore = col;
+          if (!usedAfterCols.has(col)) missingAfter = col;
+        }
+        if (missingBefore !== -1 && missingAfter !== -1) {
+          alignedCol.set(missingBefore, missingAfter);
+        }
+      }
+
+      for (const [bRowIndex, aRowIndex] of matchedRowPairs) {
+        const bRowSlots = beforeGrid.slotsByRow.get(bRowIndex);
+        const aRowSlots = afterGrid.slotsByRow.get(aRowIndex);
+
+        if (!bRowSlots || !aRowSlots) continue;
+        for (const [bc, ac] of alignedCol) {
+          const bSlot = bRowSlots.get(bc);
+          const aSlot = aRowSlots.get(ac);
+
+          if (!bSlot || !aSlot || bSlot.spanning || aSlot.spanning) continue;
+          if (
+            matchedBefore.has(bSlot.cellIndex) ||
+            matchedAfter.has(aSlot.cellIndex)
+          ) {
+            continue;
+          }
+          const bCell = before.nodes[bSlot.cellIndex];
+          const aCell = after.nodes[aSlot.cellIndex];
+
+          if (bCell.type !== aCell.type || !compatibleVoidKind(bCell, aCell)) {
+            continue;
+          }
+          recordPair(bCell, aCell, bCell.canonical === aCell.canonical);
+        }
+      }
+    }
+
+    for (const bucket of deferredDuplicateCells) {
+      const availableSources = bucket.sources.filter(
+        ({ index }) => !matchedBefore.has(index)
+      );
+      const availableTargets = bucket.targets.filter(
+        ({ index }) => !matchedAfter.has(index)
+      );
+
+      if (availableSources.length === 0 || availableTargets.length === 0) {
+        continue;
+      }
+      const sortedSources = availableSources.toSorted(compareNodeOrder);
+      const sortedTargets = availableTargets.toSorted(compareNodeOrder);
+      const targetByPath = new Map(
+        sortedTargets.map((target) => [nodeKey(target), target])
+      );
+      const usedTargets = new Set<number>();
+      const remainingSources: ComparisonIndexNode[] = [];
+
+      for (const source of sortedSources) {
+        const target = targetByPath.get(nodeKey(source));
+
+        if (target && !usedTargets.has(target.index)) {
+          recordPair(source, target);
+          usedTargets.add(target.index);
+        } else {
+          remainingSources.push(source);
+        }
+      }
+      const remainingTargets = sortedTargets.filter(
+        (target) => !usedTargets.has(target.index)
+      );
+
+      for (
+        let index = 0;
+        index < Math.min(remainingSources.length, remainingTargets.length);
+        index += 1
+      ) {
+        recordPair(remainingSources[index], remainingTargets[index]);
+      }
+      ambiguous = true;
+    }
+  }
+
   for (const [root, beforeRoot] of before.roots) {
     const afterRoot = after.roots.get(root);
 
     if (!afterRoot) continue;
     const beforeNodes = beforeRoot.topLevelIndexes.filter(
       (index) =>
-        before.nodes[index].kind === 'element' && !matchedBefore.has(index)
+        before.nodes[index].kind === 'element' &&
+        !before.nodes[index].blockContainer &&
+        !matchedBefore.has(index)
     );
     const afterNodes = afterRoot.topLevelIndexes.filter(
       (index) =>
-        after.nodes[index].kind === 'element' && !matchedAfter.has(index)
+        after.nodes[index].kind === 'element' &&
+        !after.nodes[index].blockContainer &&
+        !matchedAfter.has(index)
+    );
+    const directBeforeNodes = beforeRoot.nodeIndexes.filter(
+      (index) =>
+        before.nodes[index].kind === 'element' &&
+        !before.nodes[index].blockContainer &&
+        !matchedBefore.has(index)
+    );
+    const directAfterNodes = afterRoot.nodeIndexes.filter(
+      (index) =>
+        after.nodes[index].kind === 'element' &&
+        !after.nodes[index].blockContainer &&
+        !matchedAfter.has(index)
     );
     const targetWindows = new Map<string, number[][]>();
     const targetWindowCounts = new Map<string, number>();
@@ -1548,15 +2077,23 @@ export const matchComparison = async (
     );
     const targetTokenNodes = createTokenNodeIndex(afterNodes, after);
     const sourceTokenNodes = createTokenNodeIndex(beforeNodes, before);
+    const directTargetTokenNodes = createTokenNodeIndex(
+      directAfterNodes,
+      after
+    );
+    const directSourceTokenNodes = createTokenNodeIndex(
+      directBeforeNodes,
+      before
+    );
     const targetByPath = new Map(
-      afterNodes.map((index) => [nodeKey(after.nodes[index]), index])
+      directAfterNodes.map((index) => [nodeKey(after.nodes[index]), index])
     );
     const sourceByPath = new Map(
-      beforeNodes.map((index) => [nodeKey(before.nodes[index]), index])
+      directBeforeNodes.map((index) => [nodeKey(before.nodes[index]), index])
     );
     const bestDirectTargetScore = (source: ComparisonIndexNode) => {
       if (directWindowDisambiguations >= MAX_DIRECT_WINDOW_DISAMBIGUATIONS) {
-        return 0;
+        return 1;
       }
       const candidates = new Set<number>();
       const samePath = targetByPath.get(nodeKey(source));
@@ -1564,7 +2101,7 @@ export const matchComparison = async (
 
       if (samePath !== undefined) candidates.add(samePath);
       for (const token of sourceTokens) {
-        for (const index of targetTokenNodes.get(token) ?? []) {
+        for (const index of directTargetTokenNodes.get(token) ?? []) {
           candidates.add(index);
           if (candidates.size >= DIRECT_CANDIDATES_PER_NODE) break;
         }
@@ -1574,7 +2111,7 @@ export const matchComparison = async (
       let best = 0;
       for (const index of candidates) {
         if (directWindowDisambiguations >= MAX_DIRECT_WINDOW_DISAMBIGUATIONS) {
-          return 0;
+          return 1;
         }
         directWindowDisambiguations += 1;
         const target = after.nodes[index];
@@ -1600,7 +2137,7 @@ export const matchComparison = async (
     };
     const bestDirectSourceScore = (target: ComparisonIndexNode) => {
       if (directWindowDisambiguations >= MAX_DIRECT_WINDOW_DISAMBIGUATIONS) {
-        return 0;
+        return 1;
       }
       const candidates = new Set<number>();
       const samePath = sourceByPath.get(nodeKey(target));
@@ -1608,7 +2145,7 @@ export const matchComparison = async (
 
       if (samePath !== undefined) candidates.add(samePath);
       for (const token of targetTokens) {
-        for (const index of sourceTokenNodes.get(token) ?? []) {
+        for (const index of directSourceTokenNodes.get(token) ?? []) {
           candidates.add(index);
           if (candidates.size >= DIRECT_CANDIDATES_PER_NODE) break;
         }
@@ -1618,7 +2155,7 @@ export const matchComparison = async (
       let best = 0;
       for (const index of candidates) {
         if (directWindowDisambiguations >= MAX_DIRECT_WINDOW_DISAMBIGUATIONS) {
-          return 0;
+          return 1;
         }
         directWindowDisambiguations += 1;
         const source = before.nodes[index];
@@ -1914,6 +2451,60 @@ export const matchComparison = async (
       matchedAfter.add(pair.after);
     });
 
+  // Pair remaining unmatched same-path slots after all content matches are
+  // claimed so full in-place rewrites keep element identity without overriding
+  // moved content matches.
+  if (!exhausted) {
+    const pairByBeforeFallback = new Map(
+      pairs.map((pair) => [pair.before, pair.after])
+    );
+
+    for (const source of unmatchedBefore) {
+      if (matchedBefore.has(source.index)) continue;
+      const target = unmatchedAfterByPath.get(nodeKey(source));
+
+      if (
+        !target ||
+        matchedAfter.has(target.index) ||
+        !sameScope(source, target) ||
+        source.type !== target.type ||
+        source.blockContainer !== target.blockContainer ||
+        !compatibleVoidKind(source, target)
+      ) {
+        continue;
+      }
+      const parentConsistent =
+        source.parentIndex === null
+          ? target.parentIndex === null
+          : target.parentIndex !== null &&
+            (pairByBeforeFallback.get(source.parentIndex) ===
+              target.parentIndex ||
+              (!matchedBefore.has(source.parentIndex) &&
+                !matchedAfter.has(target.parentIndex)));
+
+      if (!parentConsistent) continue;
+      const beforeText = stripListPrefix(source.text);
+      const afterText = stripListPrefix(target.text);
+      const length =
+        beforeText.length === 0 && afterText.length === 0
+          ? 1
+          : Math.min(beforeText.length, afterText.length) /
+            Math.max(beforeText.length, afterText.length, 1);
+      const properties = propertySimilarity(source, target);
+      const structure =
+        source.structure?.kind === target.structure?.kind &&
+        source.structure !== null &&
+        target.structure !== null
+          ? 1
+          : 0;
+
+      if (length * 0.15 + properties * 0.1 + structure * 0.05 >= 0.18) {
+        recordPair(source, target, false);
+        pairByBeforeFallback.set(source.index, target.index);
+      }
+    }
+  }
+
   // Inside a matched grid cell, pair unmatched same-type children at matching
   // positions so an in-place edit to a short cell does not emit a parent text
   // change overlapping child delete and insert changes.
@@ -1993,10 +2584,18 @@ export const matchComparison = async (
       : parentPairByBefore.get(source.parentIndex) === target.parentIndex);
 
   for (const source of beforeElements) {
-    if (relatedBefore.has(source.index) || source.text.length === 0) continue;
+    if (
+      relatedBefore.has(source.index) ||
+      source.blockContainer ||
+      source.text.length === 0
+    ) {
+      continue;
+    }
     const targets = afterElements.filter(
       (target) =>
-        !relatedAfter.has(target.index) && sameParentContext(source, target)
+        !relatedAfter.has(target.index) &&
+        !target.blockContainer &&
+        sameParentContext(source, target)
     );
     const targetSiblings =
       targets.length > 0 ? siblings(after, targets[0]) : [];
@@ -2008,7 +2607,10 @@ export const matchComparison = async (
         localAlignmentCells += 1;
         if (
           window.length !== size ||
-          window.some((index) => relatedAfter.has(index))
+          window.some(
+            (index) =>
+              relatedAfter.has(index) || after.nodes[index].blockContainer
+          )
         ) {
           continue;
         }
@@ -2034,10 +2636,18 @@ export const matchComparison = async (
   }
 
   for (const target of afterElements) {
-    if (relatedAfter.has(target.index) || target.text.length === 0) continue;
+    if (
+      relatedAfter.has(target.index) ||
+      target.blockContainer ||
+      target.text.length === 0
+    ) {
+      continue;
+    }
     const sources = beforeElements.filter(
       (source) =>
-        !relatedBefore.has(source.index) && sameParentContext(source, target)
+        !relatedBefore.has(source.index) &&
+        !source.blockContainer &&
+        sameParentContext(source, target)
     );
     const sourceSiblings =
       sources.length > 0 ? siblings(before, sources[0]) : [];
@@ -2049,7 +2659,10 @@ export const matchComparison = async (
         localAlignmentCells += 1;
         if (
           window.length !== size ||
-          window.some((index) => relatedBefore.has(index))
+          window.some(
+            (index) =>
+              relatedBefore.has(index) || before.nodes[index].blockContainer
+          )
         ) {
           continue;
         }
@@ -2273,8 +2886,11 @@ export const matchComparison = async (
       after,
       byBefore
     );
+    const gridChildrenOwnText =
+      source.blockContainer && source.structure?.kind === 'grid';
     const differences =
-      source.blockContainer && changedDescendants.length > 0
+      gridChildrenOwnText ||
+      (source.blockContainer && changedDescendants.length > 0)
         ? []
         : textDifferences(source, target, before, after).filter(
             (difference) =>
