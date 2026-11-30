@@ -55,6 +55,7 @@ import {
 } from '../wire/presence';
 import {
   type SyncClientMessage,
+  type SyncDocumentSnapshot,
   type SyncEntry,
   type SyncHello,
   type SyncReauth,
@@ -72,6 +73,7 @@ import {
   SYNC_RULES,
   digestOf,
   dispositionOf,
+  documentDigestOf,
   documentOf,
   judgeV4DecisionSpan,
   measureMessage,
@@ -313,10 +315,20 @@ export type SyncConnect = (
   restored?: SyncConnectionSnapshot
 ) => SyncConnection;
 
+/** Options for `SyncServer.getDocument`. */
+export type SyncGetDocumentOptions =
+  | Readonly<{ grant?: undefined; raw?: false; version?: number }>
+  | Readonly<{ grant: SyncGrant; raw?: false; version?: number }>
+  | Readonly<{ grant?: undefined; raw: true; version?: number }>;
+
 /** Authoritative sync server returned by `createSyncServer`. */
 export type SyncServer<TEditor extends AnyEditor = Editor> = Readonly<{
   connect: SyncConnect;
   disconnect: (name: string, match: SyncPeerMatch) => Promise<void>;
+  getDocument: (
+    name: string,
+    options?: SyncGetDocumentOptions
+  ) => Promise<SyncDocumentSnapshot | null>;
   resetEpoch: (name: string) => Promise<StoredRoom>;
   run: <T>(
     name: string,
@@ -414,6 +426,21 @@ export type SyncServerOptions<
   ) => Promise<SyncAdmitDecision> | SyncAdmitDecision;
   /** Called when an inbound connection turn fails (defaults to `console.error`). */
   onError?: (error: unknown) => void;
+  /**
+   * Optional read projection hook for `access: 'read'` peers and
+   * `server.getDocument(..., { grant })`. Runs on a deep clone of the canonical
+   * document; writers (`edit` / `suggest`) always receive the canonical document.
+   */
+  projectRead?: (
+    document: JsonEditorValue,
+    grant: SyncGrant
+  ) => JsonEditorValue;
+  /**
+   * Optional cache key for memoizing `projectRead` across peers sharing the
+   * same effective projection within one room version (defaults to
+   * `JSON.stringify(grant)`).
+   */
+  projectionKey?: (grant: SyncGrant) => string;
   storage: SyncStorage;
   /**
    * `idle` unloads a room 60 s after its last message. `host` never unloads,
@@ -428,6 +455,7 @@ type Peer = {
   grant: SyncGrant | null;
   grantRevision: number;
   id: string;
+  lastProjected: JsonEditorValue | null;
   open: boolean;
   presence: SyncPresencePeerState | null;
   rejoining: boolean;
@@ -451,6 +479,8 @@ type LoadedRoom = {
   isSetValued: DocumentSetPropertyResolver;
   logged: number;
   name: string;
+  projectionCache: Map<string, JsonEditorValue>;
+  projectionCacheVersion: number;
   revision: number;
   rules: number;
   schema: string;
@@ -549,6 +579,8 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
   onError = (error) => {
     console.error('The sync room failed a turn.', error);
   },
+  projectRead,
+  projectionKey,
   storage,
   unload: unloadAfter = 'idle',
 }: SyncServerOptions<Value, readonly [], TEditor>): SyncServer<TEditor> => {
@@ -636,6 +668,8 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       isSetValued,
       logged: 0,
       name,
+      projectionCache: new Map(),
+      projectionCacheVersion: -1,
       revision: stored.revision,
       rules: stored.rules,
       schema,
@@ -1909,6 +1943,224 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     };
   };
 
+  const isProjectedGrant = (grant: SyncGrant | null): boolean =>
+    Boolean(projectRead && grant && grant.access === 'read');
+
+  const projectDocument = (
+    editor: AnyEditor,
+    doc: JsonEditorValue,
+    grant: SyncGrant
+  ):
+    | Readonly<{ document: JsonEditorValue; ok: true }>
+    | Readonly<{ error: unknown; ok: false }> => {
+    if (!projectRead) {
+      return { document: documentOf(doc), ok: true };
+    }
+    try {
+      const projected = projectRead(structuredClone(documentOf(doc)), grant);
+
+      if (typeof projected !== 'object' || projected === null) {
+        return {
+          error: new TypeError(
+            'SyncServerOptions.projectRead must return a document object.'
+          ),
+          ok: false,
+        };
+      }
+      const canonical = documentOf(projected);
+
+      editor.read.schema.assertDocument(canonical);
+
+      return { document: canonical, ok: true };
+    } catch (error) {
+      return { error, ok: false };
+    }
+  };
+
+  const projectForRoom = (
+    room: LoadedRoom,
+    grant: SyncGrant
+  ):
+    | Readonly<{ document: JsonEditorValue; ok: true }>
+    | Readonly<{ error: unknown; ok: false }> => {
+    if (!projectRead) {
+      return { document: documentOf(room.value), ok: true };
+    }
+    if (room.projectionCacheVersion !== room.head) {
+      room.projectionCache.clear();
+      room.projectionCacheVersion = room.head;
+    }
+
+    let cacheKey: string;
+
+    try {
+      cacheKey = projectionKey ? projectionKey(grant) : JSON.stringify(grant);
+    } catch (error) {
+      return { error, ok: false };
+    }
+
+    const cached = room.projectionCache.get(cacheKey);
+
+    if (cached !== undefined) {
+      return { document: cached, ok: true };
+    }
+
+    const computed = projectDocument(room.editor, room.value, grant);
+
+    if (computed.ok) {
+      room.projectionCache.set(cacheKey, computed.document);
+    }
+
+    return computed;
+  };
+
+  const presenceForRecipient = (
+    state: SyncPresencePeerState,
+    recipient: Peer
+  ): SyncPresencePeerState =>
+    isProjectedGrant(recipient.grant) ? { ...state, selection: null } : state;
+
+  const deliverPresenceState = (slot: Slot, target: Peer) => {
+    const now = Date.now();
+    const activePeers: SyncPresencePeerState[] = [];
+
+    for (const other of [...slot.peers]) {
+      if (other !== target && live(other, now) && other.presence !== null) {
+        activePeers.push(presenceForRecipient(other.presence, target));
+      }
+    }
+    if (activePeers.length > 0 && live(target, now)) {
+      target.sendRaw(
+        encodePresenceServerFrame({
+          peers: activePeers,
+          type: 'presence_state',
+        })
+      );
+    }
+  };
+
+  const broadcastPresenceState = (
+    slot: Slot,
+    sender: Peer,
+    state: SyncPresencePeerState
+  ) => {
+    const now = Date.now();
+    let fullRaw: string | null = null;
+    let maskedRaw: string | null = null;
+
+    for (const other of [...slot.peers]) {
+      if (other === sender || !live(other, now)) continue;
+      if (isProjectedGrant(other.grant)) {
+        maskedRaw ??= encodePresenceServerFrame({
+          ...state,
+          selection: null,
+          type: 'presence',
+        });
+        other.sendRaw(maskedRaw);
+      } else {
+        fullRaw ??= encodePresenceServerFrame({
+          ...state,
+          type: 'presence',
+        });
+        other.sendRaw(fullRaw);
+      }
+    }
+  };
+
+  const applyGrantTransition = async (
+    name: string,
+    slot: Slot,
+    peer: Peer,
+    nextGrant: SyncGrant
+  ) => {
+    const wasProjected = isProjectedGrant(peer.grant);
+    const willBeProjected = isProjectedGrant(nextGrant);
+
+    if (!wasProjected && !willBeProjected) {
+      peer.grant = nextGrant;
+      peer.lastProjected = null;
+      peer.emitSnapshot();
+      peer.deliver({
+        access: nextGrant.access,
+        ...(nextGrant.expiresAt === undefined
+          ? {}
+          : { expiresAt: nextGrant.expiresAt }),
+        type: 'grant',
+      });
+
+      return;
+    }
+
+    slot.room ??= await load(name);
+    refuseOtherEpochs(slot.room, slot);
+    initRestoredPeers(slot.room, slot);
+
+    const activeRoom = slot.room;
+
+    if (!live(peer, Date.now()) || peer.grant === null) return;
+
+    if (!willBeProjected) {
+      // read (projected) -> edit/suggest: deliver full canonical snapshot BEFORE grant.
+      peer.deliver({
+        document: documentOf(activeRoom.value),
+        type: 'snapshot',
+        version: activeRoom.head,
+      });
+      if (!live(peer, Date.now())) return;
+      peer.grant = nextGrant;
+      peer.lastProjected = null;
+      peer.sentThrough = activeRoom.head;
+      peer.emitSnapshot();
+      peer.deliver({
+        access: nextGrant.access,
+        ...(nextGrant.expiresAt === undefined
+          ? {}
+          : { expiresAt: nextGrant.expiresAt }),
+        type: 'grant',
+      });
+      if (live(peer, Date.now())) deliverPresenceState(slot, peer);
+
+      return;
+    }
+
+    // edit/suggest -> read (projected) OR read (projected) -> read (projected):
+    // validate projection first, then deliver grant(projected: true) BEFORE projected snapshot.
+    const projected = projectForRoom(activeRoom, nextGrant);
+
+    if (!projected.ok) {
+      reportError(projected.error);
+      peer.teardown(SYNC_CLOSE.error, 'Read projection failed.');
+
+      return;
+    }
+
+    peer.grant = nextGrant;
+    peer.lastProjected = projected.document;
+    peer.sentThrough = activeRoom.head;
+    if (!wasProjected && peer.presence && peer.presence.selection !== null) {
+      peer.presence = { ...peer.presence, selection: null };
+      broadcastPresenceState(slot, peer, peer.presence);
+    }
+    peer.emitSnapshot();
+    peer.deliver({
+      access: nextGrant.access,
+      ...(nextGrant.expiresAt === undefined
+        ? {}
+        : { expiresAt: nextGrant.expiresAt }),
+      projected: true,
+      type: 'grant',
+    });
+    if (!live(peer, Date.now())) return;
+    peer.deliver({
+      document: projected.document,
+      type: 'snapshot',
+      version: activeRoom.head,
+    });
+    if (!wasProjected && live(peer, Date.now())) {
+      deliverPresenceState(slot, peer);
+    }
+  };
+
   const bringUp = async (room: LoadedRoom, slot: Slot) => {
     const now = Date.now();
     let prevMissed: SyncServerMessage | null | undefined;
@@ -1917,6 +2169,41 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       if (peer.rejoining || !live(peer, now)) continue;
 
       const sentThrough = peer.sentThrough ?? Math.max(room.head - 1, 0);
+
+      if (peer.grant !== null && isProjectedGrant(peer.grant)) {
+        if (peer.lastProjected !== null && sentThrough === room.head) continue;
+
+        const projected = projectForRoom(room, peer.grant);
+
+        if (!projected.ok) {
+          reportError(projected.error);
+          peer.teardown(SYNC_CLOSE.error, 'Read projection failed.');
+          continue;
+        }
+        if (
+          !slot.peers.has(peer) ||
+          peer.rejoining ||
+          !live(peer, Date.now())
+        ) {
+          continue;
+        }
+        if (
+          peer.lastProjected !== null &&
+          sameDocument(peer.lastProjected, projected.document)
+        ) {
+          peer.sentThrough = room.head;
+          continue;
+        }
+
+        peer.lastProjected = projected.document;
+        peer.sentThrough = room.head;
+        peer.deliver({
+          document: projected.document,
+          type: 'snapshot',
+          version: room.head,
+        });
+        continue;
+      }
 
       if (sentThrough === room.head) continue;
 
@@ -1970,7 +2257,48 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     peer: Peer,
     version: number | null
   ) => {
-    if (!live(peer, Date.now())) return null;
+    if (!live(peer, Date.now()) || peer.grant === null) return null;
+
+    if (isProjectedGrant(peer.grant)) {
+      const projected = projectForRoom(room, peer.grant);
+
+      if (!projected.ok) {
+        reportError(projected.error);
+        peer.teardown(SYNC_CLOSE.error, 'Read projection failed.');
+
+        return null;
+      }
+      if (!live(peer, Date.now()) || peer.grant === null) return null;
+
+      peer.rejoining = false;
+      slot.peers.add(peer);
+      peer.welcomedEpoch = room.epoch;
+      peer.sentThrough = room.head;
+      peer.lastProjected = projected.document;
+      peer.deliver({
+        access: peer.grant.access,
+        epoch: room.epoch,
+        ...(peer.grant.expiresAt === undefined
+          ? {}
+          : { expiresAt: peer.grant.expiresAt }),
+        maxChangeBytes,
+        projected: true,
+        schema: room.schema,
+        type: 'welcome',
+        version: room.head,
+      });
+
+      if (live(peer, Date.now())) {
+        peer.deliver({
+          document: projected.document,
+          type: 'snapshot',
+          version: room.head,
+        });
+      }
+      if (live(peer, Date.now())) deliverPresenceState(slot, peer);
+
+      return peer.open ? { epoch: room.epoch, schema: room.schema } : null;
+    }
 
     const missed = await catchUpOf(room, version);
 
@@ -1980,6 +2308,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     slot.peers.add(peer);
     peer.welcomedEpoch = room.epoch;
     peer.sentThrough = room.head;
+    peer.lastProjected = null;
     peer.deliver({
       access: peer.grant.access,
       epoch: room.epoch,
@@ -1994,24 +2323,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
 
     if (missed && live(peer, Date.now())) peer.deliver(missed);
 
-    if (live(peer, Date.now())) {
-      const now = Date.now();
-      const activePeers: SyncPresencePeerState[] = [];
-
-      for (const other of [...slot.peers]) {
-        if (other !== peer && live(other, now) && other.presence !== null) {
-          activePeers.push(other.presence);
-        }
-      }
-      if (activePeers.length > 0 && live(peer, now)) {
-        peer.sendRaw(
-          encodePresenceServerFrame({
-            peers: activePeers,
-            type: 'presence_state',
-          })
-        );
-      }
-    }
+    if (live(peer, Date.now())) deliverPresenceState(slot, peer);
 
     return peer.open ? { epoch: room.epoch, schema: room.schema } : null;
   };
@@ -2122,6 +2434,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       grant: restoredGrant,
       grantRevision: 0,
       id: peerId,
+      lastProjected: null,
       open: restored?.kind !== 'closed',
       presence: keptJoined && restoredGrant ? keptJoined.presence : null,
       rejoining: false,
@@ -2151,6 +2464,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
 
       joined = null;
       peer.grant = null;
+      peer.lastProjected = null;
       leaveBroadcast();
       if (wasJoined) emitSnapshot();
     };
@@ -2281,7 +2595,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       touch(request.room, slot);
       slot.pendingTurns += 1;
 
-      const task = slot.turn.then(() => {
+      const task = slot.turn.then(async () => {
         if (!live(peer, Date.now()) || !joined || peer.grant === null) return;
         if (peer.grantRevision !== peerRevBefore) {
           peer.deliver({
@@ -2289,6 +2603,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
             ...(peer.grant.expiresAt === undefined
               ? {}
               : { expiresAt: peer.grant.expiresAt }),
+            ...(isProjectedGrant(peer.grant) ? { projected: true } : {}),
             type: 'grant',
           });
 
@@ -2305,15 +2620,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
 
           return;
         }
-        peer.grant = nextGrant;
-        emitSnapshot();
-        peer.deliver({
-          access: nextGrant.access,
-          ...(nextGrant.expiresAt === undefined
-            ? {}
-            : { expiresAt: nextGrant.expiresAt }),
-          type: 'grant',
-        });
+        await applyGrantTransition(request.room, slot, peer, nextGrant);
       });
 
       slot.turn = task.catch(() => {});
@@ -2479,20 +2786,13 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
           const nextPresence: SyncPresencePeerState = {
             actor: peer.grant.actor,
             peer: peer.id,
-            selection: frame.selection,
+            selection: isProjectedGrant(peer.grant) ? null : frame.selection,
             version: frame.version,
           };
 
           peer.presence = nextPresence;
           emitSnapshot();
-          broadcastPresence(
-            slot,
-            peer,
-            encodePresenceServerFrame({
-              ...nextPresence,
-              type: 'presence',
-            })
-          );
+          broadcastPresenceState(slot, peer, nextPresence);
 
           return Promise.resolve();
         }
@@ -2578,6 +2878,17 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
           receipt: refusal(
             { seq: await nextSeq(), writer },
             'schema',
+            room.head
+          ),
+        };
+      }
+
+      if (projectRead && checkedGrant.access === 'read') {
+        return {
+          ok: false,
+          receipt: refusal(
+            { seq: await nextSeq(), writer },
+            'grant',
             room.head
           ),
         };
@@ -2777,6 +3088,8 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
           isSetValued: setValuedIn(editor),
           logged: 0,
           name,
+          projectionCache: new Map(),
+          projectionCacheVersion: -1,
           revision: stored.revision,
           rules: stored.rules,
           schema,
@@ -2875,7 +3188,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     touch(name, slot);
     slot.pendingTurns += 1;
 
-    const task = slot.turn.then(() => {
+    const task = slot.turn.then(async () => {
       const now = Date.now();
 
       if (isGrantExpired(checked, now)) {
@@ -2908,15 +3221,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       }
       for (const peer of matched) {
         peer.grantRevision += 1;
-        peer.grant = checked;
-        peer.emitSnapshot();
-        peer.deliver({
-          access: checked.access,
-          ...(checked.expiresAt === undefined
-            ? {}
-            : { expiresAt: checked.expiresAt }),
-          type: 'grant',
-        });
+        await applyGrantTransition(name, slot, peer, checked);
       }
     });
 
@@ -2935,5 +3240,112 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     });
   };
 
-  return { connect, disconnect, resetEpoch, run, update, updateGrant };
+  /**
+   * Turn-free read of a room snapshot (at head or a historical version).
+   * Fails closed when `projectRead` is configured unless `grant` or `raw: true`
+   * is supplied.
+   */
+  const getDocument = async (
+    name: string,
+    options?: SyncGetDocumentOptions
+  ): Promise<SyncDocumentSnapshot | null> => {
+    const raw = options?.raw === true;
+    const grantInput = options?.grant;
+
+    if (raw && grantInput !== undefined) {
+      throw new TypeError(
+        'SyncServer.getDocument cannot specify both grant and raw: true.'
+      );
+    }
+    if (projectRead && !raw && grantInput === undefined) {
+      throw new Error(
+        'SyncServer.getDocument requires grant or raw: true when projectRead is configured.'
+      );
+    }
+
+    let checkedGrant: SyncGrant | null = null;
+
+    if (grantInput !== undefined) {
+      checkedGrant = readSyncGrant(grantInput, Date.now());
+      if (!checkedGrant) {
+        throw new TypeError('Invalid or expired sync grant.');
+      }
+    }
+
+    const requestedVersion = options?.version;
+
+    if (
+      requestedVersion !== undefined &&
+      (!Number.isSafeInteger(requestedVersion) || requestedVersion < 0)
+    ) {
+      throw new RangeError(
+        'SyncServer.getDocument version must be a non-negative safe whole number.'
+      );
+    }
+
+    const slot = slots.get(name);
+    let doc: JsonEditorValue;
+    let epoch: string;
+    let schema: string;
+    let version: number;
+    let validationEditor: AnyEditor | null = null;
+
+    if (requestedVersion === undefined && slot?.room && slot.room.serving) {
+      doc = documentOf(slot.room.value);
+      ({ epoch, head: version, schema } = slot.room);
+      validationEditor = slot.room.editor;
+    } else {
+      const snapshot = await storage.readSnapshot(name, requestedVersion);
+
+      if (!snapshot) return null;
+
+      const targetVersion = requestedVersion ?? snapshot.room.head;
+      const { baseValue } = replayEntries(
+        name,
+        snapshot.checkpoint,
+        snapshot.entries,
+        targetVersion
+      );
+
+      doc = documentOf(baseValue);
+      ({ epoch, schema } = snapshot.room);
+      version = targetVersion;
+    }
+
+    const shouldProject = Boolean(
+      projectRead && checkedGrant && checkedGrant.access === 'read'
+    );
+    let finalDoc = doc;
+
+    if (shouldProject && checkedGrant) {
+      const editor = validationEditor ?? createRoomEditor();
+      const projected = projectDocument(editor, doc, checkedGrant);
+
+      if (!projected.ok) {
+        throw projected.error;
+      }
+      finalDoc = projected.document;
+    }
+
+    const digest = await documentDigestOf(finalDoc);
+
+    return Object.freeze({
+      digest,
+      document: finalDoc,
+      epoch,
+      ...(shouldProject ? { projected: true as const } : {}),
+      schema,
+      version,
+    });
+  };
+
+  return {
+    connect,
+    disconnect,
+    getDocument,
+    resetEpoch,
+    run,
+    update,
+    updateGrant,
+  };
 };

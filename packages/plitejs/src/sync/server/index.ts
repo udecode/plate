@@ -1,5 +1,6 @@
 import type { AnyEditor, Editor, Value } from '../../interfaces/editor';
 import type {
+  SyncDocumentSnapshot,
   SyncJoinRefusal,
   SyncReceipt,
   SyncSubmitRefusal,
@@ -16,6 +17,7 @@ import {
   type SyncConnection,
   type SyncConnectionSnapshot,
   type SyncConnectRequest,
+  type SyncGetDocumentOptions,
   type SyncGrant,
   type SyncMigrateContext,
   type SyncPeerMatch,
@@ -96,6 +98,8 @@ export type {
   SyncConnection,
   SyncConnectionSnapshot,
   SyncConnectRequest,
+  SyncDocumentSnapshot,
+  SyncGetDocumentOptions,
   SyncGrant,
   SyncJoinRefusal,
   SyncMigrateContext,

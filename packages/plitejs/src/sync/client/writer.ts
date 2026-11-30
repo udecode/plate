@@ -53,6 +53,7 @@ import {
   type KeptReason,
   mergeWrites,
   type OutboxAlsoWrite,
+  type OutboxHead,
   type OutboxRecord,
   type OutboxStore,
   type OutboxWrite,
@@ -573,6 +574,7 @@ export const createWriter = ({
   let link: SyncLink | null = null;
   let connectionEpoch = 0;
   let access: SyncAccess | undefined = initialAccess;
+  let projected = opened.head.projected === true;
   let cacheSeeded = Boolean(seededFromCache);
   let maxChangeBytes = SYNC_MAX_MESSAGE_BYTES;
   let joined = false;
@@ -607,10 +609,24 @@ export const createWriter = ({
     onDurabilityChange
   );
 
+  const withProjectedHead = (
+    head: OutboxHead,
+    isProjected: boolean
+  ): OutboxHead => {
+    if (isProjected) {
+      return head.projected === true ? head : { ...head, projected: true };
+    }
+    if (head.projected !== true) return head;
+    const { projected: _projected, ...rest } = head;
+
+    return rest;
+  };
+
   const notifyCache = () => {
     if (
       destroyed ||
       stopped ||
+      projected ||
       record.head.epoch === null ||
       record.confirmed.version === null
     ) {
@@ -1503,7 +1519,16 @@ export const createWriter = ({
           break;
         }
         case 'grant': {
+          const nextProjected = event.projected === true;
+
           ({ access } = event);
+          if (nextProjected !== projected) {
+            projected = nextProjected;
+            if (projected) onEvictCache?.();
+            save({ head: withProjectedHead(record.head, projected) });
+          } else if (projected) {
+            onEvictCache?.();
+          }
           if (event.access === 'read') {
             link?.hold(null);
           }
@@ -1605,6 +1630,8 @@ export const createWriter = ({
           }
           cacheSeeded = false;
           ({ access, maxChangeBytes } = event);
+          projected = event.projected === true;
+          if (projected) onEvictCache?.();
           handedOnConnection = false;
           joined = true;
           target = event.version;
@@ -1613,14 +1640,18 @@ export const createWriter = ({
           }
           if (
             record.head.epoch === null ||
-            record.head.schema !== event.schema
+            record.head.schema !== event.schema ||
+            (record.head.projected === true) !== projected
           ) {
             save({
-              head: {
-                ...record.head,
-                epoch: event.epoch,
-                schema: event.schema,
-              },
+              head: withProjectedHead(
+                {
+                  ...record.head,
+                  epoch: event.epoch,
+                  schema: event.schema,
+                },
+                projected
+              ),
             });
           }
           notifyCache();

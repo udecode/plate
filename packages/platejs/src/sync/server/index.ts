@@ -22,6 +22,8 @@ export {
   type SyncConnection,
   type SyncConnectionSnapshot,
   type SyncConnectRequest,
+  type SyncDocumentSnapshot,
+  type SyncGetDocumentOptions,
   type SyncGrant,
   type SyncJoinRefusal,
   type SyncMigrateContext,

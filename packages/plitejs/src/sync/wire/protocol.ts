@@ -198,7 +198,18 @@ export type SyncReceipt = Readonly<{
 export type SyncGrantMessage = Readonly<{
   access: SyncAccess;
   expiresAt?: number;
+  projected?: true;
   type: 'grant';
+}>;
+
+/** Integrity-checked server document snapshot for SSR hydration and reads. */
+export type SyncDocumentSnapshot = Readonly<{
+  digest: string;
+  document: JsonEditorValue;
+  epoch: string;
+  projected?: true;
+  schema: string;
+  version: number;
 }>;
 
 export type SyncServerMessage =
@@ -208,6 +219,7 @@ export type SyncServerMessage =
       epoch: string;
       expiresAt?: number;
       maxChangeBytes: number;
+      projected?: true;
       schema: string;
       type: 'welcome';
       version: number;
@@ -227,6 +239,9 @@ const sha256 = async (text: string) => {
     ''
   );
 };
+
+export const documentDigestOf = (value: JsonEditorValue) =>
+  sha256(JSON.stringify(documentOf(value)));
 
 export const digestOf = ({
   actor,

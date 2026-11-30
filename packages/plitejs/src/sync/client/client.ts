@@ -773,6 +773,7 @@ const startClient = (
     const adoptedId = claimed.record.head.writer;
     const isStoppedRecord =
       claimed.record.head.stopped ||
+      claimed.record.head.projected === true ||
       (claimed.record.head.schema !== undefined &&
         claimed.record.head.schema !== schema);
     const hasUnsent = claimed.record.batches.some(
@@ -1597,6 +1598,7 @@ export const openSyncClient = async (
       oldest &&
       !oldest.record.head.adoptOnly &&
       !oldest.record.head.stopped &&
+      oldest.record.head.projected !== true &&
       (oldest.record.head.epoch === null ||
         oldest.record.head.schema === undefined ||
         oldest.record.head.schema === schema) &&

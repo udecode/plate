@@ -5,6 +5,7 @@ export {
   type SyncAccess,
   type SyncApi,
   type SyncConnectionState,
+  type SyncDocumentSnapshot,
   type SyncKeptAction,
   type SyncKeptItem,
   type SyncKeptRefusal,

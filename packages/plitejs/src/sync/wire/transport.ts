@@ -139,6 +139,9 @@ const isOptionalExpiresAt = (value: unknown) =>
   value === undefined ||
   (typeof value === 'number' && Number.isSafeInteger(value) && value > 0);
 
+const isOptionalProjected = (value: unknown) =>
+  value === undefined || value === true;
+
 const RECEIPT_STATUSES = new Set([
   'accepted',
   'duplicate',
@@ -168,7 +171,9 @@ export const readServerMessage = (data: string): SyncServerMessage | null => {
       }
       case 'grant': {
         return (
-          isAccess(message.access) && isOptionalExpiresAt(message.expiresAt)
+          isAccess(message.access) &&
+          isOptionalExpiresAt(message.expiresAt) &&
+          isOptionalProjected(message.projected)
         );
       }
       case 'receipt': {
@@ -194,6 +199,7 @@ export const readServerMessage = (data: string): SyncServerMessage | null => {
           isAccess(message.access) &&
           typeof message.epoch === 'string' &&
           isOptionalExpiresAt(message.expiresAt) &&
+          isOptionalProjected(message.projected) &&
           isCount(message.maxChangeBytes) &&
           message.maxChangeBytes > 0 &&
           typeof message.schema === 'string' &&

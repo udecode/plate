@@ -21,6 +21,7 @@ export type OutboxHead = Readonly<{
   nextSeq: number;
   offline: boolean;
   opened: number;
+  projected?: true;
   room: string;
   schema?: string;
   stopped: boolean;

@@ -35,4 +35,5 @@ export {
   type SyncStatus,
   type SyncStoppedReason,
 } from './plugin';
+export type { SyncDocumentSnapshot } from './wire/protocol';
 export type { SyncTransport } from './wire/transport';
