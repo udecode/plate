@@ -20,6 +20,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-11-30-board-ui-export-fixes",
+      "href": "/registry/changelog/2026-11-30-board-ui-export-fixes.json",
+      "status": "draft",
+      "kind": "fix",
+      "summary": "Style board selection and frame previews in CSS, fix RTL style panel docking and unmount focus recovery, clip static frame labels, and align static task checkbox layout",
+      "change": {
+        "type": "source",
+        "date": "2026-11-30",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["board", "block-list", "block-list-static"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-11-30-callout-container-and-details-reveal",
       "href": "/registry/changelog/2026-11-30-callout-container-and-details-reveal.json",
       "status": "draft",

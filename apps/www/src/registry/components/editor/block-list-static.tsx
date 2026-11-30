@@ -120,34 +120,36 @@ function TodoMarkerStatic(
   const checked = props.element.checked === true;
 
   return (
-    <button
-      aria-checked={checked}
-      aria-label={checked ? 'Completed task' : 'Incomplete task'}
-      className={cn(
-        'cn-checkbox peer -start-6 pointer-events-none absolute top-1 shrink-0',
-        props.className
-      )}
-      data-checked={checked || undefined}
-      data-state={checked ? 'checked' : 'unchecked'}
-      role="checkbox"
-      type="button"
-    >
-      <div className="cn-checkbox-indicator grid place-content-center text-current">
-        {checked && (
-          <svg
-            aria-hidden="true"
-            className="size-3.5"
-            fill="none"
-            stroke="currentColor"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            strokeWidth={2}
-            viewBox="0 0 24 24"
-          >
-            <path d="M20 6 9 17l-5-5" />
-          </svg>
+    <div className="absolute -start-6 top-1 flex select-none">
+      <button
+        aria-checked={checked}
+        aria-label={checked ? 'Completed task' : 'Incomplete task'}
+        className={cn(
+          'cn-checkbox peer relative pointer-events-none shrink-0',
+          props.className
         )}
-      </div>
-    </button>
+        data-checked={checked || undefined}
+        data-state={checked ? 'checked' : 'unchecked'}
+        role="checkbox"
+        type="button"
+      >
+        <div className="cn-checkbox-indicator grid place-content-center text-current">
+          {checked && (
+            <svg
+              aria-hidden="true"
+              className="size-3.5"
+              fill="none"
+              stroke="currentColor"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              strokeWidth={2}
+              viewBox="0 0 24 24"
+            >
+              <path d="M20 6 9 17l-5-5" />
+            </svg>
+          )}
+        </div>
+      </button>
+    </div>
   );
 }

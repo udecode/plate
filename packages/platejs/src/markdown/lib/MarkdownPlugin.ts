@@ -9,7 +9,6 @@ import {
   type Descendant,
   type Editor,
   type EditorApplicationSchema,
-  type EditorCoreStateView,
   type EditorDocumentValue,
   type Element,
   type Value,
@@ -152,37 +151,11 @@ const toMarkdownBlocks = (
     paragraphType: runtime.registry.type(PLUGINS.paragraph) ?? 'paragraph',
   });
 
-const EMPTY_UNWRAP_TYPES: ReadonlySet<string> = new Set();
-
-const getBoardMemberTypes = (
-  runtime: MarkdownRuntime,
-  state: EditorCoreStateView
-): ReadonlySet<string> => {
-  const boardType = runtime.registry.type('board');
-
-  if (!boardType) return EMPTY_UNWRAP_TYPES;
-
-  const contentRoots = state.schema.element(boardType)?.contentRoots;
-
-  if (!contentRoots) return EMPTY_UNWRAP_TYPES;
-
-  const allowed = new Set<string>();
-
-  for (const rootSpec of Object.values(contentRoots)) {
-    for (const type of rootSpec.content.allowedElementTypes) {
-      allowed.add(type);
-    }
-  }
-
-  return allowed;
-};
-
 const serializeMarkdownDataTransferSlice = (
   runtime: MarkdownRuntime,
-  slice: ContentSlice,
-  state: EditorCoreStateView
+  slice: ContentSlice
 ): string | null => {
-  const unwrapTypes = getBoardMemberTypes(runtime, state);
+  const unwrapTypes = runtime.formats.getClipboardUnwrapTypes();
 
   if (slice.openStart === 0 && slice.openEnd === 0) {
     const result = serializeMarkdownSliceWithRuntime(
@@ -239,7 +212,8 @@ const serializeMarkdownDataTransferSlice = (
     }
     if (
       node.children.every(
-        (child) => !ElementApi.isElement(child) || state.schema.isInline(child)
+        (child) =>
+          !ElementApi.isElement(child) || runtime.state.schema.isInline(child)
       )
     ) {
       return serialize([
@@ -323,8 +297,7 @@ export const MarkdownPlugin = definePlugin(PLUGINS.markdown, {
             registry,
             state,
           }),
-          slice,
-          state
+          slice
         ),
       accept: ({ data, snapshot }) => shouldParseMarkdown(data, snapshot),
     },

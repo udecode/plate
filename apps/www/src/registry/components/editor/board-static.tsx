@@ -250,6 +250,7 @@ export function BoardFrameElementStatic(
   props: EditorElementProps<typeof BaseBoardFramePlugin, typeof BaseBoardPlugin>
 ) {
   const { editor, element } = props;
+  const clipId = React.useId();
   const box = boxOf(
     editor.plugin(BaseBoardPlugin).read.shape(element.shapeId ?? '')
   );
@@ -264,6 +265,11 @@ export function BoardFrameElementStatic(
         style={{ inset: 0, position: 'absolute' }}
         width={box.width}
       >
+        <defs>
+          <clipPath id={clipId}>
+            <rect height={64} width={Math.max(0, box.width)} x={0} y={-64} />
+          </clipPath>
+        </defs>
         <rect
           className="fill-none stroke-foreground/50"
           height={Math.max(0, box.height - 2)}
@@ -275,6 +281,7 @@ export function BoardFrameElementStatic(
         />
         <text
           className="fill-muted-foreground text-xs"
+          clipPath={`url(#${clipId})`}
           dominantBaseline="text-after-edge"
           y={-4}
         >

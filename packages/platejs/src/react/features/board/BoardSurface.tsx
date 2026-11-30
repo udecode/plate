@@ -27,6 +27,8 @@ export type {
   BoardPicture,
   BoardPictureOptions,
   BoardPictureWarning,
+  BoardShownStyle,
+  BoardShownStyles,
   BoardStyle,
   BoardTool,
   BoardViewActions,

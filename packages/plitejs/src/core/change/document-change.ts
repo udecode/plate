@@ -2667,6 +2667,10 @@ export const documentChangeBetween = (
   options: Readonly<{
     emptySetsAsValues?: boolean;
     isSetValued?: DocumentSetPropertyResolver;
+    reconcileRoot?: (
+      beforeDocument: DocumentIndex,
+      afterDocument: DocumentIndex
+    ) => RootChange;
   }>
 ) => {
   const roots = new Set([
@@ -2682,14 +2686,12 @@ export const documentChangeBetween = (
   for (const root of roots) {
     const beforeDocument = valueRootIndex(before, root);
     const afterDocument = valueRootIndex(after, root);
-    const change = RootChange.betweenChangedBlocks(
-      beforeDocument,
-      afterDocument,
-      {
-        ...options,
-        root: root === 'main' ? null : root,
-      }
-    );
+    const change = options.reconcileRoot
+      ? options.reconcileRoot(beforeDocument, afterDocument)
+      : RootChange.betweenChangedBlocks(beforeDocument, afterDocument, {
+          ...options,
+          root: root === 'main' ? null : root,
+        });
 
     if (!change.empty) {
       changes.set(root, change);

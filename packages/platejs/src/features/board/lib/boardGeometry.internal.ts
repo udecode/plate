@@ -160,10 +160,13 @@ const prefixBelowExtension = (key: string, upper: string) => {
   const rest = upper.slice(key.length);
   const zeros = rest.length - rest.replace(/^0+/, '').length;
 
-  return `${key}${rest.slice(0, zeros)}${randomDigit(
-    0,
-    BASE_62_DIGITS.indexOf(rest[zeros])
-  )}`;
+  if (zeros >= rest.length) return key;
+
+  const limit = BASE_62_DIGITS.indexOf(rest[zeros]);
+
+  if (limit <= 0) return `${key}${rest.slice(0, zeros)}0`;
+
+  return `${key}${rest.slice(0, zeros)}${randomDigit(0, limit)}`;
 };
 
 const distinctPeerKey = (key: string, upper: string | null) => {

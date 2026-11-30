@@ -263,8 +263,7 @@ const previewOutline = (
   name: string,
   value: string,
   from: BoardPlace,
-  rank: number,
-  style?: Readonly<{ background?: string; border: string }>
+  rank: number
 ) => {
   const outline = (layer?.ownerDocument ?? document).createElement('div');
 
@@ -272,7 +271,6 @@ const previewOutline = (
   outline.setAttribute(name, value);
   outline.setAttribute('data-editor-root-chrome-ignore', 'true');
   Object.assign(outline.style, {
-    ...style,
     boxSizing: 'border-box',
     pointerEvents: 'none',
     position: 'absolute',
@@ -343,9 +341,7 @@ export const previewPlaceOutline = (
   geo: BoardGeo = BOARD_GEO_DEFAULT
 ) => {
   if (tool === 'frame') {
-    return previewOutline(layer, 'data-board-frame-preview', '', from, rank, {
-      border: '1px dashed currentColor',
-    });
+    return previewOutline(layer, 'data-board-frame-preview', '', from, rank);
   }
 
   return previewShapeOutline(
@@ -361,11 +357,7 @@ export const previewSelectBox = (
   layer: HTMLElement | null,
   from: BoardPlace,
   rank: number
-) =>
-  previewOutline(layer, 'data-board-select-box', '', from, rank, {
-    background: 'color-mix(in oklab, currentColor 8%, transparent)',
-    border: '1px solid currentColor',
-  });
+) => previewOutline(layer, 'data-board-select-box', '', from, rank);
 
 export const previewGuides = (layer: HTMLElement | null, rank: number) =>
   previewSvg(layer, 'data-board-guides', rank);

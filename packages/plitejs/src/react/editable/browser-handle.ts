@@ -11,6 +11,8 @@ import {
   type NodeKey,
   type Selection as EditorSelection,
 } from '../..';
+import { reconcileRootChangeWithoutIdMutation } from '../../core/change/builder';
+import { documentChangeBetween } from '../../core/change/document-change';
 import { getEditorSchema } from '../../core/editor-runtime';
 import { keepElementIds } from '../../core/element-id';
 import { deriveValue } from '../../core/record-store';
@@ -537,7 +539,13 @@ export const attachPliteBrowserHandle = ({
             }),
       }) as EditorDocumentValue;
       const fitted = getEditorSchema(editor).fitDocumentRaw(paired);
-      const documentChange = DocumentChange.between(current, fitted);
+      const documentChange = documentChangeBetween(current, fitted, {
+        reconcileRoot: (beforeDocument, afterDocument) =>
+          reconcileRootChangeWithoutIdMutation(
+            beforeDocument,
+            afterDocument.value
+          ),
+      });
 
       if (policy) {
         editor.update(policy, (tx) => {

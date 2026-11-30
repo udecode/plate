@@ -14,7 +14,6 @@ import {
   type Node,
   type NodeKey,
   nodeWriteVeto,
-  type Path,
   property,
   RangeApi,
   schema,
@@ -31,7 +30,6 @@ import {
   getStateViewPresentation,
   getViewPresentation,
   hasNonWritableContributors,
-  isBoundToSharedRoom,
   nonWritableContent,
   registerEditorAdmissionCheck,
   visitDocumentChangeSections,
@@ -39,6 +37,7 @@ import {
 } from '../../../facade';
 import { applyBlockInsertion } from '../../../internal/plugin/blockInsertion';
 import { getResolvedPluginTargetBinding } from '../../../internal/plugin/compilePlateModel';
+import { markdownClipboardUnwrap } from '../../../internal/plugin/markdownClipboardUnwrap';
 import { getPlateRuntimeOwner } from '../../../internal/plugin/plateRuntime';
 import { BaseBoardArrowPlugin } from './BaseBoardArrowPlugin';
 import { BaseBoardFramePlugin } from './BaseBoardFramePlugin';
@@ -170,7 +169,12 @@ export const BaseBoardPlugin = definePlugin('board', {
           },
         },
         properties: {
-          height: property.number({ default: 480 }),
+          height: property.number({
+            default: 480,
+            validate: (value): value is number =>
+              typeof value === 'number' && Number.isFinite(value) && value > 0,
+            validationVersion: 1,
+          }),
         },
         void: 'block',
       },
@@ -246,16 +250,24 @@ export const BaseBoardPlugin = definePlugin('board', {
         encode: () => null,
       },
       html: {
-        decode: ({ element, preserve }) => {
-          const height = Number(
-            element.getAttribute('data-editor-html-board-height')
-          );
+        decode: ({ element, preserve, report }) => {
+          const raw = element.getAttribute('data-editor-html-board-height');
+          const height = raw === null ? undefined : Number(raw);
+          const valid =
+            height !== undefined && Number.isFinite(height) && height > 0;
 
+          if (raw !== null && !valid) {
+            reportInvalidBoardAttribute(
+              report,
+              'data-editor-html-board-height',
+              raw
+            );
+          }
           preserve('data-editor-html-board', 'data-editor-html-board-height');
 
           return {
             contentRoots: { [BOARD_SHAPES_SLOT]: element },
-            ...(height > 0 ? { height } : {}),
+            ...(valid ? { height } : {}),
           };
         },
         encode: ({ content, contentRoot, node, preserve }) => {
@@ -555,30 +567,16 @@ export const BaseBoardPlugin = definePlugin('board', {
     const isShape = (node: Node) =>
       ElementApi.isElement(node) &&
       getResolvedPluginTargetBinding(editor, plugin).types.includes(node.type);
-    const holdsShape = (
-      view: TransferVetoInput['from'],
-      path: Path | undefined
-    ) => {
-      const top = path && view.read.nodes.get([path[0]])?.[0];
-
-      return !!top && isShape(top);
-    };
-    const moveTouchesShape = (
-      { from, intent, payload, target: [, targetPath] }: TransferVetoInput,
-      view: TransferVetoInput['from']
-    ) =>
+    const moveTouchesShape = ({ intent, payload }: TransferVetoInput) =>
       intent === 'move' &&
       payload.kind === 'nodes' &&
-      (payload.nodes.some(isShape) ||
-        (isBoundToSharedRoom(view) &&
-          (holdsShape(view, targetPath) ||
-            payload.parentKeys.some(
-              (key) =>
-                key !== null && holdsShape(from, from.read.nodes.path(key))
-            ))));
+      payload.nodes.some(isShape);
 
     return {
       contributions: [
+        markdownClipboardUnwrap.of(
+          () => getResolvedPluginTargetBinding(editor, plugin).types
+        ),
         transferVeto.of(moveTouchesShape),
         nodeWriteVeto.of(
           (write) =>
@@ -720,11 +718,46 @@ export const BaseBoardPlugin = definePlugin('board', {
               return undefined;
             }
 
+            const nodeAt = (
+              nodes: readonly Node[],
+              targetPath: readonly number[]
+            ): Node | undefined => {
+              let current: Node | undefined;
+              let list = nodes;
+
+              for (const index of targetPath) {
+                current = list[index];
+                if (!current) return undefined;
+                list = ElementApi.isElement(current) ? current.children : [];
+              }
+
+              return current;
+            };
+            const isBoardShapesRoot = (named: string) =>
+              state.roots().some(
+                (entry) =>
+                  entry.root === named &&
+                  entry.owners.some((owner) => {
+                    if (owner.slot !== BOARD_SHAPES_SLOT) return false;
+                    const ownerNode = owner.root
+                      ? nodeAt(state.root(owner.root), owner.path)
+                      : state.nodes.get(owner.path)?.[0];
+
+                    return isBoard(ownerNode);
+                  })
+              );
+
             const named = SelectionApi.root(at);
             const path = SelectionApi.isNode(at) ? at.paths[0] : at.anchor.path;
 
             if (named) {
-              return isShape(state.root(named)[path[0]]) ? named : undefined;
+              const membersInRoot = state.root(named);
+
+              if (isShape(membersInRoot[path[0]])) return named;
+
+              return membersInRoot.length === 0 && isBoardShapesRoot(named)
+                ? named
+                : undefined;
             }
 
             const node = state.nodes.get(path)?.[0];
@@ -1345,25 +1378,34 @@ export const BaseBoardPlugin = definePlugin('board', {
           restack: txLocate(
             false,
             (ids: readonly string[], direction: BoardRestackDirection) => {
-              const [first] = entriesOf(ids);
+              const byRoot = new Map<string, Set<string>>();
 
-              if (!first) return;
+              for (const entry of entriesOf(ids)) {
+                let group = byRoot.get(entry.root);
 
-              const order = members
-                .membersIn(first.root)
-                .map((member) => ({
-                  ...paintKeyOf(member, resolvedTypes.frame),
-                  key: member.key,
-                }))
-                .sort(paintOrder);
+                if (!group) {
+                  group = new Set();
+                  byRoot.set(entry.root, group);
+                }
+                group.add(entry.id);
+              }
+              for (const [root, targetIds] of byRoot) {
+                const order = members
+                  .membersIn(root)
+                  .map((member) => ({
+                    ...paintKeyOf(member, resolvedTypes.frame),
+                    key: member.key,
+                  }))
+                  .sort(paintOrder);
 
-              for (const layer of [0, 1] as const) {
-                for (const [{ key }, zIndex] of restackKeys(
-                  order.filter((member) => member.layer === layer),
-                  new Set(ids),
-                  direction
-                )) {
-                  tx.nodes.set({ zIndex }, { at: key });
+                for (const layer of [0, 1] as const) {
+                  for (const [{ key }, zIndex] of restackKeys(
+                    order.filter((member) => member.layer === layer),
+                    targetIds,
+                    direction
+                  )) {
+                    tx.nodes.set({ zIndex }, { at: key });
+                  }
                 }
               }
             }

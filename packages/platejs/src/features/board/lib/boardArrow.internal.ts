@@ -217,12 +217,16 @@ export const boardOutlineOf = (
   const ry = size.height / 2;
   // The middle of each side sits radius * (1 - cos(PI / sides)) inside the
   // ellipse, so a large ellipse seen up close needs more sides.
-  const sides = Math.max(
-    MIN_ELLIPSE_SIDES,
-    Math.ceil(
-      Math.PI / Math.acos(Math.max(0, 1 - 1 / (Math.max(rx, ry) * zoom)))
-    )
-  );
+  const maxRadius = Math.max(rx, ry) * zoom;
+  const angleStep =
+    maxRadius > 0 ? Math.acos(Math.max(0, 1 - 1 / maxRadius)) : Math.PI;
+  const sides =
+    angleStep > 0
+      ? Math.min(
+          1024,
+          Math.max(MIN_ELLIPSE_SIDES, Math.ceil(Math.PI / angleStep))
+        )
+      : 1024;
 
   return Array.from({ length: sides }, (_, at) => {
     const angle = (2 * Math.PI * at) / sides;

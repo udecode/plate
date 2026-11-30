@@ -40,7 +40,7 @@ import type {
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const PADDING = 32;
-const UNDRAWN_FILL = '#e4e4e7';
+const UNDRAWN_FOREGROUND_WEIGHT = 0.14;
 const PNG_SCALE = 2;
 const PNG_SIDE = 16_384;
 const PNG_AREA = 16_777_216;
@@ -96,7 +96,7 @@ const srgbOf = (document: Document) => {
       .createElement('canvas')
       .getContext('2d', { willReadFrequently: true });
 
-    if (!paint) return color;
+    if (!paint || typeof paint.clearRect !== 'function') return color;
 
     let srgb = cache.get(color);
 
@@ -122,25 +122,101 @@ const srgbOf = (document: Document) => {
       .join('');
 };
 
+const rgbChannelsOf = (
+  value: string
+): readonly [number, number, number, number] | null => {
+  const trimmed = value.trim();
+
+  if (trimmed.startsWith('#')) {
+    const hex = trimmed.slice(1);
+
+    if (hex.length === 3 || hex.length === 4) {
+      const pair = (index: number) =>
+        Number.parseInt(`${hex[index]}${hex[index]}`, 16);
+      const r = pair(0);
+      const g = pair(1);
+      const b = pair(2);
+      const a = hex.length === 4 ? pair(3) : 255;
+
+      return Number.isNaN(r + g + b + a) ? null : [r, g, b, a / 255];
+    }
+    if (hex.length === 6 || hex.length === 8) {
+      const r = Number.parseInt(hex.slice(0, 2), 16);
+      const g = Number.parseInt(hex.slice(2, 4), 16);
+      const b = Number.parseInt(hex.slice(4, 6), 16);
+      const a = hex.length === 8 ? Number.parseInt(hex.slice(6, 8), 16) : 255;
+
+      return Number.isNaN(r + g + b + a) ? null : [r, g, b, a / 255];
+    }
+
+    return null;
+  }
+
+  const rgbMatch = /^rgba?\(([^)]+)\)$/iu.exec(trimmed);
+
+  if (!rgbMatch) return null;
+
+  const numbers = rgbMatch[1].match(/[\d.]+%?/gu);
+
+  if (!numbers || numbers.length < 3) return null;
+
+  const channel = (part: string, scale: number) =>
+    part.endsWith('%')
+      ? (Number.parseFloat(part) / 100) * scale
+      : Number.parseFloat(part);
+  const r = channel(numbers[0], 255);
+  const g = channel(numbers[1], 255);
+  const b = channel(numbers[2], 255);
+  const a = numbers[3] === undefined ? 1 : channel(numbers[3], 1);
+
+  return Number.isFinite(r + g + b + a) ? [r, g, b, a] : null;
+};
+
+const isDarkScheme = (value: string, host: Element) => {
+  const tokens = value.trim().toLowerCase().split(/\s+/u);
+
+  if (!tokens.includes('dark')) return false;
+  if (!tokens.includes('light')) return true;
+
+  return (
+    host.ownerDocument.defaultView?.matchMedia?.('(prefers-color-scheme: dark)')
+      ?.matches ?? false
+  );
+};
+
 const backgroundOf = (host: Element, srgb: (value: string) => string) => {
-  const layers: Array<[number, number, number, number]> = [];
+  const layers: Array<readonly [number, number, number, number]> = [];
+  let darkScheme: boolean | undefined;
 
   for (
     let element: Element | null = host;
     element;
     element = element.parentElement
   ) {
-    const [r = 0, g = 0, b = 0, a = 1] = srgb(
-      getComputedStyle(element).backgroundColor
-    )
-      .match(/[\d.]+/gu)
-      ?.map(Number) ?? [0, 0, 0, 0];
+    const computed = getComputedStyle(element);
+    const scheme =
+      computed.colorScheme ||
+      (element instanceof HTMLElement ? element.style.colorScheme : '');
 
-    if (a > 0) layers.unshift([r, g, b, a]);
-    if (a >= 1) break;
+    if (darkScheme === undefined && scheme) {
+      const trimmed = scheme.trim().toLowerCase();
+
+      if (trimmed && trimmed !== 'normal') {
+        darkScheme = isDarkScheme(trimmed, host);
+      }
+    }
+
+    const parsed = rgbChannelsOf(srgb(computed.backgroundColor));
+
+    if (parsed) {
+      const [r, g, b, a] = parsed;
+
+      if (a > 0) layers.unshift([r, g, b, a]);
+      if (a >= 1) break;
+    }
   }
 
-  let [red, green, blue] = [255, 255, 255];
+  let [red, green, blue] = darkScheme ? [0, 0, 0] : [255, 255, 255];
 
   for (const [r, g, b, a] of layers) {
     red = r * a + red * (1 - a);
@@ -148,7 +224,97 @@ const backgroundOf = (host: Element, srgb: (value: string) => string) => {
     blue = b * a + blue * (1 - a);
   }
 
-  return `rgb(${Math.round(red)}, ${Math.round(green)}, ${Math.round(blue)})`;
+  const rgb: readonly [number, number, number] = [red, green, blue];
+
+  return {
+    css: `rgb(${Math.round(red)}, ${Math.round(green)}, ${Math.round(blue)})`,
+    rgb,
+  };
+};
+
+const undrawnFillOf = (
+  host: Element,
+  backgroundRgb: readonly [number, number, number],
+  srgb: (value: string) => string
+) => {
+  const fg = rgbChannelsOf(srgb(getComputedStyle(host).color));
+  const [br, bg, bb] = backgroundRgb;
+  const [fr, fgG, fb] =
+    fg && fg[3] > 0
+      ? fg
+      : (br * 299 + bg * 587 + bb * 114) / 1000 < 128
+        ? ([255, 255, 255] as const)
+        : ([0, 0, 0] as const);
+  const w = UNDRAWN_FOREGROUND_WEIGHT;
+
+  return `rgb(${Math.round(fr * w + br * (1 - w))}, ${Math.round(
+    fgG * w + bg * (1 - w)
+  )}, ${Math.round(fb * w + bb * (1 - w))})`;
+};
+
+const clipRectOf = (
+  node: Element,
+  drawing: Element,
+  origin: DOMRect,
+  scaleX: number,
+  scaleY: number
+): BoardBox | null => {
+  let clip: BoardBox | null = null;
+
+  for (
+    let element: Element | null = node;
+    element && element !== drawing.parentElement;
+    element = element.parentElement
+  ) {
+    const raw = element.getAttribute('clip-path');
+    const match = raw && /^url\(\s*#([^)\s]+)\s*\)$/u.exec(raw);
+
+    if (!match) continue;
+
+    const svg = element.closest('svg');
+
+    if (!svg || svg.getAttribute('viewBox')) continue;
+
+    const clipPath = Array.from(svg.querySelectorAll('clipPath')).find(
+      (candidate) => candidate.getAttribute('id') === match[1]
+    );
+    const rect = clipPath?.querySelector('rect');
+
+    if (!rect) continue;
+
+    const rx = Number(rect.getAttribute('x') ?? 0);
+    const ry = Number(rect.getAttribute('y') ?? 0);
+    const rw = Number(rect.getAttribute('width') ?? 0);
+    const rh = Number(rect.getAttribute('height') ?? 0);
+
+    if (!Number.isFinite(rx + ry + rw + rh)) continue;
+
+    const svgRect = svg.getBoundingClientRect();
+    const next: BoardBox = {
+      height: rh,
+      width: rw,
+      x: (svgRect.left - origin.left) / scaleX + rx,
+      y: (svgRect.top - origin.top) / scaleY + ry,
+    };
+
+    if (!clip) {
+      clip = next;
+    } else {
+      const left = Math.max(clip.x, next.x);
+      const top = Math.max(clip.y, next.y);
+      const right = Math.min(clip.x + clip.width, next.x + next.width);
+      const bottom = Math.min(clip.y + clip.height, next.y + next.height);
+
+      clip = {
+        height: Math.max(0, bottom - top),
+        width: Math.max(0, right - left),
+        x: left,
+        y: top,
+      };
+    }
+  }
+
+  return clip;
 };
 
 const paintedIn = (
@@ -158,15 +324,36 @@ const paintedIn = (
   scaleY: number
 ): BoardBox[] =>
   [drawing, ...drawing.querySelectorAll('*')].flatMap((node) => {
+    if (node.closest('defs')) return [];
+
     const { height, left, top, width } = node.getBoundingClientRect();
 
-    return width > 0 || height > 0
+    if (width <= 0 && height <= 0) return [];
+
+    const box: BoardBox = {
+      height: height / scaleY,
+      width: width / scaleX,
+      x: (left - origin.left) / scaleX,
+      y: (top - origin.top) / scaleY,
+    };
+    const clip = clipRectOf(node, drawing, origin, scaleX, scaleY);
+
+    if (!clip) return [box];
+
+    const clippedLeft = Math.max(box.x, clip.x);
+    const clippedTop = Math.max(box.y, clip.y);
+    const clippedRight = Math.min(box.x + box.width, clip.x + clip.width);
+    const clippedBottom = Math.min(box.y + box.height, clip.y + clip.height);
+    const clippedWidth = Math.max(0, clippedRight - clippedLeft);
+    const clippedHeight = Math.max(0, clippedBottom - clippedTop);
+
+    return clippedWidth > 0 || clippedHeight > 0
       ? [
           {
-            height: height / scaleY,
-            width: width / scaleX,
-            x: (left - origin.left) / scaleX,
-            y: (top - origin.top) / scaleY,
+            height: clippedHeight,
+            width: clippedWidth,
+            x: clippedLeft,
+            y: clippedTop,
           },
         ]
       : [];
@@ -275,7 +462,11 @@ const decodedDataUrl = async (
   }
 };
 
-const grayOf = (document: Document, image: HTMLElement | SVGElement) => {
+const grayOf = (
+  document: Document,
+  image: HTMLElement | SVGElement,
+  undrawnFill: string
+) => {
   if (image.namespaceURI === SVG_NS) {
     const rect = document.createElementNS(SVG_NS, 'rect');
 
@@ -284,7 +475,7 @@ const grayOf = (document: Document, image: HTMLElement | SVGElement) => {
 
       if (value !== null) rect.setAttribute(name, value);
     }
-    rect.setAttribute('fill', UNDRAWN_FILL);
+    rect.setAttribute('fill', undrawnFill);
 
     return rect;
   }
@@ -292,7 +483,7 @@ const grayOf = (document: Document, image: HTMLElement | SVGElement) => {
   const box = document.createElement('span');
 
   box.style.cssText = image.style.cssText;
-  box.style.backgroundColor = UNDRAWN_FILL;
+  box.style.backgroundColor = undrawnFill;
   box.style.display ||= 'inline-block';
 
   return box;
@@ -380,13 +571,14 @@ const groupOf = (
   document: Document,
   { box, drawing, id }: Drawing,
   labels: ReadonlyMap<Element, BoardSize>,
-  offsets: ReadonlyMap<Element, Readonly<{ left: number; top: number }>>
+  offsets: ReadonlyMap<Element, Readonly<{ left: number; top: number }>>,
+  undrawnFill: string
 ) => {
   const group = document.createElementNS(SVG_NS, 'g');
 
   group.setAttribute('data-board-picture', id);
   if (!drawing) {
-    group.append(rectAt(document, box, UNDRAWN_FILL));
+    group.append(rectAt(document, box, undrawnFill));
 
     return group;
   }
@@ -745,130 +937,141 @@ export const drawBoardPicture = async (
   }
 
   const srgb = srgbOf(document);
-  const { background, edges, images, labels, placed, styles } = (() => {
-    let frame = pictureFrameOf(document);
-    const probe = scaleProbeOf(document);
+  const { background, edges, images, labels, placed, styles, undrawnFill } =
+    (() => {
+      let frame = pictureFrameOf(document);
+      const probe = scaleProbeOf(document);
 
-    try {
-      host.append(probe);
-      const probed = probe.getBoundingClientRect();
-      const scaleX =
-        Number.isFinite(probed.width) && probed.width > 0
-          ? probed.width / SCALE_PROBE_PX
-          : 1;
-      const scaleY =
-        Number.isFinite(probed.height) && probed.height > 0
-          ? probed.height / SCALE_PROBE_PX
-          : 1;
+      try {
+        host.append(probe);
+        const probed = probe.getBoundingClientRect();
+        const scaleX =
+          Number.isFinite(probed.width) && probed.width > 0
+            ? probed.width / SCALE_PROBE_PX
+            : 1;
+        const scaleY =
+          Number.isFinite(probed.height) && probed.height > 0
+            ? probed.height / SCALE_PROBE_PX
+            : 1;
 
-      probe.remove();
-      host.append(
-        ...drawings.flatMap(({ drawing }) => drawing ?? []),
-        frame,
-        ...extraTargets
-      );
+        probe.remove();
+        host.append(
+          ...drawings.flatMap(({ drawing }) => drawing ?? []),
+          frame,
+          ...extraTargets
+        );
 
-      const grownSizes = new Map<string, BoardPictureMeasuredSize>();
+        const grownSizes = new Map<string, BoardPictureMeasuredSize>();
 
-      for (const [
-        id,
-        { autoWidth, drawing, storedSize },
-      ] of measureCandidates) {
-        const measured = measuredTextSize(drawing, root, scaleX, scaleY);
+        for (const [
+          id,
+          { autoWidth, drawing, storedSize },
+        ] of measureCandidates) {
+          const measured = measuredTextSize(drawing, root, scaleX, scaleY);
 
-        if (!measured) continue;
+          if (!measured) continue;
 
-        const height =
-          measured.height > storedSize.height ? measured.height : undefined;
-        const width =
-          autoWidth && measured.width > storedSize.width
-            ? Math.ceil(measured.width)
-            : undefined;
+          const height =
+            measured.height > storedSize.height ? measured.height : undefined;
+          const width =
+            autoWidth && measured.width > storedSize.width
+              ? Math.ceil(measured.width)
+              : undefined;
 
-        if (height !== undefined || width !== undefined) {
-          grownSizes.set(id, {
-            ...(height !== undefined ? { height } : {}),
-            ...(width !== undefined ? { width } : {}),
-          });
+          if (height !== undefined || width !== undefined) {
+            grownSizes.set(id, {
+              ...(height !== undefined ? { height } : {}),
+              ...(width !== undefined ? { width } : {}),
+            });
+          }
         }
-      }
 
-      if (grownSizes.size > 0) {
-        host.replaceChildren();
-        bindBoardPictureHeights(shapes, grownSizes);
-        ({ drawings, warnings } = renderPass());
-        frame = pictureFrameOf(document);
-        host.append(...drawings.flatMap(({ drawing }) => drawing ?? []), frame);
-      } else {
-        for (const extra of extraTargets) extra.remove();
-      }
+        if (grownSizes.size > 0) {
+          host.replaceChildren();
+          bindBoardPictureHeights(shapes, grownSizes);
+          ({ drawings, warnings } = renderPass());
+          frame = pictureFrameOf(document);
+          host.append(
+            ...drawings.flatMap(({ drawing }) => drawing ?? []),
+            frame
+          );
+        } else {
+          for (const extra of extraTargets) extra.remove();
+        }
 
-      if (
-        [...missing].some(([name, features]) =>
-          drawings.some(
-            ({ drawing }) =>
-              drawing &&
-              (features.has('slots') ||
-                inOrUnder(drawing, `.${CSS.escape(getPluginNodeClass(name))}`))
+        if (
+          [...missing].some(([name, features]) =>
+            drawings.some(
+              ({ drawing }) =>
+                drawing &&
+                (features.has('slots') ||
+                  inOrUnder(
+                    drawing,
+                    `.${CSS.escape(getPluginNodeClass(name))}`
+                  ))
+            )
           )
-        )
-      ) {
-        warnings.push({ code: 'content-undrawn' });
+        ) {
+          warnings.push({ code: 'content-undrawn' });
+        }
+
+        const elements = drawings.flatMap(({ drawing }) => [
+          ...(drawing?.querySelectorAll<HTMLElement | SVGElement>(
+            ':scope > svg, :scope > [data-board-arrow-label]'
+          ) ?? []),
+        ]);
+        const origin = host.getBoundingClientRect();
+        const resolvedBackground = backgroundOf(host, srgb);
+
+        return {
+          background: resolvedBackground.css,
+          edges: edgesOf(
+            drawings.flatMap(({ box, drawing }) => [
+              box,
+              ...(drawing ? paintedIn(drawing, origin, scaleX, scaleY) : []),
+            ])
+          ),
+          images: elements.flatMap((drawn) =>
+            [...drawn.querySelectorAll<HTMLElement | SVGElement>('image, img')]
+              .filter((image) => image.getAttribute(sourceOf(image)))
+              .map((image) => {
+                const rect = image.getBoundingClientRect();
+
+                return {
+                  id:
+                    image
+                      .closest('[data-board-picture]')
+                      ?.getAttribute('data-board-picture') ?? '',
+                  image,
+                  size: {
+                    height: rect.height / scaleY,
+                    width: rect.width / scaleX,
+                  },
+                };
+              })
+          ),
+          labels: new Map(
+            elements
+              .filter((element) =>
+                element.hasAttribute('data-board-arrow-label')
+              )
+              .map((label) => {
+                const rect = label.getBoundingClientRect();
+
+                return [
+                  label,
+                  { height: rect.height / scaleY, width: rect.width / scaleX },
+                ] as const;
+              })
+          ),
+          placed: elements,
+          styles: readPictureStyles(frame, host, elements),
+          undrawnFill: undrawnFillOf(host, resolvedBackground.rgb, srgb),
+        };
+      } finally {
+        host.replaceChildren();
       }
-
-      const elements = drawings.flatMap(({ drawing }) => [
-        ...(drawing?.querySelectorAll<HTMLElement | SVGElement>(
-          ':scope > svg, :scope > [data-board-arrow-label]'
-        ) ?? []),
-      ]);
-      const origin = host.getBoundingClientRect();
-
-      return {
-        background: backgroundOf(host, srgb),
-        edges: edgesOf(
-          drawings.flatMap(({ box, drawing }) => [
-            box,
-            ...(drawing ? paintedIn(drawing, origin, scaleX, scaleY) : []),
-          ])
-        ),
-        images: elements.flatMap((drawn) =>
-          [...drawn.querySelectorAll<HTMLElement | SVGElement>('image, img')]
-            .filter((image) => image.getAttribute(sourceOf(image)))
-            .map((image) => {
-              const rect = image.getBoundingClientRect();
-
-              return {
-                id:
-                  image
-                    .closest('[data-board-picture]')
-                    ?.getAttribute('data-board-picture') ?? '',
-                image,
-                size: {
-                  height: rect.height / scaleY,
-                  width: rect.width / scaleX,
-                },
-              };
-            })
-        ),
-        labels: new Map(
-          elements
-            .filter((element) => element.hasAttribute('data-board-arrow-label'))
-            .map((label) => {
-              const rect = label.getBoundingClientRect();
-
-              return [
-                label,
-                { height: rect.height / scaleY, width: rect.width / scaleX },
-              ] as const;
-            })
-        ),
-        placed: elements,
-        styles: readPictureStyles(frame, host, elements),
-      };
-    } finally {
-      host.replaceChildren();
-    }
-  })();
+    })();
   // A node removed from the editor stays watched until its observer's next
   // delivery, so the attribute removal and the styles wait for that delivery.
   // The reads came first because a page style sheet can match the editor's
@@ -916,7 +1119,7 @@ export const drawBoardPicture = async (
         if (!png && link && /^https?:$/u.test(link.protocol)) {
           image.setAttribute(name, link.href);
         } else {
-          image.replaceWith(grayOf(document, image));
+          image.replaceWith(grayOf(document, image, undrawnFill));
         }
       }
     }),
@@ -941,7 +1144,7 @@ export const drawBoardPicture = async (
     sheet,
     rectAt(document, { height, width, x: left, y: top }, background),
     ...drawings.map((drawing) =>
-      groupOf(document, drawing, labels, styles.offsets)
+      groupOf(document, drawing, labels, styles.offsets, undrawnFill)
     )
   );
 

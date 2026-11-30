@@ -313,7 +313,6 @@ export {
   setRetainedTextFlowRendererCapability,
 } from './dom-text-sync';
 export { createCompiledHotkeyMatcher } from './hotkey-matcher';
-export { isBoundToSharedRoom } from '../core/shared-room';
 export {
   type EditableKeyDownFallbackEvent,
   type EditableKeyDownFallbackHandler,

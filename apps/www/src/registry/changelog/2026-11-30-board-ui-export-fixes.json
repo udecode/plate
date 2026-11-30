@@ -1,0 +1,65 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-11-30-board-ui-export-fixes",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-11-30-board-ui-export-fixes.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-11-30",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Style board selection and frame previews in CSS, fix RTL style panel docking and unmount focus recovery, clip static frame labels, and align static task checkbox layout",
+  "targets": [
+    {
+      "name": "board",
+      "files": [
+        "apps/www/src/registry/components/editor/board-static.tsx",
+        "apps/www/src/registry/components/editor/board-styles.tsx",
+        "apps/www/src/registry/components/editor/board.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "block-list",
+      "files": ["apps/www/src/registry/components/editor/block-list.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "block-list-static",
+      "files": [
+        "apps/www/src/registry/components/editor/block-list-static.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-11-30-board-style-selection-frame-previews-170a3e07",
+      "kind": "fix",
+      "summary": "Style board selection and frame previews in CSS, fix RTL style panel docking and unmount focus recovery, clip static frame labels, and align static task checkbox layout",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["board", "block-list", "block-list-static"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-11-30",
+          "entry": "2026-11-30-board-ui-export-fixes",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

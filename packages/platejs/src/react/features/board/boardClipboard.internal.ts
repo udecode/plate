@@ -49,22 +49,23 @@ export const attachBoardClipboard = (
 
       return;
     }
+    const ids = shapes.map(({ id }) => id);
+
     if (
+      ids.length === 0 ||
       !(
         target === core.focusTarget.current ||
         editor.api.dom.hasEditableTarget(target)
       ) ||
-      !host.contains(target) ||
-      !event.clipboardData ||
-      shapes.length === 0 ||
-      !core.writable()
+      !host.contains(target)
     ) {
       return;
     }
     event.preventDefault();
     event.stopPropagation();
+    if (!event.clipboardData || !core.canRemove(ids)) return;
     editor.api.dom.clipboard.writeSelection(event.clipboardData);
-    core.commit({ ids: shapes.map(({ id }) => id), kind: 'remove' });
+    core.commit({ ids, kind: 'remove' });
   };
   const picturesIn = (data: DataTransfer) => {
     const link = readImageLink(editor, data.getData('text/plain'));

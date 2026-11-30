@@ -78,7 +78,11 @@ import { attachBoardWindow } from './boardWindow.internal';
 
 export type { BoardCamera } from './boardCamera.internal';
 export type { BoardArrowPath, BoardShapeLayout } from './boardIndex.internal';
-export type { BoardStyle } from './boardStyleView.internal';
+export type {
+  BoardShownStyle,
+  BoardShownStyles,
+  BoardStyle,
+} from './boardStyleView.internal';
 
 /**
  * What a press on the board does: `hand` pans the view on a drag that starts
@@ -340,6 +344,7 @@ export type BoardViewCore = Readonly<{
   setCamera: (camera: BoardCamera) => void;
   setTool: (tool: BoardTool) => void;
   setToolLocked: (locked: boolean) => void;
+  canRemove: (ids: readonly string[]) => boolean;
   shapeAt: (at: BoardPlace, except?: string) => BoardShapeLayout | undefined;
   shapeLocked: (key: NodeKey) => boolean;
   shapeWritable: (key: NodeKey) => boolean;
@@ -1286,6 +1291,51 @@ export const createBoardView = (
       if (locked === state.toolLocked) return;
       setState({ toolLocked: locked });
       voice.toolLock(locked);
+    },
+    canRemove: (ids) => {
+      if (!writable() || ids.length === 0) return false;
+      const removing = new Set<string>();
+      const keys = new Set<NodeKey>();
+
+      for (const id of ids) {
+        removing.add(id);
+        for (const member of index.membersOf(id) ?? []) removing.add(member);
+      }
+      for (const id of removing) {
+        const layout = index.byId(id);
+
+        if (layout) keys.add(layout.key);
+        for (const arrowKey of index.arrowsTo(id) ?? []) {
+          keys.add(arrowKey);
+        }
+      }
+      if (keys.size === 0) return false;
+      if (!hasNonWritableContributors(editor)) return true;
+
+      const paths = [...keys].flatMap((key) => {
+        const entry = rootView.read.nodes.get(key);
+
+        return entry ? [entry[1]] : [];
+      });
+
+      return (
+        paths.length === keys.size &&
+        paths.every(
+          (path) =>
+            !hasNonWritableAt(
+              editor,
+              {
+                anchorPath: path,
+                focusPath: path,
+                kind: 'node',
+                mode: 'block',
+                paths: [path],
+                root,
+              },
+              { includeReadOnly: false }
+            )
+        )
+      );
     },
     shapeAt: (at, except) => index.shapeAt(at, state.camera.zoom, except),
     shapeLocked,

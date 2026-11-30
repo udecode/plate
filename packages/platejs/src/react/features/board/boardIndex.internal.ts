@@ -857,6 +857,7 @@ export const createBoardIndex = ({
 
       return previewed.get(key) ?? arrows.get(key)?.drawn;
     },
+    arrowsTo: (id: string) => arrowsTo.get(id),
     byId: (id: string) => byId.get(id),
     clearPreview: () => {
       const cleared = previewedBoxes.size > 0 ? [...previewedBoxes.keys()] : [];

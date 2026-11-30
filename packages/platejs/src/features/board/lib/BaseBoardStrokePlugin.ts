@@ -75,7 +75,14 @@ export const BaseBoardStrokePlugin = definePlugin(BOARD_STROKE_TYPE, {
         if (
           !root ||
           points.length === 0 ||
-          !points.flat().every(Number.isFinite)
+          !points.every(
+            (point) =>
+              Array.isArray(point) &&
+              point.length === 3 &&
+              Number.isFinite(point[0]) &&
+              Number.isFinite(point[1]) &&
+              Number.isFinite(point[2])
+          )
         ) {
           return undefined;
         }

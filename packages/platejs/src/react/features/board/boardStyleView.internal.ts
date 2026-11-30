@@ -26,12 +26,21 @@ import type { Editor } from '../../core';
  */
 export type BoardStyle = Readonly<Partial<BoardStyles> & { geo?: BoardGeo }>;
 
-export type ShownStyle<T> = Readonly<
+/**
+ * One style value shown by a board view: either the value shared by every
+ * active target (`mixed: false`) or a mixed indicator when targets disagree
+ * (`mixed: true`).
+ */
+export type BoardShownStyle<T> = Readonly<
   { mixed: false; value: NonNullable<T> } | { mixed: true }
 >;
 
+/**
+ * The active style entries a board view exposes for the selected shapes or the
+ * active drawing tool, keyed by `BoardStyle` field name.
+ */
 export type BoardShownStyles = Readonly<{
-  [K in keyof BoardStyle]?: ShownStyle<BoardStyle[K]>;
+  [K in keyof BoardStyle]?: BoardShownStyle<BoardStyle[K]>;
 }>;
 
 export const sameBoardValue = (a: unknown, b: unknown): boolean =>
@@ -63,7 +72,7 @@ const STYLE_KEYS = [...BOARD_STYLE_KEYS, 'geo' as const];
 // written value to fit every key's type at once (microsoft/TypeScript#30769),
 // so each write goes through a helper generic over K. showAs also types its
 // target as a mapped type over K, because the full styles map rejects a
-// ShownStyle<BoardStyle[K]> write even under a generic K.
+// BoardShownStyle<BoardStyle[K]> write even under a generic K.
 const setDefined = <K extends keyof BoardStyle>(
   style: { [P in K]?: BoardStyle[P] },
   key: K,
@@ -83,9 +92,9 @@ export const validStyle = (style: BoardStyle) => {
 };
 
 const showAs = <K extends keyof BoardStyle>(
-  styles: { [P in K]?: ShownStyle<BoardStyle[P]> },
+  styles: { [P in K]?: BoardShownStyle<BoardStyle[P]> },
   key: K,
-  shown: ShownStyle<BoardStyle[K]>
+  shown: BoardShownStyle<BoardStyle[K]>
 ) => {
   styles[key] = shown;
 };
@@ -198,7 +207,7 @@ export const createBoardStyleView = ({
       ? styleTargets(selectedShapes).map(({ node }) => storedStylesOf(node))
       : [];
     const styles: {
-      -readonly [K in keyof BoardStyle]?: ShownStyle<BoardStyle[K]>;
+      -readonly [K in keyof BoardStyle]?: BoardShownStyle<BoardStyle[K]>;
     } = {};
     const valuesOf = <K extends keyof BoardStyle>(key: K) => {
       if (!nextType) {

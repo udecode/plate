@@ -545,13 +545,20 @@ export const createProductionRenderer = (config: ProductionConfig) => {
     };
 
     return (
-      <BoardSurface
-        {...props}
-        attributes={{ ...props.attributes, 'data-render-arm': arm }}
-        messages={MESSAGES}
-        slots={slots}
-        toolbar={<ViewProbe handleRef={handleRef} />}
-      />
+      <>
+        <style href="board-production-previews" precedence="default">
+          {
+            '[data-board-select-box]{border:1px solid currentColor;background:color-mix(in oklab,currentColor 8%,transparent)}[data-board-frame-preview]{border:1px dashed currentColor}'
+          }
+        </style>
+        <BoardSurface
+          {...props}
+          attributes={{ ...props.attributes, 'data-render-arm': arm }}
+          messages={MESSAGES}
+          slots={slots}
+          toolbar={<ViewProbe handleRef={handleRef} />}
+        />
+      </>
     );
   }
 

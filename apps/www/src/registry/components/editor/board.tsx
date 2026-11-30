@@ -43,12 +43,13 @@ import {
   BoardPlugin,
   BoardShape,
   type BoardShapeDescription,
+  type BoardShownStyle,
+  type BoardShownStyles,
   BoardStrokePlugin,
   type BoardStyle,
   BoardSurface,
   BoardTextPlugin,
   type BoardTool,
-  type BoardViewState,
   useBoardActions,
   useBoardView,
   useStrokePath,
@@ -719,7 +720,7 @@ function BoardStyleOptions<TValue extends string>({
 }: {
   label: string;
   options: ReadonlyArray<BoardStyleOption<TValue>>;
-  shown: Readonly<{ mixed: false; value: TValue } | { mixed: true }>;
+  shown: BoardShownStyle<TValue>;
   onPick: (value: TValue) => void;
 }) {
   const value = shown.mixed ? undefined : shown.value;
@@ -789,16 +790,101 @@ export function BoardStylePanel(props: React.ComponentProps<'div'>) {
 
 function BoardStylePanelContent({
   className,
+  ref,
   styles,
   ...props
 }: React.ComponentProps<'div'> & {
-  styles: BoardViewState['styles'];
+  styles: BoardShownStyles;
 }) {
-  const { setStyle } = useBoardActions();
+  const { focus, setStyle } = useBoardActions();
   const [open, setOpen] = React.useState(false);
+  const [dock, setDock] = React.useState<'left' | 'right'>('right');
+  const rootRef = React.useRef<HTMLDivElement>(null);
   const buttonRef = React.useRef<HTMLButtonElement>(null);
   const panel = React.useRef<HTMLDivElement>(null);
   const isOpen = open;
+  const setRootRef = React.useCallback(
+    (node: HTMLDivElement | null) => {
+      rootRef.current = node;
+      if (typeof ref === 'function') ref(node);
+      else if (ref) ref.current = node;
+    },
+    [ref]
+  );
+
+  React.useLayoutEffect(() => {
+    const node = rootRef.current;
+
+    if (!node) return undefined;
+
+    const readDock = () => {
+      const computed = getComputedStyle(node).direction;
+
+      if (computed === 'rtl' || computed === 'ltr') {
+        setDock(computed === 'rtl' ? 'left' : 'right');
+
+        return;
+      }
+
+      const declared = node
+        .closest('[dir]')
+        ?.getAttribute('dir')
+        ?.toLowerCase();
+
+      setDock(declared === 'rtl' ? 'left' : 'right');
+    };
+
+    readDock();
+
+    const boardHost = node.closest('[data-board]');
+    const observer =
+      typeof MutationObserver === 'undefined'
+        ? undefined
+        : new MutationObserver(readDock);
+
+    if (observer) {
+      const observed = new Set<Element>();
+
+      for (
+        let ancestor: Element | null = node;
+        ancestor;
+        ancestor = ancestor.parentElement
+      ) {
+        observed.add(ancestor);
+      }
+
+      for (const target of observed) {
+        observer.observe(target, {
+          attributeFilter: ['class', 'dir', 'style'],
+          attributes: true,
+        });
+      }
+    }
+
+    return () => {
+      observer?.disconnect();
+
+      const rootNode = node.getRootNode();
+      const active =
+        rootNode instanceof ShadowRoot
+          ? rootNode.activeElement
+          : node.ownerDocument.activeElement;
+
+      if (!active || !node.contains(active)) return;
+
+      queueMicrotask(() => {
+        if (!boardHost?.isConnected || node.isConnected) return;
+
+        const nextRoot = boardHost.getRootNode();
+        const after =
+          nextRoot instanceof ShadowRoot
+            ? nextRoot.activeElement
+            : node.ownerDocument.activeElement;
+
+        if (!after || after === node.ownerDocument.body) focus();
+      });
+    };
+  }, [focus]);
 
   React.useEffect(() => {
     const button = buttonRef.current;
@@ -826,12 +912,13 @@ function BoardStylePanelContent({
     // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- [P1 local-invariant] A press anywhere on the panel keeps focus where it is, so a shape being edited keeps its caret, and the narrow-board panel closes on blur or Escape.
     <div
       {...props}
+      ref={setRootRef}
       className={cn(
         'absolute top-2 end-2 z-10 flex max-h-[calc(100%-5.5rem)] flex-col items-end gap-1',
         className
       )}
       aria-label="Styles"
-      data-board-dock="right"
+      data-board-dock={dock}
       data-editor-root-chrome-ignore="true"
       role="group"
       onBlur={(event) => {
@@ -941,12 +1028,16 @@ const CURSOR_RING =
 const BOARD_GRID =
   'bg-muted/40 bg-[radial-gradient(var(--border)_1px,transparent_1px)] bg-size-[16px_16px]';
 
+const BOARD_PREVIEW =
+  '[&_[data-board-select-box]]:border [&_[data-board-select-box]]:border-ring [&_[data-board-select-box]]:bg-ring/10 [&_[data-board-frame-preview]]:border [&_[data-board-frame-preview]]:border-dashed [&_[data-board-frame-preview]]:border-foreground/50';
+
 const BOARD_SURFACE_CLASS = cn(
   '@container data-selected:ring-2 data-selected:ring-ring',
   BOARD_COLORS,
   BOARD_ERASING,
   BOARD_FOCUS_RING,
   BOARD_GRID,
+  BOARD_PREVIEW,
   BOARD_RESIZE_HANDLE
 );
 

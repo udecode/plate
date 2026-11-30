@@ -392,7 +392,6 @@ export {
   type EditableKeyDownFallbackHandler,
   FOREIGN_CONTENTEDITABLE_SELECTOR,
   getActiveElement,
-  isBoundToSharedRoom,
   isGeckoDOMHost,
   registerEditableKeyDownFallback,
   runEditableKeyDownFallback,

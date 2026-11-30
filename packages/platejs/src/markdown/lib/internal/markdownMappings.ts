@@ -19,6 +19,7 @@ import {
   getCompiledPlateModel,
   getCompiledPlatePluginList,
 } from '../../../internal/plugin/compilePlateModel';
+import { getMarkdownClipboardUnwrapTypes } from '../../../internal/plugin/markdownClipboardUnwrap';
 import { getMarkdownParagraphType } from '../../../internal/plugin/markdownParagraph';
 import { getPlateRuntimeOwner } from '../../../internal/plugin/plateRuntime';
 import {
@@ -189,6 +190,8 @@ export type MarkdownMarkWriter = Readonly<{
 }>;
 
 export type CompiledMarkdownMappings = Readonly<{
+  /** Lazily resolves element types unwrapped to their children on clipboard Markdown copy. */
+  getClipboardUnwrapTypes: () => ReadonlySet<string>;
   decodeByNode: ReadonlyMap<string, readonly MarkdownDecoder[]>;
   decodeByTag: ReadonlyMap<string, readonly MarkdownDecoder[]>;
   encodeByType: ReadonlyMap<string, readonly MarkdownEncoder[]>;
@@ -1492,10 +1495,16 @@ export const compileMarkdownMappings = (
       Object.freeze(entries.map(({ encoder }) => encoder)),
     ])
   );
+  let cachedClipboardUnwrapTypes: ReadonlySet<string> | undefined;
   const compiled = Object.freeze({
     decodeByNode: freeze(decodeByNode),
     decodeByTag: freeze(decodeByTag),
     encodeByType,
+    getClipboardUnwrapTypes: () => {
+      cachedClipboardUnwrapTypes ??= getMarkdownClipboardUnwrapTypes(owner);
+
+      return cachedClipboardUnwrapTypes;
+    },
     // Deterministic order by container rank then target plugin name,
     // independent of plugin array order and foreign priority overrides.
     markOrder: Object.freeze(

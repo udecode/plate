@@ -295,8 +295,6 @@ export function BoardShape({
     readErasing,
     readErasing
   );
-  const [cursor] = React.useState(() => view.isCursor(id));
-  const [resizeCorner] = React.useState(() => view.resizeCorner(id));
   const selected = useElementSelected({ mode: 'node' });
   const arrow = props.element.type === view.arrowType();
   const grow: BoardShapeGrow = placement?.grow ?? 'none';
@@ -341,6 +339,18 @@ export function BoardShape({
   );
 
   React.useLayoutEffect(() => {
+    const element = rootRef.current;
+
+    if (!element) return;
+    if (view.isCursor(id)) element.setAttribute('data-board-cursor', '');
+    else element.removeAttribute('data-board-cursor');
+    const corner = view.resizeCorner(id);
+
+    if (corner) element.setAttribute('data-board-resize-corner', corner);
+    else element.removeAttribute('data-board-resize-corner');
+  }, [id, view]);
+
+  React.useLayoutEffect(() => {
     if (!arrowChannel) return undefined;
     arrowChannel.sync();
 
@@ -363,8 +373,6 @@ export function BoardShape({
         ref={composedRef}
         attributes={{
           ...props.attributes,
-          'data-board-cursor': cursor ? '' : undefined,
-          'data-board-resize-corner': resizeCorner,
           'data-board-shape': placement?.id,
           'data-erasing': erasing || undefined,
           'data-selected': selected || undefined,
