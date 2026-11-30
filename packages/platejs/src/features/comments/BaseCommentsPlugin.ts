@@ -818,7 +818,7 @@ export const BaseCommentsPlugin = definePlugin('comments', {
   const unresolvedByRoot = new Map<string, Set<string>>();
   const unresolvedByRootElement = new Map<string, Map<string, Set<string>>>();
   const multiBlockUnresolvedByRoot = new Map<string, Set<string>>();
-  let stopUnresolvedRetry: (() => void) | null = null;
+  let stopCommitSubscription: (() => void) | null = null;
   // Last valid encoded anchor per live thread/orphan so locally emptied text still saves.
   const lastEncodedAnchors = new Map<string, CommentAnchor>();
   const rangesAwaitingMutate = new Map<string, Anchor<Range>>();
@@ -934,6 +934,7 @@ export const BaseCommentsPlugin = definePlugin('comments', {
     const displaced = orphans.get(id);
     orphans.set(id, anchor);
     releaseIfUnheld(id, displaced);
+    syncCommitSubscription();
   };
   const dropComposer = () => {
     const dropped = composer;
@@ -993,10 +994,7 @@ export const BaseCommentsPlugin = definePlugin('comments', {
         if (multiSet.size === 0) multiBlockUnresolvedByRoot.delete(rootKey);
       }
     }
-    if (unresolvedAnchors.size === 0 && stopUnresolvedRetry) {
-      stopUnresolvedRetry();
-      stopUnresolvedRetry = null;
-    }
+    syncCommitSubscription();
     return true;
   };
 
@@ -1020,7 +1018,7 @@ export const BaseCommentsPlugin = definePlugin('comments', {
       }
       multiSet.add(id);
     }
-    ensureUnresolvedRetrySubscription();
+    syncCommitSubscription();
   };
 
   const hasAttachedLiveAnchor = (anchor: Anchor<Range> | undefined) => {
@@ -1242,6 +1240,7 @@ export const BaseCommentsPlugin = definePlugin('comments', {
     });
     sourceOrder = new Map([...anchors.keys()].map((id, index) => [id, index]));
     threadIndex.invalidateSources();
+    syncCommitSubscription();
   };
   const retainIds = (previous: readonly string[], next: string[]) =>
     previous.length === next.length &&
@@ -1263,173 +1262,32 @@ export const BaseCommentsPlugin = definePlugin('comments', {
       editor.anchor(range, { association: 'inward', deletion: 'nearest' })
     );
 
-  const ensureUnresolvedRetrySubscription = () => {
-    if (destroyed || stopUnresolvedRetry || unresolvedAnchors.size === 0) {
+  const hasTrackedAnchors = () =>
+    anchors.size > 0 || orphans.size > 0 || unresolvedAnchors.size > 0;
+
+  const syncCommitSubscription = () => {
+    if (destroyed || !hasTrackedAnchors()) {
+      if (stopCommitSubscription) {
+        stopCommitSubscription();
+        stopCommitSubscription = null;
+      }
       return;
     }
-    stopUnresolvedRetry = editor.subscribeCommit((commit) => {
-      if (destroyed || unresolvedAnchors.size === 0) return;
+    ensureCommitSubscription();
+  };
 
-      const isHydration = commit.changed.hasAny('replace');
+  const ensureCommitSubscription = () => {
+    if (destroyed || stopCommitSubscription || !hasTrackedAnchors()) {
+      return;
+    }
+    stopCommitSubscription = editor.subscribeCommit((commit) => {
+      if (destroyed) return;
 
-      const touchedRootKeys = new Set<string>();
+      const isSnapshotCommit = commit.tags.includes('collaboration-snapshot');
+      if (!isSnapshotCommit && unresolvedAnchors.size === 0) return;
+
+      const isHydration = commit.changed.hasAny('replace') || isSnapshotCommit;
       const placedRoots = new Set<string>(commit.changed.rootPlacements());
-      if (isHydration) {
-        unresolvedByRoot.forEach((_ids, rootKey) =>
-          touchedRootKeys.add(rootKey)
-        );
-      } else {
-        unresolvedByRoot.forEach((_ids, rootKey) => {
-          const root = rootKey === MAIN_ROOT_KEY ? undefined : rootKey;
-          if (
-            commit.changed.has('document', root) ||
-            (root !== undefined && placedRoots.has(root))
-          ) {
-            touchedRootKeys.add(rootKey);
-          }
-        });
-      }
-
-      if (touchedRootKeys.size === 0) return;
-
-      const candidates = new Set<string>();
-      if (isHydration) {
-        touchedRootKeys.forEach((rootKey) => {
-          unresolvedByRoot.get(rootKey)?.forEach((id) => candidates.add(id));
-        });
-      } else {
-        // Drive ordinary retries strictly from the elements changed by this commit.
-        withStoredAuthoredRead(editor, () => {
-          const collectElementIds = (
-            node: Descendant,
-            byElement: ReadonlyMap<string, ReadonlySet<string>>,
-            recurse: boolean
-          ) => {
-            if (!ElementApi.isElement(node)) return;
-            const elementId = (node as { id?: unknown }).id;
-            if (typeof elementId === 'string') {
-              byElement.get(elementId)?.forEach((id) => candidates.add(id));
-            }
-            if (!recurse) return;
-            for (const child of node.children) {
-              if (ElementApi.isElement(child)) {
-                collectElementIds(child, byElement, true);
-              }
-            }
-          };
-
-          touchedRootKeys.forEach((rootKey) => {
-            const byElement = unresolvedByRootElement.get(rootKey);
-            const multiIds = multiBlockUnresolvedByRoot.get(rootKey);
-            if (
-              (!byElement || byElement.size === 0) &&
-              (!multiIds || multiIds.size === 0)
-            ) {
-              return;
-            }
-
-            const root = rootKey === MAIN_ROOT_KEY ? undefined : rootKey;
-            const changedKeys = new Set<NodeKey>([
-              ...commit.changed.nodeKeys('node', root),
-              ...commit.changed.nodeKeys('presence', root),
-              ...commit.changed.nodeKeys('text', root),
-            ]);
-            const hasStructure = commit.changed.has('structure', root);
-
-            if (
-              changedKeys.size === 0 &&
-              root !== undefined &&
-              placedRoots.has(root)
-            ) {
-              const exists = editor.read
-                .roots()
-                .some((entry) => entry.root === root);
-              if (exists && byElement) {
-                for (const child of editor.read.root(root)) {
-                  collectElementIds(child, byElement, true);
-                }
-              }
-              return;
-            }
-
-            const children =
-              root === undefined
-                ? editor.read.children()
-                : editor.read.roots().some((entry) => entry.root === root)
-                  ? editor.read.root(root)
-                  : null;
-            if (!children) return;
-
-            const visitedBlocks = new Set<number>();
-            const changedPaths: Path[] = [];
-            for (const key of changedKeys) {
-              const entry = editor.read.nodes.get(key);
-              if (!entry) continue;
-              const [node, path] = entry;
-              if (multiIds && multiIds.size > 0) changedPaths.push(path);
-              if (byElement) {
-                if (ElementApi.isElement(node)) {
-                  collectElementIds(node, byElement, hasStructure);
-                }
-                // Walk ancestor elements of a changed text/inline node to reach its leaf block ID.
-                for (let depth = path.length - 1; depth >= 1; depth -= 1) {
-                  const ancestor = NodeApi.getIf(
-                    { children, type: '' },
-                    path.slice(0, depth)
-                  );
-                  if (ElementApi.isElement(ancestor)) {
-                    collectElementIds(ancestor, byElement, false);
-                  }
-                }
-                if (
-                  hasStructure &&
-                  path.length > 0 &&
-                  !visitedBlocks.has(path[0])
-                ) {
-                  visitedBlocks.add(path[0]);
-                  const top = children[path[0]];
-                  if (top) collectElementIds(top, byElement, true);
-                }
-              }
-            }
-
-            if (multiIds && multiIds.size > 0 && changedPaths.length > 0) {
-              multiIds.forEach((id) => {
-                if (candidates.has(id)) return;
-                const raw = unresolvedAnchors.get(id);
-                if (!raw) return;
-                const startEntry = editor.read.nodes.byId(raw.start.elementId);
-                const endEntry = editor.read.nodes.byId(raw.end.elementId);
-                if (
-                  !startEntry ||
-                  !endEntry ||
-                  rootKeyOf(startEntry.root) !== rootKey ||
-                  rootKeyOf(endEntry.root) !== rootKey
-                ) {
-                  return;
-                }
-                const [lowPath, highPath] =
-                  PathApi.compare(startEntry.path, endEntry.path) <= 0
-                    ? [startEntry.path, endEntry.path]
-                    : [endEntry.path, startEntry.path];
-                for (const changedPath of changedPaths) {
-                  if (
-                    PathApi.compare(lowPath, changedPath) <= 0 &&
-                    (PathApi.compare(changedPath, highPath) <= 0 ||
-                      PathApi.isAncestor(highPath, changedPath))
-                  ) {
-                    candidates.add(id);
-                    break;
-                  }
-                }
-              });
-            }
-          });
-        });
-      }
-
-      if (candidates.size === 0) return;
-
       const streamCache = new Map<string, CommentRootStream | null>();
       const sliceStreamCache = new Map<string, CommentRootStream | null>();
       let cachedRevision: string | undefined;
@@ -1437,136 +1295,476 @@ export const BaseCommentsPlugin = definePlugin('comments', {
         cachedRevision ??= storedRevision();
         return cachedRevision;
       };
-      const resolvedIds: string[] = [];
-      const MAX_NEIGHBOR_SCAN = 4;
+      const changedIds = new Set<string>();
+      const initialUnresolvedIds = new Set(unresolvedAnchors.keys());
 
-      const nodeHasVisibleContent = (node: Descendant): boolean => {
-        if (TextApi.isText(node)) return node.text.trim().length > 0;
-        if (!ElementApi.isElement(node)) return false;
-        if (editor.read.schema.isVoid(node)) return true;
-        for (const child of node.children) {
-          if (nodeHasVisibleContent(child)) return true;
-        }
-        return false;
-      };
-
-      const expandNeighborBounds = (
-        siblings: readonly Descendant[],
-        minIdx: number,
-        maxIdx: number
-      ): readonly [number, number] => {
-        let start = minIdx;
-        for (
-          let step = 1;
-          step <= MAX_NEIGHBOR_SCAN && minIdx - step >= 0;
-          step += 1
-        ) {
-          start = minIdx - step;
-          const sibling = siblings[start];
-          if (sibling && nodeHasVisibleContent(sibling)) break;
-        }
-        let end = maxIdx;
-        for (
-          let step = 1;
-          step <= MAX_NEIGHBOR_SCAN && maxIdx + step < siblings.length;
-          step += 1
-        ) {
-          end = maxIdx + step;
-          const sibling = siblings[end];
-          if (sibling && nodeHasVisibleContent(sibling)) break;
-        }
-        return [start, end];
-      };
-
-      const getCandidateStream = (
-        raw: CommentAnchor
-      ): CommentRootStream | null => {
-        if (isHydration) {
-          return getRootStream(raw.root, streamCache);
-        }
-        return withStoredAuthoredRead(editor, () => {
-          const targetRootKey = rootKeyOf(raw.root);
-          const startEntry = editor.read.nodes.byId(raw.start.elementId);
-          const endEntry =
-            raw.end.elementId === raw.start.elementId
-              ? startEntry
-              : editor.read.nodes.byId(raw.end.elementId);
-          const validStart =
-            startEntry && rootKeyOf(startEntry.root) === targetRootKey
-              ? startEntry
-              : undefined;
-          const validEnd =
-            endEntry && rootKeyOf(endEntry.root) === targetRootKey
-              ? endEntry
-              : undefined;
-
-          if (!validStart && !validEnd) return null;
-
-          const children =
-            raw.root === undefined
-              ? editor.read.children()
-              : editor.read.roots().some((entry) => entry.root === raw.root)
-                ? editor.read.root(raw.root)
-                : null;
-          if (!children || children.length === 0) return null;
-
-          const maxBlockSpan =
-            raw.start.elementId === raw.end.elementId
-              ? 0
-              : Math.max(2, raw.quote.exact.split('\n').length + 1);
-
-          // Prefer slicing inside the shared parent container so anchors inside
-          // large containers (tables/blockquotes) serialize only nearby leaf blocks.
-          const firstEntry = validStart ?? validEnd;
-          const secondEntry = validEnd ?? validStart;
-          if (!firstEntry || !secondEntry) return null;
-
-          const firstParent = firstEntry.path.slice(0, -1);
-          const secondParent = secondEntry.path.slice(0, -1);
-          const sameParent = PathApi.equals(firstParent, secondParent);
-
-          if (sameParent) {
-            let siblings: readonly Descendant[] | undefined;
-            if (firstParent.length === 0) {
-              siblings = children;
-            } else {
-              const parentNode = NodeApi.getIf(
-                { children, type: '' },
-                firstParent
-              );
-              if (ElementApi.isElement(parentNode)) {
-                siblings = parentNode.children;
+      if (isSnapshotCommit && (anchors.size > 0 || orphans.size > 0)) {
+        const rootChangedPathsCache = new Map<
+          string,
+          Readonly<{ hasUnresolvedKey: boolean; paths: readonly Path[] }>
+        >();
+        const readChangedPaths = (root: NamedRootKey | undefined) => {
+          const key = rootKeyOf(root);
+          const cached = rootChangedPathsCache.get(key);
+          if (cached) return cached;
+          const changedKeys = new Set<NodeKey>([
+            ...commit.changed.nodeKeys('node', root),
+            ...commit.changed.nodeKeys('presence', root),
+            ...commit.changed.nodeKeys('text', root),
+          ]);
+          const paths: Path[] = [];
+          let hasUnresolvedKey = false;
+          withStoredAuthoredRead(editor, () => {
+            for (const nodeKey of changedKeys) {
+              const entry = editor.read.nodes.get(nodeKey);
+              if (!entry) {
+                hasUnresolvedKey = true;
+                continue;
               }
+              paths.push(entry[1]);
             }
-            const aIdx = firstEntry.path.at(-1);
-            const bIdx = secondEntry.path.at(-1);
-
+          });
+          const result = { hasUnresolvedKey, paths };
+          rootChangedPathsCache.set(key, result);
+          return result;
+        };
+        const rangeTouchedBySnapshot = (
+          range: Range,
+          root: NamedRootKey | undefined
+        ): boolean => {
+          const { hasUnresolvedKey, paths } = readChangedPaths(root);
+          if (hasUnresolvedKey) return true;
+          if (paths.length === 0) return false;
+          const startPath = RangeApi.start(range).path;
+          const endPath = RangeApi.end(range).path;
+          for (const path of paths) {
             if (
-              siblings &&
-              aIdx !== undefined &&
-              bIdx !== undefined &&
-              Math.abs(bIdx - aIdx) <= maxBlockSpan
+              PathApi.isAncestor(path, startPath) ||
+              PathApi.isAncestor(path, endPath) ||
+              (PathApi.compare(startPath, path) <= 0 &&
+                (PathApi.compare(path, endPath) <= 0 ||
+                  PathApi.isAncestor(endPath, path)))
             ) {
-              const [minIdx, maxIdx] = expandNeighborBounds(
-                siblings,
-                Math.min(aIdx, bIdx),
-                Math.max(aIdx, bIdx)
+              return true;
+            }
+          }
+          return false;
+        };
+
+        const reverifyLiveMap = (
+          map: Map<string, Anchor<Range>>,
+          isOrphan: boolean
+        ) => {
+          for (const [id, live] of [...map.entries()]) {
+            if (inFlightMutations.has(id) || rangesAwaitingMutate.has(id)) {
+              continue;
+            }
+            const saved = lastEncodedAnchors.get(id);
+            if (!saved) continue;
+            const { root } = live;
+            const rootTouched =
+              commit.changed.has('document', root) ||
+              (root !== undefined && placedRoots.has(root)) ||
+              (saved.root !== root &&
+                (commit.changed.has('document', saved.root) ||
+                  (saved.root !== undefined && placedRoots.has(saved.root))));
+            if (!rootTouched) continue;
+
+            const mappedRange = withStoredAuthoredRead(editor, () =>
+              resolveStoredAnchor(live)
+            );
+            const mappedAttached = Boolean(
+              mappedRange &&
+              withStoredAuthoredRead(
+                editor,
+                () => !editor.read.ranges.isEmpty(mappedRange)
+              )
+            );
+            if (
+              mappedAttached &&
+              mappedRange &&
+              !rangeTouchedBySnapshot(mappedRange, root)
+            ) {
+              continue;
+            }
+
+            const stream = getRootStream(saved.root, streamCache);
+            const currentRevision = readRevision();
+            const reverified = stream
+              ? resolveCommentAnchor(stream, saved, {
+                  allowTier3: true,
+                  currentRevision,
+                  root: saved.root,
+                })
+              : null;
+
+            if (reverified) {
+              if (
+                mappedAttached &&
+                mappedRange &&
+                RangeApi.equals(mappedRange, reverified.range)
+              ) {
+                continue;
+              }
+              const nextLive = anchorAt(reverified.range);
+              if (isOrphan) {
+                setOrphan(id, nextLive);
+              } else {
+                map.set(id, nextLive);
+                releaseIfUnheld(id, live);
+              }
+              const encoded =
+                (stream
+                  ? encodeCommentAnchor(stream, reverified.range, {
+                      revision: currentRevision,
+                      root: saved.root,
+                    })
+                  : null) ?? saved;
+              lastEncodedAnchors.set(id, encoded);
+              changedIds.add(id);
+              continue;
+            }
+
+            map.delete(id);
+            releaseIfUnheld(id, live);
+            setUnresolvedAnchor(id, saved);
+            changedIds.add(id);
+          }
+        };
+
+        reverifyLiveMap(anchors, false);
+        reverifyLiveMap(orphans, true);
+      }
+
+      if (initialUnresolvedIds.size > 0) {
+        const touchedRootKeys = new Set<string>();
+        if (isHydration) {
+          unresolvedByRoot.forEach((_ids, rootKey) =>
+            touchedRootKeys.add(rootKey)
+          );
+        } else {
+          unresolvedByRoot.forEach((_ids, rootKey) => {
+            const root = rootKey === MAIN_ROOT_KEY ? undefined : rootKey;
+            if (
+              commit.changed.has('document', root) ||
+              (root !== undefined && placedRoots.has(root))
+            ) {
+              touchedRootKeys.add(rootKey);
+            }
+          });
+        }
+
+        const candidates = new Set<string>();
+        if (touchedRootKeys.size > 0) {
+          if (isHydration) {
+            touchedRootKeys.forEach((rootKey) => {
+              unresolvedByRoot.get(rootKey)?.forEach((id) => {
+                if (initialUnresolvedIds.has(id)) candidates.add(id);
+              });
+            });
+          } else {
+            // Drive ordinary retries strictly from the elements changed by this commit.
+            withStoredAuthoredRead(editor, () => {
+              const collectElementIds = (
+                node: Descendant,
+                byElement: ReadonlyMap<string, ReadonlySet<string>>,
+                recurse: boolean
+              ) => {
+                if (!ElementApi.isElement(node)) return;
+                const elementId = (node as { id?: unknown }).id;
+                if (typeof elementId === 'string') {
+                  byElement.get(elementId)?.forEach((id) => {
+                    if (initialUnresolvedIds.has(id)) candidates.add(id);
+                  });
+                }
+                if (!recurse) return;
+                for (const child of node.children) {
+                  if (ElementApi.isElement(child)) {
+                    collectElementIds(child, byElement, true);
+                  }
+                }
+              };
+
+              touchedRootKeys.forEach((rootKey) => {
+                const byElement = unresolvedByRootElement.get(rootKey);
+                const multiIds = multiBlockUnresolvedByRoot.get(rootKey);
+                if (
+                  (!byElement || byElement.size === 0) &&
+                  (!multiIds || multiIds.size === 0)
+                ) {
+                  return;
+                }
+
+                const root = rootKey === MAIN_ROOT_KEY ? undefined : rootKey;
+                const changedKeys = new Set<NodeKey>([
+                  ...commit.changed.nodeKeys('node', root),
+                  ...commit.changed.nodeKeys('presence', root),
+                  ...commit.changed.nodeKeys('text', root),
+                ]);
+                const hasStructure = commit.changed.has('structure', root);
+
+                if (
+                  changedKeys.size === 0 &&
+                  root !== undefined &&
+                  placedRoots.has(root)
+                ) {
+                  const exists = editor.read
+                    .roots()
+                    .some((entry) => entry.root === root);
+                  if (exists && byElement) {
+                    for (const child of editor.read.root(root)) {
+                      collectElementIds(child, byElement, true);
+                    }
+                  }
+                  return;
+                }
+
+                const children =
+                  root === undefined
+                    ? editor.read.children()
+                    : editor.read.roots().some((entry) => entry.root === root)
+                      ? editor.read.root(root)
+                      : null;
+                if (!children) return;
+
+                const visitedBlocks = new Set<number>();
+                const changedPaths: Path[] = [];
+                for (const key of changedKeys) {
+                  const entry = editor.read.nodes.get(key);
+                  if (!entry) continue;
+                  const [node, path] = entry;
+                  if (multiIds && multiIds.size > 0) changedPaths.push(path);
+                  if (byElement) {
+                    if (ElementApi.isElement(node)) {
+                      collectElementIds(node, byElement, hasStructure);
+                    }
+                    // Walk ancestor elements of a changed text/inline node to reach its leaf block ID.
+                    for (let depth = path.length - 1; depth >= 1; depth -= 1) {
+                      const ancestor = NodeApi.getIf(
+                        { children, type: '' },
+                        path.slice(0, depth)
+                      );
+                      if (ElementApi.isElement(ancestor)) {
+                        collectElementIds(ancestor, byElement, false);
+                      }
+                    }
+                    if (
+                      hasStructure &&
+                      path.length > 0 &&
+                      !visitedBlocks.has(path[0])
+                    ) {
+                      visitedBlocks.add(path[0]);
+                      const top = children[path[0]];
+                      if (top) collectElementIds(top, byElement, true);
+                    }
+                  }
+                }
+
+                if (multiIds && multiIds.size > 0 && changedPaths.length > 0) {
+                  multiIds.forEach((id) => {
+                    if (!initialUnresolvedIds.has(id) || candidates.has(id)) {
+                      return;
+                    }
+                    const raw = unresolvedAnchors.get(id);
+                    if (!raw) return;
+                    const startEntry = editor.read.nodes.byId(
+                      raw.start.elementId
+                    );
+                    const endEntry = editor.read.nodes.byId(raw.end.elementId);
+                    if (
+                      !startEntry ||
+                      !endEntry ||
+                      rootKeyOf(startEntry.root) !== rootKey ||
+                      rootKeyOf(endEntry.root) !== rootKey
+                    ) {
+                      return;
+                    }
+                    const [lowPath, highPath] =
+                      PathApi.compare(startEntry.path, endEntry.path) <= 0
+                        ? [startEntry.path, endEntry.path]
+                        : [endEntry.path, startEntry.path];
+                    for (const changedPath of changedPaths) {
+                      if (
+                        PathApi.compare(lowPath, changedPath) <= 0 &&
+                        (PathApi.compare(changedPath, highPath) <= 0 ||
+                          PathApi.isAncestor(highPath, changedPath))
+                      ) {
+                        candidates.add(id);
+                        break;
+                      }
+                    }
+                  });
+                }
+              });
+            });
+          }
+        }
+
+        if (candidates.size > 0) {
+          const MAX_NEIGHBOR_SCAN = 4;
+
+          const nodeHasVisibleContent = (node: Descendant): boolean => {
+            if (TextApi.isText(node)) return node.text.trim().length > 0;
+            if (!ElementApi.isElement(node)) return false;
+            if (editor.read.schema.isVoid(node)) return true;
+            for (const child of node.children) {
+              if (nodeHasVisibleContent(child)) return true;
+            }
+            return false;
+          };
+
+          const expandNeighborBounds = (
+            siblings: readonly Descendant[],
+            minIdx: number,
+            maxIdx: number
+          ): readonly [number, number] => {
+            let start = minIdx;
+            for (
+              let step = 1;
+              step <= MAX_NEIGHBOR_SCAN && minIdx - step >= 0;
+              step += 1
+            ) {
+              start = minIdx - step;
+              const sibling = siblings[start];
+              if (sibling && nodeHasVisibleContent(sibling)) break;
+            }
+            let end = maxIdx;
+            for (
+              let step = 1;
+              step <= MAX_NEIGHBOR_SCAN && maxIdx + step < siblings.length;
+              step += 1
+            ) {
+              end = maxIdx + step;
+              const sibling = siblings[end];
+              if (sibling && nodeHasVisibleContent(sibling)) break;
+            }
+            return [start, end];
+          };
+
+          const getCandidateStream = (
+            raw: CommentAnchor
+          ): CommentRootStream | null => {
+            if (isHydration) {
+              return getRootStream(raw.root, streamCache);
+            }
+            return withStoredAuthoredRead(editor, () => {
+              const targetRootKey = rootKeyOf(raw.root);
+              const startEntry = editor.read.nodes.byId(raw.start.elementId);
+              const endEntry =
+                raw.end.elementId === raw.start.elementId
+                  ? startEntry
+                  : editor.read.nodes.byId(raw.end.elementId);
+              const validStart =
+                startEntry && rootKeyOf(startEntry.root) === targetRootKey
+                  ? startEntry
+                  : undefined;
+              const validEnd =
+                endEntry && rootKeyOf(endEntry.root) === targetRootKey
+                  ? endEntry
+                  : undefined;
+
+              if (!validStart && !validEnd) return null;
+
+              const children =
+                raw.root === undefined
+                  ? editor.read.children()
+                  : editor.read.roots().some((entry) => entry.root === raw.root)
+                    ? editor.read.root(raw.root)
+                    : null;
+              if (!children || children.length === 0) return null;
+
+              const maxBlockSpan =
+                raw.start.elementId === raw.end.elementId
+                  ? 0
+                  : Math.max(2, raw.quote.exact.split('\n').length + 1);
+
+              // Prefer slicing inside the shared parent container so anchors inside
+              // large containers (tables/blockquotes) serialize only nearby leaf blocks.
+              const firstEntry = validStart ?? validEnd;
+              const secondEntry = validEnd ?? validStart;
+              if (!firstEntry || !secondEntry) return null;
+
+              const firstParent = firstEntry.path.slice(0, -1);
+              const secondParent = secondEntry.path.slice(0, -1);
+              const sameParent = PathApi.equals(firstParent, secondParent);
+
+              if (sameParent) {
+                let siblings: readonly Descendant[] | undefined;
+                if (firstParent.length === 0) {
+                  siblings = children;
+                } else {
+                  const parentNode = NodeApi.getIf(
+                    { children, type: '' },
+                    firstParent
+                  );
+                  if (ElementApi.isElement(parentNode)) {
+                    siblings = parentNode.children;
+                  }
+                }
+                const aIdx = firstEntry.path.at(-1);
+                const bIdx = secondEntry.path.at(-1);
+
+                if (
+                  siblings &&
+                  aIdx !== undefined &&
+                  bIdx !== undefined &&
+                  Math.abs(bIdx - aIdx) <= maxBlockSpan
+                ) {
+                  const [minIdx, maxIdx] = expandNeighborBounds(
+                    siblings,
+                    Math.min(aIdx, bIdx),
+                    Math.max(aIdx, bIdx)
+                  );
+                  const cacheKey = `${targetRootKey}|${firstParent.join(',')}|${minIdx}:${maxIdx}`;
+                  if (sliceStreamCache.has(cacheKey)) {
+                    return sliceStreamCache.get(cacheKey) ?? null;
+                  }
+                  const sliceEntries: Array<
+                    Readonly<{ node: Descendant; path: Path }>
+                  > = [];
+                  for (let index = minIdx; index <= maxIdx; index += 1) {
+                    const node = siblings[index];
+                    if (node) {
+                      sliceEntries.push({
+                        node,
+                        path: [...firstParent, index],
+                      });
+                    }
+                  }
+                  const built = buildCommentSliceStream(
+                    sliceEntries,
+                    schemaOf(editor)
+                  );
+                  sliceStreamCache.set(cacheKey, built);
+                  return built;
+                }
+                return null;
+              }
+
+              const startTop = firstEntry.path[0];
+              const endTop = secondEntry.path[0];
+              if (
+                startTop === undefined ||
+                endTop === undefined ||
+                Math.abs(endTop - startTop) > maxBlockSpan
+              ) {
+                return null;
+              }
+              const [minTop, maxTop] = expandNeighborBounds(
+                children,
+                Math.min(startTop, endTop),
+                Math.max(startTop, endTop)
               );
-              const cacheKey = `${targetRootKey}|${firstParent.join(',')}|${minIdx}:${maxIdx}`;
+              const cacheKey = `${targetRootKey}||${minTop}:${maxTop}`;
               if (sliceStreamCache.has(cacheKey)) {
                 return sliceStreamCache.get(cacheKey) ?? null;
               }
               const sliceEntries: Array<
                 Readonly<{ node: Descendant; path: Path }>
               > = [];
-              for (let index = minIdx; index <= maxIdx; index += 1) {
-                const node = siblings[index];
-                if (node) {
-                  sliceEntries.push({
-                    node,
-                    path: [...firstParent, index],
-                  });
-                }
+              for (let index = minTop; index <= maxTop; index += 1) {
+                const node = children[index];
+                if (node) sliceEntries.push({ node, path: [index] });
               }
               const built = buildCommentSliceStream(
                 sliceEntries,
@@ -1574,83 +1772,53 @@ export const BaseCommentsPlugin = definePlugin('comments', {
               );
               sliceStreamCache.set(cacheKey, built);
               return built;
+            });
+          };
+
+          candidates.forEach((id) => {
+            const raw = unresolvedAnchors.get(id);
+            if (!raw) return;
+            const stream = getCandidateStream(raw);
+            if (!stream) return;
+            const needsRevision =
+              isHydration ||
+              isFillElementId(raw.start.elementId) ||
+              isFillElementId(raw.end.elementId);
+            const currentRevision = needsRevision ? readRevision() : undefined;
+            const resolved = resolveCommentAnchor(stream, raw, {
+              allowTier3: isHydration,
+              currentRevision,
+              root: raw.root,
+            });
+            if (!resolved) return;
+            const live = anchorAt(resolved.range);
+            deleteUnresolvedAnchor(id);
+            const thread = threads.get(id);
+            if (thread) {
+              if (thread.target.type === 'range') {
+                const displaced = anchors.get(id);
+                anchors.set(id, live);
+                releaseIfUnheld(id, displaced);
+              } else {
+                live.release();
+              }
+            } else {
+              setOrphan(id, live);
             }
-            return null;
-          }
-
-          const startTop = firstEntry.path[0];
-          const endTop = secondEntry.path[0];
-          if (
-            startTop === undefined ||
-            endTop === undefined ||
-            Math.abs(endTop - startTop) > maxBlockSpan
-          ) {
-            return null;
-          }
-          const [minTop, maxTop] = expandNeighborBounds(
-            children,
-            Math.min(startTop, endTop),
-            Math.max(startTop, endTop)
-          );
-          const cacheKey = `${targetRootKey}||${minTop}:${maxTop}`;
-          if (sliceStreamCache.has(cacheKey)) {
-            return sliceStreamCache.get(cacheKey) ?? null;
-          }
-          const sliceEntries: Array<
-            Readonly<{ node: Descendant; path: Path }>
-          > = [];
-          for (let index = minTop; index <= maxTop; index += 1) {
-            const node = children[index];
-            if (node) sliceEntries.push({ node, path: [index] });
-          }
-          const built = buildCommentSliceStream(sliceEntries, schemaOf(editor));
-          sliceStreamCache.set(cacheKey, built);
-          return built;
-        });
-      };
-
-      candidates.forEach((id) => {
-        const raw = unresolvedAnchors.get(id);
-        if (!raw) return;
-        const stream = getCandidateStream(raw);
-        if (!stream) return;
-        const needsRevision =
-          isHydration ||
-          isFillElementId(raw.start.elementId) ||
-          isFillElementId(raw.end.elementId);
-        const currentRevision = needsRevision ? readRevision() : undefined;
-        const resolved = resolveCommentAnchor(stream, raw, {
-          allowTier3: isHydration,
-          currentRevision,
-          root: raw.root,
-        });
-        if (!resolved) return;
-        const live = anchorAt(resolved.range);
-        deleteUnresolvedAnchor(id);
-        const thread = threads.get(id);
-        if (thread) {
-          if (thread.target.type === 'range') {
-            const displaced = anchors.get(id);
-            anchors.set(id, live);
-            releaseIfUnheld(id, displaced);
-          } else {
-            live.release();
-          }
-        } else {
-          setOrphan(id, live);
+            const encoded =
+              encodeCommentAnchor(stream, resolved.range, {
+                revision: readRevision(),
+                root: raw.root,
+              }) ?? raw;
+            lastEncodedAnchors.set(id, encoded);
+            changedIds.add(id);
+          });
         }
-        const encoded =
-          encodeCommentAnchor(stream, resolved.range, {
-            revision: readRevision(),
-            root: raw.root,
-          }) ?? raw;
-        lastEncodedAnchors.set(id, encoded);
-        resolvedIds.push(id);
-      });
+      }
 
-      if (resolvedIds.length > 0) {
+      if (changedIds.size > 0) {
         syncSource();
-        refreshViews(resolvedIds)();
+        refreshViews([...changedIds])();
         announceAnchors();
       }
     });
@@ -2383,6 +2551,7 @@ export const BaseCommentsPlugin = definePlugin('comments', {
       ) {
         orphans.delete(id);
         releaseIfUnheld(id, location);
+        syncCommitSubscription();
       }
     };
     const mutationId = nanoid();
@@ -2962,9 +3131,9 @@ export const BaseCommentsPlugin = definePlugin('comments', {
   const destroy = () => {
     if (destroyed) return;
     destroyed = true;
-    if (stopUnresolvedRetry) {
-      stopUnresolvedRetry();
-      stopUnresolvedRetry = null;
+    if (stopCommitSubscription) {
+      stopCommitSubscription();
+      stopCommitSubscription = null;
     }
     if (
       COMMENT_CREATION_HISTORY_REPLAYERS.get(runtimeOwner) === replayCreation
@@ -3423,6 +3592,7 @@ export const BaseCommentsPlugin = definePlugin('comments', {
           if (orphan) {
             orphans.delete(id);
             releaseIfUnheld(id, orphan);
+            syncCommitSubscription();
           }
           deleteUnresolvedAnchor(id);
           lastEncodedAnchors.delete(id);

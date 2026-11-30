@@ -419,7 +419,7 @@ comments.applyRemote({
 
 - **Monotonic versions and tombstones:** Assign an increasing integer `version` per thread on the server. `applyRemote` ignores stale upserts and stale deletes whose `version` is older than local state or a recorded delete tombstone.
 - **Echo reconciliation:** Include the initiating `mutationId` on echoed broadcasts. If the local `mutate` call is still in flight, `applyRemote` buffers the matching echo so local completion applies cleanly without tripping stale checks or breaking undo replay.
-- **Unresolved anchors during hydration:** If an upsert's anchor references blocks that have not yet arrived over sync, Comments keeps the raw anchor and attaches it lazily as soon as its block IDs or document hydration arrive.
+- **Snapshot hydration and re-verification:** If an upsert's anchor references blocks that have not yet arrived over sync, Comments keeps the raw anchor and attaches it lazily when its block IDs, a `replace` commit, or a sync snapshot commit (`collaboration-snapshot`) arrives. On a sync snapshot commit, Comments also re-verifies touched live anchors against their saved quotes, rebinding moved blocks and demoting unmatched anchors to unresolved rather than painting them onto unrelated text. Applications using `platejs/sync` can push comment upserts and deletes from `mutate` through `server.broadcast` and feed them into `applyRemote` through `editor.api.sync.subscribeEvent`, including for peers with read-only document access.
 
 ### Ownership
 

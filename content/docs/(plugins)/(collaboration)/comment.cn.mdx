@@ -337,7 +337,7 @@ comments.applyRemote({
 
 - **单调版本与墓碑：** 服务端按线程分配递增整数 `version`。`applyRemote` 会忽略版本落后于本地记录或已记录删除墓碑的旧更新和旧删除。
 - **回声对账：** 在服务端广播回声中携带发起请求的 `mutationId`。当本地 `mutate` 仍在途时，`applyRemote` 会缓冲匹配的回声，使本地完成时干净应用，不会误判 `stale` 或破坏撤销回放。
-- **水合期未解析锚点：** 若远端锚点引用的块尚未通过同步到达，Comments 会保留原始锚点，待匹配块 ID 或文档水合到达后延迟附着。
+- **快照水合与重新校验：** 若远端锚点引用的块尚未通过同步到达，Comments 会保留原始锚点，待匹配块 ID、`replace` 提交或同步快照提交（`collaboration-snapshot`）到达后延迟附着。同步快照提交还会按保存的引用重新校验受影响的实时锚点，重新绑定被移动的块，并将未匹配的锚点降级为未解析状态，避免高亮落到无关文字上。使用 `platejs/sync` 的应用可在 `mutate` 中通过 `server.broadcast` 广播评论更新，并在客户端经 `editor.api.sync.subscribeEvent` 喂给 `applyRemote`，只读文档权限的协作者同样适用。
 
 ## 手动用法
 
