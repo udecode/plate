@@ -176,10 +176,13 @@ export type AuthoredWrite =
         replacedByOwn: boolean;
       }>)
   | Readonly<{
+      after: string | null;
+      before: string | null;
       id: string;
       kind: 'external-record';
       op: 'drop' | 'put';
       set: string;
+      source: 'record' | 'register';
     }>
   | RecordWrite<'verdict', VerdictRecord>;
 
@@ -1913,10 +1916,13 @@ export const authoredWritesOf = ({
       }
       for (const [id, json] of ops) {
         externalRecords.push({
+          after: json,
+          before: getRecordText(headStore, set, id) ?? null,
           id,
           kind: 'external-record',
           op: json === null ? 'drop' : 'put',
           set,
+          source: 'record',
         });
       }
       continue;
@@ -1978,10 +1984,13 @@ export const authoredWritesOf = ({
 
   for (const step of getV4RegisterSteps(rawChange)) {
     externalRecords.push({
+      after: step.after,
+      before: getRecordText(headStore, step.set, step.id) ?? null,
       id: step.id,
       kind: 'external-record',
       op: step.after === null ? 'drop' : 'put',
       set: step.set,
+      source: 'register',
     });
   }
 

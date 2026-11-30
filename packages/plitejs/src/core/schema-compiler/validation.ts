@@ -592,7 +592,7 @@ export const collectSchemaKeyDiagnostics = (
     for (const [name, value] of Object.entries(recordSets ?? {})) {
       check(
         value,
-        ['history', 'namedBy', 'suggestWritable'],
+        ['history', 'namedBy', 'ownerField', 'suggestWritable'],
         pluginName,
         `records.${name}`
       );

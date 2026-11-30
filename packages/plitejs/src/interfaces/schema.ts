@@ -479,6 +479,13 @@ export type SchemaRecordSet = Readonly<{
     set: string;
   }>;
   /**
+   * Record property naming the owning actor for per-author access checks.
+   * Requires `suggestWritable: true`. Under `access: 'suggest'`, puts require
+   * `after[ownerField] === grant.actor` (and matching `before[ownerField]` when
+   * overwriting), and drops require `before[ownerField] === grant.actor`.
+   */
+  ownerField?: string;
+  /**
    * Allows a peer with `access: 'suggest'` in an authored sync room to write
    * records in this non-authored set. Defaults to false (requires `access: 'edit'`).
    */

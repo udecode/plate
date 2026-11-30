@@ -157,12 +157,14 @@ export type CompiledSchemaRoot = Readonly<{
 export type CompiledSchemaRecordSet = Readonly<{
   history: 'retain' | 'undo';
   namedBy?: SchemaRecordSet['namedBy'];
+  ownerField?: string;
   suggestWritable?: boolean;
 }>;
 
 export type StructuralCompiledSchemaRecordSet = Readonly<{
   history: 'retain' | 'undo';
   namedBy?: Readonly<{ set: string }>;
+  ownerField?: string;
   suggestWritable?: boolean;
 }>;
 

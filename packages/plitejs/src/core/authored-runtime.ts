@@ -533,6 +533,30 @@ export const registerAuthoredRuntime = (
   };
 };
 
+type SyncAccessReader = () => SyncAccess | undefined;
+
+const SYNC_ACCESS_READERS = new WeakMap<object, SyncAccessReader>();
+
+/** @internal */
+export const registerSyncAccessReader = (
+  editor: Editor,
+  read: SyncAccessReader
+): (() => void) => {
+  const owner = getEditorRuntimeOwner(editor);
+
+  SYNC_ACCESS_READERS.set(owner, read);
+
+  return () => {
+    if (SYNC_ACCESS_READERS.get(owner) === read) {
+      SYNC_ACCESS_READERS.delete(owner);
+    }
+  };
+};
+
+/** @internal */
+export const readEditorSyncAccess = (editor: Editor): SyncAccess | undefined =>
+  SYNC_ACCESS_READERS.get(getEditorRuntimeOwner(editor))?.();
+
 const AUTHORED_MARKS_PROPERTY_KEY = 'authored';
 
 const isAllowedFormatMark = (

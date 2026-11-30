@@ -142,6 +142,18 @@ export const haveEquivalentRuntimeValidationBindings = (
   );
 };
 
+const UNSAFE_OWNER_FIELDS = new Set([
+  '__proto__',
+  'constructor',
+  'hasOwnProperty',
+  'isPrototypeOf',
+  'propertyIsEnumerable',
+  'prototype',
+  'toLocaleString',
+  'toString',
+  'valueOf',
+]);
+
 export const compileSchemaRecordSets = (
   records: readonly EditorSchemaContributionRecord[]
 ): ReadonlyMap<string, CompiledSchemaRecordSet> => {
@@ -182,6 +194,28 @@ export const compileSchemaRecordSets = (
           [source],
           `records.${name}.suggestWritable`
         );
+      }
+      if (set.ownerField !== undefined) {
+        if (
+          typeof set.ownerField !== 'string' ||
+          set.ownerField.length === 0 ||
+          UNSAFE_OWNER_FIELDS.has(set.ownerField)
+        ) {
+          compileFailure(
+            'invalid-record-set-owner-field',
+            `Schema record set "${name}" ownerField must be a safe non-empty string when set.`,
+            [source],
+            `records.${name}.ownerField`
+          );
+        }
+        if (set.suggestWritable !== true) {
+          compileFailure(
+            'invalid-record-set-owner-field',
+            `Schema record set "${name}" ownerField requires suggestWritable: true.`,
+            [source],
+            `records.${name}.ownerField`
+          );
+        }
       }
       const { namedBy } = set;
 
@@ -224,6 +258,7 @@ export const compileSchemaRecordSets = (
               }),
             }
           : {}),
+        ...(set.ownerField ? { ownerField: set.ownerField } : {}),
         ...(set.suggestWritable ? { suggestWritable: true } : {}),
         pluginName: record.pluginName,
       });
@@ -267,6 +302,7 @@ export const toStructuralRecordSets = (
           ...(set.namedBy
             ? { namedBy: Object.freeze({ set: set.namedBy.set }) }
             : {}),
+          ...(set.ownerField ? { ownerField: set.ownerField } : {}),
           ...(set.suggestWritable ? { suggestWritable: true } : {}),
         }),
       ])
@@ -288,6 +324,7 @@ export const haveEquivalentRecordSetBindings = (
     if (
       !existingSet ||
       existingSet.history !== currentSet.history ||
+      existingSet.ownerField !== currentSet.ownerField ||
       Boolean(existingSet.suggestWritable) !==
         Boolean(currentSet.suggestWritable)
     ) {

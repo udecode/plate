@@ -1,5 +1,6 @@
 import {
   isAuthoredPreview,
+  registerSyncAccessReader,
   resolveAuthoredAuthor,
   type SyncAccess,
 } from '../core/authored-runtime';
@@ -581,6 +582,10 @@ export const sync = (options: SyncPluginOptions) => {
       controllers.set(owner, controller);
       ACTIVE_CONTROLLERS.set(owner, controller);
       boundSchemas.set(owner, editor.read.schema.identity());
+      const unregisterSyncAccess = registerSyncAccessReader(
+        editor,
+        () => cachedStatus.access
+      );
 
       // Block user writes while opening, on every terminal stop, or under a
       // read-only grant. Only this plugin's internal `runOwn` wrapper bypasses
@@ -801,6 +806,7 @@ export const sync = (options: SyncPluginOptions) => {
         rejectPreOpenWaiters(new Error('Sync session was destroyed.'));
         setOpening(false);
         unregisterAdmissionCheck();
+        unregisterSyncAccess();
         controllers.delete(owner);
         boundSchemas.delete(owner);
         if (ACTIVE_CONTROLLERS.get(owner) === controller) {

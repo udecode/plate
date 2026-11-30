@@ -284,6 +284,7 @@ export {
   readAuthoredChangeBridge,
   readAuthoredProjectedRoot,
   readAuthoredViewKey,
+  readEditorSyncAccess,
   readShownPreview,
   readAuthoredView,
   withStoredAuthoredRead,

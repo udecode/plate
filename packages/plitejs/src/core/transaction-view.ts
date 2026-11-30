@@ -124,6 +124,7 @@ import {
   getEditorRuntimeOwner,
   getEditorSchema,
 } from './editor-runtime';
+import { getCompiledEditorSchemaFromApi } from './editor-schema';
 import {
   getInsertRemainingLength,
   limitNodeInsert,
@@ -2064,7 +2065,12 @@ export const getUpdateView = <
     records: Object.freeze({
       drop: (set: string, id: string) => {
         runActive(() => {
-          if (activeProposeOnly(editor)) {
+          if (
+            activeProposeOnly(editor) &&
+            getCompiledEditorSchemaFromApi(
+              getEditorSchema(editor)
+            )?.recordSets.get(set)?.suggestWritable !== true
+          ) {
             refuseWritePolicy('records.drop');
           }
           if (set === V4_REGISTER_SET) {
@@ -2086,7 +2092,12 @@ export const getUpdateView = <
         record: Readonly<Record<string, unknown>>
       ) => {
         runActive(() => {
-          if (activeProposeOnly(editor)) {
+          if (
+            activeProposeOnly(editor) &&
+            getCompiledEditorSchemaFromApi(
+              getEditorSchema(editor)
+            )?.recordSets.get(set)?.suggestWritable !== true
+          ) {
             refuseWritePolicy('records.put');
           }
           if (set === V4_REGISTER_SET) {

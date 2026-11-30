@@ -26,14 +26,19 @@ import { collectIntroducedIdsOfSteps } from '../../core/change/v4/ids';
 import { rootsOwnedOnlyWithin } from '../../core/element-owned-root-index';
 import {
   composeRecordOps,
-  getRecordText,
   getRecordEntries,
+  getRecordSetVersion,
+  getRecordText,
   getValueRecords,
+  readRecord,
+  recordSetIds,
+  type RecordStore,
 } from '../../core/record-store';
 import {
   getCompiledPropertyMergeStrategy,
   type CompiledEditorSchema,
 } from '../../core/schema-compiler';
+import type { CompiledSchemaRecordSet } from '../../core/schema-compiler/types';
 import { gridHoldersOf } from '../../core/survival';
 import { readDocumentRootChildren } from '../../internal/root-location';
 import {
@@ -172,12 +177,14 @@ const NO_SHIFTED_CUT_ENDS: ShiftedCutEnds = {
 };
 
 type Judge = Readonly<{
+  allowEditExternalRecords?: boolean;
   completionFills: () => CompletionFills;
   spareEveryEditorBuilds: (write: WriteOf<'reserve'>) => boolean;
   cutHalves: () => ReadonlySet<string>;
   grant: SyncGrant;
   head: ReviewFacts;
   headCutHalves: () => ReadonlySet<string>;
+  isNamedInAfter: (set: string, id: string) => boolean;
   promotesChildDeletion: (write: WriteOf<'claimed'>) => boolean;
   rekeyedJoinCopies: () => RekeyedJoinCopies;
   schema: CompiledEditorSchema;
@@ -595,10 +602,105 @@ const eventWriteCovered = (write: WriteOf<'event'>, judge: Judge) => {
   );
 };
 
+const readRecordOwner = (raw: string | null, field: string): string | null => {
+  if (raw === null) return null;
+
+  let parsed: unknown;
+
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    return null;
+  }
+  if (!Object.hasOwn(parsed, field)) return null;
+
+  const owner = (parsed as Record<string, unknown>)[field];
+
+  return typeof owner === 'string' && owner.length > 0 ? owner : null;
+};
+
+const collectNamedIdsInStore = (
+  spec: CompiledSchemaRecordSet,
+  afterStore: RecordStore
+): ReadonlySet<string> | null => {
+  const { namedBy } = spec;
+
+  if (!namedBy) return new Set();
+
+  const namingSet = getRecordSetVersion(afterStore, namedBy.set);
+
+  if (!namingSet) return new Set();
+
+  const named = new Set<string>();
+
+  for (const namingId of recordSetIds(namingSet)) {
+    const record = readRecord(namingSet, namingId);
+
+    if (!record) return null;
+
+    let listed: unknown;
+
+    try {
+      listed = namedBy.names(record);
+    } catch {
+      listed = null;
+    }
+    if (!Array.isArray(listed)) return null;
+    for (const id of listed) {
+      if (typeof id === 'string') named.add(id);
+    }
+  }
+
+  return named;
+};
+
 const externalRecordSuggestWritable = (
   write: WriteOf<'external-record'>,
   judge: Judge
-) => judge.schema.recordSets.get(write.set)?.suggestWritable === true;
+) => {
+  const spec = judge.schema.recordSets.get(write.set);
+
+  if (spec?.suggestWritable !== true) return false;
+  if (
+    write.source === 'register' &&
+    (spec.ownerField !== undefined || spec.namedBy !== undefined)
+  ) {
+    return false;
+  }
+  if (spec.ownerField !== undefined) {
+    const { actor } = judge.grant;
+
+    if (write.op === 'drop') {
+      if (readRecordOwner(write.before, spec.ownerField) !== actor) {
+        return false;
+      }
+    } else {
+      if (readRecordOwner(write.after, spec.ownerField) !== actor) {
+        return false;
+      }
+      if (
+        write.before !== null &&
+        readRecordOwner(write.before, spec.ownerField) !== actor
+      ) {
+        return false;
+      }
+    }
+  }
+  if (spec.namedBy !== undefined) {
+    if (write.op === 'put') {
+      if (write.before !== null && write.before !== write.after) {
+        return false;
+      }
+    } else if (judge.isNamedInAfter(write.set, write.id)) {
+      return false;
+    }
+  }
+
+  return true;
+};
 
 const RULES: { [K in OrdinaryKind]: Rule<K> } = {
   born: {
@@ -764,7 +866,10 @@ const isCovered = <K extends OrdinaryKind>(
 
   return (
     rule.own(write, judge) ||
-    (judge.grant.access === 'edit' && rule.editing(write, judge))
+    ((judge.grant.access === 'edit' ||
+      (kind === 'external-record' &&
+        judge.allowEditExternalRecords === true)) &&
+      rule.editing(write, judge))
   );
 };
 
@@ -1582,7 +1687,13 @@ const validateResidualProposal = (
     actor: grant.actor,
     decide: false,
   };
-  const judge = createJudge(proposalStep, proposalGrant, schema, writes);
+  const judge = createJudge(
+    proposalStep,
+    proposalGrant,
+    schema,
+    writes,
+    grant.access === 'edit'
+  );
 
   return firstUncovered(writes, judge) ?? null;
 };
@@ -2117,7 +2228,8 @@ const createJudge = (
   step: AuthoredStep,
   grant: SyncGrant,
   schema: CompiledEditorSchema,
-  writes: AuthoredWrites
+  writes: AuthoredWrites,
+  allowEditExternalRecords?: boolean
 ): Judge => {
   let completionFills: CompletionFills | undefined;
   let cutHalves: ReadonlySet<string> | undefined;
@@ -2125,7 +2237,10 @@ const createJudge = (
   let rekeyedJoinCopies: RekeyedJoinCopies | undefined;
   let shiftedCutEnds: ShiftedCutEnds | undefined;
   let takenGridParts: TakenGridParts | undefined;
+  let afterStore: RecordStore | undefined;
+  const namedIdsBySet = new Map<string, ReadonlySet<string> | null>();
   const judge: Judge = {
+    allowEditExternalRecords,
     completionFills: () => {
       completionFills ??= completionFillsOf(step, judge, schema);
 
@@ -2156,6 +2271,20 @@ const createJudge = (
       headCutHalves ??= cutHalvesIn(step.before);
 
       return headCutHalves;
+    },
+    isNamedInAfter: (set, id) => {
+      const spec = schema.recordSets.get(set);
+
+      if (!spec?.namedBy) return false;
+      if (spec.namedBy.keep?.(id) === true) return true;
+      if (!namedIdsBySet.has(set)) {
+        afterStore ??= getValueRecords(step.after);
+        namedIdsBySet.set(set, collectNamedIdsInStore(spec, afterStore));
+      }
+
+      const named = namedIdsBySet.get(set);
+
+      return named === null || named === undefined || named.has(id);
     },
     promotesChildDeletion: (write) =>
       promotesChildDeletionOf(step, write, judge),
