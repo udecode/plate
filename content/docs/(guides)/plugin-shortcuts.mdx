@@ -143,8 +143,9 @@ export const DraftPlugin = definePlugin('draft', {
 
 Plate runs shortcuts on keydown. In a plugin `on.keyDown` handler, calling
 `event.preventDefault()` stops built-in editor keyboard actions even when the
-handler returns `undefined`; return `false` only when later handlers should
-still run. For a keyup action, use the plugin's `on.keyUp` handler.
+handler returns `undefined`; explicitly return `false` when later handlers and
+built-in keyboard actions should still run after `event.preventDefault()`. For a
+keyup action, use the plugin's `on.keyUp` handler.
 
 ## Let the browser handle a key
 

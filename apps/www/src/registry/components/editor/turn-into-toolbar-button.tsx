@@ -198,7 +198,11 @@ const getStructuralState = (editor: Editor): StructuralState => {
   };
 };
 
-type RefusedItem = LeafFormat | keyof StructuralState;
+type RefusedItem =
+  | LeafFormat
+  | Exclude<keyof StructuralState, 'columns'>
+  | 'columns-2'
+  | 'columns-3';
 
 const noRefusedItems: RefusedItem[] = [];
 
@@ -248,15 +252,18 @@ const getRefusedItems = (editor: Editor) => {
   ) {
     refused.push('code');
   }
-  if (
-    editor.plugin(BaseColumnGroupPlugin).installed &&
-    !editor.can((tx) => {
-      tx.plugin(BaseColumnGroupPlugin).toggle({
-        columns: state.columns.count === 2 ? 3 : 2,
-      });
-    })
-  ) {
-    refused.push('columns');
+  if (editor.plugin(BaseColumnGroupPlugin).installed) {
+    for (const count of [2, 3] as const) {
+      if (state.columns.active && state.columns.count === count) continue;
+
+      if (
+        !editor.can((tx) => {
+          tx.plugin(BaseColumnGroupPlugin).toggle({ columns: count });
+        })
+      ) {
+        refused.push(count === 2 ? 'columns-2' : 'columns-3');
+      }
+    }
   }
 
   return refused;
@@ -483,7 +490,7 @@ export function TurnIntoToolbarButton() {
           active:
             structural.columns.active && structural.columns.count === count,
           eligible: structural.columns.eligible,
-          refused: refused.includes('columns'),
+          refused: refused.includes(count === 2 ? 'columns-2' : 'columns-3'),
           icon: count === 2 ? <Columns2Icon /> : <Columns3Icon />,
           label: `${count} columns`,
           shortcut: undefined,

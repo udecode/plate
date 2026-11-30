@@ -543,9 +543,7 @@ YouTube 播放列表、Vimeo 的 `showcase`、`channels`、`album` 或 `groups` 
 
 ### `api.insertUrl`
 
-选定的媒体插件会在应用解析 URL 输入期间保留插入目标。图片、媒体嵌入、音频、视频和文件插件均提供此 API。
-该操作调用已安装的 `update.insert`，包括 URL 验证和应用覆盖逻辑。
-取消输入、URL 无效或目标已删除时返回 `false`；URL 解析 Promise 的错误会传递给调用方。
+选定的媒体插件会在调用 `getUrl` 之前捕获插入目标并执行结构性的 `editor.can` 预检。如果编辑器只读、目标被锁定或该位置拒绝插入媒体块，`insertUrl` 会在打开提示框前直接返回 `false`。`getUrl` 解析后，该操作调用已安装的 `update.insert`，包括 URL 验证和应用覆盖逻辑。图片、媒体嵌入、音频、视频和文件插件均提供此 API。取消输入、URL 无效或目标已删除时返回 `false`；URL 解析 Promise 的错误会传递给调用方。
 
 ```tsx
 const inserted = await editor.plugin(BaseImagePlugin).api.insertUrl(

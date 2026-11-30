@@ -1,8 +1,11 @@
 import {
+  createEditorView,
   editorCommands,
   editorReads,
   ElementApi,
+  getEditorUpdateRoot,
   joinKeepsPrefixOccupant,
+  MAIN_ROOT_KEY,
   NodeApi,
   PathApi,
   RangeApi,
@@ -15,7 +18,7 @@ import {
 import type { AnyBasePlugin } from '../../lib/plugin/BasePlugin';
 import { createPluginContext } from '../../lib/plugin/createPluginContext.internal';
 import { definePlugin } from '../../lib/plugin/definePlugin';
-import type { StructuralRuleRead } from '../../lib/plugin/PluginDefinition';
+import type { StructuralRuleState } from '../../lib/plugin/PluginDefinition';
 import { failInvariant } from '../failInvariant';
 import {
   getCompiledPlatePlugin,
@@ -49,13 +52,30 @@ export const OverridePlugin = definePlugin('override', {}).extend(
 
       return familyRules?.[action];
     };
+    const ruleRootViews = new Map<string, typeof editor>();
+    const getRuleEditor = (root?: string) => {
+      const effectiveRoot = root ?? getEditorUpdateRoot(editor);
+
+      if (!effectiveRoot || effectiveRoot === MAIN_ROOT_KEY) return editor;
+
+      let view = ruleRootViews.get(effectiveRoot);
+
+      if (!view) {
+        view = createEditorView(editor, { root: effectiveRoot });
+        ruleRootViews.set(effectiveRoot, view);
+      }
+
+      return view;
+    };
+
     const resolveStructuralRule = <TKey extends StructuralRuleKey>(
       key: TKey,
       node: Element,
       path: Path,
-      read: StructuralRuleRead,
+      state: StructuralRuleState,
       root?: string
     ): StructuralRuleValue[TKey] | undefined => {
+      const ruleEditor = getRuleEditor(root);
       const evaluate = (): StructuralRuleValue[TKey] | undefined => {
         const typePlugin = getCompiledPlatePluginByType(editor, node.type);
 
@@ -72,10 +92,10 @@ export const OverridePlugin = definePlugin('override', {}).extend(
 
           const value = Reflect.apply(decision, undefined, [
             {
-              ...createPluginContext(editor, plugin),
+              ...createPluginContext(ruleEditor, plugin),
               node,
               path,
-              read,
+              state,
             },
           ]) as StructuralRuleValue[TKey] | undefined;
 
@@ -92,10 +112,10 @@ export const OverridePlugin = definePlugin('override', {}).extend(
 
         return Reflect.apply(fallback, undefined, [
           {
-            ...createPluginContext(editor, typePlugin),
+            ...createPluginContext(ruleEditor, typePlugin),
             node,
             path,
-            read,
+            state,
           },
         ]) as StructuralRuleValue[TKey] | undefined;
       };
@@ -107,8 +127,11 @@ export const OverridePlugin = definePlugin('override', {}).extend(
     const shouldRemoveEmptyMergeTarget = (
       node: Element,
       path: Path,
-      read: StructuralRuleRead
-    ) => resolveStructuralRule('merge.removeEmpty', node, path, read) === true;
+      state: StructuralRuleState,
+      root?: string
+    ) =>
+      resolveStructuralRule('merge.removeEmpty', node, path, state, root) ===
+      true;
 
     return {
       commands: ({ around, handle }) => [
@@ -616,7 +639,8 @@ export const OverridePlugin = definePlugin('override', {}).extend(
               return shouldRemoveEmptyMergeTarget(
                 previousNode,
                 previousPath,
-                state
+                state,
+                state.view.root()
               );
             }
 

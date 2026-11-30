@@ -1960,7 +1960,7 @@
         },
         "platejs:EditorCan": {
           "aliases": [],
-          "documentation": "Read-safe, side-effect-free transaction and command preflight API.\n\nTests whether a transaction callback or semantic command would be admitted\nagainst the current editor state without mutating document state, caches, or\nlisteners.",
+          "documentation": "Read-safe, side-effect-free transaction and command preflight API.\n\nTests whether a transaction callback or semantic command would be admitted\nagainst the last committed editor state without mutating document state,\ncaches, or listeners. Never joins an active update, and returns `false`\nwhile the view is read-only.",
           "entrypoint": "platejs",
           "kind": "type",
           "name": "EditorCan",
@@ -9062,7 +9062,7 @@
           "kind": "type",
           "name": "StructuralRuleContext",
           "runtime": false,
-          "signature": "type StructuralRuleContext<C extends AnyBasePluginDefinition = BasePluginDefinition> = {\n  editor: StructuralRuleEditor;\n  node: Element$1;\n  path: Path;\n  plugin: PluginReference<C['name']>;\n  read: StructuralRuleRead;\n} & Omit<PluginRuntimeContext<C>, 'read'> & PluginAuthorSchemaField<C> & Readonly<{\n  /**\n   * This plugin's state in the view a read state or transaction runs in: a\n   * reader for a read state, a writer for a transaction.\n   */\n  viewStoreOf: PluginViewStoreOf<C>;\n}>;",
+          "signature": "type StructuralRuleContext<C extends AnyBasePluginDefinition = BasePluginDefinition> = {\n  editor: StructuralRuleEditor;\n  node: Element$1;\n  path: Path;\n  plugin: PluginReference<C['name']>;\n  state: StructuralRuleState;\n} & PluginBaseContext<C>;",
           "source": null,
           "typeParameters": [
             "C extends AnyBasePluginDefinition = BasePluginDefinition"
@@ -9079,14 +9079,14 @@
           "source": null,
           "typeParameters": []
         },
-        "platejs:StructuralRuleRead": {
+        "platejs:StructuralRuleState": {
           "aliases": [],
-          "documentation": "Root-scoped editor read surface available while resolving a structural rule.",
+          "documentation": "Root-scoped editor state view available while resolving a structural rule.",
           "entrypoint": "platejs",
           "kind": "type",
-          "name": "StructuralRuleRead",
+          "name": "StructuralRuleState",
           "runtime": false,
-          "signature": "type StructuralRuleRead = Pick<EditorStateView, 'nodes' | 'schema' | 'selection' | 'text'>;",
+          "signature": "type StructuralRuleState = Pick<EditorStateView, 'nodes' | 'schema' | 'selection' | 'text'>;",
           "source": null,
           "typeParameters": []
         },
@@ -18582,7 +18582,7 @@
         },
         "platejs/react:EditorCan": {
           "aliases": [],
-          "documentation": "Read-safe, side-effect-free transaction and command preflight API.\n\nTests whether a transaction callback or semantic command would be admitted\nagainst the current editor state without mutating document state, caches, or\nlisteners.",
+          "documentation": "Read-safe, side-effect-free transaction and command preflight API.\n\nTests whether a transaction callback or semantic command would be admitted\nagainst the last committed editor state without mutating document state,\ncaches, or listeners. Never joins an active update, and returns `false`\nwhile the view is read-only.",
           "entrypoint": "platejs/react",
           "kind": "type",
           "name": "EditorCan",
@@ -26685,7 +26685,7 @@
           "kind": "type",
           "name": "StructuralRuleContext",
           "runtime": false,
-          "signature": "type StructuralRuleContext<C extends AnyBasePluginDefinition = BasePluginDefinition> = {\n  editor: StructuralRuleEditor;\n  node: Element$1;\n  path: Path;\n  plugin: PluginReference<C['name']>;\n  read: StructuralRuleRead;\n} & Omit<PluginRuntimeContext<C>, 'read'> & PluginAuthorSchemaField<C> & Readonly<{\n  /**\n   * This plugin's state in the view a read state or transaction runs in: a\n   * reader for a read state, a writer for a transaction.\n   */\n  viewStoreOf: PluginViewStoreOf<C>;\n}>;",
+          "signature": "type StructuralRuleContext<C extends AnyBasePluginDefinition = BasePluginDefinition> = {\n  editor: StructuralRuleEditor;\n  node: Element$1;\n  path: Path;\n  plugin: PluginReference<C['name']>;\n  state: StructuralRuleState;\n} & PluginBaseContext<C>;",
           "source": null,
           "typeParameters": [
             "C extends AnyBasePluginDefinition = BasePluginDefinition"
@@ -26702,14 +26702,14 @@
           "source": null,
           "typeParameters": []
         },
-        "platejs/react:StructuralRuleRead": {
+        "platejs/react:StructuralRuleState": {
           "aliases": [],
-          "documentation": "Root-scoped editor read surface available while resolving a structural rule.",
+          "documentation": "Root-scoped editor state view available while resolving a structural rule.",
           "entrypoint": "platejs/react",
           "kind": "type",
-          "name": "StructuralRuleRead",
+          "name": "StructuralRuleState",
           "runtime": false,
-          "signature": "type StructuralRuleRead = Pick<EditorStateView, 'nodes' | 'schema' | 'selection' | 'text'>;",
+          "signature": "type StructuralRuleState = Pick<EditorStateView, 'nodes' | 'schema' | 'selection' | 'text'>;",
           "source": null,
           "typeParameters": []
         },

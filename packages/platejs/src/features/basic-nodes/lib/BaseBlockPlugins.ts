@@ -180,13 +180,13 @@ export const BaseBlockquotePlugin = definePlugin(PLUGINS.blockquote, {
       start: (context) => {
         if (!isLiftableBlockquoteChild(context)) return undefined;
 
-        const { node, path, read, schema } = context;
+        const { node, path, schema, state } = context;
 
-        if (!read.selection() || !read.nodes.isEmpty(node)) {
+        if (!state.selection() || !state.nodes.isEmpty(node)) {
           return 'lift';
         }
 
-        const parent = read.nodes.parent(path);
+        const parent = state.nodes.parent(path);
 
         if (
           !parent ||
@@ -273,13 +273,13 @@ function isLiftableBlockquoteChild({
   editor,
   node,
   path,
-  read,
   schema,
+  state,
 }: StructuralRuleContext) {
   return (
     node.type === editor.plugin(BaseParagraphPlugin).schema.type &&
     !node.listType &&
-    !!read.nodes.above({ at: path, type: schema.type })
+    !!state.nodes.above({ at: path, type: schema.type })
   );
 }
 

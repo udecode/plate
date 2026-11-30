@@ -597,11 +597,14 @@ omits `name`, it derives a default filename from the URL pathname.
 
 ### `api.insertUrl`
 
-The selected media plugin captures the insertion target while the application
-resolves URL input. Image, embed, audio, video and file plugins expose this API.
-The operation calls the installed `update.insert`, including its URL validation
-and application overrides. It returns `false` for cancelled or invalid input or
-a removed target. A rejected resolver promise propagates to the caller.
+The selected media plugin captures the insertion target and runs a structural
+`editor.can` preflight before calling `getUrl`. If the editor is read-only,
+locked, or refuses a media block at that target, `insertUrl` returns `false`
+without opening the prompt. Once `getUrl` resolves, the operation calls the
+installed `update.insert`, including its URL validation and application
+overrides. Image, embed, audio, video and file plugins expose this API. It
+returns `false` for cancelled or invalid input or a removed target. A rejected
+resolver promise propagates to the caller.
 
 ```tsx
 const inserted = await editor.plugin(BaseImagePlugin).api.insertUrl(

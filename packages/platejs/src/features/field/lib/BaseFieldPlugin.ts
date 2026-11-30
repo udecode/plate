@@ -25,6 +25,7 @@ import {
   getMutationVersion,
   getSnapshotVersion,
   isAuthoredFormatOnlyPropertyWrite,
+  notifyEditorAdmissionChange,
   readEditorCommitChangesHistoryTopStep,
   readElementPropertyWrites,
   readRootEntries,
@@ -652,6 +653,18 @@ export const BaseFieldPlugin = fieldSchemaPlugin.extend(
       activate({ afterPublish, onCleanup }) {
         afterPublish(readCountAtCommit);
         onCleanup(owner.subscribeCommit(readCountAtCommit));
+        let lastFillRole = store.get('fillRole') ?? null;
+
+        onCleanup(
+          store.subscribe(() => {
+            const nextFillRole = store.get('fillRole') ?? null;
+
+            if (nextFillRole !== lastFillRole) {
+              lastFillRole = nextFillRole;
+              notifyEditorAdmissionChange(editor);
+            }
+          })
+        );
         topStep = {
           mode: store.get('fillRole') ?? null,
           version: getSnapshotVersion(editor),

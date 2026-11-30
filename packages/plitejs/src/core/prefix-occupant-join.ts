@@ -22,7 +22,7 @@ import {
   getEditorSchema,
 } from './editor-runtime';
 import { getPluginContributions } from './plugin-registry';
-import { toPublicRoot } from './public-root';
+import { MAIN_ROOT_KEY, toPublicRoot } from './public-root';
 import {
   getActiveUpdateRoot,
   getChildList,
@@ -89,13 +89,14 @@ export const joinKeepsPrefixOccupant = (
 
   const schema = getEditorSchema(editor);
   const stateSelection = state?.selection();
-  const root =
-    (stateSelection ? SelectionApi.root(stateSelection) : undefined) ??
-    state?.view.root() ??
-    getActiveUpdateRoot(editor) ??
-    getEditorChildrenRoot(editor) ??
-    SelectionApi.root(getCurrentSelection(editor)) ??
-    getEditorRuntimeRoot(editor);
+  const root = state
+    ? ((stateSelection ? SelectionApi.root(stateSelection) : undefined) ??
+      state.view.root() ??
+      MAIN_ROOT_KEY)
+    : (getActiveUpdateRoot(editor) ??
+      getEditorChildrenRoot(editor) ??
+      SelectionApi.root(getCurrentSelection(editor)) ??
+      getEditorRuntimeRoot(editor));
 
   return withEditorUpdateRootScope(editor, root, () => {
     const parent =

@@ -32,6 +32,8 @@ import {
   canPlaceBlocksAtPath,
   claimsHistoryReplay,
   EditorRefusalError,
+  getActiveEditorUpdateId,
+  getActiveEditorUpdateIds,
   getEditorCommitSnapshot,
   getPluginContributions,
   isEditorDryRun,
@@ -55,15 +57,46 @@ const LOCK_ANNOUNCEMENT_COOLDOWN_MS = 800;
 const LOCK_ANNOUNCEMENT_TEXT =
   'This block is locked. Unlock it to make changes.';
 
-const ACTIVE_LOCK_NONCES = new Set<string>();
+const ACTIVE_LOCK_NONCES = new WeakMap<object, Set<string>>();
 const DRY_RUN_LOCK_NONCE = '__lock_dry_run__';
 let nextLockNonceId = 0;
 
-const createLockNonce = (): string => {
+const createLockNonce = (editor: AnyEditor): string => {
   nextLockNonceId += 1;
   const nonce = `lock:${nextLockNonceId}:${Math.random().toString(36).slice(2)}`;
-  ACTIVE_LOCK_NONCES.add(nonce);
+  const updateId = getActiveEditorUpdateId(editor);
+
+  if (updateId) {
+    let nonces = ACTIVE_LOCK_NONCES.get(updateId);
+
+    if (!nonces) {
+      nonces = new Set();
+      ACTIVE_LOCK_NONCES.set(updateId, nonces);
+    }
+    nonces.add(nonce);
+  }
+
   return nonce;
+};
+
+const hasActiveLockNonce = (editor: AnyEditor, nonce: string): boolean => {
+  for (const updateId of getActiveEditorUpdateIds(editor)) {
+    if (ACTIVE_LOCK_NONCES.get(updateId)?.has(nonce)) {
+      return true;
+    }
+  }
+
+  return false;
+};
+
+const consumeActiveLockNonce = (editor: AnyEditor, nonce: string) => {
+  for (const updateId of getActiveEditorUpdateIds(editor)) {
+    const nonces = ACTIVE_LOCK_NONCES.get(updateId);
+
+    if (nonces?.delete(nonce) && nonces.size === 0) {
+      ACTIVE_LOCK_NONCES.delete(updateId);
+    }
+  }
 };
 
 type LockAuthorityEntry = Readonly<{
@@ -706,7 +739,7 @@ export const BaseLockPlugin = definePlugin('lock', {
           if (authorityEntries) {
             for (const entry of authorityEntries) {
               if (
-                ACTIVE_LOCK_NONCES.has(entry.nonce) ||
+                hasActiveLockNonce(editor, entry.nonce) ||
                 (dryRun && entry.nonce === DRY_RUN_LOCK_NONCE)
               ) {
                 authorized.add(`${entry.root}:${entry.key}`);
@@ -881,7 +914,7 @@ export const BaseLockPlugin = definePlugin('lock', {
 
           if (authorityEntries) {
             for (const entry of authorityEntries) {
-              ACTIVE_LOCK_NONCES.delete(entry.nonce);
+              consumeActiveLockNonce(editor, entry.nonce);
             }
           }
 
@@ -1221,7 +1254,7 @@ export const BaseLockPlugin = definePlugin('lock', {
           key,
           nonce: isEditorDryRun(editor)
             ? DRY_RUN_LOCK_NONCE
-            : createLockNonce(),
+            : createLockNonce(editor),
           root: tx.view.root() ?? resolveLocationRoot(editor, key),
         });
         keysToChange.push(key);

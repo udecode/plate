@@ -211,6 +211,7 @@ export {
 export {
   attachTransactionSpecAfterCommit,
   getActiveEditorUpdateId,
+  getActiveEditorUpdateIds,
   getActiveEditorUpdateTags,
   getEditorRuntimeRootKeys,
   getMutationVersion,
@@ -296,6 +297,7 @@ export {
   isPlugin as isRuntimePlugin,
   MAIN_ROOT_KEY,
   mapSemanticUpdateMethodArguments,
+  notifyEditorAdmissionChange,
   notifyObservers,
   preserveCompiledSchemaPropertyIdentity,
   registerEditorAdmissionCheck,

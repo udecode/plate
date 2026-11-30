@@ -32,7 +32,6 @@ import {
   BaseHorizontalRulePlugin,
   BaseListPlugin,
   BaseParagraphPlugin,
-  type Element as PlateElement,
   PLUGINS,
   type PluginTransaction,
 } from 'platejs';
@@ -77,18 +76,14 @@ type CanTransaction = Omit<PluginTransaction, 'dom' | 'history' | 'plugins'>;
 type Item = {
   icon: React.ReactNode;
   value: string;
-  block?: PlateElement;
   focusEditor?: boolean;
   /** The item's insert. The menu runs it, and dry-runs it to disable the item. */
   insert?: (tx: CanTransaction) => unknown;
+  /** Dry-run-only check for items whose click opens a prompt before inserting. */
+  preflight?: (tx: CanTransaction) => unknown;
   label?: string;
   onSelect?: () => void;
 };
-
-const blockOf = (
-  type: string,
-  properties: Readonly<Record<string, unknown>> = {}
-): PlateElement => ({ ...properties, children: [{ text: '' }], type });
 
 type Group = {
   group: string;
@@ -233,8 +228,11 @@ function getGroups(
     media.push({
       focusEditor: false,
       icon: <ImageIcon />,
-      block: blockOf(image.schema.type, { url: 'https://platejs.org/' }),
       label: 'Image',
+      preflight: (tx) =>
+        tx
+          .plugin(BaseImagePlugin)
+          .insert({ url: 'https://platejs.org/' }, { select: true }),
       value: PLUGINS.image,
       onSelect: () => {
         openMediaUrl(BaseImagePlugin);
@@ -246,8 +244,11 @@ function getGroups(
     media.push({
       focusEditor: false,
       icon: <FilmIcon />,
-      block: blockOf(mediaEmbed.schema.type, { url: 'https://platejs.org/' }),
       label: 'Embed',
+      preflight: (tx) =>
+        tx
+          .plugin(BaseMediaEmbedPlugin)
+          .insert({ url: 'https://platejs.org/' }, { select: true }),
       value: PLUGINS.mediaEmbed,
       onSelect: () => {
         openMediaUrl(BaseMediaEmbedPlugin);
@@ -370,25 +371,18 @@ const getNoRefusedItems = () => noRefusedItems;
 // Each check is a dry run of the item's own insert, so this runs only while
 // the menu is open.
 const getRefusedItems = (editor: Editor) => {
-  const entry = editor.read.selection() ? editor.read.nodes.block() : undefined;
-
-  if (!entry) return noRefusedItems;
+  if (!editor.read.selection()) return noRefusedItems;
 
   return getGroups(editor, () => {}).flatMap(({ items }) =>
-    items.flatMap(({ block, insert, value }) => {
-      if (insert) {
-        return editor.can((tx) => {
-          insert(tx);
-        })
-          ? []
-          : [value];
-      }
+    items.flatMap(({ insert, preflight, value }) => {
+      const probe = insert ?? preflight;
 
-      // The media items ask for a URL first, so dry-run their placeholder block.
-      return block &&
-        !editor.can(
-          (tx) => tx.blocks.insert(block, { after: entry[1] }) !== undefined
-        )
+      return probe &&
+        !editor.can((tx) => {
+          if (probe(tx) === false) return false;
+
+          return undefined;
+        })
         ? [value]
         : [];
     })

@@ -125,7 +125,7 @@ export const DraftPlugin = definePlugin('draft', {
 | `false` | 未处理。Plate 不修改事件，并尝试下一个匹配的快捷键。 |
 | 其他值 | 已处理。Plate 调用 `event.preventDefault()` 和 `event.stopPropagation()`，按键不会再到达其他按键处理函数。 |
 
-Plate 在 keydown 时运行快捷键。在插件的 `on.keyDown` 处理函数中，调用 `event.preventDefault()` 即使返回 `undefined` 也会阻止编辑器内置的键盘行为；只有在需要交给后续处理函数时才返回 `false`。需要在 keyup 时执行的操作，请使用插件的 `on.keyUp` 处理函数。
+Plate 在 keydown 时运行快捷键。在插件的 `on.keyDown` 处理函数中，调用 `event.preventDefault()` 即使返回 `undefined` 也会阻止编辑器内置的键盘行为；如果希望在 `event.preventDefault()` 之后继续执行后续处理函数和编辑器内置键盘行为，请显式返回 `false`。需要在 keyup 时执行的操作，请使用插件的 `on.keyUp` 处理函数。
 
 ## 让浏览器处理按键
 

@@ -203,7 +203,9 @@ Return values from `editor.can(fn)` follow three rules:
 applies and admission passes (producing a net change, or a valid spec for a
 `selection: true` command), and `false` otherwise.
 
-`editor.can` catches only editor refusals (read-only state, schema admission,
-transfer refusals, and plugin admission refusals). Programming errors such as
-`TypeError` still throw. Pass only pure transaction callbacks to `editor.can`,
-because changes to external JavaScript closures cannot be rolled back.
+`editor.can` always evaluates against the last committed state (never joining an
+active update) and returns `false` while the view is read-only. It catches only
+editor refusals (read-only state, schema admission, transfer refusals, and
+plugin admission refusals). Programming errors such as `TypeError` still throw.
+Pass only pure transaction callbacks to `editor.can`, because changes to
+external JavaScript closures cannot be rolled back.

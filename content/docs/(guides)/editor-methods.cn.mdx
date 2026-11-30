@@ -141,7 +141,7 @@ editor.update((tx) => {
 - 返回 `void` 时，只有在准入检查通过且试运行产生净变更时才返回 `true`。例如在 schema 禁止 `bold` 的代码块中调用 `tx.marks.toggle('bold')` 会返回 `false`。
 - `editor.can.command(command, input)` 在命令被处理且通过准入检查时返回 `true`，在无变更或被拒绝时返回 `false`。
 
-`editor.can` 只捕获编辑器拒绝（只读状态、schema 准入、锁、字段、Suggesting 和 sync 开启）。`TypeError` 等程序错误仍会正常抛出。请仅向 `editor.can` 传入纯事务回调，外部 JavaScript 状态的改动无法自动回滚。
+`editor.can` 始终基于最近一次已提交状态求值（不会加入进行中的更新），并在视图只读时返回 `false`。它只捕获编辑器拒绝（只读状态、schema 准入、锁、字段、Suggesting 和 sync 开启）。`TypeError` 等程序错误仍会正常抛出。请仅向 `editor.can` 传入纯事务回调，外部 JavaScript 状态的改动无法自动回滚。
 
 ## 插件方法
 

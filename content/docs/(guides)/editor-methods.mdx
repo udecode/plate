@@ -166,10 +166,12 @@ an active update.
 - `editor.can.command(command, input)` returns `true` when a handler or default
   applies and admission passes, and `false` on a no-op or refusal.
 
-`editor.can` catches only editor refusals (read-only state, schema admission,
-locks, fields, Suggesting, and sync opening). Programming errors such as
-`TypeError` still throw. Pass pure transaction callbacks only, because changes
-to external JavaScript state cannot be rolled back.
+`editor.can` always evaluates against the last committed state (never joining an
+active update) and returns `false` while the view is read-only. It catches only
+editor refusals (read-only state, schema admission, locks, fields, Suggesting,
+and sync opening). Programming errors such as `TypeError` still throw. Pass pure
+transaction callbacks only, because changes to external JavaScript state cannot
+be rolled back.
 
 ## Plugin methods
 

@@ -151,7 +151,7 @@ export type {
   RuleDecision,
   SelectionRules,
   StructuralRuleEditor,
-  StructuralRuleRead,
+  StructuralRuleState,
   StructuralRuleContext,
   WithAnyName,
 } from './lib/plugin/PluginDefinition';

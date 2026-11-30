@@ -2153,8 +2153,9 @@ type EditorCanCallbackTransaction<
  * Read-safe, side-effect-free transaction and command preflight API.
  *
  * Tests whether a transaction callback or semantic command would be admitted
- * against the current editor state without mutating document state, caches, or
- * listeners.
+ * against the last committed editor state without mutating document state,
+ * caches, or listeners. Never joins an active update, and returns `false`
+ * while the view is read-only.
  */
 export type EditorCan<
   V extends Value = Value,
