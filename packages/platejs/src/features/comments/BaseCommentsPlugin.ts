@@ -1649,30 +1649,39 @@ export const BaseCommentsPlugin = definePlugin('comments', {
                       Math.min(aIdx, bIdx),
                       Math.max(aIdx, bIdx)
                     );
-                    const cacheKey = `${targetRootKey}|${firstParent.join(',')}|${minIdx}:${maxIdx}`;
-                    if (sliceStreamCache.has(cacheKey)) {
-                      return sliceStreamCache.get(cacheKey) ?? null;
-                    }
-                    const sliceEntries: Array<
-                      Readonly<{ node: Descendant; path: Path }>
-                    > = [];
-                    for (let index = minIdx; index <= maxIdx; index += 1) {
-                      const node = siblings[index];
-                      if (node) {
-                        sliceEntries.push({
-                          node,
-                          path: [...firstParent, index],
-                        });
+                    // When a nested container slice reaches its start or end boundary,
+                    // fall through to the top-level neighbor slice so cross-container
+                    // quote prefix/suffix context is preserved.
+                    if (
+                      firstParent.length === 0 ||
+                      (minIdx > 0 && maxIdx < siblings.length - 1)
+                    ) {
+                      const cacheKey = `${targetRootKey}|${firstParent.join(',')}|${minIdx}:${maxIdx}`;
+                      if (sliceStreamCache.has(cacheKey)) {
+                        return sliceStreamCache.get(cacheKey) ?? null;
                       }
+                      const sliceEntries: Array<
+                        Readonly<{ node: Descendant; path: Path }>
+                      > = [];
+                      for (let index = minIdx; index <= maxIdx; index += 1) {
+                        const node = siblings[index];
+                        if (node) {
+                          sliceEntries.push({
+                            node,
+                            path: [...firstParent, index],
+                          });
+                        }
+                      }
+                      const built = buildCommentSliceStream(
+                        sliceEntries,
+                        schemaOf(editor)
+                      );
+                      sliceStreamCache.set(cacheKey, built);
+                      return built;
                     }
-                    const built = buildCommentSliceStream(
-                      sliceEntries,
-                      schemaOf(editor)
-                    );
-                    sliceStreamCache.set(cacheKey, built);
-                    return built;
+                  } else if (firstParent.length === 0) {
+                    return null;
                   }
-                  return null;
                 }
 
                 const startTop = firstEntry.path[0];
@@ -3629,6 +3638,10 @@ export const BaseCommentsPlugin = definePlugin('comments', {
           try {
             range = commandRange(commandEditor, at);
           } catch {
+            return false;
+          }
+          const viewRoot = commandEditor.read.view.root();
+          if (viewRoot !== undefined && SelectionApi.root(range) !== viewRoot) {
             return false;
           }
           if (commandEditor.read.ranges.isEmpty(range)) {
