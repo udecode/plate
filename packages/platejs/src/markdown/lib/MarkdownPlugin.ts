@@ -1,11 +1,12 @@
 import type { Options as RemarkStringifyOptions } from 'remark-stringify';
 
 import {
-  type ContentSlice,
+  ContentSlice,
   definePlugin,
   ElementApi,
   NodeApi,
   PLUGINS,
+  TextApi,
   type Descendant,
   type Editor,
   type EditorApplicationSchema,
@@ -17,6 +18,7 @@ import {
 import type { RuntimePluginReference } from '../../facade';
 import { getPlateNodeMappingContributions } from '../../internal/plugin/collectPlateNodeMappings';
 import { getCompiledPlateModel } from '../../internal/plugin/compilePlateModel';
+import { getMarkdownParagraphType } from '../../internal/plugin/markdownParagraph';
 import { getPlateRuntimeOwner } from '../../internal/plugin/plateRuntime';
 import { getPluginStore } from '../../internal/plugin/pluginStore';
 import { readVSCodeLanguage } from '../../internal/utils/vscodeClipboard';
@@ -44,6 +46,7 @@ import {
   serializeMarkdownWithRuntime,
 } from './internal/markdownSerialize';
 import { createMarkdownStream } from './internal/markdownStream';
+import type { MdRootContent } from './mdast';
 import type {
   MarkdownDocumentParseResult,
   MarkdownEditorSerializeOptions,
@@ -250,6 +253,83 @@ const serializeMarkdownDataTransferSlice = (
   return failed ? null : data;
 };
 
+const NEWLINE_RE = /[\r\n]/;
+const LINE_SPLIT_RE = /\r\n|\r|\n/;
+const EDGE_HORIZONTAL_SPACE_RE = /^[ \t]+|[ \t]+$/g;
+const LEADING_PARAGRAPH_SPACE_RE = /^([ \t]+)(?=[^\r\n \t])/;
+const TRAILING_PARAGRAPH_SPACE_RE = /[^\r\n \t]([ \t]+)$/;
+
+const isPlainTextLeaf = (
+  node: Descendant | undefined
+): node is { text: string } =>
+  !!node && TextApi.isText(node) && Object.keys(node).length === 1;
+
+const isPlainParagraph = (
+  node: Descendant | undefined,
+  paragraphType: string
+): node is Element =>
+  !!node &&
+  ElementApi.isElement(node) &&
+  node.type === paragraphType &&
+  Object.keys(node).length === 2;
+
+const isUnchangedPlainText = (
+  content: readonly Descendant[],
+  paragraphType: string,
+  data: string
+) => {
+  if (NEWLINE_RE.test(data) || content.length !== 1) return false;
+  const [block] = content;
+
+  if (!isPlainParagraph(block, paragraphType) || block.children.length !== 1) {
+    return false;
+  }
+  const [leaf] = block.children;
+
+  return (
+    isPlainTextLeaf(leaf) &&
+    leaf.text === data.replace(EDGE_HORIZONTAL_SPACE_RE, '')
+  );
+};
+
+const isNonEmptyMdastParagraph = (node: MdRootContent | undefined) =>
+  node?.type === 'paragraph' &&
+  !(
+    node.children.length === 1 &&
+    node.children[0]?.type === 'text' &&
+    node.children[0].value === ''
+  );
+
+const withEdgeParagraphSpaces = (
+  block: Element,
+  leading: string,
+  trailing: string
+): Element => {
+  const children = [...block.children];
+
+  if (leading) {
+    const first = children[0];
+
+    if (isPlainTextLeaf(first)) {
+      children[0] = { text: `${leading}${first.text}` };
+    } else {
+      children.unshift({ text: leading });
+    }
+  }
+  if (trailing) {
+    const lastIndex = children.length - 1;
+    const last = children[lastIndex];
+
+    if (isPlainTextLeaf(last)) {
+      children[lastIndex] = { text: `${last.text}${trailing}` };
+    } else {
+      children.push({ text: trailing });
+    }
+  }
+
+  return { ...block, children };
+};
+
 /**
  * Paste inserts what Markdown can represent and reports the rest, as HTML
  * paste does.
@@ -259,11 +339,32 @@ const parseMarkdownDataTransferSlice = (
   data: string,
   report: (
     diagnostic: Readonly<{ impact: 'lossless' | 'lossy'; message: string }>
-  ) => void
+  ) => void,
+  preservePlainTextSpaces = false
 ): ContentSlice | null => {
-  const result = parseMarkdownSliceWithRuntime(runtime, data, {
-    lossPolicy: 'allow',
-  });
+  let rootChildren: readonly MdRootContent[] = [];
+  const result = parseMarkdownSliceWithRuntime(
+    runtime,
+    data,
+    { lossPolicy: 'allow' },
+    preservePlainTextSpaces
+      ? {
+          onRootChildren: (children) => {
+            rootChildren = children;
+          },
+        }
+      : undefined
+  );
+  const paragraphType = getMarkdownParagraphType(runtime.registry);
+
+  if (
+    preservePlainTextSpaces &&
+    result.ok &&
+    result.diagnostics.length === 0 &&
+    isUnchangedPlainText(result.slice.content, paragraphType, data)
+  ) {
+    return null;
+  }
 
   for (const diagnostic of result.diagnostics) {
     report({
@@ -272,7 +373,58 @@ const parseMarkdownDataTransferSlice = (
     });
   }
 
-  return result.ok && result.slice.content.length > 0 ? result.slice : null;
+  if (!result.ok || result.slice.content.length === 0) return null;
+  if (!preservePlainTextSpaces) return result.slice;
+
+  const { content } = result.slice;
+  const leading = LEADING_PARAGRAPH_SPACE_RE.exec(data)?.[1] ?? '';
+  const trailing = TRAILING_PARAGRAPH_SPACE_RE.exec(data)?.[1] ?? '';
+  const firstMdast = rootChildren[0];
+  const lastMdast = rootChildren.at(-1);
+  const firstBlock = content[0];
+  const lastBlock = content.at(-1);
+  const leadingBlock =
+    leading.length > 0 &&
+    isNonEmptyMdastParagraph(firstMdast) &&
+    firstMdast?.position?.start.line === 1 &&
+    isPlainParagraph(firstBlock, paragraphType)
+      ? firstBlock
+      : null;
+  const trailingBlock =
+    trailing.length > 0 &&
+    isNonEmptyMdastParagraph(lastMdast) &&
+    lastMdast?.position?.end.line === data.split(LINE_SPLIT_RE).length &&
+    isPlainParagraph(lastBlock, paragraphType)
+      ? lastBlock
+      : null;
+
+  if (!leadingBlock && !trailingBlock) return result.slice;
+
+  const nextContent = [...content];
+
+  const singleBlock =
+    nextContent.length === 1 ? (leadingBlock ?? trailingBlock) : null;
+
+  if (singleBlock) {
+    nextContent[0] = withEdgeParagraphSpaces(
+      singleBlock,
+      leadingBlock ? leading : '',
+      trailingBlock ? trailing : ''
+    );
+  } else {
+    if (leadingBlock) {
+      nextContent[0] = withEdgeParagraphSpaces(leadingBlock, leading, '');
+    }
+    if (trailingBlock) {
+      nextContent[nextContent.length - 1] = withEdgeParagraphSpaces(
+        trailingBlock,
+        '',
+        trailing
+      );
+    }
+  }
+
+  return ContentSlice.closed(nextContent);
 };
 
 export const MarkdownPlugin = definePlugin(PLUGINS.markdown, {
@@ -312,7 +464,8 @@ export const MarkdownPlugin = definePlugin(PLUGINS.markdown, {
             state,
           }),
           data,
-          report
+          report,
+          true
         ),
       accept: ({ data, snapshot }) => shouldParseMarkdown(data, snapshot),
     },

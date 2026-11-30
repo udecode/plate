@@ -687,12 +687,13 @@ const validateMarkdownFragmentBlocks = (
 export const parseMarkdownSliceWithRuntime = (
   runtime: MarkdownRuntime,
   source: string,
-  options: MarkdownParsePolicy = {}
+  options: MarkdownParsePolicy = {},
+  hooks?: Pick<MarkdownSegmentHooks, 'onRootChildren'>
 ): MarkdownSliceParseResult => {
   resolveMarkdownLossPolicy(options.lossPolicy);
   markdownParseLimits(options);
   const diagnostics = new MarkdownDiagnostics();
-  const parsed = runParsedNodes(runtime, source, options, diagnostics);
+  const parsed = runParsedNodes(runtime, source, options, diagnostics, hooks);
 
   if (!parsed || diagnostics.failure()) {
     return sliceParseFailure(diagnostics);
