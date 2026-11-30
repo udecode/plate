@@ -27,11 +27,11 @@ import type {
 /** Options for `useSyncRemoteCursorGeometry`. */
 export type UseSyncRemoteCursorGeometryOptions = Readonly<{
   editableRef: RefObject<HTMLElement | null>;
-  editor?: AnyEditor;
+  editor?: AnyEditor | null;
 }>;
 
 const useResolvedSyncEditor = (
-  explicit?: AnyEditor
+  explicit?: AnyEditor | null
 ): AnyEditor | null | undefined => {
   const contextEditor = useOptionalEditor();
   const inProvider = usePlateScope() !== outsideEveryProvider;
@@ -46,7 +46,7 @@ const useResolvedSyncEditor = (
  * Returns the view-bound `SyncApi` for `editor` or the enclosing
  * `<EditorRoot>` / `<EditorController>`, or `null` when sync is not installed.
  */
-export function useSyncApi(editor?: AnyEditor): SyncApi | null {
+export function useSyncApi(editor?: AnyEditor | null): SyncApi | null {
   const resolved = useResolvedSyncEditor(editor);
 
   return useRuntimeSyncApi(resolved ?? null);
@@ -56,7 +56,7 @@ export function useSyncApi(editor?: AnyEditor): SyncApi | null {
  * Subscribes to the sync session's connection and outbox status for `editor` or
  * the enclosing `<EditorRoot>` / `<EditorController>`.
  */
-export function useSyncStatus(editor?: AnyEditor): SyncStatus {
+export function useSyncStatus(editor?: AnyEditor | null): SyncStatus {
   const resolved = useResolvedSyncEditor(editor);
 
   return useRuntimeSyncStatus(resolved);
@@ -66,7 +66,9 @@ export function useSyncStatus(editor?: AnyEditor): SyncStatus {
  * Subscribes to kept conflict cards waiting for user review on `editor` or the
  * enclosing `<EditorRoot>` / `<EditorController>`.
  */
-export function useSyncKept(editor?: AnyEditor): readonly SyncKeptItem[] {
+export function useSyncKept(
+  editor?: AnyEditor | null
+): readonly SyncKeptItem[] {
   const resolved = useResolvedSyncEditor(editor);
 
   return useRuntimeSyncKept(resolved);
@@ -76,7 +78,9 @@ export function useSyncKept(editor?: AnyEditor): readonly SyncKeptItem[] {
  * Subscribes to the sorted list of active remote collaborator peer IDs for
  * `editor` or the enclosing `<EditorRoot>` / `<EditorController>`.
  */
-export function useSyncRemoteCursorIds(editor?: AnyEditor): readonly string[] {
+export function useSyncRemoteCursorIds(
+  editor?: AnyEditor | null
+): readonly string[] {
   const resolved = useResolvedSyncEditor(editor);
 
   return useRuntimeSyncRemoteCursorIds(resolved);
@@ -88,7 +92,7 @@ export function useSyncRemoteCursorIds(editor?: AnyEditor): readonly string[] {
  */
 export function useSyncRemoteCursor(
   peer: string,
-  editor?: AnyEditor
+  editor?: AnyEditor | null
 ): SyncRemoteCursor | null {
   const resolved = useResolvedSyncEditor(editor);
 

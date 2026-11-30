@@ -754,7 +754,7 @@ export const editorComponents: Registry['items'] = [
   {
     dependencies: ['platejs'],
     description:
-      'Review panel for kept offline sync conflicts with Apply, Copy, and Discard actions.',
+      'Review panel for kept sync edits and stopped sessions with Apply, Suggest, Diff preview, Copy, Export JSON, Discard, and Recover actions.',
     files: [
       {
         path: 'components/editor/sync-review.tsx',
@@ -767,6 +767,24 @@ export const editorComponents: Registry['items'] = [
     },
     name: 'sync-review',
     title: 'Sync Review',
+    type: 'registry:component',
+  },
+  {
+    dependencies: ['platejs'],
+    description:
+      'Compact sync status badge showing connection state, queue depth, active grant restrictions, and inline recovery when stopped.',
+    files: [
+      {
+        path: 'components/editor/sync-status-indicator.tsx',
+        type: 'registry:component',
+      },
+    ],
+    meta: {
+      docs: [{ route: '/docs/sync' }],
+      examples: ['collaboration-demo'],
+    },
+    name: 'sync-status-indicator',
+    title: 'Sync Status Indicator',
     type: 'registry:component',
   },
   {

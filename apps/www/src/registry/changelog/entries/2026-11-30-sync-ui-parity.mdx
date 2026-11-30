@@ -1,0 +1,22 @@
+---
+id: 2026-11-30-sync-ui-parity
+date: 2026-11-30
+status: draft
+kind: new
+summary: 'Add SyncStatusIndicator and upgrade sync review, mode, discussion, and version-history UI for online-first grants and conditional-head commits'
+change: { 'type': 'source', 'date': '2026-11-30', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2026-11-30-sync-status-indicator-1a7c4e02","kind":"new","migrationNotes":[]} -->
+
+- **`sync-status-indicator`**, **`collaboration-demo`**: Add `SyncStatusIndicator` for connection state, unsent queue depth, grant badges (`View only` / `Suggest only`), and inline `Recover` action, and wire it in `collaboration-demo` without manual `readOnly` props.
+
+<!-- entry: {"id":"2026-11-30-sync-review-r2-diff-9f3d2b18","kind":"behavior","migrationNotes":[]} -->
+
+- **`sync-review`**: Use `useSyncApi()`, display policy refusal codes (`reason.code`), add `Suggest` (`R.2`) recovery, inline `<DocumentDiff>` preview, and stopped-session `Recover` banner.
+
+<!-- entry: {"id":"2026-11-30-sync-grants-and-cas-ui-4c8e9a51","kind":"behavior","migrationNotes":[]} -->
+
+- **`mode-toolbar-button`**, **`discussion`**, **`version-history-demo`**: Disable restricted editor modes and suggestion decisions under active sync grants, distinguish `'sync-decide-denied'` refusals in `SuggestionDiscussionCard`, and capture the live editor baseline before `compare()` in `version-history-demo` so `applyDiff()` commits conditionally against the shared room head.

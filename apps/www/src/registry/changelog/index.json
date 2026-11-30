@@ -975,6 +975,31 @@
       "diagnostics": []
     },
     {
+      "id": "2026-11-30-sync-ui-parity",
+      "href": "/registry/changelog/2026-11-30-sync-ui-parity.json",
+      "status": "draft",
+      "kind": "new",
+      "summary": "Add SyncStatusIndicator and upgrade sync review, mode, discussion, and version-history UI for online-first grants and conditional-head commits",
+      "change": {
+        "type": "source",
+        "date": "2026-11-30",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": [
+        "sync-status-indicator",
+        "collaboration-demo",
+        "sync-review",
+        "mode-toolbar-button",
+        "discussion",
+        "version-history-demo"
+      ],
+      "entries": 3,
+      "diagnostics": []
+    },
+    {
       "id": "2026-11-30-toc-anchors-and-navigation",
       "href": "/registry/changelog/2026-11-30-toc-anchors-and-navigation.json",
       "status": "draft",

@@ -1664,7 +1664,7 @@ export const createAuthoredPlugin = (
 
     if (resolved.preview !== undefined) return resolved;
 
-    const policy = readEditorSyncPolicy(editor, authorOf(editor) ?? undefined);
+    const policy = readEditorSyncPolicy(editor, getViewAuthor(editor));
 
     if (policy?.access === 'suggest' && resolved.intent === 'edit') {
       return { intent: 'propose' };
@@ -2439,7 +2439,7 @@ export const createAuthoredPlugin = (
               refuseWritePolicy('authored.decide');
             }
             if (
-              readEditorSyncPolicy(editor, authorOf(updateView) ?? undefined)
+              readEditorSyncPolicy(editor, getViewAuthor(updateView))
                 ?.decide === false
             ) {
               throw new EditorRefusalError(

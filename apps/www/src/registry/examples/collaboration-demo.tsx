@@ -39,6 +39,7 @@ import { BasicNodesKit } from '@/registry/components/editor/basic-nodes';
 import { Editor, EditorContainer } from '@/registry/components/editor/editor';
 import { CollaborationPlugin } from '@/registry/components/editor/remote-cursor-overlay';
 import { SyncReview } from '@/registry/components/editor/sync-review';
+import { SyncStatusIndicator } from '@/registry/components/editor/sync-status-indicator';
 import {
   UserDirectoryProvider,
   type UserProfile,
@@ -523,24 +524,7 @@ function CollaborationRoom({ runtime }: { runtime: DemoRuntime }) {
 
 function PeerCard({ editor, peer }: { editor: DemoEditor; peer: DemoPeer }) {
   const status = useSyncStatus(editor);
-  const connected = status.connection === 'connected';
   const offline = status.connection === 'offline';
-  const locked =
-    status.connection === 'opening' ||
-    status.connection === 'stopped' ||
-    status.access === 'read';
-  const statusLabel =
-    status.connection === 'connected'
-      ? status.stalled
-        ? 'Stalled'
-        : 'Synced'
-      : status.connection === 'offline'
-        ? 'Offline'
-        : status.connection === 'opening'
-          ? 'Opening'
-          : status.connection === 'stopped'
-            ? `Stopped (${status.stoppedReason})`
-            : 'Connecting';
 
   return (
     <Card className="min-w-0" data-peer={peer.id}>
@@ -553,12 +537,7 @@ function PeerCard({ editor, peer }: { editor: DemoEditor; peer: DemoPeer }) {
               {status.unsent > 0 ? `, ${status.unsent} queued` : ''})
             </CardDescription>
           </div>
-          <Badge
-            data-peer-status={status.connection}
-            variant={connected && !status.stalled ? 'secondary' : 'destructive'}
-          >
-            {statusLabel}
-          </Badge>
+          <SyncStatusIndicator editor={editor} />
         </div>
       </CardHeader>
       <CardContent className="flex flex-col gap-3">
@@ -568,7 +547,6 @@ function PeerCard({ editor, peer }: { editor: DemoEditor; peer: DemoPeer }) {
             aria-label={`${peer.name} collaborative editor`}
             aria-busy={status.connection === 'opening'}
             className="px-6 py-4"
-            readOnly={locked}
             variant="demo"
           />
         </EditorContainer>

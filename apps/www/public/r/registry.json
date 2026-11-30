@@ -1403,13 +1403,15 @@
     {
       "name": "sync-review",
       "title": "Sync Review",
-      "description": "Review panel for kept offline sync conflicts with Apply, Copy, and Discard actions.",
+      "description": "Review panel for kept sync edits and stopped sessions with Apply, Suggest, Diff preview, Copy, Export JSON, Discard, and Recover actions.",
       "dependencies": [
         "platejs",
         "cn",
         "diff-match-patch-ts@^0.6.0"
       ],
       "registryDependencies": [
+        "https://platejs.org/r/basic-marks.json",
+        "https://platejs.org/r/diff.json",
         "alert",
         "badge",
         "button"
@@ -1419,6 +1421,38 @@
           "path": "src/registry/components/editor/sync-review.tsx",
           "type": "registry:component",
           "target": "@components/editor/sync-review.tsx"
+        }
+      ],
+      "meta": {
+        "docs": [
+          {
+            "route": "/docs/sync"
+          }
+        ],
+        "examples": [
+          "collaboration-demo"
+        ]
+      },
+      "type": "registry:component"
+    },
+    {
+      "name": "sync-status-indicator",
+      "title": "Sync Status Indicator",
+      "description": "Compact sync status badge showing connection state, queue depth, active grant restrictions, and inline recovery when stopped.",
+      "dependencies": [
+        "platejs",
+        "cn",
+        "diff-match-patch-ts@^0.6.0"
+      ],
+      "registryDependencies": [
+        "badge",
+        "button"
+      ],
+      "files": [
+        {
+          "path": "src/registry/components/editor/sync-status-indicator.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/sync-status-indicator.tsx"
         }
       ],
       "meta": {
@@ -6192,6 +6226,7 @@
         "https://platejs.org/r/editor.json",
         "https://platejs.org/r/remote-cursor-overlay.json",
         "https://platejs.org/r/sync-review.json",
+        "https://platejs.org/r/sync-status-indicator.json",
         "https://platejs.org/r/user-directory.json",
         "alert",
         "badge",

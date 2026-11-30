@@ -1,0 +1,34 @@
+{
+  "$schema": "https://ui.shadcn.com/schema/registry-item.json",
+  "name": "sync-status-indicator",
+  "title": "Sync Status Indicator",
+  "description": "Compact sync status badge showing connection state, queue depth, active grant restrictions, and inline recovery when stopped.",
+  "dependencies": [
+    "platejs",
+    "cn",
+    "diff-match-patch-ts@^0.6.0"
+  ],
+  "registryDependencies": [
+    "badge",
+    "button"
+  ],
+  "files": [
+    {
+      "path": "src/registry/components/editor/sync-status-indicator.tsx",
+      "content": "'use client';\n\nimport { cn } from 'cn';\nimport { IconPlaceholder } from '@/components/icon-placeholder';\nimport { useOptionalEditor } from 'platejs/react';\nimport { useSyncApi, useSyncStatus } from 'platejs/sync/react';\nimport * as React from 'react';\n\nimport { Badge } from '@/components/ui/badge';\nimport { Button } from '@/components/ui/button';\n\ntype SyncStatusEditor = Parameters<typeof useSyncStatus>[0];\n\nexport type SyncStatusIndicatorProps = Readonly<{\n  className?: string;\n  editor?: SyncStatusEditor;\n  showRecover?: boolean;\n}>;\n\n/**\n * Compact status indicator for a synced Plate editor showing connection state,\n * unsent queue depth, active grant restrictions, and inline recovery when stopped.\n */\nexport function SyncStatusIndicator({\n  className,\n  editor,\n  showRecover = true,\n}: SyncStatusIndicatorProps) {\n  const contextEditor = useOptionalEditor();\n  const resolvedEditor = editor ?? contextEditor ?? undefined;\n  const syncApi = useSyncApi(resolvedEditor);\n  const status = useSyncStatus(syncApi ? (resolvedEditor ?? null) : null);\n  const [recovering, setRecovering] = React.useState(false);\n\n  if (!syncApi) return null;\n\n  const connected = status.connection === 'connected';\n  const stopped = status.connection === 'stopped';\n  const statusLabel =\n    status.connection === 'connected'\n      ? status.stalled\n        ? 'Stalled'\n        : status.unsent > 0\n          ? `Syncing (${status.unsent})`\n          : 'Synced'\n      : status.connection === 'offline'\n        ? 'Offline'\n        : status.connection === 'opening'\n          ? 'Opening'\n          : status.connection === 'stopped'\n            ? `Stopped (${status.stoppedReason})`\n            : 'Connecting';\n  const accessLabel =\n    status.access === 'read'\n      ? 'View only'\n      : status.access === 'suggest'\n        ? 'Suggest only'\n        : null;\n\n  const handleRecover = async () => {\n    if (recovering) return;\n    setRecovering(true);\n    try {\n      await syncApi.recover();\n    } finally {\n      setRecovering(false);\n    }\n  };\n\n  return (\n    <div\n      className={cn('inline-flex flex-wrap items-center gap-1.5', className)}\n      data-slot=\"sync-status-indicator\"\n      data-state={status.connection}\n    >\n      <Badge\n        data-peer-status={status.connection}\n        variant={connected && !status.stalled ? 'secondary' : 'destructive'}\n      >\n        {statusLabel}\n      </Badge>\n      {accessLabel && (\n        <Badge data-sync-access={status.access} variant=\"outline\">\n          {accessLabel}\n        </Badge>\n      )}\n      {showRecover && stopped && (\n        <Button\n          data-sync-action=\"recover\"\n          disabled={recovering}\n          onClick={() => {\n            void handleRecover();\n          }}\n          size=\"xs\"\n          type=\"button\"\n          variant=\"outline\"\n        >\n          <IconPlaceholder lucide=\"RefreshCwIcon\" tabler=\"IconRefresh\" hugeicons=\"RepeatIcon\" phosphor=\"ArrowsClockwiseIcon\" remixicon=\"RiRefreshLine\" data-icon=\"inline-start\" />\n          {recovering ? 'Recovering…' : 'Recover'}\n        </Button>\n      )}\n    </div>\n  );\n}\n",
+      "type": "registry:component",
+      "target": "@components/editor/sync-status-indicator.tsx"
+    }
+  ],
+  "meta": {
+    "docs": [
+      {
+        "route": "/docs/sync"
+      }
+    ],
+    "examples": [
+      "collaboration-demo"
+    ]
+  },
+  "type": "registry:component"
+}

@@ -91,13 +91,15 @@ const describeApplyOutcome = (outcome: ApplyDiffResult): string | null => {
     return 'Document already matches the selected revision.';
   }
   if (outcome.kind === 'stale') {
-    return 'Document changed before restore finished. Review the updated diff and try again.';
+    return outcome.reason === 'room-head'
+      ? 'The room updated before restore finished. Review the latest diff and try again.'
+      : 'Document changed before restore finished. Review the updated diff and try again.';
   }
   if (outcome.reason === 'write-policy') {
     return 'Restore is blocked while the editor is read-only or in suggesting mode.';
   }
   if (outcome.reason === 'room-unavailable') {
-    return 'Direct restore is unavailable while attached to a live sync room.';
+    return 'Sync room is unavailable. Reconnect before restoring.';
   }
 
   return 'Could not apply this restore safely.';
@@ -125,7 +127,6 @@ function RevisionControls({
   onSave,
   onSelectRevision,
   onStatus,
-  reviewedValue,
   revisions,
   selectedChangeIds,
   selectedIndex,
@@ -137,7 +138,6 @@ function RevisionControls({
   onSave: (revision: EditorDocumentValue) => void;
   onSelectRevision: (id: number) => void;
   onStatus: (message: string | null) => void;
-  reviewedValue: EditorDocumentValue;
   revisions: readonly SavedRevision[];
   selectedChangeIds: readonly string[];
   selectedIndex: number;
@@ -159,6 +159,7 @@ function RevisionControls({
     });
     const prepared = prepareDiff({
       comparison,
+      editor,
       schema: editor.read.schema,
     });
 
@@ -194,6 +195,7 @@ function RevisionControls({
     onStatus(null);
 
     try {
+      const liveBaseline = structuredClone(editor.read.value());
       const selectedSet = new Set(selectedChangeIds);
       const selectedSignatures = new Set(
         activeComparison.changes
@@ -201,7 +203,7 @@ function RevisionControls({
           .map(changeSignature)
       );
       const liveComparison = await compare({
-        after: reviewedValue,
+        after: liveBaseline,
         before: selectedRevision.value,
         identity: 'authoritative',
         schema: editor.read.schema,
@@ -234,7 +236,7 @@ function RevisionControls({
         return;
       }
 
-      const outcome = await restoreTarget(reviewedValue, kept.diff.after);
+      const outcome = await restoreTarget(liveBaseline, kept.diff.after);
 
       if (outcome) {
         onStatus(describeApplyOutcome(outcome));
@@ -375,7 +377,6 @@ export default function VersionHistoryDemo() {
             setStatus(null);
           }}
           onStatus={setStatus}
-          reviewedValue={currentValue}
           revisions={revisions}
           selectedChangeIds={selectedChanges?.ids ?? []}
           selectedIndex={selectedIndex}

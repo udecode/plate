@@ -1,5 +1,5 @@
 {
-  "generation": "4b5b52423345b3677d8e605f9b34d81143b9c5cf2a6c44fea1948752b575eff6",
+  "generation": "58aca7001548b491c53def17f0d4532c4e346171efbeae6bcb442f9ab2c4ab89",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -1439,7 +1439,7 @@
             "diff-match-patch-ts@^0.6.0",
             "lucide-react"
           ],
-          "description": "Review panel for kept offline sync conflicts with Apply, Copy, and Discard actions.",
+          "description": "Review panel for kept sync edits and stopped sessions with Apply, Suggest, Diff preview, Copy, Export JSON, Discard, and Recover actions.",
           "files": [
             {
               "path": "components/editor/sync-review.tsx",
@@ -1461,7 +1461,42 @@
           "title": "Sync Review",
           "type": "registry:component",
           "registryDependencies": [
+            "@plate/basic-marks",
+            "@plate/diff",
             "alert",
+            "badge",
+            "button"
+          ]
+        },
+        {
+          "dependencies": [
+            "platejs",
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react"
+          ],
+          "description": "Compact sync status badge showing connection state, queue depth, active grant restrictions, and inline recovery when stopped.",
+          "files": [
+            {
+              "path": "components/editor/sync-status-indicator.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/sync-status-indicator.tsx"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/sync"
+              }
+            ],
+            "examples": [
+              "collaboration-demo"
+            ]
+          },
+          "name": "sync-status-indicator",
+          "title": "Sync Status Indicator",
+          "type": "registry:component",
+          "registryDependencies": [
             "badge",
             "button"
           ]
@@ -6267,6 +6302,7 @@
             "@plate/editor",
             "@plate/remote-cursor-overlay",
             "@plate/sync-review",
+            "@plate/sync-status-indicator",
             "@plate/user-directory",
             "alert",
             "badge",
@@ -9940,7 +9976,7 @@
             "diff-match-patch-ts@^0.6.0",
             "lucide-react"
           ],
-          "description": "Review panel for kept offline sync conflicts with Apply, Copy, and Discard actions.",
+          "description": "Review panel for kept sync edits and stopped sessions with Apply, Suggest, Diff preview, Copy, Export JSON, Discard, and Recover actions.",
           "files": [
             {
               "path": "components/editor/sync-review.tsx",
@@ -9962,7 +9998,42 @@
           "title": "Sync Review",
           "type": "registry:component",
           "registryDependencies": [
+            "@plate/basic-marks",
+            "@plate/diff",
             "alert",
+            "badge",
+            "button"
+          ]
+        },
+        {
+          "dependencies": [
+            "platejs",
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react"
+          ],
+          "description": "Compact sync status badge showing connection state, queue depth, active grant restrictions, and inline recovery when stopped.",
+          "files": [
+            {
+              "path": "components/editor/sync-status-indicator.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/sync-status-indicator.tsx"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/sync"
+              }
+            ],
+            "examples": [
+              "collaboration-demo"
+            ]
+          },
+          "name": "sync-status-indicator",
+          "title": "Sync Status Indicator",
+          "type": "registry:component",
+          "registryDependencies": [
             "badge",
             "button"
           ]
@@ -14766,6 +14837,7 @@
             "@plate/editor",
             "@plate/remote-cursor-overlay",
             "@plate/sync-review",
+            "@plate/sync-status-indicator",
             "@plate/user-directory",
             "alert",
             "badge",

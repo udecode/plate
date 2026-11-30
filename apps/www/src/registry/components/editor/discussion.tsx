@@ -37,6 +37,7 @@ import {
   type CommentThreadIndex,
   useCommentThreadIndex,
 } from 'platejs/comments/react';
+import { isLockRefusal } from 'platejs/lock';
 import {
   type EditableSiblingProps,
   type RenderNodeWrapperDescriptor,
@@ -867,7 +868,11 @@ function SuggestionDiscussionCard({
   const groupKey = `${group.id}:${group.revision}`;
   const [outcomeState, setOutcomeState] = React.useState<{
     groupKey: string;
-    result: AuthoredResult | { status: 'locked' };
+    result:
+      | AuthoredResult
+      | { status: 'locked' }
+      | { status: 'refused' }
+      | { status: 'sync-decide-denied' };
   } | null>(null);
   const outcome =
     outcomeState?.groupKey === groupKey ? outcomeState.result : null;
@@ -897,8 +902,13 @@ function SuggestionDiscussionCard({
     equalityFn: sameSuggestionText,
     dependsOn: 'document',
   });
-  const setOutcome = (result: AuthoredResult | { status: 'locked' }) =>
-    setOutcomeState({ groupKey, result });
+  const setOutcome = (
+    result:
+      | AuthoredResult
+      | { status: 'locked' }
+      | { status: 'refused' }
+      | { status: 'sync-decide-denied' }
+  ) => setOutcomeState({ groupKey, result });
 
   const decide = (
     action: 'accept' | 'reject',
@@ -910,17 +920,36 @@ function SuggestionDiscussionCard({
     });
     const resolveSettledThreads = watchSuggestionThreads(editor);
 
-    const result = authored.update.decide([
-      { action, groups: [group] },
-      ...(relatedChanges.length > 0
-        ? [{ action, changes: relatedChanges }]
-        : []),
-    ]);
+    const outcomeResult = editor.update.result((tx) =>
+      tx
+        .plugin(AuthoredPlugin)
+        .decide([
+          { action, groups: [group] },
+          ...(relatedChanges.length > 0
+            ? [{ action, changes: relatedChanges }]
+            : []),
+        ])
+    );
 
-    if (!result) {
-      setOutcome({ status: 'locked' });
+    if (outcomeResult.status === 'refused') {
+      const refusalReason =
+        typeof outcomeResult.refusal === 'object' &&
+        outcomeResult.refusal !== null
+          ? (outcomeResult.refusal as { reason?: unknown }).reason
+          : undefined;
+
+      if (refusalReason === 'sync-decide-denied') {
+        setOutcome({ status: 'sync-decide-denied' });
+      } else if (isLockRefusal(outcomeResult.refusal)) {
+        setOutcome({ status: 'locked' });
+      } else {
+        setOutcome({ status: 'refused' });
+      }
+
       return;
     }
+
+    const result = outcomeResult.value;
 
     if (result.status === 'applied' || result.status === 'unchanged') {
       resolveSettledThreads();
@@ -951,6 +980,12 @@ function SuggestionDiscussionCard({
       }
       case 'locked': {
         return 'This suggestion is inside a locked block. Unlock the block to accept or reject it.';
+      }
+      case 'refused': {
+        return 'This suggestion could not be decided right now.';
+      }
+      case 'sync-decide-denied': {
+        return 'Your room permission does not allow accepting or rejecting other authors’ suggestions.';
       }
       case 'stale': {
         return 'This suggestion changed. Review it again before deciding.';

@@ -74,6 +74,8 @@ export type SyncStoppedReason =
 export type SyncStatus = Readonly<{
   /** Set by the last welcome or grant update, or restored from an SSR snapshot. */
   access?: SyncAccess;
+  /** Whether the active room grant allows accepting or rejecting suggestions. */
+  decide?: boolean;
   /** True when an in-flight batch went unanswered and has not yet settled. */
   stalled: boolean;
   /** Unconfirmed local batches across this session's own and adopted outboxes. */
@@ -108,7 +110,7 @@ export type SyncPluginOptions = Readonly<{
 
 /** Public sync API mounted at `editor.api.sync`. */
 export type SyncApi = Readonly<{
-  /** Resolves a kept conflict card by opaque `id` (`'apply'` or `'discard'`). */
+  /** Resolves a kept conflict card by opaque `id` (`'apply'`, `'discard'`, or `'suggest'`). */
   decide: (id: string, action: SyncKeptAction) => Promise<SyncKeptResult>;
   /** Returns all kept conflict items waiting for user review. */
   kept: () => readonly SyncKeptItem[];
@@ -204,7 +206,7 @@ const stoppedReasonOf = (stop: SyncStop): SyncStoppedReason => {
 const statusOfClient = (client: SyncClient): SyncStatus => {
   const s = client.state();
   const base = {
-    ...(s.access === undefined ? {} : { access: s.access }),
+    ...(s.access === undefined ? {} : { access: s.access, decide: s.decide }),
     stalled: s.stalled,
     unsent: s.unsent,
     version: s.version,
@@ -234,6 +236,7 @@ const sameStatus = (left: SyncStatus, right: SyncStatus): boolean =>
   left.connection === right.connection &&
   left.stoppedReason === right.stoppedReason &&
   left.access === right.access &&
+  left.decide === right.decide &&
   left.stalled === right.stalled &&
   left.unsent === right.unsent &&
   left.version === right.version;

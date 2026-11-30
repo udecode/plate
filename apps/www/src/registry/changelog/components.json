@@ -118,6 +118,7 @@
     ],
     "collaboration-demo": [
       "2026-11-30-ai-first-class-author",
+      "2026-11-30-sync-ui-parity",
       "2026-11-29-native-sync-collaboration-ui",
       "2026-11-27-collaboration-demo-history-gates",
       "2026-11-27-merge-derived-read-hooks",
@@ -463,6 +464,7 @@
       "2026-11-30-comments-static-body-and-api-cuts",
       "2026-11-30-diff-split-view-and-suggestion-cards",
       "2026-11-30-ink-rounds-and-craft",
+      "2026-11-30-sync-ui-parity",
       "2026-11-29-comments-v2-anchors-and-sync",
       "2026-11-29-overlay-clipping-and-reveal",
       "2026-11-29-table-active-resize-and-column-handles",
@@ -577,6 +579,7 @@
       "2026-11-30-menu-focus-and-overlay-portals",
       "2026-11-30-menu-focus-and-selection",
       "2026-11-30-mode-toolbar-selection-author-review",
+      "2026-11-30-sync-ui-parity",
       "2026-11-30-toolbar-composition-and-parity",
       "2026-11-28-authored-user-directory-and-discussion-cleanup",
       "2026-11-28-bulk-decide-all-and-narrow-authored-view",
@@ -619,6 +622,7 @@
       "2026-11-30-diff-direct-restore",
       "2026-11-30-diff-document-diff-and-cleanup",
       "2026-11-30-diff-split-view-and-suggestion-cards",
+      "2026-11-30-sync-ui-parity",
       "2026-11-28-diff-two-way-only",
       "2026-11-28-version-history-inline-diff",
       "2026-11-27-diff-and-cursor-colors",
@@ -1424,6 +1428,11 @@
       "2026-11-30-suggestion-self-color",
       "2026-11-26-suggestion-colors"
     ],
+    "sync-status-indicator": ["2026-11-30-sync-ui-parity"],
+    "sync-review": [
+      "2026-11-30-sync-ui-parity",
+      "2026-11-29-native-sync-collaboration-ui"
+    ],
     "toc-static": [
       "2026-11-30-toc-anchors-and-navigation",
       "2026-11-22-create-base-color-tw-prefix",
@@ -1677,7 +1686,6 @@
       "2026-11-29-overlay-clipping-and-reveal",
       "2026-11-19-popovers-hide-with-text"
     ],
-    "sync-review": ["2026-11-29-native-sync-collaboration-ui"],
     "tabbable": [
       "2026-11-29-tabbable-kit-fallback",
       "2026-10-11-tabbable-kit-view-caret",

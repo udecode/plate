@@ -5,29 +5,33 @@ import {
   CheckIcon,
   CopyIcon,
   DownloadIcon,
+  EyeIcon,
+  PencilLineIcon,
+  RefreshCwIcon,
   Trash2Icon,
   TriangleAlertIcon,
 } from 'lucide-react';
+import { DocumentChange, type EditorDocumentValue } from 'platejs';
+import { AuthoredPlugin } from 'platejs/authored';
 import { useOptionalEditor } from 'platejs/react';
 import type {
   KeptReason,
-  SyncApi,
   SyncKeptAction,
   SyncKeptItem,
   SyncKeptRefusal,
 } from 'platejs/sync';
-import { useSyncKept, useSyncStatus } from 'platejs/sync/react';
+import { useSyncApi, useSyncKept, useSyncStatus } from 'platejs/sync/react';
 import * as React from 'react';
 
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { BasicMarksKit } from '@/registry/components/editor/basic-marks';
+import { DocumentDiff } from '@/registry/components/editor/diff';
 
 type SyncReviewEditor = Parameters<typeof useSyncKept>[0];
 
-type EditorWithSyncApi = SyncReviewEditor & {
-  api?: { sync?: SyncApi };
-};
+const DIFF_PREVIEW_PLUGINS = [...BasicMarksKit, AuthoredPlugin];
 
 const reasonLabel = (reason: KeptReason): string => {
   switch (reason.kind) {
@@ -47,7 +51,9 @@ const reasonLabel = (reason: KeptReason): string => {
       return 'Contested change';
     }
     case 'refused': {
-      return 'Rejected by room';
+      return reason.code
+        ? `Rejected by room (${reason.code})`
+        : 'Rejected by room';
     }
     case 'size': {
       return 'Edit too large';
@@ -67,7 +73,7 @@ const refusalMessage = (reason: SyncKeptRefusal): string => {
       return 'The room history moved too far ahead to reapply automatically. Copy the text or discard it.';
     }
     case 'blocked': {
-      return 'Another edit ahead of this one must be resolved first.';
+      return 'Permission or another pending edit ahead of this one blocks applying it right now.';
     }
     case 'decision': {
       return 'A pending review decision blocks reapplying this edit.';
@@ -79,10 +85,10 @@ const refusalMessage = (reason: SyncKeptRefusal): string => {
       return 'This kept edit was already resolved.';
     }
     case 'stopped': {
-      return 'Sync is stopped. Reconnect or recover before reapplying or discarding edits.';
+      return 'Sync is stopped. Recover the session before reapplying or discarding edits.';
     }
     case 'suggesting': {
-      return 'Switch out of Suggesting mode to reapply this edit, or copy or discard it.';
+      return 'Switch out of Suggesting mode to apply directly, use Suggest, or copy or discard it.';
     }
     default: {
       return 'Could not apply this kept edit right now. Copy the text or discard it.';
@@ -90,42 +96,92 @@ const refusalMessage = (reason: SyncKeptRefusal): string => {
   }
 };
 
+function KeptDiffPreview({
+  editor,
+  item,
+}: Readonly<{
+  editor: NonNullable<ReturnType<typeof useOptionalEditor>>;
+  item: SyncKeptItem;
+}>) {
+  const pair = React.useMemo((): Readonly<{
+    after: EditorDocumentValue;
+    before: EditorDocumentValue;
+  }> | null => {
+    try {
+      const before = editor.read.value();
+      const after = DocumentChange.fromJSON(item.exportChange()).apply(
+        before
+      ) as EditorDocumentValue;
+
+      return { after, before };
+    } catch {
+      return null;
+    }
+  }, [editor, item]);
+
+  if (!pair) return null;
+
+  return (
+    <div
+      className="rounded-sm border border-border/70 bg-background p-2"
+      data-sync-kept-diff=""
+    >
+      <DocumentDiff
+        after={pair.after}
+        afterLabel="Kept edit"
+        before={pair.before}
+        beforeLabel="Current room"
+        plugins={DIFF_PREVIEW_PLUGINS}
+        showInspector={false}
+      />
+    </div>
+  );
+}
+
 export type SyncReviewProps = Readonly<{
   className?: string;
   editor?: SyncReviewEditor;
 }>;
 
 /**
- * Displays kept local edits that could not automatically rebase onto the
- * shared room, with Apply, Copy, Export JSON, and Discard actions.
+ * Displays kept local edits that could not automatically merge onto the shared
+ * room, with Apply, Suggest, Diff preview, Copy, Export JSON, Discard, and
+ * stopped-session Recover actions.
  */
 export function SyncReview({ className, editor }: SyncReviewProps) {
   const contextEditor = useOptionalEditor();
-  const resolvedEditor = (editor ?? contextEditor ?? undefined) as
-    | EditorWithSyncApi
-    | undefined;
-  const kept = useSyncKept(resolvedEditor);
-  const status = useSyncStatus(resolvedEditor);
+  const resolvedEditor = editor ?? contextEditor ?? undefined;
+  const syncApi = useSyncApi(resolvedEditor);
+  const activeEditor = syncApi ? (resolvedEditor ?? null) : null;
+  const kept = useSyncKept(activeEditor);
+  const status = useSyncStatus(activeEditor);
   const [busyId, setBusyId] = React.useState<string | null>(null);
+  const [recovering, setRecovering] = React.useState(false);
   const [copiedId, setCopiedId] = React.useState<string | null>(null);
   const [exportedId, setExportedId] = React.useState<string | null>(null);
+  const [expandedDiffId, setExpandedDiffId] = React.useState<string | null>(
+    null
+  );
   const [refusals, setRefusals] = React.useState<
     Readonly<Record<string, SyncKeptRefusal>>
   >({});
 
-  if (kept.length === 0) return null;
-
   const isStopped = status.connection === 'stopped';
   const isReadOnly = status.access === 'read';
+  const isSuggestAccess = status.access === 'suggest';
+  const runtimeEditor = (resolvedEditor ?? null) as ReturnType<
+    typeof useOptionalEditor
+  >;
+  const suggestionsInstalled =
+    runtimeEditor !== null && runtimeEditor.plugin(AuthoredPlugin).installed;
+
+  if (!syncApi || (kept.length === 0 && !isStopped)) return null;
 
   const decide = async (item: SyncKeptItem, action: SyncKeptAction) => {
-    const syncApi = resolvedEditor?.api?.sync;
-
     if (
-      !syncApi ||
       busyId !== null ||
       isStopped ||
-      (action === 'apply' && isReadOnly)
+      ((action === 'apply' || action === 'suggest') && isReadOnly)
     ) {
       return;
     }
@@ -151,6 +207,16 @@ export function SyncReview({ className, editor }: SyncReviewProps) {
       }
     } finally {
       setBusyId(null);
+    }
+  };
+
+  const handleRecover = async () => {
+    if (recovering) return;
+    setRecovering(true);
+    try {
+      await syncApi.recover();
+    } finally {
+      setRecovering(false);
     }
   };
 
@@ -187,120 +253,198 @@ export function SyncReview({ className, editor }: SyncReviewProps) {
   };
 
   return (
-    <div className={cn('flex flex-col gap-2', className)} data-sync-review="">
-      <Alert variant="destructive">
-        <TriangleAlertIcon className="size-4" />
-        <AlertTitle>
-          {kept.length === 1
-            ? '1 unsynced edit needs review'
-            : `${kept.length} unsynced edits need review`}
-        </AlertTitle>
-        <AlertDescription>
-          These local edits could not merge automatically. Reapply them to the
-          latest document, copy their text, export the change JSON, or discard
-          them.
-        </AlertDescription>
-      </Alert>
-
-      <div className="flex flex-col gap-2">
-        {kept.map((item) => {
-          const isBusy = busyId === item.id;
-          const refusal = refusals[item.id];
-          const isCopied = copiedId === item.id;
-          const isExported = exportedId === item.id;
-
-          return (
-            <div
-              className="flex flex-col gap-2 rounded-md border border-border bg-card p-3 text-sm shadow-xs"
-              data-sync-kept-id={item.id}
-              data-sync-kept-reason={item.reason.kind}
-              key={item.id}
+    <div
+      className={cn('flex flex-col gap-2', className)}
+      data-slot="sync-review"
+      data-sync-review=""
+    >
+      {isStopped && (
+        <Alert data-sync-stopped={status.stoppedReason} variant="destructive">
+          <TriangleAlertIcon className="size-4" />
+          <AlertTitle>Sync stopped ({status.stoppedReason})</AlertTitle>
+          <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
+            <span>
+              This session cannot send edits until it reconnects to the current
+              room state.
+            </span>
+            <Button
+              data-sync-action="recover"
+              disabled={recovering}
+              onClick={() => {
+                void handleRecover();
+              }}
+              size="sm"
+              type="button"
+              variant="outline"
             >
-              <div className="flex items-center justify-between gap-2">
-                <Badge variant="outline">{reasonLabel(item.reason)}</Badge>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <Button
-                    data-sync-kept-action="apply"
-                    disabled={isBusy || isStopped || isReadOnly}
-                    onClick={() => {
-                      void decide(item, 'apply');
-                    }}
-                    size="sm"
-                    type="button"
-                    variant="secondary"
-                  >
-                    <CheckIcon data-icon="inline-start" />
-                    Apply
-                  </Button>
-                  {item.text.length > 0 && (
-                    <Button
-                      data-sync-kept-action="copy"
-                      disabled={isBusy}
-                      onClick={() => {
-                        void copyText(item);
-                      }}
-                      size="sm"
-                      type="button"
-                      variant="outline"
+              <RefreshCwIcon data-icon="inline-start" />
+              {recovering ? 'Recovering…' : 'Recover'}
+            </Button>
+          </AlertDescription>
+        </Alert>
+      )}
+
+      {kept.length > 0 && (
+        <>
+          <Alert variant="destructive">
+            <TriangleAlertIcon className="size-4" />
+            <AlertTitle>
+              {kept.length === 1
+                ? '1 unsynced edit needs review'
+                : `${kept.length} unsynced edits need review`}
+            </AlertTitle>
+            <AlertDescription>
+              These local edits could not merge automatically. Apply them,
+              propose them as suggestions, copy their text, export the change
+              JSON, or discard them.
+            </AlertDescription>
+          </Alert>
+
+          <div className="flex flex-col gap-2">
+            {kept.map((item) => {
+              const isBusy = busyId === item.id;
+              const refusal = refusals[item.id];
+              const isCopied = copiedId === item.id;
+              const isExported = exportedId === item.id;
+              const isDiffOpen = expandedDiffId === item.id;
+              const reasonCode =
+                item.reason.kind === 'refused' ? item.reason.code : undefined;
+
+              return (
+                <div
+                  className="flex flex-col gap-2 rounded-md border border-border bg-card p-3 text-sm shadow-xs"
+                  data-sync-kept-code={reasonCode}
+                  data-sync-kept-id={item.id}
+                  data-sync-kept-reason={item.reason.kind}
+                  key={item.id}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <Badge variant="outline">{reasonLabel(item.reason)}</Badge>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Button
+                        data-sync-kept-action="apply"
+                        disabled={
+                          isBusy || isStopped || isReadOnly || isSuggestAccess
+                        }
+                        onClick={() => {
+                          void decide(item, 'apply');
+                        }}
+                        size="sm"
+                        type="button"
+                        variant="secondary"
+                      >
+                        <CheckIcon data-icon="inline-start" />
+                        Apply
+                      </Button>
+                      {suggestionsInstalled && (
+                        <Button
+                          data-sync-kept-action="suggest"
+                          disabled={isBusy || isStopped || isReadOnly}
+                          onClick={() => {
+                            void decide(item, 'suggest');
+                          }}
+                          size="sm"
+                          type="button"
+                          variant="outline"
+                        >
+                          <PencilLineIcon data-icon="inline-start" />
+                          Suggest
+                        </Button>
+                      )}
+                      {runtimeEditor && (
+                        <Button
+                          aria-expanded={isDiffOpen}
+                          data-sync-kept-action="diff"
+                          disabled={isBusy}
+                          onClick={() => {
+                            setExpandedDiffId((current) =>
+                              current === item.id ? null : item.id
+                            );
+                          }}
+                          size="sm"
+                          type="button"
+                          variant="outline"
+                        >
+                          <EyeIcon data-icon="inline-start" />
+                          {isDiffOpen ? 'Hide diff' : 'Diff'}
+                        </Button>
+                      )}
+                      {item.text.length > 0 && (
+                        <Button
+                          data-sync-kept-action="copy"
+                          disabled={isBusy}
+                          onClick={() => {
+                            void copyText(item);
+                          }}
+                          size="sm"
+                          type="button"
+                          variant="outline"
+                        >
+                          <CopyIcon data-icon="inline-start" />
+                          {isCopied ? 'Copied' : 'Copy'}
+                        </Button>
+                      )}
+                      <Button
+                        data-sync-kept-action="export"
+                        disabled={isBusy}
+                        onClick={() => {
+                          exportChange(item);
+                        }}
+                        size="sm"
+                        type="button"
+                        variant="outline"
+                      >
+                        <DownloadIcon data-icon="inline-start" />
+                        {isExported ? 'Exported' : 'Export JSON'}
+                      </Button>
+                      <Button
+                        data-sync-kept-action="discard"
+                        disabled={isBusy || isStopped}
+                        onClick={() => {
+                          void decide(item, 'discard');
+                        }}
+                        size="sm"
+                        type="button"
+                        variant="ghost"
+                      >
+                        <Trash2Icon data-icon="inline-start" />
+                        Discard
+                      </Button>
+                    </div>
+                  </div>
+
+                  {item.preview ? (
+                    <p
+                      className="rounded-sm bg-muted px-2.5 py-1.5 text-xs whitespace-pre-wrap text-foreground"
+                      data-sync-kept-preview=""
                     >
-                      <CopyIcon data-icon="inline-start" />
-                      {isCopied ? 'Copied' : 'Copy'}
-                    </Button>
+                      {item.preview}
+                    </p>
+                  ) : (
+                    <p className="text-xs text-muted-foreground">
+                      Structural or formatting change without plain text
+                      preview.
+                    </p>
                   )}
-                  <Button
-                    data-sync-kept-action="export"
-                    disabled={isBusy}
-                    onClick={() => {
-                      exportChange(item);
-                    }}
-                    size="sm"
-                    type="button"
-                    variant="outline"
-                  >
-                    <DownloadIcon data-icon="inline-start" />
-                    {isExported ? 'Exported' : 'Export JSON'}
-                  </Button>
-                  <Button
-                    data-sync-kept-action="discard"
-                    disabled={isBusy || isStopped}
-                    onClick={() => {
-                      void decide(item, 'discard');
-                    }}
-                    size="sm"
-                    type="button"
-                    variant="ghost"
-                  >
-                    <Trash2Icon data-icon="inline-start" />
-                    Discard
-                  </Button>
+
+                  {isDiffOpen && runtimeEditor && (
+                    <KeptDiffPreview editor={runtimeEditor} item={item} />
+                  )}
+
+                  {refusal && (
+                    <p
+                      className="text-xs text-destructive"
+                      data-sync-kept-refusal={refusal}
+                    >
+                      {refusalMessage(refusal)}
+                    </p>
+                  )}
                 </div>
-              </div>
-
-              {item.preview ? (
-                <p
-                  className="rounded-sm bg-muted px-2.5 py-1.5 text-xs whitespace-pre-wrap text-foreground"
-                  data-sync-kept-preview=""
-                >
-                  {item.preview}
-                </p>
-              ) : (
-                <p className="text-xs text-muted-foreground">
-                  Structural or formatting change without plain text preview.
-                </p>
-              )}
-
-              {refusal && (
-                <p
-                  className="text-xs text-destructive"
-                  data-sync-kept-refusal={refusal}
-                >
-                  {refusalMessage(refusal)}
-                </p>
-              )}
-            </div>
-          );
-        })}
-      </div>
+              );
+            })}
+          </div>
+        </>
+      )}
     </div>
   );
 }

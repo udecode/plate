@@ -19,6 +19,7 @@ import { AuthoredReactPlugin } from 'platejs/authored/react';
 import { CommentsPlugin } from 'platejs/comments/react';
 import { BaseLockPlugin, isLockRefusal } from 'platejs/lock';
 import { type Editor, useEditor, useEditorSelector } from 'platejs/react';
+import { useSyncApi, useSyncStatus } from 'platejs/sync/react';
 import * as React from 'react';
 import { toast } from 'sonner';
 
@@ -94,6 +95,8 @@ function ModeToolbarButtonContent({
   authoredMode: 'editing' | 'preview' | 'suggestion' | null;
 }) {
   const editor = useEditor();
+  const syncApi = useSyncApi(editor);
+  const syncStatus = useSyncStatus(syncApi ? editor : null);
   const viewing = useEditorSelector(
     (current) => current.read.view.isViewing(),
     { dependsOn: 'readOnly' }
@@ -104,7 +107,18 @@ function ModeToolbarButtonContent({
   );
   const [open, setOpen] = React.useState(false);
   const suggestionsInstalled = authoredMode !== null;
-  const value = viewing ? 'viewing' : (authoredMode ?? 'editing');
+  const syncReadOnly =
+    syncApi !== null &&
+    (syncStatus.connection === 'stopped' || syncStatus.access === 'read');
+  const syncSuggestOnly = syncApi !== null && syncStatus.access === 'suggest';
+  const editingDisabled = readOnly || syncReadOnly || syncSuggestOnly;
+  const suggestionDisabled = readOnly || syncReadOnly;
+  const decideDisabled =
+    readOnly ||
+    syncReadOnly ||
+    (syncApi !== null && syncStatus.decide === false);
+  const value =
+    viewing || syncReadOnly ? 'viewing' : (authoredMode ?? 'editing');
 
   return (
     <DropdownMenu open={open} onOpenChange={setOpen} modal={false}>
@@ -156,6 +170,7 @@ function ModeToolbarButtonContent({
         >
           <DropdownMenuRadioItem
             className="*:[svg]:text-muted-foreground"
+            disabled={editingDisabled}
             value="editing"
           >
             {MODE_ITEMS.editing.icon}
@@ -174,6 +189,7 @@ function ModeToolbarButtonContent({
           {suggestionsInstalled && (
             <DropdownMenuRadioItem
               className="*:[svg]:text-muted-foreground"
+              disabled={suggestionDisabled}
               value="suggestion"
             >
               {MODE_ITEMS.suggestion.icon}
@@ -182,7 +198,7 @@ function ModeToolbarButtonContent({
           )}
         </DropdownMenuRadioGroup>
 
-        {suggestionsInstalled && <DecideItems readOnly={readOnly} />}
+        {suggestionsInstalled && <DecideItems readOnly={decideDisabled} />}
       </DropdownMenuContent>
     </DropdownMenu>
   );
