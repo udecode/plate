@@ -1010,8 +1010,10 @@ export const steps = [
     affected: touches(
       'AGENTS.md',
       '.agents/hooks.json',
+      '.agents/playbooks/',
       '.agents/pstack.json',
       '.agents/pstack/',
+      '.agents/rules/',
       '.agents/skills/',
       '.claude/pstack-models.md',
       'tooling/scripts/check-agent-contracts',
