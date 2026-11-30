@@ -24,6 +24,14 @@ export const graphvizRenderer: DiagramRenderer = {
 
     signal.throwIfAborted();
 
-    return viz.renderString(source, { engine: 'dot', format: 'svg' });
+    try {
+      return viz.renderString(source, { engine: 'dot', format: 'svg' });
+    } catch (error) {
+      if (error instanceof WebAssembly.RuntimeError) {
+        vizPromise = null;
+      }
+
+      throw error;
+    }
   },
 };

@@ -3,12 +3,7 @@
 import { cn } from 'cn';
 import { DownloadIcon } from 'lucide-react';
 import { ElementApi, NodeApi } from 'platejs';
-import {
-  useEditor,
-  useEditorReadOnly,
-  useEditorSelector,
-  usePath,
-} from 'platejs/react';
+import { useEditor, useEditorReadOnly, useEditorSelector } from 'platejs/react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -64,9 +59,11 @@ export function withDiagrams(
 
   const languageOptions = renderers.map((renderer) => ({
     aliases:
-      renderer.languages.length > 1 ? renderer.languages.slice(1) : undefined,
+      renderer.languages.length > 1
+        ? renderer.languages.slice(1).map(normalizeLanguage)
+        : undefined,
     label: renderer.label,
-    value: renderer.languages[0],
+    value: normalizeLanguage(renderer.languages[0]),
   }));
 
   return function DiagramCodeBlockElement(props: CodeBlockElementProps) {
@@ -88,7 +85,9 @@ export function withDiagrams(
     const showPreview = Boolean(renderer) && view !== 'code';
     const hideSource = Boolean(renderer) && view === 'preview';
     const exportUrl =
-      renderer && exportState?.renderer === renderer ? exportState.url : null;
+      showPreview && exportState?.renderer === renderer
+        ? exportState.url
+        : null;
 
     return (
       <Element
@@ -310,8 +309,16 @@ function DiagramExportButton({ url }: { url: string }) {
             context.fillRect(0, 0, canvas.width, canvas.height);
             context.drawImage(image, 0, 0, canvas.width, canvas.height);
 
+            let pngUrl: string;
+
+            try {
+              pngUrl = canvas.toDataURL('image/png');
+            } catch {
+              return;
+            }
+
             const link = ownerDocument.createElement('a');
-            link.href = canvas.toDataURL('image/png');
+            link.href = pngUrl;
             link.download = 'diagram.png';
             link.click();
           },
@@ -380,12 +387,11 @@ function DiagramStatus({
 
 function useLiveSource(element: CodeBlockElementProps['element']) {
   const editor = useEditor();
-  const path = usePath();
   const nodeKey = editor.key(element);
 
   return useEditorSelector(
     (current) => {
-      const node = current.read.nodes.get(path)?.[0] ?? element;
+      const node = current.read.nodes.get(nodeKey)?.[0] ?? element;
 
       if (!ElementApi.isElement(node)) {
         return NodeApi.string(node);
@@ -446,7 +452,11 @@ const toDataUrl = (svg: string) => {
     'image/svg+xml'
   ).documentElement;
 
-  if (root.localName !== 'svg') {
+  if (
+    root.localName !== 'svg' ||
+    root.namespaceURI !== 'http://www.w3.org/2000/svg' ||
+    root.getElementsByTagName('parsererror').length > 0
+  ) {
     throw new Error('The renderer did not return an SVG picture.');
   }
 
@@ -464,26 +474,42 @@ function useDiagramPicture(
   source: string,
   enabled: boolean
 ): DiagramPicture {
-  const [picture, setPicture] = React.useState<
-    DiagramPicture & { drawnBy: DiagramRenderer | null }
-  >({ ...emptyPicture, drawnBy: null });
   const empty = source.trim().length === 0;
   const [wasEmpty, setWasEmpty] = React.useState(empty);
+  const [emptyGeneration, setEmptyGeneration] = React.useState(0);
+  const [picture, setPicture] = React.useState<
+    DiagramPicture & { drawnBy: DiagramRenderer | null; generation: number }
+  >({ ...emptyPicture, drawnBy: null, generation: 0 });
 
   if (empty !== wasEmpty) {
     setWasEmpty(empty);
     if (empty) {
-      setPicture({ ...emptyPicture, drawnBy: null });
+      const nextGeneration = emptyGeneration + 1;
+
+      setEmptyGeneration(nextGeneration);
+      setPicture({
+        ...emptyPicture,
+        drawnBy: null,
+        generation: nextGeneration,
+      });
     }
   }
 
   const singleFlight = React.useRef<{
     enabled: boolean;
+    generation: number;
     next: string | null;
     renderer: DiagramRenderer;
     requested: string | null;
     unsettled: AbortController | null;
-  }>({ enabled, next: null, renderer, requested: null, unsettled: null });
+  }>({
+    enabled,
+    generation: emptyGeneration,
+    next: null,
+    renderer,
+    requested: null,
+    unsettled: null,
+  });
 
   React.useEffect(() => {
     const { current } = singleFlight;
@@ -501,7 +527,7 @@ function useDiagramPicture(
     const { current } = singleFlight;
 
     const drain = () => {
-      const { next, renderer: drawing } = current;
+      const { generation, next, renderer: drawing } = current;
 
       if (current.unsettled || !current.enabled || next === null) return;
 
@@ -510,22 +536,32 @@ function useDiagramPicture(
       current.next = null;
       current.requested = next;
       current.unsettled = controller;
-      drawing
-        .render(next, { signal: controller.signal })
+      Promise.resolve()
+        .then(() => drawing.render(next, { signal: controller.signal }))
         .then(toDataUrl)
         .then(
           (url) => {
             if (!controller.signal.aborted) {
-              setPicture({ drawnBy: drawing, error: null, url });
+              setPicture((previous) =>
+                previous.generation === generation
+                  ? { drawnBy: drawing, error: null, generation, url }
+                  : previous
+              );
             }
           },
           (error: unknown) => {
             if (!controller.signal.aborted) {
-              setPicture((previous) => ({
-                drawnBy: drawing,
-                error: error instanceof Error ? error.message : String(error),
-                url: previous.drawnBy === drawing ? previous.url : null,
-              }));
+              setPicture((previous) =>
+                previous.generation === generation
+                  ? {
+                      drawnBy: drawing,
+                      error:
+                        error instanceof Error ? error.message : String(error),
+                      generation,
+                      url: previous.drawnBy === drawing ? previous.url : null,
+                    }
+                  : previous
+              );
             }
           }
         )
@@ -536,6 +572,7 @@ function useDiagramPicture(
     };
 
     current.enabled = enabled;
+    current.generation = emptyGeneration;
     if (current.renderer !== renderer || empty) {
       current.unsettled?.abort();
       current.renderer = renderer;
@@ -545,7 +582,7 @@ function useDiagramPicture(
       enabled && !empty && source !== current.requested ? source : null;
 
     return current.next === null ? undefined : scheduleIdle(drain);
-  }, [empty, enabled, renderer, source]);
+  }, [empty, emptyGeneration, enabled, renderer, source]);
 
   return empty || picture.drawnBy !== renderer ? emptyPicture : picture;
 }
