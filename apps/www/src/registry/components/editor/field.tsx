@@ -3,7 +3,6 @@
 import { cn } from 'cn';
 import { CheckIcon, PlusIcon, TriangleAlertIcon, XIcon } from 'lucide-react';
 import { EditorSchemaValidationError } from 'platejs';
-import { AuthoredPlugin } from 'platejs/authored';
 import {
   FIELD_TESTS,
   fitsField,
@@ -18,7 +17,6 @@ import {
   type FieldValue,
 } from 'platejs/field';
 import { FieldPlugin, useFieldRead } from 'platejs/field/react';
-import { BaseLockPlugin } from 'platejs/lock';
 import {
   type EditorElementProps,
   EditorElement,
@@ -40,14 +38,16 @@ import {
 } from '@/components/ui/native-select';
 import {
   FloatingPopover,
+  FloatingPopoverAnchor,
   FloatingPopoverContent,
-  FloatingPopoverTrigger,
 } from '@/registry/components/editor/floating-popover';
 import { inlineSuggestionVariants } from '@/registry/lib/inline-suggestion';
 
 // Dimmed text on a suggestion's tint falls below 4.5:1, so it stays opaque there.
 const CHIP_NOTE =
   'text-xs opacity-70 [[data-editor-authored-change]>*>&]:opacity-100';
+// A suggestion's mark colors the chip, so its parts inherit that color there.
+const IN_SUGGESTION = '[[data-editor-authored-change]>*>&]:text-current';
 
 const KINDS: Record<FieldKind, string> = {
   checkbox: 'Checkbox',
@@ -235,49 +235,6 @@ const saveAnswer = (
     value
   );
 
-const useWaitsForReview = (element: FieldNode, watches: boolean) => {
-  const editor = useEditor();
-  const subscribe = React.useCallback(
-    (wake: () => void) => (watches ? editor.subscribeCommit(wake) : () => {}),
-    [editor, watches]
-  );
-  const waits = () =>
-    watches &&
-    editor
-      .plugin(AuthoredPlugin)
-      .read.reviewOf(element)
-      .marks.some((mark) => mark.kind === 'format' && mark.key === 'value');
-
-  return React.useSyncExternalStore(subscribe, waits, waits);
-};
-
-const useFieldLocked = (element: FieldNode, watches: boolean) => {
-  const editor = useEditor();
-  const subscribe = React.useCallback(
-    (wake: () => void) =>
-      watches
-        ? editor.subscribeCommit((commit) => {
-            if (
-              commit.changed.hasAny('properties') ||
-              commit.changed.hasAny('structure') ||
-              commit.changed.hasAny('replace')
-            ) {
-              wake();
-            }
-          })
-        : () => {},
-    [editor, watches]
-  );
-  const locked = () => {
-    if (!watches) return false;
-    const key = editor.key(element);
-
-    return Boolean(key && editor.plugin(BaseLockPlugin).read.isLocked(key));
-  };
-
-  return React.useSyncExternalStore(subscribe, locked, locked);
-};
-
 export function FieldElement(props: EditorElementProps<typeof FieldPlugin>) {
   const { element } = props;
   const editor = useEditor();
@@ -290,15 +247,9 @@ export function FieldElement(props: EditorElementProps<typeof FieldPlugin>) {
   const warning = problems.map((problem) => PROBLEMS[problem]).join(' ');
   const filling = fillRole !== null;
   const ownField = element.role === fillRole;
-  const locked = useFieldLocked(
-    element,
-    editor.plugin(BaseLockPlugin).installed
-  );
-  const waitsForReview = useWaitsForReview(
-    element,
-    (ownField || (!filling && locked)) &&
-      editor.plugin(AuthoredPlugin).installed
-  );
+  const locked = field?.locked ?? false;
+  const waitsForReview =
+    (ownField || (!filling && locked)) && (field?.waitsForReview ?? false);
   const fills =
     (ownField || (!filling && locked)) && !readOnly && !waitsForReview;
   const toggles = fills && element.kind === 'checkbox';
@@ -324,26 +275,34 @@ export function FieldElement(props: EditorElementProps<typeof FieldPlugin>) {
         labelForOption(element.options, element.value) ?? element.value ?? ''
       );
   const beforeClose = React.useRef<() => 'refused' | 'written'>(null);
-  let form: React.ReactNode = null;
-
-  if (!filling && !locked && !readOnly) {
-    form = <FieldSettingsForm beforeClose={beforeClose} element={element} />;
-  }
-  if (fills && !toggles) {
-    form = <FieldAnswerForm element={element} />;
-  }
+  const formKind: 'answer' | 'settings' | null =
+    fills && !toggles
+      ? 'answer'
+      : !filling && !locked && !readOnly
+        ? 'settings'
+        : null;
+  const form =
+    formKind === 'answer' ? (
+      <FieldAnswerForm element={element} />
+    ) : formKind === 'settings' ? (
+      <FieldSettingsForm beforeClose={beforeClose} element={element} />
+    ) : null;
 
   const openAtPointerDownRef = React.useRef(false);
   const suppressCloseFocusRef = React.useRef(false);
-  const [openAs, setOpenAs] = React.useState<{ role: string | null } | null>(
-    null
-  );
-  const open = form !== null && openAs?.role === fillRole;
+  const [openAs, setOpenAs] = React.useState<{
+    formKind: 'answer' | 'settings';
+    role: string | null;
+  } | null>(null);
+  const open =
+    formKind !== null &&
+    openAs?.role === fillRole &&
+    openAs.formKind === formKind;
 
   if (openAs && !open) setOpenAs(null);
 
   React.useEffect(() => {
-    if (!open || filling || locked || readOnly) return undefined;
+    if (!open || formKind !== 'settings') return undefined;
 
     const guard = {
       close: () => {
@@ -364,16 +323,28 @@ export function FieldElement(props: EditorElementProps<typeof FieldPlugin>) {
         openSettingsGuards.delete(modelEditor);
       }
     };
-  }, [element.fieldId, filling, locked, modelEditor, open, readOnly]);
+  }, [element.fieldId, formKind, modelEditor, open]);
 
+  const showAnswer = filling || locked;
+  const shownAnswer = showAnswer && element.kind !== 'checkbox' ? answer : '';
+  const chipTitle = element.label
+    ? `${element.label} (${element.role})`
+    : element.role;
   const chip = {
+    'aria-description': chipTitle,
+    'aria-expanded': form ? open : undefined,
+    'aria-haspopup': form ? ('dialog' as const) : undefined,
     className: cn(
-      'inline-flex w-fit items-baseline gap-1 rounded-sm bg-muted px-1 text-muted-foreground',
+      'inline-flex w-fit items-baseline gap-1 rounded-sm px-1 outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring/50',
+      fills
+        ? 'bg-background text-foreground shadow-xs ring-1 ring-input ring-inset hover:bg-accent hover:ring-ring/60 data-[state=open]:ring-ring dark:bg-input/30 dark:hover:bg-input/50'
+        : 'bg-muted text-muted-foreground',
       (form || toggles) && 'cursor-pointer',
       skipped && 'opacity-50 [[data-editor-authored-change]>&]:opacity-100',
       inlineSuggestionVariants({ on: 'parent' })
     ),
     contentEditable: false,
+    'data-state': open ? 'open' : 'closed',
     draggable: !filling && !locked,
     onClick: (event: React.MouseEvent) => {
       if (toggles) {
@@ -385,30 +356,33 @@ export function FieldElement(props: EditorElementProps<typeof FieldPlugin>) {
 
         return;
       }
+      if (!formKind) return;
 
       const beganOpen =
         event.detail === 0 ? open : openAtPointerDownRef.current;
 
-      if (!form || beganOpen) return;
+      event.preventDefault();
 
-      if (!filling && !readOnly) {
+      if (beganOpen) {
+        if (beforeClose.current?.() !== 'refused') setOpenAs(null);
+
+        return;
+      }
+      if (formKind === 'settings') {
         const active = openSettingsGuards.get(modelEditor);
 
         if (active && active.fieldId !== element.fieldId && !active.close()) {
-          event.preventDefault();
-
           return;
         }
       }
 
-      event.preventDefault();
-      setOpenAs({ role: fillRole });
+      setOpenAs({ formKind, role: fillRole });
     },
     onPointerDown: () => {
       openAtPointerDownRef.current = open;
     },
+    title: chipTitle,
   };
-  const showAnswer = filling || locked;
   const chipContent = (
     <>
       {showAnswer && element.kind === 'checkbox' && (
@@ -420,9 +394,23 @@ export function FieldElement(props: EditorElementProps<typeof FieldPlugin>) {
           {ticked && <CheckIcon className="size-2.5" />}
         </span>
       )}
-      {showAnswer && element.kind !== 'checkbox'
-        ? answer || element.label
-        : element.label}
+      {shownAnswer ? (
+        <span
+          className={cn(
+            'text-foreground',
+            element.kind === 'signature' && 'font-serif italic',
+            IN_SUGGESTION
+          )}
+        >
+          {shownAnswer}
+        </span>
+      ) : showAnswer && element.kind !== 'checkbox' ? (
+        <span className={cn('text-muted-foreground', IN_SUGGESTION)}>
+          {element.label}
+        </span>
+      ) : (
+        element.label
+      )}
       {element.required && (
         <span className="text-destructive [[data-editor-authored-change]>*>&]:text-current">
           *
@@ -454,23 +442,25 @@ export function FieldElement(props: EditorElementProps<typeof FieldPlugin>) {
         contentEditable: false,
       }}
     >
-      {form ? (
-        <FloatingPopover
-          open={open}
-          onBeforeClose={() => beforeClose.current?.() !== 'refused'}
-          onOpenChange={(nextOpen) => {
-            setOpenAs(nextOpen ? { role: fillRole } : null);
-          }}
-        >
-          <FloatingPopoverTrigger>
+      <FloatingPopover
+        open={open}
+        onBeforeClose={() => beforeClose.current?.() !== 'refused'}
+        onOpenChange={(nextOpen) =>
+          setOpenAs(nextOpen && formKind ? { formKind, role: fillRole } : null)
+        }
+      >
+        <FloatingPopoverAnchor
+          element={
             <button {...chip} type="button">
               {chipContent}
             </button>
-          </FloatingPopoverTrigger>
+          }
+        />
+        {form !== null && (
           <FloatingPopoverContent
             className={cn(
               'max-h-[min(80vh,var(--floating-popover-available-height,80vh))] max-w-[calc(100vw-2rem)] overflow-y-auto',
-              filling || locked ? 'w-64' : 'w-[26rem]'
+              formKind === 'answer' ? 'w-64' : 'w-[26rem]'
             )}
             onFinalFocus={(event) => {
               if (!suppressCloseFocusRef.current) return;
@@ -481,12 +471,8 @@ export function FieldElement(props: EditorElementProps<typeof FieldPlugin>) {
           >
             {form}
           </FloatingPopoverContent>
-        </FloatingPopover>
-      ) : (
-        <button {...chip} type="button">
-          {chipContent}
-        </button>
-      )}
+        )}
+      </FloatingPopover>
       {(ownField || (!filling && locked)) && element.kind === 'checkbox' && (
         <span className="text-xs text-muted-foreground" role="status">
           {refusedToggle && ' Not saved.'}
@@ -517,6 +503,16 @@ function FieldAnswerForm({ element }: { element: FieldNode }) {
 
   return (
     <div className="flex flex-col gap-1">
+      {label && (
+        <p
+          aria-hidden="true"
+          className="truncate text-xs font-medium text-muted-foreground"
+          data-slot="field-answer-label"
+        >
+          {label}
+          {element.required && <span className="text-destructive"> *</span>}
+        </p>
+      )}
       <div
         className={cn(
           'flex gap-2',
@@ -1479,7 +1475,8 @@ function FieldValueInput({
     <Input
       key={resets}
       aria-label={label}
-      className="h-8"
+      className={cn('h-8', kind === 'signature' && 'font-serif italic')}
+      placeholder={kind === 'signature' ? 'Type your signature' : undefined}
       type={kind === 'number' || kind === 'date' ? kind : 'text'}
       value={draft?.text ?? (value === undefined ? '' : String(value))}
       onBlur={(event) => {

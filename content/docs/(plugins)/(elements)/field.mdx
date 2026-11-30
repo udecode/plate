@@ -25,7 +25,7 @@ Insert a field of any kind from the toolbar menu, or click a chip to edit its la
 - `insert` and `update` commands that refuse a setting or condition that does not fit, and reads that report what is wrong with each field and whether it applies.
 - A fill-only view of one role, which takes that role's answers, refuses every other local change and undoes only that role's answers.
 - `applyFieldValues`, which checks each role's answers against the template on a server and builds the filled document.
-- `fieldSubmission`, `startFieldValues` and `readFieldAnswers`, which build a submission from app data by name, start a role from app values and read a saved document's answers by name.
+- `fieldSubmission`, `startFieldValues`, `readFields` and `readFieldAnswers`, which build a submission from app data by name, start a role from app values, inspect a template's fields without creating an editor and read a saved document's answers by name.
 - New ids for the fields a paste, a drag copy, a duplicate or a table fill copies, which keep their names, with copied conditions that name the copies.
 - HTML and Markdown that keep every property, and Word export that keeps each answer and reports the settings it drops.
 - A field chip with a settings popover that mutes a skipped field, an insert menu, and a static renderer that shows each answer in place or a blank line, in the registry UI.
@@ -106,7 +106,7 @@ See [Submit answers](#submit-answers) and [App data](#app-data) for the server w
 
 ### HTML, Markdown, and Word serialization
 
-Click any field chip to change its answer or settings and watch the live `data-field-*` HTML attributes, `<field>` Markdown tags, and Word export `property-dropped` diagnostics update across tabs. The HTML tab serializes with `lossPolicy: 'allow'` and reports the dropped `date` element.
+Click any field chip to change its answer or settings and watch the live `data-editor-html-field-*` HTML attributes, `<field>` Markdown tags, and Word export `property-dropped` diagnostics update across tabs.
 
 <ComponentPreview name="field-serialization-demo" height="480px" />
 
@@ -135,16 +135,14 @@ const editor = useCreateEditor({
 });
 ```
 
-`BaseFieldPlugin` from `platejs/field` runs without React, such as on a server that reads a submitted document:
+`readFields` from `platejs/field` inspects every well-formed field in a saved template or document without creating an editor, and `BaseFieldPlugin` runs headless when you need commands or format serialization on a server:
 
 ```ts
-import { createEditor, type Value } from 'platejs';
-import { BaseFieldPlugin } from 'platejs/field';
+import type { EditorDocumentValue, Value } from 'platejs';
+import { readFields } from 'platejs/field';
 
-export const readFields = (value: Value) =>
-  createEditor({ initialValue: value, plugins: [BaseFieldPlugin] })
-    .plugin(BaseFieldPlugin)
-    .read.fields();
+export const inspectTemplate = (document: EditorDocumentValue | Value) =>
+  readFields(document);
 ```
 
 </Steps>
@@ -364,7 +362,7 @@ Each problem appears at most once in `problems`, even when several tests in a li
 
 A field whose condition names a skipped field is decided, even when another role owns that field.
 
-In React, `useFieldRead(fieldId)` from `platejs/field/react` reads one field, its problems and whether it applies. A commit that changes an element reads it again, and the component renders again only when the field, its problems or `applies` changed. The registry chip uses it to show a warning when the field its condition names is deleted, and an undo clears the warning. The chip also mutes a field whose `applies` is `false` and marks it skipped. The chip of a field that waits is not muted.
+In React, `useFieldRead(fieldId)` from `platejs/field/react` returns `(FieldRead & FieldAccess) | null`: the field, its problems, whether it applies, and its live editor access state (`locked` and `waitsForReview`). The hook subscribes only to the commit kinds the field needs and renders again only when the field, its problems, `applies`, `locked` or `waitsForReview` changes. The registry chip uses it to show a warning when the field its condition names is deleted, mute a field whose `applies` is `false` and mark it skipped, fill a field inside a locked section while authoring, and block fills while a field waits for review. The chip of a field that waits on another role's answer is not muted.
 
 ```tsx
 import { useFieldRead } from 'platejs/field/react';
@@ -372,6 +370,8 @@ import { useFieldRead } from 'platejs/field/react';
 const field = useFieldRead(element.fieldId);
 const problems = field?.problems ?? [];
 const skipped = field?.applies === false;
+const locked = field?.locked ?? false;
+const waitsForReview = field?.waitsForReview ?? false;
 ```
 
 ## Fill as one role
@@ -407,10 +407,11 @@ editor.plugin(FieldPlugin).store.set({ fillRole: null });
 
 While a role is set:
 
-- The registry chip of the role's field opens a popover with an input for the answer (a checkbox list with a count hint and `max` disable for `multiple`, clearing on the last untick) and a Clear button, and the role's checkbox ticks and unticks on click. A chip whose answer holds a pending suggestion says it waits for review and opens nothing. Another role's chip opens nothing, no chip drags, and the insert menu is disabled.
+- The registry chip of the role's field opens a popover with an input for the answer (a checkbox list with a count hint and `max` disable for `multiple`, clearing on the last untick) and a Clear button, and the role's checkbox ticks and unticks on click. A chip whose value holds a pending suggestion or whose field or enclosing block holds a pending deletion says it waits for review and opens nothing. Another role's chip opens nothing, no chip drags, and the insert menu is disabled.
 - The editor refuses a local commit that writes anything besides a fitting or cleared answer on the role's fields. Typing, paste, cut, a drop, Enter and AI writes change nothing. A refused update throws nothing to its caller and changes nothing.
 - Selection, state fields without `persist` and effects that neither persist nor sync to peers pass, so a person can still select and copy.
-- Undo and redo take back only the role's own answers. Undo stops at the first step that changed anything else, such as the author's edit, and returns `{ reason, status: 'blocked' }`. The first answer after a switch is its own undo step, so an answer typed right after a switch takes two undos.
+- Undo and redo take back only the role's own answers. Undo stops at the first step that changed anything else, such as the author's edit, and returns `{ reason, status: 'blocked' }`. The first answer after a switch starts a new undo step isolated from earlier edits, and continuous typing within the normal history merge window merges into that single undo step.
+- When `BaseLockPlugin` locks a clause while authoring (`fillRole: null`), clicking a field inside the locked section opens the answer popover so its value can still be filled while the surrounding clause and field settings stay locked.
 - A document replacement, such as `tx.value.replace` or loading another template, is refused, and so is a plugin reconfiguration. Load the template and configure plugins before you set the role, or clear the role first.
 - A comment lands, because creating its thread is a local effect. Your app decides whether people may comment in a fill view. The comment adds an undo step, and undo stops at that step, so the answers before the comment can no longer be undone.
 
@@ -627,15 +628,13 @@ In Suggesting mode, a change from a field to a mention shows the field as delete
 
 ## HTML
 
-`editor.api.html.serialize()` writes each field as a `span` with one `data-field-*` attribute per property (`data-field-min` and `data-field-max` included for `multiple` fields). The span's text is the answer, a choice as its option's label, a `multiple` field as its selected options' labels joined by a comma, or the label in brackets when the field has no answer. The id, kind, label, name and role attributes hold plain text, and the others hold JSON:
+`editor.api.html.serialize()` writes each field as a `span` with one `data-editor-html-field-*` attribute per property (`data-editor-html-field-min` and `data-editor-html-field-max` included for `multiple` fields). The span's text is the answer, a choice as its option's label, a `multiple` field as its selected options' labels joined by a comma, or the label in brackets when the field has no answer. The id, kind, label, name and role attributes hold plain text, and the others hold JSON:
 
 ```html
-<p>Pets allowed? <span data-field-id="pets" data-field-kind="choice" data-field-label="Pets allowed" data-field-name="pets_allowed" data-field-options="[{&quot;label&quot;:&quot;Yes&quot;,&quot;value&quot;:&quot;yes&quot;},{&quot;label&quot;:&quot;No&quot;,&quot;value&quot;:&quot;no&quot;}]" data-field-required="true" data-field-role="landlord" data-field-value="&quot;yes&quot;">Yes</span> Pet name: <span data-field-condition="{&quot;ref&quot;:&quot;pets&quot;,&quot;test&quot;:&quot;equals&quot;,&quot;value&quot;:&quot;yes&quot;}" data-field-id="pet-name" data-field-kind="text" data-field-label="Pet name" data-field-name="pet_name" data-field-required="true" data-field-role="tenant">[Pet name]</span></p>
+<p>Pets allowed? <span data-editor-html-field-id="pets" data-editor-html-field-kind="choice" data-editor-html-field-label="Pets allowed" data-editor-html-field-name="pets_allowed" data-editor-html-field-options="[{&quot;label&quot;:&quot;Yes&quot;,&quot;value&quot;:&quot;yes&quot;},{&quot;label&quot;:&quot;No&quot;,&quot;value&quot;:&quot;no&quot;}]" data-editor-html-field-required="true" data-editor-html-field-role="landlord" data-editor-html-field-value="&quot;yes&quot;">Yes</span> Pet name: <span data-editor-html-field-condition="{&quot;ref&quot;:&quot;pets&quot;,&quot;test&quot;:&quot;equals&quot;,&quot;value&quot;:&quot;yes&quot;}" data-editor-html-field-id="pet-name" data-editor-html-field-kind="text" data-editor-html-field-label="Pet name" data-editor-html-field-name="pet_name" data-editor-html-field-required="true" data-editor-html-field-role="tenant">[Pet name]</span></p>
 ```
 
-Parsing that HTML reads every valid property back, dropping a malformed condition while keeping the field, and maps an imported `data-field-min="1"` on a `multiple` field to `required: true`. A span needs `data-field-kind`, `data-field-label` and `data-field-role` to read as a field. A pasted HTML template gets new ids, and its conditions name the copies.
-
-The serialization example's HTML tab serializes with `lossPolicy: 'allow'`, because the date element has no HTML encoder. It lists one `html-unsupported-content` line for the date it drops.
+Parsing that HTML reads every valid property back, dropping a malformed condition while keeping the field, and maps an imported `data-editor-html-field-min="1"` on a `multiple` field to `required: true`. A span needs `data-editor-html-field-kind`, `data-editor-html-field-label` and `data-editor-html-field-role` to read as a field. A pasted HTML template gets new ids, and its conditions name the copies.
 
 ## Markdown
 
@@ -677,12 +676,14 @@ Plain text, through `serializePlainText` from `platejs`, writes the same text as
 | `editor.plugin(BaseFieldPlugin).read.conditionTargets(fieldId)` | `BaseFieldPlugin` read | Fields that a condition test on `fieldId` may target without closing a loop, plus targets the condition already names, in document order. |
 | `editor.plugin(BaseFieldPlugin).read.submission(role)` | `BaseFieldPlugin` read | The values of one role's fields, keyed by `fieldId`, to pass to `applyFieldValues`. |
 | `fillRole` | `BaseFieldPlugin` state | The role this editor fills as, or `null` while authoring. Set it through `initialState` or `editor.plugin(FieldPlugin).store.set`. |
-| `useFieldRead(fieldId)` | `platejs/field/react` | Reads one field, its problems and whether it applies, and renders again when any of them changes. |
+| `useFieldRead(fieldId)` | `platejs/field/react` | Reads one field, its problems, whether it applies, and its live editor access state (`locked`, `waitsForReview`), rendering again only when any of them changes. |
 | `applyFieldValues(template, submissions, options?)` | `platejs/field` | Checks each role's answers against the template, and returns the filled document with `pending` or the refusals. |
 | `fieldSubmission(template, role, values, options?)` | `platejs/field` | Builds one role's submission, keyed by `fieldId`, from a record keyed by field name. |
 | `startFieldValues(template, submissions, start, options?)` | `platejs/field` | Checks the submissions, and returns the document a role starts filling from with `pending`, or the refusals. |
+| `readFields(document, options?)` | `platejs/field` | Reads every well-formed field from a saved template or document without creating an editor, each as a `FieldRead`. |
 | `readFieldAnswers(document, options?)` | `platejs/field` | Reads a saved document's answers by role and name, each as a `FieldAnswer`. |
 | `fitsField(field, value)` | `platejs/field` | Whether a value fits a field's kind, options and `max`. |
 | `fillsField(field, value)` | `platejs/field` | Whether a value is a filled answer for a field. |
 | `FIELD_TESTS` | `platejs/field` | The tests a condition may use on each kind. |
+| `FieldAccess` | `platejs/field/react` | Live editor access state (`locked`, `waitsForReview`) returned alongside `FieldRead` by `useFieldRead`. |
 | `FieldElement`, `FieldSettings`, `FieldPatch`, `FieldRead`, `FieldCondition`, `FieldConditionTest`, `FieldProblem`, `FieldKind`, `FieldTest`, `FieldValue`, `FieldOption`, `FieldSubmission`, `FieldRefusal`, `FieldApplyResult`, `FieldAnswer` | `platejs/field` | Field types. |

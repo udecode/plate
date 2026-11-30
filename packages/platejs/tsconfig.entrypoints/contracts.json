@@ -41,6 +41,9 @@
       "path": "./field.json"
     },
     {
+      "path": "./field-react.json"
+    },
+    {
       "path": "./footnote.json"
     },
     {

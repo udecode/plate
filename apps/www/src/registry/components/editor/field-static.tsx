@@ -56,11 +56,15 @@ export function FieldElementStatic(
       </span>
     );
   } else if (fillsField(element, value)) {
-    shown = Array.isArray(value)
-      ? value.map((entry) => optionLabel(options, entry) ?? entry).join(', ')
-      : kind === 'choice'
-        ? optionLabel(options, value)
-        : String(value);
+    shown = Array.isArray(value) ? (
+      value.map((entry) => optionLabel(options, entry) ?? entry).join(', ')
+    ) : kind === 'choice' ? (
+      optionLabel(options, value)
+    ) : kind === 'signature' ? (
+      <span className="font-serif italic">{String(value)}</span>
+    ) : (
+      String(value)
+    );
   }
 
   return (

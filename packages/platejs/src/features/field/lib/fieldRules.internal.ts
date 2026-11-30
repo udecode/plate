@@ -1,12 +1,3 @@
-import {
-  getActiveEditorTransaction,
-  getActiveEditorUpdateId,
-  getInternalEditorRuntimeOwner,
-  getMutationVersion,
-  getSnapshotVersion,
-  readShownDocument,
-  type RuntimeAnyEditor,
-} from '../../../facade';
 import { failInvariant } from '../../../internal/failInvariant';
 import type {
   FieldCondition,
@@ -871,40 +862,9 @@ export const fieldLinks = () => {
   };
 };
 
-const shared = new WeakMap<
-  object,
-  Readonly<{ links: ReturnType<typeof fieldLinks>; version?: number }>
->();
-
-const linksOf = (key: object, version?: number) => {
-  const kept = shared.get(key);
-
-  if (kept && kept.version === version) return kept.links;
-
-  const links = fieldLinks();
-
-  shared.set(key, { links, version });
-
-  return links;
-};
-
-export const sharedFieldLinks = (editor: RuntimeAnyEditor) => {
-  const shown = readShownDocument(editor);
-
-  if (shown) return linksOf(shown);
-
-  const active = getActiveEditorTransaction(editor);
-  const owner = getInternalEditorRuntimeOwner(editor);
-
-  if (active) return linksOf(active, getMutationVersion(owner));
-  if (getActiveEditorUpdateId(editor)) return fieldLinks();
-
-  return linksOf(owner, getSnapshotVersion(owner));
-};
-
 export const fieldNameWork = { walks: 0 };
 
-type NameIndex = Readonly<{
+export type NameIndex = Readonly<{
   byRole: ReadonlyMap<string, ReadonlyMap<string, readonly string[]>>;
   settingConflicts: Map<string, boolean>;
 }>;
@@ -926,55 +886,6 @@ export const indexFieldNames = (fields: readonly FieldElement[]): NameIndex => {
   }
 
   return { byRole, settingConflicts: new Map() };
-};
-
-const nameIndexes = new WeakMap<
-  object,
-  Readonly<{ index: NameIndex; version?: number }>
->();
-
-export const sharedFieldNames = (
-  editor: RuntimeAnyEditor,
-  fields: () => readonly FieldElement[]
-) => {
-  const shown = readShownDocument(editor);
-  const owner = getInternalEditorRuntimeOwner(editor);
-  const key = shown ?? owner;
-  const version = shown ? undefined : getSnapshotVersion(owner);
-  const kept = nameIndexes.get(key);
-
-  if (kept && kept.version === version) return kept.index;
-
-  const index = indexFieldNames(fields());
-
-  nameIndexes.set(key, { index, version });
-
-  return index;
-};
-
-export const holdsFieldNames = (editor: RuntimeAnyEditor) => {
-  const owner = getInternalEditorRuntimeOwner(editor);
-
-  return nameIndexes.get(owner)?.version === getSnapshotVersion(owner);
-};
-
-export const carryFieldNames = (
-  editor: RuntimeAnyEditor,
-  from: number,
-  to: number
-) => {
-  const owner = getInternalEditorRuntimeOwner(editor);
-  const kept = nameIndexes.get(owner);
-
-  if (kept?.version === from) {
-    nameIndexes.set(owner, { index: kept.index, version: to });
-  }
-};
-
-export const dropFieldNames = (editor: RuntimeAnyEditor, from: number) => {
-  const owner = getInternalEditorRuntimeOwner(editor);
-
-  if (nameIndexes.get(owner)?.version === from) nameIndexes.delete(owner);
 };
 
 const optionValues = ({ options = [] }: FieldElement) =>

@@ -1,0 +1,53 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-11-30-field-chip-ergonomics-and-access",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-11-30-field-chip-ergonomics-and-access.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-11-30",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Decouple field chip lock and review reads, keep focus across mode switches, and improve fill-mode visual hierarchy",
+  "targets": [
+    {
+      "name": "field",
+      "files": ["apps/www/src/registry/components/editor/field.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "field-static",
+      "files": ["apps/www/src/registry/components/editor/field-static.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-11-30-field-decouple-chip-lock-review-fb8ce69a",
+      "kind": "behavior",
+      "summary": "Decouple field chip lock and review reads, keep focus across mode switches, and improve fill-mode visual hierarchy",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["field", "field-static"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-11-30",
+          "entry": "2026-11-30-field-chip-ergonomics-and-access",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

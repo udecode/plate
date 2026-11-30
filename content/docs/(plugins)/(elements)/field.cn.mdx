@@ -25,7 +25,7 @@ docs:
 - `insert` 和 `update` 命令拒绝不符合的设置或条件，读取会报告每个字段的问题以及它是否适用。
 - 一个角色的只填写视图，只接受该角色的答案，拒绝其他所有本地修改，撤销时只撤回该角色的答案。
 - `applyFieldValues` 在服务器上按模板检查每个角色的答案，并生成填写后的文档。
-- `fieldSubmission`、`startFieldValues` 和 `readFieldAnswers`，分别按名称从应用数据构建提交、用应用的值开始一个角色，以及按名称读取保存的文档中的答案。
+- `fieldSubmission`、`startFieldValues`、`readFields` 和 `readFieldAnswers`，分别按名称从应用数据构建提交、用应用的值开始一个角色、在不创建编辑器的情况下检查模板中的所有字段，以及按名称读取保存的文档中的答案。
 - 粘贴、拖动复制、创建副本和表格填充复制的字段会获得新 id 并保留名称，复制的条件指向复制出的字段。
 - HTML 和 Markdown 保留每个属性，Word 导出保留每个答案并报告它丢弃的设置。
 - 注册表 UI 提供带设置弹出框、会把被跳过的字段显示为淡色的字段标签、插入菜单，以及在原处显示每个答案或一条空白线的静态渲染组件。
@@ -106,7 +106,7 @@ export function FieldToolbar() {
 
 ### HTML、Markdown 与 Word 序列化
 
-点击任意字段修改答案或设置，即可在标签页中实时查看 `data-field-*` HTML 属性、`<field>` Markdown 标签，以及 Word 导出的 `property-dropped` 诊断计数。HTML 标签页使用 `lossPolicy: 'allow'` 序列化，并报告被丢弃的 `date` 元素。
+点击任意字段修改答案或设置，即可在标签页中实时查看 `data-editor-html-field-*` HTML 属性、`<field>` Markdown 标签，以及 Word 导出的 `property-dropped` 诊断计数。
 
 <ComponentPreview name="field-serialization-demo" height="480px" />
 
@@ -135,16 +135,14 @@ const editor = useCreateEditor({
 });
 ```
 
-`platejs/field` 中的 `BaseFieldPlugin` 不需要 React 也能运行，例如在读取提交文档的服务器上：
+`platejs/field` 中的 `readFields` 无需创建编辑器即可检查已保存模板或文档中的所有合法字段，而 `BaseFieldPlugin` 可在服务端无界面运行以执行命令或格式序列化：
 
 ```ts
-import { createEditor, type Value } from 'platejs';
-import { BaseFieldPlugin } from 'platejs/field';
+import type { EditorDocumentValue, Value } from 'platejs';
+import { readFields } from 'platejs/field';
 
-export const readFields = (value: Value) =>
-  createEditor({ initialValue: value, plugins: [BaseFieldPlugin] })
-    .plugin(BaseFieldPlugin)
-    .read.fields();
+export const inspectTemplate = (document: EditorDocumentValue | Value) =>
+  readFields(document);
 ```
 
 </Steps>
@@ -364,7 +362,7 @@ const targets = fields.conditionTargets(petNameId);
 
 条件指向被跳过字段的字段是确定的，即使那个被跳过的字段属于另一个角色。
 
-在 React 中，`platejs/field/react` 的 `useFieldRead(fieldId)` 读取一个字段、它的问题以及它是否适用。修改元素的提交会重新读取它，只有字段、其问题或 `applies` 变化时组件才会重新渲染。注册表中的字段标签用它在条件指向的字段被删除时显示警告，撤销后警告消失。字段标签还会把 `applies` 为 `false` 的字段显示为淡色，并标记为 skipped。等待中的字段的标签不会变淡。
+在 React 中，`platejs/field/react` 的 `useFieldRead(fieldId)` 返回 `(FieldRead & FieldAccess) | null`：一个字段、它的问题、它是否适用，以及它在当前编辑器中的访问状态（`locked` 和 `waitsForReview`）。该 Hook 只订阅该字段所需的提交类型，只有字段、其问题、`applies`、`locked` 或 `waitsForReview` 变化时组件才会重新渲染。注册表中的字段标签用它在条件指向的字段被删除时显示警告、把 `applies` 为 `false` 的字段显示为淡色并标记为 skipped、在编辑模板时允许填写锁定区块中的字段，以及在字段等待审阅时阻止填写。等待其他角色答案的字段标签不会变淡。
 
 ```tsx
 import { useFieldRead } from 'platejs/field/react';
@@ -372,6 +370,8 @@ import { useFieldRead } from 'platejs/field/react';
 const field = useFieldRead(element.fieldId);
 const problems = field?.problems ?? [];
 const skipped = field?.applies === false;
+const locked = field?.locked ?? false;
+const waitsForReview = field?.waitsForReview ?? false;
 ```
 
 ## 以一个角色填写 [#fill-as-one-role]
@@ -407,10 +407,11 @@ editor.plugin(FieldPlugin).store.set({ fillRole: null });
 
 设置角色后：
 
-- 注册表中该角色字段的标签打开一个弹出框，带有答案输入框（`multiple` 字段为带数量提示、达到 `max` 时禁用未勾选项、取消最后一个勾选即清空答案的复选框列表）和 Clear 按钮，该角色的复选框点击即可勾选或取消。答案带有待审阅建议的标签会提示它在等待审阅，并且不会打开任何内容。其他角色的标签不会打开任何内容，标签不能拖动，插入菜单被禁用。
+- 注册表中该角色字段的标签打开一个弹出框，带有答案输入框（`multiple` 字段为带数量提示、达到 `max` 时禁用未勾选项、取消最后一个勾选即清空答案的复选框列表）和 Clear 按钮，该角色的复选框点击即可勾选或取消。值带有待审阅建议，或字段及其所在块带有待审阅删除的标签会提示它在等待审阅，并且不会打开任何内容。其他角色的标签不会打开任何内容，标签不能拖动，插入菜单被禁用。
 - 编辑器拒绝除该角色字段上符合的答案或清空答案之外的任何本地提交。输入、粘贴、剪切、拖放、回车和 AI 写入都不会改变文档。被拒绝的更新不会向调用者抛出错误，也不会改变任何内容。
 - 选区、没有 `persist` 的状态字段，以及既不持久化也不同步给其他协作者的副作用都可以通过，因此仍然可以选择和复制。
-- 撤销和重做只撤回该角色自己的答案。撤销在第一个修改了其他内容的步骤处停止，例如作者的编辑，并返回 `{ reason, status: 'blocked' }`。切换后的第一个答案是单独的撤销步骤，因此切换后立即输入的答案需要撤销两次。
+- 撤销和重做只撤回该角色自己的答案。撤销在第一个修改了其他内容的步骤处停止，例如作者的编辑，并返回 `{ reason, status: 'blocked' }`。切换角色后的第一个答案会开启一个与之前编辑隔离的新撤销步骤，在正常的历史合并窗口内连续输入会合并进这同一个撤销步骤。
+- 在编辑模板模式（`fillRole: null`）下，当 `BaseLockPlugin` 锁定某个条款时，点击锁定区块内的字段仍会打开答案弹出框以填写其值，同时周围条款和字段设置保持锁定。
 - 替换文档，例如 `tx.value.replace` 或加载另一个模板，会被拒绝，重新配置插件也会被拒绝。先加载模板并配置插件，再设置角色，或者先清除角色。
 - 评论可以添加，因为创建评论线程是一个本地副作用。由你的应用决定是否允许在只填写视图中评论。评论会增加一个撤销步骤，撤销会停在这个步骤，因此评论之前的答案无法再撤销。
 
@@ -627,15 +628,13 @@ if (rent && !('problem' in rent) && rent.kind === 'number') {
 
 ## HTML
 
-`editor.api.html.serialize()` 把每个字段写成一个 `span`，每个属性对应一个 `data-field-*` 属性（`multiple` 字段包含 `data-field-min` 和 `data-field-max`）。span 的文本是答案：选择字段为所选选项的标签，`multiple` 字段为所选选项的标签以逗号连接，没有答案的字段为方括号中的标签。id、kind、label、name 和 role 属性保存纯文本，其他属性保存 JSON：
+`editor.api.html.serialize()` 把每个字段写成一个 `span`，每个属性对应一个 `data-editor-html-field-*` 属性（`multiple` 字段包含 `data-editor-html-field-min` 和 `data-editor-html-field-max`）。span 的文本是答案：选择字段为所选选项的标签，`multiple` 字段为所选选项的标签以逗号连接，没有答案的字段为方括号中的标签。id、kind、label、name 和 role 属性保存纯文本，其他属性保存 JSON：
 
 ```html
-<p>Pets allowed? <span data-field-id="pets" data-field-kind="choice" data-field-label="Pets allowed" data-field-name="pets_allowed" data-field-options="[{&quot;label&quot;:&quot;Yes&quot;,&quot;value&quot;:&quot;yes&quot;},{&quot;label&quot;:&quot;No&quot;,&quot;value&quot;:&quot;no&quot;}]" data-field-required="true" data-field-role="landlord" data-field-value="&quot;yes&quot;">Yes</span> Pet name: <span data-field-condition="{&quot;ref&quot;:&quot;pets&quot;,&quot;test&quot;:&quot;equals&quot;,&quot;value&quot;:&quot;yes&quot;}" data-field-id="pet-name" data-field-kind="text" data-field-label="Pet name" data-field-name="pet_name" data-field-required="true" data-field-role="tenant">[Pet name]</span></p>
+<p>Pets allowed? <span data-editor-html-field-id="pets" data-editor-html-field-kind="choice" data-editor-html-field-label="Pets allowed" data-editor-html-field-name="pets_allowed" data-editor-html-field-options="[{&quot;label&quot;:&quot;Yes&quot;,&quot;value&quot;:&quot;yes&quot;},{&quot;label&quot;:&quot;No&quot;,&quot;value&quot;:&quot;no&quot;}]" data-editor-html-field-required="true" data-editor-html-field-role="landlord" data-editor-html-field-value="&quot;yes&quot;">Yes</span> Pet name: <span data-editor-html-field-condition="{&quot;ref&quot;:&quot;pets&quot;,&quot;test&quot;:&quot;equals&quot;,&quot;value&quot;:&quot;yes&quot;}" data-editor-html-field-id="pet-name" data-editor-html-field-kind="text" data-editor-html-field-label="Pet name" data-editor-html-field-name="pet_name" data-editor-html-field-required="true" data-editor-html-field-role="tenant">[Pet name]</span></p>
 ```
 
-解析这段 HTML 会读回每个有效属性，丢弃格式错误的条件并保留该字段，并把导入的 `multiple` 字段上的 `data-field-min="1"` 映射为 `required: true`。span 需要 `data-field-kind`、`data-field-label` 和 `data-field-role` 才会被读成字段。粘贴的 HTML 模板会获得新 id，其中的条件指向副本。
-
-序列化示例的 HTML 标签页使用 `lossPolicy: 'allow'` 序列化，因为日期元素没有 HTML 编码器，并为丢弃的日期列出一行 `html-unsupported-content`。
+解析这段 HTML 会读回每个有效属性，丢弃格式错误的条件并保留该字段，并把导入的 `multiple` 字段上的 `data-editor-html-field-min="1"` 映射为 `required: true`。span 需要 `data-editor-html-field-kind`、`data-editor-html-field-label` 和 `data-editor-html-field-role` 才会被读成字段。粘贴的 HTML 模板会获得新 id，其中的条件指向副本。
 
 ## Markdown
 
@@ -677,12 +676,14 @@ const dropped = result.diagnostics.filter(
 | `editor.plugin(BaseFieldPlugin).read.conditionTargets(fieldId)` | `BaseFieldPlugin` 读取 | 按文档顺序返回 `fieldId` 的条件测试可指向而不形成循环的字段，以及该条件已指向的目标。 |
 | `editor.plugin(BaseFieldPlugin).read.submission(role)` | `BaseFieldPlugin` 读取 | 一个角色的字段的值，以 `fieldId` 为键，用于传给 `applyFieldValues`。 |
 | `fillRole` | `BaseFieldPlugin` 状态 | 该编辑器填写时使用的角色，编辑模板时为 `null`。通过 `initialState` 或 `editor.plugin(FieldPlugin).store.set` 设置。 |
-| `useFieldRead(fieldId)` | `platejs/field/react` | 读取一个字段、它的问题以及它是否适用，任一变化时重新渲染。 |
+| `useFieldRead(fieldId)` | `platejs/field/react` | 读取一个字段、它的问题、它是否适用，以及当前编辑器的访问状态（`locked`、`waitsForReview`），任一变化时重新渲染。 |
 | `applyFieldValues(template, submissions, options?)` | `platejs/field` | 按模板检查每个角色的答案，返回填写后的文档和 `pending`，或者返回拒绝。 |
 | `fieldSubmission(template, role, values, options?)` | `platejs/field` | 从以字段名称为键的记录构建一个角色的提交，以 `fieldId` 为键。 |
 | `startFieldValues(template, submissions, start, options?)` | `platejs/field` | 检查这些提交，返回一个角色开始填写时的文档和 `pending`，或者返回拒绝。 |
+| `readFields(document, options?)` | `platejs/field` | 无需创建编辑器即可读取保存的模板或文档中的每个合法字段，每个返回为一个 `FieldRead`。 |
 | `readFieldAnswers(document, options?)` | `platejs/field` | 按角色和名称读取保存的文档中的答案，每个答案是一个 `FieldAnswer`。 |
 | `fitsField(field, value)` | `platejs/field` | 判断一个值是否符合字段的类型、选项和 `max`。 |
 | `fillsField(field, value)` | `platejs/field` | 判断一个值是否是字段的已填答案。 |
 | `FIELD_TESTS` | `platejs/field` | 每种类型的条件可以使用的测试。 |
+| `FieldAccess` | `platejs/field/react` | 由 `useFieldRead` 与 `FieldRead` 一起返回的实时编辑器访问状态（`locked`、`waitsForReview`）。 |
 | `FieldElement`、`FieldSettings`、`FieldPatch`、`FieldRead`、`FieldCondition`、`FieldConditionTest`、`FieldProblem`、`FieldKind`、`FieldTest`、`FieldValue`、`FieldOption`、`FieldSubmission`、`FieldRefusal`、`FieldApplyResult`、`FieldAnswer` | `platejs/field` | 字段类型。 |

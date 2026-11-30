@@ -21,10 +21,14 @@ import {
   type ElementPropertyWrite,
   getActiveEditorUpdateId,
   getActiveEditorUpdateTags,
+  getCompiledEditorSchema,
+  getEditorAuthoredDocumentCapability,
   getInternalEditorRuntimeOwner,
   getMutationVersion,
   getSnapshotVersion,
+  hasAuthoredRuntime,
   isAuthoredFormatOnlyPropertyWrite,
+  isDocumentView,
   notifyEditorAdmissionChange,
   readEditorCommitChangesHistoryTopStep,
   readElementPropertyWrites,
@@ -34,20 +38,26 @@ import {
   registerEditorTransactionGuard,
 } from '../../../facade';
 import { failInvariant } from '../../../internal/failInvariant';
-import { lockWriteExemption } from '../../lock';
+import { BaseLockPlugin, lockWriteExemption } from '../../lock';
 import {
   carryFieldNames,
+  dropFieldNames,
+  holdsFieldNames,
+  recordFieldAccess,
+  sharedFieldLinks,
+  sharedFieldNames,
+  wantsFieldAccess,
+} from './fieldCache.internal';
+import {
   conditionGraph,
   conditionProblem,
   conditionRefs,
   conditionTargets,
   conditionTestKey,
   conditionTests,
-  dropFieldNames,
   FIELD_KINDS,
   fieldProblems,
   fitsField,
-  holdsFieldNames,
   indexFieldNames,
   isFieldCondition,
   isFieldKind,
@@ -57,8 +67,6 @@ import {
   isMaxCount,
   isMinCount,
   nameProblems,
-  sharedFieldLinks,
-  sharedFieldNames,
   unfitSettings,
 } from './fieldRules.internal';
 
@@ -128,6 +136,15 @@ export type FieldProblem =
   | 'name-conflict'
   | 'unsupported-test';
 
+const optionText = (
+  options: readonly FieldOption[] | undefined,
+  entry: unknown
+) => {
+  const label = options?.find((option) => option.value === entry)?.label;
+
+  return label?.trim() ? label : undefined;
+};
+
 const fieldText = ({
   node: { label, options, value },
 }: Readonly<{
@@ -138,14 +155,8 @@ const fieldText = ({
   }>;
 }>) => {
   const answer = Array.isArray(value)
-    ? value
-        .map(
-          (entry) =>
-            options?.find((option) => option.value === entry)?.label ?? entry
-        )
-        .join(', ')
-    : (options?.find((option) => option.value === value)?.label ??
-      String(value ?? ''));
+    ? value.map((entry) => optionText(options, entry) ?? entry).join(', ')
+    : (optionText(options, value) ?? String(value ?? ''));
 
   return answer || `[${label ?? ''}]`;
 };
@@ -558,12 +569,15 @@ export const BaseFieldPlugin = fieldSchemaPlugin.extend(
       reader: typeof editor,
       state: Pick<EditorStateView, 'children' | 'nodes' | 'root' | 'unique'>
     ) => {
-      const held = (fieldId: string) => {
+      const heldWithKey = (fieldId: string) => {
         const holder = state.unique.holder('fieldId', fieldId);
         const node = holder && state.nodes.get(holder.key)?.[0];
 
-        return node && isField(node) ? node : undefined;
+        return holder && node && isField(node)
+          ? ([node, holder.key] as const)
+          : undefined;
       };
+      const held = (fieldId: string) => heldWithKey(fieldId)?.[0];
       const roots = () =>
         getActiveEditorUpdateId(reader)
           ? readRootEntries(reader)
@@ -593,7 +607,7 @@ export const BaseFieldPlugin = fieldSchemaPlugin.extend(
         return { lookup, nodes };
       };
 
-      return { held, listed };
+      return { held, heldWithKey, listed };
     };
     const owner = getInternalEditorRuntimeOwner(editor);
     let countAtCommit: number | null = null;
@@ -821,7 +835,7 @@ export const BaseFieldPlugin = fieldSchemaPlugin.extend(
       ],
       read: ({ editor: reader, state }) => {
         readCountAtCommit();
-        const { held, listed } = documentOf(reader, state);
+        const { held, heldWithKey, listed } = documentOf(reader, state);
         const names = (nodes: () => readonly FieldElement[]) =>
           namesOfUntouchedDraft(reader, nodes) ?? indexFieldNames(nodes());
 
@@ -843,9 +857,40 @@ export const BaseFieldPlugin = fieldSchemaPlugin.extend(
            * condition it follows along the chain.
            */
           field: (fieldId: string): FieldRead | null => {
-            const node = held(fieldId);
+            const entry = heldWithKey(fieldId);
 
-            if (!node) return null;
+            if (!entry) return null;
+
+            const [node, key] = entry;
+
+            if (wantsFieldAccess()) {
+              const fixed = isDocumentView(reader);
+              const locked =
+                !fixed &&
+                reader.plugin(BaseLockPlugin).installed &&
+                reader.plugin(BaseLockPlugin).read.isLocked(key);
+              let waitsForReview = false;
+
+              if (!fixed && hasAuthoredRuntime(reader)) {
+                const authored = getEditorAuthoredDocumentCapability(reader);
+
+                if (authored) {
+                  waitsForReview = authored
+                    .reviewOf(
+                      state.value(),
+                      node,
+                      getCompiledEditorSchema(reader)
+                    )
+                    .marks.some(
+                      (mark) =>
+                        mark.kind === 'delete' ||
+                        (mark.kind === 'format' && mark.key === 'value')
+                    );
+                }
+              }
+
+              recordFieldAccess({ locked, waitsForReview });
+            }
 
             const link = sharedFieldLinks(reader).link(node, held);
 
@@ -1073,6 +1118,59 @@ export const BaseFieldPlugin = fieldSchemaPlugin.extend(
               field.name === undefined || !valuesOnly
                 ? undefined
                 : namesOfUntouchedDraft(writer, () => document.listed().nodes);
+
+            if ('value' in patch && hasAuthoredRuntime(writer)) {
+              const authored = getEditorAuthoredDocumentCapability(writer);
+
+              if (authored) {
+                const compiled = getCompiledEditorSchema(writer);
+                const snapshot = tx.value();
+                const hasPendingDelete = (targetNode: FieldElement) =>
+                  authored
+                    .reviewOf(snapshot, targetNode, compiled)
+                    .marks.some((mark) => mark.kind === 'delete');
+                const rejectPendingDelete = () =>
+                  new EditorRefusalError(
+                    { reason: 'field-fill', role: role ?? null },
+                    'Cannot write a field answer while a pending deletion awaits review.'
+                  );
+
+                if (hasPendingDelete(field)) {
+                  throw rejectPendingDelete();
+                }
+                if (next.name !== undefined) {
+                  const previewIndex =
+                    kept ??
+                    indexFieldNames(
+                      document
+                        .listed()
+                        .nodes.map((entry) =>
+                          entry.fieldId === fieldId ? next : entry
+                        )
+                    );
+                  const previewHeld = (id: string) =>
+                    id === fieldId ? next : document.held(id);
+
+                  if (
+                    !nameProblems(next, previewIndex, previewHeld).includes(
+                      'name-conflict'
+                    )
+                  ) {
+                    for (const id of previewIndex.byRole
+                      .get(next.role)
+                      ?.get(next.name) ?? []) {
+                      if (id === fieldId) continue;
+
+                      const [sibling] = held(id);
+
+                      if (sibling && hasPendingDelete(sibling)) {
+                        throw rejectPendingDelete();
+                      }
+                    }
+                  }
+                }
+              }
+            }
 
             const dropped = unfit.filter((setting) =>
               next.kind !== field.kind

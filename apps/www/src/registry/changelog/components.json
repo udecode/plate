@@ -343,6 +343,31 @@
       "2025-10-17-fix-react-decouple"
     ],
     "export-demo": ["2026-11-30-export-toolbar-ergonomics"],
+    "field": [
+      "2026-11-30-field-chip-ergonomics-and-access",
+      "2026-11-28-ai-safe-locked-clauses",
+      "2026-11-27-field-condition-lists-read",
+      "2026-11-27-field-condition-lists-ui",
+      "2026-11-27-field-condition-targets",
+      "2026-11-27-field-multiple-choice-ui",
+      "2026-11-27-field-remove-default",
+      "2026-11-27-fix-base-and-phosphor-installs",
+      "2026-11-27-selector-depends-on",
+      "2026-11-26-suggestion-colors",
+      "2026-11-25-field-name-conflicts",
+      "2026-11-25-field-name-input",
+      "2026-11-24-field-static-answers",
+      "2026-11-23-field-condition-loop",
+      "2026-11-23-field-fill-view",
+      "2026-11-21-add-field"
+    ],
+    "field-static": [
+      "2026-11-30-field-chip-ergonomics-and-access",
+      "2026-11-27-field-remove-default",
+      "2026-11-27-fix-base-and-phosphor-installs",
+      "2026-11-24-field-static-answers",
+      "2026-11-21-add-field"
+    ],
     "docx-source": [
       "2026-11-30-fix-export-toolbar-button",
       "2026-11-07-docx-fewer-install-dependencies"
@@ -1367,23 +1392,6 @@
       "2026-09-18-ui-commands-and-installation",
       "2026-08-17-flat-editor-registry"
     ],
-    "field": [
-      "2026-11-28-ai-safe-locked-clauses",
-      "2026-11-27-field-condition-lists-read",
-      "2026-11-27-field-condition-lists-ui",
-      "2026-11-27-field-condition-targets",
-      "2026-11-27-field-multiple-choice-ui",
-      "2026-11-27-field-remove-default",
-      "2026-11-27-fix-base-and-phosphor-installs",
-      "2026-11-27-selector-depends-on",
-      "2026-11-26-suggestion-colors",
-      "2026-11-25-field-name-conflicts",
-      "2026-11-25-field-name-input",
-      "2026-11-24-field-static-answers",
-      "2026-11-23-field-condition-loop",
-      "2026-11-23-field-fill-view",
-      "2026-11-21-add-field"
-    ],
     "lock-demo": [
       "2026-11-28-ai-safe-locked-clauses",
       "2026-11-27-add-lock-kit"
@@ -1700,12 +1708,6 @@
     "field-toolbar-button": [
       "2026-11-27-field-multiple-choice-ui",
       "2026-11-23-field-fill-view",
-      "2026-11-21-add-field"
-    ],
-    "field-static": [
-      "2026-11-27-field-remove-default",
-      "2026-11-27-fix-base-and-phosphor-installs",
-      "2026-11-24-field-static-answers",
       "2026-11-21-add-field"
     ],
     "files-api": [

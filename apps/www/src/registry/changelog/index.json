@@ -140,6 +140,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-11-30-field-chip-ergonomics-and-access",
+      "href": "/registry/changelog/2026-11-30-field-chip-ergonomics-and-access.json",
+      "status": "draft",
+      "kind": "behavior",
+      "summary": "Decouple field chip lock and review reads, keep focus across mode switches, and improve fill-mode visual hierarchy",
+      "change": {
+        "type": "source",
+        "date": "2026-11-30",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["field", "field-static"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-11-30-fix-export-toolbar-button",
       "href": "/registry/changelog/2026-11-30-fix-export-toolbar-button.json",
       "status": "draft",

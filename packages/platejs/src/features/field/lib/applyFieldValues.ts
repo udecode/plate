@@ -3,11 +3,13 @@ import type {
   FieldElement,
   FieldKind,
   FieldProblem,
+  FieldRead,
   FieldSubmission,
   FieldValue,
 } from './BaseFieldPlugin';
 import {
   conditionGraph,
+  fieldLinks,
   fieldProblems,
   fieldVerdicts,
   fillsField,
@@ -116,7 +118,7 @@ type Place = Readonly<{
   root?: string;
 }>;
 
-const isChildren = (template: EditorDocumentValue | Value): template is Value =>
+const isChildren = (template: unknown): template is Value =>
   Array.isArray(template);
 
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
@@ -124,6 +126,150 @@ const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
 
 const isText = (value: unknown): boolean =>
   isRecord(value) && typeof value.text === 'string' && !('children' in value);
+
+const isReservedRootName = (root: string): boolean =>
+  root === '' ||
+  root === 'main' ||
+  root === '__proto__' ||
+  root === 'constructor' ||
+  root === 'prototype';
+
+const malformedNodePaths = (
+  nodes: readonly unknown[],
+  type: string,
+  root: string | undefined,
+  path: Path = []
+): FieldRefusal[] => {
+  const refusals: FieldRefusal[] = [];
+
+  for (const [index, node] of nodes.entries()) {
+    const at = [...path, index];
+
+    if (!isRecord(node)) {
+      refusals.push({
+        code: 'invalid-template',
+        path: at,
+        problem: 'malformed',
+        ...(root === undefined ? {} : { root }),
+      });
+      continue;
+    }
+
+    if (node.type === type) continue;
+
+    if (
+      'children' in node &&
+      node.children !== undefined &&
+      !Array.isArray(node.children)
+    ) {
+      refusals.push({
+        code: 'invalid-template',
+        path: at,
+        problem: 'malformed',
+        ...(root === undefined ? {} : { root }),
+      });
+      continue;
+    }
+
+    if (Array.isArray(node.children)) {
+      refusals.push(...malformedNodePaths(node.children, type, root, at));
+    }
+  }
+
+  return refusals;
+};
+
+const parseDocumentInput = (
+  input: unknown,
+  type: string
+):
+  | Readonly<{
+      document: EditorDocumentValue;
+      ok: true;
+      roots: ReadonlyArray<readonly [string, Value]>;
+    }>
+  | Readonly<{
+      ok: false;
+      refusals: readonly [FieldRefusal, ...FieldRefusal[]];
+    }> => {
+  if (isChildren(input)) {
+    const refusals = malformedNodePaths(input, type, undefined);
+
+    if (refusals.length > 0) {
+      return { ok: false, refusals: [refusals[0], ...refusals.slice(1)] };
+    }
+
+    return { document: { children: input }, ok: true, roots: [] };
+  }
+
+  if (!isRecord(input) || !Array.isArray(input.children)) {
+    return {
+      ok: false,
+      refusals: [{ code: 'invalid-template', path: [], problem: 'malformed' }],
+    };
+  }
+
+  if (input.roots !== undefined && !isRecord(input.roots)) {
+    return {
+      ok: false,
+      refusals: [{ code: 'invalid-template', path: [], problem: 'malformed' }],
+    };
+  }
+
+  const refusals = malformedNodePaths(input.children, type, undefined);
+  const roots: Array<readonly [string, Value]> = [];
+
+  if (input.roots !== undefined) {
+    for (const [root, nodes] of Object.entries(input.roots)) {
+      if (isReservedRootName(root) || !Array.isArray(nodes)) {
+        refusals.push({
+          code: 'invalid-template',
+          path: [],
+          problem: 'malformed',
+          root,
+        });
+        continue;
+      }
+
+      refusals.push(...malformedNodePaths(nodes, type, root));
+      roots.push([root, nodes as Value]);
+    }
+  }
+
+  if (refusals.length > 0) {
+    return { ok: false, refusals: [refusals[0], ...refusals.slice(1)] };
+  }
+
+  return {
+    document: input as EditorDocumentValue,
+    ok: true,
+    roots,
+  };
+};
+
+const extractDocumentShape = (
+  input: unknown
+): Readonly<{
+  document: EditorDocumentValue;
+  roots: ReadonlyArray<readonly [string, Value]>;
+}> | null => {
+  if (isChildren(input)) {
+    return { document: { children: input }, roots: [] };
+  }
+  if (!isRecord(input) || !Array.isArray(input.children)) return null;
+
+  const roots: Array<readonly [string, Value]> = [];
+
+  if (isRecord(input.roots)) {
+    for (const [root, nodes] of Object.entries(input.roots)) {
+      if (!isReservedRootName(root) && Array.isArray(nodes)) {
+        roots.push([root, nodes as Value]);
+      }
+    }
+  }
+
+  return { document: input as EditorDocumentValue, roots };
+};
 
 const placesIn = (
   nodes: readonly unknown[],
@@ -211,10 +357,19 @@ const readDocumentFields = (
   input: EditorDocumentValue | Value,
   type: string
 ) => {
-  const document: EditorDocumentValue = isChildren(input)
-    ? { children: input }
-    : input;
-  const roots = Object.entries(document.roots ?? {});
+  const extracted = extractDocumentShape(input);
+
+  if (!extracted) {
+    return {
+      document: { children: [] as Value } as EditorDocumentValue,
+      first: new Map<string, Place>(),
+      held: new Map<string, FieldElement>(),
+      places: [] as Place[],
+      roots: [] as ReadonlyArray<readonly [string, Value]>,
+    };
+  }
+
+  const { document, roots } = extracted;
   const places = [
     ...placesIn(document.children, type, undefined),
     ...roots.flatMap(([root, nodes]) => placesIn(nodes, type, root)),
@@ -340,6 +495,10 @@ const replaySubmissions = (
   submissions: readonly FieldSubmission[],
   type: string
 ) => {
+  const parsed = parseDocumentInput(template, type);
+
+  if (!parsed.ok) return refused(parsed.refusals);
+
   const { document, first, held, places, roots } = readDocumentFields(
     template,
     type
@@ -388,6 +547,9 @@ const replaySubmissions = (
   );
 
   if (templateRefusal) return refused([templateRefusal, ...templateRefusals]);
+  if (!Array.isArray(submissions)) {
+    return refused([{ code: 'invalid-submission', index: 0 }]);
+  }
 
   const roles = [...new Set(fields.map(({ role }) => role))];
   const settled = new Set<string>();
@@ -707,8 +869,11 @@ export function fieldSubmission(
   values: Readonly<Record<string, FieldValue | null | undefined>>,
   options?: Readonly<{ type?: string }>
 ): FieldSubmission {
-  const { held } = readDocumentFields(template, options?.type ?? 'field');
   const mapped: Record<string, FieldValue> = Object.create(null);
+
+  if (!isRecord(values)) return { role, values: mapped };
+
+  const { held } = readDocumentFields(template, options?.type ?? 'field');
 
   for (const field of held.values()) {
     if (
@@ -727,6 +892,55 @@ export function fieldSubmission(
   }
 
   return { role, values: mapped };
+}
+
+/**
+ * Read every well-formed field from a saved template or document without
+ * creating an editor, returning each field with its `problems` and whether it
+ * `applies` under the answers stored in `document`. Walks `children` first and
+ * then each named root in raw document order. Malformed field nodes and
+ * malformed document inputs are skipped, and when a `fieldId` repeats, the
+ * first physical occurrence claims holder lookup while later well-formed copies
+ * are still listed with their own condition evaluation. `options.type` names
+ * the field element's type when the app renamed it with `schema.override`.
+ */
+export function readFields(
+  document: EditorDocumentValue | Value,
+  options?: Readonly<{ type?: string }>
+): readonly FieldRead[] {
+  const { held, places } = readDocumentFields(
+    document,
+    options?.type ?? 'field'
+  );
+  const nodes: FieldElement[] = [];
+
+  for (const { node } of places) {
+    if (isWellFormed(node)) nodes.push(node);
+  }
+  if (nodes.length === 0) return [];
+
+  const lookup = (fieldId: string) => held.get(fieldId);
+  const links = fieldLinks();
+  const index = nodes.some(({ name }) => name !== undefined)
+    ? indexFieldNames(nodes)
+    : undefined;
+
+  return nodes.map((node) => {
+    const link =
+      lookup(node.fieldId) === node
+        ? links.link(node, lookup)
+        : links.linkCopy(node, lookup);
+
+    return {
+      applies: link.applies,
+      fieldId: node.fieldId,
+      node,
+      problems: [
+        ...fieldProblems(node, link),
+        ...(index ? nameProblems(node, index, lookup) : []),
+      ],
+    };
+  });
 }
 
 /**

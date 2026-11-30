@@ -284,6 +284,7 @@ export {
   withMintingFitDocument,
   getCompiledPropertyCandidates,
   getEditorAuthoredDocumentCapability,
+  hasAuthoredRuntime,
   getDocumentValueNode,
   getEditorCommitNode,
   getEditorCommitSnapshot,

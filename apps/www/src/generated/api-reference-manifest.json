@@ -13792,6 +13792,17 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/field:readFields": {
+          "aliases": [],
+          "documentation": "Read every well-formed field from a saved template or document without\ncreating an editor, returning each field with its `problems` and whether it\n`applies` under the answers stored in `document`. Walks `children` first and\nthen each named root in raw document order. Malformed field nodes and\nmalformed document inputs are skipped, and when a `fieldId` repeats, the\nfirst physical occurrence claims holder lookup while later well-formed copies\nare still listed with their own condition evaluation. `options.type` names\nthe field element's type when the app renamed it with `schema.override`.",
+          "entrypoint": "platejs/field",
+          "kind": "function",
+          "name": "readFields",
+          "runtime": true,
+          "signature": "declare function readFields(document: EditorDocumentValue | Value, options?: Readonly<{\n  type?: string;\n}>): readonly FieldRead[];",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/field:startFieldValues": {
           "aliases": [],
           "documentation": "Check `submissions` against a frozen template as `applyFieldValues` does,\nthen fill each field of `start.role` that applies with the value `start`\ngives it, mirrored to every other field of that role and name. Conditions\nread the submitted answers and `start`'s values as if `start.role` had\nsubmitted. A value on a field that skips or waits on another role is dropped\nwithout a refusal, and a field `start` gives no value gets none. `pending`\ncomes from `submissions` alone, so `start` never takes its role off it.\n`type` names the field element's type when the app renamed it with\n`schema.override`.\n\nRefuses first what `applyFieldValues` refuses. Then refuses `start` alone\nwhen it is malformed, with `index` equal to `submissions.length`, or when its\nrole already submitted or owns no field. Otherwise refuses together each\nentry for a missing field, another role's field or a value that does not fit\nit, and each name of `start.role` that `start` gives two different values.",
@@ -13804,6 +13815,17 @@
           "typeParameters": [
             "D extends EditorDocumentValue | Value"
           ]
+        },
+        "platejs/field/react:FieldAccess": {
+          "aliases": [],
+          "documentation": "Live editor access flags for one field chip.",
+          "entrypoint": "platejs/field/react",
+          "kind": "type",
+          "name": "FieldAccess",
+          "runtime": false,
+          "signature": "type FieldAccess = Readonly<{\n  /** True when the field sits inside a locked block or root. */\n  locked: boolean;\n  /**\n   * True when an authored pending review mark blocks filling this field's\n   * value (a pending format suggestion on `value`, or a pending deletion of\n   * the field or an ancestor block).\n   */\n  waitsForReview: boolean;\n}>;",
+          "source": null,
+          "typeParameters": []
         },
         "platejs/field/react:FieldPlugin": {
           "aliases": [],
@@ -13818,12 +13840,12 @@
         },
         "platejs/field/react:useFieldRead": {
           "aliases": [],
-          "documentation": "Read the field with this id, its problems and whether it applies. A commit\nthat changes an element rereads it, and the caller renders again only when\nthe field, its problems or whether it applies changed, such as when the\nfield its condition names is deleted or answered.",
+          "documentation": "Read the field with this id, its problems, whether it applies, and its live\neditor access state (`locked`, `waitsForReview`). Subscribes only to the\ncommit kinds the field needs and renders again only when the field, its\nproblems, whether it applies, or its access state changed.",
           "entrypoint": "platejs/field/react",
           "kind": "const",
           "name": "useFieldRead",
           "runtime": true,
-          "signature": "useFieldRead: (fieldId: string) => Readonly<{\n  applies: boolean | null;\n  fieldId: string;\n  node: FieldElement;\n  problems: readonly FieldProblem[];\n}> | null",
+          "signature": "useFieldRead: (fieldId: string) => (FieldRead & FieldAccess) | null",
           "source": null,
           "typeParameters": []
         },
