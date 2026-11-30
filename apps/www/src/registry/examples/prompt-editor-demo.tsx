@@ -21,8 +21,12 @@ import {
 import { PromptEditor } from '@/registry/components/editor/prompt-editor';
 
 const mentionItems = [
-  { label: 'Spec', ref: 'docs/spec.md' },
-  { label: 'Changelog', ref: 'docs/changelog.md' },
+  { description: 'docs/spec.md', label: 'Spec', ref: 'docs/spec.md' },
+  {
+    description: 'docs/changelog.md',
+    label: 'Changelog',
+    ref: 'docs/changelog.md',
+  },
 ];
 
 const reply: UIMessageChunk[] = [
@@ -39,6 +43,19 @@ const reply: UIMessageChunk[] = [
 ];
 
 type ModelParts = Exclude<UserContent, string>;
+
+const formatFilePartData = (
+  data: Extract<ModelParts[number], { type: 'file' }>['data']
+) => {
+  if (typeof data === 'string') return data;
+  if (data instanceof URL) return data.href;
+  if (typeof data === 'object' && data !== null && 'url' in data) {
+    if (typeof data.url === 'string') return data.url;
+    if (data.url instanceof URL) return data.url.href;
+  }
+
+  return null;
+};
 
 const createLocalTransport = (
   onModelParts: (id: string, parts: ModelParts) => void
@@ -126,7 +143,7 @@ export default function PromptEditorDemo() {
                     <FileTextIcon className="size-4 shrink-0" />
                     <span className="shrink-0">{part.filename}</span>
                     <span className="truncate" data-slot="model-part-data">
-                      {typeof part.data === 'string' ? part.data : null}
+                      {formatFilePartData(part.data)}
                     </span>
                   </div>
                 );
@@ -199,6 +216,7 @@ export default function PromptEditorDemo() {
           )}
           <PromptEditor
             ref={editorRef}
+            aria-label="Message"
             value={text}
             onChange={setText}
             items={mentionItems}

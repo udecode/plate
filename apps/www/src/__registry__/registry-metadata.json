@@ -1,5 +1,5 @@
 {
-  "generation": "2305136db5e69c68d578386d16691225f7b04aafbcba9a473466323296caee0e",
+  "generation": "919c68ef2ed84a5b7f7b6452904e5e19920b0c4ecd976b8f26e3c4b574debda4",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -774,6 +774,11 @@
               "path": "components/editor/prompt-editor.tsx",
               "type": "registry:component",
               "target": "@components/editor/prompt-editor.tsx"
+            },
+            {
+              "path": "components/editor/prompt-message.ts",
+              "type": "registry:component",
+              "target": "@components/editor/prompt-message.ts"
             }
           ],
           "meta": {
@@ -9215,6 +9220,11 @@
               "path": "components/editor/prompt-editor.tsx",
               "type": "registry:component",
               "target": "@components/editor/prompt-editor.tsx"
+            },
+            {
+              "path": "components/editor/prompt-message.ts",
+              "type": "registry:component",
+              "target": "@components/editor/prompt-message.ts"
             }
           ],
           "meta": {

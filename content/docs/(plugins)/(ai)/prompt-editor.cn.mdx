@@ -15,7 +15,7 @@ docs:
 
 <ComponentInstallation name="prompt-editor" inline />
 
-这个条目会添加 `prompt-editor.tsx`，以及它导入的 `mention` 和 `inline-combobox` 条目。
+这个条目会添加 `prompt-editor.tsx`、服务端安全的 `prompt-message.ts` 编解码器，以及它导入的 `mention` 和 `inline-combobox` 条目。
 
 ## 使用
 
@@ -34,8 +34,12 @@ import {
 } from '@/components/ui/input-group';
 
 const items = [
-  { label: 'Spec', ref: 'docs/spec.md' },
-  { label: 'Changelog', ref: 'docs/changelog.md' },
+  { description: 'docs/spec.md', label: 'Spec', ref: 'docs/spec.md' },
+  {
+    description: 'docs/changelog.md',
+    label: 'Changelog',
+    ref: 'docs/changelog.md',
+  },
 ];
 
 export function ChatForm({ onSend }: { onSend: (message: string) => void }) {
@@ -51,6 +55,7 @@ export function ChatForm({ onSend }: { onSend: (message: string) => void }) {
     >
       <InputGroup>
         <PromptEditor
+          aria-label="Message"
           items={items}
           placeholder="Ask anything..."
           value={message}
@@ -102,7 +107,12 @@ import { PromptEditor } from '@/components/editor/prompt-editor';
 
 <PromptInput onSubmit={({ text }) => sendMessage({ text })}>
   <PromptInputBody>
-    <PromptEditor items={items} name="message" placeholder="Ask anything..." />
+    <PromptEditor
+      aria-label="Message"
+      items={items}
+      name="message"
+      placeholder="Ask anything..."
+    />
   </PromptInputBody>
   <PromptInputFooter>
     <PromptInputTools />
@@ -131,6 +141,7 @@ function MessageField() {
 
   return (
     <PromptEditor
+      aria-label="Message"
       items={items}
       value={textInput.value}
       onChange={textInput.setInput}
@@ -149,7 +160,21 @@ function MessageField() {
 
 ## 消息
 
-消息中每个段落是一行，各行用 `\n` 连接。一个标签写成 `<mention ref="docs/spec.md">Spec</mention>`，其中 `ref` 和标签文字里的 `&`、`<`、`>` 会被转义，`ref` 里的 `"` 也会被转义。其余文本就是用户输入的内容。应用的服务器读取每个 `ref`，把标签指向的内容交给模型。
+消息中每个段落是一行，各行用 `\n` 连接。一个标签写成 `<mention ref="docs/spec.md">Spec</mention>`，其中 `ref` 和标签文字里的 `&`、`<`、`>` 会被转义，`ref` 里的 `"` 也会被转义，换行会合并为空格。标记外的普通文本保持原样。
+
+在聊天记录、Server Components 或路由处理程序中，使用 `@/components/editor/prompt-message` 导出的 `parsePromptMessage` 拆分消息文本与已反转义的标签：
+
+```ts
+import { parsePromptMessage } from '@/components/editor/prompt-message';
+
+const parts = parsePromptMessage(
+  'Read <mention ref="docs/spec.md">Spec</mention>'
+);
+// [
+//   { type: 'text', text: 'Read ' },
+//   { type: 'mention', ref: 'docs/spec.md', label: 'Spec' },
+// ]
+```
 
 `value` 按同样的格式写回：每个标记变成一个标签，每个 `\n` 开始一个新段落。
 
@@ -160,10 +185,12 @@ function MessageField() {
 - 输入法正在组合输入时，Enter 不会发送。
 - @ 菜单显示匹配项时，Enter 和 Tab 选中它。菜单没有找到任何结果时，Enter 发送输入的文本。
 - 没有 `items` 时，输入的 @ 保持为文本。
-- 粘贴或拖放的文件会交给 `onFiles`，不会进入文本。禁用的输入框不会传出任何文件。
+- 输入框最高增长到 `max-h-48`，超出后内部滚动。可通过 `className` 覆盖。
+- 传入 `onFiles` 时，粘贴或拖放的文件会交给 `onFiles`，不会进入文本，拖放悬停时会设置 `data-drag-over="true"`。未传 `onFiles` 时，拖放文件同样不会进入文本或触发浏览器跳转，但会继续冒泡给外层拖放监听器。禁用的输入框不会传出任何文件。
 - 粘贴只保留纯文本行和标签。当 `items` 包含粘贴标签的 `ref` 和标签文字时，它保持为标签，否则变成它的标签文字。
 - 没有监听器取消的表单重置会清空输入框。
 - 当 `value` 与输入框上一次报告的消息不同时，它会替换文本，并把光标放到末尾。应用拒绝的更改，例如超过长度限制的更改，会恢复为应用的 `value`，和受控文本框一样。
+- `onKeyDown` 在 @ 菜单和 Enter 发送快捷键之后运行（`Enter`、`Ctrl+Enter`、`Meta+Enter` 和 `Alt+Enter` 不会到达这里）。调用 `event.preventDefault()` 可拦截 `ArrowUp` 或 `Backspace` 等按键，并注意忽略 `event.nativeEvent.isComposing || event.keyCode === 229`。
 
 在复制的 `prompt-editor.tsx` 中编辑 `PromptEditorPlugin` 可以修改这些规则。
 
@@ -178,8 +205,8 @@ function MessageField() {
 
 <API name="PromptEditor">
 <APIProps>
-  <APIItem name="items" type="readonly { label: string; ref: string }[]" optional>
-    @ 菜单提供的条目。菜单会匹配标签文字中任意一个词的开头，或 `ref` 的开头。
+  <APIItem name="items" type="readonly PromptEditorItem[]" optional>
+    @ 菜单提供的条目（`{ label, ref, description? }`）。提供 `description` 时显示在 `label` 下方，菜单会匹配 `label`、`ref` 或 `description` 中任意词的开头。
   </APIItem>
   <APIItem name="name" type="string" optional>
     消息在表单 `FormData` 中使用的键。
@@ -193,11 +220,36 @@ function MessageField() {
   <APIItem name="onFiles" type="(files: File[]) => void" optional>
     用粘贴或拖放的文件调用。
   </APIItem>
+  <APIItem name="onKeyDown" type="React.KeyboardEventHandler<HTMLDivElement>" optional>
+    在 @ 菜单和 Enter 发送快捷键之后运行。调用 `event.preventDefault()` 可声明处理该按键。
+  </APIItem>
   <APIItem name="placeholder" type="string" optional>
     输入框为空时显示的文字。
   </APIItem>
   <APIItem name="disabled" type="boolean" optional>
     关闭编辑和文件处理。
+  </APIItem>
+  <APIItem name="autoFocus" type="boolean" optional>
+    未禁用时在挂载后自动聚焦输入框。
+  </APIItem>
+  <APIItem name="enterKeyHint" type="React.HTMLAttributes<HTMLDivElement>['enterKeyHint']" optional>
+    虚拟键盘确认键提示。
+    - **默认值：** `'send'`
+  </APIItem>
+  <APIItem name="id" type="string" optional>
+    透传到可编辑文本框的 `id` 属性。
+  </APIItem>
+  <APIItem name="aria-label" type="string" optional>
+    透传到可编辑文本框的无障碍名称。
+  </APIItem>
+  <APIItem name="aria-labelledby" type="string" optional>
+    引用可编辑文本框无障碍名称的元素 ID。
+  </APIItem>
+  <APIItem name="aria-describedby" type="string" optional>
+    引用可编辑文本框无障碍说明的元素 ID。
+  </APIItem>
+  <APIItem name="aria-invalid" type="React.AriaAttributes['aria-invalid']" optional>
+    透传到可编辑文本框的校验状态。
   </APIItem>
   <APIItem name="className" type="string" optional>
     可编辑区域的类名。
@@ -206,4 +258,17 @@ function MessageField() {
     为应用提供 `focus()`。
   </APIItem>
 </APIProps>
+</API>
+
+### parsePromptMessage
+
+<API name="parsePromptMessage">
+<APIParameters>
+  <APIItem name="message" type="string">
+    包含纯文本与 `<mention ref="…">label</mention>` 标记的序列化提示消息。
+  </APIItem>
+</APIParameters>
+<APIReturns type="PromptMessagePart[]">
+  按顺序返回原始文本片段（`{ type: 'text', text }`）与已反转义的标签片段（`{ type: 'mention', ref, label }`）。在 Server Components 和路由处理程序中请从 `@/components/editor/prompt-message` 导入。
+</APIReturns>
 </API>

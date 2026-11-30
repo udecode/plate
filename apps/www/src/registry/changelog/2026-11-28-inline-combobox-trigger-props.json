@@ -43,7 +43,10 @@
     },
     {
       "name": "prompt-editor",
-      "files": ["apps/www/src/registry/components/editor/prompt-editor.tsx"],
+      "files": [
+        "apps/www/src/registry/components/editor/prompt-editor.tsx",
+        "apps/www/src/registry/components/editor/prompt-message.ts"
+      ],
       "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
       "diagnostics": []
     },

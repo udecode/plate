@@ -215,6 +215,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-11-30-prompt-editor-codec-and-ergonomics",
+      "href": "/registry/changelog/2026-11-30-prompt-editor-codec-and-ergonomics.json",
+      "status": "draft",
+      "kind": "behavior",
+      "summary": "Add server-safe prompt message parser, bounded scroll, option descriptions, accessibility props, and drop ownership to PromptEditor",
+      "change": {
+        "type": "source",
+        "date": "2026-11-30",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["prompt-editor", "agent-chat", "prompt-editor-demo"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-11-30-slash-divider-code-veto-shortcuts",
       "href": "/registry/changelog/2026-11-30-slash-divider-code-veto-shortcuts.json",
       "status": "draft",

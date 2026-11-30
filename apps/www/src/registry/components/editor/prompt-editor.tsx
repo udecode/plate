@@ -32,23 +32,20 @@ import {
   useInlineComboboxQuery,
 } from './inline-combobox';
 import { MentionElement } from './mention';
+import {
+  formatPromptMention,
+  parsePromptMessage,
+  type PromptEditorItem,
+} from './prompt-message';
 
-type PromptEditorItem = { label: string; ref: string };
+export {
+  type PromptEditorItem,
+  type PromptMessagePart,
+  parsePromptMessage,
+} from './prompt-message';
 
+const EMPTY_ITEMS: readonly PromptEditorItem[] = [];
 const RECEIVE = 'prompt-editor-receive';
-
-const MENTION_TAG =
-  /<mention ref="([^"<>]*[^"<>\s][^"<>]*)">([^<>]*)<\/mention>/g;
-
-const escapeText = (text: string) =>
-  text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
-
-const unescapeText = (text: string) =>
-  text
-    .replaceAll('&lt;', '<')
-    .replaceAll('&gt;', '>')
-    .replaceAll('&quot;', '"')
-    .replaceAll('&amp;', '&');
 
 const isMention = (
   node: Descendant,
@@ -63,7 +60,7 @@ const toMessage = (children: readonly Descendant[], mentionType: string) =>
         ? block.children
             .map((node) =>
               isMention(node, mentionType)
-                ? `<mention ref="${escapeText(node.ref).replaceAll('"', '&quot;')}">${escapeText(node.label ?? node.ref)}</mention>`
+                ? formatPromptMention(node)
                 : NodeApi.string(node)
             )
             .join('')
@@ -74,22 +71,31 @@ const toMessage = (children: readonly Descendant[], mentionType: string) =>
 const toValue = (message: string, mentionType: string) =>
   message.split('\n').map((line) => {
     const children: Descendant[] = [];
-    let end = 0;
 
-    for (const tag of line.matchAll(MENTION_TAG)) {
-      children.push(
-        { text: line.slice(end, tag.index) },
-        {
-          children: [{ text: '' }],
-          label: unescapeText(tag[2]),
-          ref: unescapeText(tag[1]),
-          type: mentionType,
+    for (const part of parsePromptMessage(line)) {
+      if (part.type === 'text') {
+        children.push({ text: part.text });
+      } else {
+        const prev = children.at(-1);
+
+        if (!prev || ElementApi.isElement(prev)) {
+          children.push({ text: '' });
         }
-      );
-      end = tag.index + tag[0].length;
+
+        children.push({
+          children: [{ text: '' }],
+          label: part.label,
+          ref: part.ref,
+          type: mentionType,
+        });
+      }
     }
 
-    children.push({ text: line.slice(end) });
+    const last = children.at(-1);
+
+    if (!last || ElementApi.isElement(last)) {
+      children.push({ text: '' });
+    }
 
     return { children, type: 'paragraph' };
   });
@@ -109,7 +115,7 @@ const PromptEditorPlugin = definePlugin('promptEditor', {
   initialState: (): {
     items: readonly PromptEditorItem[];
     report: () => void;
-  } => ({ items: [], report: () => {} }),
+  } => ({ items: EMPTY_ITEMS, report: () => {} }),
 }).extend(({ editor, store }) => ({
   commands: ({ around }) => [
     // A chip pasted from another document keeps its id only when this field
@@ -204,7 +210,13 @@ function PromptEditorOptions() {
   const options = React.useMemo(
     () =>
       rankOptions(
-        items.map((item) => ({ ...item, keywords: [item.ref] })),
+        items.map((item) => ({
+          ...item,
+          keywords:
+            item.description && item.description !== item.ref
+              ? [item.ref, item.description]
+              : [item.ref],
+        })),
         query
       ).slice(0, 50),
     [items, query]
@@ -225,8 +237,12 @@ function PromptEditorOptions() {
             });
           }}
         >
-          {item.label}
-          <span className="text-xs text-muted-foreground">{item.ref}</span>
+          <span className="max-w-full truncate">{item.label}</span>
+          {item.description && (
+            <span className="max-w-full truncate text-xs text-muted-foreground">
+              {item.description}
+            </span>
+          )}
         </InlineComboboxItem>
       ))}
     </InlineComboboxContent>
@@ -239,8 +255,15 @@ function PromptEditorOptions() {
  * chip as `<mention ref="…">label</mention>`.
  */
 export function PromptEditor({
+  'aria-describedby': ariaDescribedBy,
+  'aria-invalid': ariaInvalid,
+  'aria-label': ariaLabel,
+  'aria-labelledby': ariaLabelledBy,
+  autoFocus,
   className,
   disabled,
+  enterKeyHint = 'send',
+  id,
   items,
   name,
   placeholder,
@@ -248,9 +271,19 @@ export function PromptEditor({
   value,
   onChange,
   onFiles,
+  onKeyDown,
 }: {
+  'aria-describedby'?: string;
+  'aria-invalid'?: React.AriaAttributes['aria-invalid'];
+  'aria-label'?: string;
+  'aria-labelledby'?: string;
+  /** Focuses the field on mount when it is not disabled. */
+  autoFocus?: boolean;
   className?: string;
   disabled?: boolean;
+  /** Virtual keyboard action hint. Defaults to `'send'`. */
+  enterKeyHint?: React.HTMLAttributes<HTMLDivElement>['enterKeyHint'];
+  id?: string;
   /** What the @ menu offers. Without items, a typed @ stays text. */
   items?: readonly PromptEditorItem[];
   /** The key the message takes in the form's `FormData`. */
@@ -263,6 +296,13 @@ export function PromptEditor({
   onChange?: (message: string) => void;
   /** Called with the files of a paste or a drop, which never enter the text. */
   onFiles?: (files: File[]) => void;
+  /**
+   * Runs after the `@` menu and Enter send shortcuts (`Enter`, `Ctrl+Enter`,
+   * `Meta+Enter`, and `Alt+Enter` never reach it). Call `event.preventDefault()`
+   * to claim a key such as `ArrowUp` or `Backspace`; guard IME events with
+   * `event.nativeEvent.isComposing || event.keyCode === 229`.
+   */
+  onKeyDown?: React.KeyboardEventHandler<HTMLDivElement>;
 }) {
   const editor = useCreateEditor(
     {
@@ -283,7 +323,9 @@ export function PromptEditor({
   );
   const prompt = editor.plugin(PromptEditorPlugin);
   const mentionType = editor.plugin(MentionPlugin).schema.type;
+  const [dragOver, setDragOver] = React.useState(false);
   const reported = React.useRef(value ?? '');
+  const autoFocusOnMount = React.useRef(Boolean(autoFocus && !disabled));
   // A parent that turns a change down keeps the same `value`, so React would
   // not render the field again to put that value back.
   const [, renderAgain] = React.useReducer((count: number) => count + 1, 0);
@@ -294,6 +336,7 @@ export function PromptEditor({
     onChange?.(message);
     if (value !== undefined) renderAgain();
   };
+  const reportRef = React.useRef(report);
 
   React.useImperativeHandle(
     ref,
@@ -302,13 +345,27 @@ export function PromptEditor({
   );
 
   React.useLayoutEffect(() => {
-    prompt.store.set({ items: items ?? [], report });
+    reportRef.current = report;
+  });
 
+  React.useLayoutEffect(() => {
+    prompt.store.set({ report: () => reportRef.current() });
+  }, [prompt]);
+
+  React.useLayoutEffect(() => {
+    prompt.store.set({ items: items ?? EMPTY_ITEMS });
+  }, [items, prompt]);
+
+  React.useLayoutEffect(() => {
     if (value === undefined || value === reported.current) return;
 
     reported.current = value;
     prompt.update({ history: 'skip', tags: RECEIVE }).setMessage(value);
   });
+
+  React.useEffect(() => {
+    if (autoFocusOnMount.current) editor.api.dom.focus();
+  }, [editor]);
 
   React.useEffect(() => {
     const form = editor.api.dom.root()?.closest('form');
@@ -347,6 +404,8 @@ export function PromptEditor({
     };
   }, [editor, mentionType, name, prompt]);
 
+  const showDragOver = dragOver && Boolean(onFiles) && !disabled;
+
   return (
     <EditorRoot
       editor={editor}
@@ -355,37 +414,69 @@ export function PromptEditor({
       }}
     >
       <EditorContent
+        aria-describedby={ariaDescribedBy}
+        aria-invalid={ariaInvalid}
+        aria-label={ariaLabel}
+        aria-labelledby={ariaLabelledBy}
         className={cn(
-          'min-h-16 w-full min-w-0 flex-1 cursor-text px-3 py-3 text-base outline-none md:text-sm',
+          'max-h-48 min-h-16 w-full min-w-0 flex-1 cursor-text overflow-y-auto px-3 py-3 text-base outline-none md:text-sm',
           'aria-disabled:cursor-not-allowed aria-disabled:opacity-50',
+          'data-drag-over:bg-accent/40 data-drag-over:ring-1 data-drag-over:ring-inset data-drag-over:ring-ring',
           '**:data-editor-placeholder:text-muted-foreground **:data-editor-placeholder:opacity-100!',
           className
         )}
+        data-drag-over={showDragOver ? 'true' : undefined}
         data-slot="input-group-control"
         disabled={disabled}
+        enterKeyHint={enterKeyHint}
+        id={id}
         placeholder={placeholder}
-        onDragOver={(event) => {
-          if (disabled || !event.dataTransfer.types.includes('Files')) {
-            return undefined;
+        onDragLeave={(event) => {
+          if (
+            !event.currentTarget.contains(event.relatedTarget as Node | null)
+          ) {
+            setDragOver(false);
           }
 
-          event.preventDefault();
+          return undefined;
+        }}
+        onDragOver={(event) => {
+          if (!event.dataTransfer.types.includes('Files')) {
+            return undefined;
+          }
+          if (!disabled) {
+            event.preventDefault();
+            if (onFiles) setDragOver(true);
+          }
 
           return true;
         }}
         onDrop={(event) => {
+          setDragOver(false);
           const files = Array.from(event.dataTransfer.files);
 
           if (files.length === 0) return undefined;
-          if (!disabled && !event.defaultPrevented) {
-            event.preventDefault();
+
+          const alreadyHandled = event.defaultPrevented;
+
+          event.preventDefault();
+          if (onFiles && !disabled && !alreadyHandled) {
             // A host's document drop listener would add the files again.
             event.stopPropagation();
-            onFiles?.(files);
+            onFiles(files);
           }
 
           return true;
         }}
+        onKeyDown={
+          onKeyDown
+            ? (event) => {
+                onKeyDown(event);
+
+                return event.isDefaultPrevented() || undefined;
+              }
+            : undefined
+        }
         onPaste={(event) => {
           const files = Array.from(event.clipboardData.files);
 

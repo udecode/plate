@@ -1,0 +1,14 @@
+---
+id: 2026-11-30-prompt-editor-codec-and-ergonomics
+date: 2026-11-30
+status: draft
+kind: behavior
+summary: 'Add server-safe prompt message parser, bounded scroll, option descriptions, accessibility props, and drop ownership to PromptEditor'
+change: { 'type': 'source', 'date': '2026-11-30', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2026-11-30-prompt-editor-server-safe-message-parser-1517fe2f","kind":"behavior","migrationNotes":[]} -->
+
+- **`prompt-editor`**, **`agent-chat`**, **`prompt-editor-demo`**: Ship server-safe `prompt-message.ts` (`parsePromptMessage`, `formatPromptMention`, optional item `description`), cap default `PromptEditor` height at `max-h-48`, forward accessibility, `autoFocus`, and `onKeyDown` props, add `data-drag-over` highlight while letting parent drop handlers run when `onFiles` is omitted, and render unescaped mentions with block descriptions in `AgentChat`.

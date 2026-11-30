@@ -404,6 +404,10 @@ export const editorComponents: Registry['items'] = [
         path: 'components/editor/prompt-editor.tsx',
         type: 'registry:component',
       },
+      {
+        path: 'components/editor/prompt-message.ts',
+        type: 'registry:component',
+      },
     ],
     meta: {
       docs: [{ route: '/docs/prompt-editor' }],

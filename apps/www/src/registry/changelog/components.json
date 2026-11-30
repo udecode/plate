@@ -579,6 +579,21 @@
       "2026-08-16-direct-react-component-families",
       "2026-07-23-rich-media-caption-children"
     ],
+    "prompt-editor": [
+      "2026-11-30-prompt-editor-codec-and-ergonomics",
+      "2026-11-29-prompt-editor-placeholder-min-height",
+      "2026-11-28-inline-combobox-trigger-props",
+      "2026-11-21-prompt-editor"
+    ],
+    "agent-chat": [
+      "2026-11-30-prompt-editor-codec-and-ergonomics",
+      "2026-11-29-ai-agent-and-webmcp",
+      "2026-11-29-ai-agent-webmcp-and-copilot-fixes"
+    ],
+    "prompt-editor-demo": [
+      "2026-11-30-prompt-editor-codec-and-ergonomics",
+      "2026-11-21-prompt-editor"
+    ],
     "slash-command-items-demo": [
       "2026-11-30-slash-divider-code-veto-shortcuts",
       "2026-11-18-slash-app-items"
@@ -805,10 +820,6 @@
       "2026-07-26-plugin-store-state",
       "2026-01-09-support-using-ai-features-tables-improve-prompts",
       "2025-11-20-biome-ultracite"
-    ],
-    "agent-chat": [
-      "2026-11-29-ai-agent-and-webmcp",
-      "2026-11-29-ai-agent-webmcp-and-copilot-fixes"
     ],
     "webmcp": [
       "2026-11-29-ai-agent-and-webmcp",
@@ -1184,11 +1195,6 @@
       "2026-07-26-plugin-store-state",
       "2026-07-24-collaboration-runtime",
       "2025-11-20-biome-ultracite"
-    ],
-    "prompt-editor": [
-      "2026-11-29-prompt-editor-placeholder-min-height",
-      "2026-11-28-inline-combobox-trigger-props",
-      "2026-11-21-prompt-editor"
     ],
     "tabbable": [
       "2026-11-29-tabbable-kit-fallback",
@@ -1781,7 +1787,6 @@
     ],
     "floating-toolbar-demo": ["2026-11-22-ui-sweep-fixes"],
     "demo": ["2026-11-22-ui-sweep-fixes"],
-    "prompt-editor-demo": ["2026-11-21-prompt-editor"],
     "code-syntax-style": ["2026-11-20-code-syntax-style"],
     "markdown-to-editor-demo": [
       "2026-11-20-markdown-cjk-emphasis",

@@ -764,6 +764,11 @@
           "path": "src/registry/components/editor/prompt-editor.tsx",
           "type": "registry:component",
           "target": "@components/editor/prompt-editor.tsx"
+        },
+        {
+          "path": "src/registry/components/editor/prompt-message.ts",
+          "type": "registry:component",
+          "target": "@components/editor/prompt-message.ts"
         }
       ],
       "meta": {
