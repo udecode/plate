@@ -6,7 +6,6 @@ import type {
   JsonEditorValue,
   JsonElementNode,
 } from '../../core/change/tokens';
-import type { SyncLocks } from './claim';
 
 export type DelegatedWriterHead = Readonly<{
   nextSeq: number;
@@ -36,7 +35,7 @@ export type Confirmed = Readonly<{
 export const conflictOn = (records?: ConflictRecords): KeptReason =>
   records ? { kind: 'conflict', records } : { kind: 'conflict' };
 
-/** Why a local offline batch was kept for manual review instead of merging automatically. */
+/** Why a local batch was kept for manual review instead of merging automatically. */
 export type KeptReason =
   | Readonly<{
       check: 'judge' | 'moved' | 'stale' | 'structure' | 'threw';
@@ -165,12 +164,6 @@ export const provenanceOf = ({
 });
 
 export type OutboxStore = Readonly<{
-  importLegacy?: (
-    room: string,
-    actor: string,
-    locks: SyncLocks
-  ) => Promise<void>;
-  isPersistent?: () => boolean;
   list: (room: string) => Promise<readonly OutboxRecord[]>;
   load: (writer: string) => Promise<OutboxRecord | null>;
   prune?: (writer: string) => Promise<void>;

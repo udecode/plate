@@ -1,9 +1,9 @@
 ---
 title: "Sync"
-description: "Connect a Plite editor to a server-authoritative collaborative sync room with durable outbox persistence, PostgreSQL or Cloudflare storage, server hooks, and SSR hydration."
+description: "Connect a Plite editor to a server-authoritative collaborative sync room with in-memory reconnect buffering, PostgreSQL or Cloudflare storage, server hooks, and SSR hydration."
 ---
 
-`plitejs/sync` connects a Plite editor to a server-authoritative collaborative sync room. The app owns WebSocket hosting, authentication tokens, sticky room routing, and storage choice. `plitejs/sync` owns durable client outbox persistence, SSR hydration, rebasing, kept-conflict recovery, IME-safe remote landing, and remote cursor projection. `plitejs/history` owns local undo and redo on the same canonical change path.
+`plitejs/sync` connects a Plite editor to a server-authoritative collaborative sync room. The app owns WebSocket hosting, authentication tokens, sticky room routing, and storage choice. `plitejs/sync` owns in-memory reconnect buffering, SSR hydration, rebasing, kept-conflict recovery, IME-safe remote landing, and remote cursor projection. `plitejs/history` owns local undo and redo on the same canonical change path.
 
 ## Install
 
@@ -17,7 +17,7 @@ npm install plitejs react react-dom
 
 | Subpath | Purpose |
 | --- | --- |
-| `plitejs/sync` | Headless `sync()` plugin, `webSocketTransport()`, `clearSyncCache()`, and client types. |
+| `plitejs/sync` | Headless `sync()` plugin, `webSocketTransport()`, and client types. |
 | `plitejs/sync/react` | `remoteCursorDecoration` and React hooks for status, kept conflicts, and remote cursors. |
 | `plitejs/sync/server` | `createSyncServer()`, `memoryStorage()`, `loopbackTransport()`, `webSocketHandler()`, and protocol helpers. |
 | `plitejs/sync/postgres` | Driver-free `postgresStorage({ transaction })` adapter and `postgresSyncSchemaSql()` DDL helper. |
@@ -100,8 +100,6 @@ const editor = createEditor({
 `sync()` mounts a 14-method service at `editor.api.sync`:
 
 ```ts
-import { clearSyncCache } from "plitejs/sync";
-
 const status = editor.api.sync.status();
 const stopStatus = editor.api.sync.subscribeStatus(renderStatus);
 const stopEvents = editor.api.sync.subscribeEvent((event) => {
@@ -116,28 +114,23 @@ editor.api.sync.setOnline(false);
 editor.api.sync.setOnline(true);
 await editor.api.sync.whenSynced();
 
-// Retry recoverable stops or reset stopped outboxes into review cards
+// Retry recoverable stops or recover stopped sessions into review cards
 editor.api.sync.restart();
-await editor.api.sync.resetOutbox();
+await editor.api.sync.recover();
 
-// Resolve kept offline edits that could not rebase automatically
+// Resolve kept local edits that could not rebase automatically
 for (const item of editor.api.sync.kept()) {
   const fullText = item.text;
   const rawChange = item.exportChange();
   await editor.api.sync.decide(item.id, "apply");
 }
-
-// Clear cached confirmed snapshots on logout
-await clearSyncCache(undefined, session.user.id);
 ```
 
-## Outbox persistence, cache, SSR hydration, and kept conflicts
+## Reconnect buffering, SSR hydration, and kept conflicts
 
-By default, `persistence` resolves to `'indexeddb'` in browsers and `'memory'` in headless runtimes. Pass `persistence: 'memory'` when running ephemeral tests or in-memory demos.
+`sync()` enforces core write admission while `connection === 'opening'`, on any terminal `connection === 'stopped'`, and under `access === 'read'`. Transient `'connecting'` and `'offline'` states stay writable. Unsent local batches stay in an in-memory reconnect buffer, contiguous local edits coalesce on reconnect and when converted into `SyncKeptItem` cards, and a browser `beforeunload` warning attaches whenever `unsent > 0` (detaching when `unsent === 0` so bfcache stays enabled). Reloading or closing the tab after dismissing the warning drops unsent local edits.
 
-`sync()` enforces core write admission while `connection === 'opening'`, on any terminal `connection === 'stopped'`, and under `access === 'read'`. Transient `'connecting'` and `'offline'` states stay writable. Unsent local batches persist row-by-row in `editor-sync-outbox-v2`, contiguous offline edits coalesce on reconnect and when converted into `SyncKeptItem` cards, and named actors cache the latest confirmed snapshot in `editor-sync-cache-v1` for cold offline reopening (omitted `'anonymous'` actors skip persistent snapshot caching).
-
-Pass `initial?: SyncDocumentSnapshot` from `server.getDocument(room)` (or `server.getDocument(room, { grant })` when `projectRead` is active) to hydrate first paint before the socket connects. `sync()` verifies `initial.schema` and SHA-256 `initial.digest`, applies precedence (`opened` outbox > fresher same-epoch cache > SSR > stale cache), and sends `digest` in `hello` so the server avoids redundant snapshots at matching versions and streams only delta entries when behind. True snapshot installs and initial SSR/cache/outbox hydrations tag their commit with `'collaboration-snapshot'` on `EditorCanonicalUpdateTag`, while incremental remote entries, local drift repairs, and SSR/cache-matched no-op joins emit no `'collaboration-snapshot'` tag. Stale SSR epochs or ahead versions preserve offline drafts in `kept()` and rejoin cleanly without evicting unrelated caches. Projected SSR snapshots (`projected: true`) start read-only and stay isolated from canonical caches.
+Pass `initial?: SyncDocumentSnapshot` from `server.getDocument(room)` (or `server.getDocument(room, { grant })` when `projectRead` is active) to hydrate first paint before the socket connects. `sync()` verifies `initial.schema` and SHA-256 `initial.digest` and sends `digest` in `hello` so the server avoids redundant snapshots at matching versions and streams only delta entries when behind. True snapshot installs and initial SSR hydrations tag their commit with `'collaboration-snapshot'` on `EditorCanonicalUpdateTag`, while incremental remote entries, local drift repairs, and SSR-matched no-op joins emit no `'collaboration-snapshot'` tag. Stale SSR epochs or ahead versions preserve buffered drafts in `kept()` and rejoin cleanly. Projected SSR snapshots (`projected: true`) start read-only and never display prior unprojected in-memory documents.
 
 When an offline or policy-refused batch cannot merge automatically, it moves to `editor.api.sync.kept()` with a `KeptReason` (including optional `code` for `'policy'` refusals), `preview`, full `text`, and lazy `exportChange()`. Resolve each item with `editor.api.sync.decide(id, 'apply' | 'discard')`.
 
@@ -205,7 +198,7 @@ import {
 } from "plitejs/sync/react";
 ```
 
-- `useSyncStatus(editor?)` returns `SyncStatus` (`{ access?, connection, saveFailed, stalled, stoppedReason?, unsent, version }`) where `connection` is `'opening' | 'connecting' | 'connected' | 'offline' | 'stopped'`. Keep `<EditorContent>` read-only while `connection === 'opening'`, `connection === 'stopped'`, or `access === 'read'`; transient `'connecting'` and `'offline'` states stay writable.
+- `useSyncStatus(editor?)` returns `SyncStatus` (`{ access?, connection, stalled, stoppedReason?, unsent, version }`) where `connection` is `'opening' | 'connecting' | 'connected' | 'offline' | 'stopped'`. Keep `<EditorContent>` read-only while `connection === 'opening'`, `connection === 'stopped'`, or `access === 'read'`; transient `'connecting'` and `'offline'` states stay writable.
 - `useSyncKept(editor?)` returns the list of `SyncKeptItem` entries waiting for review.
 - `useSyncRemoteCursorIds(editor?)` returns sorted active remote peer IDs.
 - `useSyncRemoteCursor(peer, editor?)` returns `{ actor, meta?, peer, selection } | null` for one peer.

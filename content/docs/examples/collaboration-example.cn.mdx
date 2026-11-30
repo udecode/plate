@@ -20,9 +20,9 @@ title: 协作演示
 | `SyncReview`          | 复制的 `sync-review` 文件           | 渲染保留的离线冲突卡片，提供应用、复制完整文本、导出 JSON 和丢弃操作。                              |
 | 本地同步服务器        | Registry 示例                       | 使用 `createSyncServer`、`memoryStorage()` 和 `loopbackTransport` 连接两个独立 peer。               |
 | 生产后端              | 应用                                | 负责 WebSocket 托管、认证令牌、持久 `SyncStorage`（或 Cloudflare Durable Objects）和房间名。         |
-| 连接状态              | `editor.api.sync`                   | 报告 `opening`、`connecting`、`connected`、`offline` 或 `stopped`（含 `stalled`、`stoppedReason`、`access`），并提供 `setOnline`、`restart`、`resetOutbox` 与 `whenSynced`。 |
+| 连接状态              | `editor.api.sync`                   | 报告 `opening`、`connecting`、`connected`、`offline` 或 `stopped`（含 `stalled`、`stoppedReason`、`access`），并提供 `setOnline`、`restart`、`recover` 与 `whenSynced`。 |
 | 撤销和重做            | `platejs/history`                   | 通过同一同步客户端重放规范更改，不会把远程编辑记入本地撤销栈。                     |
 
 接入真实 WebSocket 服务或 Cloudflare Durable Objects 请看 [实时同步指南](/docs/sync)。
 
-从复制的文件调用 `CollaborationPlugin.create()`，传入 `room`、`transport` 和可选的 `persistence`。任一编辑器中的输入都会产生远程文档和光标更新。每张卡片显示同步状态、文档版本和待发送队列数。点击离线可在本地排队更改，重新连接后再用标准历史记录控件仅撤销或重做该 peer 的本地更改。Schema 控件会展示不兼容加入被拒绝，以及兼容端点在不替换现有编辑器的情况下恢复。
+从复制的文件调用 `CollaborationPlugin.create()`，传入 `room` 和 `transport`。任一编辑器中的输入都会产生远程文档和光标更新。每张卡片显示同步状态、文档版本和待发送队列数。点击离线可在本地排队更改，重新连接后再用标准历史记录控件仅撤销或重做该 peer 的本地更改。Schema 控件会展示不兼容加入被拒绝，以及兼容端点在不替换现有编辑器的情况下恢复。

@@ -60,9 +60,6 @@ export const claimOutboxes = async ({
   };
 
   try {
-    if (store.importLegacy) {
-      await store.importLegacy(room, actor, locks).catch(() => {});
-    }
     if (reopen) {
       const giveUp = new AbortController();
       const cancel = clock.wait(OWN_LOCK_WAIT, () => giveUp.abort());

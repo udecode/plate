@@ -28668,17 +28668,6 @@
             "L extends Text$1 = N"
           ]
         },
-        "platejs/sync:clearSyncCache": {
-          "aliases": [],
-          "documentation": "Clears persisted confirmed snapshots from `editor-sync-cache-v1`\n(by `room`, `actor`, both, or all when both are omitted).",
-          "entrypoint": "platejs/sync",
-          "kind": "const",
-          "name": "clearSyncCache",
-          "runtime": true,
-          "signature": "clearSyncCache: (room?: string, actor?: string) => Promise<void>",
-          "source": null,
-          "typeParameters": []
-        },
         "platejs/sync:DocumentChangeJson": {
           "aliases": [],
           "documentation": "Serialized v4 JSON representation of a `DocumentChange`, used for sync wire\nframes, kept-conflict exports, and persisted history.",
@@ -28692,7 +28681,7 @@
         },
         "platejs/sync:KeptReason": {
           "aliases": [],
-          "documentation": "Why a local offline batch was kept for manual review instead of merging automatically.",
+          "documentation": "Why a local batch was kept for manual review instead of merging automatically.",
           "entrypoint": "platejs/sync",
           "kind": "type",
           "name": "KeptReason",
@@ -28730,7 +28719,7 @@
           "kind": "type",
           "name": "SyncApi",
           "runtime": false,
-          "signature": "type SyncApi = Readonly<{\n  /** Resolves a kept conflict card by opaque `id` (`'apply'` or `'discard'`). */\n  decide: (id: string, action: SyncKeptAction) => Promise<SyncKeptResult>;\n  /** Returns all kept conflict items waiting for user review. */\n  kept: () => readonly SyncKeptItem[];\n  /** Returns the projected remote cursor for `peer`, or `null` if absent. */\n  remoteCursor: (peer: string) => SyncRemoteCursor | null;\n  /** Returns all active remote cursors projected onto the current document. */\n  remoteCursors: () => readonly SyncRemoteCursor[];\n  /** Moves all unsent batches (`saved`, `sent`, `withheld`) to kept cards, clears stopped base state, and reconnects fresh. */\n  resetOutbox: () => Promise<void>;\n  /** Reconnects with a fresh token, or reruns a failed open. No-op on `'epoch'`/`'ahead'`/`'invalid'` stops. */\n  restart: () => void;\n  /** Switches this sync client offline (`false`) or online (`true`). */\n  setOnline: (online: boolean) => void;\n  /**\n   * Advertises bounded ephemeral JSON metadata (`<= 256 B`) with this peer's\n   * presence, or clears it with `null`. Throws `TypeError` on invalid or\n   * oversized payloads and refuses read-only document, preview, or propose-only\n   * views.\n   */\n  setPresenceMeta: (meta: SyncPresenceMeta | null) => void;\n  /** Returns the current connection and outbox status snapshot. */\n  status: () => SyncStatus;\n  /**\n   * Subscribes to one-way ephemeral server room events pushed via\n   * `server.broadcast`. Best-effort; events may be missed across reconnects or\n   * long IME compositions, and listeners should avoid mutating the editor while\n   * IME composition is active.\n   */\n  subscribeEvent: (listener: (event: SyncRoomEvent) => void) => () => void;\n  /** Subscribes to changes in the kept conflict list. */\n  subscribeKept: (listener: () => void) => () => void;\n  /** Subscribes to changes in any remote collaborator cursor. */\n  subscribeRemoteCursors: (listener: () => void) => () => void;\n  /** Subscribes to changes in the sync status snapshot. */\n  subscribeStatus: (listener: () => void) => () => void;\n  /** Resolves when connected, caught up, and `unsent === 0`. Rejects on stopped, offline, or destroy. */\n  whenSynced: () => Promise<void>;\n}>;",
+          "signature": "type SyncApi = Readonly<{\n  /** Resolves a kept conflict card by opaque `id` (`'apply'` or `'discard'`). */\n  decide: (id: string, action: SyncKeptAction) => Promise<SyncKeptResult>;\n  /** Returns all kept conflict items waiting for user review. */\n  kept: () => readonly SyncKeptItem[];\n  /** Moves all unsent batches (`saved`, `sent`, `withheld`) to kept cards, clears stopped base state, and reconnects fresh. */\n  recover: () => Promise<void>;\n  /** Returns the projected remote cursor for `peer`, or `null` if absent. */\n  remoteCursor: (peer: string) => SyncRemoteCursor | null;\n  /** Returns all active remote cursors projected onto the current document. */\n  remoteCursors: () => readonly SyncRemoteCursor[];\n  /** Reconnects with a fresh token, or reruns a failed open. No-op on `'epoch'`/`'ahead'`/`'invalid'` stops. */\n  restart: () => void;\n  /** Switches this sync client offline (`false`) or online (`true`). */\n  setOnline: (online: boolean) => void;\n  /**\n   * Advertises bounded ephemeral JSON metadata (`<= 256 B`) with this peer's\n   * presence, or clears it with `null`. Throws `TypeError` on invalid or\n   * oversized payloads and refuses read-only document, preview, or propose-only\n   * views.\n   */\n  setPresenceMeta: (meta: SyncPresenceMeta | null) => void;\n  /** Returns the current connection and outbox status snapshot. */\n  status: () => SyncStatus;\n  /**\n   * Subscribes to one-way ephemeral server room events pushed via\n   * `server.broadcast`. Best-effort; events may be missed across reconnects or\n   * long IME compositions, and listeners should avoid mutating the editor while\n   * IME composition is active.\n   */\n  subscribeEvent: (listener: (event: SyncRoomEvent) => void) => () => void;\n  /** Subscribes to changes in the kept conflict list. */\n  subscribeKept: (listener: () => void) => () => void;\n  /** Subscribes to changes in any remote collaborator cursor. */\n  subscribeRemoteCursors: (listener: () => void) => () => void;\n  /** Subscribes to changes in the sync status snapshot. */\n  subscribeStatus: (listener: () => void) => () => void;\n  /** Resolves when connected, caught up, and `unsent === 0`. Rejects on stopped, offline, or destroy. */\n  whenSynced: () => Promise<void>;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -28800,17 +28789,6 @@
           "source": null,
           "typeParameters": []
         },
-        "platejs/sync:SyncPersistenceMode": {
-          "aliases": [],
-          "documentation": "Outbox persistence driver mode for the sync plugin (`'indexeddb'` or `'memory'`).",
-          "entrypoint": "platejs/sync",
-          "kind": "type",
-          "name": "SyncPersistenceMode",
-          "runtime": false,
-          "signature": "type SyncPersistenceMode = 'indexeddb' | 'memory';",
-          "source": null,
-          "typeParameters": []
-        },
         "platejs/sync:SyncPlugin": {
           "aliases": [],
           "documentation": "Creates headless Plate sync plugins backed by a collaborative v4 room,\nautomatically attributing edits and presence to the editor's `userId`.",
@@ -28868,12 +28846,12 @@
         },
         "platejs/sync:SyncStatus": {
           "aliases": [],
-          "documentation": "Point-in-time connection, access, and local outbox state.",
+          "documentation": "Point-in-time connection, access, and local reconnect-buffer state.",
           "entrypoint": "platejs/sync",
           "kind": "type",
           "name": "SyncStatus",
           "runtime": false,
-          "signature": "type SyncStatus = Readonly<{\n  /** Set by the last welcome or grant update, or restored from the cache. */\n  access?: SyncAccess;\n  /** True when IndexedDB persistence failed and memory fallback is active. */\n  saveFailed: boolean;\n  /** True when an in-flight batch went unanswered and has not yet settled. */\n  stalled: boolean;\n  /** Unconfirmed local batches across this session's own and adopted outboxes. */\n  unsent: number;\n  /** Latest server-confirmed room version known locally, or `null`. */\n  version: number | null;\n}> & (Readonly<{\n  connection: Exclude<SyncConnectionState, 'stopped'>;\n  stoppedReason?: undefined;\n}> | Readonly<{\n  connection: 'stopped';\n  stoppedReason: SyncStoppedReason;\n}>);",
+          "signature": "type SyncStatus = Readonly<{\n  /** Set by the last welcome or grant update, or restored from an SSR snapshot. */\n  access?: SyncAccess;\n  /** True when an in-flight batch went unanswered and has not yet settled. */\n  stalled: boolean;\n  /** Unconfirmed local batches across this session's own and adopted outboxes. */\n  unsent: number;\n  /** Latest server-confirmed room version known locally, or `null`. */\n  version: number | null;\n}> & (Readonly<{\n  connection: Exclude<SyncConnectionState, 'stopped'>;\n  stoppedReason?: undefined;\n}> | Readonly<{\n  connection: 'stopped';\n  stoppedReason: SyncStoppedReason;\n}>);",
           "source": null,
           "typeParameters": []
         },

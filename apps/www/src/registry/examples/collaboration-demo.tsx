@@ -122,7 +122,6 @@ const createPeerEditor = (
       ...DEMO_PLUGINS,
       CollaborationPlugin.create({
         delegatedActors: [AI_ACTOR_ID],
-        persistence: 'memory',
         room: roomName,
         transport: loopbackTransport(server, {
           room: roomName,
@@ -202,7 +201,6 @@ const probeSchemaJoin = async (
     plugins: [
       ...BasicNodesKit,
       CollaborationPlugin.create({
-        persistence: 'memory',
         room: ROOM_NAME,
         transport: loopbackTransport(server, {
           room: ROOM_NAME,

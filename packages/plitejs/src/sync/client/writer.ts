@@ -262,7 +262,6 @@ const queueWrites = (
   store: OutboxStore,
   writer: string,
   saved: (ok: boolean) => void,
-  onFreeSpace?: () => Promise<void>,
   onQuotaFence?: () => OutboxWrite | null,
   onDurabilityChange?: () => void
 ) => {
@@ -273,11 +272,7 @@ const queueWrites = (
   const waiting = new Map<number, Array<() => void>>();
   const idlers: Array<() => void> = [];
 
-  const isDurable = () =>
-    durable >= queued &&
-    pending === null &&
-    !writing &&
-    (store.isPersistent?.() ?? true);
+  const isDurable = () => durable >= queued && pending === null && !writing;
 
   const settled = () => {
     if (writing) return;
@@ -331,52 +326,48 @@ const queueWrites = (
           return;
         }
 
-        // Durability waiter is blocked (e.g. freeze/resetOutbox): free cache
-        // space and retry once; if persistence still fails, attempt a tiny
-        // `adoptOnly` head fence and unblock waiters so live sending never wedges.
+        // Durability waiter is blocked (e.g. freeze/recover): retry once;
+        // if storage still fails, attempt a tiny `adoptOnly` head fence and
+        // unblock waiters so live sending never wedges.
         writing = true;
-        void Promise.resolve(onFreeSpace?.())
-          .catch(() => {})
-          .then(async () => {
-            const retryWrite = pending;
-            const retryRevision = queued;
+        void Promise.resolve().then(async () => {
+          const retryWrite = pending;
+          const retryRevision = queued;
 
-            if (!retryWrite) {
+          if (!retryWrite) {
+            writing = false;
+            settled();
+
+            return;
+          }
+          pending = null;
+
+          await new Promise<void>((resolve) => {
+            resolve(store.write(writer, retryWrite));
+          }).then(
+            () => {
               writing = false;
+              durable = retryRevision;
+              unblockUpTo(durable);
+              saved(true);
+              flush();
               settled();
+            },
+            async () => {
+              pending = pending ? mergeWrites(retryWrite, pending) : retryWrite;
+              const fence = onQuotaFence?.();
 
-              return;
-            }
-            pending = null;
-
-            await new Promise<void>((resolve) => {
-              resolve(store.write(writer, retryWrite));
-            }).then(
-              () => {
-                writing = false;
-                durable = retryRevision;
-                unblockUpTo(durable);
-                saved(true);
-                flush();
-                settled();
-              },
-              async () => {
-                pending = pending
-                  ? mergeWrites(retryWrite, pending)
-                  : retryWrite;
-                const fence = onQuotaFence?.();
-
-                if (fence) {
-                  await new Promise<void>((resolve) => {
-                    resolve(store.write(writer, fence));
-                  }).catch(() => {});
-                }
-                writing = false;
-                unblockUpTo(queued);
-                settled();
+              if (fence) {
+                await new Promise<void>((resolve) => {
+                  resolve(store.write(writer, fence));
+                }).catch(() => {});
               }
-            );
-          });
+              writing = false;
+              unblockUpTo(queued);
+              settled();
+            }
+          );
+        });
       }
     );
   };
@@ -512,12 +503,9 @@ export const createWriter = ({
   isComposing,
   isSetValued,
   judge,
-  onConfirmedCache,
   onConfirmedEntry,
   onDurabilityChange,
   onEvent,
-  onEvictCache,
-  onFreeSpace,
   onPresence,
   onSnapshot,
   rebuild,
@@ -544,14 +532,6 @@ export const createWriter = ({
   isComposing?: () => boolean;
   isSetValued?: DocumentSetPropertyResolver;
   judge: SyncJudge;
-  onConfirmedCache?: (
-    entry: Readonly<{
-      access?: SyncAccess;
-      document: JsonEditorValue;
-      epoch: string;
-      version: number;
-    }>
-  ) => void;
   onConfirmedEntry?: (
     entry: SyncEntry,
     before: JsonEditorValue,
@@ -559,15 +539,13 @@ export const createWriter = ({
   ) => void;
   onDurabilityChange?: () => void;
   onEvent?: (event: SyncRoomEvent) => void;
-  onEvictCache?: () => void;
-  onFreeSpace?: () => Promise<void>;
   onPresence?: (frame: SyncPresenceServerFrame) => void;
   onSnapshot?: (document: JsonEditorValue, version: number) => void;
   rebuild?: (entry: StepRebuild) => void;
   record: OutboxRecord;
   schema: string;
   seedDigest?: string;
-  seedSource?: 'cache' | 'ssr' | null;
+  seedSource?: 'ssr' | null;
   show: (change: DocumentChange) => Shown;
   showDocument: (
     document: JsonEditorValue,
@@ -584,7 +562,7 @@ export const createWriter = ({
   let connectionEpoch = 0;
   let access: SyncAccess | undefined = initialAccess;
   let projected = opened.head.projected === true;
-  let seedSource: 'cache' | 'ssr' | null = initialSeedSource ?? null;
+  let seedSource: 'ssr' | null = initialSeedSource ?? null;
   let seedDigest: string | undefined = initialSeedDigest;
   let helloSentVersionNull = false;
   let maxChangeBytes = SYNC_MAX_MESSAGE_BYTES;
@@ -661,7 +639,6 @@ export const createWriter = ({
       saveFailed = !ok;
       changed();
     },
-    onFreeSpace,
     () =>
       destroyed ? null : { head: { ...record.head, adoptOnly: true as const } },
     onDurabilityChange
@@ -678,24 +655,6 @@ export const createWriter = ({
     const { projected: _projected, ...rest } = head;
 
     return rest;
-  };
-
-  const notifyCache = () => {
-    if (
-      destroyed ||
-      stopped ||
-      projected ||
-      record.head.epoch === null ||
-      record.confirmed.version === null
-    ) {
-      return;
-    }
-    onConfirmedCache?.({
-      ...(access === undefined ? {} : { access }),
-      document: record.confirmed.document,
-      epoch: record.head.epoch,
-      version: record.confirmed.version,
-    });
   };
 
   const save = (write: OutboxWrite) => {
@@ -1295,7 +1254,6 @@ export const createWriter = ({
     if (entry && !destroyed) rebuild?.(entry);
     stalled = false;
     link?.hold(null);
-    notifyCache();
   };
 
   const keep = (batch: InFlight | UnsentBatch, reason: KeptReason) => {
@@ -1380,7 +1338,6 @@ export const createWriter = ({
       ...forgetRebuilds(),
     });
     showExactly();
-    notifyCache();
   };
 
   const wireOf = (batch: SavedBatch) => ({
@@ -1432,7 +1389,6 @@ export const createWriter = ({
       save({ confirmed: { document, version } });
       showExactly();
       onSnapshot?.(document, version);
-      notifyCache();
 
       return;
     }
@@ -1503,7 +1459,6 @@ export const createWriter = ({
       ...forgetRebuilds(),
     });
     onSnapshot?.(document, version);
-    notifyCache();
   };
 
   const resequenceForRetry = (batch: SentBatch) => {
@@ -1823,15 +1778,11 @@ export const createWriter = ({
           ({ access } = event);
           if (nextProjected !== projected) {
             projected = nextProjected;
-            if (projected) onEvictCache?.();
             save({ head: withProjectedHead(record.head, projected) });
-          } else if (projected) {
-            onEvictCache?.();
           }
           if (event.access === 'read') {
             link?.hold(null);
           }
-          notifyCache();
           break;
         }
         case 'presence': {
@@ -1872,27 +1823,68 @@ export const createWriter = ({
         case 'refused': {
           connectionEpoch += 1;
           heldEvents.length = 0;
-          if (event.reason === 'epoch' && seedSource !== null) {
-            const fromCache = seedSource === 'cache';
+          if (event.reason === 'epoch' && seedSource === 'ssr') {
+            seedSource = null;
+            seedDigest = undefined;
+            projected = false;
+            access = undefined;
+            joined = false;
+            target = null;
+            const converted = record.batches.some(
+              (batch) => batch.state !== 'kept'
+            )
+              ? convertBatchesToKept(
+                  { kind: 'expired' },
+                  { gapSaved: true, keepWithheldRecords: true }
+                )
+              : {
+                  drop: [] as readonly number[],
+                  nextBatches: record.batches,
+                };
+            const put = replaced(record.batches, converted.nextBatches);
 
-            if (fromCache && record.batches.length === 0) {
-              seedSource = null;
-              seedDigest = undefined;
-              onEvictCache?.();
-              access = undefined;
-              joined = false;
-              target = null;
-              save({
-                confirmed: {
-                  document: record.confirmed.document,
-                  version: null,
-                },
-                head: { ...record.head, epoch: null },
-              });
-              link?.rejoin();
-              break;
+            savedFrame = null;
+            handedFrame = null;
+            handedOnConnection = false;
+            save({
+              confirmed: {
+                document: record.confirmed.document,
+                version: null,
+              },
+              head: withProjectedHead({ ...record.head, epoch: null }, false),
+              ...(converted.drop.length > 0 ? { drop: converted.drop } : {}),
+              ...(put.length > 0 ? { put } : {}),
+              ...(put.length > 0 || converted.drop.length > 0
+                ? forgetRebuilds()
+                : {}),
+            });
+            if (put.length > 0 || converted.drop.length > 0) {
+              drifted = true;
+              showExactly();
             }
-            if (!fromCache) {
+            link?.rejoin();
+            break;
+          }
+          stop(
+            event.reason === 'epoch'
+              ? { epoch: event.epoch, kind: 'epoch' }
+              : { kind: 'join', reason: event.reason }
+          );
+          break;
+        }
+        case 'snapshot': {
+          installSnapshot(event.document, event.version);
+          break;
+        }
+        case 'unanswered': {
+          stalled = true;
+          break;
+        }
+        case 'welcome': {
+          const { version } = record.confirmed;
+
+          if (version !== null && event.version < version) {
+            if (seedSource === 'ssr') {
               seedSource = null;
               seedDigest = undefined;
               projected = false;
@@ -1933,94 +1925,6 @@ export const createWriter = ({
               }
               link?.rejoin();
               break;
-            }
-          }
-          stop(
-            event.reason === 'epoch'
-              ? { epoch: event.epoch, kind: 'epoch' }
-              : { kind: 'join', reason: event.reason }
-          );
-          break;
-        }
-        case 'snapshot': {
-          installSnapshot(event.document, event.version);
-          break;
-        }
-        case 'unanswered': {
-          stalled = true;
-          break;
-        }
-        case 'welcome': {
-          const { version } = record.confirmed;
-
-          if (version !== null && event.version < version) {
-            if (seedSource !== null) {
-              const fromCache = seedSource === 'cache';
-
-              if (fromCache && record.batches.length === 0) {
-                seedSource = null;
-                seedDigest = undefined;
-                onEvictCache?.();
-                access = undefined;
-                joined = false;
-                target = null;
-                save({
-                  confirmed: {
-                    document: record.confirmed.document,
-                    version: null,
-                  },
-                  head: { ...record.head, epoch: null },
-                });
-                link?.rejoin();
-                break;
-              }
-              if (!fromCache) {
-                seedSource = null;
-                seedDigest = undefined;
-                projected = false;
-                access = undefined;
-                joined = false;
-                target = null;
-                const converted = record.batches.some(
-                  (batch) => batch.state !== 'kept'
-                )
-                  ? convertBatchesToKept(
-                      { kind: 'expired' },
-                      { gapSaved: true, keepWithheldRecords: true }
-                    )
-                  : {
-                      drop: [] as readonly number[],
-                      nextBatches: record.batches,
-                    };
-                const put = replaced(record.batches, converted.nextBatches);
-
-                savedFrame = null;
-                handedFrame = null;
-                handedOnConnection = false;
-                save({
-                  confirmed: {
-                    document: record.confirmed.document,
-                    version: null,
-                  },
-                  head: withProjectedHead(
-                    { ...record.head, epoch: null },
-                    false
-                  ),
-                  ...(converted.drop.length > 0
-                    ? { drop: converted.drop }
-                    : {}),
-                  ...(put.length > 0 ? { put } : {}),
-                  ...(put.length > 0 || converted.drop.length > 0
-                    ? forgetRebuilds()
-                    : {}),
-                });
-                if (put.length > 0 || converted.drop.length > 0) {
-                  drifted = true;
-                  showExactly();
-                }
-                link?.rejoin();
-                break;
-              }
             }
             stop({ kind: 'ahead' });
             break;
@@ -2073,7 +1977,6 @@ export const createWriter = ({
           seedDigest = undefined;
           ({ access, maxChangeBytes } = event);
           projected = nextProjected;
-          if (projected) onEvictCache?.();
           handedOnConnection = false;
           joined = true;
           target = event.version;
@@ -2096,7 +1999,6 @@ export const createWriter = ({
               ),
             });
           }
-          notifyCache();
           break;
         }
       }
@@ -2335,7 +2237,7 @@ export const createWriter = ({
       };
     },
     rebuilds: () => record.rebuilds,
-    resetOutbox: async () => {
+    recover: async () => {
       if (destroyed) return;
 
       connectionEpoch += 1;

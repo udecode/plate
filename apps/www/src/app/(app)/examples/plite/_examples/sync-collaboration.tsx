@@ -654,7 +654,6 @@ const attemptIncompatibleJoin = async (
       schemaSlot.of(createCollaborationSchema(2)),
       sync({
         actor: 'candidate-v2',
-        persistence: 'memory',
         room: ROOM_NAME,
         transport: loopbackTransport(server, {
           room: ROOM_NAME,
@@ -1069,7 +1068,6 @@ const PeerPanel = ({
       schemaSlot.of(createCollaborationSchema(1)),
       sync({
         actor: peer.name,
-        persistence: 'memory',
         room: ROOM_NAME,
         transport: loopbackTransport(room.server, {
           room: ROOM_NAME,

@@ -1,5 +1,4 @@
 export {
-  clearSyncCache,
   type DocumentChangeJson,
   type KeptReason,
   type SyncAccess,
@@ -11,7 +10,6 @@ export {
   type SyncKeptRefusal,
   type SyncKeptResult,
   SYNC_MAX_PRESENCE_META_BYTES,
-  type SyncPersistenceMode,
   type SyncPresenceMeta,
   type SyncRemoteCursor,
   type SyncRoomEvent,

@@ -1,6 +1,6 @@
 ---
 title: 实时同步
-description: 具备持久离线队列、远程光标和服务端权威房间的实时协作。
+description: 具备内存重连缓冲、远程光标和服务端权威房间的实时协作。
 toc: true
 ---
 
@@ -16,7 +16,7 @@ toc: true
 - **PostgreSQL 与 Cloudflare Durable Objects 存储：** `platejs/sync/postgres` 提供零驱动依赖的 `postgresStorage({ transaction })` 与 `postgresSyncSchemaSql()` DDL 辅助函数；`platejs/sync/cloudflare` 提供基于 SQLite 与可休眠 WebSocket 的 `syncRoom`。
 - **服务端钩子、房间推送与只读投影：** 支持 `onAdmit` 策略准入（`'policy'` 拒绝与自定义 `code`）、双模式 `projectRead` 脱敏及 fail-closed `server.getDocument`、单向 `server.broadcast(room, event, match?)` 房间事件推送（`SYNC_MAX_EVENT_BYTES = 16384`）、按房间保序的回合外 `onSettled`/`onRefused` 观察者，以及 `retentionMs`/`onBeforeCompact` 历史归档。
 - **谱系 Schema 演进：** 命名 schema（`schema: { id, version }`）支持递增兼容版本的就地升级而无需重写，破坏性变更可通过 `migrate`（例如 `platejs/migrations`）迁移至新 epoch。
-- **持久离线队列、缓存与 SSR 水合：** `platejs/sync` 在浏览器中按行持久化未发送批次（`editor-sync-outbox-v2`），按 `(room, actor)` 缓存已确认快照（`editor-sync-cache-v1`），支持通过 `initial?: SyncDocumentSnapshot` 实现零冗余快照的 SSR 首屏水合，为完整同步快照提交附加 `'collaboration-snapshot'` 标签，并为无法自动合并的编辑提供完整文本和无损 JSON 导出。
+- **在线优先内存缓冲与 SSR 水合：** `platejs/sync` 在短暂断线期间将未发送编辑保存在内存中，当 `unsent > 0` 时注册浏览器 `beforeunload` 提示（同步后立即移除以保持 bfcache），支持通过 `initial?: SyncDocumentSnapshot` 实现零冗余快照的 SSR 首屏水合，为完整同步快照提交附加 `'collaboration-snapshot'` 标签，并为无法自动合并的编辑提供完整文本和无损 JSON 导出。
 - **远程光标与在线状态元数据：** `platejs/sync/react` 在并发编辑期间持续投影协作者选区与可选的有界在线元数据（`setPresenceMeta`，上限 256 字节，受 `projectRead` 双向屏蔽），配合复制的 `remote-cursor-overlay` 组件渲染选区高亮、光标和标签。
 - **多根、署名更改与规范历史记录：** 一次提交即可原子同步主 `children`、命名 `roots` 以及署名审阅标记和裁定；历史记录只将本地编辑记入本地撤销栈。
 
@@ -100,7 +100,7 @@ const handleSocket = webSocketHandler(syncServer);
 
 ### 连接 React 编辑器
 
-从复制的 `remote-cursor-overlay` 组件传入 `CollaborationPlugin.create(...)`（或在自定义光标 UI 时使用 `platejs/sync/react` 的 `SyncReactPlugin.create(...)`），并提供传输和房间名。为每位协作者向 `createEditor` 传入 `userId`，`SyncPlugin` 会自动以此作为会话参与者标识。未显式设置 `userId` 的编辑器默认使用 `'local'`，不会读写持久化的 `editor-sync-cache-v1` 快照缓存。
+从复制的 `remote-cursor-overlay` 组件传入 `CollaborationPlugin.create(...)`（或在自定义光标 UI 时使用 `platejs/sync/react` 的 `SyncReactPlugin.create(...)`），并提供传输和房间名。为每位协作者向 `createEditor` 传入 `userId`，`SyncPlugin` 会自动以此作为会话参与者标识（未设置时默认为 `'local'`）。
 
 ```tsx
 import { createEditor } from "platejs/react";
@@ -129,7 +129,7 @@ const editor = createEditor({
 
 为每个生产房间配置命名 `schema: { id, version }` 身份。Schema 不匹配的 peer 会在加入时停止并报告 `stoppedReason: 'schema'`，不会破坏房间。
 
-默认情况下，`persistence` 在浏览器中使用 `'indexeddb'`，在无头运行时中使用 `'memory'`。用户登出时请调用 `platejs/sync` 的 `clearSyncCache(room?, actor?)` 清除缓存快照并阻止旧标签页重新写入。临时演示或测试可传入 `persistence: 'memory'`。
+`SyncPlugin` 在内存中缓冲未发送批次，并在 `unsent > 0` 时启用浏览器 `beforeunload` 提示，同步完成后立即移除以保留 bfcache。忽略提示并刷新或关闭标签页会丢弃尚未同步的本地编辑。
 
 ### 门控初始加载并渲染保留冲突
 
@@ -162,31 +162,26 @@ function CollaborativeEditor({ editor }: { editor: AppEditor }) {
 }
 ```
 
-### 控制离线模式、恢复与登出清理
+### 控制连接状态与恢复
 
 通过 `editor.api.sync` 切换在线状态、等待同步完成、从终止状态恢复，或以编程方式处理保留的冲突条目：
 
 ```tsx
-import { clearSyncCache } from "platejs/sync";
-
-// 切换为离线以在本地排队编辑，随后重新连接并等待同步完成
+// 暂停并恢复同步，随后等待追平且 unsent === 0
 editor.api.sync.setOnline(false);
 editor.api.sync.setOnline(true);
 await editor.api.sync.whenSynced();
 
-// 在认证或打开失败后重试，或在 epoch/ahead 停止后重置队列
+// 在认证或打开失败后重试，或在 epoch/ahead 停止后恢复
 editor.api.sync.restart();
-await editor.api.sync.resetOutbox();
+await editor.api.sync.recover();
 
-// 检查或处理保留的离线冲突条目
+// 检查或处理保留的冲突条目
 for (const item of editor.api.sync.kept()) {
   const fullText = item.text;
   const rawChange = item.exportChange();
   await editor.api.sync.decide(item.id, "apply");
 }
-
-// 登出时清理该用户的缓存快照
-await clearSyncCache(undefined, currentUser.id);
 ```
 
 </Steps>
@@ -275,7 +270,7 @@ export const DocumentRoom = syncRoom({
 
 在服务端调用 `syncServer.getDocument(room)`（配置 `projectRead` 时使用 `syncServer.getDocument(room, { grant })`）获取 `SyncDocumentSnapshot`，并将其作为 `initial` 传入 `CollaborationPlugin.create({ initial, ... })` 或 `SyncPlugin.create({ initial, ... })`。
 
-客户端在首屏渲染前校验 `initial.schema` 与 SHA-256 `initial.digest`，遵循 `opened` 队列 > 更新的同 epoch 缓存 > `initial` > 旧缓存的优先级，并在 `hello` 帧携带 `digest`，使服务端在版本一致时跳过冗余快照、落后时仅下发增量条目。完整同步快照安装与初始 SSR/缓存/队列水合会在提交上附加 `EditorCanonicalUpdateTag` 的 `'collaboration-snapshot'` 标签，而增量远程条目、本地漂移修复与 SSR/缓存已匹配的无操作加入不会触发该标签。过期的 SSR epoch 或超前版本会将离线草稿无损保留到 `kept()` 并自动重连，且不误删无关缓存。投影 SSR 快照（`projected: true`）以只读启动，绝不回退到未投影缓存，也不会写入规范缓存。
+客户端在首屏渲染前校验 `initial.schema` 与 SHA-256 `initial.digest`，并在 `hello` 帧携带 `digest`，使服务端在版本一致时跳过冗余快照、落后时仅下发增量条目。完整同步快照安装与初始 SSR 水合会在提交上附加 `EditorCanonicalUpdateTag` 的 `'collaboration-snapshot'` 标签，而增量远程条目、本地漂移修复与 SSR 已匹配的无操作加入不会触发该标签。过期的 SSR epoch 或超前版本会将缓冲草稿无损保留到 `kept()` 并自动重连。投影 SSR 快照（`projected: true`）以只读启动，绝不显示先前的未投影内存文档。
 
 ## 自定义光标 UI
 
@@ -300,19 +295,18 @@ export const DocumentRoom = syncRoom({
 | `room`            | `string`                    | 与同步服务端共享的房间标识符。                                                      |
 | `transport`       | `SyncTransport`             | 连接编辑器与服务端的传输（`webSocketTransport` 或 `loopbackTransport`）。           |
 | `initial`         | `SyncDocumentSnapshot`      | 来自 `server.getDocument()` 的可选 SSR 快照，用于首屏水合与增量追平。               |
-| `persistence`     | `'indexeddb' \| 'memory'`   | 发送队列持久化模式。浏览器默认 `'indexeddb'`，其余环境默认 `'memory'`。             |
 | `delegatedActors` | `readonly string[]`         | 可选的受托参与者 ID 列表，按服务端 `SyncGrant.delegatedActors` 授予建议或直接编辑权限。 |
 
 ### `editor.api.sync`
 
 | 方法                               | 说明                                                                                              |
 | ---------------------------------- | ------------------------------------------------------------------------------------------------- |
-| `status()`                         | 返回 `SyncStatus`：`{ access?, connection, saveFailed, stalled, stoppedReason?, unsent, version }`。 |
+| `status()`                         | 返回 `SyncStatus`：`{ access?, connection, stalled, stoppedReason?, unsent, version }`。          |
 | `subscribeStatus(listener)`        | 订阅状态快照变更，返回取消订阅函数。                                                              |
 | `setOnline(online)`                | 将同步客户端切换为离线（`false`）或在线（`true`）。                                               |
 | `whenSynced()`                     | 在已连接、追平且 `unsent === 0` 时兑现；在停止、离线或销毁时拒绝。                                |
 | `restart()`                        | 使用新令牌重连或重试打开失败。对 `'epoch'`、`'ahead'`、`'invalid'` 停止状态为空操作。             |
-| `resetOutbox()`                    | 将未发送批次转为保留冲突卡片、清空停止基准状态并重新连接。                                        |
+| `recover()`                        | 将未发送批次转为保留冲突卡片、清空停止基准状态并重新连接。                                        |
 | `kept()`                           | 返回等待用户审核的保留冲突条目（`SyncKeptItem[]`，含 `preview`、完整 `text` 与 `exportChange()`）。 |
 | `subscribeKept(listener)`          | 订阅保留冲突列表变更。                                                                            |
 | `decide(id, action)`               | 以 `'apply'` 或 `'discard'` 处理一条保留冲突。                                                    |

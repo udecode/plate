@@ -3,6 +3,7 @@ import {
   getAuthoredSyncCapability,
   getAuthoredUpdateView,
   readAuthoredView,
+  type SyncAccess,
 } from '../../core/authored-runtime';
 import {
   bindV4DocumentChange,
@@ -73,12 +74,6 @@ import {
   readPresenceMeta,
   type SyncPresenceMeta,
 } from '../wire/presence';
-import type { SyncPersistenceMode } from './browser';
-import type {
-  SyncCacheEntry,
-  SyncCacheGeneration,
-  SyncSnapshotCache,
-} from './cache';
 import { type Fits, shownValue } from './chain';
 import {
   type ClaimedOutbox,
@@ -213,7 +208,7 @@ export type SyncClient = Readonly<{
   remoteCursor: (peer: string) => SyncRemoteCursor | null;
   remoteCursorIds: () => readonly string[];
   remoteCursors: () => readonly SyncRemoteCursor[];
-  resetOutbox: () => Promise<void>;
+  recover: () => Promise<void>;
   restart: () => void;
   setOnline: (online: boolean) => void;
   setPresenceMeta: (meta: SyncPresenceMeta | null) => void;
@@ -237,7 +232,6 @@ export class SyncOpenCancelledError extends Error {
 
 export type ClientOptions = Readonly<{
   actor: string;
-  cache?: SyncSnapshotCache | null;
   clock?: Clock;
   decisions?: SyncClientDecisions;
   delegatedActors?: readonly string[];
@@ -250,7 +244,6 @@ export type ClientOptions = Readonly<{
   lifecycleWin?: SyncBrowserLifecycleTarget | null;
   locks: SyncLocks;
   onReady?: () => void;
-  persistence?: SyncPersistenceMode;
   reopen?: string;
   room: string;
   runOwn?: <T>(fn: () => T) => T;
@@ -388,7 +381,6 @@ const PRESENCE_THROTTLE_MS = 50;
 const startClient = (
   {
     actor,
-    cache,
     clock = systemClock,
     decisions,
     delegatedActors,
@@ -398,7 +390,6 @@ const startClient = (
     lifecycleDoc,
     lifecycleWin,
     onReady,
-    persistence,
     room,
     runOwn,
     runRestore,
@@ -407,7 +398,6 @@ const startClient = (
   }: ClientOptions,
   {
     adopted,
-    cacheGeneration,
     initialProjected,
     opened,
     release,
@@ -416,25 +406,22 @@ const startClient = (
     writerId,
   }: Readonly<{
     adopted: readonly ClaimedOutbox[];
-    cacheGeneration: SyncCacheGeneration | null;
     initialProjected: boolean;
     opened: OutboxRecord | null;
     release: SyncRelease;
     schema: string;
     seed: Readonly<{
-      access?: SyncCacheEntry['access'];
+      access?: SyncAccess;
       digest?: string;
       document: JsonEditorValue;
       epoch: string;
       projected?: true;
-      source: 'cache' | 'ssr';
+      source: 'ssr';
       version: number;
     }> | null;
     writerId: string;
   }>
 ): SyncClient => {
-  const activeCache =
-    cache && actor !== 'anonymous' && actor !== 'local' ? cache : null;
   const record: OutboxRecord = opened ?? {
     batches: [],
     confirmed: seed
@@ -722,59 +709,6 @@ const startClient = (
     gateDrainsOnEditor();
     changed();
   };
-  let latestCacheEntry: SyncCacheEntry | null = null;
-  let cacheFlushQueued = false;
-  let cacheWriteChain: Promise<void> = Promise.resolve();
-  const flushCacheNow = () => {
-    if (!activeCache || !cacheGeneration || !latestCacheEntry) {
-      return cacheWriteChain;
-    }
-
-    const entry = latestCacheEntry;
-
-    latestCacheEntry = null;
-    cacheWriteChain = cacheWriteChain.then(() =>
-      activeCache.write(entry, cacheGeneration).then(
-        () => {},
-        () => {}
-      )
-    );
-
-    return cacheWriteChain;
-  };
-  const scheduleCacheWrite = (
-    update: Readonly<{
-      access?: SyncCacheEntry['access'];
-      document: JsonEditorValue;
-      epoch: string;
-      version: number;
-    }>
-  ) => {
-    if (!activeCache || !cacheGeneration) return;
-    latestCacheEntry = {
-      ...update,
-      actor,
-      room,
-      schema,
-    };
-    if (cacheFlushQueued) return;
-    cacheFlushQueued = true;
-    queueMicrotask(() => {
-      cacheFlushQueued = false;
-      void flushCacheNow();
-    });
-  };
-  const evictCacheNow = () => {
-    latestCacheEntry = null;
-    if (!activeCache) return;
-    cacheWriteChain = cacheWriteChain.then(() =>
-      activeCache.evict(room, actor).catch(() => {})
-    );
-  };
-  const freeCacheSpace = async () => {
-    latestCacheEntry = null;
-    await activeCache?.freeSpace().catch(() => {});
-  };
 
   let browserLifecycle: ReturnType<typeof attachBrowserLifecycle> | null = null;
   const writer = createWriter({
@@ -789,7 +723,6 @@ const startClient = (
     isComposing: () => isOwnerComposing(editor),
     isSetValued,
     judge,
-    onConfirmedCache: scheduleCacheWrite,
     onConfirmedEntry: (entry, beforeDoc) => {
       const currentDoc = editor.read.value();
       const unsent = unsentOf();
@@ -821,8 +754,6 @@ const startClient = (
         );
       });
     },
-    onEvictCache: evictCacheNow,
-    onFreeSpace: freeCacheSpace,
     onPresence: (frame) => {
       const currentDoc = editor.read.value();
       const unsent = unsentOf();
@@ -902,7 +833,6 @@ const startClient = (
       onDurabilityChange: () => {
         browserLifecycle?.syncBeforeUnload();
       },
-      onFreeSpace: freeCacheSpace,
       record: claimed.record,
       schema,
       show: () => 'exact',
@@ -1221,25 +1151,11 @@ const startClient = (
     onOnline: () => {
       writer.wake();
     },
-    onPageHide: () => {
-      void flushCacheNow();
-    },
     shouldWarnBeforeUnload: () => {
-      if (destroyed || persistence !== 'indexeddb') return false;
-      const primary = writer.state();
-
-      if (primary.unsent > 0 && (primary.saveFailed || !writer.isDurable())) {
-        return true;
-      }
+      if (destroyed) return false;
+      if (writer.state().unsent > 0) return true;
       for (const other of draining.keys()) {
-        const otherState = other.state();
-
-        if (
-          otherState.unsent > 0 &&
-          (otherState.saveFailed || !other.isDurable())
-        ) {
-          return true;
-        }
+        if (other.state().unsent > 0) return true;
       }
 
       return false;
@@ -1272,7 +1188,6 @@ const startClient = (
   };
   const teardown = () => {
     detach();
-    void flushCacheNow();
     finish(writer, release);
     finishDrains();
     finishHeldKept();
@@ -1627,12 +1542,12 @@ const startClient = (
     remoteCursor: presence.remoteCursor,
     remoteCursorIds: presence.remoteCursorIds,
     remoteCursors: presence.remoteCursors,
-    resetOutbox: () => {
-      const reset = deciding.then(() => writer.resetOutbox());
+    recover: () => {
+      const recovered = deciding.then(() => writer.recover());
 
-      deciding = reset.catch(() => {});
+      deciding = recovered.catch(() => {});
 
-      return reset;
+      return recovered;
     },
     restart: () => {
       if (destroyed) return;
@@ -1712,7 +1627,6 @@ export const openSyncClient = async (
 ): Promise<SyncClient> => {
   const {
     actor,
-    cache,
     clock = systemClock,
     editor,
     locks,
@@ -1720,16 +1634,13 @@ export const openSyncClient = async (
     room,
     store,
   } = options;
-  const activeCache =
-    cache && actor !== 'anonymous' && actor !== 'local' ? cache : null;
-  const claiming = claimOutboxes({ actor, clock, locks, reopen, room, store });
-  const capturingGen = activeCache
-    ? activeCache.captureGeneration(room, actor).catch(() => null)
-    : Promise.resolve(null);
-  const [schema, claimed, cacheGeneration] = await Promise.all([
+  const initialProjected = options.initial?.projected === true;
+  const claiming = initialProjected
+    ? Promise.resolve<ClaimedOutbox[]>([])
+    : claimOutboxes({ actor, clock, locks, reopen, room, store });
+  const [schema, claimed] = await Promise.all([
     schemaFingerprintOf(editor),
     claiming,
-    capturingGen,
   ]).catch(async (error: unknown) => {
     for (const { release } of await claiming.catch(() => [])) release();
     throw error;
@@ -1757,6 +1668,7 @@ export const openSyncClient = async (
     };
     const [oldest] = claimed;
     const opened =
+      !initialProjected &&
       oldest &&
       !oldest.record.head.adoptOnly &&
       !oldest.record.head.stopped &&
@@ -1768,55 +1680,47 @@ export const openSyncClient = async (
         ? oldest
         : undefined;
     type ClientSeed = Readonly<{
-      access?: SyncCacheEntry['access'];
+      access?: SyncAccess;
       digest?: string;
       document: JsonEditorValue;
       epoch: string;
       projected?: true;
-      source: 'cache' | 'ssr';
+      source: 'ssr';
       version: number;
     }>;
 
     let seed: ClientSeed | null = null;
 
-    const initialProjected = options.initial?.projected === true;
-
     if (!opened) {
       const priorDoc = documentOf(editor.read.value());
-      const [cached, validInitial] = await Promise.all([
-        activeCache ? activeCache.read(room, actor).catch(() => null) : null,
-        (async (): Promise<ClientSeed | null> => {
-          const snapshot = options.initial;
+      const snapshot = options.initial;
+      let validInitial: ClientSeed | null = null;
 
-          if (
-            !snapshot ||
-            typeof snapshot !== 'object' ||
-            snapshot.schema !== schema ||
-            typeof snapshot.epoch !== 'string' ||
-            snapshot.epoch.length === 0 ||
-            !Number.isSafeInteger(snapshot.version) ||
-            snapshot.version < 0 ||
-            typeof snapshot.digest !== 'string' ||
-            snapshot.digest.length === 0 ||
-            typeof snapshot.document !== 'object' ||
-            snapshot.document === null
-          ) {
-            return null;
-          }
+      if (
+        snapshot &&
+        typeof snapshot === 'object' &&
+        snapshot.schema === schema &&
+        typeof snapshot.epoch === 'string' &&
+        snapshot.epoch.length > 0 &&
+        Number.isSafeInteger(snapshot.version) &&
+        snapshot.version >= 0 &&
+        typeof snapshot.digest === 'string' &&
+        snapshot.digest.length > 0 &&
+        typeof snapshot.document === 'object' &&
+        snapshot.document !== null
+      ) {
+        try {
+          const candidateDoc = documentOf(snapshot.document);
+          const schemaReader: Readonly<{
+            assertDocument: (value: unknown) => void;
+          }> = editor.read.schema;
 
-          try {
-            const candidateDoc = documentOf(snapshot.document);
-            const schemaReader: Readonly<{
-              assertDocument: (value: unknown) => void;
-            }> = editor.read.schema;
+          schemaReader.assertDocument(candidateDoc);
 
-            schemaReader.assertDocument(candidateDoc);
+          const actualDigest = await documentDigestOf(candidateDoc);
 
-            const actualDigest = await documentDigestOf(candidateDoc);
-
-            if (actualDigest !== snapshot.digest) return null;
-
-            return {
+          if (actualDigest === snapshot.digest) {
+            validInitial = {
               ...(snapshot.projected ? { access: 'read' as const } : {}),
               digest: snapshot.digest,
               document: candidateDoc,
@@ -1825,64 +1729,31 @@ export const openSyncClient = async (
               source: 'ssr',
               version: snapshot.version,
             };
-          } catch {
-            return null;
           }
-        })(),
-      ]);
+        } catch {
+          validInitial = null;
+        }
+      }
 
       if (options.isCancelled?.()) {
         throw new SyncOpenCancelledError();
       }
 
-      const validCache: ClientSeed | null =
-        cached && cached.schema === schema
-          ? {
-              ...(cached.access === undefined ? {} : { access: cached.access }),
-              document: cached.document,
-              epoch: cached.epoch,
-              source: 'cache',
-              version: cached.version,
-            }
-          : null;
-
-      // Precedence: opened outbox > fresher same-epoch cache > SSR > stale cache.
-      // Never fall back to an unprojected cache when the SSR snapshot is projected.
-      const orderedSeeds: ClientSeed[] = [];
-
-      if (initialProjected) {
-        if (validInitial) orderedSeeds.push(validInitial);
-      } else if (validCache && validInitial) {
-        if (
-          validCache.epoch === validInitial.epoch &&
-          validCache.version > validInitial.version
-        ) {
-          orderedSeeds.push(validCache, validInitial);
-        } else {
-          orderedSeeds.push(validInitial, validCache);
-        }
-      } else if (validInitial) {
-        orderedSeeds.push(validInitial);
-      } else if (validCache) {
-        orderedSeeds.push(validCache);
-      }
-
-      for (const candidate of orderedSeeds) {
+      if (validInitial) {
         try {
-          const shown = showDocument(candidate.document, { snapshot: true });
+          const shown = showDocument(validInitial.document, { snapshot: true });
 
-          if (candidate.source === 'ssr' && shown === 'rewritten') {
+          if (shown === 'rewritten') {
             try {
               showDocument(priorDoc);
             } catch {
               // Ignore restore error if prior placeholder cannot re-apply.
             }
-            continue;
+          } else {
+            seed = validInitial;
           }
-          seed = candidate;
-          break;
         } catch {
-          // Fall back to the next candidate or live snapshot catch-up.
+          // Fall back to live snapshot catch-up.
         }
       }
     }
@@ -1900,7 +1771,6 @@ export const openSyncClient = async (
 
     return startClient(options, {
       adopted,
-      cacheGeneration,
       initialProjected,
       opened: opened?.record ?? null,
       release,

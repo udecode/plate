@@ -20,10 +20,9 @@ export type BrowserLifecycleController = Readonly<{
  * Attaches browser lifecycle listeners for a sync client:
  * - `online`: wakes the client to reconnect or ping immediately.
  * - `visibilitychange`: sends a foreground `ping` when returning to `'visible'`.
- * - `pagehide`: flushes the latest confirmed snapshot to `editor-sync-cache-v1`.
  * - `beforeunload`: attached ONLY while `shouldWarnBeforeUnload()` is true
- *   (IndexedDB mode with unsent writes that are not yet durable), preserving
- *   bfcache whenever edits are safely persisted or synced.
+ *   (in-memory reconnect buffer holds unsent local edits), preserving bfcache
+ *   whenever edits are synced.
  */
 export const attachBrowserLifecycle = ({
   doc = typeof document === 'undefined' ? null : document,
@@ -36,7 +35,7 @@ export const attachBrowserLifecycle = ({
   doc?: SyncDocumentLifecycleTarget | null;
   onForeground: () => void;
   onOnline: () => void;
-  onPageHide: () => void;
+  onPageHide?: () => void;
   shouldWarnBeforeUnload: () => boolean;
   win?: SyncBrowserLifecycleTarget | null;
 }>): BrowserLifecycleController => {
@@ -81,7 +80,7 @@ export const attachBrowserLifecycle = ({
   };
 
   const handlePageHide = () => {
-    if (!disposed) onPageHide();
+    if (!disposed) onPageHide?.();
   };
 
   const handleVisibilityChange = () => {

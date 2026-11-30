@@ -79,7 +79,7 @@ const refusalMessage = (reason: SyncKeptRefusal): string => {
       return 'This kept edit was already resolved.';
     }
     case 'stopped': {
-      return 'Sync is stopped. Reconnect or reset the outbox before reapplying or discarding edits.';
+      return 'Sync is stopped. Reconnect or recover before reapplying or discarding edits.';
     }
     case 'suggesting': {
       return 'Switch out of Suggesting mode to reapply this edit, or copy or discard it.';
@@ -96,7 +96,7 @@ export type SyncReviewProps = Readonly<{
 }>;
 
 /**
- * Displays kept offline edits that could not automatically rebase onto the
+ * Displays kept local edits that could not automatically rebase onto the
  * shared room, with Apply, Copy, Export JSON, and Discard actions.
  */
 export function SyncReview({ className, editor }: SyncReviewProps) {
@@ -196,7 +196,7 @@ export function SyncReview({ className, editor }: SyncReviewProps) {
             : `${kept.length} unsynced edits need review`}
         </AlertTitle>
         <AlertDescription>
-          These offline edits could not merge automatically. Reapply them to the
+          These local edits could not merge automatically. Reapply them to the
           latest document, copy their text, export the change JSON, or discard
           them.
         </AlertDescription>

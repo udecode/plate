@@ -643,7 +643,6 @@ const createTeammate = async (
   driver.editor.install(
     sync({
       actor: 'peer-a',
-      persistence: 'memory',
       room,
       transport: loopbackTransport(server, { room, token: 'peer-a' }),
     }) as never
@@ -652,7 +651,6 @@ const createTeammate = async (
   peer.editor.install(
     sync({
       actor: 'peer-b',
-      persistence: 'memory',
       room,
       transport: loopbackTransport(server, { room, token: 'peer-b' }),
     }) as never

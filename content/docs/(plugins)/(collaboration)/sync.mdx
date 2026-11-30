@@ -1,6 +1,6 @@
 ---
 title: Sync
-description: Real-time collaboration with durable offline sync, remote cursors, and server-authoritative rooms.
+description: Real-time collaboration with in-memory reconnect buffering, remote cursors, and server-authoritative rooms.
 toc: true
 ---
 
@@ -16,7 +16,7 @@ The preview runs two independent editors connected to a credential-free local sy
 - **PostgreSQL and Cloudflare Durable Objects storage:** `platejs/sync/postgres` provides a driver-free `postgresStorage({ transaction })` adapter and `postgresSyncSchemaSql()` DDL helper, and `platejs/sync/cloudflare` provides `syncRoom` for SQLite-backed Durable Objects with hibernatable WebSockets.
 - **Server hooks, room push, and read projection:** Configure `onAdmit` policy checks (`'policy'` refusals with custom `code`), two-mode `projectRead` redaction with fail-closed `server.getDocument`, one-way `server.broadcast(room, event, match?)` room events (`SYNC_MAX_EVENT_BYTES = 16384`), per-room ordered out-of-turn `onSettled`/`onRefused` observers, and `retentionMs`/`onBeforeCompact` history archiving.
 - **Lineage schema evolution:** Named schemas (`schema: { id, version }`) upgrade ascending additive versions in place without rewrites, or run explicit `migrate` transforms (such as `platejs/migrations`) into a fresh room epoch.
-- **Durable offline outbox, cache, and SSR hydration:** `platejs/sync` persists unsent batches in IndexedDB (`editor-sync-outbox-v2`), caches confirmed snapshots per `(room, actor)` (`editor-sync-cache-v1`), hydrates initial paint from `initial?: SyncDocumentSnapshot` without redundant snapshots, tags full sync snapshot commits with `'collaboration-snapshot'`, and surfaces unmergeable edits with full text and lossless JSON export.
+- **Online-first reconnect buffer and SSR hydration:** `platejs/sync` buffers unsent edits in memory across brief disconnects, attaches a `beforeunload` warning while `unsent > 0` (detaching when synced to preserve bfcache), hydrates initial paint from `initial?: SyncDocumentSnapshot` without redundant snapshots, tags full sync snapshot commits with `'collaboration-snapshot'`, and surfaces unmergeable edits with full text and lossless JSON export.
 - **Remote cursors and presence metadata:** `platejs/sync/react` tracks ephemeral peer selections and optional bounded presence metadata (`setPresenceMeta`, up to 256 bytes, masked under `projectRead`) across concurrent edits and pairs with the copied `remote-cursor-overlay` component to render highlights, carets, and labels.
 - **Multi-root, authored changes, and canonical history:** One commit syncs primary children, named roots, and authored review marks or decisions atomically. History records local edits without turning remote imports into local undo steps.
 
@@ -100,7 +100,7 @@ For server-side reads and mutations against a room head (including background ag
 
 ### Connect the React editor
 
-Pass `CollaborationPlugin.create(...)` from the copied `remote-cursor-overlay` component (or `SyncReactPlugin.create(...)` from `platejs/sync/react` for custom cursor UI) alongside a transport and room name. Pass each collaborator's `userId` to `createEditor`; `SyncPlugin` derives the session actor from `userId`. Editors without an explicit `userId` default to `'local'` and skip persistent `editor-sync-cache-v1` snapshots.
+Pass `CollaborationPlugin.create(...)` from the copied `remote-cursor-overlay` component (or `SyncReactPlugin.create(...)` from `platejs/sync/react` for custom cursor UI) alongside a transport and room name. Pass each collaborator's `userId` to `createEditor`; `SyncPlugin` derives the session actor from `userId` (defaulting to `'local'` when omitted).
 
 ```tsx
 import { createEditor } from "platejs/react";
@@ -129,7 +129,7 @@ const editor = createEditor({
 
 Give every production room a named `schema: { id, version }` identity. A peer whose compiled schema does not match the room stops with `stoppedReason: 'schema'` instead of corrupting the room.
 
-By default, `persistence` uses `'indexeddb'` in browsers and `'memory'` in headless runtimes. Call `clearSyncCache(room?, actor?)` from `platejs/sync` on logout to wipe cached confirmed snapshots and block stale tabs from repopulating them. Pass `persistence: 'memory'` for ephemeral demos or tests.
+`SyncPlugin` keeps unsent batches in an in-memory reconnect buffer and attaches a browser `beforeunload` prompt whenever `unsent > 0`, detaching as soon as edits sync so bfcache stays enabled. Reloading or closing the tab after dismissing the prompt drops unsent local edits.
 
 ### Gate initial loading and render kept conflicts
 
@@ -162,31 +162,26 @@ function CollaborativeEditor({ editor }: { editor: AppEditor }) {
 }
 ```
 
-### Control offline mode, recovery, and logout
+### Control connection state and recovery
 
 Use `editor.api.sync` to toggle online state, await convergence, recover from terminal stops, or resolve kept conflict items programmatically:
 
 ```tsx
-import { clearSyncCache } from "platejs/sync";
-
-// Switch offline to queue edits locally, then reconnect and wait for sync
+// Pause and resume sync, then wait until caught up with unsent === 0
 editor.api.sync.setOnline(false);
 editor.api.sync.setOnline(true);
 await editor.api.sync.whenSynced();
 
-// Retry after auth/open-failed stops, or reset after epoch/ahead stops
+// Retry after auth/open-failed stops, or recover after epoch/ahead stops
 editor.api.sync.restart();
-await editor.api.sync.resetOutbox();
+await editor.api.sync.recover();
 
-// Inspect or resolve kept offline conflict items
+// Inspect or resolve kept conflict items
 for (const item of editor.api.sync.kept()) {
   const fullText = item.text;
   const rawChange = item.exportChange();
   await editor.api.sync.decide(item.id, "apply");
 }
-
-// Clear cached snapshots for a user on logout
-await clearSyncCache(undefined, currentUser.id);
 ```
 
 </Steps>
@@ -275,7 +270,7 @@ Rooms created with a named `schema: { id, version }` evolve along that lineage w
 
 Fetch a `SyncDocumentSnapshot` on the server with `syncServer.getDocument(room)` (or `syncServer.getDocument(room, { grant })` when `projectRead` is configured) and pass it as `initial` to `CollaborationPlugin.create({ initial, ... })` or `SyncPlugin.create({ initial, ... })`.
 
-The client verifies `initial.schema` and the SHA-256 `initial.digest` before rendering, prefers an existing `opened` outbox or a fresher same-epoch cache over `initial`, and sends `digest` in `hello` so the server skips redundant snapshots at matching versions and streams only delta entries when behind. True snapshot installs and initial SSR/cache/outbox hydrations tag their commit with `'collaboration-snapshot'` on `EditorCanonicalUpdateTag`, while incremental remote entries, local drift repairs, and SSR/cache-matched no-op joins emit no `'collaboration-snapshot'` tag. Stale SSR epochs or ahead versions preserve offline drafts in `kept()` and rejoin cleanly without evicting unrelated caches. Projected SSR snapshots (`projected: true`) start read-only, never fall back to unprojected caches, and never write to the canonical cache.
+The client verifies `initial.schema` and the SHA-256 `initial.digest` before rendering, sends `digest` in `hello` so the server skips redundant snapshots at matching versions and streams only delta entries when behind. True snapshot installs and initial SSR hydrations tag their commit with `'collaboration-snapshot'` on `EditorCanonicalUpdateTag`, while incremental remote entries, local drift repairs, and SSR-matched no-op joins emit no `'collaboration-snapshot'` tag. Stale SSR epochs or ahead versions preserve buffered drafts in `kept()` and rejoin cleanly. Projected SSR snapshots (`projected: true`) start read-only and never display prior unprojected in-memory documents.
 
 ## Custom cursor UI
 
@@ -300,19 +295,18 @@ Import `SyncPlugin` from `platejs/sync` for headless editors or `SyncReactPlugin
 | `room`            | `string`                    | Room identifier shared with the sync server.                                                |
 | `transport`       | `SyncTransport`             | Transport connecting this editor to the server (`webSocketTransport` or `loopbackTransport`). |
 | `initial`         | `SyncDocumentSnapshot`      | Optional SSR snapshot from `server.getDocument()` for immediate first paint and delta catch-up. |
-| `persistence`     | `'indexeddb' \| 'memory'`   | Outbox persistence mode. Defaults to `'indexeddb'` in browsers and `'memory'` elsewhere.    |
 | `delegatedActors` | `readonly string[]`         | Optional actor IDs this session may act on behalf of (suggest or direct edit per server `SyncGrant.delegatedActors`). |
 
 ### `editor.api.sync`
 
 | Method                             | Description                                                                                                       |
 | ---------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| `status()`                         | Returns `SyncStatus`: `{ access?, connection, saveFailed, stalled, stoppedReason?, unsent, version }`.            |
+| `status()`                         | Returns `SyncStatus`: `{ access?, connection, stalled, stoppedReason?, unsent, version }`.                        |
 | `subscribeStatus(listener)`        | Subscribes to status snapshot changes. Returns an unsubscribe function.                                           |
 | `setOnline(online)`                | Switches the sync client offline (`false`) or online (`true`).                                                    |
 | `whenSynced()`                     | Resolves when connected, caught up, and `unsent === 0`. Rejects on stopped, offline, or destroy.                  |
 | `restart()`                        | Reconnects with a fresh token or retries a failed open. No-op on `'epoch'`, `'ahead'`, or `'invalid'` stops.      |
-| `resetOutbox()`                    | Moves unsent batches into kept cards, clears stopped base state, and reconnects fresh.                            |
+| `recover()`                        | Moves unsent batches into kept cards, clears stopped base state, and reconnects fresh.                            |
 | `kept()`                           | Returns kept conflict items (`SyncKeptItem[]`, including `preview`, full `text`, and lazy `exportChange()`).      |
 | `subscribeKept(listener)`          | Subscribes to kept conflict list changes.                                                                         |
 | `decide(id, action)`               | Resolves a kept conflict item with `'apply'` or `'discard'`.                                                      |

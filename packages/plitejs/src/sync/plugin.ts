@@ -20,12 +20,9 @@ import type { AnyEditor } from '../interfaces/editor';
 import type { EditorSchemaIdentity } from '../interfaces/schema';
 import {
   consumeReopenWriter,
-  getSyncPersistenceDrivers,
+  getSyncMemoryDrivers,
   rememberReopenWriter,
-  resolveSyncPersistence,
-  type SyncPersistenceMode,
 } from './client/browser';
-import { getDefaultSyncCache } from './client/cache';
 import {
   openSyncClient,
   type SyncClient,
@@ -63,12 +60,10 @@ export type SyncStoppedReason =
   | 'schema'
   | 'size';
 
-/** Point-in-time connection, access, and local outbox state. */
+/** Point-in-time connection, access, and local reconnect-buffer state. */
 export type SyncStatus = Readonly<{
-  /** Set by the last welcome or grant update, or restored from the cache. */
+  /** Set by the last welcome or grant update, or restored from an SSR snapshot. */
   access?: SyncAccess;
-  /** True when IndexedDB persistence failed and memory fallback is active. */
-  saveFailed: boolean;
   /** True when an in-flight batch went unanswered and has not yet settled. */
   stalled: boolean;
   /** Unconfirmed local batches across this session's own and adopted outboxes. */
@@ -95,8 +90,6 @@ export type SyncPluginOptions = Readonly<{
    * SSR hydration without a redundant cold snapshot download.
    */
   initial?: SyncDocumentSnapshot;
-  /** Outbox persistence mode. Defaults to `'indexeddb'` in browsers and `'memory'` elsewhere. */
-  persistence?: SyncPersistenceMode;
   /** Room identifier shared with the sync server. */
   room: string;
   /** Transport connecting this editor to the sync server. */
@@ -109,12 +102,12 @@ export type SyncApi = Readonly<{
   decide: (id: string, action: SyncKeptAction) => Promise<SyncKeptResult>;
   /** Returns all kept conflict items waiting for user review. */
   kept: () => readonly SyncKeptItem[];
+  /** Moves all unsent batches (`saved`, `sent`, `withheld`) to kept cards, clears stopped base state, and reconnects fresh. */
+  recover: () => Promise<void>;
   /** Returns the projected remote cursor for `peer`, or `null` if absent. */
   remoteCursor: (peer: string) => SyncRemoteCursor | null;
   /** Returns all active remote cursors projected onto the current document. */
   remoteCursors: () => readonly SyncRemoteCursor[];
-  /** Moves all unsent batches (`saved`, `sent`, `withheld`) to kept cards, clears stopped base state, and reconnects fresh. */
-  resetOutbox: () => Promise<void>;
   /** Reconnects with a fresh token, or reruns a failed open. No-op on `'epoch'`/`'ahead'`/`'invalid'` stops. */
   restart: () => void;
   /** Switches this sync client offline (`false`) or online (`true`). */
@@ -153,10 +146,10 @@ export type SyncController = Readonly<{
     view: AnyEditor
   ) => Promise<SyncKeptResult>;
   kept: () => readonly SyncKeptItem[];
+  recover: (view: AnyEditor) => Promise<void>;
   remoteCursor: (peer: string) => SyncRemoteCursor | null;
   remoteCursorIds: () => readonly string[];
   remoteCursors: () => readonly SyncRemoteCursor[];
-  resetOutbox: (view: AnyEditor) => Promise<void>;
   restart: (view: AnyEditor) => void;
   setOnline: (online: boolean, view: AnyEditor) => void;
   setPresenceMeta: (meta: SyncPresenceMeta | null, view: AnyEditor) => void;
@@ -185,7 +178,6 @@ const EMPTY_IDS: readonly string[] = Object.freeze([]);
 /** @internal */
 export const INITIAL_STATUS: SyncStatus = Object.freeze({
   connection: 'opening',
-  saveFailed: false,
   stalled: false,
   unsent: 0,
   version: null,
@@ -203,7 +195,6 @@ const statusOfClient = (client: SyncClient): SyncStatus => {
   const s = client.state();
   const base = {
     ...(s.access === undefined ? {} : { access: s.access }),
-    saveFailed: s.saveFailed,
     stalled: s.stalled,
     unsent: s.unsent,
     version: s.version,
@@ -233,7 +224,6 @@ const sameStatus = (left: SyncStatus, right: SyncStatus): boolean =>
   left.connection === right.connection &&
   left.stoppedReason === right.stoppedReason &&
   left.access === right.access &&
-  left.saveFailed === right.saveFailed &&
   left.stalled === right.stalled &&
   left.unsent === right.unsent &&
   left.version === right.version;
@@ -311,7 +301,7 @@ const resolveActor = (
 
 /**
  * Headless plugin that connects an editor to a collaborative v4 sync
- * room with durable outbox persistence, kept-conflict recovery, IME-safe
+ * room with in-memory reconnect buffering, kept-conflict recovery, IME-safe
  * remote landing, and ephemeral remote cursor presence.
  */
 export const sync = (options: SyncPluginOptions) => {
@@ -438,11 +428,8 @@ export const sync = (options: SyncPluginOptions) => {
           return client.decideById(id, action, view);
         },
         kept: () => cachedKept,
-        remoteCursor: (peer) => client?.remoteCursor(peer) ?? null,
-        remoteCursorIds: () => client?.remoteCursorIds() ?? EMPTY_IDS,
-        remoteCursors: () => client?.remoteCursors() ?? EMPTY_CURSORS,
-        resetOutbox: (view) => {
-          assertCanMutateSync(view, 'sync.resetOutbox');
+        recover: (view) => {
+          assertCanMutateSync(view, 'sync.recover');
           if (!client) {
             if (
               cachedStatus.connection === 'stopped' &&
@@ -455,10 +442,13 @@ export const sync = (options: SyncPluginOptions) => {
             return Promise.resolve();
           }
 
-          return client.resetOutbox().then(() => {
+          return client.recover().then(() => {
             syncSnapshots();
           });
         },
+        remoteCursor: (peer) => client?.remoteCursor(peer) ?? null,
+        remoteCursorIds: () => client?.remoteCursorIds() ?? EMPTY_IDS,
+        remoteCursors: () => client?.remoteCursors() ?? EMPTY_CURSORS,
         restart: (view) => {
           assertCanMutateSync(view, 'sync.restart');
           if (!client) {
@@ -631,16 +621,10 @@ export const sync = (options: SyncPluginOptions) => {
         let released = false;
         let openAttempt = 0;
 
-        const { actor, explicit } = resolveActor(editor, options.actor);
-        const persistence = resolveSyncPersistence(options.persistence);
-        const { locks, store } = getSyncPersistenceDrivers(
-          persistence,
+        const { actor } = resolveActor(editor, options.actor);
+        const { locks, store } = getSyncMemoryDrivers(
           `${options.room}:${actor}`
         );
-        const cache =
-          persistence === 'indexeddb' && explicit
-            ? getDefaultSyncCache()
-            : null;
 
         const beginOpen = () => {
           openAttempt += 1;
@@ -661,7 +645,6 @@ export const sync = (options: SyncPluginOptions) => {
 
               return openSyncClient({
                 actor,
-                cache,
                 delegatedActors: options.delegatedActors,
                 editor,
                 ...(options.initial === undefined
@@ -676,7 +659,6 @@ export const sync = (options: SyncPluginOptions) => {
                     setOpening(false);
                   }
                 },
-                persistence,
                 reopen,
                 room: options.room,
                 runOwn: (fn) => {
@@ -745,7 +727,6 @@ export const sync = (options: SyncPluginOptions) => {
               setStatus(
                 Object.freeze({
                   connection: 'stopped' as const,
-                  saveFailed: true,
                   stalled: false,
                   stoppedReason: 'open-failed' as const,
                   unsent: 0,
@@ -819,9 +800,9 @@ export const sync = (options: SyncPluginOptions) => {
       decide: (id, action) =>
         requireController(editor).decide(id, action, editor),
       kept: () => requireController(editor).kept(),
+      recover: () => requireController(editor).recover(editor),
       remoteCursor: (peer) => requireController(editor).remoteCursor(peer),
       remoteCursors: () => requireController(editor).remoteCursors(),
-      resetOutbox: () => requireController(editor).resetOutbox(editor),
       restart: () => requireController(editor).restart(editor),
       setOnline: (online) =>
         requireController(editor).setOnline(online, editor),

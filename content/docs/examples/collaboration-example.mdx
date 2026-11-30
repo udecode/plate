@@ -23,7 +23,7 @@ The demo creates one in-process `createSyncServer` backed by `memoryStorage()`, 
 | `SyncReview`          | Copied `sync-review` file           | Renders kept offline conflict cards with Apply, Copy (full text), Export JSON, and Discard actions.          |
 | Local sync server     | Registry example                    | Runs `createSyncServer` with `memoryStorage()` and `loopbackTransport` for two independent peers.            |
 | Production backend    | App                                 | Own WebSocket hosting, auth tokens, durable `SyncStorage` (or Cloudflare Durable Objects), and room names.   |
-| Connection status     | `editor.api.sync`                   | Reports `opening`, `connecting`, `connected`, `offline`, or `stopped` (plus `stalled`, `stoppedReason`, `access`) and controls sync via `setOnline`, `restart`, `resetOutbox`, and `whenSynced`. |
+| Connection status     | `editor.api.sync`                   | Reports `opening`, `connecting`, `connected`, `offline`, or `stopped` (plus `stalled`, `stoppedReason`, `access`) and controls sync via `setOnline`, `restart`, `recover`, and `whenSynced`. |
 | Undo and redo         | `platejs/history`                   | Replays canonical editor changes through the same sync client without turning remote edits into local undo. |
 
 Use the full [Sync guide](/docs/sync) when wiring a WebSocket server or Cloudflare Durable Object.
@@ -34,7 +34,7 @@ Remote cursor UI belongs at the app edge. The reusable registry component is `re
 
 <ComponentSource name="remote-cursor-overlay" />
 
-Call `CollaborationPlugin.create()` from the copied file with `room`, `transport`, and optional `persistence`. It styles remote selections and installs `RemoteCursorOverlay` beside the editor. Edit this file to customize colors, opacity, and labels.
+Call `CollaborationPlugin.create()` from the copied file with `room` and `transport`. It styles remote selections and installs `RemoteCursorOverlay` beside the editor. Edit this file to customize colors, opacity, and labels.
 
 The overlay reads cursor state and DOM geometry from `platejs/sync/react`, excludes the local cursor, and ignores unresolved ranges.
 
