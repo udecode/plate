@@ -1,3 +1,4 @@
+import type { SyncAccess } from '../../core/authored-runtime';
 import {
   DocumentChange,
   type DocumentChangeJson,
@@ -50,6 +51,7 @@ import {
   conflictOn,
   type KeptReason,
   mergeWrites,
+  type OutboxAlsoWrite,
   type OutboxRecord,
   type OutboxStore,
   type OutboxWrite,
@@ -67,6 +69,8 @@ export type SyncStop =
   | Readonly<{ kind: 'schema' }>;
 
 export type SyncClientState = Readonly<{
+  access?: SyncAccess;
+  caughtUp: boolean;
   joined: boolean;
   kept: ReadonlyArray<Readonly<{ reason: KeptReason; seq: number }>>;
   offline: boolean;
@@ -82,7 +86,8 @@ type SentBatch = Extract<SavedBatch, { state: 'sent' }>;
 type UnsentBatch = Extract<SavedBatch, { state: 'saved' }>;
 
 export type PreparedLand = Readonly<{
-  drop: number;
+  also?: OutboxAlsoWrite;
+  drop?: number;
   nextSeq: number;
   put: UnsentBatch;
 }>;
@@ -306,6 +311,8 @@ export const createWriter = ({
   let record = opened;
   let link: SyncLink | null = null;
   let connectionEpoch = 0;
+  let access: SyncAccess | undefined;
+  let maxChangeBytes = SYNC_MAX_MESSAGE_BYTES;
   let joined = false;
   let target: number | null = null;
   let freezing = false;
@@ -314,6 +321,7 @@ export const createWriter = ({
   let stopped: SyncStop | null = null;
   let destroyed = false;
   let drifted = false;
+  let handedOnConnection = false;
   const savedLive = new Set<number>();
   const heldEvents: Array<Readonly<{ epoch: number; event: SyncEvent }>> = [];
 
@@ -370,10 +378,12 @@ export const createWriter = ({
   if (fresh) save({ confirmed: record.confirmed, head: record.head });
 
   const release = () => {
+    if (access === 'read') return;
+
     const sent = inFlight();
 
     if (!sent || sent.frame !== savedFrame) return;
-    if (measureMessage(sent.frame, SYNC_MAX_MESSAGE_BYTES) !== null) {
+    if (measureMessage(sent.frame, maxChangeBytes) !== null) {
       link?.hold(sent.frame);
     } else {
       keep(sent, { kind: 'size' });
@@ -384,6 +394,7 @@ export const createWriter = ({
   const stop = (reason: SyncStop) => {
     stopped = reason;
     joined = false;
+    handedOnConnection = false;
     savedLive.clear();
     link?.close();
     link = null;
@@ -392,6 +403,68 @@ export const createWriter = ({
     } else if (reason.kind === 'invalid') {
       save({ head: { ...record.head, adoptOnly: true } });
     }
+  };
+
+  const convertBatchesToKept = (
+    reason: KeptReason,
+    options: Readonly<{ gapSaved: boolean; keepWithheldRecords?: boolean }>
+  ): SavedBatch[] => {
+    const positions = shownAt(record.batches, record.confirmed.document);
+
+    return record.batches.map((batch): SavedBatch => {
+      if (batch.state === 'kept') return batch;
+      if (batch.state === 'withheld') {
+        const changeJson = frameChangeOf(batch.frame).toJSON();
+
+        return {
+          ...provenanceOf(batch),
+          change: changeJson,
+          frame: batch.frame,
+          origin: batch.origin
+            ? { ...batch.origin, gap: true as const }
+            : { change: changeJson, gap: true as const, since: [] },
+          reason:
+            options.keepWithheldRecords && batch.records
+              ? conflictOn(batch.records)
+              : reason,
+          state: 'kept',
+        };
+      }
+
+      return leaving(
+        batch,
+        positions.get(batch.seq),
+        reason,
+        undefined,
+        batch.state === 'sent' ? true : options.gapSaved
+      );
+    });
+  };
+
+  const convertReadOnlyDrafts = () => {
+    if (destroyed || stopped || access !== 'read' || !caughtUp()) return;
+    if (handedOnConnection && inFlight()) return;
+    if (!record.batches.some((batch) => batch.state !== 'kept')) return;
+
+    const nextBatches = convertBatchesToKept(
+      { kind: 'refused', reason: 'grant' },
+      { gapSaved: false }
+    );
+    const put = replaced(record.batches, nextBatches);
+
+    if (put.length === 0) return;
+
+    drifted = showDocument(record.confirmed.document) === 'rewritten';
+    stalled = false;
+    savedFrame = null;
+    handedFrame = null;
+    handedOnConnection = false;
+    link?.hold(null);
+    save({
+      put,
+      ...forgetRebuilds(),
+    });
+    showExactly();
   };
 
   const movedDecision: KeepAs = (batch) =>
@@ -877,6 +950,7 @@ export const createWriter = ({
 
     return destroyed ||
       stopped ||
+      access === 'read' ||
       !link ||
       !joined ||
       stalled ||
@@ -1002,6 +1076,7 @@ export const createWriter = ({
           connectionEpoch += 1;
           heldEvents.length = 0;
           joined = false;
+          handedOnConnection = false;
           stalled = false;
           savedLive.clear();
           break;
@@ -1011,6 +1086,10 @@ export const createWriter = ({
           break;
         }
         case 'grant': {
+          ({ access } = event);
+          if (event.access === 'read') {
+            link?.hold(null);
+          }
           break;
         }
         case 'presence': {
@@ -1073,14 +1152,20 @@ export const createWriter = ({
             stop({ kind: 'ahead' });
             break;
           }
+          ({ access, maxChangeBytes } = event);
+          handedOnConnection = false;
           joined = true;
           target = event.version;
+          if (event.access === 'read') {
+            link?.hold(null);
+          }
           if (record.head.epoch === null) {
             save({ head: { ...record.head, epoch: event.epoch } });
           }
           break;
         }
       }
+      convertReadOnlyDrafts();
     } catch {
       stop({ kind: 'invalid' });
     }
@@ -1149,6 +1234,7 @@ export const createWriter = ({
       receive,
       sending: (frame) => {
         handedFrame = frame;
+        handedOnConnection = true;
       },
     });
     release();
@@ -1156,7 +1242,7 @@ export const createWriter = ({
 
   return {
     connect,
-    close: () => {
+    close: (closeOptions?: Readonly<{ skipPrune?: boolean }>) => {
       const sent = inFlight();
 
       try {
@@ -1170,12 +1256,14 @@ export const createWriter = ({
         heldEvents.length = 0;
         stopComposing?.();
         savedLive.clear();
+        handedOnConnection = false;
         link?.close();
         link = null;
       }
 
       return writes.retrySaves().then(async () => {
         if (
+          !closeOptions?.skipPrune &&
           !record.head.stopped &&
           record.confirmed.version !== null &&
           record.batches.length === 0
@@ -1184,23 +1272,65 @@ export const createWriter = ({
         }
       });
     },
-    discard: (seq: number) => {
-      save({ drop: [seq] });
+    discard: (seq: number) => save({ drop: [seq] }),
+    dropLocal: (seq: number) => {
+      if (destroyed) return;
+      record = applyWrite(record, { drop: [seq] });
     },
     halt: () => stop({ kind: 'invalid' }),
-    land: ({ drop, nextSeq, put }: PreparedLand) => {
-      if (destroyed) return false;
+    keepUnsentOnStop: () => {
+      if (destroyed) return 0;
+      if (!record.batches.some((batch) => batch.state !== 'kept')) return 0;
+
+      const reason: KeptReason =
+        stopped?.kind === 'invalid' ? { kind: 'invalid' } : { kind: 'expired' };
+      const nextBatches = convertBatchesToKept(reason, {
+        gapSaved: true,
+        keepWithheldRecords: true,
+      });
+      const put = replaced(record.batches, nextBatches);
+
+      if (put.length === 0) return 0;
+
+      savedFrame = null;
+      handedFrame = null;
+      handedOnConnection = false;
+
+      return save({
+        put,
+        ...forgetRebuilds(),
+      });
+    },
+    land: ({ also, drop, nextSeq, put }: PreparedLand): number | null => {
+      if (destroyed) return null;
       if (caughtUp()) savedLive.add(put.seq);
-      save({
-        drop: [drop],
+
+      return save({
+        ...(also ? { also: [also] } : {}),
+        ...(drop === undefined ? {} : { drop: [drop] }),
         head: { ...record.head, nextSeq },
         put: [put],
         ...forgetRebuilds(),
       });
-
-      return true;
     },
     outbox: () => record,
+    prepareAdoptedLand: (
+      also: OutboxAlsoWrite,
+      change: DocumentChange
+    ): PreparedLand => {
+      const { nextSeq } = record.head;
+
+      return {
+        also,
+        nextSeq: nextSeq + 1,
+        put: {
+          change: change.toJSON(),
+          decision: null,
+          seq: nextSeq,
+          state: 'saved',
+        },
+      };
+    },
     prepareLand: (seq: number, change: DocumentChange): PreparedLand => {
       if (batchAt(seq)?.state !== 'kept') {
         throw new Error(`The outbox keeps no batch ${seq}.`);
@@ -1220,6 +1350,71 @@ export const createWriter = ({
       };
     },
     rebuilds: () => record.rebuilds,
+    resetOutbox: async () => {
+      if (destroyed) return;
+
+      connectionEpoch += 1;
+      heldEvents.length = 0;
+      joined = false;
+      stalled = false;
+      target = null;
+      savedLive.clear();
+      savedFrame = null;
+      handedFrame = null;
+      handedOnConnection = false;
+      link?.close();
+      link = null;
+      stopped = null;
+      access = undefined;
+
+      const nextBatches = convertBatchesToKept(
+        { kind: 'expired' },
+        { gapSaved: true, keepWithheldRecords: true }
+      );
+      const put = replaced(record.batches, nextBatches);
+      const { adoptOnly: _adoptOnly, ...restHead } = record.head;
+
+      drifted = showDocument(record.confirmed.document) === 'rewritten';
+      const rev = save({
+        confirmed: { document: record.confirmed.document, version: null },
+        head: { ...restHead, epoch: null, stopped: false },
+        ...(put.length > 0 ? { put } : {}),
+        ...forgetRebuilds(),
+      });
+
+      changed();
+      await writes.durable(rev);
+      if (destroyed) return;
+      if (!record.head.offline) {
+        connect();
+      }
+      changed();
+    },
+    restart: () => {
+      if (destroyed) return;
+      if (
+        stopped &&
+        (stopped.kind === 'epoch' ||
+          stopped.kind === 'ahead' ||
+          stopped.kind === 'invalid')
+      ) {
+        return;
+      }
+
+      connectionEpoch += 1;
+      heldEvents.length = 0;
+      stopped = null;
+      joined = false;
+      stalled = false;
+      handedOnConnection = false;
+      savedLive.clear();
+      link?.close();
+      link = null;
+      if (!record.head.offline) {
+        connect();
+      }
+      changed();
+    },
     saveCommit: (
       change: DocumentChange,
       made: CommitDecision | null,
@@ -1322,6 +1517,7 @@ export const createWriter = ({
         connectionEpoch += 1;
         heldEvents.length = 0;
         joined = false;
+        handedOnConnection = false;
         savedLive.clear();
         link?.close();
         link = null;
@@ -1331,6 +1527,8 @@ export const createWriter = ({
       changed();
     },
     state: (): SyncClientState => ({
+      ...(access === undefined ? {} : { access }),
+      caughtUp: caughtUp(),
       joined,
       kept: record.batches.flatMap((batch) =>
         batch.state === 'kept' ? [{ reason: batch.reason, seq: batch.seq }] : []
@@ -1343,5 +1541,6 @@ export const createWriter = ({
       version: record.confirmed.version,
       writer: record.head.writer,
     }),
+    waitDurable: (revision: number) => writes.durable(revision),
   };
 };

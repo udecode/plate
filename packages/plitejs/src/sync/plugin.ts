@@ -1,6 +1,6 @@
 import {
-  readAuthoredView,
   resolveAuthoredAuthor,
+  type SyncAccess,
 } from '../core/authored-runtime';
 import { getEditorRuntimeOwner } from '../core/editor-runtime';
 import { notifyObservers } from '../core/lifecycle-error';
@@ -34,22 +34,49 @@ import {
   type SyncKeptAction,
   type SyncKeptResult,
 } from './client/recovery';
+import type { SyncStop } from './client/writer';
 import type { SyncTransport } from './wire/transport';
 
-/** Connection phase of a live sync session. */
+/** Connection lifecycle phase of a sync session. */
 export type SyncConnectionState =
   | 'connected'
   | 'connecting'
   | 'offline'
-  | 'stalled';
+  | 'opening'
+  | 'stopped';
 
-/** Public status snapshot of a sync session. */
+/** Terminal stop reason reported when `SyncStatus.connection === 'stopped'`. */
+export type SyncStoppedReason =
+  | 'ahead'
+  | 'auth'
+  | 'epoch'
+  | 'invalid'
+  | 'open-failed'
+  | 'protocol'
+  | 'room'
+  | 'schema'
+  | 'size';
+
+/** Point-in-time connection, access, and local outbox state. */
 export type SyncStatus = Readonly<{
-  connection: SyncConnectionState;
+  /** Set by the last welcome or grant update, or restored from the cache. */
+  access?: SyncAccess;
+  /** True when IndexedDB persistence failed and memory fallback is active. */
   saveFailed: boolean;
+  /** True when an in-flight batch went unanswered and has not yet settled. */
+  stalled: boolean;
+  /** Unconfirmed local batches across this session's own and adopted outboxes. */
   unsent: number;
+  /** Latest server-confirmed room version known locally, or `null`. */
   version: number | null;
-}>;
+}> &
+  (
+    | Readonly<{
+        connection: Exclude<SyncConnectionState, 'stopped'>;
+        stoppedReason?: undefined;
+      }>
+    | Readonly<{ connection: 'stopped'; stoppedReason: SyncStoppedReason }>
+  );
 
 /** Options for the headless `sync()` plugin. */
 export type SyncPluginOptions = Readonly<{
@@ -65,7 +92,7 @@ export type SyncPluginOptions = Readonly<{
   transport: SyncTransport;
 }>;
 
-/** Public 9-method sync API mounted at `editor.api.sync`. */
+/** Public sync API mounted at `editor.api.sync`. */
 export type SyncApi = Readonly<{
   /** Resolves a kept conflict card by opaque `id` (`'apply'` or `'discard'`). */
   decide: (id: string, action: SyncKeptAction) => Promise<SyncKeptResult>;
@@ -75,6 +102,10 @@ export type SyncApi = Readonly<{
   remoteCursor: (peer: string) => SyncRemoteCursor | null;
   /** Returns all active remote cursors projected onto the current document. */
   remoteCursors: () => readonly SyncRemoteCursor[];
+  /** Moves all unsent batches (`saved`, `sent`, `withheld`) to kept cards, clears stopped base state, and reconnects fresh. */
+  resetOutbox: () => Promise<void>;
+  /** Reconnects with a fresh token, or reruns a failed open. No-op on `'epoch'`/`'ahead'`/`'invalid'` stops. */
+  restart: () => void;
   /** Switches this sync client offline (`false`) or online (`true`). */
   setOnline: (online: boolean) => void;
   /** Returns the current connection and outbox status snapshot. */
@@ -85,6 +116,8 @@ export type SyncApi = Readonly<{
   subscribeRemoteCursors: (listener: () => void) => () => void;
   /** Subscribes to changes in the sync status snapshot. */
   subscribeStatus: (listener: () => void) => () => void;
+  /** Resolves when connected, caught up, and `unsent === 0`. Rejects on stopped, offline, or destroy. */
+  whenSynced: () => Promise<void>;
 }>;
 
 /** @internal */
@@ -98,6 +131,8 @@ export type SyncController = Readonly<{
   remoteCursor: (peer: string) => SyncRemoteCursor | null;
   remoteCursorIds: () => readonly string[];
   remoteCursors: () => readonly SyncRemoteCursor[];
+  resetOutbox: (view: AnyEditor) => Promise<void>;
+  restart: (view: AnyEditor) => void;
   setOnline: (online: boolean, view: AnyEditor) => void;
   status: () => SyncStatus;
   subscribeKept: (listener: () => void) => () => void;
@@ -105,6 +140,7 @@ export type SyncController = Readonly<{
   subscribeRemoteCursorIds: (listener: () => void) => () => void;
   subscribeRemoteCursors: (listener: () => void) => () => void;
   subscribeStatus: (listener: () => void) => () => void;
+  whenSynced: () => Promise<void>;
 }>;
 
 const ACTIVE_CONTROLLERS = new WeakMap<object, SyncController>();
@@ -119,34 +155,59 @@ const EMPTY_KEPT: readonly SyncKeptItem[] = Object.freeze([]);
 const EMPTY_CURSORS: readonly SyncRemoteCursor[] = Object.freeze([]);
 const EMPTY_IDS: readonly string[] = Object.freeze([]);
 
-const INITIAL_STATUS: SyncStatus = Object.freeze({
-  connection: 'connecting',
+/** @internal */
+export const INITIAL_STATUS: SyncStatus = Object.freeze({
+  connection: 'opening',
   saveFailed: false,
+  stalled: false,
   unsent: 0,
   version: null,
 });
 
+const stoppedReasonOf = (stop: SyncStop): SyncStoppedReason => {
+  if (stop.kind === 'join') {
+    return stop.reason === 'unauthorized' ? 'auth' : stop.reason;
+  }
+
+  return stop.kind;
+};
+
 const statusOfClient = (client: SyncClient): SyncStatus => {
   const s = client.state();
-  const connection: SyncConnectionState = s.offline
-    ? 'offline'
-    : s.stalled || s.stopped !== null
-      ? 'stalled'
-      : s.joined
-        ? 'connected'
-        : 'connecting';
-
-  return Object.freeze({
-    connection,
+  const base = {
+    ...(s.access === undefined ? {} : { access: s.access }),
     saveFailed: s.saveFailed,
+    stalled: s.stalled,
     unsent: s.unsent,
     version: s.version,
+  };
+
+  if (s.stopped !== null) {
+    return Object.freeze({
+      ...base,
+      connection: 'stopped' as const,
+      stoppedReason: stoppedReasonOf(s.stopped),
+    });
+  }
+
+  const connection: Exclude<SyncConnectionState, 'stopped'> = s.offline
+    ? 'offline'
+    : s.joined
+      ? 'connected'
+      : 'connecting';
+
+  return Object.freeze({
+    ...base,
+    connection,
   });
 };
 
 const sameStatus = (left: SyncStatus, right: SyncStatus): boolean =>
   left.connection === right.connection &&
+  left.stoppedReason === right.stoppedReason &&
+  left.access === right.access &&
   left.saveFailed === right.saveFailed &&
+  left.stalled === right.stalled &&
   left.unsent === right.unsent &&
   left.version === right.version;
 
@@ -157,25 +218,30 @@ const sameKeptList = (
   left.length === right.length &&
   left.every(
     (item, index) =>
-      item.id === right[index]?.id &&
-      item.preview === right[index]?.preview &&
-      item.reason.kind === right[index]?.reason.kind
+      item === right[index] ||
+      (item.id === right[index]?.id &&
+        item.preview === right[index]?.preview &&
+        item.text === right[index]?.text &&
+        item.reason.kind === right[index]?.reason.kind)
   );
 
 const assertCanMutateSync = (view: AnyEditor, operation: string): void => {
   if (isProposeOnlyView(view)) {
     refuseWritePolicy(operation);
   }
+};
 
-  const authoredView = readAuthoredView(view);
+type AdmissionBlock = 'opening' | 'read' | 'stopped' | null;
 
-  if (
-    authoredView !== undefined &&
-    'intent' in authoredView &&
-    authoredView.intent === 'propose'
-  ) {
-    throw new Error(`Cannot call ${operation} on a view in Suggesting mode.`);
-  }
+const admissionBlockOf = (
+  status: SyncStatus,
+  opening: boolean
+): AdmissionBlock => {
+  if (opening || status.connection === 'opening') return 'opening';
+  if (status.connection === 'stopped') return 'stopped';
+  if (status.access === 'read') return 'read';
+
+  return null;
 };
 
 const resolveActor = (
@@ -222,12 +288,20 @@ export const sync = (options: SyncPluginOptions) => {
       let desiredOnline: boolean | null = null;
       let cachedStatus: SyncStatus = INITIAL_STATUS;
       let cachedKept: readonly SyncKeptItem[] = EMPTY_KEPT;
+      let opening = true;
+      let ownWrites = 0;
+      let lastBlock: AdmissionBlock = 'opening';
+      let retryOpen: (() => void) | null = null;
+      let pendingOpen: Promise<void> = Promise.resolve();
 
       const statusListeners = new Set<() => void>();
       const keptListeners = new Set<() => void>();
       const cursorListeners = new Set<() => void>();
       const cursorIdListeners = new Set<() => void>();
       const perPeerListeners = new Map<string, Set<() => void>>();
+      const preOpenSyncWaiters = new Set<
+        Readonly<{ reject: (error: Error) => void; resolve: () => void }>
+      >();
 
       let stopClientSub: (() => void) | null = null;
       let stopCursorsSub: (() => void) | null = null;
@@ -240,15 +314,48 @@ export const sync = (options: SyncPluginOptions) => {
         });
       };
 
+      const rejectPreOpenWaiters = (error: Error) => {
+        for (const waiter of [...preOpenSyncWaiters]) {
+          preOpenSyncWaiters.delete(waiter);
+          waiter.reject(error);
+        }
+      };
+
+      const refreshAdmission = () => {
+        const nextBlock = admissionBlockOf(cachedStatus, opening);
+
+        if (nextBlock === lastBlock) return;
+        lastBlock = nextBlock;
+        notifyEditorAdmissionChange(owner);
+      };
+
+      const setOpening = (next: boolean) => {
+        if (opening === next) return;
+        opening = next;
+        refreshAdmission();
+      };
+
+      const setStatus = (nextStatus: SyncStatus) => {
+        const changed = !sameStatus(cachedStatus, nextStatus);
+
+        cachedStatus = nextStatus;
+        refreshAdmission();
+        if (changed) notify(statusListeners);
+      };
+
+      const runOwn = <T>(fn: () => T): T => {
+        ownWrites += 1;
+        try {
+          return fn();
+        } finally {
+          ownWrites -= 1;
+        }
+      };
+
       const syncSnapshots = () => {
         if (!client) return;
 
-        const nextStatus = statusOfClient(client);
-
-        if (!sameStatus(cachedStatus, nextStatus)) {
-          cachedStatus = nextStatus;
-          notify(statusListeners);
-        }
+        setStatus(statusOfClient(client));
 
         const nextKept = client.keptItems();
 
@@ -281,18 +388,46 @@ export const sync = (options: SyncPluginOptions) => {
         remoteCursor: (peer) => client?.remoteCursor(peer) ?? null,
         remoteCursorIds: () => client?.remoteCursorIds() ?? EMPTY_IDS,
         remoteCursors: () => client?.remoteCursors() ?? EMPTY_CURSORS,
+        resetOutbox: (view) => {
+          assertCanMutateSync(view, 'sync.resetOutbox');
+          if (!client) {
+            if (
+              cachedStatus.connection === 'stopped' &&
+              cachedStatus.stoppedReason === 'open-failed' &&
+              retryOpen
+            ) {
+              retryOpen();
+            }
+
+            return Promise.resolve();
+          }
+
+          return client.resetOutbox().then(() => {
+            syncSnapshots();
+          });
+        },
+        restart: (view) => {
+          assertCanMutateSync(view, 'sync.restart');
+          if (!client) {
+            if (
+              cachedStatus.connection === 'stopped' &&
+              cachedStatus.stoppedReason === 'open-failed' &&
+              retryOpen
+            ) {
+              retryOpen();
+            }
+
+            return;
+          }
+          client.restart();
+          syncSnapshots();
+        },
         setOnline: (online, view) => {
           assertCanMutateSync(view, 'sync.setOnline');
           desiredOnline = online;
           if (!client) {
-            const nextStatus: SyncStatus = Object.freeze({
-              ...cachedStatus,
-              connection: online ? 'connecting' : 'offline',
-            });
-
-            if (!sameStatus(cachedStatus, nextStatus)) {
-              cachedStatus = nextStatus;
-              notify(statusListeners);
+            if (!online) {
+              rejectPreOpenWaiters(new Error('Sync session is offline.'));
             }
 
             return;
@@ -348,31 +483,62 @@ export const sync = (options: SyncPluginOptions) => {
             statusListeners.delete(listener);
           };
         },
+        whenSynced: () => {
+          if (client) return client.whenSynced();
+          if (cachedStatus.connection === 'stopped') {
+            return Promise.reject(
+              new Error(`Sync session stopped (${cachedStatus.stoppedReason}).`)
+            );
+          }
+          if (
+            desiredOnline === false ||
+            cachedStatus.connection === 'offline'
+          ) {
+            return Promise.reject(new Error('Sync session is offline.'));
+          }
+
+          return new Promise<void>((resolve, reject) => {
+            preOpenSyncWaiters.add({ reject, resolve });
+          });
+        },
       };
 
       controllers.set(owner, controller);
       ACTIVE_CONTROLLERS.set(owner, controller);
       boundSchemas.set(owner, editor.read.schema.identity());
 
-      // Block user writes while dormant or while the async outbox claim is
-      // opening so pre-claim edits never bypass the outbox or get silently
-      // overwritten by the room snapshot. Only openSyncClient's own internal
-      // restore callback may write while opening is true.
-      let opening = true;
-      let restoringOutbox = false;
-      let pendingOpen: Promise<void> = Promise.resolve();
-      const setOpening = (next: boolean) => {
-        if (opening === next) return;
-        opening = next;
-        notifyEditorAdmissionChange(owner);
-      };
-      const unregisterOpeningCheck = registerEditorAdmissionCheck(
+      // Block user writes while opening, on every terminal stop, or under a
+      // read-only grant. Only this plugin's internal `runOwn` wrapper bypasses
+      // the check for restore, remote landing, and outbox reset.
+      const unregisterAdmissionCheck = registerEditorAdmissionCheck(
         editor,
         ({ change }) => {
-          if (opening && !change.empty && !restoringOutbox) {
+          if (change.empty || ownWrites > 0) return;
+
+          const block = admissionBlockOf(cachedStatus, opening);
+
+          if (block === 'opening') {
             throw new EditorRefusalError(
               { reason: 'sync-opening' },
               'Sync session is still opening; wait for initialization before editing.'
+            );
+          }
+          if (block === 'stopped') {
+            throw new EditorRefusalError(
+              {
+                reason: 'sync-stopped',
+                stoppedReason:
+                  cachedStatus.connection === 'stopped'
+                    ? cachedStatus.stoppedReason
+                    : 'invalid',
+              },
+              'Sync session is stopped; resolve or reset before editing.'
+            );
+          }
+          if (block === 'read') {
+            throw new EditorRefusalError(
+              { reason: 'sync-read-only' },
+              'Sync session has read-only access.'
             );
           }
         }
@@ -383,7 +549,7 @@ export const sync = (options: SyncPluginOptions) => {
       // open spurious connections or claim outbox locks.
       acquire(() => {
         let released = false;
-        setOpening(true);
+        let openAttempt = 0;
 
         const actor = resolveActor(editor, options.actor);
         const persistence = resolveSyncPersistence(options.persistence);
@@ -391,84 +557,117 @@ export const sync = (options: SyncPluginOptions) => {
           persistence,
           `${options.room}:${actor}`
         );
-        const reopen = consumeReopenWriter(options.room, actor);
 
-        const previousOpen = pendingOpen;
-        const currentOpen = previousOpen
-          .catch(() => {})
-          .then(() => {
-            if (released) throw new SyncOpenCancelledError();
+        const beginOpen = () => {
+          openAttempt += 1;
 
-            return openSyncClient({
-              actor,
-              delegatedActors: options.delegatedActors,
-              editor,
-              initialOnline: () => desiredOnline ?? true,
-              isCancelled: () => released,
-              locks,
-              onReady: () => {
-                if (!released) setOpening(false);
-              },
-              reopen,
-              room: options.room,
-              runRestore: (fn) => {
-                if (released) throw new SyncOpenCancelledError();
-                restoringOutbox = true;
-                try {
-                  return fn();
-                } finally {
-                  restoringOutbox = false;
-                }
-              },
-              store,
-              transport: options.transport,
-            });
-          })
-          .then((openedClient) => {
-            if (released) {
-              openedClient.destroy();
+          const attemptId = openAttempt;
+          const reopen = consumeReopenWriter(options.room, actor);
 
-              return;
-            }
+          setOpening(true);
+          setStatus(INITIAL_STATUS);
 
-            client = openedClient;
-            setOpening(false);
+          const previousOpen = pendingOpen;
+          const currentOpen = previousOpen
+            .catch(() => {})
+            .then(() => {
+              if (released || attemptId !== openAttempt) {
+                throw new SyncOpenCancelledError();
+              }
 
-            stopClientSub = openedClient.subscribe(syncSnapshots);
-            stopCursorsSub = openedClient.subscribeRemoteCursors(() => {
+              return openSyncClient({
+                actor,
+                delegatedActors: options.delegatedActors,
+                editor,
+                initialOnline: () => desiredOnline ?? true,
+                isCancelled: () => released || attemptId !== openAttempt,
+                locks,
+                onReady: () => {
+                  if (!released && attemptId === openAttempt) {
+                    setOpening(false);
+                  }
+                },
+                reopen,
+                room: options.room,
+                runOwn: (fn) => {
+                  if (released || attemptId !== openAttempt) {
+                    throw new SyncOpenCancelledError();
+                  }
+
+                  return runOwn(fn);
+                },
+                store,
+                transport: options.transport,
+              });
+            })
+            .then((openedClient) => {
+              if (released || attemptId !== openAttempt) {
+                openedClient.destroy();
+
+                return;
+              }
+
+              client = openedClient;
+              setOpening(false);
+
+              stopClientSub = openedClient.subscribe(syncSnapshots);
+              stopCursorsSub = openedClient.subscribeRemoteCursors(() => {
+                notify(cursorListeners);
+              });
+              stopCursorIdsSub = openedClient.subscribeRemoteCursorIds(() => {
+                notify(cursorIdListeners);
+              });
+              for (const peer of perPeerListeners.keys()) {
+                attachPeerSub(peer);
+              }
+
+              if (desiredOnline !== null) {
+                openedClient.setOnline(desiredOnline);
+              }
+              syncSnapshots();
+              for (const waiter of [...preOpenSyncWaiters]) {
+                preOpenSyncWaiters.delete(waiter);
+                openedClient.whenSynced().then(waiter.resolve, waiter.reject);
+              }
               notify(cursorListeners);
-            });
-            stopCursorIdsSub = openedClient.subscribeRemoteCursorIds(() => {
               notify(cursorIdListeners);
+              for (const set of perPeerListeners.values()) notify(set);
+            })
+            .catch((error: unknown) => {
+              if (
+                released ||
+                attemptId !== openAttempt ||
+                error instanceof SyncOpenCancelledError
+              ) {
+                return;
+              }
+              setOpening(false);
+              setStatus(
+                Object.freeze({
+                  connection: 'stopped' as const,
+                  saveFailed: true,
+                  stalled: false,
+                  stoppedReason: 'open-failed' as const,
+                  unsent: 0,
+                  version: null,
+                })
+              );
+              rejectPreOpenWaiters(
+                new Error('Sync session stopped (open-failed).')
+              );
             });
-            for (const peer of perPeerListeners.keys()) {
-              attachPeerSub(peer);
-            }
 
-            if (desiredOnline !== null) {
-              openedClient.setOnline(desiredOnline);
-            }
-            syncSnapshots();
-            notify(cursorListeners);
-            notify(cursorIdListeners);
-            for (const set of perPeerListeners.values()) notify(set);
-          })
-          .catch((error: unknown) => {
-            if (released || error instanceof SyncOpenCancelledError) return;
-            setOpening(false);
-            cachedStatus = Object.freeze({
-              ...cachedStatus,
-              connection: 'offline',
-              saveFailed: true,
-            });
-            notify(statusListeners);
-          });
+          pendingOpen = currentOpen;
+        };
 
-        pendingOpen = currentOpen;
+        retryOpen = beginOpen;
+        beginOpen();
 
         return () => {
           released = true;
+          retryOpen = null;
           setOpening(true);
+          rejectPreOpenWaiters(new Error('Sync session was destroyed.'));
           stopClientSub?.();
           stopClientSub = null;
           stopCursorsSub?.();
@@ -489,10 +688,7 @@ export const sync = (options: SyncPluginOptions) => {
             client.destroy();
             client = null;
           }
-          if (!sameStatus(cachedStatus, INITIAL_STATUS)) {
-            cachedStatus = INITIAL_STATUS;
-            notify(statusListeners);
-          }
+          setStatus(INITIAL_STATUS);
           if (cachedKept.length > 0) {
             cachedKept = EMPTY_KEPT;
             notify(keptListeners);
@@ -504,8 +700,10 @@ export const sync = (options: SyncPluginOptions) => {
       });
 
       onCleanup(() => {
+        retryOpen = null;
+        rejectPreOpenWaiters(new Error('Sync session was destroyed.'));
         setOpening(false);
-        unregisterOpeningCheck();
+        unregisterAdmissionCheck();
         controllers.delete(owner);
         boundSchemas.delete(owner);
         if (ACTIVE_CONTROLLERS.get(owner) === controller) {
@@ -520,6 +718,8 @@ export const sync = (options: SyncPluginOptions) => {
       kept: () => requireController(editor).kept(),
       remoteCursor: (peer) => requireController(editor).remoteCursor(peer),
       remoteCursors: () => requireController(editor).remoteCursors(),
+      resetOutbox: () => requireController(editor).resetOutbox(editor),
+      restart: () => requireController(editor).restart(editor),
       setOnline: (online) =>
         requireController(editor).setOnline(online, editor),
       status: () => requireController(editor).status(),
@@ -529,6 +729,7 @@ export const sync = (options: SyncPluginOptions) => {
         requireController(editor).subscribeRemoteCursors(listener),
       subscribeStatus: (listener) =>
         requireController(editor).subscribeStatus(listener),
+      whenSynced: () => requireController(editor).whenSynced(),
     }),
     validate: ({ editor, schema }) => {
       const bound = boundSchemas.get(getEditorRuntimeOwner(editor));

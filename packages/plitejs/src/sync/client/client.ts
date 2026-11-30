@@ -7,6 +7,7 @@ import {
 import {
   bindV4DocumentChange,
   DocumentChange,
+  type DocumentChangeJson,
   getV4Steps,
   withoutRetainedRecordSets,
   documentChangeBetween,
@@ -55,6 +56,7 @@ import type { AnyEditor, EditorCommit } from '../../interfaces/editor';
 import { randomUuid } from '../../internal/random-uuid';
 import {
   documentOf,
+  rebaseOver,
   sameDocument,
   schemaFingerprintOf,
   setValuedIn,
@@ -75,6 +77,7 @@ import type {
   KeptReason,
   OutboxRecord,
   OutboxStore,
+  SavedBatch,
   StepRebuild,
 } from './outbox';
 import {
@@ -82,7 +85,7 @@ import {
   encodeSelectionToWire,
   type SyncRemoteCursor,
 } from './presence';
-import { previewOfChange } from './preview';
+import { previewOfChange, textOfChange } from './preview';
 import {
   rebasedKept,
   refused,
@@ -129,9 +132,16 @@ const resolveClientDecisions = (
 
 /** One kept conflict item surfaced for user review (`apply` or `discard`). */
 export type SyncKeptItem = Readonly<{
+  /** Lazily returns the stored canonical v4 change for lossless export. */
+  exportChange: () => DocumentChangeJson;
+  /** Opaque stable identifier (`<writerId>:<seq>`). */
   id: string;
+  /** Single-line summary excerpt (<= 160 chars) or operation label. */
   preview: string;
+  /** Why this local batch could not merge automatically. */
   reason: KeptReason;
+  /** Full uncompressed inserted plain text (one line per block; `''` if none). */
+  text: string;
 }>;
 
 export type SyncClientDecisions = Readonly<{
@@ -163,12 +173,15 @@ export type SyncClient = Readonly<{
   remoteCursor: (peer: string) => SyncRemoteCursor | null;
   remoteCursorIds: () => readonly string[];
   remoteCursors: () => readonly SyncRemoteCursor[];
+  resetOutbox: () => Promise<void>;
+  restart: () => void;
   setOnline: (online: boolean) => void;
   state: () => SyncClientState & Readonly<{ draining: number }>;
   subscribe: (listener: () => void) => () => void;
   subscribeRemoteCursor: (peer: string, listener: () => void) => () => void;
   subscribeRemoteCursorIds: (listener: () => void) => () => void;
   subscribeRemoteCursors: (listener: () => void) => () => void;
+  whenSynced: () => Promise<void>;
 }>;
 
 type Writer = ReturnType<typeof createWriter>;
@@ -192,6 +205,7 @@ export type ClientOptions = Readonly<{
   onReady?: () => void;
   reopen?: string;
   room: string;
+  runOwn?: <T>(fn: () => T) => T;
   runRestore?: <T>(fn: () => T) => T;
   store: OutboxStore;
   transport: SyncTransport;
@@ -222,14 +236,13 @@ const blocksOf = (value: JsonEditorValue) => {
   return blocks;
 };
 
-const showsIn = (editor: AnyEditor) => {
+const showsIn = (editor: AnyEditor, runOwn?: <T>(fn: () => T) => T) => {
   const show = (change: DocumentChange, diffed = false) => {
     const committed: DocumentChange[] = [];
     const stop = editor.subscribeCommit((commit) => {
       committed.push(commit.changes);
     });
-
-    try {
+    const run = () => {
       editor.update(REMOTE_UPDATE, () => {
         if (diffed) {
           applyDocumentChange(getEditorRuntimeOwner(editor), change);
@@ -237,6 +250,14 @@ const showsIn = (editor: AnyEditor) => {
           applyUnnamedDocumentChange(getEditorRuntimeOwner(editor), change);
         }
       });
+    };
+
+    try {
+      if (runOwn) {
+        runOwn(run);
+      } else {
+        run();
+      }
     } finally {
       stop();
     }
@@ -317,6 +338,8 @@ const startClient = (
     initialOnline,
     onReady,
     room,
+    runOwn,
+    runRestore,
     store,
     transport,
   }: ClientOptions,
@@ -351,12 +374,70 @@ const startClient = (
   };
 
   const listeners = new Set<() => void>();
+  const syncWaiters = new Set<
+    Readonly<{ reject: (error: Error) => void; resolve: () => void }>
+  >();
   let destroyed = false;
+  const currentState = () => {
+    const primary = writer.state();
+    let totalUnsent = primary.unsent;
+
+    for (const other of draining.keys()) {
+      totalUnsent += other.state().unsent;
+    }
+
+    return { ...primary, draining: draining.size, unsent: totalUnsent };
+  };
+  const settleSyncWaiters = () => {
+    if (syncWaiters.size === 0) return;
+    if (destroyed) {
+      const error = new Error('Sync session was destroyed.');
+
+      for (const waiter of [...syncWaiters]) {
+        syncWaiters.delete(waiter);
+        waiter.reject(error);
+      }
+
+      return;
+    }
+
+    const s = currentState();
+
+    if (s.stopped !== null) {
+      const reason =
+        s.stopped.kind === 'join' ? s.stopped.reason : s.stopped.kind;
+      const error = new Error(`Sync session stopped (${reason}).`);
+
+      for (const waiter of [...syncWaiters]) {
+        syncWaiters.delete(waiter);
+        waiter.reject(error);
+      }
+
+      return;
+    }
+    if (s.offline) {
+      const error = new Error('Sync session is offline.');
+
+      for (const waiter of [...syncWaiters]) {
+        syncWaiters.delete(waiter);
+        waiter.reject(error);
+      }
+
+      return;
+    }
+    if (s.joined && s.caughtUp && s.unsent === 0) {
+      for (const waiter of [...syncWaiters]) {
+        syncWaiters.delete(waiter);
+        waiter.resolve();
+      }
+    }
+  };
   const notice = noticeOutsideUpdate(editor, () => {
     writerChanged();
     writer.send();
   });
   const changed = () => {
+    settleSyncWaiters();
     if (destroyed) return;
     if (isEditorPublishingCommit(editor)) {
       notice.mark();
@@ -366,7 +447,7 @@ const startClient = (
       listener()
     );
   };
-  const { show, showDocument } = showsIn(editor);
+  const { show, showDocument } = showsIn(editor, runOwn ?? runRestore);
   const compiledSchema = getCompiledEditorSchema(editor);
   const resolvedDecisions = resolveClientDecisions(editor, decisions);
   const gridSpec = gridSchemaSpecOf(compiledSchema);
@@ -454,8 +535,8 @@ const startClient = (
     string,
     Readonly<{ release: SyncRelease; writer: Writer }>
   >();
-  const finish = (done: Writer, free: SyncRelease) => {
-    void done.close().then(free);
+  const finish = (done: Writer, free: SyncRelease, skipPrune = false) => {
+    void done.close(skipPrune ? { skipPrune: true } : undefined).then(free);
   };
   const finishDrains = () => {
     for (const [other, free] of draining) finish(other, free);
@@ -551,6 +632,7 @@ const startClient = (
 
   for (const claimed of adopted) {
     const adoptedId = claimed.record.head.writer;
+    const isStoppedRecord = claimed.record.head.stopped;
     const hasUnsent = claimed.record.batches.some(
       (batch) => batch.state !== 'kept'
     );
@@ -561,17 +643,15 @@ const startClient = (
 
         if (draining.has(other) && (stopped || unsent === 0)) {
           draining.delete(other);
-          const hasRecoverableKept =
-            !stopped &&
-            other
-              .outbox()
-              .batches.some(
-                (batch) =>
-                  batch.state === 'kept' &&
-                  !(batch.reason.kind === 'expired' && batch.origin?.gap)
-              );
+          if (stopped) {
+            other.keepUnsentOnStop();
+          }
 
-          if (hasRecoverableKept) {
+          const hasKept = other
+            .outbox()
+            .batches.some((batch) => batch.state === 'kept');
+
+          if (hasKept) {
             other.setOffline(true);
             heldKept.set(adoptedId, {
               release: claimed.release,
@@ -599,7 +679,16 @@ const startClient = (
       transport,
     });
 
-    if (hasUnsent) {
+    if (isStoppedRecord) {
+      if (hasUnsent) {
+        other.keepUnsentOnStop();
+      }
+      if (other.outbox().batches.some((batch) => batch.state === 'kept')) {
+        heldKept.set(adoptedId, { release: claimed.release, writer: other });
+      } else {
+        finish(other, claimed.release);
+      }
+    } else if (hasUnsent) {
       draining.set(other, claimed.release);
     } else if (claimed.record.batches.length > 0) {
       heldKept.set(adoptedId, { release: claimed.release, writer: other });
@@ -745,6 +834,17 @@ const startClient = (
     );
     notice.mark();
   };
+  const findAdoptedWriter = (targetId: string): Writer | undefined => {
+    const heldEntry = heldKept.get(targetId);
+
+    if (heldEntry) return heldEntry.writer;
+    for (const other of draining.keys()) {
+      if (other.outbox().head.writer === targetId) return other;
+    }
+
+    return undefined;
+  };
+
   const gate = openLandingGate({
     capture: (commit, change, before, after) => {
       const delegated = change.empty
@@ -763,13 +863,47 @@ const startClient = (
     },
     editor,
     install: (prepared) => {
-      if (!writer.land(prepared)) return false;
+      const revision = writer.land(prepared);
+
+      if (revision === null) return null;
+      if (prepared.also) {
+        const adoptedWriter = findAdoptedWriter(prepared.also.writer);
+
+        for (const seq of prepared.also.drop) {
+          adoptedWriter?.dropLocal(seq);
+        }
+      }
       notice.mark();
 
-      return true;
+      return revision;
     },
-    keptAt: (seq) => writer.outbox().batches.find((batch) => batch.seq === seq),
-    prepare: writer.prepareLand,
+    keptAt: (seq, sourceWriter) => {
+      const target = sourceWriter ? findAdoptedWriter(sourceWriter) : writer;
+
+      return target?.outbox().batches.find((batch) => batch.seq === seq);
+    },
+    prepare: (seq, change, sourceWriter) => {
+      if (!sourceWriter) return writer.prepareLand(seq, change);
+
+      const target = findAdoptedWriter(sourceWriter);
+      const outbox = target?.outbox();
+      const targetBatch = outbox?.batches.find((batch) => batch.seq === seq);
+
+      if (!outbox || targetBatch?.state !== 'kept') {
+        throw new Error(`The outbox keeps no batch ${seq}.`);
+      }
+
+      const prune = outbox.batches.length === 1;
+
+      return writer.prepareAdoptedLand(
+        {
+          drop: [seq],
+          ...(prune ? { prune: true as const } : {}),
+          writer: sourceWriter,
+        },
+        change
+      );
+    },
     stop: () => {
       notice.mark();
       writer.halt();
@@ -911,6 +1045,28 @@ const startClient = (
   };
 
   const keptIdOf = (wId: string, seq: number) => `${wId}:${seq}`;
+  const keptItemCache = new WeakMap<SavedBatch, SyncKeptItem>();
+
+  const itemOfKeptBatch = (
+    targetId: string,
+    batch: Extract<SavedBatch, { state: 'kept' }>
+  ): SyncKeptItem => {
+    const cached = keptItemCache.get(batch);
+
+    if (cached) return cached;
+
+    const item: SyncKeptItem = Object.freeze({
+      exportChange: () => structuredClone(batch.change),
+      id: keptIdOf(targetId, batch.seq),
+      preview: previewOfChange(batch.change),
+      reason: batch.reason,
+      text: textOfChange(batch.change),
+    });
+
+    keptItemCache.set(batch, item);
+
+    return item;
+  };
 
   const collectKeptItems = (): readonly SyncKeptItem[] => {
     const items: SyncKeptItem[] = [];
@@ -920,11 +1076,7 @@ const startClient = (
 
       for (const batch of outbox.batches) {
         if (batch.state !== 'kept') continue;
-        items.push({
-          id: keptIdOf(targetId, batch.seq),
-          preview: previewOfChange(batch.change),
-          reason: batch.reason,
-        });
+        items.push(itemOfKeptBatch(targetId, batch));
       }
     };
 
@@ -942,16 +1094,7 @@ const startClient = (
     view: AnyEditor
   ): SyncKeptResult => {
     const heldEntry = heldKept.get(targetId);
-    let targetWriter = heldEntry?.writer;
-
-    if (!targetWriter) {
-      for (const other of draining.keys()) {
-        if (other.outbox().head.writer === targetId) {
-          targetWriter = other;
-          break;
-        }
-      }
-    }
+    const targetWriter = findAdoptedWriter(targetId);
 
     if (destroyed || writer.state().stopped) return refused('stopped');
     if (!targetWriter) return refused('missing');
@@ -963,7 +1106,7 @@ const startClient = (
     if (kept?.state !== 'kept') return refused('missing');
     if (!viewOf(view)) return refused('view');
 
-    const releaseIfEmpty = () => {
+    const releaseIfEmpty = (durable: Promise<void>, skipPrune: boolean) => {
       if (
         heldEntry &&
         heldKept.get(targetId) === heldEntry &&
@@ -971,13 +1114,16 @@ const startClient = (
         heldEntry.writer.state().kept.length === 0
       ) {
         heldKept.delete(targetId);
-        finish(heldEntry.writer, heldEntry.release);
+        void durable.then(() => {
+          finish(heldEntry.writer, heldEntry.release, skipPrune);
+        });
       }
     };
 
     if (action === 'discard') {
-      targetWriter.discard(seq);
-      releaseIfEmpty();
+      const rev = targetWriter.discard(seq);
+
+      releaseIfEmpty(targetWriter.waitDurable(rev), false);
       notice.mark();
 
       return { status: 'discarded' };
@@ -998,40 +1144,79 @@ const startClient = (
     if (sameDocument(rebased.draft, rebased.view)) return refused('unchanged');
 
     const currentDoc = documentOf(editor.read.value());
+    let targetChange = rebased.change;
+    let targetHead = rebased.view;
+    let targetDraft = rebased.draft;
 
     if (!sameDocument(currentDoc, rebased.view)) {
-      return refused('stale');
+      try {
+        const drift = documentChangeBetween(rebased.view, currentDoc, {
+          isSetValued,
+        });
+        const moved = rebaseOver(
+          [drift],
+          rebased.change,
+          rebased.view,
+          rebaseOptions
+        );
+
+        if (moved.kind !== 'rebased') return refused('conflict');
+        targetChange = moved.change;
+        targetHead = currentDoc;
+        targetDraft = targetChange.apply(currentDoc);
+        if (sameDocument(targetDraft, currentDoc)) return refused('unchanged');
+      } catch {
+        return refused('conflict');
+      }
     }
 
-    const freshChange = remintIntroducedIds(rebased.change, rebased.view, () =>
+    const freshChange = remintIntroducedIds(targetChange, targetHead, () =>
       getCompiledEditorSchema(editor).elementIdMint.next()
     );
     const freshDraft =
-      freshChange === rebased.change
-        ? rebased.draft
-        : freshChange.apply(rebased.view);
+      freshChange === targetChange
+        ? targetDraft
+        : freshChange.apply(targetHead);
 
-    // Apply onto the live editor (queued into primary writer) and atomically drop
-    // from the adopted outbox.
-    const nextSeqBefore = writer.outbox().head.nextSeq;
+    const { landedRevision, landedSeq, refusal, thrown, verdict } = landNow(
+      {
+        change: freshChange,
+        draft: freshDraft,
+        head: targetHead,
+        kept,
+        seq,
+        sourceWriter: targetId,
+      },
+      view
+    );
 
-    try {
-      view.update(() => {
-        applyDocumentChange(getEditorRuntimeOwner(view), freshChange);
-      });
-    } catch {
-      return refused('blocked', true);
+    if (landedSeq !== undefined) {
+      releaseIfEmpty(
+        landedRevision === undefined
+          ? Promise.resolve()
+          : writer.waitDurable(landedRevision),
+        true
+      );
+
+      return {
+        seq: landedSeq,
+        status: 'applied',
+        ...(thrown ? { threw: true } : {}),
+      };
     }
-
-    if (!sameDocument(documentOf(editor.read.value()), freshDraft)) {
+    if (
+      verdict === 'failed' ||
+      verdict === 'rewritten' ||
+      verdict === 'stopped'
+    ) {
+      return refused(verdict);
+    }
+    if (verdict === null && refusal === undefined && !thrown) {
       return refused('rewritten');
     }
+    if (refusal !== undefined) publishEditorRefusal(editor, refusal);
 
-    targetWriter.discard(seq);
-    releaseIfEmpty();
-    notice.mark();
-
-    return { seq: nextSeqBefore, status: 'applied' };
+    return refused('blocked', thrown !== null);
   };
 
   const decideByIdNow = (
@@ -1101,6 +1286,7 @@ const startClient = (
     destroy: () => {
       if (destroyed) return;
       destroyed = true;
+      settleSyncWaiters();
       notice.close();
       if (!landing) teardown();
     },
@@ -1108,12 +1294,24 @@ const startClient = (
     remoteCursor: presence.remoteCursor,
     remoteCursorIds: presence.remoteCursorIds,
     remoteCursors: presence.remoteCursors,
+    resetOutbox: () => {
+      const reset = deciding.then(() => writer.resetOutbox());
+
+      deciding = reset.catch(() => {});
+
+      return reset;
+    },
+    restart: () => {
+      if (destroyed) return;
+      writer.restart();
+      gateDrainsOnEditor();
+    },
     setOnline: (online) => {
       writer.setOffline(!online);
       if (online) return;
       for (const other of draining.keys()) other.setOffline(true);
     },
-    state: () => ({ ...writer.state(), draining: draining.size }),
+    state: currentState,
     subscribe: (listener) => {
       listeners.add(listener);
 
@@ -1122,6 +1320,30 @@ const startClient = (
     subscribeRemoteCursor: presence.subscribeCursor,
     subscribeRemoteCursorIds: presence.subscribeIds,
     subscribeRemoteCursors: presence.subscribeRemoteCursors,
+    whenSynced: () => {
+      if (destroyed) {
+        return Promise.reject(new Error('Sync session was destroyed.'));
+      }
+
+      const s = currentState();
+
+      if (s.stopped !== null) {
+        const reason =
+          s.stopped.kind === 'join' ? s.stopped.reason : s.stopped.kind;
+
+        return Promise.reject(new Error(`Sync session stopped (${reason}).`));
+      }
+      if (s.offline) {
+        return Promise.reject(new Error('Sync session is offline.'));
+      }
+      if (s.joined && s.caughtUp && s.unsent === 0) {
+        return Promise.resolve();
+      }
+
+      return new Promise<void>((resolve, reject) => {
+        syncWaiters.add({ reject, resolve });
+      });
+    },
   };
 };
 
@@ -1151,16 +1373,15 @@ export const openSyncClient = async (
     if (options.isCancelled?.()) {
       throw new SyncOpenCancelledError();
     }
-    const { showDocument } = showsIn(editor);
+    const { showDocument } = showsIn(
+      editor,
+      options.runOwn ?? options.runRestore
+    );
     const shows = ({ record }: ClaimedOutbox) => {
       try {
         const value = shownValue(record.confirmed.document, record.batches);
 
-        if (options.runRestore) {
-          options.runRestore(() => showDocument(value));
-        } else {
-          showDocument(value);
-        }
+        showDocument(value);
 
         return true;
       } catch {
@@ -1169,7 +1390,10 @@ export const openSyncClient = async (
     };
     const [oldest] = claimed;
     const opened =
-      oldest && !oldest.record.head.adoptOnly && shows(oldest)
+      oldest &&
+      !oldest.record.head.adoptOnly &&
+      !oldest.record.head.stopped &&
+      shows(oldest)
         ? oldest
         : undefined;
     const adopted = claimed.filter((claim) => claim !== opened);

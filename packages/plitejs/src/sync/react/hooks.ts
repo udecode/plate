@@ -18,20 +18,15 @@ import type { SyncKeptItem } from '../client/client';
 import type { SyncRemoteCursor } from '../client/presence';
 import {
   getActiveSyncController,
+  INITIAL_STATUS,
   type SyncController,
   type SyncStatus,
 } from '../plugin';
 
 const NOOP_SUBSCRIBE = () => () => {};
-const IDLE_STATUS: SyncStatus = Object.freeze({
-  connection: 'connecting',
-  saveFailed: false,
-  unsent: 0,
-  version: null,
-});
 const EMPTY_KEPT: readonly SyncKeptItem[] = Object.freeze([]);
 const EMPTY_IDS: readonly string[] = Object.freeze([]);
-const GET_IDLE_STATUS = () => IDLE_STATUS;
+const GET_IDLE_STATUS = () => INITIAL_STATUS;
 const GET_EMPTY_KEPT = () => EMPTY_KEPT;
 const GET_EMPTY_IDS = () => EMPTY_IDS;
 const GET_NULL_CURSOR = (): SyncRemoteCursor | null => null;

@@ -176,7 +176,7 @@ const probeSchemaJoin = async (
 
         if (
           current.connection === 'connected' ||
-          current.connection === 'stalled'
+          current.connection === 'stopped'
         ) {
           stop();
           resolve(current);
@@ -335,6 +335,22 @@ function PeerCard({ editor, peer }: { editor: DemoEditor; peer: DemoPeer }) {
   const status = useSyncStatus(editor);
   const connected = status.connection === 'connected';
   const offline = status.connection === 'offline';
+  const locked =
+    status.connection === 'opening' ||
+    status.connection === 'stopped' ||
+    status.access === 'read';
+  const statusLabel =
+    status.connection === 'connected'
+      ? status.stalled
+        ? 'Stalled'
+        : 'Synced'
+      : status.connection === 'offline'
+        ? 'Offline'
+        : status.connection === 'opening'
+          ? 'Opening'
+          : status.connection === 'stopped'
+            ? `Stopped (${status.stoppedReason})`
+            : 'Connecting';
 
   return (
     <Card className="min-w-0" data-peer={peer.id}>
@@ -349,15 +365,9 @@ function PeerCard({ editor, peer }: { editor: DemoEditor; peer: DemoPeer }) {
           </div>
           <Badge
             data-peer-status={status.connection}
-            variant={connected ? 'secondary' : 'destructive'}
+            variant={connected && !status.stalled ? 'secondary' : 'destructive'}
           >
-            {connected
-              ? 'Synced'
-              : offline
-                ? 'Offline'
-                : status.connection === 'stalled'
-                  ? 'Stalled'
-                  : 'Connecting'}
+            {statusLabel}
           </Badge>
         </div>
       </CardHeader>
@@ -366,9 +376,9 @@ function PeerCard({ editor, peer }: { editor: DemoEditor; peer: DemoPeer }) {
         <EditorContainer className="h-64">
           <Editor
             aria-label={`${peer.name} collaborative editor`}
-            aria-busy={status.connection === 'connecting'}
+            aria-busy={status.connection === 'opening'}
             className="px-6 py-4"
-            readOnly={status.connection === 'connecting'}
+            readOnly={locked}
             variant="demo"
           />
         </EditorContainer>

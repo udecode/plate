@@ -23,6 +23,7 @@ export type Landing = Readonly<{
   head: JsonEditorValue;
   kept: SavedBatch;
   seq: number;
+  sourceWriter?: string;
 }>;
 
 export type LandingVerdict =
@@ -33,6 +34,7 @@ export type LandingVerdict =
   | null;
 
 export type LandingOutcome = Readonly<{
+  landedRevision?: number;
   landedSeq?: number;
   refusal?: unknown;
   thrown: Readonly<{ value: unknown }> | null;
@@ -42,6 +44,7 @@ export type LandingOutcome = Readonly<{
 type Open = {
   held: Map<object, PreparedLand>;
   id: object | null;
+  landedRevision?: number;
   landedSeq?: number;
   readonly landing: Landing;
   verdict: LandingVerdict;
@@ -64,9 +67,13 @@ export const openLandingGate = ({
     after: JsonEditorValue
   ) => (() => void) | undefined;
   editor: AnyEditor;
-  install: (prepared: PreparedLand) => boolean;
-  keptAt: (seq: number) => SavedBatch | undefined;
-  prepare: (seq: number, change: DocumentChange) => PreparedLand;
+  install: (prepared: PreparedLand) => number | null;
+  keptAt: (seq: number, sourceWriter?: string) => SavedBatch | undefined;
+  prepare: (
+    seq: number,
+    change: DocumentChange,
+    sourceWriter?: string
+  ) => PreparedLand;
   stop: () => void;
 }>) => {
   let open: Open | null = null;
@@ -84,13 +91,16 @@ export const openLandingGate = ({
         if (
           !sameDocument(after, landing.draft) ||
           !sameDocument(before, landing.head) ||
-          keptAt(landing.seq) !== landing.kept
+          keptAt(landing.seq, landing.sourceWriter) !== landing.kept
         ) {
           open.verdict = 'rewritten';
           throw REWRITTEN;
         }
         try {
-          open.held.set(open.id, prepare(landing.seq, change));
+          open.held.set(
+            open.id,
+            prepare(landing.seq, change, landing.sourceWriter)
+          );
         } catch (error) {
           open.verdict = 'failed';
           throw error;
@@ -119,8 +129,14 @@ export const openLandingGate = ({
 
       if (!prepared) return;
       try {
-        if (install(prepared)) state.landedSeq = prepared.put.seq;
-        else state.verdict = 'stopped';
+        const revision = install(prepared);
+
+        if (revision !== null) {
+          state.landedRevision = revision;
+          state.landedSeq = prepared.put.seq;
+        } else {
+          state.verdict = 'stopped';
+        }
       } catch {
         state.verdict = 'stopped';
         try {
@@ -156,6 +172,9 @@ export const openLandingGate = ({
     }
 
     return {
+      ...(state.landedRevision === undefined
+        ? {}
+        : { landedRevision: state.landedRevision }),
       ...(state.landedSeq === undefined ? {} : { landedSeq: state.landedSeq }),
       ...('refusal' in trial ? { refusal: trial.refusal } : {}),
       thrown,

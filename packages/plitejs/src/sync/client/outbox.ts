@@ -128,7 +128,14 @@ export type OutboxRecord = Readonly<{
   rebuilds: readonly StepRebuild[];
 }>;
 
+export type OutboxAlsoWrite = Readonly<{
+  drop: readonly number[];
+  prune?: true;
+  writer: string;
+}>;
+
 export type OutboxWrite = Readonly<{
+  also?: readonly OutboxAlsoWrite[];
   confirmed?: Confirmed;
   drop?: readonly number[];
   head?: OutboxHead;
@@ -204,8 +211,32 @@ export const mergeWrites = (
   for (const seq of dropped) put.delete(seq);
 
   const rebuilds = later.rebuilds ?? earlier.rebuilds;
+  const alsoByWriter = new Map<string, { drop: Set<number>; prune: boolean }>();
+
+  for (const entry of [...(earlier.also ?? []), ...(later.also ?? [])]) {
+    const existing = alsoByWriter.get(entry.writer);
+
+    if (existing) {
+      for (const seq of entry.drop) existing.drop.add(seq);
+      if (entry.prune) existing.prune = true;
+    } else {
+      alsoByWriter.set(entry.writer, {
+        drop: new Set(entry.drop),
+        prune: Boolean(entry.prune),
+      });
+    }
+  }
+
+  const also: OutboxAlsoWrite[] = [...alsoByWriter.entries()].map(
+    ([writer, entry]) => ({
+      drop: [...entry.drop],
+      ...(entry.prune ? { prune: true as const } : {}),
+      writer,
+    })
+  );
 
   return {
+    ...(also.length > 0 ? { also } : {}),
     confirmed: later.confirmed ?? earlier.confirmed,
     drop: [...dropped],
     head: later.head ?? earlier.head,

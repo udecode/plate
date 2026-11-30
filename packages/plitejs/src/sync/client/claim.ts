@@ -40,10 +40,7 @@ export const claimOutboxes = async ({
 }>) => {
   const claimed: ClaimedOutbox[] = [];
   const ours = (record: OutboxRecord | null): record is OutboxRecord =>
-    record !== null &&
-    !record.head.stopped &&
-    record.head.actor === actor &&
-    record.head.room === room;
+    record !== null && record.head.actor === actor && record.head.room === room;
   const claimAfterReload = async (
     writer: string,
     release: SyncRelease | null,

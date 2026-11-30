@@ -4,6 +4,7 @@ import { cn } from 'cn';
 import {
   CheckIcon,
   CopyIcon,
+  DownloadIcon,
   Trash2Icon,
   TriangleAlertIcon,
 } from 'lucide-react';
@@ -15,7 +16,7 @@ import type {
   SyncKeptItem,
   SyncKeptRefusal,
 } from 'platejs/sync';
-import { useSyncKept } from 'platejs/sync/react';
+import { useSyncKept, useSyncStatus } from 'platejs/sync/react';
 import * as React from 'react';
 
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
@@ -77,6 +78,12 @@ const refusalMessage = (reason: SyncKeptRefusal): string => {
     case 'missing': {
       return 'This kept edit was already resolved.';
     }
+    case 'stopped': {
+      return 'Sync is stopped. Reconnect or reset the outbox before reapplying or discarding edits.';
+    }
+    case 'suggesting': {
+      return 'Switch out of Suggesting mode to reapply this edit, or copy or discard it.';
+    }
     default: {
       return 'Could not apply this kept edit right now. Copy the text or discard it.';
     }
@@ -90,7 +97,7 @@ export type SyncReviewProps = Readonly<{
 
 /**
  * Displays kept offline edits that could not automatically rebase onto the
- * shared room, with Apply, Copy, and Discard actions.
+ * shared room, with Apply, Copy, Export JSON, and Discard actions.
  */
 export function SyncReview({ className, editor }: SyncReviewProps) {
   const contextEditor = useOptionalEditor();
@@ -98,18 +105,22 @@ export function SyncReview({ className, editor }: SyncReviewProps) {
     | EditorWithSyncApi
     | undefined;
   const kept = useSyncKept(resolvedEditor);
+  const status = useSyncStatus(resolvedEditor);
   const [busyId, setBusyId] = React.useState<string | null>(null);
   const [copiedId, setCopiedId] = React.useState<string | null>(null);
+  const [exportedId, setExportedId] = React.useState<string | null>(null);
   const [refusals, setRefusals] = React.useState<
     Readonly<Record<string, SyncKeptRefusal>>
   >({});
 
   if (kept.length === 0) return null;
 
+  const isStopped = status.connection === 'stopped';
+
   const decide = async (item: SyncKeptItem, action: SyncKeptAction) => {
     const syncApi = resolvedEditor?.api?.sync;
 
-    if (!syncApi || busyId !== null) return;
+    if (!syncApi || busyId !== null || isStopped) return;
 
     setBusyId(item.id);
 
@@ -135,8 +146,8 @@ export function SyncReview({ className, editor }: SyncReviewProps) {
     }
   };
 
-  const copyPreview = async (item: SyncKeptItem) => {
-    const text = item.preview ?? '';
+  const copyText = async (item: SyncKeptItem) => {
+    const { text } = item;
 
     if (!text) return;
 
@@ -146,6 +157,25 @@ export function SyncReview({ className, editor }: SyncReviewProps) {
     } catch {
       // Clipboard access can be unavailable in restricted contexts.
     }
+  };
+
+  const exportChange = (item: SyncKeptItem) => {
+    const payload = JSON.stringify(item.exportChange(), null, 2);
+
+    if (
+      typeof URL !== 'undefined' &&
+      typeof URL.createObjectURL === 'function'
+    ) {
+      const blob = new Blob([payload], { type: 'application/json' });
+      const href = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+
+      anchor.href = href;
+      anchor.download = `sync-edit-${item.id.replace(/[^a-zA-Z0-9_-]/g, '-')}.json`;
+      anchor.click();
+      URL.revokeObjectURL(href);
+    }
+    setExportedId(item.id);
   };
 
   return (
@@ -159,7 +189,8 @@ export function SyncReview({ className, editor }: SyncReviewProps) {
         </AlertTitle>
         <AlertDescription>
           These offline edits could not merge automatically. Reapply them to the
-          latest document, copy their text, or discard them.
+          latest document, copy their text, export the change JSON, or discard
+          them.
         </AlertDescription>
       </Alert>
 
@@ -168,6 +199,7 @@ export function SyncReview({ className, editor }: SyncReviewProps) {
           const isBusy = busyId === item.id;
           const refusal = refusals[item.id];
           const isCopied = copiedId === item.id;
+          const isExported = exportedId === item.id;
 
           return (
             <div
@@ -178,10 +210,10 @@ export function SyncReview({ className, editor }: SyncReviewProps) {
             >
               <div className="flex items-center justify-between gap-2">
                 <Badge variant="outline">{reasonLabel(item.reason)}</Badge>
-                <div className="flex items-center gap-1.5">
+                <div className="flex flex-wrap items-center gap-1.5">
                   <Button
                     data-sync-kept-action="apply"
-                    disabled={isBusy}
+                    disabled={isBusy || isStopped}
                     onClick={() => {
                       void decide(item, 'apply');
                     }}
@@ -192,12 +224,12 @@ export function SyncReview({ className, editor }: SyncReviewProps) {
                     <CheckIcon data-icon="inline-start" />
                     Apply
                   </Button>
-                  {item.preview && (
+                  {item.text.length > 0 && (
                     <Button
                       data-sync-kept-action="copy"
                       disabled={isBusy}
                       onClick={() => {
-                        void copyPreview(item);
+                        void copyText(item);
                       }}
                       size="sm"
                       type="button"
@@ -208,8 +240,21 @@ export function SyncReview({ className, editor }: SyncReviewProps) {
                     </Button>
                   )}
                   <Button
-                    data-sync-kept-action="discard"
+                    data-sync-kept-action="export"
                     disabled={isBusy}
+                    onClick={() => {
+                      exportChange(item);
+                    }}
+                    size="sm"
+                    type="button"
+                    variant="outline"
+                  >
+                    <DownloadIcon data-icon="inline-start" />
+                    {isExported ? 'Exported' : 'Export JSON'}
+                  </Button>
+                  <Button
+                    data-sync-kept-action="discard"
+                    disabled={isBusy || isStopped}
                     onClick={() => {
                       void decide(item, 'discard');
                     }}

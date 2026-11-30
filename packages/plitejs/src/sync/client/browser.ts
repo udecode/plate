@@ -36,12 +36,21 @@ export const createMemoryOutboxStore = (): OutboxStore => {
       return Promise.resolve();
     },
     write: (writer, write) => {
-      const next = applyWrite(
-        records.get(writer) ?? null,
-        structuredClone(write)
-      );
+      const cloned = structuredClone(write);
+      const next = applyWrite(records.get(writer) ?? null, cloned);
 
       records.set(writer, next);
+      for (const also of cloned.also ?? []) {
+        if (also.prune) {
+          records.delete(also.writer);
+        } else {
+          const existing = records.get(also.writer);
+
+          if (existing) {
+            records.set(also.writer, applyWrite(existing, { drop: also.drop }));
+          }
+        }
+      }
 
       return Promise.resolve();
     },
@@ -341,6 +350,19 @@ export const createIndexedDbOutboxStore = (
       const next = applyWrite(existing ?? null, write);
 
       store.put(next);
+      for (const also of write.also ?? []) {
+        if (also.prune) {
+          store.delete(also.writer);
+        } else {
+          const other = (await requestToPromise(store.get(also.writer))) as
+            | OutboxRecord
+            | undefined;
+
+          if (other) {
+            store.put(applyWrite(other, { drop: also.drop }));
+          }
+        }
+      }
       await txDone(tx);
     },
   };

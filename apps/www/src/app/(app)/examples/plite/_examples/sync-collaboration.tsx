@@ -673,7 +673,7 @@ const attemptIncompatibleJoin = async (
 
         if (
           current.connection === 'connected' ||
-          current.connection === 'stalled'
+          current.connection === 'stopped'
         ) {
           stop();
           resolve(current);
@@ -686,7 +686,10 @@ const attemptIncompatibleJoin = async (
 
     return {
       error:
-        finalStatus.connection === 'stalled' ? 'schema mismatch' : 'accepted',
+        finalStatus.connection === 'stopped' &&
+        finalStatus.stoppedReason === 'schema'
+          ? 'schema mismatch'
+          : 'accepted',
       localText: candidate.read.children().map(NodeApi.string).join('\n'),
     };
   } finally {
@@ -717,7 +720,10 @@ const PeerPanelContent = ({
     return `undo:${undos.length};redo:${redos.length}`;
   });
   const connected = status.connection === 'connected';
-  const ready = status.connection !== 'connecting';
+  const ready =
+    status.connection !== 'opening' &&
+    status.connection !== 'stopped' &&
+    status.access !== 'read';
   const label = `Peer ${peer.id.toUpperCase()} (${peer.name})`;
 
   return (

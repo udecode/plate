@@ -1,5 +1,7 @@
 export {
+  type DocumentChangeJson,
   type KeptReason,
+  type SyncAccess,
   type SyncApi,
   type SyncConnectionState,
   type SyncKeptAction,
@@ -9,6 +11,7 @@ export {
   type SyncPersistenceMode,
   type SyncRemoteCursor,
   type SyncStatus,
+  type SyncStoppedReason,
   type SyncTransport,
   webSocketTransport,
   type WebSocketTransportOptions,

@@ -61,7 +61,7 @@
     {
       "id": "2026-11-29-sync-review-new",
       "kind": "new",
-      "summary": "Add `SyncReview` to display kept offline edits with preview text and Apply, Copy, and Discard actions.",
+      "summary": "Add `SyncReview` to display kept offline edits with preview text, full-text Copy, Export JSON, Suggesting and stopped refusal messages, and Apply/Discard actions disabled while sync is stopped.",
       "details": [],
       "migrationNotes": [],
       "targets": ["sync-review"],
@@ -78,7 +78,7 @@
     {
       "id": "2026-11-29-collaboration-demo-native-sync",
       "kind": "wiring",
-      "summary": "Connect the two-peer demo through `createSyncServer` and `loopbackTransport` with `UserDirectoryProvider` guest names, offline queuing, and `SyncReview`.",
+      "summary": "Connect the two-peer demo through `createSyncServer` and `loopbackTransport` with `UserDirectoryProvider` guest names, discriminated sync status badges, writable offline and reconnect editing, and `SyncReview`.",
       "details": [],
       "migrationNotes": [],
       "targets": ["collaboration-demo"],

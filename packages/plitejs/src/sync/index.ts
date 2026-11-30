@@ -13,6 +13,8 @@ export const webSocketTransport = (
   options: WebSocketTransportOptions
 ): SyncTransport => internalWebSocketTransport(options);
 
+export type { SyncAccess } from '../core/authored-runtime';
+export type { DocumentChangeJson } from '../core/change/document-change';
 export type { SyncPersistenceMode } from './client/browser';
 export type { SyncKeptItem } from './client/client';
 export type { KeptReason } from './client/outbox';
@@ -30,5 +32,6 @@ export {
   type SyncPlugin,
   type SyncPluginOptions,
   type SyncStatus,
+  type SyncStoppedReason,
 } from './plugin';
 export type { SyncTransport } from './wire/transport';
