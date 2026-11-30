@@ -26,7 +26,7 @@ import {
   parseGenericEmbedUrl,
   resolveMediaEmbed,
 } from './media-embed-static';
-import { MediaToolbar } from './media-toolbar';
+import { MediaToolbar, useElementLocked } from './media-toolbar';
 import {
   mediaResizeHandleVariants,
   Resizable,
@@ -37,6 +37,7 @@ export function MediaEmbedElement(
   props: EditorElementProps<typeof MediaEmbedPlugin>
 ) {
   const path = usePath();
+  const locked = useElementLocked(path);
   const focused = useEditorFocused();
   const readOnly = useEditorReadOnly();
   const selected = useElementSelected({ mode: 'object' });
@@ -81,16 +82,17 @@ export function MediaEmbedElement(
               align={textAlign}
               maxWidth={isTweet ? 550 : '100%'}
               minWidth={isTweet ? 300 : 100}
-              onResizeEnd={(width) => {
+              onResizeEnd={(width) =>
                 editor
                   .plugin(MediaEmbedPlugin)
-                  .update.set({ width }, { at: path });
-              }}
+                  .update.set({ width }, { at: path })
+              }
               width={props.element.width}
             >
               <ResizeHandle
                 className={mediaResizeHandleVariants({ direction: 'left' })}
                 direction="left"
+                disabled={locked}
               />
 
               {inert ? (
@@ -202,6 +204,7 @@ export function MediaEmbedElement(
               <ResizeHandle
                 className={mediaResizeHandleVariants({ direction: 'right' })}
                 direction="right"
+                disabled={locked}
               />
             </Resizable>
           </div>

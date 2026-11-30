@@ -251,10 +251,23 @@ export function MediaPreviewDialog({ editableRef }: EditableSiblingProps) {
     if (!isOpen) return undefined;
 
     const onKeyDown = (event: KeyboardEvent) => {
-      if (!isHotkey('escape', event)) return;
+      if (isHotkey('escape', event)) {
+        event.stopPropagation();
+        api.close();
+        return;
+      }
 
-      event.stopPropagation();
-      api.close();
+      if (isEditingScale) return;
+
+      if (isHotkey('left', event)) {
+        event.preventDefault();
+        event.stopPropagation();
+        api.previous();
+      } else if (isHotkey('right', event)) {
+        event.preventDefault();
+        event.stopPropagation();
+        api.next();
+      }
     };
 
     // Capture so an editor or popover handler cannot swallow Escape first.
@@ -263,7 +276,7 @@ export function MediaPreviewDialog({ editableRef }: EditableSiblingProps) {
     return () => {
       document.removeEventListener('keydown', onKeyDown, true);
     };
-  }, [api, isOpen]);
+  }, [api, isEditingScale, isOpen]);
 
   const handleDownload = () => {
     if (!currentPreview?.url) return;
@@ -345,6 +358,9 @@ export function MediaPreviewDialog({ editableRef }: EditableSiblingProps) {
                   key={scale}
                   className="h-7 w-12 rounded-md border bg-transparent px-1.5 text-center tabular-nums outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   scale={scale}
+                  onBlur={() => {
+                    api.setEditingScale(false);
+                  }}
                   onCommit={(nextScale) => {
                     api.setScale(nextScale);
                     api.setEditingScale(false);

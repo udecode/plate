@@ -19,7 +19,7 @@ import {
   PendingRemoteMediaCard,
 } from './inert-remote-media';
 import { MediaPreviewPlugin } from './media-preview-dialog';
-import { MediaToolbar } from './media-toolbar';
+import { MediaToolbar, useElementLocked } from './media-toolbar';
 import {
   mediaResizeHandleVariants,
   Resizable,
@@ -52,6 +52,7 @@ function ImageElementView({
   ...props
 }: EditorElementProps<typeof ImagePlugin> & { previewOpen: boolean }) {
   const path = usePath();
+  const locked = useElementLocked(path);
   const focused = useEditorFocused();
   const selected = useElementSelected({ mode: 'object' });
   const textAlign = getMediaTextAlign(props.element);
@@ -83,14 +84,15 @@ function ImageElementView({
             <Resizable
               align={textAlign}
               minWidth={92}
-              onResizeEnd={(width) => {
-                editor.plugin(ImagePlugin).update.set({ width }, { at: path });
-              }}
+              onResizeEnd={(width) =>
+                editor.plugin(ImagePlugin).update.set({ width }, { at: path })
+              }
               width={props.element.width}
             >
               <ResizeHandle
                 className={mediaResizeHandleVariants({ direction: 'left' })}
                 direction="left"
+                disabled={locked}
               />
               <div data-ink-box="">
                 {inert ? (
@@ -128,6 +130,7 @@ function ImageElementView({
                   direction: 'right',
                 })}
                 direction="right"
+                disabled={locked}
               />
             </Resizable>
           </div>

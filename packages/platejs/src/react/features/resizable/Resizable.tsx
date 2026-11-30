@@ -27,7 +27,8 @@ export type ResizableProps = Omit<
   align?: 'center' | 'end' | 'left' | 'right' | 'start';
   maxWidth?: ResizeLength;
   minWidth?: ResizeLength;
-  onResizeEnd?: (width: ResizeLength) => void;
+  /** Called when a resize finishes. Returning `false` discards the local preview width. */
+  onResizeEnd?: (width: ResizeLength) => boolean | void;
   width?: ResizeLength;
 };
 
@@ -97,8 +98,11 @@ export function Resizable({
 
   const commitWidth = React.useCallback(
     (nextWidth: ResizeLength) => {
+      if (onResizeEnd?.(nextWidth) === false) {
+        setPreview(null);
+        return;
+      }
       setWidth(nextWidth);
-      onResizeEnd?.(nextWidth);
     },
     [onResizeEnd, setWidth]
   );

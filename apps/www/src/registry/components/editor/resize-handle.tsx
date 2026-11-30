@@ -39,9 +39,14 @@ const resizeHandleVariants = cva('absolute z-40', {
 export function ResizeHandle({
   className,
   direction,
+  disabled = false,
   ...props
 }: React.ComponentProps<typeof ResizeHandlePrimitive> &
-  VariantProps<typeof resizeHandleVariants>) {
+  VariantProps<typeof resizeHandleVariants> & {
+    disabled?: boolean;
+  }) {
+  if (disabled) return null;
+
   return (
     <ResizeHandlePrimitive
       aria-label="Resize media"

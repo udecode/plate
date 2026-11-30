@@ -916,6 +916,7 @@
       "description": "A toolbar interface for media settings.",
       "dependencies": [
         "platejs",
+        "sonner",
         "diff-match-patch-ts@^0.6.0"
       ],
       "registryDependencies": [

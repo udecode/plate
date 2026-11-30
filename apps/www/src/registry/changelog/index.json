@@ -64,6 +64,7 @@
         "media-preview-dialog",
         "media-image",
         "media-toolbar",
+        "resize-handle",
         "media-file",
         "media-file-static",
         "caption"

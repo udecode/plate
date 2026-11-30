@@ -100,6 +100,12 @@
       "diagnostics": []
     },
     {
+      "name": "resize-handle",
+      "files": ["apps/www/src/registry/components/editor/resize-handle.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
       "name": "media-file",
       "files": ["apps/www/src/registry/components/editor/media-file.tsx"],
       "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
@@ -169,13 +175,14 @@
     {
       "id": "2026-11-30-media-preview-and-toolbar",
       "kind": "behavior",
-      "summary": "Move image preview state onto `MediaPreviewPlugin` (`initialViewState`), add inline image `Alt text` editing and `BaseLockPlugin` lock gating to `MediaToolbar`, fall back to `url` when file `name` is empty, and share `getMediaTextAlign` from `caption-static`.",
+      "summary": "Move image preview state onto `MediaPreviewPlugin` (`initialViewState`) with `ArrowLeft`/`ArrowRight` navigation and blur exit on scale input, add inline image `Alt text` editing, invalid-URL toast feedback, and `BaseLockPlugin` lock gating to `MediaToolbar` and `ResizeHandle`, fall back to `url` when file `name` is empty, and share `getMediaTextAlign` from `caption-static`.",
       "details": [],
       "migrationNotes": [],
       "targets": [
         "media-preview-dialog",
         "media-image",
         "media-toolbar",
+        "resize-handle",
         "media-file",
         "media-file-static",
         "caption"

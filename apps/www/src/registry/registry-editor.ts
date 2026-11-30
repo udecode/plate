@@ -487,7 +487,7 @@ export const editorComponents: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs'],
+    dependencies: ['platejs', 'sonner'],
     description: 'A toolbar interface for media settings.',
     files: [
       {

@@ -24,7 +24,7 @@ import {
   getMediaEmbedAspectClass,
   resolveMediaEmbed,
 } from './media-embed-static';
-import { MediaToolbar } from './media-toolbar';
+import { MediaToolbar, useElementLocked } from './media-toolbar';
 import {
   mediaResizeHandleVariants,
   Resizable,
@@ -33,6 +33,7 @@ import {
 
 export function VideoElement(props: EditorElementProps<typeof VideoPlugin>) {
   const path = usePath();
+  const locked = useElementLocked(path);
   const focused = useEditorFocused();
   const readOnly = useEditorReadOnly();
   const selected = useElementSelected({ mode: 'object' });
@@ -87,20 +88,22 @@ export function VideoElement(props: EditorElementProps<typeof VideoPlugin>) {
               align={textAlign}
               maxWidth="100%"
               minWidth={100}
-              onResizeEnd={(width) => {
-                editor.plugin(VideoPlugin).update.set({ width }, { at: path });
-              }}
+              onResizeEnd={(width) =>
+                editor.plugin(VideoPlugin).update.set({ width }, { at: path })
+              }
               width={props.element.width}
             >
               <div className="group/media" data-ink-box="">
                 <ResizeHandle
                   className={mediaResizeHandleVariants({ direction: 'left' })}
                   direction="left"
+                  disabled={locked}
                 />
 
                 <ResizeHandle
                   className={mediaResizeHandleVariants({ direction: 'right' })}
                   direction="right"
+                  disabled={locked}
                 />
 
                 {inert && (

@@ -210,6 +210,17 @@
       "2026-08-04-infer-node-props-from-plugins",
       "2025-11-20-biome-ultracite"
     ],
+    "resize-handle": [
+      "2026-11-30-media-embeds-url-dialog-alt-text",
+      "2026-11-19-rtl-media-align",
+      "2026-11-17-cn-package",
+      "2026-09-08-media-resize-lifetime",
+      "2026-08-17-colocate-editor-component-families",
+      "2026-08-17-flat-editor-registry",
+      "2026-08-16-direct-react-component-families",
+      "2026-08-13-fix-registry-install-dependencies",
+      "2025-11-20-biome-ultracite"
+    ],
     "media-file": [
       "2026-11-30-media-embeds-url-dialog-alt-text",
       "2026-11-19-rtl-media-align",
@@ -1732,16 +1743,6 @@
       "2026-11-17-cn-package",
       "2026-10-18-layout-style-values",
       "2026-08-17-flat-editor-registry"
-    ],
-    "resize-handle": [
-      "2026-11-19-rtl-media-align",
-      "2026-11-17-cn-package",
-      "2026-09-08-media-resize-lifetime",
-      "2026-08-17-colocate-editor-component-families",
-      "2026-08-17-flat-editor-registry",
-      "2026-08-16-direct-react-component-families",
-      "2026-08-13-fix-registry-install-dependencies",
-      "2025-11-20-biome-ultracite"
     ],
     "media-image-static": [
       "2026-11-19-rtl-media-align",

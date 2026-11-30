@@ -1,7 +1,7 @@
 'use client';
 
 import { Link, TextIcon, Trash2Icon } from 'lucide-react';
-import { PLUGINS } from 'platejs';
+import { type Path, PLUGINS } from 'platejs';
 import { BaseLockPlugin } from 'platejs/lock';
 import { ImagePlugin, type MediaPlugin } from 'platejs/media/react';
 import {
@@ -13,6 +13,7 @@ import {
   usePath,
 } from 'platejs/react';
 import * as React from 'react';
+import { toast } from 'sonner';
 
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -64,6 +65,8 @@ function MediaToolbarContent({
       value !== initialLink &&
       !editor.plugin(plugin).update.setUrl({ element, url: value })
     ) {
+      toast.error('Invalid URL');
+
       return;
     }
 
@@ -174,6 +177,17 @@ function MediaToolbarContent({
   );
 }
 
+export function useElementLocked(path: Path) {
+  return useEditorSelector(
+    (current) => {
+      const lock = current.plugin(BaseLockPlugin);
+
+      return lock.installed && lock.read.isLocked(path);
+    },
+    { dependsOn: ['properties', 'structure'] }
+  );
+}
+
 export function MediaToolbar({
   children,
   disabled = false,
@@ -193,14 +207,7 @@ export function MediaToolbar({
   const isFocusedLast = useFocusedLast();
   const readOnly = useEditorReadOnly();
   const path = usePath();
-  const locked = useEditorSelector(
-    (current) => {
-      const lock = current.plugin(BaseLockPlugin);
-
-      return lock.installed && lock.read.isLocked(path);
-    },
-    { dependsOn: ['properties', 'structure'] }
-  );
+  const locked = useElementLocked(path);
   const open = isFocusedLast && !readOnly && selected && !disabled && !locked;
 
   return (
