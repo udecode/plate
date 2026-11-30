@@ -11574,7 +11574,7 @@
           "kind": "type",
           "name": "BoardShownStyles",
           "runtime": false,
-          "signature": "type BoardShownStyles = Readonly<{ [K in keyof BoardStyle]?: BoardShownStyle<BoardStyle[K]>; }>;",
+          "signature": "type BoardShownStyles = Readonly<{ [K in keyof BoardStyle]?: BoardShownStyle<NonNullable<BoardStyle[K]>>; }>;",
           "source": null,
           "typeParameters": []
         },

@@ -139,7 +139,7 @@ const isSearchText = (node: Node): node is Text =>
   TextApi.isText(node) && node.text.length > 0;
 
 const deleteTextEntries = (
-  tx: PluginTransaction,
+  tx: Pick<PluginTransaction, 'text'>,
   entries: ReadonlyArray<readonly [Text, Path]>
 ) => {
   for (let index = entries.length - 1; index >= 0; index -= 1) {
@@ -154,13 +154,15 @@ const deleteTextEntries = (
   }
 };
 
-const clearSearchText = (tx: PluginTransaction) => {
+const clearSearchText = (tx: Pick<PluginTransaction, 'nodes' | 'text'>) => {
   const entries = Array.from(tx.nodes.entries({ at: [], match: isSearchText }));
 
   if (entries.length > 0) deleteTextEntries(tx, entries);
 };
 
-const removeStraySearch = (tx: PluginTransaction) => {
+const removeStraySearch = (
+  tx: Pick<PluginTransaction, 'nodes' | 'selection' | 'text'>
+) => {
   const selection = tx.selection();
   const selected = selection
     ? Array.from(

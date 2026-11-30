@@ -40,7 +40,7 @@ export type BoardShownStyle<T> = Readonly<
  * active drawing tool, keyed by `BoardStyle` field name.
  */
 export type BoardShownStyles = Readonly<{
-  [K in keyof BoardStyle]?: BoardShownStyle<BoardStyle[K]>;
+  [K in keyof BoardStyle]?: BoardShownStyle<NonNullable<BoardStyle[K]>>;
 }>;
 
 export const sameBoardValue = (a: unknown, b: unknown): boolean =>
@@ -72,7 +72,7 @@ const STYLE_KEYS = [...BOARD_STYLE_KEYS, 'geo' as const];
 // written value to fit every key's type at once (microsoft/TypeScript#30769),
 // so each write goes through a helper generic over K. showAs also types its
 // target as a mapped type over K, because the full styles map rejects a
-// BoardShownStyle<BoardStyle[K]> write even under a generic K.
+// BoardShownStyle<NonNullable<BoardStyle[K]>> write even under a generic K.
 const setDefined = <K extends keyof BoardStyle>(
   style: { [P in K]?: BoardStyle[P] },
   key: K,
@@ -92,9 +92,9 @@ export const validStyle = (style: BoardStyle) => {
 };
 
 const showAs = <K extends keyof BoardStyle>(
-  styles: { [P in K]?: BoardShownStyle<BoardStyle[P]> },
+  styles: { [P in K]?: BoardShownStyle<NonNullable<BoardStyle[P]>> },
   key: K,
-  shown: BoardShownStyle<BoardStyle[K]>
+  shown: BoardShownStyle<NonNullable<BoardStyle[K]>>
 ) => {
   styles[key] = shown;
 };
@@ -207,7 +207,9 @@ export const createBoardStyleView = ({
       ? styleTargets(selectedShapes).map(({ node }) => storedStylesOf(node))
       : [];
     const styles: {
-      -readonly [K in keyof BoardStyle]?: BoardShownStyle<BoardStyle[K]>;
+      -readonly [K in keyof BoardStyle]?: BoardShownStyle<
+        NonNullable<BoardStyle[K]>
+      >;
     } = {};
     const valuesOf = <K extends keyof BoardStyle>(key: K) => {
       if (!nextType) {
