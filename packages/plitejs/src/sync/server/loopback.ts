@@ -2,6 +2,7 @@ import type { SyncClientMessage, SyncServerMessage } from '../wire/protocol';
 import {
   type Clock,
   socketTransport,
+  type SyncTokenResult,
   type SyncTransport,
   systemClock,
 } from '../wire/transport';
@@ -49,7 +50,7 @@ export const loopbackTransport = (
   server: Readonly<{ connect: SyncConnect }>,
   request: Readonly<{
     room: string;
-    token: string | (() => Promise<string> | string);
+    token: string | (() => Promise<SyncTokenResult> | SyncTokenResult);
   }>,
   clock: Clock = systemClock
 ): SyncTransport =>

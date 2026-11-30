@@ -17,8 +17,10 @@ import {
 import type { SyncKeptItem } from '../client/client';
 import type { SyncRemoteCursor } from '../client/presence';
 import {
+  createViewSyncApi,
   getActiveSyncController,
   INITIAL_STATUS,
+  type SyncApi,
   type SyncController,
   type SyncStatus,
 } from '../plugin';
@@ -63,6 +65,24 @@ const resolveController = (
 
   return controller;
 };
+
+/**
+ * Returns the view-bound `SyncApi` for `editor` or the enclosing `<EditorRoot>`,
+ * or `null` when `editor` is absent or does not install `sync()`.
+ */
+export function useSyncApi(editor?: AnyEditor | null): SyncApi | null {
+  const contextEditor = useOptionalEditorContext() as AnyEditor | null;
+  const resolved = editor === null ? null : (editor ?? contextEditor);
+  const controller = resolved ? getActiveSyncController(resolved) : undefined;
+
+  return useMemo(
+    () =>
+      resolved && controller
+        ? createViewSyncApi(resolved, () => controller)
+        : null,
+    [controller, resolved]
+  );
+}
 
 /** Subscribes to the sync session's connection and outbox status. */
 export function useSyncStatus(editor?: AnyEditor | null): SyncStatus {

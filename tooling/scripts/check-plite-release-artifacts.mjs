@@ -968,8 +968,9 @@ export const PLATE_FACADE_DIFFS = {
     rebound: [],
   },
   'platejs/sync/react': {
-    dropped: [],
+    dropped: ['remoteCursorDecoration'],
     rebound: [
+      'useSyncApi',
       'useSyncKept',
       'useSyncRemoteCursor',
       'useSyncRemoteCursorGeometry',

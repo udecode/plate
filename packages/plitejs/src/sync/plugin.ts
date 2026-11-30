@@ -1,8 +1,13 @@
 import {
+  getAuthoredUpdateView,
   isAuthoredPreview,
+  notifySyncPolicySubscribers,
   registerSyncAccessReader,
+  registerSyncPolicyReader,
   resolveAuthoredAuthor,
   type SyncAccess,
+  type SyncDelegatedActor,
+  type SyncEffectivePolicy,
 } from '../core/authored-runtime';
 import { isDocumentView } from '../core/document-view-read';
 import { getEditorRuntimeOwner } from '../core/editor-runtime';
@@ -10,12 +15,14 @@ import { notifyObservers } from '../core/lifecycle-error';
 import { definePlugin } from '../core/plugin';
 import {
   notifyEditorAdmissionChange,
+  notifyOwnerReadOnlyContributors,
   registerEditorAdmissionCheck,
+  registerOwnerReadOnlyContributor,
 } from '../core/public-state';
 import { EditorRefusalError } from '../core/refusal';
 import { bindSharedRoom } from '../core/shared-room';
 import { refuseWritePolicy } from '../core/view-presentation';
-import { isProposeOnlyView } from '../editor-runtime-view';
+import { getViewAuthor, isProposeOnlyView } from '../editor-runtime-view';
 import type { AnyEditor } from '../interfaces/editor';
 import type { EditorSchemaIdentity } from '../interfaces/schema';
 import {
@@ -235,6 +242,79 @@ const sameKeptList = (
   left.length === right.length &&
   left.every((item, index) => item === right[index]);
 
+const delegatedActorAccessOf = (
+  delegatedActors: readonly SyncDelegatedActor[],
+  parentAccess: SyncAccess,
+  actor: string
+): 'edit' | 'suggest' | null => {
+  if (parentAccess === 'read') return null;
+
+  for (const entry of delegatedActors) {
+    if (typeof entry === 'string') {
+      if (entry === actor) return 'suggest';
+      continue;
+    }
+    if (entry.actor === actor) {
+      return entry.access === 'edit' && parentAccess === 'edit'
+        ? 'edit'
+        : 'suggest';
+    }
+  }
+
+  return null;
+};
+
+const sameDelegatedActors = (
+  left: readonly SyncDelegatedActor[],
+  right: readonly SyncDelegatedActor[]
+): boolean => {
+  if (left.length !== right.length) return false;
+
+  for (let i = 0; i < left.length; i += 1) {
+    const a = left[i];
+    const b = right[i];
+
+    if (typeof a === 'string' && typeof b === 'string') {
+      if (a !== b) return false;
+      continue;
+    }
+    if (typeof a === 'object' && typeof b === 'object') {
+      if (a.actor !== b.actor || a.access !== b.access) return false;
+      continue;
+    }
+
+    return false;
+  }
+
+  return true;
+};
+
+/** @internal */
+export const createViewSyncApi = (
+  editor: AnyEditor,
+  getController: () => SyncController
+): SyncApi =>
+  Object.freeze({
+    decide: (id, action) => getController().decide(id, action, editor),
+    kept: () => getController().kept(),
+    recover: () => getController().recover(editor),
+    remoteCursor: (peer) => getController().remoteCursor(peer),
+    remoteCursors: () => getController().remoteCursors(),
+    restart: () => getController().restart(editor),
+    setOnline: (online) => getController().setOnline(online, editor),
+    setPresenceMeta: (meta) => {
+      assertCanPublishPresenceMeta(editor, 'sync.setPresenceMeta');
+      getController().setPresenceMeta(meta, editor);
+    },
+    status: () => getController().status(),
+    subscribeEvent: (listener) => getController().subscribeEvent(listener),
+    subscribeKept: (listener) => getController().subscribeKept(listener),
+    subscribeRemoteCursors: (listener) =>
+      getController().subscribeRemoteCursors(listener),
+    subscribeStatus: (listener) => getController().subscribeStatus(listener),
+    whenSynced: () => getController().whenSynced(),
+  });
+
 const assertCanMutateSync = (view: AnyEditor, operation: string): void => {
   if (isProposeOnlyView(view)) {
     refuseWritePolicy(operation);
@@ -328,10 +408,19 @@ export const sync = (options: SyncPluginOptions) => {
       let desiredOnline: boolean | null = null;
       let desiredPresenceMeta: SyncPresenceMeta | undefined;
       let cachedStatus: SyncStatus = INITIAL_STATUS;
+      let cachedDecide = false;
+      let cachedDelegatedActors: readonly SyncDelegatedActor[] = Object.freeze(
+        []
+      );
       let cachedKept: readonly SyncKeptItem[] = EMPTY_KEPT;
       let opening = true;
       let ownWrites = 0;
       let lastBlock: AdmissionBlock = 'opening';
+      let lastReadOnlyContribution = false;
+      let resolvedActor = resolveActor(editor, options.actor).actor;
+      const configuredDelegatedActors = new Set(
+        (options.delegatedActors ?? []).filter((name) => name.length > 0)
+      );
       let retryOpen: (() => void) | null = null;
       let pendingOpen: Promise<void> = Promise.resolve();
 
@@ -364,12 +453,21 @@ export const sync = (options: SyncPluginOptions) => {
         }
       };
 
+      const isSyncReadOnly = () =>
+        cachedStatus.connection === 'stopped' || cachedStatus.access === 'read';
+
       const refreshAdmission = () => {
         const nextBlock = admissionBlockOf(cachedStatus, opening);
+        const nextReadOnly = isSyncReadOnly();
 
-        if (nextBlock === lastBlock) return;
-        lastBlock = nextBlock;
-        notifyEditorAdmissionChange(owner);
+        if (nextBlock !== lastBlock) {
+          lastBlock = nextBlock;
+          notifyEditorAdmissionChange(owner);
+        }
+        if (nextReadOnly !== lastReadOnlyContribution) {
+          lastReadOnlyContribution = nextReadOnly;
+          notifyOwnerReadOnlyContributors(owner);
+        }
       };
 
       const setOpening = (next: boolean) => {
@@ -378,11 +476,27 @@ export const sync = (options: SyncPluginOptions) => {
         refreshAdmission();
       };
 
-      const setStatus = (nextStatus: SyncStatus) => {
+      const setStatus = (
+        nextStatus: SyncStatus,
+        nextDecide = cachedDecide,
+        nextDelegatedActors = cachedDelegatedActors
+      ) => {
+        const prevAccess = cachedStatus.access;
+        const prevDecide = cachedDecide;
+        const prevDelegated = cachedDelegatedActors;
         const changed = !sameStatus(cachedStatus, nextStatus);
 
         cachedStatus = nextStatus;
+        cachedDecide = nextDecide;
+        cachedDelegatedActors = nextDelegatedActors;
         refreshAdmission();
+        if (
+          prevAccess !== nextStatus.access ||
+          prevDecide !== nextDecide ||
+          !sameDelegatedActors(prevDelegated, nextDelegatedActors)
+        ) {
+          notifySyncPolicySubscribers(owner);
+        }
         if (changed) notify(statusListeners);
       };
 
@@ -398,7 +512,9 @@ export const sync = (options: SyncPluginOptions) => {
       const syncSnapshots = () => {
         if (!client) return;
 
-        setStatus(statusOfClient(client));
+        const s = client.state();
+
+        setStatus(statusOfClient(client), s.decide, s.delegatedActors);
 
         const nextKept = client.keptItems();
 
@@ -576,10 +692,41 @@ export const sync = (options: SyncPluginOptions) => {
         editor,
         () => cachedStatus.access
       );
+      const unregisterSyncPolicy = registerSyncPolicyReader(
+        editor,
+        (targetActor?: string): SyncEffectivePolicy | undefined => {
+          const { access } = cachedStatus;
 
-      // Block user writes while opening, on every terminal stop, or under a
-      // read-only grant. Only this plugin's internal `runOwn` wrapper bypasses
-      // the check for restore, remote landing, and outbox reset.
+          if (access === undefined) return undefined;
+          if (!targetActor || targetActor === resolvedActor) {
+            return {
+              access,
+              decide: access === 'read' ? false : cachedDecide,
+            };
+          }
+
+          const delegatedAccess = delegatedActorAccessOf(
+            cachedDelegatedActors,
+            access,
+            targetActor
+          );
+
+          if (delegatedAccess === null) {
+            return { access: 'read', decide: false };
+          }
+
+          return { access: delegatedAccess, decide: false };
+        }
+      );
+      const unregisterReadOnlyContributor = registerOwnerReadOnlyContributor(
+        editor,
+        () => ownWrites === 0 && isSyncReadOnly()
+      );
+
+      // Block user writes while opening, on every terminal stop, under a
+      // read-only grant, or when a delegated view actor has been revoked.
+      // Only this plugin's internal `runOwn` wrapper bypasses the check for
+      // restore, remote landing, and recover.
       const unregisterAdmissionCheck = registerEditorAdmissionCheck(
         editor,
         ({ change }) => {
@@ -611,6 +758,24 @@ export const sync = (options: SyncPluginOptions) => {
               'Sync session has read-only access.'
             );
           }
+          const activeAuthor = getViewAuthor(getAuthoredUpdateView(editor));
+
+          if (
+            activeAuthor !== undefined &&
+            activeAuthor !== resolvedActor &&
+            configuredDelegatedActors.has(activeAuthor) &&
+            cachedStatus.access !== undefined &&
+            delegatedActorAccessOf(
+              cachedDelegatedActors,
+              cachedStatus.access,
+              activeAuthor
+            ) === null
+          ) {
+            throw new EditorRefusalError(
+              { reason: 'sync-read-only' },
+              `Delegated actor "${activeAuthor}" is not authorized by the current sync grant.`
+            );
+          }
         }
       );
 
@@ -622,6 +787,7 @@ export const sync = (options: SyncPluginOptions) => {
         let openAttempt = 0;
 
         const { actor } = resolveActor(editor, options.actor);
+        resolvedActor = actor;
         const { locks, store } = getSyncMemoryDrivers(
           `${options.room}:${actor}`
         );
@@ -633,7 +799,7 @@ export const sync = (options: SyncPluginOptions) => {
           const reopen = consumeReopenWriter(options.room, actor);
 
           setOpening(true);
-          setStatus(INITIAL_STATUS);
+          setStatus(INITIAL_STATUS, false, Object.freeze([]));
 
           const previousOpen = pendingOpen;
           const currentOpen = previousOpen
@@ -771,7 +937,7 @@ export const sync = (options: SyncPluginOptions) => {
             client.destroy();
             client = null;
           }
-          setStatus(INITIAL_STATUS);
+          setStatus(INITIAL_STATUS, false, Object.freeze([]));
           if (cachedKept.length > 0) {
             cachedKept = EMPTY_KEPT;
             notify(keptListeners);
@@ -787,6 +953,8 @@ export const sync = (options: SyncPluginOptions) => {
         rejectPreOpenWaiters(new Error('Sync session was destroyed.'));
         setOpening(false);
         unregisterAdmissionCheck();
+        unregisterReadOnlyContributor();
+        unregisterSyncPolicy();
         unregisterSyncAccess();
         controllers.delete(owner);
         boundSchemas.delete(owner);
@@ -796,31 +964,8 @@ export const sync = (options: SyncPluginOptions) => {
         unbindRoom();
       });
     },
-    api: ({ editor }): SyncApi => ({
-      decide: (id, action) =>
-        requireController(editor).decide(id, action, editor),
-      kept: () => requireController(editor).kept(),
-      recover: () => requireController(editor).recover(editor),
-      remoteCursor: (peer) => requireController(editor).remoteCursor(peer),
-      remoteCursors: () => requireController(editor).remoteCursors(),
-      restart: () => requireController(editor).restart(editor),
-      setOnline: (online) =>
-        requireController(editor).setOnline(online, editor),
-      setPresenceMeta: (meta) => {
-        assertCanPublishPresenceMeta(editor, 'sync.setPresenceMeta');
-        requireController(editor).setPresenceMeta(meta, editor);
-      },
-      status: () => requireController(editor).status(),
-      subscribeEvent: (listener) =>
-        requireController(editor).subscribeEvent(listener),
-      subscribeKept: (listener) =>
-        requireController(editor).subscribeKept(listener),
-      subscribeRemoteCursors: (listener) =>
-        requireController(editor).subscribeRemoteCursors(listener),
-      subscribeStatus: (listener) =>
-        requireController(editor).subscribeStatus(listener),
-      whenSynced: () => requireController(editor).whenSynced(),
-    }),
+    api: ({ editor }): SyncApi =>
+      createViewSyncApi(editor, () => requireController(editor)),
     validate: ({ editor, schema }) => {
       const bound = boundSchemas.get(getEditorRuntimeOwner(editor));
 

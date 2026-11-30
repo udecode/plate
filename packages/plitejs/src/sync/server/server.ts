@@ -2664,6 +2664,17 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     }
   };
 
+  const grantWireFields = (grant: SyncGrant) => ({
+    access: grant.access,
+    decide: grant.access === 'read' ? false : grant.decide,
+    ...(grant.access !== 'read' &&
+    grant.delegatedActors &&
+    grant.delegatedActors.length > 0
+      ? { delegatedActors: grant.delegatedActors }
+      : {}),
+    ...(grant.expiresAt === undefined ? {} : { expiresAt: grant.expiresAt }),
+  });
+
   const applyGrantTransition = async (
     name: string,
     slot: Slot,
@@ -2678,10 +2689,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       peer.lastProjected = null;
       peer.emitSnapshot();
       peer.deliver({
-        access: nextGrant.access,
-        ...(nextGrant.expiresAt === undefined
-          ? {}
-          : { expiresAt: nextGrant.expiresAt }),
+        ...grantWireFields(nextGrant),
         type: 'grant',
       });
 
@@ -2718,10 +2726,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       peer.sentThrough = activeRoom.head;
       peer.emitSnapshot();
       peer.deliver({
-        access: nextGrant.access,
-        ...(nextGrant.expiresAt === undefined
-          ? {}
-          : { expiresAt: nextGrant.expiresAt }),
+        ...grantWireFields(nextGrant),
         type: 'grant',
       });
       if (live(peer, Date.now())) deliverPresenceState(slot, peer);
@@ -2753,10 +2758,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     }
     peer.emitSnapshot();
     peer.deliver({
-      access: nextGrant.access,
-      ...(nextGrant.expiresAt === undefined
-        ? {}
-        : { expiresAt: nextGrant.expiresAt }),
+      ...grantWireFields(nextGrant),
       projected: true,
       type: 'grant',
     });
@@ -2894,11 +2896,8 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       peer.sentThrough = room.head;
       peer.lastProjected = projected.document;
       peer.deliver({
-        access: peer.grant.access,
+        ...grantWireFields(peer.grant),
         epoch: room.epoch,
-        ...(peer.grant.expiresAt === undefined
-          ? {}
-          : { expiresAt: peer.grant.expiresAt }),
         maxChangeBytes,
         projected: true,
         schema: room.schema,
@@ -2967,11 +2966,8 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     peer.sentThrough = room.head;
     peer.lastProjected = null;
     peer.deliver({
-      access: peer.grant.access,
+      ...grantWireFields(peer.grant),
       epoch: room.epoch,
-      ...(peer.grant.expiresAt === undefined
-        ? {}
-        : { expiresAt: peer.grant.expiresAt }),
       maxChangeBytes,
       schema: room.schema,
       type: 'welcome',
@@ -3351,10 +3347,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         if (!live(peer, Date.now()) || !joined || peer.grant === null) return;
         if (peer.grantRevision !== peerRevBefore) {
           peer.deliver({
-            access: peer.grant.access,
-            ...(peer.grant.expiresAt === undefined
-              ? {}
-              : { expiresAt: peer.grant.expiresAt }),
+            ...grantWireFields(peer.grant),
             ...(isProjectedGrant(peer.grant) ? { projected: true } : {}),
             type: 'grant',
           });
@@ -4262,6 +4255,11 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
           continue;
         }
         if (peer.welcomedEpoch !== epoch) continue;
+        // Fail closed under projectRead: projected peers only receive room
+        // events when the caller supplies an explicit predicate inspecting grant.
+        if (isProjectedGrant(peer.grant) && typeof match !== 'function') {
+          continue;
+        }
 
         if (match !== undefined) {
           if (typeof match === 'function') {

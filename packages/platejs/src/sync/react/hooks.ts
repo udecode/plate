@@ -1,6 +1,7 @@
 'use client';
 
 import {
+  useSyncApi as useRuntimeSyncApi,
   useSyncKept as useRuntimeSyncKept,
   useSyncRemoteCursor as useRuntimeSyncRemoteCursor,
   useSyncRemoteCursorGeometry as useRuntimeSyncRemoteCursorGeometry,
@@ -16,7 +17,12 @@ import {
 } from '../../react/internal/plate-context';
 import type { RangeGeometry } from '../../react/plite-react';
 import { useOptionalEditor } from '../../react/stores/plate/useEditor';
-import type { SyncKeptItem, SyncRemoteCursor, SyncStatus } from '../index';
+import type {
+  SyncApi,
+  SyncKeptItem,
+  SyncRemoteCursor,
+  SyncStatus,
+} from '../index';
 
 /** Options for `useSyncRemoteCursorGeometry`. */
 export type UseSyncRemoteCursorGeometryOptions = Readonly<{
@@ -35,6 +41,16 @@ const useResolvedSyncEditor = (
 
   return inProvider ? null : undefined;
 };
+
+/**
+ * Returns the view-bound `SyncApi` for `editor` or the enclosing
+ * `<EditorRoot>` / `<EditorController>`, or `null` when sync is not installed.
+ */
+export function useSyncApi(editor?: AnyEditor): SyncApi | null {
+  const resolved = useResolvedSyncEditor(editor);
+
+  return useRuntimeSyncApi(resolved ?? null);
+}
 
 /**
  * Subscribes to the sync session's connection and outbox status for `editor` or

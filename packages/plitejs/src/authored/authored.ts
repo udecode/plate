@@ -2,7 +2,9 @@ import { authoredDocumentCapabilityPoint } from '../core/authored-document-capab
 import {
   authoredDirectProperties,
   getAuthoredUpdateView,
+  readEditorSyncPolicy,
   registerAuthoredRuntime,
+  subscribeSyncPolicy,
   type SyncAuthoredCapability,
 } from '../core/authored-runtime';
 import { authoredVeto } from '../core/authored-veto';
@@ -108,6 +110,7 @@ import {
   hasUnrecordedDraftSteps,
   isEditorDryRun,
   isPresentationComposing,
+  notifyEditorViewState,
   notifyPresentationViewState,
   subscribePresentationComposition,
   withEditorDocumentProjection,
@@ -1638,6 +1641,8 @@ export const createAuthoredPlugin = (
 
     if (isDocumentView(editor)) return { intent: 'edit' };
 
+    let resolved: AuthoredView | undefined;
+
     for (
       let runtime: InternalEditorRuntime | undefined = getEditorRuntime(editor);
       runtime;
@@ -1645,14 +1650,27 @@ export const createAuthoredPlugin = (
     ) {
       const view = runtime.presentation && views.get(runtime.presentation);
 
-      if (view) return view;
+      if (view) {
+        resolved = view;
+        break;
+      }
     }
 
-    return (
-      views.get(getBaseViewPresentation(getEditorRuntimeOwner(editor))) ?? {
-        intent: 'edit',
-      }
-    );
+    resolved ??= views.get(
+      getBaseViewPresentation(getEditorRuntimeOwner(editor))
+    ) ?? {
+      intent: 'edit',
+    };
+
+    if (resolved.preview !== undefined) return resolved;
+
+    const policy = readEditorSyncPolicy(editor, authorOf(editor) ?? undefined);
+
+    if (policy?.access === 'suggest' && resolved.intent === 'edit') {
+      return { intent: 'propose' };
+    }
+
+    return resolved;
   };
   const applyView = (editor: Editor, view: AuthoredView) => {
     const presentation = getViewPresentation(editor);
@@ -2415,8 +2433,19 @@ export const createAuthoredPlugin = (
       return {
         decide: txStored(
           (decisions: AuthoredDecision | readonly AuthoredDecision[]) => {
-            if (isProposeOnlyView(getAuthoredUpdateView(editor))) {
+            const updateView = getAuthoredUpdateView(editor);
+
+            if (isProposeOnlyView(updateView)) {
               refuseWritePolicy('authored.decide');
+            }
+            if (
+              readEditorSyncPolicy(editor, authorOf(updateView) ?? undefined)
+                ?.decide === false
+            ) {
+              throw new EditorRefusalError(
+                { reason: 'sync-decide-denied' },
+                'Sync grant does not allow deciding authored changes.'
+              );
             }
 
             const update = getActiveEditorUpdateId(editor);
@@ -2867,8 +2896,13 @@ export const createAuthoredPlugin = (
             : commit;
         },
       });
+      const stopSyncPolicy = subscribeSyncPolicy(owner, () => {
+        notifyEditorViewState(owner, 'authored');
+        notifyPresentationViewState(owner, 'authored');
+      });
       notifyPresentationViewState(owner, 'authored');
       onCleanup(() => {
+        stopSyncPolicy();
         stopAuthoredRuntime();
         const lifetime = getEditorLifetime(owner);
         if (lifetime !== 'destroyed' && lifetime !== 'released') {

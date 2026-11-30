@@ -1,6 +1,6 @@
-export { remoteCursorDecoration } from 'plitejs/sync/react';
 export {
   type UseSyncRemoteCursorGeometryOptions,
+  useSyncApi,
   useSyncKept,
   useSyncRemoteCursor,
   useSyncRemoteCursorGeometry,

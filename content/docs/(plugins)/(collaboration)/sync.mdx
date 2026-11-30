@@ -278,7 +278,7 @@ The client verifies `initial.schema` and the SHA-256 `initial.digest` before ren
 
 To build custom cursor UI directly on `platejs/sync/react`:
 
-- `SyncReactPlugin.create(options)` pairs `SyncPlugin` with `remoteCursorDecoration`.
+- `SyncReactPlugin.create(options)` installs `SyncPlugin` together with remote cursor selection decorations.
 - `useSyncRemoteCursorIds(editor?)` subscribes to the sorted list of active remote peer IDs.
 - `useSyncRemoteCursor(peer, editor?)` subscribes to one peer's projected `{ actor, meta?, peer, selection }`.
 - `useSyncRemoteCursorGeometry(peer, { editableRef, editor? })` measures DOM caret and selection geometry inside `editableRef`. Its `visible` field is `null` while the cursor is scrolled out of `clipRect`, matching [`useSelectionGeometry`](/docs/api/react-hooks#geometry-hooks).
@@ -320,6 +320,7 @@ Import `SyncPlugin` from `platejs/sync` for headless editors or `SyncReactPlugin
 
 | Hook                                                     | Returns                     |
 | -------------------------------------------------------- | --------------------------- |
+| `useSyncApi(editor?)`                                    | `SyncApi \| null`           |
 | `useSyncStatus(editor?)`                                 | `SyncStatus`                |
 | `useSyncKept(editor?)`                                   | `readonly SyncKeptItem[]`   |
 | `useSyncRemoteCursorIds(editor?)`                        | `readonly string[]`         |

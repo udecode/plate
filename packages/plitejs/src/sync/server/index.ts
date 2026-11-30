@@ -1,5 +1,10 @@
 import type { AnyEditor, Editor, Value } from '../../interfaces/editor';
-import type { SyncWirePoint, SyncWireSelection } from '../wire/presence';
+import {
+  SYNC_MAX_PRESENCE_META_BYTES,
+  type SyncPresenceMeta,
+  type SyncWirePoint,
+  type SyncWireSelection,
+} from '../wire/presence';
 import {
   SYNC_MAX_EVENT_BYTES,
   type SyncDocumentSnapshot,
@@ -91,6 +96,7 @@ export {
   parseSyncUpgradeProtocol,
   SYNC_MAX_ENTRY_META_BYTES,
   SYNC_MAX_EVENT_BYTES,
+  SYNC_MAX_PRESENCE_META_BYTES,
   SYNC_WEBSOCKET_PROTOCOL,
   webSocketHandler,
 };
@@ -123,6 +129,7 @@ export type {
   SyncJoinRefusal,
   SyncMigrateContext,
   SyncPeerMatch,
+  SyncPresenceMeta,
   SyncReceipt,
   SyncRefusedEvent,
   SyncRequest,

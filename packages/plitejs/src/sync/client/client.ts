@@ -284,12 +284,13 @@ const showsIn = (editor: AnyEditor, runOwn?: <T>(fn: () => T) => T) => {
     policy: typeof REMOTE_UPDATE | typeof REMOTE_SNAPSHOT_UPDATE = REMOTE_UPDATE
   ) => {
     const beforeVersion = editor.read.runtime.snapshot().version;
+    const owner = getEditorRuntimeOwner(editor);
     const run = () => {
-      editor.update(policy, () => {
+      owner.update(policy, () => {
         if (diffed) {
-          applyDocumentChange(getEditorRuntimeOwner(editor), change);
+          applyDocumentChange(owner, change);
         } else {
-          applyUnnamedDocumentChange(getEditorRuntimeOwner(editor), change);
+          applyUnnamedDocumentChange(owner, change);
         }
       });
     };

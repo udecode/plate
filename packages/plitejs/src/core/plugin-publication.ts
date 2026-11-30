@@ -19,6 +19,7 @@ import { getDefined } from '../internal/get-defined';
 import {
   getAuthoredUpdateView,
   readAuthoredView,
+  readEditorSyncPolicy,
   withAuthoredUpdateView,
 } from './authored-runtime';
 import { ChangeDraft } from './change/builder';
@@ -584,8 +585,9 @@ const buildConfiguredRegistry = <TEditor extends Editor>(
           if (
             !declarativeSchemaChanged &&
             options.migrate &&
-            readAuthoredView(getAuthoredUpdateView(editor))?.intent ===
-              'propose'
+            (readAuthoredView(getAuthoredUpdateView(editor))?.intent ===
+              'propose' ||
+              readEditorSyncPolicy(editor)?.access === 'suggest')
           ) {
             throw new Error(
               'Equal-schema plugin migration cannot run in Suggesting mode.'

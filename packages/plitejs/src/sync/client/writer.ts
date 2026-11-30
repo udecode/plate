@@ -1,4 +1,7 @@
-import type { SyncAccess } from '../../core/authored-runtime';
+import type {
+  SyncAccess,
+  SyncDelegatedActor,
+} from '../../core/authored-runtime';
 import {
   bindV4DocumentChange,
   DocumentChange,
@@ -75,6 +78,8 @@ export type SyncStop =
 export type SyncClientState = Readonly<{
   access?: SyncAccess;
   caughtUp: boolean;
+  decide: boolean;
+  delegatedActors: readonly SyncDelegatedActor[];
   joined: boolean;
   kept: ReadonlyArray<Readonly<{ reason: KeptReason; seq: number }>>;
   offline: boolean;
@@ -561,6 +566,8 @@ export const createWriter = ({
   let link: SyncLink | null = null;
   let connectionEpoch = 0;
   let access: SyncAccess | undefined = initialAccess;
+  let decideGrant = false;
+  let delegatedActorsGrant: readonly SyncDelegatedActor[] = Object.freeze([]);
   let projected = opened.head.projected === true;
   let seedSource: 'ssr' | null = initialSeedSource ?? null;
   let seedDigest: string | undefined = initialSeedDigest;
@@ -1776,6 +1783,11 @@ export const createWriter = ({
 
           clearHeldAppEvents();
           ({ access } = event);
+          decideGrant = event.access === 'read' ? false : event.decide === true;
+          delegatedActorsGrant =
+            event.access === 'read' || !event.delegatedActors
+              ? Object.freeze([])
+              : Object.freeze([...event.delegatedActors]);
           if (nextProjected !== projected) {
             projected = nextProjected;
             save({ head: withProjectedHead(record.head, projected) });
@@ -1955,6 +1967,12 @@ export const createWriter = ({
             }
             // Server already received version: null and will deliver a canonical snapshot next.
             ({ access, maxChangeBytes } = event);
+            decideGrant =
+              event.access === 'read' ? false : event.decide === true;
+            delegatedActorsGrant =
+              event.access === 'read' || !event.delegatedActors
+                ? Object.freeze([])
+                : Object.freeze([...event.delegatedActors]);
             handedOnConnection = false;
             joined = true;
             target = event.version;
@@ -1976,6 +1994,11 @@ export const createWriter = ({
           seedSource = null;
           seedDigest = undefined;
           ({ access, maxChangeBytes } = event);
+          decideGrant = event.access === 'read' ? false : event.decide === true;
+          delegatedActorsGrant =
+            event.access === 'read' || !event.delegatedActors
+              ? Object.freeze([])
+              : Object.freeze([...event.delegatedActors]);
           projected = nextProjected;
           handedOnConnection = false;
           joined = true;
@@ -2253,6 +2276,8 @@ export const createWriter = ({
       link = null;
       stopped = null;
       access = undefined;
+      decideGrant = false;
+      delegatedActorsGrant = Object.freeze([]);
       seedSource = null;
       seedDigest = undefined;
 
@@ -2419,6 +2444,8 @@ export const createWriter = ({
     state: (): SyncClientState => ({
       ...(access === undefined ? {} : { access }),
       caughtUp: caughtUp(),
+      decide: decideGrant,
+      delegatedActors: delegatedActorsGrant,
       joined,
       kept: record.batches.flatMap((batch) =>
         batch.state === 'kept' ? [{ reason: batch.reason, seq: batch.seq }] : []

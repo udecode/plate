@@ -251,6 +251,7 @@ import {
 } from './view-presentation';
 import {
   getEditorViewState,
+  isModelEditorViewing,
   setEditorMaxLength,
   STATE_VIEW_OWNERS,
 } from './view-state';
@@ -3541,7 +3542,7 @@ export const getStateView = <
         isComposing: () => getEditorViewState(editor, 'composing'),
         isFocused: () => getEditorViewState(editor, 'focused'),
         isReadOnly: () => getEditorViewState(editor, 'readOnly'),
-        isViewing: () => getEditorViewState(editor, 'readOnly'),
+        isViewing: () => isModelEditorViewing(editor),
         root: () => undefined,
       }),
     } satisfies EditorCoreStateView<V>;

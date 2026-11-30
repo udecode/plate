@@ -278,7 +278,7 @@ export const DocumentRoom = syncRoom({
 
 如需直接基于 `platejs/sync/react` 构建自定义光标 UI：
 
-- `SyncReactPlugin.create(options)` 将 `SyncPlugin` 与 `remoteCursorDecoration` 组合。
+- `SyncReactPlugin.create(options)` 将 `SyncPlugin` 与内置远程光标选区装饰组合在一起。
 - `useSyncRemoteCursorIds(editor?)` 订阅排序后的活跃远程 peer ID 列表。
 - `useSyncRemoteCursor(peer, editor?)` 订阅单个 peer 投影后的 `{ actor, meta?, peer, selection }`。
 - `useSyncRemoteCursorGeometry(peer, { editableRef, editor? })` 测量 `editableRef` 内光标和选区的 DOM 几何位置。当光标滚出 `clipRect` 时，`visible` 为 `null`，与 [`useSelectionGeometry`](/docs/api/react-hooks#geometry-hooks) 一致。
@@ -320,6 +320,7 @@ export const DocumentRoom = syncRoom({
 
 | Hook                                                          | 返回值                      |
 | ------------------------------------------------------------- | --------------------------- |
+| `useSyncApi(editor?)`                                         | `SyncApi \| null`           |
 | `useSyncStatus(editor?)`                                      | `SyncStatus`                |
 | `useSyncKept(editor?)`                                        | `readonly SyncKeptItem[]`   |
 | `useSyncRemoteCursorIds(editor?)`                             | `readonly string[]`         |

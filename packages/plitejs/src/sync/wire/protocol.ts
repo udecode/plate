@@ -1,4 +1,7 @@
-import type { SyncAccess } from '../../core/authored-runtime';
+import type {
+  SyncAccess,
+  SyncDelegatedActor,
+} from '../../core/authored-runtime';
 import {
   type DocumentChange,
   type DocumentChangeJson,
@@ -202,6 +205,8 @@ export type SyncReceipt = Readonly<{
 
 export type SyncGrantMessage = Readonly<{
   access: SyncAccess;
+  decide?: boolean;
+  delegatedActors?: readonly SyncDelegatedActor[];
   expiresAt?: number;
   projected?: true;
   type: 'grant';
@@ -228,6 +233,8 @@ export type SyncServerMessage =
   | Readonly<{ name: string; payload?: unknown; type: 'event' }>
   | Readonly<{
       access: SyncAccess;
+      decide?: boolean;
+      delegatedActors?: readonly SyncDelegatedActor[];
       epoch: string;
       expiresAt?: number;
       maxChangeBytes: number;

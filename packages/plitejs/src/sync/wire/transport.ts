@@ -150,6 +150,29 @@ const isOptionalExpiresAt = (value: unknown) =>
   value === undefined ||
   (typeof value === 'number' && Number.isSafeInteger(value) && value > 0);
 
+const isOptionalDecide = (value: unknown) =>
+  value === undefined || typeof value === 'boolean';
+
+const isDelegatedActorWireEntry = (value: unknown): boolean => {
+  if (typeof value === 'string') return value.length > 0 && value.length <= 256;
+  if (!isRecord(value)) return false;
+
+  const { access, actor } = value;
+
+  return (
+    typeof actor === 'string' &&
+    actor.length > 0 &&
+    actor.length <= 256 &&
+    (access === undefined || access === 'edit' || access === 'suggest')
+  );
+};
+
+const isOptionalDelegatedActors = (value: unknown) =>
+  value === undefined ||
+  (Array.isArray(value) &&
+    value.length <= 32 &&
+    value.every(isDelegatedActorWireEntry));
+
 const isOptionalProjected = (value: unknown) =>
   value === undefined || value === true;
 
@@ -216,6 +239,8 @@ export const readServerMessage = (data: string): SyncServerMessage | null => {
       case 'grant': {
         return (
           isAccess(message.access) &&
+          isOptionalDecide(message.decide) &&
+          isOptionalDelegatedActors(message.delegatedActors) &&
           isOptionalExpiresAt(message.expiresAt) &&
           isOptionalProjected(message.projected)
         );
@@ -241,6 +266,8 @@ export const readServerMessage = (data: string): SyncServerMessage | null => {
       case 'welcome': {
         return (
           isAccess(message.access) &&
+          isOptionalDecide(message.decide) &&
+          isOptionalDelegatedActors(message.delegatedActors) &&
           typeof message.epoch === 'string' &&
           isOptionalExpiresAt(message.expiresAt) &&
           isOptionalProjected(message.projected) &&

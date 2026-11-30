@@ -533,9 +533,17 @@ export const registerAuthoredRuntime = (
   };
 };
 
+export type SyncEffectivePolicy = Readonly<{
+  access: SyncAccess;
+  decide: boolean;
+}>;
+
 type SyncAccessReader = () => SyncAccess | undefined;
+type SyncPolicyReader = (actor?: string) => SyncEffectivePolicy | undefined;
 
 const SYNC_ACCESS_READERS = new WeakMap<object, SyncAccessReader>();
+const SYNC_POLICY_READERS = new WeakMap<object, SyncPolicyReader>();
+const SYNC_POLICY_LISTENERS = new WeakMap<object, Set<() => void>>();
 
 /** @internal */
 export const registerSyncAccessReader = (
@@ -554,8 +562,63 @@ export const registerSyncAccessReader = (
 };
 
 /** @internal */
+export const registerSyncPolicyReader = (
+  editor: Editor,
+  read: SyncPolicyReader
+): (() => void) => {
+  const owner = getEditorRuntimeOwner(editor);
+
+  SYNC_POLICY_READERS.set(owner, read);
+
+  return () => {
+    if (SYNC_POLICY_READERS.get(owner) === read) {
+      SYNC_POLICY_READERS.delete(owner);
+    }
+  };
+};
+
+/** @internal */
+export const readEditorSyncPolicy = (
+  editor: Editor,
+  actor?: string
+): SyncEffectivePolicy | undefined =>
+  SYNC_POLICY_READERS.get(getEditorRuntimeOwner(editor))?.(actor);
+
+/** @internal */
+export const subscribeSyncPolicy = (
+  editor: Editor,
+  listener: () => void
+): (() => void) => {
+  const owner = getEditorRuntimeOwner(editor);
+  const listeners = SYNC_POLICY_LISTENERS.get(owner) ?? new Set();
+
+  listeners.add(listener);
+  SYNC_POLICY_LISTENERS.set(owner, listeners);
+
+  return () => {
+    listeners.delete(listener);
+    if (listeners.size === 0) {
+      SYNC_POLICY_LISTENERS.delete(owner);
+    }
+  };
+};
+
+/** @internal */
+export const notifySyncPolicySubscribers = (editor: Editor): void => {
+  const owner = getEditorRuntimeOwner(editor);
+  const listeners = SYNC_POLICY_LISTENERS.get(owner);
+
+  if (!listeners) return;
+
+  for (const listener of [...listeners]) {
+    if (listeners.has(listener)) listener();
+  }
+};
+
+/** @internal */
 export const readEditorSyncAccess = (editor: Editor): SyncAccess | undefined =>
-  SYNC_ACCESS_READERS.get(getEditorRuntimeOwner(editor))?.();
+  SYNC_ACCESS_READERS.get(getEditorRuntimeOwner(editor))?.() ??
+  SYNC_POLICY_READERS.get(getEditorRuntimeOwner(editor))?.()?.access;
 
 const AUTHORED_MARKS_PROPERTY_KEY = 'authored';
 

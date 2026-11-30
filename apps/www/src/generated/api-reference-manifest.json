@@ -29180,17 +29180,6 @@
           "source": null,
           "typeParameters": []
         },
-        "platejs/sync/react:remoteCursorDecoration": {
-          "aliases": [],
-          "documentation": "React decoration source highlighting active remote collaborator selections\nacross single-leaf, multi-leaf, and multi-block ranges.",
-          "entrypoint": "platejs/sync/react",
-          "kind": "const",
-          "name": "remoteCursorDecoration",
-          "runtime": true,
-          "signature": "remoteCursorDecoration: {\n  readonly decorate: {\n    readonly observe: ({ api, editor, refresh }: RemoteCursorDecorationContext & {\n      refresh: (input: DecorationRefresh) => void;\n    }) => () => void;\n    readonly read: ({ api, editor, entry: [node] }: RemoteCursorDecorationContext & {\n      entry: NodeEntry;\n    }) => Decoration[];\n  };\n}",
-          "source": null,
-          "typeParameters": []
-        },
         "platejs/sync/react:SyncReactPlugin": {
           "aliases": [],
           "documentation": "Creates React-ready Plate sync plugins that pair `SyncPlugin` with\nmulti-leaf and multi-block remote collaborator selection decorations.",
@@ -29199,6 +29188,17 @@
           "name": "SyncReactPlugin",
           "runtime": true,
           "signature": "SyncReactPlugin: PluginFactory<SyncReactPluginFactoryType, SyncPluginOptions>",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/sync/react:useSyncApi": {
+          "aliases": [],
+          "documentation": "Returns the view-bound `SyncApi` for `editor` or the enclosing\n`<EditorRoot>` / `<EditorController>`, or `null` when sync is not installed.",
+          "entrypoint": "platejs/sync/react",
+          "kind": "function",
+          "name": "useSyncApi",
+          "runtime": true,
+          "signature": "declare function useSyncApi(editor?: AnyEditor): SyncApi | null;",
           "source": null,
           "typeParameters": []
         },
@@ -29319,7 +29319,7 @@
           "kind": "const",
           "name": "loopbackTransport",
           "runtime": true,
-          "signature": "loopbackTransport: (server: Readonly<{\n  connect: SyncConnect;\n}>, request: Readonly<{\n  room: string;\n  token: string | (() => Promise<string> | string);\n}>, clock?: Clock) => SyncTransport",
+          "signature": "loopbackTransport: (server: Readonly<{\n  connect: SyncConnect;\n}>, request: Readonly<{\n  room: string;\n  token: string | (() => Promise<SyncTokenResult> | SyncTokenResult);\n}>, clock?: Clock) => SyncTransport",
           "source": null,
           "typeParameters": []
         },
@@ -29441,6 +29441,17 @@
           "name": "SYNC_MAX_EVENT_BYTES",
           "runtime": true,
           "signature": "SYNC_MAX_EVENT_BYTES: number",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/sync/server:SYNC_MAX_PRESENCE_META_BYTES": {
+          "aliases": [],
+          "documentation": "Largest UTF-8 byte size allowed for serialized `p:` presence metadata.",
+          "entrypoint": "platejs/sync/server",
+          "kind": "const",
+          "name": "SYNC_MAX_PRESENCE_META_BYTES",
+          "runtime": true,
+          "signature": "SYNC_MAX_PRESENCE_META_BYTES = 256",
           "source": null,
           "typeParameters": []
         },
@@ -29639,6 +29650,17 @@
           "name": "SyncPeerMatch",
           "runtime": false,
           "signature": "type SyncPeerMatch = Readonly<{\n  actor: string;\n  peer?: string;\n}> | Readonly<{\n  actor?: string;\n  peer: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/sync/server:SyncPresenceMeta": {
+          "aliases": [],
+          "documentation": "Plain JSON object advertised with a peer's ephemeral presence (`<= 256 B`).",
+          "entrypoint": "platejs/sync/server",
+          "kind": "type",
+          "name": "SyncPresenceMeta",
+          "runtime": false,
+          "signature": "type SyncPresenceMeta = Readonly<Record<string, unknown>>;",
           "source": null,
           "typeParameters": []
         },

@@ -188,17 +188,36 @@ export const selectionPositionEquals = (left: Selection, right: Selection) => {
   );
 };
 
+const OWNER_READ_ONLY_CONTRIBUTORS = new WeakMap<object, Set<() => boolean>>();
+
+const hasOwnerReadOnlyContributor = (owner: object): boolean => {
+  const contributors = OWNER_READ_ONLY_CONTRIBUTORS.get(owner);
+
+  if (!contributors) return false;
+
+  for (const read of contributors) {
+    if (read()) return true;
+  }
+
+  return false;
+};
+
 const readOwnerViewStateFlag = (
   editor: Editor,
   key: 'composing' | 'focused' | 'readOnly'
 ): boolean => {
   const store = peekOwnerStore(editor);
 
+  if (key === 'readOnly') {
+    return (
+      (store?.modelReadOnly ?? false) ||
+      hasOwnerReadOnlyContributor(getEditorRuntimeOwner(editor))
+    );
+  }
   if (!store) return false;
   if (key === 'composing') return store.baseComposing;
-  if (key === 'focused') return store.baseFocused;
 
-  return store.modelReadOnly;
+  return store.baseFocused;
 };
 
 const writeOwnerViewStateFlag = (
@@ -371,7 +390,35 @@ export const onOwnViewReadOnlyChange = (
 };
 
 export const isModelEditorReadOnly = (editor: Editor): boolean =>
+  (peekOwnerStore(editor)?.modelReadOnly ?? false) ||
+  hasOwnerReadOnlyContributor(getEditorRuntimeOwner(editor));
+
+export const isModelEditorViewing = (editor: Editor): boolean =>
   peekOwnerStore(editor)?.modelReadOnly ?? false;
+
+/** @internal */
+export const registerOwnerReadOnlyContributor = (
+  editor: Editor,
+  read: () => boolean
+): (() => void) => {
+  const owner = getEditorRuntimeOwner(editor);
+  const contributors = OWNER_READ_ONLY_CONTRIBUTORS.get(owner) ?? new Set();
+
+  contributors.add(read);
+  OWNER_READ_ONLY_CONTRIBUTORS.set(owner, contributors);
+
+  return () => {
+    contributors.delete(read);
+    if (contributors.size === 0) {
+      OWNER_READ_ONLY_CONTRIBUTORS.delete(owner);
+    }
+  };
+};
+
+/** @internal */
+export const notifyOwnerReadOnlyContributors = (editor: Editor) => {
+  notifyEditorViewState(getEditorRuntimeOwner(editor), 'readOnly');
+};
 
 export const setEditorReadOnly = (editor: Editor, readOnly: boolean) => {
   reportReadOnlyChange(editor, () => {
