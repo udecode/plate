@@ -1,9 +1,17 @@
 import type { AnyEditor, Editor, Value } from '../../interfaces/editor';
+import type {
+  SyncJoinRefusal,
+  SyncReceipt,
+  SyncSubmitRefusal,
+} from '../wire/protocol';
+import { SYNC_MAX_ENTRY_META_BYTES } from './grant';
 import { loopbackTransport } from './loopback';
 import { memoryStorage } from './memory-storage';
 import {
   createSyncServer as createInternalSyncServer,
   type SyncAccess,
+  type SyncAdmitContext,
+  type SyncAdmitDecision,
   type SyncConnect,
   type SyncConnection,
   type SyncConnectionSnapshot,
@@ -65,6 +73,7 @@ export {
   loopbackTransport,
   memoryStorage,
   parseSyncUpgradeProtocol,
+  SYNC_MAX_ENTRY_META_BYTES,
   SYNC_WEBSOCKET_PROTOCOL,
   webSocketHandler,
 };
@@ -81,13 +90,17 @@ export type {
   StoredRoom,
   StoredSnapshot,
   SyncAccess,
+  SyncAdmitContext,
+  SyncAdmitDecision,
   SyncConnect,
   SyncConnection,
   SyncConnectionSnapshot,
   SyncConnectRequest,
   SyncGrant,
+  SyncJoinRefusal,
   SyncMigrateContext,
   SyncPeerMatch,
+  SyncReceipt,
   SyncRequest,
   SyncRoomUpdateResult,
   SyncSchemaUpdate,
@@ -100,6 +113,7 @@ export type {
   SyncStorageExpected,
   SyncStorageInit,
   SyncStorageLimits,
+  SyncSubmitRefusal,
   SyncUpgradeProtocol,
   SyncWebSocketLike,
   WriterMark,

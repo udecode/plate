@@ -166,6 +166,7 @@ export type SyncSubmitRefusal =
   | 'invalid'
   | 'lost'
   | 'normalized'
+  | 'policy'
   | 'record'
   | 'reused'
   | 'root-lifecycle'
@@ -187,7 +188,7 @@ export type SyncReceipt = Readonly<{
         published?: DocumentChangeJson;
         status: SyncSettled;
       }>
-    | Readonly<{ reason: SyncSubmitRefusal; status: 'refused' }>
+    | Readonly<{ code?: string; reason: SyncSubmitRefusal; status: 'refused' }>
     | Readonly<{ epoch: string; reason: 'epoch'; status: 'refused' }>
   );
 

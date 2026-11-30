@@ -45,7 +45,7 @@ export type KeptReason =
   | Readonly<{ kind: 'expired' }>
   | Readonly<{ kind: 'invalid' }>
   | Readonly<{ kind: 'judged'; verdict: 'contested' | 'lost' | 'unjudged' }>
-  | Readonly<{ kind: 'refused'; reason: string }>
+  | Readonly<{ code?: string; kind: 'refused'; reason: string }>
   | Readonly<{ kind: 'size' }>;
 
 export type ScopedBlockPlacement = Readonly<{

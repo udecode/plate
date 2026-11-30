@@ -84,6 +84,8 @@ import { type MalformedSubmit, readClientMessage } from './client-message';
 import {
   type ChangeClaim,
   isGrantExpired,
+  isValidPolicyCode,
+  readEntryMeta,
   readSyncGrant,
   type SyncAtHead,
   type SyncAuthored,
@@ -344,6 +346,32 @@ export type SyncMigrateContext = Readonly<{
   to: NamedEditorSchemaIdentity;
 }>;
 
+/** Context passed to `SyncServerOptions.onAdmit` for non-empty candidate writes. */
+export type SyncAdmitContext = Readonly<{
+  after: JsonEditorValue;
+  before: JsonEditorValue;
+  change: DocumentChangeJson;
+  epoch: string;
+  grant: SyncGrant;
+  principal: string;
+  room: string;
+  source: 'peer' | 'server';
+  version: number;
+  writer: string;
+}>;
+
+/** Decision returned by `SyncServerOptions.onAdmit`. */
+export type SyncAdmitDecision =
+  | Readonly<{
+      allow: true;
+      entryMeta?: Readonly<Record<string, unknown>>;
+    }>
+  | Readonly<{
+      allow: false;
+      code?: string;
+      reason: 'grant' | 'policy';
+    }>;
+
 export type SyncServerOptions<
   V extends Value = Value,
   TPlugins extends readonly unknown[] = readonly [],
@@ -377,6 +405,13 @@ export type SyncServerOptions<
     | JsonEditorValue
     | null
     | undefined;
+  /**
+   * Optional server policy admission hook called on non-empty candidate writes
+   * after core schema/grant/v4 admission and before durable settlement.
+   */
+  onAdmit?: (
+    context: SyncAdmitContext
+  ) => Promise<SyncAdmitDecision> | SyncAdmitDecision;
   /** Called when an inbound connection turn fails (defaults to `console.error`). */
   onError?: (error: unknown) => void;
   storage: SyncStorage;
@@ -474,8 +509,10 @@ const attempt = <T>(fn: () => T): T | null => {
 const refusal = (
   { seq, writer }: Readonly<{ seq: number; writer: string }>,
   reason: SyncSubmitRefusal,
-  version: number
+  version: number,
+  code?: string
 ): SyncReceipt => ({
+  ...(code === undefined ? {} : { code }),
   reason,
   seq,
   status: 'refused',
@@ -508,6 +545,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
   editor: createEditor,
   maxChangeBytes = SYNC_MAX_MESSAGE_BYTES,
   migrate,
+  onAdmit,
   onError = (error) => {
     console.error('The sync room failed a turn.', error);
   },
@@ -1321,7 +1359,11 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
 
   type SettleOutcome =
     | Readonly<{ actual: StoredRoom | null; kind: 'conflict' }>
-    | Readonly<{ kind: 'receipt'; receipt: SyncReceipt | null }>;
+    | Readonly<{
+        countAbuse?: boolean;
+        kind: 'receipt';
+        receipt: SyncReceipt | null;
+      }>;
 
   const settleIn = async (
     room: LoadedRoom,
@@ -1374,11 +1416,15 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       ) {
         return refuse('grant');
       }
-      effectiveGrant = {
-        access: 'suggest',
+      effectiveGrant = Object.freeze({
+        access: 'suggest' as const,
         actor: submit.actor,
         decide: false,
-      };
+        ...(member.grant.expiresAt === undefined
+          ? {}
+          : { expiresAt: member.grant.expiresAt }),
+        ...(member.grant.meta === undefined ? {} : { meta: member.grant.meta }),
+      });
     }
 
     const writerMark = await storage.mark(room.name, writer);
@@ -1651,6 +1697,109 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       return done(null);
     }
 
+    let entryMeta: Readonly<Record<string, unknown>> | undefined;
+
+    if (onAdmit) {
+      let decision: SyncAdmitDecision;
+
+      try {
+        decision = await onAdmit({
+          after: structuredClone(documentOf(headValue)),
+          before: structuredClone(documentOf(room.value)),
+          change: structuredClone(published),
+          epoch: room.epoch,
+          grant: effectiveGrant,
+          principal: member.grant.actor,
+          room: room.name,
+          source,
+          version,
+          writer,
+        });
+      } catch (error) {
+        reportError(error);
+        renewEditor(room);
+
+        return {
+          countAbuse: false,
+          kind: 'receipt',
+          receipt: refusal(submit, 'policy', room.head),
+        };
+      }
+
+      if (
+        typeof decision !== 'object' ||
+        decision === null ||
+        typeof decision.allow !== 'boolean'
+      ) {
+        reportError(
+          new TypeError(
+            'SyncServerOptions.onAdmit returned an invalid decision.'
+          )
+        );
+        renewEditor(room);
+
+        return {
+          countAbuse: false,
+          kind: 'receipt',
+          receipt: refusal(submit, 'policy', room.head),
+        };
+      }
+
+      if (!decision.allow) {
+        const reasonValid =
+          decision.reason === 'policy' || decision.reason === 'grant';
+        const codeValid =
+          decision.code === undefined || isValidPolicyCode(decision.code);
+
+        renewEditor(room);
+        if (!reasonValid || !codeValid) {
+          reportError(
+            new TypeError(
+              'SyncServerOptions.onAdmit returned an invalid refusal reason or code.'
+            )
+          );
+
+          return {
+            countAbuse: false,
+            kind: 'receipt',
+            receipt: refusal(submit, 'policy', room.head),
+          };
+        }
+
+        return {
+          countAbuse: false,
+          kind: 'receipt',
+          receipt: refusal(submit, decision.reason, room.head, decision.code),
+        };
+      }
+
+      if (decision.entryMeta !== undefined) {
+        const parsedMeta = readEntryMeta(decision.entryMeta);
+
+        if (parsedMeta === null) {
+          reportError(
+            new RangeError(
+              'SyncServerOptions.onAdmit returned invalid or oversized entryMeta.'
+            )
+          );
+          renewEditor(room);
+
+          return {
+            countAbuse: false,
+            kind: 'receipt',
+            receipt: refusal(submit, 'policy', room.head),
+          };
+        }
+        entryMeta = parsedMeta;
+      }
+
+      if (!beforeSettle()) {
+        renewEditor(room);
+
+        return done(null);
+      }
+    }
+
     const rewritten =
       admission.text === JSON.stringify(submit.change) ? {} : { published };
     const at = Date.now();
@@ -1689,7 +1838,16 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       ...(v4Check.deletedIds.length > 0
         ? { deletedIds: v4Check.deletedIds }
         : {}),
-      entry: { at, bytes, change: published, seq, version, writer },
+      entry: {
+        at,
+        bytes,
+        change: published,
+        ...(entryMeta === undefined ? {} : { entryMeta }),
+        principal: member.grant.actor,
+        seq,
+        version,
+        writer,
+      },
       expected: {
         epoch: room.epoch,
         head: room.head,
@@ -2189,6 +2347,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       await writeTurn(request.room, async (initialRoom, slot) => {
         let activeRoom = initialRoom;
         let receipt: SyncReceipt | null = null;
+        let countAbuse = true;
 
         for (let attemptIndex = 0; attemptIndex < 2; attemptIndex += 1) {
           if (!live(peer, Date.now())) return;
@@ -2214,6 +2373,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
 
           if (outcome.kind === 'receipt') {
             ({ receipt } = outcome);
+            countAbuse = outcome.countAbuse !== false;
             break;
           }
 
@@ -2256,7 +2416,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         }
 
         if (receipt.status === 'refused') {
-          const isAbuse = ABUSE_REFUSALS.has(receipt.reason);
+          const isAbuse = countAbuse && ABUSE_REFUSALS.has(receipt.reason);
 
           if (isAbuse) {
             refused += 1;

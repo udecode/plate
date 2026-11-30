@@ -121,10 +121,16 @@ const isEntry = (value: unknown) =>
   isCount(value.version) &&
   typeof value.writer === 'string';
 
+const POLICY_CODE_PATTERN = /^[\u0021-\u007E]{1,64}$/;
+
+const isOptionalPolicyCode = (value: unknown) =>
+  value === undefined ||
+  (typeof value === 'string' && POLICY_CODE_PATTERN.test(value));
+
 const isRefusal = (message: Record<string, unknown>) =>
   message.reason === 'epoch'
     ? typeof message.epoch === 'string'
-    : typeof message.reason === 'string';
+    : typeof message.reason === 'string' && isOptionalPolicyCode(message.code);
 
 const isAccess = (value: unknown) =>
   value === 'read' || value === 'suggest' || value === 'edit';

@@ -118,6 +118,7 @@ export type EditorToolErrorCode =
 export type EditorToolErrorResult = Readonly<{
   code: EditorToolErrorCode;
   ok: false;
+  policyCode?: string;
   postRevision: string;
   preRevision: string;
   reason: string;
@@ -5238,10 +5239,13 @@ export type SyncServerAgentGrant = Readonly<{
   actor: string;
   decide: boolean;
   delegatedActors?: readonly string[];
+  expiresAt?: number;
+  meta?: Readonly<Record<string, unknown>>;
 }>;
 
 /** Minimal server receipt shape inspected by `createSyncServerAgent`. */
 export type SyncServerAgentReceipt = Readonly<{
+  code?: string;
   reason?: string;
   status: string;
 }>;
@@ -5277,7 +5281,9 @@ export type SyncServerAgentOptions = Readonly<{
   authorId: string;
   debug?: boolean;
   editorId?: string;
+  expiresAt?: number;
   filter: EditorVisibilityFilter;
+  grantMeta?: Readonly<Record<string, unknown>>;
   idempotencyStore?: EditorIdempotencyStore;
   prefix?: string;
   room: string;
@@ -5285,7 +5291,7 @@ export type SyncServerAgentOptions = Readonly<{
 }>;
 
 const mapSyncRefusalCode = (reason?: string): EditorToolErrorCode => {
-  if (reason === 'grant') return 'denied';
+  if (reason === 'grant' || reason === 'policy') return 'denied';
   if (reason === 'lost') return 'stale';
 
   return 'invalid';
@@ -5332,6 +5338,10 @@ export const createSyncServerAgent = (
     access: 'suggest',
     actor: authorId,
     decide: false,
+    ...(options.expiresAt === undefined
+      ? {}
+      : { expiresAt: options.expiresAt }),
+    ...(options.grantMeta === undefined ? {} : { meta: options.grantMeta }),
   });
 
   const shortNameByTool = new Map<string, ShortToolName>();
@@ -5352,11 +5362,13 @@ export const createSyncServerAgent = (
     code: EditorToolErrorCode,
     reason: string,
     preRevision = '',
-    postRevision = preRevision
+    postRevision = preRevision,
+    policyCode?: string
   ): EditorToolErrorResult =>
     Object.freeze({
       code,
       ok: false,
+      ...(policyCode === undefined ? {} : { policyCode }),
       postRevision,
       preRevision,
       reason,
@@ -5497,11 +5509,14 @@ export const createSyncServerAgent = (
     let result: EditorToolResult;
 
     if (!outcome.ok) {
-      const { reason } = outcome.receipt;
+      const { code: policyCode, reason } = outcome.receipt;
 
       result = makeStatelessError(
         mapSyncRefusalCode(reason),
-        `Sync server refused "${name}" (${reason ?? outcome.receipt.status}).`
+        `Sync server refused "${name}" (${reason ?? outcome.receipt.status}).`,
+        '',
+        '',
+        policyCode
       );
     } else {
       result = outcome.value;

@@ -1288,7 +1288,13 @@ export const createWriter = ({
       ) {
         resequenceForRetry(batch);
       } else {
-        keep(batch, { kind: 'refused', reason: receipt.reason });
+        keep(batch, {
+          ...('code' in receipt && receipt.code !== undefined
+            ? { code: receipt.code }
+            : {}),
+          kind: 'refused',
+          reason: receipt.reason,
+        });
       }
     } else if (receipt.version > version + 1) {
       link?.rejoin();

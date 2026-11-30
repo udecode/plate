@@ -28,6 +28,8 @@ export type SyncGrant = Readonly<{
   actor: string;
   /** Optional Unix epoch milliseconds when this grant expires. */
   expiresAt?: number;
+  /** Optional caller-defined JSON metadata (validated & frozen inside the 1024 B grant budget). */
+  meta?: Readonly<Record<string, unknown>>;
 }> &
   (
     | Readonly<{
