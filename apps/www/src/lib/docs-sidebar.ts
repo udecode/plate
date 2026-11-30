@@ -81,7 +81,7 @@ function unwrapSectionIntoGroups(section: SidebarNavItem): SidebarNavItem[] {
     if (item.items?.length) {
       flushLoose();
       groups.push(
-        item.href
+        item.href && !item.href.includes('#')
           ? {
               items: [
                 {

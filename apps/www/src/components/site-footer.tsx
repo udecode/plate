@@ -9,13 +9,20 @@ import { cn } from '@/lib/utils';
 export function SiteFooter() {
   const pathname = usePathname()?.replace(/^\/cn(?=\/|$)/, '') || '/';
 
-  if (pathname === '/docs' || pathname.startsWith('/docs/')) return null;
+  if (
+    pathname === '/docs' ||
+    pathname.startsWith('/docs/') ||
+    pathname === '/create' ||
+    pathname.startsWith('/create/')
+  ) {
+    return null;
+  }
 
   return (
     <footer
       className={cn(
         pathname === '/' ? 'bg-muted' : 'dark:bg-transparent',
-        '3xl:fixed:bg-transparent group-has-data-[slot=designer]/layout:hidden'
+        '3xl:fixed:bg-transparent'
       )}
     >
       <div className="container-wrapper px-4 xl:px-6">

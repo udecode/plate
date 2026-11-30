@@ -80,9 +80,10 @@ async function BlockPreviewPageContent({
 
   return (
     <div
+      data-block-preview=""
       className={cn(
         'themes-wrapper bg-background **:data-block-hide:hidden',
-        item.meta?.containerClassName ?? 'size-full'
+        item.meta?.containerClassName ?? 'h-dvh w-full [&>div]:h-full!'
       )}
     >
       {React.createElement(Component, { id: name.replace('-demo', '') })}

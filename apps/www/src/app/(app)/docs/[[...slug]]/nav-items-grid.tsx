@@ -1,12 +1,8 @@
 'use client';
 
-import { failInvariant } from '../../../../lib/failInvariant';
-import { createElement, useState } from 'react';
-
-import type { SidebarNavItem } from '@/types/nav';
-
 import { CircleDashedIcon } from 'lucide-react';
 import Link from 'next/link';
+import { createElement, useMemo, useState } from 'react';
 
 import { DocBreadcrumb } from '@/app/(app)/docs/[[...slug]]/doc-breadcrumb';
 import { Icons } from '@/components/icons';
@@ -19,22 +15,55 @@ import { useLocale } from '@/hooks/useLocale';
 import {
   getDocsCategoryGroups,
   getDocSections,
+  getDocsNavMeta,
   getLocalizedNavTitle,
+  normalizeDocsHref,
 } from '@/lib/docs-nav-metadata';
+import { getRegistryMetadata } from '@/lib/registry-metadata';
 import { cn } from '@/lib/utils';
 import { hrefWithLocale } from '@/lib/withLocale';
+import type { SidebarNavItem } from '@/types/nav';
 
-// Recursive function to flatten nested items
+import { failInvariant } from '../../../../lib/failInvariant';
+
+const CATEGORY_INDEX_HREFS = new Set([
+  '/docs/api',
+  '/docs/components',
+  '/docs/examples',
+  '/docs/plugins',
+]);
+
+const COMPONENT_DESCRIPTIONS = new Map(
+  getRegistryMetadata()
+    .items.filter((item) => Boolean(item.description))
+    .map((item) => [`/docs/components/${item.name}`, item.description ?? ''])
+);
+
+COMPONENT_DESCRIPTIONS.set(
+  '/docs/components/toolbar-buttons',
+  'Install individual Plate UI toolbar buttons for fixed and floating toolbars.'
+);
+
+function getResolvedDescription(item: SidebarNavItem) {
+  if (item.description) return item.description;
+  if (!item.href) return undefined;
+
+  const normalized = normalizeDocsHref(item.href);
+
+  return (
+    getDocsNavMeta(normalized)?.description ??
+    COMPONENT_DESCRIPTIONS.get(normalized)
+  );
+}
+
 const flattenItems = (items: SidebarNavItem[]): SidebarNavItem[] => {
   const result: SidebarNavItem[] = [];
 
   for (const item of items) {
-    if (item.href) {
-      // Add the item itself if it has an href
+    if (item.href && !CATEGORY_INDEX_HREFS.has(normalizeDocsHref(item.href))) {
       result.push(item);
     }
 
-    // Recursively flatten nested items
     if (item.items?.length) {
       result.push(...flattenItems(item.items));
     }
@@ -43,28 +72,23 @@ const flattenItems = (items: SidebarNavItem[]): SidebarNavItem[] => {
   return result;
 };
 
-// Recursive function to filter items including nested ones
 const filterItems = (
   items: SidebarNavItem[],
   filter: string
 ): SidebarNavItem[] =>
   items.reduce<SidebarNavItem[]>((acc, item) => {
+    const description = getResolvedDescription(item);
     const itemMatches =
       item.title?.toLowerCase().includes(filter) ||
       item.titleCn?.toLowerCase().includes(filter) ||
-      item.description?.toLowerCase().includes(filter);
+      description?.toLowerCase().includes(filter);
 
-    // If the parent item matches, include ALL its children without filtering
-    // Otherwise, recursively filter nested items
     const filteredNestedItems = item.items
-      ? (itemMatches
-        // Show all children if parent matches
+      ? itemMatches
         ? item.items
-        // Filter children if parent doesn't match
-        : filterItems(item.items, filter))
+        : filterItems(item.items, filter)
       : undefined;
 
-    // Include the item if it matches OR has matching nested items
     if (
       itemMatches ||
       (filteredNestedItems && filteredNestedItems.length > 0)
@@ -88,25 +112,29 @@ export function NavItemCard({
   const locale = useLocale();
   const Icon = getDocIcon(item, category) ?? CircleDashedIcon;
   const title = getLocalizedNavTitle(item, locale);
+  const description = getResolvedDescription(item);
 
   return (
     <Link
       key={item.href}
-      className="rounded-lg"
-      href={hrefWithLocale((item.href ?? failInvariant('Expected value to be defined')), locale)}
+      className="block min-w-0 rounded-lg"
+      href={hrefWithLocale(
+        item.href ?? failInvariant('Expected value to be defined'),
+        locale
+      )}
     >
-      <Card className="h-full bg-muted/30 p-0 transition-shadow duration-200 hover:shadow-md">
-        <CardContent className="flex gap-2 p-2">
-          <div className="flex size-12 shrink-0 items-center justify-center rounded-lg border bg-white">
-            {createElement(Icon, { className: 'size-5 text-neutral-800' })}
+      <Card className="h-full min-w-0 bg-muted/30 p-0 transition-shadow duration-200 hover:shadow-md">
+        <CardContent className="flex min-w-0 items-center gap-3 p-3">
+          <div className="flex size-11 shrink-0 items-center justify-center rounded-lg border bg-background">
+            {createElement(Icon, { className: 'size-5 text-foreground/80' })}
           </div>
-          <div className="space-y-0">
-            <CardTitle className="mt-0.5 line-clamp-1 font-medium text-base">
+          <div className="min-w-0 flex-1 space-y-0.5">
+            <CardTitle className="truncate font-medium text-sm">
               {title}
             </CardTitle>
-            {item.description && (
-              <p className="line-clamp-1 text-muted-foreground text-sm">
-                {item.description}
+            {description && (
+              <p className="line-clamp-1 text-xs text-muted-foreground">
+                {description}
               </p>
             )}
           </div>
@@ -128,29 +156,35 @@ export function NavItemsGrid({
   const [filter, setFilter] = useState('');
   const locale = useLocale();
   const groups = useDedupeNavItems(getDocsCategoryGroups(category));
-  const lastGroup = groups.at(-1);
-  const items =
-    lastGroup && roots?.length
+  const items = useMemo(() => {
+    const lastGroup = groups.at(-1);
+
+    return lastGroup && roots?.length
       ? [
           ...groups.slice(0, -1),
           { ...lastGroup, items: [...(lastGroup.items ?? []), ...roots] },
         ]
       : groups;
+  }, [groups, roots]);
 
-  const filteredItems = showFilter
-    ? items
-        .map((group) => ({
-          ...group,
-          items: group.items
-            ? filterItems(group.items, filter.toLowerCase())
-            : undefined,
-        }))
-        .filter((group) => group.items && group.items?.length > 0)
-    : items;
+  const filteredItems = useMemo(() => {
+    if (!showFilter) return items;
+
+    const normalizedFilter = filter.toLowerCase();
+
+    return items
+      .map((group) => ({
+        ...group,
+        items: group.items
+          ? filterItems(group.items, normalizedFilter)
+          : undefined,
+      }))
+      .filter((group) => group.items && flattenItems(group.items).length > 0);
+  }, [filter, items, showFilter]);
 
   return (
-    <div className="py-6 lg:py-8">
-      <div className="mb-6 space-y-4">
+    <div className="mx-auto w-full max-w-5xl px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
+      <div className="mb-8 flex flex-wrap items-center gap-3">
         <div className="font-bold">
           <DocBreadcrumb
             value={category}
@@ -161,50 +195,58 @@ export function NavItemsGrid({
         {showFilter && (
           <Input
             className={cn(
-              'h-10 max-w-sm rounded-lg bg-muted/50 px-3 py-1 text-base text-muted-foreground shadow-none focus-visible:ring-transparent'
+              'h-9 max-w-xs rounded-lg bg-muted/50 px-3 py-1 text-sm text-foreground shadow-none focus-visible:ring-transparent'
             )}
             value={filter}
-            onChange={(e) =>{  setFilter(e.target.value); }}
+            onChange={(e) => {
+              setFilter(e.target.value);
+            }}
             placeholder="Filter..."
           />
         )}
       </div>
-      <div className="space-y-16">
-        {filteredItems.map((group) => (
-          <div key={group.title ?? group.items?.[0]?.href}>
-            {group.title && (
-              <div className="group relative">
-                <H3
-                  id={group.title.toLowerCase().replace(/ /g, '-')}
-                  className="mb-4 scroll-mt-20"
-                >
-                  <a
-                    className={cn(
-                      'opacity-0 hover:opacity-100 [@media(hover:hover)]:[.group:hover_&]:opacity-100'
-                    )}
-                    onClick={(e) =>{  e.stopPropagation(); }}
-                    href={`#${group.title.toLowerCase().replace(/ /g, '-')}`}
-                  >
-                    <div className="-left-5 -translate-y-1/2 absolute top-1/2 pr-1 leading-none">
-                      <Icons.pragma className="size-4 text-muted-foreground" />
-                    </div>
-                  </a>
-                  {getLocalizedNavTitle(group, locale)}
-                </H3>
-              </div>
-            )}
-            <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
-              {group.items &&
-                flattenItems(group.items).map((item) => (
+      <div className="space-y-12">
+        {filteredItems.map((group) => {
+          const cards = group.items ? flattenItems(group.items) : [];
+
+          if (cards.length === 0) return null;
+
+          const groupId = group.title?.toLowerCase().replaceAll(' ', '-');
+
+          return (
+            <div key={group.title ?? group.items?.[0]?.href}>
+              {group.title && (
+                <div className="group relative">
+                  <H3 id={groupId} className="mt-0 mb-4 scroll-mt-20">
+                    <a
+                      className={cn(
+                        'opacity-0 hover:opacity-100 [@media(hover:hover)]:[.group:hover_&]:opacity-100'
+                      )}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                      }}
+                      href={`#${groupId}`}
+                    >
+                      <div className="absolute top-1/2 -left-5 -translate-y-1/2 pr-1 leading-none">
+                        <Icons.pragma className="size-4 text-muted-foreground" />
+                      </div>
+                    </a>
+                    {getLocalizedNavTitle(group, locale)}
+                  </H3>
+                </div>
+              )}
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                {cards.map((item) => (
                   <NavItemCard
                     key={item.href}
                     category={category}
                     item={item}
                   />
                 ))}
+              </div>
             </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
     </div>
   );
