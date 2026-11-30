@@ -223,23 +223,6 @@ export const traverseHtmlElements = (
   );
 };
 
-export const someHtmlElement = (
-  rootNode: Node,
-  predicate: (node: HTMLElement) => boolean
-): boolean => {
-  let found = false;
-
-  traverseHtmlElements(rootNode, (node) => {
-    if (found) return false;
-
-    found = predicate(node as HTMLElement);
-
-    return !found;
-  });
-
-  return found;
-};
-
 export const getHtmlComments = (node: Node): string[] => {
   const comments: string[] = [];
 

@@ -410,6 +410,7 @@
     ],
     "import-toolbar-button": [
       "2026-11-30-fix-export-toolbar-button",
+      "2026-11-30-import-toolbar-button-warnings-safety",
       "2026-11-29-comments-v2-anchors-and-sync",
       "2026-11-29-fix-import-toolbar-warnings",
       "2026-11-29-html-attribute-namespace",

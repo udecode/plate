@@ -10,6 +10,7 @@ import {
   type EditorDocumentValue,
   type InternalEditorSchemaApi,
   type RootKey,
+  type Value,
 } from '../../../facade';
 import {
   getCompiledPlateModel,
@@ -63,7 +64,6 @@ import type {
   HtmlDocumentParseResult,
   HtmlEditorParseOptions,
   HtmlEditorSerializeOptions,
-  HtmlParseLimits,
   HtmlSerializeResult,
   HtmlSliceParseResult,
   HtmlWarningDiagnostic,
@@ -83,12 +83,12 @@ const restoreAppleConvertedSpaces = (root: HTMLElement) => {
 const decodeHtmlTransferWithArtifact = (
   artifact: CompiledPlateHtmlArtifact,
   context: DataTransferDecodeContext,
-  limits?: Partial<HtmlParseLimits>,
+  skipMaxBytes = false,
   rawTransferHtml = context.snapshot.getData(HTML_FORMAT)
 ): ContentSlice | null => {
   const parsed = parseHtmlAst(context.data, 'slice', {
     admitsMathml: artifact.matcherIndex.tags.has('math'),
-    limits,
+    skipMaxBytes,
   });
 
   if (!parsed.ok) return null;
@@ -170,7 +170,7 @@ export const decodeHtmlDataTransfer = (context: DataTransferDecodeContext) => {
     return decodeHtmlTransferWithArtifact(
       artifact,
       context,
-      { maxBytes: Number.POSITIVE_INFINITY },
+      true,
       rawTransferHtml
     );
   }
@@ -178,7 +178,7 @@ export const decodeHtmlDataTransfer = (context: DataTransferDecodeContext) => {
   return decodeHtmlTransferWithArtifact(
     artifact,
     context,
-    undefined,
+    false,
     rawTransferHtml
   );
 };
@@ -333,7 +333,6 @@ const decodeMaterializedHtmlWithEditor = (
 
     return Object.freeze({
       decoded: decodeCompiledHtml(editor, normalized, artifact, state, {
-        fitSchema: false,
         onLoss: (loss) => losses.push(loss),
         operationKey,
         reportMappingErrors: isolateMappingErrors,
@@ -576,9 +575,9 @@ export const serializeHtmlDocumentWithState = (
   });
 };
 
-const serializeHtmlWithEditor = (
+const serializeHtmlWithEditor = <V extends Value = Value>(
   editor: Editor,
-  options: HtmlEditorSerializeOptions = {}
+  options: HtmlEditorSerializeOptions<V> = {}
 ): HtmlSerializeResult =>
   withProjectedFormatEditor(
     editor,

@@ -27,6 +27,7 @@ export type XmlElement = {
   name: string;
   parent: XmlElement | null;
   prefix: string;
+  startCodeUnit?: number;
   uri: string;
 };
 
@@ -77,6 +78,10 @@ export const parseXmlTree = (
       name: tag.name,
       parent,
       prefix: tag.prefix,
+      startCodeUnit: Math.max(
+        0,
+        xml.lastIndexOf('<', Math.max(0, parser.position - 1))
+      ),
       uri: tag.uri,
     };
 

@@ -177,36 +177,45 @@ export const BaseTocPlugin = definePlugin(PLUGINS.toc, {
 }).extend(({ defineFormats, schema: { type } }) => ({
   formats: defineFormats({
     docx: {
+      decode: () => ({
+        children: [{ text: '' }],
+        type,
+      }),
       encode: ({ document, key, readPlugin, registry, root, schema }) => {
         const headings =
           readPlugin()?.headings() ??
           readDetachedTocHeadings({ document, key, registry, root, schema });
 
-        if (headings.length === 0) {
-          return {
-            children: [
-              {
-                kind: 'text',
-                placeholder: 'toc',
-                text: 'Create a heading to display the table of contents.',
-              },
-            ],
-            kind: 'paragraph',
-          };
-        }
-
-        return headings.map((heading) => ({
-          children: [
-            {
-              children: [{ kind: 'text', text: heading.title }],
-              kind: 'link',
-              url: `#${heading.key}`,
-            },
-          ],
-          indentPx: (heading.level - 1) * 24,
-          kind: 'paragraph',
-        }));
+        return {
+          children:
+            headings.length === 0
+              ? [
+                  {
+                    children: [
+                      {
+                        kind: 'text',
+                        placeholder: 'toc',
+                        text: 'Create a heading to display the table of contents.',
+                      },
+                    ],
+                    kind: 'paragraph',
+                  },
+                ]
+              : headings.map((heading) => ({
+                  children: [
+                    {
+                      children: [{ kind: 'text', text: heading.title }],
+                      kind: 'link',
+                      url: `#${heading.key}`,
+                    },
+                  ],
+                  indentPx: (heading.level - 1) * 24,
+                  kind: 'paragraph',
+                })),
+          kind: 'toc',
+        };
       },
+      node: 'toc',
     },
     html: {
       decode: ({ preserve }) => {

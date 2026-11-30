@@ -36,10 +36,14 @@ import {
   useUserDirectory,
 } from '@/registry/components/editor/user-directory';
 
+const MAX_DETAIL_WARNINGS = 2;
+
 const plural = (count: number, noun: string) =>
   `${count} ${noun}${count === 1 ? '' : 's'}`;
 
-const toastLosses = <D extends Readonly<{ impact?: string; severity: string }>>(
+const toastLosses = <
+  D extends Readonly<{ impact?: string; message?: string; severity: string }>,
+>(
   diagnostics: readonly D[],
   nameLoss: (
     diagnostic: D
@@ -47,6 +51,8 @@ const toastLosses = <D extends Readonly<{ impact?: string; severity: string }>>(
 ) => {
   const dropped = new Set<string>();
   const formats = new Set<string>();
+  const details = new Set<string>();
+  const seenDetails = new Set<string>();
   let other = 0;
 
   for (const diagnostic of diagnostics) {
@@ -64,7 +70,20 @@ const toastLosses = <D extends Readonly<{ impact?: string; severity: string }>>(
     if (loss && label) {
       (loss.format ? formats : dropped).add(label);
     } else {
-      other += 1;
+      const detail = diagnostic.message?.trim();
+
+      if (detail) {
+        if (!seenDetails.has(detail)) {
+          seenDetails.add(detail);
+          if (details.size < MAX_DETAIL_WARNINGS) {
+            details.add(detail);
+          } else {
+            other += 1;
+          }
+        }
+      } else {
+        other += 1;
+      }
     }
   }
 
@@ -75,6 +94,9 @@ const toastLosses = <D extends Readonly<{ impact?: string; severity: string }>>(
   }
   if (formats.size > 0) {
     messages.push(`Lost formatting: ${[...formats].join(', ')}.`);
+  }
+  for (const detail of details) {
+    messages.push(detail);
   }
   if (other > 0) {
     messages.push(
@@ -222,6 +244,17 @@ export function ImportToolbarButton({
   const editor = useEditor();
   const model = useModelEditor();
   const [open, setOpen] = React.useState(false);
+  const inFlightRef = React.useRef(false);
+  const mountedRef = React.useRef(true);
+
+  React.useEffect(() => {
+    mountedRef.current = true;
+
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
   const docxSource = useDocxSource();
   const userDirectory = useUserDirectory();
   const markdownApi = editor.plugin(MarkdownPlugin).api;
@@ -244,203 +277,261 @@ export function ImportToolbarButton({
       userId: model.userId,
     });
 
+  const runImport = async (
+    plainFiles: readonly File[],
+    fallbackError: string,
+    task: (file: File) => Promise<void>
+  ) => {
+    const file = plainFiles[0];
+
+    if (!file || inFlightRef.current) return;
+    inFlightRef.current = true;
+
+    try {
+      await task(file);
+    } catch {
+      if (mountedRef.current) toast.error(fallbackError);
+    } finally {
+      inFlightRef.current = false;
+    }
+  };
+
   const { openFilePicker: openMdFilePicker } = useFilePicker({
-    accept: ['.md', '.mdx'],
+    accept: ['.md', '.mdx', '.markdown'],
     multiple: false,
-    onFilesSelected: async ({ plainFiles }: { plainFiles: File[] }) => {
-      const text = await plainFiles[0].text();
-      const result = markdownApi.parse(text, { lossPolicy: 'allow' });
+    onFilesSelected: ({ plainFiles }: { plainFiles: File[] }) =>
+      runImport(
+        plainFiles,
+        'The Markdown document could not be imported.',
+        async (file) => {
+          const text = await file.text();
 
-      if (!result.ok) {
-        toast.error(
-          result.diagnostics.find(({ severity }) => severity === 'error')
-            ?.message ?? 'The Markdown document could not be imported.'
-        );
+          if (!mountedRef.current) return;
+          const result = markdownApi.parse(text, { lossPolicy: 'allow' });
 
-        return;
-      }
+          if (!result.ok) {
+            toast.error(
+              result.diagnostics.find(({ severity }) => severity === 'error')
+                ?.message ?? 'The Markdown document could not be imported.'
+            );
 
-      onImport(createImportedEditor(result.document));
-      docxSource?.replaceSource(null);
-      toastLosses(result.diagnostics, (diagnostic) => {
-        if (diagnostic.code === 'markdown-unsupported-node') {
-          return diagnostic.action === 'unwrapped' &&
-            diagnostic.nodeType === 'link'
-            ? { format: true, name: 'link' }
-            : { name: diagnostic.nodeType };
+            return;
+          }
+
+          onImport(createImportedEditor(result.document));
+          docxSource?.replaceSource(null);
+          toastLosses(result.diagnostics, (diagnostic) => {
+            if (diagnostic.code === 'markdown-unsupported-node') {
+              return diagnostic.action === 'unwrapped' &&
+                diagnostic.nodeType === 'link'
+                ? { format: true, name: 'link' }
+                : { name: diagnostic.nodeType };
+            }
+            if (diagnostic.code === 'markdown-unsafe-content') {
+              return { name: diagnostic.nodeType };
+            }
+            if (diagnostic.code === 'markdown-property-omitted') {
+              return { format: true, name: diagnostic.key };
+            }
+
+            return undefined;
+          });
         }
-        if (diagnostic.code === 'markdown-unsafe-content') {
-          return { name: diagnostic.nodeType };
-        }
-        if (diagnostic.code === 'markdown-property-omitted') {
-          return { format: true, name: diagnostic.key };
-        }
-
-        return undefined;
-      });
-    },
+      ),
   });
 
   const { openFilePicker: openHtmlFilePicker } = useFilePicker({
-    accept: ['text/html'],
+    accept: ['.html', '.htm'],
     multiple: false,
-    onFilesSelected: async ({ plainFiles }: { plainFiles: File[] }) => {
-      const text = await plainFiles[0].text();
-      const result = editor.api.html.parse(text, { lossPolicy: 'allow' });
+    onFilesSelected: ({ plainFiles }: { plainFiles: File[] }) =>
+      runImport(
+        plainFiles,
+        'The HTML document could not be imported.',
+        async (file) => {
+          const text = await file.text();
 
-      if (!result.ok) {
-        toast.error(
-          result.diagnostics.find(({ severity }) => severity === 'error')
-            ?.message ?? 'The HTML document could not be imported.'
-        );
+          if (!mountedRef.current) return;
+          const result = editor.api.html.parse(text, { lossPolicy: 'allow' });
 
-        return;
-      }
+          if (!result.ok) {
+            toast.error(
+              result.diagnostics.find(({ severity }) => severity === 'error')
+                ?.message ?? 'The HTML document could not be imported.'
+            );
 
-      onImport(createImportedEditor(result.document));
-      docxSource?.replaceSource(null);
-      toastLosses(result.diagnostics, (diagnostic) => {
-        if (diagnostic.code === 'html-unsafe-content') {
-          if (diagnostic.kind === 'element') {
-            return diagnostic.source?.tag
-              ? { name: diagnostic.source.tag }
-              : undefined;
-          }
-          if (diagnostic.kind === 'style') {
-            return { format: true, name: 'style' };
-          }
-          if (diagnostic.kind === 'url') {
-            return diagnostic.action === 'unwrapped'
-              ? { format: true, name: 'link' }
-              : { name: diagnostic.source?.tag ?? 'url' };
+            return;
           }
 
-          return { name: diagnostic.source?.tag ?? 'embedded content' };
+          onImport(createImportedEditor(result.document));
+          docxSource?.replaceSource(null);
+          toastLosses(result.diagnostics, (diagnostic) => {
+            if (diagnostic.code === 'html-unsafe-content') {
+              if (diagnostic.kind === 'element') {
+                return diagnostic.source?.tag
+                  ? { name: diagnostic.source.tag }
+                  : undefined;
+              }
+              if (diagnostic.kind === 'style') {
+                return { format: true, name: 'style' };
+              }
+              if (diagnostic.kind === 'url') {
+                return diagnostic.action === 'unwrapped'
+                  ? { format: true, name: 'link' }
+                  : { name: diagnostic.source?.tag ?? 'url' };
+              }
+
+              return { name: diagnostic.source?.tag ?? 'embedded content' };
+            }
+            if (diagnostic.code === 'html-unsupported-content') {
+              if (diagnostic.kind === 'element') {
+                return diagnostic.source?.tag
+                  ? { name: diagnostic.source.tag }
+                  : undefined;
+              }
+              if (diagnostic.kind === 'style') {
+                return {
+                  format: true,
+                  name:
+                    diagnostic.owner !== 'core:html'
+                      ? diagnostic.owner
+                      : 'style',
+                };
+              }
+              const attribute =
+                diagnostic.source?.kind === 'tree'
+                  ? diagnostic.source.attribute
+                  : undefined;
+              const name =
+                attribute ??
+                diagnostic.model?.property ??
+                (diagnostic.owner !== 'core:html'
+                  ? diagnostic.owner
+                  : undefined);
+
+              return name ? { format: true, name } : undefined;
+            }
+
+            return undefined;
+          });
         }
-        if (diagnostic.code === 'html-unsupported-content') {
-          if (diagnostic.kind === 'element') {
-            return diagnostic.source?.tag
-              ? { name: diagnostic.source.tag }
-              : undefined;
-          }
-          if (diagnostic.kind === 'style') {
-            return {
-              format: true,
-              name:
-                diagnostic.owner !== 'core:html' ? diagnostic.owner : 'style',
-            };
-          }
-          const attribute =
-            diagnostic.source?.kind === 'tree'
-              ? diagnostic.source.attribute
-              : undefined;
-          const name =
-            attribute ??
-            diagnostic.model?.property ??
-            (diagnostic.owner !== 'core:html' ? diagnostic.owner : undefined);
-
-          return name ? { format: true, name } : undefined;
-        }
-
-        return undefined;
-      });
-    },
+      ),
   });
 
   const { openFilePicker: openDocxFilePicker } = useFilePicker({
     accept: ['.docx'],
     multiple: false,
-    onFilesSelected: async ({ plainFiles }: { plainFiles: File[] }) => {
-      const [{ importDocx }, arrayBuffer] = await Promise.all([
-        import('platejs/docx/import'),
-        plainFiles[0].arrayBuffer(),
-      ]);
-      const result = await importDocx(arrayBuffer, {
-        lossPolicy: 'allow',
-        plugins,
-        retainSource: docxSource !== null,
-      });
+    onFilesSelected: ({ plainFiles }: { plainFiles: File[] }) =>
+      runImport(
+        plainFiles,
+        'The Word document could not be imported.',
+        async (file) => {
+          const [{ importDocx }, arrayBuffer] = await Promise.all([
+            import('platejs/docx/import'),
+            file.arrayBuffer(),
+          ]);
 
-      if (!result.ok) {
-        toast.error(
-          result.diagnostics.find(({ severity }) => severity === 'error')
-            ?.message ?? 'The Word document could not be imported.'
-        );
+          if (!mountedRef.current) return;
+          const result = await importDocx(arrayBuffer, {
+            lossPolicy: 'allow',
+            plugins,
+            retainSource: docxSource !== null,
+          });
+          const retainedSource =
+            result.ok && 'source' in result ? result.source : null;
+          let sourceAdopted = false;
 
-        return;
-      }
+          try {
+            if (!mountedRef.current) return;
 
-      let adopted: ReturnType<typeof importDocxComments> | null = null;
-      let importedEditor: Editor;
+            if (!result.ok) {
+              toast.error(
+                result.diagnostics.find(({ severity }) => severity === 'error')
+                  ?.message ?? 'The Word document could not be imported.'
+              );
 
-      try {
-        importedEditor = createImportedEditor(result.document, true);
+              return;
+            }
 
-        if (commentsInstalled) {
-          adopted = importDocxComments(importedEditor, result.comments);
+            let adopted: ReturnType<typeof importDocxComments> | null = null;
+            let importedEditor: Editor;
 
-          const comments = importedEditor.plugin(CommentsPlugin);
+            try {
+              importedEditor = createImportedEditor(result.document, true);
 
-          comments.api.applyRemote({ upserts: adopted.upserts });
-        }
-      } catch {
-        if ('source' in result) result.source?.dispose();
-        toast.error(
-          'The Word document and its comments could not be imported.'
-        );
+              if (commentsInstalled) {
+                adopted = importDocxComments(importedEditor, result.comments);
 
-        return;
-      }
+                const comments = importedEditor.plugin(CommentsPlugin);
 
-      const adoptedUsers = adopted?.users ?? {};
-      const hasAdoptedUsers = Object.keys(adoptedUsers).length > 0;
-
-      if (hasAdoptedUsers && userDirectory.writable) {
-        userDirectory.mergeUsers(adoptedUsers);
-      }
-
-      onImport(importedEditor);
-      if (docxSource && 'source' in result) {
-        docxSource.replaceSource(result.source, adopted?.originals ?? null);
-      }
-
-      if (hasAdoptedUsers && !userDirectory.writable) {
-        toast.warning(
-          'Word comment author names could not be saved without a UserDirectoryProvider.'
-        );
-      }
-
-      toastLosses(
-        result.diagnostics.filter(
-          (diagnostic) =>
-            !('feature' in diagnostic) || diagnostic.feature !== 'comment-range'
-        ),
-        (diagnostic) =>
-          'feature' in diagnostic && diagnostic.feature
-            ? {
-                format: diagnostic.code === 'property-dropped',
-                name: diagnostic.feature,
+                comments.api.applyRemote({ upserts: adopted.upserts });
               }
-            : undefined
-      );
-      const imported = adopted?.imported ?? 0;
-      const skipped = commentsInstalled
-        ? (adopted?.skipped ?? result.comments.length)
-        : result.comments.length;
+            } catch {
+              toast.error(
+                'The Word document and its comments could not be imported.'
+              );
 
-      if (imported > 0) {
-        toast.success(
-          `Imported ${imported} Word comment${imported === 1 ? '' : 's'}.`
-        );
-      }
-      if (skipped > 0) {
-        toast.warning(
-          commentsInstalled
-            ? `${skipped} Word comment${skipped === 1 ? '' : 's'} could not be attached.`
-            : `${skipped} Word comment${skipped === 1 ? '' : 's'} require the Comments plugin.`
-        );
-      }
-    },
+              return;
+            }
+
+            const adoptedUsers = adopted?.users ?? {};
+            const hasAdoptedUsers = Object.keys(adoptedUsers).length > 0;
+
+            if (hasAdoptedUsers && userDirectory.writable) {
+              userDirectory.mergeUsers(adoptedUsers);
+            }
+
+            onImport(importedEditor);
+            if (!mountedRef.current) return;
+            if (docxSource && 'source' in result) {
+              docxSource.replaceSource(
+                retainedSource,
+                adopted?.originals ?? null
+              );
+              sourceAdopted = true;
+            }
+
+            if (hasAdoptedUsers && !userDirectory.writable) {
+              toast.warning(
+                'Word comment author names could not be saved without a UserDirectoryProvider.'
+              );
+            }
+
+            toastLosses(
+              result.diagnostics.filter(
+                (diagnostic) =>
+                  !('feature' in diagnostic) ||
+                  diagnostic.feature !== 'comment-range'
+              ),
+              (diagnostic) =>
+                'feature' in diagnostic && diagnostic.feature
+                  ? {
+                      format: diagnostic.code === 'property-dropped',
+                      name: diagnostic.feature,
+                    }
+                  : undefined
+            );
+            const imported = adopted?.imported ?? 0;
+            const skipped = commentsInstalled
+              ? (adopted?.skipped ?? result.comments.length)
+              : result.comments.length;
+
+            if (imported > 0) {
+              toast.success(
+                `Imported ${imported} Word comment${imported === 1 ? '' : 's'}.`
+              );
+            }
+            if (skipped > 0) {
+              toast.warning(
+                commentsInstalled
+                  ? `${skipped} Word comment${skipped === 1 ? '' : 's'} could not be attached.`
+                  : `${skipped} Word comment${skipped === 1 ? '' : 's'} require the Comments plugin.`
+              );
+            }
+          } finally {
+            if (!sourceAdopted) retainedSource?.dispose();
+          }
+        }
+      ),
   });
 
   return (

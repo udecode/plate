@@ -68,7 +68,7 @@ import {
   createTableContext,
   type TableContext,
 } from './internal/context';
-import { toDocxCellBorders } from './internal/docxBorders';
+import { fromDocxCellBorders, toDocxCellBorders } from './internal/docxBorders';
 import {
   compileDetachedTableGrid,
   compileTableGrid,
@@ -556,21 +556,59 @@ const BaseTableSchemaPlugin = definePlugin(PLUGINS.table, {
 
           if (!rowType || !cellType || node.rows.length === 0) return undefined;
 
+          const columnWidths =
+            node.columnWidthsPx &&
+            node.columnWidthsPx.length > 0 &&
+            node.columnWidthsPx.every(
+              (width) => Number.isFinite(width) && width > 0
+            )
+              ? [...node.columnWidthsPx]
+              : undefined;
+          const marginLeft =
+            typeof node.marginLeftPx === 'number' &&
+            Number.isFinite(node.marginLeftPx) &&
+            node.marginLeftPx > 0
+              ? node.marginLeftPx
+              : undefined;
+
           return {
-            children: node.rows.map((row) => ({
-              children: row.cells.map((cell) => ({
-                ...(cell.colSpan && cell.colSpan > 1
-                  ? { colSpan: cell.colSpan }
-                  : {}),
-                ...(cell.header ? { header: true } : {}),
-                ...(cell.rowSpan && cell.rowSpan > 1
-                  ? { rowSpan: cell.rowSpan }
-                  : {}),
-                children: decodeBlocks(cell.children),
-                type: cellType,
-              })),
-              type: rowType,
-            })),
+            ...(columnWidths ? { columnWidths } : {}),
+            ...(marginLeft === undefined ? {} : { marginLeft }),
+            children: node.rows.map((row) => {
+              const height =
+                typeof row.minHeightPx === 'number' &&
+                Number.isFinite(row.minHeightPx) &&
+                row.minHeightPx > 0
+                  ? row.minHeightPx
+                  : undefined;
+
+              return {
+                children: row.cells.map((cell) => {
+                  const borders = fromDocxCellBorders(cell.borders);
+                  const backgroundColor =
+                    typeof cell.backgroundColor === 'string' &&
+                    cell.backgroundColor.trim()
+                      ? cell.backgroundColor.trim()
+                      : undefined;
+
+                  return {
+                    ...(backgroundColor ? { backgroundColor } : {}),
+                    ...(borders ? { borders } : {}),
+                    ...(cell.colSpan && cell.colSpan > 1
+                      ? { colSpan: cell.colSpan }
+                      : {}),
+                    ...(cell.header ? { header: true } : {}),
+                    ...(cell.rowSpan && cell.rowSpan > 1
+                      ? { rowSpan: cell.rowSpan }
+                      : {}),
+                    children: decodeBlocks(cell.children),
+                    type: cellType,
+                  };
+                }),
+                ...(height === undefined ? {} : { height }),
+                type: rowType,
+              };
+            }),
             type,
           };
         },

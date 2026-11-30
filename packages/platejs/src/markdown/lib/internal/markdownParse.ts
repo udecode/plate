@@ -37,9 +37,9 @@ import type {
 import {
   checkMarkdownTreeLimits,
   createMarkdownSourceLocation,
-  DEFAULT_MARKDOWN_PARSE_LIMITS,
   MarkdownDiagnostics,
   ReportedMarkdownFailureError,
+  resolveMarkdownParseLimits,
 } from './markdownDiagnostics';
 import { groupMarkdownInlineRuns } from './markdownDocument';
 import {
@@ -300,11 +300,9 @@ const compileMarkdownTree = (
   );
 };
 
-export const markdownParseLimits = (options: MarkdownParsePolicy) =>
-  Object.freeze({
-    ...DEFAULT_MARKDOWN_PARSE_LIMITS,
-    ...options.limits,
-  });
+export const markdownParseLimits = (
+  options: Pick<MarkdownParsePolicy, 'limits'>
+) => resolveMarkdownParseLimits(options.limits);
 
 export const reportByteLimit = (
   source: string,
@@ -979,6 +977,13 @@ export const parseMarkdownPlaceholdersWithRuntime = (
   source: string,
   options: MarkdownPlaceholderParseOptions
 ): MarkdownPlaceholderParseResult => {
+  const parseOptions: MarkdownParsePolicy = {
+    ...(options.limits ? { limits: options.limits } : {}),
+    ...(options.lossPolicy ? { lossPolicy: options.lossPolicy } : {}),
+  };
+
+  markdownParseLimits(parseOptions);
+
   const diagnostics = new MarkdownDiagnostics();
   const { tag } = options;
 
@@ -1001,11 +1006,6 @@ export const parseMarkdownPlaceholdersWithRuntime = (
 
     return placeholderParseFailure(diagnostics);
   }
-
-  const parseOptions: MarkdownParsePolicy = {
-    ...(options.limits ? { limits: options.limits } : {}),
-    ...(options.lossPolicy ? { lossPolicy: options.lossPolicy } : {}),
-  };
 
   if (reportByteLimit(source, parseOptions, diagnostics)) {
     return placeholderParseFailure(diagnostics);

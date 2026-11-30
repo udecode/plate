@@ -752,6 +752,7 @@ Authored projection diagnostics use the same result. Configuration failures and
 mapping contract violations throw.
 
 The defaults are 5 MiB of UTF-8 source, 100,000 mdast nodes, and depth 256.
+Each override in `limits` must be a positive safe integer; invalid values throw a `TypeError`.
 Markdown checks bytes before parsing and applies node/depth admission after the
 parser returns because mdast does not expose a bounded construction hook.
 
@@ -773,7 +774,13 @@ and option types from `platejs/markdown`.
 
 | Parse option | Use |
 | --- | --- |
-| `limits` | Override `maxBytes`, `maxNodes`, or `maxDepth`. |
+| `limits` | Override `maxBytes`, `maxNodes`, or `maxDepth` (positive safe integers; invalid values throw `TypeError`). |
+| `lossPolicy` | `'reject'` (default) or `'allow'`. |
+
+| Placeholder parse option (`MarkdownPlaceholderParseOptions`) | Use |
+| --- | --- |
+| `tag` | Self-closing block tag name whose attributes decode into immutable placeholder refs. |
+| `limits` | Override `maxBytes`, `maxNodes`, or `maxDepth` (positive safe integers; invalid values throw `TypeError`). |
 | `lossPolicy` | `'reject'` (default) or `'allow'`. |
 
 | Stream option | Use |

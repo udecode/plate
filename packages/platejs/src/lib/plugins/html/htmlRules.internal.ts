@@ -669,29 +669,9 @@ export const compileMatcherIndex = (
   });
 };
 
-export const tagClaim = (tag: string) => `tag:${tag}`;
-
-export const styleClaim = (style: string) => `style:${style}`;
-
-const formattingClaimsOf = (rule: CompiledHtmlRule, element: HTMLElement) => {
-  let claims: string[] | undefined;
-
-  for (const matcher of rule.declaration.match) {
-    if (!matches(element, matcher)) continue;
-    claims ??= [];
-    if (matcher.tag) claims.push(tagClaim(element.tagName.toLowerCase()));
-    for (const style of Object.keys(matcher.style ?? {})) {
-      claims.push(styleClaim(normalizeStyleName(style)));
-    }
-  }
-
-  return claims;
-};
-
 export const getMatchedRules = (
   index: CompiledHtmlMatcherIndex,
-  element: HTMLElement,
-  formattingClaims?: Map<CompiledHtmlRule, readonly string[]>
+  element: HTMLElement
 ): readonly CompiledHtmlRule[] => {
   const candidates = new Set<CompiledHtmlRule>();
   const add = (rules: readonly CompiledHtmlRule[] | undefined) => {
@@ -711,19 +691,9 @@ export const getMatchedRules = (
     add(index.styles.get(normalizeStyleName(style)));
   }
 
-  const sorted = [...candidates].sort(compareRules);
-
-  if (!formattingClaims) {
-    return sorted.filter((rule) => ruleMatches(rule, element));
-  }
-
-  return sorted.filter((rule) => {
-    const claims = formattingClaimsOf(rule, element);
-
-    if (claims) formattingClaims.set(rule, claims);
-
-    return claims !== undefined;
-  });
+  return [...candidates]
+    .sort(compareRules)
+    .filter((rule) => ruleMatches(rule, element));
 };
 
 const matcherConstraintsOverlap = (left: unknown, right: unknown): boolean => {
@@ -1027,23 +997,6 @@ export const unsafeContentDiagnostic = (
     ? Object.freeze({ ...base, severity: 'error' as const })
     : Object.freeze({ ...base, severity: 'warning' as const });
 };
-
-export const unsafeMappingLoss = (
-  root: Element,
-  element: Element,
-  removal: HtmlUnsafeRemoval
-): HtmlMappingLoss =>
-  Object.freeze({
-    action:
-      removal.action === 'unwrapped'
-        ? ('unwrapped' as const)
-        : ('dropped' as const),
-    kind: removal.kind === 'url' ? ('attribute' as const) : removal.kind,
-    message: removal.message,
-    owner: 'core:html',
-    removal,
-    source: htmlTreeLocation(root, element),
-  });
 
 type HtmlSchemaRepair = ReturnType<
   InternalEditorSchemaApi['fitDocumentWithReport']

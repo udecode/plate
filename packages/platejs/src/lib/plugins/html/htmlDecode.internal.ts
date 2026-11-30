@@ -2,7 +2,6 @@ import isEqual from 'lodash/isEqual.js';
 import { nanoid } from 'nanoid';
 
 import {
-  ContentSlice,
   ElementApi,
   reportEditorLifecycleError,
   TextApi,
@@ -14,7 +13,6 @@ import {
   type Text,
 } from '../../../facade';
 import { failInvariant } from '../../../internal/failInvariant';
-import { getCompiledPlateModel } from '../../../internal/plugin/compilePlateModel';
 import {
   type createPluginFormatOperationContext,
   isTextBlockElement,
@@ -25,12 +23,8 @@ import type {
   HtmlPrepareDiagnosticInput,
 } from '../../plugin';
 import { isHtmlBlockElement, isHtmlElement } from './htmlDom';
+import { withHtmlDocumentQuery } from './htmlMatcher.internal';
 import {
-  normalizeStyleName,
-  withHtmlDocumentQuery,
-} from './htmlMatcher.internal';
-import {
-  COMPILED_PLATE_HTML,
   type CompiledHtmlProperty,
   type CompiledHtmlRule,
   type CompiledPlateHtmlArtifact,
@@ -42,15 +36,10 @@ import {
   isContainerElement,
   isRecord,
   normalizeAttributeName,
-  styleClaim,
-  tagClaim,
-  unsafeMappingLoss,
 } from './htmlRules.internal';
-import { sanitizeHtmlDom } from './htmlSafety';
 import type { HtmlSourceLocation } from './htmlTypes';
 import {
   coalesceAdjacentText,
-  collapseWhiteSpace,
   htmlBrToNewLine,
   htmlTextNodeToString,
   inferWhiteSpaceRule,
@@ -657,63 +646,6 @@ const isInlineDescendant = (node: Descendant, state: EditorCoreStateView) => {
   return state.schema.element(node.type)?.behavior.inline === true;
 };
 
-const tryFitDecodedChildren = (
-  children: readonly Descendant[],
-  parent: EditorElement,
-  state: EditorCoreStateView
-): Descendant[] | null => {
-  const fitted = state.slice.fitContent(ContentSlice.closed(children), {
-    parent: { ...parent, children: [] },
-  });
-
-  return fitted ? [...fitted] : null;
-};
-
-const wrapRootInlineRuns = (
-  descendants: readonly Descendant[],
-  state: EditorCoreStateView
-): Descendant[] => {
-  const result: Descendant[] = [];
-  let inlineRun: Descendant[] = [];
-  const flush = () => {
-    if (inlineRun.length === 0) return;
-    const fallback = state.schema.createDefaultChild({ at: [0] });
-
-    if (ElementApi.isElement(fallback)) {
-      const children = tryFitDecodedChildren(inlineRun, fallback, state);
-
-      if (children) {
-        result.push({ ...fallback, children });
-      } else {
-        result.push(...inlineRun);
-      }
-    } else {
-      result.push(...inlineRun);
-    }
-    inlineRun = [];
-  };
-
-  descendants.forEach((node) => {
-    if (isInlineDescendant(node, state)) {
-      inlineRun.push(node);
-
-      return;
-    }
-    flush();
-    result.push(node);
-  });
-  flush();
-
-  return result;
-};
-
-const fitDecodedChildren = (
-  children: readonly Descendant[],
-  parent: EditorElement,
-  state: EditorCoreStateView
-): Descendant[] =>
-  tryFitDecodedChildren(children, parent, state) ?? [...children];
-
 const shouldBrBecomeEmptyParagraph = (node: HTMLElement) => {
   if (node.nodeName !== 'BR') return false;
   if ((node as HTMLBRElement).className === 'Apple-interchange-newline') {
@@ -743,16 +675,7 @@ const shouldBrBecomeEmptyParagraph = (node: HTMLElement) => {
   return true;
 };
 
-type HtmlFormattingAudit = Readonly<{
-  onUnclaimed: (name: string) => void;
-  styles: ReadonlySet<string>;
-  tags: ReadonlySet<string>;
-}>;
-
 type HtmlDecodeOperation = Readonly<{
-  checkboxContent?: boolean;
-  fitSchema?: boolean;
-  formatting?: HtmlFormattingAudit;
   onLoss?: (loss: HtmlMappingLoss) => void;
   operationKey: object;
   reportMappingErrors?: boolean;
@@ -872,23 +795,10 @@ export const decodeCompiledHtml = (
       const reportMappingErrors = operation.reportMappingErrors ?? true;
       const roots: Record<RootKey, Descendant[]> = {};
       const contentRootContainers = new Set<Node>();
-      const fitSchema = operation.fitSchema ?? true;
       // Attributes each source element's kept results represent.
       const claimedAttributes: StagedHtmlClaims = new Map();
       const claim = (claims: ReadonlyMap<Element, ReadonlySet<string>>) => {
         mergeStagedClaims(claimedAttributes, claims);
-      };
-      const claimFormatting = (
-        element: Element,
-        rule: CompiledHtmlRule,
-        matchedFormatting:
-          | ReadonlyMap<CompiledHtmlRule, readonly string[]>
-          | undefined,
-        claims: StagedHtmlClaims
-      ) => {
-        for (const formatting of matchedFormatting?.get(rule) ?? []) {
-          addStagedClaim(claims, element, formatting);
-        }
       };
       // A lost element reports once; its attributes are lost with it.
       const lostElements = new Set<Element>();
@@ -929,17 +839,11 @@ export const decodeCompiledHtml = (
           if (loss.kind === 'element') lostElements.add(element);
           operation.onLoss?.(loss);
         });
-      const isEmbeddedContent = (element: Element, tag: string) =>
-        EMBEDDED_HTML_CONTENT.has(tag) ||
-        (operation.checkboxContent === true &&
-          tag === 'input' &&
-          element.getAttribute('type')?.toLowerCase() === 'checkbox');
+      const isEmbeddedContent = (_element: Element, tag: string) =>
+        EMBEDDED_HTML_CONTENT.has(tag);
       const decodeElementProperties = (
         element: HTMLElement,
         matched: readonly CompiledHtmlRule[],
-        matchedFormatting:
-          | ReadonlyMap<CompiledHtmlRule, readonly string[]>
-          | undefined,
         targetType: string,
         source: () => HtmlSourceLocation,
         initial: Readonly<Record<string, unknown>>,
@@ -991,7 +895,6 @@ export const decodeCompiledHtml = (
           }
           if (applied) {
             mergeStagedClaims(claims, ruleClaims);
-            claimFormatting(element, rule, matchedFormatting, claims);
           }
         }
 
@@ -1093,14 +996,7 @@ export const decodeCompiledHtml = (
 
         if (breakLine) return [{ text: breakLine }];
 
-        const matchedFormatting = operation.formatting
-          ? new Map<CompiledHtmlRule, readonly string[]>()
-          : undefined;
-        const matched = getMatchedRules(
-          artifact.matcherIndex,
-          element,
-          matchedFormatting
-        );
+        const matched = getMatchedRules(artifact.matcherIndex, element);
         let location: HtmlSourceLocation | undefined;
         // A tree path costs a sibling scan, so only a reported element pays it.
         const source = () => (location ??= htmlTreeLocation(root, element));
@@ -1145,7 +1041,6 @@ export const decodeCompiledHtml = (
           );
 
           if (result === undefined) continue;
-          claimFormatting(element, rule, matchedFormatting, claims);
           if (isRecord(result.contentRoots)) {
             for (const container of Object.values(result.contentRoots)) {
               if (isContainerElement(container)) {
@@ -1242,7 +1137,6 @@ export const decodeCompiledHtml = (
             }
           }
           if (applied) {
-            claimFormatting(element, rule, matchedFormatting, ruleClaims);
             claim(ruleClaims);
           }
         }
@@ -1277,7 +1171,6 @@ export const decodeCompiledHtml = (
           ? decodeElementProperties(
               element,
               matched,
-              matchedFormatting,
               createdType,
               source,
               initialProperties,
@@ -1318,29 +1211,16 @@ export const decodeCompiledHtml = (
               fallbackRootElement.type,
               properties
             );
-            const children = fitSchema
-              ? tryFitDecodedChildren(markedChildren, createdElement, state)
-              : [...markedChildren];
 
-            if (children) {
-              claim(propertyClaims);
+            claim(propertyClaims);
 
-              return [
-                {
-                  ...createdElement,
-                  ...properties,
-                  children,
-                },
-              ];
-            }
-          }
-          if (parentType && isHtmlBlockElement(element)) {
-            if (!fitSchema) return markedChildren;
-            const parent = tryCreateElement(parentType);
-
-            return parent
-              ? fitDecodedChildren(markedChildren, parent, state)
-              : markedChildren;
+            return [
+              {
+                ...createdElement,
+                ...properties,
+                children: [...markedChildren],
+              },
+            ];
           }
 
           return markedChildren;
@@ -1406,11 +1286,8 @@ export const decodeCompiledHtml = (
             const runElement =
               (blocks.length === 0 ? tryCreateElement(structuralType) : null) ??
               state.schema.create(defaultBlockType ?? structuralType);
-            const fitted = fitSchema
-              ? fitDecodedChildren(inlineRun, runElement, state)
-              : [...inlineRun];
 
-            blocks.push({ ...runElement, children: fitted });
+            blocks.push({ ...runElement, children: [...inlineRun] });
             inlineRun = [];
           };
 
@@ -1481,7 +1358,6 @@ export const decodeCompiledHtml = (
               const blockProperties = decodeElementProperties(
                 element,
                 matched,
-                matchedFormatting,
                 firstBlock.type,
                 source,
                 Object.fromEntries(
@@ -1508,13 +1384,7 @@ export const decodeCompiledHtml = (
                 : null;
 
               if (replacementElement) {
-                const children = fitSchema
-                  ? fitDecodedChildren(
-                      [...firstBlock.children],
-                      replacementElement,
-                      state
-                    )
-                  : [...firstBlock.children];
+                const children = [...firstBlock.children];
                 const replacedElement =
                   blockOriginElement.get(firstBlock) ?? element;
 
@@ -1707,16 +1577,14 @@ export const decodeCompiledHtml = (
           structural.result,
           preservesWhiteSpace
         );
-        const children =
-          fitSchema && hasDecodedChildren && !hasExplicitChildren
-            ? fitDecodedChildren(markedChildren, createdElement, state)
-            : markedChildren;
         const lifted = liftDisallowedBlocks(
           {
             ...createdElement,
             ...properties,
             ...(childRoots ? { childRoots } : {}),
-            children: hasDecodedChildren ? children : createdElement.children,
+            children: hasDecodedChildren
+              ? markedChildren
+              : createdElement.children,
           },
           preservesWhiteSpace
         );
@@ -1786,21 +1654,11 @@ export const decodeCompiledHtml = (
         lostElements,
         operation.onLoss
       );
-      if (operation.formatting) {
-        reportUnclaimedFormatting(
-          root,
-          claimedAttributes,
-          lostElements,
-          operation.formatting
-        );
-      }
 
       const marked = dropOmittedTextDefaults(decoded, state);
 
       return Object.freeze({
-        children: coalesceAdjacentText(
-          fitSchema ? wrapRootInlineRuns(marked, state) : marked
-        ),
+        children: coalesceAdjacentText(marked),
         roots: Object.fromEntries(
           Object.entries(roots).map(([name, blocks]) => [
             name,
@@ -1902,42 +1760,6 @@ const reportUnclaimedAttributes = (
   visit(root);
 };
 
-const DRAWN_ON_WHITESPACE = new Set(['background-color', 'mark', 's', 'u']);
-
-const reportUnclaimedFormatting = (
-  root: HTMLElement,
-  claimed: ReadonlyMap<Element, ReadonlySet<string>>,
-  lostElements: ReadonlySet<Element>,
-  { onUnclaimed, styles, tags }: HtmlFormattingAudit
-) => {
-  const carriers = ['[style]', ...tags].join(',');
-  const elements = Array.from(root.querySelectorAll<HTMLElement>(carriers));
-
-  if (root.matches(carriers)) elements.unshift(root);
-  for (const element of elements) {
-    if (lostElements.has(element)) continue;
-    const own = claimed.get(element);
-    const tag = element.tagName.toLowerCase();
-    const unclaimed = tags.has(tag) && !own?.has(tagClaim(tag)) ? [tag] : [];
-
-    for (const name of Array.from(element.style)) {
-      const style = normalizeStyleName(name);
-
-      if (styles.has(style) && !own?.has(styleClaim(style))) {
-        unclaimed.push(style);
-      }
-    }
-    const text = element.textContent ?? '';
-
-    if (unclaimed.length === 0 || text === '') continue;
-    const visible = text.trim() !== '';
-
-    for (const name of unclaimed) {
-      if (visible || DRAWN_ON_WHITESPACE.has(name)) onUnclaimed(name);
-    }
-  }
-};
-
 export const prepareHtmlDocument = (
   artifact: CompiledPlateHtmlArtifact,
   root: Element,
@@ -1992,58 +1814,3 @@ export const prepareHtmlDocument = (
       });
     }
   );
-
-/** Capture one detached DOM decoder while the compiled format target is active. @internal */
-export const compileHtmlElementDecoder = (
-  editor: Editor,
-  state: EditorCoreStateView
-) => {
-  const model = getCompiledPlateModel(editor);
-  const artifact = COMPILED_PLATE_HTML.get(model.revision);
-
-  if (!artifact) throw new Error('Plate HTML format is not compiled.');
-  const operationKey = Object.freeze({});
-
-  // DOCX import decodes after its compilation scope clears plugin stores, so
-  // every mapping context is captured now; decode must read only these.
-  for (const plugin of new Set(artifact.rules.map((rule) => rule.plugin))) {
-    artifact.getFormatContext(plugin, state, operationKey);
-  }
-
-  return (
-    element: HTMLElement,
-    {
-      collapseWhitespace: shouldCollapseWhiteSpace = true,
-      formatting,
-      onLoss,
-    }: Readonly<{
-      collapseWhitespace?: boolean;
-      formatting?: HtmlFormattingAudit;
-      onLoss: (loss: HtmlMappingLoss) => void;
-    }>
-  ): Descendant[] => {
-    const sanitize = () =>
-      sanitizeHtmlDom(element, (node, removal) =>
-        onLoss(unsafeMappingLoss(element, node, removal))
-      );
-
-    // No source pass has read this DOM, and preparation may write to it.
-    sanitize();
-    prepareHtmlDocument(artifact, element, state, operationKey, onLoss);
-    if (artifact.prepareDocument.length > 0) sanitize();
-    const normalized = shouldCollapseWhiteSpace
-      ? collapseWhiteSpace(element)
-      : element;
-
-    return decodeCompiledHtml(editor, normalized, artifact, state, {
-      // Mammoth writes a Word checkbox as an input element, which in a
-      // document is content, not a form control.
-      checkboxContent: true,
-      fitSchema: false,
-      formatting,
-      onLoss,
-      operationKey,
-      reportMappingErrors: false,
-    }).children;
-  };
-};

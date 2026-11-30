@@ -261,6 +261,11 @@ export type DocxBlock =
       kind: 'footnoteDefinition';
       /** Footnote identifier referenced by `footnoteReference` inlines. */
       ref: string;
+    }>
+  | Readonly<{
+      /** Cached heading links or placeholder blocks inside a Word table of contents control. */
+      children: readonly DocxBlock[];
+      kind: 'toc';
     }>;
 
 /** List level rules extracted from `word/numbering.xml` for DOCX import. */
@@ -291,6 +296,10 @@ export type DocxImportBlockProps = Readonly<{
 
 /** Table cell in the DOCX import intermediate representation. */
 export type DocxImportTableCell = Readonly<{
+  /** Optional cell background fill color (hex `#rrggbb`). */
+  backgroundColor?: string;
+  /** Optional per-edge border styling decoded from `w:tcBorders` or non-default `w:tblBorders`. */
+  borders?: DocxTableCell['borders'];
   children: readonly DocxImportBlock[];
   colSpan?: number;
   header?: boolean;
@@ -301,6 +310,8 @@ export type DocxImportTableCell = Readonly<{
 export type DocxImportTableRow = Readonly<{
   cells: readonly DocxImportTableCell[];
   header?: boolean;
+  /** Minimum row height in CSS pixels (`px`) decoded from `w:trHeight`. */
+  minHeightPx?: number;
 }>;
 
 /** Inline node in the DOCX import intermediate representation. */
@@ -350,7 +361,11 @@ export type DocxImportBlock =
       kind: 'horizontalRule';
     }>
   | Readonly<{
+      /** Column widths in CSS pixels (`px`) decoded from `w:tblGrid`. */
+      columnWidthsPx?: readonly number[];
       kind: 'table';
+      /** Positive left table offset in CSS pixels (`px`) decoded from `w:tblInd`. */
+      marginLeftPx?: number;
       rows: readonly DocxImportTableRow[];
     }>
   | Readonly<{
@@ -361,6 +376,11 @@ export type DocxImportBlock =
       children: readonly DocxImportBlock[];
       kind: 'footnoteDefinition';
       ref: string;
+    }>
+  | Readonly<{
+      /** Fallback blocks decoded from the Word TOC entries when no TOC plugin claims this node. */
+      children: readonly DocxImportBlock[];
+      kind: 'toc';
     }>;
 
 /** Any block or inline node in the DOCX import intermediate representation. */

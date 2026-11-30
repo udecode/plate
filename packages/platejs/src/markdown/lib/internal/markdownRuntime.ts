@@ -38,8 +38,8 @@ import {
 import {
   createMarkdownModelLocator,
   createMarkdownSourceLocation,
-  DEFAULT_MARKDOWN_PARSE_LIMITS,
   MarkdownDiagnostics,
+  resolveMarkdownParseLimits,
 } from './markdownDiagnostics';
 import type { MarkdownSerializeDocumentValue } from './markdownDocument';
 import { remarkFootnoteDefinitionWriter } from './markdownFootnoteWriter';
@@ -239,10 +239,7 @@ export const getMergedOptionsDeserialize = (
 
   return {
     ...createConversionContext(runtime),
-    limits: Object.freeze({
-      ...DEFAULT_MARKDOWN_PARSE_LIMITS,
-      ...options.limits,
-    }),
+    limits: resolveMarkdownParseLimits(options.limits),
     lossPolicy: options.lossPolicy ?? 'reject',
     mappings: runtime.formats,
     remarkPlugins: getCachedRemarkPlugins(runtime),

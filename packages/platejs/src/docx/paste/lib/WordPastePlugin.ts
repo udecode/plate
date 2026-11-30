@@ -3,7 +3,6 @@ import {
   definePlugin,
   HtmlPlugin,
   type Descendant,
-  ElementApi,
   PLUGINS,
 } from '../../../core';
 import { fitsHtmlByteLimit } from '../../../lib/plugins/html/htmlAst';
@@ -484,31 +483,11 @@ const prepareWordHtml = (
 
 const cleanWordSlice = (
   slice: ContentSlice,
-  tableType: string | undefined,
-  tableCellType: string | undefined,
   markers: EquationMarkers,
   equationKinds: Readonly<{ block: boolean; inline: boolean }>
 ) => {
-  const cleanNode = (node: Descendant): Descendant => {
-    if (!ElementApi.isElement(node)) return node;
-
-    const children = node.children.map(cleanNode);
-
-    if (tableType && node.type === tableType) {
-      const { columnWidths: _columnWidths, ...table } = node;
-
-      return { ...table, children };
-    }
-    if (tableCellType && node.type === tableCellType) {
-      const { borders: _borders, ...cell } = node;
-
-      return { ...cell, children };
-    }
-
-    return { ...node, children };
-  };
   const clean = (nodes: readonly Descendant[]) =>
-    materializeEquations(nodes.map(cleanNode), markers, equationKinds);
+    materializeEquations(nodes, markers, equationKinds);
 
   return ContentSlice.fromJSON({
     ...slice,
@@ -562,16 +541,10 @@ export const WordPastePlugin = definePlugin(PLUGINS.wordPaste, {
           return ContentSlice.empty;
         }
 
-        return cleanWordSlice(
-          slice,
-          registry.type(PLUGINS.table),
-          registry.type(PLUGINS.tableCell),
-          markers,
-          {
-            block: registry.has(PLUGINS.equation),
-            inline: registry.has(PLUGINS.inlineEquation),
-          }
-        );
+        return cleanWordSlice(slice, markers, {
+          block: registry.has(PLUGINS.equation),
+          inline: registry.has(PLUGINS.inlineEquation),
+        });
       },
       mimeType: 'text/html',
       priority: 100,

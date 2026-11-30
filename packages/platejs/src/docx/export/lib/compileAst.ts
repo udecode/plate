@@ -241,6 +241,12 @@ export type CompiledBlockquote = CompiledBlockCommon &
     kind: 'blockquote';
   }>;
 
+export type CompiledToc = CompiledBlockCommon &
+  Readonly<{
+    children: readonly CompiledBlock[];
+    kind: 'toc';
+  }>;
+
 export type CompiledBlock =
   | CompiledBlockEquation
   | CompiledBlockImage
@@ -248,7 +254,8 @@ export type CompiledBlock =
   | CompiledHorizontalRule
   | CompiledPageBreak
   | CompiledParagraph
-  | CompiledTable;
+  | CompiledTable
+  | CompiledToc;
 
 export type CompiledComment = Readonly<{
   blocks: readonly CompiledBlock[];
@@ -441,6 +448,10 @@ type PendingBlock =
       children: PendingBlock[];
       kind: 'footnoteDefinition';
       ref: string;
+    })
+  | (PendingBlockBase & {
+      children: PendingBlock[];
+      kind: 'toc';
     });
 
 type FragmentPayload =
@@ -1936,6 +1947,17 @@ const compileStorySync = (
           });
           break;
         }
+        case 'toc': {
+          const children = lowerBlocks(block.children, blockRoots, defaultRoot);
+
+          for (const r of blockRoots) rootsUsed.add(r);
+          out.push({
+            children,
+            kind: 'toc',
+            roots: blockRoots,
+          });
+          break;
+        }
       }
     }
 
@@ -1962,7 +1984,7 @@ const compileStorySync = (
         if (structureRevision && !block.structureRevision) {
           block.structureRevision = structureRevision;
         }
-      } else if (block.kind === 'blockquote') {
+      } else if (block.kind === 'blockquote' || block.kind === 'toc') {
         applyElementBlockProps(
           block.children,
           props,
@@ -2603,7 +2625,7 @@ const compileStorySync = (
         walkInlines(block.children);
       } else if (block.kind === 'blockImage' && block.caption) {
         walkInlines(block.caption);
-      } else if (block.kind === 'blockquote') {
+      } else if (block.kind === 'blockquote' || block.kind === 'toc') {
         recordFootnoteReviewRuns(block.children);
       } else if (block.kind === 'table') {
         for (const row of block.rows) {
@@ -2745,7 +2767,7 @@ const compileStorySync = (
         recordInlines(block.children);
       } else if (block.kind === 'blockImage' && block.caption) {
         recordInlines(block.caption);
-      } else if (block.kind === 'blockquote') {
+      } else if (block.kind === 'blockquote' || block.kind === 'toc') {
         collectEmitted(block.children, activeMain, mergedRoots);
       } else if (block.kind === 'table') {
         for (const row of block.rows) {
@@ -3094,7 +3116,7 @@ const anchorCommentsOnAst = (
         block.children = spliceInlines(block.children);
       } else if (block.kind === 'blockImage' && block.caption) {
         block.caption = spliceInlines(block.caption);
-      } else if (block.kind === 'blockquote') {
+      } else if (block.kind === 'blockquote' || block.kind === 'toc') {
         spliceBlocks(block.children);
       } else if (block.kind === 'table') {
         for (const row of block.rows) {
@@ -3410,6 +3432,16 @@ const resolveBlocksAsync = async (
         out.push({ ...common, children, kind: 'blockquote' });
         break;
       }
+      case 'toc': {
+        const children = await resolveBlocksAsync(
+          block.children,
+          options,
+          diagnostics
+        );
+
+        out.push({ ...common, children, kind: 'toc' });
+        break;
+      }
       case 'footnoteDefinition': {
         diagnostics.push(
           docxLossyContent({
@@ -3608,7 +3640,7 @@ const extractMainStoryFootnotes = (
         if (block.ref && !defByRef.has(block.ref)) {
           defByRef.set(block.ref, block);
         }
-      } else if (block.kind === 'blockquote') {
+      } else if (block.kind === 'blockquote' || block.kind === 'toc') {
         collectDefinitions(block.children);
       } else if (block.kind === 'table') {
         for (const row of block.rows) {
@@ -3691,7 +3723,7 @@ const extractMainStoryFootnotes = (
         bindInlines(block.children);
       } else if (block.kind === 'blockImage' && block.caption) {
         bindInlines(block.caption);
-      } else if (block.kind === 'blockquote') {
+      } else if (block.kind === 'blockquote' || block.kind === 'toc') {
         block.children = bindBlocks(block.children);
       } else if (block.kind === 'table') {
         for (const row of block.rows) {
@@ -3717,7 +3749,7 @@ const extractMainStoryFootnotes = (
         out.push(block);
         continue;
       }
-      if (block.kind === 'blockquote') {
+      if (block.kind === 'blockquote' || block.kind === 'toc') {
         block.children = pruneReferencedDefs(block.children);
       } else if (block.kind === 'table') {
         for (const row of block.rows) {

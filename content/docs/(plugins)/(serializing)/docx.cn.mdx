@@ -67,7 +67,7 @@ const editor = createEditor({
 
 Word 粘贴会省略隐藏文字、从 Excel 复制的表格中的隐藏行、批注标记和批注列表。粘贴会接受修订，因此插入的文字以普通文字落地，删除的文字被省略。Word 粘贴像 DOCX 导入一样把每个 Word 公式读成公式节点，未安装公式插件时读成 TeX 文字，无法读取的公式会被省略。每次粘贴会把隐藏文字、批注、修订和未能读取的公式各报告一次 `lossy` 诊断，由 [`onPasteResult`](/docs/clipboard) 接收。其余内容都被省略时，粘贴不插入任何内容，`onPasteResult` 收到 `inserted: false` 与这些报告。Word 省略了部分内容，而清理后的 HTML 的元素数量或嵌套深度超出 HTML 解析器的限制时，粘贴同样不插入任何内容，并报告内容过大或嵌套过深。超过 HTML 字节限制 5 MiB 的 Word 或 Excel 内容不经过 Word 粘贴，会以纯文本粘贴。
 
-配置了 `upload` 处理函数后，以 `data` 地址落入的 Word 图片会像拖入的文件一样上传；带 `blob` 地址的图片在粘贴读取其字节后也会上传，详见[粘贴的图片](/cn/docs/upload#粘贴的图片)。地址为 `http` 或 `https` 的图片保留原地址。剪贴板粘贴不会保留 Word 表格布局。请在表格功能中配置该目标策略。
+配置了 `upload` 处理函数后，以 `data` 地址落入的 Word 图片会像拖入的文件一样上传；带 `blob` 地址的图片在粘贴读取其字节后也会上传，详见[粘贴的图片](/cn/docs/upload#粘贴的图片)。地址为 `http` 或 `https` 的图片保留原地址。Word 和 Excel 表格粘贴会规范化长度单位（`pt`、`in`、`cm`、`mm`）、`windowtext` 与单元格边框简写，让 `BaseTablePlugin` 保留列宽、行高、正值表格左缩进、单元格底纹与显式边框，同时丢弃 Word 的负值左边距偏移和非正长度。
 
 ## 导入 DOCX 文件
 
@@ -113,7 +113,7 @@ export async function importFile(file: File) {
 
 `importDocx` 默认拒绝内容损失。导入通过 Open Packaging Conventions 关系解析包部件（不受部件文件名限制），并通过已安装的 `formats.docx` 插件映射直接解码 WordprocessingML。
 
-导入会省略嵌入图片、尾注、含有内容的页眉和页脚、隐藏文字（`w:vanish` 和 `w:webHidden`）、未安装脚注插件时的脚注，以及未安装对应插件的复选框或块元素（`heading`、`link`、`table`、`blockquote`、`horizontalRule`）。DrawingML 或 VML 暴露文本时，文本框会保留可见文字，并同时报告 `unsupported-content` diagnostic。上述每种损失都会使严格导入失败（`ok: false`）；没有完整范围的批注、不支持的公式写法，以及已安装插件无法保留的修订也是如此。设置 `lossPolicy: "allow"` 可以导入文件的其余内容，并以警告形式接收相同的损失：
+导入会省略嵌入图片、尾注、含有内容的页眉和页脚、隐藏文字（`w:vanish` 和 `w:webHidden`）、未安装脚注插件时的脚注，以及未安装对应插件的复选框或块元素（`heading`、`link`、`table`、`blockquote`、`horizontalRule`；未安装对应插件时会将 `table`、`blockquote` 和 `toc` 的子节点展开为回退块）。DrawingML 或 VML 暴露文本时，文本框会保留可见文字，并同时报告 `unsupported-content` diagnostic。上述每种损失都会使严格导入失败（`ok: false`）；没有完整范围的批注、不支持的公式写法，以及已安装插件无法保留的修订也是如此。设置 `lossPolicy: "allow"` 可以导入文件的其余内容，并以警告形式接收相同的损失：
 
 ```tsx
 const result = await importDocx(file, {
@@ -134,7 +134,9 @@ for (const diagnostic of result.diagnostics) {
 
 导入会计算 Word 样式继承（`docDefaults`、`styles.xml` `basedOn` 链与直接 `pPr`/`rPr`），并在安装对应插件时保留支持的 mark 和对齐方式：粗体、斜体、下划线、删除线、行内代码、键盘键、下标、上标、黄色突出显示、文字颜色、背景色，以及段落的居中、右对齐、末端对齐或两端对齐。Word 的其他命名突出显示颜色会以 Word 绘制的颜色导入为背景色。run 同时有突出显示和底纹时，突出显示优先，底纹计为丢失。`auto` 颜色或底纹视为未设置。主题颜色或带图案的底纹计为丢失。来自自定义 Word 样式继承或直接设置在 run/段落上的不支持属性（例如字号、字体、全部大写、小型大写、双删除线、字符间距、行距、非列表缩进，或未安装插件的 mark），按功能各返回一条带计数的 `property-dropped` 警告。
 
-不属于 run 自身的背景不会导入。段落自身的底纹、单元格/行/表格填充、自定义表格样式填充、有填充的文本框以及页面背景各计为一次丢失的 `background-color`。与白色的对比度低于 1.5:1 的 run 颜色，只有在 run 带有自己的背景或黄色突出显示时才会导入；否则计为丢失的 `text-color`，以免深色背景上的白色文字变成白底白字。
+表格导入会保留匹配的 `w:tblGrid` 列宽、正值 `w:tblInd` 左边距、`w:trHeight` 行高（当 Word 设置 `hRule="exact"` 时警告 `row-height`）、直接单元格/行/表格底纹（`w:shd`）以及显式单元格或表格边框（`w:tcBorders` / `w:tblBorders`，包括隐藏的 `nil` 边；不支持的 Word 边框样式回退为 `solid` 并报告 `border-style`）。表格样式填充（`styles.xml`）、段落自身底纹、有填充的文本框以及页面背景仍计为丢失的 `background-color`。与白色（或所属单元格保留的背景色）对比度低于 1.5:1 的 run 颜色，只有在 run 带有自己的背景或黄色突出显示时才会导入；否则计为丢失的 `text-color`，以免深色背景丢失时白色文字变成白底白字。
+
+Word 目录（带有 `editor:toc` 标签的 `w:sdt` 内容控件、包裹 `TOC` 域并保留前置标题段落的 Word `Table of Contents` 库控件，以及 `w:fldSimple` 或跨段落 `TOC` 域，排除带 `\c`、`\a` 或 `\f` 的图表目录）在安装 `BaseTocPlugin` 时会解码为 `toc` 块；未安装该插件时则展开其缓存段落并报告有损的 `unsupported-content`（`feature: "toc"`）diagnostic。导出的 `toc` 块在 `<w:sdt>`（`editor:toc` 与 `Table of Contents` 库）中写出静态缓存标题链接，不输出 Word 动态更新域指令。
 
 每个 `unsupported-content` diagnostic 都声明 `impact`。`lossless` diagnostic 不会使导入失败，它报告导入展开并保留了读者可见文字的标记，例如 `w:customXml`、智能标记、内容控件或可能运行脚本的链接目标地址。
 

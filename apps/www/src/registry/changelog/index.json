@@ -252,6 +252,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-11-30-import-toolbar-button-warnings-safety",
+      "href": "/registry/changelog/2026-11-30-import-toolbar-button-warnings-safety.json",
+      "status": "draft",
+      "kind": "fix",
+      "summary": "Surface non-feature import warnings and harden import lifecycle in ImportToolbarButton",
+      "change": {
+        "type": "source",
+        "date": "2026-11-30",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["import-toolbar-button"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-11-30-ink-agent-unification",
       "href": "/registry/changelog/2026-11-30-ink-agent-unification.json",
       "status": "draft",

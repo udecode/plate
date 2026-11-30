@@ -241,6 +241,8 @@ type DocxImportTarget<V extends Value> = Readonly<{
     repairs: readonly DocxSchemaRepairDiagnostic[];
   }>;
   hasFootnotes: boolean;
+  hasTable: boolean;
+  hasToc: boolean;
   repairDocument: <D extends EditorDocumentValue>(
     document: D,
     commentRanges?: ReadonlyMap<string, Range>
@@ -1378,6 +1380,12 @@ const compileDocxImportTarget = <V extends Value>(
                       cellDecoded.set(marker, getCellChildren(cell));
 
                       return {
+                        ...(cell.backgroundColor === undefined
+                          ? {}
+                          : { backgroundColor: cell.backgroundColor }),
+                        ...(cell.borders === undefined
+                          ? {}
+                          : { borders: cell.borders }),
                         children: marker,
                         ...(cell.colSpan ? { colSpan: cell.colSpan } : {}),
                         ...(cell.header ? { header: cell.header } : {}),
@@ -1385,6 +1393,9 @@ const compileDocxImportTarget = <V extends Value>(
                       };
                     }),
                     ...(row.header ? { header: row.header } : {}),
+                    ...(row.minHeightPx === undefined
+                      ? {}
+                      : { minHeightPx: row.minHeightPx }),
                   }));
                   const ctx = readFormatContext(decoder.owner);
                   const decoded = decoder.decode({
@@ -1393,7 +1404,16 @@ const compileDocxImportTarget = <V extends Value>(
                       cellDecoded.get(b as DocxImportBlock[]) ??
                       decodeIrBlocks(b),
                     decodeInlines: (i) => decodeIrInlines(i),
-                    node: { kind: 'table', rows: irRows },
+                    node: {
+                      ...(block.columnWidthsPx === undefined
+                        ? {}
+                        : { columnWidthsPx: block.columnWidthsPx }),
+                      kind: 'table',
+                      ...(block.marginLeftPx === undefined
+                        ? {}
+                        : { marginLeftPx: block.marginLeftPx }),
+                      rows: irRows,
+                    },
                     report: makeReport(),
                   });
 
@@ -1417,6 +1437,51 @@ const compileDocxImportTarget = <V extends Value>(
                 );
 
                 pushDecoded(unwrapped, block);
+                continue;
+              }
+
+              if (block.kind === 'toc') {
+                const decoder = elementDecoders.get('toc');
+
+                if (decoder) {
+                  const marker: DocxImportBlock[] = [];
+                  let decodedChildren: Descendant[] | undefined;
+                  const getTocChildren = () => {
+                    if (!decodedChildren) {
+                      decodedChildren = decodeWordBlocks(block.children, false);
+                    }
+
+                    return decodedChildren;
+                  };
+                  const ctx = readFormatContext(decoder.owner);
+                  const decoded = decoder.decode({
+                    ...ctx,
+                    decodeBlocks: (b) =>
+                      b === marker ? getTocChildren() : decodeIrBlocks(b),
+                    decodeInlines: (i) => decodeIrInlines(i),
+                    node: {
+                      children: marker,
+                      kind: 'toc',
+                    },
+                    report: makeReport(),
+                  });
+
+                  if (decoded) {
+                    pushDecoded(decoded, block);
+                    continue;
+                  }
+                }
+                diagnostics.push(
+                  docxUnsupportedContent({
+                    action: 'unwrapped',
+                    feature: 'toc',
+                    impact: 'lossy',
+                    message:
+                      'DOCX table of contents was unwrapped because no TOC plugin is installed.',
+                    part,
+                  })
+                );
+                pushDecoded(decodeWordBlocks(block.children, false), block);
               }
             }
 
@@ -1592,6 +1657,8 @@ const compileDocxImportTarget = <V extends Value>(
           hasFootnotes:
             elementDecoders.has('footnoteReference') &&
             elementDecoders.has('footnoteDefinition'),
+          hasTable: elementDecoders.has('table'),
+          hasToc: elementDecoders.has('toc'),
           repairDocument: <D extends EditorDocumentValue>(
             document: D,
             commentRanges?: ReadonlyMap<string, Range>
@@ -2226,22 +2293,6 @@ const importBoundedDocx = <V extends Value>(
   const styleIndex = createWordStyleIndex(stylesDoc);
   const diagnostics: DocxDiagnostic[] = [];
 
-  // Inventory diagnostics from bounded XML inspection (`altChunk`, `fldSimple`, `customXml`, etc.).
-  for (const entry of pkg.xmlInventory) {
-    diagnostics.push(
-      Object.freeze({
-        action: entry.action,
-        code: 'unsupported-content' as const,
-        feature: entry.feature,
-        impact: entry.lossy ? ('lossy' as const) : ('lossless' as const),
-        message: `DOCX ${entry.feature} content was ${entry.action}.`,
-        part: entry.location.part,
-        severity: 'warning' as const,
-        sourceLocation: entry.location,
-      })
-    );
-  }
-
   // OPC relationship-resolved header, footer, footnote, and endnote checks.
   const inspectStoryParts = (
     partNames: readonly string[],
@@ -2356,9 +2407,34 @@ const importBoundedDocx = <V extends Value>(
     limits,
     numbering: mainNumbering,
     part: mainDocumentPart,
+    preserveTableStyles: target.hasTable,
+    preserveToc: target.hasToc,
     rootDocument: mainDoc.root,
     styles: styleIndex,
   });
+
+  // Reconcile XML inventory entries by exact startCodeUnit against TOC markup consumed by readWordStory.
+  for (const entry of pkg.xmlInventory) {
+    if (
+      entry.location.part === mainDocumentPart &&
+      entry.location.startCodeUnit !== undefined &&
+      mainStory.consumedInventoryStarts.has(entry.location.startCodeUnit)
+    ) {
+      continue;
+    }
+    diagnostics.push(
+      Object.freeze({
+        action: entry.action,
+        code: 'unsupported-content' as const,
+        feature: entry.feature,
+        impact: entry.lossy ? ('lossy' as const) : ('lossless' as const),
+        message: `DOCX ${entry.feature} content was ${entry.action}.`,
+        part: entry.location.part,
+        severity: 'warning' as const,
+        sourceLocation: entry.location,
+      })
+    );
+  }
 
   diagnostics.push(...mainStory.diagnostics);
 

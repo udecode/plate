@@ -69,7 +69,7 @@ export type MarkdownPluginState = {
   remarkStringifyOptions: RemarkStringifyOptions | null;
 };
 
-export type MarkdownApi<V extends Value = Value> = {
+export type MarkdownApi<V extends Value = Value> = Readonly<{
   parse: (
     source: string,
     options?: MarkdownParsePolicy
@@ -99,7 +99,7 @@ export type MarkdownApi<V extends Value = Value> = {
    * inline content, returning revisioned deltas and a validated final slice.
    */
   stream: (options?: MarkdownStreamOptions) => MarkdownStream<V>;
-};
+}>;
 
 const shouldParseMarkdown = (
   data: string,

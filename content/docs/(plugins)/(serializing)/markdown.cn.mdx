@@ -655,7 +655,7 @@ reportWarnings(result.diagnostics);
 Authored projection diagnostics 使用同一种 result。配置错误与 mapping contract
 violation 会抛出。
 
-默认限制为 5 MiB UTF-8 source、100,000 个 mdast node 与 depth 256。Markdown
+默认限制为 5 MiB UTF-8 source、100,000 个 mdast node 与 depth 256。`limits` 中的每个覆盖项必须是正安全整数，无效值会抛出 `TypeError`。Markdown
 在解析前检查 byte limit；由于 mdast parser 没有 bounded construction hook，
 node/depth admission 在 parser 返回后执行。
 
@@ -677,7 +677,13 @@ node/depth admission 在 parser 返回后执行。
 
 | Parse option | 用途 |
 | --- | --- |
-| `limits` | 覆盖 `maxBytes`、`maxNodes` 或 `maxDepth`。 |
+| `limits` | 覆盖 `maxBytes`、`maxNodes` 或 `maxDepth`（正安全整数，无效值抛出 `TypeError`）。 |
+| `lossPolicy` | `'reject'`（默认）或 `'allow'`。 |
+
+| Placeholder parse option（`MarkdownPlaceholderParseOptions`） | 用途 |
+| --- | --- |
+| `tag` | 自闭合 block tag 名称，其属性解码为不可变 placeholder 引用。 |
+| `limits` | 覆盖 `maxBytes`、`maxNodes` 或 `maxDepth`（正安全整数，无效值抛出 `TypeError`）。 |
 | `lossPolicy` | `'reject'`（默认）或 `'allow'`。 |
 
 | Stream option | 用途 |

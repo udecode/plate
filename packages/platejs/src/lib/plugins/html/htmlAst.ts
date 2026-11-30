@@ -30,6 +30,40 @@ const DEFAULT_HTML_PARSE_LIMITS: HtmlParseLimits = Object.freeze({
   maxNodes: 100_000,
 });
 
+const HTML_LIMIT_KEYS: ReadonlyArray<keyof HtmlParseLimits> = [
+  'maxBytes',
+  'maxDepth',
+  'maxNodes',
+];
+
+const resolveHtmlParseLimits = (
+  overrides?: Partial<HtmlParseLimits>
+): HtmlParseLimits => {
+  if (!overrides) return DEFAULT_HTML_PARSE_LIMITS;
+
+  const resolved: Record<keyof HtmlParseLimits, number> = {
+    ...DEFAULT_HTML_PARSE_LIMITS,
+  };
+
+  for (const key of HTML_LIMIT_KEYS) {
+    const value = overrides[key];
+
+    if (value === undefined) continue;
+    if (
+      typeof value !== 'number' ||
+      !Number.isSafeInteger(value) ||
+      value < 1
+    ) {
+      throw new TypeError(
+        `HTML parse limit "${key}" must be a positive safe integer.`
+      );
+    }
+    resolved[key] = value;
+  }
+
+  return Object.freeze(resolved);
+};
+
 const getByteLength = (source: string) =>
   new TextEncoder().encode(source).byteLength;
 
@@ -449,18 +483,18 @@ export const parseHtmlAst = (
   source: string,
   kind: 'document' | 'slice',
   {
-    limits: limitOverrides,
     admitsMathml = false,
+    limits: limitOverrides,
+    skipMaxBytes = false,
   }: Readonly<{
-    limits?: Partial<HtmlParseLimits>;
     admitsMathml?: boolean;
+    limits?: Partial<HtmlParseLimits>;
+    skipMaxBytes?: boolean;
   }> = {}
 ): HtmlAstParseResult => {
-  const limits = Object.freeze({
-    ...DEFAULT_HTML_PARSE_LIMITS,
-    ...limitOverrides,
-  });
-  if (Number.isFinite(limits.maxBytes)) {
+  const limits = resolveHtmlParseLimits(limitOverrides);
+
+  if (!skipMaxBytes) {
     const bytes = getByteLength(source);
 
     if (bytes > limits.maxBytes) {

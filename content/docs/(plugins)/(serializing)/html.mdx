@@ -393,8 +393,9 @@ Parsing defaults to these limits:
 | Tree nodes | `100_000` |
 | Tree depth | `256` |
 
-Override them with `limits`. Plate enforces the byte limit before parsing and
-the node/depth limits while parse5 builds the tree.
+Override them with `limits`. Each override must be a positive safe integer;
+invalid values throw a `TypeError`. Plate enforces the byte limit before parsing
+and the node/depth limits while parse5 builds the tree.
 
 ## API Reference
 

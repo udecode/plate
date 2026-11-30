@@ -634,7 +634,7 @@ export const createMarkdownStream = <V extends Value = Value>(
   const mode = options.mode ?? 'blocks';
   const incompleteLinks = options.incompleteLinks ?? 'placeholder';
   const finishLossPolicy = options.lossPolicy ?? 'reject';
-  const policyLimits = options.limits;
+  const policyLimits = markdownParseLimits({ limits: options.limits });
 
   let rawSource = '';
   let rawByteLength = 0;

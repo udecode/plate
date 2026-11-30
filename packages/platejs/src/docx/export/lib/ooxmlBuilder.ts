@@ -888,7 +888,7 @@ export const buildOoxmlDocx = async (
 
           bookmarks.set(block.bookmark, { id, name: `bookmark_${id}` });
         }
-      } else if (block.kind === 'blockquote') {
+      } else if (block.kind === 'blockquote' || block.kind === 'toc') {
         registerBookmarks(block.children);
       } else if (block.kind === 'table') {
         for (const row of block.rows) {
@@ -1678,15 +1678,18 @@ export const buildOoxmlDocx = async (
     fallbackColor: string,
     fallbackSizeEighths: number
   ): XmlRaw | null => {
-    if (border?.style === 'none' || border?.sizePt === 0) return null;
+    if (!border) return null;
+    if (border.style === 'none' || border.sizePt === 0) {
+      return el(`w:${side}`, { 'w:val': 'nil' });
+    }
     const size =
-      border?.sizePt !== undefined
-        ? pointToEighthPt(border.sizePt)
+      border.sizePt !== undefined
+        ? Math.max(2, pointToEighthPt(border.sizePt))
         : fallbackSizeEighths;
 
-    if (size <= 0) return null;
-    const color = parseCssColorToHex(border?.color) ?? fallbackColor;
-    const style = border?.style ?? 'single';
+    if (size <= 0) return el(`w:${side}`, { 'w:val': 'nil' });
+    const color = parseCssColorToHex(border.color) ?? fallbackColor;
+    const style = border.style ?? 'single';
 
     return el(`w:${side}`, {
       'w:color': color,
@@ -1694,6 +1697,91 @@ export const buildOoxmlDocx = async (
       'w:sz': size,
       'w:val': style,
     });
+  };
+
+  const scaleColumnWidthsTwips = (
+    rawTwips: readonly number[],
+    maximumWidth: number
+  ): number[] => {
+    const count = rawTwips.length;
+
+    if (count === 0) return [];
+    const floor = Math.min(
+      MIN_NARROWED_WIDTH,
+      Math.max(1, Math.floor(maximumWidth / count))
+    );
+    const result = new Array<number>(count).fill(0);
+    const locked = new Array<boolean>(count).fill(false);
+    let remainingBudget = maximumWidth;
+
+    while (true) {
+      let unlockedRawSum = 0;
+
+      for (let i = 0; i < count; i += 1) {
+        if (!locked[i]) unlockedRawSum += rawTwips[i];
+      }
+      if (unlockedRawSum <= 0) break;
+
+      const passBudget = remainingBudget;
+      let newlyLockedCount = 0;
+
+      for (let i = 0; i < count; i += 1) {
+        if (locked[i]) continue;
+        const share = (rawTwips[i] / unlockedRawSum) * passBudget;
+
+        if (share <= floor) {
+          result[i] = floor;
+          locked[i] = true;
+          newlyLockedCount += 1;
+        }
+      }
+
+      if (newlyLockedCount > 0) {
+        remainingBudget -= newlyLockedCount * floor;
+        continue;
+      }
+
+      {
+        let allocated = 0;
+        let largestUnlocked = -1;
+
+        for (let i = 0; i < count; i += 1) {
+          if (locked[i]) continue;
+          const exact = (rawTwips[i] / unlockedRawSum) * remainingBudget;
+          const floored = Math.max(floor, Math.floor(exact));
+
+          result[i] = floored;
+          allocated += floored;
+          if (
+            largestUnlocked === -1 ||
+            rawTwips[i] > rawTwips[largestUnlocked]
+          ) {
+            largestUnlocked = i;
+          }
+        }
+        let excess = allocated - remainingBudget;
+
+        if (excess > 0 && largestUnlocked >= 0) {
+          result[largestUnlocked] = Math.max(
+            floor,
+            result[largestUnlocked] - excess
+          );
+          excess = result.reduce((sum, w) => sum + w, 0) - maximumWidth;
+        }
+        if (excess > 0) {
+          for (let i = 0; i < count && excess > 0; i += 1) {
+            const reducible = Math.max(0, result[i] - floor);
+            const delta = Math.min(reducible, excess);
+
+            result[i] -= delta;
+            excess -= delta;
+          }
+        }
+        break;
+      }
+    }
+
+    return result;
   };
 
   const buildTableXml = (
@@ -1737,18 +1825,10 @@ export const buildOoxmlDocx = async (
 
       colWidthsTwips =
         totalRaw > scope.maximumWidth || table.isCallout
-          ? rawTwips.map((w) =>
-              Math.max(
-                MIN_NARROWED_WIDTH,
-                Math.round((w / totalRaw) * scope.maximumWidth)
-              )
-            )
+          ? scaleColumnWidthsTwips(rawTwips, scope.maximumWidth)
           : rawTwips;
     } else {
-      const equal = Math.max(
-        MIN_NARROWED_WIDTH,
-        Math.round(scope.maximumWidth / numCols)
-      );
+      const equal = Math.max(1, Math.floor(scope.maximumWidth / numCols));
 
       colWidthsTwips = Array.from({ length: numCols }, () => equal);
     }
@@ -1765,7 +1845,44 @@ export const buildOoxmlDocx = async (
           })
         : null,
       borderless
-        ? null
+        ? el('w:tblBorders', undefined, [
+            el('w:top', {
+              'w:color': 'auto',
+              'w:space': '0',
+              'w:sz': '0',
+              'w:val': 'none',
+            }),
+            el('w:left', {
+              'w:color': 'auto',
+              'w:space': '0',
+              'w:sz': '0',
+              'w:val': 'none',
+            }),
+            el('w:bottom', {
+              'w:color': 'auto',
+              'w:space': '0',
+              'w:sz': '0',
+              'w:val': 'none',
+            }),
+            el('w:right', {
+              'w:color': 'auto',
+              'w:space': '0',
+              'w:sz': '0',
+              'w:val': 'none',
+            }),
+            el('w:insideH', {
+              'w:color': 'auto',
+              'w:space': '0',
+              'w:sz': '0',
+              'w:val': 'none',
+            }),
+            el('w:insideV', {
+              'w:color': 'auto',
+              'w:space': '0',
+              'w:sz': '0',
+              'w:val': 'none',
+            }),
+          ])
         : el('w:tblBorders', undefined, [
             el('w:top', {
               'w:color': defaultBorderColor,
@@ -1914,7 +2031,7 @@ export const buildOoxmlDocx = async (
                 side,
                 cell.borders[side],
                 defaultBorderColor,
-                0
+                6
               );
 
               if (edge) borderEdges.push(edge);
@@ -2579,6 +2696,71 @@ export const buildOoxmlDocx = async (
                   ]
                 : undefined
             )
+          );
+          break;
+        }
+        case 'toc': {
+          const tocChildren: CompiledBlock[] =
+            block.children.length > 0
+              ? block.children.map((child, idx) => {
+                  const isFirst = idx === 0;
+                  const isLast = idx === block.children.length - 1;
+
+                  if (
+                    !(isFirst && block.reviewBlockStart?.length) &&
+                    !(isLast && block.reviewBlockEnd?.length)
+                  ) {
+                    return child;
+                  }
+
+                  return {
+                    ...child,
+                    ...(isFirst && block.reviewBlockStart?.length
+                      ? {
+                          reviewBlockStart: [
+                            ...block.reviewBlockStart,
+                            ...(child.reviewBlockStart ?? []),
+                          ],
+                        }
+                      : {}),
+                    ...(isLast && block.reviewBlockEnd?.length
+                      ? {
+                          reviewBlockEnd: [
+                            ...(child.reviewBlockEnd ?? []),
+                            ...block.reviewBlockEnd,
+                          ],
+                        }
+                      : {}),
+                  };
+                })
+              : [
+                  {
+                    children: [],
+                    kind: 'paragraph',
+                    ...(block.reviewBlockStart?.length
+                      ? { reviewBlockStart: block.reviewBlockStart }
+                      : {}),
+                    ...(block.reviewBlockEnd?.length
+                      ? { reviewBlockEnd: block.reviewBlockEnd }
+                      : {}),
+                  },
+                ];
+          const sdtContentXml = buildBlocksXml(
+            tocChildren,
+            effectiveScope,
+            takeCommentParaId()
+          );
+
+          out.push(
+            el('w:sdt', undefined, [
+              el('w:sdtPr', undefined, [
+                el('w:tag', { 'w:val': 'editor:toc' }),
+                el('w:docPartObj', undefined, [
+                  el('w:docPartGallery', { 'w:val': 'Table of Contents' }),
+                ]),
+              ]),
+              el('w:sdtContent', undefined, sdtContentXml),
+            ])
           );
           break;
         }

@@ -212,8 +212,8 @@ export type HtmlEditorParseOptions = Omit<
   'plugins' | 'schema'
 >;
 
-export type HtmlEditorSerializeOptions = Readonly<{
-  document?: EditorDocumentValue;
+export type HtmlEditorSerializeOptions<V extends Value = Value> = Readonly<{
+  document?: EditorDocumentValue<V>;
   lossPolicy?: 'allow' | 'reject';
   /**
    * Version of an authored document to export. `accepted` drops pending changes
@@ -235,5 +235,5 @@ export type HtmlApi<V extends Value = Value> = Readonly<{
     source: string,
     options?: HtmlEditorParseOptions
   ) => HtmlSliceParseResult<V>;
-  serialize: (options?: HtmlEditorSerializeOptions) => HtmlSerializeResult;
+  serialize: (options?: HtmlEditorSerializeOptions<V>) => HtmlSerializeResult;
 }>;

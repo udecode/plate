@@ -90,6 +90,7 @@ export type WordDroppedFeature =
   | 'alignment'
   | 'background-color'
   | 'bold'
+  | 'border-style'
   | 'caps'
   | 'character-spacing'
   | 'code'
@@ -101,6 +102,7 @@ export type WordDroppedFeature =
   | 'italic'
   | 'kbd'
   | 'line-height'
+  | 'row-height'
   | 'small-caps'
   | 'strikethrough'
   | 'subscript'
@@ -183,6 +185,13 @@ const relativeLuminance = (hex: string) => {
 
 export const isReadableOnWhite = (hex: string) =>
   1.05 / (relativeLuminance(hex) + 0.05) >= 1.5;
+
+const isReadableOnBackground = (hex: string, backgroundHex: string) => {
+  const fg = relativeLuminance(hex);
+  const bg = relativeLuminance(backgroundHex);
+
+  return (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05) >= 1.5;
+};
 
 const toggleState = (element: XmlElement | undefined): boolean | undefined => {
   if (!element) return undefined;
@@ -528,7 +537,8 @@ export type WordStyleIndex = Readonly<{
   resolveRun: (
     rPr: XmlElement | undefined,
     paragraphStyle: ResolvedParagraphStyle,
-    inHyperlink: boolean
+    inHyperlink: boolean,
+    containerBackgroundHex?: string
   ) => ResolvedRunStyle;
 }>;
 
@@ -786,7 +796,8 @@ export const createWordStyleIndex = (
   const resolveRun = (
     rPr: XmlElement | undefined,
     paragraphStyle: ResolvedParagraphStyle,
-    inHyperlink: boolean
+    inHyperlink: boolean,
+    containerBackgroundHex?: string
   ): ResolvedRunStyle => {
     const rStyleId = wordAttr(wordChild(rPr, 'rStyle'), 'val');
     const charChain = collectChain(rStyleId);
@@ -889,11 +900,15 @@ export const createWordStyleIndex = (
       dropped.push('background-color');
     }
 
-    // Text color with white-on-white contrast guard (< 1.5:1 without own bg).
+    // Text color with low-contrast guard (< 1.5:1 against white or preserved cell background).
     const col = resolved.color;
 
     if (col && col.kind === 'value') {
-      if (hasOwnBackground || isReadableOnWhite(col.hex)) {
+      const readable = containerBackgroundHex
+        ? isReadableOnBackground(col.hex, containerBackgroundHex)
+        : isReadableOnWhite(col.hex);
+
+      if (hasOwnBackground || readable) {
         marks.color = `#${col.hex}`;
       } else {
         dropped.push('text-color');

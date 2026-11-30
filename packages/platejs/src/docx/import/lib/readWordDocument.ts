@@ -1,4 +1,5 @@
 import type {
+  DocxBorder,
   DocxImportBlock,
   DocxImportBlockProps,
   DocxImportInline,
@@ -6,6 +7,7 @@ import type {
   DocxImportTableCell,
   DocxImportTableRow,
   DocxRunMarks,
+  DocxTableCell,
 } from '../../../lib/plugin';
 import {
   docxLossyContent,
@@ -113,6 +115,8 @@ export type WordInlineNode =
     }>;
 
 export type WordTableCell = Readonly<{
+  backgroundColor?: string;
+  borders?: DocxTableCell['borders'];
   children: readonly WordBlockNode[];
   colSpan?: number;
   header?: boolean;
@@ -122,6 +126,7 @@ export type WordTableCell = Readonly<{
 export type WordTableRow = Readonly<{
   cells: readonly WordTableCell[];
   header?: boolean;
+  minHeightPx?: number;
 }>;
 
 /** Block node in the internal Word story tree, carrying revision & binding metadata. */
@@ -155,7 +160,9 @@ export type WordBlockNode =
     }>
   | Readonly<{
       bindingIds?: readonly string[];
+      columnWidthsPx?: readonly number[];
       kind: 'table';
+      marginLeftPx?: number;
       revisions: readonly ActiveWordRevision[];
       rows: readonly WordTableRow[];
     }>
@@ -163,6 +170,12 @@ export type WordBlockNode =
       bindingIds?: readonly string[];
       kind: 'blockEquation';
       latex: string;
+      revisions: readonly ActiveWordRevision[];
+    }>
+  | Readonly<{
+      bindingIds?: readonly string[];
+      children: readonly WordBlockNode[];
+      kind: 'toc';
       revisions: readonly ActiveWordRevision[];
     }>;
 
@@ -178,6 +191,10 @@ export type ReadWordStoryOptions = Readonly<{
   numbering: ReadonlyMap<XmlElement, DocxListItem>;
   /** Package part name for diagnostics (e.g. `word/document.xml`). */
   part: string;
+  /** Whether a table plugin will keep cell backgrounds (enables contrast against cell fill). */
+  preserveTableStyles?: boolean;
+  /** Whether a TOC plugin will collapse recognized TOC blocks (suppresses cached-entry property-dropped warnings). */
+  preserveToc?: boolean;
   /** Whether to inspect `w:document/w:background` on this story's document root. */
   rootDocument?: XmlElement;
   styles: WordStyleIndex;
@@ -185,6 +202,7 @@ export type ReadWordStoryOptions = Readonly<{
 
 export type ReadWordStoryResult = Readonly<{
   blocks: readonly WordBlockNode[];
+  consumedInventoryStarts: ReadonlySet<number>;
   diagnostics: readonly DocxDiagnostic[];
   droppedProperties: ReadonlyMap<WordDroppedFeature, number>;
   referencedComments: ReadonlySet<string>;
@@ -201,6 +219,220 @@ const REVISION_LIMIT_ERROR = (limits: DocxImportLimits, actual: number) =>
     message: 'DOCX exceeds maxRevisions.',
     severity: 'error' as const,
   });
+
+const twipsToPx = (twips: number): number =>
+  Math.round((twips / 15) * 100) / 100;
+
+const parsePositiveTwipsPx = (raw: string | undefined): number | undefined => {
+  if (!raw) return undefined;
+  const twips = Number(raw);
+
+  if (!Number.isFinite(twips) || twips <= 0) return undefined;
+  const px = twipsToPx(twips);
+
+  return px > 0 ? px : undefined;
+};
+
+type ParsedBorderEdge = Readonly<{
+  border: DocxBorder;
+  isNativeSingle: boolean;
+}>;
+
+type ParsedTableBorders = Readonly<{
+  bottom?: ParsedBorderEdge;
+  insideH?: ParsedBorderEdge;
+  insideV?: ParsedBorderEdge;
+  left?: ParsedBorderEdge;
+  right?: ParsedBorderEdge;
+  top?: ParsedBorderEdge;
+}>;
+
+type ParsedCellBorders = Readonly<{
+  bottom?: ParsedBorderEdge;
+  left?: ParsedBorderEdge;
+  right?: ParsedBorderEdge;
+  top?: ParsedBorderEdge;
+}>;
+
+const sameParsedBorder = (
+  left: ParsedBorderEdge | undefined,
+  right: ParsedBorderEdge | undefined
+): boolean =>
+  left?.isNativeSingle === right?.isNativeSingle &&
+  left?.border.style === right?.border.style &&
+  left?.border.sizePt === right?.border.sizePt &&
+  left?.border.color === right?.border.color;
+
+const isThinSingleBorder = (edge: ParsedBorderEdge | undefined): boolean =>
+  edge !== undefined &&
+  edge.isNativeSingle &&
+  edge.border.style === 'single' &&
+  edge.border.sizePt !== undefined &&
+  edge.border.sizePt > 0 &&
+  edge.border.sizePt <= 0.75;
+
+const isUniformDefaultTableBorders = (
+  borders: ParsedTableBorders | undefined
+): boolean => {
+  if (!borders) return false;
+  const { bottom, insideH, insideV, left, right, top } = borders;
+
+  return (
+    isThinSingleBorder(top) &&
+    sameParsedBorder(top, bottom) &&
+    sameParsedBorder(top, left) &&
+    sameParsedBorder(top, right) &&
+    sameParsedBorder(top, insideH) &&
+    sameParsedBorder(top, insideV)
+  );
+};
+
+const isUniformDefaultCellBorders = (
+  cells: ReadonlyArray<{ borders?: ParsedCellBorders }>
+): boolean => {
+  if (cells.length === 0) return false;
+  const first = cells[0].borders;
+
+  if (!first || !isThinSingleBorder(first.top)) return false;
+
+  return cells.every(
+    ({ borders }) =>
+      borders !== undefined &&
+      sameParsedBorder(first.top, borders.top) &&
+      sameParsedBorder(first.top, borders.bottom) &&
+      sameParsedBorder(first.top, borders.left) &&
+      sameParsedBorder(first.top, borders.right)
+  );
+};
+
+const toDocxCellBorders = (
+  borders: ParsedCellBorders | undefined
+): DocxTableCell['borders'] | undefined => {
+  if (!borders) return undefined;
+
+  return {
+    ...(borders.bottom ? { bottom: borders.bottom.border } : {}),
+    ...(borders.left ? { left: borders.left.border } : {}),
+    ...(borders.right ? { right: borders.right.border } : {}),
+    ...(borders.top ? { top: borders.top.border } : {}),
+  };
+};
+
+const isRepresentableTocInstruction = (raw: string): boolean => {
+  const trimmed = raw.trim();
+
+  if (!/^TOC(?:\s|$)/i.test(trimmed)) return false;
+  // Reject non-heading TOC switches (\c caption sequence, \a caption without label, \f TC entry).
+  if (/(?:^|\s)\\[caf](?:\s|"|$)/i.test(trimmed)) return false;
+
+  return true;
+};
+
+const isTocNestedFieldInstruction = (raw: string): boolean =>
+  /^(?:PAGEREF|HYPERLINK)(?:\s|$)/i.test(raw.trim());
+
+const isPlateTocSdt = (sdt: XmlElement): boolean => {
+  const sdtPr = wordChild(sdt, 'sdtPr');
+
+  return wordAttr(wordChild(sdtPr, 'tag'), 'val') === 'editor:toc';
+};
+
+const isWordTocGallerySdt = (sdt: XmlElement): boolean => {
+  const sdtPr = wordChild(sdt, 'sdtPr');
+  const docPartObj = wordChild(sdtPr, 'docPartObj');
+  const gallery = wordAttr(wordChild(docPartObj, 'docPartGallery'), 'val');
+
+  return gallery?.trim().toLowerCase() === 'table of contents';
+};
+
+const UNCAPTURABLE_TOC_LOCALS = new Set([
+  'commentRangeEnd',
+  'commentRangeStart',
+  'commentReference',
+  'del',
+  'drawing',
+  'endnoteReference',
+  'footnoteReference',
+  'ins',
+  'moveFrom',
+  'moveTo',
+  'object',
+  'pPrChange',
+  'pict',
+  'rPrChange',
+  'sdt',
+  'sectPrChange',
+  'tbl',
+  'tblGridChange',
+  'tblPrChange',
+  'tcPrChange',
+  'trPrChange',
+]);
+
+const hasUncapturableTocMarkup = (
+  element: XmlElement,
+  includeSelf = true
+): boolean => {
+  if (
+    includeSelf &&
+    isWordElement(element) &&
+    UNCAPTURABLE_TOC_LOCALS.has(element.local)
+  ) {
+    return true;
+  }
+  for (const child of xmlChildElements(element)) {
+    if (hasUncapturableTocMarkup(child, true)) return true;
+  }
+
+  return false;
+};
+
+const EMPTY_TOC_PLACEHOLDER_TEXT =
+  'Create a heading to display the table of contents.';
+
+const isCleanPlateTocContent = (sdtContent: XmlElement): boolean => {
+  const paragraphs: XmlElement[] = [];
+
+  for (const child of xmlChildElements(sdtContent)) {
+    if (
+      isWordElement(child, 'bookmarkStart') ||
+      isWordElement(child, 'bookmarkEnd')
+    ) {
+      continue;
+    }
+    if (!isWordElement(child, 'p')) return false;
+    if (hasUncapturableTocMarkup(child, true)) return false;
+    if (
+      xmlElements(child).some(
+        (el) =>
+          isWordElement(el, 'fldSimple') ||
+          isWordElement(el, 'instrText') ||
+          isWordElement(el, 'fldChar')
+      )
+    ) {
+      return false;
+    }
+    paragraphs.push(child);
+  }
+
+  if (
+    paragraphs.length === 1 &&
+    xmlTextContent(paragraphs[0]).trim() === EMPTY_TOC_PLACEHOLDER_TEXT
+  ) {
+    return true;
+  }
+
+  return paragraphs.every((paragraph) =>
+    xmlChildElements(paragraph).every(
+      (pChild) =>
+        isWordElement(pChild, 'pPr') ||
+        isWordElement(pChild, 'bookmarkStart') ||
+        isWordElement(pChild, 'bookmarkEnd') ||
+        (isWordElement(pChild, 'hyperlink') &&
+          Boolean(wordAttr(pChild, 'anchor')))
+    )
+  );
+};
 
 const parseRevisionDate = (raw: string | undefined): number | null => {
   if (!raw) return null;
@@ -488,9 +720,14 @@ export const readWordStory = (
     limits,
     numbering,
     part,
+    preserveTableStyles = false,
+    preserveToc = false,
     rootDocument,
     styles,
   } = options;
+
+  let currentCellBackgroundHex: string | undefined;
+  let suppressTocCachedPropertyDrops = 0;
 
   const diagnostics: DocxDiagnostic[] = [];
   const droppedProperties = new Map<WordDroppedFeature, number>();
@@ -508,6 +745,7 @@ export const readWordStory = (
   let revisionLimitHit = false;
 
   const dropProperty = (feature: WordDroppedFeature, count = 1) => {
+    if (suppressTocCachedPropertyDrops > 0) return;
     droppedProperties.set(
       feature,
       (droppedProperties.get(feature) ?? 0) + count
@@ -659,7 +897,8 @@ export const readWordStory = (
     const resolved = styles.resolveRun(
       rPr,
       paragraphStyle,
-      inHyperlink || inActiveHyperlinkField(fieldState)
+      inHyperlink || inActiveHyperlinkField(fieldState),
+      currentCellBackgroundHex
     );
 
     if (resolved.nameValPrefixWarning) sawNameValPrefix = true;
@@ -1355,33 +1594,172 @@ export const readWordStory = (
     }
   };
 
+  const readWordBorderEdge = (
+    element: XmlElement | undefined
+  ): ParsedBorderEdge | undefined => {
+    if (!element) return undefined;
+    const rawVal = wordAttr(element, 'val')?.trim().toLowerCase();
+
+    if (!rawVal) return undefined;
+    if (rawVal === 'none' || rawVal === 'nil') {
+      return {
+        border: { sizePt: 0, style: 'none' },
+        isNativeSingle: false,
+      };
+    }
+    let style: DocxBorder['style'];
+    const isNativeSingle = rawVal === 'single';
+
+    switch (rawVal) {
+      case 'dashed':
+      case 'dotted':
+      case 'double':
+      case 'single': {
+        style = rawVal;
+        break;
+      }
+      default: {
+        dropProperty('border-style');
+        style = 'single';
+      }
+    }
+
+    const szRaw = Number(wordAttr(element, 'sz'));
+    const sizePt = Number.isFinite(szRaw) && szRaw > 0 ? szRaw / 8 : undefined;
+    const colorRead = readWordColor(element, 'color');
+    const color = colorRead.kind === 'value' ? `#${colorRead.hex}` : undefined;
+
+    return {
+      border: {
+        ...(color ? { color } : {}),
+        ...(sizePt === undefined ? {} : { sizePt }),
+        style,
+      },
+      isNativeSingle,
+    };
+  };
+
+  const readTableBorders = (
+    bordersEl: XmlElement | undefined,
+    isRtl: boolean
+  ): ParsedTableBorders | undefined => {
+    if (!bordersEl) return undefined;
+    const top = readWordBorderEdge(wordChild(bordersEl, 'top'));
+    const bottom = readWordBorderEdge(wordChild(bordersEl, 'bottom'));
+    const left = readWordBorderEdge(
+      wordChild(bordersEl, 'left') ??
+        wordChild(bordersEl, isRtl ? 'end' : 'start')
+    );
+    const right = readWordBorderEdge(
+      wordChild(bordersEl, 'right') ??
+        wordChild(bordersEl, isRtl ? 'start' : 'end')
+    );
+    const insideH = readWordBorderEdge(wordChild(bordersEl, 'insideH'));
+    const insideV = readWordBorderEdge(wordChild(bordersEl, 'insideV'));
+
+    if (!(top || bottom || left || right || insideH || insideV)) {
+      return undefined;
+    }
+
+    return {
+      ...(bottom ? { bottom } : {}),
+      ...(insideH ? { insideH } : {}),
+      ...(insideV ? { insideV } : {}),
+      ...(left ? { left } : {}),
+      ...(right ? { right } : {}),
+      ...(top ? { top } : {}),
+    };
+  };
+
+  const readCellBorders = (
+    bordersEl: XmlElement | undefined,
+    isRtl: boolean
+  ): ParsedCellBorders | undefined => {
+    if (!bordersEl) return undefined;
+    const top = readWordBorderEdge(wordChild(bordersEl, 'top'));
+    const bottom = readWordBorderEdge(wordChild(bordersEl, 'bottom'));
+    const left = readWordBorderEdge(
+      wordChild(bordersEl, 'left') ??
+        wordChild(bordersEl, isRtl ? 'end' : 'start')
+    );
+    const right = readWordBorderEdge(
+      wordChild(bordersEl, 'right') ??
+        wordChild(bordersEl, isRtl ? 'start' : 'end')
+    );
+
+    if (!(top || bottom || left || right)) return undefined;
+
+    return {
+      ...(bottom ? { bottom } : {}),
+      ...(left ? { left } : {}),
+      ...(right ? { right } : {}),
+      ...(top ? { top } : {}),
+    };
+  };
+
   const readTable = (tbl: XmlElement): WordBlockNode => {
     const tableBindings = new Set<string>(activeBookmarks.values());
 
     blockBindingsStack.push(tableBindings);
     try {
       const tblPr = wordChild(tbl, 'tblPr');
-
-      if (readWordShading(wordChild(tblPr, 'shd')).kind !== 'unset') {
-        dropProperty('background-color');
-      }
+      const isRtlTable = wordChild(tblPr, 'bidiVisual') !== undefined;
+      const tblShd = readWordShading(wordChild(tblPr, 'shd'));
       const tblStyleId = wordAttr(wordChild(tblPr, 'tblStyle'), 'val');
 
       if (styles.hasTableStyleShading(tblStyleId)) {
         dropProperty('background-color');
       }
 
+      const tblInd = wordChild(tblPr, 'tblInd');
+      const tblIndType = wordAttr(tblInd, 'type')?.toLowerCase();
+      const marginLeftPx =
+        tblInd && (!tblIndType || tblIndType === 'dxa')
+          ? parsePositiveTwipsPx(wordAttr(tblInd, 'w'))
+          : undefined;
+
+      const parsedTblBorders = readTableBorders(
+        wordChild(tblPr, 'tblBorders'),
+        isRtlTable
+      );
+      const inheritedTblBorders =
+        parsedTblBorders && !isUniformDefaultTableBorders(parsedTblBorders)
+          ? parsedTblBorders
+          : undefined;
+
+      const tblGrid = wordChild(tbl, 'tblGrid');
+      const gridCols = tblGrid
+        ? xmlChildElements(tblGrid).filter((el) => isWordElement(el, 'gridCol'))
+        : [];
+      const rawGridWidths = gridCols.map((col) =>
+        parsePositiveTwipsPx(wordAttr(col, 'w'))
+      );
+      const validGridWidths =
+        rawGridWidths.length > 0 &&
+        rawGridWidths.every((w): w is number => w !== undefined)
+          ? rawGridWidths
+          : undefined;
+
       type MutableCell = {
+        backgroundColor?: string;
         children: readonly WordBlockNode[];
+        colIndex: number;
         colSpan: number;
+        explicitBorders?: ParsedCellBorders;
         header: boolean;
+        rowIndex: number;
         rowSpan: number;
       };
 
-      const rowData: Array<{ cells: MutableCell[]; header: boolean }> = [];
+      const rowData: Array<{
+        cells: MutableCell[];
+        header: boolean;
+        minHeightPx?: number;
+      }> = [];
       // Track active vertical merge anchor cells by grid column index.
       const activeVMerge = new Map<number, MutableCell>();
-
+      let hasGridOffset = false;
+      let maxGridCols = 0;
       let sawTableStructuralRevision = false;
 
       const recordTableStructuralRevision = () => {
@@ -1454,23 +1832,70 @@ export const readWordStory = (
         }
       };
 
+      let reportedTblShdUnsupported = false;
+
       walkTableChildren(tbl, 'tr', (child) => {
         const tblPrEx = wordChild(child, 'tblPrEx');
-
-        if (readWordShading(wordChild(tblPrEx, 'shd')).kind !== 'unset') {
-          dropProperty('background-color');
-        }
+        const rowShd = readWordShading(wordChild(tblPrEx, 'shd'));
         const trPr = wordChild(child, 'trPr');
         const rowHeader = wordChild(trPr, 'tblHeader') !== undefined;
+        const gridBefore = Number(
+          wordAttr(wordChild(trPr, 'gridBefore'), 'val')
+        );
+        const gridAfter = Number(wordAttr(wordChild(trPr, 'gridAfter'), 'val'));
+
+        if (
+          (Number.isFinite(gridBefore) && gridBefore > 0) ||
+          (Number.isFinite(gridAfter) && gridAfter > 0)
+        ) {
+          hasGridOffset = true;
+        }
+
+        const trHeightEl = wordChild(trPr, 'trHeight');
+        const hRule = wordAttr(trHeightEl, 'hRule')?.toLowerCase();
+        let minHeightPx: number | undefined;
+
+        if (trHeightEl && hRule !== 'auto') {
+          minHeightPx = parsePositiveTwipsPx(wordAttr(trHeightEl, 'val'));
+          if (minHeightPx !== undefined && hRule === 'exact') {
+            dropProperty('row-height');
+          }
+        }
+
+        const rowIndex = rowData.length;
         const cells: MutableCell[] = [];
         let colIndex = 0;
 
         walkTableChildren(child, 'tc', (cellEl) => {
           const tcPr = wordChild(cellEl, 'tcPr');
+          const cellShd = readWordShading(wordChild(tcPr, 'shd'));
+          const effectiveShd =
+            cellShd.kind !== 'unset'
+              ? cellShd
+              : rowShd.kind !== 'unset'
+                ? rowShd
+                : tblShd;
 
-          if (readWordShading(wordChild(tcPr, 'shd')).kind !== 'unset') {
-            dropProperty('background-color');
+          let backgroundColor: string | undefined;
+
+          if (effectiveShd.kind === 'value') {
+            backgroundColor = `#${effectiveShd.hex}`;
+          } else if (effectiveShd.kind === 'unsupported') {
+            if (
+              cellShd.kind === 'unsupported' ||
+              rowShd.kind === 'unsupported'
+            ) {
+              dropProperty('background-color');
+            } else if (!reportedTblShdUnsupported) {
+              reportedTblShdUnsupported = true;
+              dropProperty('background-color');
+            }
           }
+
+          const explicitBorders = readCellBorders(
+            wordChild(tcPr, 'tcBorders'),
+            isRtlTable
+          );
           const spanRaw = Number(wordAttr(wordChild(tcPr, 'gridSpan'), 'val'));
           const colSpan =
             Number.isInteger(spanRaw) && spanRaw > 1 ? spanRaw : 1;
@@ -1484,20 +1909,38 @@ export const readWordStory = (
 
               if (anchor) {
                 anchor.rowSpan += 1;
+                if (explicitBorders?.bottom) {
+                  anchor.explicitBorders = {
+                    ...anchor.explicitBorders,
+                    bottom: explicitBorders.bottom,
+                  };
+                }
                 colIndex += colSpan;
                 return;
               }
             }
           }
 
+          const previousCellBackgroundHex = currentCellBackgroundHex;
+
+          currentCellBackgroundHex =
+            preserveTableStyles && effectiveShd.kind === 'value'
+              ? effectiveShd.hex
+              : undefined;
           const cellBlocks = readBlockContainer(cellEl);
+
+          currentCellBackgroundHex = previousCellBackgroundHex;
           const cell: MutableCell = {
+            ...(backgroundColor ? { backgroundColor } : {}),
             children:
               cellBlocks.length > 0
                 ? cellBlocks
                 : [{ children: [], kind: 'paragraph', revisions: [] }],
+            colIndex,
             colSpan,
+            ...(explicitBorders ? { explicitBorders } : {}),
             header: rowHeader,
+            rowIndex,
             rowSpan: 1,
           };
 
@@ -1514,24 +1957,102 @@ export const readWordStory = (
           colIndex += colSpan;
         });
 
-        rowData.push({ cells, header: rowHeader });
+        if (colIndex > maxGridCols) maxGridCols = colIndex;
+        rowData.push({
+          cells,
+          header: rowHeader,
+          ...(minHeightPx === undefined ? {} : { minHeightPx }),
+        });
       });
 
-      const rows: WordTableRow[] = rowData.map((row) => ({
-        cells: row.cells.map((cell): WordTableCell => ({
-          children: cell.children,
-          ...(cell.colSpan > 1 ? { colSpan: cell.colSpan } : {}),
-          ...(cell.header ? { header: true } : {}),
-          ...(cell.rowSpan > 1 ? { rowSpan: cell.rowSpan } : {}),
-        })),
+      const rowCount = rowData.length;
+      const resolvedRows = rowData.map((row) => ({
+        cells: row.cells.map((cell) => {
+          let borders: ParsedCellBorders | undefined = cell.explicitBorders;
+
+          if (inheritedTblBorders) {
+            const top =
+              cell.explicitBorders?.top ??
+              (cell.rowIndex === 0
+                ? inheritedTblBorders.top
+                : inheritedTblBorders.insideH);
+            const bottom =
+              cell.explicitBorders?.bottom ??
+              (cell.rowIndex + cell.rowSpan >= rowCount
+                ? inheritedTblBorders.bottom
+                : inheritedTblBorders.insideH);
+            const left =
+              cell.explicitBorders?.left ??
+              (cell.colIndex === 0
+                ? inheritedTblBorders.left
+                : inheritedTblBorders.insideV);
+            const right =
+              cell.explicitBorders?.right ??
+              (cell.colIndex + cell.colSpan >= maxGridCols
+                ? inheritedTblBorders.right
+                : inheritedTblBorders.insideV);
+
+            if (top || bottom || left || right) {
+              borders = {
+                ...(bottom ? { bottom } : {}),
+                ...(left ? { left } : {}),
+                ...(right ? { right } : {}),
+                ...(top ? { top } : {}),
+              };
+            }
+          }
+
+          return {
+            ...(cell.backgroundColor
+              ? { backgroundColor: cell.backgroundColor }
+              : {}),
+            ...(borders ? { borders } : {}),
+            children: cell.children,
+            ...(cell.colSpan > 1 ? { colSpan: cell.colSpan } : {}),
+            ...(cell.header ? { header: true } : {}),
+            ...(cell.rowSpan > 1 ? { rowSpan: cell.rowSpan } : {}),
+          };
+        }),
         ...(row.header ? { header: true } : {}),
+        ...(row.minHeightPx === undefined
+          ? {}
+          : { minHeightPx: row.minHeightPx }),
       }));
 
+      // Suppress identical uniform thin default borders stamped on every cell (Google Docs / LibreOffice).
+      const allResolvedCells = resolvedRows.flatMap((row) => row.cells);
+      const suppressUniformCellBorders =
+        !parsedTblBorders && isUniformDefaultCellBorders(allResolvedCells);
+
+      const rows: WordTableRow[] = resolvedRows.map((row) => ({
+        cells: row.cells.map((cell): WordTableCell => {
+          const { borders, ...rest } = cell;
+
+          if (suppressUniformCellBorders) return rest;
+
+          const docxBorders = toDocxCellBorders(borders);
+
+          return docxBorders ? { ...rest, borders: docxBorders } : rest;
+        }),
+        ...(row.header ? { header: true } : {}),
+        ...(row.minHeightPx === undefined
+          ? {}
+          : { minHeightPx: row.minHeightPx }),
+      }));
+
+      const columnWidthsPx =
+        !hasGridOffset &&
+        validGridWidths &&
+        validGridWidths.length === maxGridCols
+          ? validGridWidths
+          : undefined;
       const bindings = tableBindings.size > 0 ? [...tableBindings] : undefined;
 
       return {
         ...(bindings ? { bindingIds: bindings } : {}),
+        ...(columnWidthsPx ? { columnWidthsPx } : {}),
         kind: 'table',
+        ...(marginLeftPx === undefined ? {} : { marginLeftPx }),
         revisions: currentRevisions(),
         rows,
       };
@@ -1540,10 +2061,304 @@ export const readWordStory = (
     }
   };
 
-  const readBlockContainer = (parent: XmlElement): WordBlockNode[] => {
-    const rawBlocks: WordBlockNode[] = [];
+  const consumedInventoryStarts = new Set<number>();
 
-    for (const child of xmlChildElements(parent)) {
+  const recordConsumedElement = (element: XmlElement) => {
+    if (element.startCodeUnit !== undefined) {
+      consumedInventoryStarts.add(element.startCodeUnit);
+    }
+  };
+
+  /**
+   * Collects `startCodeUnit`s for a `w:fldSimple` TOC and any TOC-internal
+   * nested `PAGEREF`/`HYPERLINK` fields. Returns `null` if any nested field
+   * has an unsupported instruction or uncapturable markup.
+   */
+  const collectVerifiedSimpleTocStarts = (
+    tocEl: XmlElement
+  ): readonly number[] | null => {
+    if (hasUncapturableTocMarkup(tocEl, true)) return null;
+
+    const starts: number[] = [];
+
+    if (tocEl.startCodeUnit !== undefined) starts.push(tocEl.startCodeUnit);
+
+    const nestedFieldStack: Array<{ inResult: boolean; instr: string }> = [];
+    const walk = (node: XmlElement): boolean => {
+      for (const child of xmlChildElements(node)) {
+        if (isWordElement(child, 'fldSimple')) {
+          const instr = wordAttr(child, 'instr') ?? '';
+
+          if (!isTocNestedFieldInstruction(instr)) return false;
+          if (child.startCodeUnit !== undefined) {
+            starts.push(child.startCodeUnit);
+          }
+          if (!walk(child)) return false;
+          continue;
+        }
+        if (isWordElement(child, 'fldChar')) {
+          const fldType = wordAttr(child, 'fldCharType');
+
+          if (fldType === 'begin') {
+            nestedFieldStack.push({ inResult: false, instr: '' });
+          } else if (fldType === 'separate') {
+            const top = nestedFieldStack.at(-1);
+
+            if (!top || !isTocNestedFieldInstruction(top.instr)) return false;
+            top.inResult = true;
+          } else if (fldType === 'end') {
+            const top = nestedFieldStack.pop();
+
+            if (!top || !isTocNestedFieldInstruction(top.instr)) return false;
+          }
+          continue;
+        }
+        if (isWordElement(child, 'instrText')) {
+          const top = nestedFieldStack.at(-1);
+
+          if (!top || top.inResult) return false;
+          top.instr += xmlTextContent(child);
+          if (child.startCodeUnit !== undefined) {
+            starts.push(child.startCodeUnit);
+          }
+          continue;
+        }
+        if (!walk(child)) return false;
+      }
+
+      return true;
+    };
+
+    if (!walk(tocEl) || nestedFieldStack.length > 0) return null;
+
+    return starts;
+  };
+
+  const sliceParagraphElement = (
+    paragraph: XmlElement,
+    contentChildren: readonly XmlElement[]
+  ): XmlElement => {
+    const pPr = wordChild(paragraph, 'pPr');
+
+    return {
+      ...paragraph,
+      children: pPr ? [pPr, ...contentChildren] : [...contentChildren],
+    };
+  };
+
+  const isNonEmptyBlock = (
+    block: WordBlockNode | null
+  ): block is WordBlockNode => {
+    if (!block) return false;
+    if (block.kind === 'paragraph' || block.kind === 'heading') {
+      return block.children.length > 0;
+    }
+
+    return true;
+  };
+
+  type ComplexTocScanResult =
+    | Readonly<{ kind: 'eof-unclosed' }>
+    | Readonly<{ kind: 'none' }>
+    | Readonly<{
+        afterRuns: readonly XmlElement[];
+        beforeRuns: readonly XmlElement[];
+        consumedStarts: readonly number[];
+        endIdx: number;
+        kind: 'toc';
+        skippedBookmarks: readonly XmlElement[];
+        tocParagraphs: readonly XmlElement[];
+      }>;
+
+  const scanParagraphComplexToc = (
+    siblings: readonly XmlElement[],
+    startIdx: number
+  ): ComplexTocScanResult => {
+    const startP = siblings[startIdx];
+
+    if (
+      !isWordElement(startP, 'p') ||
+      wordChild(wordChild(startP, 'pPr'), 'pPrChange')
+    ) {
+      return { kind: 'none' };
+    }
+
+    const startChildren = xmlChildElements(startP).filter(
+      (el) => !isWordElement(el, 'pPr')
+    );
+
+    const hasRunBegin = (el: XmlElement): boolean =>
+      isWordElement(el, 'r') &&
+      xmlChildElements(el).some(
+        (c) =>
+          isWordElement(c, 'fldChar') && wordAttr(c, 'fldCharType') === 'begin'
+      );
+
+    let beginChildIdx = -1;
+
+    for (let i = 0; i < startChildren.length; i += 1) {
+      if (hasRunBegin(startChildren[i])) {
+        beginChildIdx = i;
+        break;
+      }
+    }
+    if (beginChildIdx === -1) return { kind: 'none' };
+
+    const fieldStack: Array<{ inResult: boolean; instr: string }> = [];
+    const consumedStarts: number[] = [];
+    const beforeRuns = startChildren.slice(0, beginChildIdx);
+    const tocParagraphs: XmlElement[] = [];
+    const skippedBookmarks: XmlElement[] = [];
+    let sawAnyEnd = false;
+
+    for (let pIdx = startIdx; pIdx < siblings.length; pIdx += 1) {
+      const sibling = siblings[pIdx];
+
+      if (
+        isWordElement(sibling, 'bookmarkStart') ||
+        isWordElement(sibling, 'bookmarkEnd')
+      ) {
+        skippedBookmarks.push(sibling);
+        continue;
+      }
+      if (!isWordElement(sibling, 'p')) {
+        return { kind: 'none' };
+      }
+      if (wordChild(wordChild(sibling, 'pPr'), 'pPrChange')) {
+        return { kind: 'none' };
+      }
+
+      const pChildren = xmlChildElements(sibling).filter(
+        (el) => !isWordElement(el, 'pPr')
+      );
+      const startRun = pIdx === startIdx ? beginChildIdx : 0;
+      const resultRuns: XmlElement[] = [];
+
+      const visitNestedElement = (node: XmlElement): boolean => {
+        if (isWordElement(node, 'fldSimple')) {
+          const instr = wordAttr(node, 'instr') ?? '';
+
+          if (!isTocNestedFieldInstruction(instr)) return false;
+          if (node.startCodeUnit !== undefined) {
+            consumedStarts.push(node.startCodeUnit);
+          }
+          for (const c of xmlChildElements(node)) {
+            if (!visitNestedElement(c)) return false;
+          }
+
+          return true;
+        }
+        if (isWordElement(node, 'fldChar')) {
+          const fldType = wordAttr(node, 'fldCharType');
+
+          if (fldType === 'begin') {
+            fieldStack.push({ inResult: false, instr: '' });
+          } else if (fldType === 'separate') {
+            const top = fieldStack.at(-1);
+
+            if (!top) return false;
+            if (fieldStack.length === 1) {
+              if (!isRepresentableTocInstruction(top.instr)) return false;
+            } else if (!isTocNestedFieldInstruction(top.instr)) {
+              return false;
+            }
+            top.inResult = true;
+          } else if (fldType === 'end') {
+            sawAnyEnd = true;
+            const top = fieldStack.pop();
+
+            if (!top) return false;
+            if (fieldStack.length === 0) {
+              return isRepresentableTocInstruction(top.instr);
+            }
+            if (!isTocNestedFieldInstruction(top.instr)) return false;
+          }
+
+          return true;
+        }
+        if (isWordElement(node, 'instrText')) {
+          const top = fieldStack.at(-1);
+
+          if (!top || top.inResult) return false;
+          top.instr += xmlTextContent(node);
+          if (node.startCodeUnit !== undefined) {
+            consumedStarts.push(node.startCodeUnit);
+          }
+          if (fieldStack.length === 1) {
+            const trimmed = top.instr.trimStart();
+
+            if (
+              trimmed.length > 0 &&
+              !'TOC'.startsWith(trimmed.toUpperCase()) &&
+              !/^TOC(?:\s|$)/i.test(trimmed)
+            ) {
+              return false;
+            }
+          }
+
+          return true;
+        }
+        for (const c of xmlChildElements(node)) {
+          if (!visitNestedElement(c)) return false;
+        }
+
+        return true;
+      };
+
+      for (let rIdx = startRun; rIdx < pChildren.length; rIdx += 1) {
+        const el = pChildren[rIdx];
+
+        if (hasUncapturableTocMarkup(el, true)) return { kind: 'none' };
+
+        const wasInOuterResult =
+          fieldStack.length > 0 && fieldStack[0].inResult;
+        const ok = visitNestedElement(el);
+
+        if (!ok) return { kind: 'none' };
+
+        if (fieldStack.length === 0) {
+          if (resultRuns.length > 0) {
+            tocParagraphs.push(sliceParagraphElement(sibling, resultRuns));
+          }
+          const afterRuns = pChildren.slice(rIdx + 1);
+
+          return {
+            afterRuns,
+            beforeRuns,
+            consumedStarts,
+            endIdx: pIdx,
+            kind: 'toc',
+            skippedBookmarks,
+            tocParagraphs,
+          };
+        }
+
+        if (wasInOuterResult && fieldStack[0].inResult) {
+          resultRuns.push(el);
+        }
+      }
+
+      if (resultRuns.length > 0) {
+        tocParagraphs.push(sliceParagraphElement(sibling, resultRuns));
+      }
+    }
+
+    return !sawAnyEnd && fieldStack.length > 0
+      ? { kind: 'eof-unclosed' }
+      : { kind: 'none' };
+  };
+
+  const readBlockContainer = (
+    parent: XmlElement,
+    suppressTocFields = false
+  ): WordBlockNode[] => {
+    const rawBlocks: WordBlockNode[] = [];
+    const siblings = xmlChildElements(parent);
+    let unclosedComplexFieldAfter = false;
+
+    for (let childIdx = 0; childIdx < siblings.length; childIdx += 1) {
+      const child = siblings[childIdx];
+
       if (
         isWordElement(child, 'bookmarkStart') ||
         isWordElement(child, 'bookmarkEnd')
@@ -1556,6 +2371,154 @@ export const readWordStory = (
         const pPr = wordChild(child, 'pPr');
         const pPrChange = wordChild(pPr, 'pPrChange');
         const listItem = numbering.get(child);
+
+        if (!suppressTocFields && !pPrChange) {
+          const pChildren = xmlChildElements(child).filter(
+            (el) => !isWordElement(el, 'pPr')
+          );
+          const simpleTocIndices: Array<{
+            index: number;
+            starts: readonly number[];
+          }> = [];
+
+          for (let idx = 0; idx < pChildren.length; idx += 1) {
+            const el = pChildren[idx];
+
+            if (
+              isWordElement(el, 'fldSimple') &&
+              isRepresentableTocInstruction(wordAttr(el, 'instr') ?? '')
+            ) {
+              const starts = collectVerifiedSimpleTocStarts(el);
+
+              if (starts) {
+                simpleTocIndices.push({ index: idx, starts });
+              }
+            }
+          }
+
+          if (simpleTocIndices.length > 0) {
+            let cursor = 0;
+
+            for (const { index: tocIdx, starts } of simpleTocIndices) {
+              const beforeEls = pChildren.slice(cursor, tocIdx);
+
+              if (beforeEls.length > 0) {
+                const beforeBlock = readSingleParagraph(
+                  sliceParagraphElement(child, beforeEls),
+                  pPr,
+                  cursor === 0 ? listItem : undefined
+                );
+
+                if (isNonEmptyBlock(beforeBlock)) rawBlocks.push(beforeBlock);
+              }
+              const tocEl = pChildren[tocIdx];
+              const tocBindings = new Set<string>(activeBookmarks.values());
+
+              blockBindingsStack.push(tocBindings);
+              if (preserveToc) suppressTocCachedPropertyDrops += 1;
+              let fallbackBlock: WordBlockNode | null = null;
+
+              try {
+                fallbackBlock = readSingleParagraph(
+                  sliceParagraphElement(child, xmlChildElements(tocEl)),
+                  pPr,
+                  undefined
+                );
+              } finally {
+                if (preserveToc) suppressTocCachedPropertyDrops -= 1;
+                blockBindingsStack.pop();
+              }
+              for (const s of starts) consumedInventoryStarts.add(s);
+              const bindings =
+                tocBindings.size > 0 ? [...tocBindings] : undefined;
+
+              rawBlocks.push({
+                ...(bindings ? { bindingIds: bindings } : {}),
+                children: isNonEmptyBlock(fallbackBlock) ? [fallbackBlock] : [],
+                kind: 'toc',
+                revisions: currentRevisions(),
+              });
+              cursor = tocIdx + 1;
+            }
+            const afterEls = pChildren.slice(cursor);
+
+            if (afterEls.length > 0) {
+              const afterBlock = readSingleParagraph(
+                sliceParagraphElement(child, afterEls),
+                pPr,
+                undefined
+              );
+
+              if (isNonEmptyBlock(afterBlock)) rawBlocks.push(afterBlock);
+            }
+            continue;
+          }
+
+          if (!unclosedComplexFieldAfter) {
+            const complexToc = scanParagraphComplexToc(siblings, childIdx);
+
+            if (complexToc.kind === 'eof-unclosed') {
+              unclosedComplexFieldAfter = true;
+            } else if (complexToc.kind === 'toc') {
+              if (complexToc.beforeRuns.length > 0) {
+                const beforeBlock = readSingleParagraph(
+                  sliceParagraphElement(child, complexToc.beforeRuns),
+                  pPr,
+                  listItem
+                );
+
+                if (isNonEmptyBlock(beforeBlock)) rawBlocks.push(beforeBlock);
+              }
+              const tocBindings = new Set<string>(activeBookmarks.values());
+
+              blockBindingsStack.push(tocBindings);
+              if (preserveToc) suppressTocCachedPropertyDrops += 1;
+              const fallbackBlocks: WordBlockNode[] = [];
+
+              try {
+                for (const tocP of complexToc.tocParagraphs) {
+                  const entry = readSingleParagraph(
+                    tocP,
+                    wordChild(tocP, 'pPr'),
+                    undefined
+                  );
+
+                  if (isNonEmptyBlock(entry)) fallbackBlocks.push(entry);
+                }
+              } finally {
+                if (preserveToc) suppressTocCachedPropertyDrops -= 1;
+                blockBindingsStack.pop();
+              }
+              for (const bm of complexToc.skippedBookmarks) {
+                handleBookmarkElement(bm);
+              }
+              for (const s of complexToc.consumedStarts) {
+                consumedInventoryStarts.add(s);
+              }
+              const bindings =
+                tocBindings.size > 0 ? [...tocBindings] : undefined;
+
+              rawBlocks.push({
+                ...(bindings ? { bindingIds: bindings } : {}),
+                children: fallbackBlocks,
+                kind: 'toc',
+                revisions: currentRevisions(),
+              });
+              if (complexToc.afterRuns.length > 0) {
+                const endP = siblings[complexToc.endIdx];
+                const afterBlock = readSingleParagraph(
+                  sliceParagraphElement(endP, complexToc.afterRuns),
+                  wordChild(endP, 'pPr'),
+                  undefined
+                );
+
+                if (isNonEmptyBlock(afterBlock)) rawBlocks.push(afterBlock);
+              }
+              childIdx = complexToc.endIdx;
+              continue;
+            }
+          }
+        }
 
         if (pPrChange) {
           const revId = registerRevision(pPrChange, 'pPrChange');
@@ -1592,7 +2555,47 @@ export const readWordStory = (
       if (isWordElement(child, 'sdt')) {
         const sdtContent = wordChild(child, 'sdtContent');
 
-        if (sdtContent) rawBlocks.push(...readBlockContainer(sdtContent));
+        if (
+          !suppressTocFields &&
+          isPlateTocSdt(child) &&
+          sdtContent &&
+          isCleanPlateTocContent(sdtContent)
+        ) {
+          const tocBindings = new Set<string>(activeBookmarks.values());
+
+          blockBindingsStack.push(tocBindings);
+          if (preserveToc) suppressTocCachedPropertyDrops += 1;
+          let fallbackBlocks: WordBlockNode[] = [];
+
+          try {
+            fallbackBlocks = readBlockContainer(sdtContent, true);
+          } finally {
+            if (preserveToc) suppressTocCachedPropertyDrops -= 1;
+            blockBindingsStack.pop();
+          }
+          recordConsumedElement(child);
+          const bindings = tocBindings.size > 0 ? [...tocBindings] : undefined;
+
+          rawBlocks.push({
+            ...(bindings ? { bindingIds: bindings } : {}),
+            children: fallbackBlocks,
+            kind: 'toc',
+            revisions: currentRevisions(),
+          });
+          continue;
+        }
+        if (sdtContent) {
+          const innerBlocks = readBlockContainer(sdtContent, suppressTocFields);
+
+          if (
+            !suppressTocFields &&
+            isWordTocGallerySdt(child) &&
+            innerBlocks.some((b) => b.kind === 'toc')
+          ) {
+            recordConsumedElement(child);
+          }
+          rawBlocks.push(...innerBlocks);
+        }
         continue;
       }
 
@@ -1601,7 +2604,7 @@ export const readWordStory = (
         isWordElement(child, 'customXml') ||
         isWordElement(child, 'smartTag')
       ) {
-        rawBlocks.push(...readBlockContainer(child));
+        rawBlocks.push(...readBlockContainer(child, suppressTocFields));
         continue;
       }
 
@@ -1612,7 +2615,7 @@ export const readWordStory = (
         );
 
         if (revId) activeRevisions.push({ id: revId, mode: 'insert' });
-        rawBlocks.push(...readBlockContainer(child));
+        rawBlocks.push(...readBlockContainer(child, suppressTocFields));
         if (revId) activeRevisions.pop();
         continue;
       }
@@ -1624,7 +2627,7 @@ export const readWordStory = (
         );
 
         if (revId) activeRevisions.push({ id: revId, mode: 'delete' });
-        rawBlocks.push(...readBlockContainer(child));
+        rawBlocks.push(...readBlockContainer(child, suppressTocFields));
         if (revId) activeRevisions.pop();
         continue;
       }
@@ -1738,6 +2741,7 @@ export const readWordStory = (
 
   return Object.freeze({
     blocks,
+    consumedInventoryStarts,
     diagnostics,
     droppedProperties,
     referencedComments,
@@ -1836,15 +2840,38 @@ export const projectWordBlocksToImportIr = (
         case 'table': {
           const rows: DocxImportTableRow[] = block.rows.map((row) => ({
             cells: row.cells.map((cell): DocxImportTableCell => ({
+              ...(cell.backgroundColor
+                ? { backgroundColor: cell.backgroundColor }
+                : {}),
+              ...(cell.borders ? { borders: cell.borders } : {}),
               children: projectBlocks(cell.children),
               ...(cell.colSpan ? { colSpan: cell.colSpan } : {}),
               ...(cell.header ? { header: true } : {}),
               ...(cell.rowSpan ? { rowSpan: cell.rowSpan } : {}),
             })),
             ...(row.header ? { header: true } : {}),
+            ...(row.minHeightPx === undefined
+              ? {}
+              : { minHeightPx: row.minHeightPx }),
           }));
 
-          out.push({ kind: 'table', rows });
+          out.push({
+            ...(block.columnWidthsPx
+              ? { columnWidthsPx: block.columnWidthsPx }
+              : {}),
+            kind: 'table',
+            ...(block.marginLeftPx === undefined
+              ? {}
+              : { marginLeftPx: block.marginLeftPx }),
+            rows,
+          });
+          break;
+        }
+        case 'toc': {
+          out.push({
+            children: projectBlocks(block.children),
+            kind: 'toc',
+          });
           break;
         }
       }

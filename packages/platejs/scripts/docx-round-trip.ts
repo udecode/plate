@@ -56,6 +56,7 @@ import { BaseIndentPlugin } from '../src/features/indent';
 import { BaseLinkPlugin } from '../src/features/link';
 import { BaseListPlugin } from '../src/features/list';
 import { BaseTablePlugin } from '../src/features/table';
+import { BaseTocPlugin } from '../src/features/toc';
 import { BaseParagraphPlugin } from '../src/lib';
 import { BaseEquationPlugin, BaseInlineEquationPlugin } from '../src/math';
 
@@ -79,6 +80,7 @@ const FULL_PLUGINS = [
   BaseListPlugin,
   BaseLinkPlugin,
   BaseTablePlugin,
+  BaseTocPlugin,
   BaseEquationPlugin,
   BaseInlineEquationPlugin,
   BaseFootnotePlugin,
@@ -296,61 +298,126 @@ const listBlockGroupArb: fc.Arbitrary<Descendant[]> = fc
     }))
   );
 
+const CELL_BORDER_STYLES = ['solid', 'dashed', 'dotted', 'double'] as const;
+
+const cellBorderEdgeArb = fc.oneof(
+  fc.constant({ style: 'none', width: 0 }),
+  fc.record({
+    color: fc.constantFrom('#112233', '#cc0000', '#336699'),
+    style: fc.constantFrom(...CELL_BORDER_STYLES),
+  }),
+  fc.record({
+    color: fc.constantFrom('#112233', '#cc0000', '#336699'),
+    style: fc.constantFrom(...CELL_BORDER_STYLES),
+    width: fc.constantFrom(1, 2, 3),
+  })
+);
+
+const cellBordersArb = fc
+  .record(
+    {
+      bottom: fc.option(cellBorderEdgeArb, { nil: undefined }),
+      left: fc.option(cellBorderEdgeArb, { nil: undefined }),
+      right: fc.option(cellBorderEdgeArb, { nil: undefined }),
+      top: fc.option(cellBorderEdgeArb, { nil: undefined }),
+    },
+    { requiredKeys: [] }
+  )
+  .map((borders) => {
+    const entries = Object.entries(borders).filter(
+      ([, value]) => value !== undefined
+    );
+
+    return entries.length > 0 ? Object.fromEntries(entries) : undefined;
+  });
+
 const tableBlockArb = fc
   .tuple(
     fc.integer({ max: 3, min: 1 }),
     fc.integer({ max: 3, min: 1 }),
-    fc.boolean()
+    fc.boolean(),
+    fc.boolean(),
+    fc.option(fc.constantFrom(16, 36), { nil: undefined })
   )
-  .chain(([rowCount, colCount, mergeTop]) =>
+  .chain(([rowCount, colCount, mergeTop, includeWidths, marginLeft]) =>
     fc
-      .array(textWordArb, {
-        maxLength: rowCount * colCount,
-        minLength: rowCount * colCount,
-      })
-      .map((texts) => {
+      .tuple(
+        fc.array(textWordArb, {
+          maxLength: rowCount * colCount,
+          minLength: rowCount * colCount,
+        }),
+        fc.array(fc.option(fc.constantFrom(28, 42), { nil: undefined }), {
+          maxLength: rowCount,
+          minLength: rowCount,
+        }),
+        fc.array(
+          fc.tuple(
+            fc.option(fc.constantFrom(...BG_COLORS), { nil: undefined }),
+            fc.option(cellBordersArb, { nil: undefined })
+          ),
+          {
+            maxLength: rowCount * colCount,
+            minLength: rowCount * colCount,
+          }
+        ),
+        includeWidths
+          ? fc.oneof(
+              fc.array(fc.constantFrom(10, 20, 120, 240, 620, 1000), {
+                maxLength: colCount,
+                minLength: colCount,
+              }),
+              fc.array(fc.integer({ max: 300, min: 60 }), {
+                maxLength: colCount,
+                minLength: colCount,
+              })
+            )
+          : fc.constant(undefined)
+      )
+      .map(([texts, rowHeights, cellStyles, columnWidths]) => {
         let cursor = 0;
-        const nextText = () => {
+        const nextCell = () => {
           const text = texts[cursor];
+          const [backgroundColor, borders] = cellStyles[cursor];
 
           cursor += 1;
 
-          return text;
+          return {
+            ...(backgroundColor ? { backgroundColor } : {}),
+            ...(borders ? { borders } : {}),
+            children: [{ children: [{ text }], type: 'paragraph' }],
+            type: 'tableCell',
+          };
         };
         const rows = Array.from({ length: rowCount }, (_, r) => {
           const cells: Array<Record<string, unknown>> = [];
 
           if (r === 0 && mergeTop && colCount >= 2) {
             cells.push({
-              children: [
-                { children: [{ text: nextText() }], type: 'paragraph' },
-              ],
+              ...nextCell(),
               colSpan: 2,
-              type: 'tableCell',
             });
             for (let c = 2; c < colCount; c += 1) {
-              cells.push({
-                children: [
-                  { children: [{ text: nextText() }], type: 'paragraph' },
-                ],
-                type: 'tableCell',
-              });
+              cells.push(nextCell());
             }
           } else {
             for (let c = 0; c < colCount; c += 1) {
-              cells.push({
-                children: [
-                  { children: [{ text: nextText() }], type: 'paragraph' },
-                ],
-                type: 'tableCell',
-              });
+              cells.push(nextCell());
             }
           }
 
-          return { children: cells, type: 'tableRow' };
+          return {
+            children: cells,
+            ...(rowHeights[r] === undefined ? {} : { height: rowHeights[r] }),
+            type: 'tableRow',
+          };
         });
 
-        return { children: rows, type: 'table' };
+        return {
+          children: rows,
+          ...(columnWidths ? { columnWidths } : {}),
+          ...(marginLeft === undefined ? {} : { marginLeft }),
+          type: 'table',
+        };
       })
   );
 
@@ -370,6 +437,12 @@ const singleBlockArb: fc.Arbitrary<Descendant[]> = fc.oneof(
       b as unknown as Descendant,
     ]),
     weight: 2,
+  },
+  {
+    arbitrary: fc
+      .constant(null)
+      .map((): Descendant[] => [{ children: [{ text: '' }], type: 'toc' }]),
+    weight: 1,
   },
   { arbitrary: blockEquationArb.map((b): Descendant[] => [b]), weight: 2 },
   {
@@ -907,6 +980,15 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
         { children: [{ text: 'Above' }], type: 'paragraph' },
         { children: [{ text: '' }], type: 'horizontalRule' },
         { children: [{ text: 'Below' }], type: 'paragraph' },
+      ],
+    },
+    {
+      expectedFeature: 'toc',
+      name: 'missing toc plugin',
+      omittedPlugins: [BaseParagraphPlugin, BaseHeadingPlugin],
+      value: [
+        { children: [{ text: '' }], type: 'toc' },
+        { children: [{ text: 'Section' }], level: 1, type: 'heading' },
       ],
     },
   ];

@@ -63,3 +63,73 @@ export const toDocxCellBorders = (
     ...(top ? { top } : {}),
   };
 };
+
+const fromDocxBorderStyle = (
+  style: DocxBorder['style']
+): TableCellBorder['style'] | undefined => {
+  switch (style) {
+    case 'dashed':
+    case 'dotted':
+    case 'double':
+    case 'none': {
+      return style;
+    }
+    case 'single': {
+      return 'solid';
+    }
+    default: {
+      return undefined;
+    }
+  }
+};
+
+const fromDocxCellBorder = (
+  border: DocxBorder | undefined
+): TableCellBorder | undefined => {
+  if (!border) return undefined;
+  const style = fromDocxBorderStyle(border.style);
+  const color =
+    border.color && border.color.toLowerCase() !== 'auto'
+      ? border.color
+      : undefined;
+
+  if (style === 'none' || border.sizePt === 0) {
+    return { style: 'none', width: 0 };
+  }
+
+  const width =
+    typeof border.sizePt === 'number' &&
+    Number.isFinite(border.sizePt) &&
+    border.sizePt > 0
+      ? Math.round((border.sizePt / 0.75) * 100) / 100
+      : undefined;
+
+  if (color === undefined && style === undefined && width === undefined) {
+    return undefined;
+  }
+
+  return {
+    ...(color === undefined ? {} : { color }),
+    ...(style === undefined ? {} : { style }),
+    ...(width === undefined ? {} : { width }),
+  };
+};
+
+export const fromDocxCellBorders = (
+  borders: DocxTableCell['borders'] | undefined
+): TableCellBorders | undefined => {
+  if (!borders) return undefined;
+  const bottom = fromDocxCellBorder(borders.bottom);
+  const left = fromDocxCellBorder(borders.left);
+  const right = fromDocxCellBorder(borders.right);
+  const top = fromDocxCellBorder(borders.top);
+
+  if (!(bottom || left || right || top)) return undefined;
+
+  return {
+    ...(bottom ? { bottom } : {}),
+    ...(left ? { left } : {}),
+    ...(right ? { right } : {}),
+    ...(top ? { top } : {}),
+  };
+};

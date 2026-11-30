@@ -18,6 +18,40 @@ export const DEFAULT_MARKDOWN_PARSE_LIMITS: MarkdownParseLimits = Object.freeze(
   }
 );
 
+const MARKDOWN_LIMIT_KEYS: ReadonlyArray<keyof MarkdownParseLimits> = [
+  'maxBytes',
+  'maxDepth',
+  'maxNodes',
+];
+
+export const resolveMarkdownParseLimits = (
+  overrides?: Partial<MarkdownParseLimits>
+): MarkdownParseLimits => {
+  if (!overrides) return DEFAULT_MARKDOWN_PARSE_LIMITS;
+
+  const resolved: Record<keyof MarkdownParseLimits, number> = {
+    ...DEFAULT_MARKDOWN_PARSE_LIMITS,
+  };
+
+  for (const key of MARKDOWN_LIMIT_KEYS) {
+    const value = overrides[key];
+
+    if (value === undefined) continue;
+    if (
+      typeof value !== 'number' ||
+      !Number.isSafeInteger(value) ||
+      value < 1
+    ) {
+      throw new TypeError(
+        `Markdown parse limit "${key}" must be a positive safe integer.`
+      );
+    }
+    resolved[key] = value;
+  }
+
+  return Object.freeze(resolved);
+};
+
 const freezeSourceLocation = (
   source: MarkdownSourceLocation
 ): MarkdownSourceLocation =>

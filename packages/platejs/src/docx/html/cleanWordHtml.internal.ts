@@ -1,5 +1,14 @@
 import { decideUrl } from '../../internal/utils/urlPolicy';
-import { postCleanHtml } from '../../lib/plugins/html/htmlDom';
+import {
+  getHtmlComments,
+  isHtmlComment,
+  isHtmlElement,
+  isHtmlText,
+  postCleanHtml,
+  removeHtmlNodesBetweenComments,
+  traverseHtmlElements,
+  traverseHtmlNode,
+} from '../../lib/plugins/html/htmlDom';
 import { parseDocxHtml } from '../internal/domParser';
 
 type RtfImage = {
@@ -36,9 +45,6 @@ const INLINE_TAG_NAMES = new Set([
   'U',
 ]);
 
-const isHtmlComment = (node: Node): node is Comment => node.nodeType === 8;
-const isHtmlText = (node: Node): node is Text => node.nodeType === 3;
-const isHtmlElement = (node: Node): node is Element => node.nodeType === 1;
 const isHtmlBlockElement = (node: Node): boolean => {
   if (!isHtmlElement(node)) return false;
   const element = node as HTMLElement;
@@ -63,90 +69,6 @@ const isHtmlBlockElement = (node: Node): boolean => {
   }
 
   return !INLINE_TAG_NAMES.has(element.tagName);
-};
-
-const traverseHtmlNode = (
-  node: Node,
-  callback: (node: Node) => boolean
-): void => {
-  if (!callback(node)) return;
-
-  let child = node.firstChild;
-
-  while (child) {
-    const current = child;
-    const previous = child.previousSibling;
-    child = child.nextSibling;
-    traverseHtmlNode(current, callback);
-
-    if (
-      !current.previousSibling &&
-      !current.nextSibling &&
-      !current.parentNode &&
-      child &&
-      previous !== child.previousSibling &&
-      child.parentNode
-    ) {
-      child = previous ? previous.nextSibling : node.firstChild;
-    } else if (
-      !current.previousSibling &&
-      !current.nextSibling &&
-      !current.parentNode &&
-      child &&
-      !child.previousSibling &&
-      !child.nextSibling &&
-      !child.parentNode
-    ) {
-      if (previous) {
-        child = previous.nextSibling ? previous.nextSibling.nextSibling : null;
-      } else if (node.firstChild) {
-        child = node.firstChild.nextSibling;
-      }
-    }
-  }
-};
-
-const traverseHtmlElements = (
-  root: Node,
-  callback: (element: Element) => boolean
-): void => {
-  traverseHtmlNode(root, (node) =>
-    isHtmlElement(node) ? callback(node) : true
-  );
-};
-
-const getHtmlComments = (root: Node): string[] => {
-  const comments: string[] = [];
-
-  traverseHtmlNode(root, (node) => {
-    if (isHtmlComment(node)) comments.push(node.data);
-
-    return true;
-  });
-
-  return comments;
-};
-
-const removeHtmlNodesBetweenComments = (
-  root: Node,
-  start: string,
-  end: string
-): void => {
-  traverseHtmlNode(root, (node) => {
-    if (!(isHtmlComment(node) && node.data === start)) return true;
-    let sibling = node.nextSibling;
-
-    node.remove();
-    while (sibling && !(isHtmlComment(sibling) && sibling.data === end)) {
-      const next = sibling.nextSibling;
-
-      sibling.remove();
-      sibling = next;
-    }
-    if (sibling) sibling.remove();
-
-    return false;
-  });
 };
 
 const replaceTagName = (element: Element, tagName: string): Element => {
@@ -474,6 +396,442 @@ const cleanWordHtmlListElements = (rootNode: Node): void => {
   });
 };
 
+const TABLE_STYLE_TAG_NAMES = new Set(['COL', 'TABLE', 'TD', 'TH', 'TR']);
+const CSS_LENGTH_TO_PX: Record<string, number> = {
+  cm: 96 / 2.54,
+  in: 96,
+  mm: 96 / 25.4,
+  pt: 96 / 72,
+  px: 1,
+};
+const CSS_LENGTH_PATTERN = /^([+-]?(?:\d+(?:\.\d*)?|\.\d+))(cm|in|mm|pt|px)$/i;
+const BORDER_SIDES = ['top', 'right', 'bottom', 'left'] as const;
+type BorderSide = (typeof BORDER_SIDES)[number];
+const CSS_BORDER_STYLES = new Set([
+  'dashed',
+  'dotted',
+  'double',
+  'groove',
+  'hidden',
+  'inset',
+  'none',
+  'outset',
+  'ridge',
+  'solid',
+]);
+const CSS_BORDER_WIDTH_KEYWORDS = new Set(['medium', 'thick', 'thin']);
+const CSS_BORDER_SIDE_PATTERN =
+  /^border-(top|right|bottom|left)(?:-(color|style|width))?$/;
+
+const roundCssPx = (value: number): number => Math.round(value * 100) / 100;
+
+const convertCssLengthToPx = (raw: string): number | undefined => {
+  const trimmed = raw.trim();
+
+  if (trimmed === '0') return 0;
+
+  const match = CSS_LENGTH_PATTERN.exec(trimmed);
+
+  if (!match) return undefined;
+
+  const amount = Number.parseFloat(match[1]);
+  const scale = CSS_LENGTH_TO_PX[match[2].toLowerCase()];
+
+  if (!Number.isFinite(amount) || scale === undefined) return undefined;
+
+  return roundCssPx(amount * scale);
+};
+
+const splitCssDeclarations = (styleText: string): string[] => {
+  const declarations: string[] = [];
+  let start = 0;
+  let quote: string | null = null;
+  let parenDepth = 0;
+
+  for (let index = 0; index < styleText.length; index++) {
+    const ch = styleText[index];
+
+    if (quote) {
+      if (ch === '\\') {
+        index += 1;
+      } else if (ch === quote) {
+        quote = null;
+      }
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === '(') {
+      parenDepth += 1;
+    } else if (ch === ')' && parenDepth > 0) {
+      parenDepth -= 1;
+    } else if (ch === ';' && parenDepth === 0) {
+      const part = styleText.slice(start, index).trim();
+
+      if (part) declarations.push(part);
+      start = index + 1;
+    }
+  }
+
+  const tail = styleText.slice(start).trim();
+
+  if (tail) declarations.push(tail);
+
+  return declarations;
+};
+
+const splitCssValueTokens = (value: string): string[] => {
+  const tokens: string[] = [];
+  let current = '';
+  let quote: string | null = null;
+  let parenDepth = 0;
+
+  for (let index = 0; index < value.length; index++) {
+    const ch = value[index];
+
+    if (quote) {
+      current += ch;
+      if (ch === '\\' && index + 1 < value.length) {
+        index += 1;
+        current += value[index];
+      } else if (ch === quote) {
+        quote = null;
+      }
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      current += ch;
+    } else if (ch === '(') {
+      parenDepth += 1;
+      current += ch;
+    } else if (ch === ')' && parenDepth > 0) {
+      parenDepth -= 1;
+      current += ch;
+    } else if (/\s/.test(ch) && parenDepth === 0) {
+      if (current) {
+        tokens.push(current);
+        current = '';
+      }
+    } else {
+      current += ch;
+    }
+  }
+
+  if (current) tokens.push(current);
+
+  return tokens;
+};
+
+const expandBoxTokens = (
+  tokens: readonly string[]
+): readonly [string, string, string, string] | null => {
+  if (tokens.length === 1) {
+    return [tokens[0], tokens[0], tokens[0], tokens[0]];
+  }
+  if (tokens.length === 2) {
+    return [tokens[0], tokens[1], tokens[0], tokens[1]];
+  }
+  if (tokens.length === 3) {
+    return [tokens[0], tokens[1], tokens[2], tokens[1]];
+  }
+  if (tokens.length === 4) {
+    return [tokens[0], tokens[1], tokens[2], tokens[3]];
+  }
+
+  return null;
+};
+
+const parseBorderShorthandValue = (
+  rawValue: string
+): { color?: string; style?: string; width?: string } => {
+  const tokens = splitCssValueTokens(rawValue);
+  let color: string | undefined;
+  let style: string | undefined;
+  let width: string | undefined;
+
+  for (const token of tokens) {
+    const lower = token.toLowerCase();
+
+    if (CSS_BORDER_STYLES.has(lower)) {
+      style = lower;
+    } else if (
+      CSS_BORDER_WIDTH_KEYWORDS.has(lower) ||
+      convertCssLengthToPx(token) !== undefined
+    ) {
+      width = token;
+    } else {
+      color = token;
+    }
+  }
+
+  return { color, style, width };
+};
+
+const normalizeWordBorderColor = (
+  rawColor: string | undefined
+): string | undefined => {
+  if (!rawColor) return undefined;
+  const trimmed = rawColor.trim();
+  const lower = trimmed.toLowerCase();
+
+  if (!trimmed || lower === '-moz-use-text-color' || lower === 'auto') {
+    return undefined;
+  }
+  if (lower === 'windowtext') return '#000000';
+
+  return trimmed;
+};
+
+const normalizeWordBorderWidthPx = (
+  rawWidth: string | undefined,
+  rawColor: string | undefined
+): number | undefined => {
+  if (rawWidth === undefined) return 1;
+  const lower = rawWidth.trim().toLowerCase();
+
+  if (lower === 'thin') return 1;
+  if (lower === 'thick') return 3;
+  if (lower === 'medium') {
+    if (rawColor?.trim().toLowerCase() === '-moz-use-text-color') {
+      return undefined;
+    }
+
+    return 2;
+  }
+
+  const px = convertCssLengthToPx(rawWidth);
+
+  return px !== undefined && px > 0 ? px : undefined;
+};
+
+const normalizeWordTableStyles = (body: HTMLElement): void => {
+  traverseHtmlElements(body, (element) => {
+    if (!TABLE_STYLE_TAG_NAMES.has(element.tagName)) return true;
+
+    const rawStyle = element.getAttribute('style');
+
+    if (!rawStyle) return true;
+
+    const isCell = element.tagName === 'TD' || element.tagName === 'TH';
+    const isTable = element.tagName === 'TABLE';
+    const kept: string[] = [];
+    const tracked: Record<
+      'height' | 'margin-left' | 'width',
+      { important: boolean; value?: string }
+    > = {
+      height: { important: false },
+      'margin-left': { important: false },
+      width: { important: false },
+    };
+    const borders: Record<
+      BorderSide,
+      {
+        color?: string;
+        colorImportant: boolean;
+        style?: string;
+        styleImportant: boolean;
+        touched: boolean;
+        width?: string;
+        widthImportant: boolean;
+      }
+    > = {
+      bottom: {
+        colorImportant: false,
+        styleImportant: false,
+        touched: false,
+        widthImportant: false,
+      },
+      left: {
+        colorImportant: false,
+        styleImportant: false,
+        touched: false,
+        widthImportant: false,
+      },
+      right: {
+        colorImportant: false,
+        styleImportant: false,
+        touched: false,
+        widthImportant: false,
+      },
+      top: {
+        colorImportant: false,
+        styleImportant: false,
+        touched: false,
+        widthImportant: false,
+      },
+    };
+
+    const setTrackedLength = (
+      prop: 'height' | 'margin-left' | 'width',
+      value: string,
+      important: boolean
+    ) => {
+      if (tracked[prop].important && !important) return;
+      const px = convertCssLengthToPx(value);
+
+      tracked[prop] = {
+        important,
+        value: px !== undefined ? (px > 0 ? `${px}px` : undefined) : value,
+      };
+    };
+
+    const applyBorderField = (
+      side: BorderSide,
+      field: 'color' | 'style' | 'width',
+      value: string | undefined,
+      important: boolean
+    ) => {
+      const importantKey = `${field}Important` as const;
+
+      if (borders[side][importantKey] && !important) return;
+      borders[side].touched = true;
+      borders[side][importantKey] = important;
+      borders[side][field] = value;
+    };
+
+    for (const declaration of splitCssDeclarations(rawStyle)) {
+      const colonIndex = declaration.indexOf(':');
+
+      if (colonIndex === -1) continue;
+
+      const prop = declaration.slice(0, colonIndex).trim().toLowerCase();
+      const rawValue = declaration.slice(colonIndex + 1);
+      const important = /\s*!\s*important\s*$/i.test(rawValue);
+      const value = rawValue.replace(/\s*!\s*important\s*$/i, '').trim();
+
+      if (!prop || !value) continue;
+
+      if (prop === 'width' || prop === 'height') {
+        setTrackedLength(prop, value, important);
+        continue;
+      }
+
+      if (prop === 'margin-left' && isTable) {
+        setTrackedLength('margin-left', value, important);
+        continue;
+      }
+
+      if (isCell && (prop === 'background' || prop === 'background-color')) {
+        const lower = value.toLowerCase();
+
+        if (lower === 'auto' || lower === 'none' || lower === 'transparent') {
+          continue;
+        }
+        if (lower === 'windowtext') {
+          kept.push(`${prop}: #000000`);
+          continue;
+        }
+        kept.push(`${prop}: ${value}`);
+        continue;
+      }
+
+      if (isCell) {
+        if (prop === 'border') {
+          const parsed = parseBorderShorthandValue(value);
+
+          for (const side of BORDER_SIDES) {
+            applyBorderField(side, 'style', parsed.style, important);
+            applyBorderField(side, 'width', parsed.width, important);
+            applyBorderField(side, 'color', parsed.color, important);
+          }
+          continue;
+        }
+
+        if (
+          prop === 'border-style' ||
+          prop === 'border-width' ||
+          prop === 'border-color'
+        ) {
+          const expanded = expandBoxTokens(splitCssValueTokens(value));
+
+          if (expanded) {
+            const field =
+              prop === 'border-style'
+                ? 'style'
+                : prop === 'border-width'
+                  ? 'width'
+                  : 'color';
+
+            BORDER_SIDES.forEach((side, index) => {
+              applyBorderField(
+                side,
+                field,
+                field === 'style'
+                  ? expanded[index].toLowerCase()
+                  : expanded[index],
+                important
+              );
+            });
+            continue;
+          }
+        }
+
+        const sideMatch = CSS_BORDER_SIDE_PATTERN.exec(prop);
+
+        if (sideMatch) {
+          const side = sideMatch[1] as BorderSide;
+          const field = sideMatch[2] as 'color' | 'style' | 'width' | undefined;
+
+          if (!field) {
+            const parsed = parseBorderShorthandValue(value);
+
+            applyBorderField(side, 'style', parsed.style, important);
+            applyBorderField(side, 'width', parsed.width, important);
+            applyBorderField(side, 'color', parsed.color, important);
+          } else {
+            applyBorderField(
+              side,
+              field,
+              field === 'style' ? value.toLowerCase() : value,
+              important
+            );
+          }
+          continue;
+        }
+      }
+
+      kept.push(`${prop}: ${value}`);
+    }
+
+    for (const prop of ['width', 'height', 'margin-left'] as const) {
+      if (tracked[prop].value !== undefined) {
+        kept.push(`${prop}: ${tracked[prop].value}`);
+      }
+    }
+
+    if (isCell) {
+      for (const side of BORDER_SIDES) {
+        const edge = borders[side];
+
+        if (!edge.touched) continue;
+
+        const style = edge.style?.toLowerCase();
+
+        if (!style || style === 'none' || style === 'hidden') continue;
+
+        const widthPx = normalizeWordBorderWidthPx(edge.width, edge.color);
+
+        if (widthPx === undefined || widthPx <= 0) continue;
+
+        const color = normalizeWordBorderColor(edge.color);
+
+        kept.push(`border-${side}-width: ${widthPx}px`);
+        kept.push(`border-${side}-style: ${style}`);
+        if (color) kept.push(`border-${side}-color: ${color}`);
+      }
+    }
+
+    if (kept.length > 0) {
+      element.setAttribute('style', kept.join('; '));
+    } else {
+      element.removeAttribute('style');
+    }
+
+    return true;
+  });
+};
+
 export const cleanWordHtml = (
   html: string,
   rtf: string,
@@ -497,7 +855,14 @@ export const cleanWordHtml = (
   cleanWordHtmlImageElements(document, rtf, body);
 
   {
-    const allowedEmptyElements = new Set(['BR', 'IMG', 'TD', 'TH']);
+    const allowedEmptyElements = new Set([
+      'BR',
+      'COL',
+      'COLGROUP',
+      'IMG',
+      'TD',
+      'TH',
+    ]);
     const removeIfEmpty = (element: Element): void => {
       if (
         allowedEmptyElements.has(element.nodeName) ||
@@ -615,6 +980,7 @@ export const cleanWordHtml = (
   });
 
   cleanWordHtmlListElements(body);
+  normalizeWordTableStyles(body);
 
   traverseHtmlElements(body, (element) => {
     const htmlElement = element as HTMLElement;

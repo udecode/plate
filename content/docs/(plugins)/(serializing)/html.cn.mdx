@@ -343,7 +343,7 @@ attribute 的自定义 decoder 用 `preserve` 声明它。
 | Tree nodes | `100_000` |
 | Tree depth | `256` |
 
-通过 `limits` 覆盖默认值。Plate 在解析前检查 byte limit，并在 parse5 构建 tree
+通过 `limits` 覆盖默认值。每个覆盖项必须是正安全整数，无效值会抛出 `TypeError`。Plate 在解析前检查 byte limit，并在 parse5 构建 tree
 时检查 node/depth limit。
 
 ## API Reference
