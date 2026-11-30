@@ -38,6 +38,40 @@
       "diagnostics": []
     },
     {
+      "id": "2026-11-30-media-embeds-url-dialog-alt-text",
+      "href": "/registry/changelog/2026-11-30-media-embeds-url-dialog-alt-text.json",
+      "status": "draft",
+      "kind": "behavior",
+      "summary": "Add view-scoped URL dialog, generic iframe embeds, image alt-text toolbar, and remove react-player",
+      "change": {
+        "type": "source",
+        "date": "2026-11-30",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": [
+        "media-url-dialog",
+        "media",
+        "insert-toolbar-button",
+        "media-toolbar-button",
+        "slash",
+        "media-embed",
+        "media-embed-static",
+        "media-video",
+        "media-video-static",
+        "media-preview-dialog",
+        "media-image",
+        "media-toolbar",
+        "media-file",
+        "media-file-static",
+        "caption"
+      ],
+      "entries": 3,
+      "diagnostics": []
+    },
+    {
       "id": "2026-11-30-slash-divider-code-veto-shortcuts",
       "href": "/registry/changelog/2026-11-30-slash-divider-code-veto-shortcuts.json",
       "status": "draft",

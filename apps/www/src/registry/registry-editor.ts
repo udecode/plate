@@ -1088,6 +1088,24 @@ export const editorNodes: Registry['items'] = [
     type: 'registry:component',
   },
   {
+    dependencies: ['platejs', 'sonner'],
+    description:
+      'A dialog for inserting an image, video, audio, file or embed by URL.',
+    files: [
+      {
+        path: 'components/editor/media-url-dialog.tsx',
+        type: 'registry:component',
+      },
+    ],
+    meta: {
+      docs: [{ route: '/docs/media' }],
+      examples: ['media-demo', 'media-pro'],
+    },
+    name: 'media-url-dialog',
+    title: 'Media URL Dialog',
+    type: 'registry:component',
+  },
+  {
     dependencies: ['platejs'],
     description: 'A component for styling keyboard shortcuts.',
     files: [{ path: 'components/editor/kbd.tsx', type: 'registry:component' }],
@@ -1210,7 +1228,7 @@ export const editorNodes: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs', 'react-player@3.3.1', 'react-lite-youtube-embed'],
+    dependencies: ['platejs', 'react-lite-youtube-embed'],
     description:
       'A video player component with YouTube and file upload support.',
     files: [

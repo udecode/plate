@@ -4217,10 +4217,7 @@
     },
     "source-hash:partition:media": {
       "cache": true,
-      "dependsOn": [
-        "source-hash:partition:core",
-        "source-hash:partition:proxies"
-      ],
+      "dependsOn": ["source-hash:partition:core"],
       "inputs": [
         "src/features/media/**",
         "!src/**/*.spec.*",

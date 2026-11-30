@@ -192,11 +192,6 @@
   "plate/no-resolved-point-equals": {},
   "plate/no-schema-placement-copy": {},
   "plate/no-second-name": {
-    "packages/platejs/src/features/media/lib/BaseMediaPlugin.ts": [
-      "export type AudioPluginState = MediaPluginState;",
-      "export type FilePluginState = MediaPluginState;",
-      "export type VideoPluginState = MediaPluginState;"
-    ],
     "packages/platejs/src/lib/editor/pluginRuntimeTypes.ts": [
       "export type BasePluginInput = PluginReference;"
     ],

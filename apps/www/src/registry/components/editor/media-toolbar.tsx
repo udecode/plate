@@ -1,12 +1,16 @@
 'use client';
 
-import { Link, Trash2Icon } from 'lucide-react';
-import type { MediaPlugin } from 'platejs/media/react';
+import { Link, TextIcon, Trash2Icon } from 'lucide-react';
+import { PLUGINS } from 'platejs';
+import { BaseLockPlugin } from 'platejs/lock';
+import { ImagePlugin, type MediaPlugin } from 'platejs/media/react';
 import {
   useEditor,
   useElement,
   useEditorReadOnly,
+  useEditorSelector,
   useFocusedLast,
+  usePath,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -21,6 +25,14 @@ import {
 
 import { CaptionButton } from './caption';
 
+const LINK_PLACEHOLDERS: Record<string, string> = {
+  [PLUGINS.audio]: 'Paste the audio link...',
+  [PLUGINS.file]: 'Paste the file link...',
+  [PLUGINS.image]: 'Paste the image link...',
+  [PLUGINS.mediaEmbed]: 'Paste the embed link...',
+  [PLUGINS.video]: 'Paste the video link...',
+};
+
 function MediaToolbarContent({
   onPreview,
   plugin,
@@ -30,46 +42,64 @@ function MediaToolbarContent({
 }) {
   const editor = useEditor();
   const element = useElement(plugin);
-  const [isEditing, setIsEditing] = React.useState(false);
-  const [url, setUrl] = React.useState('');
+  const path = usePath();
+  const [editing, setEditing] = React.useState<'alt' | 'link' | null>(null);
+  const [value, setValue] = React.useState('');
+  const isImage = plugin.name === PLUGINS.image;
+  const initialLink =
+    'sourceUrl' in element && typeof element.sourceUrl === 'string'
+      ? element.sourceUrl
+      : element.url;
   const reset = () => {
-    setUrl('');
-    setIsEditing(false);
+    setValue('');
+    setEditing(null);
+    editor.api.dom.focus();
+  };
+  const save = () => {
+    if (editing === 'alt') {
+      editor
+        .plugin(ImagePlugin)
+        .update.set({ alt: value.trim() || undefined }, { at: path });
+    } else if (
+      value !== initialLink &&
+      !editor.plugin(plugin).update.setUrl({ element, url: value })
+    ) {
+      return;
+    }
+
+    reset();
   };
 
-  if (isEditing) {
+  if (editing) {
     return (
       <div className="flex w-[330px] flex-col">
         <div className="flex items-center">
           <div className="flex items-center ps-2 pe-1 text-muted-foreground">
-            <Link className="size-4" />
+            {editing === 'alt' ? (
+              <TextIcon className="size-4" />
+            ) : (
+              <Link className="size-4" />
+            )}
           </div>
 
           <Input
+            aria-label={editing === 'alt' ? 'Alt text' : 'Link'}
             className="h-7 border-none bg-transparent px-1.5 py-1 focus-visible:ring-transparent"
-            value={url}
-            placeholder="Paste the embed link..."
+            value={value}
+            placeholder={
+              editing === 'alt'
+                ? 'Describe the image...'
+                : (LINK_PLACEHOLDERS[plugin.name] ?? 'Paste the link...')
+            }
             onChange={(event) => {
-              setUrl(event.target.value);
+              setValue(event.target.value);
             }}
             onKeyDown={(event) => {
               if (event.key === 'Enter') {
                 event.preventDefault();
-
-                if (
-                  url !== element.url &&
-                  !editor.plugin(plugin).update.setUrl({ element, url })
-                ) {
-                  return;
-                }
-
-                reset();
-                editor.api.dom.focus();
+                save();
               }
-              if (event.key === 'Escape') {
-                reset();
-                editor.api.dom.focus();
-              }
+              if (event.key === 'Escape') reset();
             }}
             autoFocus
           />
@@ -84,17 +114,29 @@ function MediaToolbarContent({
         size="sm"
         variant="ghost"
         onClick={() => {
-          const sourceUrl =
-            'sourceUrl' in element && typeof element.sourceUrl === 'string'
-              ? element.sourceUrl
-              : undefined;
-
-          setUrl(sourceUrl ?? element.url);
-          setIsEditing(true);
+          setValue(initialLink);
+          setEditing('link');
         }}
       >
         Edit link
       </Button>
+
+      {isImage && (
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={() => {
+            setValue(
+              'alt' in element && typeof element.alt === 'string'
+                ? element.alt
+                : ''
+            );
+            setEditing('alt');
+          }}
+        >
+          Alt text
+        </Button>
+      )}
 
       {onPreview && (
         <Button
@@ -150,7 +192,16 @@ export function MediaToolbar({
 }) {
   const isFocusedLast = useFocusedLast();
   const readOnly = useEditorReadOnly();
-  const open = isFocusedLast && !readOnly && selected && !disabled;
+  const path = usePath();
+  const locked = useEditorSelector(
+    (current) => {
+      const lock = current.plugin(BaseLockPlugin);
+
+      return lock.installed && lock.read.isLocked(path);
+    },
+    { dependsOn: ['properties', 'structure'] }
+  );
+  const open = isFocusedLast && !readOnly && selected && !disabled && !locked;
 
   return (
     <FloatingPopover open={open} modal={false}>

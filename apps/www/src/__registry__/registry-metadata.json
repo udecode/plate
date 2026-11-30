@@ -1,5 +1,5 @@
 {
-  "generation": "d86e11c2de827f62ac6e293de21079a6c7f7b39c3e90aa93336328b1d0eb5e82",
+  "generation": "557ba00d4762d4beb0dc35deb69bb11d8b1b0dffe67f55c7177f4591102a80c5",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -423,6 +423,7 @@
           "title": "Caption",
           "type": "registry:component",
           "registryDependencies": [
+            "@plate/caption-static",
             "button"
           ]
         },
@@ -802,8 +803,7 @@
           "dependencies": [
             "diff-match-patch-ts@^0.6.0",
             "lucide-react",
-            "platejs",
-            "sonner"
+            "platejs"
           ],
           "description": "A menu for inserting different types of blocks.",
           "files": [
@@ -824,6 +824,7 @@
           "registryDependencies": [
             "@plate/editor-dropdown-menu",
             "@plate/link",
+            "@plate/media-url-dialog",
             "@plate/toolbar"
           ]
         },
@@ -998,9 +999,8 @@
           "registryDependencies": [
             "@plate/upload",
             "@plate/editor-dropdown-menu",
-            "@plate/toolbar",
-            "alert-dialog",
-            "input"
+            "@plate/media-url-dialog",
+            "@plate/toolbar"
           ]
         },
         {
@@ -1999,6 +1999,39 @@
         {
           "dependencies": [
             "platejs",
+            "sonner",
+            "diff-match-patch-ts@^0.6.0"
+          ],
+          "description": "A dialog for inserting an image, video, audio, file or embed by URL.",
+          "files": [
+            {
+              "path": "components/editor/media-url-dialog.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/media-url-dialog.tsx"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/media"
+              }
+            ],
+            "examples": [
+              "media-demo",
+              "media-pro"
+            ]
+          },
+          "name": "media-url-dialog",
+          "title": "Media URL Dialog",
+          "type": "registry:component",
+          "registryDependencies": [
+            "alert-dialog",
+            "input"
+          ]
+        },
+        {
+          "dependencies": [
+            "platejs",
             "diff-match-patch-ts@^0.6.0"
           ],
           "description": "A component for styling keyboard shortcuts.",
@@ -2102,7 +2135,8 @@
             "react-tweet",
             "react-lite-youtube-embed",
             "cn",
-            "diff-match-patch-ts@^0.6.0"
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react"
           ],
           "description": "A component for embedded media content with resizing and caption support.",
           "files": [
@@ -2135,6 +2169,7 @@
           "registryDependencies": [
             "@plate/caption",
             "@plate/inert-remote-media",
+            "@plate/media-embed-static",
             "@plate/media-toolbar",
             "@plate/resize-handle"
           ]
@@ -2217,7 +2252,6 @@
         {
           "dependencies": [
             "platejs",
-            "react-player@3.3.1",
             "react-lite-youtube-embed",
             "cn",
             "diff-match-patch-ts@^0.6.0"
@@ -2253,6 +2287,7 @@
           "registryDependencies": [
             "@plate/caption",
             "@plate/inert-remote-media",
+            "@plate/media-embed-static",
             "@plate/media-toolbar",
             "@plate/resize-handle"
           ]
@@ -2273,7 +2308,8 @@
           "type": "registry:component",
           "registryDependencies": [
             "@plate/caption-static",
-            "@plate/inert-remote-media"
+            "@plate/inert-remote-media",
+            "@plate/media-embed-static"
           ]
         },
         {
@@ -4377,6 +4413,7 @@
             "@plate/media-file",
             "@plate/media-image",
             "@plate/media-preview-dialog",
+            "@plate/media-url-dialog",
             "@plate/media-video"
           ]
         },
@@ -4518,7 +4555,8 @@
             ]
           },
           "registryDependencies": [
-            "@plate/inline-combobox"
+            "@plate/inline-combobox",
+            "@plate/media-url-dialog"
           ]
         },
         {
@@ -8794,6 +8832,7 @@
           "title": "Caption",
           "type": "registry:component",
           "registryDependencies": [
+            "@plate/caption-static",
             "button"
           ]
         },
@@ -9173,8 +9212,7 @@
           "dependencies": [
             "diff-match-patch-ts@^0.6.0",
             "lucide-react",
-            "platejs",
-            "sonner"
+            "platejs"
           ],
           "description": "A menu for inserting different types of blocks.",
           "files": [
@@ -9195,6 +9233,7 @@
           "registryDependencies": [
             "@plate/editor-dropdown-menu",
             "@plate/link",
+            "@plate/media-url-dialog",
             "@plate/toolbar"
           ]
         },
@@ -9369,9 +9408,8 @@
           "registryDependencies": [
             "@plate/upload",
             "@plate/editor-dropdown-menu",
-            "@plate/toolbar",
-            "alert-dialog",
-            "input"
+            "@plate/media-url-dialog",
+            "@plate/toolbar"
           ]
         },
         {
@@ -10366,6 +10404,39 @@
         {
           "dependencies": [
             "platejs",
+            "sonner",
+            "diff-match-patch-ts@^0.6.0"
+          ],
+          "description": "A dialog for inserting an image, video, audio, file or embed by URL.",
+          "files": [
+            {
+              "path": "components/editor/media-url-dialog.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/media-url-dialog.tsx"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/media"
+              }
+            ],
+            "examples": [
+              "media-demo",
+              "media-pro"
+            ]
+          },
+          "name": "media-url-dialog",
+          "title": "Media URL Dialog",
+          "type": "registry:component",
+          "registryDependencies": [
+            "alert-dialog",
+            "input"
+          ]
+        },
+        {
+          "dependencies": [
+            "platejs",
             "diff-match-patch-ts@^0.6.0"
           ],
           "description": "A component for styling keyboard shortcuts.",
@@ -10469,7 +10540,8 @@
             "react-tweet",
             "react-lite-youtube-embed",
             "cn",
-            "diff-match-patch-ts@^0.6.0"
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react"
           ],
           "description": "A component for embedded media content with resizing and caption support.",
           "files": [
@@ -10502,6 +10574,7 @@
           "registryDependencies": [
             "@plate/caption",
             "@plate/inert-remote-media",
+            "@plate/media-embed-static",
             "@plate/media-toolbar",
             "@plate/resize-handle"
           ]
@@ -10584,7 +10657,6 @@
         {
           "dependencies": [
             "platejs",
-            "react-player@3.3.1",
             "react-lite-youtube-embed",
             "cn",
             "diff-match-patch-ts@^0.6.0"
@@ -10620,6 +10692,7 @@
           "registryDependencies": [
             "@plate/caption",
             "@plate/inert-remote-media",
+            "@plate/media-embed-static",
             "@plate/media-toolbar",
             "@plate/resize-handle"
           ]
@@ -10640,7 +10713,8 @@
           "type": "registry:component",
           "registryDependencies": [
             "@plate/caption-static",
-            "@plate/inert-remote-media"
+            "@plate/inert-remote-media",
+            "@plate/media-embed-static"
           ]
         },
         {
@@ -12744,6 +12818,7 @@
             "@plate/media-file",
             "@plate/media-image",
             "@plate/media-preview-dialog",
+            "@plate/media-url-dialog",
             "@plate/media-video"
           ]
         },
@@ -12885,7 +12960,8 @@
             ]
           },
           "registryDependencies": [
-            "@plate/inline-combobox"
+            "@plate/inline-combobox",
+            "@plate/media-url-dialog"
           ]
         },
         {

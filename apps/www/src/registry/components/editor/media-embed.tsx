@@ -1,12 +1,7 @@
 'use client';
 
 import { cn } from 'cn';
-import {
-  parseMediaUrl,
-  parseTwitterUrl,
-  parseVideoUrl,
-  VIDEO_PROVIDERS,
-} from 'platejs/media';
+import { ExternalLinkIcon } from 'lucide-react';
 import { MediaEmbedPlugin } from 'platejs/media/react';
 import {
   EditorElement,
@@ -26,6 +21,11 @@ import {
   isInertRemoteMedia,
   PendingRemoteMediaCard,
 } from './inert-remote-media';
+import {
+  getMediaEmbedAspectClass,
+  parseGenericEmbedUrl,
+  resolveMediaEmbed,
+} from './media-embed-static';
 import { MediaToolbar } from './media-toolbar';
 import {
   mediaResizeHandleVariants,
@@ -41,22 +41,30 @@ export function MediaEmbedElement(
   const readOnly = useEditorReadOnly();
   const selected = useElementSelected({ mode: 'object' });
   const textAlign = getMediaTextAlign(props.element);
+  const { sourceUrl, url } = props.element;
   const embed = React.useMemo(
-    () =>
-      parseMediaUrl(props.element.url, {
-        urlParsers: [parseTwitterUrl, parseVideoUrl],
-      }),
-    [props.element.url]
+    () => resolveMediaEmbed({ sourceUrl, url }),
+    [sourceUrl, url]
   );
-  const isTweet = embed?.provider === 'twitter';
-  const isVideo = !!embed?.provider && VIDEO_PROVIDERS.includes(embed.provider);
-  const isYoutube = embed?.provider === 'youtube';
+  const generic = React.useMemo(
+    () => (embed ? undefined : parseGenericEmbedUrl(url)),
+    [embed, url]
+  );
+  const isTweet = embed?.kind === 'tweet';
+  const video = embed?.kind === 'video' ? embed : undefined;
   // LiteYouTubeEmbed builds its iframe src from fixed parameters and ignores
   // its typed `params` prop, so a start time needs the plain iframe.
   const youtubeId =
-    isYoutube && !embed.url?.includes('start=') ? embed.id : undefined;
+    video?.provider === 'youtube' && !video.url.includes('start=')
+      ? video.id
+      : undefined;
+  // A page from this site would run with the editor's origin, so it opens
+  // in a new tab instead of a frame.
+  const sameOrigin =
+    generic !== undefined &&
+    typeof window !== 'undefined' &&
+    generic.origin === window.location.origin;
   const editor = useEditor();
-  const provider = embed?.provider;
   const inert = isInertRemoteMedia(
     editor,
     props.element.url,
@@ -90,7 +98,7 @@ export function MediaEmbedElement(
                   label="Pending embed"
                   url={props.element.url}
                 />
-              ) : isVideo ? (
+              ) : video ? (
                 youtubeId ? (
                   <div>
                     <LiteYouTubeEmbed
@@ -118,28 +126,64 @@ export function MediaEmbedElement(
                 ) : (
                   <div
                     className={cn(
-                      provider === 'vimeo' && 'pb-[75%]',
-                      provider === 'youtube' && 'pb-[56.25%]',
-                      provider === 'youku' && 'pb-[56.25%]',
-                      provider === 'dailymotion' && 'pb-[56.0417%]',
-                      provider === 'coub' && 'pb-[51.25%]'
+                      'relative',
+                      getMediaEmbedAspectClass(video.provider)
                     )}
                   >
                     <iframe
                       className={cn(
-                        'absolute top-0 start-0 size-full rounded-sm',
-                        isVideo && 'border-0',
+                        'absolute top-0 start-0 size-full rounded-sm border-0',
                         focused && selected && 'ring-2 ring-ring ring-offset-2'
                       )}
                       referrerPolicy="strict-origin-when-cross-origin"
                       // oxlint-disable-next-line react/iframe-missing-sandbox -- [P0 behavior-boundary] External media providers need scripts and their own origin for playback; the remaining sandbox capabilities stay explicit.
                       sandbox="allow-scripts allow-same-origin allow-presentation"
                       title="embed"
-                      src={embed.url}
+                      src={video.url}
                       allowFullScreen
                     />
                   </div>
                 )
+              ) : generic && sameOrigin ? (
+                <a
+                  className={cn(
+                    'flex items-center gap-2 rounded-sm border bg-muted px-3 py-2 text-sm hover:bg-accent',
+                    focused && selected && 'ring-2 ring-ring ring-offset-2'
+                  )}
+                  href={generic.href}
+                  rel="noopener noreferrer"
+                  target="_blank"
+                  onClick={(event) => {
+                    // A click in an editable editor selects the embed; the
+                    // second click of a double-click follows the link.
+                    if (!readOnly && event.detail !== 2) {
+                      event.preventDefault();
+                      editor.update.selection.setNodes([props.element], {
+                        mode: 'object',
+                      });
+                      editor.api.dom.focus();
+                    }
+                  }}
+                >
+                  <ExternalLinkIcon className="size-4 shrink-0" />
+                  <span className="truncate">{generic.href}</span>
+                </a>
+              ) : generic ? (
+                <div className="relative pb-[56.25%]">
+                  <iframe
+                    className={cn(
+                      'absolute top-0 start-0 size-full rounded-sm border-0',
+                      focused && selected && 'ring-2 ring-ring ring-offset-2'
+                    )}
+                    referrerPolicy="strict-origin-when-cross-origin"
+                    // An unknown page runs without its origin, so it cannot
+                    // read storage or cookies of the site it came from.
+                    sandbox="allow-scripts allow-presentation"
+                    src={generic.href}
+                    title="embed"
+                    allowFullScreen
+                  />
+                </div>
               ) : null}
 
               {!inert && isTweet && embed.id && (

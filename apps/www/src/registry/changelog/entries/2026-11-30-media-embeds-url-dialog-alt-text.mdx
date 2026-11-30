@@ -1,0 +1,18 @@
+---
+id: 2026-11-30-media-embeds-url-dialog-alt-text
+date: 2026-11-30
+status: draft
+kind: behavior
+summary: 'Add view-scoped URL dialog, generic iframe embeds, image alt-text toolbar, and remove react-player'
+change: { 'type': 'source', 'date': '2026-11-30', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2026-11-30-media-url-dialog-and-kit","kind":"new","migrationNotes":[]} -->
+
+- **`media-url-dialog`**, **`media`**, **`insert-toolbar-button`**, **`media-toolbar-button`**, **`slash`**: Add view-scoped `MediaUrlPlugin` and `MediaUrlDialog` replacing `window.prompt`, add `/embed` and URL fallback items to the slash menu, and enable `ImageRules.autoImage({ variant: 'paste' })` in `MediaKit`.
+<!-- entry: {"id":"2026-11-30-media-embed-and-video","kind":"behavior","migrationNotes":[]} -->
+- **`media-embed`**, **`media-embed-static`**, **`media-video`**, **`media-video-static`**: Parse provider embeds with `parseMediaEmbedUrl`, render cross-origin generic `http(s)` embeds in a sandboxed iframe (same-origin URLs as an external link card), and replace `react-player` with native `<video>` and provider iframes.
+<!-- entry: {"id":"2026-11-30-media-preview-and-toolbar","kind":"behavior","migrationNotes":[]} -->
+- **`media-preview-dialog`**, **`media-image`**, **`media-toolbar`**, **`media-file`**, **`media-file-static`**, **`caption`**: Move image preview state onto `MediaPreviewPlugin` (`initialViewState`), add inline image `Alt text` editing and `BaseLockPlugin` lock gating to `MediaToolbar`, fall back to `url` when file `name` is empty, and share `getMediaTextAlign` from `caption-static`.

@@ -8,7 +8,7 @@ import {
   useEditorFocused,
   useElementSelected,
   usePath,
-  usePluginStore,
+  useViewStore,
   type EditorElementProps,
 } from 'platejs/react';
 import * as React from 'react';
@@ -18,7 +18,7 @@ import {
   isInertRemoteMedia,
   PendingRemoteMediaCard,
 } from './inert-remote-media';
-import { imagePlugin } from './media-preview-dialog';
+import { MediaPreviewPlugin } from './media-preview-dialog';
 import { MediaToolbar } from './media-toolbar';
 import {
   mediaResizeHandleVariants,
@@ -26,29 +26,54 @@ import {
   ResizeHandle,
 } from './resize-handle';
 
-export function ImageElement(props: EditorElementProps<typeof imagePlugin>) {
+export function ImageElement(props: EditorElementProps<typeof ImagePlugin>) {
+  const editor = useEditor();
+
+  if (editor.plugin(MediaPreviewPlugin).installed) {
+    return <PreviewableImageElement {...props} />;
+  }
+
+  return <ImageElementView {...props} previewOpen={false} />;
+}
+
+function PreviewableImageElement(
+  props: EditorElementProps<typeof ImagePlugin>
+) {
+  const previewOpen = useViewStore(
+    MediaPreviewPlugin,
+    (state) => state.currentPreview !== null
+  );
+
+  return <ImageElementView {...props} previewOpen={previewOpen} />;
+}
+
+function ImageElementView({
+  previewOpen,
+  ...props
+}: EditorElementProps<typeof ImagePlugin> & { previewOpen: boolean }) {
   const path = usePath();
   const focused = useEditorFocused();
   const selected = useElementSelected({ mode: 'object' });
   const textAlign = getMediaTextAlign(props.element);
   const editor = useEditor();
-  const previewOpen = usePluginStore(imagePlugin, 'previewOpen');
   const inert = isInertRemoteMedia(
     editor,
     props.element.url,
     props.attributes,
     editor.userId
   );
-  const openPreview = () => {
-    if (inert) return;
-
-    editor.plugin(imagePlugin).api.preview.open(path, props.element.url);
-  };
+  const preview = editor.plugin(MediaPreviewPlugin);
+  const openPreview =
+    inert || !preview.installed
+      ? undefined
+      : () => {
+          preview.api.open(path, props.element.url);
+        };
 
   return (
     <MediaToolbar
       disabled={previewOpen}
-      onPreview={inert ? undefined : openPreview}
+      onPreview={openPreview}
       plugin={ImagePlugin}
       selected={selected}
     >
@@ -59,7 +84,7 @@ export function ImageElement(props: EditorElementProps<typeof imagePlugin>) {
               align={textAlign}
               minWidth={92}
               onResizeEnd={(width) => {
-                editor.plugin(imagePlugin).update.set({ width }, { at: path });
+                editor.plugin(ImagePlugin).update.set({ width }, { at: path });
               }}
               width={props.element.width}
             >

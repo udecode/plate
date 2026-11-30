@@ -1,12 +1,6 @@
 'use client';
 
 import { cn } from 'cn';
-import {
-  parseMediaUrl,
-  parseTwitterUrl,
-  parseVideoUrl,
-  VIDEO_PROVIDERS,
-} from 'platejs/media';
 import { VideoPlugin } from 'platejs/media/react';
 import {
   EditorElement,
@@ -20,13 +14,16 @@ import {
 } from 'platejs/react';
 import * as React from 'react';
 import LiteYouTubeEmbed from 'react-lite-youtube-embed';
-import ReactPlayer from 'react-player';
 
 import { Caption, getMediaTextAlign } from './caption';
 import {
   isInertRemoteMedia,
   PendingRemoteMediaCard,
 } from './inert-remote-media';
+import {
+  getMediaEmbedAspectClass,
+  resolveMediaEmbed,
+} from './media-embed-static';
 import { MediaToolbar } from './media-toolbar';
 import {
   mediaResizeHandleVariants,
@@ -39,18 +36,20 @@ export function VideoElement(props: EditorElementProps<typeof VideoPlugin>) {
   const focused = useEditorFocused();
   const readOnly = useEditorReadOnly();
   const selected = useElementSelected({ mode: 'object' });
-  const { provider, url: unsafeUrl } = props.element;
+  const { provider, sourceUrl, url: unsafeUrl } = props.element;
   const textAlign = getMediaTextAlign(props.element);
   const embed = React.useMemo(
-    () =>
-      parseMediaUrl(unsafeUrl, {
-        urlParsers: [parseTwitterUrl, parseVideoUrl],
-      }),
-    [unsafeUrl]
+    () => resolveMediaEmbed({ sourceUrl, url: unsafeUrl }),
+    [sourceUrl, unsafeUrl]
   );
-  const isVideo = !!embed?.provider && VIDEO_PROVIDERS.includes(embed.provider);
-  const isYoutube = embed?.provider === 'youtube';
-  const youtubeId = isYoutube ? embed.id : undefined;
+  const video =
+    provider !== 'file' && embed?.kind === 'video' ? embed : undefined;
+  // LiteYouTubeEmbed builds its iframe src from fixed parameters and ignores
+  // its typed `params` prop, so a start time needs the plain iframe.
+  const youtubeId =
+    video?.provider === 'youtube' && !video.url.includes('start=')
+      ? video.id
+      : undefined;
   const editor = useEditor();
   const inert = isInertRemoteMedia(
     editor,
@@ -60,10 +59,8 @@ export function VideoElement(props: EditorElementProps<typeof VideoPlugin>) {
   );
   const isEditorMounted = useEditorRootElement(editor) !== null;
   const shouldRenderEmbedPlayer =
-    !inert && isEditorMounted && provider !== 'file' && !isYoutube && isVideo;
-  const shouldRenderFileVideo =
-    !inert && isEditorMounted && (provider === 'file' || !isVideo);
-  const isTweet = embed?.provider === 'twitter';
+    !inert && isEditorMounted && video !== undefined && !youtubeId;
+  const shouldRenderFileVideo = !inert && isEditorMounted && !video;
 
   return (
     <MediaToolbar
@@ -88,8 +85,8 @@ export function VideoElement(props: EditorElementProps<typeof VideoPlugin>) {
                 '[[data-editor-dragging]_&]:opacity-50'
               )}
               align={textAlign}
-              maxWidth={isTweet ? 550 : '100%'}
-              minWidth={isTweet ? 300 : 100}
+              maxWidth="100%"
+              minWidth={100}
               onResizeEnd={(width) => {
                 editor.plugin(VideoPlugin).update.set({ width }, { at: path });
               }}
@@ -113,7 +110,7 @@ export function VideoElement(props: EditorElementProps<typeof VideoPlugin>) {
                   />
                 )}
 
-                {!inert && provider !== 'file' && youtubeId && (
+                {!inert && youtubeId && (
                   <div
                     draggable
                     onDragStart={(event) => {
@@ -184,6 +181,10 @@ export function VideoElement(props: EditorElementProps<typeof VideoPlugin>) {
 
                 {shouldRenderEmbedPlayer && (
                   <div
+                    className={cn(
+                      'relative',
+                      getMediaEmbedAspectClass(video.provider)
+                    )}
                     draggable
                     onDragStart={(event) => {
                       if (
@@ -195,11 +196,14 @@ export function VideoElement(props: EditorElementProps<typeof VideoPlugin>) {
                       }
                     }}
                   >
-                    <ReactPlayer
-                      height="100%"
-                      src={unsafeUrl}
-                      width="100%"
-                      controls
+                    <iframe
+                      className="absolute start-0 top-0 size-full rounded-sm border-0"
+                      referrerPolicy="strict-origin-when-cross-origin"
+                      // oxlint-disable-next-line react/iframe-missing-sandbox -- [P0 behavior-boundary] External media providers need scripts and their own origin for playback; the remaining sandbox capabilities stay explicit.
+                      sandbox="allow-scripts allow-same-origin allow-presentation"
+                      src={video.url}
+                      title="Embedded video"
+                      allowFullScreen
                     />
                   </div>
                 )}

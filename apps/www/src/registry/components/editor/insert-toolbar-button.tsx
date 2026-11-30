@@ -52,7 +52,6 @@ import {
 import { BaseTablePlugin } from 'platejs/table';
 import { BaseTocPlugin } from 'platejs/toc';
 import * as React from 'react';
-import { toast } from 'sonner';
 
 import {
   DropdownMenu,
@@ -66,6 +65,12 @@ import {
 } from '@/registry/components/editor/toolbar';
 
 import { linkPlugin } from './link';
+import {
+  MediaUrlAlertDialog,
+  MediaUrlPlugin,
+  type MediaUrlTarget,
+  useLocalMediaUrlDialog,
+} from './media-url-dialog';
 
 type CanTransaction = Omit<PluginTransaction, 'dom' | 'history' | 'plugins'>;
 
@@ -90,24 +95,10 @@ type Group = {
   items: Item[];
 };
 
-const canRestoreFocus = (
+function getGroups(
   editor: Editor,
-  ownerDocument: Document | undefined,
-  activeElement: Element | null | undefined
-) => {
-  const editable = editor.api.dom.editable();
-  const currentActiveElement = ownerDocument?.activeElement;
-
-  return (
-    editable?.isConnected === true &&
-    !editor.read.view.isReadOnly() &&
-    (!currentActiveElement ||
-      currentActiveElement === ownerDocument?.body ||
-      currentActiveElement === activeElement)
-  );
-};
-
-function getGroups(editor: Editor): Group[] {
+  openMediaUrl: (plugin: MediaUrlTarget) => void
+): Group[] {
   const groups: Group[] = [];
   const basicBlocks: Item[] = [];
   const lists: Item[] = [];
@@ -246,31 +237,7 @@ function getGroups(editor: Editor): Group[] {
       label: 'Image',
       value: PLUGINS.image,
       onSelect: () => {
-        const current = editor.plugin(BaseImagePlugin);
-
-        if (!current.installed || editor.read.view.isReadOnly()) return;
-
-        const editable = editor.api.dom.editable();
-        const ownerDocument = editable?.ownerDocument;
-        const activeElement = ownerDocument?.activeElement;
-
-        void current.api
-          .insertUrl(
-            // oxlint-disable-next-line no-alert -- This copied menu owns its URL input policy.
-            () => window.prompt('Enter the URL of the image'),
-            { select: true }
-          )
-          .then((inserted) => {
-            if (
-              inserted &&
-              canRestoreFocus(editor, ownerDocument, activeElement)
-            ) {
-              editor.api.dom.focus();
-            }
-          })
-          .catch((error: unknown) => {
-            console.error('Could not insert the image URL.', error);
-          });
+        openMediaUrl(BaseImagePlugin);
       },
     });
   }
@@ -283,41 +250,7 @@ function getGroups(editor: Editor): Group[] {
       label: 'Embed',
       value: PLUGINS.mediaEmbed,
       onSelect: () => {
-        const current = editor.plugin(BaseMediaEmbedPlugin);
-
-        if (!current.installed || editor.read.view.isReadOnly()) return;
-
-        const editable = editor.api.dom.editable();
-        const ownerDocument = editable?.ownerDocument;
-        const activeElement = ownerDocument?.activeElement;
-
-        void current.api
-          .insertUrl(
-            () => {
-              // oxlint-disable-next-line no-alert -- This copied menu owns its URL input policy.
-              const url = window.prompt('Enter the URL of the embed');
-
-              if (!url || current.api.normalizeUrl(url)?.provider) return url;
-
-              toast.error(
-                'Paste a YouTube, Vimeo, Dailymotion, Youku, Coub or X link.'
-              );
-
-              return null;
-            },
-            { select: true }
-          )
-          .then((inserted) => {
-            if (
-              inserted &&
-              canRestoreFocus(editor, ownerDocument, activeElement)
-            ) {
-              editor.api.dom.focus();
-            }
-          })
-          .catch((error: unknown) => {
-            console.error('Could not insert the embed URL.', error);
-          });
+        openMediaUrl(BaseMediaEmbedPlugin);
       },
     });
   }
@@ -441,7 +374,7 @@ const getRefusedItems = (editor: Editor) => {
 
   if (!entry) return noRefusedItems;
 
-  return getGroups(editor).flatMap(({ items }) =>
+  return getGroups(editor, () => {}).flatMap(({ items }) =>
     items.flatMap(({ block, insert, value }) => {
       if (insert) {
         return editor.can((tx) => {
@@ -466,69 +399,85 @@ export function InsertToolbarButton() {
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
   const [open, setOpen] = React.useState(false);
-  const groups = getGroups(editor);
+  const mediaUrlInstalled = editor.plugin(MediaUrlPlugin).installed;
+  const localUrlDialog = useLocalMediaUrlDialog();
+  const groups = getGroups(editor, (plugin) => {
+    const mediaUrl = editor.plugin(MediaUrlPlugin);
+
+    if (mediaUrl.installed) {
+      mediaUrl.api.open(plugin, { select: true });
+    } else {
+      localUrlDialog.open(plugin, { select: true });
+    }
+  });
   const refused = useEditorSelector(open ? getRefusedItems : getNoRefusedItems);
 
   return (
-    <DropdownMenu open={open} onOpenChange={setOpen} modal={false}>
-      <DropdownMenuTrigger>
-        <ToolbarButton
-          disabled={readOnly || groups.length === 0}
-          pressed={open}
-          tooltip="Insert"
-          isDropdown
-        >
-          <PlusIcon />
-        </ToolbarButton>
-      </DropdownMenuTrigger>
+    <>
+      <DropdownMenu open={open} onOpenChange={setOpen} modal={false}>
+        <DropdownMenuTrigger>
+          <ToolbarButton
+            disabled={readOnly || groups.length === 0}
+            pressed={open}
+            tooltip="Insert"
+            isDropdown
+          >
+            <PlusIcon />
+          </ToolbarButton>
+        </DropdownMenuTrigger>
 
-      <DropdownMenuContent
-        className="flex max-h-[500px] min-w-0 flex-col overflow-y-auto"
-        align="start"
-      >
-        {groups.map(({ group, items }) => (
-          <ToolbarMenuGroup key={group} label={group}>
-            {items.map(
-              ({
-                focusEditor = true,
-                icon,
-                insert,
-                label,
-                value,
-                onSelect,
-              }) => (
-                <DropdownMenuItem
-                  key={value}
-                  className="min-w-[180px]"
-                  disabled={refused.includes(value)}
-                  finalFocus={
-                    focusEditor
-                      ? () => {
-                          if (!editor.read.view.isReadOnly()) {
-                            editor.api.dom.focus();
+        <DropdownMenuContent
+          className="flex max-h-[500px] min-w-0 flex-col overflow-y-auto"
+          align="start"
+        >
+          {groups.map(({ group, items }) => (
+            <ToolbarMenuGroup key={group} label={group}>
+              {items.map(
+                ({
+                  focusEditor = true,
+                  icon,
+                  insert,
+                  label,
+                  value,
+                  onSelect,
+                }) => (
+                  <DropdownMenuItem
+                    key={value}
+                    className="min-w-[180px]"
+                    disabled={refused.includes(value)}
+                    finalFocus={
+                      focusEditor
+                        ? () => {
+                            if (!editor.read.view.isReadOnly()) {
+                              editor.api.dom.focus();
+                            }
                           }
-                        }
-                      : false
-                  }
-                  onSelect={() => {
-                    if (editor.read.view.isReadOnly()) return;
-                    if (insert) {
-                      editor.update((tx) => {
-                        insert(tx);
-                      });
-                    } else {
-                      onSelect?.();
+                        : false
                     }
-                  }}
-                >
-                  {icon}
-                  {label}
-                </DropdownMenuItem>
-              )
-            )}
-          </ToolbarMenuGroup>
-        ))}
-      </DropdownMenuContent>
-    </DropdownMenu>
+                    onSelect={() => {
+                      if (editor.read.view.isReadOnly()) return;
+                      if (insert) {
+                        editor.update((tx) => {
+                          insert(tx);
+                        });
+                      } else {
+                        onSelect?.();
+                      }
+                    }}
+                  >
+                    {icon}
+                    {label}
+                  </DropdownMenuItem>
+                )
+              )}
+            </ToolbarMenuGroup>
+          ))}
+        </DropdownMenuContent>
+      </DropdownMenu>
+
+      {mediaUrlInstalled ? null : (
+        <MediaUrlAlertDialog {...localUrlDialog.props} />
+      )}
+    </>
   );
 }

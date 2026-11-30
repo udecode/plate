@@ -14,6 +14,10 @@ import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
 
+import type { getMediaTextAlign } from './caption-static';
+
+export { getMediaTextAlign } from './caption-static';
+
 const captionVariants = cva('max-w-full', {
   defaultVariants: {
     align: 'center',
@@ -28,25 +32,6 @@ const captionVariants = cva('max-w-full', {
     },
   },
 });
-
-export const getMediaTextAlign = (element: object) => {
-  if (!('textAlign' in element)) return 'center';
-
-  switch (element.textAlign) {
-    case 'end':
-    case 'left':
-    case 'right': {
-      return element.textAlign;
-    }
-    case 'justify':
-    case 'start': {
-      return 'start';
-    }
-    default: {
-      return 'center';
-    }
-  }
-};
 
 function useCaptionFocused(path: Path) {
   return useEditorSelector((editor) => {

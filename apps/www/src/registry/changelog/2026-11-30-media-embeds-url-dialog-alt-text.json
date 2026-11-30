@@ -1,0 +1,195 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-11-30-media-embeds-url-dialog-alt-text",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-11-30-media-embeds-url-dialog-alt-text.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-11-30",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Add view-scoped URL dialog, generic iframe embeds, image alt-text toolbar, and remove react-player",
+  "targets": [
+    {
+      "name": "media-url-dialog",
+      "files": ["apps/www/src/registry/components/editor/media-url-dialog.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "media",
+      "files": ["apps/www/src/registry/components/editor/media.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "insert-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/insert-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "media-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/media-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "slash",
+      "files": ["apps/www/src/registry/components/editor/slash.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "media-embed",
+      "files": ["apps/www/src/registry/components/editor/media-embed.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "media-embed-static",
+      "files": [
+        "apps/www/src/registry/components/editor/media-embed-static.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "media-video",
+      "files": ["apps/www/src/registry/components/editor/media-video.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "media-video-static",
+      "files": [
+        "apps/www/src/registry/components/editor/media-video-static.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "media-preview-dialog",
+      "files": [
+        "apps/www/src/registry/components/editor/media-preview-dialog.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "media-image",
+      "files": ["apps/www/src/registry/components/editor/media-image.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "media-toolbar",
+      "files": ["apps/www/src/registry/components/editor/media-toolbar.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "media-file",
+      "files": ["apps/www/src/registry/components/editor/media-file.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "media-file-static",
+      "files": [
+        "apps/www/src/registry/components/editor/media-file-static.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "caption",
+      "files": ["apps/www/src/registry/components/editor/caption.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-11-30-media-url-dialog-and-kit",
+      "kind": "new",
+      "summary": "Add view-scoped `MediaUrlPlugin` and `MediaUrlDialog` replacing `window.prompt`, add `/embed` and URL fallback items to the slash menu, and enable `ImageRules.autoImage({ variant: 'paste' })` in `MediaKit`.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": [
+        "media-url-dialog",
+        "media",
+        "insert-toolbar-button",
+        "media-toolbar-button",
+        "slash"
+      ],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-11-30",
+          "entry": "2026-11-30-media-embeds-url-dialog-alt-text",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-11-30-media-embed-and-video",
+      "kind": "behavior",
+      "summary": "Parse provider embeds with `parseMediaEmbedUrl`, render cross-origin generic `http(s)` embeds in a sandboxed iframe (same-origin URLs as an external link card), and replace `react-player` with native `<video>` and provider iframes.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": [
+        "media-embed",
+        "media-embed-static",
+        "media-video",
+        "media-video-static"
+      ],
+      "source": {
+        "line": 16,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2026-11-30",
+          "entry": "2026-11-30-media-embeds-url-dialog-alt-text",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-11-30-media-preview-and-toolbar",
+      "kind": "behavior",
+      "summary": "Move image preview state onto `MediaPreviewPlugin` (`initialViewState`), add inline image `Alt text` editing and `BaseLockPlugin` lock gating to `MediaToolbar`, fall back to `url` when file `name` is empty, and share `getMediaTextAlign` from `caption-static`.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": [
+        "media-preview-dialog",
+        "media-image",
+        "media-toolbar",
+        "media-file",
+        "media-file-static",
+        "caption"
+      ],
+      "source": {
+        "line": 18,
+        "row": 3,
+        "legacyRelease": {
+          "date": "2026-11-30",
+          "entry": "2026-11-30-media-embeds-url-dialog-alt-text",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

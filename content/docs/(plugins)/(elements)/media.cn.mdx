@@ -40,13 +40,15 @@ docs:
 - **视频平台**: 
   - 本地视频文件
   - YouTube, Vimeo, Dailymotion, Youku, Coub
-- **嵌入支持**: 
-  - 推特推文
+- **嵌入支持**:
+  - YouTube、Vimeo（含带 `h` 参数的私密链接）、Dailymotion、Youku、Coub
+  - X（Twitter）推文
+  - 其他 `http` 或 `https` 链接（沙箱 iframe）
 
 ### 媒体功能
-- 可编辑的标题说明
+- 可编辑的标题说明与内联图片替代文本（Alt text）编辑
 - 可调整大小的元素
-- 在空行上单独粘贴视频或帖子链接，会在该行上方嵌入它。
+- 在空行上单独粘贴提供商链接或网页图片 URL，会在该行上方作为独立撤销步骤插入它。
 
 ### 上传功能
 - **多种上传方式**:
@@ -84,7 +86,8 @@ docs:
 - [`FileElement`](/docs/components/media-file): 渲染文件元素
 - [`MediaEmbedElement`](/docs/components/media-embed): 渲染嵌入媒体
 - [`UploadElement`](/cn/docs/upload): 渲染 UploadKit 中未绑定、上传中和失败的媒体草稿位
-- [`MediaPreviewDialog`](/docs/components/media-preview-dialog): 提供媒体预览功能
+- [`MediaPreviewDialog`](/docs/components/media-preview-dialog): 提供视图级全屏图片预览（`MediaPreviewPlugin`）
+- `MediaUrlDialog`: 提供视图级 URL 插入对话框（`MediaUrlPlugin`），供工具栏按钮与斜杠命令使用
 
 ### 添加套件
 
@@ -176,17 +179,22 @@ const editor = createEditor({
 
 ### Input Rules
 
-`MediaKit` 已启用粘贴嵌入规则。在你自己的 `MediaEmbedPlugin` 上启用它：
+`MediaKit` 已启用嵌入和图片 URL 的粘贴规则。在你自己的插件上启用它们：
 
 ```tsx
-import { MediaEmbedRules } from 'platejs/media';
-import { MediaEmbedPlugin } from 'platejs/media/react';
+import { ImageRules, MediaEmbedRules } from 'platejs/media';
+import { ImagePlugin, MediaEmbedPlugin } from 'platejs/media/react';
 import { createEditor } from 'platejs/react';
 import { MediaEmbedElement } from '@/components/editor/media-embed';
+import { ImageElement } from '@/components/editor/media-image';
 
 const editor = createEditor({
   plugins: [
     // ...其他插件
+    ImagePlugin.configure({
+      component: ImageElement,
+      inputRules: [ImageRules.autoImage({ variant: 'paste' })],
+    }),
     MediaEmbedPlugin.configure({
       component: MediaEmbedElement,
       inputRules: [MediaEmbedRules.autoEmbed({ variant: 'paste' })],
@@ -196,13 +204,13 @@ const editor = createEditor({
 ```
 
 - `MediaEmbedRules.autoEmbed({ variant: 'paste' })`：在空段落中单独粘贴 YouTube、Vimeo、Dailymotion、Youku、Coub 或 X（Twitter）链接时嵌入它。粘贴先照常落地：有链接插件的粘贴规则时成为链接，没有时成为纯文本。随后，嵌入作为独立的撤销步骤插入到该段落上方，段落保持为空并保留光标。撤销一次恢复粘贴落地的内容，再撤销一次恢复空行。
+- `ImageRules.autoImage({ variant: 'paste' })`：在空段落中单独粘贴裸 `http` 或 `https` 网页图片 URL（`.apng`、`.avif`、`.bmp`、`.gif`、`.ico`、`.jfif`、`.jpeg`、`.jpg`、`.png`、`.svg`、`.webp`）时，以相同的两步撤销方式在其上方插入图片块，即使 `LinkRules.autolink({ variant: 'paste' })` 先把链接落地为超链接也同样生效。
 
 以下情况粘贴保持落地时的样子（链接或纯文本）：
 
 - 同一行还有其他文本，或链接后跟着换行；
 - 段落不是裸段落，例如列表项、标题、缩进或对齐的段落、折叠标题或媒体标题，或光标在代码块中；
 - 粘贴替换了选中的范围，剪贴板包含完整的 Plate 片段，或剪贴板没有纯文本；
-- 链接是带 `h` 参数的 Vimeo 链接，例如 Vimeo 嵌入代码中的播放器 URL，因为嵌入会丢掉该参数；
 - 视图在提议修改，例如建议模式；
 - 在 `EditorKit` 中，链接前后有空格或制表符，因为套件的 Markdown 或 HTML 粘贴会替换该行。开头的制表符或四个空格会成为代码块。
 
@@ -343,21 +351,17 @@ editor.plugin(ImagePlugin).update.insert({
 用于非 void、隔离且可通过键盘选择的图片元素。其直接行内 children 存储标题。
 
 <API name="ImagePlugin">
-<APIOptions type="ImagePluginState">
-  <APIItem name="disableEmbedInsert" type="boolean" optional>
-    禁用数据插入时的URL嵌入。
-    - **默认:** `false`
+<APIOptions type="MediaPluginState">
+  <APIItem name="isUrl" type="((text: string) => boolean) | null" optional>
+    检查文本字符串是否为有效 URL 的函数。
   </APIItem>
-  <APIItem name="isUrl" type="function" optional>
-    检查文本字符串是否为URL的函数。
-  </APIItem>
-  <APIItem name="transformUrl" type="function" optional>
-    转换URL的函数。
+  <APIItem name="transformUrl" type="((url: string) => string) | null" optional>
+    在校验和插入前转换 URL 的函数。
   </APIItem>
 </APIOptions>
 </API>
 
-`UploadPlugin` 处理粘贴的图片文件。没有更早的粘贴规则接管时，`ImagePlugin` 会把粘贴的图片 URL 插入为图片。在 `EditorKit` 中，链接 kit 的 `LinkRules.autolink({ variant: 'paste' })` 规则先运行，会把任何有效 URL（包括图片 URL）作为链接插入。如果该链接是在空行上单独粘贴的提供商链接，`MediaEmbedRules.autoEmbed({ variant: 'paste' })` 随后会在该行上方嵌入它。
+`UploadPlugin` 处理粘贴的图片文件。若要在空行粘贴图片 URL 时自动转为图片块，可在 `ImagePlugin` 的 `inputRules` 中添加 [`ImageRules.autoImage({ variant: 'paste' })`](#imagerulesautoimage)（`MediaKit` 已默认启用）。
 
 ### `VideoPlugin`
 
@@ -436,7 +440,7 @@ React 版 `UploadPlugin` 会把拖入的文件放在指针所在区块的边缘�
 | 提供商 | 接受的链接 | `url` | `sourceUrl` |
 | --- | --- | --- | --- |
 | YouTube | `youtube.com/watch?v=<id>`、`/shorts/<id>`、`/embed/<id>` 与 `/live/<id>`，以及 `youtu.be/<id>` | `https://www.youtube.com/embed/<id>` | `https://www.youtube.com/watch?v=<id>` |
-| Vimeo | `vimeo.com/<id>` 与 `player.vimeo.com/video/<id>`，不带 `h` 参数 | `https://player.vimeo.com/video/<id>` | `https://vimeo.com/<id>` |
+| Vimeo | `vimeo.com/<id>`、`vimeo.com/<id>/<hash>`、`player.vimeo.com/video/<id>` 与 `player.vimeo.com/video/<id>?h=<hash>` | `https://player.vimeo.com/video/<id>`（存在时保留 `?h=<hash>`） | `https://vimeo.com/<id>`（存在时保留 `/<hash>`） |
 | Dailymotion | `dailymotion.com/video/<id>` 与 `dai.ly/<id>` | `https://www.dailymotion.com/embed/video/<id>` | `https://www.dailymotion.com/video/<id>` |
 | Youku | `v.youku.com/v_show/id_<id>.html` | `https://player.youku.com/embed/<id>` | `https://v.youku.com/v_show/id_<id>.html` |
 | Coub | `coub.com/view/<id>` 与 `coub.com/embed/<id>` | `https://coub.com/embed/<id>` | `https://coub.com/view/<id>` |
@@ -445,6 +449,26 @@ React 版 `UploadPlugin` 会把拖入的文件放在指针所在区块的边缘�
 `youtube.com`、`vimeo.com`、`dailymotion.com`、`coub.com`、`x.com` 与 `twitter.com` 上的链接也可带 `www.`、`m.` 或 `mobile.` 前缀。YouTube 查询中的 `t` 或 `start` 时间，或片段中的 `t` 时间，按原值以 `&t=` 写入 `sourceUrl`。当该值是正的秒数时，例如 `90` 或 `1m30s`，`url` 还会以这些秒数得到 `?start=`。
 
 YouTube 播放列表、Vimeo 的 `showcase`、`channels`、`album` 或 `groups` 链接，以及 id 之后还有路径的链接，保持为链接。
+
+### `ImageRules.autoImage`
+
+返回一个用于 `ImagePlugin` 的 `inputRules` 的[后续粘贴规则](/docs/plugin-input-rules#follow-up-paste-rules)。
+
+<API name="ImageRules.autoImage">
+<APIParameters>
+  <APIItem name="options.variant" type="'paste'">
+    将在空段落中单独粘贴的裸 `http` 或 `https` 网页图片 URL 作为独立撤销步骤转换为其上方的图片块。
+  </APIItem>
+  <APIItem name="options.enabled" type="(context) => boolean" optional>
+    策略开关，在规则匹配前求值。
+  </APIItem>
+  <APIItem name="options.priority" type="number" optional>
+    在编辑器的粘贴规则中的排序。
+  </APIItem>
+</APIParameters>
+</API>
+
+该规则识别路径名以 `.apng`、`.avif`、`.bmp`、`.gif`、`.ico`、`.jfif`、`.jpeg`、`.jpg`、`.png`、`.svg` 或 `.webp` 结尾的 URL，并在插入前应用已安装 `ImagePlugin` 的 `isUrl` 和 `transformUrl` 状态。
 
 ### 上传任务
 
@@ -491,47 +515,31 @@ YouTube 播放列表、Vimeo 的 `showcase`、`channels`、`album` 或 `groups` 
 
 <API name="insert">
 <APIParameters>
-  <APIItem name="url" type="string">
-    图片 URL。
+  <APIItem name="input" type="ImageInsertInput">
+    包含 `url` 以及可选 `alt`、`caption`、`naturalHeight`、`naturalWidth`、`textAlign`、`title` 和 `width` 的对象。
   </APIItem>
-  <APIItem name="options" type="NodeInsertOptions" optional>
-    精确路径和选区选项。
+  <APIItem name="options" type="BlockInsertOptions" optional>
+    放置选项（`at`、`before`、`after`、`replaceEmpty`）和 `select` 选项。
   </APIItem>
 </APIParameters>
-
-<APIOptions type="NodeInsertOptions">
-  <APIItem name="at" type="Location" optional>
-    精确插入目标。省略时插入到选中的块之后。
-  </APIItem>
-  <APIItem name="select" type="boolean" optional>
-    选择插入的图片。
-  </APIItem>
-</APIOptions>
 </API>
 
 ### `editor.plugin(BaseMediaEmbedPlugin).update.insert`
 
-转换并规范化 URL，然后插入媒体嵌入元素。
+转换并规范化 URL 或 `<iframe>` 代码片段，然后插入媒体嵌入元素。
 
 <API name="insert">
 <APIParameters>
-  <APIItem name="url" type="string">
-    媒体 URL 或嵌入代码。
+  <APIItem name="input" type="ProviderMediaInsertInput">
+    包含 `url` 以及可选 `caption`、`textAlign` 和 `width` 的对象。
   </APIItem>
-  <APIItem name="options" type="NodeInsertOptions" optional>
-    精确路径和选区选项。
+  <APIItem name="options" type="BlockInsertOptions" optional>
+    放置选项（`at`、`before`、`after`、`replaceEmpty`）和 `select` 选项。
   </APIItem>
 </APIParameters>
-
-<APIOptions type="NodeInsertOptions">
-  <APIItem name="at" type="Location" optional>
-    精确插入目标。省略时必须存在当前选区。
-  </APIItem>
-  <APIItem name="select" type="boolean" optional>
-    选择插入的媒体嵌入。
-  </APIItem>
-</APIOptions>
 </API>
+
+每个媒体插件（`BaseImagePlugin`、`BaseMediaEmbedPlugin`、`BaseAudioPlugin`、`BaseVideoPlugin` 和 `BaseFilePlugin`）还提供 `update.upsert(input, options)` 和 `update.setUrl({ element, url })`。`BaseFilePlugin` 的 `update.insert` 省略 `name` 时，会从 URL 路径名派生默认文件名。
 
 ### `api.insertUrl`
 
@@ -553,17 +561,22 @@ const inserted = await editor.plugin(BaseImagePlugin).api.insertUrl(
 
 ## Registry Media UI
 
-`media-toolbar` 负责 URL 编辑、提交、取消和焦点恢复。
+`media-toolbar` 负责 URL 编辑、内联图片 `Alt text` 编辑、提交、取消和焦点恢复，并在块被锁定（`BaseLockPlugin`）时隐藏。
 每个复制的媒体节点直接读取其类型化元素和编辑器原语状态。
-`media-image` 渲染图片并打开 `media-preview-dialog`；预览对话框负责导航、缩放、平移和下载。
+`media-image` 渲染图片并打开 `media-preview-dialog`（`MediaPreviewPlugin`，使用视图级 `initialViewState`）；预览对话框负责导航、缩放、平移和下载。
+`media-url-dialog`（`MediaUrlPlugin`，使用视图级 `initialViewState`）提供 `insert-toolbar-button`、`media-toolbar-button` 和 `slash`（`/embed` 以及 `UploadPlugin` 未开启某类型时的 URL 插入）共享的 URL 对话框。
+
+`media-embed` 使用 `parseMediaEmbedUrl` 渲染已知提供商，将其他跨源 `http` 或 `https` URL 渲染在沙箱 `<iframe>`（`allow-scripts allow-presentation`）中，并将同源 URL 显示为外部链接卡片。
+`media-video` 使用 `LiteYouTubeEmbed` 渲染 YouTube 视频，使用沙箱 `<iframe>` 渲染其他已知视频提供商，使用原生 `<video controls>` 渲染直链视频文件。
 
 在可编辑的编辑器中，单击 `media-file` 会选中文件，双击会在新标签页打开它。只读编辑器中单击即打开文件。
-图片、文件、音频或视频节点被选中时，`media-toolbar` 在 Edit link、Caption 和删除按钮旁显示 Preview 按钮。
+图片、文件、音频或视频节点被选中时，`media-toolbar` 在 Edit link、Alt text（图片）、Caption 和删除按钮旁显示 Preview 按钮。
 图片的 Preview 打开 `media-preview-dialog`，其他媒体在新标签页打开文件。
 
 <ComponentSource name="media-toolbar" />
 <ComponentSource name="media-image" />
 <ComponentSource name="media-preview-dialog" />
+<ComponentSource name="media-url-dialog" />
 
 可调整大小的媒体直接组合 [`platejs/react`](/docs/api/resizable) 的
 `Resizable` 和 `ResizeHandle`。媒体 renderer 通过 scoped plugin update
@@ -571,70 +584,20 @@ const inserted = await editor.plugin(BaseImagePlugin).api.insertUrl(
 
 ## 工具函数
 
-### `parseMediaUrl`
+### `parseMediaEmbedUrl`
 
-解析媒体 URL 以进行插件特定的处理。
+将视频或 X（Twitter）URL 解析为规范化的提供商嵌入结果。
 
-<API name="parseMediaUrl">
+<API name="parseMediaEmbedUrl">
 <APIParameters>
   <APIItem name="url" type="string">
     要解析的媒体 URL。
   </APIItem>
-  <APIItem name="options.urlParsers" type="EmbedUrlParser[]">
-    用于识别 URL 的有序解析器。
-  </APIItem>
 </APIParameters>
 
-<APIReturns type="EmbedUrlData | undefined">
-  第一个安全的解析结果；没有解析器匹配时返回 `undefined`。
+<APIReturns type="ParsedMediaEmbed | undefined">
+  返回带 `kind: 'video' | 'tweet'` 的判别联合对象（含规范 `url`、`provider`、`id` 与可选 `sourceUrl`）；没有匹配的提供商时返回 `undefined`。
 </APIReturns>
-</API>
-
-### `parseVideoUrl`
-
-解析视频 URL 并提取视频 ID 和提供商特定的嵌入 URL。
-
-<API name="parseVideoUrl">
-<APIParameters>
-  <APIItem name="url" type="string">
-    要解析的视频 URL。
-  </APIItem>
-</APIParameters>
-
-<APIReturns type="EmbedUrlData | undefined">
-  如果解析成功，返回包含视频 ID 和提供商的对象；如果 URL 无效或不支持，则返回 undefined。
-</APIReturns>
-</API>
-
-### `parseTwitterUrl`
-
-解析 Twitter URL 并提取推文 ID。
-
-<API name="parseTwitterUrl">
-<APIParameters>
-  <APIItem name="url" type="string">
-    Twitter URL。
-  </APIItem>
-</APIParameters>
-
-<APIReturns>
-  <APIItem type="EmbedUrlData | undefined">
-    如果解析成功，返回包含推文 ID 和提供商的对象。
-    如果 URL 无效或不匹配任何支持的视频提供商，则返回 undefined。
-  </APIItem>
-</APIReturns>
-</API>
-
-### `parseIframeUrl`
-
-解析 iframe 嵌入的 URL。
-
-<API name="parseIframeUrl">
-<APIParameters>
-  <APIItem name="url" type="string">
-    iframe 的 URL 或嵌入代码。
-  </APIItem>
-</APIParameters>
 </API>
 
 ## 类型
@@ -657,14 +620,30 @@ import type { UploadElement } from 'platejs/upload';
 `UploadElement` 从 `BaseUploadPlugin` 派生，并且需要严格的
 `kind`：`'audio' | 'file' | 'image' | 'video'`。
 
-### `EmbedUrlData`
+### `ParsedMediaEmbed` 与 `MediaEmbedProvider`
 
 ```tsx
-export interface EmbedUrlData {
-  id?: string;
-  provider?: string;
-  sourceKind?: 'allowlisted_snippet' | 'iframe' | 'url';
-  sourceUrl?: string;
-  url?: string;
-}
+export type MediaEmbedProvider =
+  | 'coub'
+  | 'dailymotion'
+  | 'twitter'
+  | 'vimeo'
+  | 'youku'
+  | 'youtube';
+
+export type ParsedMediaEmbed =
+  | {
+      id: string;
+      kind: 'tweet';
+      provider: 'twitter';
+      sourceUrl?: string;
+      url: string;
+    }
+  | {
+      id: string;
+      kind: 'video';
+      provider: Exclude<MediaEmbedProvider, 'twitter'>;
+      sourceUrl?: string;
+      url: string;
+    };
 ```

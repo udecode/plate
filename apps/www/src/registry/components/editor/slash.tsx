@@ -9,6 +9,7 @@ import {
   Columns3Icon,
   FileUpIcon,
   FilmIcon,
+  FrameIcon,
   Heading1Icon,
   Heading2Icon,
   Heading3Icon,
@@ -35,6 +36,7 @@ import {
   BaseHorizontalRulePlugin,
   BaseListPlugin,
   BaseParagraphPlugin,
+  type Element as PlateElement,
   type PluginTransaction,
 } from 'platejs';
 import { AIPlugin } from 'platejs/ai/react';
@@ -49,6 +51,7 @@ import {
   BaseAudioPlugin,
   BaseFilePlugin,
   BaseImagePlugin,
+  BaseMediaEmbedPlugin,
   BaseVideoPlugin,
 } from 'platejs/media';
 import {
@@ -60,7 +63,7 @@ import {
 } from 'platejs/react';
 import { BaseTablePlugin } from 'platejs/table';
 import { BaseTocPlugin } from 'platejs/toc';
-import { BaseUploadPlugin } from 'platejs/upload';
+import { BaseUploadPlugin, type UploadKind } from 'platejs/upload';
 import * as React from 'react';
 
 import {
@@ -73,12 +76,18 @@ import {
   rankOptions,
   useInlineComboboxQuery,
 } from './inline-combobox';
+import { MediaUrlPlugin, type MediaUrlTarget } from './media-url-dialog';
 
 type CanTransaction = Omit<PluginTransaction, 'dom' | 'history' | 'plugins'>;
 
 type Item = {
   icon: React.ReactNode;
   label: string;
+  /**
+   * The block an `onClick` insert places later, such as media a URL dialog
+   * asks for. The menu dry-runs it to disable the item.
+   */
+  block?: (editor: Editor) => PlateElement | undefined;
   description?: string;
   focusEditor?: boolean;
   isAvailable?: (editor: Editor) => boolean;
@@ -100,6 +109,33 @@ const columnsItem = (columns: 2 | 3): Item => ({
     tx.plugin(BaseColumnGroupPlugin).upsert({ columns }, { select: true }),
 });
 
+const acceptsUpload = (editor: Editor, kind: UploadKind) => {
+  const upload = editor.plugin(BaseUploadPlugin);
+
+  return upload.installed && upload.api.accept(kind) !== null;
+};
+
+const mediaUrlBlock = (
+  editor: Editor,
+  plugin: MediaUrlTarget
+): PlateElement => ({
+  children: [{ text: '' }],
+  type: editor.plugin(plugin).schema.type,
+  url: 'https://platejs.org/',
+});
+
+// The completion has already removed the query, so the media replaces the
+// paragraph it leaves empty.
+const openMediaUrl = (editor: Editor, plugin: MediaUrlTarget) => {
+  const mediaUrl = editor.plugin(MediaUrlPlugin);
+
+  if (!mediaUrl.installed || editor.read.view.isReadOnly()) return;
+
+  mediaUrl.api.open(plugin, { replaceEmpty: true, select: true });
+};
+
+// Uploads the kind when the upload plugin accepts it, and otherwise asks for
+// a URL.
 const mediaItem = ({
   icon,
   keywords,
@@ -109,7 +145,7 @@ const mediaItem = ({
 }: {
   icon: React.ReactNode;
   keywords: readonly string[];
-  kind: 'audio' | 'file' | 'image' | 'video';
+  kind: UploadKind;
   label: string;
   plugin:
     | typeof BaseAudioPlugin
@@ -117,20 +153,26 @@ const mediaItem = ({
     | typeof BaseImagePlugin
     | typeof BaseVideoPlugin;
 }): Item => ({
+  block: (editor) =>
+    acceptsUpload(editor, kind) ? undefined : mediaUrlBlock(editor, plugin),
+  focusEditor: false,
   icon,
-  isAvailable: (editor) => {
-    const upload = editor.plugin(BaseUploadPlugin);
-
-    return (
-      upload.installed &&
-      editor.plugin(plugin).installed &&
-      upload.api.accept(kind) !== null
-    );
-  },
+  isAvailable: (editor) =>
+    editor.plugin(plugin).installed &&
+    (acceptsUpload(editor, kind) || editor.plugin(MediaUrlPlugin).installed),
   keywords,
   label,
-  onSelect: (_editor, tx) =>
-    tx.plugin(BaseUploadPlugin).upsert({ kind }, { select: true }),
+  onClick: (editor) => {
+    if (!acceptsUpload(editor, kind)) {
+      openMediaUrl(editor, plugin);
+    } else if (!editor.read.view.isReadOnly()) {
+      editor.api.dom.focus();
+    }
+  },
+  onSelect: (editor, tx) =>
+    acceptsUpload(editor, kind)
+      ? tx.plugin(BaseUploadPlugin).upsert({ kind }, { select: true })
+      : undefined,
 });
 
 type Group = {
@@ -341,6 +383,19 @@ const groups: Group[] = [
         label: 'File',
         plugin: BaseFilePlugin,
       }),
+      {
+        block: (editor) => mediaUrlBlock(editor, BaseMediaEmbedPlugin),
+        focusEditor: false,
+        icon: <FrameIcon />,
+        isAvailable: (editor) =>
+          editor.plugin(BaseMediaEmbedPlugin).installed &&
+          editor.plugin(MediaUrlPlugin).installed,
+        keywords: ['iframe', 'youtube', 'vimeo', 'tweet', 'link'],
+        label: 'Embed',
+        onClick: (editor) => {
+          openMediaUrl(editor, BaseMediaEmbedPlugin);
+        },
+      },
     ],
   },
   {
@@ -515,20 +570,34 @@ function SlashComboboxContentView({ uploadRules }: { uploadRules: unknown }) {
   // This content mounts when the menu opens, so each item's insert is dry-run
   // once per open rather than on every query keystroke. A lock, the schema,
   // read-only or Suggesting can refuse it.
-  const [refused] = React.useState(
-    () =>
-      new Set(
-        allGroups.flatMap(({ items }) =>
-          items.flatMap(({ isAvailable, label, onSelect }) =>
-            onSelect &&
-            (isAvailable?.(editor) ?? true) &&
-            !editor.can((tx) => onSelect(editor, tx))
-              ? [label]
-              : []
-          )
-        )
+  const [refused] = React.useState(() => {
+    const entry = editor.read.selection()
+      ? editor.read.nodes.block()
+      : undefined;
+
+    return new Set(
+      allGroups.flatMap(({ items }) =>
+        items.flatMap(({ block, isAvailable, label, onSelect }) => {
+          if (!(isAvailable?.(editor) ?? true)) return [];
+          if (onSelect && !editor.can((tx) => onSelect(editor, tx))) {
+            return [label];
+          }
+
+          const placeholder = block?.(editor);
+
+          return placeholder &&
+            (!entry ||
+              !editor.can(
+                (tx) =>
+                  tx.blocks.insert(placeholder, { after: entry[1] }) !==
+                  undefined
+              ))
+            ? [label]
+            : [];
+        })
       )
-  );
+    );
+  });
   const availableGroups = getAvailableGroups(
     allGroups,
     editor,

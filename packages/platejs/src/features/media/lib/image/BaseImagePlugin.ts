@@ -1,34 +1,49 @@
 import {
+  type BaseInputRule,
+  defineInputRule,
   isUrl,
   type Descendant,
   definePlugin,
-  type DefinitionOf,
   type ElementOf,
+  type InsertDataInputRuleReadContext,
   NodeApi,
   PLUGINS,
   property,
   schema,
   TextApi,
 } from '../../../../core';
-import { domCommands } from '../../../../dom/plite-dom.internal';
 import { imageLink } from '../../../../internal/plugin/imageLink';
 import { getMarkdownParagraphType } from '../../../../internal/plugin/markdownParagraph';
 import { isScriptUrl, isStoredUrl } from '../../../../internal/utils/urlPolicy';
-import { isPlainTextPasteTarget } from '../../../../lib/plugins/dom/isPlainTextPasteTarget.internal';
+import type { MediaPluginState } from '../BaseMediaPlugin';
+import { holdsOneLink } from '../media/parseMediaEmbedUrl.internal';
+import { readHtmlMediaWidth, writeHtmlMediaWidth } from '../mediaHtml.internal';
+import {
+  applyBarePasteFollowUp,
+  resolveBarePasteMatch,
+} from '../mediaPasteRule.internal';
 import {
   defineMediaPlugin,
   mediaElementProperties,
-  type MediaPluginState,
-} from '../BaseMediaPlugin';
-import { readHtmlMediaWidth, writeHtmlMediaWidth } from '../mediaHtml.internal';
+} from '../mediaPlugin.internal';
 
-export type ImagePluginState = {
-  /** Disable url embed on insert data. */
-  disableEmbedInsert: boolean;
-} & MediaPluginState;
+const WEB_IMAGE_EXTENSIONS = new Set([
+  'apng',
+  'avif',
+  'bmp',
+  'gif',
+  'ico',
+  'jfif',
+  'jpeg',
+  'jpg',
+  'png',
+  'svg',
+  'webp',
+]);
 
-const initialState: ImagePluginState = {
-  disableEmbedInsert: false,
+const ALLOWED_IMAGE_LINK_PROTOCOLS = new Set(['http:', 'https:']);
+
+const initialState: MediaPluginState = {
   isUrl: null,
   transformUrl: null,
 };
@@ -48,6 +63,42 @@ const readPositiveSafeInteger = (value: null | string) => {
   const parsed = readPositiveNumber(value);
 
   return isPositiveSafeInteger(parsed) ? parsed : undefined;
+};
+
+const readWebImageLink = (
+  text: string
+): { href: string; url: string } | undefined => {
+  if (!isUrl(text)) return undefined;
+
+  let parsed: URL;
+
+  try {
+    parsed = new URL(text);
+  } catch {
+    return undefined;
+  }
+
+  if (!ALLOWED_IMAGE_LINK_PROTOCOLS.has(parsed.protocol)) return undefined;
+
+  const segment = parsed.pathname.split('/').findLast(Boolean);
+
+  if (!segment) return undefined;
+
+  const dot = segment.lastIndexOf('.');
+
+  if (dot <= 0) return undefined;
+
+  const extension = segment.slice(dot + 1).toLowerCase();
+
+  return WEB_IMAGE_EXTENSIONS.has(extension)
+    ? { href: parsed.href, url: text }
+    : undefined;
+};
+
+const readPastedImageLink = (text: string) => {
+  const url = text.replace(/^[ \t]+|[ \t]+$/g, '');
+
+  return url && holdsOneLink(url) ? readWebImageLink(url) : undefined;
 };
 
 const readImageSize = (
@@ -100,10 +151,6 @@ const markdownImageAttributes = {
 } as const;
 
 /**
- * An `<img>` whose `src` is unusable, such as an unsafe one, is removed; its
- * caption, or else its alt text, stays as a paragraph.
- */
-/**
  * An image whose `src` cannot load keeps its caption, or else its alt text, as
  * a paragraph. Markdown already reported a script `src` as a lossless removal;
  * any other source loses a visible image.
@@ -140,7 +187,7 @@ const markdownImageFallback = (
   return children ? [{ children, type: paragraphType }] : [];
 };
 
-/** Enables support for images. */
+/** Enables support for image elements with direct editable captions. */
 export const BaseImagePlugin = definePlugin(PLUGINS.image, {
   initialState,
   schema: {
@@ -514,166 +561,42 @@ export const BaseImagePlugin = definePlugin(PLUGINS.image, {
       url: options.transformUrl?.(url) ?? url,
     }))
   )
-  .extend(({ api, editor, schema: { type }, store }) => {
-    const embedsUrl = (text: string) => {
-      const extension = isUrl(text)
-        ? new URL(text).pathname.split('.').pop()?.toLowerCase()
-        : undefined;
+  .extend(({ api, schema: { type } }) => ({
+    contributions: [
+      imageLink.of((text) => {
+        const properties = readWebImageLink(text)
+          ? api.normalizeUrl(text)
+          : undefined;
 
-      return (
-        !store.get().disableEmbedInsert &&
-        extension !== undefined &&
-        imageExtensions.has(extension)
-      );
-    };
+        return properties && { ...properties, children: [{ text: '' }], type };
+      }),
+    ],
+  }));
 
-    return {
-      commands: ({ around }) => [
-        around(domCommands.insertData, ({ input, next, state }) => {
-          const text = input.getData('text/plain');
-
-          if (
-            !embedsUrl(text) ||
-            isPlainTextPasteTarget(state) ||
-            editor.api.dom.clipboard.readSlice(input).kind === 'slice'
-          ) {
-            return next();
-          }
-
-          let inserted = false;
-          const transaction = state.transaction((tx) => {
-            inserted = tx.image.insert({ url: text });
-          });
-
-          return inserted ? transaction : next();
+/** Input rules that turn a pasted image link into an image block. */
+export const ImageRules = {
+  /**
+   * An image link pasted alone on an empty paragraph becomes an image block
+   * above that paragraph, as its own undo step after the paste. The paragraph
+   * stays, empty.
+   */
+  autoImage: ({
+    variant: _,
+    ...options
+  }: { variant: 'paste' } & BaseInputRule<InsertDataInputRuleReadContext>) =>
+    defineInputRule(BaseImagePlugin, {
+      ...options,
+      target: 'insertData',
+      resolve: (context) => resolveBarePasteMatch(context, readPastedImageLink),
+      followUp: ({ tx }, match) =>
+        applyBarePasteFollowUp(tx, match, {
+          insert: (link, before) =>
+            tx.image.insert({ url: link.url }, { before, select: false }),
+          matches: (initial, committed) => initial.href === committed.href,
+          readCandidate: readPastedImageLink,
         }),
-      ],
-      contributions: [
-        imageLink.of((text) => {
-          const properties = embedsUrl(text)
-            ? api.normalizeUrl(text)
-            : undefined;
+    }),
+};
 
-          return (
-            properties && { ...properties, children: [{ text: '' }], type }
-          );
-        }),
-      ],
-    };
-  });
-
-export type ImageDefinition = DefinitionOf<typeof BaseImagePlugin>;
+/** Image element shape derived from {@link BaseImagePlugin}. */
 export type ImageElement = ElementOf<typeof BaseImagePlugin>;
-
-const imageExtensions = new Set([
-  '3dv',
-  'ai',
-  'amf',
-  'art',
-  'ase',
-  'awg',
-  'blp',
-  'bmp',
-  'bw',
-  'cd5',
-  'cdr',
-  'cgm',
-  'cit',
-  'cmx',
-  'cpt',
-  'cr2',
-  'cur',
-  'cut',
-  'dds',
-  'dib',
-  'djvu',
-  'dxf',
-  'e2d',
-  'ecw',
-  'egt',
-  'emf',
-  'eps',
-  'exif',
-  'fs',
-  'gbr',
-  'gif',
-  'gpl',
-  'grf',
-  'hdp',
-  'icns',
-  'ico',
-  'iff',
-  'int',
-  'inta',
-  'jfif',
-  'jng',
-  'jp2',
-  'jpeg',
-  'jpg',
-  'jps',
-  'jxr',
-  'lbm',
-  'liff',
-  'max',
-  'miff',
-  'mng',
-  'msp',
-  'nitf',
-  'nrrd',
-  'odg',
-  'ota',
-  'pam',
-  'pbm',
-  'pc1',
-  'pc2',
-  'pc3',
-  'pcf',
-  'pct',
-  'pcx',
-  'pdd',
-  'pdn',
-  'pgf',
-  'pgm',
-  'pi1',
-  'pi2',
-  'pi3',
-  'pict',
-  'png',
-  'pnm',
-  'pns',
-  'ppm',
-  'psb',
-  'psd',
-  'psp',
-  'px',
-  'pxm',
-  'pxr',
-  'qfx',
-  'ras',
-  'raw',
-  'rgb',
-  'rgba',
-  'rle',
-  'sct',
-  'sgi',
-  'sid',
-  'stl',
-  'sun',
-  'svg',
-  'sxd',
-  'tga',
-  'tif',
-  'tiff',
-  'v2d',
-  'vnd',
-  'vrml',
-  'vtf',
-  'wdp',
-  'webp',
-  'wmf',
-  'x3d',
-  'xar',
-  'xbm',
-  'xcf',
-  'xpm',
-]);

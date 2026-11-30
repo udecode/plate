@@ -393,6 +393,7 @@
         "diff-match-patch-ts@^0.6.0"
       ],
       "registryDependencies": [
+        "https://platejs.org/r/caption-static.json",
         "button"
       ],
       "files": [
@@ -788,12 +789,12 @@
       "description": "A menu for inserting different types of blocks.",
       "dependencies": [
         "diff-match-patch-ts@^0.6.0",
-        "platejs",
-        "sonner"
+        "platejs"
       ],
       "registryDependencies": [
         "https://platejs.org/r/editor-dropdown-menu.json",
         "https://platejs.org/r/link.json",
+        "https://platejs.org/r/media-url-dialog.json",
         "https://platejs.org/r/toolbar.json"
       ],
       "files": [
@@ -958,9 +959,8 @@
       "registryDependencies": [
         "https://platejs.org/r/upload.json",
         "https://platejs.org/r/editor-dropdown-menu.json",
-        "https://platejs.org/r/toolbar.json",
-        "alert-dialog",
-        "input"
+        "https://platejs.org/r/media-url-dialog.json",
+        "https://platejs.org/r/toolbar.json"
       ],
       "files": [
         {
@@ -1961,6 +1961,39 @@
       "type": "registry:component"
     },
     {
+      "name": "media-url-dialog",
+      "title": "Media URL Dialog",
+      "description": "A dialog for inserting an image, video, audio, file or embed by URL.",
+      "dependencies": [
+        "platejs",
+        "sonner",
+        "diff-match-patch-ts@^0.6.0"
+      ],
+      "registryDependencies": [
+        "alert-dialog",
+        "input"
+      ],
+      "files": [
+        {
+          "path": "src/registry/components/editor/media-url-dialog.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/media-url-dialog.tsx"
+        }
+      ],
+      "meta": {
+        "docs": [
+          {
+            "route": "/docs/media"
+          }
+        ],
+        "examples": [
+          "media-demo",
+          "media-pro"
+        ]
+      },
+      "type": "registry:component"
+    },
+    {
       "name": "kbd",
       "title": "Keyboard Input",
       "description": "A component for styling keyboard shortcuts.",
@@ -2074,6 +2107,7 @@
       "registryDependencies": [
         "https://platejs.org/r/caption.json",
         "https://platejs.org/r/inert-remote-media.json",
+        "https://platejs.org/r/media-embed-static.json",
         "https://platejs.org/r/media-toolbar.json",
         "https://platejs.org/r/resize-handle.json"
       ],
@@ -2183,7 +2217,6 @@
       "description": "A video player component with YouTube and file upload support.",
       "dependencies": [
         "platejs",
-        "react-player@3.3.1",
         "react-lite-youtube-embed",
         "cn",
         "diff-match-patch-ts@^0.6.0"
@@ -2191,6 +2224,7 @@
       "registryDependencies": [
         "https://platejs.org/r/caption.json",
         "https://platejs.org/r/inert-remote-media.json",
+        "https://platejs.org/r/media-embed-static.json",
         "https://platejs.org/r/media-toolbar.json",
         "https://platejs.org/r/resize-handle.json"
       ],
@@ -2228,7 +2262,8 @@
       ],
       "registryDependencies": [
         "https://platejs.org/r/caption-static.json",
-        "https://platejs.org/r/inert-remote-media.json"
+        "https://platejs.org/r/inert-remote-media.json",
+        "https://platejs.org/r/media-embed-static.json"
       ],
       "files": [
         {
@@ -4306,6 +4341,7 @@
         "https://platejs.org/r/media-file.json",
         "https://platejs.org/r/media-image.json",
         "https://platejs.org/r/media-preview-dialog.json",
+        "https://platejs.org/r/media-url-dialog.json",
         "https://platejs.org/r/media-video.json"
       ],
       "files": [
@@ -4440,7 +4476,8 @@
         "unified@^11.0.5"
       ],
       "registryDependencies": [
-        "https://platejs.org/r/inline-combobox.json"
+        "https://platejs.org/r/inline-combobox.json",
+        "https://platejs.org/r/media-url-dialog.json"
       ],
       "files": [
         {

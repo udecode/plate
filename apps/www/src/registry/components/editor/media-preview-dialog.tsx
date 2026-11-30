@@ -5,8 +5,13 @@ import { ArrowLeft, ArrowRight, Download, Minus, Plus, X } from 'lucide-react';
 import type { Element, NodeKey, Path } from 'platejs';
 import { isHotkey } from 'platejs/dom';
 import { BaseImagePlugin } from 'platejs/media';
-import { ImagePlugin } from 'platejs/media/react';
-import { useComposedRef, useEditor, usePluginStore } from 'platejs/react';
+import {
+  type EditableSiblingProps,
+  definePlugin,
+  useComposedRef,
+  useEditor,
+  useViewStore,
+} from 'platejs/react';
 import * as React from 'react';
 import { createPortal } from 'react-dom';
 
@@ -30,9 +35,10 @@ type PreviewItem = {
 type ImagePreviewState = {
   boundingClientRect: DOMRect | null;
   currentPreview: PreviewItem | null;
+  /** The Editable that opened the preview; only its dialog mounts. */
+  host: HTMLElement | null;
   isEditingScale: boolean;
-  openEditorId: string | null;
-  previewList: PreviewItem[];
+  previewList: readonly PreviewItem[];
   scale: number;
   translate: { x: number; y: number };
 };
@@ -40,167 +46,152 @@ type ImagePreviewState = {
 const createInitialPreviewState = (): ImagePreviewState => ({
   boundingClientRect: null,
   currentPreview: null,
+  host: null,
   isEditingScale: false,
-  openEditorId: null,
   previewList: [],
   scale: 1,
   translate: { x: 0, y: 0 },
 });
 
-export const imagePlugin = ImagePlugin.extend({
-  initialState: { preview: createInitialPreviewState() },
-}).extend(({ editor, store }) => ({
-  api: () => ({
-    preview: {
-      close: () => {
-        store.set({ preview: createInitialPreviewState() });
-        editor.api.dom.focus();
-      },
-      next: () => {
-        const preview = store.get('preview');
-        const currentIndex = preview.currentPreview
-          ? preview.previewList.findIndex(
-              (item) =>
-                item.url === preview.currentPreview?.url &&
-                item.key === preview.currentPreview.key
-            )
-          : -1;
+const findPreviewIndex = ({
+  currentPreview,
+  previewList,
+}: {
+  currentPreview: PreviewItem | null;
+  previewList: readonly PreviewItem[];
+}) =>
+  currentPreview
+    ? previewList.findIndex(
+        (item) =>
+          item.url === currentPreview.url && item.key === currentPreview.key
+      )
+    : -1;
 
-        if (
-          currentIndex >= 0 &&
-          currentIndex < preview.previewList.length - 1
-        ) {
-          store.set({
-            preview: {
-              ...preview,
-              boundingClientRect: null,
-              currentPreview: preview.previewList[currentIndex + 1],
-              isEditingScale: false,
-              scale: 1,
-              translate: { x: 0, y: 0 },
-            },
-          });
-        }
-      },
-      // Keys differ between the owner and view editors, so the image passes
-      // its path and this editor resolves every key.
-      // The dialog fetches every listed URL, so it skips remote images that
-      // are pending suggestions from someone else.
-      open: (at: Path, resolvedUrl: string) => {
-        const currentKey = editor.key(at);
-        const current = editor.read.nodes.get(at, { type: BaseImagePlugin });
-        const blocked = (url: unknown, node: Element) =>
-          isInertRemoteMedia(editor, url) ||
-          isPendingRemoteMediaNode(editor, node, editor.userId);
+const resetZoom = {
+  boundingClientRect: null,
+  isEditingScale: false,
+  scale: 1,
+  translate: { x: 0, y: 0 },
+};
 
-        if (!currentKey || !current || blocked(resolvedUrl, current[0])) {
-          return;
-        }
+/** A full-screen preview of the images of one view, opened from an image. */
+export const MediaPreviewPlugin = definePlugin('mediaPreview', {
+  initialViewState: () => createInitialPreviewState(),
+  api: ({ editor, viewStore }) => ({
+    close: () => {
+      viewStore.set(createInitialPreviewState());
+      editor.api.dom.focus();
+    },
+    next: () => {
+      const preview = viewStore.get();
+      const index = findPreviewIndex(preview);
 
-        store.set({
-          preview: {
-            ...createInitialPreviewState(),
-            currentPreview: {
-              key: currentKey,
-              url: resolvedUrl,
-            },
-            openEditorId: editor.id,
-            previewList: Array.from(
-              editor.read.nodes.entries({ at: [], type: BaseImagePlugin })
-            ).flatMap(([node, path]) => {
-              const key = editor.key(path);
-
-              return key == null ||
-                (key !== currentKey && blocked(node.url, node))
-                ? []
-                : [
-                    {
-                      key,
-                      url: key === currentKey ? resolvedUrl : node.url,
-                    },
-                  ];
-            }),
-          },
+      if (index >= 0 && index < preview.previewList.length - 1) {
+        viewStore.set({
+          ...resetZoom,
+          currentPreview: preview.previewList[index + 1],
         });
-      },
-      previous: () => {
-        const preview = store.get('preview');
-        const currentIndex = preview.currentPreview
-          ? preview.previewList.findIndex(
-              (item) =>
-                item.url === preview.currentPreview?.url &&
-                item.key === preview.currentPreview.key
-            )
-          : -1;
+      }
+    },
+    // Keys differ between the owner and view editors, so the image passes
+    // its path and this editor resolves every key.
+    // The dialog fetches every listed URL, so it skips remote images that
+    // are pending suggestions from someone else.
+    open: (at: Path, resolvedUrl: string) => {
+      const currentKey = editor.key(at);
+      const current = editor.read.nodes.get(at, { type: BaseImagePlugin });
+      const blocked = (url: unknown, node: Element) =>
+        isInertRemoteMedia(editor, url) ||
+        isPendingRemoteMediaNode(editor, node, editor.userId);
 
-        if (currentIndex > 0) {
-          store.set({
-            preview: {
-              ...preview,
-              boundingClientRect: null,
-              currentPreview: preview.previewList[currentIndex - 1],
-              isEditingScale: false,
-              scale: 1,
-              translate: { x: 0, y: 0 },
-            },
-          });
-        }
-      },
-      setEditingScale: (isEditingScale: boolean) => {
-        const preview = store.get('preview');
-        store.set({ preview: { ...preview, isEditingScale } });
-      },
-      setScale: (scale: number) => {
-        const preview = store.get('preview');
-        store.set({
-          preview: {
-            ...preview,
-            boundingClientRect: scale <= 1 ? null : preview.boundingClientRect,
-            scale,
-            translate: scale <= 1 ? { x: 0, y: 0 } : preview.translate,
-          },
+      if (!currentKey || !current || blocked(resolvedUrl, current[0])) {
+        return;
+      }
+
+      viewStore.set({
+        ...createInitialPreviewState(),
+        currentPreview: { key: currentKey, url: resolvedUrl },
+        host: editor.api.dom.editable(),
+        previewList: Array.from(
+          editor.read.nodes.entries({ at: [], type: BaseImagePlugin })
+        ).flatMap(([node, path]) => {
+          const key = editor.key(path);
+
+          return key == null || (key !== currentKey && blocked(node.url, node))
+            ? []
+            : [{ key, url: key === currentKey ? resolvedUrl : node.url }];
+        }),
+      });
+    },
+    previous: () => {
+      const index = findPreviewIndex(viewStore.get());
+
+      if (index > 0) {
+        viewStore.set({
+          ...resetZoom,
+          currentPreview: viewStore.get('previewList')[index - 1],
         });
-      },
-      setTranslate: (translate: { x: number; y: number }) => {
-        const preview = store.get('preview');
-        store.set({ preview: { ...preview, translate } });
-      },
-      zoomIn: () => {
-        const preview = store.get('preview');
-        const scale = ZOOM_LEVELS.find((target) => preview.scale < target);
+      }
+    },
+    setBoundingClientRect: (boundingClientRect: DOMRect) => {
+      viewStore.set({ boundingClientRect });
+    },
+    setEditingScale: (isEditingScale: boolean) => {
+      viewStore.set({ isEditingScale });
+    },
+    setScale: (scale: number) => {
+      viewStore.set(scale <= 1 ? { ...resetZoom, scale } : { scale });
+    },
+    setTranslate: (translate: { x: number; y: number }) => {
+      viewStore.set({ translate });
+    },
+    zoomIn: () => {
+      const current = viewStore.get('scale');
+      const scale = ZOOM_LEVELS.find((target) => current < target);
 
-        if (scale !== undefined) {
-          store.set({ preview: { ...preview, scale } });
-        }
-      },
-      zoomOut: () => {
-        const preview = store.get('preview');
-        const scale = ZOOM_LEVELS.findLast((target) => preview.scale > target);
+      if (scale !== undefined) viewStore.set({ scale });
+    },
+    zoomOut: () => {
+      const current = viewStore.get('scale');
+      const scale = ZOOM_LEVELS.findLast((target) => current > target);
 
-        if (scale !== undefined) {
-          store.set({
-            preview: {
-              ...preview,
-              boundingClientRect:
-                scale <= 1 ? null : preview.boundingClientRect,
-              scale,
-              translate: scale <= 1 ? { x: 0, y: 0 } : preview.translate,
-            },
-          });
-        }
-      },
+      if (scale !== undefined) {
+        viewStore.set(scale <= 1 ? { ...resetZoom, scale } : { scale });
+      }
     },
   }),
-  selectors: {
-    previewOpen: (state) => state.preview.openEditorId === editor.id,
-  },
-}));
+  slots: { afterEditable: MediaPreviewDialog },
+});
 
-export function MediaPreviewDialog() {
+export function MediaPreviewDialog({ editableRef }: EditableSiblingProps) {
   const editor = useEditor();
-  const { api } = editor.plugin(imagePlugin);
-  const preview = usePluginStore(imagePlugin, 'preview');
-  const isOpen = usePluginStore(imagePlugin, 'previewOpen');
+  const { api } = editor.plugin(MediaPreviewPlugin);
+  const preview = useViewStore(MediaPreviewPlugin, (state) => state);
+  // Each Editable of the view mounts this slot; only the one that opened the
+  // preview shows it.
+  const isOpen = useViewStore(
+    MediaPreviewPlugin,
+    (state) =>
+      state.currentPreview !== null &&
+      state.host !== null &&
+      editableRef.current === state.host
+  );
+
+  React.useEffect(() => {
+    const mounted = editableRef.current;
+
+    return () => {
+      const current = editor.plugin(MediaPreviewPlugin);
+
+      if (
+        mounted !== null &&
+        current.installed &&
+        current.viewStore.get('host') === mounted
+      ) {
+        current.viewStore.set(createInitialPreviewState());
+      }
+    };
+  }, [editableRef, editor]);
   const {
     boundingClientRect,
     currentPreview,
@@ -209,12 +200,7 @@ export function MediaPreviewDialog() {
     scale,
     translate,
   } = preview;
-  const currentPreviewIndex = currentPreview
-    ? previewList.findIndex(
-        (item) =>
-          item.url === currentPreview.url && item.key === currentPreview.key
-      )
-    : null;
+  const currentPreviewIndex = currentPreview ? findPreviewIndex(preview) : null;
   const prevDisabled = currentPreviewIndex === 0;
   const nextDisabled = currentPreviewIndex === previewList.length - 1;
   const zoomOutDisabled = scale <= 0.5;
@@ -251,7 +237,7 @@ export function MediaPreviewDialog() {
         nextY = y;
       }
 
-      api.preview.setTranslate({ x: nextX, y: nextY });
+      api.setTranslate({ x: nextX, y: nextY });
     };
 
     document.addEventListener('wheel', onWheel, { passive: false });
@@ -259,7 +245,7 @@ export function MediaPreviewDialog() {
     return () => {
       document.removeEventListener('wheel', onWheel);
     };
-  }, [api.preview, boundingClientRect, isOpen, scale, translate]);
+  }, [api, boundingClientRect, isOpen, scale, translate]);
 
   React.useEffect(() => {
     if (!isOpen) return undefined;
@@ -268,7 +254,7 @@ export function MediaPreviewDialog() {
       if (!isHotkey('escape', event)) return;
 
       event.stopPropagation();
-      api.preview.close();
+      api.close();
     };
 
     // Capture so an editor or popover handler cannot swallow Escape first.
@@ -277,7 +263,7 @@ export function MediaPreviewDialog() {
     return () => {
       document.removeEventListener('keydown', onKeyDown, true);
     };
-  }, [api.preview, isOpen]);
+  }, [api, isOpen]);
 
   const handleDownload = () => {
     if (!currentPreview?.url) return;
@@ -308,7 +294,7 @@ export function MediaPreviewDialog() {
       <button
         aria-label="Close preview"
         className="absolute inset-0 size-full border-0 bg-black p-0 opacity-60"
-        onClick={api.preview.close}
+        onClick={api.close}
         type="button"
       />
       <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
@@ -322,7 +308,7 @@ export function MediaPreviewDialog() {
             <Button
               aria-label="Previous image"
               disabled={prevDisabled}
-              onClick={api.preview.previous}
+              onClick={api.previous}
               size="icon-sm"
               variant="ghost"
             >
@@ -334,7 +320,7 @@ export function MediaPreviewDialog() {
             <Button
               aria-label="Next image"
               disabled={nextDisabled}
-              onClick={api.preview.next}
+              onClick={api.next}
               size="icon-sm"
               variant="ghost"
             >
@@ -347,7 +333,7 @@ export function MediaPreviewDialog() {
             <Button
               aria-label="Zoom out"
               disabled={zoomOutDisabled}
-              onClick={api.preview.zoomOut}
+              onClick={api.zoomOut}
               size="icon-sm"
               variant="ghost"
             >
@@ -360,8 +346,8 @@ export function MediaPreviewDialog() {
                   className="h-7 w-12 rounded-md border bg-transparent px-1.5 text-center tabular-nums outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   scale={scale}
                   onCommit={(nextScale) => {
-                    api.preview.setScale(nextScale);
-                    api.preview.setEditingScale(false);
+                    api.setScale(nextScale);
+                    api.setEditingScale(false);
                   }}
                 />
                 %
@@ -371,7 +357,7 @@ export function MediaPreviewDialog() {
                 aria-label="Set zoom level"
                 className="min-w-14 tabular-nums"
                 onClick={() => {
-                  api.preview.setEditingScale(true);
+                  api.setEditingScale(true);
                 }}
                 size="sm"
                 variant="ghost"
@@ -382,7 +368,7 @@ export function MediaPreviewDialog() {
             <Button
               aria-label="Zoom in"
               disabled={zoomInDisabled}
-              onClick={api.preview.zoomIn}
+              onClick={api.zoomIn}
               size="icon-sm"
               variant="ghost"
             >
@@ -403,7 +389,7 @@ export function MediaPreviewDialog() {
             </Button>
             <Button
               aria-label="Close preview"
-              onClick={api.preview.close}
+              onClick={api.close}
               size="icon-sm"
               variant="ghost"
             >
@@ -422,8 +408,8 @@ function PreviewImage({
   ref,
   ...props
 }: React.ComponentPropsWithRef<'img'>) {
-  const { api, store } = useEditor().plugin(imagePlugin);
-  const preview = usePluginStore(imagePlugin, 'preview');
+  const { api } = useEditor().plugin(MediaPreviewPlugin);
+  const preview = useViewStore(MediaPreviewPlugin, (state) => state);
   const imageRef = React.useRef<HTMLImageElement>(null);
   const isZoomIn = preview.scale <= 1;
 
@@ -434,8 +420,8 @@ function PreviewImage({
 
     if (!boundingClientRect) return;
 
-    store.set({ preview: { ...store.get('preview'), boundingClientRect } });
-  }, [preview.scale, preview.translate.x, preview.translate.y, store]);
+    api.setBoundingClientRect(boundingClientRect);
+  }, [api, preview.scale, preview.translate.x, preview.translate.y]);
 
   return (
     <button
@@ -443,7 +429,7 @@ function PreviewImage({
       className="pointer-events-auto block border-0 bg-transparent p-0"
       onClick={(event) => {
         event.stopPropagation();
-        api.preview[isZoomIn ? 'zoomIn' : 'zoomOut']();
+        api[isZoomIn ? 'zoomIn' : 'zoomOut']();
       }}
       type="button"
     >

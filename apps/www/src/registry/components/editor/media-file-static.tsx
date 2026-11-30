@@ -36,7 +36,7 @@ export function FileElementStatic(
               <path d="M12 12v6" />
               <path d="m15 15-3-3-3 3" />
             </svg>
-            <div>{name}</div>
+            <div>{name || url}</div>
           </div>
         </a>
         <CaptionStatic align="start" element={props.element}>

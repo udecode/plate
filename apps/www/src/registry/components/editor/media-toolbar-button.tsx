@@ -7,7 +7,7 @@ import {
   ImageIcon,
   LinkIcon,
 } from 'lucide-react';
-import { PLUGINS, isUrl } from 'platejs';
+import { PLUGINS } from 'platejs';
 import type {
   BaseAudioPlugin,
   BaseFilePlugin,
@@ -18,20 +18,8 @@ import { useEditor, usePluginStore } from 'platejs/react';
 import type { UploadKind } from 'platejs/upload';
 import { UploadPlugin } from 'platejs/upload/react';
 import * as React from 'react';
-import { toast } from 'sonner';
 import { useFilePicker } from 'use-file-picker';
 
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
-import { Input } from '@/components/ui/input';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -45,37 +33,38 @@ import {
   ToolbarSplitButtonSecondary,
 } from '@/registry/components/editor/toolbar';
 
+import {
+  MediaUrlAlertDialog,
+  MediaUrlPlugin,
+  useLocalMediaUrlDialog,
+} from './media-url-dialog';
+
 const MEDIA_CONFIG: Record<
   string,
   {
     icon: React.ReactNode;
     kind: UploadKind;
-    title: string;
     tooltip: string;
   }
 > = {
   [PLUGINS.audio]: {
     icon: <AudioLinesIcon className="size-4" />,
     kind: 'audio',
-    title: 'Insert Audio',
     tooltip: 'Audio',
   },
   [PLUGINS.file]: {
     icon: <FileUpIcon className="size-4" />,
     kind: 'file',
-    title: 'Insert File',
     tooltip: 'File',
   },
   [PLUGINS.image]: {
     icon: <ImageIcon className="size-4" />,
     kind: 'image',
-    title: 'Insert Image',
     tooltip: 'Image',
   },
   [PLUGINS.video]: {
     icon: <FilmIcon className="size-4" />,
     kind: 'video',
-    title: 'Insert Video',
     tooltip: 'Video',
   },
 };
@@ -132,24 +121,8 @@ function MediaToolbarButtonView({
   const editor = useEditor();
   const canUpload = accept !== null;
   const [open, setOpen] = React.useState(false);
-  const [dialogOpen, setDialogOpen] = React.useState(false);
-  const restoreFocusRef = React.useRef(false);
-
-  const handleDialogOpenChange = React.useCallback((value: boolean) => {
-    restoreFocusRef.current = !value;
-    setDialogOpen(value);
-  }, []);
-
-  const restoreEditorFocus = React.useCallback(() => {
-    if (!restoreFocusRef.current) return;
-
-    queueMicrotask(() => {
-      if (!restoreFocusRef.current) return;
-
-      restoreFocusRef.current = false;
-      editor.api.dom.focus();
-    });
-  }, [editor]);
+  const mediaUrlInstalled = editor.plugin(MediaUrlPlugin).installed;
+  const localUrlDialog = useLocalMediaUrlDialog();
 
   const { openFilePicker } = useFilePicker({
     accept: toPickerAccept(accept),
@@ -211,8 +184,15 @@ function MediaToolbarButtonView({
                 Upload from computer
               </DropdownMenuItem>
               <DropdownMenuItem
+                finalFocus={false}
                 onSelect={() => {
-                  handleDialogOpenChange(true);
+                  const mediaUrl = editor.plugin(MediaUrlPlugin);
+
+                  if (mediaUrl.installed) {
+                    mediaUrl.api.open(plugin);
+                  } else {
+                    localUrlDialog.open(plugin);
+                  }
                 }}
               >
                 <LinkIcon />
@@ -223,93 +203,9 @@ function MediaToolbarButtonView({
         </DropdownMenu>
       </ToolbarSplitButton>
 
-      <AlertDialog open={dialogOpen} onOpenChange={handleDialogOpenChange}>
-        <AlertDialogContent className="gap-6">
-          <MediaUrlDialogContent
-            currentConfig={currentConfig}
-            onCloseUnmount={restoreEditorFocus}
-            plugin={plugin}
-            setOpen={handleDialogOpenChange}
-          />
-        </AlertDialogContent>
-      </AlertDialog>
-    </>
-  );
-}
-
-function MediaUrlDialogContent({
-  currentConfig,
-  onCloseUnmount,
-  plugin,
-  setOpen,
-}: {
-  currentConfig: (typeof MEDIA_CONFIG)[string];
-  onCloseUnmount: () => void;
-  plugin: MediaPlugin;
-  setOpen: (value: boolean) => void;
-}) {
-  const editor = useEditor();
-  const [url, setUrl] = React.useState('');
-
-  React.useEffect(() => onCloseUnmount, [onCloseUnmount]);
-
-  const embedMedia = React.useCallback(() => {
-    if (!isUrl(url)) return toast.error('Invalid URL');
-
-    setOpen(false);
-    const input = {
-      name: plugin.name === PLUGINS.file ? url.split('/').pop() : undefined,
-      url,
-    };
-
-    editor.plugin(plugin).update.insert(input);
-
-    return undefined;
-  }, [url, editor, plugin, setOpen]);
-
-  return (
-    <>
-      <AlertDialogHeader>
-        <AlertDialogTitle>{currentConfig.title}</AlertDialogTitle>
-      </AlertDialogHeader>
-
-      <AlertDialogDescription className="relative w-full focus-within:[&>label]:pointer-events-none focus-within:[&>label]:top-0 focus-within:[&>label]:cursor-default focus-within:[&>label]:text-xs focus-within:[&>label]:font-medium focus-within:[&>label]:text-foreground">
-        <label
-          className="absolute top-1/2 block -translate-y-1/2 cursor-text px-1 text-sm text-muted-foreground/70 transition-[top,font-size,color] has-[+input:not(:placeholder-shown)]:pointer-events-none has-[+input:not(:placeholder-shown)]:top-0 has-[+input:not(:placeholder-shown)]:cursor-default has-[+input:not(:placeholder-shown)]:text-xs has-[+input:not(:placeholder-shown)]:font-medium has-[+input:not(:placeholder-shown)]:text-foreground"
-          htmlFor="url"
-        >
-          <span className="inline-flex bg-background px-2">URL</span>
-        </label>
-        <Input
-          id="url"
-          className="w-full"
-          value={url}
-          onChange={(e) => {
-            setUrl(e.target.value);
-          }}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') {
-              e.preventDefault();
-              embedMedia();
-            }
-          }}
-          placeholder=""
-          type="url"
-          autoFocus
-        />
-      </AlertDialogDescription>
-
-      <AlertDialogFooter>
-        <AlertDialogCancel>Cancel</AlertDialogCancel>
-        <AlertDialogAction
-          onClick={(e) => {
-            e.preventDefault();
-            embedMedia();
-          }}
-        >
-          Accept
-        </AlertDialogAction>
-      </AlertDialogFooter>
+      {mediaUrlInstalled ? null : (
+        <MediaUrlAlertDialog {...localUrlDialog.props} />
+      )}
     </>
   );
 }

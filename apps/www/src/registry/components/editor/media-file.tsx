@@ -6,6 +6,7 @@ import { FilePlugin } from 'platejs/media/react';
 import {
   type EditorElementProps,
   EditorElement,
+  useEditor,
   useEditorFocused,
   useEditorReadOnly,
   useElementSelected,
@@ -16,6 +17,7 @@ import { Caption } from './caption';
 import { MediaToolbar } from './media-toolbar';
 
 export function FileElement(props: EditorElementProps<typeof FilePlugin>) {
+  const editor = useEditor();
   const focused = useEditorFocused();
   const readOnly = useEditorReadOnly();
   const selected = useElementSelected({ mode: 'object' });
@@ -44,12 +46,18 @@ export function FileElement(props: EditorElementProps<typeof FilePlugin>) {
               onClick={(event) => {
                 // A click in an editable editor selects the file; the second
                 // click of a double-click follows the link.
-                if (!readOnly && event.detail !== 2) event.preventDefault();
+                if (!readOnly && event.detail !== 2) {
+                  event.preventDefault();
+                  editor.update.selection.setNodes([props.element], {
+                    mode: 'object',
+                  });
+                  editor.api.dom.focus();
+                }
               }}
             >
               <div className={cn('flex items-center gap-1 p-1')}>
                 <FileUp className="size-5" />
-                <div>{props.element.name}</div>
+                <div>{props.element.name || props.element.url}</div>
               </div>
             </a>
           </div>

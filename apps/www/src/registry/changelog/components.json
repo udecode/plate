@@ -69,7 +69,52 @@
       "2026-08-20-demand-driven-dnd",
       "2026-08-17-flat-editor-registry"
     ],
+    "media-url-dialog": ["2026-11-30-media-embeds-url-dialog-alt-text"],
+    "media": [
+      "2026-11-30-media-embeds-url-dialog-alt-text",
+      "2026-11-24-media-paste-embed",
+      "2026-09-19-files-sdk-upload-kit",
+      "2026-09-07-media-upload-lifetime",
+      "2026-09-06-registry-lifetime-repairs",
+      "2026-09-01-plugin-render-contract",
+      "2026-08-18-complete-v54-ast-contracts",
+      "2026-08-17-colocate-editor-component-families",
+      "2026-08-17-flat-editor-registry"
+    ],
+    "insert-toolbar-button": [
+      "2026-11-30-media-embeds-url-dialog-alt-text",
+      "2026-11-29-editor-can-menus-and-shortcut-labels",
+      "2026-11-29-table-ux-controls",
+      "2026-11-28-column-resize-unwrap-and-entrypoint",
+      "2026-11-28-link-toolbar-redesign",
+      "2026-11-23-media-embed-gaps",
+      "2026-11-21-block-menus-disable-refused-items",
+      "2026-11-19-rtl-editor-ui",
+      "2026-11-18-registry-icon-library",
+      "2026-10-18-layout-style-values",
+      "2026-10-18-math-katex-import",
+      "2026-10-16-code-block-diagrams",
+      "2026-09-18-item-focus-block-upsert",
+      "2026-09-18-ui-commands-and-installation",
+      "2026-08-17-flat-editor-registry",
+      "2026-04-23-redesign-blockquotes-container-blocks",
+      "2026-01-28-add-code-drawing-node",
+      "2025-11-20-biome-ultracite"
+    ],
+    "media-toolbar-button": [
+      "2026-11-30-media-embeds-url-dialog-alt-text",
+      "2026-11-29-upload-retry-accept-sync",
+      "2026-11-27-media-url-dialog-focus",
+      "2026-11-18-registry-icon-library",
+      "2026-10-12-toolbar-button-names",
+      "2026-09-07-media-url-input",
+      "2026-08-17-flat-editor-registry",
+      "2026-07-24-feature-toolbar-plugin-portals",
+      "2026-07-23-rich-media-caption-children",
+      "2025-11-20-biome-ultracite"
+    ],
     "slash": [
+      "2026-11-30-media-embeds-url-dialog-alt-text",
       "2026-11-30-slash-divider-code-veto-shortcuts",
       "2026-11-29-editor-can-menus-and-shortcut-labels",
       "2026-11-29-table-ux-controls",
@@ -92,6 +137,108 @@
       "2026-09-18-ui-commands-and-installation",
       "2026-09-08-inline-combobox-input",
       "2026-08-17-flat-editor-registry"
+    ],
+    "media-embed": [
+      "2026-11-30-media-embeds-url-dialog-alt-text",
+      "2026-11-23-media-embed-gaps",
+      "2026-11-19-rtl-editor-ui",
+      "2026-11-17-cn-package",
+      "2026-10-18-layout-style-values",
+      "2026-10-14-block-void-selection",
+      "2026-10-13-media-caption-preview",
+      "2026-08-20-improve-editor-control-accessibility",
+      "2026-08-17-flat-editor-registry"
+    ],
+    "media-embed-static": [
+      "2026-11-30-media-embeds-url-dialog-alt-text",
+      "2026-11-19-rtl-media-align",
+      "2026-08-20-improve-editor-control-accessibility",
+      "2026-08-17-flat-editor-registry"
+    ],
+    "media-video": [
+      "2026-11-30-media-embeds-url-dialog-alt-text",
+      "2026-11-28-dnd-unified-handle-ui",
+      "2026-11-28-reads-selector-hooks",
+      "2026-11-27-ink-always-visible",
+      "2026-11-19-rtl-editor-ui",
+      "2026-11-17-cn-package",
+      "2026-10-18-layout-style-values",
+      "2026-10-14-block-void-selection",
+      "2026-10-13-media-caption-preview",
+      "2026-10-01-native-block-drag",
+      "2026-08-17-colocate-editor-component-families",
+      "2026-08-17-finalize-v54-ast-profile",
+      "2026-08-17-flat-editor-registry"
+    ],
+    "media-video-static": [
+      "2026-11-30-media-embeds-url-dialog-alt-text",
+      "2026-08-17-flat-editor-registry"
+    ],
+    "media-preview-dialog": [
+      "2026-11-30-media-embeds-url-dialog-alt-text",
+      "2026-11-28-dom-lookup-window-and-combobox-anchor",
+      "2026-11-19-rtl-editor-ui",
+      "2026-11-18-registry-icon-library",
+      "2026-11-17-cn-package",
+      "2026-10-13-media-caption-preview",
+      "2026-08-28-canonical-editor-api-names",
+      "2026-08-27-self-contained-editor-utilities",
+      "2026-08-20-improve-editor-control-accessibility",
+      "2026-08-17-flat-editor-registry",
+      "2026-08-16-direct-react-component-families",
+      "2025-11-20-biome-ultracite"
+    ],
+    "media-image": [
+      "2026-11-30-media-embeds-url-dialog-alt-text",
+      "2026-11-28-dnd-unified-handle-ui",
+      "2026-11-27-ink-always-visible",
+      "2026-11-17-cn-package",
+      "2026-10-18-layout-style-values",
+      "2026-10-14-block-void-selection",
+      "2026-10-13-media-caption-preview",
+      "2026-10-01-native-block-drag",
+      "2026-08-17-flat-editor-registry"
+    ],
+    "media-toolbar": [
+      "2026-11-30-media-embeds-url-dialog-alt-text",
+      "2026-11-19-rtl-editor-ui",
+      "2026-11-18-registry-icon-library",
+      "2026-10-13-media-caption-preview",
+      "2026-08-17-flat-editor-registry",
+      "2026-08-16-direct-react-component-families",
+      "2026-08-13-fix-registry-install-dependencies",
+      "2026-08-04-infer-node-props-from-plugins",
+      "2025-11-20-biome-ultracite"
+    ],
+    "media-file": [
+      "2026-11-30-media-embeds-url-dialog-alt-text",
+      "2026-11-19-rtl-media-align",
+      "2026-11-18-registry-icon-library",
+      "2026-11-17-cn-package",
+      "2026-10-14-block-void-selection",
+      "2026-10-13-media-caption-preview",
+      "2026-08-17-flat-editor-registry"
+    ],
+    "media-file-static": [
+      "2026-11-30-media-embeds-url-dialog-alt-text",
+      "2026-11-27-fix-base-and-phosphor-installs",
+      "2026-11-19-rtl-media-align",
+      "2026-11-18-registry-icon-library",
+      "2026-08-17-flat-editor-registry"
+    ],
+    "caption": [
+      "2026-11-30-media-embeds-url-dialog-alt-text",
+      "2026-11-27-render-prop-type-imports",
+      "2026-11-27-selector-depends-on",
+      "2026-11-19-rtl-media-align",
+      "2026-11-17-cn-package",
+      "2026-11-09-pass-view-root-to-key-questions",
+      "2026-10-18-layout-style-values",
+      "2026-10-13-media-caption-preview",
+      "2026-08-31-stabilize-hidden-media-captions",
+      "2026-08-17-flat-editor-registry",
+      "2026-08-16-direct-react-component-families",
+      "2026-07-23-rich-media-caption-children"
     ],
     "slash-command-items-demo": [
       "2026-11-30-slash-divider-code-veto-shortcuts",
@@ -495,25 +642,6 @@
     "turn-into-block": [
       "2026-11-29-editor-can-menus-and-shortcut-labels",
       "2026-11-29-ui-floating-popover-and-toolbar-touch"
-    ],
-    "insert-toolbar-button": [
-      "2026-11-29-editor-can-menus-and-shortcut-labels",
-      "2026-11-29-table-ux-controls",
-      "2026-11-28-column-resize-unwrap-and-entrypoint",
-      "2026-11-28-link-toolbar-redesign",
-      "2026-11-23-media-embed-gaps",
-      "2026-11-21-block-menus-disable-refused-items",
-      "2026-11-19-rtl-editor-ui",
-      "2026-11-18-registry-icon-library",
-      "2026-10-18-layout-style-values",
-      "2026-10-18-math-katex-import",
-      "2026-10-16-code-block-diagrams",
-      "2026-09-18-item-focus-block-upsert",
-      "2026-09-18-ui-commands-and-installation",
-      "2026-08-17-flat-editor-registry",
-      "2026-04-23-redesign-blockquotes-container-blocks",
-      "2026-01-28-add-code-drawing-node",
-      "2025-11-20-biome-ultracite"
     ],
     "block-menu": [
       "2026-11-29-editor-can-menus-and-shortcut-labels",
@@ -987,17 +1115,6 @@
       "2026-11-17-files-sdk-3",
       "2026-09-21-upload-provider-items"
     ],
-    "media-toolbar-button": [
-      "2026-11-29-upload-retry-accept-sync",
-      "2026-11-27-media-url-dialog-focus",
-      "2026-11-18-registry-icon-library",
-      "2026-10-12-toolbar-button-names",
-      "2026-09-07-media-url-input",
-      "2026-08-17-flat-editor-registry",
-      "2026-07-24-feature-toolbar-plugin-portals",
-      "2026-07-23-rich-media-caption-children",
-      "2025-11-20-biome-ultracite"
-    ],
     "list": [
       "2026-11-29-upload-retry-accept-sync",
       "2026-11-28-list-indent-api-and-task-ui",
@@ -1227,43 +1344,6 @@
       "2026-08-12-canonical-node-props",
       "2025-11-20-biome-ultracite"
     ],
-    "media-image": [
-      "2026-11-28-dnd-unified-handle-ui",
-      "2026-11-27-ink-always-visible",
-      "2026-11-17-cn-package",
-      "2026-10-18-layout-style-values",
-      "2026-10-14-block-void-selection",
-      "2026-10-13-media-caption-preview",
-      "2026-10-01-native-block-drag",
-      "2026-08-17-flat-editor-registry"
-    ],
-    "media-video": [
-      "2026-11-28-dnd-unified-handle-ui",
-      "2026-11-28-reads-selector-hooks",
-      "2026-11-27-ink-always-visible",
-      "2026-11-19-rtl-editor-ui",
-      "2026-11-17-cn-package",
-      "2026-10-18-layout-style-values",
-      "2026-10-14-block-void-selection",
-      "2026-10-13-media-caption-preview",
-      "2026-10-01-native-block-drag",
-      "2026-08-17-colocate-editor-component-families",
-      "2026-08-17-finalize-v54-ast-profile",
-      "2026-08-17-flat-editor-registry"
-    ],
-    "media-preview-dialog": [
-      "2026-11-28-dom-lookup-window-and-combobox-anchor",
-      "2026-11-19-rtl-editor-ui",
-      "2026-11-18-registry-icon-library",
-      "2026-11-17-cn-package",
-      "2026-10-13-media-caption-preview",
-      "2026-08-28-canonical-editor-api-names",
-      "2026-08-27-self-contained-editor-utilities",
-      "2026-08-20-improve-editor-control-accessibility",
-      "2026-08-17-flat-editor-registry",
-      "2026-08-16-direct-react-component-families",
-      "2025-11-20-biome-ultracite"
-    ],
     "fixed-toolbar": [
       "2026-11-28-find-replace-floating-bar",
       "2026-11-28-fixed-toolbar-overflow-and-scroll-layout",
@@ -1482,12 +1562,6 @@
       "2026-11-18-ai-menu-acts-on-board-note-text",
       "2026-11-18-comments-on-board-note-text"
     ],
-    "media-file-static": [
-      "2026-11-27-fix-base-and-phosphor-installs",
-      "2026-11-19-rtl-media-align",
-      "2026-11-18-registry-icon-library",
-      "2026-08-17-flat-editor-registry"
-    ],
     "toolbar": [
       "2026-11-27-fix-toolbar-button-ref",
       "2026-11-19-rtl-editor-ui",
@@ -1547,19 +1621,6 @@
       "2026-11-25-ink-tools"
     ],
     "ink-sign-button": ["2026-11-27-ink-dock", "2026-11-19-rtl-editor-ui"],
-    "caption": [
-      "2026-11-27-render-prop-type-imports",
-      "2026-11-27-selector-depends-on",
-      "2026-11-19-rtl-media-align",
-      "2026-11-17-cn-package",
-      "2026-11-09-pass-view-root-to-key-questions",
-      "2026-10-18-layout-style-values",
-      "2026-10-13-media-caption-preview",
-      "2026-08-31-stabilize-hidden-media-captions",
-      "2026-08-17-flat-editor-registry",
-      "2026-08-16-direct-react-component-families",
-      "2026-07-23-rich-media-caption-children"
-    ],
     "suggestion-colors": ["2026-11-26-suggestion-colors"],
     "suggestion-style": [
       "2026-11-26-suggestion-colors",
@@ -1595,16 +1656,6 @@
       "2025-11-20-biome-ultracite",
       "2025-10-17-fix-react-decouple"
     ],
-    "media": [
-      "2026-11-24-media-paste-embed",
-      "2026-09-19-files-sdk-upload-kit",
-      "2026-09-07-media-upload-lifetime",
-      "2026-09-06-registry-lifetime-repairs",
-      "2026-09-01-plugin-render-contract",
-      "2026-08-18-complete-v54-ast-contracts",
-      "2026-08-17-colocate-editor-component-families",
-      "2026-08-17-flat-editor-registry"
-    ],
     "html-export": [
       "2026-11-23-board-export",
       "2026-10-18-math-katex-import",
@@ -1617,16 +1668,6 @@
       "2026-11-18-registry-icon-library",
       "2026-10-18-layout-style-values",
       "2026-09-18-item-focus-block-upsert",
-      "2026-08-17-flat-editor-registry"
-    ],
-    "media-embed": [
-      "2026-11-23-media-embed-gaps",
-      "2026-11-19-rtl-editor-ui",
-      "2026-11-17-cn-package",
-      "2026-10-18-layout-style-values",
-      "2026-10-14-block-void-selection",
-      "2026-10-13-media-caption-preview",
-      "2026-08-20-improve-editor-control-accessibility",
       "2026-08-17-flat-editor-registry"
     ],
     "find-demo": [
@@ -1685,16 +1726,6 @@
       "2026-08-18-inline-registry-hooks",
       "2026-08-17-colocate-editor-component-families"
     ],
-    "media-toolbar": [
-      "2026-11-19-rtl-editor-ui",
-      "2026-11-18-registry-icon-library",
-      "2026-10-13-media-caption-preview",
-      "2026-08-17-flat-editor-registry",
-      "2026-08-16-direct-react-component-families",
-      "2026-08-13-fix-registry-install-dependencies",
-      "2026-08-04-infer-node-props-from-plugins",
-      "2025-11-20-biome-ultracite"
-    ],
     "rtl-demo": ["2026-11-19-rtl-editor-ui"],
     "caption-static": [
       "2026-11-19-rtl-media-align",
@@ -1712,22 +1743,9 @@
       "2026-08-13-fix-registry-install-dependencies",
       "2025-11-20-biome-ultracite"
     ],
-    "media-embed-static": [
-      "2026-11-19-rtl-media-align",
-      "2026-08-20-improve-editor-control-accessibility",
-      "2026-08-17-flat-editor-registry"
-    ],
     "media-image-static": [
       "2026-11-19-rtl-media-align",
       "2026-11-17-cn-package",
-      "2026-08-17-flat-editor-registry"
-    ],
-    "media-file": [
-      "2026-11-19-rtl-media-align",
-      "2026-11-18-registry-icon-library",
-      "2026-11-17-cn-package",
-      "2026-10-14-block-void-selection",
-      "2026-10-13-media-caption-preview",
       "2026-08-17-flat-editor-registry"
     ],
     "emoji-toolbar-button": [
@@ -2206,7 +2224,6 @@
     "highlight-static": ["2026-08-17-flat-editor-registry"],
     "kbd": ["2026-08-17-flat-editor-registry"],
     "kbd-static": ["2026-08-17-flat-editor-registry"],
-    "media-video-static": ["2026-08-17-flat-editor-registry"],
     "search-highlight": ["2026-08-17-flat-editor-registry"],
     "block-draggable": [
       "2026-08-16-direct-react-component-families",

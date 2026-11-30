@@ -38,14 +38,16 @@ docs:
 - **Video providers**:
   - Local video files
   - YouTube, Vimeo, Dailymotion, Youku, Coub
-- **Embed providers**: 
-  - Tweets
+- **Embed providers**:
+  - YouTube, Vimeo (including unlisted `h` hash links), Dailymotion, Youku, Coub
+  - X (Twitter) posts
+  - Other `http` or `https` URLs in a sandboxed iframe
 
 ### Media features
-- Editable captions
+- Editable captions and inline image alt-text editing
 - Resizable elements
 - Embed URLs are normalized into `url` and `provider`, with an optional `sourceUrl` preserved for reversible editing.
-- Paste a video or post link alone on an empty line to embed it above that line.
+- Paste a provider link or web image URL alone on an empty line to insert it above that line in its own undo step.
 
 ### Upload
 - **Multiple upload methods**:
@@ -85,7 +87,8 @@ and upload controls; `MediaKit` owns completed media.
 - [`FileElement`](/docs/components/media-file): Renders file elements.
 - [`MediaEmbedElement`](/docs/components/media-embed): Renders embedded media.
 - [`UploadElement`](/docs/upload): Renders UploadKit's unbound, uploading, and failed draft slots.
-- [`MediaPreviewDialog`](/docs/components/media-preview-dialog): Provides media preview functionality.
+- [`MediaPreviewDialog`](/docs/components/media-preview-dialog): Provides view-scoped full-screen image preview (`MediaPreviewPlugin`).
+- `MediaUrlDialog`: Provides view-scoped URL insertion (`MediaUrlPlugin`) for toolbar buttons and slash commands.
 
 ### Add kit
 
@@ -179,17 +182,22 @@ For local file uploads, add `UploadPlugin` separately as shown in
 
 ### Input rules
 
-`MediaKit` enables the paste embed rule. To enable it on your own `MediaEmbedPlugin`:
+`MediaKit` enables the paste rules for embeds and image URLs. To enable them on your own plugins:
 
 ```tsx
-import { MediaEmbedRules } from 'platejs/media';
-import { MediaEmbedPlugin } from 'platejs/media/react';
+import { ImageRules, MediaEmbedRules } from 'platejs/media';
+import { ImagePlugin, MediaEmbedPlugin } from 'platejs/media/react';
 import { createEditor } from 'platejs/react';
 import { MediaEmbedElement } from '@/components/editor/media-embed';
+import { ImageElement } from '@/components/editor/media-image';
 
 const editor = createEditor({
   plugins: [
     // ...otherPlugins,
+    ImagePlugin.configure({
+      component: ImageElement,
+      inputRules: [ImageRules.autoImage({ variant: 'paste' })],
+    }),
     MediaEmbedPlugin.configure({
       component: MediaEmbedElement,
       inputRules: [MediaEmbedRules.autoEmbed({ variant: 'paste' })],
@@ -199,13 +207,13 @@ const editor = createEditor({
 ```
 
 - `MediaEmbedRules.autoEmbed({ variant: 'paste' })`: Embeds a YouTube, Vimeo, Dailymotion, Youku, Coub or X (Twitter) link pasted alone into an empty paragraph. The paste lands first, as a link under the link plugin's paste rule or as plain text without it. Then, as its own undo step, the embed goes in above that paragraph, which stays empty and keeps the caret. One undo gives back what the paste landed, and a second gives the empty line.
+- `ImageRules.autoImage({ variant: 'paste' })`: Turns a bare `http` or `https` web image URL (`.apng`, `.avif`, `.bmp`, `.gif`, `.ico`, `.jfif`, `.jpeg`, `.jpg`, `.png`, `.svg`, `.webp`) pasted alone into an empty paragraph into an image above that paragraph, with the same two-step undo behavior even when `LinkRules.autolink({ variant: 'paste' })` runs first.
 
 The paste stays as it landed, a link or plain text, when:
 
 - other text shares the line, or a line break follows the link;
 - the paragraph is not bare, such as a list item, heading, indented or aligned paragraph, toggle title or caption, or the caret is in a code block;
 - the paste replaces a selected range, or the clipboard holds an exact Plate slice or no plain text;
-- the link is a Vimeo link with an `h` parameter, such as the player URL in Vimeo's embed code, because the embed would drop it;
 - the view proposes changes, as in Suggesting mode;
 - in `EditorKit`, a space or tab sits before or after the link, because the kit's Markdown or HTML paste then replaces the line. A leading tab or four leading spaces land a code block.
 
@@ -364,21 +372,17 @@ Plugin for non-void object image elements whose direct
 inline children store captions.
 
 <API name="ImagePlugin">
-<APIOptions type="ImagePluginState">
-  <APIItem name="disableEmbedInsert" type="boolean" optional>
-    Disables URL embed on data insertion.
-    - **Default:** `false`
+<APIOptions type="MediaPluginState">
+  <APIItem name="isUrl" type="((text: string) => boolean) | null" optional>
+    A function to check whether a text string is a valid URL.
   </APIItem>
-  <APIItem name="isUrl" type="function" optional>
-    A function to check whether a text string is a URL.
-  </APIItem>
-  <APIItem name="transformUrl" type="function" optional>
-    A function to transform the URL.
+  <APIItem name="transformUrl" type="((url: string) => string) | null" optional>
+    A function to transform the URL before validation and insertion.
   </APIItem>
 </APIOptions>
 </API>
 
-`UploadPlugin` handles pasted image files. `ImagePlugin` inserts a pasted image URL as an image when no earlier paste rule takes it. In `EditorKit`, the link kit's `LinkRules.autolink({ variant: 'paste' })` rule runs first and takes any valid URL, image URLs included, as a link. When that link is a provider link pasted alone on an empty line, `MediaEmbedRules.autoEmbed({ variant: 'paste' })` then embeds it above the line.
+`UploadPlugin` handles pasted image files. To convert pasted image URLs into image blocks on empty lines, add [`ImageRules.autoImage({ variant: 'paste' })`](#imagerulesautoimage) to `ImagePlugin`'s `inputRules` (enabled by default in `MediaKit`).
 
 ### `VideoPlugin`
 
@@ -469,7 +473,7 @@ canonical link as its `url`:
 | Provider | Accepted links | `url` | `sourceUrl` |
 | --- | --- | --- | --- |
 | YouTube | `youtube.com/watch?v=<id>`, `/shorts/<id>`, `/embed/<id>` and `/live/<id>`, and `youtu.be/<id>` | `https://www.youtube.com/embed/<id>` | `https://www.youtube.com/watch?v=<id>` |
-| Vimeo | `vimeo.com/<id>` and `player.vimeo.com/video/<id>`, without an `h` parameter | `https://player.vimeo.com/video/<id>` | `https://vimeo.com/<id>` |
+| Vimeo | `vimeo.com/<id>`, `vimeo.com/<id>/<hash>`, `player.vimeo.com/video/<id>`, and `player.vimeo.com/video/<id>?h=<hash>` | `https://player.vimeo.com/video/<id>` (with `?h=<hash>` when present) | `https://vimeo.com/<id>` (with `/<hash>` when present) |
 | Dailymotion | `dailymotion.com/video/<id>` and `dai.ly/<id>` | `https://www.dailymotion.com/embed/video/<id>` | `https://www.dailymotion.com/video/<id>` |
 | Youku | `v.youku.com/v_show/id_<id>.html` | `https://player.youku.com/embed/<id>` | `https://v.youku.com/v_show/id_<id>.html` |
 | Coub | `coub.com/view/<id>` and `coub.com/embed/<id>` | `https://coub.com/embed/<id>` | `https://coub.com/view/<id>` |
@@ -483,6 +487,30 @@ seconds, such as `90` or `1m30s`, `url` also gets `?start=` with those seconds.
 
 A YouTube playlist, a Vimeo `showcase`, `channels`, `album` or `groups` link, and a link with
 more path after its id stay links.
+
+### `ImageRules.autoImage`
+
+Returns a [follow-up paste rule](/docs/plugin-input-rules#follow-up-paste-rules)
+for `ImagePlugin`'s `inputRules`.
+
+<API name="ImageRules.autoImage">
+<APIParameters>
+  <APIItem name="options.variant" type="'paste'">
+    Converts a bare `http` or `https` web image URL pasted alone into an empty
+    paragraph into an image block above that paragraph, in its own undo step.
+  </APIItem>
+  <APIItem name="options.enabled" type="(context) => boolean" optional>
+    Policy gate, evaluated before the rule matches.
+  </APIItem>
+  <APIItem name="options.priority" type="number" optional>
+    Sort order among the editor's paste rules.
+  </APIItem>
+</APIParameters>
+</API>
+
+The rule recognizes URLs whose pathname ends in `.apng`, `.avif`, `.bmp`, `.gif`,
+`.ico`, `.jfif`, `.jpeg`, `.jpg`, `.png`, `.svg`, or `.webp`, and runs the
+installed `ImagePlugin`'s `isUrl` and `transformUrl` state before inserting.
 
 ### Upload tasks
 
@@ -537,48 +565,35 @@ Inserts an image element into the editor.
 
 <API name="insert">
 <APIParameters>
-  <APIItem name="url" type="string">
-    The image URL.
+  <APIItem name="input" type="ImageInsertInput">
+    Object containing `url` plus optional `alt`, `caption`, `naturalHeight`,
+    `naturalWidth`, `textAlign`, `title`, and `width`.
   </APIItem>
-  <APIItem name="options" type="NodeInsertOptions" optional>
-    Exact-path and selection options.
+  <APIItem name="options" type="BlockInsertOptions" optional>
+    Placement (`at`, `before`, `after`, `replaceEmpty`) and `select` options.
   </APIItem>
 </APIParameters>
-
-<APIOptions type="NodeInsertOptions">
-  <APIItem name="at" type="Location" optional>
-    Exact insertion target. When omitted, the image is inserted after the
-    selected block.
-  </APIItem>
-  <APIItem name="select" type="boolean" optional>
-    Select the inserted image.
-  </APIItem>
-</APIOptions>
 </API>
 
 ### `editor.plugin(BaseMediaEmbedPlugin).update.insert`
 
-Transforms and normalizes a URL, then inserts a media embed.
+Transforms and normalizes a URL or `<iframe>` snippet, then inserts a media embed.
 
 <API name="insert">
 <APIParameters>
-  <APIItem name="url" type="string">
-    A media URL or embed snippet.
+  <APIItem name="input" type="ProviderMediaInsertInput">
+    Object containing `url` plus optional `caption`, `textAlign`, and `width`.
   </APIItem>
-  <APIItem name="options" type="NodeInsertOptions" optional>
-    Exact-path and selection options.
+  <APIItem name="options" type="BlockInsertOptions" optional>
+    Placement (`at`, `before`, `after`, `replaceEmpty`) and `select` options.
   </APIItem>
 </APIParameters>
-
-<APIOptions type="NodeInsertOptions">
-  <APIItem name="at" type="Location" optional>
-    Exact insertion target. When omitted, the current selection is required.
-  </APIItem>
-  <APIItem name="select" type="boolean" optional>
-    Select the inserted embed.
-  </APIItem>
-</APIOptions>
 </API>
+
+Every media plugin (`BaseImagePlugin`, `BaseMediaEmbedPlugin`, `BaseAudioPlugin`,
+`BaseVideoPlugin`, and `BaseFilePlugin`) also exposes `update.upsert(input, options)`
+and `update.setUrl({ element, url })`. When `BaseFilePlugin`'s `update.insert`
+omits `name`, it derives a default filename from the URL pathname.
 
 ### `api.insertUrl`
 
@@ -605,22 +620,34 @@ The application owns the URL dialog and selects the media plugin.
 
 ## Registry media UI
 
-`media-toolbar` owns URL editing, submission, cancellation, and focus restore.
+`media-toolbar` owns URL editing, inline image `Alt text` editing, submission,
+cancellation, focus restore, and hides while a block is locked (`BaseLockPlugin`).
 Each copied media node reads its typed element and primitive editor state
-directly. `media-image` renders the image and opens
-`media-preview-dialog`, which owns preview navigation, scale, translation, and
-download behavior.
+directly. `media-image` renders the image and opens `media-preview-dialog`
+(`MediaPreviewPlugin`, using view-local `initialViewState`), which owns preview
+navigation, scale, translation, and download behavior. `media-url-dialog`
+(`MediaUrlPlugin`, using view-local `initialViewState`) hosts the URL insertion
+dialog shared by `insert-toolbar-button`, `media-toolbar-button`, and `slash`
+(`/embed` plus URL fallback when `UploadPlugin` omits a kind).
+
+`media-embed` renders recognized providers via `parseMediaEmbedUrl`, frames
+other cross-origin `http` or `https` URLs in a sandboxed `<iframe>`
+(`allow-scripts allow-presentation`), and shows same-origin URLs as an external
+link card. `media-video` renders YouTube videos via `LiteYouTubeEmbed`, other
+recognized video providers in a sandboxed `<iframe>`, and direct video files in
+a native `<video controls>`.
 
 In an editable editor, a click on `media-file` selects the file and a
 double-click opens it in a new tab. A read-only editor opens the file on a
 click. While an image, file, audio or video node is selected, `media-toolbar`
-shows a Preview button beside its Edit link, Caption and delete buttons.
-Preview opens `media-preview-dialog` for an image and opens the file in a new
-tab for the other media.
+shows a Preview button beside its Edit link, Alt text (images), Caption and
+delete buttons. Preview opens `media-preview-dialog` for an image and opens the
+file in a new tab for the other media.
 
 <ComponentSource name="media-toolbar" />
 <ComponentSource name="media-image" />
 <ComponentSource name="media-preview-dialog" />
+<ComponentSource name="media-url-dialog" />
 
 For resizable media, compose the direct `Resizable` and `ResizeHandle`
 components from [`platejs/react`](/docs/api/resizable). The media renderer
@@ -628,70 +655,22 @@ commits the final width through its scoped plugin update.
 
 ## Utilities
 
-### `parseMediaUrl`
+### `parseMediaEmbedUrl`
 
-Parses a media URL for plugin-specific handling.
+Parses a video or X (Twitter) URL into a normalized provider embed result.
 
-<API name="parseMediaUrl">
+<API name="parseMediaEmbedUrl">
 <APIParameters>
   <APIItem name="url" type="string">
     The media URL to parse.
   </APIItem>
-  <APIItem name="options.urlParsers" type="EmbedUrlParser[]">
-    Ordered parsers used to recognize the URL.
-  </APIItem>
 </APIParameters>
 
-<APIReturns type="EmbedUrlData | undefined">
-  The first safe parser result, or `undefined` when no parser matches.
+<APIReturns type="ParsedMediaEmbed | undefined">
+  A discriminated provider embed (`kind: 'video' | 'tweet'`) with canonical
+  `url`, `provider`, `id`, and optional `sourceUrl`, or `undefined` when no
+  supported provider matches.
 </APIReturns>
-</API>
-
-### `parseVideoUrl`
-
-Parses a video URL and extracts the video ID and provider-specific embed URL.
-
-<API name="parseVideoUrl">
-<APIParameters>
-  <APIItem name="url" type="string">
-    The video URL to parse.
-  </APIItem>
-</APIParameters>
-
-<APIReturns type="EmbedUrlData | undefined">
-  An object containing the video ID and provider if parsing is successful, undefined if URL is invalid or unsupported.
-</APIReturns>
-</API>
-
-### `parseTwitterUrl`
-
-Parses a Twitter URL and extracts the tweet ID.
-
-<API name="parseTwitterUrl">
-<APIParameters>
-  <APIItem name="url" type="string">
-    The Twitter URL.
-  </APIItem>
-</APIParameters>
-
-<APIReturns>
-  <APIItem type="EmbedUrlData | undefined">
-    An object containing the tweet ID and provider if the parsing is successful.
-    Returns undefined if the URL is not valid or does not match any supported video providers.
-  </APIItem>
-</APIReturns>
-</API>
-
-### `parseIframeUrl`
-
-Parses the URL of an iframe embed.
-
-<API name="parseIframeUrl">
-<APIParameters>
-  <APIItem name="url" type="string">
-    The URL or embed code of the iframe.
-  </APIItem>
-</APIParameters>
 </API>
 
 ## Types
@@ -715,14 +694,30 @@ import type { UploadElement } from 'platejs/upload';
 `UploadElement` is derived from `BaseUploadPlugin` and requires a
 strict `kind`: `'audio' | 'file' | 'image' | 'video'`.
 
-### `EmbedUrlData`
+### `ParsedMediaEmbed` and `MediaEmbedProvider`
 
 ```tsx
-export interface EmbedUrlData {
-  id?: string;
-  provider?: string;
-  sourceKind?: 'allowlisted_snippet' | 'iframe' | 'url';
-  sourceUrl?: string;
-  url?: string;
-}
+export type MediaEmbedProvider =
+  | 'coub'
+  | 'dailymotion'
+  | 'twitter'
+  | 'vimeo'
+  | 'youku'
+  | 'youtube';
+
+export type ParsedMediaEmbed =
+  | {
+      id: string;
+      kind: 'tweet';
+      provider: 'twitter';
+      sourceUrl?: string;
+      url: string;
+    }
+  | {
+      id: string;
+      kind: 'video';
+      provider: Exclude<MediaEmbedProvider, 'twitter'>;
+      sourceUrl?: string;
+      url: string;
+    };
 ```
