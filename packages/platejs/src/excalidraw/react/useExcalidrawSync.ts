@@ -19,6 +19,46 @@ const hashText = (hash: number, text: string): number => {
   return next;
 };
 
+const MODAL_SHEETS = new WeakMap<
+  Document,
+  { count: number; sheet: CSSStyleSheet }
+>();
+
+const EXCALIDRAW_MODAL_CSS =
+  'body > .excalidraw.excalidraw-modal-container { position: fixed; inset: 0; }';
+
+const acquireModalSheet = (doc: Document): (() => void) => {
+  const StyleSheetCtor =
+    doc.defaultView?.CSSStyleSheet ?? globalThis.CSSStyleSheet;
+  if (
+    typeof StyleSheetCtor !== 'function' ||
+    !Array.isArray(doc.adoptedStyleSheets) ||
+    typeof StyleSheetCtor.prototype.replaceSync !== 'function'
+  ) {
+    return () => undefined;
+  }
+  let entry = MODAL_SHEETS.get(doc);
+  if (!entry) {
+    const sheet = new StyleSheetCtor();
+    sheet.replaceSync(EXCALIDRAW_MODAL_CSS);
+    doc.adoptedStyleSheets = [...doc.adoptedStyleSheets, sheet];
+    entry = { count: 0, sheet };
+    MODAL_SHEETS.set(doc, entry);
+  }
+  entry.count += 1;
+  return () => {
+    const current = MODAL_SHEETS.get(doc);
+    if (!current) return;
+    current.count -= 1;
+    if (current.count <= 0) {
+      doc.adoptedStyleSheets = doc.adoptedStyleSheets.filter(
+        (sheet) => sheet !== current.sheet
+      );
+      MODAL_SHEETS.delete(doc);
+    }
+  };
+};
+
 const hashNumber = (hash: number, value: number): number =>
   (Math.imul(hash, 31) + (value | 0)) | 0;
 
@@ -59,12 +99,13 @@ const sceneFingerprint = (
 };
 
 /**
- * Synchronizes the current Excalidraw node with a mounted canvas and keeps
- * Excalidraw's cached canvas offset aligned after outer scroll changes. Supply
- * the lazily loaded Excalidraw namespace and its imperative API. Document
- * changes replace the canvas scene without a save echo and clear obsolete
- * canvas undo. Excalidraw's serializer filters transient state and retains
- * referenced files.
+ * Synchronizes the current Excalidraw node with a mounted canvas, keeps
+ * Excalidraw's cached canvas offset aligned after outer scroll changes, and
+ * pins body-portaled Excalidraw modals to the viewport on scrolled pages.
+ * Supply the lazily loaded Excalidraw namespace and its imperative API.
+ * Document changes replace the canvas scene without a save echo and clear
+ * obsolete canvas undo. Excalidraw's serializer filters transient state and
+ * retains referenced files.
  */
 export function useExcalidrawSync({
   api,
@@ -214,10 +255,17 @@ export function useExcalidrawSync({
   // any other scroll misplaces pointer input. A capture listener refreshes the
   // offset in flushSync, because React may defer a plain update past
   // Excalidraw's own handler in the same event, such as in a shadow root.
+  // Excalidraw also portals dialogs to document.body with position: absolute,
+  // which opens them off-screen when the page is scrolled, so pin them fixed.
+  // Finally, Excalidraw 0.18's ResizeObserver updates `device.editor.isMobile`
+  // without calling setState when `window.resize` already wrote the new width,
+  // so calling `api.refresh()` after a container size change flushes layout.
   React.useEffect(() => {
     if (!api || !key) return undefined;
     const container = editor.api.dom.resolveDOMNode(key);
     if (!container) return undefined;
+    let disposed = false;
+    const releaseModalSheet = acquireModalSheet(container.ownerDocument);
     const onInput = () => {
       const rect = container
         .querySelector('.excalidraw')
@@ -234,7 +282,32 @@ export function useExcalidrawSync({
         signal: listeners.signal,
       });
     }
-    return () => listeners.abort();
+    let resizeObserver: ResizeObserver | undefined;
+    if (typeof ResizeObserver === 'function') {
+      let lastWidth: number | undefined;
+      let lastHeight: number | undefined;
+      resizeObserver = new ResizeObserver((entries) => {
+        const rect = entries.at(-1)?.contentRect;
+        if (!rect) return;
+        const resized =
+          lastWidth !== undefined &&
+          (rect.width !== lastWidth || rect.height !== lastHeight);
+        lastWidth = rect.width;
+        lastHeight = rect.height;
+        if (resized) {
+          queueMicrotask(() => {
+            if (!disposed) api.refresh();
+          });
+        }
+      });
+      resizeObserver.observe(container);
+    }
+    return () => {
+      disposed = true;
+      resizeObserver?.disconnect();
+      releaseModalSheet();
+      listeners.abort();
+    };
   }, [api, editor, key]);
 
   React.useLayoutEffect(() => {

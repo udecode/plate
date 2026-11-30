@@ -10,11 +10,14 @@ import type {
   ExcalidrawImperativeAPI,
 } from '@excalidraw/excalidraw/types';
 import { cn } from 'cn';
+import type { ExcalidrawElement as ExcalidrawNode } from 'platejs/excalidraw';
 import { ExcalidrawPlugin, useExcalidrawSync } from 'platejs/excalidraw/react';
+import { BaseLockPlugin } from 'platejs/lock';
 import {
   type EditorElementProps,
   EditorElement,
   useEditorReadOnly,
+  useEditorSelector,
   useElementSelected,
 } from 'platejs/react';
 import * as React from 'react';
@@ -37,43 +40,38 @@ export function ExcalidrawElement(
   const [excalidraw, setExcalidraw] = React.useState<
     typeof import('@excalidraw/excalidraw') | null
   >(null);
+  const [failed, setFailed] = React.useState(false);
+  const [attempt, setAttempt] = React.useState(0);
   const [api, setApi] = React.useState<ExcalidrawImperativeAPI | null>(null);
   const readOnly = useEditorReadOnly();
+  const locked = useEditorSelector((current) => {
+    const lock = current.plugin(BaseLockPlugin);
+
+    return lock.installed && lock.read.isLocked(current.key(element));
+  });
   const selected = useElementSelected({ mode: 'text' });
   const theme = React.useSyncExternalStore<Theme>(
     subscribeToTheme,
     getTheme,
     () => 'light'
   );
-  const Excalidraw = excalidraw?.Excalidraw;
   useExcalidrawSync({ api, excalidraw });
 
+  // `attempt` reruns the import when Retry is pressed after a chunk load failure.
   React.useEffect(() => {
     let active = true;
-    void import('@excalidraw/excalidraw').then((module) => {
-      if (active) setExcalidraw(module);
-    });
+    import('@excalidraw/excalidraw').then(
+      (module) => {
+        if (active) setExcalidraw(module);
+      },
+      () => {
+        if (active) setFailed(true);
+      }
+    );
     return () => {
       active = false;
     };
-  }, []);
-
-  // Excalidraw treats initialData as an initialization boundary and mutates it.
-  const [initialData] = React.useState(() => ({
-    appState: element.data?.state
-      ? (structuredClone(element.data.state) as Partial<AppState>)
-      : undefined,
-    elements: element.data?.elements
-      ? (structuredClone(
-          element.data.elements
-        ) as unknown as readonly OrderedExcalidrawElement[])
-      : [],
-    files: element.data?.files
-      ? (structuredClone(element.data.files) as unknown as BinaryFiles)
-      : undefined,
-    libraryItems: [],
-    scrollToContent: true,
-  }));
+  }, [attempt]);
 
   return (
     <EditorElement {...props}>
@@ -93,14 +91,28 @@ export function ExcalidrawElement(
           )}
           data-selected={selected}
         >
-          {Excalidraw ? (
-            <Excalidraw
-              autoFocus={false}
-              excalidrawAPI={setApi}
-              initialData={initialData}
+          {excalidraw ? (
+            <ExcalidrawCanvas
+              element={element}
+              excalidraw={excalidraw}
               theme={theme}
-              viewModeEnabled={readOnly}
+              viewModeEnabled={readOnly || locked}
+              onApi={setApi}
             />
+          ) : failed ? (
+            <div className="flex size-full flex-col items-center justify-center gap-2 text-sm text-muted-foreground">
+              Couldn't load drawing.
+              <button
+                className="rounded-md border px-2.5 py-1 font-medium text-foreground hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                type="button"
+                onClick={() => {
+                  setFailed(false);
+                  setAttempt((current) => current + 1);
+                }}
+              >
+                Retry
+              </button>
+            </div>
           ) : (
             <div className="flex size-full items-center justify-center text-sm text-muted-foreground">
               Loading drawing…
@@ -110,6 +122,49 @@ export function ExcalidrawElement(
       </div>
       {children}
     </EditorElement>
+  );
+}
+
+function ExcalidrawCanvas({
+  element,
+  excalidraw,
+  onApi,
+  theme,
+  viewModeEnabled,
+}: {
+  element: ExcalidrawNode;
+  excalidraw: typeof import('@excalidraw/excalidraw');
+  onApi: (api: ExcalidrawImperativeAPI) => void;
+  theme: Theme;
+  viewModeEnabled: boolean;
+}) {
+  const { Excalidraw } = excalidraw;
+  // Excalidraw treats initialData as an initialization boundary and mutates it,
+  // so it gets a clone of the scene as it stands when the canvas mounts.
+  const [initialData] = React.useState(() => ({
+    appState: element.data?.state
+      ? (structuredClone(element.data.state) as Partial<AppState>)
+      : undefined,
+    elements: element.data?.elements
+      ? (structuredClone(
+          element.data.elements
+        ) as unknown as readonly OrderedExcalidrawElement[])
+      : [],
+    files: element.data?.files
+      ? (structuredClone(element.data.files) as unknown as BinaryFiles)
+      : undefined,
+    libraryItems: [],
+    scrollToContent: true,
+  }));
+
+  return (
+    <Excalidraw
+      autoFocus={false}
+      excalidrawAPI={onApi}
+      initialData={initialData}
+      theme={theme}
+      viewModeEnabled={viewModeEnabled}
+    />
   );
 }
 

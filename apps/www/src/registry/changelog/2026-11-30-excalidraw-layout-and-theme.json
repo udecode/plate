@@ -15,12 +15,21 @@
     "status": "unresolved"
   },
   "kind": "behavior",
-  "summary": "Use full-width 520px Excalidraw frame, dark mode sync, and wrapping narrow toolbar",
+  "summary": "Use full-width 520px Excalidraw frame, dark mode sync, locked view mode, and load retry",
   "targets": [
     {
       "name": "excalidraw",
       "files": ["apps/www/src/registry/components/editor/excalidraw.tsx"],
       "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "excalidraw-demo",
+      "files": [
+        "apps/www/src/registry/examples/excalidraw-demo.tsx",
+        "apps/www/src/registry/examples/values/excalidraw-value.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
       "diagnostics": []
     }
   ],
@@ -28,10 +37,10 @@
     {
       "id": "2026-11-30-excalidraw-full-width-520px-frame-afd1238b",
       "kind": "behavior",
-      "summary": "Render a full-width `520px` frame with dark-mode `theme` sync, a loading placeholder, responsive desktop top-bar fitting below `52rem`, and a wrapping mobile toolbar on narrow screens.",
+      "summary": "Render a full-width `520px` frame with dark-mode `theme` sync, loading placeholder and Retry fallback on chunk load failure, `BaseLockPlugin` view-only mode, responsive desktop top-bar fitting below `52rem`, wrapping mobile toolbar, and `ExcalidrawKit` demo wiring.",
       "details": [],
       "migrationNotes": [],
-      "targets": ["excalidraw"],
+      "targets": ["excalidraw", "excalidraw-demo"],
       "source": {
         "line": 14,
         "row": 1,

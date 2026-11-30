@@ -1,6 +1,5 @@
 'use client';
 
-import { ExcalidrawPlugin } from 'platejs/excalidraw/react';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 
 import {
@@ -8,16 +7,13 @@ import {
   EditorContainer,
   EditorFrame,
 } from '@/registry/components/editor/editor';
-import { ExcalidrawElement } from '@/registry/components/editor/excalidraw';
+import { ExcalidrawKit } from '@/registry/components/editor/excalidraw';
 import { EditorKit } from '@/registry/components/editor/plugins';
 import { excalidrawValue } from '@/registry/examples/values/excalidraw-value';
 
 export default function ExcalidrawDemo() {
   const editor = useCreateEditor({
-    plugins: [
-      ...EditorKit,
-      ExcalidrawPlugin.configure({ component: ExcalidrawElement }),
-    ],
+    plugins: [...EditorKit, ...ExcalidrawKit],
     initialValue: excalidrawValue,
   });
 

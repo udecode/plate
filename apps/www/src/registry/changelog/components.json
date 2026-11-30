@@ -351,6 +351,12 @@
       "2026-09-08-excalidraw-sync",
       "2026-08-17-flat-editor-registry"
     ],
+    "excalidraw-demo": [
+      "2026-11-30-excalidraw-layout-and-theme",
+      "2026-10-14-excalidraw-demo-width",
+      "2026-08-14-author-editor-runtime",
+      "2026-07-29-preserve-feature-example-wiring"
+    ],
     "export-toolbar-button": [
       "2026-11-30-export-toolbar-ergonomics",
       "2026-11-30-fix-export-toolbar-button",
@@ -2110,11 +2116,6 @@
       "2026-10-14-block-void-selection",
       "2026-08-24-fix-tag-link-install",
       "2026-08-17-flat-editor-registry"
-    ],
-    "excalidraw-demo": [
-      "2026-10-14-excalidraw-demo-width",
-      "2026-08-14-author-editor-runtime",
-      "2026-07-29-preserve-feature-example-wiring"
     ],
     "exit-break-demo": [
       "2026-10-14-exit-break-demo-copy",

@@ -164,23 +164,23 @@ const value = [
 
 存储的绘图类型可使用 `NonNullable<ExcalidrawElement['data']>`。Excalidraw 自身输入（如 `initialData`）使用 Excalidraw 的 `ImportedDataState` 类型，其中状态字段名为 `appState` 而非 `state`。
 
-`platejs/excalidraw` 不负责 Markdown 序列化；DOCX 导出会省略绘图并报告 `unsupported-content` 诊断。需要保留绘图时请直接持久化 Plate 文档值。
+`platejs/excalidraw` 不负责 Markdown 或 HTML 序列化（`markdown-unsupported-node` 与 `html-unsupported-content`），`EditorStatic` 也没有静态 Excalidraw 渲染器；DOCX 导出会省略绘图并报告 `unsupported-content` 诊断。需要保留绘图时请直接持久化 Plate 文档值。
 
 ## UI 行为
 
-复制的 registry 元素负责动态加载、初始视口、主题同步与布局。`useExcalidrawSync({ api, excalidraw })` 负责已挂载画布与文档同步以及滚动偏移刷新。传入命令式 API 与按需加载的 Excalidraw 模块命名空间，加载完成前两者均可为 `null`。该 hook 读取当前 Excalidraw 元素上下文并返回 `void`。
+复制的 registry 元素负责动态加载、失败重试、初始视口、主题同步、锁定视图模式与布局。`useExcalidrawSync({ api, excalidraw })` 负责已挂载画布与文档同步、滚动偏移刷新以及滚动页面下的弹窗视口固定。传入命令式 API 与按需加载的 Excalidraw 模块命名空间，加载完成前两者均可为 `null`。该 hook 读取当前 Excalidraw 元素上下文并返回 `void`。
 
 | 方面 | 行为 |
 |---------|----------|
-| 组件加载 | 动态导入 `@excalidraw/excalidraw`，加载期间显示占位提示，卸载后忽略返回结果。 |
-| 初始数据 | 为 Excalidraw 可变的初始化边界创建独立副本。 |
+| 组件加载 | 动态导入 `@excalidraw/excalidraw`，加载期间显示占位提示，加载失败时显示重试按钮，卸载后忽略返回结果。 |
+| 初始数据 | 在 Excalidraw 挂载时从当前节点数据创建独立副本。 |
 | 编辑保存 | 使用 Excalidraw 的本地导出序列化器保存绘图元素、持久状态和引用图片。 |
 | 变更去重 | 在完整序列化前通过场景指纹过滤未变化事件，使平移、缩放、悬停和选区操作跳过 JSON 序列化与文档写入。 |
-| 滚动偏移 | 在元素内监听指针、滚轮和拖放事件并刷新 Excalidraw 缓存坐标，避免外部页面滚动后落点偏移。 |
+| 滚动偏移与弹窗 | 在元素内监听指针、滚轮和拖放事件并刷新 Excalidraw 缓存坐标，同时将挂载到 `document.body` 的 Excalidraw 弹窗固定到视口，避免页面滚动后弹窗超出可视区。 |
 | 外部更新与文档撤销 | 使用 `restoreElements` 和 `restoreAppState` 将节点状态同步回画布而不产生保存回声，在投影前关闭打开的文本标签，并清空失效的画布撤销记录。 |
 | 撤销与重做快捷键 | 画布获得焦点时，Excalidraw 优先处理撤销与重做快捷键以撤销画布本地步骤，并将结果写回节点；焦点在画布外时，文档撤销与重做会同步投影到画布。 |
 | 画布撤销按钮 | 撤销 Excalidraw 本地步骤，hook 将结果保存到节点。 |
-| 只读与锁定块 | 只读模式下启用 `viewModeEnabled` 并忽略画布写入；当编辑器拒绝写入（例如锁定块）时重新投影文档数据。 |
+| 只读与锁定块 | 只读模式或 `BaseLockPlugin` 锁定块时启用 `viewModeEnabled`，只读模式下忽略画布写入；当其他插件拒绝写入时重新投影文档数据。 |
 | 深色模式 | 监听 `document.documentElement` 的 `dark` 类名并传入 `theme`。使用 `data-theme` 等其他主题方式的应用可在复制组件中调整监听逻辑。 |
 | 画布尺寸 | Registry UI 渲染全宽 `520px` 高的边框容器，在 `730px` 及以上宽度自动启用 Excalidraw 桌面布局，在 `52rem` 以下隐藏 Library 文字标签以防顶部栏溢出，并在窄屏下将移动端工具栏自动换行且避开右侧工具列。 |
 
@@ -190,7 +190,7 @@ const value = [
 
 - 渲染在 `EditorElement` 内、带有 `contentEditable={false}` 和 `data-editor-root-chrome-ignore="true"` 的包裹元素，使画布自行处理输入并让 `useExcalidrawSync` 监听滚动偏移。参见[嵌入式组件](/cn/docs/plugin-components#嵌入式组件)。
 - 调用 `useExcalidrawSync({ api, excalidraw })`，传入 `@excalidraw/excalidraw` 模块（包含 `restoreElements`、`restoreAppState`、`serializeAsJSON`）及包含 `refresh` 的命令式 API。
-- `viewModeEnabled={readOnly}`，其中 `readOnly` 来自 `useEditorReadOnly()`，使只读文档保持 Excalidraw 的查看模式。
+- `viewModeEnabled={readOnly || locked}`，其中 `readOnly` 来自 `useEditorReadOnly()`、`locked` 来自可选的 `BaseLockPlugin`，使只读与锁定文档保持 Excalidraw 的查看模式。
 - `@excalidraw/excalidraw/index.css` 样式导入。
 
 ## API 参考
