@@ -1,7 +1,7 @@
 {
   "name": "@platejs/test",
   "version": "54.0.0-beta.10",
-  "description": "Headless, React, browser, Playwright, and proof utilities for Plate editors.",
+  "description": "Headless, React, and Playwright utilities for Plate editors.",
   "keywords": [
     "editor",
     "platejs",
@@ -33,20 +33,10 @@
       "import": "./dist/index.js",
       "default": "./dist/index.js"
     },
-    "./browser": {
-      "types": "./dist/browser/index.d.ts",
-      "import": "./dist/browser/index.js",
-      "default": "./dist/browser/index.js"
-    },
     "./playwright": {
       "types": "./dist/playwright/index.d.ts",
       "import": "./dist/playwright/index.js",
       "default": "./dist/playwright/index.js"
-    },
-    "./proof": {
-      "types": "./dist/proof/index.d.ts",
-      "import": "./dist/proof/index.js",
-      "default": "./dist/proof/index.js"
     },
     "./react": {
       "types": "./dist/react/index.d.ts",
@@ -64,22 +54,17 @@
     "clean": "rimraf dist lib",
     "lint": "node ../../tooling/scripts/run-entrypoint-package-task.mjs @platejs/test lint",
     "lint:fix": "node ../../tooling/scripts/plate-pkg.cjs p:lint:fix",
-    "lint:partition:browser": "node ../../tooling/scripts/run-entrypoint-task.mjs lint @platejs/test browser",
     "lint:partition:device": "node ../../tooling/scripts/run-entrypoint-task.mjs lint @platejs/test device",
     "lint:partition:playwright": "node ../../tooling/scripts/run-entrypoint-task.mjs lint @platejs/test playwright",
-    "lint:partition:proof": "node ../../tooling/scripts/run-entrypoint-task.mjs lint @platejs/test proof",
     "lint:partition:react": "node ../../tooling/scripts/run-entrypoint-task.mjs lint @platejs/test react",
     "lint:partition:root": "node ../../tooling/scripts/run-entrypoint-task.mjs lint @platejs/test root",
     "test": "node ../../tooling/scripts/run-entrypoint-package-task.mjs @platejs/test test",
     "test:dom": "vitest run --config ./vitest.config.ts --project browser",
-    "test:node": "bun test --preload ../../config/plite-source-test-setup.ts test/node test/proof",
-    "test:partition:browser": "node ../../tooling/scripts/run-entrypoint-task.mjs test @platejs/test browser",
-    "test:partition:proof": "node ../../tooling/scripts/run-entrypoint-task.mjs test @platejs/test proof",
+    "test:node": "bun test --preload ../../config/plite-source-test-setup.ts test/node test/playwright",
+    "test:partition:playwright": "node ../../tooling/scripts/run-entrypoint-task.mjs test @platejs/test playwright",
     "test:partition:react": "node ../../tooling/scripts/run-entrypoint-task.mjs test @platejs/test react",
     "test:partition:root": "node ../../tooling/scripts/run-entrypoint-task.mjs test @platejs/test root",
-    "test:proof": "bun test --preload ../../config/plite-source-test-setup.ts test/proof/raw-mobile-proof.test.ts test/proof/scenario.test.ts",
     "test:react": "bun test --preload ../../config/plite-source-test-setup.ts test/react",
-    "test:selection": "vitest run --config ./vitest.config.ts --project browser test/browser/selection.browser.test.ts",
     "typecheck": "node ../../tooling/scripts/typecheck.mjs @platejs/test"
   },
   "dependencies": {

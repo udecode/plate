@@ -18,10 +18,8 @@
       "@/registry/components/editor/toolbar": [
         "./src/components/site-registry/toolbar"
       ],
-      "@platejs/test/browser": ["../../packages/test/src/browser"],
       "@platejs/test/device": ["../../packages/test/src/device"],
       "@platejs/test/playwright": ["../../packages/test/src/playwright"],
-      "@platejs/test/proof": ["../../packages/test/src/proof"],
       "@platejs/test/react": ["../../packages/test/src/react"],
       "collections/browser": ["./.source/browser"],
       "collections/server": ["./.source/server"],

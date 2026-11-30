@@ -1,11 +1,17 @@
 import type { Locator, Page } from '@playwright/test';
 import type { Range, Selection } from 'platejs';
 
-import type { PlaceholderShape } from '../browser/zero-width';
 import type {
   ReactRenderKind,
   ReactRenderProfilerSnapshot,
 } from './render-profiler';
+
+/** Rendered zero-width placeholder marker shape. */
+export type PlaceholderShape = {
+  hasBr: boolean;
+  hasFEFF: boolean;
+  kind: string | null;
+};
 
 type AtLeastOne<T extends object> = {
   [K in keyof T]-?: Required<Pick<T, K>> & Partial<Omit<T, K>>;

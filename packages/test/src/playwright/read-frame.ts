@@ -1,3 +1,5 @@
+import type { BrowserHandleRead } from 'platejs/testing';
+
 import { BROWSER_HANDLE_KEY } from './constants';
 
 const KiB = 1024;
@@ -36,7 +38,7 @@ export const readFrame = ({
     | { state: 'read'; value: unknown }
     | { state: 'cut'; value: unknown; note: string };
   type Cut = (value: unknown) => { value: unknown; note: string };
-  type Handle = Record<string, unknown>;
+  type Handle = Partial<BrowserHandleRead>;
 
   const encoder = new TextEncoder();
   const bytesOf = (value: unknown) =>
@@ -94,7 +96,7 @@ export const readFrame = ({
   };
   const call = (
     handle: Handle | undefined,
-    name: string
+    name: keyof BrowserHandleRead
   ): Unread | { value: unknown } => {
     if (!handle) return unread('no-handle');
 
@@ -120,7 +122,7 @@ export const readFrame = ({
   };
   const read = (
     handle: Handle | undefined,
-    name: string,
+    name: keyof BrowserHandleRead,
     budget: number,
     cut?: Cut
   ): Field => {

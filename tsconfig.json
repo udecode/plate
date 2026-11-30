@@ -150,9 +150,7 @@
       "plitejs/sync/server": ["./packages/plitejs/src/sync/server/index.ts"],
       "plitejs/testing": ["./packages/plitejs/src/testing/index.ts"],
       "@platejs/test": ["./packages/test/src/index.ts"],
-      "@platejs/test/browser": ["./packages/test/src/browser/index.ts"],
       "@platejs/test/playwright": ["./packages/test/src/playwright/index.ts"],
-      "@platejs/test/proof": ["./packages/test/src/proof/index.ts"],
       "@platejs/test/react": ["./packages/test/src/react/index.ts"]
     },
     "rootDir": ".",

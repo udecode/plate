@@ -24,7 +24,10 @@ export {
   unhangRange,
 } from '../interfaces/editor';
 export { end } from '../editor/end';
-export { BROWSER_HANDLE_KEY } from '../internal/browser-protocol';
+export {
+  BROWSER_HANDLE_KEY,
+  type BrowserHandleRead,
+} from '../internal/browser-protocol';
 export {
   getLiveSelection as getEditorLiveSelection,
   setEditorFocused,

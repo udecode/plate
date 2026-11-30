@@ -12,10 +12,8 @@
     "tsBuildInfoFile": "../.turbo/entrypoint-types/root.tsbuildinfo"
   },
   "exclude": [
-    "../src/browser/**/*",
     "../src/device/**/*",
     "../src/playwright/**/*",
-    "../src/proof/**/*",
     "../src/react/**/*",
     "../src/**/*.spec.*",
     "../src/**/*.test.*",

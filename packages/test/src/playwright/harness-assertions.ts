@@ -1,6 +1,5 @@
 import { expect } from '@playwright/test';
 
-import type { PlaceholderShape } from '../browser/zero-width';
 import {
   assertCaretVisibleInScrollableParent,
   assertNoVisibleCaretInRoot,
@@ -28,6 +27,7 @@ import type {
   DOMSelectionSnapshotExpectation,
   FocusOwnerSnapshot,
   HtmlNormalizationOptions,
+  PlaceholderShape,
   RenderedDOMShapeExpectation,
   SelectionSnapshotExpectation,
   BrowserEditorHarness,

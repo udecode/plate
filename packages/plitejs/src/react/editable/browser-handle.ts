@@ -27,7 +27,10 @@ import {
   resolveWrittenDOMRange,
 } from '../../dom/plugin/dom-editor';
 import { canWriteDOMSelection } from '../../dom/plugin/dom-root-runtime';
-import { BROWSER_HANDLE_KEY } from '../../internal/browser-protocol';
+import {
+  BROWSER_HANDLE_KEY,
+  type BrowserHandleRead,
+} from '../../internal/browser-protocol';
 import { readNamedRootChildren } from '../../internal/root-location';
 import type { EditableViewportScrollAlign } from '../components/editable';
 import {
@@ -411,7 +414,7 @@ export const attachPliteBrowserHandle = ({
     );
   });
 
-  const handle: PliteBrowserHandle = {
+  const handle: PliteBrowserHandle & BrowserHandleRead = {
     applyChange: (change, policy) => {
       const documentChange = DocumentChange.fromJSON(change);
 

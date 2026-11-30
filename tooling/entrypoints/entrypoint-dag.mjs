@@ -619,23 +619,16 @@ export const entrypointDags = {
   },
   '@platejs/test': {
     entrypoints: {
-      browser: client(directory('browser')),
       device: headless(
-        privateDirectory('device', ['playwright', 'proof', 'root'], [], {
+        privateDirectory('device', ['playwright', 'root'], [], {
           peerDependencies: ['@playwright/test'],
         })
       ),
       playwright: headless(
-        directory(
-          'playwright',
-          ['browser', 'proof', 'root'],
-          ['platejs', 'platejs/testing'],
-          {
-            peerDependencies: ['@playwright/test'],
-          }
-        )
+        directory('playwright', ['root'], ['platejs', 'platejs/testing'], {
+          peerDependencies: ['@playwright/test'],
+        })
       ),
-      proof: headless(directory('proof')),
       react: client(
         directory('react', [], ['platejs/react'], {
           peerDependencies: ['@testing-library/react', 'react', 'react-dom'],
@@ -646,10 +639,8 @@ export const entrypointDags = {
     packageRoot: 'packages/test',
     sourceMarker: '/packages/test/src/',
     taskPartitions: {
-      browser: ['browser'],
       device: ['device'],
       playwright: ['playwright'],
-      proof: ['proof'],
       react: ['react'],
       root: ['root'],
     },

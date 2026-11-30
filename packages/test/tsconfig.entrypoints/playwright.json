@@ -27,12 +27,6 @@
       "path": "../../platejs/tsconfig.entrypoints/testing.json"
     },
     {
-      "path": "./browser.json"
-    },
-    {
-      "path": "./proof.json"
-    },
-    {
       "path": "./root.json"
     }
   ]

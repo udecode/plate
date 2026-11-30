@@ -3,11 +3,10 @@ title: "Browser"
 description: "Use the first-party browser proof harness for editor behavior tests."
 ---
 
-`@platejs/test` is Plate's test distribution. This guide covers its browser,
-Playwright, and proof entrypoints for model state, rendered DOM, native
-selection, focus, screenshots, traces, clipboard, and replayable scenarios. It
-is test infrastructure, not the product editing API; application code builds
-editors with `platejs`.
+`@platejs/test` is Plate's test distribution. This guide covers its Playwright
+entrypoint for model state, rendered DOM, native selection, focus, screenshots,
+traces, clipboard, and replayable scenarios. It is test infrastructure, not the
+product editing API; application code builds editors with `platejs`.
 
 ## Install
 
@@ -17,17 +16,11 @@ npm install -D @platejs/test @playwright/test
 
 ## Imports
 
-Use the environment-specific subpath:
-
-- `@platejs/test/playwright` for Playwright editor harnesses.
-- `@platejs/test/proof` for pure proof contracts, raw-mobile receipt
-  validation, capability classifiers, and selection serialization helpers.
-- `@platejs/test/browser` for DOM selection snapshots and zero-width
-  placeholder inspection in browser-capable test environments.
+Import browser test helpers from `@platejs/test/playwright`.
 
 The Node-safe `@platejs/test` root owns headless fixtures and JSX test builders.
 Use the [Unit Testing Plate](/docs/unit-testing) guide for those APIs and the
-React test helpers.
+`@platejs/test/react` helpers.
 
 ## Setup
 
@@ -144,10 +137,6 @@ Browser proof should usually assert more than model state:
 | Native input path is the bug     | native event trace for input, paste, selection, or IME                   |
 | Visual evidence matters          | screenshot or JSON artifact                                              |
 | The editor still works afterward | follow-up typing after navigation, paste, undo, selection, or DOM repair |
-
-Feature contracts group browser behavior families by the owning Plate feature
-area. Use them to keep example coverage honest without turning one manual route
-check into a fake global guarantee.
 
 ## Low-level helpers
 

@@ -10,14 +10,6 @@ import type {
 } from './types';
 
 export {
-  createBrowserFeatureContractRegistry,
-  defineBrowserFeatureContract,
-  type BrowserFeatureContractDefinition,
-  type BrowserFeatureContractRegistry,
-  type BrowserFeatureContractRow,
-} from '../proof/feature-contracts';
-
-export {
   attachPageScreenshot,
   attachBrowserJsonArtifact,
   attachBrowserSelectionScreenshot,
@@ -118,6 +110,7 @@ export type {
   HtmlNormalizationOptions,
   OffsetExpectation,
   OpenExampleOptions,
+  PlaceholderShape,
   RangeAnchorAssociation,
   ReadyOptions,
   RenderedBlockDOMShapeSnapshot,
@@ -221,18 +214,11 @@ export const createBrowserEditorHarness = (
   surface: SurfaceTarget = page
 ): BrowserEditorHarness => createEditorHarness(page, name, surface, {}, root);
 
-/** Open a editor example route with default harness options. */
+/** Open an editor example route with optional harness configuration. */
 export const openExample = async (
   page: Page,
   name: string,
-  options: OpenExampleOptions = {}
-) => openExampleWithOptions(page, name, options);
-
-/** Open a editor example route with explicit harness options. */
-export const openExampleWithOptions = async (
-  page: Page,
-  name: string,
-  { query, ready, surface }: OpenExampleOptions
+  { query, ready, surface }: OpenExampleOptions = {}
 ) => {
   await prepareExampleRoute(page);
 

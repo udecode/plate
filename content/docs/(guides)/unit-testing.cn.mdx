@@ -3,7 +3,7 @@ title: Plate 单元测试
 description: 学习如何对 Plate 编辑器和插件进行单元测试。
 ---
 
-本指南概述了使用 `@platejs/test` 对 Plate 插件和组件进行单元测试的最佳实践。
+`@platejs/test` 将 Plate 夹具和测试工具放在同一个包中，同时隔离各自的运行环境。根入口可在纯 Node 中运行，React 和 Playwright 辅助工具请从各自的子路径导入。
 
 ## 安装
 
@@ -16,6 +16,12 @@ npm install -D platejs @platejs/test
 ```bash
 npm install -D react react-dom @testing-library/react
 ```
+
+| 导入路径 | 用途 |
+| --- | --- |
+| `@platejs/test` | 可在纯 Node 中使用的 JSX 夹具、编辑器构建器、选区投影和 `DataTransfer` 夹具 |
+| `@platejs/test/react` | `EditorTest` 和 Testing Library 交互测试工具 |
+| `@platejs/test/playwright` | Playwright 编辑器测试工具和失败状态捕获 |
 
 ## 设置测试
 

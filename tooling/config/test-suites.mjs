@@ -37,7 +37,7 @@ export const vitestSuites = {
       args: ['--project', 'browser'],
       browser: true,
       config: 'vitest.config.ts',
-      includes: (partitionName) => partitionName === 'browser',
+      ...underFolder('test/browser/'),
     },
   ],
   plitejs: [

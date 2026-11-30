@@ -1,8 +1,8 @@
 # @platejs/test
 
-Plate test utilities for headless, React, DOM, Playwright, and proof work.
+Plate test utilities for headless, React, and Playwright work.
 
-`@platejs/test` is Plate's test-only distribution. Its root is safe in plain Node. React, browser DOM, Playwright, and release-proof code live behind explicit subpaths so one test environment does not load another.
+`@platejs/test` is Plate's test-only distribution. Its root is safe in plain Node. React and Playwright helpers live behind explicit subpaths so one test environment does not load another.
 
 ## Install
 
@@ -27,10 +27,8 @@ Runtime labels describe where the exported module executes. Node-hosted tools re
 | Entrypoint                 | Runtime  |
 | -------------------------- | -------- |
 | `@platejs/test`            | headless |
-| `@platejs/test/proof`      | headless |
 | `@platejs/test/playwright` | headless |
 | `@platejs/test/react`      | client   |
-| `@platejs/test/browser`    | client   |
 
 ## Package Surface
 
@@ -42,16 +40,6 @@ Runtime labels describe where the exported module executes. Node-hosted tools re
 - `@platejs/test/react`
   - `EditorTest` for rendering an existing Plate editor
   - `createTestEditor` for Testing Library interaction tests
-- `@platejs/test/proof`
-  - pure selection helpers: `serializePoint`, `serializeRange`, `isCollapsed`
-  - IME and placeholder proof classifiers: `evaluateImeInput`, `evaluatePlaceholderInput`
-  - raw-mobile receipt validation: `assertRawMobileProof`, `validateRawMobileProof`, `RAW_MOBILE_SCENARIOS`
-  - first-party parity contracts: `assertBrowserFirstPartyParityContracts`
-  - feature proof contracts: `defineBrowserFeatureContract`, `createBrowserFeatureContractRegistry`
-  - debug snapshot parsers for agent-browser and Appium proof artifacts
-- `@platejs/test/browser`
-  - DOM selection snapshots: `takeDOMSelectionSnapshot`, `takeEditorSelectionSnapshot`
-  - zero-width placeholder inspection: `inspectZeroWidthPlaceholder`
 - `@platejs/test/playwright`
   - start here for browser proof work
   - `test` and `expect`: Playwright's, plus `editor-state.json` saved in a failed test's results folder
@@ -85,24 +73,10 @@ Runtime labels describe where the exported module executes. Node-hosted tools re
 ## Boundaries
 
 - `@platejs/test` is public test infrastructure, not the editor runtime API.
-- The root imports only `platejs` and `platejs/hyperscript`; it does not load React, browser globals, or Playwright.
+- The root imports only `platejs` and `platejs/testing`; it does not load React, browser globals, or Playwright.
 - `@platejs/test/react` owns React and Testing Library helpers.
 - `@platejs/test/playwright` owns browser tests. It may depend on Playwright types and test fixtures.
-- `@platejs/test/proof` and `@platejs/test/browser` stay small enough for pure assertions, capability classifiers, and DOM snapshots.
-- Raw-device identity belongs to the executable device runner. Automated device-browser input or IME proof closes only when that gate runs and records the resolved device, OS, and capability scope. Proxy browser evidence does not claim native mobile clipboard, human soft-keyboard, glide typing, or voice input proof.
-- The public package validates raw receipt structure and exact build identity. Repository release profiles, aggregate lane policy, artifact acquisition, and filesystem digest readback stay in release tooling.
-
-## Raw Mobile Device Proof
-
-Run the raw gate only in a direct-Appium lane connected to a real Android device running Chrome and a real iOS device running Safari:
-
-```bash
-bun test:mobile-device-proof:raw
-```
-
-The runner reads `test-results/release-proof/mobile-device-proof.json`. The schema requires one receipt for every scenario on both platforms: tap, double tap, long press, forward and backward selection handles, cross-inline and cross-block selection, selection auto-scroll, collapsed and expanded swipes, inline-void boundaries, Enter, Backspace, autocapitalization, composition/IME, and native clipboard.
-
-Every receipt records real device, OS, browser, the exact expected source commit, replay steps, native and semantic selection, model and DOM text, semantic update count, event trace, screenshots, video, and SHA-256 digests. The command independently reads every artifact back and verifies its digest. An incomplete matrix, stale commit, viewport emulation, agent-browser proxy, or Appium descriptor without those artifacts fails closed and proves no raw-mobile claim.
+- A Playwright mobile viewport does not prove raw-device behavior. Native mobile keyboard, clipboard, and IME claims require a local device or simulator runner that drives real soft-keyboard input.
 
 ## First Playwright Test
 
@@ -271,14 +245,10 @@ Package commands:
 - `pnpm --filter @platejs/test test`
 - `pnpm --filter @platejs/test test:node`
 - `pnpm --filter @platejs/test test:react`
-- `pnpm --filter @platejs/test test:proof`
 - `pnpm --filter @platejs/test test:dom`
-- `pnpm --filter @platejs/test test:selection`
 
 The package-local `test` script covers:
 
 - `test:node`
 - `test:react`
 - `test:dom`
-
-Run `test:selection` for the focused browser-selection lane.

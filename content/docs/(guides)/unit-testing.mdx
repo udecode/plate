@@ -4,7 +4,7 @@ description: Learn how to unit test Plate editor and plugins.
 ---
 
 `@platejs/test` keeps Plate fixtures and test harnesses in one package without
-mixing their runtimes. Its root works in plain Node. Import React, DOM, and
+mixing their runtimes. Its root works in plain Node. Import React and
 Playwright helpers only from their explicit subpaths.
 
 ## Installation
@@ -23,9 +23,7 @@ npm install -D react react-dom @testing-library/react
 | --- | --- |
 | `@platejs/test` | Node-safe JSX fixtures, editor builders, selection projection, and `DataTransfer` fixtures |
 | `@platejs/test/react` | `EditorTest` and Testing Library interaction helpers |
-| `@platejs/test/browser` | Browser DOM and selection inspection |
-| `@platejs/test/playwright` | Playwright editor harnesses |
-| `@platejs/test/proof` | Pure proof contracts, classifiers, replay validation, and mobile receipts |
+| `@platejs/test/playwright` | Playwright editor harnesses and failure state capture |
 
 ## Setting up tests
 

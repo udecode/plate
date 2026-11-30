@@ -1266,10 +1266,6 @@ export const manualOnly = {
   test: 'Runs every root test file, which the test and test-slow steps split between them.',
   'plite:browser:test':
     'Runs the @platejs/test package tests, which the plite-test step runs.',
-  'plite:browser:test:proof':
-    'Runs two @platejs/test proof files that the plite-test step runs.',
-  'plite:browser:test:selection':
-    'Runs the vitest browser selection suite, which needs a browser runner; no CI job runs it.',
   'plite:typecheck':
     'Typechecks plitejs, platejs and @platejs/test, which the typecheck step covers.',
   'templates:check':
@@ -1279,8 +1275,6 @@ export const manualOnly = {
   'test:coverage': 'Reports coverage for the root suite; it gates nothing.',
   'test:deferred':
     'Runs quarantined __deferred__ specs, which are kept out of every gate.',
-  'test:mobile-device-proof': 'Needs a connected phone or emulator.',
-  'test:mobile-device-proof:raw': 'Needs a connected phone or emulator.',
   'test:plite:browser':
     'Runs Plite browser proof, which the plite-browser step covers.',
   'test:plite:full':

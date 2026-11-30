@@ -8308,9 +8308,7 @@
     "test:partition:root": {
       "cache": true,
       "dependsOn": [
-        "@platejs/test#source-hash:partition:browser",
         "@platejs/test#source-hash:partition:playwright",
-        "@platejs/test#source-hash:partition:proof",
         "@platejs/test#source-hash:partition:react",
         "@platejs/test#source-hash:partition:root",
         "plitejs#source-hash:partition:authored",

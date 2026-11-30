@@ -30111,6 +30111,17 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/testing:BrowserHandleRead": {
+          "aliases": [],
+          "documentation": "Headless read-only getter contract attached to an editable root under\n`BROWSER_HANDLE_KEY` when `installBrowserHandle()` is active.",
+          "entrypoint": "platejs/testing",
+          "kind": "type",
+          "name": "BrowserHandleRead",
+          "runtime": false,
+          "signature": "type BrowserHandleRead = {\n  getDOMSelection: () => Range | null;\n  getInputState: () => unknown;\n  getKernelTrace: () => readonly unknown[];\n  getLastCommit: () => unknown;\n  getModelSelection: () => Selection;\n  getSelection: () => Range | null;\n  getValue: () => JsonEditorValue;\n};",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/testing:createAuthoredPlugin": {
           "aliases": [],
           "documentation": "The `authored` plugin with deterministic ids, clock and starting intent,\nfor tests.",

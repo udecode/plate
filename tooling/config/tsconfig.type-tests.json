@@ -13,11 +13,9 @@
       "@/registry/*": ["../../apps/www/src/registry/*"],
       "@/styles/*": ["../../apps/www/src/styles/*"],
       "@/types/*": ["../../apps/www/src/types/*"],
-      "@platejs/test/browser": ["../../packages/test/src/browser/index.ts"],
       "@platejs/test/playwright": [
         "../../packages/test/src/playwright/index.ts"
       ],
-      "@platejs/test/proof": ["../../packages/test/src/proof/index.ts"],
       "@platejs/test/react": ["../../packages/test/src/react/index.ts"],
       "platejs": ["../../packages/platejs/src/index.tsx"],
       "platejs/ai": ["../../packages/platejs/src/ai/index.ts"],

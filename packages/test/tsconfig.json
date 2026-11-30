@@ -5,9 +5,7 @@
   "compilerOptions": {
     "paths": {
       "@platejs/test": ["./src/index.ts"],
-      "@platejs/test/browser": ["./src/browser/index.ts"],
       "@platejs/test/playwright": ["./src/playwright/index.ts"],
-      "@platejs/test/proof": ["./src/proof/index.ts"],
       "@platejs/test/react": ["./src/react/index.ts"],
       "platejs": ["../platejs/src/index.tsx"],
       "platejs/ai": ["../platejs/src/ai/index.ts"],
