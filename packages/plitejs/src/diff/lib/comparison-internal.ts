@@ -162,17 +162,27 @@ const stripElementIdsFromNodes = (
     return Object.freeze({ ...rest, children });
   });
 
-export const hasComparisonElementIds = <V extends Value>(
+export type ComparisonElementIdCoverage = 'all' | 'none' | 'partial';
+
+export const comparisonElementIdCoverage = <V extends Value>(
   document: ComparisonDocument<V>
-): boolean => {
-  let hasId = false;
+): ComparisonElementIdCoverage => {
+  let withId = 0;
+  let withoutId = 0;
 
   scanDocumentIds(document, (id) => {
-    if (id !== undefined) hasId = true;
+    if (id !== undefined) withId += 1;
+    else withoutId += 1;
   });
 
-  return hasId;
+  if (withId === 0) return 'none';
+
+  return withoutId === 0 ? 'all' : 'partial';
 };
+
+export const hasComparisonElementIds = <V extends Value>(
+  document: ComparisonDocument<V>
+): boolean => comparisonElementIdCoverage(document) !== 'none';
 
 export const stripComparisonElementIds = <V extends Value>(
   document: ComparisonDocument<V>
@@ -225,7 +235,8 @@ export const reconcileComparisonElementIds = <V extends Value>(
   after: ComparisonDocument<V>,
   beforeIndex: ComparisonDocumentIndex,
   afterIndex: ComparisonDocumentIndex,
-  matchedPairs: ReadonlyArray<readonly [number, number]>
+  matchedPairs: ReadonlyArray<readonly [number, number]>,
+  mintMissing = true
 ): ComparisonDocument<V> => {
   const used = new Set<string>();
 
@@ -233,7 +244,7 @@ export const reconcileComparisonElementIds = <V extends Value>(
     if (id !== undefined) used.add(id);
   });
 
-  const matchedIds = new Map<string, string>();
+  const matchedIds = new Map<string, string | null>();
   const claimedMatched = new Set<string>();
 
   for (const [bIndex, aIndex] of matchedPairs) {
@@ -241,11 +252,14 @@ export const reconcileComparisonElementIds = <V extends Value>(
     const aMeta = afterIndex.nodes[aIndex];
     const bNode = nodeAtPath(before, bMeta.root, bMeta.path);
     const id = bNode ? storedElementIdOf(bNode) : undefined;
+    const key = pathKey(aMeta.root, aMeta.path);
 
-    if (id !== undefined && !claimedMatched.has(id)) {
+    if (id === undefined) {
+      matchedIds.set(key, null);
+    } else if (!claimedMatched.has(id)) {
       claimedMatched.add(id);
       used.add(id);
-      matchedIds.set(pathKey(aMeta.root, aMeta.path), id);
+      matchedIds.set(key, id);
     }
   }
 
@@ -259,6 +273,14 @@ export const reconcileComparisonElementIds = <V extends Value>(
 
     return id;
   };
+  const withoutId = (node: JsonNode, children: readonly JsonNode[]) => {
+    if (storedElementIdOf(node) === undefined && children === node.children) {
+      return node;
+    }
+    const { id: _id, ...rest } = node as Record<string, unknown>;
+
+    return Object.freeze({ ...rest, children });
+  };
   const fillNodes = (
     nodes: readonly JsonNode[],
     root: string | null,
@@ -269,24 +291,36 @@ export const reconcileComparisonElementIds = <V extends Value>(
       const path = [...prefix, index];
       const children = fillNodes(node.children, root, path);
       const existing = storedElementIdOf(node);
-      const matchedId = matchedIds.get(pathKey(root, path));
-      let id: string;
+      const key = pathKey(root, path);
 
-      if (matchedId !== undefined) {
-        id = matchedId;
-      } else if (existing !== undefined && !used.has(existing)) {
-        used.add(existing);
-        id = existing;
-      } else {
-        id = draw();
+      if (matchedIds.has(key)) {
+        const matchedId = matchedIds.get(key);
+
+        if (matchedId === null) return withoutId(node, children);
+        if (existing === matchedId && children === node.children) return node;
+
+        return Object.freeze({
+          ...node,
+          children,
+          id: matchedId,
+        });
       }
 
-      if (existing === id && children === node.children) return node;
+      if (existing !== undefined && !used.has(existing)) {
+        used.add(existing);
+
+        return children === node.children
+          ? node
+          : Object.freeze({ ...node, children });
+      }
+      if (!mintMissing && existing === undefined) {
+        return withoutId(node, children);
+      }
 
       return Object.freeze({
         ...node,
         children,
-        id,
+        id: draw(),
       });
     });
 

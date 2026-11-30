@@ -5,12 +5,12 @@ import {
   COMPARISON_POLICY,
   comparisonChangeHashPayload,
   comparisonDocumentsEqual,
+  comparisonElementIdCoverage,
   comparisonHash,
   comparisonSnapshotHash,
   createComparisonSnapshot,
   detachComparisonDocument,
   detachComparisonEnvelope,
-  hasComparisonElementIds,
   reconcileComparisonElementIds,
   stripComparisonElementIds,
   yieldComparisonWork,
@@ -115,7 +115,8 @@ export async function compare<V extends Value>(
   const afterEnvelopeFingerprint = detachComparisonEnvelope(input.after);
   const beforeDocument = detachComparisonDocument(input.before, input.schema);
   const rawAfterDocument = detachComparisonDocument(input.after, input.schema);
-  const reconcilesIds = hasComparisonElementIds(beforeDocument);
+  const beforeIdCoverage = comparisonElementIdCoverage(beforeDocument);
+  const reconcilesIds = beforeIdCoverage !== 'none';
   const before = createComparisonSnapshot(
     beforeDocument,
     input.schema,
@@ -137,7 +138,10 @@ export async function compare<V extends Value>(
     signal: input.signal,
   };
 
-  let afterDocument = rawAfterDocument;
+  let afterDocument =
+    !reconcilesIds && comparisonElementIdCoverage(rawAfterDocument) !== 'none'
+      ? stripComparisonElementIds(rawAfterDocument)
+      : rawAfterDocument;
   let after: ReturnType<typeof createComparisonSnapshot<V>>;
   let id: string;
   let beforeIndex: ReturnType<typeof createComparisonIndex>;
@@ -169,7 +173,8 @@ export async function compare<V extends Value>(
       rawAfterDocument,
       beforeMatchIndex,
       afterMatchIndex,
-      matched.matchedPairs
+      matched.matchedPairs,
+      beforeIdCoverage === 'all'
     );
     after = createComparisonSnapshot(
       afterDocument,

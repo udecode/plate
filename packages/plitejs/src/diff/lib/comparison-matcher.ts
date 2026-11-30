@@ -5,6 +5,7 @@ import {
   comparisonTextPoint,
   comparisonTextRuns,
   comparisonTextSpans,
+  nodeTextMarksChanged,
   type ComparisonDocumentIndex,
   type ComparisonIndexNode,
 } from './comparison-index';
@@ -66,6 +67,7 @@ export type ComparisonMatchResult = Readonly<{
 const CANDIDATES_PER_NODE = 24;
 const DIRECT_CANDIDATES_PER_NODE = 8;
 const MAX_CANDIDATE_EDGES = 100_000;
+const MAX_APPROXIMATE_WINDOW_WORK = 24_000;
 const MAX_DIRECT_WINDOW_DISAMBIGUATIONS = 128;
 const MAX_WINDOW = 4;
 const YIELD_INTERVAL = 4096;
@@ -2244,6 +2246,8 @@ export const matchComparison = async (
       }
     }
 
+    let approximateWindowWork = 0;
+
     for (const sourceIndex of beforeNodes) {
       if (matchedBefore.has(sourceIndex)) continue;
       const source = before.nodes[sourceIndex];
@@ -2255,16 +2259,19 @@ export const matchComparison = async (
               !matchedAfter.has(index) && after.nodes[index].text.length > 0
           )
         );
-      const approximate = exactTarget
-        ? undefined
-        : boundedMatchingWindow(
-            source.text,
-            afterNodes,
-            targetPositionByIndex,
-            targetTokenNodes,
-            after,
-            matchedAfter
-          );
+      const approximate =
+        exactTarget || approximateWindowWork >= MAX_APPROXIMATE_WINDOW_WORK
+          ? undefined
+          : boundedMatchingWindow(
+              source.text,
+              afterNodes,
+              targetPositionByIndex,
+              targetTokenNodes,
+              after,
+              matchedAfter
+            );
+
+      approximateWindowWork += approximate?.work ?? 0;
       const target =
         exactTarget ??
         (approximate?.window &&
@@ -2298,16 +2305,19 @@ export const matchComparison = async (
               !matchedBefore.has(index) && before.nodes[index].text.length > 0
           )
         );
-      const approximate = exactSource
-        ? undefined
-        : boundedMatchingWindow(
-            target.text,
-            beforeNodes,
-            sourcePositionByIndex,
-            sourceTokenNodes,
-            before,
-            matchedBefore
-          );
+      const approximate =
+        exactSource || approximateWindowWork >= MAX_APPROXIMATE_WINDOW_WORK
+          ? undefined
+          : boundedMatchingWindow(
+              target.text,
+              beforeNodes,
+              sourcePositionByIndex,
+              sourceTokenNodes,
+              before,
+              matchedBefore
+            );
+
+      approximateWindowWork += approximate?.work ?? 0;
       const source =
         exactSource ??
         (approximate?.window &&
@@ -2574,116 +2584,164 @@ export const matchComparison = async (
   const parentPairByBefore = new Map(
     pairs.map((pair) => [pair.before, pair.after])
   );
-  const sameParentContext = (
-    source: ComparisonIndexNode,
-    target: ComparisonIndexNode
-  ) =>
-    source.root === target.root &&
-    (source.parentIndex === null
-      ? target.parentIndex === null
-      : parentPairByBefore.get(source.parentIndex) === target.parentIndex);
+  const parentPairByAfter = new Map(
+    pairs.map((pair) => [pair.after, pair.before])
+  );
+  const contextKey = (root: string | null, parentIndex: number | null) =>
+    `${root ?? ''}#${parentIndex ?? 'root'}`;
+  const indexExactWindows = (
+    index: ComparisonDocumentIndex,
+    siblingIndexes: readonly number[],
+    related: ReadonlySet<number>
+  ) => {
+    const byText = new Map<string, number[][]>();
 
-  for (const source of beforeElements) {
-    if (
-      relatedBefore.has(source.index) ||
-      source.blockContainer ||
-      source.text.length === 0
-    ) {
-      continue;
-    }
-    const targets = afterElements.filter(
-      (target) =>
-        !relatedAfter.has(target.index) &&
-        !target.blockContainer &&
-        sameParentContext(source, target)
-    );
-    const targetSiblings =
-      targets.length > 0 ? siblings(after, targets[0]) : [];
+    for (let start = 0; start < siblingIndexes.length; start += 1) {
+      let combined = '';
+      const window: number[] = [];
 
-    for (let start = 0; start < targetSiblings.length; start += 1) {
-      for (let size = 2; size <= MAX_WINDOW; size += 1) {
-        const window = targetSiblings.slice(start, start + size);
+      for (
+        let size = 1;
+        size <= MAX_WINDOW && start + size <= siblingIndexes.length;
+        size += 1
+      ) {
+        const nodeIndex = siblingIndexes[start + size - 1];
 
+        if (related.has(nodeIndex) || index.nodes[nodeIndex].blockContainer) {
+          break;
+        }
+        window.push(nodeIndex);
+        combined += index.nodes[nodeIndex].text;
+        if (size < 2) continue;
         localAlignmentCells += 1;
-        if (
-          window.length !== size ||
-          window.some(
-            (index) =>
-              relatedAfter.has(index) || after.nodes[index].blockContainer
-          )
-        ) {
-          continue;
-        }
-        if (
-          window.map((index) => after.nodes[index].text).join('') !==
-          source.text
-        ) {
-          continue;
-        }
-        relations.push(
-          Object.freeze({
-            after: Object.freeze(window),
-            before: Object.freeze([source.index]),
-            kind: 'split',
-          })
-        );
-        relatedBefore.add(source.index);
-        window.forEach((index) => relatedAfter.add(index));
-        start = targetSiblings.length;
-        break;
+        const list = byText.get(combined);
+
+        if (list) list.push([...window]);
+        else byText.set(combined, [[...window]]);
       }
     }
-  }
 
-  for (const target of afterElements) {
-    if (
-      relatedAfter.has(target.index) ||
-      target.blockContainer ||
-      target.text.length === 0
-    ) {
-      continue;
-    }
-    const sources = beforeElements.filter(
-      (source) =>
-        !relatedBefore.has(source.index) &&
-        !source.blockContainer &&
-        sameParentContext(source, target)
-    );
-    const sourceSiblings =
-      sources.length > 0 ? siblings(before, sources[0]) : [];
+    return byText;
+  };
 
-    for (let start = 0; start < sourceSiblings.length; start += 1) {
-      for (let size = 2; size <= MAX_WINDOW; size += 1) {
-        const window = sourceSiblings.slice(start, start + size);
+  if (!exhausted) {
+    const afterRepresentativeByContext = new Map<string, ComparisonIndexNode>();
 
-        localAlignmentCells += 1;
-        if (
-          window.length !== size ||
-          window.some(
-            (index) =>
-              relatedBefore.has(index) || before.nodes[index].blockContainer
-          )
-        ) {
-          continue;
-        }
-        if (
-          window.map((index) => before.nodes[index].text).join('') !==
-          target.text
-        ) {
-          continue;
-        }
-        relations.push(
-          Object.freeze({
-            after: Object.freeze([target.index]),
-            before: Object.freeze(window),
-            kind: 'join',
-          })
-        );
-        relatedAfter.add(target.index);
-        window.forEach((index) => relatedBefore.add(index));
-        start = sourceSiblings.length;
-        break;
+    for (const target of afterElements) {
+      if (relatedAfter.has(target.index) || target.blockContainer) continue;
+      const key = contextKey(target.root, target.parentIndex);
+
+      if (!afterRepresentativeByContext.has(key)) {
+        afterRepresentativeByContext.set(key, target);
       }
+    }
+
+    const splitWindowsByContext = new Map<string, Map<string, number[][]>>();
+
+    for (const source of beforeElements) {
+      if (
+        relatedBefore.has(source.index) ||
+        source.blockContainer ||
+        source.text.length === 0
+      ) {
+        continue;
+      }
+      const targetParent =
+        source.parentIndex === null
+          ? null
+          : parentPairByBefore.get(source.parentIndex);
+
+      if (source.parentIndex !== null && targetParent === undefined) continue;
+      const key = contextKey(source.root, targetParent ?? null);
+      const representative = afterRepresentativeByContext.get(key);
+
+      if (!representative) continue;
+      let windowsByText = splitWindowsByContext.get(key);
+
+      if (!windowsByText) {
+        assertComparisonActive(options.signal);
+        windowsByText = indexExactWindows(
+          after,
+          siblings(after, representative),
+          relatedAfter
+        );
+        splitWindowsByContext.set(key, windowsByText);
+      }
+      const match = windowsByText
+        .get(source.text)
+        ?.find((window) => window.every((index) => !relatedAfter.has(index)));
+
+      if (!match) continue;
+      relations.push(
+        Object.freeze({
+          after: Object.freeze(match),
+          before: Object.freeze([source.index]),
+          kind: 'split',
+        })
+      );
+      relatedBefore.add(source.index);
+      match.forEach((index) => relatedAfter.add(index));
+    }
+
+    const beforeRepresentativeByContext = new Map<
+      string,
+      ComparisonIndexNode
+    >();
+
+    for (const source of beforeElements) {
+      if (relatedBefore.has(source.index) || source.blockContainer) continue;
+      const key = contextKey(source.root, source.parentIndex);
+
+      if (!beforeRepresentativeByContext.has(key)) {
+        beforeRepresentativeByContext.set(key, source);
+      }
+    }
+
+    const joinWindowsByContext = new Map<string, Map<string, number[][]>>();
+
+    for (const target of afterElements) {
+      if (
+        relatedAfter.has(target.index) ||
+        target.blockContainer ||
+        target.text.length === 0
+      ) {
+        continue;
+      }
+      const sourceParent =
+        target.parentIndex === null
+          ? null
+          : parentPairByAfter.get(target.parentIndex);
+
+      if (target.parentIndex !== null && sourceParent === undefined) continue;
+      const key = contextKey(target.root, sourceParent ?? null);
+      const representative = beforeRepresentativeByContext.get(key);
+
+      if (!representative) continue;
+      let windowsByText = joinWindowsByContext.get(key);
+
+      if (!windowsByText) {
+        assertComparisonActive(options.signal);
+        windowsByText = indexExactWindows(
+          before,
+          siblings(before, representative),
+          relatedBefore
+        );
+        joinWindowsByContext.set(key, windowsByText);
+      }
+      const match = windowsByText
+        .get(target.text)
+        ?.find((window) => window.every((index) => !relatedBefore.has(index)));
+
+      if (!match) continue;
+      relations.push(
+        Object.freeze({
+          after: Object.freeze([target.index]),
+          before: Object.freeze(match),
+          kind: 'join',
+        })
+      );
+      relatedAfter.add(target.index);
+      match.forEach((index) => relatedBefore.add(index));
     }
   }
 
@@ -2867,17 +2925,12 @@ export const matchComparison = async (
     const propertiesChanged = !jsonEqual(source.properties, target.properties);
     const sourceTextRuns = comparisonTextRuns(source);
     const targetTextRuns = comparisonTextRuns(target);
-    const textPropertiesChanged =
-      stableStringify(
-        sourceTextRuns.map(({ properties, text }) =>
-          source.text === target.text ? { properties, text } : properties
-        )
-      ) !==
-      stableStringify(
-        targetTextRuns.map(({ properties, text }) =>
-          source.text === target.text ? { properties, text } : properties
-        )
-      );
+    const textPropertiesChanged = nodeTextMarksChanged(
+      before,
+      source,
+      after,
+      target
+    );
     const typeChanged = source.type !== target.type;
     const structureChanged = childOrderChanged(pair, before, after, byBefore);
     const changedDescendants = changedMatchedElementDescendants(

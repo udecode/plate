@@ -367,6 +367,21 @@ function PropertyChanges({
   );
 }
 
+const nodePreviewText = (node: unknown): string => {
+  if (!node || typeof node !== 'object') return '';
+  if ('text' in node && typeof node.text === 'string') return node.text;
+  if (!('children' in node) || !Array.isArray(node.children)) return '';
+
+  const hasTextChild = node.children.some(
+    (child) => child && typeof child === 'object' && 'text' in child
+  );
+  const parts = node.children.map(nodePreviewText);
+
+  return hasTextChild
+    ? parts.join('')
+    : parts.filter((part) => part.trim().length > 0).join(' ');
+};
+
 const movedNodePreview = (
   { document }: Comparison['after'],
   root: string | null,
@@ -386,7 +401,7 @@ const movedNodePreview = (
   if (!node) return '';
 
   const characters = Array.from(
-    NodeApi.string(node).replaceAll(/\s+/g, ' ').trim()
+    nodePreviewText(node).replaceAll(/\s+/g, ' ').trim()
   );
 
   return characters.length > 120
@@ -1093,6 +1108,7 @@ export function DocumentDiff({
 
         if (controller.signal.aborted) return;
 
+        completedInputsRef.current = null;
         releaseUncommittedHandOff();
         setResult({
           comparison: null,

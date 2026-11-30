@@ -4,7 +4,7 @@ import type {
   SchemaContentRootStructure,
   Value,
 } from '../..';
-import { isRecord, type JsonRecord } from '../../core/change/json';
+import { isRecord, jsonEqual, type JsonRecord } from '../../core/change/json';
 import {
   isElementNode,
   isTextNode,
@@ -321,4 +321,193 @@ export const comparisonTextRuns = (node: ComparisonIndexNode) => {
   }
 
   return Object.freeze(runs);
+};
+
+const mergeTextSegments = (segments: readonly ComparisonTextSegment[]) => {
+  const runs: Array<
+    Readonly<{
+      properties: Readonly<JsonRecord>;
+      text: string;
+    }>
+  > = [];
+
+  for (const segment of segments) {
+    const previous = runs.at(-1);
+
+    if (
+      previous &&
+      stableStringify(previous.properties) ===
+        stableStringify(segment.properties)
+    ) {
+      runs[runs.length - 1] = {
+        properties: previous.properties,
+        text: previous.text + segment.text,
+      };
+      continue;
+    }
+    runs.push({ properties: segment.properties, text: segment.text });
+  }
+
+  return runs;
+};
+
+const keptSegmentMarksChanged = (
+  beforeSegments: readonly ComparisonTextSegment[],
+  afterSegments: readonly ComparisonTextSegment[]
+): boolean => {
+  const before = beforeSegments.filter((segment) => segment.text.length > 0);
+  const after = afterSegments.filter((segment) => segment.text.length > 0);
+
+  if (before.length === 0 || after.length === 0) return false;
+
+  const beforeKeys = before.map((segment) =>
+    stableStringify(segment.properties)
+  );
+  const afterKeys = after.map((segment) => stableStringify(segment.properties));
+  const beforeLen = before.reduce(
+    (sum, segment) => sum + segment.text.length,
+    0
+  );
+  const afterLen = after.reduce((sum, segment) => sum + segment.text.length, 0);
+  const shorter = Math.min(beforeLen, afterLen);
+
+  let prefix = 0;
+  let bi = 0;
+  let bo = 0;
+  let ai = 0;
+  let ao = 0;
+
+  while (prefix < shorter) {
+    if (before[bi].text[bo] !== after[ai].text[ao]) break;
+    if (beforeKeys[bi] !== afterKeys[ai]) return true;
+    prefix += 1;
+    bo += 1;
+    if (bo === before[bi].text.length) {
+      bi += 1;
+      bo = 0;
+    }
+    ao += 1;
+    if (ao === after[ai].text.length) {
+      ai += 1;
+      ao = 0;
+    }
+  }
+
+  const remaining = shorter - prefix;
+
+  if (remaining <= 0) return false;
+
+  let suffix = 0;
+
+  bi = before.length - 1;
+  bo = before[bi].text.length - 1;
+  ai = after.length - 1;
+  ao = after[ai].text.length - 1;
+
+  while (suffix < remaining) {
+    if (before[bi].text[bo] !== after[ai].text[ao]) break;
+    if (beforeKeys[bi] !== afterKeys[ai]) return true;
+    suffix += 1;
+    bo -= 1;
+    if (bo < 0) {
+      bi -= 1;
+      bo = bi >= 0 ? before[bi].text.length - 1 : 0;
+    }
+    ao -= 1;
+    if (ao < 0) {
+      ai -= 1;
+      ao = ai >= 0 ? after[ai].text.length - 1 : 0;
+    }
+  }
+
+  return false;
+};
+
+const segmentListMarksChanged = (
+  beforeSegments: readonly ComparisonTextSegment[],
+  afterSegments: readonly ComparisonTextSegment[]
+): boolean => {
+  const beforeRuns = mergeTextSegments(beforeSegments);
+  const afterRuns = mergeTextSegments(afterSegments);
+  const beforeText = beforeRuns.map((run) => run.text).join('');
+  const afterText = afterRuns.map((run) => run.text).join('');
+
+  if (beforeText === afterText) {
+    return (
+      beforeRuns.length !== afterRuns.length ||
+      beforeRuns.some(
+        (run, index) =>
+          run.text !== afterRuns[index].text ||
+          !jsonEqual(run.properties, afterRuns[index].properties)
+      )
+    );
+  }
+  if (
+    beforeRuns.length !== afterRuns.length ||
+    beforeRuns.some(
+      (run, index) => !jsonEqual(run.properties, afterRuns[index].properties)
+    )
+  ) {
+    return true;
+  }
+
+  return keptSegmentMarksChanged(beforeSegments, afterSegments);
+};
+
+const directTextUnits = (
+  index: ComparisonDocumentIndex,
+  node: ComparisonIndexNode
+): ReadonlyArray<readonly ComparisonTextSegment[]> | null => {
+  let hasTextChild = false;
+  let hasElementChild = false;
+
+  for (const childIndex of node.childIndexes) {
+    if (index.nodes[childIndex].kind === 'text') hasTextChild = true;
+    else hasElementChild = true;
+  }
+  if (!hasTextChild || !hasElementChild) return null;
+
+  const units: ComparisonTextSegment[][] = [];
+  let current: ComparisonTextSegment[] | null = null;
+
+  for (const childIndex of node.childIndexes) {
+    const child = index.nodes[childIndex];
+
+    if (child.kind === 'text') {
+      if (!current) {
+        current = [];
+        units.push(current);
+      }
+      current.push(...child.textSegments);
+    } else {
+      current = null;
+    }
+  }
+
+  return units;
+};
+
+/** True when any text-run mark or kept-character mark boundary changed between two matched nodes. */
+export const nodeTextMarksChanged = (
+  beforeIndex: ComparisonDocumentIndex,
+  source: ComparisonIndexNode,
+  afterIndex: ComparisonDocumentIndex,
+  target: ComparisonIndexNode
+): boolean => {
+  if (segmentListMarksChanged(source.textSegments, target.textSegments)) {
+    return true;
+  }
+
+  const beforeUnits = directTextUnits(beforeIndex, source);
+  const afterUnits = directTextUnits(afterIndex, target);
+
+  if (beforeUnits && afterUnits && beforeUnits.length === afterUnits.length) {
+    for (let index = 0; index < beforeUnits.length; index += 1) {
+      if (segmentListMarksChanged(beforeUnits[index], afterUnits[index])) {
+        return true;
+      }
+    }
+  }
+
+  return false;
 };

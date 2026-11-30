@@ -183,6 +183,8 @@ export const movedWordTies = (
   before: ComparisonDocumentIndex,
   after: ComparisonDocumentIndex
 ): ReadonlyArray<readonly string[]> => {
+  if (windows.length < 2) return [];
+
   const indexOf = new Map(groups.map(({ id }, index) => [id, index]));
   const together = mutuallyRequired(groups, indexOf);
   const { find, join } = disjointSets(windows.length);
@@ -200,6 +202,13 @@ export const movedWordTies = (
       else join(first, at);
     }
   });
+
+  const initialRoots = new Set<number>();
+
+  for (let at = 0; at < windows.length; at += 1) {
+    if (windows[at].owners.length > 0) initialRoots.add(find(at));
+  }
+  if (initialRoots.size < 2) return [];
   const ties: number[][] = [];
   const tie = (members: readonly number[]) => {
     const roots = new Set(members.map(find));
@@ -260,27 +269,48 @@ export const movedWordTies = (
       side.runWriters.set(run, writers);
     }
   };
+  const MAX_INDEXED_WORD_LENGTH = 64;
   const wordsKeptInLongerWords = (side: SideWords, other: SideWords) => {
-    const longer = new Map<number, string[]>();
+    const affixesByRoot = new Map<number, Set<string>>();
+    const longByRoot = new Map<number, string[]>();
 
     for (const [word, writers] of other.runWriters) {
-      if (!other.wholeWords.has(word)) continue;
+      if (!other.wholeWords.has(word) || word.length <= MIN_RUN_LENGTH) {
+        continue;
+      }
       for (const writer of writers) {
         const root = find(writer);
-        const list = longer.get(root);
 
-        if (list) list.push(word);
-        else longer.set(root, [word]);
+        if (word.length <= MAX_INDEXED_WORD_LENGTH) {
+          let affixes = affixesByRoot.get(root);
+
+          if (!affixes) {
+            affixes = new Set<string>();
+            affixesByRoot.set(root, affixes);
+          }
+          for (let len = MIN_RUN_LENGTH; len < word.length; len += 1) {
+            affixes.add(word.slice(0, len));
+            affixes.add(word.slice(word.length - len));
+          }
+        } else {
+          const list = longByRoot.get(root);
+
+          if (list) list.push(word);
+          else longByRoot.set(root, [word]);
+        }
       }
     }
     const kept: Array<readonly [string, number]> = [];
 
     for (const [word, writers] of side.runWriters) {
-      if (!side.wholeWords.has(word)) continue;
+      if (!side.wholeWords.has(word) || word.length < MIN_RUN_LENGTH) continue;
       for (const writer of writers) {
+        const root = find(writer);
+
         if (
-          longer
-            .get(find(writer))
+          affixesByRoot.get(root)?.has(word) ||
+          longByRoot
+            .get(root)
             ?.some(
               (grown) =>
                 grown.length > word.length &&

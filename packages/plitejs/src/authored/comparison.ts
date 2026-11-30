@@ -39,7 +39,10 @@ import { fingerprintEditorJson } from '../core/json-fingerprint';
 import { getCompiledEditorSchema } from '../core/plugin-registry';
 import { getValueRecords, withValueRecords } from '../core/record-store';
 import { publishEditorRefusal, EditorRefusalError } from '../core/refusal';
-import type { CompiledEditorSchema } from '../core/schema-compiler';
+import {
+  type CompiledEditorSchema,
+  schemaSetValuedResolver,
+} from '../core/schema-compiler';
 import { alike } from '../core/stored-element-id';
 import { gridRolesOf } from '../core/survival';
 import type { SpeculativeUpdate } from '../core/update-policy';
@@ -389,14 +392,40 @@ const wholeGridChange = <V extends Value>(
   const bound = isUnboundV4DocumentChange(baseChange)
     ? bindV4DocumentChange(baseChange, before)
     : baseChange;
+  const usedIds = new Set<string>();
+  const collectUsedIds = (nodes: readonly JsonNode[]) => {
+    for (const node of nodes) {
+      if (isElementNode(node)) {
+        if (typeof node.id === 'string') usedIds.add(node.id);
+        collectUsedIds(node.children);
+      }
+    }
+  };
+
+  if (compiled.reservedElementId) {
+    collectUsedIds(before.children);
+    for (const nodes of Object.values(before.roots ?? {})) {
+      collectUsedIds(nodes);
+    }
+    collectUsedIds(target.children);
+    for (const nodes of Object.values(target.roots ?? {})) {
+      collectUsedIds(nodes);
+    }
+  }
+  const mintUnusedId = (): string => {
+    let id = compiled.elementIdMint.next();
+
+    while (usedIds.has(id)) id = compiled.elementIdMint.next();
+    usedIds.add(id);
+
+    return id;
+  };
   const freshIds = (node: JsonNode): JsonNode => {
     if (!isElementNode(node)) return node;
 
     return {
       ...node,
-      ...(compiled.reservedElementId
-        ? { id: compiled.elementIdMint.next() }
-        : {}),
+      ...(compiled.reservedElementId ? { id: mintUnusedId() } : {}),
       children: node.children.map(freshIds),
     };
   };
@@ -566,7 +595,9 @@ const wholeGridChange = <V extends Value>(
     records: getInternalDocumentChangeRecords(bound),
   });
 
-  attachLazyV4Steps(next, before, next.apply(before));
+  const v4Options = { isSetValued: schemaSetValuedResolver(compiled) };
+
+  attachLazyV4Steps(next, before, next.apply(before), v4Options);
 
   return next;
 };
@@ -580,17 +611,21 @@ const renewInsertedIds = <V extends Value>(
 
   if (!compiled.reservedElementId) return change;
 
+  const v4Options = { isSetValued: schemaSetValuedResolver(compiled) };
   const beforeIds = new Set<string>();
   const collect = (nodes: readonly JsonNode[]) => {
     for (const node of nodes) {
-      if (typeof node.id === 'string') beforeIds.add(node.id);
-      if (node.children) collect(node.children);
+      if (isElementNode(node)) {
+        if (typeof node.id === 'string') beforeIds.add(node.id);
+        collect(node.children);
+      }
     }
   };
 
   collect(before.children);
   for (const nodes of Object.values(before.roots ?? {})) collect(nodes);
 
+  const usedIds = new Set(beforeIds);
   const renamed = new Map<string, string>();
   let changed = false;
   const mapId = (id: string): string => {
@@ -600,6 +635,8 @@ const renewInsertedIds = <V extends Value>(
 
     if (!next) {
       next = compiled.elementIdMint.next();
+      while (usedIds.has(next)) next = compiled.elementIdMint.next();
+      usedIds.add(next);
       renamed.set(id, next);
     }
     changed = true;
@@ -817,7 +854,7 @@ const renewInsertedIds = <V extends Value>(
 
     if (!changed) {
       if (!getAttachedV4Steps(change)) {
-        attachLazyV4Steps(change, before, change.apply(before));
+        attachLazyV4Steps(change, before, change.apply(before), v4Options);
       }
 
       return change;
@@ -834,7 +871,7 @@ const renewInsertedIds = <V extends Value>(
         fromLoweredV4: isLoweredV4DocumentChange(change),
       });
     } else {
-      attachLazyV4Steps(next, before, next.apply(before));
+      attachLazyV4Steps(next, before, next.apply(before), v4Options);
     }
 
     return next;

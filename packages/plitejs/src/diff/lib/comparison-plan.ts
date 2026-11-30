@@ -30,11 +30,13 @@ import {
 } from './comparison-align';
 import {
   createComparisonIndex,
+  nodeTextMarksChanged,
   type ComparisonDocumentIndex,
   type ComparisonIndexNode,
 } from './comparison-index';
 import {
   type ComparisonDocument,
+  comparisonElementIdCoverage,
   disjointSets,
   mergeGroups,
   stableStringify,
@@ -154,8 +156,7 @@ const readingOf = (nodes: readonly ComparisonIndexNode[]): Reading => {
   return { marks, text };
 };
 
-/** True when a kept character around the change changes marks, or a changed character carries one. */
-const changesMarks = (before: Reading, after: Reading) => {
+const commonAffixes = (before: Reading, after: Reading) => {
   const shorter = Math.min(before.text.length, after.text.length);
   let prefix = 0;
 
@@ -171,6 +172,27 @@ const changesMarks = (before: Reading, after: Reading) => {
   ) {
     suffix += 1;
   }
+
+  return { prefix, suffix };
+};
+
+const keptMarksChanged = (before: Reading, after: Reading) => {
+  const { prefix, suffix } = commonAffixes(before, after);
+
+  for (let index = 0; index < prefix; index += 1) {
+    if (before.marks[index] !== after.marks[index]) return true;
+  }
+  for (let index = 1; index <= suffix; index += 1) {
+    if (before.marks.at(-index) !== after.marks.at(-index)) return true;
+  }
+
+  return false;
+};
+
+/** True when a kept character around the change changes marks, or a changed character carries one. */
+const changesMarks = (before: Reading, after: Reading) => {
+  const { prefix, suffix } = commonAffixes(before, after);
+
   for (let index = 0; index < prefix; index += 1) {
     if (before.marks[index] !== after.marks[index]) return true;
   }
@@ -357,12 +379,13 @@ const explain = (pair: PairContext | null, before: Unit, after: Unit) => {
   const beforeReading = readingOf(before.nodes);
   const afterReading = readingOf(after.nodes);
   const text = beforeReading.text !== afterReading.text;
-  const marks = changesMarks(beforeReading, afterReading);
+  const keptMarks = keptMarksChanged(beforeReading, afterReading);
+  const marks = keptMarks || changesMarks(beforeReading, afterReading);
 
   if (
     (!text && !marks) ||
     (text && pair.text.size === 0) ||
-    (marks && pair.runs.size === 0)
+    ((text ? keptMarks : marks) && pair.runs.size === 0)
   ) {
     return [];
   }
@@ -493,6 +516,19 @@ const elementPair = (
       text: false,
     });
   }
+  let cachedNodeMarksChanged: boolean | undefined;
+  const elementChangesRuns = (effect: ComparisonEffect) => {
+    if (effect.kind !== 'property') return false;
+    if (changesRuns(effect) || !changesOwnProps(effect)) return true;
+    cachedNodeMarksChanged ??= nodeTextMarksChanged(
+      state.index.before,
+      before,
+      state.index.after,
+      after
+    );
+
+    return cachedNodeMarksChanged;
+  };
   const descendantsFrom = state.windows.length;
   const childLevel = state.levels;
 
@@ -507,7 +543,7 @@ const elementPair = (
     {
       runs: new Set(
         ownEffects
-          .filter(({ effect }) => changesRuns(effect))
+          .filter(({ effect }) => elementChangesRuns(effect))
           .map(({ owner }) => owner)
       ),
       text: new Set(
@@ -537,7 +573,7 @@ const elementPair = (
   );
 
   for (const { effect, owner } of ownEffects) {
-    if (changesRuns(effect)) {
+    if (elementChangesRuns(effect)) {
       const ids = new Set<string>();
 
       for (const entry of childDelegated) {
@@ -992,6 +1028,7 @@ const walkPlan = (input: PlanInput): WalkedPlan => {
   }
 
   const windows = Object.freeze(state.windows);
+  const beforeAllHaveIds = comparisonElementIdCoverage(before) === 'all';
   const select = (
     ids: ReadonlySet<string> | 'all',
     form: ComparisonForm = 'sections'
@@ -1048,7 +1085,12 @@ const walkPlan = (input: PlanInput): WalkedPlan => {
     const target = selected.apply(before);
     const v4Options = isSetValued ? { isSetValued } : undefined;
 
-    if (form === 'sections' && !selected.empty) {
+    if (
+      form === 'sections' &&
+      !selected.empty &&
+      beforeAllHaveIds &&
+      comparisonElementIdCoverage(target) === 'all'
+    ) {
       try {
         const steps = extractV4Between(before, target, v4Options);
 
@@ -1056,7 +1098,7 @@ const walkPlan = (input: PlanInput): WalkedPlan => {
           return attachV4Steps(selected, steps, { fromLoweredV4: true });
         }
       } catch {
-        // Elements without IDs or unextractable shapes fall back to lazy V4 steps.
+        // Unextractable shapes fall back to lazy V4 steps.
       }
     }
 
