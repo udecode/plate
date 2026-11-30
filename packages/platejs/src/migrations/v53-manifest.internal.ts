@@ -87,20 +87,6 @@ export const V53_VOID_ELEMENT_TYPES: ReadonlySet<string> = new Set([
   'video',
 ]);
 
-export const V53_STRUCTURAL_PROPERTIES = [
-  { key: 'align', kind: 'property-rename', to: 'textAlign' },
-  { key: 'caption', kind: 'property-structural' },
-  { key: 'colSizes', kind: 'property-rename', to: 'columnWidths' },
-  { key: 'initialHeight', kind: 'property-rename', to: 'naturalHeight' },
-  { key: 'initialWidth', kind: 'property-rename', to: 'naturalWidth' },
-  { key: 'isUpload', kind: 'property-structural' },
-  { key: 'lang', kind: 'property-rename', to: 'language' },
-  { key: 'listRestart', kind: 'property-structural' },
-  { key: 'listRestartPolite', kind: 'property-structural' },
-  { key: 'listStyleType', kind: 'property-structural' },
-  { key: 'placeholderId', kind: 'property-structural' },
-] as const;
-
 export type V53ElementIdentity = Extract<
   (typeof V53_FIRST_PARTY_IDENTITIES)[number],
   { kind: `element-${string}` }

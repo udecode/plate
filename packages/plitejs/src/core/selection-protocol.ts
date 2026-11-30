@@ -205,23 +205,6 @@ const publicPoint = (
     ...(includeRoot ? { root } : {}),
   });
 
-const getLegacyNodeSelectionOptions = (range: Range) => {
-  const anchorRoot = range.anchor.root;
-  const focusRoot = range.focus.root;
-
-  if (anchorRoot && focusRoot && anchorRoot !== focusRoot) {
-    throw new Error('A legacy node selection cannot cross document roots.');
-  }
-
-  const root = anchorRoot ?? focusRoot;
-
-  if (root === 'main') {
-    throw new Error('Omit root to target the primary document.');
-  }
-
-  return root ? { root } : {};
-};
-
 const TEXT_SELECTION_PERSISTENCE = {
   decode(value) {
     if (!SelectionApi.isText(value)) {
@@ -255,92 +238,6 @@ const NODE_SELECTION_PERSISTENCE = {
     }
 
     return value;
-  },
-  legacyDecoders: {
-    1(value) {
-      if (
-        !isRecord(value) ||
-        !hasOnlyKeys(value, ['anchor', 'focus', 'kind', 'path']) ||
-        value.kind !== 'node'
-      ) {
-        throw new Error('Invalid legacy node editor selection.');
-      }
-
-      const { kind: _kind, path, ...range } = value;
-
-      if (!RangeApi.isRange(range) || !PathApi.isPath(path)) {
-        throw new Error('Invalid legacy node editor selection.');
-      }
-
-      return SelectionApi.nodes([path], {
-        ...getLegacyNodeSelectionOptions(range),
-        mode: 'block',
-      });
-    },
-    2(value) {
-      if (
-        !isRecord(value) ||
-        !hasOnlyKeys(value, ['anchor', 'focus', 'kind', 'paths']) ||
-        value.kind !== 'node'
-      ) {
-        throw new Error('Invalid legacy node editor selection.');
-      }
-
-      const { kind: _kind, paths, ...range } = value;
-
-      if (
-        !RangeApi.isRange(range) ||
-        !Array.isArray(paths) ||
-        paths.length === 0 ||
-        !paths.every(PathApi.isPath)
-      ) {
-        throw new Error('Invalid legacy node editor selection.');
-      }
-
-      return SelectionApi.nodes(paths as [Path, ...Path[]], {
-        ...getLegacyNodeSelectionOptions(range),
-        mode: 'block',
-      });
-    },
-    3(value) {
-      if (
-        !isRecord(value) ||
-        !hasOnlyKeys(value, ['kind', 'paths', 'root']) ||
-        value.kind !== 'node' ||
-        !Array.isArray(value.paths) ||
-        value.paths.length === 0 ||
-        !value.paths.every(PathApi.isPath) ||
-        (value.root !== undefined &&
-          (typeof value.root !== 'string' ||
-            value.root === 'main' ||
-            !isDocumentRootKey(value.root)))
-      ) {
-        throw new Error('Invalid legacy node editor selection.');
-      }
-
-      return SelectionApi.nodes(
-        value.paths as [Path, ...Path[]],
-        value.root === undefined
-          ? { mode: 'block' }
-          : { mode: 'block', root: value.root }
-      );
-    },
-    4(value) {
-      if (
-        !isRecord(value) ||
-        Object.hasOwn(value, 'mode') ||
-        !SelectionApi.isNode({ ...value, mode: 'block' })
-      ) {
-        throw new Error('Invalid legacy node editor selection.');
-      }
-
-      return SelectionApi.nodes(value.paths as [Path, ...Path[]], {
-        anchorPath: value.anchorPath as Path,
-        focusPath: value.focusPath as Path,
-        mode: 'block',
-        ...(value.root === undefined ? {} : { root: value.root as string }),
-      });
-    },
   },
   version: 5,
 } satisfies EditorValuePersistence<EditorSelection>;

@@ -439,7 +439,7 @@ export const normalizeEditorValuePersistence = <
 };
 
 /** @internal */
-export const supportsEditorValuePersistenceVersion = <
+const supportsEditorValuePersistenceVersion = <
   TValue,
   TEncoded extends EditorJsonValue,
 >(

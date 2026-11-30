@@ -8,7 +8,6 @@ import type {
 } from '../interfaces/editor';
 import type { DocumentChangeStep } from './change/builder';
 import { createRegisterDocumentChange } from './change/document-change';
-import { isRecord } from './change/json';
 import { applyV4RegisterSteps } from './change/v4/apply';
 import { V4_REGISTER_SET } from './change/v4/types';
 import { cloneFrozen, containsMutableBuiltin, isolateReadValue } from './clone';
@@ -26,9 +25,12 @@ import {
   stateFieldValuesEqual,
   type TransactionSnapshot,
 } from './owner-store';
+import {
+  liftLegacySharedMetaRecord,
+  parseSharedStateRegisterEntry,
+} from './persisted-document';
 import { getCompiledEditorSchema, getPluginRegistry } from './plugin-registry';
 import {
-  canonicalRecordJson,
   EMPTY_RECORD_STORE,
   getRecordSetVersion,
   getValueRecords,
@@ -103,14 +105,9 @@ export const readSharedFieldFromRecords = <TValue>(
 
   const entry = readRecord(version, field.key);
 
-  if (
-    isRecord(entry) &&
-    typeof entry.encoded === 'string' &&
-    typeof entry.writeId === 'string'
-  ) {
-    const rawDecoded = getStateFieldRuntime(field).deserialize(
-      JSON.parse(entry.encoded)
-    );
+  if (entry !== undefined) {
+    const parsed = parseSharedStateRegisterEntry(entry, field.key);
+    const rawDecoded = getStateFieldRuntime(field).deserialize(parsed.value);
 
     if (rawDecoded !== undefined) {
       const decoded = cloneFrozen(rawDecoded);
@@ -421,21 +418,10 @@ export const activateStateField = <TValue>(
           if (snapshot) {
             stageSharedFieldWrite(editor, snapshot, field, hydratedValue);
           } else {
-            getOwnerStore(editor).records = applyV4RegisterSteps(
+            getOwnerStore(editor).records = liftLegacySharedMetaRecord(
               getEditorDocumentRecords(editor),
-              [
-                {
-                  after: canonicalRecordJson(
-                    runtime.serialize(
-                      hydratedValue as Exclude<TValue, undefined>
-                    )
-                  ),
-                  id: field.key,
-                  op: 'set_register',
-                  set: V4_REGISTER_SET,
-                  writeId: `init:${field.key}`,
-                },
-              ]
+              field,
+              hydratedValue
             );
           }
         } else if (stripped && snapshot) {

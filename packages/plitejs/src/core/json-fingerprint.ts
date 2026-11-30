@@ -13,5 +13,5 @@ export const fingerprintEditorJson = (value: unknown): string => {
     second = Math.imul(second ^ (unit + index), 0x85_eb_ca_6b) >>> 0;
   }
 
-  return `${first.toString(36)}${second.toString(36)}`;
+  return `${first.toString(36).padStart(7, '0')}${second.toString(36).padStart(7, '0')}`;
 };

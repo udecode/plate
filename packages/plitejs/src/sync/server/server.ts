@@ -1017,7 +1017,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
 
           try {
             migrated = await migrate({
-              document: structuredClone(baseValue),
+              document: structuredClone(documentOf(baseValue)),
               from,
               room: name,
               to: schemaIdentity,

@@ -839,6 +839,25 @@ export const steps = [
     key: [],
   },
   {
+    name: 'persistence-invariants',
+    cores: 1,
+    private: true,
+    run: 'pnpm check:persistence-invariants',
+    light: 'pnpm check:persistence-invariants --light',
+    affected: runsScript(
+      'packages/platejs/scripts/persistence-invariants.ts',
+      'packages/platejs/src/migrations/',
+      'packages/plitejs/src/core/persisted-document.ts',
+      'packages/plitejs/src/core/value-codec.ts',
+      'packages/plitejs/src/core/document-fit.ts',
+      'packages/plitejs/src/core/document-shape.ts',
+      'packages/plitejs/src/core/json-fingerprint.ts',
+      'packages/plitejs/scripts/check-harness',
+      'tooling/scripts/finding-baseline.mjs'
+    ),
+    key: [],
+  },
+  {
     name: 'bench-targets',
     land: true,
     private: true,

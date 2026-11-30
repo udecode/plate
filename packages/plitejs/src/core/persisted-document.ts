@@ -2,22 +2,136 @@ import type {
   EditorDocumentValue,
   EditorStateField,
 } from '../interfaces/editor';
+import type { EditorJsonValue } from '../interfaces/json';
 import { isRecord } from './change/json';
 import { applyV4RegisterSteps } from './change/v4/apply';
 import { V4_REGISTER_SET } from './change/v4/types';
+import { stateFieldValuesEqual } from './owner-store';
 import {
   canonicalRecordJson,
+  getRecordIds,
   getRecordSetVersion,
   getValueRecords,
   readRecord,
+  type RecordStore,
   showValueRecords,
 } from './record-store';
 import { resolveStateFieldInitial } from './state-fields';
 import { getStateFieldRuntime } from './state-handles';
 import {
   areEditorJsonValuesEqual,
+  isEditorJsonValue,
   snapshotEditorJsonValue,
 } from './value-codec';
+
+export type SharedStateRegisterEntry = Readonly<{
+  encoded: string;
+  value: EditorJsonValue;
+  writeId: string;
+}>;
+
+/** Parse and validate one `records['shared-state']` register entry. @internal */
+export const parseSharedStateRegisterEntry = (
+  entry: unknown,
+  key: string
+): SharedStateRegisterEntry => {
+  if (!isRecord(entry)) {
+    throw new Error(
+      `Invalid shared-state register "${key}": expected an object with "encoded" and "writeId".`
+    );
+  }
+
+  const keys = Object.keys(entry);
+
+  if (
+    keys.length !== 2 ||
+    !Object.hasOwn(entry, 'encoded') ||
+    !Object.hasOwn(entry, 'writeId')
+  ) {
+    throw new Error(
+      `Invalid shared-state register "${key}": expected exact keys "encoded" and "writeId".`
+    );
+  }
+  if (typeof entry.encoded !== 'string') {
+    throw new Error(
+      `Invalid shared-state register "${key}": "encoded" must be a JSON string.`
+    );
+  }
+  if (typeof entry.writeId !== 'string' || entry.writeId.length === 0) {
+    throw new Error(
+      `Invalid shared-state register "${key}": "writeId" must be a non-empty string.`
+    );
+  }
+
+  let parsed: unknown;
+
+  try {
+    parsed = JSON.parse(entry.encoded);
+  } catch {
+    throw new Error(
+      `Invalid shared-state register "${key}": "encoded" is not valid JSON.`
+    );
+  }
+  if (!isEditorJsonValue(parsed)) {
+    throw new Error(
+      `Invalid shared-state register "${key}": "encoded" must parse to a JSON value.`
+    );
+  }
+
+  return {
+    encoded: entry.encoded,
+    value: parsed as EditorJsonValue,
+    writeId: entry.writeId,
+  };
+};
+
+/** Fail closed if any entry in `records['shared-state']` is malformed. @internal */
+export const assertSharedStateRecordSet = (
+  records: RecordStore,
+  onError?: (message: string) => never
+): void => {
+  const version = getRecordSetVersion(records, V4_REGISTER_SET);
+
+  if (version === null) return;
+
+  for (const key of getRecordIds(records, V4_REGISTER_SET)) {
+    const entry = readRecord(version, key);
+
+    try {
+      parseSharedStateRegisterEntry(entry, key);
+    } catch (error) {
+      if (onError) {
+        onError(error instanceof Error ? error.message : String(error));
+      }
+      throw error;
+    }
+  }
+};
+
+/** Lift one non-default legacy shared `meta` value into `records['shared-state']`. @internal */
+export const liftLegacySharedMetaRecord = <TValue>(
+  records: RecordStore,
+  field: EditorStateField<TValue>,
+  legacyValue: TValue
+): RecordStore => {
+  if (legacyValue === undefined) return records;
+  const initial = resolveStateFieldInitial(field) as TValue;
+
+  if (stateFieldValuesEqual(field, legacyValue, initial)) return records;
+  const runtime = getStateFieldRuntime(field);
+
+  return applyV4RegisterSteps(records, [
+    {
+      after: canonicalRecordJson(
+        runtime.serialize(legacyValue as Exclude<TValue, undefined>)
+      ),
+      id: field.key,
+      op: 'set_register',
+      set: V4_REGISTER_SET,
+      writeId: `init:${field.key}`,
+    },
+  ]);
+};
 
 /** Decode persisted metadata entries against known field identities. @internal */
 export const decodeMetaEntries = (
@@ -53,22 +167,6 @@ export const decodeMetaEntries = (
   return decoded;
 };
 
-const isDefaultSharedFieldValue = <TValue>(
-  field: EditorStateField<TValue>,
-  value: TValue
-): boolean => {
-  const initial = resolveStateFieldInitial(field);
-
-  if (value === undefined && initial === undefined) return true;
-  if (value === undefined || initial === undefined) return false;
-  const runtime = getStateFieldRuntime(field);
-
-  return areEditorJsonValuesEqual(
-    runtime.serialize(value as Exclude<TValue, undefined>),
-    runtime.serialize(initial as Exclude<TValue, undefined>)
-  );
-};
-
 /** Decode, complete and eagerly encode all installed persistent fields. @internal */
 export const completePersistedDocumentFields = (
   document: EditorDocumentValue,
@@ -93,6 +191,9 @@ export const completePersistedDocumentFields = (
   );
 
   let records = getValueRecords(document);
+
+  assertSharedStateRecordSet(records);
+
   const initialRecords = records;
 
   for (const field of fields) {
@@ -108,15 +209,10 @@ export const completePersistedDocumentFields = (
         getRecordSetVersion(records, V4_REGISTER_SET),
         field.key
       );
-      const hasRegister =
-        isRecord(existingEntry) &&
-        typeof existingEntry.encoded === 'string' &&
-        typeof existingEntry.writeId === 'string';
 
-      if (hasRegister) {
-        const currentValue = runtime.deserialize(
-          JSON.parse(existingEntry.encoded as string)
-        );
+      if (existingEntry !== undefined) {
+        const parsed = parseSharedStateRegisterEntry(existingEntry, field.key);
+        const currentValue = runtime.deserialize(parsed.value);
 
         if (currentValue === undefined) {
           records = applyV4RegisterSteps(records, [
@@ -125,7 +221,7 @@ export const completePersistedDocumentFields = (
               id: field.key,
               op: 'set_register',
               set: V4_REGISTER_SET,
-              writeId: existingEntry.writeId as string,
+              writeId: parsed.writeId,
             },
           ]);
           continue;
@@ -133,34 +229,22 @@ export const completePersistedDocumentFields = (
 
         const reencoded = canonicalRecordJson(runtime.serialize(currentValue));
 
-        if (reencoded !== existingEntry.encoded) {
+        if (reencoded !== parsed.encoded) {
           records = applyV4RegisterSteps(records, [
             {
               after: reencoded,
               id: field.key,
               op: 'set_register',
               set: V4_REGISTER_SET,
-              writeId: existingEntry.writeId as string,
+              writeId: parsed.writeId,
             },
           ]);
         }
         continue;
       }
 
-      if (
-        hasLegacyMeta &&
-        legacyValue !== undefined &&
-        !isDefaultSharedFieldValue(field, legacyValue)
-      ) {
-        records = applyV4RegisterSteps(records, [
-          {
-            after: canonicalRecordJson(runtime.serialize(legacyValue)),
-            id: field.key,
-            op: 'set_register',
-            set: V4_REGISTER_SET,
-            writeId: `init:${field.key}`,
-          },
-        ]);
+      if (hasLegacyMeta) {
+        records = liftLegacySharedMetaRecord(records, field, legacyValue);
       }
       continue;
     }

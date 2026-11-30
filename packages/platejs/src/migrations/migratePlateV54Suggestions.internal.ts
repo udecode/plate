@@ -227,7 +227,21 @@ export const migratePlateV54Suggestions = (
 ): PlateV54LegacySuggestionMigration | null => {
   const annotations = new WeakMap<object, LegacySuggestionData>();
   const records = new Map<string, MutableSuggestionRecord>();
+  const hasNativeAuthoredRecords = (doc: EditorDocumentValue): boolean => {
+    const docRecords = doc.records;
+
+    if (!isRecord(docRecords)) return false;
+
+    return Object.entries(docRecords).some(
+      ([set, entries]) =>
+        set.startsWith('authored-') &&
+        isRecord(entries) &&
+        Object.keys(entries).length > 0
+    );
+  };
+
   let foundLegacyMetadata = false;
+  let foundNativeAuthored = false;
 
   const record = (data: LegacySuggestionData, location: string) => {
     const current = records.get(data.id);
@@ -264,6 +278,12 @@ export const migratePlateV54Suggestions = (
     const locallyLegacy = hasLegacyMetadata(node);
 
     if (locallyLegacy) foundLegacyMetadata = true;
+    if (
+      Object.hasOwn(node, 'authored') &&
+      Reflect.get(node, 'authored') !== undefined
+    ) {
+      foundNativeAuthored = true;
+    }
     const data: LegacySuggestionData[] = [];
 
     if (isRecord(marker)) {
@@ -370,7 +390,12 @@ export const migratePlateV54Suggestions = (
   );
 
   if (!foundLegacyMetadata) return null;
-  if (records.size > 0 && document.meta?.authored !== undefined) {
+  if (
+    records.size > 0 &&
+    (document.meta?.authored !== undefined ||
+      foundNativeAuthored ||
+      hasNativeAuthoredRecords(document))
+  ) {
     throw new Error(
       'Plate v54 migration cannot combine legacy suggestions with existing native authored metadata.'
     );

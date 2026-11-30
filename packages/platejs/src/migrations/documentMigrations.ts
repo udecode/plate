@@ -425,14 +425,15 @@ const completeDocument = (
   document: EditorDocumentValue,
   selection: PersistedSelection | undefined,
   hasSelection: boolean,
-  ranges: ReadonlyArray<Range | null> | undefined
+  ranges: ReadonlyArray<Range | null> | undefined,
+  elementIds: 'fill' | 'mint'
 ) => {
   assertUniqueElementIds(document);
   const live = ranges?.flatMap((range) => (range ? [range] : [])) ?? [];
   const fitted =
     isConcreteSelection(selection) || live.length > 0
       ? authority.schema.fitDocumentAndMapPositions(document, {
-          elementIds: 'mint',
+          elementIds,
           ranges: live,
           ...(isConcreteSelection(selection)
             ? {
@@ -445,7 +446,7 @@ const completeDocument = (
         })
       : {
           document: authority.schema.fitDocument(document, {
-            elementIds: 'mint',
+            elementIds,
           }),
           ranges: [],
         };
@@ -466,7 +467,7 @@ const completeDocument = (
   // stores, and surviving comment ranges map across any admission repair.
   const repairedResult = findDocumentMigrationAuthoredCapability(
     authority.target
-  )?.repairWithChange(fitted.document);
+  )?.repairWithChange(fitted.document, { elementIds });
   const repaired = repairedResult?.document ?? fitted.document;
   if (mappedRanges && repairedResult && !repairedResult.change.empty) {
     mappedRanges = mapRangesThroughChange(
@@ -932,7 +933,8 @@ export const migrateDocument = <
     document,
     selection,
     hasSelection,
-    ranges
+    ranges,
+    chain.length > 0 || commentIds !== undefined ? 'mint' : 'fill'
   );
   const output = snapshotEditorJsonValue(
     {

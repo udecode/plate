@@ -153,7 +153,6 @@ import {
   type OpenToken,
   PROPERTY_SECTION_LENGTH,
 } from './change/tokens';
-import { applyV4RegisterSteps } from './change/v4/apply';
 import { V4_REGISTER_SET } from './change/v4/types';
 import { cloneFrozen, cloneValue } from './clone';
 import type { ImplicitTargetCrossingPolicy } from './command-definition';
@@ -273,7 +272,12 @@ import {
   withEditorUpdateRoot,
   withRoot,
 } from './owner-store';
-import { decodeMetaEntries } from './persisted-document';
+import {
+  assertSharedStateRecordSet,
+  decodeMetaEntries,
+  liftLegacySharedMetaRecord,
+  parseSharedStateRegisterEntry,
+} from './persisted-document';
 import type { PluginCompartment } from './plugin-compartment';
 import {
   assertCanMutatePlugins,
@@ -7080,21 +7084,8 @@ export const migrateLegacySharedMetaToRecords = (
     if (runtime.collab !== 'shared') continue;
     const fromRecords = readSharedFieldFromRecords(field, nextRecords);
     if (fromRecords.found || fromRecords.hasRaw) continue;
-    if (value === undefined) continue;
 
-    const initialValue = resolveStateFieldInitial(field);
-
-    if (stateFieldValuesEqual(field, value, initialValue)) continue;
-
-    nextRecords = applyV4RegisterSteps(nextRecords, [
-      {
-        after: canonicalRecordJson(runtime.serialize(value)),
-        id: field.key,
-        op: 'set_register',
-        set: V4_REGISTER_SET,
-        writeId: `init:${field.key}`,
-      },
-    ]);
+    nextRecords = liftLegacySharedMetaRecord(nextRecords, field, value);
   }
 
   return nextRecords;
@@ -7343,6 +7334,8 @@ export const replaceTransformedSnapshot = (
           }
         }
 
+        assertSharedStateRecordSet(inputRecords);
+
         const activeSnapshot = getTransactionSnapshot(editor);
         const inputSharedVer = getRecordSetVersion(
           inputRecords,
@@ -7367,10 +7360,6 @@ export const replaceTransformedSnapshot = (
 
             const beforeEntry = readRecord(currentRawSharedVer, field.key);
             const inputEntry = readRecord(inputSharedVer, field.key);
-            const hasInputRegister =
-              isRecord(inputEntry) &&
-              typeof inputEntry.encoded === 'string' &&
-              typeof inputEntry.writeId === 'string';
             const outerContexts = peekOwnerStore(editor)?.draft.specContexts;
             const hasOuterStaged =
               outerContexts?.some(
@@ -7379,10 +7368,12 @@ export const replaceTransformedSnapshot = (
                   frame.snapshot.stagedSharedFields.has(field.key)
               ) ?? false;
 
-            if (hasInputRegister) {
-              const rawDecoded = runtime.deserialize(
-                JSON.parse(inputEntry.encoded as string)
+            if (inputEntry !== undefined) {
+              const parsed = parseSharedStateRegisterEntry(
+                inputEntry,
+                field.key
               );
+              const rawDecoded = runtime.deserialize(parsed.value);
 
               if (rawDecoded === undefined) {
                 if (beforeEntry !== undefined || hasOuterStaged) {
@@ -7522,17 +7513,14 @@ export const replaceTransformedSnapshot = (
               ? readRecord(inputSharedVer, key)
               : undefined;
 
-            if (
-              isRecord(afterEntry) &&
-              typeof afterEntry.encoded === 'string' &&
-              typeof afterEntry.writeId === 'string'
-            ) {
+            if (afterEntry !== undefined) {
+              const parsed = parseSharedStateRegisterEntry(afterEntry, key);
               if (areEditorJsonValuesEqual(beforeEntry, afterEntry)) continue;
               stageRawRegister(
                 key,
-                afterEntry.encoded,
+                parsed.encoded,
                 beforeEntry === undefined,
-                afterEntry.writeId
+                parsed.writeId
               );
               continue;
             }

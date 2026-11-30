@@ -98,6 +98,7 @@ import {
   type ElementOwnedRootIndex,
   type ElementOwnedRootIssue,
 } from './element-owned-root-index';
+import { assertSharedStateRecordSet } from './persisted-document';
 import {
   getRegistryContributions,
   getPluginRegistry,
@@ -5882,6 +5883,14 @@ export const createEditorSchema = <V extends Value = Value>(
       const value = readEditorDocument(input, rejectShape, (record) =>
         assertSchemaJsonValue(record, 'Editor document value', location)
       ) as EditorDocumentValue<V>;
+
+      assertSharedStateRecordSet(getValueRecords(value), (message) => {
+        throw createEditorSchemaValidationError(
+          'invalid-document',
+          message,
+          location
+        );
+      });
 
       const declarative = getDeclarativeSchema();
 

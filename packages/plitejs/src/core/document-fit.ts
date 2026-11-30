@@ -27,7 +27,8 @@ import {
   placesEachDocumentNodeOnce,
   readEditorDocument,
 } from './document-shape';
-import { preserveValueRecords } from './record-store';
+import { assertSharedStateRecordSet } from './persisted-document';
+import { getValueRecords, preserveValueRecords } from './record-store';
 import {
   constructCanonicalDocumentChange,
   isLoadedDocumentCanonical,
@@ -406,6 +407,10 @@ export const compileDocumentFitter = <V extends Value>(
       },
       (record) => assertEditorJsonValue(record, 'Editor schema document')
     ) as EditorDocumentValue<TValue>;
+
+    assertSharedStateRecordSet(getValueRecords(input), (message) => {
+      throw new EditorSchemaValidationError(message);
+    });
 
     if (
       !repairCollector &&

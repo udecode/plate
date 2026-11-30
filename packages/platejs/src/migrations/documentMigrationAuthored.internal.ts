@@ -14,7 +14,8 @@ export type DocumentMigrationAuthored = Readonly<{
   ) => ReturnType<NativeAuthoredDocumentCapability['projectDecided']>;
   repair: (document: EditorDocumentValue) => EditorDocumentValue;
   repairWithChange: (
-    document: EditorDocumentValue
+    document: EditorDocumentValue,
+    options?: Readonly<{ elementIds?: 'fill' | 'mint' }>
   ) => Readonly<{ change: DocumentChange; document: EditorDocumentValue }>;
 }>;
 
@@ -32,8 +33,10 @@ export const registerDocumentMigrationAuthoredCapability = (
       projectDecided: (document, projection) =>
         capability.projectDecided(document, projection, schema),
       repair: (document) => capability.repair(document, schema),
-      repairWithChange: (document) =>
-        capability.repairWithChange(document, schema, { elementIds: 'mint' }),
+      repairWithChange: (document, options) =>
+        capability.repairWithChange(document, schema, {
+          elementIds: options?.elementIds ?? 'mint',
+        }),
     })
   );
 };
