@@ -220,6 +220,11 @@ const buildInlineUserPrompt = (
   return sections.join('\n\n') || 'Continue writing.';
 };
 
+const isStaticToolPart = (
+  part: UIMessage['parts'][number]
+): part is Extract<UIMessage['parts'][number], { type: `tool-${string}` }> =>
+  part.type.startsWith('tool-');
+
 export async function POST(req: NextRequest) {
   let body: AICommandRequestBody;
 
@@ -417,26 +422,14 @@ export async function POST(req: NextRequest) {
             return true;
           })
           .map((part) => {
-            if (
-              typeof part !== 'object' ||
-              part === null ||
-              !('type' in part)
-            ) {
-              return part;
-            }
-            if (
-              typeof part.type === 'string' &&
-              part.type.endsWith('_suggest_edit')
-            ) {
+            if (isStaticToolPart(part) && part.type.endsWith('_suggest_edit')) {
               return {
                 ...part,
-                type: `${part.type.slice(0, -'_suggest_edit'.length)}_edit`,
+                type: `tool-${part.type.slice('tool-'.length, -'_suggest_edit'.length)}_edit` as const,
               };
             }
             if (
               part.type === 'dynamic-tool' &&
-              'toolName' in part &&
-              typeof part.toolName === 'string' &&
               part.toolName.endsWith('_suggest_edit')
             ) {
               return {

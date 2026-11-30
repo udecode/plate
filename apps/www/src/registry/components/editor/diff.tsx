@@ -1109,13 +1109,11 @@ const touchesNamedRoot = ({ change, changes }: Comparison) =>
   );
 
 const unwrapDocumentValue = (value: InitialValue) => {
-  if (
-    !Array.isArray(value) &&
-    typeof value === 'object' &&
-    value !== null &&
-    'document' in value &&
-    !('children' in value)
-  ) {
+  if ('children' in value) {
+    return value;
+  }
+
+  if ('document' in value) {
     return value.document;
   }
 
@@ -1125,7 +1123,7 @@ const unwrapDocumentValue = (value: InitialValue) => {
 const toDocumentValue = (value: InitialValue): EditorDocumentValue => {
   const unwrapped = unwrapDocumentValue(value);
 
-  return Array.isArray(unwrapped) ? { children: unwrapped } : unwrapped;
+  return 'children' in unwrapped ? unwrapped : { children: unwrapped };
 };
 
 const projectAcceptedDocument = (

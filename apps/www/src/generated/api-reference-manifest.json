@@ -8459,7 +8459,7 @@
           "kind": "type",
           "name": "SchemaRecordSet",
           "runtime": false,
-          "signature": "type SchemaRecordSet = Readonly<{\n  /**\n   * `retain` leaves this set's puts and drops out of undo and redo, so a\n   * record another change still points at outlives the undo of the commit\n   * that wrote it.\n   */\n  history?: 'retain';\n  /**\n   * Records of `set` name this set's records by id. `names` gets a plain copy\n   * of a record of `set` and returns the ids it names, or null when it cannot\n   * read them; a throw counts as null. `keep` returns true for an id whose\n   * record stays when no record names it. An editor created on a saved value\n   * leaves out, unread, each record of this set that no record of `set` names\n   * and `keep` does not accept, and keeps them all when one `names` gives\n   * null. A replacement and a room keep every record. Restoring a saved\n   * history keeps only the steps that replay before the first one that names a\n   * missing record or drops a record still named.\n   */\n  namedBy?: Readonly<{\n    keep?: (id: string) => boolean;\n    names: (record: Readonly<Record<string, unknown>>) => readonly string[] | null;\n    set: string;\n  }>;\n  /**\n   * Allows a peer with `access: 'suggest'` in an authored sync room to write\n   * records in this non-authored set. Defaults to false (requires `access: 'edit'`).\n   */\n  suggestWritable?: boolean;\n}>;",
+          "signature": "type SchemaRecordSet = Readonly<{\n  /**\n   * `retain` leaves this set's puts and drops out of undo and redo, so a\n   * record another change still points at outlives the undo of the commit\n   * that wrote it.\n   */\n  history?: 'retain';\n  /**\n   * Records of `set` name this set's records by id. `names` gets a plain copy\n   * of a record of `set` and returns the ids it names, or null when it cannot\n   * read them; a throw counts as null. `keep` returns true for an id whose\n   * record stays when no record names it. An editor created on a saved value\n   * leaves out, unread, each record of this set that no record of `set` names\n   * and `keep` does not accept, and keeps them all when one `names` gives\n   * null. A replacement and a room keep every record. Restoring a saved\n   * history keeps only the steps that replay before the first one that names a\n   * missing record or drops a record still named.\n   */\n  namedBy?: Readonly<{\n    keep?: (id: string) => boolean;\n    names: (record: Readonly<Record<string, unknown>>) => readonly string[] | null;\n    set: string;\n  }>;\n  /**\n   * Record property naming the owning actor for per-author access checks.\n   * Requires `suggestWritable: true`. Under `access: 'suggest'`, puts require\n   * `after[ownerField] === grant.actor` (and matching `before[ownerField]` when\n   * overwriting), and drops require `before[ownerField] === grant.actor`.\n   */\n  ownerField?: string;\n  /**\n   * Allows a peer with `access: 'suggest'` in an authored sync room to write\n   * records in this non-authored set. Defaults to false (requires `access: 'edit'`).\n   */\n  suggestWritable?: boolean;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -9871,7 +9871,7 @@
         },
         "platejs/ai:createEditorAgent": {
           "aliases": [],
-          "documentation": "Create a serialized headless document agent bound to `editor` with explicit\n`authorId` attribution, recursive visibility `filter`, lazy `propose-only`\nconfinement, default-deny remote media guards, and revision-checked writes.",
+          "documentation": "Create a serialized headless document agent bound to `editor` with explicit\n`authorId` attribution, recursive visibility `filter`, configurable `access`\n(`'suggest'` by default), anchor-mapped presence, default-deny remote media\nguards, and revision-checked writes.",
           "entrypoint": "platejs/ai",
           "kind": "const",
           "name": "createEditorAgent",
@@ -9882,7 +9882,7 @@
         },
         "platejs/ai:createSyncServerAgent": {
           "aliases": [],
-          "documentation": "Create a server-side document agent backed directly by an authoritative sync\nserver room. Every tool call executes against the room head under a fixed\nsuggest-only, non-deciding grant (`{ access: 'suggest', actor: authorId, decide: false }`),\npersists accepted proposals and `authored-meta` rationale through server\nadmission, and broadcasts them to connected peers.",
+          "documentation": "Create a server-side document agent backed directly by an authoritative sync\nserver room. Every tool call executes against the room head under a fixed\nnon-deciding grant (`{ access, actor: authorId, decide: false }`), persists\naccepted edits or proposals through server admission, and publishes ephemeral\nserver presence leases when `server.setPresence` is provided.",
           "entrypoint": "platejs/ai",
           "kind": "const",
           "name": "createSyncServerAgent",
@@ -9898,7 +9898,18 @@
           "kind": "type",
           "name": "EditorAgent",
           "runtime": false,
-          "signature": "type EditorAgent = Readonly<{\n  authorId: string;\n  comments: boolean;\n  debug: boolean;\n  dispose: () => void;\n  editorId?: string;\n  execute: (name: string, input: Readonly<Record<string, unknown>>, options?: EditorAgentExecuteOptions) => Promise<EditorToolResult>;\n  ink: boolean;\n  prefix: string;\n  tools: readonly EditorToolDefinition[];\n}>;",
+          "signature": "type EditorAgent = Readonly<{\n  access: EditorAgentAccess;\n  authorId: string;\n  comments: boolean;\n  debug: boolean;\n  dispose: () => void;\n  editorId?: string;\n  execute: (name: string, input: Readonly<Record<string, unknown>>, options?: EditorAgentExecuteOptions) => Promise<EditorToolResult>;\n  ink: boolean;\n  prefix: string;\n  presence: () => EditorAgentPresence | null;\n  setPresence: (presence: Readonly<{\n    label?: string;\n    selection: Range | null;\n    state: EditorAgentPresenceState;\n  }> | null) => void;\n  subscribePresence: (listener: () => void) => () => void;\n  tools: readonly EditorToolDefinition[];\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/ai:EditorAgentAccess": {
+          "aliases": [],
+          "documentation": "Write capability ceiling for an editor agent (`'suggest'` by default).",
+          "entrypoint": "platejs/ai",
+          "kind": "type",
+          "name": "EditorAgentAccess",
+          "runtime": false,
+          "signature": "type EditorAgentAccess = 'edit' | 'suggest';",
           "source": null,
           "typeParameters": []
         },
@@ -9920,7 +9931,29 @@
           "kind": "type",
           "name": "EditorAgentOptions",
           "runtime": false,
-          "signature": "type EditorAgentOptions = Readonly<{\n  allow?: (call: EditorToolCall, ctx: Readonly<{\n    signal?: AbortSignal;\n  }>) => boolean | Promise<boolean>;\n  allowRemoteMediaUrl?: (url: string) => boolean;\n  authorId: string;\n  comments?: boolean;\n  debug?: boolean;\n  editorId?: string;\n  filter: EditorVisibilityFilter;\n  idempotencyStore?: EditorIdempotencyStore;\n  ink?: boolean;\n  prefix?: string;\n}>;",
+          "signature": "type EditorAgentOptions = Readonly<{\n  access?: EditorAgentAccess;\n  allow?: (call: EditorToolCall, ctx: Readonly<{\n    signal?: AbortSignal;\n  }>) => boolean | Promise<boolean>;\n  allowRemoteMediaUrl?: (url: string) => boolean;\n  authorId: string;\n  comments?: boolean;\n  debug?: boolean;\n  editorId?: string;\n  filter: EditorVisibilityFilter;\n  idempotencyStore?: EditorIdempotencyStore;\n  ink?: boolean;\n  prefix?: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/ai:EditorAgentPresence": {
+          "aliases": [],
+          "documentation": "Ephemeral live presence snapshot exposed by an editor agent.",
+          "entrypoint": "platejs/ai",
+          "kind": "type",
+          "name": "EditorAgentPresence",
+          "runtime": false,
+          "signature": "type EditorAgentPresence = Readonly<{\n  actor: string;\n  meta?: Readonly<Record<string, unknown>>;\n  selection: Range | null;\n  state: EditorAgentPresenceState;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/ai:EditorAgentPresenceState": {
+          "aliases": [],
+          "documentation": "High-level activity state advertised by an editor agent's ephemeral presence.",
+          "entrypoint": "platejs/ai",
+          "kind": "type",
+          "name": "EditorAgentPresenceState",
+          "runtime": false,
+          "signature": "type EditorAgentPresenceState = 'idle' | 'reading' | 'thinking' | 'writing';",
           "source": null,
           "typeParameters": []
         },
@@ -10146,12 +10179,12 @@
         },
         "platejs/ai:EditorWriteReceipt": {
           "aliases": [],
-          "documentation": "Receipt returned by write tools (suggest edit, withdraw suggestion, comment, set ink digitized).",
+          "documentation": "Receipt returned by write tools (edit, withdraw suggestion, comment, set ink digitized).",
           "entrypoint": "platejs/ai",
           "kind": "type",
           "name": "EditorWriteReceipt",
           "runtime": false,
-          "signature": "type EditorWriteReceipt = EditorToolErrorResult | Readonly<{\n  affectedBlockIds: readonly string[];\n  blockRevisions?: Readonly<Record<string, string>>;\n  changeId?: string;\n  code: 'applied';\n  commentId?: string;\n  digitized?: boolean;\n  kind: 'write';\n  markIds?: readonly string[];\n  ok: true;\n  postRevision: string;\n  preRevision: string;\n  threadId?: string;\n}>;",
+          "signature": "type EditorWriteReceipt = EditorToolErrorResult | Readonly<{\n  affectedBlockIds: readonly string[];\n  blockRevisions?: Readonly<Record<string, string>>;\n  changeId?: string;\n  code: 'applied';\n  commentId?: string;\n  delivery?: 'direct' | 'suggest';\n  digitized?: boolean;\n  kind: 'write';\n  markIds?: readonly string[];\n  ok: true;\n  postRevision: string;\n  preRevision: string;\n  threadId?: string;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -10173,7 +10206,7 @@
           "kind": "type",
           "name": "GetEditorToolsOptions",
           "runtime": false,
-          "signature": "type GetEditorToolsOptions = Readonly<{\n  comments?: boolean;\n  debug?: boolean;\n  ink?: boolean;\n  prefix?: string;\n}>;",
+          "signature": "type GetEditorToolsOptions = Readonly<{\n  access?: EditorAgentAccess;\n  comments?: boolean;\n  debug?: boolean;\n  ink?: boolean;\n  prefix?: string;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -10289,12 +10322,12 @@
         },
         "platejs/ai:SyncServerAgentGrant": {
           "aliases": [],
-          "documentation": "Grant passed to `SyncServerAgentHost.run` for every server-side agent turn.",
+          "documentation": "Grant passed to `SyncServerAgentHost` for every server-side agent turn.",
           "entrypoint": "platejs/ai",
           "kind": "type",
           "name": "SyncServerAgentGrant",
           "runtime": false,
-          "signature": "type SyncServerAgentGrant = Readonly<{\n  access: 'edit' | 'suggest';\n  actor: string;\n  decide: boolean;\n  delegatedActors?: readonly string[];\n  expiresAt?: number;\n  meta?: Readonly<Record<string, unknown>>;\n}>;",
+          "signature": "type SyncServerAgentGrant = Readonly<{\n  access: 'edit' | 'suggest';\n  actor: string;\n  decide: boolean;\n  delegatedActors?: ReadonlyArray<string | Readonly<{\n    access?: 'edit' | 'suggest';\n    actor: string;\n  }>>;\n  expiresAt?: number;\n  meta?: Readonly<Record<string, unknown>>;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -10305,7 +10338,7 @@
           "kind": "type",
           "name": "SyncServerAgentHost",
           "runtime": false,
-          "signature": "type SyncServerAgentHost = Readonly<{\n  run: <T>(name: string, grant: SyncServerAgentGrant, fn: (view: Editor) => T) => Promise<SyncServerAgentRunResult<T>>;\n}>;",
+          "signature": "type SyncServerAgentHost = Readonly<{\n  run: <T>(name: string, grant: SyncServerAgentGrant, fn: (view: Editor) => T) => Promise<SyncServerAgentRunResult<T>>;\n  setPresence?: (name: string, grant: SyncServerAgentGrant, presence: SyncServerAgentPresenceInput | null, options?: SyncServerAgentPresenceOptions) => Promise<void>;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -10316,7 +10349,51 @@
           "kind": "type",
           "name": "SyncServerAgentOptions",
           "runtime": false,
-          "signature": "type SyncServerAgentOptions = Readonly<{\n  allow?: EditorAgentOptions['allow'];\n  allowRemoteMediaUrl?: EditorAgentOptions['allowRemoteMediaUrl'];\n  authorId: string;\n  debug?: boolean;\n  editorId?: string;\n  expiresAt?: number;\n  filter: EditorVisibilityFilter;\n  grantMeta?: Readonly<Record<string, unknown>>;\n  idempotencyStore?: EditorIdempotencyStore;\n  prefix?: string;\n  room: string;\n  root?: RootKey;\n}>;",
+          "signature": "type SyncServerAgentOptions = Readonly<{\n  access?: EditorAgentAccess;\n  allow?: EditorAgentOptions['allow'];\n  allowRemoteMediaUrl?: EditorAgentOptions['allowRemoteMediaUrl'];\n  authorId: string;\n  debug?: boolean;\n  editorId?: string;\n  expiresAt?: number;\n  filter: EditorVisibilityFilter;\n  grantMeta?: Readonly<Record<string, unknown>>;\n  idempotencyStore?: EditorIdempotencyStore;\n  prefix?: string;\n  room: string;\n  root?: RootKey;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/ai:SyncServerAgentPresenceInput": {
+          "aliases": [],
+          "documentation": "Ephemeral non-socket presence payload passed to `SyncServerAgentHost.setPresence`.",
+          "entrypoint": "platejs/ai",
+          "kind": "type",
+          "name": "SyncServerAgentPresenceInput",
+          "runtime": false,
+          "signature": "type SyncServerAgentPresenceInput = Readonly<{\n  epoch?: string;\n  meta?: Readonly<Record<string, unknown>>;\n  selection: SyncServerAgentPresenceSelection | null;\n  ttlMs?: number;\n  version?: number;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/ai:SyncServerAgentPresenceOptions": {
+          "aliases": [],
+          "documentation": "Optional lease slot options passed to `SyncServerAgentHost.setPresence`.",
+          "entrypoint": "platejs/ai",
+          "kind": "type",
+          "name": "SyncServerAgentPresenceOptions",
+          "runtime": false,
+          "signature": "type SyncServerAgentPresenceOptions = Readonly<{\n  leaseId?: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/ai:SyncServerAgentPresencePoint": {
+          "aliases": [],
+          "documentation": "Wire point reference used by `SyncServerAgentHost.setPresence`.",
+          "entrypoint": "platejs/ai",
+          "kind": "type",
+          "name": "SyncServerAgentPresencePoint",
+          "runtime": false,
+          "signature": "type SyncServerAgentPresencePoint = Readonly<{\n  id: string;\n  offset: number;\n  root?: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/ai:SyncServerAgentPresenceSelection": {
+          "aliases": [],
+          "documentation": "Wire selection reference used by `SyncServerAgentHost.setPresence`.",
+          "entrypoint": "platejs/ai",
+          "kind": "type",
+          "name": "SyncServerAgentPresenceSelection",
+          "runtime": false,
+          "signature": "type SyncServerAgentPresenceSelection = Readonly<{\n  anchor: SyncServerAgentPresencePoint;\n  focus: SyncServerAgentPresencePoint;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -10327,7 +10404,7 @@
           "kind": "type",
           "name": "SyncServerAgentReceipt",
           "runtime": false,
-          "signature": "type SyncServerAgentReceipt = Readonly<{\n  code?: string;\n  reason?: string;\n  status: string;\n}>;",
+          "signature": "type SyncServerAgentReceipt = Readonly<{\n  code?: string;\n  epoch?: string;\n  reason?: string;\n  seq?: number;\n  status: string;\n  version?: number;\n  writer?: string;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -10338,7 +10415,7 @@
           "kind": "type",
           "name": "SyncServerAgentRunResult",
           "runtime": false,
-          "signature": "type SyncServerAgentRunResult<T> = Readonly<{\n  ok: true;\n  receipt: SyncServerAgentReceipt | null;\n  value: T;\n}> | Readonly<{\n  ok: false;\n  receipt: SyncServerAgentReceipt;\n}>;",
+          "signature": "type SyncServerAgentRunResult<T> = Readonly<{\n  epoch?: string;\n  ok: true;\n  receipt: SyncServerAgentReceipt | null;\n  value: T;\n  version?: number;\n}> | Readonly<{\n  epoch?: string;\n  ok: false;\n  receipt: SyncServerAgentReceipt;\n}>;",
           "source": null,
           "typeParameters": [
             "T"
@@ -10517,6 +10594,28 @@
           "name": "useEditorAgent",
           "runtime": true,
           "signature": "declare function useEditorAgent(options: EditorAgentOptions): EditorAgent;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/ai/react:useEditorAgentCaretGeometry": {
+          "aliases": [],
+          "documentation": "Resolve live DOM viewport and clipped geometry for an `EditorAgent`'s\nephemeral presence selection inside one mounted Editable.",
+          "entrypoint": "platejs/ai/react",
+          "kind": "function",
+          "name": "useEditorAgentCaretGeometry",
+          "runtime": true,
+          "signature": "declare function useEditorAgentCaretGeometry(agent: EditorAgent | null | undefined, options: Readonly<{\n  editableRef: React$1.RefObject<HTMLElement | null>;\n  editor?: Editor | null;\n}>): RangeGeometry | null;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/ai/react:useEditorAgentPresence": {
+          "aliases": [],
+          "documentation": "Subscribe to the ephemeral live presence snapshot exposed by an `EditorAgent`.\nReturns `null` when the agent is idle/cleared or not yet initialized.",
+          "entrypoint": "platejs/ai/react",
+          "kind": "function",
+          "name": "useEditorAgentPresence",
+          "runtime": true,
+          "signature": "declare function useEditorAgentPresence(agent: EditorAgent | null | undefined): EditorAgentPresence | null;",
           "source": null,
           "typeParameters": []
         },
@@ -26148,7 +26247,7 @@
           "kind": "type",
           "name": "SchemaRecordSet",
           "runtime": false,
-          "signature": "type SchemaRecordSet = Readonly<{\n  /**\n   * `retain` leaves this set's puts and drops out of undo and redo, so a\n   * record another change still points at outlives the undo of the commit\n   * that wrote it.\n   */\n  history?: 'retain';\n  /**\n   * Records of `set` name this set's records by id. `names` gets a plain copy\n   * of a record of `set` and returns the ids it names, or null when it cannot\n   * read them; a throw counts as null. `keep` returns true for an id whose\n   * record stays when no record names it. An editor created on a saved value\n   * leaves out, unread, each record of this set that no record of `set` names\n   * and `keep` does not accept, and keeps them all when one `names` gives\n   * null. A replacement and a room keep every record. Restoring a saved\n   * history keeps only the steps that replay before the first one that names a\n   * missing record or drops a record still named.\n   */\n  namedBy?: Readonly<{\n    keep?: (id: string) => boolean;\n    names: (record: Readonly<Record<string, unknown>>) => readonly string[] | null;\n    set: string;\n  }>;\n  /**\n   * Allows a peer with `access: 'suggest'` in an authored sync room to write\n   * records in this non-authored set. Defaults to false (requires `access: 'edit'`).\n   */\n  suggestWritable?: boolean;\n}>;",
+          "signature": "type SchemaRecordSet = Readonly<{\n  /**\n   * `retain` leaves this set's puts and drops out of undo and redo, so a\n   * record another change still points at outlives the undo of the commit\n   * that wrote it.\n   */\n  history?: 'retain';\n  /**\n   * Records of `set` name this set's records by id. `names` gets a plain copy\n   * of a record of `set` and returns the ids it names, or null when it cannot\n   * read them; a throw counts as null. `keep` returns true for an id whose\n   * record stays when no record names it. An editor created on a saved value\n   * leaves out, unread, each record of this set that no record of `set` names\n   * and `keep` does not accept, and keeps them all when one `names` gives\n   * null. A replacement and a room keep every record. Restoring a saved\n   * history keeps only the steps that replay before the first one that names a\n   * missing record or drops a record still named.\n   */\n  namedBy?: Readonly<{\n    keep?: (id: string) => boolean;\n    names: (record: Readonly<Record<string, unknown>>) => readonly string[] | null;\n    set: string;\n  }>;\n  /**\n   * Record property naming the owning actor for per-author access checks.\n   * Requires `suggestWritable: true`. Under `access: 'suggest'`, puts require\n   * `after[ownerField] === grant.actor` (and matching `before[ownerField]` when\n   * overwriting), and drops require `before[ownerField] === grant.actor`.\n   */\n  ownerField?: string;\n  /**\n   * Allows a peer with `access: 'suggest'` in an authored sync room to write\n   * records in this non-authored set. Defaults to false (requires `access: 'edit'`).\n   */\n  suggestWritable?: boolean;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -29591,7 +29690,7 @@
           "kind": "type",
           "name": "SyncServerRunResult",
           "runtime": false,
-          "signature": "type SyncServerRunResult<T> = Readonly<{\n  epoch?: string;\n  ok: true;\n  receipt: SyncReceipt | null;\n  value: T;\n}> | Readonly<{\n  epoch?: string;\n  ok: false;\n  receipt: SyncReceipt;\n}>;",
+          "signature": "type SyncServerRunResult<T> = Readonly<{\n  epoch?: string;\n  ok: true;\n  receipt: SyncReceipt | null;\n  value: T;\n  version?: number;\n}> | Readonly<{\n  epoch?: string;\n  ok: false;\n  receipt: SyncReceipt;\n}>;",
           "source": null,
           "typeParameters": [
             "T"
