@@ -44,7 +44,7 @@ export const SYNC_CLOSE = {
 } as const;
 
 /** Raised whenever either end changes how it rebases or judges a batch. */
-export const SYNC_RULES = 9;
+export const SYNC_RULES = 10;
 
 /** Both ends rebase with these settings, the accepted change first. */
 export const SYNC_REBASE = {

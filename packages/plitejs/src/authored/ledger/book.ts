@@ -1,6 +1,10 @@
 import type { DocumentIndex } from '../../core/change/document-index';
 import type { JsonEditorValue, JsonNode } from '../../core/change/tokens';
 import {
+  type GridSchemaSpec,
+  gridSchemaSpecOf,
+} from '../../core/change/v4/grid';
+import {
   getRecordSetVersion,
   getValueRecords,
   type RecordSetVersion,
@@ -194,6 +198,7 @@ export class RootBook {
   private stored: DocumentIndex;
   private readonly heldBy: (id: string, book: RootBook, held: boolean) => void;
   private readonly getOwnedRoots: () => OwnedRootsReader | undefined;
+  private readonly getGridSpec: () => GridSchemaSpec | null;
 
   constructor(
     root: string,
@@ -201,12 +206,14 @@ export class RootBook {
     changesOf: (block: JsonNode) => BlockChanges,
     touched: Set<string>,
     heldBy: (id: string, book: RootBook, held: boolean) => void,
-    getOwnedRoots: () => OwnedRootsReader | undefined
+    getOwnedRoots: () => OwnedRootsReader | undefined,
+    getGridSpec: () => GridSchemaSpec | null
   ) {
     this.root = root;
     this.stored = stored;
     this.heldBy = heldBy;
     this.getOwnedRoots = getOwnedRoots;
+    this.getGridSpec = getGridSpec;
     this.slots = this.build(stored, changesOf, touched);
   }
 
@@ -268,7 +275,12 @@ export class RootBook {
   ) {
     const part = {
       createdAt: Math.min(...list.map(({ mark }) => mark.at)),
-      revision: blockRevisionOf(this.root, list, this.getOwnedRoots()),
+      revision: blockRevisionOf(
+        this.root,
+        list,
+        this.getOwnedRoots(),
+        this.getGridSpec()
+      ),
     };
     const held = getDefined(this.held.get(id));
 
@@ -298,7 +310,12 @@ export class RootBook {
 
         if (!touchesChangedRoot) continue;
 
-        const nextRevision = blockRevisionOf(this.root, list, readOwnedRoots);
+        const nextRevision = blockRevisionOf(
+          this.root,
+          list,
+          readOwnedRoots,
+          this.getGridSpec()
+        );
 
         if (nextRevision !== part.revision) {
           this.dropPart(id, slot);
@@ -784,6 +801,7 @@ export class ChangeBook {
   private records: unknown = UNSET;
   private stored: Roots = new Map();
   private readOwnedRoots: OwnedRootsReader | undefined;
+  private gridSpec: GridSchemaSpec | null = null;
   private readonly identity: Pairing['identity'];
   private readonly schemaOf?: () => CompiledEditorSchema | null;
 
@@ -840,7 +858,10 @@ export class ChangeBook {
     const touched = new Set<string>();
     const changedNamedRoots = new Set<string>();
 
-    this.readOwnedRoots = ownedRootsReaderOf(this.schemaOf?.(), value.roots);
+    const schema = this.schemaOf?.() ?? null;
+
+    this.readOwnedRoots = ownedRootsReaderOf(schema, value.roots);
+    this.gridSpec = schema ? gridSchemaSpecOf(schema) : null;
     for (const root of this.stored.keys()) {
       if (
         root !== MAIN_ROOT_KEY &&
@@ -906,7 +927,8 @@ export class ChangeBook {
           this.changesOf,
           touched,
           this.heldBy,
-          () => this.readOwnedRoots
+          () => this.readOwnedRoots,
+          () => this.gridSpec
         );
 
       synced.rootIndex = roots.size;
@@ -1500,7 +1522,10 @@ export class ChangeBook {
               id,
               list,
               this.readOwnedRoots,
-              this.records === UNSET ? undefined : (this.records as RecordStore)
+              this.records === UNSET
+                ? undefined
+                : (this.records as RecordStore),
+              this.gridSpec
             )
           : null;
       this.read.changes.set(id, change);

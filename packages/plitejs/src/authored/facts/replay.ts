@@ -40,6 +40,10 @@ import {
   type PropertyModification,
 } from '../../core/change/transform';
 import { extractV4Between } from '../../core/change/v4/extract';
+import {
+  type GridSchemaSpec,
+  gridSchemaSpecOf,
+} from '../../core/change/v4/grid';
 import type { V4PropDelta, V4Step } from '../../core/change/v4/types';
 import {
   deriveValue,
@@ -739,11 +743,13 @@ const readsAlike = (
   was: readonly Occurrence[],
   now: readonly Occurrence[],
   wasOwned?: OwnedRootsReader,
-  nowOwned?: OwnedRootsReader
+  nowOwned?: OwnedRootsReader,
+  gridSpec?: GridSchemaSpec | null
 ) =>
   jsonEqual(incarnationsOf(was), incarnationsOf(now)) &&
   (was.length === 0 ||
-    decisionReadOf(was, wasOwned) === decisionReadOf(now, nowOwned));
+    decisionReadOf(was, wasOwned, gridSpec) ===
+      decisionReadOf(now, nowOwned, gridSpec));
 
 export const decideAtHead = (
   { before, request, site }: Replay,
@@ -753,13 +759,15 @@ export const decideAtHead = (
   const at = storedDecisionSiteOf(schema, head);
   const wasOwned = ownedRootsReaderOf(schema, before.roots);
   const nowOwned = ownedRootsReaderOf(schema, head.roots);
+  const gridSpec = gridSchemaSpecOf(schema);
 
   return [...request.actions.keys()].every((id) =>
     readsAlike(
       site.book.occurrences(id),
       at.book.occurrences(id),
       wasOwned,
-      nowOwned
+      nowOwned,
+      gridSpec
     )
   )
     ? decideForReplay(head, request, at, schema)

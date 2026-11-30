@@ -1,6 +1,7 @@
 import { jsonEqual } from '../core/change/json';
 import type { JsonEditorValue, JsonNode } from '../core/change/tokens';
 import { canonicalJsonKey } from '../core/change/transform';
+import type { GridSchemaSpec } from '../core/change/v4/grid';
 import { ownedRootsOf } from '../core/element-owned-root-index';
 import type { RecordStore } from '../core/record-store';
 import type { CompiledEditorSchema } from '../core/schema-compiler';
@@ -340,6 +341,48 @@ export const ownedRootsReaderOf = (
   };
 };
 
+const isChildCoupledGridFormat = (
+  node: Node,
+  key: string,
+  gridSpec?: GridSchemaSpec | null
+): boolean => {
+  if (!gridSpec || typeof node.type !== 'string') return false;
+  if (gridSpec.grids.get(node.type)?.columnSizesKey === key) return true;
+  const cell = gridSpec.cells.get(node.type);
+
+  return cell?.columnSpanKey === key || cell?.rowSpanKey === key;
+};
+
+const usesFormatRead = (
+  node: Node,
+  mark: AuthoredMark,
+  gridSpec?: GridSchemaSpec | null
+): mark is Extract<AuthoredMark, { kind: 'format' }> =>
+  mark.kind === 'format' &&
+  !isText(node) &&
+  mark.key !== 'type' &&
+  !isChildCoupledGridFormat(node, mark.key, gridSpec);
+
+const formatReadOf = (
+  node: Node,
+  mark: Extract<AuthoredMark, { kind: 'format' }>
+): string => {
+  const relevantOwnMembers = readMembers(node).filter(
+    (member) =>
+      !isSplitEnd(member) &&
+      (member.kind !== 'format' ||
+        member.key === mark.key ||
+        member.key === 'type')
+  );
+
+  return JSON.stringify([
+    node.type ?? null,
+    node.id ?? null,
+    Object.hasOwn(node, mark.key) ? [node[mark.key]] : null,
+    relevantOwnMembers,
+  ]);
+};
+
 /**
  * One top-level block's part of a change's revision, from the change's
  * occurrences in it, each with its path inside the block.
@@ -349,7 +392,8 @@ export const ownedRootsReaderOf = (
 export const blockRevisionOf = (
   root: string,
   list: ReadonlyArray<Pick<Occurrence, 'mark' | 'node' | 'path'>>,
-  readOwnedRoots?: OwnedRootsReader
+  readOwnedRoots?: OwnedRootsReader,
+  gridSpec?: GridSchemaSpec | null
 ) => {
   let value = mix(FNV_OFFSET, hash(root));
 
@@ -361,6 +405,8 @@ export const blockRevisionOf = (
     value = mix(value, markHash(mark));
     if (KINDS[mark.kind] === 'structure') {
       value = mix(value, shapeHash(node));
+    } else if (usesFormatRead(node, mark, gridSpec)) {
+      value = mix(value, hash(formatReadOf(node, mark)));
     } else {
       value = mix(value, subtreeHash(node));
       if (readOwnedRoots) {
@@ -408,11 +454,12 @@ const blockPartsOf = (list: readonly Occurrence[]) => {
 // moves the revision by that block's part alone.
 const revisionOf = (
   list: readonly Occurrence[],
-  readOwnedRoots?: OwnedRootsReader
+  readOwnedRoots?: OwnedRootsReader,
+  gridSpec?: GridSchemaSpec | null
 ) =>
   blockPartsOf(list).reduce(
     (revision, { list: part, root }) =>
-      (revision + blockRevisionOf(root, part, readOwnedRoots)) >>> 0,
+      (revision + blockRevisionOf(root, part, readOwnedRoots, gridSpec)) >>> 0,
     0
   );
 
@@ -440,7 +487,8 @@ const unorderedShapeOf = (node: Node): string => {
 /** @internal */
 export const decisionReadOf = (
   list: readonly Occurrence[],
-  readOwnedRoots?: OwnedRootsReader
+  readOwnedRoots?: OwnedRootsReader,
+  gridSpec?: GridSchemaSpec | null
 ) =>
   JSON.stringify(
     blockPartsOf(list)
@@ -454,6 +502,9 @@ export const decisionReadOf = (
                 mark,
                 unorderedShapeOf(node),
               ];
+            }
+            if (usesFormatRead(node, mark, gridSpec)) {
+              return [null, mark, formatReadOf(node, mark)];
             }
             const owned = readOwnedRoots
               ? readOwnedRoots(node)
@@ -506,7 +557,8 @@ export const changeOf = (
   id: string,
   list: readonly Occurrence[],
   readOwnedRoots?: OwnedRootsReader,
-  records?: RecordStore
+  records?: RecordStore,
+  gridSpec?: GridSchemaSpec | null
 ): AuthoredChange => {
   const writes = list.filter(({ mark }) => !writesNothing(mark));
   const kinds = new Set(
@@ -527,7 +579,7 @@ export const changeOf = (
     incarnations,
     kind: kinds.size === 1 ? [...kinds][0] : 'mixed',
     ranges,
-    revision: revisionOf(list, readOwnedRoots),
+    revision: revisionOf(list, readOwnedRoots, gridSpec),
   });
 };
 

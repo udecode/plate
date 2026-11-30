@@ -58,6 +58,11 @@ import { pastedUploadFiles } from '../../../internal/plugin/pastedUploadFiles';
 import { UPLOAD_COMMIT_TAG } from '../../../internal/plugin/uploadDrafts';
 import { createZustandStore } from '../../../lib/libs/zustand';
 import {
+  fingerprintUploadDraft,
+  getOrphanJournal,
+  type PersistedOrphanDraft,
+} from './uploadOrphanCleanup.internal';
+import {
   DEFAULT_UPLOAD_RULES,
   isUploadKind,
   refusedWhateverFollows,
@@ -180,10 +185,19 @@ export type UploadTask = Readonly<{
   subscribe: (listener: () => void) => () => void;
 }>;
 
+/** Opt-in browser-session cleanup for upload drafts abandoned across a page reload. */
+export type UploadOrphanCleanupOptions = Readonly<{
+  /** Stable per-document key isolating this document's reload journal in `sessionStorage`. */
+  documentKey: string;
+  /** Optional readiness gate awaited before removing abandoned drafts (for example, once sync has joined). */
+  whenReady?: () => Promise<void>;
+}>;
+
 /** Configures upload admission, validation rules, and the upload handler. */
 export type UploadPluginState = {
   maxFiles: number;
   onError: ((failure: UploadFailure) => void) | null;
+  orphanCleanup: UploadOrphanCleanupOptions | null;
   rules: UploadRules;
   tasks: Partial<Record<NodeKey, UploadTask>>;
   upload: UploadHandler | null;
@@ -228,6 +242,7 @@ export type UploadRefusal = Readonly<{
 const initialState: UploadPluginState = {
   maxFiles: Number.POSITIVE_INFINITY,
   onError: null,
+  orphanCleanup: null,
   rules: DEFAULT_UPLOAD_RULES,
   tasks: {},
   upload: null,
@@ -371,6 +386,276 @@ export const BaseUploadPlugin = definePlugin(PLUGINS.upload, {
     const records = new Map<NodeKey, DraftRecord>();
     const revokedTasks = new WeakSet<InternalTask>();
     const unpublished = new Set<Admission>();
+    const sessionOwnedDraftKeys = new Set<NodeKey>();
+    const nonLocalDraftKeys = new Set<NodeKey>();
+    const activeJournalIds = new Map<NodeKey, string>();
+    const editorToken = {};
+    let activeCleanupConfig: UploadOrphanCleanupOptions | null = null;
+    let mountedJournal: ReturnType<typeof getOrphanJournal> | null = null;
+    const activeJournal = () => {
+      if (mountedJournal) return mountedJournal;
+      const config = activeCleanupConfig ?? store.get('orphanCleanup');
+
+      if (!config) return null;
+      mountedJournal = getOrphanJournal(config.documentKey);
+
+      return mountedJournal;
+    };
+    const clearLiveJournalDraft = (key: NodeKey) => {
+      const id = activeJournalIds.get(key);
+
+      if (id === undefined) return;
+      activeJournalIds.delete(key);
+      activeJournal()?.removeLive(editorToken, id);
+    };
+    const findDraftRoot = (key: NodeKey): NamedRootKey | undefined => {
+      for (const root of getEditorRuntimeRootKeys(editor)) {
+        if (root === undefined || root === 'main') continue;
+        const rootView = createEditorView(editor, { root });
+        const found = withStoredAuthoredRead(rootView, () =>
+          rootView.read.nodes.get(key)
+        );
+
+        if (found) return root;
+      }
+
+      return undefined;
+    };
+    const recordLiveJournalDraft = (
+      key: NodeKey,
+      kind: UploadKind,
+      owner: typeof editor
+    ) => {
+      const journal = activeJournal();
+
+      if (!journal) return;
+      const node = storedDraft(key, kind);
+
+      if (!node || !NodeApi.isElement(node)) return;
+
+      const id =
+        typeof node.id === 'string' && node.id.length > 0 ? node.id : key;
+      const root = findDraftRoot(key);
+      const authored = readAuthoredView(owner);
+      const intent = authored?.intent === 'propose' ? 'propose' : 'edit';
+      const authorId = getViewAuthor(owner);
+
+      activeJournalIds.set(key, id);
+      journal.recordLive(editorToken, {
+        ...(authorId === undefined ? {} : { authorId }),
+        fingerprint: fingerprintUploadDraft(node),
+        id,
+        intent,
+        kind,
+        ...(root === undefined ? {} : { root }),
+      });
+    };
+    const canFillPersistedSlot = (key: NodeKey): boolean => {
+      if (store.get('orphanCleanup') === null) return true;
+      if (sessionOwnedDraftKeys.has(key)) return true;
+
+      const preExisting = withStoredAuthoredRead(
+        editor,
+        () => editor.read.nodes.get(key)?.[0]
+      );
+
+      return preExisting === undefined;
+    };
+    const seedExistingNonLocalDrafts = () => {
+      for (const root of getEditorRuntimeRootKeys(editor)) {
+        const namedRoot =
+          root === undefined || root === 'main' ? undefined : root;
+        const readView = namedRoot
+          ? createEditorView(editor, { root: namedRoot })
+          : editor;
+
+        withStoredAuthoredRead(readView, () => {
+          const blocks =
+            namedRoot === undefined
+              ? readView.read.nodes.children([])
+              : readView.read.root(namedRoot);
+
+          for (const block of blocks) {
+            for (const [element] of NodeApi.elements(block)) {
+              if (draftKind(element) === undefined) continue;
+              const key = readView.key(element);
+
+              if (key && !sessionOwnedDraftKeys.has(key)) {
+                nonLocalDraftKeys.add(key);
+              }
+            }
+          }
+        });
+      }
+    };
+    const runOrphanCleanup = (config: UploadOrphanCleanupOptions) => {
+      const journal = getOrphanJournal(config.documentKey);
+
+      void (async () => {
+        await journal.adoptedReady;
+        if (closed() || store.get('orphanCleanup') !== config) return;
+        if (config.whenReady) {
+          try {
+            await config.whenReady();
+          } catch {
+            return;
+          }
+        }
+        if (
+          closed() ||
+          store.get('orphanCleanup') !== config ||
+          editor.read.view.isReadOnly()
+        ) {
+          return;
+        }
+
+        type VerifiedOrphan = Readonly<{
+          entry: PersistedOrphanDraft;
+          key: NodeKey;
+          revision: string | null;
+        }>;
+
+        const groups = new Map<
+          string,
+          Readonly<{
+            authorId: string | undefined;
+            intent: 'edit' | 'propose';
+            items: VerifiedOrphan[];
+            root: NamedRootKey | undefined;
+          }>
+        >();
+
+        for (const entry of [...journal.adoptedOrphans.values()]) {
+          if (journal.isLiveInAnyEditor(entry.id)) continue;
+
+          const readView = entry.root
+            ? createEditorView(editor, { root: entry.root })
+            : editor;
+          const verified = withStoredAuthoredRead(readView, () => {
+            const byId = readView.read.nodes.byId(entry.id);
+            const node =
+              byId &&
+              (entry.root === undefined
+                ? byId.root === undefined || byId.root === 'main'
+                : byId.root === entry.root)
+                ? byId.node
+                : readView.read.nodes.get(entry.id as NodeKey)?.[0];
+
+            if (
+              !node ||
+              !NodeApi.isElement(node) ||
+              node.type !== type ||
+              node.kind !== entry.kind ||
+              fingerprintUploadDraft(node) !== entry.fingerprint
+            ) {
+              return node ? ('changed' as const) : ('missing' as const);
+            }
+
+            const key = readView.key(node);
+
+            if (!key) return 'changed' as const;
+            if (records.get(key)?.task || records.get(key)?.waiting) {
+              return 'live' as const;
+            }
+            if (hasNonWritableAt(readView, key)) {
+              return 'blocked' as const;
+            }
+
+            return {
+              entry,
+              key,
+              revision: readView.read.nodes.revision(entry.id),
+            } satisfies VerifiedOrphan;
+          });
+
+          if (verified === 'missing' || verified === 'changed') {
+            journal.markOrphanSettled(entry.id);
+            continue;
+          }
+          if (verified === 'live' || verified === 'blocked') continue;
+
+          const groupKey = JSON.stringify([
+            entry.root ?? null,
+            entry.intent,
+            entry.authorId ?? null,
+          ]);
+          const group = groups.get(groupKey);
+
+          if (group) {
+            group.items.push(verified);
+          } else {
+            groups.set(groupKey, {
+              authorId: entry.authorId,
+              intent: entry.intent,
+              items: [verified],
+              root: entry.root,
+            });
+          }
+        }
+
+        for (const group of groups.values()) {
+          if (closed() || store.get('orphanCleanup') !== config) return;
+          const ownerView = createEditorView(editor, {
+            authorId: group.authorId,
+            ...(group.root === undefined ? {} : { root: group.root }),
+          });
+
+          if (group.intent === 'propose') {
+            configureAuthoredView(ownerView, { intent: 'propose' });
+          }
+
+          const settledIds: string[] = [];
+          const result = ownerView.update.result(
+            {
+              history: 'skip',
+              tags: [UPLOAD_COMMIT_TAG],
+            },
+            (tx) => {
+              const verifiedItems = group.items.filter((item) => {
+                if (
+                  records.get(item.key)?.task ||
+                  records.get(item.key)?.waiting
+                ) {
+                  return false;
+                }
+                const current = tx.nodes.get(item.key)?.[0];
+
+                if (
+                  !current ||
+                  !NodeApi.isElement(current) ||
+                  current.type !== type ||
+                  current.kind !== item.entry.kind ||
+                  fingerprintUploadDraft(current) !== item.entry.fingerprint
+                ) {
+                  return false;
+                }
+                if (
+                  item.revision !== null &&
+                  ownerView.read.nodes.revision(item.entry.id) !== item.revision
+                ) {
+                  return false;
+                }
+
+                return true;
+              });
+
+              if (verifiedItems.length === 0) return;
+
+              for (const item of verifiedItems) {
+                tx.nodes.remove({ at: item.key });
+                settledIds.push(item.entry.id);
+              }
+            }
+          );
+
+          if (result.status === 'committed') {
+            for (const id of settledIds) {
+              journal.markOrphanSettled(id);
+            }
+          }
+        }
+      })();
+    };
     const unlist = (key?: NodeKey) => {
       const current = store.get('tasks');
       const gone = (key ? [key] : (Object.keys(current) as NodeKey[])).filter(
@@ -596,6 +881,7 @@ export const BaseUploadPlugin = definePlugin(PLUGINS.upload, {
       store.set({
         tasks: { ...store.get('tasks'), [upload.key]: task.resource },
       });
+      recordLiveJournalDraft(upload.key, upload.kind, owner);
 
       const owns = () => {
         const current = records.get(upload.key);
@@ -778,6 +1064,7 @@ export const BaseUploadPlugin = definePlugin(PLUGINS.upload, {
           if (owns()) {
             throw new Error('The editor refused the completed upload.');
           }
+          clearLiveJournalDraft(upload.key);
         } catch (error) {
           // `fail` ignores a task that lost ownership, which would hide this error.
           if (!owns()) {
@@ -932,8 +1219,24 @@ export const BaseUploadPlugin = definePlugin(PLUGINS.upload, {
 
         acquire(() => {
           taken = true;
+          const cleanupConfig = store.get('orphanCleanup');
+
+          activeCleanupConfig = cleanupConfig;
+          mountedJournal = cleanupConfig
+            ? getOrphanJournal(cleanupConfig.documentKey)
+            : null;
+          if (cleanupConfig !== null) {
+            seedExistingNonLocalDrafts();
+            runOrphanCleanup(cleanupConfig);
+          }
+
           return () => {
             taken = false;
+            const journalToDetach = mountedJournal;
+
+            mountedJournal = null;
+            activeCleanupConfig = null;
+            journalToDetach?.detachEditor(editorToken);
           };
         });
         closed = () => !taken;
@@ -1045,6 +1348,7 @@ export const BaseUploadPlugin = definePlugin(PLUGINS.upload, {
           resolveRuleAccept(store.get('rules'), kind),
         /** Abort and clear any in-flight or failed upload task on the draft at `key`. */
         cancel: (key: NodeKey) => {
+          clearLiveJournalDraft(key);
           const active = getActiveEditorTransaction(editor);
 
           if (active) markAdmission(active.effects, 'cancel', [key]);
@@ -1448,6 +1752,44 @@ export const BaseUploadPlugin = definePlugin(PLUGINS.upload, {
           const replaces = commit.annotations[documentReplacement.key] === true;
           if (!replaces && !commit.changed.hasAny('document')) return;
 
+          if (store.get('orphanCleanup') !== null) {
+            const isRemote = replaces || commit.tags.includes('collaboration');
+
+            if (replaces) {
+              sessionOwnedDraftKeys.clear();
+              nonLocalDraftKeys.clear();
+              seedExistingNonLocalDrafts();
+            } else {
+              for (const key of commit.changed.nodeKeysAll('presence')) {
+                const node = withStoredAuthoredRead(
+                  editor,
+                  () => editor.read.nodes.get(key)?.[0]
+                );
+
+                if (draftKind(node) === undefined) {
+                  sessionOwnedDraftKeys.delete(key);
+                  nonLocalDraftKeys.delete(key);
+                } else if (isRemote) {
+                  sessionOwnedDraftKeys.delete(key);
+                  nonLocalDraftKeys.add(key);
+                } else if (!nonLocalDraftKeys.has(key)) {
+                  sessionOwnedDraftKeys.add(key);
+                }
+              }
+            }
+
+            for (const [key] of [...activeJournalIds]) {
+              const node = withStoredAuthoredRead(
+                editor,
+                () => editor.read.nodes.get(key)?.[0]
+              );
+
+              if (draftKind(node) === undefined) {
+                clearLiveJournalDraft(key);
+              }
+            }
+          }
+
           const isLatest = commit.version >= getSnapshotVersion(editor);
 
           revokeWhere((key, work) =>
@@ -1547,6 +1889,11 @@ export const BaseUploadPlugin = definePlugin(PLUGINS.upload, {
                   if (taken.has(key)) {
                     throw new Error(
                       'Upload fill names a draft that this update already gave a file.'
+                    );
+                  }
+                  if (!canFillPersistedSlot(key)) {
+                    throw new Error(
+                      'Upload fill cannot take over a persisted draft created outside this session when orphanCleanup is enabled.'
                     );
                   }
 
@@ -1679,7 +2026,12 @@ export const BaseUploadPlugin = definePlugin(PLUGINS.upload, {
               ? draftKind(tx.nodes.get(slot)?.[0])
               : undefined;
 
-            if (slot && (!slotKind || hasNonWritableAt(updateEditor, slot))) {
+            if (
+              slot &&
+              (!slotKind ||
+                hasNonWritableAt(updateEditor, slot) ||
+                !canFillPersistedSlot(slot))
+            ) {
               return false;
             }
 

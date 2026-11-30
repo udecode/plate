@@ -1448,7 +1448,8 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     const change = v4TakeBack(
       v4PutEntryAt(entries, index),
       room.value,
-      getCompiledEditorSchema(room.editor)
+      getCompiledEditorSchema(room.editor),
+      room.gridSpec
     );
 
     if (!change) return 'lost';
@@ -1476,7 +1477,8 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         room.authored.covers,
         room.value,
         batch.after,
-        getCompiledEditorSchema(room.editor)
+        getCompiledEditorSchema(room.editor),
+        room.gridSpec
       );
 
     const after = change && attempt(() => change.apply(room.value));
