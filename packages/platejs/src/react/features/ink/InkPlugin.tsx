@@ -1,6 +1,7 @@
 import { readShownPreview } from '../../../facade';
 import {
   BaseInkPlugin,
+  type InkDigitizedMode,
   type InkPassage,
   type InkTool,
 } from '../../../features/ink/lib';
@@ -11,6 +12,7 @@ import { renderInkPassageImages } from './inkImages.internal';
 /** Options for `InkPlugin`'s `api.images(passages, options)`. */
 export type InkImagesOptions = Readonly<{
   maxSide: number;
+  priorMarkIds?: readonly string[];
 }>;
 
 /**
@@ -69,13 +71,15 @@ export const InkPlugin = toReactPlugin(BaseInkPlugin, {
       });
     },
     /**
-     * Draw digitized marks faded over their words and let the lasso pick them.
-     * Turning it off drops digitized marks from the pick.
+     * Control how digitized marks render: `'hide'` omits them, `'dim'` draws
+     * them at 30% opacity, and `'show'` draws them at full opacity. Both
+     * `'dim'` and `'show'` let the lasso pick them; switching to `'hide'`
+     * drops digitized marks from the pick.
      */
-    setShowDigitized: (showDigitized: boolean) => {
+    setDigitizedMode: (digitizedMode: InkDigitizedMode) => {
       viewStore.set((draft) => {
-        draft.showDigitized = showDigitized;
-        if (!showDigitized && draft.picked.length > 0) {
+        draft.digitizedMode = digitizedMode;
+        if (digitizedMode === 'hide' && draft.picked.length > 0) {
           const shown = new Set(
             editor
               .plugin(BaseInkPlugin)
@@ -86,6 +90,15 @@ export const InkPlugin = toReactPlugin(BaseInkPlugin, {
 
           if (kept.length !== draft.picked.length) draft.picked = kept;
         }
+      });
+    },
+    /**
+     * Allow finger touches to draw, erase, and lasso instead of panning the
+     * page while an ink tool is active.
+     */
+    setFingerDraws: (fingerDraws: boolean) => {
+      viewStore.set((draft) => {
+        draft.fingerDraws = fingerDraws;
       });
     },
     /**
@@ -154,7 +167,7 @@ export const InkPlugin = toReactPlugin(BaseInkPlugin, {
       }
 
       const picks = editor.read((state) => {
-        const { picked, showDigitized, tool } = viewStoreOf(state).get();
+        const { digitizedMode, picked, tool } = viewStoreOf(state).get();
 
         if (tool?.type !== 'lasso' || picked.length === 0) return [];
 
@@ -164,9 +177,9 @@ export const InkPlugin = toReactPlugin(BaseInkPlugin, {
           const mark = read.mark(id);
 
           if (!mark) return false;
-          if (removes) return shown.has(id);
+          if (removes) return shown.has(id) && read.canRemoveMark(id);
 
-          return shown.has(id) || showDigitized;
+          return shown.has(id) || digitizedMode !== 'hide';
         });
       });
 

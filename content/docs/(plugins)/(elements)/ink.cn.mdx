@@ -14,12 +14,12 @@ docs:
 
 ## 功能特性
 
-- 底部浮动 `InkDock` 工具栏，提供画笔、荧光笔、橡皮擦和套索、预设色板、自定义取色器、不抢焦点的线宽弹出面板、用于查看已处理笔迹的 **Dim** 开关、注册代理处理器后显示的一键 **Send** 按钮以及折叠开关。画笔颜色和粗细按编辑器记住，工具状态按挂载视图各自保存。
+- 底部浮动 `InkDock` 工具栏，提供画笔、荧光笔、橡皮擦和套索、Okabe-Ito 色盲友好画笔色板与自适应 `"Ink"`（`currentColor`）色块、自定义取色器、不抢焦点的线宽与 **Finger draws** 弹出面板、三态 **Dim** 开关（`hide`、`dim`、`show`）、按作者过滤并带轮次记录与 `"Sent"` 反馈的一键 **Send** 按钮、可选的宿主注册 **Approve** 按钮（`registerInkApproveHandler`），以及折叠开关。画笔颜色和粗细按编辑器记住，工具状态按挂载视图各自保存。
 - 独立荧光笔混合层（通过 `--ink-highlight-blend` 在浅色模式使用 `multiply`，深色模式使用 `screen`），让荧光笔在文字上保持清晰，同时在提示框、代码块和图片上方仍然可见。
-- 原生手写笔橡皮端支持：翻转手写笔使用橡皮端（`button === 5` 或 `buttons & 32`）时，在任意绘制工具下都能直接擦除触及的笔迹，并在一步撤销中恢复。手写笔或鼠标主按键用于绘制，手指仍可滚动页面；开启绘制时可以照常打字，落笔不会移动光标。
-- 墨迹以文档记录的形式存储（`ink-marks`、`ink-copies` 和 `ink-digitized`），刷新后不丢失，也能在协作者之间同步。每条笔迹保存其所在块的副本、行框和触及的词段。
-- 写作、换行与标记媒体时始终可见并实时跟随。同段落其他位置发生编辑时，未触及的笔迹通过确定性双向对齐继续附着在原词上，并在换行时按形状族自动重排（`flow`、`box`、`span`、`rigid`）。画在块级媒体元素（`[data-ink-box]`，未标注时回退到外层块元素）上的笔迹会随尺寸调整等比例缩放；删除带笔迹的块或清空带笔迹的段落会在同一步撤销中一并删除墨迹（`Cmd+Z` 同时恢复）。
-- 通过 `platejs/ai`（`useEditorAgent({ ink: true })`、`editor_read_ink`、`editor_set_ink_digitized`）与 `AgentChat` 统一接入文档代理：一键 **Send** 在不锁住编辑器的情况下发送可见文本段落与 Canvas 2D PNG 图片，回复以行内建议（`AuthoredPlugin`）或锚定评论（`CommentsPlugin`，在 `comment.tsx` 中展示手写 `question`）呈现，已处理笔迹以淡化状态保留在旁。
+- 触控可见的 SVG 橡皮擦圆环（`[data-ink-eraser-ring]`）与拖动时淡化预览（`[data-ink-erasing="true"]`），在松开指针时原子提交为一步撤销，并在 `pointercancel` 或窗口失焦时取消预览。手写笔橡皮端（`button === 5` 或 `buttons & 32`）可在任意绘制工具下直接擦除；Apple Pencil 等手写笔触摸阻止误滚，而手指默认滚动页面（开启 **Finger draws** 后可绘制）；带有 `[data-ink-passthrough]` 的审阅按钮在绘制模式下仍可直接点击。
+- 墨迹以文档记录的形式存储（`ink-marks`、`ink-copies`、`ink-digitized` 和 `ink-rounds`），刷新后不丢失，也能在协作者之间同步。在同步 `access: 'suggest'` 下，`ownerField: 'author'` 将每位协作者限制在自己的笔迹与轮次内，`read.canRemoveMark(id)` 同步过滤删除命令与界面按钮。
+- 写作、换行与标记媒体时始终可见并实时跟随。同段落其他位置发生编辑时，未触及的笔迹通过确定性双向对齐继续附着在原词上，并在换行时按形状族自动重排（`flow`、`box`、`span`、`rigid`）。略低于文字行的水平下划线会回退匹配上方最近的一行；画在块级媒体元素（`[data-ink-box]`，未标注时回退到外层块元素）上的笔迹会随尺寸调整等比例缩放；删除带笔迹的块或清空带笔迹的段落会在同一步撤销中一并删除墨迹（`Cmd+Z` 同时恢复）。
+- 通过 `platejs/ai`（`useEditorAgent({ ink: true })`、`editor_read_ink`、`editor_set_ink_digitized`）、零 DOM 纯 JS 渲染器 `renderInkPassageSvg` 与 `AgentChat` 统一接入文档代理：一键 **Send** 记录待处理 `ink-rounds` 条目，在不锁住编辑器的情况下发送可见文本段落与感知建议状态的 Canvas 2D PNG 图片，回复以行内建议（`AuthoredPlugin`）或锚定评论（`CommentsPlugin`，在 `comment.tsx` 中展示手写 `question` 与 `kind` 标签）呈现，已处理笔迹以淡化状态保留在旁。
 
 </PackageInfo>
 
@@ -35,8 +35,8 @@ docs:
 
 - `InkKit`（`ink.tsx`）：在 `slots.wrapContent` 中挂载带按工具 `--ink-cursor` SVG 光标和浅色/深色 `--ink-highlight-blend` 类名的 `InkContent`，在 `slots.afterEditable` 中挂载 `InkDock`。
 - `DrawToolbarButton`（`draw-toolbar-button.tsx`）：一键工具栏开关，用上次使用的工具及该编辑器记住的笔刷设置开启或关闭绘制模式，在只读视图和 Authored Preview 下禁用。
-- `InkSwitchToolbarButton`（`ink-switch-toolbar-button.tsx`）：墨迹可见性下拉菜单，包含 **Hide ink**、**Show digitized ink** 开关，以及带二次确认的 **Drop digitized ink** 操作。
-- `InkDock`（`ink-dock.tsx`）：脱离文档流的底部浮动工具栏，包含画笔、荧光笔、橡皮擦和套索、预设色板、自定义取色器、不抢焦点的线宽弹出面板、用于淡化已处理墨迹的 **Dim** 开关、注册 `registerInkSendHandler` 后显示的一键 **Send** 按钮、折叠开关、Done 退出按钮，以及套索上下文操作条（选中计数、**Send**、**Delete**、**Bring back** 和清空选中）。
+- `InkSwitchToolbarButton`（`ink-switch-toolbar-button.tsx`）：墨迹可见性下拉菜单，包含 **Hide ink**、三态已处理墨迹切换（`Hide`、`Dim`、`Show`），以及按 `read.canRemoveMark` 过滤且带二次确认的 **Drop digitized ink** 操作。
+- `InkDock`（`ink-dock.tsx`）：脱离文档流的底部浮动工具栏，包含画笔、荧光笔、橡皮擦和套索、Okabe-Ito 与自适应 `"Ink"` 色板、自定义取色器、不抢焦点的线宽与 **Finger draws** 弹出面板、三态 **Dim** 开关、按作者过滤的一键 **Send** 按钮（注册 `registerInkSendHandler` 后显示）、可选 **Approve** 按钮（注册 `registerInkApproveHandler` 后显示）、折叠开关、Done 退出按钮，以及套索上下文操作条（选中计数、**Send**、**Delete**、**Bring back** 和清空选中）。
 
 ### 添加套件
 
@@ -142,7 +142,7 @@ export function InkEditor() {
 
 ### 淡化显示、恢复与拒绝建议
 
-- **淡化保留上下文**：点击 **Send** 会自动打开 **Show digitized ink**（`showDigitized: true`），使已处理笔迹以 30% 不透明度保留在建议与评论旁。随时可通过 `InkDock` 上的 **Dim** 开关（或 `InkSwitchToolbarButton` 中的 **Show digitized ink**）切换显隐。
+- **淡化保留上下文**：点击 **Send** 会将已数字化墨迹可见性设为 `'dim'`（`digitizedMode: 'dim'`），使已处理笔迹以 30% 不透明度保留在建议与评论旁。随时可通过 `InkDock` 上的 **Dim** 循环按钮（或在 `InkSwitchToolbarButton` 中选择 `Hide`、`Dim` 或 `Show`）隐藏、淡化或全不透明度显示已处理墨迹。
 - **恢复笔迹**：用套索选中已淡化笔迹后点击 **Bring back**，可在一步撤销中将其恢复为未处理状态。审阅者拒绝代理建议时，文字恢复原状，墨迹保持淡化直到手动恢复或永久清除。
 
 ## 持久化与兼容性
@@ -222,11 +222,12 @@ export function HeadlessInkEditor() {
 | 输入 | 结果 |
 | --- | --- |
 | 使用画笔或荧光笔拖动 | 用手写笔或鼠标主按键绘制一条笔迹，松开时作为一步撤销保存，不移动光标。 |
-| 使用手写笔橡皮端拖动 | 在任意绘制工具下直接擦除橡皮路径触及的每条显示笔迹，作为一步撤销，不切换当前工具。 |
-| 手指触摸拖动 | 滚动页面而不绘制。 |
-| 使用橡皮擦拖动 | 在一步撤销中删除路径触及的每条显示笔迹，跳过淡化的已数字化笔迹。 |
-| 使用套索拖动 | 画圈选中超过一半采样点落在圈内的笔迹，并聚焦 Editable。开启 **Dim** / **Show digitized ink** 时，圈选已数字化笔迹会提供 **Bring back**。 |
-| 套索激活时按 `Backspace` 或 `Delete` | 在一步撤销中删除已选中且未数字化的显示笔迹。 |
+| 使用手写笔橡皮端拖动 | 用 SVG 橡皮圆环预览触及的显示笔迹，并在松开时原子提交为一步撤销，不切换当前工具。 |
+| 手指触摸拖动 | 默认滚动页面；开启 **Finger draws**（`setFingerDraws(true)`）后用于绘制。手写笔落笔始终绘制并优先接管当前手指触摸。 |
+| 使用橡皮擦拖动 | 显示 SVG 橡皮圆环，拖动时淡化可删除的显示笔迹，松开时在一步撤销中原子删除；在 `pointercancel` 或窗口失焦时取消，且跳过已数字化笔迹。 |
+| 使用套索拖动 | 画圈选中超过一半采样点落在圈内的笔迹，并聚焦 Editable。当 `digitizedMode` 为 `'dim'` 或 `'show'` 时，圈选已数字化笔迹会提供 **Bring back**。 |
+| 套索激活时按 `Backspace` 或 `Delete` | 在一步撤销中删除通过 `read.canRemoveMark(id)` 校验的已选中未数字化笔迹。 |
+| 绘制模式下点击 `[data-ink-passthrough]` 控件 | 直接点击穿透到底层的审阅按钮（如讨论触发按钮与建议接受/拒绝按钮），不会留下墨点。 |
 | `Escape` | 清除当前套索选中。 |
 | 切换到只读模式或 Authored Preview | 关闭当前绘制工具，阻止绘制、擦除、套索删除以及墨迹代理写入。 |
 
@@ -234,34 +235,41 @@ export function HeadlessInkEditor() {
 
 ### `InkPlugin`
 
-基于 `BaseInkPlugin` 构建的 React 插件（`platejs/ink/react`）。拥有每个挂载视图各自的 `tool`、`hidden`、`showDigitized` 和 `picked` 状态、套索选区的键盘处理、荧光笔混合层与普通笔迹层、手写笔橡皮端支持，以及 Canvas 2D 段落图片渲染（`api.images`）。
+基于 `BaseInkPlugin` 构建的 React 插件（`platejs/ink/react`）。拥有每个挂载视图各自的 `tool`、`hidden`、`digitizedMode`、`fingerDraws` 和 `picked` 状态、套索选区的键盘处理、荧光笔混合层与普通笔迹层、原子橡皮圆环预览、`[data-ink-passthrough]` 点击穿透、手写笔防误触，以及感知建议状态的 Canvas 2D 段落图片渲染（`api.images`）。
 
 ### `BaseInkPlugin`
 
-无界面插件（`platejs/ink`），使用核心元素 ID，拥有 `ink-marks`、`ink-copies` 和 `ink-digitized` 记录集、笔迹定位与实时段落读取，以及更新命令。
+无界面插件（`platejs/ink`），使用核心元素 ID，拥有 `ink-marks`、`ink-copies`、`ink-digitized` 和 `ink-rounds` 记录集、笔迹定位、段落聚类、纯 JS SVG 渲染（`renderInkPassageSvg`）与更新命令。
 
 ## API 参考
 
 | API | 包 | 用途 |
 | --- | --- | --- |
-| `BaseInkPlugin` | `platejs/ink` | 无界面墨迹插件，拥有墨迹记录、读取器与更新命令。 |
+| `BaseInkPlugin` | `platejs/ink` | 无界面墨迹插件，拥有墨迹记录、轮次、读取器与更新命令。 |
 | `tx.plugin(BaseInkPlugin).add(input)` | `BaseInkPlugin` | 在一步撤销中保存一条 `InkMarkInput` 及新块副本，返回新笔迹 id。 |
-| `tx.plugin(BaseInkPlugin).remove(ids)` | `BaseInkPlugin` | 删除指定笔迹及其 `ink-digitized` 记录，保留副本以支持撤销。 |
-| `tx.plugin(BaseInkPlugin).setDigitized(ids, value)` | `BaseInkPlugin` | 在 `ink-digitized` 中为已有笔迹标记或取消已数字化状态，跳过不存在或未变化的 id。 |
-| `tx.plugin(BaseInkPlugin).dropDigitized(ids?)` | `BaseInkPlugin` | 永久删除已数字化笔迹、其数字化记录以及不再被其他笔迹引用的保存副本，跳过撤销历史。省略 `ids` 则清除全部已数字化笔迹。返回被清除的笔迹 id。 |
+| `tx.plugin(BaseInkPlugin).remove(ids)` | `BaseInkPlugin` | 删除通过 `read.canRemoveMark(id)` 校验的指定笔迹及其 `ink-digitized` 记录，保留副本以支持撤销。 |
+| `tx.plugin(BaseInkPlugin).setDigitized(ids, value)` | `BaseInkPlugin` | 使用 `boolean` 或 `InkDigitizedMeta`（`{ at?, by?, changeIds?, roundId?, threadIds? }`）在 `ink-digitized` 中标记或取消已数字化状态。 |
+| `tx.plugin(BaseInkPlugin).dropDigitized(ids?)` | `BaseInkPlugin` | 永久删除当前用户可移除的已数字化笔迹、其数字化记录以及不再被其他笔迹引用的保存副本，跳过撤销历史。省略 `ids` 则清除全部可移除的已数字化笔迹。返回被清除的笔迹 id。 |
+| `tx.plugin(BaseInkPlugin).submitRound(markIds, options?)` | `BaseInkPlugin` | 在 `ink-rounds`（`history: 'retain'`、`ownerField: 'author'`）中记录一条归属当前作者的 `InkRoundRecord`（`status: 'pending' \| 'approved'`）。 |
 | `editor.plugin(BaseInkPlugin).read.marks()` | `BaseInkPlugin` | 返回所有保存的笔迹，按时间从旧到新排序并冻结。 |
 | `editor.plugin(BaseInkPlugin).read.shownMarks()` | `BaseInkPlugin` | 返回所有没有已数字化记录的笔迹，按时间从旧到新排序并冻结。 |
 | `editor.plugin(BaseInkPlugin).read.liveMarks()` | `BaseInkPlugin` | 返回所有当前附着在实时文档文字上的显示笔迹，按时间从旧到新排序并冻结。 |
 | `editor.plugin(BaseInkPlugin).read.mark(id)`、`read.copy(id)` | `BaseInkPlugin` | 按 id 读取单条保存的笔迹或块副本，不存在时返回 `undefined`。 |
+| `editor.plugin(BaseInkPlugin).read.digitized(id)` | `BaseInkPlugin` | 读取已数字化笔迹的 `InkDigitizedMeta`，未数字化时返回 `undefined`。 |
+| `editor.plugin(BaseInkPlugin).read.canRemoveMark(id)` | `BaseInkPlugin` | 返回当前编辑器是否允许删除 `id`（同步 `access: 'suggest'` 下强制要求 `mark.author === editor.userId`）。 |
+| `editor.plugin(BaseInkPlugin).read.round(id)`、`read.rounds()` | `BaseInkPlugin` | 读取 `ink-rounds` 中保存的审阅轮次；当待处理轮次内全部笔迹均已数字化时派生 `status: 'answered'`。 |
 | `editor.plugin(BaseInkPlugin).read.place(copyId)` | `BaseInkPlugin` | 返回副本所在实时块的状态：`'live'` 或 `'changed'`；块不存在时返回 `undefined`。 |
-| `editor.plugin(BaseInkPlugin).read.passages(ids)` | `BaseInkPlugin` | 按文档顺序为每段连续的带笔迹行（含上下各一行上下文）返回一个实时 `InkPassage`（包含必填的 `block` id），并略过非实时块。 |
-| `InkMark`、`InkMarkInput`、`InkCopy`、`InkCopyPlace`、`InkPassage`、`InkPassageMark`、`InkPassageWord`、`InkTool`、`InkBrush`、`InkSample`、`InkLine`、`InkRun`、`InkMargin`、`InkDirection`、`InkViewState` | `platejs/ink` | 无界面入口导出的核心数据与视图状态类型。 |
-| `InkPlugin` | `platejs/ink/react` | React 墨迹插件，提供视图级工具、可见性、选中与段落绘图 API。 |
+| `editor.plugin(BaseInkPlugin).read.passages(ids)` | `BaseInkPlugin` | 按文档顺序为每段连续的带笔迹行（含上下各一行上下文）返回一个实时 `InkPassage`（包含 `block` id、丰富的 `marks` 与空间 `clusters`），并略过非实时块。 |
+| `renderInkPassageSvg(editor, passage, options?)` | `platejs/ink` | 零 DOM 纯 JS SVG 渲染器，返回 `{ boxes, inkAlone, inkOnText, voids }`，支持无界面第二轮重排、颜色清洗与建议样式。 |
+| `InkMark`、`InkMarkInput`、`InkCopy`、`InkCopyPlace`、`InkDigitizedMode`、`InkDigitizedMeta`、`InkRoundRecord`、`InkRoundStatus`、`InkSubmitRoundOptions`、`InkPassage`、`InkPassageCluster`、`InkPassageMark`、`InkPassageWord`、`InkPassageSvg`、`InkPassageSvgOptions`、`InkPassageSvgSuggestion`、`InkTool`、`InkBrush`、`InkSample`、`InkLine`、`InkRun`、`InkMargin`、`InkDirection`、`InkViewState` | `platejs/ink` | 无界面入口导出的核心数据、轮次、SVG 与视图状态类型。 |
+| `InkPlugin` | `platejs/ink/react` | React 墨迹插件，提供视图级工具、可见性、触控、选中与段落绘图 API。 |
 | `editor.plugin(InkPlugin).api.setTool(tool)` | `InkPlugin` | 设置视图当前的 `InkTool`（`draw`、`erase`、`lasso`），传 `null` 关闭绘制。在只读视图、Authored Preview 或画笔尺寸非法时返回 `false`。 |
 | `editor.plugin(InkPlugin).api.setHidden(hidden)` | `InkPlugin` | 隐藏或显示当前视图的墨迹；隐藏时会清空选中。 |
-| `editor.plugin(InkPlugin).api.setShowDigitized(show)` | `InkPlugin` | 以 30% 不透明度淡化显示已数字化笔迹，并允许套索选中。关闭时会从选中中移出已数字化笔迹。 |
+| `editor.plugin(InkPlugin).api.setDigitizedMode(mode)` | `InkPlugin` | 将已数字化笔迹的显示设为 `'hide'`、`'dim'`（30% 不透明度）或 `'show'`（全不透明度）。`'dim'` 和 `'show'` 均允许套索选中，切换为 `'hide'` 会移出已选中的已数字化笔迹。 |
+| `editor.plugin(InkPlugin).api.setFingerDraws(fingerDraws)` | `InkPlugin` | 开启或关闭手指触摸直接绘制、擦除和套索，而非原生页面滚动。 |
 | `editor.plugin(InkPlugin).api.setPicked(ids)` | `InkPlugin` | 设置当前视图选中的笔迹 id，绘制选中光晕。 |
-| `editor.plugin(InkPlugin).api.images(passages, { maxSide })` | `InkPlugin` | 使用 Canvas 2D 为每个实时段落渲染 `inkAlone` 与 `inkOnText` PNG 数据 URL、像素笔迹框和行内 void 可见文字；段落非实时或超过 `maxSide` 时返回 `null`。 |
-| `InkContent` | `platejs/ink/react` | `wrapContent` 插槽组件，在 Editable 之后渲染并列的荧光笔混合层（`--ink-highlight-blend`）与笔迹 SVG 层（`data-ink-tool`、`var(--ink-cursor, crosshair)`、可选 `className` 与 `style`）。 |
+| `editor.plugin(InkPlugin).api.images(passages, { maxSide, priorMarkIds? })` | `InkPlugin` | 使用 Canvas 2D 为每个实时段落渲染 `inkAlone` 与 `inkOnText` PNG 数据 URL（支持第二轮建议删改样式、纸面对比度笔色映射和 40% 历史轮次笔迹）、像素笔迹框和行内 void 可见文字；段落非实时或超过 `maxSide` 时返回 `null`。 |
+| `InkContent` | `platejs/ink/react` | `wrapContent` 插槽组件，在 Editable 之后渲染并列的荧光笔混合层（`--ink-highlight-blend`）与笔迹 SVG 层（`data-ink-tool`、`data-ink-eraser-ring`、`var(--ink-cursor, crosshair)`、可选 `className` 与 `style`）。 |
 | `InkImagesOptions`、`InkPassageImages` | `platejs/ink/react` | `api.images` 输入输出类型。 |
+| `registerInkSendHandler(editor, handler)`、`registerInkApproveHandler(editor, handler)` | `ink-dock.tsx` | 响应式宿主钩子，用于开启工具栏的 **Send** 与可选 **Approve** 操作，而无需将 `InkDock` 耦合到具体聊天或工作流组件。 |
 | `createEditorAgent` / `useEditorAgent({ ink: true })` | `platejs/ai`、`platejs/ai/react` | 启用 `<prefix>_read_ink` 与 `<prefix>_set_ink_digitized` 工具，内置可见性、锁定、预览和修订校验，并在 React 中自动桥接 `InkPlugin.api.images`。 |

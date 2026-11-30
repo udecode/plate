@@ -2,17 +2,25 @@ import { simulatedPressure } from '../../../internal/penStroke.internal';
 
 /**
  * The layer's `touch-action`: a finger still pans the page natively while the
- * Draw tool is on.
+ * Draw tool is on unless `fingerDraws` is enabled.
  */
 export const INK_TOUCH_ACTION = 'pan-x pan-y';
+export const INK_FINGER_TOUCH_ACTION = 'none';
 
 export const isStylusEraser = (event: PointerEvent) =>
   event.pointerType === 'pen' &&
   (event.button === 5 || (event.buttons & 32) !== 0);
 
-export const inkDraws = (event: PointerEvent, drawing: boolean) =>
+export const isStylusTouch = (touch: Touch) =>
+  (touch as Touch & { touchType?: string }).touchType === 'stylus';
+
+export const inkDraws = (
+  event: PointerEvent,
+  drawing: boolean,
+  fingerDraws = false
+) =>
   !drawing &&
-  event.pointerType !== 'touch' &&
+  (fingerDraws || event.pointerType !== 'touch') &&
   event.button === 0 &&
   !isStylusEraser(event);
 

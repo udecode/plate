@@ -511,7 +511,8 @@ export const createInkPlacer = ({
   };
 
   const openPass = (span: Span, fresh: boolean) => {
-    const showDigitized = view.plugin(InkPlugin).viewStore.get('showDigitized');
+    const showDigitized =
+      view.plugin(InkPlugin).viewStore.get('digitizedMode') !== 'hide';
     const shownMarks = read.shownMarks();
     const marks = showDigitized ? read.marks() : shownMarks;
 

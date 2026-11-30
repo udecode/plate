@@ -14,12 +14,12 @@ Open [the full-page Ink demo](/blocks/ink-demo) to test drawing over text and me
 
 ## Features
 
-- Floating bottom `InkDock` with Pen, Highlighter, Eraser, and Lasso tools, preset swatches, a custom color picker, a non-blocking width flyout, an inline **Dim** toggle for addressed ink, a 1-tap **Send** button when an agent handler is registered, and a collapse toggle. Brush colors and widths persist per editor across toggles while tool state stays per mounted view.
+- Floating bottom `InkDock` with Pen, Highlighter, Eraser, and Lasso tools, an Okabe-Ito colorblind-safe pen palette plus an adaptive `"Ink"` (`currentColor`) swatch, a custom color picker, a non-blocking width and **Finger draws** flyout, a 3-state **Dim** toggle (`hide`, `dim`, `show`) for addressed ink, a 1-tap author-scoped **Send** button with round tracking and `"Sent"` feedback, an optional host-registered **Approve** button (`registerInkApproveHandler`), and a collapse toggle. Brush colors and widths persist per editor across toggles while tool state stays per mounted view.
 - Crisp blended highlighters rendered in a dedicated highlight layer (`--ink-highlight-blend`: `multiply` in light mode, `screen` in dark mode) so text stays legible and highlights remain visible over callouts, code blocks, and images.
-- Native stylus eraser-end support: flipping a stylus to its eraser end (`button === 5` or `buttons & 32`) erases touched strokes immediately over any active draw tool and restores in one undo step. A pen or primary mouse button draws while a finger still scrolls, typing keeps working while Draw is on, and a stroke never moves the caret.
-- Document-backed ink storage (`ink-marks`, `ink-copies`, and `ink-digitized` records) that survives reload and syncs across peers. Each mark stores its block copies, line boxes, and touched word runs.
-- Always-visible live attachment while writing, wrapping, and marking media. Untouched marks track their words across edits elsewhere in the same paragraph via deterministic dual-alignment matching and reflow across wrapped lines by shape family (`flow`, `box`, `span`, and `rigid`). Marks drawn on block-level media elements (`[data-ink-box]`, falling back to the outer block element) scale proportionally on resize, and deleting a marked block or emptying a marked paragraph removes its ink in the same undo step (`Cmd+Z` restores both together).
-- Unified document-agent ink workflow through `platejs/ai` (`useEditorAgent({ ink: true })`, `editor_read_ink`, and `editor_set_ink_digitized`) and `AgentChat`: 1-tap **Send** dispatches visible text passages and Canvas 2D PNGs without locking the editor, proposals land as inline suggestions (`AuthoredPlugin`) or anchored comments (`CommentsPlugin` rendering handwritten `question` metadata), and addressed marks dim beside the replies.
+- Touch-visible eraser ring (`[data-ink-eraser-ring]`) with dimmed mid-drag preview (`[data-ink-erasing="true"]`) that commits atomically on `pointerup` as one undo step and cancels cleanly on `pointercancel` or window blur. Native stylus eraser-end support (`button === 5` or `buttons & 32`) works over any active draw tool, Apple Pencil / stylus touch events reject accidental palm scrolls while a finger still scrolls unless **Finger draws** is enabled, and `[data-ink-passthrough]` review controls stay clickable while Draw is active.
+- Document-backed ink storage (`ink-marks`, `ink-copies`, `ink-digitized`, and `ink-rounds` records) that survives reload and syncs across peers. Under `access: 'suggest'`, `ownerField: 'author'` keeps each peer scoped to its own marks and rounds while `read.canRemoveMark(id)` filters removal commands and UI.
+- Always-visible live attachment while writing, wrapping, and marking media. Untouched marks track their words across edits elsewhere in the same paragraph via deterministic dual-alignment matching and reflow across wrapped lines by shape family (`flow`, `box`, `span`, and `rigid`). Flat underlines drawn slightly below a line fall back to the single nearest line above, marks on block-level media (`[data-ink-box]`, falling back to the outer block element) scale proportionally on resize, and deleting a marked block or emptying a marked paragraph removes its ink in the same undo step (`Cmd+Z` restores both together).
+- Unified document-agent ink workflow through `platejs/ai` (`useEditorAgent({ ink: true })`, `editor_read_ink`, and `editor_set_ink_digitized`), pure-JS zero-DOM `renderInkPassageSvg`, and `AgentChat`: 1-tap **Send** records a pending `ink-rounds` entry and dispatches visible text passages and Round 2 suggestion-aware Canvas 2D PNGs without locking the editor, proposals land as inline suggestions (`AuthoredPlugin`) or anchored comments (`CommentsPlugin` rendering handwritten `question` and `kind` badges), and addressed marks dim beside the replies.
 
 </PackageInfo>
 
@@ -35,8 +35,8 @@ Open [the full-page Ink demo](/blocks/ink-demo) to test drawing over text and me
 
 - `InkKit` (`ink.tsx`): wires `InkContent` with per-tool `--ink-cursor` SVG cursors and light/dark `--ink-highlight-blend` classes in `slots.wrapContent`, and mounts `InkDock` in `slots.afterEditable`.
 - `DrawToolbarButton` (`draw-toolbar-button.tsx`): one-click toolbar toggle that turns Draw on with the last tool and remembered brush preferences for that editor, disabled in read-only views and Authored Preview.
-- `InkSwitchToolbarButton` (`ink-switch-toolbar-button.tsx`): ink visibility menu with toggles for **Hide ink** and **Show digitized ink**, plus a confirmation-gated **Drop digitized ink** action.
-- `InkDock` (`ink-dock.tsx`): out-of-flow floating bottom dock with Pen, Highlighter, Eraser, and Lasso, preset color swatches, a custom color picker, a non-blocking width flyout, an inline **Dim** toggle for addressed ink, a 1-tap **Send** trigger (shown when a host registers `registerInkSendHandler`), a collapse toggle, a Done exit button, and contextual lasso actions (count, **Send**, **Delete**, **Bring back**, and clear selection).
+- `InkSwitchToolbarButton` (`ink-switch-toolbar-button.tsx`): ink visibility menu with **Hide ink**, a 3-state **Addressed ink** selector (`Hide`, `Dim`, `Show`), and a confirmation-gated **Drop digitized ink** action filtered by `read.canRemoveMark`.
+- `InkDock` (`ink-dock.tsx`): out-of-flow floating bottom dock with Pen, Highlighter, Eraser, and Lasso, Okabe-Ito + adaptive `"Ink"` swatches, a custom color picker, a non-blocking width and **Finger draws** flyout, a 3-state **Dim** toggle for addressed ink, a 1-tap author-scoped **Send** trigger (shown when a host registers `registerInkSendHandler`), an optional **Approve** trigger (shown when a host registers `registerInkApproveHandler`), a collapse toggle, a Done exit button, and contextual lasso actions (count, **Send**, **Delete**, **Bring back**, and clear selection).
 
 ### Add kit
 
@@ -142,7 +142,7 @@ When you click **Send** on `InkDock` (or select marks with Lasso and click **Sen
 
 ### Dimmed ink, Bring back, and rejected suggestions
 
-- **Dimmed context:** Clicking **Send** enables **Show digitized ink** (`showDigitized: true`) so addressed marks stay visible at 30% opacity beside inline suggestions and comments. Use the inline **Dim** toggle on `InkDock` (or **Show digitized ink** in `InkSwitchToolbarButton`) to hide or show them at any time.
+- **Dimmed context:** Clicking **Send** switches digitized visibility to `'dim'` (`digitizedMode: 'dim'`) so addressed marks stay visible at 30% opacity beside inline suggestions and comments. Cycle **Dim** on `InkDock` (or pick `Hide`, `Dim`, or `Show` in `InkSwitchToolbarButton`) to hide, dim, or display addressed ink at full opacity at any time.
 - **Restoring marks:** Lassoing dimmed marks offers **Bring back** to mark them unaddressed again in one undo step. Rejecting an agent suggestion reverts the text while keeping the mark dimmed until you bring it back or drop it.
 
 ## Persistence and compatibility
@@ -222,11 +222,12 @@ Mount `InkDock` in `slots.afterEditable` if you want the floating dock and lasso
 | Input | Result |
 | --- | --- |
 | Drag with Pen or Highlighter | Draws one stroke with a pen or primary mouse button and saves it on pointer up as one undo step, without moving the caret. |
-| Drag with stylus eraser end | Erases every shown mark the stylus eraser path touches while any draw tool is active, in one undo step, without switching the selected tool. |
-| Touch drag with a finger | Scrolls the page instead of drawing. |
-| Drag with Eraser | Removes every shown mark whose painted stroke the eraser path touches, in one undo step. Passes over dimmed digitized marks. |
-| Drag with Lasso | Draws a loop that picks marks with more than half their samples inside it and focuses the Editable. While **Dim** / **Show digitized ink** is on, lassoing digitized marks offers **Bring back**. |
-| `Backspace` or `Delete` with Lasso active | Removes picked shown marks that are not digitized, in one undo step. |
+| Drag with stylus eraser end | Previews touched shown marks with an SVG eraser ring and removes them atomically on pointer up as one undo step, without switching the selected tool. |
+| Touch drag with a finger | Scrolls the page natively unless **Finger draws** (`setFingerDraws(true)`) is enabled; an Apple Pencil touch always draws and preempts an active touch contact. |
+| Drag with Eraser | Shows the SVG eraser ring, fades touched removable shown marks while dragging, and removes them atomically on pointer up in one undo step. Cancels cleanly on `pointercancel` or window blur and skips digitized marks. |
+| Drag with Lasso | Draws a loop that picks marks with more than half their samples inside it and focuses the Editable. While `digitizedMode` is `'dim'` or `'show'`, lassoing digitized marks offers **Bring back**. |
+| `Backspace` or `Delete` with Lasso active | Removes picked shown marks that pass `read.canRemoveMark(id)`, in one undo step. |
+| Click `[data-ink-passthrough]` control while Draw is active | Clicks through to review triggers and buttons (such as discussion triggers and suggestion accept/reject buttons) without saving a dot. |
 | `Escape` | Clears the current lasso pick. |
 | Switching to read-only or Authored Preview | Turns the active Draw tool off and blocks drawing, erasing, lasso deletion, and ink agent writes. |
 
@@ -234,34 +235,41 @@ Mount `InkDock` in `slots.afterEditable` if you want the floating dock and lasso
 
 ### `InkPlugin`
 
-React plugin built on `BaseInkPlugin` (`platejs/ink/react`). Owns each mounted view's `tool`, `hidden`, `showDigitized`, and `picked` state, keyboard handling for lasso picks, blended highlight and stroke SVG layers, stylus eraser-end support, and Canvas 2D passage image rendering (`api.images`).
+React plugin built on `BaseInkPlugin` (`platejs/ink/react`). Owns each mounted view's `tool`, `hidden`, `digitizedMode`, `fingerDraws`, and `picked` state, keyboard handling for lasso picks, blended highlight and stroke SVG layers, atomic eraser ring preview, `[data-ink-passthrough]` click-through, stylus palm rejection, and Round 2 suggestion-aware Canvas 2D passage image rendering (`api.images`).
 
 ### `BaseInkPlugin`
 
-Headless plugin (`platejs/ink`) that uses core element IDs and owns the `ink-marks`, `ink-copies`, and `ink-digitized` record sets, mark placement and live passage reads, and update commands.
+Headless plugin (`platejs/ink`) that uses core element IDs and owns the `ink-marks`, `ink-copies`, `ink-digitized`, and `ink-rounds` record sets, mark placement, passage clusters, pure-JS SVG rendering (`renderInkPassageSvg`), and update commands.
 
 ## API Reference
 
 | API | Package | Use |
 | --- | --- | --- |
-| `BaseInkPlugin` | `platejs/ink` | Headless ink plugin owning ink records, reads, and update commands. |
+| `BaseInkPlugin` | `platejs/ink` | Headless ink plugin owning ink records, rounds, reads, and update commands. |
 | `tx.plugin(BaseInkPlugin).add(input)` | `BaseInkPlugin` | Saves one `InkMarkInput` and any new block copies as one undo step, returning the new mark id. |
-| `tx.plugin(BaseInkPlugin).remove(ids)` | `BaseInkPlugin` | Drops the named marks and their `ink-digitized` records while leaving copies intact for undo. |
-| `tx.plugin(BaseInkPlugin).setDigitized(ids, value)` | `BaseInkPlugin` | Marks or unmarks existing marks as digitized in `ink-digitized`, skipping missing or unchanged ids. |
-| `tx.plugin(BaseInkPlugin).dropDigitized(ids?)` | `BaseInkPlugin` | Permanently drops digitized marks, their digitized records, and every copy no remaining mark references, skipping undo history. Omit `ids` to drop all digitized marks. Returns the dropped mark ids. |
+| `tx.plugin(BaseInkPlugin).remove(ids)` | `BaseInkPlugin` | Drops the named marks that pass `read.canRemoveMark(id)` and their `ink-digitized` records while leaving copies intact for undo. |
+| `tx.plugin(BaseInkPlugin).setDigitized(ids, value)` | `BaseInkPlugin` | Marks or unmarks existing marks in `ink-digitized` using `boolean` or `InkDigitizedMeta` (`{ at?, by?, changeIds?, roundId?, threadIds? }`). |
+| `tx.plugin(BaseInkPlugin).dropDigitized(ids?)` | `BaseInkPlugin` | Permanently drops removable digitized marks, their digitized records, and every copy no remaining mark references, skipping undo history. Omit `ids` to drop all removable digitized marks. Returns the dropped mark ids. |
+| `tx.plugin(BaseInkPlugin).submitRound(markIds, options?)` | `BaseInkPlugin` | Records an author-owned `InkRoundRecord` (`status: 'pending' \| 'approved'`) in `ink-rounds` (`history: 'retain'`, `ownerField: 'author'`). |
 | `editor.plugin(BaseInkPlugin).read.marks()` | `BaseInkPlugin` | Returns every saved mark, oldest first, frozen. |
 | `editor.plugin(BaseInkPlugin).read.shownMarks()` | `BaseInkPlugin` | Returns every saved mark with no digitized record, oldest first, frozen. |
 | `editor.plugin(BaseInkPlugin).read.liveMarks()` | `BaseInkPlugin` | Returns every shown mark currently attached to live document text, oldest first, frozen. |
 | `editor.plugin(BaseInkPlugin).read.mark(id)`, `read.copy(id)` | `BaseInkPlugin` | Reads one saved mark or saved block copy by id, or `undefined`. |
+| `editor.plugin(BaseInkPlugin).read.digitized(id)` | `BaseInkPlugin` | Returns `InkDigitizedMeta` for a digitized mark, or `undefined` when not digitized. |
+| `editor.plugin(BaseInkPlugin).read.canRemoveMark(id)` | `BaseInkPlugin` | Returns whether the active editor may remove `id` (enforcing `mark.author === editor.userId` under synced `access: 'suggest'`). |
+| `editor.plugin(BaseInkPlugin).read.round(id)`, `read.rounds()` | `BaseInkPlugin` | Reads saved review rounds from `ink-rounds`, deriving `status: 'answered'` once every mark in a pending round is digitized. |
 | `editor.plugin(BaseInkPlugin).read.place(copyId)` | `BaseInkPlugin` | Returns whether a copy's live block is `'live'` or `'changed'`, or `undefined` when the block is absent. |
-| `editor.plugin(BaseInkPlugin).read.passages(ids)` | `BaseInkPlugin` | Returns one live `InkPassage` (with required `block` id) per contiguous run of marked lines plus one context line on each side, in document order, omitting non-live blocks. |
-| `InkMark`, `InkMarkInput`, `InkCopy`, `InkCopyPlace`, `InkPassage`, `InkPassageMark`, `InkPassageWord`, `InkTool`, `InkBrush`, `InkSample`, `InkLine`, `InkRun`, `InkMargin`, `InkDirection`, `InkViewState` | `platejs/ink` | Core data and view-state types exported from the headless entrypoint. |
-| `InkPlugin` | `platejs/ink/react` | React ink plugin with view-local tool, visibility, pick, and passage-image APIs. |
+| `editor.plugin(BaseInkPlugin).read.passages(ids)` | `BaseInkPlugin` | Returns one live `InkPassage` (with `block` id, enriched `marks`, and spatial `clusters`) per contiguous run of marked lines plus one context line on each side, in document order, omitting non-live blocks. |
+| `renderInkPassageSvg(editor, passage, options?)` | `platejs/ink` | Pure-JS zero-DOM SVG renderer returning `{ boxes, inkAlone, inkOnText, voids }` with headless Round 2 reflow, color sanitization, and suggestion styling. |
+| `InkMark`, `InkMarkInput`, `InkCopy`, `InkCopyPlace`, `InkDigitizedMode`, `InkDigitizedMeta`, `InkRoundRecord`, `InkRoundStatus`, `InkSubmitRoundOptions`, `InkPassage`, `InkPassageCluster`, `InkPassageMark`, `InkPassageWord`, `InkPassageSvg`, `InkPassageSvgOptions`, `InkPassageSvgSuggestion`, `InkTool`, `InkBrush`, `InkSample`, `InkLine`, `InkRun`, `InkMargin`, `InkDirection`, `InkViewState` | `platejs/ink` | Core data, round, SVG, and view-state types exported from the headless entrypoint. |
+| `InkPlugin` | `platejs/ink/react` | React ink plugin with view-local tool, visibility, touch, pick, and passage-image APIs. |
 | `editor.plugin(InkPlugin).api.setTool(tool)` | `InkPlugin` | Sets the view's active `InkTool` (`draw`, `erase`, `lasso`) or `null` to turn Draw off. Returns `false` in read-only views, in Authored Preview, or on invalid brush dimensions. |
 | `editor.plugin(InkPlugin).api.setHidden(hidden)` | `InkPlugin` | Hides or shows ink for this view. Hiding clears the pick. |
-| `editor.plugin(InkPlugin).api.setShowDigitized(show)` | `InkPlugin` | Draws digitized marks faded at 30% opacity over their words and lets the lasso pick them. Turning it off drops digitized marks from the pick. |
+| `editor.plugin(InkPlugin).api.setDigitizedMode(mode)` | `InkPlugin` | Sets digitized ink display to `'hide'`, `'dim'` (30% opacity), or `'show'` (full opacity). Both `'dim'` and `'show'` let the lasso pick digitized marks; `'hide'` drops digitized marks from the pick. |
+| `editor.plugin(InkPlugin).api.setFingerDraws(fingerDraws)` | `InkPlugin` | Enables or disables drawing, erasing, and lassoing with finger touch instead of native page scroll. |
 | `editor.plugin(InkPlugin).api.setPicked(ids)` | `InkPlugin` | Sets the view's picked mark ids, painted with a pick halo. |
-| `editor.plugin(InkPlugin).api.images(passages, { maxSide })` | `InkPlugin` | Renders `inkAlone` and `inkOnText` PNG data URLs, pixel mark boxes, and inline-void visible text for each live passage in Canvas 2D, or `null` if a passage is not live or exceeds `maxSide`. |
-| `InkContent` | `platejs/ink/react` | `wrapContent` slot component that renders sibling highlight (`--ink-highlight-blend`) and stroke SVG overlays (`data-ink-tool`, `var(--ink-cursor, crosshair)`, optional `className` and `style`) directly after the Editable. |
+| `editor.plugin(InkPlugin).api.images(passages, { maxSide, priorMarkIds? })` | `InkPlugin` | Renders `inkAlone` and `inkOnText` PNG data URLs (with Round 2 authored delete/insert styling, paper-contrast pen mapping, and 40% prior-round ink), pixel mark boxes, and inline-void visible text for each live passage in Canvas 2D, or `null` if a passage is not live or exceeds `maxSide`. |
+| `InkContent` | `platejs/ink/react` | `wrapContent` slot component that renders sibling highlight (`--ink-highlight-blend`) and stroke SVG overlays (`data-ink-tool`, `data-ink-eraser-ring`, `var(--ink-cursor, crosshair)`, optional `className` and `style`) directly after the Editable. |
 | `InkImagesOptions`, `InkPassageImages` | `platejs/ink/react` | Types for `api.images` inputs and outputs. |
+| `registerInkSendHandler(editor, handler)`, `registerInkApproveHandler(editor, handler)` | `ink-dock.tsx` | Reactive host hooks that enable the dock's **Send** and optional **Approve** actions without coupling `InkDock` to a specific chat or workflow component. |
 | `createEditorAgent` / `useEditorAgent({ ink: true })` | `platejs/ai`, `platejs/ai/react` | Opts into `<prefix>_read_ink` and `<prefix>_set_ink_digitized` tools with visibility, lock, preview, and revision checks, bridging mounted `InkPlugin.api.images` automatically in React. |

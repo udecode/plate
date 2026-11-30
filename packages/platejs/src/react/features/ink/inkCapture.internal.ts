@@ -24,7 +24,13 @@ import {
   inkWords,
 } from '../../../features/ink/lib/inkMatch.internal';
 import { type Editor, HistoryPlugin } from '../../core';
-import { inkDraws, inkPressure, inkSamplesOf } from './inkInput.internal';
+import {
+  inkDraws,
+  inkPressure,
+  inkSamplesOf,
+  isStylusEraser,
+  isStylusTouch,
+} from './inkInput.internal';
 import {
   type InkLayerOrigin,
   type InkMeasuredBlock,
@@ -71,6 +77,70 @@ const heldBy = (epoch: Epoch) =>
 const lineStart = (live: InkMeasuredBlock, index: number) =>
   index === 0 ? 0 : live.lines[index - 1].end;
 
+const UNDERLINE_MAX_HEIGHT = 16;
+const UNDERLINE_MAX_UPWARD_REACH = 22;
+
+const underlineFallbackRuns = (
+  live: InkMeasuredBlock,
+  points: readonly Point[],
+  radius: number
+): InkRun[] => {
+  if (points.length === 0 || live.lines.length === 0) return [];
+
+  let minX = Number.POSITIVE_INFINITY;
+  let maxX = Number.NEGATIVE_INFINITY;
+  let minY = Number.POSITIVE_INFINITY;
+  let maxY = Number.NEGATIVE_INFINITY;
+
+  for (const [x, y] of points) {
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (y < minY) minY = y;
+    if (y > maxY) maxY = y;
+  }
+
+  const boundsWidth = maxX - minX;
+  const boundsHeight = maxY - minY;
+
+  if (boundsHeight >= UNDERLINE_MAX_HEIGHT || boundsWidth <= boundsHeight * 2) {
+    return [];
+  }
+
+  let bestIndex = -1;
+  let bestBottom = Number.NEGATIVE_INFINITY;
+
+  for (const [index, line] of live.lines.entries()) {
+    const lineTop = live.box.top + line.top;
+    const lineBottom = lineTop + line.height;
+    const gap = Math.max(0, minY - lineBottom);
+    const maxReach = Math.min(UNDERLINE_MAX_UPWARD_REACH, line.height);
+
+    if (lineTop < minY && gap <= maxReach && lineBottom > bestBottom) {
+      bestBottom = lineBottom;
+      bestIndex = index;
+    }
+  }
+
+  if (bestIndex === -1) return [];
+
+  const targetLine = live.lines[bestIndex];
+  const targetStart = lineStart(live, bestIndex);
+  const targetMidY = live.box.top + targetLine.top + targetLine.height / 2;
+  const shifted: Point[] = points.map(([x]) => [x, targetMidY]);
+
+  return (inkTouchedWords(live, shifted, radius) ?? []).flatMap(
+    ([start, end]) => {
+      const from = Math.max(start, targetStart);
+      const to = Math.min(end, targetLine.end);
+      const box = from < to ? live.measure(from, to) : undefined;
+
+      return box
+        ? [{ end: to, left: box.left, start: from, width: box.width }]
+        : [];
+    }
+  );
+};
+
 const runsOf = (
   live: InkMeasuredBlock,
   points: readonly Point[],
@@ -90,6 +160,10 @@ const runsOf = (
   );
 
   if (runs.length > 0) return runs;
+
+  const underlineRuns = underlineFallbackRuns(live, points, radius);
+
+  if (underlineRuns.length > 0) return underlineRuns;
 
   const index = live.lines.findIndex((line) =>
     footprintEnters(points, radius, {
@@ -159,8 +233,34 @@ const marginOf = (
   return undefined;
 };
 
+const hasStylusTouch = (event: TouchEvent) =>
+  Array.from(event.changedTouches).some(isStylusTouch) ||
+  Array.from(event.touches).some(isStylusTouch);
+
+const isDisabledControl = (element: HTMLElement) =>
+  ('disabled' in element && Boolean((element as HTMLButtonElement).disabled)) ||
+  element.getAttribute('aria-disabled') === 'true';
+
+const passthroughControlAt = (
+  event: PointerEvent,
+  layer: HTMLElement
+): HTMLElement | null => {
+  const stack =
+    layer.ownerDocument.elementsFromPoint?.(event.clientX, event.clientY) ?? [];
+  const topBehind = stack.find((el) => !layer.contains(el));
+  const control =
+    topBehind?.closest<HTMLElement>('[data-ink-passthrough]') ?? null;
+
+  if (!control || layer.contains(control) || isDisabledControl(control)) {
+    return null;
+  }
+
+  return control;
+};
+
 export const attachInkCapture = ({
   editor,
+  fingerDraws = () => false,
   highlightPreview,
   layer,
   preview,
@@ -168,6 +268,7 @@ export const attachInkCapture = ({
   view,
 }: Readonly<{
   editor: Editor;
+  fingerDraws?: () => boolean;
   highlightPreview?: SVGPathElement;
   layer: HTMLElement;
   preview: SVGPathElement;
@@ -177,6 +278,7 @@ export const attachInkCapture = ({
   let contact: Readonly<{
     brush: InkBrush;
     pointerId: number;
+    pointerType: string;
     tool: InkTool;
   }> | null = null;
   let epoch: Epoch | null = null;
@@ -555,12 +657,38 @@ export const attachInkCapture = ({
     draw();
   };
 
+  const onTouch = (event: TouchEvent) => {
+    if (!tool()) return;
+    if (fingerDraws() || hasStylusTouch(event)) event.preventDefault();
+  };
+
   const onPointerDown = (event: PointerEvent) => {
     const current = tool();
 
-    if (current?.type !== 'draw' || !inkDraws(event, contact !== null)) {
-      return;
+    if (current?.type !== 'draw') return;
+
+    if (
+      contact !== null &&
+      contact.pointerType === 'touch' &&
+      event.pointerType === 'pen' &&
+      event.button === 0 &&
+      !isStylusEraser(event)
+    ) {
+      cancel();
     }
+
+    if (contact === null && event.button === 0 && !isStylusEraser(event)) {
+      const passthrough = passthroughControlAt(event, layer);
+
+      if (passthrough) {
+        event.preventDefault();
+        passthrough.click();
+
+        return;
+      }
+    }
+
+    if (!inkDraws(event, contact !== null, fingerDraws())) return;
 
     const origin = originOf();
 
@@ -576,6 +704,7 @@ export const attachInkCapture = ({
     contact = {
       brush: current.brush,
       pointerId: event.pointerId,
+      pointerType: event.pointerType,
       tool: current,
     };
     savedAt = undefined;
@@ -676,6 +805,8 @@ export const attachInkCapture = ({
       if (contact && readShownPreview(view) !== undefined) cancel();
     }
   );
+  layer.addEventListener('touchstart', onTouch, { passive: false });
+  layer.addEventListener('touchmove', onTouch, { passive: false });
   layer.addEventListener('pointerdown', onPointerDown);
   layer.addEventListener('pointermove', onPointerMove);
   layer.addEventListener('pointerup', onPointerUp);
@@ -688,6 +819,8 @@ export const attachInkCapture = ({
       cancel();
       unsubscribe();
       unsubscribeView();
+      layer.removeEventListener('touchstart', onTouch);
+      layer.removeEventListener('touchmove', onTouch);
       layer.removeEventListener('pointerdown', onPointerDown);
       layer.removeEventListener('pointermove', onPointerMove);
       layer.removeEventListener('pointerup', onPointerUp);

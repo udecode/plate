@@ -5,7 +5,7 @@ import {
   type InkTool,
 } from '../../../features/ink/lib';
 import { segmentGap, windsAround } from '../../../internal/penStroke.internal';
-import { type Editor, HistoryPlugin } from '../../core';
+import type { Editor } from '../../core';
 import { inkDraws, inkSamplesOf, isStylusEraser } from './inkInput.internal';
 import { inkOutlinePoints, inkStrokeOutlinesPoints } from './inkPaint.internal';
 import type { InkPlaced } from './inkPlacement.internal';
@@ -14,13 +14,14 @@ import { InkPlugin } from './InkPlugin';
 type Point = Readonly<{ x: number; y: number }>;
 
 const DEFAULT_STYLUS_ERASER_RADIUS = 8;
+const EMPTY_ERASING: ReadonlySet<string> = new Set();
 
 type Erasing = {
   readonly buttonMask: 1 | 32;
   last: Point;
+  readonly pendingIds: Set<string>;
   readonly pointerId: number;
   readonly radius: number;
-  step: unknown;
   readonly tool: InkTool;
 };
 
@@ -132,8 +133,11 @@ const strokesMostlyInside = (
 export const attachInkPick = ({
   canErase,
   editor,
+  eraserRing,
+  fingerDraws = () => false,
   holds,
   layer,
+  onErasingChange,
   painted,
   preview,
   tool,
@@ -141,19 +145,32 @@ export const attachInkPick = ({
 }: Readonly<{
   canErase: (mark: InkMark) => boolean;
   editor: Editor;
+  eraserRing?: SVGCircleElement;
+  fingerDraws?: () => boolean;
   holds: (mark: InkMark) => boolean;
   layer: HTMLElement;
+  onErasingChange?: (ids: ReadonlySet<string>) => void;
   painted: () => InkPlaced['ink'];
   preview: SVGPathElement;
   tool: () => InkTool | null;
   view: Editor;
 }>) => {
   const outlines = new WeakMap<object, Outline>();
-  let commits = 0;
+  const win = layer.ownerDocument.defaultView;
   let contact: Erasing | Lassoing | null = null;
-  const unsubscribe = editor.subscribeCommit(() => {
-    commits += 1;
-  });
+  let hoverOrigin: Readonly<{ left: number; top: number }> | null = null;
+
+  const showRing = (point: Point, radius: number) => {
+    if (!eraserRing) return;
+    eraserRing.setAttribute('cx', String(point.x));
+    eraserRing.setAttribute('cy', String(point.y));
+    eraserRing.setAttribute('r', String(radius));
+    eraserRing.removeAttribute('display');
+  };
+
+  const hideRing = () => {
+    eraserRing?.setAttribute('display', 'none');
+  };
 
   const outlineOf = (
     mark: InkMark,
@@ -183,55 +200,50 @@ export const attachInkPick = ({
     return { x: clientX - left, y: clientY - top };
   };
 
-  const erase = (erasing: Erasing, to: Point) => {
-    const { last: from, radius } = erasing;
-    const hit = painted()
-      .filter(({ digitized, dx, dy, mark, strokes }) => {
-        metrics.boxChecks += 1;
-        if (
-          digitized ||
-          !(mark.brush.size > 0 && mark.brush.opacity > 0) ||
-          !canErase(mark)
-        ) {
-          return false;
-        }
+  const hoverPointOf = ({ clientX, clientY }: PointerEvent): Point => {
+    if (!hoverOrigin) {
+      const { left, top } = layer.getBoundingClientRect();
 
-        const outline = outlineOf(mark, strokes);
-        const { box } = outline;
-        const a = { x: from.x - dx, y: from.y - dy };
-        const b = { x: to.x - dx, y: to.y - dy };
+      hoverOrigin = { left, top };
+    }
 
-        return (
-          Math.min(a.x, b.x) <= box.right + radius &&
-          Math.max(a.x, b.x) >= box.left - radius &&
-          Math.min(a.y, b.y) <= box.bottom + radius &&
-          Math.max(a.y, b.y) >= box.top - radius &&
-          touches(outline, a, b, radius)
-        );
-      })
-      .map(({ mark }) => mark.id);
+    return { x: clientX - hoverOrigin.left, y: clientY - hoverOrigin.top };
+  };
+
+  const collectEraseHits = (erasing: Erasing, to: Point) => {
+    const { last: from, pendingIds, radius } = erasing;
+    let added = false;
+
+    for (const { digitized, dx, dy, mark, strokes } of painted()) {
+      metrics.boxChecks += 1;
+      if (
+        digitized ||
+        pendingIds.has(mark.id) ||
+        !(mark.brush.size > 0 && mark.brush.opacity > 0) ||
+        !canErase(mark)
+      ) {
+        continue;
+      }
+
+      const outline = outlineOf(mark, strokes);
+      const { box } = outline;
+      const a = { x: from.x - dx, y: from.y - dy };
+      const b = { x: to.x - dx, y: to.y - dy };
+
+      if (
+        Math.min(a.x, b.x) <= box.right + radius &&
+        Math.max(a.x, b.x) >= box.left - radius &&
+        Math.min(a.y, b.y) <= box.bottom + radius &&
+        Math.max(a.y, b.y) >= box.top - radius &&
+        touches(outline, a, b, radius)
+      ) {
+        pendingIds.add(mark.id);
+        added = true;
+      }
+    }
 
     erasing.last = to;
-    if (hit.length === 0) return;
-
-    const undos = editor.plugin(HistoryPlugin).installed
-      ? editor.read.history().undos
-      : undefined;
-    const merges = erasing.step !== undefined && undos?.at(-1) === erasing.step;
-    const before = commits;
-
-    editor.update((tx) => {
-      if (merges) tx.history.merge();
-      tx.plugin(BaseInkPlugin).remove(hit);
-    });
-    if (!undos) return;
-
-    // A step keeps its object until an update joins or maps it, so the top
-    // undo is the contact's own step only while no later update has joined,
-    // mapped or covered it. The new top is this update's own only when no
-    // other update committed with it, such as one a commit listener ran.
-    erasing.step =
-      commits - before === 1 ? editor.read.history().undos.at(-1) : undefined;
+    if (added) onErasingChange?.(new Set(pendingIds));
   };
 
   const lasso = (lassoing: Lassoing, to: Point) => {
@@ -282,8 +294,12 @@ export const attachInkPick = ({
       for (const name of ['stroke', 'stroke-dasharray', 'stroke-width']) {
         preview.removeAttribute(name);
       }
+    } else if (contact && 'pendingIds' in contact) {
+      onErasingChange?.(EMPTY_ERASING);
     }
     contact = null;
+    hoverOrigin = null;
+    hideRing();
   };
 
   const holdOrEnd = (event: PointerEvent) => {
@@ -301,7 +317,10 @@ export const attachInkPick = ({
 
     const stylusEraser = isStylusEraser(event);
 
-    if (!stylusEraser && (current.type === 'draw' || !inkDraws(event, false))) {
+    if (
+      !stylusEraser &&
+      (current.type === 'draw' || !inkDraws(event, false, fingerDraws()))
+    ) {
       return;
     }
     event.preventDefault();
@@ -331,24 +350,37 @@ export const attachInkPick = ({
           ? 1
           : 32
       : 1;
+    const radius =
+      current.type === 'erase'
+        ? current.size / 2
+        : DEFAULT_STYLUS_ERASER_RADIUS;
 
     contact = {
       buttonMask,
       last: point,
+      pendingIds: new Set(),
       pointerId,
-      radius:
-        current.type === 'erase'
-          ? current.size / 2
-          : DEFAULT_STYLUS_ERASER_RADIUS,
-      step: undefined,
+      radius,
       tool: current,
     };
-    erase(contact, point);
+    showRing(point, radius);
+    collectEraseHits(contact, point);
   };
   const onPointerMove = (event: PointerEvent) => {
     const active = contact;
 
-    if (!active || event.pointerId !== active.pointerId) return;
+    if (!active) {
+      const current = tool();
+
+      if (current?.type === 'erase' && eraserRing) {
+        showRing(hoverPointOf(event), current.size / 2);
+      } else {
+        hideRing();
+      }
+
+      return;
+    }
+    if (event.pointerId !== active.pointerId) return;
 
     const mask = 'buttonMask' in active ? active.buttonMask : 1;
 
@@ -362,8 +394,14 @@ export const attachInkPick = ({
       const current = holdOrEnd(event);
 
       if (!current) return;
-      if ('loop' in current) lasso(current, pointOf(sample));
-      else erase(current, pointOf(sample));
+
+      const point = pointOf(sample);
+
+      if ('loop' in current) lasso(current, point);
+      else {
+        showRing(point, current.radius);
+        collectEraseHits(current, point);
+      }
     }
   };
   const onPointerUp = (event: PointerEvent) => {
@@ -382,11 +420,45 @@ export const attachInkPick = ({
 
       return;
     }
-    contact = null;
-    erase(current, pointOf(event));
+
+    const releasePoint = pointOf(event);
+
+    collectEraseHits(current, releasePoint);
+
+    const { read } = view.plugin(InkPlugin);
+    const toRemove = [...current.pendingIds].filter((id) => {
+      const mark = read.mark(id);
+
+      return mark !== undefined && canErase(mark);
+    });
+
+    end();
+    if (event.pointerType === 'mouse' && tool()?.type === 'erase') {
+      const activeTool = tool();
+
+      if (activeTool?.type === 'erase') {
+        showRing(releasePoint, activeTool.size / 2);
+      }
+    }
+    if (toRemove.length > 0) {
+      editor.update((tx) => {
+        tx.plugin(BaseInkPlugin).remove(toRemove);
+      });
+    }
   };
   const onPointerCancel = (event: PointerEvent) => {
     if (event.pointerId === contact?.pointerId) end();
+  };
+  const onPointerLeave = () => {
+    hoverOrigin = null;
+    if (!contact) hideRing();
+  };
+  const onBlur = () => {
+    if (contact) end();
+    else {
+      hoverOrigin = null;
+      hideRing();
+    }
   };
   const listeners = [
     ['pointerdown', onPointerDown],
@@ -394,20 +466,25 @@ export const attachInkPick = ({
     ['pointerup', onPointerUp],
     ['pointercancel', onPointerCancel],
     ['lostpointercapture', onPointerCancel],
+    ['pointerleave', onPointerLeave],
   ] as const;
 
   for (const [type, listener] of listeners) {
     layer.addEventListener(type, listener);
   }
+  win?.addEventListener('blur', onBlur);
 
   return {
     cancel: end,
     detach: () => {
       end();
-      unsubscribe();
       for (const [type, listener] of listeners) {
         layer.removeEventListener(type, listener);
       }
+      win?.removeEventListener('blur', onBlur);
+    },
+    layoutChanged: () => {
+      hoverOrigin = null;
     },
   };
 };

@@ -1,4 +1,9 @@
-import type { InkBrush, InkMark, InkSample } from '../../../features/ink/lib';
+import type {
+  InkBrush,
+  InkDigitizedMode,
+  InkMark,
+  InkSample,
+} from '../../../features/ink/lib';
 import {
   strokePolygon,
   strokePolygonPoints,
@@ -53,8 +58,10 @@ export const inkStrokesOutline = (
 
 type InkPath = Readonly<{
   digitized: boolean;
+  dimmed: boolean;
   dx: number;
   dy: number;
+  erasing: boolean;
   geometry: object;
   halo: boolean;
   mark: InkMark;
@@ -62,7 +69,9 @@ type InkPath = Readonly<{
 }>;
 
 const DIGITIZED_OPACITY = 0.3;
+const ERASING_PREVIEW_OPACITY = 0.25;
 const HALO = ['data-picked', 'stroke', 'stroke-opacity', 'stroke-width'];
+const EMPTY_ERASING: ReadonlySet<string> = new Set();
 
 export const createInkSurface = (
   highlightsInto: SVGGElement,
@@ -70,6 +79,8 @@ export const createInkSurface = (
 ) => {
   const outlines = new WeakMap<object, string>();
   const paths = new Map<string, InkPath>();
+  let digitizedMode: InkDigitizedMode = 'hide';
+  let erasingIds: ReadonlySet<string> = EMPTY_ERASING;
   let hidden = false;
   let ink: InkPlaced['ink'] = [];
   let picked: readonly string[] = [];
@@ -103,10 +114,14 @@ export const createInkSurface = (
       const isHighlight = opacity < 1;
       const targetGroup = isHighlight ? highlightsInto : strokesInto;
       const geometry: object = strokes ?? mark;
+      const dimmed = digitized && digitizedMode === 'dim';
+      const erasing = erasingIds.has(mark.id);
       const halo = picked.includes(mark.id);
       const kept = paths.get(mark.id);
       const inked = kept?.mark !== mark || kept?.geometry !== geometry;
-      const fadedChanged = kept?.digitized !== digitized;
+      const digitizedChanged = kept?.digitized !== digitized;
+      const opacityChanged =
+        kept?.dimmed !== dimmed || kept?.erasing !== erasing;
       const moved = kept?.dx !== dx || kept?.dy !== dy;
       const path =
         kept?.path ??
@@ -120,13 +135,21 @@ export const createInkSurface = (
         path.setAttribute('d', outlineOf(mark, strokes));
         path.setAttribute('fill', color);
       }
-      if (inked || fadedChanged) {
-        path.setAttribute(
-          'opacity',
-          String(digitized ? opacity * DIGITIZED_OPACITY : opacity)
-        );
+      if (inked || digitizedChanged || opacityChanged) {
+        const baseOpacity = dimmed ? opacity * DIGITIZED_OPACITY : opacity;
+        const nextOpacity = erasing
+          ? baseOpacity * ERASING_PREVIEW_OPACITY
+          : baseOpacity;
+
+        path.setAttribute('opacity', String(nextOpacity));
+      }
+      if (inked || digitizedChanged) {
         if (digitized) path.setAttribute('data-ink-digitized', 'true');
         else path.removeAttribute('data-ink-digitized');
+      }
+      if (inked || kept?.erasing !== erasing) {
+        if (erasing) path.setAttribute('data-ink-erasing', 'true');
+        else path.removeAttribute('data-ink-erasing');
       }
       if (halo && (inked || !kept?.halo)) {
         path.setAttribute('data-picked', 'true');
@@ -137,8 +160,24 @@ export const createInkSurface = (
         for (const name of HALO) path.removeAttribute(name);
       }
       if (moved) path.setAttribute('transform', `translate(${dx} ${dy})`);
-      if (inked || fadedChanged || moved || kept?.halo !== halo) {
-        paths.set(mark.id, { digitized, dx, dy, geometry, halo, mark, path });
+      if (
+        inked ||
+        digitizedChanged ||
+        opacityChanged ||
+        moved ||
+        kept?.halo !== halo
+      ) {
+        paths.set(mark.id, {
+          digitized,
+          dimmed,
+          dx,
+          dy,
+          erasing,
+          geometry,
+          halo,
+          mark,
+          path,
+        });
       }
       left.delete(mark.id);
       if (isHighlight) shownHighlights.push(path);
@@ -178,9 +217,24 @@ export const createInkSurface = (
       ink = placed;
       draw();
     },
-    setLook: (nextHidden: boolean, nextPicked: readonly string[]) => {
+    setErasing: (nextErasing: ReadonlySet<string>) => {
+      if (
+        nextErasing.size === erasingIds.size &&
+        [...nextErasing].every((id) => erasingIds.has(id))
+      ) {
+        return;
+      }
+      erasingIds = nextErasing;
+      draw();
+    },
+    setLook: (
+      nextHidden: boolean,
+      nextPicked: readonly string[],
+      nextDigitizedMode: InkDigitizedMode = digitizedMode
+    ) => {
       hidden = nextHidden;
       picked = nextPicked;
+      digitizedMode = nextDigitizedMode;
       draw();
     },
   };

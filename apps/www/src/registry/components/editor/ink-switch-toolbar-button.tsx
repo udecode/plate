@@ -2,7 +2,7 @@
 
 import { EyeIcon, EyeOffIcon, Trash2Icon } from 'lucide-react';
 import { AuthoredPlugin } from 'platejs/authored';
-import { BaseInkPlugin } from 'platejs/ink';
+import { BaseInkPlugin, type InkDigitizedMode } from 'platejs/ink';
 import { InkPlugin } from 'platejs/ink/react';
 import { useEditor, useEditorSelector, useViewStore } from 'platejs/react';
 import * as React from 'react';
@@ -21,16 +21,26 @@ import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/registry/components/editor/dropdown-menu';
 import { ToolbarButton } from '@/registry/components/editor/toolbar';
 
+const DIGITIZED_MODES = [
+  { label: 'Hide', value: 'hide' },
+  { label: 'Dim', value: 'dim' },
+  { label: 'Show', value: 'show' },
+] as const satisfies ReadonlyArray<{ label: string; value: InkDigitizedMode }>;
+
 export function InkSwitchToolbarButton() {
   const editor = useEditor();
   const hidden = useViewStore(InkPlugin, (state) => state.hidden);
-  const showDigitized = useViewStore(InkPlugin, (state) => state.showDigitized);
+  const digitizedMode = useViewStore(InkPlugin, (state) => state.digitizedMode);
   const readOnly = useEditorSelector(
     (current) => {
       if (current.read.view.isReadOnly()) return true;
@@ -41,10 +51,13 @@ export function InkSwitchToolbarButton() {
     },
     { dependsOn: ['readOnly', 'authored'] }
   );
-  const hasDigitized = useEditorSelector((current) => {
+  const hasRemovableDigitized = useEditorSelector((current) => {
     const ink = current.plugin(BaseInkPlugin);
+    const shown = new Set(ink.read.shownMarks().map((mark) => mark.id));
 
-    return ink.read.marks().length > ink.read.shownMarks().length;
+    return ink.read
+      .marks()
+      .some((mark) => !shown.has(mark.id) && ink.read.canRemoveMark(mark.id));
   });
   const [open, setOpen] = React.useState(false);
   const [confirmDropOpen, setConfirmDropOpen] = React.useState(false);
@@ -77,19 +90,32 @@ export function InkSwitchToolbarButton() {
             Hide ink
           </DropdownMenuCheckboxItem>
 
-          <DropdownMenuCheckboxItem
-            checked={showDigitized}
-            onSelect={() =>
-              editor.plugin(InkPlugin).api.setShowDigitized(!showDigitized)
-            }
-          >
-            Show digitized ink
-          </DropdownMenuCheckboxItem>
+          <DropdownMenuSeparator />
+
+          <DropdownMenuGroup>
+            <DropdownMenuLabel>Digitized ink</DropdownMenuLabel>
+            <DropdownMenuRadioGroup
+              value={digitizedMode}
+              onValueChange={(value) => {
+                const mode = DIGITIZED_MODES.find(
+                  (item) => item.value === value
+                )?.value;
+
+                if (mode) editor.plugin(InkPlugin).api.setDigitizedMode(mode);
+              }}
+            >
+              {DIGITIZED_MODES.map((item) => (
+                <DropdownMenuRadioItem key={item.value} value={item.value}>
+                  {item.label}
+                </DropdownMenuRadioItem>
+              ))}
+            </DropdownMenuRadioGroup>
+          </DropdownMenuGroup>
 
           <DropdownMenuSeparator />
 
           <DropdownMenuItem
-            disabled={readOnly || !hasDigitized}
+            disabled={readOnly || !hasRemovableDigitized}
             finalFocus={false}
             onSelect={() => setConfirmDropOpen(true)}
             variant="destructive"
@@ -105,8 +131,8 @@ export function InkSwitchToolbarButton() {
           <AlertDialogHeader>
             <AlertDialogTitle>Drop digitized ink?</AlertDialogTitle>
             <AlertDialogDescription>
-              This permanently removes all digitized ink marks and their saved
-              block copies. You cannot undo this action.
+              This permanently removes the digitized ink marks you can remove
+              and their saved block copies. You cannot undo this action.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

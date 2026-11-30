@@ -565,6 +565,31 @@
       "diagnostics": []
     },
     {
+      "id": "2026-11-30-ink-rounds-and-craft",
+      "href": "/registry/changelog/2026-11-30-ink-rounds-and-craft.json",
+      "status": "draft",
+      "kind": "breaking",
+      "summary": "Update copied Ink, Comment, and Discussion UI for 3-state digitizedMode, Okabe-Ito + adaptive Ink swatches, author-scoped round submission, Approve hook, fingerDraws, comment kind badges, and draw-layer passthrough",
+      "change": {
+        "type": "source",
+        "date": "2026-11-30",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": [
+        "ink-dock",
+        "ink-switch-toolbar-button",
+        "draw-toolbar-button",
+        "ink",
+        "comment",
+        "discussion"
+      ],
+      "entries": 2,
+      "diagnostics": []
+    },
+    {
       "id": "2026-11-30-lint-popover-dismiss-overlaps",
       "href": "/registry/changelog/2026-11-30-lint-popover-dismiss-overlaps.json",
       "status": "draft",

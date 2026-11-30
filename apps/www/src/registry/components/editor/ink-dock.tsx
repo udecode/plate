@@ -2,11 +2,13 @@
 
 import { cn } from 'cn';
 import {
+  CheckCheckIcon,
   CheckIcon,
   ChevronDownIcon,
   ChevronUpIcon,
   EyeIcon,
   EyeOffIcon,
+  HandIcon,
   RotateCcw,
   SparklesIcon,
   Trash2Icon,
@@ -14,7 +16,7 @@ import {
 } from 'lucide-react';
 import { type Editor, getEditorRuntimeOwner } from 'platejs';
 import { AuthoredPlugin } from 'platejs/authored';
-import type { InkBrush } from 'platejs/ink';
+import type { InkBrush, InkDigitizedMode } from 'platejs/ink';
 import { InkPlugin } from 'platejs/ink/react';
 import {
   useEditableRef,
@@ -47,17 +49,33 @@ import { Toolbar, ToolbarButton } from '@/registry/components/editor/toolbar';
 /** Request payload passed when the user triggers Send on `InkDock`. */
 export type InkSendRequest = Readonly<{
   markIds?: readonly string[];
+  /** The pending review round Send submitted for `markIds`. */
+  roundId?: string;
 }>;
 
 /** Host handler invoked when the user sends ink marks to an agent. */
 export type InkSendHandler = (request: InkSendRequest) => void | Promise<void>;
 
-type InkSendSlot = {
-  handler: InkSendHandler | null;
+/** Request payload passed when the user triggers Approve on `InkDock`. */
+export type InkApproveRequest = Readonly<{
+  /** The approved review round Approve submitted. */
+  roundId?: string;
+}>;
+
+/** Host handler invoked when the user approves the agent's answers. */
+export type InkApproveHandler = (
+  request: InkApproveRequest
+) => void | Promise<void>;
+
+type HandlerSlot<Handler> = {
+  handler: Handler | null;
   listeners: Set<() => void>;
 };
 
-const inkSendSlots = new WeakMap<object, InkSendSlot>();
+type HandlerSlots<Handler> = WeakMap<object, HandlerSlot<Handler>>;
+
+const inkSendSlots: HandlerSlots<InkSendHandler> = new WeakMap();
+const inkApproveSlots: HandlerSlots<InkApproveHandler> = new WeakMap();
 
 const resolveOwner = (editor: Editor): object => {
   try {
@@ -67,27 +85,26 @@ const resolveOwner = (editor: Editor): object => {
   }
 };
 
-const getInkSendSlot = (owner: object): InkSendSlot => {
-  let slot = inkSendSlots.get(owner);
+const getHandlerSlot = <Handler,>(
+  slots: HandlerSlots<Handler>,
+  owner: object
+): HandlerSlot<Handler> => {
+  let slot = slots.get(owner);
 
   if (!slot) {
     slot = { handler: null, listeners: new Set() };
-    inkSendSlots.set(owner, slot);
+    slots.set(owner, slot);
   }
 
   return slot;
 };
 
-/**
- * Register a reactive Send handler for an editor's `InkDock` without coupling
- * `InkDock` to a specific chat or agent component. Returns a cleanup callback.
- */
-export const registerInkSendHandler = (
+const registerHandler = <Handler,>(
+  slots: HandlerSlots<Handler>,
   editor: Editor,
-  handler: InkSendHandler
+  handler: Handler
 ): (() => void) => {
-  const owner = resolveOwner(editor);
-  const slot = getInkSendSlot(owner);
+  const slot = getHandlerSlot(slots, resolveOwner(editor));
 
   slot.handler = handler;
   for (const listener of slot.listeners) listener();
@@ -99,10 +116,31 @@ export const registerInkSendHandler = (
   };
 };
 
-const useHasInkSendHandler = (owner: object): boolean => {
+/**
+ * Register a reactive Send handler for an editor's `InkDock` without coupling
+ * `InkDock` to a specific chat or agent component. Returns a cleanup callback.
+ */
+export const registerInkSendHandler = (
+  editor: Editor,
+  handler: InkSendHandler
+): (() => void) => registerHandler(inkSendSlots, editor, handler);
+
+/**
+ * Register a reactive Approve handler for an editor's `InkDock`. The Approve
+ * button stays hidden until a host registers one. Returns a cleanup callback.
+ */
+export const registerInkApproveHandler = (
+  editor: Editor,
+  handler: InkApproveHandler
+): (() => void) => registerHandler(inkApproveSlots, editor, handler);
+
+const useHasHandler = <Handler,>(
+  slots: HandlerSlots<Handler>,
+  owner: object
+): boolean => {
   const subscribe = React.useCallback(
     (listener: () => void) => {
-      const slot = getInkSendSlot(owner);
+      const slot = getHandlerSlot(slots, owner);
 
       slot.listeners.add(listener);
 
@@ -110,15 +148,41 @@ const useHasInkSendHandler = (owner: object): boolean => {
         slot.listeners.delete(listener);
       };
     },
-    [owner]
+    [owner, slots]
   );
   const getSnapshot = React.useCallback(
-    () => getInkSendSlot(owner).handler !== null,
-    [owner]
+    () => getHandlerSlot(slots, owner).handler !== null,
+    [owner, slots]
   );
 
   return React.useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 };
+
+const NEXT_DIGITIZED_MODE: Record<InkDigitizedMode, InkDigitizedMode> = {
+  dim: 'hide',
+  hide: 'show',
+  show: 'dim',
+};
+
+const DIGITIZED_MODE_LABELS: Record<InkDigitizedMode, string> = {
+  dim: 'Dim',
+  hide: 'Hide',
+  show: 'Show',
+};
+
+const DIGITIZED_MODE_TOOLTIPS: Record<InkDigitizedMode, string> = {
+  dim: 'Addressed ink is dimmed. Click to hide it',
+  hide: 'Addressed ink is hidden. Click to show it',
+  show: 'Addressed ink is shown. Click to dim it',
+};
+
+const SENT_FLASH_MS = 1600;
+
+const HEX_COLOR = /^#[\da-f]{6}$/i;
+
+/** `<input type="color">` only accepts `#rrggbb`. */
+const colorInputValue = (color: string) =>
+  HEX_COLOR.test(color) ? color : '#1a1a1a';
 
 const SIZE_NAMES = [
   ['Small', 'S'],
@@ -279,12 +343,17 @@ function SwatchRow({
       aria-pressed={brush.color === swatch.value}
       className={cn(
         'size-5 shrink-0 rounded-full border border-black/10 transition-transform outline-none hover:scale-110 focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-pressed:ring-2 aria-pressed:ring-foreground/80 aria-pressed:ring-offset-2 aria-pressed:ring-offset-background dark:border-white/15',
+        swatch.value === 'currentColor' && 'bg-foreground',
         className
       )}
       key={swatch.value}
       onClick={() => onPick(swatch.value)}
       onMouseDown={keepFocus}
-      style={{ backgroundColor: swatch.value }}
+      style={
+        swatch.value === 'currentColor'
+          ? undefined
+          : { backgroundColor: swatch.value }
+      }
       title={swatch.label}
       type="button"
     />
@@ -294,17 +363,20 @@ function SwatchRow({
 /**
  * The floating ink dock at the bottom of a view: Pen, Highlighter, Eraser and
  * Lasso with remembered brushes, color swatches, a width flyout, lasso actions,
- * dimmed addressed-ink toggle, and 1-tap non-blocking Send to an agent.
+ * an addressed-ink mode cycle, 1-tap non-blocking Send to an agent, and an
+ * Approve action when the host registers one.
  */
 export function InkDock() {
   const editor = useEditor();
   const editableRef = useEditableRef();
   const owner = React.useMemo(() => resolveOwner(editor), [editor]);
-  const hasSendHandler = useHasInkSendHandler(owner);
+  const hasSendHandler = useHasHandler(inkSendSlots, owner);
+  const hasApproveHandler = useHasHandler(inkApproveSlots, owner);
   const prefs = useInkBrushPrefs();
   const tool = useViewStore(InkPlugin, (state) => state.tool);
   const hidden = useViewStore(InkPlugin, (state) => state.hidden);
-  const showDigitized = useViewStore(InkPlugin, (state) => state.showDigitized);
+  const digitizedMode = useViewStore(InkPlugin, (state) => state.digitizedMode);
+  const fingerDraws = useViewStore(InkPlugin, (state) => state.fingerDraws);
   const picked = useViewStore(InkPlugin, (state) => state.picked);
   const canEdit = useEditorSelector(
     (current) => {
@@ -317,38 +389,52 @@ export function InkDock() {
     { dependsOn: ['readOnly', 'authored'] }
   );
 
-  const { hasDigitized, liveCount, pickedDigitized, pickedLive, pickedShown } =
-    useEditorSelector((current) => {
-      const ink = current.plugin(InkPlugin);
-      const allMarks = ink.read.marks();
-      const shownMarks = ink.read.shownMarks();
-      const liveMarks = ink.read.liveMarks();
-      const shown = new Set(shownMarks.map((mark) => mark.id));
-      const live = new Set(liveMarks.map((mark) => mark.id));
-      const shownIds: string[] = [];
-      const liveIds: string[] = [];
-      const digitizedIds: string[] = [];
+  const {
+    hasDigitized,
+    ownLiveCount,
+    pickedDeletable,
+    pickedDigitized,
+    pickedLive,
+    pickedShown,
+  } = useEditorSelector((current) => {
+    const ink = current.plugin(InkPlugin);
+    const allMarks = ink.read.marks();
+    const shownMarks = ink.read.shownMarks();
+    const liveMarks = ink.read.liveMarks();
+    const shown = new Set(shownMarks.map((mark) => mark.id));
+    const live = new Set(liveMarks.map((mark) => mark.id));
+    const shownIds: string[] = [];
+    const liveIds: string[] = [];
+    const deletableIds: string[] = [];
+    const digitizedIds: string[] = [];
 
-      for (const id of picked) {
-        if (shown.has(id)) {
-          shownIds.push(id);
-          if (live.has(id)) liveIds.push(id);
-        } else if (ink.read.mark(id)) {
-          digitizedIds.push(id);
-        }
+    for (const id of picked) {
+      if (shown.has(id)) {
+        shownIds.push(id);
+        if (live.has(id)) liveIds.push(id);
+        if (ink.read.canRemoveMark(id)) deletableIds.push(id);
+      } else if (ink.read.mark(id)) {
+        digitizedIds.push(id);
       }
+    }
 
-      return {
-        hasDigitized: allMarks.length > shownMarks.length,
-        liveCount: liveMarks.length,
-        pickedDigitized: digitizedIds,
-        pickedLive: liveIds,
-        pickedShown: shownIds,
-      };
-    });
+    return {
+      hasDigitized: allMarks.length > shownMarks.length,
+      ownLiveCount: liveMarks.filter((mark) => mark.author === editor.userId)
+        .length,
+      pickedDeletable: deletableIds,
+      pickedDigitized: digitizedIds,
+      pickedLive: liveIds,
+      pickedShown: shownIds,
+    };
+  });
 
   const [collapsed, setCollapsed] = React.useState(false);
   const [flyoutOpen, setFlyoutOpen] = React.useState(false);
+  const [sentFlash, setSentFlash] = React.useState(false);
+  const sentFlashTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(
+    null
+  );
   const [pill, setPill] = React.useState<HTMLDivElement | null>(null);
   const [optionsEl, setOptionsEl] = React.useState<HTMLButtonElement | null>(
     null
@@ -363,8 +449,7 @@ export function InkDock() {
   const activeBrush = activeTool?.type === 'draw' ? activeTool.brush : null;
   const showTools = activeKind !== null;
   const flyoutAllowed = showTools && !collapsed && activeKind !== 'lasso';
-
-  if (flyoutOpen && !flyoutAllowed) setFlyoutOpen(false);
+  const showFlyout = flyoutOpen && flyoutAllowed;
 
   const closeFlyout = React.useCallback((reason: FlyoutClose) => {
     flyoutCloseRef.current = reason;
@@ -377,8 +462,27 @@ export function InkDock() {
     setFlyoutOpen(true);
   };
 
+  React.useEffect(
+    () => () => {
+      if (sentFlashTimerRef.current) clearTimeout(sentFlashTimerRef.current);
+    },
+    []
+  );
+
+  // Forget an open flyout when Draw turns off, hides or switches to the lasso
+  // from anywhere, so it does not pop back open when a brush returns.
+  React.useEffect(
+    () =>
+      editor.plugin(InkPlugin).viewStore.subscribe((state) => {
+        if (!state.tool || state.hidden || state.tool.type === 'lasso') {
+          setFlyoutOpen(false);
+        }
+      }),
+    [editor]
+  );
+
   React.useEffect(() => {
-    if (!flyoutOpen) return undefined;
+    if (!showFlyout) return undefined;
 
     const inFlyout = (target: Node) =>
       !!flyoutRef.current?.contains(target) || !!pill?.contains(target);
@@ -417,26 +521,65 @@ export function InkDock() {
       document.removeEventListener('pointerdown', onPointerDown, true);
       document.removeEventListener('keydown', onKeyDown, true);
     };
-  }, [closeFlyout, editableRef, flyoutOpen, pill]);
+  }, [closeFlyout, editableRef, pill, showFlyout]);
 
-  const sendToAgent = (request: InkSendRequest) => {
-    if (!canEdit) return;
-
-    const { handler } = getInkSendSlot(owner);
-
-    if (!handler) return;
-    if (!showDigitized && !userMutedDimRef.current) {
-      editor.plugin(InkPlugin).api.setShowDigitized(true);
-    }
-
-    void handler(request);
+  const flashSent = () => {
+    if (sentFlashTimerRef.current) clearTimeout(sentFlashTimerRef.current);
+    setSentFlash(true);
+    sentFlashTimerRef.current = setTimeout(() => {
+      sentFlashTimerRef.current = null;
+      setSentFlash(false);
+    }, SENT_FLASH_MS);
   };
 
-  const handleToggleDim = () => {
-    const next = !showDigitized;
+  const sendToAgent = (markIds: readonly string[]) => {
+    if (!canEdit || markIds.length === 0) return;
 
-    userMutedDimRef.current = !next;
-    editor.plugin(InkPlugin).api.setShowDigitized(next);
+    const { handler } = getHandlerSlot(inkSendSlots, owner);
+
+    if (!handler) return;
+    if (digitizedMode === 'hide' && !userMutedDimRef.current) {
+      editor.plugin(InkPlugin).api.setDigitizedMode('dim');
+    }
+
+    const round = editor.update((tx) =>
+      tx.plugin(InkPlugin).submitRound(markIds, { status: 'pending' })
+    );
+
+    flashSent();
+    void handler({ markIds, ...(round ? { roundId: round.id } : {}) });
+  };
+
+  const handleSendOwn = () => {
+    const { userId } = editor;
+    const markIds = editor
+      .plugin(InkPlugin)
+      .read.liveMarks()
+      .filter((mark) => mark.author === userId)
+      .map((mark) => mark.id);
+
+    sendToAgent(markIds);
+  };
+
+  const handleApprove = () => {
+    if (!canEdit) return;
+
+    const { handler } = getHandlerSlot(inkApproveSlots, owner);
+
+    if (!handler) return;
+
+    const round = editor.update((tx) =>
+      tx.plugin(InkPlugin).submitRound([], { status: 'approved' })
+    );
+
+    void handler(round ? { roundId: round.id } : {});
+  };
+
+  const handleCycleDigitizedMode = () => {
+    const next = NEXT_DIGITIZED_MODE[digitizedMode];
+
+    userMutedDimRef.current = next === 'hide';
+    editor.plugin(InkPlugin).api.setDigitizedMode(next);
   };
 
   const handleBringBack = () => {
@@ -452,7 +595,9 @@ export function InkDock() {
 
     const ink = editor.plugin(InkPlugin);
     const shown = new Set(ink.read.shownMarks().map((mark) => mark.id));
-    const ids = ink.viewStore.get('picked').filter((id) => shown.has(id));
+    const ids = ink.viewStore
+      .get('picked')
+      .filter((id) => shown.has(id) && ink.read.canRemoveMark(id));
 
     if (ids.length === 0) return;
     editor.update((tx) => {
@@ -463,7 +608,7 @@ export function InkDock() {
 
   const setKind = (kind: InkToolKind, byKeyboard: boolean) => {
     if (kind === activeKind && kind !== 'lasso') {
-      if (flyoutOpen) closeFlyout('pick');
+      if (showFlyout) closeFlyout('pick');
       else openFlyout(byKeyboard);
 
       return;
@@ -471,7 +616,7 @@ export function InkDock() {
     editor
       .plugin(InkPlugin)
       .api.setTool(toolForInkKind(getInkBrushPrefs(editor), kind));
-    if (kind === 'lasso' && flyoutOpen) closeFlyout('pick');
+    if (kind === 'lasso' && showFlyout) closeFlyout('pick');
   };
 
   const setBrush = (patch: Partial<InkBrush>) => {
@@ -542,24 +687,30 @@ export function InkDock() {
                 {hasSendHandler && pickedLive.length > 0 && (
                   <Button
                     disabled={!canEdit}
-                    onClick={() => sendToAgent({ markIds: pickedLive })}
+                    onClick={() => sendToAgent(pickedLive)}
                     onMouseDown={keepFocus}
                     size="sm"
                   >
-                    <SparklesIcon className="me-1.5 size-3.5" />
-                    Send
+                    {sentFlash ? (
+                      <CheckIcon className="me-1.5 size-3.5" />
+                    ) : (
+                      <SparklesIcon className="me-1.5 size-3.5" />
+                    )}
+                    {sentFlash ? 'Sent' : 'Send'}
                   </Button>
                 )}
-                <Button
-                  disabled={!canEdit}
-                  onClick={handleDelete}
-                  onMouseDown={keepFocus}
-                  size="sm"
-                  variant="ghost"
-                >
-                  <Trash2Icon className="me-1.5 size-3.5" />
-                  Delete
-                </Button>
+                {pickedDeletable.length > 0 && (
+                  <Button
+                    disabled={!canEdit}
+                    onClick={handleDelete}
+                    onMouseDown={keepFocus}
+                    size="sm"
+                    variant="ghost"
+                  >
+                    <Trash2Icon className="me-1.5 size-3.5" />
+                    Delete
+                  </Button>
+                )}
               </>
             )}
             {pickedDigitized.length > 0 && (
@@ -653,7 +804,7 @@ export function InkDock() {
                         }
                         title="Custom color"
                         type="color"
-                        value={activeBrush.color}
+                        value={colorInputValue(activeBrush.color)}
                       />
                     </div>
                   ) : (
@@ -665,13 +816,13 @@ export function InkDock() {
                   )}
                   {activeKind !== 'lasso' && (
                     <ToolbarButton
-                      aria-expanded={flyoutOpen}
+                      aria-expanded={showFlyout}
                       className="size-8 p-0 max-sm:size-9 [&_svg]:size-5!"
                       onClick={(event) => {
-                        if (flyoutOpen) closeFlyout('pick');
+                        if (showFlyout) closeFlyout('pick');
                         else openFlyout(event.detail === 0);
                       }}
-                      pressed={flyoutOpen}
+                      pressed={showFlyout}
                       ref={setOptionsEl}
                       tooltip="Brush options"
                     >
@@ -689,43 +840,66 @@ export function InkDock() {
             <div aria-hidden className="mx-0.5 h-5 w-px bg-border" />
             {hasDigitized && (
               <ToolbarButton
-                aria-label="Dimmed ink"
+                aria-label={`Addressed ink: ${DIGITIZED_MODE_LABELS[digitizedMode]}`}
                 className="h-8 gap-1 px-2"
+                data-digitized-mode={digitizedMode}
                 data-slot="ink-dim-toggle"
-                onClick={handleToggleDim}
-                pressed={showDigitized}
-                tooltip={
-                  showDigitized ? 'Hide addressed ink' : 'Show addressed ink'
-                }
+                onClick={handleCycleDigitizedMode}
+                pressed={digitizedMode !== 'hide'}
+                tooltip={DIGITIZED_MODE_TOOLTIPS[digitizedMode]}
               >
-                {showDigitized ? <EyeIcon /> : <EyeOffIcon />}
-                <span className="text-xs font-medium max-sm:sr-only">Dim</span>
+                {digitizedMode === 'hide' ? (
+                  <EyeOffIcon />
+                ) : (
+                  <EyeIcon
+                    className={cn(digitizedMode === 'dim' && 'opacity-50')}
+                  />
+                )}
+                <span className="text-xs font-medium max-sm:sr-only">
+                  {DIGITIZED_MODE_LABELS[digitizedMode]}
+                </span>
+              </ToolbarButton>
+            )}
+            {hasApproveHandler && (
+              <ToolbarButton
+                aria-label="Approve answers"
+                className="h-8 gap-1 px-2"
+                data-slot="ink-approve-button"
+                disabled={!canEdit}
+                onClick={handleApprove}
+                tooltip="Approve answers"
+              >
+                <CheckCheckIcon />
+                <span className="text-xs font-medium max-sm:sr-only">
+                  Approve
+                </span>
               </ToolbarButton>
             )}
             {hasSendHandler && (
               <ToolbarButton
-                aria-label="Send ink to agent"
+                aria-label={
+                  sentFlash ? 'Ink sent to agent' : 'Send ink to agent'
+                }
                 className="h-8 gap-1 px-2"
                 data-slot="ink-send-button"
-                disabled={!canEdit || liveCount === 0}
-                onClick={() => {
-                  const markIds = editor
-                    .plugin(InkPlugin)
-                    .read.liveMarks()
-                    .map((mark) => mark.id);
-
-                  if (markIds.length > 0) sendToAgent({ markIds });
-                }}
-                tooltip="Send ink to agent"
+                data-state={sentFlash ? 'sent' : undefined}
+                disabled={!canEdit || ownLiveCount === 0}
+                onClick={handleSendOwn}
+                tooltip="Send your ink to agent"
               >
-                <SparklesIcon />
-                <span className="text-xs font-medium max-sm:sr-only">Send</span>
+                {sentFlash ? <CheckIcon /> : <SparklesIcon />}
+                <span className="text-xs font-medium max-sm:sr-only">
+                  {sentFlash ? 'Sent' : 'Send'}
+                </span>
               </ToolbarButton>
             )}
             {!collapsed && (
               <ToolbarButton
                 className="size-8 p-0"
-                onClick={() => setCollapsed(true)}
+                onClick={() => {
+                  setFlyoutOpen(false);
+                  setCollapsed(true);
+                }}
                 tooltip="Collapse ink tools"
               >
                 <ChevronDownIcon />
@@ -747,7 +921,7 @@ export function InkDock() {
           onOpenChange={(open) => {
             if (!open) setFlyoutOpen(false);
           }}
-          open={flyoutOpen}
+          open={showFlyout}
         >
           <FloatingPopoverAnchor element={optionsEl ?? pill} />
           <FloatingPopoverContent
@@ -818,6 +992,36 @@ export function InkDock() {
                     />
                   </div>
                 )}
+                <button
+                  aria-pressed={fingerDraws}
+                  className="flex h-8 items-center justify-between gap-3 rounded-md px-1.5 text-xs font-medium text-muted-foreground outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-pressed:text-accent-foreground"
+                  data-slot="ink-finger-draws-toggle"
+                  onClick={() =>
+                    editor.plugin(InkPlugin).api.setFingerDraws(!fingerDraws)
+                  }
+                  onMouseDown={keepFocus}
+                  title="Let finger touches draw instead of scrolling"
+                  type="button"
+                >
+                  <span className="flex items-center gap-1.5">
+                    <HandIcon className="size-4" />
+                    Finger draws
+                  </span>
+                  <span
+                    aria-hidden
+                    className={cn(
+                      'flex h-4 w-7 shrink-0 items-center rounded-full bg-input p-0.5 transition-colors',
+                      fingerDraws && 'bg-primary'
+                    )}
+                  >
+                    <span
+                      className={cn(
+                        'size-3 rounded-full bg-background shadow-sm transition-transform',
+                        fingerDraws && 'translate-x-3'
+                      )}
+                    />
+                  </span>
+                </button>
               </div>
             )}
           </FloatingPopoverContent>

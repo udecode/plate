@@ -460,6 +460,7 @@
       "2026-11-30-comments-docx-and-discussion-fixes",
       "2026-11-30-comments-draft-resolve-perf",
       "2026-11-30-diff-split-view-and-suggestion-cards",
+      "2026-11-30-ink-rounds-and-craft",
       "2026-11-29-comments-v2-anchors-and-sync",
       "2026-11-29-overlay-clipping-and-reveal",
       "2026-11-29-table-active-resize-and-column-handles",
@@ -522,6 +523,7 @@
       "2026-11-30-comments-docx-and-discussion-fixes",
       "2026-11-30-comments-draft-resolve-perf",
       "2026-11-30-ink-agent-unification",
+      "2026-11-30-ink-rounds-and-craft",
       "2026-11-29-comments-v2-anchors-and-sync",
       "2026-11-28-authored-user-directory-and-discussion-cleanup",
       "2026-11-28-floating-discussion-block-switch-and-width",
@@ -790,6 +792,7 @@
     ],
     "ink-dock": [
       "2026-11-30-ink-agent-unification",
+      "2026-11-30-ink-rounds-and-craft",
       "2026-11-27-ink-always-visible",
       "2026-11-27-ink-closing-fixes",
       "2026-11-27-ink-dock"
@@ -814,12 +817,14 @@
     ],
     "ink": [
       "2026-11-30-ink-agent-unification",
+      "2026-11-30-ink-rounds-and-craft",
       "2026-11-27-ink-always-visible",
       "2026-11-27-ink-digitize",
       "2026-11-27-ink-dock"
     ],
     "ink-switch-toolbar-button": [
       "2026-11-30-ink-agent-unification",
+      "2026-11-30-ink-rounds-and-craft",
       "2026-11-30-menu-focus-and-overlay-portals",
       "2026-11-27-ink-digitize",
       "2026-11-27-ink-toolbar-and-digitize",
@@ -830,6 +835,12 @@
       "2026-11-30-ink-agent-unification",
       "2026-11-27-ink-digitize",
       "2026-11-27-ink-toolbar-and-digitize",
+      "2026-11-25-ink-tools"
+    ],
+    "draw-toolbar-button": [
+      "2026-11-30-ink-rounds-and-craft",
+      "2026-11-27-ink-closing-fixes",
+      "2026-11-27-ink-dock",
       "2026-11-25-ink-tools"
     ],
     "lint": [
@@ -1945,11 +1956,6 @@
     "ink-digitize-api": [
       "2026-11-27-ink-closing-fixes",
       "2026-11-27-ink-toolbar-and-digitize"
-    ],
-    "draw-toolbar-button": [
-      "2026-11-27-ink-closing-fixes",
-      "2026-11-27-ink-dock",
-      "2026-11-25-ink-tools"
     ],
     "ink-digitize-bar": [
       "2026-11-27-ink-digitize",

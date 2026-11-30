@@ -8,16 +8,25 @@ import {
   lineStart,
   placeMark,
 } from '../../../features/ink/lib/inkMatch.internal';
+import { paperColor } from '../../../features/ink/lib/inkSvg.internal';
 import type { Editor } from '../../core';
 import { inkElementSpans, measureInkBlock } from './inkMeasure.internal';
 import { inkOutlinePoints, inkStrokeOutlinesPoints } from './inkPaint.internal';
 import type { InkImagesOptions, InkPassageImages } from './InkPlugin';
 
 const CROP_PADDING = 8;
+const DELETE_TEXT_COLOR = '#b91c1c';
+const DELETE_PILL_COLOR = '#fee2e2';
 const INK_TEXT_COLOR = '#111111';
+const INSERT_TEXT_COLOR = '#15803d';
+const INSERT_PILL_COLOR = '#dcfce7';
+const PRIOR_INK_OPACITY = 0.4;
 const VOID_PILL_COLOR = '#f3f4f6';
 
+type AuthoredVisualKind = 'delete' | 'insert';
+
 type DrawableRun = Readonly<{
+  authoredKind?: AuthoredVisualKind;
   font: string;
   height: number;
   isVoid: boolean;
@@ -41,11 +50,36 @@ type CapturedPassage = Readonly<{
   doc: Document;
   height: number;
   marks: readonly DrawableMark[];
+  priorMarkIds: ReadonlySet<string>;
   runs: readonly DrawableRun[];
   scale: 1 | 2;
   voids: Readonly<Record<number, string>>;
   width: number;
 }>;
+
+const authoredKindOf = (
+  start: Node | null,
+  stopAt: Element
+): AuthoredVisualKind | undefined => {
+  let found: AuthoredVisualKind | undefined;
+  let current: Element | null =
+    start instanceof Element ? start : (start?.parentElement ?? null);
+
+  while (current) {
+    const raw = current.getAttribute('data-editor-authored-kind');
+
+    if (raw) {
+      const tokens = raw.split(/\s+/);
+
+      if (tokens.includes('delete')) return 'delete';
+      if (tokens.includes('insert')) found = 'insert';
+    }
+    if (current === stopAt) break;
+    current = current.parentElement;
+  }
+
+  return found;
+};
 
 const fontOf = (element: Element, view: Window | null) => {
   const style = view?.getComputedStyle(element);
@@ -63,7 +97,8 @@ const fontOf = (element: Element, view: Window | null) => {
 const capturePassage = (
   view: Editor,
   passage: InkPassage,
-  maxSide: number
+  maxSide: number,
+  priorMarkIds: ReadonlySet<string>
 ): CapturedPassage | null => {
   if (!Number.isFinite(maxSide) || maxSide <= 0) return null;
 
@@ -135,10 +170,12 @@ const capturePassage = (
       const visible = (span.piece.textContent ?? '').trim();
       const left = rect.left - blockRect.left;
       const top = rect.top - blockRect.top;
+      const authoredKind = authoredKindOf(span.piece, element);
 
       voids[span.start] = visible;
       includeBox(left, top, rect.width, rect.height);
       runs.push({
+        ...(authoredKind ? { authoredKind } : {}),
         font: fontOf(span.piece, win),
         height: rect.height,
         isVoid: true,
@@ -152,6 +189,7 @@ const capturePassage = (
 
     const { node } = span.piece;
     const font = fontOf(node.parentElement ?? element, win);
+    const authoredKind = authoredKindOf(node, element);
 
     for (const [lineIndex, line] of liveLines.entries()) {
       const lStart = lineStart(liveLines, lineIndex);
@@ -173,6 +211,7 @@ const capturePassage = (
 
       includeBox(left, top, rect.width, rect.height);
       runs.push({
+        ...(authoredKind ? { authoredKind } : {}),
         font,
         height: rect.height,
         isVoid: false,
@@ -304,6 +343,7 @@ const capturePassage = (
     doc,
     height: Math.round(cssHeight * scale),
     marks: drawableMarks,
+    priorMarkIds,
     runs,
     scale,
     voids,
@@ -318,10 +358,13 @@ const paintMarks = (
   for (const { dx, dy, mark, outlines } of captured.marks) {
     const shiftX = dx - captured.cropLeft;
     const shiftY = dy - captured.cropTop;
+    const isPrior = captured.priorMarkIds.has(mark.id);
 
     ctx.save();
-    ctx.fillStyle = mark.brush.color;
-    ctx.globalAlpha = mark.brush.opacity;
+    ctx.fillStyle = paperColor(mark.brush.color, mark.brush.opacity);
+    ctx.globalAlpha = isPrior
+      ? mark.brush.opacity * PRIOR_INK_OPACITY
+      : mark.brush.opacity;
     for (const outline of outlines) {
       if (outline.length === 0) continue;
       ctx.beginPath();
@@ -366,14 +409,41 @@ const drawCapturedPassage = (
   for (const run of captured.runs) {
     const x = run.left - captured.cropLeft;
     const y = run.top - captured.cropTop;
+    const textColor =
+      run.authoredKind === 'delete'
+        ? DELETE_TEXT_COLOR
+        : run.authoredKind === 'insert'
+          ? INSERT_TEXT_COLOR
+          : INK_TEXT_COLOR;
 
     if (run.isVoid) {
-      onText.ctx.fillStyle = VOID_PILL_COLOR;
+      onText.ctx.fillStyle =
+        run.authoredKind === 'delete'
+          ? DELETE_PILL_COLOR
+          : run.authoredKind === 'insert'
+            ? INSERT_PILL_COLOR
+            : VOID_PILL_COLOR;
       onText.ctx.fillRect(x, y, run.width, run.height);
     }
     onText.ctx.font = run.font;
-    onText.ctx.fillStyle = INK_TEXT_COLOR;
+    onText.ctx.fillStyle = textColor;
     onText.ctx.fillText(run.text, x, y + run.height / 2);
+
+    if (run.authoredKind) {
+      const lineY =
+        run.authoredKind === 'delete'
+          ? y + run.height / 2
+          : y + Math.max(1, run.height - 2);
+
+      onText.ctx.save();
+      onText.ctx.strokeStyle = textColor;
+      onText.ctx.lineWidth = 1.5;
+      onText.ctx.beginPath();
+      onText.ctx.moveTo(x, lineY);
+      onText.ctx.lineTo(x + run.width, lineY);
+      onText.ctx.stroke();
+      onText.ctx.restore();
+    }
   }
   paintMarks(onText.ctx, captured);
 
@@ -410,10 +480,12 @@ const drawCapturedPassage = (
 export const renderInkPassageImages = (
   view: Editor,
   passages: readonly InkPassage[],
-  { maxSide }: InkImagesOptions
+  { maxSide, priorMarkIds }: InkImagesOptions
 ): Promise<ReadonlyArray<InkPassageImages | null>> => {
+  const priorSet: ReadonlySet<string> =
+    priorMarkIds && priorMarkIds.length > 0 ? new Set(priorMarkIds) : new Set();
   const snapshots = passages.map((passage) =>
-    capturePassage(view, passage, maxSide)
+    capturePassage(view, passage, maxSide, priorSet)
   );
 
   return Promise.resolve(

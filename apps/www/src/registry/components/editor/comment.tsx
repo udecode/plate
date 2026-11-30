@@ -264,6 +264,7 @@ function CommentInput({
                 <Button
                   aria-label="Cancel comment"
                   className="size-6"
+                  data-ink-passthrough=""
                   disabled={saving}
                   onClick={cancel}
                   size="icon"
@@ -277,6 +278,7 @@ function CommentInput({
                 <Button
                   aria-label="Send comment"
                   className="size-6"
+                  data-ink-passthrough=""
                   disabled={!canSubmit || saving}
                   size="icon"
                   type="submit"
@@ -294,6 +296,7 @@ function CommentInput({
                 {canSubmit && onCancel && (
                   <Button
                     aria-label={cancelLabel}
+                    data-ink-passthrough=""
                     disabled={saving}
                     onClick={cancel}
                     size="xs"
@@ -306,6 +309,7 @@ function CommentInput({
                 <Button
                   aria-label="Send comment"
                   className="size-6 shrink-0"
+                  data-ink-passthrough=""
                   disabled={!canSubmit || saving}
                   size="icon"
                   type="submit"
@@ -410,6 +414,7 @@ export function CommentThreadCard({
           index={index}
           isLast={index === thread.messages.length - 1}
           key={message.id}
+          kind={index === 0 ? commentKindOf(thread.data?.kind) : undefined}
           message={message}
           onEdit={() => {
             setInteraction(`${message.id}:edit`, true);
@@ -463,6 +468,7 @@ function CommentMessageRow({
   id,
   index,
   isLast,
+  kind,
   message,
   mine,
   onEdit,
@@ -481,6 +487,7 @@ function CommentMessageRow({
   id: string;
   index: number;
   isLast: boolean;
+  kind?: CommentKind;
   message: CommentMessage;
   mine: boolean;
   onEdit: () => void;
@@ -553,6 +560,18 @@ function CommentMessageRow({
           {message.editedAt && <span>(edited)</span>}
           {resolved && index === 0 && <span className="ms-1">Resolved</span>}
         </div>
+        {kind && (
+          <span
+            className={cn(
+              'ms-2 rounded-full px-1.5 py-0.5 text-[10px] leading-none font-medium',
+              COMMENT_KIND_STYLES[kind]
+            )}
+            data-comment-kind={kind}
+            data-slot="comment-kind"
+          >
+            {COMMENT_KIND_LABELS[kind]}
+          </span>
+        )}
 
         {(mine || canResolve) && !editing && (
           <div
@@ -565,6 +584,7 @@ function CommentMessageRow({
               <Button
                 aria-label={resolved ? 'Reopen thread' : 'Resolve thread'}
                 className="h-6 p-1 text-muted-foreground"
+                data-ink-passthrough=""
                 disabled={saving}
                 onClick={() => void mutate(resolved ? 'reopen' : 'resolve')}
                 type="button"
@@ -588,6 +608,7 @@ function CommentMessageRow({
                   <Button
                     aria-label="More comment actions"
                     className="h-6 p-1 text-muted-foreground"
+                    data-ink-passthrough=""
                     disabled={saving}
                     type="button"
                     variant="ghost"
@@ -668,6 +689,27 @@ function CommentMessageRow({
     </div>
   );
 }
+
+type CommentKind = 'answer' | 'note' | 'question';
+
+const COMMENT_KIND_LABELS: Record<CommentKind, string> = {
+  answer: 'Answer',
+  note: 'Note',
+  question: 'Question',
+};
+
+const COMMENT_KIND_STYLES: Record<CommentKind, string> = {
+  answer:
+    'bg-emerald-500/10 text-emerald-700 dark:bg-emerald-400/15 dark:text-emerald-300',
+  note: 'bg-muted text-muted-foreground',
+  question:
+    'bg-amber-500/10 text-amber-700 dark:bg-amber-400/15 dark:text-amber-300',
+};
+
+const commentKindOf = (kind: unknown): CommentKind | undefined =>
+  kind === 'answer' || kind === 'note' || kind === 'question'
+    ? kind
+    : undefined;
 
 export const formatCommentDate = (date: Date | string) => {
   const now = new Date();

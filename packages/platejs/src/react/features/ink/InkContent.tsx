@@ -10,7 +10,7 @@ import {
   type WrapContentProps,
 } from '../../core';
 import { attachInkCapture } from './inkCapture.internal';
-import { INK_TOUCH_ACTION } from './inkInput.internal';
+import { INK_FINGER_TOUCH_ACTION, INK_TOUCH_ACTION } from './inkInput.internal';
 import { createInkSurface } from './inkPaint.internal';
 import { attachInkPick } from './inkPick.internal';
 import {
@@ -66,6 +66,12 @@ const whenIdle = (run: () => void, timeoutMs?: number) => {
   return () => clearTimeout(id);
 };
 
+const afterDelay = (run: () => void, ms: number) => {
+  const id = setTimeout(run, ms);
+
+  return () => clearTimeout(id);
+};
+
 const firstElementAfter = (element: Element) => {
   for (let at: Element | null = element; at; at = at.parentElement) {
     if (at.nextElementSibling) return at.nextElementSibling;
@@ -112,6 +118,8 @@ function InkLayer({
   const editor = useModelEditor();
   const tool = useViewStore(InkPlugin, (state) => state.tool);
   const hidden = useViewStore(InkPlugin, (state) => state.hidden);
+  const digitizedMode = useViewStore(InkPlugin, (state) => state.digitizedMode);
+  const fingerDraws = useViewStore(InkPlugin, (state) => state.fingerDraws);
   const picked = useViewStore(InkPlugin, (state) => state.picked);
   const readOnly = useEditorSelector(
     view,
@@ -134,6 +142,7 @@ function InkLayer({
   );
   const highlightPreview = React.useRef<SVGPathElement>(null);
   const preview = React.useRef<SVGPathElement>(null);
+  const eraserRing = React.useRef<SVGCircleElement>(null);
 
   React.useEffect(() => {
     if (readOnly) view.plugin(InkPlugin).api.setTool(null);
@@ -160,8 +169,10 @@ function InkLayer({
       tools.get('hidden')
         ? null
         : tools.get('tool');
+    const readsFingerDraws = () => tools.get('fingerDraws');
     const attached = attachInkCapture({
       editor,
+      fingerDraws: readsFingerDraws,
       highlightPreview: highlightPreview.current ?? undefined,
       layer,
       preview: path,
@@ -181,13 +192,17 @@ function InkLayer({
       return cachedShownSet.has(mark);
     };
     const picker = attachInkPick({
-      canErase: isShownMark,
+      canErase: (mark) =>
+        isShownMark(mark) && view.plugin(InkPlugin).read.canRemoveMark(mark.id),
       editor,
+      eraserRing: eraserRing.current ?? undefined,
+      fingerDraws: readsFingerDraws,
       holds: (mark) =>
-        tools.get('showDigitized')
+        tools.get('digitizedMode') !== 'hide'
           ? view.plugin(InkPlugin).read.mark(mark.id) === mark
           : isShownMark(mark),
       layer,
+      onErasingChange: surface.setErasing,
       painted: surface.painted,
       preview: path,
       tool: live,
@@ -198,7 +213,7 @@ function InkLayer({
     const win = page.defaultView;
     let frame = 0;
     let moveFrame = 0;
-    let settle: ReturnType<typeof setTimeout> | undefined;
+    let stopSettle: (() => void) | undefined;
     let stopSlice: (() => void) | undefined;
     let audit: InkAudit | undefined;
     let painted = NOTHING_PLACED;
@@ -252,7 +267,8 @@ function InkLayer({
       }
     };
     const stopAudit = () => {
-      clearTimeout(settle);
+      stopSettle?.();
+      stopSettle = undefined;
       stopSlice?.();
       stopSlice = undefined;
       audit = undefined;
@@ -276,7 +292,7 @@ function InkLayer({
     // once the page has gone quiet.
     const settleLater = () => {
       stopAudit();
-      settle = setTimeout(() => {
+      stopSettle = afterDelay(() => {
         stopSlice = whenIdle(slice);
       }, SETTLE_MS);
     };
@@ -292,6 +308,7 @@ function InkLayer({
       ) {
         return;
       }
+      picker.layoutChanged();
       if (scrollStartedAt === undefined) {
         scrollStartedAt = performance.now();
         stopArrival?.();
@@ -321,11 +338,16 @@ function InkLayer({
     const stopLayout = observeInkLayout(editable, layer, (change, within) => {
       placer.layoutChanged(change, within);
       attached.layoutChanged(change);
+      picker.layoutChanged();
       if (change !== 'scroll') schedule();
     });
+    const onResize = () => {
+      picker.layoutChanged();
+      schedule();
+    };
 
     page.addEventListener('scroll', onScroll, { capture: true, passive: true });
-    win?.addEventListener('resize', schedule);
+    win?.addEventListener('resize', onResize);
     win?.addEventListener('beforeprint', onPrint);
     win?.addEventListener('afterprint', onAfterPrint);
     const end = () => {
@@ -333,10 +355,14 @@ function InkLayer({
       picker.cancel();
     };
     const stopTool = tools.subscribe((state, previous) => {
-      if (state.tool !== previous.tool || state.hidden !== previous.hidden) {
+      if (
+        state.tool !== previous.tool ||
+        state.hidden !== previous.hidden ||
+        state.fingerDraws !== previous.fingerDraws
+      ) {
         end();
       }
-      if (state.showDigitized !== previous.showDigitized) {
+      if (state.digitizedMode !== previous.digitizedMode) {
         end();
         schedule();
       }
@@ -361,7 +387,7 @@ function InkLayer({
       stopViewState();
       stopLayout();
       page.removeEventListener('scroll', onScroll, { capture: true });
-      win?.removeEventListener('resize', schedule);
+      win?.removeEventListener('resize', onResize);
       win?.removeEventListener('beforeprint', onPrint);
       win?.removeEventListener('afterprint', onAfterPrint);
       attached.detach();
@@ -370,10 +396,11 @@ function InkLayer({
   }, [editableRef, editor, layer, surface, view]);
 
   React.useLayoutEffect(() => {
-    surface?.setLook(hidden, picked);
-  }, [hidden, picked, surface]);
+    surface?.setLook(hidden, picked, digitizedMode);
+  }, [digitizedMode, hidden, picked, surface]);
 
   const activeTool = tool && !readOnly && !hidden ? tool : null;
+  const touchAction = fingerDraws ? INK_FINGER_TOUCH_ACTION : INK_TOUCH_ACTION;
 
   return (
     <div
@@ -387,7 +414,7 @@ function InkLayer({
         inset: 0,
         pointerEvents: activeTool ? 'auto' : 'none',
         position: 'absolute',
-        touchAction: INK_TOUCH_ACTION,
+        touchAction,
       }}
     >
       <svg aria-hidden data-ink-highlights="" style={INK_HIGHLIGHTS_SVG_STYLE}>
@@ -397,6 +424,15 @@ function InkLayer({
       <svg aria-hidden data-ink-strokes="" style={INK_STROKES_SVG_STYLE}>
         <g ref={setStrokesGroup} />
         <path data-ink-stroke="" ref={preview} />
+        <circle
+          data-ink-eraser-ring=""
+          display="none"
+          fill="rgba(255,255,255,0.35)"
+          ref={eraserRing}
+          stroke="currentColor"
+          strokeDasharray="3 2"
+          strokeWidth={1.5}
+        />
       </svg>
       <div
         data-ink-capture=""
@@ -405,7 +441,7 @@ function InkLayer({
           inset: 0,
           pointerEvents: activeTool ? 'auto' : 'none',
           position: 'absolute',
-          touchAction: INK_TOUCH_ACTION,
+          touchAction,
           zIndex: 50,
         }}
       />

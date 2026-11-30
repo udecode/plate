@@ -985,6 +985,7 @@ function SuggestionDiscussionCard({
           <Button
             aria-label="Accept suggestion"
             className="size-6 p-1 text-muted-foreground"
+            data-ink-passthrough=""
             disabled={readOnly}
             onClick={() => decide('accept')}
             variant="ghost"
@@ -994,6 +995,7 @@ function SuggestionDiscussionCard({
           <Button
             aria-label="Reject suggestion"
             className="size-6 p-1 text-muted-foreground"
+            data-ink-passthrough=""
             disabled={readOnly}
             onClick={() => decide('reject')}
             variant="ghost"
@@ -1043,6 +1045,7 @@ function SuggestionDiscussionCard({
             {outcome?.status === 'blocked' && relatedIds.length > 0 && (
               <div className="flex gap-2">
                 <Button
+                  data-ink-passthrough=""
                   disabled={readOnly}
                   onClick={() => decide('accept', relatedIds)}
                   size="sm"
@@ -1051,6 +1054,7 @@ function SuggestionDiscussionCard({
                   Accept related
                 </Button>
                 <Button
+                  data-ink-passthrough=""
                   disabled={readOnly}
                   onClick={() => decide('reject', relatedIds)}
                   size="sm"
@@ -1242,6 +1246,7 @@ function DiscussionBlockContent({
             data-active={isActive}
             data-discussion-block-trigger
             data-editor-keep-selection-visible
+            data-ink-passthrough=""
             onClick={(event) => {
               event.stopPropagation();
               store.selectBlock(blockKey, event.currentTarget);

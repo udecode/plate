@@ -1786,7 +1786,7 @@
             "name": "data-sync-review"
           }
         ],
-        "description": "Displays kept offline edits that could not automatically rebase onto the shared room, with Apply, Copy, Export JSON, and Discard actions.",
+        "description": "Displays kept local edits that could not automatically rebase onto the shared room, with Apply, Copy, Export JSON, and Discard actions.",
         "extends": [
           "Readonly<{ className?: string; editor?: SyncReviewEditor; }>"
         ]

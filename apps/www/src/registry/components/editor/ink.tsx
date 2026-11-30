@@ -34,8 +34,15 @@ const inkCursorFor = (tool: InkTool | null) => {
     );
   }
 
+  // A data-URL SVG has no text color to inherit, so `currentColor` gets a
+  // dark dot in a light ring that reads on light and dark pages.
+  const dot =
+    color === 'currentColor'
+      ? '<circle cx="8" cy="8" r="4.5" fill="#ffffff"/><circle cx="8" cy="8" r="3" fill="#1a1a1a"/>'
+      : `<circle cx="8" cy="8" r="3.5" fill="${color}" stroke="#ffffff" stroke-width="1.5"/>`;
+
   return svgCursor(
-    `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><circle cx="8" cy="8" r="3.5" fill="${color}" stroke="#ffffff" stroke-width="1.5"/></svg>`,
+    `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">${dot}</svg>`,
     8,
     8
   );

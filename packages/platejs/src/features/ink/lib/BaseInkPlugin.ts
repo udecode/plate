@@ -200,15 +200,19 @@ export type InkTool =
   | Readonly<{ size: number; type: 'erase' }>
   | Readonly<{ type: 'lasso' }>;
 
+/** How a view renders digitized marks: hidden, dimmed at 30% opacity, or full opacity. */
+export type InkDigitizedMode = 'dim' | 'hide' | 'show';
+
 /**
  * What one view shows and does with ink: the tool a pen uses, or `null` when
- * drawing is off, whether ink is hidden, whether digitized marks show faded,
- * and the ids of the marks picked.
+ * drawing is off, whether ink is hidden, how digitized marks display, whether
+ * finger touches draw instead of scrolling, and the ids of the marks picked.
  */
 export type InkViewState = {
+  digitizedMode: InkDigitizedMode;
+  fingerDraws: boolean;
   hidden: boolean;
   picked: readonly string[];
-  showDigitized: boolean;
   tool: InkTool | null;
 };
 
@@ -1177,9 +1181,10 @@ export const BaseInkPlugin = definePlugin('ink', {
   ],
   dependencies: [inkRecords],
   initialViewState: (): InkViewState => ({
+    digitizedMode: 'hide',
+    fingerDraws: false,
     hidden: false,
     picked: [],
-    showDigitized: false,
     tool: null,
   }),
   on: {

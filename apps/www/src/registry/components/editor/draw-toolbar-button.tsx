@@ -25,12 +25,17 @@ export type InkBrushPrefs = Readonly<{
   pen: InkBrush;
 }>;
 
+/**
+ * Okabe-Ito pen colors, which stay distinct under common color blindness.
+ * `Ink` follows the text color, so it reads in light and dark themes.
+ */
 export const INK_PEN_COLORS = [
-  { label: 'Blue', value: '#2563eb' },
-  { label: 'Red', value: '#dc2626' },
-  { label: 'Green', value: '#16a34a' },
-  { label: 'Purple', value: '#9333ea' },
-  { label: 'Orange', value: '#ea580c' },
+  { label: 'Ink', value: 'currentColor' },
+  { label: 'Blue', value: '#0072b2' },
+  { label: 'Vermilion', value: '#d55e00' },
+  { label: 'Green', value: '#009e73' },
+  { label: 'Purple', value: '#cc79a7' },
+  { label: 'Orange', value: '#e69f00' },
 ] as const;
 
 export const INK_HIGHLIGHT_COLORS = [

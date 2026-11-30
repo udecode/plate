@@ -1,0 +1,18 @@
+---
+id: 2026-11-30-ink-rounds-and-craft
+date: 2026-11-30
+status: draft
+kind: breaking
+summary: 'Update copied Ink, Comment, and Discussion UI for 3-state digitizedMode, Okabe-Ito + adaptive Ink swatches, author-scoped round submission, Approve hook, fingerDraws, comment kind badges, and draw-layer passthrough'
+change: { 'type': 'source', 'date': '2026-11-30', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2026-11-30-ink-dock-rounds-and-craft","kind":"breaking","migrationNotes":["Replace `showDigitized` / `setShowDigitized` calls with `digitizedMode` (`'hide' | 'dim' | 'show'`) and `setDigitizedMode`."]} -->
+
+- **`ink-dock`**, **`ink-switch-toolbar-button`**, **`draw-toolbar-button`**, **`ink`**: Switches pen presets to the Okabe-Ito colorblind-safe palette with an adaptive `"Ink"` (`currentColor`) default swatch and dual-contrast cursor, migrates addressed-ink visibility to 3-state `digitizedMode` (`hide`, `dim`, `show`), adds a **Finger draws** toggle in the brush flyout, scopes default **Send** to the current author with `submitRound` and `"Sent"` feedback, adds optional `registerInkApproveHandler`, and filters removals through `read.canRemoveMark`.
+
+<!-- entry: {"id":"2026-11-30-comment-kind-and-ink-passthrough","kind":"behavior","migrationNotes":[]} -->
+
+- **`comment`**, **`discussion`**: Renders a `thread.data.kind` badge (`Answer`, `Question`, `Note`) on the first message of a comment thread and marks interactive review buttons and block discussion triggers with `data-ink-passthrough` so they remain clickable while Draw is active.
