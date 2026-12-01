@@ -7,7 +7,7 @@ import {
   type RootKey,
 } from '../../core';
 import { snapshotEditorJsonValue } from '../../facade';
-import { isPathVisible } from './aiPolicy.internal';
+import { isEditorVisibilityFilter, isPathVisible } from './aiPolicy.internal';
 import type {
   EditorAgent,
   EditorAgentAccess,
@@ -213,9 +213,9 @@ export const createSyncServerAgentInternal = (
   if (typeof options.room !== 'string' || options.room.trim().length === 0) {
     throw new TypeError('createSyncServerAgent requires a non-empty room.');
   }
-  if (options.filter !== 'allow-all' && typeof options.filter !== 'function') {
+  if (!isEditorVisibilityFilter(options.filter)) {
     throw new TypeError(
-      'createSyncServerAgent requires filter to be "allow-all" or a function.'
+      'createSyncServerAgent requires filter to be "allow-all", a function, or { forDocument }.'
     );
   }
 

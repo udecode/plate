@@ -8,6 +8,7 @@ import {
   createEditorView,
   type Descendant,
   type Editor,
+  type EditorDocumentValue,
   type Element,
   ElementApi,
   NodeApi,
@@ -64,9 +65,12 @@ import {
   findDisallowedRemoteMediaUrls,
   findDisallowedRemoteMediaUrlsInMarkdown,
   hasHiddenDescendant,
+  isEditorVisibilityFilter,
   isPathVisible,
   isRangeVisible,
   pruneHiddenDescendants,
+  type ResolvedVisibilityFilter,
+  resolveVisibilityFilter,
 } from './aiPolicy.internal';
 import {
   canonicalJson,
@@ -97,12 +101,22 @@ import {
 } from './lockedContext.internal';
 import { bindConfinedSuggestAgent } from './webmcpConfinement.internal';
 
-/** Visibility predicate governing which blocks an AI agent or draft session may read. */
+/** Per-block visibility predicate evaluated by an AI agent or draft session. */
+export type EditorVisibilityPredicate = (
+  ctx: Readonly<{ block: Element; path: Path; root?: RootKey }>
+) => boolean;
+
+/**
+ * Visibility policy governing which blocks an AI agent or draft session may
+ * read. Pass `'allow-all'`, a per-block predicate, or `{ forDocument }` to
+ * compile a predicate once per stored document revision.
+ */
 export type EditorVisibilityFilter =
   | 'allow-all'
-  | ((
-      ctx: Readonly<{ block: Element; path: Path; root?: RootKey }>
-    ) => boolean);
+  | EditorVisibilityPredicate
+  | Readonly<{
+      forDocument: (document: EditorDocumentValue) => EditorVisibilityPredicate;
+    }>;
 
 /** Tool metadata hints exposed to model clients and browser tool hosts. */
 export type EditorToolAnnotation = Readonly<{
@@ -1209,7 +1223,8 @@ const getProposedBlock = (
   root?: RootKey,
   context?: ProposedBlockContext
 ): Element | null => {
-  const pruned = pruneHiddenDescendants(filter, block, path, root);
+  const resolved = resolveVisibilityFilter(editor, filter);
+  const pruned = pruneHiddenDescendants(resolved, block, path, root);
 
   if (!pruned) return null;
 
@@ -1496,7 +1511,7 @@ const resolveOffsetToLeafPoint = (
 
 const sliceContainsHiddenElement = (
   nodes: readonly unknown[],
-  filter: EditorVisibilityFilter,
+  filter: ResolvedVisibilityFilter,
   basePath: Path,
   root?: RootKey
 ): boolean => {
@@ -1529,11 +1544,12 @@ const summarizeAuthoredChange = (
     return `${change.kind} suggestion`;
   }
 
+  const resolvedFilter = resolveVisibilityFilter(editor, filter);
   const fragments: string[] = [];
 
   for (const part of details.parts) {
     if (part.kind === 'content') {
-      if (!isRangeVisible(editor, filter, part.range, root)) {
+      if (!isRangeVisible(editor, resolvedFilter, part.range, root)) {
         continue;
       }
 
@@ -1543,14 +1559,14 @@ const summarizeAuthoredChange = (
         (part.before &&
           sliceContainsHiddenElement(
             part.before.content,
-            filter,
+            resolvedFilter,
             basePath,
             root
           )) ||
         (part.after &&
           sliceContainsHiddenElement(
             part.after.content,
-            filter,
+            resolvedFilter,
             basePath,
             root
           ))
@@ -1609,7 +1625,9 @@ const isChangeVisible = (
     }
   }
 
-  if (filter === 'allow-all') return true;
+  const resolvedFilter = resolveVisibilityFilter(editor, filter);
+
+  if (resolvedFilter === 'allow-all') return true;
 
   const details = editor.plugin(AuthoredPlugin).read.details(change.id);
 
@@ -1619,7 +1637,9 @@ const isChangeVisible = (
         const partRoot = SelectionApi.root(part.range) ?? 'main';
 
         if (partRoot !== targetRoot) return false;
-        if (!isRangeVisible(editor, filter, part.range, root)) return false;
+        if (!isRangeVisible(editor, resolvedFilter, part.range, root)) {
+          return false;
+        }
 
         const basePath = part.range.anchor.path.slice(0, -1);
 
@@ -1627,14 +1647,14 @@ const isChangeVisible = (
           (part.before &&
             sliceContainsHiddenElement(
               part.before.content,
-              filter,
+              resolvedFilter,
               basePath,
               root
             )) ||
           (part.after &&
             sliceContainsHiddenElement(
               part.after.content,
-              filter,
+              resolvedFilter,
               basePath,
               root
             ))
@@ -1643,7 +1663,7 @@ const isChangeVisible = (
         }
       } else if (
         (part.kind === 'properties' || part.kind === 'enclosure') &&
-        !isPathVisible(editor, filter, part.path, root)
+        !isPathVisible(editor, resolvedFilter, part.path, root)
       ) {
         return false;
       }
@@ -1842,12 +1862,13 @@ const inspectCommentThreadVisibility = (
       if (attachment.elementId) {
         const { elementId: attachedElementId } = attachment;
         const targetEntry = findBlockById(editor, attachedElementId);
+        const resolvedFilter = resolveVisibilityFilter(editor, filter);
 
         if (
           targetEntry &&
-          (!isPathVisible(editor, filter, targetEntry[1], pinnedRoot) ||
+          (!isPathVisible(editor, resolvedFilter, targetEntry[1], pinnedRoot) ||
             pruneHiddenDescendants(
-              filter,
+              resolvedFilter,
               targetEntry[0],
               targetEntry[1],
               pinnedRoot
@@ -2513,9 +2534,9 @@ const createEditorAgentRuntime = (
   ) {
     throw new TypeError('createEditorAgent requires a non-empty authorId.');
   }
-  if (options.filter !== 'allow-all' && typeof options.filter !== 'function') {
+  if (!isEditorVisibilityFilter(options.filter)) {
     throw new TypeError(
-      'createEditorAgent requires filter to be "allow-all" or a function.'
+      'createEditorAgent requires filter to be "allow-all", a function, or { forDocument }.'
     );
   }
 
@@ -2526,6 +2547,8 @@ const createEditorAgentRuntime = (
   const inkEnabled = Boolean(options.ink);
   const renderInkImages = getInkImageRenderer(options);
   const { filter } = options;
+  const currentFilter = (target: Editor = editor) =>
+    resolveVisibilityFilter(target, filter);
   const prefix = validatePrefix(options.prefix ?? DEFAULT_PREFIX);
   const pinnedRoot = editor.read.view.root();
   const ephemeral = Boolean(runtimeConfig?.ephemeral);
@@ -2794,7 +2817,7 @@ const createEditorAgentRuntime = (
         if (
           filter !== 'allow-all' &&
           hasHiddenDescendant(
-            filter,
+            currentFilter(editor),
             node,
             path,
             pinnedRoot,
@@ -2885,7 +2908,7 @@ const createEditorAgentRuntime = (
       if (
         filter !== 'allow-all' &&
         hasHiddenDescendant(
-          filter,
+          currentFilter(editor),
           node,
           path,
           pinnedRoot,
@@ -3189,7 +3212,12 @@ const createEditorAgentRuntime = (
                 pinnedRoot,
                 proposedContext
               )
-            : pruneHiddenDescendants(filter, child, path, pinnedRoot);
+            : pruneHiddenDescendants(
+                currentFilter(editor),
+                child,
+                path,
+                pinnedRoot
+              );
 
           if (!proposed) continue;
 
@@ -3724,7 +3752,7 @@ const createEditorAgentRuntime = (
       if (
         filter !== 'allow-all' &&
         hasHiddenDescendant(
-          filter,
+          currentFilter(editor),
           node,
           path,
           pinnedRoot,
@@ -4763,7 +4791,7 @@ const createEditorAgentRuntime = (
         !targetEntry ||
         !isPathVisible(editor, filter, targetEntry[1], pinnedRoot) ||
         pruneHiddenDescendants(
-          filter,
+          currentFilter(editor),
           targetEntry[0],
           targetEntry[1],
           pinnedRoot
@@ -5367,7 +5395,8 @@ const createEditorAgentRuntime = (
 
     if (
       !isPathVisible(editor, filter, path, pinnedRoot) ||
-      pruneHiddenDescendants(filter, node, path, pinnedRoot) === null
+      pruneHiddenDescendants(currentFilter(editor), node, path, pinnedRoot) ===
+        null
     ) {
       return makeError(
         'not_found',
@@ -5379,7 +5408,7 @@ const createEditorAgentRuntime = (
     if (
       filter !== 'allow-all' &&
       hasHiddenDescendant(
-        filter,
+        currentFilter(editor),
         node,
         path,
         pinnedRoot,
@@ -5458,17 +5487,22 @@ const createEditorAgentRuntime = (
     );
   };
 
-  const isInkBlockVisible = (node: Element, path: Path): boolean =>
-    isPathVisible(editor, filter, path, pinnedRoot) &&
-    pruneHiddenDescendants(filter, node, path, pinnedRoot) !== null &&
-    (filter === 'allow-all' ||
-      !hasHiddenDescendant(
-        filter,
-        node,
-        path,
-        pinnedRoot,
-        editor.read.value().roots
-      ));
+  const isInkBlockVisible = (node: Element, path: Path): boolean => {
+    const resolved = currentFilter(editor);
+
+    return (
+      isPathVisible(editor, resolved, path, pinnedRoot) &&
+      pruneHiddenDescendants(resolved, node, path, pinnedRoot) !== null &&
+      (resolved === 'allow-all' ||
+        !hasHiddenDescendant(
+          resolved,
+          node,
+          path,
+          pinnedRoot,
+          editor.read.value().roots
+        ))
+    );
+  };
 
   const inspectInkMarkBlocks = (
     mark: InkMark
@@ -6168,9 +6202,11 @@ const createEditorAgentRuntime = (
 
       const path: Path = [index];
 
-      if (!isPathVisible(editor, filter, path, pinnedRoot)) continue;
+      const resolved = currentFilter(editor);
 
-      const pruned = pruneHiddenDescendants(filter, child, path, pinnedRoot);
+      if (!isPathVisible(editor, resolved, path, pinnedRoot)) continue;
+
+      const pruned = pruneHiddenDescendants(resolved, child, path, pinnedRoot);
 
       if (!pruned) continue;
 
@@ -6195,15 +6231,16 @@ const createEditorAgentRuntime = (
       (SelectionApi.root(selection) ?? 'main') === (pinnedRoot ?? 'main') &&
       isRangeVisible(editor, filter, selection, pinnedRoot)
     ) {
+      const resolvedSelectionFilter = currentFilter(editor);
       const selectedBlocks = [...editor.read.nodes.blocks({ at: selection })];
       const allVisible =
         selectedBlocks.length > 0 &&
         selectedBlocks.every(
           ([node, path]) =>
-            isPathVisible(editor, filter, path, pinnedRoot) &&
-            (filter === 'allow-all' ||
+            isPathVisible(editor, resolvedSelectionFilter, path, pinnedRoot) &&
+            (resolvedSelectionFilter === 'allow-all' ||
               !hasHiddenDescendant(
-                filter,
+                resolvedSelectionFilter,
                 node,
                 path,
                 pinnedRoot,

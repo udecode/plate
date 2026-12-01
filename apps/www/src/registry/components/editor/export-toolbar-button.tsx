@@ -98,10 +98,17 @@ const exportedHeading = (
   const value = model.read.value();
   const headingProjection: CleanProjection =
     projection === 'review' ? 'proposed' : projection;
-  const children = model.plugin(AuthoredPlugin).installed
-    ? projectAuthoredDocument(value, { projection: headingProjection }).document
-        .children
-    : value.children;
+
+  let { children } = value;
+  if (model.plugin(AuthoredPlugin).installed) {
+    const projected = projectAuthoredDocument(value, {
+      editor: model,
+      projection: headingProjection,
+    });
+    if (!projected.ok) return '';
+    ({ children } = projected.document);
+  }
+
   const heading = children.find((node) => node.type === 'heading');
 
   return heading ? NodeApi.string(heading).trim() : '';
@@ -357,7 +364,10 @@ export function ExportToolbarButton({ filename }: { filename?: string } = {}) {
       }
     });
 
-  const exportToWord = (requestedProjection?: CleanProjection | 'review') =>
+  const exportToWord = (
+    requestedProjection?: CleanProjection | 'review',
+    options?: Readonly<{ cleanCopy?: boolean }>
+  ) =>
     runExclusive(async () => {
       try {
         // Load the exporter before reading comments or pending state, so edits
@@ -366,17 +376,21 @@ export function ExportToolbarButton({ filename }: { filename?: string } = {}) {
           await import('platejs/docx/export');
         if (!mountedRef.current) return;
 
+        const cleanCopy = options?.cleanCopy === true;
         const authored = model.plugin(AuthoredPlugin);
         const unresolvedNow =
           authored.installed &&
           authored.read.changes({ limit: 1 }).items.length > 0;
-        const wordProjection =
-          requestedProjection ??
-          (unresolvedNow
-            ? (projectionChoice ?? (unresolved ? projection : 'accepted'))
-            : ('review' as const));
+        const wordProjection = cleanCopy
+          ? ('accepted' as const)
+          : (requestedProjection ??
+            (unresolvedNow
+              ? (projectionChoice ?? (unresolved ? projection : 'accepted'))
+              : ('review' as const)));
         const hasComments =
-          commentsInstalled && model.plugin(CommentsPlugin).installed;
+          !cleanCopy &&
+          commentsInstalled &&
+          model.plugin(CommentsPlugin).installed;
         const users = hasComments ? userDirectory.getUsers() : undefined;
         const exportedComments = hasComments
           ? toDocxComments(model, {
@@ -387,12 +401,12 @@ export function ExportToolbarButton({ filename }: { filename?: string } = {}) {
           : null;
         const omittedCommentCount = exportedComments?.omittedCount ?? 0;
         const { stem } = naming(wordProjection);
-        const source = docxSourceRef.current?.source;
+        const source = cleanCopy ? undefined : docxSourceRef.current?.source;
         const result = await exportDocx(model, {
           ...(exportedComments ? { comments: exportedComments.comments } : {}),
           lossPolicy: 'allow',
           projection: wordProjection,
-          source,
+          ...(source ? { source } : {}),
           ...(source && wordProjection === 'review'
             ? {}
             : { styles: DOCX_EXPORT_STYLES }),
@@ -595,6 +609,12 @@ export function ExportToolbarButton({ filename }: { filename?: string } = {}) {
             onSelect={() => exportToWord()}
           >
             Export as Word
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            disabled={isExporting}
+            onSelect={() => exportToWord('accepted', { cleanCopy: true })}
+          >
+            Export clean Word copy
           </DropdownMenuItem>
           {unresolved && (
             <DropdownMenuItem

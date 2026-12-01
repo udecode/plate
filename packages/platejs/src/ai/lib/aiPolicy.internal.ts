@@ -11,7 +11,78 @@ import {
   SelectionApi,
   TextApi,
 } from '../../core';
-import type { EditorVisibilityFilter } from './editorAgent';
+import type {
+  EditorVisibilityFilter,
+  EditorVisibilityPredicate,
+} from './editorAgent';
+
+/** Resolved per-block visibility filter for the active document revision. */
+export type ResolvedVisibilityFilter = 'allow-all' | EditorVisibilityPredicate;
+
+type CachedVisibilityPredicate = Readonly<{
+  predicate: EditorVisibilityPredicate;
+  revision: string;
+}>;
+
+const visibilityFilterCache = new WeakMap<
+  object,
+  WeakMap<object, CachedVisibilityPredicate>
+>();
+
+/**
+ * Validate that `value` is a supported `EditorVisibilityFilter` (`'allow-all'`,
+ * a per-block predicate, or `{ forDocument }`).
+ *
+ * @internal
+ */
+export const isEditorVisibilityFilter = (
+  value: unknown
+): value is EditorVisibilityFilter =>
+  value === 'allow-all' ||
+  typeof value === 'function' ||
+  (typeof value === 'object' &&
+    value !== null &&
+    typeof (value as Readonly<{ forDocument?: unknown }>).forDocument ===
+      'function');
+
+/**
+ * Compile a document-scoped `{ forDocument }` visibility filter once per stored
+ * document revision and cache the resulting predicate per `(filter, editor)`.
+ *
+ * @internal
+ */
+export const resolveVisibilityFilter = (
+  editor: Editor,
+  filter: EditorVisibilityFilter
+): ResolvedVisibilityFilter => {
+  if (filter === 'allow-all' || typeof filter === 'function') {
+    return filter;
+  }
+
+  const revision = editor.read.revision();
+  let perEditor = visibilityFilterCache.get(filter);
+  const cached = perEditor?.get(editor);
+
+  if (cached && cached.revision === revision) {
+    return cached.predicate;
+  }
+
+  const predicate = filter.forDocument(editor.read.value());
+
+  if (typeof predicate !== 'function') {
+    throw new TypeError(
+      'EditorVisibilityFilter.forDocument must return a predicate function.'
+    );
+  }
+
+  if (!perEditor) {
+    perEditor = new WeakMap();
+    visibilityFilterCache.set(filter, perEditor);
+  }
+  perEditor.set(editor, { predicate, revision });
+
+  return predicate;
+};
 
 const REMOTE_URL_SCHEME_RE = /^(?:https?:|[/\\]{2})/i;
 const REMOTE_URL_BASE = 'https://editor.invalid';
@@ -65,7 +136,7 @@ const URL_PROP_KEYS = ['url', 'src', 'poster'] as const;
  * @internal
  */
 export const isElementAllowed = (
-  filter: EditorVisibilityFilter,
+  filter: ResolvedVisibilityFilter,
   block: Element,
   path: Path,
   root?: RootKey
@@ -90,13 +161,17 @@ export const isPathVisible = (
 ): boolean => {
   if (filter === 'allow-all') return true;
 
+  const resolved = resolveVisibilityFilter(editor, filter);
+
+  if (resolved === 'allow-all') return true;
+
   for (let depth = 1; depth <= path.length; depth += 1) {
     const ancestorPath = path.slice(0, depth);
     const entry = editor.read.nodes.get(ancestorPath, {
       match: ElementApi.isElement,
     });
 
-    if (entry && !isElementAllowed(filter, entry[0], entry[1], root)) {
+    if (entry && !isElementAllowed(resolved, entry[0], entry[1], root)) {
       return false;
     }
   }
@@ -112,7 +187,7 @@ export const isPathVisible = (
  * @internal
  */
 export const pruneHiddenDescendants = (
-  filter: EditorVisibilityFilter,
+  filter: ResolvedVisibilityFilter,
   node: Element,
   path: Path,
   root?: RootKey
@@ -176,7 +251,7 @@ export const pruneHiddenDescendants = (
  * @internal
  */
 export const hasHiddenDescendant = (
-  filter: EditorVisibilityFilter,
+  filter: ResolvedVisibilityFilter,
   node: Element,
   path: Path,
   root?: RootKey,
@@ -274,10 +349,14 @@ export const isRangeVisible = (
     focus: { offset: range.focus.offset, path: range.focus.path },
   };
 
-  if (!isPathVisible(view, filter, localRange.anchor.path, rangeRoot)) {
+  const resolved = resolveVisibilityFilter(editor, filter);
+
+  if (resolved === 'allow-all') return true;
+
+  if (!isPathVisible(view, resolved, localRange.anchor.path, rangeRoot)) {
     return false;
   }
-  if (!isPathVisible(view, filter, localRange.focus.path, rangeRoot)) {
+  if (!isPathVisible(view, resolved, localRange.focus.path, rangeRoot)) {
     return false;
   }
 
@@ -285,7 +364,7 @@ export const isRangeVisible = (
     at: localRange,
     match: ElementApi.isElement,
   })) {
-    if (!isElementAllowed(filter, node, path, rangeRoot)) {
+    if (!isElementAllowed(resolved, node, path, rangeRoot)) {
       return false;
     }
   }
@@ -336,6 +415,7 @@ export const buildFilteredSerializeDocument = (
   }
 
   const value = editor.read.value();
+  const resolved = resolveVisibilityFilter(editor, filter);
   const root = editor.read.view.root();
   let roots: Record<string, Element[]> | undefined;
 
@@ -381,7 +461,7 @@ export const buildFilteredSerializeDocument = (
 
         if (!child || !ElementApi.isElement(child)) continue;
 
-        const pruned = pruneHiddenDescendants(filter, child, [index], key);
+        const pruned = pruneHiddenDescendants(resolved, child, [index], key);
 
         if (pruned) filteredRootNodes.push(pruned);
       }

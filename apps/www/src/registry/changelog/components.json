@@ -162,6 +162,7 @@
     ],
     "export-toolbar-button": [
       "2026-12-01-export-button-disabled",
+      "2026-12-01-export-clean-word-copy",
       "2026-12-01-export-warning-priority",
       "2026-11-30-comments-docx-and-discussion-fixes",
       "2026-11-30-export-toolbar-ergonomics",
@@ -189,6 +190,10 @@
       "2026-08-13-fix-registry-install-dependencies",
       "2026-01-20-add-docx-file-import-word-export-support",
       "2025-10-17-fix-react-decouple"
+    ],
+    "ai-config": [
+      "2026-12-01-export-clean-word-copy",
+      "2026-11-29-ai-agent-and-webmcp"
     ],
     "find": [
       "2026-12-01-find-closed-bar-scroll",
@@ -1810,7 +1815,6 @@
       "2026-08-17-flat-editor-registry",
       "2026-07-26-plugin-store-state"
     ],
-    "ai-config": ["2026-11-29-ai-agent-and-webmcp"],
     "copilot": [
       "2026-11-29-ai-agent-webmcp-and-copilot-fixes",
       "2026-11-29-copilot-streaming",

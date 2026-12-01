@@ -18,6 +18,8 @@ import {
   isElementAllowed,
   isPathVisible,
   pruneHiddenDescendants,
+  type ResolvedVisibilityFilter,
+  resolveVisibilityFilter,
 } from './aiPolicy.internal';
 import type { EditorVisibilityFilter } from './editorAgent';
 import {
@@ -92,7 +94,7 @@ export const hasEditableAISelection = (
   editor: Editor,
   refs?: HasEditableAISelectionRefs
 ): boolean => {
-  const filter = refs?.filter ?? 'allow-all';
+  const filter = resolveVisibilityFilter(editor, refs?.filter ?? 'allow-all');
   const root = editor.read.view.root();
   const { roots } = editor.read.value();
   const selectedCells = getSelectedTableCells(editor);
@@ -208,7 +210,7 @@ export const serializeAIEditContext = (
   editor: Editor,
   options: SerializeAIEditContextOptions
 ): SerializedAIEditContext => {
-  const { filter } = options;
+  const filter = resolveVisibilityFilter(editor, options.filter);
   const root = editor.read.view.root();
   const { entries } = resolveAISelectedBlocks(editor);
   const providedByPath = new Map(
@@ -327,7 +329,7 @@ const unescapeSelectionMarkers = (
   editor: Editor,
   text: string,
   includeSelectionMarkers: boolean,
-  filter: EditorVisibilityFilter
+  filter: ResolvedVisibilityFilter
 ): string => {
   let output = text
     .replace(`\\${SELECTION_START}`, SELECTION_START)
@@ -377,7 +379,7 @@ const unescapeSelectionMarkers = (
 };
 
 const collectHiddenRelativePaths = (
-  filter: EditorVisibilityFilter,
+  filter: ResolvedVisibilityFilter,
   node: Element,
   absolutePath: Path,
   root: string | undefined,
@@ -480,7 +482,8 @@ export const serializeAISelectionMarkdown = (
   editor: Editor,
   options: SerializeAISelectionMarkdownOptions
 ): string => {
-  const { filter, includeSelectionMarkers = false } = options;
+  const { includeSelectionMarkers = false } = options;
+  const filter = resolveVisibilityFilter(editor, options.filter);
   const root = editor.read.view.root();
   const entries = [...editor.read.nodes.blocks()].filter(([, blockPath]) =>
     isPathVisible(editor, filter, blockPath, root)

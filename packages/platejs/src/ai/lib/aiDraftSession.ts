@@ -38,9 +38,11 @@ import {
 import {
   findDisallowedRemoteMediaUrlsInMarkdown,
   hasHiddenDescendant,
+  isEditorVisibilityFilter,
   isPathVisible,
   isRangeVisible,
   pruneHiddenDescendants,
+  resolveVisibilityFilter,
   sanitizeRemoteMediaNodes,
 } from './aiPolicy.internal';
 import type { EditorVisibilityFilter } from './editorAgent';
@@ -272,14 +274,16 @@ export const createAIDraftSession = (
   ) {
     throw new TypeError('createAIDraftSession requires a non-empty authorId.');
   }
-  if (options.filter !== 'allow-all' && typeof options.filter !== 'function') {
+  if (!isEditorVisibilityFilter(options.filter)) {
     throw new TypeError(
-      'createAIDraftSession requires filter to be "allow-all" or a function.'
+      'createAIDraftSession requires filter to be "allow-all", a function, or { forDocument }.'
     );
   }
 
   const { authorId } = options;
   const { filter } = options;
+  const currentFilter = (target: Editor = editor) =>
+    resolveVisibilityFilter(target, filter);
   const { mode } = options;
   const pinnedRoot = editor.read.view.root();
   const baselineRevision = editor.read.revision();
@@ -289,15 +293,16 @@ export const createAIDraftSession = (
     : null;
   const resolvedSelection = resolveAISelectedBlocks(editor);
   const initialRoots = editor.read.value().roots;
+  const initialFilter = currentFilter(editor);
   const selectionContainsHiddenBlocks = resolvedSelection.entries.some(
     ([node, path]) =>
-      !isPathVisible(editor, filter, path, pinnedRoot) ||
-      hasHiddenDescendant(filter, node, path, pinnedRoot, initialRoots)
+      !isPathVisible(editor, initialFilter, path, pinnedRoot) ||
+      hasHiddenDescendant(initialFilter, node, path, pinnedRoot, initialRoots)
   );
   const visibleEntries = resolvedSelection.entries.filter(
     ([node, path]) =>
-      isPathVisible(editor, filter, path, pinnedRoot) &&
-      pruneHiddenDescendants(filter, node, path, pinnedRoot) !== null
+      isPathVisible(editor, initialFilter, path, pinnedRoot) &&
+      pruneHiddenDescendants(initialFilter, node, path, pinnedRoot) !== null
   );
 
   const selectionAnchor =
@@ -728,7 +733,13 @@ export const createAIDraftSession = (
     return (
       selectionContainsHiddenBlocks ||
       entries.some(([node, path]) =>
-        hasHiddenDescendant(filter, node, path, pinnedRoot, roots)
+        hasHiddenDescendant(
+          currentFilter(editor),
+          node,
+          path,
+          pinnedRoot,
+          roots
+        )
       )
     );
   };
@@ -1663,7 +1674,7 @@ export const createAIDraftSession = (
 
     if (
       hasHiddenDescendant(
-        filter,
+        currentFilter(proposeView),
         cellEntry[0],
         cellEntry[1],
         pinnedRoot,
@@ -1828,7 +1839,7 @@ export const createAIDraftSession = (
       clipEnd?: Readonly<{ offset: number; path: Path }>
     ) => {
       const pruned = pruneHiddenDescendants(
-        filter,
+        currentFilter(rootView),
         node,
         blockPath,
         pinnedRoot

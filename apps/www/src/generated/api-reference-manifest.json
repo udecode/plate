@@ -10157,12 +10157,23 @@
         },
         "platejs/ai:EditorVisibilityFilter": {
           "aliases": [],
-          "documentation": "Visibility predicate governing which blocks an AI agent or draft session may read.",
+          "documentation": "Visibility policy governing which blocks an AI agent or draft session may\nread. Pass `'allow-all'`, a per-block predicate, or `{ forDocument }` to\ncompile a predicate once per stored document revision.",
           "entrypoint": "platejs/ai",
           "kind": "type",
           "name": "EditorVisibilityFilter",
           "runtime": false,
-          "signature": "type EditorVisibilityFilter = 'allow-all' | ((ctx: Readonly<{\n  block: Element$1;\n  path: Path;\n  root?: RootKey;\n}>) => boolean);",
+          "signature": "type EditorVisibilityFilter = 'allow-all' | EditorVisibilityPredicate | Readonly<{\n  forDocument: (document: EditorDocumentValue) => EditorVisibilityPredicate;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/ai:EditorVisibilityPredicate": {
+          "aliases": [],
+          "documentation": "Per-block visibility predicate evaluated by an AI agent or draft session.",
+          "entrypoint": "platejs/ai",
+          "kind": "type",
+          "name": "EditorVisibilityPredicate",
+          "runtime": false,
+          "signature": "type EditorVisibilityPredicate = (ctx: Readonly<{\n  block: Element$1;\n  path: Path;\n  root?: RootKey;\n}>) => boolean;",
           "source": null,
           "typeParameters": []
         },

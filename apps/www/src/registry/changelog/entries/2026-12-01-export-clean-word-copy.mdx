@@ -1,0 +1,15 @@
+---
+id: 2026-12-01-export-clean-word-copy
+date: 2026-12-01
+status: draft
+kind: feature
+summary: 'Add Export clean Word copy option to ExportToolbarButton and support { forDocument } in ai-config'
+change: { 'type': 'source', 'date': '2026-12-01', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2026-12-01-export-clean-word-copy-b8e2f410","kind":"feature","migrationNotes":[]} -->
+
+- **`export-toolbar-button`**: Add `Export clean Word copy` to export an accepted Word `.docx` without comments, pending suggestions, review XML, or retained source archive metadata, and pass `editor` to `projectAuthoredDocument` when deriving export filenames
+- **`ai-config`**: Support document-scoped `{ forDocument }` `EditorVisibilityFilter` policies in `isAIVisiblePath`, `pruneAIHidden`, and `serializeAIVisibleMarkdown`

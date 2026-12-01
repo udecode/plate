@@ -19,6 +19,7 @@ import {
   buildFilteredSerializeDocument,
   isPathVisible,
   pruneHiddenDescendants,
+  resolveVisibilityFilter,
   sanitizeRemoteMediaNodes,
 } from '../lib/aiPolicy.internal';
 import type { EditorVisibilityFilter } from '../lib/editorAgent';
@@ -525,6 +526,7 @@ export const buildCopilotFIMPrompt = (
       ? createEditorView(editor, { root: selectionRoot })
       : editor;
   const root = view.read.view.root();
+  const resolvedFilter = resolveVisibilityFilter(view, filter);
   const currentEntry = view.read.nodes.block({ at: selection });
 
   if (!currentEntry) return '';
@@ -534,13 +536,13 @@ export const buildCopilotFIMPrompt = (
   if (
     isCopilotCodeBlock(view, currentBlock) ||
     isAIPathNonWritable(view, currentPath) ||
-    !isPathVisible(view, filter, currentPath, root)
+    !isPathVisible(view, resolvedFilter, currentPath, root)
   ) {
     return '';
   }
 
   const visibleCurrent = pruneHiddenDescendants(
-    filter,
+    resolvedFilter,
     currentBlock,
     currentPath,
     root
@@ -578,7 +580,7 @@ export const buildCopilotFIMPrompt = (
     }
 
     const visibleSibling = pruneHiddenDescendants(
-      filter,
+      resolvedFilter,
       sibling,
       siblingPath,
       root
@@ -609,7 +611,7 @@ export const buildCopilotFIMPrompt = (
     }
 
     const visibleSibling = pruneHiddenDescendants(
-      filter,
+      resolvedFilter,
       sibling,
       siblingPath,
       root

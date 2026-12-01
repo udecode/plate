@@ -35,7 +35,7 @@ All Plate AI surfaces share the same document model, visibility filters, and rev
 
 - **One tool catalog across UI, browser, and server.** `platejs/ai` exports zero-React, zero-AI-SDK document tools (`getEditorTools`) so your sidebar `AgentChat`, WebMCP browser clients (`registerEditorTools`), and headless sync workers (`createSyncServerAgent`) execute the same structured operations against the editor schema.
 - **Reviewable proposals instead of silent overwrites.** Selection edits, multi-cell table edits, and Ink-to-Agent replies land as authored proposals (`AuthoredPlugin`) or anchored comments (`CommentsPlugin`) so users accept or reject changes with full undo support.
-- **Consistent safety boundaries.** Recursive visibility filtering (`filter`), `<Locked ref="lN" />` placeholders for [locked blocks](/docs/lock), and default-deny remote media guards (`allowRemoteMediaUrl`, `InertRemoteMediaPlugin`) prevent hidden content leaks and unsafe writes.
+- **Consistent safety boundaries.** Recursive visibility filtering (`filter` as a per-block `EditorVisibilityPredicate` or document-scoped `{ forDocument }` compiler), `<Locked ref="lN" />` placeholders for [locked blocks](/docs/lock), and default-deny remote media guards (`allowRemoteMediaUrl`, `InertRemoteMediaPlugin`) prevent hidden content leaks and unsafe writes.
 
 ## Quick setup
 

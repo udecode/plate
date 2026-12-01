@@ -1,0 +1,72 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-01-export-clean-word-copy",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-01-export-clean-word-copy.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-01",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "feature",
+  "summary": "Add Export clean Word copy option to ExportToolbarButton and support { forDocument } in ai-config",
+  "targets": [
+    {
+      "name": "export-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/export-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "ai-config",
+      "files": ["apps/www/src/registry/components/editor/ai-config.ts"],
+      "definitionFiles": ["apps/www/src/registry/registry-components.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-01-export-clean-word-copy-b8e2f410",
+      "kind": "feature",
+      "summary": "Add `Export clean Word copy` to export an accepted Word `.docx` without comments, pending suggestions, review XML, or retained source archive metadata, and pass `editor` to `projectAuthoredDocument` when deriving export filenames",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["export-toolbar-button"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-01",
+          "entry": "2026-12-01-export-clean-word-copy",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-01-export-clean-word-copy-2",
+      "kind": "behavior",
+      "summary": "Support document-scoped `{ forDocument }` `EditorVisibilityFilter` policies in `isAIVisiblePath`, `pruneAIHidden`, and `serializeAIVisibleMarkdown`",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["ai-config"],
+      "source": {
+        "line": 15,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2026-12-01",
+          "entry": "2026-12-01-export-clean-word-copy",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

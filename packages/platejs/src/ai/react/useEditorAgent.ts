@@ -4,6 +4,7 @@ import React from 'react';
 
 import {
   type Editor,
+  type EditorDocumentValue,
   type RangeGeometry,
   type RangeRects,
   useEditor,
@@ -17,6 +18,8 @@ import {
   type EditorAgentAccess,
   type EditorAgentOptions,
   type EditorAgentPresence,
+  type EditorVisibilityFilter,
+  type EditorVisibilityPredicate,
   createEditorAgent,
 } from '../lib/editorAgent';
 import { bindInkImageRenderer } from '../lib/inkRuntime.internal';
@@ -63,6 +66,10 @@ const createManagedEditorAgent = (
   };
 
   const createInner = () => {
+    let cachedSourceFilter: EditorVisibilityFilter | null = null;
+    let cachedDocument: EditorDocumentValue | null = null;
+    let cachedPredicate: EditorVisibilityPredicate | null = null;
+
     const innerOptions: EditorAgentOptions = {
       ...(config.access !== undefined ? { access: config.access } : {}),
       allow: (call, ctx) => {
@@ -80,12 +87,26 @@ const createManagedEditorAgent = (
       ...(config.editorId !== undefined ? { editorId: config.editorId } : {}),
       filter: config.isAllowAllFilter
         ? 'allow-all'
-        : (ctx) => {
-            if (!latestOptions) return false;
+        : {
+            forDocument: (document) => (ctx) => {
+              if (!latestOptions) return false;
 
-            return latestOptions.filter === 'allow-all'
-              ? true
-              : latestOptions.filter(ctx);
+              const current = latestOptions.filter;
+
+              if (current === 'allow-all') return true;
+              if (typeof current === 'function') return current(ctx);
+              if (
+                cachedSourceFilter !== current ||
+                cachedDocument !== document ||
+                !cachedPredicate
+              ) {
+                cachedSourceFilter = current;
+                cachedDocument = document;
+                cachedPredicate = current.forDocument(document);
+              }
+
+              return cachedPredicate(ctx);
+            },
           },
       ...(config.hasIdempotencyStore
         ? {

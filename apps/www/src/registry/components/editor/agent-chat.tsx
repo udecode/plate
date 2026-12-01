@@ -990,7 +990,7 @@ function AgentChatSession({
           return [];
         }
 
-        const pruned = pruneAIHidden(node, [index], root);
+        const pruned = pruneAIHidden(node, [index], root, currentEditor);
 
         if (!pruned) return [];
 
@@ -1050,7 +1050,7 @@ function AgentChatSession({
           continue;
         }
 
-        const pruned = pruneAIHidden(node, [index], root);
+        const pruned = pruneAIHidden(node, [index], root, currentEditor);
 
         if (!pruned) continue;
 

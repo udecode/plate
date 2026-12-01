@@ -92,6 +92,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-01-export-clean-word-copy",
+      "href": "/registry/changelog/2026-12-01-export-clean-word-copy.json",
+      "status": "draft",
+      "kind": "feature",
+      "summary": "Add Export clean Word copy option to ExportToolbarButton and support { forDocument } in ai-config",
+      "change": {
+        "type": "source",
+        "date": "2026-12-01",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["export-toolbar-button", "ai-config"],
+      "entries": 2,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-01-export-warning-priority",
       "href": "/registry/changelog/2026-12-01-export-warning-priority.json",
       "status": "draft",

@@ -6,7 +6,10 @@ import {
   type Path,
   type RootKey,
 } from 'platejs';
-import type { EditorVisibilityFilter } from 'platejs/ai';
+import type {
+  EditorVisibilityFilter,
+  EditorVisibilityPredicate,
+} from 'platejs/ai';
 import { AuthoredPlugin } from 'platejs/authored';
 import { MarkdownPlugin } from 'platejs/markdown';
 import * as React from 'react';
@@ -55,28 +58,57 @@ export const useAIConfig = (): AIConfig =>
  */
 export const aiVisibilityFilter: EditorVisibilityFilter = () => true;
 
-const passes = (
+type ResolvedAIFilter = 'allow-all' | EditorVisibilityPredicate;
+
+const aiFilterCache = new WeakMap<
+  object,
+  WeakMap<
+    object,
+    Readonly<{ predicate: EditorVisibilityPredicate; revision: string }>
+  >
+>();
+
+const resolveAIFilter = (
   filter: EditorVisibilityFilter,
+  editor?: Editor
+): ResolvedAIFilter => {
+  if (filter === 'allow-all' || typeof filter === 'function') return filter;
+  if (!editor) return () => false;
+
+  const revision = editor.read.revision();
+  let perEditor = aiFilterCache.get(filter);
+  const cached = perEditor?.get(editor);
+
+  if (cached && cached.revision === revision) return cached.predicate;
+
+  const predicate = filter.forDocument(editor.read.value());
+
+  if (!perEditor) {
+    perEditor = new WeakMap();
+    aiFilterCache.set(filter, perEditor);
+  }
+  perEditor.set(editor, { predicate, revision });
+
+  return predicate;
+};
+
+const passes = (
+  filter: ResolvedAIFilter,
   block: Element,
   path: Path,
   root: RootKey | undefined
 ) => filter === 'allow-all' || filter({ block, path, root });
 
-const isBlockVisible = (
-  block: Element,
-  path: Path,
-  root: RootKey | undefined
-) => passes(aiVisibilityFilter, block, path, root);
-
 /** Whether the element at `path` and every element above it pass the filter. */
 export const isAIVisiblePath = (editor: Editor, path: Path): boolean => {
   const root = editor.read.view.root();
+  const resolved = resolveAIFilter(aiVisibilityFilter, editor);
 
   for (let depth = 1; depth <= path.length; depth += 1) {
     const at = path.slice(0, depth);
     const node = editor.read.nodes.get(at)?.[0];
 
-    if (ElementApi.isElement(node) && !isBlockVisible(node, at, root)) {
+    if (ElementApi.isElement(node) && !passes(resolved, node, at, root)) {
       return false;
     }
   }
@@ -84,13 +116,13 @@ export const isAIVisiblePath = (editor: Editor, path: Path): boolean => {
   return true;
 };
 
-/** Copies `node` without the descendants the filter hides, or `null` when it hides `node`. */
-export const pruneAIHidden = (
+const pruneWithResolvedFilter = (
+  resolved: ResolvedAIFilter,
   node: Element,
   path: Path,
   root: RootKey | undefined
 ): Element | null => {
-  if (!isBlockVisible(node, path, root)) return null;
+  if (!passes(resolved, node, path, root)) return null;
 
   let hadElementChildren = false;
   let hadTextChildren = false;
@@ -105,7 +137,12 @@ export const pruneAIHidden = (
     }
 
     hadElementChildren = true;
-    const pruned = pruneAIHidden(child, [...path, index], root);
+    const pruned = pruneWithResolvedFilter(
+      resolved,
+      child,
+      [...path, index],
+      root
+    );
 
     if (pruned) children.push(pruned);
   });
@@ -118,6 +155,20 @@ export const pruneAIHidden = (
 
   return { ...node, children };
 };
+
+/** Copies `node` without the descendants the filter hides, or `null` when it hides `node`. */
+export const pruneAIHidden = (
+  node: Element,
+  path: Path,
+  root: RootKey | undefined,
+  editor?: Editor
+): Element | null =>
+  pruneWithResolvedFilter(
+    resolveAIFilter(aiVisibilityFilter, editor),
+    node,
+    path,
+    root
+  );
 
 /**
  * Serializes the visible part of each entry to Markdown, reading pending
@@ -132,11 +183,12 @@ export const serializeAIVisibleMarkdown = (
   if (!markdown.installed) return '';
 
   const root = editor.read.view.root();
+  const resolved = resolveAIFilter(aiVisibilityFilter, editor);
   const children: Element[] = [];
 
   for (const [node, path] of entries) {
     const pruned = isAIVisiblePath(editor, path.slice(0, -1))
-      ? pruneAIHidden(node, path, root)
+      ? pruneWithResolvedFilter(resolved, node, path, root)
       : null;
 
     if (pruned) children.push(pruned);
@@ -187,7 +239,12 @@ export const serializeAIVisibleMarkdown = (
 
         if (!child || !ElementApi.isElement(child)) continue;
 
-        const pruned = pruneAIHidden(child, [index], rootId);
+        const pruned = pruneWithResolvedFilter(
+          resolved,
+          child,
+          [index],
+          rootId
+        );
 
         if (pruned) filteredRootNodes.push(pruned);
       }
