@@ -84,7 +84,7 @@ const decodeCssEscapes = (value: string) =>
     }
   );
 
-const isResourceBearingCss = (value: string) =>
+export const isResourceBearingCss = (value: string) =>
   CSS_RESOURCE.test(decodeCssEscapes(value));
 
 export type HtmlMathmlPlace = 'hidden' | 'inside' | 'outside';

@@ -20,6 +20,7 @@ import {
   type HtmlMathmlPlace,
   type HtmlUnsafeRemoval,
 } from './htmlSafety';
+import { inlineHtmlAstStyleSheets } from './htmlStyleInline.internal';
 import type {
   HtmlDiagnostic,
   HtmlErrorDiagnostic,
@@ -528,6 +529,7 @@ export const parseHtmlAst = (
 
     const removals: HtmlWarningDiagnostic[] = [];
 
+    inlineHtmlAstStyleSheets(tree, limits);
     applySafetyPolicy(
       source,
       tree,

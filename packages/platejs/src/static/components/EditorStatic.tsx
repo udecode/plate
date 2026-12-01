@@ -15,6 +15,7 @@ import {
   RangeApi,
   TextApi,
   MAIN_ROOT_KEY,
+  getCompiledEditorSchema,
   getInternalEditorRuntimeOwner,
   getReaderRange,
   withDocumentViewRead,
@@ -37,11 +38,12 @@ import {
   getStaticDocumentView,
   getStaticRootView,
 } from '../internal/staticDocumentView';
-import {
-  isStaticInertRemoteMedia,
-  readStaticPendingMediaAttributes,
-} from '../internal/staticPendingMedia.internal';
+import { readStaticPendingMediaAttributes } from '../internal/staticPendingMedia.internal';
 import { getStaticPresentationPeers } from '../internal/staticPresentation';
+import {
+  isSameStaticViewState,
+  sameStaticElementProps,
+} from '../internal/staticViewState.internal';
 import { pipeRenderElementStatic } from '../pipeRenderElementStatic.internal';
 import { pipeRenderLeafStatic } from '../pluginRenderLeafStatic.internal';
 import { pipeRenderTextStatic } from '../pluginRenderTextStatic.internal';
@@ -673,36 +675,28 @@ const hasStaticReuseKeyWithin = (editor: Editor, element: Element): boolean => {
   return hasKey;
 };
 
-const sameStaticElementProps = (left: Element, right: Element): boolean => {
-  const leftKeys = Object.keys(left);
-  const rightKeys = Object.keys(right);
-
-  if (leftKeys.length !== rightKeys.length) return false;
-  for (const key of leftKeys) {
-    if (key === 'children') continue;
-    if (!(key in right)) return false;
-    const a = (left as Record<string, unknown>)[key];
-    const b = (right as Record<string, unknown>)[key];
-
-    if (a === b) continue;
-    if (
-      Array.isArray(a) &&
-      Array.isArray(b) &&
-      a.length === b.length &&
-      a.every((item, index) => item === b[index])
-    ) {
-      continue;
-    }
-
-    return false;
-  }
-
-  return true;
-};
-
 const gridWidths = new WeakMap<Element, number>();
 
-const getGridWidth = (container: Element): number => {
+type CompiledSchema = ReturnType<typeof getCompiledEditorSchema>;
+
+const getGridSpanKey = (
+  compiledSchema: CompiledSchema,
+  type: string,
+  axis: 'columnSpan' | 'rowSpan'
+): string | undefined => {
+  const structure = compiledSchema.elements.byType.get(type)?.structure;
+
+  if (structure?.kind !== 'grid' || structure.role !== 'cell') return undefined;
+
+  const handle = structure[axis];
+
+  return typeof handle === 'string' ? handle : handle?.key;
+};
+
+const getGridWidth = (
+  compiledSchema: CompiledSchema,
+  container: Element
+): number => {
   let width = gridWidths.get(container);
 
   if (width === undefined) {
@@ -713,7 +707,14 @@ const getGridWidth = (container: Element): number => {
 
       for (const cell of row.children) {
         if (!ElementApi.isElement(cell)) continue;
-        const { colSpan } = cell as { colSpan?: unknown };
+        const colSpanKey = getGridSpanKey(
+          compiledSchema,
+          cell.type,
+          'columnSpan'
+        );
+        const colSpan = colSpanKey
+          ? (cell as Record<string, unknown>)[colSpanKey]
+          : undefined;
 
         rowWidth +=
           typeof colSpan === 'number' && Number.isFinite(colSpan) && colSpan > 1
@@ -729,6 +730,7 @@ const getGridWidth = (container: Element): number => {
 };
 
 const hasRowSpanPast = (
+  compiledSchema: CompiledSchema,
   row: Descendant,
   rowIndex: number,
   unchangedRows: number
@@ -737,7 +739,10 @@ const hasRowSpanPast = (
 
   for (const cell of row.children) {
     if (!ElementApi.isElement(cell)) continue;
-    const { rowSpan } = cell as { rowSpan?: unknown };
+    const rowSpanKey = getGridSpanKey(compiledSchema, cell.type, 'rowSpan');
+    const rowSpan = rowSpanKey
+      ? (cell as Record<string, unknown>)[rowSpanKey]
+      : undefined;
 
     if (
       typeof rowSpan === 'number' &&
@@ -753,6 +758,7 @@ const hasRowSpanPast = (
 };
 
 const isUnchangedAtPath = (
+  editor: Editor,
   prevRootNodes: readonly Descendant[],
   nextRootNodes: readonly Descendant[],
   path: Path
@@ -782,22 +788,27 @@ const isUnchangedAtPath = (
 
   if (path[1] >= unchangedChildren) return false;
 
-  const row = nextBlock.children[path[1]];
+  const compiledSchema = getCompiledEditorSchema(editor);
+  const blockStructure = compiledSchema.elements.byType.get(
+    nextBlock.type
+  )?.structure;
 
-  if (
-    ElementApi.isElement(row) &&
-    row.children.some((child) => ElementApi.isElement(child))
-  ) {
-    if (getGridWidth(prevBlock) !== getGridWidth(nextBlock)) return false;
-    if (hasRowSpanPast(row, path[1], unchangedChildren)) return false;
+  if (blockStructure?.kind === 'grid' && blockStructure.role === 'grid') {
+    const row = nextBlock.children[path[1]];
+
+    if (
+      getGridWidth(compiledSchema, prevBlock) !==
+      getGridWidth(compiledSchema, nextBlock)
+    ) {
+      return false;
+    }
+    if (hasRowSpanPast(compiledSchema, row, path[1], unchangedChildren)) {
+      return false;
+    }
   }
 
   return true;
 };
-
-const isSameStaticViewSettings = (left: Editor, right: Editor) =>
-  getStaticPresentationPeers(left) === getStaticPresentationPeers(right) &&
-  isStaticInertRemoteMedia(left) === isStaticInertRemoteMedia(right);
 
 const isSameRenderedDocument = (
   prev: Parameters<typeof BaseElementStatic>[0],
@@ -809,9 +820,9 @@ const isSameRenderedDocument = (
     ? prev.editor === next.editor
     : getInternalEditorRuntimeOwner(prev.editor) ===
         getInternalEditorRuntimeOwner(next.editor) &&
-      isSameStaticViewSettings(prev.editor, next.editor) &&
+      isSameStaticViewState(prev.editor, next.editor) &&
       !next.block.readsDocument &&
-      isUnchangedAtPath(prev.rootNodes, next.rootNodes, next.path);
+      isUnchangedAtPath(next.editor, prev.rootNodes, next.rootNodes, next.path);
 
 const ElementStatic = React.memo(
   BaseElementStatic,

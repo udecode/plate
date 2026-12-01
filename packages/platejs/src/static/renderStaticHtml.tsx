@@ -117,7 +117,11 @@ export const renderStaticHtml = async <
   ] as const) {
     if (appearance[key] !== undefined) {
       throw new TypeError(
-        `Static HTML props cannot include "${key}". Pass the editor as the first argument and document or presentation as top-level renderStaticHtml options.`
+        key === 'editor'
+          ? 'Static HTML props cannot include "editor". Pass the editor as the first argument to renderStaticHtml.'
+          : key === 'document' || key === 'presentation'
+            ? `Static HTML props cannot include "${key}". Pass "${key}" as a top-level renderStaticHtml option.`
+            : `Static HTML props cannot include "${key}". "${key}" is an EditorStatic preview prop, not a renderStaticHtml option.`
       );
     }
   }

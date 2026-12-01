@@ -1,26 +1,23 @@
 import { getPlateRuntime } from '../../internal/plugin/compilePlateModel';
 import { isEditOnly } from '../../internal/plugin/isEditOnlyDisabled';
 import type {
-  AnyBasePlugin,
   AnyBasePluginPortal,
   AnyPluginBase,
   BasePluginInput,
   Editor,
 } from '../../lib';
 import { withPlateFormatCompilation } from '../../lib/editor/withPlite';
+import {
+  getStaticViewState,
+  type StaticDrawnFeature,
+  type StaticPresentationPeers,
+  updateStaticViewState,
+} from './staticViewState.internal';
+
+export type { StaticPresentationPeers };
 
 type StaticSlot = 'afterNodeChildren' | 'wrapNode' | 'wrapNodeChildren';
 
-export type StaticPresentationPeers = Readonly<Record<string, AnyBasePlugin>>;
-
-type DrawnFeature = 'render' | 'slots';
-
-type StaticPresentation = Readonly<{
-  missing: Map<string, Set<DrawnFeature>>;
-  peers?: StaticPresentationPeers;
-}>;
-
-const PRESENTATIONS = new WeakMap<object, StaticPresentation>();
 const COMPILED = new WeakMap<
   object,
   Readonly<{
@@ -62,39 +59,25 @@ export const bindStaticPresentation = (
   }: Readonly<{
     plugins?: readonly BasePluginInput[];
   }>
-): ReadonlyMap<string, ReadonlySet<DrawnFeature>> => {
-  const missing = new Map<string, Set<DrawnFeature>>();
+): ReadonlyMap<string, ReadonlySet<StaticDrawnFeature>> => {
+  const missing = new Map<string, Set<StaticDrawnFeature>>();
 
   if (plugins) {
-    PRESENTATIONS.set(editor, {
-      missing,
-      peers: compileStaticPresentationPeers(plugins),
+    updateStaticViewState(editor, {
+      presentation: {
+        missing,
+        peers: compileStaticPresentationPeers(plugins),
+      },
     });
   }
 
   return missing;
 };
 
-export const bindStaticPresentationPeers = (
-  editor: Editor,
-  peers: StaticPresentationPeers
-): void => {
-  PRESENTATIONS.set(editor, {
-    missing: new Map<string, Set<DrawnFeature>>(),
-    peers,
-  });
-};
-
 export const getStaticPresentationPeers = (editor: Editor) =>
-  PRESENTATIONS.get(editor)?.peers;
+  getStaticViewState(editor)?.presentation?.peers;
 export const hasStaticPresentation = (editor: Editor) =>
-  !!PRESENTATIONS.get(editor)?.peers;
-
-export const inheritStaticPresentation = (base: Editor, view: Editor) => {
-  const presentation = PRESENTATIONS.get(base);
-
-  if (presentation) PRESENTATIONS.set(view, presentation);
-};
+  !!getStaticViewState(editor)?.presentation?.peers;
 
 type DrawnPlugin = AnyBasePluginPortal | AnyPluginBase;
 
@@ -104,13 +87,13 @@ const isComponent = (component: unknown) =>
 const resolveDrawing = <T>(
   editor: Editor,
   plugin: DrawnPlugin,
-  feature: DrawnFeature,
+  feature: StaticDrawnFeature,
   read: (plugin: DrawnPlugin) => T | null | undefined,
   readInstalled: (plugin: DrawnPlugin) => unknown = read
 ) => {
   if (isEditOnly(true, plugin, feature)) return undefined;
   const own = read(plugin) ?? undefined;
-  const presentation = PRESENTATIONS.get(editor);
+  const presentation = getStaticViewState(editor)?.presentation;
 
   if (!presentation?.peers) return own;
   const peer = presentation.peers[plugin.name];

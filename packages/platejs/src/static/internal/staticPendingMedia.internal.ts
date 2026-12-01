@@ -7,57 +7,14 @@ import {
   projectEditorView,
 } from '../../facade';
 import type { Editor } from '../../lib';
-
-type PendingMediaEntry = Readonly<{
-  author: string;
-  kind?: string;
-  urlAfter?: string;
-}>;
-
-type StaticPendingMediaMap = Readonly<{
-  byChildKey: Map<string, PendingMediaEntry>;
-  byId: Map<string, PendingMediaEntry>;
-  byTypeUrl: Map<string, PendingMediaEntry>;
-}>;
+import {
+  getStaticViewState,
+  type StaticPendingMediaEntry,
+  updateStaticViewState,
+} from './staticViewState.internal';
 
 const LINK_TYPES = new Set<string>(['a', 'link']);
 const URL_KEYS = ['url', 'src', 'poster'] as const;
-
-const pendingMediaByEditor = new WeakMap<Editor, StaticPendingMediaMap>();
-const inertRemoteMediaEditors = new WeakSet<Editor>();
-
-/**
- * Mark a projected static render view so every rendered element carries
- * `data-editor-inert-media` and static media renderers keep remote URLs inert.
- *
- * @internal
- */
-export const markStaticInertRemoteMedia = (editor: Editor): void => {
-  inertRemoteMediaEditors.add(editor);
-};
-
-/**
- * Whether `editor` was marked for inert remote media rendering.
- *
- * @internal
- */
-export const isStaticInertRemoteMedia = (editor: Editor): boolean =>
-  inertRemoteMediaEditors.has(editor);
-
-/**
- * Propagate inert remote media mode from a static render view to derived
- * child-root or document views.
- *
- * @internal
- */
-export const inheritStaticInertRemoteMedia = (
-  source: Editor,
-  target: Editor
-): void => {
-  if (inertRemoteMediaEditors.has(source)) {
-    inertRemoteMediaEditors.add(target);
-  }
-};
 
 const extractElementUrls = (element: Element): string[] => {
   if (LINK_TYPES.has(element.type)) return [];
@@ -79,7 +36,7 @@ const extractElementUrls = (element: Element): string[] => {
 const getPendingMediaEntry = (
   editor: Editor,
   element: Element
-): PendingMediaEntry | null => {
+): StaticPendingMediaEntry | null => {
   const authored = editor.plugin(AuthoredPlugin);
 
   if (!authored.installed) return null;
@@ -136,11 +93,14 @@ export const recordStaticPendingMedia = (
           document: sourceDocument,
         }) as unknown as Editor);
 
-  const byId = new Map<string, PendingMediaEntry>();
-  const byTypeUrl = new Map<string, PendingMediaEntry>();
-  const byChildKey = new Map<string, PendingMediaEntry>();
+  const byId = new Map<string, StaticPendingMediaEntry>();
+  const byTypeUrl = new Map<string, StaticPendingMediaEntry>();
+  const byChildKey = new Map<string, StaticPendingMediaEntry>();
 
-  const registerElement = (element: Element, entry: PendingMediaEntry) => {
+  const registerElement = (
+    element: Element,
+    entry: StaticPendingMediaEntry
+  ) => {
     const urls = extractElementUrls(element);
 
     if (urls.length === 0) return;
@@ -200,28 +160,13 @@ export const recordStaticPendingMedia = (
   }
 
   if (byId.size > 0 || byTypeUrl.size > 0 || byChildKey.size > 0) {
-    pendingMediaByEditor.set(renderEditor, {
-      byChildKey,
-      byId,
-      byTypeUrl,
+    updateStaticViewState(renderEditor, {
+      pendingMedia: {
+        byChildKey,
+        byId,
+        byTypeUrl,
+      },
     });
-  }
-};
-
-/**
- * Propagate pending-media provenance from a static render view to a derived
- * child-root or document view.
- *
- * @internal
- */
-export const inheritStaticPendingMedia = (
-  source: Editor,
-  target: Editor
-): void => {
-  const map = pendingMediaByEditor.get(source);
-
-  if (map) {
-    pendingMediaByEditor.set(target, map);
   }
 };
 
@@ -235,14 +180,15 @@ export const readStaticPendingMediaAttributes = (
   editor: Editor,
   element: Element
 ): Record<string, string> | null => {
-  const inert = inertRemoteMediaEditors.has(editor);
-  const map = pendingMediaByEditor.get(editor);
+  const state = getStaticViewState(editor);
+  const inert = Boolean(state?.inertRemoteMedia);
+  const map = state?.pendingMedia;
 
   if (!map) {
     return inert ? { 'data-editor-inert-media': '' } : null;
   }
 
-  let entry: PendingMediaEntry | undefined;
+  let entry: StaticPendingMediaEntry | undefined;
 
   if (typeof element.id === 'string' && element.id.length > 0) {
     entry = map.byId.get(element.id);

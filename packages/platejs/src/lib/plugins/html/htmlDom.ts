@@ -268,20 +268,6 @@ export const removeHtmlNodesBetweenComments = (
   });
 };
 
-/** Replace a DOM element while preserving its attributes and contents. */
-export const replaceTagName = (element: Element, tagName: string): Element => {
-  const replacement = element.ownerDocument.createElement(tagName);
-
-  for (const { name, value } of element.attributes) {
-    replacement.setAttribute(name, value);
-  }
-  while (element.firstChild) replacement.append(element.firstChild);
-
-  element.parentNode?.replaceChild(replacement, element);
-
-  return replacement;
-};
-
 /** Trim HTML, remove zero-width spaces, and wrap it with a body element. */
 export const postCleanHtml = (html: string): string =>
   `<body>${html.trim().replaceAll('\u200B', '')}</body>`;

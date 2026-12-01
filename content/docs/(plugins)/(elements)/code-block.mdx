@@ -94,7 +94,7 @@ Change those too when you change the light values.
 `CodeBlockCodeMirrorElement` explicitly when one code block can contain enough
 text or syntax tokens to make that DOM expensive. Plate still owns the
 canonical text, selection, history, decorations, and collaboration state;
-CodeMirror owns the block's mounted DOM, input surface, and incremental syntax parser. `slots.externalText` switches automatically to the `fallback` native renderer while the view is in Suggesting mode or the block holds pending suggestions, keeps CodeMirror mounted read-only in authored previews, and renders the `fallback` code block in `PlateStatic`.
+CodeMirror owns the block's mounted DOM, input surface, and incremental syntax parser. `slots.externalText` switches automatically to the `fallback` native renderer while the view is in Suggesting mode or the block holds pending suggestions, keeps CodeMirror mounted read-only in authored previews, and renders the `fallback` code block in `EditorStatic`.
 
 ### Native Plate DOM
 

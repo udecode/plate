@@ -7050,6 +7050,7 @@
         "source-hash:partition:math",
         "source-hash:partition:media",
         "source-hash:partition:mention",
+        "source-hash:partition:root",
         "source-hash:partition:standard-basic-nodes",
         "source-hash:partition:standard-basic-styles",
         "source-hash:partition:standard-code-block",

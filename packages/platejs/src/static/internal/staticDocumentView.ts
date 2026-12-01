@@ -8,16 +8,13 @@ import {
 } from '../../facade';
 import type { BasePluginInput, Editor } from '../../lib';
 import {
-  inheritStaticInertRemoteMedia,
-  inheritStaticPendingMedia,
-  markStaticInertRemoteMedia,
-} from './staticPendingMedia.internal';
-import {
   type StaticPresentationPeers,
-  bindStaticPresentationPeers,
   compileStaticPresentationPeers,
-  inheritStaticPresentation,
 } from './staticPresentation';
+import {
+  inheritStaticViewState,
+  sameStaticElementProps,
+} from './staticViewState.internal';
 
 type RootReader = Readonly<{
   authored: unknown;
@@ -113,39 +110,9 @@ const isElementRecord = (value: unknown): value is StaticElementRecord =>
     Array.isArray((value as { children?: unknown }).children)
   );
 
-const sameElementNonChildProps = (
-  left: StaticElementRecord,
-  right: StaticElementRecord
-): boolean => {
-  const leftKeys = Object.keys(left);
-  const rightKeys = Object.keys(right);
-
-  if (leftKeys.length !== rightKeys.length) return false;
-  for (const key of leftKeys) {
-    if (key === 'children') continue;
-    if (!(key in right)) return false;
-    const a = left[key];
-    const b = right[key];
-
-    if (a === b) continue;
-    if (
-      Array.isArray(a) &&
-      Array.isArray(b) &&
-      a.length === b.length &&
-      a.every((item, index) => item === b[index])
-    ) {
-      continue;
-    }
-
-    return false;
-  }
-
-  return true;
-};
-
 const containerChildPrefixLen = (left: unknown, right: unknown): number => {
   if (!isElementRecord(left) || !isElementRecord(right)) return 0;
-  if (!sameElementNonChildProps(left, right)) return 0;
+  if (!sameStaticElementProps(left, right)) return 0;
 
   return prefixLen(left.children, right.children);
 };
@@ -403,17 +370,17 @@ const attachStaticViewMetadata = (
   peers: StaticPresentationPeers | undefined,
   inert: boolean
 ): void => {
-  if (peers !== undefined) {
-    bindStaticPresentationPeers(view, peers);
-  } else {
-    inheritStaticPresentation(source, view);
-  }
-  inheritStaticPendingMedia(source, view);
-  if (inert) {
-    markStaticInertRemoteMedia(view);
-  } else {
-    inheritStaticInertRemoteMedia(source, view);
-  }
+  const overrides =
+    peers !== undefined || inert
+      ? {
+          ...(peers !== undefined
+            ? { presentation: { missing: new Map(), peers } }
+            : {}),
+          ...(inert ? { inertRemoteMedia: true } : {}),
+        }
+      : undefined;
+
+  inheritStaticViewState(source, view, overrides);
 };
 
 /**
@@ -533,9 +500,7 @@ export const getStaticRootView = (reader: Editor, root: string): Editor => {
 
   const view = projectEditorView(base, { root });
 
-  inheritStaticPresentation(base, view);
-  inheritStaticPendingMedia(base, view);
-  inheritStaticInertRemoteMedia(base, view);
+  inheritStaticViewState(base, view);
   byRoot.set(root, { authored, readOnly, view });
   rootViewBases.set(view, base);
 

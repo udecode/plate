@@ -445,13 +445,17 @@ Editable surface for an `EditorRoot` editor.
 
 ### `EditorPreview`
 
-Read-only static renderer with Plate copy support.
+Read-only static renderer with Plate copy support. Accepts the same rendering props as `EditorStatic` from `platejs/static`.
 
 **Props**
 
 | Name | Type | Description |
 | --- | --- | --- |
 | `editor` | `Editor` | Editor to render. |
+| `document` | `EditorDocumentValue` *(optional)* | Complete document to render instead of the editor's current document. Mutually exclusive with `fragment`. |
+| `fragment` | `Value` *(optional)* | Block fragment validated via `schema.assertFragment` without enforcing root-prefix rules. Mutually exclusive with `document`. |
+| `presentation` | `readonly BasePluginInput[]` *(optional)* | Static plugins used to draw nodes and static decorations while keeping the live editor's schema and settings. |
+| `inertRemoteMedia` | `boolean` *(optional)* | Stamps `data-editor-inert-media` on rendered elements so static media components keep remote URLs inert. |
 | `onCopy` | `React.ClipboardEventHandler<HTMLDivElement>` *(optional)* | Overrides the default Plate fragment copy handler. |
 | `className` | `string` *(optional)* | Merged with the `editor-editor` class by `EditorStatic`. |
 | `style` | `React.CSSProperties` *(optional)* | Style object passed to the static root `div`. |
