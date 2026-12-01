@@ -16,6 +16,7 @@ import {
 import { parseXmlTree } from '../../internal/xmlTree';
 import {
   el,
+  escapeXml,
   raw,
   xmlDocument,
   type XmlChild,
@@ -163,32 +164,65 @@ const narrowedWidth = (width: number, less: number) =>
 
 const parseTwipUnit = (
   value: number | string | undefined,
-  fallback: number
+  fallback: number,
+  allowZero = false
 ): number => {
-  if (typeof value === 'number' && Number.isFinite(value)) {
-    return value === 0 ? fallback : Math.round(value);
+  const admit = (twips: number) =>
+    !Number.isFinite(twips) || twips < 0 || (!allowZero && twips === 0)
+      ? fallback
+      : Math.round(twips);
+
+  if (typeof value === 'number') {
+    return admit(value);
   }
   if (typeof value !== 'string') return fallback;
   const trimmed = value.trim();
 
-  if (trimmed === '' || trimmed === '0') return fallback;
-  const px = /^([\d.]+)px$/i.exec(trimmed);
+  if (trimmed === '') return fallback;
+  const px = /^(\d+(?:\.\d+)?)px$/i.exec(trimmed);
 
-  if (px) return pixelToTwip(Number.parseFloat(px[1]));
-  const pt = /^([\d.]+)pt$/i.exec(trimmed);
+  if (px) return admit(pixelToTwip(Number.parseFloat(px[1])));
+  const pt = /^(\d+(?:\.\d+)?)pt$/i.exec(trimmed);
 
-  if (pt) return pointToTwip(Number.parseFloat(pt[1]));
-  const inch = /^([\d.]+)in$/i.exec(trimmed);
+  if (pt) return admit(pointToTwip(Number.parseFloat(pt[1])));
+  const inch = /^(\d+(?:\.\d+)?)in$/i.exec(trimmed);
 
-  if (inch) return pointToTwip(Math.round(Number.parseFloat(inch[1]) * 72));
-  const cm = /^([\d.]+)cm$/i.exec(trimmed);
+  if (inch) return admit(Number.parseFloat(inch[1]) * 1440);
+  const cm = /^(\d+(?:\.\d+)?)cm$/i.exec(trimmed);
 
-  if (cm) {
-    return pointToTwip(Math.round(Number.parseFloat(cm[1]) * 0.3937008 * 72));
+  if (cm) return admit((Number.parseFloat(cm[1]) * 1440) / 2.54);
+  const mm = /^(\d+(?:\.\d+)?)mm$/i.exec(trimmed);
+
+  if (mm) return admit((Number.parseFloat(mm[1]) * 1440) / 25.4);
+  if (/^\d+(?:\.\d+)?$/.test(trimmed)) {
+    return admit(Number.parseFloat(trimmed));
   }
-  const numeric = Number.parseInt(trimmed, 10);
 
-  return Number.isFinite(numeric) && numeric !== 0 ? numeric : fallback;
+  return fallback;
+};
+
+const stampCommentLastParagraphId = (
+  blocks: readonly XmlRaw[],
+  paraId: string
+): XmlRaw[] => {
+  const result = [...blocks];
+
+  for (let i = result.length - 1; i >= 0; i -= 1) {
+    const { xml } = result[i];
+
+    if (
+      xml.startsWith('<w:p>') ||
+      xml.startsWith('<w:p ') ||
+      xml.startsWith('<w:p/>')
+    ) {
+      result[i] = raw(`<w:p w14:paraId="${escapeXml(paraId)}"${xml.slice(4)}`);
+
+      return result;
+    }
+  }
+  result.push(el('w:p', { 'w14:paraId': paraId }));
+
+  return result;
 };
 
 type LevelRules = Readonly<{
@@ -833,13 +867,29 @@ export const buildOoxmlEntries = (
   const pageWidth = isPortrait ? rawWidth : rawHeight;
   const pageHeight = isPortrait ? rawHeight : rawWidth;
   const margins: ResolvedMargins = {
-    bottom: parseTwipUnit(options.margins?.bottom, DEFAULT_MARGINS.bottom),
-    footer: parseTwipUnit(options.margins?.footer, DEFAULT_MARGINS.footer),
-    gutter: parseTwipUnit(options.margins?.gutter, DEFAULT_MARGINS.gutter),
-    header: parseTwipUnit(options.margins?.header, DEFAULT_MARGINS.header),
-    left: parseTwipUnit(options.margins?.left, DEFAULT_MARGINS.left),
-    right: parseTwipUnit(options.margins?.right, DEFAULT_MARGINS.right),
-    top: parseTwipUnit(options.margins?.top, DEFAULT_MARGINS.top),
+    bottom: parseTwipUnit(
+      options.margins?.bottom,
+      DEFAULT_MARGINS.bottom,
+      true
+    ),
+    footer: parseTwipUnit(
+      options.margins?.footer,
+      DEFAULT_MARGINS.footer,
+      true
+    ),
+    gutter: parseTwipUnit(
+      options.margins?.gutter,
+      DEFAULT_MARGINS.gutter,
+      true
+    ),
+    header: parseTwipUnit(
+      options.margins?.header,
+      DEFAULT_MARGINS.header,
+      true
+    ),
+    left: parseTwipUnit(options.margins?.left, DEFAULT_MARGINS.left, true),
+    right: parseTwipUnit(options.margins?.right, DEFAULT_MARGINS.right, true),
+    top: parseTwipUnit(options.margins?.top, DEFAULT_MARGINS.top, true),
   };
   const availableDocumentSpace = Math.max(
     MIN_NARROWED_WIDTH,
@@ -1435,7 +1485,6 @@ export const buildOoxmlEntries = (
     listPlacement?: Readonly<{ level: number; numberingId: number }>,
     extraReviewStarts?: readonly string[],
     extraReviewEnds?: readonly string[],
-    commentParaId?: string,
     leadingRuns?: readonly XmlRaw[]
   ): XmlRaw => {
     const isTaskChecked =
@@ -1653,11 +1702,7 @@ export const buildOoxmlEntries = (
       ),
     ];
 
-    return el(
-      'w:p',
-      commentParaId ? { 'w14:paraId': commentParaId } : undefined,
-      children
-    );
+    return el('w:p', undefined, children);
   };
 
   const buildBorderEdgeXml = (
@@ -2264,7 +2309,6 @@ export const buildOoxmlEntries = (
   };
 
   const buildHorizontalRuleXml = (
-    paraId: string | undefined,
     listPlacement: Readonly<{ level: number; numberingId: number }> | undefined,
     reviewBlockStart: readonly string[] | undefined,
     reviewBlockEnd: readonly string[] | undefined
@@ -2279,7 +2323,7 @@ export const buildOoxmlEntries = (
         ? pointToTwip(styles.hr.marginBottomPt)
         : undefined;
 
-    return el('w:p', paraId ? { 'w14:paraId': paraId } : undefined, [
+    return el('w:p', undefined, [
       el('w:pPr', undefined, [
         listPlacement
           ? el('w:numPr', undefined, [
@@ -2316,17 +2360,9 @@ export const buildOoxmlEntries = (
 
   const buildBlocksXml = (
     blocks: readonly CompiledBlock[],
-    scope: ScopeContext,
-    firstCommentParaId?: string
+    scope: ScopeContext
   ): XmlRaw[] => {
     const out: XmlRaw[] = [];
-    let usedCommentParaId = false;
-    const takeCommentParaId = () => {
-      if (usedCommentParaId || !firstCommentParaId) return undefined;
-      usedCommentParaId = true;
-
-      return firstCommentParaId;
-    };
 
     for (const block of blocks) {
       const listPlacement = block.listItem
@@ -2346,22 +2382,12 @@ export const buildOoxmlEntries = (
 
       switch (block.kind) {
         case 'paragraph': {
-          out.push(
-            buildParagraphXml(
-              block,
-              effectiveScope,
-              listPlacement,
-              undefined,
-              undefined,
-              takeCommentParaId()
-            )
-          );
+          out.push(buildParagraphXml(block, effectiveScope, listPlacement));
           break;
         }
         case 'horizontalRule': {
           out.push(
             buildHorizontalRuleXml(
-              takeCommentParaId(),
               listPlacement,
               block.reviewBlockStart,
               block.reviewBlockEnd
@@ -2371,63 +2397,51 @@ export const buildOoxmlEntries = (
         }
         case 'pageBreak': {
           out.push(
-            el(
-              'w:p',
-              takeCommentParaId()
-                ? { 'w14:paraId': firstCommentParaId }
-                : undefined,
-              [
-                listPlacement
-                  ? el('w:pPr', undefined, [
-                      el('w:numPr', undefined, [
-                        el('w:ilvl', { 'w:val': listPlacement.level }),
-                        el('w:numId', { 'w:val': listPlacement.numberingId }),
-                      ]),
-                    ])
-                  : null,
-                ...(block.reviewBlockStart ?? []).map((name) =>
-                  el('w:bookmarkStart', {
-                    'w:id': getReviewBookmarkId(name),
-                    'w:name': name,
-                  })
-                ),
-                el('w:r', undefined, [el('w:br', { 'w:type': 'page' })]),
-                ...(block.reviewBlockEnd ?? []).map((name) =>
-                  el('w:bookmarkEnd', { 'w:id': getReviewBookmarkId(name) })
-                ),
-              ]
-            )
+            el('w:p', undefined, [
+              listPlacement
+                ? el('w:pPr', undefined, [
+                    el('w:numPr', undefined, [
+                      el('w:ilvl', { 'w:val': listPlacement.level }),
+                      el('w:numId', { 'w:val': listPlacement.numberingId }),
+                    ]),
+                  ])
+                : null,
+              ...(block.reviewBlockStart ?? []).map((name) =>
+                el('w:bookmarkStart', {
+                  'w:id': getReviewBookmarkId(name),
+                  'w:name': name,
+                })
+              ),
+              el('w:r', undefined, [el('w:br', { 'w:type': 'page' })]),
+              ...(block.reviewBlockEnd ?? []).map((name) =>
+                el('w:bookmarkEnd', { 'w:id': getReviewBookmarkId(name) })
+              ),
+            ])
           );
           break;
         }
         case 'blockEquation': {
           out.push(
-            el(
-              'w:p',
-              takeCommentParaId()
-                ? { 'w14:paraId': firstCommentParaId }
-                : undefined,
-              [
-                listPlacement
-                  ? el('w:pPr', undefined, [
-                      el('w:numPr', undefined, [
-                        el('w:ilvl', { 'w:val': listPlacement.level }),
-                        el('w:numId', { 'w:val': listPlacement.numberingId }),
-                      ]),
-                    ])
-                  : null,
-                ...(block.reviewBlockStart ?? []).map((name) =>
-                  el('w:bookmarkStart', {
-                    'w:id': getReviewBookmarkId(name),
-                    'w:name': name,
-                  })
-                ),
-                raw(block.omml),
-                ...(block.reviewBlockEnd ?? []).map((name) =>
-                  el('w:bookmarkEnd', { 'w:id': getReviewBookmarkId(name) })
-                ),
-              ]
-            )
+            el('w:p', undefined, [
+              listPlacement
+                ? el('w:pPr', undefined, [
+                    el('w:numPr', undefined, [
+                      el('w:ilvl', { 'w:val': listPlacement.level }),
+                      el('w:numId', { 'w:val': listPlacement.numberingId }),
+                    ]),
+                  ])
+                : null,
+              ...(block.reviewBlockStart ?? []).map((name) =>
+                el('w:bookmarkStart', {
+                  'w:id': getReviewBookmarkId(name),
+                  'w:name': name,
+                })
+              ),
+              raw(block.omml),
+              ...(block.reviewBlockEnd ?? []).map((name) =>
+                el('w:bookmarkEnd', { 'w:id': getReviewBookmarkId(name) })
+              ),
+            ])
           );
           break;
         }
@@ -2443,33 +2457,26 @@ export const buildOoxmlEntries = (
           const hasCaption = Boolean(block.caption && block.caption.length > 0);
 
           out.push(
-            el(
-              'w:p',
-              takeCommentParaId()
-                ? { 'w14:paraId': firstCommentParaId }
-                : undefined,
-              [
-                listPlacement
-                  ? el('w:pPr', undefined, [
-                      el('w:numPr', undefined, [
-                        el('w:ilvl', { 'w:val': listPlacement.level }),
-                        el('w:numId', { 'w:val': listPlacement.numberingId }),
-                      ]),
-                    ])
-                  : null,
-                ...(block.reviewBlockStart ?? []).map((name) =>
-                  el('w:bookmarkStart', {
-                    'w:id': getReviewBookmarkId(name),
-                    'w:name': name,
-                  })
-                ),
-                wrapReviewRun(el('w:r', undefined, [drawing]), block.reviewRun),
-                ...(!hasCaption ? (block.reviewBlockEnd ?? []) : []).map(
-                  (name) =>
-                    el('w:bookmarkEnd', { 'w:id': getReviewBookmarkId(name) })
-                ),
-              ]
-            )
+            el('w:p', undefined, [
+              listPlacement
+                ? el('w:pPr', undefined, [
+                    el('w:numPr', undefined, [
+                      el('w:ilvl', { 'w:val': listPlacement.level }),
+                      el('w:numId', { 'w:val': listPlacement.numberingId }),
+                    ]),
+                  ])
+                : null,
+              ...(block.reviewBlockStart ?? []).map((name) =>
+                el('w:bookmarkStart', {
+                  'w:id': getReviewBookmarkId(name),
+                  'w:name': name,
+                })
+              ),
+              wrapReviewRun(el('w:r', undefined, [drawing]), block.reviewRun),
+              ...(!hasCaption ? (block.reviewBlockEnd ?? []) : []).map((name) =>
+                el('w:bookmarkEnd', { 'w:id': getReviewBookmarkId(name) })
+              ),
+            ])
           );
           if (hasCaption && block.caption) {
             const isCheckedImageTask =
@@ -2525,10 +2532,7 @@ export const buildOoxmlEntries = (
                   style: 'Quote',
                 },
                 quoteScope,
-                listPlacement,
-                undefined,
-                undefined,
-                takeCommentParaId()
+                listPlacement
               )
             );
             break;
@@ -2584,8 +2588,7 @@ export const buildOoxmlEntries = (
                   isFirst && (!listPlacement || isFirstPlainPara)
                     ? block.reviewBlockStart
                     : undefined,
-                  isLast ? block.reviewBlockEnd : undefined,
-                  isFirst ? takeCommentParaId() : undefined
+                  isLast ? block.reviewBlockEnd : undefined
                 )
               );
             } else if (
@@ -2596,7 +2599,6 @@ export const buildOoxmlEntries = (
             ) {
               out.push(
                 buildHorizontalRuleXml(
-                  takeCommentParaId(),
                   listPlacement,
                   block.reviewBlockStart,
                   isLast ? block.reviewBlockEnd : undefined
@@ -2627,18 +2629,14 @@ export const buildOoxmlEntries = (
               };
 
               out.push(
-                ...buildBlocksXml(
-                  [childWithBookmarks],
-                  {
-                    ...effectiveScope,
-                    continuationIndentTwips: listPlacement
-                      ? listTextIndent(listPlacement.level)
-                      : effectiveScope.continuationIndentTwips,
-                    inQuote: false,
-                    paragraphStyle: undefined,
-                  },
-                  isFirst ? takeCommentParaId() : undefined
-                )
+                ...buildBlocksXml([childWithBookmarks], {
+                  ...effectiveScope,
+                  continuationIndentTwips: listPlacement
+                    ? listTextIndent(listPlacement.level)
+                    : effectiveScope.continuationIndentTwips,
+                  inQuote: false,
+                  paragraphStyle: undefined,
+                })
               );
             }
           });
@@ -2697,9 +2695,7 @@ export const buildOoxmlEntries = (
           out.push(
             el(
               'w:p',
-              takeCommentParaId()
-                ? { 'w14:paraId': firstCommentParaId }
-                : undefined,
+              undefined,
               sepIndent !== undefined
                 ? [
                     el('w:pPr', undefined, [
@@ -2757,11 +2753,7 @@ export const buildOoxmlEntries = (
                       : {}),
                   },
                 ];
-          const sdtContentXml = buildBlocksXml(
-            tocChildren,
-            effectiveScope,
-            takeCommentParaId()
-          );
+          const sdtContentXml = buildBlocksXml(tocChildren, effectiveScope);
 
           out.push(
             el('w:sdt', undefined, [
@@ -2840,13 +2832,12 @@ export const buildOoxmlEntries = (
 
   if (compiled.comments.length > 0) {
     const commentNodes = compiled.comments.map((item: CompiledComment) => {
-      const blocks = buildBlocksXml(
-        item.blocks,
-        {
+      const blocks = stampCommentLastParagraphId(
+        buildBlocksXml(item.blocks, {
           inQuote: false,
           maximumWidth: availableDocumentSpace,
           relTarget: 'comments',
-        },
+        }),
         item.paragraphId
       );
 
@@ -2866,9 +2857,7 @@ export const buildOoxmlEntries = (
             : {}),
           'w:id': item.id,
         },
-        blocks.length > 0
-          ? blocks
-          : [el('w:p', { 'w14:paraId': item.paragraphId })]
+        blocks
       );
     });
 
@@ -3029,7 +3018,6 @@ export const buildOoxmlEntries = (
             buildParagraphXml(
               first,
               footnoteScope,
-              undefined,
               undefined,
               undefined,
               undefined,

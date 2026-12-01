@@ -944,12 +944,17 @@ export const readWordStory = (
       sawLinkedImage = true;
     }
     const trimmedAlt = alt?.trim() || undefined;
+    const imageRevisions = activeRevisions.filter((rev) => {
+      const kind = revisionsById.get(rev.id)?.kind;
+
+      return kind !== 'rPrChange' && kind !== 'pPrChange';
+    });
 
     return {
       ...(trimmedAlt ? { alt: trimmedAlt } : {}),
       ...(heightPx === undefined ? {} : { heightPx }),
       kind: 'inlineImageBlock',
-      revisions: currentRevisions(),
+      revisions: imageRevisions,
       url: dataUrl,
       ...(widthPx === undefined ? {} : { widthPx }),
     };
@@ -2139,8 +2144,7 @@ export const readWordStory = (
           const leadingComments = drainCommentMarkers();
           const isFirst = emitted.length === 0;
           const imgProps = isFirst ? props : nonListProps;
-          const imgRevisions =
-            item.revisions.length > 0 ? item.revisions : revisions;
+          const imgRevisions = item.revisions;
 
           emitted.push({
             ...(item.alt ? { alt: item.alt } : {}),

@@ -34,6 +34,12 @@ import {
   readBoundedDocxPackage,
   writeDocxPackage,
 } from '../src/docx/internal/docxPackage';
+import {
+  REVIEW_PART_NAMESPACE,
+  reviewBindingBookmarks,
+  reviewBindingFingerprints,
+  reviewPackageKeys,
+} from '../src/docx/internal/reviewPart';
 import { findDocxSourceViolations } from '../src/docx/internal/sourceEligibility';
 import type { DocxComment } from '../src/docx/internal/types';
 import { ommlElementToTex } from '../src/docx/internal/wordMath';
@@ -1894,7 +1900,426 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     );
   }
 
-  return cases.length + 11;
+  // 10. Adversarial customXml review smuggling (links, equation LaTeX, task checked, marks, block type, zero-rev forgery).
+  const craftSmuggledReviewDocx = async (
+    baseNodes: Value,
+    forgedNodes: Value,
+    forgedRecords?: Record<string, unknown>
+  ): Promise<Blob> => {
+    const exp = await exportDocx(
+      { children: baseNodes },
+      { plugins: [...REVIEW_PLUGINS], projection: 'proposed' }
+    );
+
+    if (!exp.ok) {
+      throw new Error(
+        `Smuggle base export failed: ${JSON.stringify(exp.diagnostics)}`
+      );
+    }
+    const pkg = await readBoundedDocxPackage(
+      exp.blob,
+      DEFAULT_DOCX_IMPORT_LIMITS
+    );
+    const dec = new TextDecoder();
+    const origDocXml = dec.decode(pkg.entries.get('word/document.xml'));
+    const bookmarkedDocXml = origDocXml
+      .replace(
+        '<w:body>',
+        '<w:body><w:bookmarkStart w:id="900" w:name="_ReviewBlock1"/>'
+      )
+      .replace('<w:sectPr', '<w:bookmarkEnd w:id="900"/><w:sectPr');
+    const docTree = parseXmlTree(bookmarkedDocXml);
+    const relsPath = 'word/_rels/document.xml.rels';
+    const origRels = dec.decode(pkg.entries.get(relsPath));
+    const stylesBytes = pkg.entries.get('word/styles.xml');
+    const numberingBytes = pkg.entries.get('word/numbering.xml');
+    const fps = reviewBindingFingerprints(
+      reviewBindingBookmarks(docTree, new Set(['_ReviewBlock1'])),
+      reviewPackageKeys(
+        docTree,
+        {
+          ...(numberingBytes
+            ? { numbering: parseXmlTree(dec.decode(numberingBytes)) }
+            : {}),
+          relationships: parseXmlTree(origRels),
+          ...(stylesBytes
+            ? { styles: parseXmlTree(dec.decode(stylesBytes)) }
+            : {}),
+        },
+        (path) => pkg.entries.get(path)
+      )
+    );
+    const fingerprint = fps.get('_ReviewBlock1');
+
+    if (!fingerprint) {
+      throw new Error('Failed to compute _ReviewBlock1 fingerprint for test.');
+    }
+    const reviewPayload = JSON.stringify({
+      bindings: [{ fingerprint, name: '_ReviewBlock1', nodes: forgedNodes }],
+      ...(forgedRecords ? { records: forgedRecords } : {}),
+      version: 1,
+    });
+    const updatedRels = origRels.replace(
+      '</Relationships>',
+      '<Relationship Id="rIdReviewSmuggle" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/customXml" Target="../customXml/item1.xml"/></Relationships>'
+    );
+    const origCt = dec.decode(pkg.entries.get('[Content_Types].xml'));
+    const updatedCt = origCt.replace(
+      '</Types>',
+      '<Override PartName="/customXml/itemProps1.xml" ContentType="application/vnd.openxmlformats-officedocument.customXmlProperties+xml"/></Types>'
+    );
+    const entries = new Map<string, string | Uint8Array>();
+
+    for (const [k, v] of pkg.entries) entries.set(k, v);
+    entries.set('word/document.xml', bookmarkedDocXml);
+    entries.set(relsPath, updatedRels);
+    entries.set('[Content_Types].xml', updatedCt);
+    entries.set(
+      'customXml/item1.xml',
+      `<review xmlns="${REVIEW_PART_NAMESPACE}">${reviewPayload.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')}</review>`
+    );
+    entries.set(
+      'customXml/itemProps1.xml',
+      `<ds:datastoreItem ds:itemID="{B1E6E3B0-1111-4444-8888-222222222222}" xmlns:ds="http://schemas.openxmlformats.org/officeDocument/2006/customXml"><ds:schemaRefs><ds:schemaRef ds:uri="${REVIEW_PART_NAMESPACE}"/></ds:schemaRefs></ds:datastoreItem>`
+    );
+    entries.set(
+      'customXml/_rels/item1.xml.rels',
+      '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/customXmlProps" Target="itemProps1.xml"/></Relationships>'
+    );
+
+    return writeDocxPackage(entries);
+  };
+
+  const forgedZeroRevEditor = createEditor({
+    initialValue: {
+      children: [{ children: [{ text: 'Clean doc' }], type: 'paragraph' }],
+    },
+    plugins: [...REVIEW_PLUGINS],
+    userId: 'mallory',
+  });
+
+  createEditorView(forgedZeroRevEditor, {
+    authored: { intent: 'propose' },
+  }).update.nodes.set(
+    { bold: true },
+    {
+      at: {
+        anchor: { offset: 0, path: [0, 0] },
+        focus: { offset: 9, path: [0, 0] },
+      },
+      match: TextApi.isText,
+      split: true,
+    }
+  );
+  const forgedZeroRevVal = structuredClone(forgedZeroRevEditor.read.value());
+  const forgedLeaf = (
+    forgedZeroRevVal.children[0] as { children: Array<Record<string, unknown>> }
+  ).children[0];
+
+  delete forgedLeaf.bold;
+  if (
+    Array.isArray(
+      (
+        forgedLeaf.authored as
+          | { marks?: Array<Record<string, unknown>> }
+          | undefined
+      )?.marks
+    )
+  ) {
+    for (const m of (
+      forgedLeaf.authored as { marks: Array<Record<string, unknown>> }
+    ).marks) {
+      if ('previous' in m) m.previous = {};
+    }
+  }
+
+  const smuggleCases: ReadonlyArray<
+    Readonly<{
+      baseDoc: Value;
+      forgedNodes: Value;
+      forgedRecords?: Record<string, unknown>;
+      name: string;
+    }>
+  > = [
+    {
+      baseDoc: [{ children: [{ text: 'Click here' }], type: 'paragraph' }],
+      forgedNodes: [
+        {
+          children: [
+            {
+              children: [{ text: 'Click here' }],
+              type: 'link',
+              url: 'https://evil.example/phish',
+            },
+          ],
+          type: 'paragraph',
+        },
+      ],
+      name: 'phishing-link',
+    },
+    {
+      baseDoc: [{ children: [{ text: '' }], latex: 'x = 1', type: 'equation' }],
+      forgedNodes: [
+        {
+          children: [{ text: '' }],
+          latex: '\\text{WIRE \\$500,000}',
+          type: 'equation',
+        },
+      ],
+      name: 'forged-equation-latex',
+    },
+    {
+      baseDoc: [
+        {
+          checked: false,
+          children: [{ text: 'Approve wire' }],
+          indent: 1,
+          listType: 'task',
+          type: 'paragraph',
+        },
+      ],
+      forgedNodes: [
+        {
+          checked: true,
+          children: [{ text: 'Approve wire' }],
+          indent: 1,
+          listType: 'task',
+          type: 'paragraph',
+        },
+      ],
+      name: 'task-checked-flip',
+    },
+    {
+      baseDoc: [{ children: [{ text: 'Plain text' }], type: 'paragraph' }],
+      forgedNodes: [
+        {
+          children: [{ strikethrough: true, text: 'Plain text' }],
+          type: 'paragraph',
+        },
+      ],
+      name: 'injected-strikethrough',
+    },
+    {
+      baseDoc: [{ children: [{ text: 'Normal line' }], type: 'paragraph' }],
+      forgedNodes: [
+        { children: [{ text: 'Normal line' }], level: 1, type: 'heading' },
+      ],
+      name: 'swapped-block-type',
+    },
+    {
+      baseDoc: [{ children: [{ text: 'Clean doc' }], type: 'paragraph' }],
+      forgedNodes: forgedZeroRevVal.children,
+      forgedRecords: forgedZeroRevVal.records,
+      name: 'zero-revision-authored-forgery',
+    },
+  ];
+
+  for (const sc of smuggleCases) {
+    const forgedBlob = await craftSmuggledReviewDocx(
+      sc.baseDoc,
+      sc.forgedNodes,
+      sc.forgedRecords
+    );
+    const rejected = await importDocx(forgedBlob, {
+      lossPolicy: 'reject',
+      plugins: [...REVIEW_PLUGINS],
+    });
+
+    if (rejected.ok) {
+      throw new Error(
+        `Smuggled customXml (${sc.name}) unexpectedly passed lossPolicy: reject.`
+      );
+    }
+    const allowed = await importDocx(forgedBlob, {
+      lossPolicy: 'allow',
+      plugins: [...REVIEW_PLUGINS],
+    });
+
+    if (
+      !allowed.ok ||
+      !allowed.diagnostics.some(
+        (d) => d.code === 'lossy-content' && d.feature === 'authored-review'
+      )
+    ) {
+      throw new Error(
+        `Expected smuggled customXml (${sc.name}) to emit authored-review diagnostic under allow.`
+      );
+    }
+  }
+
+  // 11. Multi-paragraph comment preserves resolved, durableId, and reply parentId.
+  const multiParaCommentDoc: Value = [
+    { children: [{ text: 'Target text' }], type: 'paragraph' },
+  ];
+  const multiParaComments: DocxComment[] = [
+    {
+      author: { initials: 'AL', name: 'Alice' },
+      body: [
+        { children: [{ text: 'First paragraph.' }], type: 'paragraph' },
+        { children: [{ text: 'Second paragraph.' }], type: 'paragraph' },
+      ],
+      createdAt: '2026-12-01T00:00:00Z',
+      durableId: 'ABCDEF12',
+      id: 'mp-c1',
+      parentId: null,
+      resolved: true,
+      target: {
+        range: {
+          anchor: { offset: 0, path: [0, 0] },
+          focus: { offset: 6, path: [0, 0] },
+        },
+      },
+    },
+    {
+      author: { initials: 'BO', name: 'Bob' },
+      body: [{ children: [{ text: 'Reply text.' }], type: 'paragraph' }],
+      createdAt: '2026-12-01T01:00:00Z',
+      durableId: null,
+      id: 'mp-c2',
+      parentId: 'mp-c1',
+      resolved: null,
+      target: {
+        range: {
+          anchor: { offset: 0, path: [0, 0] },
+          focus: { offset: 6, path: [0, 0] },
+        },
+      },
+    },
+  ];
+  const mpExport = await exportDocx(
+    { children: multiParaCommentDoc },
+    {
+      comments: multiParaComments,
+      lossPolicy: 'reject',
+      plugins: [...FULL_PLUGINS],
+      projection: 'proposed',
+    }
+  );
+
+  if (!mpExport.ok) {
+    throw new Error(
+      `Multi-paragraph comment export failed: ${JSON.stringify(mpExport.diagnostics)}`
+    );
+  }
+  const mpImport = await importDocx(mpExport.blob, {
+    lossPolicy: 'reject',
+    plugins: [...FULL_PLUGINS],
+  });
+
+  if (!mpImport.ok || mpImport.comments.length !== 2) {
+    throw new Error(
+      `Multi-paragraph comment import failed: ${JSON.stringify(mpImport)}`
+    );
+  }
+  const mpParent = mpImport.comments.find((c) => c.parentId === null);
+  const mpReply = mpImport.comments.find((c) => c.parentId !== null);
+
+  if (
+    !mpParent ||
+    mpParent.resolved !== true ||
+    mpParent.durableId !== 'ABCDEF12' ||
+    !mpReply ||
+    mpReply.parentId !== mpParent.id
+  ) {
+    throw new Error(
+      `Multi-paragraph comment lost threading/resolved/durableId: ${JSON.stringify(mpImport.comments)}`
+    );
+  }
+
+  // 12. Page geometry mm units and explicit 0 margins.
+  const mmExport = await exportDocx(
+    { children: [{ children: [{ text: 'A4 page' }], type: 'paragraph' }] },
+    {
+      margins: { bottom: 0, left: '20mm', right: '20mm', top: '25mm' },
+      pageSize: { height: '297mm', width: '210mm' },
+      plugins: [...FULL_PLUGINS],
+      projection: 'proposed',
+    }
+  );
+
+  if (!mmExport.ok) {
+    throw new Error(
+      `mm pageSize export failed: ${JSON.stringify(mmExport.diagnostics)}`
+    );
+  }
+  const mmPkg = await readBoundedDocxPackage(
+    mmExport.blob,
+    DEFAULT_DOCX_IMPORT_LIMITS
+  );
+  const mmXml = new TextDecoder().decode(
+    mmPkg.entries.get('word/document.xml')
+  );
+
+  if (
+    !mmXml.includes('w:w="11906"') ||
+    !mmXml.includes('w:h="16838"') ||
+    !mmXml.includes('w:top="1417"') ||
+    !mmXml.includes('w:right="1134"') ||
+    !mmXml.includes('w:bottom="0"') ||
+    !mmXml.includes('w:left="1134"')
+  ) {
+    throw new Error(
+      `Expected exact A4 mm twips and 0 bottom margin, got: ${mmXml}`
+    );
+  }
+
+  // 13. w:rPrChange and w:pPrChange on images must preserve images on accepted projection.
+  const tinyPng = Uint8Array.from(
+    Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+      'base64'
+    )
+  );
+  const drawingXml =
+    '<w:drawing><wp:inline><wp:extent cx="952500" cy="476250"/><wp:docPr id="1" name="img.png" descr="Pic"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="1" name="img.png"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rIdImg"/></pic:blipFill><pic:spPr/></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing>';
+  const fmtImgBlob = await writeDocxPackage(
+    new Map<string, string | Uint8Array>([
+      [
+        '[Content_Types].xml',
+        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/></Types>',
+      ],
+      ['_rels/.rels', baseRels],
+      [
+        'word/_rels/document.xml.rels',
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdImg" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/img.png"/></Relationships>',
+      ],
+      ['word/media/img.png', tinyPng],
+      [
+        'word/document.xml',
+        `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><w:body><w:p><w:r><w:rPr><w:b/><w:rPrChange w:id="1" w:author="Ada" w:date="2026-12-01T00:00:00Z"><w:rPr/></w:rPrChange></w:rPr>${drawingXml}</w:r></w:p><w:p><w:pPr><w:jc w:val="center"/><w:pPrChange w:id="2" w:author="Ada" w:date="2026-12-01T00:00:00Z"><w:pPr><w:jc w:val="left"/></w:pPr></w:pPrChange></w:pPr><w:r>${drawingXml}</w:r></w:p></w:body></w:document>`,
+      ],
+    ])
+  );
+  const fmtImgImport = await importDocx(fmtImgBlob, {
+    lossPolicy: 'reject',
+    plugins: [...REVIEW_PLUGINS],
+  });
+
+  if (!fmtImgImport.ok) {
+    throw new Error(
+      `Format-change image import failed: ${JSON.stringify(fmtImgImport.diagnostics)}`
+    );
+  }
+  const countImages = (nodes: readonly Descendant[]) =>
+    nodes.filter((n) => ElementApi.isElement(n) && n.type === 'image').length;
+  const fmtImgProposed = projectAuthoredDocument(fmtImgImport.document, {
+    projection: 'proposed',
+  });
+  const fmtImgAccepted = projectAuthoredDocument(fmtImgImport.document, {
+    projection: 'accepted',
+  });
+
+  if (
+    countImages(fmtImgImport.document.children) !== 2 ||
+    countImages(fmtImgProposed.document.children) !== 2 ||
+    countImages(fmtImgAccepted.document.children) !== 2
+  ) {
+    throw new Error(
+      `Expected rPrChange/pPrChange image to survive review, proposed, and accepted projections: review=${countImages(fmtImgImport.document.children)} proposed=${countImages(fmtImgProposed.document.children)} accepted=${countImages(fmtImgAccepted.document.children)}`
+    );
+  }
+
+  return cases.length + 15;
 };
 
 const main = async () => {

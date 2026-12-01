@@ -237,7 +237,8 @@ type DocxImportTarget<V extends Value> = Readonly<{
   verifyRestoredReview: (
     review: EditorDocumentValue,
     proposed: EditorDocumentValue,
-    nativeReview: EditorDocumentValue
+    nativeReview: EditorDocumentValue,
+    hasWordRevisions: boolean
   ) => boolean;
   decodeStory: (
     blocks: readonly WordBlockNode[],
@@ -1733,25 +1734,16 @@ const compileDocxImportTarget = <V extends Value>(
               )
             );
           },
-          verifyRestoredReview: (review, proposed, nativeReview) => {
+          verifyRestoredReview: (
+            review,
+            proposed,
+            nativeReview,
+            hasWordRevisions
+          ) => {
             const linkDecoder = elementDecoders.get('link');
             const imageDecoder = elementDecoders.get('blockImage');
-            const collectUrls = (
-              nodes: readonly Descendant[],
-              targetType: string,
-              urls = new Set<string>()
-            ): Set<string> => {
-              for (const node of nodes) {
-                if (!ElementApi.isElement(node)) continue;
-                if (node.type === targetType && typeof node.url === 'string') {
-                  urls.add(node.url);
-                }
-                collectUrls(node.children, targetType, urls);
-              }
-
-              return urls;
-            };
-            const collectOtherElementUrls = (
+            const urlProps = ['url', 'href', 'src'] as const;
+            const collectNativeUrls = (
               nodes: readonly Descendant[],
               urls = new Set<string>()
             ): Set<string> => {
@@ -1759,29 +1751,17 @@ const compileDocxImportTarget = <V extends Value>(
                 if (!ElementApi.isElement(node)) continue;
                 const record = node as Record<string, unknown>;
 
-                if (
-                  node.type !== linkDecoder?.targetType &&
-                  node.type !== imageDecoder?.targetType
-                ) {
-                  for (const prop of ['url', 'href', 'src'] as const) {
-                    const value = record[prop];
-
-                    if (typeof value === 'string') {
-                      urls.add(`${node.type}\0${prop}\0${value}`);
-                    }
+                for (const prop of urlProps) {
+                  if (typeof record[prop] === 'string') {
+                    urls.add(`${node.type}\0${prop}\0${record[prop]}`);
                   }
                 }
-                collectOtherElementUrls(node.children, urls);
+                collectNativeUrls(node.children, urls);
               }
 
               return urls;
             };
-            const nativeImageUrls = imageDecoder
-              ? collectUrls(nativeReview.children, imageDecoder.targetType)
-              : null;
-            const nativeOtherUrls = collectOtherElementUrls(
-              nativeReview.children
-            );
+            const nativeUrls = collectNativeUrls(nativeReview.children);
             const admitsReviewNodes = (
               nodes: readonly Descendant[]
             ): boolean => {
@@ -1792,52 +1772,46 @@ const compileDocxImportTarget = <V extends Value>(
                   if (record[key] !== undefined) return false;
                 }
                 if (!ElementApi.isElement(node)) continue;
-                if (
-                  linkDecoder &&
-                  node.type === linkDecoder.targetType &&
-                  typeof node.url === 'string'
-                ) {
-                  const ctx = readFormatContext(linkDecoder.owner);
-                  const decoded = linkDecoder.decode({
-                    ...ctx,
-                    decodeBlocks: () => [],
-                    decodeInlines: () => [{ text: '' }],
-                    node: { children: [], kind: 'link', url: node.url },
-                    report: () => {},
-                  });
+                for (const prop of urlProps) {
+                  const value = record[prop];
 
-                  if (
-                    !decoded ||
-                    Array.isArray(decoded) ||
-                    !ElementApi.isElement(decoded) ||
-                    decoded.type !== linkDecoder.targetType ||
-                    typeof decoded.url !== 'string'
-                  ) {
+                  if (typeof value !== 'string') continue;
+                  if (!nativeUrls.has(`${node.type}\0${prop}\0${value}`)) {
                     return false;
                   }
-                } else if (
-                  imageDecoder &&
-                  node.type === imageDecoder.targetType &&
-                  typeof node.url === 'string'
-                ) {
                   if (
-                    !decideUrl('image', node.url).ok ||
-                    !nativeImageUrls?.has(node.url)
+                    linkDecoder &&
+                    node.type === linkDecoder.targetType &&
+                    prop === 'url'
                   ) {
-                    return false;
-                  }
-                } else {
-                  for (const prop of ['url', 'href', 'src'] as const) {
-                    const value = record[prop];
+                    const decoded = linkDecoder.decode({
+                      ...readFormatContext(linkDecoder.owner),
+                      decodeBlocks: () => [],
+                      decodeInlines: () => [{ text: '' }],
+                      node: { children: [], kind: 'link', url: value },
+                      report: () => {},
+                    });
 
-                    if (typeof value !== 'string') continue;
                     if (
-                      (!decideUrl('navigation', value).ok &&
-                        !decideUrl('image', value).ok) ||
-                      !nativeOtherUrls.has(`${node.type}\0${prop}\0${value}`)
+                      !decoded ||
+                      Array.isArray(decoded) ||
+                      !ElementApi.isElement(decoded) ||
+                      decoded.type !== linkDecoder.targetType ||
+                      typeof decoded.url !== 'string'
                     ) {
                       return false;
                     }
+                  } else if (
+                    imageDecoder &&
+                    node.type === imageDecoder.targetType &&
+                    prop === 'url'
+                  ) {
+                    if (!decideUrl('image', value).ok) return false;
+                  } else if (
+                    !decideUrl('navigation', value).ok &&
+                    !decideUrl('image', value).ok
+                  ) {
+                    return false;
                   }
                 }
                 if (!admitsReviewNodes(node.children)) return false;
@@ -1855,62 +1829,133 @@ const compileDocxImportTarget = <V extends Value>(
               authored
                 ? authored.projectDecided(doc, projection, compiled)
                 : projectAuthoredDocument(doc, { projection });
-            const collectVisibleText = (nodes: readonly Descendant[]): string =>
-              nodes
-                .map((node) =>
-                  TextApi.isText(node)
-                    ? node.text
-                    : collectVisibleText(node.children)
-                )
-                .join('');
-            const collectNonEmptyBlockTexts = (
-              nodes: readonly Descendant[],
-              out: string[] = []
-            ): string[] => {
-              let inlineBuf = '';
-              const flush = () => {
-                if (inlineBuf.length > 0) {
-                  out.push(inlineBuf);
-                  inlineBuf = '';
-                }
-              };
+            const voidDetailOf = (record: Record<string, unknown>): string =>
+              typeof record.url === 'string'
+                ? record.url
+                : typeof record.latex === 'string'
+                  ? record.latex
+                  : typeof record.ref === 'string'
+                    ? record.ref
+                    : '';
+            const markKeys = [
+              'bold',
+              'italic',
+              'underline',
+              'strikethrough',
+              'code',
+              'kbd',
+              'subscript',
+              'superscript',
+            ] as const;
+            const textMarksOf = (record: Record<string, unknown>): string => {
+              let sig = markKeys.filter((k) => record[k] === true).join(';');
 
+              if (typeof record.color === 'string' && record.color.length > 0) {
+                sig += ';color';
+              }
+              if (
+                (typeof record.backgroundColor === 'string' &&
+                  record.backgroundColor.length > 0) ||
+                record.highlight === true ||
+                (typeof record.highlight === 'string' &&
+                  record.highlight.length > 0)
+              ) {
+                sig += ';fill';
+              }
+
+              return sig;
+            };
+
+            type InlineToken =
+              | Readonly<{
+                  children: readonly InlineToken[];
+                  detail: string;
+                  kind: 'inline';
+                  type: string;
+                }>
+              | Readonly<{ kind: 'text'; marks: string; text: string }>;
+
+            const collectInlines = (
+              nodes: readonly Descendant[],
+              flattenBlocks = false,
+              out: InlineToken[] = []
+            ): InlineToken[] => {
               for (const node of nodes) {
                 if (TextApi.isText(node)) {
-                  inlineBuf += node.text;
-                  continue;
+                  if (node.text.length === 0) continue;
+                  const marks = textMarksOf(node);
+                  const prev = out.at(-1);
+
+                  if (prev?.kind === 'text' && prev.marks === marks) {
+                    out[out.length - 1] = {
+                      kind: 'text',
+                      marks,
+                      text: prev.text + node.text,
+                    };
+                  } else {
+                    out.push({ kind: 'text', marks, text: node.text });
+                  }
+                } else if (editorSchema.isInline(node)) {
+                  out.push({
+                    children: editorSchema.isVoid(node)
+                      ? []
+                      : collectInlines(node.children),
+                    detail: voidDetailOf(node),
+                    kind: 'inline',
+                    type: node.type,
+                  });
+                } else if (flattenBlocks && !editorSchema.isVoid(node)) {
+                  collectInlines(node.children, true, out);
                 }
-                if (editorSchema.isInline(node)) {
-                  inlineBuf += collectVisibleText(node.children);
-                  continue;
-                }
-                flush();
-                collectNonEmptyBlockTexts(node.children, out);
               }
-              flush();
 
               return out;
             };
-            const collectVoidSignature = (
+            const collectBlocks = (
+              nodes: readonly Descendant[],
+              out: unknown[] = []
+            ): unknown[] => {
+              for (const node of nodes) {
+                if (
+                  !ElementApi.isElement(node) ||
+                  editorSchema.isInline(node) ||
+                  editorSchema.isVoid(node)
+                ) {
+                  continue;
+                }
+                const inlines = collectInlines(node.children);
+
+                if (inlines.length > 0) {
+                  const record = node as Record<string, unknown>;
+
+                  out.push({
+                    checked:
+                      typeof record.checked === 'boolean'
+                        ? record.checked
+                        : undefined,
+                    inlines,
+                    level:
+                      typeof record.level === 'number'
+                        ? record.level
+                        : undefined,
+                    type: node.type,
+                  });
+                }
+                collectBlocks(node.children, out);
+              }
+
+              return out;
+            };
+            const collectVoids = (
               nodes: readonly Descendant[],
               out: string[] = []
             ): string[] => {
               for (const node of nodes) {
                 if (!ElementApi.isElement(node)) continue;
                 if (editorSchema.isVoid(node)) {
-                  const record = node as Record<string, unknown>;
-                  const detail =
-                    typeof record.url === 'string'
-                      ? record.url
-                      : typeof record.texExpression === 'string'
-                        ? record.texExpression
-                        : typeof record.ref === 'string'
-                          ? record.ref
-                          : '';
-
-                  out.push(`${node.type}\0${detail}`);
+                  out.push(`${node.type}\0${voidDetailOf(node)}`);
                 } else {
-                  collectVoidSignature(node.children, out);
+                  collectVoids(node.children, out);
                 }
               }
 
@@ -1920,18 +1965,18 @@ const compileDocxImportTarget = <V extends Value>(
             const projectedProposed = project(review, 'proposed');
 
             if (!projectedProposed.ok) return false;
-            const fittedProposed = editorSchema.fitDocument(
+            const fittedProposedDoc = editorSchema.fitDocument(
               projectedProposed.document
-            ).children;
+            );
 
             if (
               !dequal(
-                collectNonEmptyBlockTexts(fittedProposed),
-                collectNonEmptyBlockTexts(proposed.children)
+                collectBlocks(fittedProposedDoc.children),
+                collectBlocks(proposed.children)
               ) ||
               !dequal(
-                collectVoidSignature(fittedProposed),
-                collectVoidSignature(proposed.children)
+                collectVoids(fittedProposedDoc.children),
+                collectVoids(proposed.children)
               )
             ) {
               return false;
@@ -1941,32 +1986,48 @@ const compileDocxImportTarget = <V extends Value>(
             const nativeAccepted = project(nativeReview, 'accepted');
 
             if (!projectedAccepted.ok || !nativeAccepted.ok) return false;
-            const fittedAccepted = editorSchema.fitDocument(
+            const fittedAcceptedDoc = editorSchema.fitDocument(
               projectedAccepted.document
-            ).children;
+            );
             const fittedNativeAccepted = editorSchema.fitDocument(
               nativeAccepted.document
             ).children;
+            const hasPendingMarks = (nodes: readonly Descendant[]): boolean =>
+              nodes.some(
+                (n) =>
+                  ('authored' in n && n.authored !== undefined) ||
+                  (ElementApi.isElement(n) && hasPendingMarks(n.children))
+              );
 
-            const isSubsequence = (
-              needle: readonly string[],
-              haystack: readonly string[]
-            ): boolean => {
-              let i = 0;
+            if (
+              !hasWordRevisions &&
+              hasPendingMarks(review.children) &&
+              dequal(
+                comparable(fittedProposedDoc),
+                comparable(fittedAcceptedDoc)
+              )
+            ) {
+              return false;
+            }
 
-              for (const item of haystack) {
-                if (i < needle.length && needle[i] === item) i += 1;
+            const acceptedVoids = collectVoids(fittedAcceptedDoc.children);
+            const nativeVoids = collectVoids(fittedNativeAccepted);
+            let voidIdx = 0;
+
+            for (const item of nativeVoids) {
+              if (
+                voidIdx < acceptedVoids.length &&
+                acceptedVoids[voidIdx] === item
+              ) {
+                voidIdx += 1;
               }
-
-              return i === needle.length;
-            };
+            }
 
             return (
-              collectVisibleText(fittedAccepted) ===
-                collectVisibleText(fittedNativeAccepted) &&
-              isSubsequence(
-                collectVoidSignature(fittedAccepted),
-                collectVoidSignature(fittedNativeAccepted)
+              voidIdx === acceptedVoids.length &&
+              dequal(
+                collectInlines(fittedAcceptedDoc.children, true),
+                collectInlines(fittedNativeAccepted, true)
               )
             );
           },
@@ -3105,7 +3166,8 @@ const importBoundedDocx = <V extends Value>(
           !target.verifyRestoredReview(
             restoredRepaired.document,
             proposed,
-            nativeRepaired.document
+            nativeRepaired.document,
+            mainStory.revisions.length > 0
           )
         ) {
           diagnostics.push(
