@@ -370,10 +370,12 @@ export type OptionalCorePluginName =
   | 'history'
   | 'transfer';
 
-export type DisabledOptionalCoreNames<T extends readonly unknown[]> = Extract<
-  DisabledExplicitNames<T>,
-  OptionalCorePluginName
->;
+export type ReactOptionalCorePluginName = 'affinity' | 'history';
+
+export type DisabledOptionalCoreNames<
+  T extends readonly unknown[],
+  TOptional extends OptionalCorePluginName = OptionalCorePluginName,
+> = Extract<DisabledExplicitNames<T>, TOptional>;
 
 type IsLiteralDisabled<D extends AnyBasePluginDefinition> = [
   InferEnabled<D>,

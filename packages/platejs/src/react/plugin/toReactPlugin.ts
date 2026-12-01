@@ -3,6 +3,8 @@ import {
   brandPluginDescriptor,
   freezePluginDescriptorValue,
   getPluginDescriptorMetadata,
+  getPluginSchemaFamily,
+  isConfiguredPluginDescriptor,
   isNominalPluginDescriptor,
   setPluginDescriptorMetadata,
 } from '../../internal/utils/mergePlugins';
@@ -64,25 +66,48 @@ type AdapterResult<TInput> = TInput extends (...args: never[]) => infer TResult
 type NormalizePluginAdapterInput<
   TInput,
   TFallbackName extends string,
-> = NormalizePluginInput<Omit<TInput, 'dependencies'>, TFallbackName> &
-  ('dependencies' extends keyof TInput
-    ? TInput extends {
-        dependencies: infer TDependencies extends ReadonlyArray<
-          RuntimePluginReference | PluginReference
-        >;
-      }
-      ? Readonly<{
-          dependencies: TDependencies;
-        }>
-      : Readonly<Record<never, never>>
-    : Readonly<Record<never, never>>);
+> = NormalizePluginInput<TInput, TFallbackName>;
 
 type NormalizePluginAdapterWithDependencies<
   TInput,
   TFallbackName extends string,
   TDependencies extends ReadonlyArray<RuntimePluginReference | PluginReference>,
-> = NormalizePluginInput<Omit<TInput, 'dependencies'>, TFallbackName> &
-  Readonly<{ dependencies: TDependencies }>;
+> = NormalizePluginInput<
+  Omit<TInput, 'dependencies'> & Readonly<{ dependencies: TDependencies }>,
+  TFallbackName
+>;
+
+type DependencyName<T> =
+  T extends Readonly<{ name: infer TName extends string }> ? TName : never;
+
+type FilterReplacedDependencies<
+  TBase extends readonly unknown[],
+  TReplacedNames extends string,
+> = number extends TBase['length']
+  ? ReadonlyArray<Exclude<TBase[number], Readonly<{ name: TReplacedNames }>>>
+  : TBase extends readonly [infer THead, ...infer TTail]
+    ? DependencyName<THead> extends TReplacedNames
+      ? FilterReplacedDependencies<TTail, TReplacedNames>
+      : readonly [THead, ...FilterReplacedDependencies<TTail, TReplacedNames>]
+    : readonly [];
+
+type MergeAdapterDependencies<
+  C extends AnyBasePluginDefinition,
+  TAdapterDependencies extends ReadonlyArray<
+    RuntimePluginReference | PluginReference
+  >,
+> =
+  C extends Readonly<{
+    dependencies: infer TBaseDependencies extends readonly unknown[];
+  }>
+    ? readonly [
+        ...FilterReplacedDependencies<
+          TBaseDependencies,
+          DependencyName<TAdapterDependencies[number]>
+        >,
+        ...TAdapterDependencies,
+      ]
+    : TAdapterDependencies;
 
 type AdaptedBasePluginDefinition<
   C extends AnyBasePluginDefinition,
@@ -98,7 +123,9 @@ type AdaptedBasePluginDefinition<
           RuntimePluginReference | PluginReference
         >;
       }
-      ? Readonly<{ dependencies: TDependencies }>
+      ? Readonly<{
+          dependencies: MergeAdapterDependencies<C, TDependencies>;
+        }>
       : Readonly<Record<never, never>>
     : 'dependencies' extends keyof C
       ? Pick<C, 'dependencies'>
@@ -172,8 +199,42 @@ type PlateBinding = Readonly<{
   dependencies?: readonly unknown[];
 }>;
 
+const mergeAdapterDependencies = (
+  baseDependencies: readonly unknown[] | undefined,
+  adapterDependencies: readonly unknown[]
+): readonly unknown[] => {
+  if (!baseDependencies?.length) {
+    return Object.freeze([...adapterDependencies]);
+  }
+
+  const adapterSet = new Set<unknown>(adapterDependencies);
+  const adapterFamilies = new Set<object>();
+
+  for (const dependency of adapterDependencies) {
+    if (typeof dependency === 'object' && dependency !== null) {
+      const family = getPluginSchemaFamily(dependency);
+
+      if (family) adapterFamilies.add(family);
+    }
+  }
+
+  const preserved = baseDependencies.filter((dependency) => {
+    if (adapterSet.has(dependency)) return false;
+    if (typeof dependency === 'object' && dependency !== null) {
+      const family = getPluginSchemaFamily(dependency);
+
+      if (family && adapterFamilies.has(family)) return false;
+    }
+
+    return true;
+  });
+
+  return Object.freeze([...preserved, ...adapterDependencies]);
+};
+
 const prepareAdapterObject = (
-  value: PluginRecord
+  value: PluginRecord,
+  baseDependencies: readonly unknown[] | undefined
 ): Readonly<{ binding: PlateBinding; contribution: PluginRecord }> => {
   assertAdapterObject(value);
   const { component, dependencies, ...contribution } = value;
@@ -184,9 +245,10 @@ const prepareAdapterObject = (
       ...(dependencies === undefined
         ? {}
         : {
-            dependencies: Object.freeze([
-              ...(dependencies as readonly unknown[]),
-            ]),
+            dependencies: mergeAdapterDependencies(
+              baseDependencies,
+              dependencies as readonly unknown[]
+            ),
           }),
     },
     contribution,
@@ -296,6 +358,8 @@ const wrapPlatePlugin = (
     return wrapPlatePlugin(nextBasePlugin, binding, plugin);
   });
 
+  Object.freeze(plugin);
+
   return plugin;
 };
 
@@ -310,6 +374,12 @@ const toReactPluginRuntime = (
   }
   if (adapter === undefined) return wrapPlatePlugin(basePlugin);
 
+  if (isConfiguredPluginDescriptor(basePlugin)) {
+    throw new Error(
+      `Plate plugin "${basePlugin.name}" is already configured and cannot be extended.`
+    );
+  }
+
   if (typeof adapter === 'function') {
     return wrapPlatePlugin(callBaseMethod(basePlugin, 'extend', adapter));
   }
@@ -317,7 +387,15 @@ const toReactPluginRuntime = (
     throw new Error('Plate plugin adapter values must be objects.');
   }
 
-  const { binding, contribution } = prepareAdapterObject(adapter);
+  const baseDependencies = Array.isArray(
+    Reflect.get(basePlugin, 'dependencies')
+  )
+    ? (Reflect.get(basePlugin, 'dependencies') as readonly unknown[])
+    : undefined;
+  const { binding, contribution } = prepareAdapterObject(
+    adapter,
+    baseDependencies
+  );
   const extendedBasePlugin =
     Reflect.ownKeys(contribution).length === 0
       ? basePlugin

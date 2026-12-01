@@ -24,6 +24,7 @@ import type {
   DisabledExplicitNames,
   DisabledOptionalCoreNames,
   ExcludeInstalledNames,
+  ReactOptionalCorePluginName,
 } from '../../lib/editor/pluginRuntimeTypes';
 import type { InternalPluginDefinitionOf } from '../../lib/plugin/pluginDefinitionLookup.internal';
 import type {
@@ -105,6 +106,11 @@ type PlateInstalledSchemaCorePlugin = MergeInstalledPluginDefinitions<
   InferPlugins<ReactCorePlugins>
 >;
 
+type ReactDisabledCoreNames<TPlugins> = Exclude<
+  DisabledExplicitNames<NormalizePluginInput<TPlugins>>,
+  'debug' | 'dom' | 'html' | 'inputRules' | 'override' | 'transfer'
+>;
+
 /**
  * Lower a configured plugin input into the installed Plate graph.
  *
@@ -116,7 +122,7 @@ export type InferEditorPlugins<TPlugins> =
     : MergeInstalledPluginDefinitions<
         ExcludeInstalledNames<
           InstalledRuntimeCorePlugin,
-          DisabledExplicitNames<NormalizePluginInput<TPlugins>>
+          ReactDisabledCoreNames<TPlugins>
         >,
         InferEditorRuntimePlugins<NormalizePluginInput<TPlugins>>
       >;
@@ -132,7 +138,7 @@ export type InferPlateEditorSchemaPlugins<TPlugins> =
     : MergeInstalledPluginDefinitions<
         ExcludeInstalledNames<
           PlateInstalledSchemaCorePlugin,
-          DisabledExplicitNames<NormalizePluginInput<TPlugins>>
+          ReactDisabledCoreNames<TPlugins>
         >,
         InferPlugins<NormalizePluginInput<TPlugins>>
       >;
@@ -179,7 +185,10 @@ type ResolvedReactRuntimePlugins<
 
 type ResolvedReactExcludedCore<TPlugins> = [TPlugins] extends [never]
   ? never
-  : DisabledOptionalCoreNames<NormalizePluginInput<TPlugins>>;
+  : DisabledOptionalCoreNames<
+      NormalizePluginInput<TPlugins>,
+      ReactOptionalCorePluginName
+    >;
 
 type ReactEditorBody<
   V extends Value,
