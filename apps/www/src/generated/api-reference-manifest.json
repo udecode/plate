@@ -13230,7 +13230,7 @@
         },
         "platejs/docx/import:fromDocxComments": {
           "aliases": [],
-          "documentation": "Convert imported `DocxComment[]` records into quote-verified\n`BaseCommentsPlugin` remote upserts, synthetic `word:` author profiles, and\noriginal-record mappings for lossless DOCX round-trips.",
+          "documentation": "Convert imported `DocxComment[]` records into anchor-resolved\n`BaseCommentsPlugin` remote upserts, synthetic `word:` author profiles, and\noriginal-record mappings for lossless DOCX round-trips.",
           "entrypoint": "platejs/docx/import",
           "kind": "const",
           "name": "fromDocxComments",
