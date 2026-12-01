@@ -83,6 +83,7 @@ in Plite core unless the rule is part of Plite's model contract.
 React editors expose DOM clipboard helpers through `editor.api.dom.clipboard`.
 
 ```ts
+await editor.api.dom.clipboard.cut({ at });
 editor.api.dom.clipboard.insertData(dataTransfer);
 editor.api.dom.clipboard.readSlice(dataTransfer);
 editor.api.dom.clipboard.writeSelection(dataTransfer);
@@ -90,9 +91,12 @@ editor.api.dom.clipboard.writeSlice(dataTransfer, { slice });
 ```
 
 Use these APIs from framework bridges, tests, or low-level event code that
-already has a `DataTransfer`. `insertData` owns a transaction when called
-directly and joins the active transaction when framework code already opened
-one. Command interceptors compose a transaction spec through `state`.
+already has a `DataTransfer`, or when UI controls run a programmatic cut. `cut`
+writes the target range or `NodeSelection` to the host clipboard and deletes it
+atomically while preserving moved anchors, coverage exclusions, and read-only
+guards. `insertData` owns a transaction when called directly and joins the
+active transaction when framework code already opened one. Command interceptors
+compose a transaction spec through `state`.
 
 `readSlice` distinguishes `{ kind: "absent" }`, malformed MIME or HTML data as
 `{ kind: "invalid", source }`, and `{ kind: "slice", slice }`. `writeSlice`
@@ -138,8 +142,12 @@ contract.
 
 ## Slice replacement
 
-Use `tx.slice.replace(ContentSlice.closed(...))` for known-closed content. The
-compiled schema fits the content at the actual target.
+Use `tx.slice.replace(ContentSlice.closed(...))` for known-closed content and
+`tx.slice.delete(options?)` to delete a range or `NodeSelection` through slice
+commands. The compiled schema fits the content at the actual target. Block text
+element schemas that accept plain text only can declare `slice: { plainText: true }`
+so semantic paste and copy-drag flatten rich slices to text before fitting while
+keeping lossy drag-moves refused.
 
 ```ts
 editor.update((tx) => {

@@ -2,9 +2,11 @@ import cloneDeep from 'lodash/cloneDeep.js';
 
 import {
   type ContentSlice,
+  type Descendant,
   type Element,
   type Path,
   ElementApi,
+  NodeApi,
 } from '../../../../core';
 import type { TableCellElement, TableRowElement } from '../BaseTablePlugin';
 import { createDetachedTableContext, type TableContext } from './context';
@@ -26,6 +28,7 @@ import type { TableSelectionBounds } from './selection';
 import { getColSpan, getRowSpan, setSpan } from './tableCellHtml';
 
 export type PreparedTablePaste = Readonly<{
+  cropped: boolean;
   grid: TableGrid;
   height: number;
   slice: ContentSlice;
@@ -54,6 +57,7 @@ export type TablePasteDiagnostic =
     }>;
 
 export type PreparedTablePastePlan = Readonly<{
+  cropped: boolean;
   kind: 'plan';
   operations: readonly TableOperation[];
   placementGroups: readonly TablePastePlacementGroup[];
@@ -84,6 +88,8 @@ type MutableCell = DeepMutable<TableCellElement>;
 type PrepareTablePasteOptions = Readonly<{
   createCell: TableCellFactory;
   createRow: (row: number) => TableRowElement;
+  maxHeight?: number;
+  maxWidth?: number;
   tableType: string;
 }>;
 
@@ -209,16 +215,111 @@ export const getTablePasteElement = (
   return ElementApi.isElement(table) && table.type === tableType ? table : null;
 };
 
+const hasNonEmptyNodeContent = (nodes: readonly Descendant[]): boolean => {
+  for (const node of nodes) {
+    if (NodeApi.string(node).length > 0) return true;
+    if (!ElementApi.isElement(node)) continue;
+    for (const key of Object.keys(node)) {
+      if (key !== 'children' && key !== 'id' && key !== 'type') return true;
+    }
+    if (hasNonEmptyNodeContent(node.children)) return true;
+  }
+
+  return false;
+};
+
+const hasCroppedSourceAnchor = (
+  prepared: PreparedTablePaste,
+  requestedHeight: number,
+  requestedWidth: number
+): boolean =>
+  (prepared.height > requestedHeight || prepared.width > requestedWidth) &&
+  prepared.grid.anchors.some(
+    (anchor) =>
+      (anchor.row >= requestedHeight || anchor.col >= requestedWidth) &&
+      hasNonEmptyNodeContent(anchor.cell.children)
+  );
+
+const trimTableToBounds = (
+  context: TableContext,
+  maxHeight?: number,
+  maxWidth?: number
+): Readonly<{ context: TableContext; cropped: boolean }> => {
+  const heightLimit =
+    maxHeight !== undefined && maxHeight > 0 ? maxHeight : context.grid.height;
+  const widthLimit =
+    maxWidth !== undefined && maxWidth > 0 ? maxWidth : context.grid.width;
+
+  if (context.grid.height <= heightLimit && context.grid.width <= widthLimit) {
+    return { context, cropped: false };
+  }
+
+  const cropped = context.grid.anchors.some(
+    (anchor) =>
+      (anchor.row >= heightLimit || anchor.col >= widthLimit) &&
+      hasNonEmptyNodeContent(anchor.cell.children)
+  );
+  const keptRowCount = Math.min(context.table.children.length, heightLimit);
+  const trimmedRows: TableRowElement[] = [];
+
+  for (let rowIndex = 0; rowIndex < keptRowCount; rowIndex++) {
+    const row = context.table.children[rowIndex] as TableRowElement;
+    const anchors = context.grid.anchorsByRow[rowIndex] ?? [];
+    const trimmedCells: TableCellElement[] = [];
+
+    for (const anchor of anchors) {
+      if (anchor.col >= widthLimit) continue;
+
+      const rowSpan = Math.min(anchor.rowSpan, heightLimit - anchor.row);
+      const colSpan = Math.min(anchor.colSpan, widthLimit - anchor.col);
+
+      if (rowSpan === anchor.rowSpan && colSpan === anchor.colSpan) {
+        trimmedCells.push(anchor.cell);
+      } else {
+        const cell = cloneDeep(anchor.cell) as MutableCell;
+
+        setSpan(cell, 'rowSpan', rowSpan);
+        setSpan(cell, 'colSpan', colSpan);
+        trimmedCells.push(cell);
+      }
+    }
+
+    trimmedRows.push({
+      ...row,
+      children: trimmedCells,
+    });
+  }
+
+  return {
+    context: createDetachedTableContext({
+      ...context.table,
+      children: trimmedRows,
+    }),
+    cropped,
+  };
+};
+
 /** Returns null when the complete slice belongs to ordinary content fitting. */
 export const prepareTablePaste = (
   slice: ContentSlice,
-  { createCell, createRow, tableType }: PrepareTablePasteOptions
+  {
+    createCell,
+    createRow,
+    maxHeight,
+    maxWidth,
+    tableType,
+  }: PrepareTablePasteOptions
 ): PreparedTablePaste | TablePasteDiagnostic | null => {
   const table = getTablePasteElement(slice, { tableType });
 
   if (!table) return null;
 
-  const repaired = repairTable(createDetachedTableContext(table), {
+  const trimmed = trimTableToBounds(
+    createDetachedTableContext(table),
+    maxHeight,
+    maxWidth
+  );
+  const repaired = repairTable(trimmed.context, {
     createCell,
     createRow,
     extendRowSpans: true,
@@ -237,6 +338,7 @@ export const prepareTablePaste = (
   }
 
   return Object.freeze({
+    cropped: trimmed.cropped,
     grid,
     height: grid.height,
     slice,
@@ -391,6 +493,13 @@ const planUnitTablePaste = (
   }
 
   return Object.freeze({
+    cropped:
+      prepared.cropped ||
+      hasCroppedSourceAnchor(
+        prepared,
+        bounds.endRow - bounds.startRow,
+        bounds.endCol - bounds.startCol
+      ),
     kind: 'plan',
     operations: Object.freeze(operations),
     placementGroups: Object.freeze(
@@ -751,6 +860,9 @@ export const planPreparedTablePaste = (
   }
 
   return Object.freeze({
+    cropped:
+      prepared.cropped ||
+      hasCroppedSourceAnchor(prepared, endRow - startRow, endCol - startCol),
     kind: 'plan',
     operations: Object.freeze(operations),
     placementGroups: Object.freeze(resolvedPlacementGroups),

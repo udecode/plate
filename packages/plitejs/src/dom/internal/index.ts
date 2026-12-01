@@ -6,7 +6,6 @@ export {
   domCommands,
   getDOMClipboardFormatKey,
   readDOMFragmentData,
-  setDOMClipboardFormatKey,
   writeDOMDataTransferFragment,
   writeDOMFragmentData,
   writeDOMRangeData,

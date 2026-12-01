@@ -73,6 +73,7 @@ export {
 } from '../core/command-registry';
 export { txStored } from '../core/tx-only';
 export { createDetachedContentSlice } from '../core/content-slice';
+export { notePasteLoss } from '../core/slice-landing';
 export {
   findEndMatterLandingIndex,
   splitTopLevelEndMatter,

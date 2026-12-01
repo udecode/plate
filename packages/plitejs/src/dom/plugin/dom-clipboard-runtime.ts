@@ -342,7 +342,7 @@ const getModelSliceWithoutExcludedBoundaries = <V extends Value>(
 };
 
 /** HTML payload for a serialized Plite fragment. */
-export type DOMFragmentDataHtml =
+type DOMFragmentDataHtml =
   | ((context: {
       clipboardFormatKey: string;
       encoded: string;
@@ -959,7 +959,7 @@ const isPlainTextPasteTarget = <V extends Value>(
   );
 };
 
-export const createDOMDataTransactionSpec = <V extends Value>(
+const createDOMDataTransactionSpec = <V extends Value>(
   editor: Editor<V, any>,
   data: DataTransfer,
   state: EditorStateView<V, any>
@@ -1347,6 +1347,50 @@ const isCutTargetViewBlocked = <V extends Value>(
   );
 };
 
+export const findCutInlineKey = (
+  editor: AnyEditor,
+  selection: Range
+): NodeKey | null => {
+  if (!RangeApi.isExpanded(selection)) return null;
+
+  const inlineEntry = editorAbove(editor, {
+    at: RangeApi.start(selection),
+    match: (node) => PliteNode.isElement(node) && editorIsInline(editor, node),
+  });
+
+  return inlineEntry ? editor.key(inlineEntry[1]) : null;
+};
+
+export const removeEmptiedCutInline = (
+  editor: AnyEditor,
+  tx: EditorUpdateTransaction<any, any>,
+  inlineKey: NodeKey | null
+): Point | null => {
+  if (!inlineKey) return null;
+
+  const liveInline = tx.nodes.get(inlineKey);
+  const inlineNode = liveInline?.[0];
+  const inlineBeforePoint = liveInline ? tx.points.before(liveInline[1]) : null;
+
+  if (
+    !liveInline ||
+    !inlineBeforePoint ||
+    !inlineNode ||
+    !PliteNode.isElement(inlineNode) ||
+    !editorIsInline(editor, inlineNode) ||
+    tx.schema.isVoid(inlineNode) ||
+    PliteNode.string(inlineNode) !== ''
+  ) {
+    return null;
+  }
+
+  return tx.command(editorCommands.removeNodes, {
+    options: { at: liveInline[1], voids: true },
+  })
+    ? inlineBeforePoint
+    : null;
+};
+
 export const cutDOMClipboard = async <V extends Value>(
   editor: DOMEditor<V>,
   options?: Readonly<{ at?: readonly NodeKey[] | NodeSelection | Range }>
@@ -1427,15 +1471,9 @@ export const cutDOMClipboard = async <V extends Value>(
     return false;
   }
 
-  const inlineEntry =
-    RangeApi.isRange(source) && RangeApi.isExpanded(source)
-      ? editorAbove(view, {
-          at: RangeApi.start(source),
-          match: (node) =>
-            PliteNode.isElement(node) && editorIsInline(view, node),
-        })
-      : undefined;
-  const inlineKey = inlineEntry ? view.key(inlineEntry[1]) : null;
+  const inlineKey = RangeApi.isRange(source)
+    ? findCutInlineKey(view as AnyEditor, source)
+    : null;
 
   const commitVersionBeforeCut = view.read(
     (state) => state.lastCommit()?.version
@@ -1468,24 +1506,13 @@ export const cutDOMClipboard = async <V extends Value>(
 
       if (!deleted) return false;
 
-      const liveInline = inlineKey ? tx.nodes.get(inlineKey) : undefined;
-      const inlineNode = liveInline?.[0];
-      const inlineBeforePoint = liveInline
-        ? tx.points.before(liveInline[1])
-        : null;
+      const inlineBeforePoint = removeEmptiedCutInline(
+        view as AnyEditor,
+        tx,
+        inlineKey
+      );
 
-      if (
-        liveInline &&
-        inlineBeforePoint &&
-        inlineNode &&
-        PliteNode.isElement(inlineNode) &&
-        editorIsInline(view, inlineNode) &&
-        !tx.schema.isVoid(inlineNode) &&
-        PliteNode.string(inlineNode) === '' &&
-        tx.command(editorCommands.removeNodes, {
-          options: { at: liveInline[1], voids: true },
-        })
-      ) {
+      if (inlineBeforePoint) {
         tx.selection.set({
           anchor: inlineBeforePoint,
           focus: inlineBeforePoint,

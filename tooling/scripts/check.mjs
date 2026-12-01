@@ -672,6 +672,26 @@ export const steps = [
     key: [],
   },
   {
+    name: 'clipboard-invariants',
+    cores: 1,
+    private: true,
+    run: 'pnpm check:clipboard-invariants',
+    light: 'pnpm check:clipboard-invariants --light',
+    affected: runsScript(
+      'packages/plitejs/scripts/clipboard-invariants.ts',
+      'packages/plitejs/scripts/check-harness.ts',
+      'packages/plitejs/src/core/slice-fit/',
+      'packages/plitejs/src/core/slice-landing.ts',
+      'packages/plitejs/src/core/content-slice.ts',
+      'packages/plitejs/src/core/transfer.ts',
+      'packages/plitejs/src/dom/plugin/dom-clipboard-runtime.ts',
+      'packages/plitejs/src/dom/plugin/data-transfer-format.ts',
+      'packages/plitejs/src/react/editable/clipboard-input-strategy.ts',
+      'tooling/scripts/finding-baseline.mjs'
+    ),
+    key: [],
+  },
+  {
     name: 'diff-invariants',
     cores: 2,
     run: 'pnpm check:diff-invariants',

@@ -337,6 +337,7 @@ export {
   rejectEditorRecord,
   fitSlicePlacements,
   findEndMatterLandingIndex,
+  notePasteLoss,
   splitTopLevelEndMatter,
   getReaderRange,
   readDocumentRootChildren,

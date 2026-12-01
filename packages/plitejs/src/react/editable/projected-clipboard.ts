@@ -8,10 +8,7 @@ import {
 } from '../..';
 import { rewriteContentRootReferences } from '../../core/content-slice-roots';
 import { exportContentSlice } from '../../core/editor-read-execution';
-import {
-  readDOMFragmentData,
-  writeDOMDataTransferFragment,
-} from '../../dom/internal';
+import { writeDOMDataTransferFragment } from '../../dom/internal';
 import { readNamedRootChildren } from '../../internal/root-location';
 import { readRootChildren } from '../root-key';
 import { resolvePliteViewBoundarySegmentEndpoint } from '../view-boundary-graph';
@@ -26,11 +23,6 @@ import {
 
 const escapeHtmlText = (text: string) =>
   text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
-
-export const decodeProjectedClipboardFragment = (
-  editor: RuntimeEditor,
-  data: Pick<DataTransfer, 'getData'>
-): ContentSliceValue | null => readDOMFragmentData(editor, data);
 
 const allocateProjectedRoot = (root: string, reserved: Set<string>) => {
   if (!reserved.has(root)) {

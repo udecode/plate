@@ -107,7 +107,7 @@ export const identityKeysOf = (
   return keys;
 };
 
-export const createKeptBlockPropertyWrite = (
+const createKeptBlockPropertyWrite = (
   from: number,
   before: Readonly<JsonRecord>,
   after: Readonly<JsonRecord>,

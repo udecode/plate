@@ -39,6 +39,7 @@ import { domCommands } from '../../../dom/plite-dom.internal';
 import {
   fitSlicePlacements,
   getCompiledEditorSchema,
+  notePasteLoss,
   readNamedRootChildren,
   resolveLocationRoot,
   splitTopLevelEndMatter,
@@ -3661,6 +3662,10 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend(({ store }) => ({
 
           if (!view) return next();
 
+          const fillBounds =
+            view.anchors.length > 1 && isRectangularTableSelection(view)
+              ? view.bounds
+              : undefined;
           const { endMatter, flow } = splitTopLevelEndMatter(
             slice,
             getCompiledEditorSchema(context.editor)
@@ -3673,6 +3678,12 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend(({ store }) => ({
                 row: sourceRow,
               }),
             createRow: () => createTableRow(context.editor, { columns: 0 }),
+            ...(fillBounds
+              ? {
+                  maxHeight: fillBounds.maxRow - fillBounds.minRow + 1,
+                  maxWidth: fillBounds.maxCol - fillBounds.minCol + 1,
+                }
+              : {}),
             tableType: context.schema.type,
           });
 
@@ -3705,7 +3716,6 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend(({ store }) => ({
           }
 
           const { root } = view;
-          const fillBounds = view.anchors.length > 1 ? view.bounds : undefined;
           const { defaultTableWidth, minColumnWidth } = context.store.get();
           const plan = planPreparedTablePaste(view.context, prepared, {
             createCell: ({ children, header, sourceRow }) =>
@@ -3886,6 +3896,10 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend(({ store }) => ({
               if (end) tx.selection.set(end);
             }
           });
+
+          if (fitted && plan.cropped) {
+            notePasteLoss(context.editor, true);
+          }
 
           return fitted
             ? transaction

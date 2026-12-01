@@ -145,7 +145,7 @@ export const planPaste = (
   let incomingSlice = input.slice;
 
   if (
-    !internal.drop &&
+    intent !== 'move' &&
     input.slice.content.length > 0 &&
     isPlainTextSliceFitSite(editor, site)
   ) {
@@ -177,6 +177,7 @@ export const planPaste = (
   if (limited.content.length === 0 && incomingSlice.content.length > 0) {
     return {
       copy,
+      ...(internal.drop ? { drop: true } : {}),
       emptyBlockReplacement: null,
       inputCut: true,
       landingCut: false,

@@ -365,19 +365,6 @@
       "event.preventDefault();",
       "event.preventDefault();"
     ],
-    "packages/plitejs/src/react/editable/clipboard-input-strategy.ts": [
-      "event.preventDefault();",
-      "event.preventDefault();",
-      "event.preventDefault();",
-      "event.preventDefault();",
-      "event.preventDefault();",
-      "event.preventDefault();",
-      "event.preventDefault();",
-      "event.preventDefault();",
-      "event.preventDefault();",
-      "event.preventDefault();",
-      "event.preventDefault();"
-    ],
     "packages/plitejs/src/react/editable/composition-state.ts": [
       "event.preventDefault();"
     ],

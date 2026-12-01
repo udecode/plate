@@ -95,7 +95,7 @@ export type {
   SliceFitterDelegate,
 } from './types';
 
-export const compileSliceFitter = <V extends Value>(
+const compileSliceFitter = <V extends Value>(
   input: SliceFitterDependencies<V>
 ): CompiledSliceFitter => {
   const {

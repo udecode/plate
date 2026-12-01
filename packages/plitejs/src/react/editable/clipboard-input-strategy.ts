@@ -27,7 +27,11 @@ import {
   scheduleEditorDOMPhase,
   supportsDOMBeforeInput,
 } from '../../dom/internal';
-import { cutWithAnchors } from '../../dom/plugin/dom-clipboard-runtime';
+import {
+  cutWithAnchors,
+  findCutInlineKey,
+  removeEmptiedCutInline,
+} from '../../dom/plugin/dom-clipboard-runtime';
 import {
   copyIntentOf,
   type DOMDropTargetInput,
@@ -69,7 +73,6 @@ import { applyEditableCommand } from './mutation-controller';
 import { writeProjectedViewSelectionClipboardData } from './projected-clipboard';
 import { resolveProjectedSelectionTarget } from './projected-selection-target';
 import {
-  above as editorAbove,
   editorCommands,
   getSelection as getEditorSelection,
   getSelectionDOMRange,
@@ -311,6 +314,7 @@ const preventReadOnlyClipboardDefault = ({
     !isClipboardEventTargetInput({ event })
   ) {
     isClipboardEventHandled({ event, handler });
+    // native-override: block native cut/paste DOM mutations in non-writable or preview views
     event.preventDefault();
     event.stopPropagation();
     return true;
@@ -355,6 +359,7 @@ export const applyEditableCopy = ({
     !isClipboardEventHandled({ event, handler: onCopy }) &&
     !isClipboardEventTargetInput({ event })
   ) {
+    // native-override: model owns clipboardData serialization for fragments, coverage boundaries, and node selections
     event.preventDefault();
     if (writeProjectedViewSelectionClipboardData(editor, clipboardData)) {
       return;
@@ -396,7 +401,7 @@ export const applyEditableCut = ({
 }): EditableClipboardResult => {
   const clipboardData = event.clipboardData ?? event.nativeEvent.clipboardData;
 
-  if (clipboardData && dropsNativeEdits(editor, readOnly)) {
+  if (dropsNativeEdits(editor, readOnly)) {
     preventReadOnlyClipboardDefault({ editor, event, handler: onCut });
     return clipboardResult({ command: null });
   }
@@ -408,6 +413,7 @@ export const applyEditableCut = ({
     !isClipboardEventHandled({ event, handler: onCut }) &&
     !isClipboardEventTargetInput({ event })
   ) {
+    // native-override: model writes clipboardData and deletes through canonical slice commands instead of raw DOM cut
     event.preventDefault();
     const viewSelection = readPliteViewSelection(editor);
 
@@ -484,12 +490,7 @@ export const applyEditableCut = ({
 
       if (RangeApi.isExpanded(selection)) {
         const command: EditableCommand = { kind: 'delete-slice' };
-        const inlineEntry = editorAbove(editor, {
-          at: RangeApi.start(selection),
-          match: (node) =>
-            NodeApi.isElement(node) && editorIsInline(editor, node),
-        });
-        const inlineKey = inlineEntry ? editor.key(inlineEntry[1]) : null;
+        const inlineKey = findCutInlineKey(editor, selection);
         const start = RangeApi.start(selection);
         const startAnchor = editor.anchor(start, {
           association: 'forward',
@@ -502,28 +503,8 @@ export const applyEditableCut = ({
           readCutDeletedRange(editor, selection) ?? selection,
           (tx) => {
             applyEditableCommand({ command, editor });
-            const liveInline = inlineKey ? tx.nodes.get(inlineKey) : undefined;
-            const inlineNode = liveInline?.[0];
-            const inlineBeforePoint = liveInline
-              ? tx.points.before(liveInline[1])
-              : null;
 
-            if (
-              !liveInline ||
-              !inlineBeforePoint ||
-              !inlineNode ||
-              !NodeApi.isElement(inlineNode) ||
-              !editorIsInline(editor, inlineNode) ||
-              tx.schema.isVoid(inlineNode) ||
-              NodeApi.string(inlineNode) !== ''
-            ) {
-              return null;
-            }
-            tx.command(editorCommands.removeNodes, {
-              options: { at: liveInline[1], voids: true },
-            });
-
-            return inlineBeforePoint;
+            return removeEmptiedCutInline(editor, tx, inlineKey);
           }
         );
         writePliteViewSelection(editor, null);
@@ -760,8 +741,7 @@ export const applyEditableDragOver = ({
       session.source.kind === 'nodes' ? session.source.keys : []
     );
     if (doc) followDOMDropTargetOnScroll(editor, doc, session, input);
-    // Always preventDefault for block drags to suppress the native text cursor,
-    // even when no valid drop target is found.
+    // native-override: block drags suppress the native text drop caret and control HTML5 dropEffect
     event.preventDefault();
     if (target) {
       event.dataTransfer.dropEffect = copyIntentOf(input, session)
@@ -800,6 +780,7 @@ export const applyEditableDragOver = ({
         copy ? 'copy' : 'move'
       ).admitted
     ) {
+      // native-override: reject unadmitted text dragover in contentEditable so dropEffect stays none
       event.preventDefault();
       event.dataTransfer.dropEffect = 'none';
 
@@ -820,6 +801,7 @@ export const applyEditableDragOver = ({
   const node = target?.node;
 
   if (node && NodeApi.isElement(node) && editorIsVoid(editor, node)) {
+    // native-override: contentEditable=false void targets reject HTML5 drops unless dragover is prevented
     event.preventDefault();
   }
 
@@ -1047,6 +1029,7 @@ export const applyEditableDrop = ({
     ReactEditor.hasEditableTarget(editor, event.target)
   ) {
     isDragEventHandled({ event, handler: onDrop });
+    // native-override: block native DOM drop mutations in non-writable or preview views
     event.preventDefault();
     event.stopPropagation();
     return clipboardResult({ command: null });
@@ -1064,6 +1047,7 @@ export const applyEditableDrop = ({
       handler: activeSession ? undefined : onDrop,
     })
   ) {
+    // native-override: model owns drop insertion through session transfer or domCommands.insertData
     event.preventDefault();
     const session = doc
       ? takeDragSession({
@@ -1171,6 +1155,7 @@ export const applyEditablePaste = ({
     event.clipboardData &&
     SelectionApi.isNode(readRuntimeSelection(editor))
   ) {
+    // native-override: NodeSelection has no native DOM text range for beforeinput paste handling
     event.preventDefault();
     const command: EditableCommand = {
       data: event.clipboardData,
@@ -1193,6 +1178,7 @@ export const applyEditablePaste = ({
   }
 
   if (viewportBackedSelection && event.clipboardData && canHandlePaste) {
+    // native-override: virtualized viewport-backed selections span unmounted DOM and cannot use native beforeinput paste
     event.preventDefault();
     materializePasteTargetBoundaries(
       editor,
@@ -1224,6 +1210,7 @@ export const applyEditablePaste = ({
     // COMPAT: Safari InputEvents generated by pasting won't include
     // application/x-editor-fragment items, so use the
     // ClipboardEvent here. (2023/03/15)
+    // native-override: browsers without beforeinput, plain-paste, file paste, or WebKit fragment MIME require paste fallback
     event.preventDefault();
     materializePasteTargetBoundaries(
       editor,

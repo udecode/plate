@@ -84,7 +84,7 @@ const splitLines = (
   return lines;
 };
 
-export type DataTransferFormatPhase = 'accept' | 'decode' | 'encode';
+type DataTransferFormatPhase = 'accept' | 'decode' | 'encode';
 
 const reportDataTransferFormatError = <V extends Value>(
   editor: Editor<V, any>,
@@ -980,7 +980,7 @@ const selectDataTransferDiagnostics = (
   );
 
 /** Receives the one outcome of an observed built-in transfer insertion. */
-export type DataTransferInsertionListener = (
+type DataTransferInsertionListener = (
   inserted: boolean,
   diagnostics: readonly DataTransferDiagnostic[]
 ) => void;
