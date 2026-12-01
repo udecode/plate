@@ -98,17 +98,16 @@ const exportedHeading = (
   const value = model.read.value();
   const headingProjection: CleanProjection =
     projection === 'review' ? 'proposed' : projection;
+  const projected = model.plugin(AuthoredPlugin).installed
+    ? projectAuthoredDocument(value, {
+        editor: model,
+        projection: headingProjection,
+      })
+    : null;
 
-  let { children } = value;
-  if (model.plugin(AuthoredPlugin).installed) {
-    const projected = projectAuthoredDocument(value, {
-      editor: model,
-      projection: headingProjection,
-    });
-    if (!projected.ok) return '';
-    ({ children } = projected.document);
-  }
+  if (projected && !projected.ok) return '';
 
+  const children = projected ? projected.document.children : value.children;
   const heading = children.find((node) => node.type === 'heading');
 
   return heading ? NodeApi.string(heading).trim() : '';
