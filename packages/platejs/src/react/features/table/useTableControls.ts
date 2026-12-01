@@ -739,12 +739,19 @@ export const useTableControls = ({
   };
 
   const onTouchStart = React.useEffectEvent((event: TouchEvent) => {
-    if (event.touches.length !== 1) return;
+    if (
+      event.defaultPrevented ||
+      !event.cancelable ||
+      event.touches.length !== 1
+    ) {
+      return;
+    }
     const touch = event.touches[0];
 
     if (
       touchEdgeHit(event.target as Element | null, touch.clientX, touch.clientY)
     ) {
+      // native-override: single-finger touch on a resizable cell border blocks browser scroll and text selection so pointer resize can drag
       event.preventDefault();
     }
   });
@@ -752,7 +759,7 @@ export const useTableControls = ({
   React.useEffect(() => {
     const wrapper = wrapperRef.current;
 
-    if (!wrapper) return undefined;
+    if (!wrapper || (!columnsResizable && !rowsResizable)) return undefined;
     const handleTouchStart = (event: TouchEvent) => onTouchStart(event);
 
     wrapper.addEventListener('touchstart', handleTouchStart, {
@@ -762,7 +769,7 @@ export const useTableControls = ({
     return () => {
       wrapper.removeEventListener('touchstart', handleTouchStart);
     };
-  }, [wrapperRef]);
+  }, [columnsResizable, rowsResizable, wrapperRef]);
 
   const beginResize = useTableResize({
     containerRef: wrapperRef,
@@ -1426,6 +1433,11 @@ export const useTableControls = ({
         const colIndex = placedRef.current?.colIndex;
 
         if (
+          event.defaultPrevented ||
+          event.altKey ||
+          event.ctrlKey ||
+          event.metaKey ||
+          event.shiftKey ||
           !columnsResizable ||
           (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') ||
           !table ||
@@ -1433,6 +1445,7 @@ export const useTableControls = ({
         ) {
           return;
         }
+        // native-override: focused column resize separator owns plain ArrowLeft and ArrowRight stepping so the container does not scroll
         event.preventDefault();
         event.stopPropagation();
         const widen = (event.key === 'ArrowRight') !== isRtlTable(table);
@@ -1494,6 +1507,11 @@ export const useTableControls = ({
         const rowIndex = placedRef.current?.rowIndex;
 
         if (
+          event.defaultPrevented ||
+          event.altKey ||
+          event.ctrlKey ||
+          event.metaKey ||
+          event.shiftKey ||
           !rowsResizable ||
           (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') ||
           !table ||
@@ -1501,12 +1519,13 @@ export const useTableControls = ({
         ) {
           return;
         }
-        event.preventDefault();
-        event.stopPropagation();
         const height =
           getContentTableRows(table)[rowIndex]?.getBoundingClientRect().height;
 
         if (!height) return;
+        // native-override: focused row resize separator owns plain ArrowUp and ArrowDown stepping so the container does not scroll
+        event.preventDefault();
+        event.stopPropagation();
         stepResize(
           { height, rowIndex },
           event.key === 'ArrowDown' ? TABLE_RESIZE_STEP : -TABLE_RESIZE_STEP

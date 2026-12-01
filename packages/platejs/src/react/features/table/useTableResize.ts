@@ -85,6 +85,7 @@ export const useTableResize = ({
       );
 
       if (
+        event.defaultPrevented ||
         readOnly ||
         editor.read.view.isReadOnly() ||
         isBlockedByAuthored ||
@@ -185,6 +186,7 @@ export const useTableResize = ({
           }
         },
       });
+      // native-override: active table resize drag owns pointerdown so the browser does not start text selection or move the caret across cells
       event.preventDefault();
       event.stopPropagation();
 

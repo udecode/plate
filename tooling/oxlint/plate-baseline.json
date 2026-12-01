@@ -275,24 +275,6 @@
       "event.preventDefault();",
       "event.preventDefault();"
     ],
-    "packages/platejs/src/react/features/table/TablePlugin.tsx": [
-      "event.preventDefault();",
-      "event.preventDefault();",
-      "event.preventDefault();",
-      "event.preventDefault();",
-      "event.preventDefault();",
-      "event.preventDefault();",
-      "event.preventDefault();",
-      "event.preventDefault();"
-    ],
-    "packages/platejs/src/react/features/table/useTableControls.ts": [
-      "event.preventDefault();",
-      "event.preventDefault();",
-      "event.preventDefault();"
-    ],
-    "packages/platejs/src/react/features/table/useTableResize.ts": [
-      "event.preventDefault();"
-    ],
     "packages/platejs/src/react/features/upload/UploadPlugin.tsx": [
       "event.preventDefault();",
       "event.preventDefault();"

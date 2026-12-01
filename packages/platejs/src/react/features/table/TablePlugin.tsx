@@ -270,8 +270,10 @@ const moveTableSelection = (
     if (target) {
       const point = getTableAnchorPoint(view, target);
 
-      if (point) tx.selection.set(point);
-      handled = true;
+      if (point) {
+        tx.selection.set(point);
+        handled = true;
+      }
       return;
     }
 
@@ -349,8 +351,10 @@ const selectAllTable = (editor: Editor) => {
 
       const documentRange = tx.ranges.get([]);
 
-      if (documentRange) tx.selection.set(documentRange);
-      handled = true;
+      if (documentRange) {
+        tx.selection.set(documentRange);
+        handled = true;
+      }
       return;
     }
 
@@ -558,15 +562,18 @@ export const TablePlugin = toReactPlugin(BaseTablePlugin, {
   },
   on: {
     copy: ({ editor, event }) => {
+      if (event.defaultPrevented) return undefined;
       const result = writeTableSelection(editor, event.clipboardData);
 
       if (result === 'unhandled') return undefined;
 
+      // native-override: multi-cell table selection writes TSV and slice data to clipboardData or rejects non-rectangular cell picks instead of letting the browser copy a raw DOM range
       event.preventDefault();
       return true;
     },
     cut: ({ editor, event }) => {
       if (
+        event.defaultPrevented ||
         editor.read.view.isReadOnly() ||
         readShownPreview(editor) !== undefined
       ) {
@@ -576,6 +583,7 @@ export const TablePlugin = toReactPlugin(BaseTablePlugin, {
 
       if (result === 'unhandled') return undefined;
 
+      // native-override: multi-cell table cut owns clipboardData and model slice deletion (or rejects non-rectangular cell picks) so the browser never mutates DOM table cells
       event.preventDefault();
       if (result === 'rejected') return true;
       editor.update.slice.delete();
@@ -791,26 +799,28 @@ export const TablePlugin = toReactPlugin(BaseTablePlugin, {
       const isPlainKey =
         !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey;
 
-      if (hasSelectedCells && isPlainKey && event.key === 'Escape') {
+      if (
+        hasSelectedCells &&
+        isPlainKey &&
+        (event.key === 'Escape' || event.key === 'Enter')
+      ) {
         const view = readInternalSelection(editor);
-        const point = view && getTableAnchorPoint(view, view.focus, 'end');
+        const point =
+          view &&
+          getTableAnchorPoint(
+            view,
+            event.key === 'Escape' ? view.focus : view.anchor,
+            'end'
+          );
 
-        if (point) editor.update.selection.set(point);
-        event.preventDefault();
-        event.stopPropagation();
+        if (point) {
+          editor.update.selection.set(point);
+          // native-override: Escape and Enter exit cell NodeSelection into a cell caret instead of triggering native newline, cell deletion, or outer Escape handlers
+          event.preventDefault();
+          event.stopPropagation();
 
-        return true;
-      }
-
-      if (hasSelectedCells && isPlainKey && event.key === 'Enter') {
-        const view = readInternalSelection(editor);
-        const point = view && getTableAnchorPoint(view, view.anchor, 'end');
-
-        if (point) editor.update.selection.set(point);
-        event.preventDefault();
-        event.stopPropagation();
-
-        return true;
+          return true;
+        }
       }
 
       const isMoveUp = isHotkey('up', event);
@@ -818,6 +828,7 @@ export const TablePlugin = toReactPlugin(BaseTablePlugin, {
 
       if (hasSelectedCells && (isMoveUp || isMoveDown)) {
         const reverse = isMoveUp;
+        let moved = false;
 
         editor.update((tx) => {
           const view = readTableSelection(tx, {
@@ -841,7 +852,10 @@ export const TablePlugin = toReactPlugin(BaseTablePlugin, {
               reverse ? 'end' : 'start'
             );
 
-            if (point) tx.selection.set(point);
+            if (point) {
+              tx.selection.set(point);
+              moved = true;
+            }
             return;
           }
 
@@ -849,6 +863,7 @@ export const TablePlugin = toReactPlugin(BaseTablePlugin, {
 
           if (outside) {
             tx.selection.set({ anchor: outside, focus: outside });
+            moved = true;
             return;
           }
 
@@ -863,12 +878,18 @@ export const TablePlugin = toReactPlugin(BaseTablePlugin, {
               reverse ? 'start' : 'end'
             );
 
-          if (fallback) tx.selection.set(fallback);
+          if (fallback) {
+            tx.selection.set(fallback);
+            moved = true;
+          }
         });
-        event.preventDefault();
-        event.stopPropagation();
+        if (moved) {
+          // native-override: cell NodeSelection has no native DOM caret, so vertical arrows move to the adjacent row, exit the table, or collapse without browser scrolling
+          event.preventDefault();
+          event.stopPropagation();
 
-        return true;
+          return true;
+        }
       }
 
       const isMoveLeft = isHotkey('left', event);
@@ -885,11 +906,14 @@ export const TablePlugin = toReactPlugin(BaseTablePlugin, {
             ? editor.read.points.start(cellPath)
             : editor.read.points.end(cellPath));
 
-        if (point) editor.update.selection.set(point);
-        event.preventDefault();
-        event.stopPropagation();
+        if (point) {
+          editor.update.selection.set(point);
+          // native-override: cell NodeSelection has no native DOM caret, so Left and Right collapse to the logical selection edge without browser scrolling
+          event.preventDefault();
+          event.stopPropagation();
 
-        return true;
+          return true;
+        }
       }
 
       const extended = {
@@ -914,6 +938,7 @@ export const TablePlugin = toReactPlugin(BaseTablePlugin, {
             }));
 
         if (handled) {
+          // native-override: Shift+Arrow crossed a cell boundary into rectangular cell NodeSelection so the browser must not extend a broken cross-cell text range
           event.preventDefault();
           event.stopPropagation();
 
@@ -932,6 +957,7 @@ export const TablePlugin = toReactPlugin(BaseTablePlugin, {
               : false;
 
       if (handled) {
+        // native-override: vertical cell-exit navigation and staged cell-to-table Mod+A select-all own model selection instead of browser caret jump or whole-document select
         event.preventDefault();
         event.stopPropagation();
 
