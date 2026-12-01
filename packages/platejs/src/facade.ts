@@ -348,6 +348,7 @@ export {
   readNamedRootChildren,
   mapDetachedSelectionThroughChange,
   isAuthorId,
+  hasAuthoredPendingInsertion,
   isAuthoredFormatOnlyPropertyWrite,
   isAuthoredPreview,
   isDocumentView,

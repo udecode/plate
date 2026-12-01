@@ -691,3 +691,21 @@ export const isAuthoredFormatOnlyPropertyWrite = (
     beforeRest.every((entry, index) => jsonEqual(entry, afterRest[index]))
   );
 };
+
+/**
+ * Check whether an element carries a pending authored `insert` mark.
+ *
+ * @internal
+ */
+export const hasAuthoredPendingInsertion = (element: object): boolean => {
+  const raw = (element as Record<string, unknown>)[AUTHORED_MARKS_PROPERTY_KEY];
+
+  if (!Array.isArray(raw)) return false;
+
+  return raw.some(
+    (entry) =>
+      typeof entry === 'object' &&
+      entry !== null &&
+      (entry as Record<string, unknown>).kind === 'insert'
+  );
+};

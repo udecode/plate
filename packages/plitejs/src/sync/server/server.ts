@@ -150,6 +150,9 @@ const ABUSE_REFUSALS: ReadonlySet<string> = new Set<SyncSubmitRefusal>([
 ]);
 
 const REMOTE = { tags: ['collaboration', 'history-skip'] } as const;
+const SERVER_ADMIT = {
+  tags: ['collaboration', 'history-skip', 'sync-admit'],
+} as const;
 const SERVER_WRITER = 'server';
 
 const seedScopesOf = (document: JsonEditorValue): readonly ScopeRecord[] => {
@@ -755,7 +758,12 @@ type Admission =
       published: DocumentChangeJson;
       text: string;
     }>
-  | Readonly<{ kind: 'refused'; reason: SyncSubmitRefusal }>;
+  | Readonly<{
+      code?: string;
+      countAbuse?: boolean;
+      kind: 'refused';
+      reason: SyncSubmitRefusal;
+    }>;
 
 const attempt = <T>(fn: () => T): T | null => {
   try {
@@ -1660,15 +1668,18 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
 
   const admit = (
     room: LoadedRoom,
-    { after: expected, change }: CoveredStep
+    { after: expected, change }: CoveredStep,
+    source: 'peer' | 'server'
   ): Admission => {
     let published: DocumentChange | undefined;
     const stop = room.editor.subscribeCommit((commit) => {
       published = commit.changes;
     });
+    const policy = source === 'peer' ? SERVER_ADMIT : REMOTE;
+    let result: ReturnType<typeof room.editor.update.result>;
 
     try {
-      room.editor.update(REMOTE, () => {
+      result = room.editor.update.result(policy, () => {
         applyDocumentChange(getEditorRuntimeOwner(room.editor), change);
       });
     } catch {
@@ -1677,6 +1688,24 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       return { kind: 'refused', reason: 'invalid' };
     } finally {
       stop();
+    }
+
+    if (result.status === 'refused') {
+      const refusalRecord =
+        typeof result.refusal === 'object' && result.refusal !== null
+          ? (result.refusal as Record<string, unknown>)
+          : null;
+      const code =
+        typeof refusalRecord?.reason === 'string' &&
+        isValidPolicyCode(refusalRecord.reason)
+          ? refusalRecord.reason
+          : undefined;
+
+      if (!sameDocument(valueOf(room.editor), room.value)) {
+        renewEditor(room);
+      }
+
+      return { code, countAbuse: false, kind: 'refused', reason: 'policy' };
     }
 
     const commit = published;
@@ -2037,9 +2066,17 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       return refuse('lost');
     }
 
-    const admission = admit(room, covered);
+    const admission = admit(room, covered, source);
 
-    if (admission.kind === 'refused') return refuse(admission.reason);
+    if (admission.kind === 'refused') {
+      return {
+        ...(admission.countAbuse === undefined
+          ? {}
+          : { countAbuse: admission.countAbuse }),
+        kind: 'receipt',
+        receipt: refusal(submit, admission.reason, room.head, admission.code),
+      };
+    }
 
     const { bytes, commit: admittedCommit, headValue, published } = admission;
     const version = room.head + 1;

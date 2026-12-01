@@ -40,6 +40,7 @@ import {
   getEditorCommitSnapshot,
   getInternalEditorRuntimeOwner,
   getPluginContributions,
+  hasAuthoredPendingInsertion,
   isEditorDryRun,
   MAIN_ROOT_KEY,
   nonWritableContent,
@@ -843,12 +844,14 @@ const isTransferRefusalFromLock = (
 };
 
 /**
- * Headless plugin for client-side per-block locking. Stores an optional
- * `locked: true` property on any block element, protects locked blocks against
- * local edits, deletion, structural wraps/unwraps/merges, moves, and local undo
- * replays, keeps locked text selectable/copyable/searchable, and lets
- * `lockWriteExemption` contributors approve validated property writes (such as
- * inline field fills) inside locked blocks.
+ * Headless plugin for per-block locking. Stores an optional `locked: true`
+ * property on any block element, protects locked blocks and locked content
+ * roots against local edits, deletion, structural wraps/unwraps/merges, moves,
+ * local undo replays, and peer sync server admission (`'sync-admit'`), keeps
+ * locked text selectable/copyable/searchable, and lets `lockWriteExemption`
+ * contributors approve validated property writes (such as inline field fills)
+ * inside locked blocks. Per-actor restrictions on which `edit` peers may lock
+ * or unlock blocks belong in `SyncServerOptions.onAdmit`.
  */
 export const BaseLockPlugin = definePlugin('lock', {
   activate: ({ editor, onCleanup }) => {
@@ -950,7 +953,9 @@ export const BaseLockPlugin = definePlugin('lock', {
       registerEditorAdmissionCheck(
         editor,
         ({ after, before, change, commit }) => {
-          if (commit.tags.includes('collaboration')) return;
+          const isSyncAdmit = commit.tags.includes('sync-admit');
+
+          if (commit.tags.includes('collaboration') && !isSyncAdmit) return;
           if (commit.annotations[documentReplacement.key] === true) return;
 
           const isHistoryReplay =
@@ -1023,6 +1028,28 @@ export const BaseLockPlugin = definePlugin('lock', {
             }
           }
 
+          const hasPendingAuthoredInsertionAt = (
+            index: NonNullable<ReturnType<typeof readCommitRootIndex>>,
+            node: object,
+            position: number
+          ): boolean => {
+            if (hasAuthoredPendingInsertion(node)) return true;
+
+            for (const ancestor of index.openContextAt(position)) {
+              if (ancestor.path.length === 0) continue;
+              const ancestorNode = index.node(ancestor.path);
+
+              if (
+                ElementApi.isElement(ancestorNode) &&
+                hasAuthoredPendingInsertion(ancestorNode)
+              ) {
+                return true;
+              }
+            }
+
+            return false;
+          };
+
           const exemptions = getPluginContributions(editor, lockWriteExemption);
 
           visitDocumentChangeSections(change, (section) => {
@@ -1065,11 +1092,23 @@ export const BaseLockPlugin = definePlugin('lock', {
               const hasLockMod = section.modifications.some(
                 (modification) => modification.key === LOCK_KEY
               );
+              const nonLockMods = hasLockMod
+                ? section.modifications.filter(
+                    (modification) => modification.key !== LOCK_KEY
+                  )
+                : section.modifications;
 
               if (hasLockMod) {
                 const isAuthorized =
                   (nodeKey !== null && authorized.has(`${root}:${nodeKey}`)) ||
-                  commit.tags.includes('historic');
+                  commit.tags.includes('historic') ||
+                  (isSyncAdmit &&
+                    nonLockMods.length === 0 &&
+                    !hasPendingAuthoredInsertionAt(
+                      beforeIndex,
+                      node,
+                      section.fromA
+                    ));
 
                 if (!isAuthorized) {
                   refuse(
@@ -1078,12 +1117,6 @@ export const BaseLockPlugin = definePlugin('lock', {
                   );
                 }
               }
-
-              const nonLockMods = hasLockMod
-                ? section.modifications.filter(
-                    (modification) => modification.key !== LOCK_KEY
-                  )
-                : section.modifications;
 
               if (nonLockMods.length === 0) return;
 
@@ -1151,8 +1184,9 @@ export const BaseLockPlugin = definePlugin('lock', {
                 section.fromA,
                 section.toA,
                 (openingNode, from) => {
+                  const opening = beforeIndex.nodeStartingAt(from);
+
                   if (isOwnLockedElement(openingNode)) {
-                    const opening = beforeIndex.nodeStartingAt(from);
                     const beforeSnap = getEditorCommitSnapshot(
                       commit,
                       root,
@@ -1164,8 +1198,72 @@ export const BaseLockPlugin = definePlugin('lock', {
                       opening ? beforeSnap.index.keyAt(opening.path) : null
                     );
                   }
+                  if (opening && opening.to > section.toA) {
+                    beforeIndex.elementsOpeningIn(
+                      section.toA,
+                      opening.to,
+                      (childNode, childFrom) => {
+                        if (isOwnLockedElement(childNode)) {
+                          const childOpening =
+                            beforeIndex.nodeStartingAt(childFrom);
+                          const beforeSnap = getEditorCommitSnapshot(
+                            commit,
+                            root,
+                            'before'
+                          );
+
+                          refuse(
+                            'Cannot unwrap a locked block.',
+                            childOpening
+                              ? beforeSnap.index.keyAt(childOpening.path)
+                              : null
+                          );
+                        }
+                      }
+                    );
+                  }
                 }
               );
+            }
+
+            if (section.toB > section.fromB) {
+              const afterIndex = readCommitRootIndex(after, root);
+
+              if (afterIndex) {
+                afterIndex.elementsOpeningIn(
+                  section.fromB,
+                  section.toB,
+                  (openingNode, from) => {
+                    if (
+                      isSyncAdmit &&
+                      isOwnLockedElement(openingNode) &&
+                      hasPendingAuthoredInsertionAt(
+                        afterIndex,
+                        openingNode,
+                        from
+                      )
+                    ) {
+                      refuse(
+                        'Cannot insert a locked block as a pending suggestion.'
+                      );
+                    }
+
+                    const opening = afterIndex.nodeStartingAt(from);
+
+                    if (opening && opening.to > section.toB) {
+                      afterIndex.elementsOpeningIn(
+                        section.toB,
+                        opening.to,
+                        (childNode) => {
+                          if (isOwnLockedElement(childNode)) {
+                            refuse('Cannot wrap a locked block.');
+                          }
+                        }
+                      );
+                    }
+                  }
+                );
+              }
             }
           });
         }

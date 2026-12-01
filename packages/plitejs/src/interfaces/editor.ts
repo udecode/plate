@@ -1088,6 +1088,7 @@ export type EditorCanonicalUpdateTag =
   | 'paste'
   | 'collaboration'
   | 'collaboration-snapshot'
+  | 'sync-admit'
   | 'skip-collab'
   | 'skip-dom-selection'
   | 'skip-scroll-into-view'

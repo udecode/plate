@@ -281,6 +281,7 @@ export {
   getAuthoredUpdateView,
   getAuthoredViewCommit,
   getViewCommitSource,
+  hasAuthoredPendingInsertion,
   hasAuthoredRuntime,
   isAuthoredFormatOnlyPropertyWrite,
   isAuthoredPreview,
