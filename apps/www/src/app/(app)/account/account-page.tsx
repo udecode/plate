@@ -462,6 +462,23 @@ export function AccountPageClient() {
 
               {state.data.entitlement.hasProBlueprints ? (
                 <>
+                  <div className="mt-4 rounded-lg border bg-muted/30 p-3.5 text-xs">
+                    <p className="font-medium text-foreground">
+                      Configure your project
+                    </p>
+                    <p className="mt-1 text-muted-foreground">
+                      Set <code>PLATE_API_KEY</code> in <code>.env.local</code>,
+                      add <code>@plate-pro</code> to{' '}
+                      <code>components.json</code> (
+                      <code>{`${PLATE_API_URL}/r/{name}.json`}</code> with{' '}
+                      <code>Authorization: Bearer ${'{PLATE_API_KEY}'}</code>
+                      ), and sync Pro skills:
+                    </p>
+                    <code className="mt-2 block overflow-x-auto rounded bg-background px-2.5 py-1.5 font-mono text-[11px] text-foreground">
+                      {`npx @platejs/cli skills sync --registry ${PLATE_API_URL}/skills/pro --token-env PLATE_API_KEY`}
+                    </code>
+                  </div>
+
                   <form
                     className="mt-4 flex flex-col gap-2 sm:flex-row"
                     onSubmit={(event) => void handleCreateKey(event)}

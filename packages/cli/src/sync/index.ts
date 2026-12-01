@@ -526,7 +526,7 @@ async function readOptionalText(filePath: string): Promise<string | null> {
 export async function syncRegistryItems(
   options: SyncRegistryOptions
 ): Promise<SyncRegistryResult> {
-  const cwd = path.resolve(options.cwd ?? process.cwd());
+  const cwd = await fs.realpath(path.resolve(options.cwd ?? process.cwd()));
   const env = loadProjectEnv(cwd);
   const [componentsConfig, statePath] = await Promise.all([
     readOptionalComponentsJson(cwd),
@@ -693,14 +693,14 @@ export async function syncRegistryItems(
 
       const upstreamRel = `${entry.relPath}.upstream`;
       const upstreamAbs = await assertNoSymlinkChain(reviewRoot, upstreamRel);
-      upstreamPath = path.relative(cwd, upstreamAbs);
+      upstreamPath = path.relative(cwd, upstreamAbs).replaceAll('\\', '/');
 
       if (!dryRun) {
         await writeFileAtomic(upstreamAbs, entry.content);
         if (baseContent !== null && diffText) {
           const patchRel = `${entry.relPath}.patch`;
           const patchAbs = await assertNoSymlinkChain(reviewRoot, patchRel);
-          patchPath = path.relative(cwd, patchAbs);
+          patchPath = path.relative(cwd, patchAbs).replaceAll('\\', '/');
           await writeFileAtomic(patchAbs, diffText);
         }
         if (options.accept) {
@@ -711,10 +711,12 @@ export async function syncRegistryItems(
           };
         }
       } else if (baseContent !== null && diffText) {
-        patchPath = path.relative(
-          cwd,
-          await assertNoSymlinkChain(reviewRoot, `${entry.relPath}.patch`)
-        );
+        patchPath = path
+          .relative(
+            cwd,
+            await assertNoSymlinkChain(reviewRoot, `${entry.relPath}.patch`)
+          )
+          .replaceAll('\\', '/');
       }
     }
 

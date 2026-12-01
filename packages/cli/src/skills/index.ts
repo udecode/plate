@@ -266,7 +266,7 @@ async function swapSkillDirectoryAtomically(
 export async function syncSkills(
   options: SyncSkillsOptions
 ): Promise<SyncSkillsResult> {
-  const cwd = path.resolve(options.cwd ?? process.cwd());
+  const cwd = await fs.realpath(path.resolve(options.cwd ?? process.cwd()));
   const skillsRoot = path.resolve(cwd, options.dir ?? DEFAULT_SKILLS_DIR);
   const env = loadProjectEnv(cwd);
   const normalizedSource = normalizeSourceUrl(options.registry);
