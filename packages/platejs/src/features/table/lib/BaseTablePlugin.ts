@@ -3670,6 +3670,7 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend(({ store }) => ({
             slice,
             getCompiledEditorSchema(context.editor)
           );
+          const isVoid = (node: Element) => state.schema.isVoid(node);
           const prepared = prepareTablePaste(flow, {
             createCell: ({ children, header, sourceRow }) =>
               createTableCell(context.editor, {
@@ -3678,6 +3679,7 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend(({ store }) => ({
                 row: sourceRow,
               }),
             createRow: () => createTableRow(context.editor, { columns: 0 }),
+            isVoid,
             ...(fillBounds
               ? {
                   maxHeight: fillBounds.maxRow - fillBounds.minRow + 1,
@@ -3727,6 +3729,7 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend(({ store }) => ({
             createRow: () => createTableRow(context.editor, { columns: 0 }),
             disableExpand: !context.store.get().expandOnPaste,
             ...(fillBounds ? { fillBounds } : {}),
+            isVoid,
             ...(defaultTableWidth === null
               ? {}
               : { initialTableWidth: defaultTableWidth }),

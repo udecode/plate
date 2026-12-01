@@ -88,6 +88,7 @@ type MutableCell = DeepMutable<TableCellElement>;
 type PrepareTablePasteOptions = Readonly<{
   createCell: TableCellFactory;
   createRow: (row: number) => TableRowElement;
+  isVoid?: (node: Element) => boolean;
   maxHeight?: number;
   maxWidth?: number;
   tableType: string;
@@ -99,6 +100,7 @@ export type PlanPreparedTablePasteOptions = Readonly<{
   disableExpand?: boolean;
   fillBounds?: TableSelectionBounds;
   initialTableWidth?: number;
+  isVoid?: (node: Element) => boolean;
   minColumnWidth?: number;
   root?: string;
   startCol: number;
@@ -215,14 +217,15 @@ export const getTablePasteElement = (
   return ElementApi.isElement(table) && table.type === tableType ? table : null;
 };
 
-const hasNonEmptyNodeContent = (nodes: readonly Descendant[]): boolean => {
+const hasNonEmptyNodeContent = (
+  nodes: readonly Descendant[],
+  isVoid?: (node: Element) => boolean
+): boolean => {
   for (const node of nodes) {
     if (NodeApi.string(node).length > 0) return true;
     if (!ElementApi.isElement(node)) continue;
-    for (const key of Object.keys(node)) {
-      if (key !== 'children' && key !== 'id' && key !== 'type') return true;
-    }
-    if (hasNonEmptyNodeContent(node.children)) return true;
+    if (isVoid?.(node)) return true;
+    if (hasNonEmptyNodeContent(node.children, isVoid)) return true;
   }
 
   return false;
@@ -231,33 +234,55 @@ const hasNonEmptyNodeContent = (nodes: readonly Descendant[]): boolean => {
 const hasCroppedSourceAnchor = (
   prepared: PreparedTablePaste,
   requestedHeight: number,
-  requestedWidth: number
+  requestedWidth: number,
+  isVoid?: (node: Element) => boolean
 ): boolean =>
   (prepared.height > requestedHeight || prepared.width > requestedWidth) &&
   prepared.grid.anchors.some(
     (anchor) =>
       (anchor.row >= requestedHeight || anchor.col >= requestedWidth) &&
-      hasNonEmptyNodeContent(anchor.cell.children)
+      hasNonEmptyNodeContent(anchor.cell.children, isVoid)
   );
 
 const trimTableToBounds = (
   context: TableContext,
-  maxHeight?: number,
-  maxWidth?: number
+  {
+    isVoid,
+    maxHeight,
+    maxWidth,
+  }: Readonly<{
+    isVoid?: (node: Element) => boolean;
+    maxHeight?: number;
+    maxWidth?: number;
+  }>
 ): Readonly<{ context: TableContext; cropped: boolean }> => {
-  const heightLimit =
-    maxHeight !== undefined && maxHeight > 0 ? maxHeight : context.grid.height;
-  const widthLimit =
-    maxWidth !== undefined && maxWidth > 0 ? maxWidth : context.grid.width;
+  const hasHeightLimit = maxHeight !== undefined && maxHeight > 0;
+  const hasWidthLimit = maxWidth !== undefined && maxWidth > 0;
+  const heightLimit = hasHeightLimit ? maxHeight : context.grid.height;
+  const widthLimit = hasWidthLimit ? maxWidth : context.grid.width;
+  const hasRawSpanOverflow =
+    (hasHeightLimit || hasWidthLimit) &&
+    context.grid.anchors.some(
+      (anchor) =>
+        anchor.row < heightLimit &&
+        anchor.col < widthLimit &&
+        ((hasHeightLimit &&
+          getRowSpan(anchor.cell) > heightLimit - anchor.row) ||
+          (hasWidthLimit && getColSpan(anchor.cell) > widthLimit - anchor.col))
+    );
 
-  if (context.grid.height <= heightLimit && context.grid.width <= widthLimit) {
+  if (
+    context.grid.height <= heightLimit &&
+    context.grid.width <= widthLimit &&
+    !hasRawSpanOverflow
+  ) {
     return { context, cropped: false };
   }
 
   const cropped = context.grid.anchors.some(
     (anchor) =>
       (anchor.row >= heightLimit || anchor.col >= widthLimit) &&
-      hasNonEmptyNodeContent(anchor.cell.children)
+      hasNonEmptyNodeContent(anchor.cell.children, isVoid)
   );
   const keptRowCount = Math.min(context.table.children.length, heightLimit);
   const trimmedRows: TableRowElement[] = [];
@@ -270,10 +295,16 @@ const trimTableToBounds = (
     for (const anchor of anchors) {
       if (anchor.col >= widthLimit) continue;
 
-      const rowSpan = Math.min(anchor.rowSpan, heightLimit - anchor.row);
-      const colSpan = Math.min(anchor.colSpan, widthLimit - anchor.col);
+      const rawRowSpan = getRowSpan(anchor.cell);
+      const rawColSpan = getColSpan(anchor.cell);
+      const rowSpan = hasHeightLimit
+        ? Math.min(rawRowSpan, heightLimit - anchor.row)
+        : rawRowSpan;
+      const colSpan = hasWidthLimit
+        ? Math.min(rawColSpan, widthLimit - anchor.col)
+        : rawColSpan;
 
-      if (rowSpan === anchor.rowSpan && colSpan === anchor.colSpan) {
+      if (rowSpan === rawRowSpan && colSpan === rawColSpan) {
         trimmedCells.push(anchor.cell);
       } else {
         const cell = cloneDeep(anchor.cell) as MutableCell;
@@ -305,6 +336,7 @@ export const prepareTablePaste = (
   {
     createCell,
     createRow,
+    isVoid,
     maxHeight,
     maxWidth,
     tableType,
@@ -314,11 +346,11 @@ export const prepareTablePaste = (
 
   if (!table) return null;
 
-  const trimmed = trimTableToBounds(
-    createDetachedTableContext(table),
+  const trimmed = trimTableToBounds(createDetachedTableContext(table), {
+    isVoid,
     maxHeight,
-    maxWidth
-  );
+    maxWidth,
+  });
   const repaired = repairTable(trimmed.context, {
     createCell,
     createRow,
@@ -498,7 +530,8 @@ const planUnitTablePaste = (
       hasCroppedSourceAnchor(
         prepared,
         bounds.endRow - bounds.startRow,
-        bounds.endCol - bounds.startCol
+        bounds.endCol - bounds.startCol,
+        options.isVoid
       ),
     kind: 'plan',
     operations: Object.freeze(operations),
@@ -862,7 +895,12 @@ export const planPreparedTablePaste = (
   return Object.freeze({
     cropped:
       prepared.cropped ||
-      hasCroppedSourceAnchor(prepared, endRow - startRow, endCol - startCol),
+      hasCroppedSourceAnchor(
+        prepared,
+        endRow - startRow,
+        endCol - startCol,
+        options.isVoid
+      ),
     kind: 'plan',
     operations: Object.freeze(operations),
     placementGroups: Object.freeze(resolvedPlacementGroups),

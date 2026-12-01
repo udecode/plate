@@ -29,7 +29,9 @@ import {
 } from '../../dom/internal';
 import {
   cutWithAnchors,
+  findCollapsedCutVoidPath,
   findCutInlineKey,
+  removeCollapsedCutVoid,
   removeEmptiedCutInline,
 } from '../../dom/plugin/dom-clipboard-runtime';
 import {
@@ -73,7 +75,6 @@ import { applyEditableCommand } from './mutation-controller';
 import { writeProjectedViewSelectionClipboardData } from './projected-clipboard';
 import { resolveProjectedSelectionTarget } from './projected-selection-target';
 import {
-  editorCommands,
   getSelection as getEditorSelection,
   getSelectionDOMRange,
   hasActiveTransactionDocumentChange,
@@ -572,15 +573,9 @@ export const applyEditableCut = ({
           },
         });
       }
-      const node = NodeApi.parent(editor, selection.anchor.path);
-      if (NodeApi.isElement(node) && editorIsVoid(editor, node)) {
+      const voidPath = findCollapsedCutVoidPath(editor, selection);
+      if (voidPath) {
         const command: EditableCommand = { kind: 'delete-slice' };
-        const voidPath = PathApi.parent(selection.anchor.path);
-        const previousPoint =
-          voidPath.at(-1) === 0
-            ? null
-            : editorPoint(editor, PathApi.previous(voidPath), { edge: 'end' });
-
         const { root } = selection.anchor;
 
         cutWithAnchors(
@@ -590,19 +585,7 @@ export const applyEditableCut = ({
             mode: 'object',
             ...(root ? { root } : {}),
           }),
-          (tx) => {
-            tx.command(editorCommands.removeNodes, {
-              options: { at: voidPath, voids: true },
-            });
-            if (previousPoint) {
-              tx.command(editorCommands.select, {
-                target: {
-                  anchor: previousPoint,
-                  focus: previousPoint,
-                },
-              });
-            }
-          }
+          (tx) => removeCollapsedCutVoid(tx, voidPath)
         );
 
         return clipboardResult({

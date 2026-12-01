@@ -1347,6 +1347,41 @@ const isCutTargetViewBlocked = <V extends Value>(
   );
 };
 
+export const findCollapsedCutVoidPath = (
+  editor: AnyEditor,
+  selection: Range
+): Path | null => {
+  if (!RangeApi.isCollapsed(selection)) return null;
+
+  const voidEntry = editorVoid(editor, { at: selection.anchor.path });
+
+  return voidEntry ? voidEntry[1] : null;
+};
+
+export const removeCollapsedCutVoid = (
+  tx: EditorUpdateTransaction<any, any>,
+  voidPath: Path
+): boolean => {
+  const previousPoint =
+    voidPath.at(-1) === 0 ? null : tx.points.end(PathApi.previous(voidPath));
+  const removed = tx.command(editorCommands.removeNodes, {
+    options: { at: voidPath, voids: true },
+  });
+
+  if (!removed) return false;
+
+  if (previousPoint) {
+    tx.command(editorCommands.select, {
+      target: {
+        anchor: previousPoint,
+        focus: previousPoint,
+      },
+    });
+  }
+
+  return true;
+};
+
 export const findCutInlineKey = (
   editor: AnyEditor,
   selection: Range
@@ -1426,10 +1461,15 @@ export const cutDOMClipboard = async <V extends Value>(
 
   writeClipboardCut(data, id);
 
+  const collapsedVoidPath = RangeApi.isRange(source)
+    ? findCollapsedCutVoidPath(view as AnyEditor, source)
+    : null;
   const html = data.getData('text/html');
   const text = data.getData('text/plain');
 
-  if (!html && !text && !SelectionApi.isNode(source)) return false;
+  if (!html && !text && !SelectionApi.isNode(source) && !collapsedVoidPath) {
+    return false;
+  }
 
   const targetWindow =
     resolveLastEditorWindow(view) ??
@@ -1475,6 +1515,14 @@ export const cutDOMClipboard = async <V extends Value>(
     ? findCutInlineKey(view as AnyEditor, source)
     : null;
 
+  const publicRoot = toPublicRoot(targetRoot);
+  const cutTarget = collapsedVoidPath
+    ? SelectionApi.nodes([collapsedVoidPath], {
+        mode: 'object',
+        ...(publicRoot ? { root: publicRoot } : {}),
+      })
+    : source;
+
   const commitVersionBeforeCut = view.read(
     (state) => state.lastCommit()?.version
   );
@@ -1482,8 +1530,12 @@ export const cutDOMClipboard = async <V extends Value>(
   const committed = cutWithAnchors(
     view as AnyEditor,
     data,
-    source,
+    cutTarget,
     (tx) => {
+      if (collapsedVoidPath) {
+        return removeCollapsedCutVoid(tx, collapsedVoidPath);
+      }
+
       if (SelectionApi.isNode(source)) {
         if (
           !setSpeculativeTransactionSelection(view as AnyEditor, source, {
