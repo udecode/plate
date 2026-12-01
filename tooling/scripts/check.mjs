@@ -1053,6 +1053,27 @@ export const steps = [
     key: [],
   },
   {
+    name: 'root-lock-invariants',
+    cores: 1,
+    private: true,
+    run: 'pnpm check:root-lock-invariants',
+    light: 'pnpm check:root-lock-invariants --light',
+    affected: runsScript(
+      'packages/platejs/scripts/root-lock-invariants.ts',
+      'packages/platejs/src/features/lock/',
+      'packages/platejs/src/features/callout/',
+      'packages/platejs/src/features/details/',
+      'packages/platejs/src/features/footnote/',
+      'packages/plitejs/src/core/non-writable.ts',
+      'packages/plitejs/src/core/element-owned-root-index.ts',
+      'packages/plitejs/src/core/unique-values.ts',
+      'packages/plitejs/src/editor/element-read-only.ts',
+      'packages/plitejs/src/internal/root-location.ts',
+      'packages/plitejs/src/sync/server/server.ts'
+    ),
+    key: [],
+  },
+  {
     name: 'bench-targets',
     land: true,
     private: true,
