@@ -12,6 +12,7 @@ import { findDOMRootRuntime } from '../../dom/internal';
 import { isSelectableDOMSelection } from '../../dom/plugin/dom-editor';
 import { getDOMRangeSelectionPoints } from '../../dom/utils/selection-writes';
 import type { TargetFreshnessRequest } from '../../interfaces/editor';
+import { readComposedSelectionRange } from '../../internal/shadow-dom';
 import { ReactEditor, type ReactRuntimeEditor } from '../plugin/react-editor';
 import { MAIN_ROOT_KEY } from '../root-key';
 import { samePliteRootPoint } from '../view-boundary-graph';
@@ -710,9 +711,14 @@ export const resolveEditableImplicitTarget = ({
     return request.fallback;
   }
 
+  const selectionAnchorNode =
+    root.nodeType === 11
+      ? (readComposedSelectionRange(root, domSelection)?.startContainer ??
+        domSelection.anchorNode)
+      : domSelection.anchorNode;
   const selectionView = getMountedEditableDOMRuntime(
     editor,
-    domSelection.anchorNode ?? undefined
+    selectionAnchorNode ?? undefined
   );
   const selectionViewElement = selectionView?.rootRef.current;
   const hiddenEnd =

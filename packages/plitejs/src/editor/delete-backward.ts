@@ -20,7 +20,7 @@ import {
   type AnyEditor as Editor,
   hasPath as editorHasPath,
 } from '../interfaces/editor';
-import type { Element } from '../interfaces/element';
+import { type Element, ElementApi } from '../interfaces/element';
 import { NodeApi } from '../interfaces/node';
 import { type Path, PathApi } from '../interfaces/path';
 import type { Point } from '../interfaces/point';
@@ -130,16 +130,46 @@ export const deleteNodeSelection = (
     previousAnchor?.release();
     nextAnchor?.release();
 
-    if (!fallbackPoint && getChildren(editor).length === 0) {
-      const completed = completeChildrenAt(editor, [], [], root);
+    if (!fallbackPoint) {
+      const parentPath = PathApi.parent(firstPath);
+      const containerPath =
+        parentPath.length > 0 && NodeApi.has(editor, parentPath)
+          ? parentPath
+          : [];
+      const containerNode =
+        containerPath.length > 0 ? NodeApi.get(editor, containerPath) : null;
+      const containerChildren =
+        containerPath.length === 0
+          ? getChildren(editor)
+          : containerNode && ElementApi.isElement(containerNode)
+            ? containerNode.children
+            : null;
 
-      if (completed.children.length > 0) {
-        for (const [index, node] of completed.children.entries()) {
-          applyBuiltDocumentChange(editor, (builder, targetRoot) =>
-            builder.insertNode(targetRoot, [index], node)
-          );
+      if (containerChildren?.length === 0) {
+        const site: Element[] = [];
+
+        if (containerNode && ElementApi.isElement(containerNode)) {
+          site.push(containerNode);
+          for (const [ancestor] of NodeApi.ancestors(editor, containerPath, {
+            reverse: true,
+          })) {
+            if (ElementApi.isElement(ancestor)) {
+              site.push(ancestor);
+            }
+          }
         }
-        fallbackPoint = readPoint(editor, [0], { edge: 'start' }) ?? null;
+
+        const completed = completeChildrenAt(editor, site, [], root);
+
+        if (completed.children.length > 0) {
+          for (const [index, node] of completed.children.entries()) {
+            applyBuiltDocumentChange(editor, (builder, targetRoot) =>
+              builder.insertNode(targetRoot, [...containerPath, index], node)
+            );
+          }
+          fallbackPoint =
+            readPoint(editor, [...containerPath, 0], { edge: 'start' }) ?? null;
+        }
       }
     }
 

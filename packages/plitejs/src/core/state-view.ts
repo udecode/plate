@@ -59,7 +59,6 @@ import {
 import type { Text } from '../interfaces/text';
 import { getDefined } from '../internal/get-defined';
 import {
-  getLocationRoot,
   readNamedRootChildren,
   stripLocationRoots,
 } from '../internal/root-location';
@@ -879,8 +878,9 @@ const readAtNodeTarget = <T>(
   editor: Editor,
   target: NodeTarget,
   miss: T,
-  read: (at: Location, root: string | undefined) => T
+  read: (at: Location, root: string | undefined, callerRoot: string) => T
 ): T => {
+  const callerRoot = getEditorChildrenRoot(editor) ?? MAIN_ROOT_KEY;
   const route = routeNodeTarget(editor, target);
 
   if (!route) return miss;
@@ -894,17 +894,21 @@ const readAtNodeTarget = <T>(
   return inTargetRoot(editor, targetRoot, () => {
     const at = route.path ?? resolveNodeTargetLocation(editor, route.target);
 
-    return at ? read(at, targetRoot) : miss;
+    return at ? read(at, targetRoot, callerRoot) : miss;
   });
 };
 
 const assertInTargetRoot = (
+  callerRoot: string,
   root: string | undefined,
   location: Location | undefined
 ) => {
-  const other = location && getLocationRoot(location);
+  if (!location) return;
 
-  if (root !== undefined && other !== undefined && other !== root) {
+  const otherRoot = getReadLocationRoot(location) ?? callerRoot;
+  const targetRoot = root ?? callerRoot;
+
+  if (otherRoot !== targetRoot) {
     throw new Error('Cannot read an editor location across multiple roots.');
   }
 };
@@ -3388,8 +3392,8 @@ export const getStateView = <
             readPoint(editor, at, options)
           ),
         isEdge: (point, target) =>
-          readAtNodeTarget(editor, target, false, (at, root) => {
-            assertInTargetRoot(root, point);
+          readAtNodeTarget(editor, target, false, (at, root, callerRoot) => {
+            assertInTargetRoot(callerRoot, root, point);
 
             return (
               hasLocationTextEdge(editor, at) &&
@@ -3397,8 +3401,8 @@ export const getStateView = <
             );
           }),
         isEnd: (point, target) =>
-          readAtNodeTarget(editor, target, false, (at, root) => {
-            assertInTargetRoot(root, point);
+          readAtNodeTarget(editor, target, false, (at, root, callerRoot) => {
+            assertInTargetRoot(callerRoot, root, point);
 
             return (
               hasLocationTextEdge(editor, at) &&
@@ -3406,8 +3410,8 @@ export const getStateView = <
             );
           }),
         isStart: (point, target) =>
-          readAtNodeTarget(editor, target, false, (at, root) => {
-            assertInTargetRoot(root, point);
+          readAtNodeTarget(editor, target, false, (at, root, callerRoot) => {
+            assertInTargetRoot(callerRoot, root, point);
 
             return (
               hasLocationTextEdge(editor, at) &&
@@ -3463,11 +3467,16 @@ export const getStateView = <
           ),
         fromEntries: (entries) => readRangeFromEntries(editor, entries),
         get: (target: NodeTarget, to?: Location) =>
-          readAtNodeTarget(editor, target, undefined, (at, root) => {
-            assertInTargetRoot(root, to);
+          readAtNodeTarget(
+            editor,
+            target,
+            undefined,
+            (at, root, callerRoot) => {
+              assertInTargetRoot(callerRoot, root, to);
 
-            return readRange(editor, at, to);
-          }),
+              return readRange(editor, at, to);
+            }
+          ),
         isEmpty: (range) =>
           withLocationRootRead(editor, range, () => {
             const source = getChildrenSource(editor);
@@ -3568,11 +3577,20 @@ export const getStateView = <
               });
             }
 
-            return {
-              ...current,
-              anchor: { ...current.anchor, root },
-              focus: { ...current.focus, root },
-            };
+            return SelectionApi.text(
+              {
+                anchor: { ...current.anchor, root },
+                focus: { ...current.focus, root },
+              },
+              {
+                ...(current.affinity === undefined
+                  ? {}
+                  : { affinity: current.affinity }),
+                ...(current.marks === undefined
+                  ? {}
+                  : { marks: current.marks }),
+              }
+            );
           })
         );
 

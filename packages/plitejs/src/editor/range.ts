@@ -4,6 +4,10 @@ import { point as editorPoint } from '../interfaces/editor';
 
 export const range: EditorStaticApi['range'] = (editor, at, to) => {
   if (LocationApi.isRange(at) && !to) {
+    if (at.anchor.root !== at.focus.root) {
+      throw new Error('Cannot get a range across multiple roots.');
+    }
+
     return at;
   }
 

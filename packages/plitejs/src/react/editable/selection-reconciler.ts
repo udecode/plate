@@ -368,7 +368,14 @@ export const applyEditableClick = ({
   }
 
   const root = ReactEditor.resolveDocumentOrShadowRoot(editor);
-  const domHasNoRange = !!root && getSelection(root)?.rangeCount === 0;
+  const domSelection = root ? getSelection(root) : null;
+  const domSelectionEndpoints = domSelection
+    ? readEditableDOMSelectionEndpoints(event.currentTarget, domSelection)
+    : null;
+  const domHasNoRange =
+    !!domSelectionEndpoints &&
+    !domSelectionEndpoints.anchorNode &&
+    !domSelectionEndpoints.focusNode;
   const modelSelectionOwnsClick =
     isEditableModelSelectionPreferred(inputController) &&
     (SelectionApi.isNode(readRuntimeSelection(editor)) || domHasNoRange);
@@ -842,7 +849,7 @@ export const syncSelectionForBeforeInput = ({
 
   const domSelectionBelongsToEditor =
     !domSelection ||
-    domSelection.rangeCount === 0 ||
+    (!domSelectionEndpoints.anchorNode && !domSelectionEndpoints.focusNode) ||
     isSelectableDOMSelection(editor, domSelection);
   const pendingNativeTextInputRepairPath =
     pendingNativeTextInputRepairPathKey?.split(',').map(Number) ?? null;

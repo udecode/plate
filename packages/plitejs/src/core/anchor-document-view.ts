@@ -11,6 +11,7 @@ import {
   type AnchorValue,
   assertAnchorView,
   cloneAnchorValue,
+  freezeAnchorValue,
   hasRoot,
   normalizeCapturedRangeRoot,
   resolveAnchorRoot,
@@ -102,7 +103,7 @@ export function createDocumentViewAnchor<TValue extends AnchorValue>(
       : normalizedCapturedValue;
 
   const resolveRawValue = (): TValue | null =>
-    released ? null : (cloneAnchorValue(current) as TValue | null);
+    released ? null : (freezeAnchorValue(current) as TValue | null);
 
   const anchor = Object.freeze({
     association,

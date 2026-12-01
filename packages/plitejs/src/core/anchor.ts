@@ -1819,11 +1819,8 @@ export function createAnchor<TValue extends AnchorValue>(
       assertAnchorView(viewEditor, root, view);
       const raw = resolveRawValue();
 
-      return toViewValue(
-        runtimeEditor,
-        root,
-        view ?? viewEditor,
-        raw
+      return freezeAnchorValue(
+        toViewValue(runtimeEditor, root, view ?? viewEditor, raw)
       ) as TValue | null;
     },
     root: toPublicRoot(root),

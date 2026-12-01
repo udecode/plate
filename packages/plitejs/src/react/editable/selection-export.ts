@@ -602,16 +602,15 @@ export const syncEditableDOMSelectionToEditor = ({
       let resolvedDOMSelection: Range | null = null;
 
       if (isReconcile) {
-        hasDomSelection = domSelection.type !== 'None';
-
-        if (!selection && !hasDomSelection) {
-          return true;
-        }
-
         const shadowPoints =
           editorElement.getRootNode().nodeType === 11
             ? readEditableDOMSelectionPoints(editorElement, domSelection)
             : null;
+        hasDomSelection = domSelection.type !== 'None' || shadowPoints !== null;
+
+        if (!selection && !hasDomSelection) {
+          return true;
+        }
         const focusNode: globalThis.Node | null = shadowPoints
           ? shadowPoints.focus[0]
           : domSelection.focusNode;
@@ -812,19 +811,28 @@ export const syncEditableDOMSelectionToEditor = ({
         );
 
         if (ReactEditor.isComposing(editor) && !runtime.isAndroidHost) {
+          const shadowEndpoints =
+            editorElement.getRootNode().nodeType === 11
+              ? readEditableDOMSelectionEndpoints(editorElement, domSelection)
+              : null;
           const range =
             domSelection.rangeCount > 0
               ? readDOMSelectionRange(domSelection)
               : null;
+          const nativeCaret: DOMPoint | null =
+            shadowEndpoints?.focusNode &&
+            shadowEndpoints.isCollapsed &&
+            containsShadowAware(editorElement, shadowEndpoints.focusNode)
+              ? [shadowEndpoints.focusNode, shadowEndpoints.focusOffset]
+              : range &&
+                  range.collapsed &&
+                  containsShadowAware(editorElement, range.endContainer)
+                ? [range.endContainer, range.endOffset]
+                : null;
           const keepNativeCaret =
             !runtime.inputController.domInputRuntime.compositionEpoch
-              ?.ownerAfterDeletion &&
-            !!range &&
-            range.collapsed &&
-            containsShadowAware(editorElement, range.endContainer);
-          const caret: DOMPoint = keepNativeCaret
-            ? [range.endContainer, range.endOffset]
-            : end;
+              ?.ownerAfterDeletion && nativeCaret !== null;
+          const caret: DOMPoint = keepNativeCaret ? nativeCaret : end;
 
           points = { anchor: caret, focus: caret };
         } else if (

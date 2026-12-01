@@ -202,16 +202,41 @@ const isStrictPoint = (value: unknown): value is Point =>
 const isMarks = (value: unknown): value is Readonly<Record<string, unknown>> =>
   isRecord(value);
 
-const cloneAndFreezeMarkValue = <T>(value: T): T => {
+const isPlainRecord = (value: unknown): value is Record<string, unknown> => {
+  if (!isRecord(value)) return false;
+
+  const proto = Object.getPrototypeOf(value);
+
+  return proto === Object.prototype || proto === null;
+};
+
+const cloneAndFreezeMarkValue = <T>(value: T, seen = new Set<object>()): T => {
   if (Array.isArray(value)) {
-    return Object.freeze(value.map(cloneAndFreezeMarkValue)) as T;
+    if (seen.has(value)) {
+      throw new Error('Invalid text selection marks.');
+    }
+
+    seen.add(value);
+    const frozen = Object.freeze(
+      value.map((entry) => cloneAndFreezeMarkValue(entry, seen))
+    ) as T;
+    seen.delete(value);
+
+    return frozen;
   }
-  if (isRecord(value)) {
+  if (isPlainRecord(value)) {
+    if (seen.has(value)) {
+      throw new Error('Invalid text selection marks.');
+    }
+
+    seen.add(value);
     const copy: Record<string, unknown> = {};
 
     for (const [key, entry] of Object.entries(value)) {
-      copy[key] = cloneAndFreezeMarkValue(entry);
+      copy[key] = cloneAndFreezeMarkValue(entry, seen);
     }
+
+    seen.delete(value);
 
     return Object.freeze(copy) as T;
   }
