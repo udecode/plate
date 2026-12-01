@@ -780,6 +780,7 @@ export const steps = [
     cores: 4,
     private: true,
     run: 'pnpm check:sync-simulation',
+    light: 'pnpm check:sync-simulation --light',
     affected: runsScript(
       'packages/plitejs/scripts/sync-simulation.ts',
       'packages/plitejs/scripts/check-harness.ts',
@@ -844,6 +845,7 @@ export const steps = [
     name: 'docx-import-report',
     cores: 4,
     run: 'pnpm check:docx-import-report',
+    light: true,
     affected: runsScript(
       'packages/platejs/scripts/docx-import-report.ts',
       'packages/platejs/scripts/docx-import-report'
