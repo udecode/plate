@@ -82,6 +82,7 @@ vitest.config.*
 /packages/platejs/scripts/persistence-invariants*
 /packages/platejs/scripts/ink-invariants*
 /packages/platejs/scripts/events-handlers-invariants*
+/packages/platejs/scripts/plugin-invariants*
 /packages/plitejs/scripts/tsconfig.json
 /apps/*/src/app/dev/
 /apps/www/src/app/api/dev/

@@ -954,6 +954,28 @@ export const steps = [
     key: [],
   },
   {
+    name: 'plugin-invariants',
+    cores: 1,
+    private: true,
+    run: 'pnpm check:plugin-invariants',
+    light: 'pnpm check:plugin-invariants --light',
+    affected: runsScript(
+      'packages/platejs/scripts/plugin-invariants.ts',
+      'packages/platejs/src/lib/plugin/',
+      'packages/platejs/src/react/plugin/',
+      'packages/platejs/src/internal/plugin/resolvePlugin.ts',
+      'packages/platejs/src/internal/plugin/resolvePluginGraph.ts',
+      'packages/platejs/src/internal/plugin/compilePlateModel.ts',
+      'packages/platejs/src/internal/plugin/createPlateModelPublication.ts',
+      'packages/platejs/src/internal/plugin/createPlateRuntimePlugins.ts',
+      'packages/platejs/src/lib/editor/withPlite.ts',
+      'packages/plitejs/src/core/plugin-definition.ts',
+      'packages/plitejs/scripts/check-harness',
+      'tooling/scripts/finding-baseline.mjs'
+    ),
+    key: [],
+  },
+  {
     name: 'bench-targets',
     land: true,
     private: true,
