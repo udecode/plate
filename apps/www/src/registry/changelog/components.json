@@ -30,6 +30,26 @@
       "2026-01-20-add-docx-file-import-word-export-support",
       "2025-10-17-fix-react-decouple"
     ],
+    "find": [
+      "2026-12-01-find-closed-bar-scroll",
+      "2026-11-30-callout-container-and-details-reveal",
+      "2026-11-29-editor-can-menus-and-shortcut-labels",
+      "2026-11-28-find-replace-floating-bar",
+      "2026-11-27-dark-mode-editor-chrome",
+      "2026-11-27-find-nested-roots",
+      "2026-11-22-find-bar-clears-matches",
+      "2026-11-22-find-touch-opener",
+      "2026-11-19-rtl-editor-ui",
+      "2026-11-18-find-tooltip-provider",
+      "2026-11-18-registry-icon-library",
+      "2026-09-09-find-controls",
+      "2026-09-09-find-view-ownership",
+      "2026-09-08-find-session",
+      "2026-09-06-editor-subscriptions",
+      "2026-09-01-plugin-decoration-highlights",
+      "2026-09-01-plugin-render-contract",
+      "2026-08-31-transient-editor-geometry"
+    ],
     "footnote": [
       "2026-12-01-footnote-accessibility-and-popover-state",
       "2026-11-29-menu-ranking-and-combobox-anchor",
@@ -491,25 +511,6 @@
       "2026-08-17-flat-editor-registry",
       "2026-08-13-fix-registry-install-dependencies",
       "2026-01-28-add-code-drawing-node"
-    ],
-    "find": [
-      "2026-11-30-callout-container-and-details-reveal",
-      "2026-11-29-editor-can-menus-and-shortcut-labels",
-      "2026-11-28-find-replace-floating-bar",
-      "2026-11-27-dark-mode-editor-chrome",
-      "2026-11-27-find-nested-roots",
-      "2026-11-22-find-bar-clears-matches",
-      "2026-11-22-find-touch-opener",
-      "2026-11-19-rtl-editor-ui",
-      "2026-11-18-find-tooltip-provider",
-      "2026-11-18-registry-icon-library",
-      "2026-09-09-find-controls",
-      "2026-09-09-find-view-ownership",
-      "2026-09-08-find-session",
-      "2026-09-06-editor-subscriptions",
-      "2026-09-01-plugin-decoration-highlights",
-      "2026-09-01-plugin-render-contract",
-      "2026-08-31-transient-editor-geometry"
     ],
     "toc": [
       "2026-11-30-callout-container-and-details-reveal",

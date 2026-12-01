@@ -24,9 +24,13 @@ import {
   txSelection,
 } from '../../../core';
 import {
+  afterActiveTransactionEnds,
   getActiveEditorTransaction,
   getTextSearchScope,
   hasNonWritableAt,
+  isAuthoredPreview,
+  isDocumentView,
+  isEditorDryRun,
   MAIN_ROOT_KEY,
   txStored,
   withEditorUpdateRootScope,
@@ -112,7 +116,8 @@ const MAX_PENDING_SHIFTS = 32;
 const ESCAPE_REGEXP = /[.*+?^${}()|[\]\\]/g;
 const WORD_CHAR_RE = /[\p{L}\p{N}\p{M}_]/u;
 const WHOLE_WORD_CLASS = '[\\p{L}\\p{N}\\p{M}_]';
-const LEGACY_WORD_CLASS = '[0-9A-Za-z_\\u00C0-\\u024F\\u0300-\\u036F]';
+const LEGACY_WORD_CLASS =
+  '[0-9A-Za-z_\\u00C0-\\u00D6\\u00D8-\\u00F6\\u00F8-\\u024F\\u0300-\\u036F]';
 const findReplaceToken = defineUpdateAnnotation<number>({
   key: 'find.replaceToken',
 });
@@ -615,6 +620,12 @@ type PendingReplaceAfter = Readonly<{
   tx: object;
 }>;
 
+type TxDraftState = Readonly<{
+  activeIndex: number;
+  search: FindSearch;
+  tx: object;
+}>;
+
 const addRootKey = (
   byRoot: Map<RootKey, Set<NodeKey>>,
   root: RootKey,
@@ -1041,6 +1052,17 @@ export const BaseFindPlugin = definePlugin('find', {
   let nextReplaceToken = 0;
   let anchored: ActiveAnchor | null = null;
   let pendingReplaceAfter: PendingReplaceAfter | null = null;
+  let pendingSkipAdvance: Readonly<{
+    anchor: Anchor<Point>;
+    token: number;
+  }> | null = null;
+  let nextSkipToken = 0;
+  let txDraft: TxDraftState | null = null;
+  let projectedViewCache = new WeakMap<
+    readonly Descendant[],
+    readonly FindMatch[]
+  >();
+  let projectedViewCacheCompiled: CompiledFindQuery | null = null;
   const heldByRoot = new Map<RootKey, HeldRootRefresh>();
   let heldAllRoots = false;
 
@@ -1145,6 +1167,12 @@ export const BaseFindPlugin = definePlugin('find', {
     if (!pendingReplaceAfter) return;
     pendingReplaceAfter.anchor.release();
     pendingReplaceAfter = null;
+  };
+
+  const releasePendingSkipAdvance = () => {
+    if (!pendingSkipAdvance) return;
+    pendingSkipAdvance.anchor.release();
+    pendingSkipAdvance = null;
   };
 
   const anchorTo = (
@@ -1389,6 +1417,7 @@ export const BaseFindPlugin = definePlugin('find', {
       const matchedPrevForNext = new Map<number, FindMatch>();
 
       const allSingleLeaf =
+        key !== null &&
         prevGroup.every((p) =>
           PathApi.equals(p.match.range.anchor.path, p.match.range.focus.path)
         ) &&
@@ -1803,9 +1832,17 @@ export const BaseFindPlugin = definePlugin('find', {
       for (const [root, entry] of heldByRoot) {
         if (entry.children === readCommittedChildren(root)) continue;
         if (entry.keys === 'all') continue;
-        const keys = changedKeys.get(root);
-        if (!keys) continue;
-        for (const heldKey of entry.keys) keys.delete(heldKey);
+        for (const heldKey of entry.keys) {
+          const aliveInCommitted = inRoot(root, () =>
+            Boolean(editor.read.nodes.path(heldKey))
+          );
+          if (aliveInCommitted) {
+            // Earlier draft search held back this live key's refresh; deliver it now on recovery.
+            addRootKey(changedKeys, root, heldKey);
+          } else {
+            changedKeys.get(root)?.delete(heldKey);
+          }
+        }
       }
     }
 
@@ -1937,6 +1974,7 @@ export const BaseFindPlugin = definePlugin('find', {
     touchedOwners: boolean;
   }> | null => {
     let fallbackTouchedOwners = true;
+    let fallbackShift: Readonly<{ delta: number; from: number }> | null = null;
 
     if (prevCache) {
       const prevChildren = prevCache.children;
@@ -2110,6 +2148,10 @@ export const BaseFindPlugin = definePlugin('find', {
         prevEnd,
         nextEnd
       );
+      const fallbackDelta = nextChildren.length - prevChildren.length;
+      if (!fallbackTouchedOwners && fallbackDelta !== 0) {
+        fallbackShift = { delta: fallbackDelta, from: prevEnd };
+      }
     }
 
     let found: FoundRanges;
@@ -2136,7 +2178,7 @@ export const BaseFindPlugin = definePlugin('find', {
         matches: nextRoot.matches,
       },
       matchesChanged: nextRoot.changed,
-      shift: null,
+      shift: fallbackShift,
       touchedOwners: fallbackTouchedOwners,
     };
   };
@@ -2152,7 +2194,9 @@ export const BaseFindPlugin = definePlugin('find', {
     ) {
       return false;
     }
+    txDraft = null;
     releasePendingReplaceAfter();
+    releasePendingSkipAdvance();
     if (index === currentActiveIndex) {
       syncStoreScalars();
       return true;
@@ -2183,38 +2227,217 @@ export const BaseFindPlugin = definePlugin('find', {
     return true;
   };
 
-  const ensureFreshForUpdate = (rootsToCheck?: Iterable<RootKey>): boolean => {
-    if (!search || !search.query || search.failed) return false;
+  const hasUncommittedDraftChanges = (owners: OwnerGraph): boolean => {
+    if (hasDraftRootDelta(owners)) return true;
+    const allRoots: RootKey[] = [MAIN_ROOT_KEY, ...owners.order];
+    for (const root of allRoots) {
+      if (readDraftChildren(root) !== readCommittedChildren(root)) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  const computeTxDraft = (
+    activeTx: object,
+    baseSearch: FindSearch,
+    baseActiveIndex: number,
+    replaceAfterPoint: Point | null
+  ): TxDraftState | null => {
+    const owners = readOwnerGraph();
+    const allRoots: RootKey[] = [MAIN_ROOT_KEY, ...owners.order];
+    const byRoot = new Map<RootKey, RootSearchCache>();
+    const activeRoots = new Set<RootKey>();
+    const ignoredChangedKeys = new Map<RootKey, Set<NodeKey>>();
+
+    let compiled: CompiledFindQuery | null = null;
+    try {
+      compiled = compileFindQuery(baseSearch.query, baseSearch.options);
+    } catch {
+      return null;
+    }
+    if (!compiled) return null;
+
+    for (const root of allRoots) {
+      const children = readDraftChildren(root);
+      const prevCache = baseSearch.byRoot.get(root);
+      if (
+        prevCache &&
+        prevCache.children === children &&
+        baseSearch.schema === editor.read.schema.identity()
+      ) {
+        if (prevCache.matches.length > 0) activeRoots.add(root);
+        byRoot.set(root, prevCache);
+        continue;
+      }
+      let found: FoundRanges;
+      try {
+        found = findIn(root, children, compiled, baseSearch.options);
+      } catch {
+        return null;
+      }
+      const nextRoot = toMatches(
+        root,
+        found,
+        prevCache?.matches ?? EMPTY_MATCHES,
+        prevCache?.anchorKeys ?? [],
+        prevCache?.children,
+        children,
+        ignoredChangedKeys
+      );
+      if (nextRoot.matches.length > 0) activeRoots.add(root);
+      byRoot.set(root, {
+        anchorKeys: nextRoot.anchorKeys,
+        children,
+        matches: nextRoot.matches,
+      });
+    }
+
+    const built = buildSegments(byRoot, activeRoots, owners);
+    const draftSearch: FindSearch = {
+      activeRoots,
+      byRoot,
+      byRootSegments: built.byRootSegments,
+      compiled,
+      count: built.count,
+      failed: false,
+      fromDraft: true,
+      mergedMatches: null,
+      options: baseSearch.options,
+      owners,
+      query: baseSearch.query,
+      schema: editor.read.schema.identity(),
+      segments: built.segments,
+    };
+
+    let nextActiveIndex = -1;
+    if (draftSearch.count > 0) {
+      if (replaceAfterPoint !== null) {
+        nextActiveIndex = resolveActiveIndex(
+          draftSearch,
+          replaceAfterPoint,
+          'after-start'
+        );
+      } else {
+        const stored = getMatchAt(baseSearch, baseActiveIndex);
+        const primaryRange =
+          baseSearch === search &&
+          anchored !== null &&
+          sameMatch(stored ?? undefined, anchored.match)
+            ? anchored.anchor.resolve()
+            : null;
+        if (primaryRange !== null) {
+          nextActiveIndex = resolveActiveIndex(
+            draftSearch,
+            RangeApi.start(primaryRange),
+            'after-end'
+          );
+        } else {
+          nextActiveIndex = Math.max(0, baseActiveIndex) % draftSearch.count;
+        }
+      }
+    }
+
+    const nextDraft: TxDraftState = {
+      activeIndex: nextActiveIndex,
+      search: draftSearch,
+      tx: activeTx,
+    };
+    txDraft = nextDraft;
+    return nextDraft;
+  };
+
+  const ensureFreshForUpdate = (
+    options?: Readonly<{
+      consumeReplaceAfter?: boolean;
+      rootsToCheck?: Iterable<RootKey>;
+    }>
+  ): Readonly<{
+    activeIndex: number;
+    isDraft: boolean;
+    search: FindSearch;
+  }> | null => {
+    if (!search || !search.query || search.failed) return null;
     const activeTx = getActiveEditorTransaction(editor);
+    const consumeReplaceAfter = options?.consumeReplaceAfter ?? true;
+    if (txDraft && txDraft.tx !== activeTx) {
+      txDraft = null;
+    }
+
     let replaceAfterPoint: Point | null = null;
     if (pendingReplaceAfter) {
       if (activeTx && pendingReplaceAfter.tx === activeTx) {
         replaceAfterPoint = pendingReplaceAfter.anchor.resolve();
+        if (consumeReplaceAfter) releasePendingReplaceAfter();
+      } else {
+        releasePendingReplaceAfter();
       }
-      releasePendingReplaceAfter();
     }
+
+    const baseSearch =
+      activeTx && txDraft && txDraft.tx === activeTx ? txDraft.search : search;
+    const baseActiveIndex =
+      activeTx && txDraft && txDraft.tx === activeTx
+        ? txDraft.activeIndex
+        : currentActiveIndex;
+
     let stale =
       replaceAfterPoint !== null ||
-      search.fromDraft ||
-      search.schema !== editor.read.schema.identity() ||
-      hasDraftRootDelta(search.owners);
+      baseSearch.schema !== editor.read.schema.identity() ||
+      hasDraftRootDelta(baseSearch.owners) ||
+      (baseSearch === search && search.fromDraft);
     if (!stale) {
-      const targetRoots = rootsToCheck ?? [
+      const targetRoots = options?.rootsToCheck ?? [
         MAIN_ROOT_KEY,
-        ...search.owners.order,
+        ...baseSearch.owners.order,
       ];
       for (const root of targetRoots) {
-        const cached = search.byRoot.get(root);
+        const cached = baseSearch.byRoot.get(root);
         if (!cached || readDraftChildren(root) !== cached.children) {
           stale = true;
           break;
         }
       }
     }
-    if (stale) {
-      publish(search.query, search.options, true, replaceAfterPoint);
+
+    if (!stale) {
+      if (baseSearch.failed || baseSearch.count === 0) return null;
+      return {
+        activeIndex: baseActiveIndex,
+        isDraft: baseSearch !== search,
+        search: baseSearch,
+      };
     }
-    return Boolean(search && !search.failed && search.count > 0);
+
+    // Isolate draft scans to the active transaction so rolled-back composed
+    // updates never leak uncommitted matches into committed store or paint.
+    if (
+      activeTx &&
+      (replaceAfterPoint !== null ||
+        hasUncommittedDraftChanges(baseSearch.owners))
+    ) {
+      const nextDraft = computeTxDraft(
+        activeTx,
+        baseSearch,
+        baseActiveIndex,
+        replaceAfterPoint
+      );
+      if (!nextDraft || nextDraft.search.count === 0) return null;
+      return {
+        activeIndex: nextDraft.activeIndex,
+        isDraft: true,
+        search: nextDraft.search,
+      };
+    }
+
+    txDraft = null;
+    publish(search.query, search.options, true, replaceAfterPoint);
+    if (!search || search.failed || search.count === 0) return null;
+    return {
+      activeIndex: currentActiveIndex,
+      isDraft: false,
+      search,
+    };
   };
 
   return {
@@ -2222,6 +2445,10 @@ export const BaseFindPlugin = definePlugin('find', {
       onCleanup(() => {
         releaseAnchored();
         releasePendingReplaceAfter();
+        releasePendingSkipAdvance();
+        txDraft = null;
+        projectedViewCache = new WeakMap();
+        projectedViewCacheCompiled = null;
         refreshers.clear();
         heldByRoot.clear();
         heldAllRoots = false;
@@ -2233,7 +2460,9 @@ export const BaseFindPlugin = definePlugin('find', {
        * Omitted option fields default to `false`.
        */
       search: (query: string, options?: FindOptions) => {
+        txDraft = null;
         releasePendingReplaceAfter();
+        releasePendingSkipAdvance();
         const normalized = normalizeOptions(options);
         if (
           !search ||
@@ -2241,6 +2470,7 @@ export const BaseFindPlugin = definePlugin('find', {
           !sameOptions(normalized, search.options) ||
           search.failed ||
           search.fromDraft ||
+          search.schema !== editor.read.schema.identity() ||
           getActiveEditorTransaction(editor) !== null
         ) {
           publish(query, normalized, false);
@@ -2359,19 +2589,33 @@ export const BaseFindPlugin = definePlugin('find', {
          * false without an active match. Focus remains owned by the caller's view.
          */
         select: txSelection(() => {
-          const current = getMatchEntryAt(search, currentActiveIndex);
-          if (search?.query) {
-            ensureFreshForUpdate(current ? [current.root] : undefined);
-          }
-          const entry = getMatchEntryAt(search, currentActiveIndex);
+          const activeTx = getActiveEditorTransaction(editor);
+          const activeSearch =
+            activeTx && txDraft && txDraft.tx === activeTx
+              ? txDraft.search
+              : search;
+          const activeIndex =
+            activeTx && txDraft && txDraft.tx === activeTx
+              ? txDraft.activeIndex
+              : currentActiveIndex;
+          const current = getMatchEntryAt(activeSearch, activeIndex);
+          const resolved = search?.query
+            ? ensureFreshForUpdate({
+                consumeReplaceAfter: false,
+                rootsToCheck: current ? [current.root] : undefined,
+              })
+            : null;
+          const entry = resolved
+            ? getMatchEntryAt(resolved.search, resolved.activeIndex)
+            : null;
           if (!entry) return false;
           const targetChildren = readDraftChildren(entry.root);
           if (!isValidRangeInChildren(targetChildren, entry.match.range)) {
             return false;
           }
-          const activeTx = getActiveEditorTransaction(editor) ?? tx;
+          const targetTx = activeTx ?? tx;
           inRoot(entry.root, () => {
-            activeTx.selection.set(entry.match.range);
+            targetTx.selection.set(entry.match.range);
           });
           return true;
         }),
@@ -2379,17 +2623,61 @@ export const BaseFindPlugin = definePlugin('find', {
          * Replace the active match with literal `replacement` text as its own undo
          * step (when no history tag is already set) and advance past the replaced
          * range. Calling this directly on a read-only view throws a read-only
-         * view error; otherwise returns false without mutating when no match is
-         * active, the match already equals `replacement`, or the match touches a
-         * locked, void, or non-content leaf.
+         * view error; otherwise returns false without mutating (and advances to
+         * the next match when more than one match exists) when the active match
+         * already equals `replacement` or touches a locked, void, or non-content
+         * leaf.
          */
         replace: txStored((replacement: string): boolean => {
           if (view.read.view.isReadOnly()) return false;
-          if (!ensureFreshForUpdate()) return false;
+          const resolved = ensureFreshForUpdate();
+          if (!resolved) return false;
 
-          const entry = getMatchEntryAt(search, currentActiveIndex);
+          const entry = getMatchEntryAt(resolved.search, resolved.activeIndex);
           if (!entry) return false;
+          const activeTx = getActiveEditorTransaction(editor) ?? tx;
+          const advanceSkipped = () => {
+            if (resolved.search.count <= 1) return;
+            const nextIndex =
+              (resolved.activeIndex + 1) % resolved.search.count;
+            const nextEntry = getMatchEntryAt(resolved.search, nextIndex);
+            if (!nextEntry) return;
+            txDraft = {
+              activeIndex: nextIndex,
+              search: resolved.search,
+              tx: activeTx,
+            };
+            releasePendingSkipAdvance();
+            nextSkipToken += 1;
+            const skipToken = nextSkipToken;
+            const skipAnchor = inRoot(nextEntry.root, () =>
+              editor.anchor(RangeApi.start(nextEntry.match.range), {
+                association: 'forward',
+                deletion: 'nearest',
+              })
+            );
+            pendingSkipAdvance = { anchor: skipAnchor, token: skipToken };
+            const applySkipAfterTx = () => {
+              if (
+                isEditorDryRun(editor) ||
+                pendingSkipAdvance?.token !== skipToken
+              ) {
+                return;
+              }
+              const targetPoint = pendingSkipAdvance.anchor.resolve();
+              releasePendingSkipAdvance();
+              if (!search || search.failed || search.count === 0) return;
+              const resolvedIndex = targetPoint
+                ? resolveActiveIndex(search, targetPoint, 'after-start')
+                : nextIndex % search.count;
+              setActiveIndexInternal(resolvedIndex);
+            };
+            if (!afterActiveTransactionEnds(editor, applySkipAfterTx)) {
+              applySkipAfterTx();
+            }
+          };
           if (!isReplaceableRange(entry.root, entry.match.range)) {
+            advanceSkipped();
             return false;
           }
           if (
@@ -2398,14 +2686,12 @@ export const BaseFindPlugin = definePlugin('find', {
               entry.match.range
             ) === replacement
           ) {
-            if (search && search.count > 1) {
-              setActiveIndexInternal((currentActiveIndex + 1) % search.count);
-            }
+            advanceSkipped();
             return false;
           }
 
-          const activeTx = getActiveEditorTransaction(editor) ?? tx;
           releasePendingReplaceAfter();
+          releasePendingSkipAdvance();
           const endPoint = RangeApi.end(entry.match.range);
           const afterAnchor = inRoot(entry.root, () =>
             editor.anchor(endPoint, {
@@ -2452,13 +2738,14 @@ export const BaseFindPlugin = definePlugin('find', {
          */
         replaceAll: txStored((replacement: string): number => {
           if (view.read.view.isReadOnly()) return 0;
-          if (!ensureFreshForUpdate() || !search) return 0;
+          const resolved = ensureFreshForUpdate();
+          if (!resolved) return 0;
 
           const batchByRoot = new Map<RootKey, Range[]>();
           let totalEligible = 0;
 
-          for (const seg of search.segments) {
-            const cache = search.byRoot.get(seg.root);
+          for (const seg of resolved.search.segments) {
+            const cache = resolved.search.byRoot.get(seg.root);
             if (!cache) continue;
             const rootChildren = readDraftChildren(seg.root);
             for (let i = seg.localStart; i < seg.localEnd; i += 1) {
@@ -2488,6 +2775,7 @@ export const BaseFindPlugin = definePlugin('find', {
           }
 
           releasePendingReplaceAfter();
+          releasePendingSkipAdvance();
           let replaced = 0;
           for (const [root, ranges] of batchByRoot) {
             for (let i = ranges.length - 1; i >= 0; i -= 1) {
@@ -2523,11 +2811,46 @@ export const BaseFindPlugin = definePlugin('find', {
         if (!TextApi.isText(node) || !search || search.failed) return [];
         const viewRoot = view.read.view.root() ?? MAIN_ROOT_KEY;
         const rootCache = search.byRoot.get(viewRoot);
-        if (!rootCache || view.read.children() !== rootCache.children) {
+        if (!rootCache) return [];
+        const viewChildren = view.read.children();
+        let matches: readonly FindMatch[];
+        if (viewChildren === rootCache.children) {
+          ({ matches } = rootCache);
+        } else if (
+          !search.fromDraft &&
+          search.compiled &&
+          !isDocumentView(view) &&
+          isAuthoredPreview(view) &&
+          rootCache.children === readCommittedChildren(viewRoot)
+        ) {
+          // Projected views (such as AuthoredPlugin preview views) expose a
+          // projected tree while rootCache stays in sync with committed state.
+          if (projectedViewCacheCompiled !== search.compiled) {
+            projectedViewCache = new WeakMap();
+            projectedViewCacheCompiled = search.compiled;
+          }
+          let projected = projectedViewCache.get(viewChildren);
+          if (!projected) {
+            const ranges = NodeApi.findTextRanges(
+              {
+                children: () => viewChildren,
+                nodes: view.read.nodes,
+                schema: view.read.schema,
+              },
+              search.compiled,
+              { caseSensitive: search.options.caseSensitive }
+            );
+            projected = ranges.map((range, i) => ({
+              id: `proj:${viewRoot}:${i}`,
+              range: stampRoot(range, viewRoot),
+            }));
+            projectedViewCache.set(viewChildren, projected);
+          }
+          matches = projected;
+        } else {
           return [];
         }
         const active = getMatchAt(search, currentActiveIndex);
-        const { matches } = rootCache;
         const decorations: Decoration[] = [];
         for (
           let index = firstNotBefore(matches, (match) =>
@@ -2555,6 +2878,7 @@ export const BaseFindPlugin = definePlugin('find', {
     },
     on: {
       commit: ({ commit }) => {
+        txDraft = null;
         const replaceAfterPoint =
           pendingReplaceAfter &&
           commit.annotations[findReplaceToken.key] === pendingReplaceAfter.token

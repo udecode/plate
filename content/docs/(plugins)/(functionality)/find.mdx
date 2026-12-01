@@ -107,10 +107,18 @@ view.
 whether it did; view focus remains the caller's responsibility.
 `update.replace(replacement)` replaces the active match with literal
 `replacement` text as its own undo step (when no history tag is already set) and
-advances the active match past the replacement end.
+advances the active match past the replacement end. When the active match
+already equals `replacement` or touches a locked range, inline void, or
+non-content leaf (such as a struck suggestion), `update.replace` returns `false`
+with zero document writes and advances `activeIndex` to the next match when more
+than one match exists.
 `update.replaceAll(replacement)` replaces every writable, content-only match in
 reverse document order per root as one undo step and returns the number of
-matches mutated. Calling either command directly on a read-only view throws a read-only view error; both skip identical replacements, locked ranges, inline voids, and non-content leaves (such as struck suggestions).
+matches mutated. Calling either command on a read-only view or an authored
+preview view throws a read-only view error (while synced `read` grants refuse
+the write without mutating); both skip identical replacements, locked ranges,
+inline voids, and non-content leaves. Composed transactions that roll back leave
+committed search state and highlights unchanged.
 
 The active result follows its match through edits. It stays on that match while
 the search still finds the same text there. When an edit breaks the match, the
@@ -158,6 +166,6 @@ Search controls use `editor.plugin(BaseFindPlugin)` directly. Controls that disp
 | --- | --- |
 | `Mod+F` | Open Find from the main editor or a nested Editable. The active view's expanded selection seeds the query. |
 | `Cmd+Shift+H` (macOS) / `Ctrl+H` | Open Find with the Replace row expanded when the active view is writable. |
-| `Enter` / `Mod+G` / `F3` | Move to the next result in reading order and scroll clear of the Find bar within the focused presentation. |
-| `Shift+Enter` / `Shift+Mod+G` / `Shift+F3` | Move to the previous result in reading order and scroll clear of the Find bar within the focused presentation. |
-| `Escape` | Select the active match (when writable), close Find, and focus the active match's root view or originating editable. |
+| `Enter` / `Mod+G` / `F3` | Move to the next result in reading order and scroll to it within the focused presentation (clearing the Find bar when open, and scrolling directly when closed while a query is active). |
+| `Shift+Enter` / `Shift+Mod+G` / `Shift+F3` | Move to the previous result in reading order and scroll to it within the focused presentation (clearing the Find bar when open, and scrolling directly when closed while a query is active). |
+| `Escape` | From the Find bar or a focused editor while the bar is open, select the active match (when writable), close Find, clear the shared query, and focus the active match's root view or originating editable. |

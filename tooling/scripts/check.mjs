@@ -898,6 +898,22 @@ export const steps = [
     key: [],
   },
   {
+    name: 'find-invariants',
+    cores: 1,
+    private: true,
+    run: 'pnpm check:find-invariants',
+    light: 'pnpm check:find-invariants --light',
+    affected: runsScript(
+      'packages/platejs/scripts/find-invariants.ts',
+      'packages/platejs/src/features/find/',
+      'packages/plitejs/src/internal/text-run.ts',
+      'packages/plitejs/src/interfaces/node.ts',
+      'packages/plitejs/scripts/check-harness',
+      'tooling/scripts/finding-baseline.mjs'
+    ),
+    key: [],
+  },
+  {
     name: 'persistence-invariants',
     cores: 1,
     private: true,

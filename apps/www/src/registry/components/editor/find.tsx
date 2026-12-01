@@ -9,6 +9,7 @@ import {
   RangeApi,
   SelectionApi,
 } from 'platejs';
+import { AuthoredPlugin } from 'platejs/authored';
 import { BaseDetailsPlugin } from 'platejs/details';
 import { isHotkey, usesAppleDOMHotkeys } from 'platejs/dom';
 import { BaseFindPlugin, type FindOptions } from 'platejs/find';
@@ -84,7 +85,14 @@ const FindBarPlugin = definePlugin('findBar', {
   },
 });
 
-const PRESENTATION_VIEWS = new Map<number, Set<Editor>>();
+const PRESENTATION_VIEWS = new Map<number, Map<Editor, number>>();
+
+const isViewNonWritable = (view: Editor): boolean => {
+  if (view.read.view.isReadOnly()) return true;
+  const authored = view.plugin(AuthoredPlugin);
+
+  return authored.installed && 'preview' in authored.read.view();
+};
 
 type FindBarState = {
   draft: { query: string } | null;
@@ -101,6 +109,58 @@ const revealMatchInDetails = (
   const details = view.plugin(BaseDetailsPlugin);
 
   return details.installed && details.api.reveal(range);
+};
+
+const scrollMatchIntoView = ({
+  areas,
+  editor,
+  range,
+  scrollMarginTop,
+  viewRoot,
+}: {
+  areas: ReturnType<typeof useEditorRootAreas>;
+  editor: Editor;
+  range: Range;
+  scrollMarginTop?: number;
+  viewRoot: ReturnType<Editor['read']['view']['root']>;
+}) => {
+  const matchRoot = SelectionApi.root(range);
+  const mountedNested =
+    matchRoot && matchRoot !== viewRoot ? areas.nestedView(matchRoot) : null;
+  const revealedInEditor = revealMatchInDetails(editor, range);
+  const revealedInNested = revealMatchInDetails(mountedNested, range);
+  const target =
+    matchRoot === viewRoot
+      ? editor
+      : (mountedNested ??
+        createEditorView(editor, { readOnly: true, root: matchRoot }));
+  const scrollToMatch = () =>
+    target.api.dom.scrollIntoView(range, {
+      block: 'nearest',
+      inline: 'nearest',
+      ...(scrollMarginTop !== undefined
+        ? { scrollMargin: { top: scrollMarginTop } }
+        : {}),
+      scrollMode: 'if-needed',
+    });
+
+  if (!revealedInEditor && !revealedInNested) {
+    return scrollToMatch();
+  }
+
+  let cancelled = false;
+  let scrollCleanup: (() => void) | undefined;
+  const frame = requestAnimationFrame(() => {
+    if (cancelled) return;
+
+    scrollCleanup = scrollToMatch();
+  });
+
+  return () => {
+    cancelled = true;
+    cancelAnimationFrame(frame);
+    scrollCleanup?.();
+  };
 };
 
 const getSelectedText = (editor: Editor) => {
@@ -215,6 +275,9 @@ function FindRoot({ children, editableRef }: WrapRootProps) {
   const [state, setState] = React.useState<FindBarState | null>(null);
   const originRef = React.useRef<{ element: Element; view: Editor } | null>(
     null
+  );
+  const closedScrollCleanupRef = React.useRef<(() => void) | undefined>(
+    undefined
   );
   const request = useViewStore(FindBarPlugin, (current) =>
     current.request?.root === id ? current.request : null
@@ -337,7 +400,7 @@ function FindRoot({ children, editableRef }: WrapRootProps) {
               const views = PRESENTATION_VIEWS.get(
                 bar.viewStore.get('presentationId')
               );
-              for (const view of views ?? []) {
+              for (const view of views?.keys() ?? []) {
                 if (
                   view.read.view.root() === matchRoot &&
                   view.api.dom.editable()
@@ -357,7 +420,7 @@ function FindRoot({ children, editableRef }: WrapRootProps) {
             }
 
             // Leaves the caret on the match, like closing find in a native app.
-            if (!matchView.read.view.isReadOnly()) {
+            if (!isViewNonWritable(matchView)) {
               matchView.plugin(BaseFindPlugin).update.select();
             }
           }
@@ -385,17 +448,21 @@ function FindRoot({ children, editableRef }: WrapRootProps) {
     const presentationId = bar.viewStore.get('presentationId');
     let views = PRESENTATION_VIEWS.get(presentationId);
     if (!views) {
-      views = new Set();
+      views = new Map();
       PRESENTATION_VIEWS.set(presentationId, views);
     }
-    views.add(editor);
+    views.set(editor, (views.get(editor) ?? 0) + 1);
 
     bar.viewStore.set((current) => {
       current.roots.push(id);
     });
 
     return () => {
-      views.delete(editor);
+      closedScrollCleanupRef.current?.();
+      closedScrollCleanupRef.current = undefined;
+      const nextCount = (views.get(editor) ?? 1) - 1;
+      if (nextCount <= 0) views.delete(editor);
+      else views.set(editor, nextCount);
       if (views.size === 0) PRESENTATION_VIEWS.delete(presentationId);
       bar.viewStore.set((current) => {
         current.roots = current.roots.filter((root) => root !== id);
@@ -425,6 +492,17 @@ function FindRoot({ children, editableRef }: WrapRootProps) {
       return;
     }
 
+    if (isOpen && event.key === 'Escape') {
+      const origin = resolveOrigin(getEventTarget(event));
+
+      if (origin) {
+        event.preventDefault();
+        commands.close();
+      }
+
+      return;
+    }
+
     const shortcut = getFindShortcut(event.nativeEvent);
 
     if (!shortcut) return;
@@ -439,13 +517,26 @@ function FindRoot({ children, editableRef }: WrapRootProps) {
 
       event.preventDefault();
       find.api.move(shortcut === 'next' ? 1 : -1);
-      editor.plugin(FindBarPlugin).viewStore.set((current) => {
-        current.scrollToken += 1;
-      });
+      if (isOpen) {
+        editor.plugin(FindBarPlugin).viewStore.set((current) => {
+          current.scrollToken += 1;
+        });
+      } else {
+        closedScrollCleanupRef.current?.();
+        const activeMatch = find.store.get('activeMatch');
+        closedScrollCleanupRef.current = activeMatch
+          ? scrollMatchIntoView({
+              areas,
+              editor,
+              range: activeMatch.range,
+              viewRoot: editor.read.view.root(),
+            })
+          : undefined;
+      }
 
       return;
     }
-    if (shortcut === 'replace' && origin.view.read.view.isReadOnly()) return;
+    if (shortcut === 'replace' && isViewNonWritable(origin.view)) return;
 
     event.preventDefault();
     openFromOrigin(origin, {
@@ -615,7 +706,15 @@ function FindBar({
   const editor = useEditor();
   const viewRoot = useEditorSelector((current) => current.read.view.root());
   const areas = useEditorRootAreas(editor);
-  const readOnly = useEditorReadOnly();
+  const isPreview = useEditorSelector(
+    (current) => {
+      const authored = current.plugin(AuthoredPlugin);
+
+      return authored.installed && 'preview' in authored.read.view();
+    },
+    { dependsOn: 'authored' }
+  );
+  const readOnly = useEditorReadOnly() || isPreview;
   const find = editor.plugin(BaseFindPlugin);
   const { api } = find;
   const { close } = useFind();
@@ -645,8 +744,9 @@ function FindBar({
   const lastScrollTokenRef = React.useRef(scrollToken);
   const inputQuery = draft?.query ?? query;
   const showReplace = state.replace && !readOnly;
-  const canReplace =
+  const canNavigate =
     !error && inputQuery !== '' && (inputQuery !== query || count > 0);
+  const canReplace = canNavigate;
 
   const requestScroll = () => {
     editor.plugin(FindBarPlugin).viewStore.set((current) => {
@@ -684,44 +784,13 @@ function FindBar({
 
     if (!activeMatch || (!focused && !requestedScroll)) return undefined;
 
-    const matchRoot = SelectionApi.root(activeMatch.range);
-    const mountedNested =
-      matchRoot && matchRoot !== viewRoot ? areas.nestedView(matchRoot) : null;
-    const revealedInEditor = revealMatchInDetails(editor, activeMatch.range);
-    const revealedInNested = revealMatchInDetails(
-      mountedNested,
-      activeMatch.range
-    );
-    const target =
-      matchRoot === viewRoot
-        ? editor
-        : (mountedNested ??
-          createEditorView(editor, { readOnly: true, root: matchRoot }));
-    const scrollToMatch = () =>
-      target.api.dom.scrollIntoView(activeMatch.range, {
-        block: 'nearest',
-        inline: 'nearest',
-        scrollMargin: { top: (barRef.current?.offsetHeight || 56) + 12 },
-        scrollMode: 'if-needed',
-      });
-
-    if (!revealedInEditor && !revealedInNested) {
-      return scrollToMatch();
-    }
-
-    let cancelled = false;
-    let scrollCleanup: (() => void) | undefined;
-    const frame = requestAnimationFrame(() => {
-      if (cancelled) return;
-
-      scrollCleanup = scrollToMatch();
+    return scrollMatchIntoView({
+      areas,
+      editor,
+      range: activeMatch.range,
+      scrollMarginTop: (barRef.current?.offsetHeight || 56) + 12,
+      viewRoot,
     });
-
-    return () => {
-      cancelled = true;
-      cancelAnimationFrame(frame);
-      scrollCleanup?.();
-    };
   }, [activeMatch, areas, editor, focused, scrollToken, showReplace, viewRoot]);
 
   // Applies a typed query that the deferred search has not run yet.
@@ -922,7 +991,7 @@ function FindBar({
                 <TooltipTrigger asChild>
                   <Button
                     aria-label="Previous match"
-                    disabled={count === 0}
+                    disabled={!canNavigate}
                     onClick={() => move(-1)}
                     onMouseDown={(event) => event.preventDefault()}
                     size="icon-sm"
@@ -937,7 +1006,7 @@ function FindBar({
                 <TooltipTrigger asChild>
                   <Button
                     aria-label="Next match"
-                    disabled={count === 0}
+                    disabled={!canNavigate}
                     onClick={() => move(1)}
                     onMouseDown={(event) => event.preventDefault()}
                     size="icon-sm"

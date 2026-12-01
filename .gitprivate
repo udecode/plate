@@ -79,6 +79,7 @@ vitest.config.*
 /packages/platejs/scripts/comments-invariants*
 /packages/platejs/scripts/conversion-invariants*
 /packages/platejs/scripts/upload-invariants*
+/packages/platejs/scripts/find-invariants*
 /packages/platejs/scripts/persistence-invariants*
 /packages/platejs/scripts/ink-invariants*
 /packages/platejs/scripts/events-handlers-invariants*

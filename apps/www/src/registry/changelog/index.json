@@ -20,6 +20,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-01-find-closed-bar-scroll",
+      "href": "/registry/changelog/2026-12-01-find-closed-bar-scroll.json",
+      "status": "draft",
+      "kind": "fix",
+      "summary": "Scroll to moved Find matches on Mod+G and F3 when FindBar is closed",
+      "change": {
+        "type": "source",
+        "date": "2026-12-01",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["find"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-01-footnote-accessibility-and-popover-state",
       "href": "/registry/changelog/2026-12-01-footnote-accessibility-and-popover-state.json",
       "status": "draft",

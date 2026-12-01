@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-01-find-closed-bar-scroll",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-01-find-closed-bar-scroll.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-01",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Scroll to moved Find matches on Mod+G and F3 when FindBar is closed",
+  "targets": [
+    {
+      "name": "find",
+      "files": ["apps/www/src/registry/components/editor/find.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-01-find-scroll-moved-matches-mod-1de1263a",
+      "kind": "fix",
+      "summary": "Scroll to moved Find matches on Mod+G and F3 when FindBar is closed, close an open FindBar on Escape from the focused editor, and hide Replace controls in AuthoredPlugin preview views",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["find"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-01",
+          "entry": "2026-12-01-find-closed-bar-scroll",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

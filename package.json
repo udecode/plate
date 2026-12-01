@@ -39,6 +39,7 @@
     "check:comments-invariants": "bun --preload ./config/plite-source-aliases.ts packages/platejs/scripts/comments-invariants.ts",
     "check:conversion-invariants": "bun --preload ./config/plite-source-aliases.ts packages/platejs/scripts/conversion-invariants.ts",
     "check:upload-invariants": "bun --preload ./config/plite-source-aliases.ts packages/platejs/scripts/upload-invariants.ts",
+    "check:find-invariants": "bun --preload ./config/plite-source-aliases.ts packages/platejs/scripts/find-invariants.ts",
     "check:persistence-invariants": "bun --preload ./config/plite-source-aliases.ts packages/platejs/scripts/persistence-invariants.ts",
     "check:events-handlers-invariants": "bun --preload ./config/plite-source-aliases.ts packages/platejs/scripts/events-handlers-invariants.ts",
     "check:plugin-invariants": "bun --preload ./config/plite-source-aliases.ts packages/platejs/scripts/plugin-invariants.ts",
