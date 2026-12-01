@@ -3213,10 +3213,161 @@ const anchorCommentsOnAst = (
   return prepared;
 };
 
+const stripDroppedKeysFromRecord = (
+  record: Record<string, unknown>,
+  droppedKeys: ReadonlySet<string>
+): Record<string, unknown> => {
+  const next: Record<string, unknown> = {};
+
+  for (const [key, value] of Object.entries(record)) {
+    if (!droppedKeys.has(key)) next[key] = value;
+  }
+
+  return next;
+};
+
+const stripDroppedAuthoredMembers = (
+  authored: readonly unknown[],
+  droppedKeys: ReadonlySet<string>
+): unknown[] => {
+  const next: unknown[] = [];
+
+  for (const member of authored) {
+    if (!member || typeof member !== 'object' || Array.isArray(member)) {
+      next.push(member);
+      continue;
+    }
+    const record = member as Record<string, unknown>;
+
+    if (
+      record.kind === 'format' &&
+      typeof record.key === 'string' &&
+      droppedKeys.has(record.key)
+    ) {
+      continue;
+    }
+    if (
+      record.kind === 'as' &&
+      record.values &&
+      typeof record.values === 'object' &&
+      !Array.isArray(record.values)
+    ) {
+      const values = stripDroppedKeysFromRecord(
+        record.values as Record<string, unknown>,
+        droppedKeys
+      );
+
+      if (Object.keys(values).length > 0) {
+        next.push({ ...record, values });
+      }
+      continue;
+    }
+    if (
+      record.kind === 'split' &&
+      record.kept &&
+      typeof record.kept === 'object' &&
+      !Array.isArray(record.kept)
+    ) {
+      const kept = stripDroppedKeysFromRecord(
+        record.kept as Record<string, unknown>,
+        droppedKeys
+      );
+
+      if (Object.keys(kept).length > 0) {
+        next.push({ ...record, kept });
+      } else {
+        const { kept: _kept, ...rest } = record;
+
+        next.push(rest);
+      }
+      continue;
+    }
+    if (
+      record.kind === 'reserve' &&
+      record.node &&
+      typeof record.node === 'object' &&
+      !Array.isArray(record.node)
+    ) {
+      next.push({
+        ...record,
+        node: stripDroppedReviewNode(record.node as Descendant, droppedKeys),
+      });
+      continue;
+    }
+    next.push(member);
+  }
+
+  return next;
+};
+
+const stripDroppedReviewNode = <T extends Descendant>(
+  node: T,
+  droppedKeys: ReadonlySet<string>
+): T => {
+  if (droppedKeys.size === 0) return node;
+  const record = node as unknown as Record<string, unknown>;
+  const next: Record<string, unknown> = {};
+
+  for (const [key, value] of Object.entries(record)) {
+    if (droppedKeys.has(key)) continue;
+    if (key === 'authored' && Array.isArray(value)) {
+      const filtered = stripDroppedAuthoredMembers(value, droppedKeys);
+
+      if (filtered.length > 0) next.authored = filtered;
+      continue;
+    }
+    if (key === 'children' && Array.isArray(value)) {
+      next.children = value.map((child) =>
+        stripDroppedReviewNode(child as Descendant, droppedKeys)
+      );
+      continue;
+    }
+    next[key] = value;
+  }
+
+  return next as unknown as T;
+};
+
+const stripDroppedReviewRecords = (
+  records: EditorDocumentRecords | undefined,
+  droppedKeys: ReadonlySet<string>
+): EditorDocumentRecords | undefined => {
+  if (!records || droppedKeys.size === 0) return records;
+  const reserves = records['authored-reserves'];
+
+  if (!reserves || typeof reserves !== 'object') return records;
+  const nextReserves: Record<string, Record<string, unknown>> = {};
+
+  for (const [id, entry] of Object.entries(reserves)) {
+    if (
+      entry &&
+      typeof entry === 'object' &&
+      !Array.isArray(entry) &&
+      'node' in entry &&
+      entry.node &&
+      typeof entry.node === 'object' &&
+      !Array.isArray(entry.node)
+    ) {
+      nextReserves[id] = {
+        ...entry,
+        node: stripDroppedReviewNode(entry.node as Descendant, droppedKeys),
+      };
+    } else {
+      nextReserves[id] = entry;
+    }
+  }
+
+  return {
+    ...records,
+    'authored-reserves': nextReserves,
+  };
+};
+
 const attachReviewBindings = (
   review: ReviewProjection | undefined,
   mainBlockRecords: ReadonlyMap<number, MainBlockRenderRecord>,
-  diagnostics: DocxDiagnostic[]
+  diagnostics: DocxDiagnostic[],
+  droppedKeys: ReadonlySet<string>
 ): PreparedDocxReviewBinding[] => {
   if (!review) return [];
   const bindings: PreparedDocxReviewBinding[] = [];
@@ -3254,7 +3405,9 @@ const attachReviewBindings = (
     ];
     bindings.push({
       name,
-      nodes: [review.stored.children[blockIndex]],
+      nodes: [
+        stripDroppedReviewNode(review.stored.children[blockIndex], droppedKeys),
+      ],
     });
   }
 
@@ -4031,10 +4184,15 @@ export const compileDocxAstSync = (
     comments,
     diagnostics
   );
+  const droppedReviewPropertyKeys = new Set<string>([
+    ...formats.markDropped.keys(),
+    ...formats.propertyDropped.map((entry) => entry.property),
+  ]);
   const reviewBindings = attachReviewBindings(
     review,
     mainStory.mainBlockRecords,
-    diagnostics
+    diagnostics,
+    droppedReviewPropertyKeys
   );
   const anchoredIds = new Set(
     anchoredComments.map((entry) => entry.comment.id)
@@ -4092,7 +4250,10 @@ export const compileDocxAstSync = (
     pendingCommentStories,
     quoteDiagnostics,
     reviewBindings,
-    reviewRecords: filterAuthoredReviewRecords(review?.stored.records),
+    reviewRecords: stripDroppedReviewRecords(
+      filterAuthoredReviewRecords(review?.stored.records),
+      droppedReviewPropertyKeys
+    ),
   });
 };
 

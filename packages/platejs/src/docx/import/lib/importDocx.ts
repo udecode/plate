@@ -71,7 +71,10 @@ import {
   readContentTypes,
   relationshipPartFor,
 } from '../../internal/packageParts';
-import { readDocxNumbering } from '../../internal/readDocxNumbering';
+import {
+  createDocxNumberingResolver,
+  readDocxNumbering,
+} from '../../internal/readDocxNumbering';
 import {
   isCustomXmlItem,
   parseReviewPart,
@@ -1733,25 +1736,51 @@ const compileDocxImportTarget = <V extends Value>(
             const out: Descendant[] = [];
 
             for (const block of items) {
-              if (block.kind === 'footnoteDefinition') {
-                const decoder = elementDecoders.get('footnoteDefinition');
+              const decoder = elementDecoders.get(block.kind);
 
-                if (decoder) {
-                  const ctx = readFormatContext(decoder.owner);
-                  const decoded = decoder.decode({
-                    ...ctx,
-                    decodeBlocks: (b) => decodeIrBlocks(b),
-                    decodeInlines: (i) => decodeIrInlines(i),
-                    node: block,
-                    report: makeReport(),
-                  });
+              if (decoder) {
+                const ctx = readFormatContext(decoder.owner);
+                const decoded = decoder.decode({
+                  ...ctx,
+                  decodeBlocks: (b) => decodeIrBlocks(b),
+                  decodeInlines: (i) => decodeIrInlines(i),
+                  node: block,
+                  report: makeReport(),
+                });
 
-                  if (decoded) {
-                    const list = Array.isArray(decoded) ? decoded : [decoded];
+                if (decoded) {
+                  const list = Array.isArray(decoded) ? decoded : [decoded];
 
-                    out.push(...list);
+                  if ('props' in block && block.props) {
+                    for (const item of list) {
+                      if (ElementApi.isElement(item)) {
+                        applyBlockProps(item, block.props);
+                      }
+                    }
                   }
+                  out.push(...list);
+                  continue;
                 }
+              }
+              if (
+                block.kind === 'paragraph' ||
+                block.kind === 'heading' ||
+                block.kind === 'codeBlock'
+              ) {
+                const children = decodeIrInlines(block.children);
+                const fallback: Descendant = {
+                  children: children.length > 0 ? children : [{ text: '' }],
+                  type: defaultBlockType,
+                };
+
+                if (block.props) applyBlockProps(fallback, block.props);
+                out.push(fallback);
+              } else if (
+                block.kind === 'blockquote' ||
+                block.kind === 'toc' ||
+                block.kind === 'footnoteDefinition'
+              ) {
+                out.push(...decodeIrBlocks(block.children));
               }
             }
 
@@ -1854,6 +1883,61 @@ const compileDocxImportTarget = <V extends Value>(
               admittedElementTypes.add(entry.targetType);
             }
             const nativeUrls = collectNativeUrls(nativeReview.children);
+            const hasDroppedAuthoredKey = (
+              authoredMembers: unknown
+            ): boolean => {
+              if (!Array.isArray(authoredMembers)) return false;
+
+              for (const member of authoredMembers) {
+                if (
+                  !member ||
+                  typeof member !== 'object' ||
+                  Array.isArray(member)
+                ) {
+                  continue;
+                }
+                const entry = member as Record<string, unknown>;
+
+                if (
+                  entry.kind === 'format' &&
+                  typeof entry.key === 'string' &&
+                  droppedDocxPropertyKeys.has(entry.key)
+                ) {
+                  return true;
+                }
+                if (
+                  entry.kind === 'as' &&
+                  entry.values &&
+                  typeof entry.values === 'object' &&
+                  !Array.isArray(entry.values)
+                ) {
+                  for (const key of Object.keys(entry.values)) {
+                    if (droppedDocxPropertyKeys.has(key)) return true;
+                  }
+                }
+                if (
+                  entry.kind === 'split' &&
+                  entry.kept &&
+                  typeof entry.kept === 'object' &&
+                  !Array.isArray(entry.kept)
+                ) {
+                  for (const key of Object.keys(entry.kept)) {
+                    if (droppedDocxPropertyKeys.has(key)) return true;
+                  }
+                }
+                if (
+                  entry.kind === 'reserve' &&
+                  entry.node &&
+                  typeof entry.node === 'object' &&
+                  !Array.isArray(entry.node) &&
+                  !admitsReviewNodes([entry.node as Descendant])
+                ) {
+                  return true;
+                }
+              }
+
+              return false;
+            };
             const admitsReviewNodes = (
               nodes: readonly Descendant[]
             ): boolean => {
@@ -1863,6 +1947,7 @@ const compileDocxImportTarget = <V extends Value>(
                 for (const key of droppedDocxPropertyKeys) {
                   if (record[key] !== undefined) return false;
                 }
+                if (hasDroppedAuthoredKey(record.authored)) return false;
                 if (!ElementApi.isElement(node)) continue;
                 if (!admittedElementTypes.has(node.type)) return false;
                 for (const prop of urlProps) {
@@ -1913,8 +1998,6 @@ const compileDocxImportTarget = <V extends Value>(
               return true;
             };
 
-            if (!admitsReviewNodes(review.children)) return false;
-
             const project = (
               doc: EditorDocumentValue,
               projection: 'accepted' | 'proposed'
@@ -1922,6 +2005,54 @@ const compileDocxImportTarget = <V extends Value>(
               authored
                 ? authored.projectDecided(doc, projection, compiled)
                 : projectAuthoredDocument(doc, { projection });
+
+            const projectedProposed = project(review, 'proposed');
+            const projectedAccepted = project(review, 'accepted');
+            const nativeAccepted = project(nativeReview, 'accepted');
+
+            if (
+              !projectedProposed.ok ||
+              !projectedAccepted.ok ||
+              !nativeAccepted.ok
+            ) {
+              return false;
+            }
+            const fittedProposedDoc = editorSchema.fitDocument(
+              projectedProposed.document
+            );
+            const fittedAcceptedDoc = editorSchema.fitDocument(
+              projectedAccepted.document
+            );
+            const fittedNativeAccepted = editorSchema.fitDocument(
+              nativeAccepted.document
+            ).children;
+
+            if (
+              !admitsReviewNodes(review.children) ||
+              !admitsReviewNodes(fittedProposedDoc.children) ||
+              !admitsReviewNodes(fittedAcceptedDoc.children)
+            ) {
+              return false;
+            }
+            const reserveRecords = review.records?.['authored-reserves'];
+
+            if (reserveRecords && typeof reserveRecords === 'object') {
+              for (const entry of Object.values(reserveRecords)) {
+                if (
+                  entry &&
+                  typeof entry === 'object' &&
+                  !Array.isArray(entry) &&
+                  'node' in entry &&
+                  entry.node &&
+                  typeof entry.node === 'object' &&
+                  !Array.isArray(entry.node) &&
+                  !admitsReviewNodes([entry.node as Descendant])
+                ) {
+                  return false;
+                }
+              }
+            }
+
             const voidDetailOf = (record: Record<string, unknown>): string =>
               typeof record.url === 'string'
                 ? record.url
@@ -2039,6 +2170,44 @@ const compileDocxImportTarget = <V extends Value>(
 
               return out;
             };
+            const VOID_LAYOUT_IGNORED_KEYS = new Set([
+              'align',
+              'alt',
+              'authored',
+              'caption',
+              'children',
+              'height',
+              'heightPx',
+              'id',
+              'indent',
+              'lineHeight',
+              'listId',
+              'listLevels',
+              'listRestart',
+              'listStyle',
+              'listType',
+              'type',
+              'width',
+              'widthPx',
+            ]);
+            const canonicalizeValue = (value: unknown): unknown => {
+              if (Array.isArray(value)) return value.map(canonicalizeValue);
+              if (value && typeof value === 'object') {
+                const sorted: Record<string, unknown> = {};
+
+                for (const key of Object.keys(value).sort()) {
+                  const entry = (value as Record<string, unknown>)[key];
+
+                  if (entry !== undefined) {
+                    sorted[key] = canonicalizeValue(entry);
+                  }
+                }
+
+                return sorted;
+              }
+
+              return value;
+            };
             const collectVoids = (
               nodes: readonly Descendant[],
               out: string[] = []
@@ -2046,7 +2215,23 @@ const compileDocxImportTarget = <V extends Value>(
               for (const node of nodes) {
                 if (!ElementApi.isElement(node)) continue;
                 if (editorSchema.isVoid(node)) {
-                  out.push(`${node.type}\0${voidDetailOf(node)}`);
+                  const record = node as Record<string, unknown>;
+                  const payload: Record<string, unknown> = {};
+
+                  for (const key of Object.keys(record).sort()) {
+                    if (VOID_LAYOUT_IGNORED_KEYS.has(key)) continue;
+                    const value = record[key];
+
+                    if (value !== undefined) {
+                      payload[key] = canonicalizeValue(value);
+                    }
+                  }
+                  const detail =
+                    Object.keys(payload).length > 0
+                      ? JSON.stringify(payload)
+                      : '';
+
+                  out.push(`${node.type}\0${detail}`);
                 } else {
                   collectVoids(node.children, out);
                 }
@@ -2054,13 +2239,6 @@ const compileDocxImportTarget = <V extends Value>(
 
               return out;
             };
-
-            const projectedProposed = project(review, 'proposed');
-
-            if (!projectedProposed.ok) return false;
-            const fittedProposedDoc = editorSchema.fitDocument(
-              projectedProposed.document
-            );
 
             if (
               !dequal(
@@ -2075,16 +2253,6 @@ const compileDocxImportTarget = <V extends Value>(
               return false;
             }
 
-            const projectedAccepted = project(review, 'accepted');
-            const nativeAccepted = project(nativeReview, 'accepted');
-
-            if (!projectedAccepted.ok || !nativeAccepted.ok) return false;
-            const fittedAcceptedDoc = editorSchema.fitDocument(
-              projectedAccepted.document
-            );
-            const fittedNativeAccepted = editorSchema.fitDocument(
-              nativeAccepted.document
-            ).children;
             const hasPendingMarks = (nodes: readonly Descendant[]): boolean =>
               nodes.some(
                 (n) =>
@@ -2964,6 +3132,11 @@ const importBoundedDocx = <V extends Value>(
       })()
     : undefined;
   const imageBudget = createDocxImportImageBudget();
+  const revisionBudget = { count: 0, limitHit: false };
+  const numberingResolver = createDocxNumberingResolver({
+    numbering: numberingDoc,
+    styles: stylesDoc,
+  });
   const mainHyperlinks = readPartHyperlinks(pkg.entries, mainDocumentPart);
   const mainImages = readPartImages(pkg.entries, mainDocumentPart);
   const mainStory = readWordStory(body, {
@@ -2980,6 +3153,8 @@ const importBoundedDocx = <V extends Value>(
     part: mainDocumentPart,
     preserveTableStyles: target.hasTable,
     preserveToc: target.hasToc,
+    resolveListItem: numberingResolver.forProperties,
+    revisionBudget,
     rootDocument: mainDoc.root,
     styles: styleIndex,
     suppressMissingEndnoteRefDiagnostic: reportedMissingEndnotePart,
@@ -3067,8 +3242,24 @@ const importBoundedDocx = <V extends Value>(
         limits,
         numbering: footnoteNumbering,
         part: parts.footnotesPart,
+        resolveListItem: numberingResolver.forProperties,
+        revisionBudget,
         styles: styleIndex,
       });
+
+      const noteLimitError = noteStory.diagnostics.find(
+        (diagnostic): diagnostic is DocxErrorDiagnostic =>
+          diagnostic.severity === 'error'
+      );
+
+      if (noteLimitError) {
+        return failed(
+          noteLimitError,
+          [...diagnostics, ...noteStory.diagnostics].filter(
+            (diagnostic) => diagnostic !== noteLimitError
+          )
+        );
+      }
 
       diagnostics.push(...noteStory.diagnostics);
       if (noteStory.revisions.length > 0) {
@@ -3339,10 +3530,23 @@ const importBoundedDocx = <V extends Value>(
         limits,
         numbering: commentNumbering,
         part: parts.commentsPart,
+        resolveListItem: numberingResolver.forProperties,
+        revisionBudget,
         styles: styleIndex,
       });
 
       diagnostics.push(...commentStory.diagnostics);
+      const commentLimitError = commentStory.diagnostics.find(
+        (diagnostic): diagnostic is DocxErrorDiagnostic =>
+          diagnostic.severity === 'error'
+      );
+
+      if (commentLimitError) {
+        return failed(
+          commentLimitError,
+          diagnostics.filter((diagnostic) => diagnostic !== commentLimitError)
+        );
+      }
       for (const [feature, count] of commentStory.droppedProperties) {
         const existing = droppedComments.get(feature);
 

@@ -172,7 +172,7 @@ imported.source?.dispose();
 
 Exact export admits a closed set of passive package content:
 
-- the main document at `word/document.xml`, styles, settings, numbering, fonts, and theme;
+- the OPC-resolved main document part, styles, settings, numbering, fonts, and theme;
 - headers, footers, footnotes, endnotes, and comments;
 - core, extended, and custom document properties and a thumbnail;
 - AVIF, BMP, GIF, JPEG, PNG, and WebP images reached through internal relationships;
@@ -318,7 +318,7 @@ const LockPlugin = definePlugin('lock', {
 - Mark plugins declare `{ encode }` returning `DocxRunMarks | null`, or `{ dropped }`.
 - Element-property plugins declare `{ encode, property? }` returning `DocxBlockProps | null`, or `{ dropped, property? }`. Pass `property` when a plugin owns multiple element properties without a primary key, or pass a non-empty tuple of mappings.
 - Duplicate DOCX declarations for the same element, mark, or `(plugin, property)` throw.
-- `exportDocx` emits one `property-dropped` warning per plugin for `{ dropped }` mappings, counting matches across the main body, emitted named roots, and anchored comment bodies.
+- `exportDocx` emits one `property-dropped` warning per dropped mapping, counting matches across the main body, emitted named roots, and anchored comment bodies.
 
 ### Content loss
 

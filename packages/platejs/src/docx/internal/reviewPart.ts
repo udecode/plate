@@ -1,6 +1,8 @@
 import type { EditorDocumentRecords, Value } from '../../core';
 import { readDocxNumbering } from './readDocxNumbering';
 import {
+  isMathNamespace,
+  isRelationshipNamespace,
   isWordElement,
   wordAttr,
   wordChild,
@@ -12,10 +14,6 @@ import {
   type XmlDocument,
   type XmlElement,
 } from './xmlTree';
-
-const MATH = 'http://schemas.openxmlformats.org/officeDocument/2006/math';
-const RELATIONSHIPS =
-  'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 
 /** Root namespace of the custom XML data item that holds the part. */
 export const REVIEW_PART_NAMESPACE = 'urn:platejs:docx:review:1';
@@ -250,7 +248,7 @@ type RelationshipKey = (id: string) => string;
 
 const relationshipIdsOf = (element: XmlElement) =>
   element.attributes.flatMap((attribute) =>
-    attribute.uri === RELATIONSHIPS ? [attribute.value] : []
+    isRelationshipNamespace(attribute.uri) ? [attribute.value] : []
   );
 
 const packagePathOf = (target: string) => {
@@ -404,7 +402,7 @@ const fingerprintOf = (
     for (const element of xmlElements(block)) {
       const inRun = element.parent ? isWord(element.parent, 'r') : false;
 
-      if (element.uri === MATH && element.local === 't') {
+      if (isMathNamespace(element.uri) && element.local === 't') {
         text(element, xmlTextContent(element));
       } else if (isWord(element, 't', 'delText')) {
         text(element, xmlTextContent(element));

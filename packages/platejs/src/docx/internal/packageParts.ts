@@ -107,7 +107,7 @@ export const readContentTypes = (source: Uint8Array): DocxContentTypeIndex => {
     } else if (element.local === 'Override') {
       const part = xmlGetAttribute(element, 'PartName')?.replace(/^\//, '');
 
-      if (part) overrides.set(part, contentType);
+      if (part) overrides.set(part.toLowerCase(), contentType);
     }
   }
 
@@ -115,7 +115,7 @@ export const readContentTypes = (source: Uint8Array): DocxContentTypeIndex => {
 };
 
 export const contentTypeFor = (index: DocxContentTypeIndex, part: string) => {
-  const override = index.overrides.get(part);
+  const override = index.overrides.get(part.toLowerCase());
 
   if (override) return override;
   const extension = part.includes('.') ? part.split('.').at(-1) : undefined;

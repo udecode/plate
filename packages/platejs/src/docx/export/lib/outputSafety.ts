@@ -28,7 +28,7 @@ const WORD_RASTER_EXTENSIONS: ReadonlyMap<string, string> = new Map([
 ]);
 
 // Written output is ours, so import limits do not bound it.
-const OUTPUT_LIMITS = resolveDocxImportLimits(
+export const OUTPUT_LIMITS = resolveDocxImportLimits(
   Object.fromEntries(
     Object.keys(DEFAULT_DOCX_IMPORT_LIMITS).map((limit) => [
       limit,

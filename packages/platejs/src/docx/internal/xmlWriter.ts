@@ -1,10 +1,11 @@
 export const XML_DECLARATION =
   '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
 
-// XML 1.0 forbids C0 control characters other than tab, LF, and CR, plus FFFE/FFFF.
+// XML 1.0 forbids C0 control characters other than tab, LF, and CR, FFFE/FFFF,
+// and unpaired UTF-16 surrogates.
 const ILLEGAL_XML_CHARS =
   // eslint-disable-next-line no-control-regex
-  /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g;
+  /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
 
 /** Strip characters that are illegal in XML 1.0 documents. */
 export const stripIllegalXmlChars = (value: string): string =>

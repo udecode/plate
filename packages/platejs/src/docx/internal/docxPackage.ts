@@ -12,7 +12,11 @@ import { SaxesParser } from 'saxes';
 
 import { resolvePositiveIntegerLimits } from '../../internal/plugin/conversionLaws';
 import { throwIfDocxAborted } from './abort';
-import { readRelationships } from './packageParts';
+import {
+  contentTypeFor,
+  readContentTypes,
+  readRelationships,
+} from './packageParts';
 import {
   createDocxMarkupInspector,
   type DocxSourceViolation,
@@ -384,6 +388,41 @@ const isXmlPart = (name: string) => {
     lower.endsWith('.xml') ||
     lower.endsWith('.rels')
   );
+};
+
+const isXmlContentType = (contentType: string | undefined): boolean => {
+  if (!contentType) return false;
+  const base = contentType.split(';', 1)[0].trim().toLowerCase();
+
+  return (
+    base === 'application/xml' || base === 'text/xml' || base.endsWith('+xml')
+  );
+};
+
+const XML_RELATIONSHIP_SUFFIXES = [
+  '/relationships/officedocument',
+  '/relationships/styles',
+  '/relationships/numbering',
+  '/relationships/comments',
+  '/relationships/commentsextended',
+  '/relationships/commentsids',
+  '/relationships/footnotes',
+  '/relationships/endnotes',
+  '/relationships/header',
+  '/relationships/footer',
+  '/relationships/customxml',
+  '/relationships/settings',
+  '/relationships/theme',
+  '/relationships/fonttable',
+  '/relationships/metadata/core-properties',
+  '/relationships/extended-properties',
+  '/relationships/custom-properties',
+];
+
+const isXmlRelationshipType = (type: string): boolean => {
+  const lower = type.toLowerCase();
+
+  return XML_RELATIONSHIP_SUFFIXES.some((suffix) => lower.endsWith(suffix));
 };
 
 type DocxXmlDisposition = Readonly<{
@@ -812,20 +851,88 @@ export const readBoundedDocxPackage = async (
       entries.set(entry.filename, value);
     }
 
-    const mainDocumentPart = resolveMainDocumentPart(entries);
+    const inspectedParts = new Set<string>();
+    const inspectPart = (
+      name: string,
+      value: Uint8Array,
+      mainPart: string
+    ): void => {
+      if (inspectedParts.has(name)) return;
+      inspectedParts.add(name);
+      inspectXml(
+        value,
+        name,
+        mainPart,
+        limits,
+        counters,
+        inventory,
+        roots,
+        vocabulary
+      );
+    };
+
+    // Inspect [Content_Types].xml and _rels/.rels before parsing them so
+    // malformed or over-deep bootstrap XML cannot bypass inspectXml limits.
+    let contentTypesEntry: Uint8Array | undefined;
 
     for (const [name, value] of entries) {
-      if (isXmlPart(name)) {
-        inspectXml(
-          value,
-          name,
-          mainDocumentPart,
-          limits,
-          counters,
-          inventory,
-          roots,
-          vocabulary
-        );
+      const lower = name.toLowerCase();
+
+      if (lower === '[content_types].xml') {
+        contentTypesEntry = value;
+        inspectPart(name, value, '');
+      } else if (lower === '_rels/.rels') {
+        inspectPart(name, value, '');
+      }
+    }
+
+    let contentTypes: ReturnType<typeof readContentTypes> | undefined;
+
+    if (contentTypesEntry) {
+      try {
+        contentTypes = readContentTypes(contentTypesEntry);
+      } catch {
+        // Malformed [Content_Types].xml is already caught by inspectXml above.
+      }
+    }
+
+    const mainDocumentPart = resolveMainDocumentPart(entries);
+    const opcXmlParts = new Set<string>([mainDocumentPart]);
+    const collectOpcXmlTargets = (owner: string) => {
+      try {
+        for (const rel of readRelationships(entries, owner)) {
+          if (
+            !rel.external &&
+            rel.targetPart &&
+            entries.has(rel.targetPart) &&
+            isXmlRelationshipType(rel.type)
+          ) {
+            opcXmlParts.add(rel.targetPart);
+          }
+        }
+      } catch {
+        // Malformed relationship XML is reported by inspectXml below.
+      }
+    };
+
+    collectOpcXmlTargets('');
+    const mainRelsPart = mainDocumentPart.includes('/')
+      ? `${mainDocumentPart.slice(0, mainDocumentPart.lastIndexOf('/'))}/_rels/${mainDocumentPart.slice(mainDocumentPart.lastIndexOf('/') + 1)}.rels`
+      : `_rels/${mainDocumentPart}.rels`;
+    const mainRelsEntry = entries.get(mainRelsPart);
+
+    if (mainRelsEntry) {
+      inspectPart(mainRelsPart, mainRelsEntry, mainDocumentPart);
+      collectOpcXmlTargets(mainDocumentPart);
+    }
+
+    for (const [name, value] of entries) {
+      if (
+        isXmlPart(name) ||
+        opcXmlParts.has(name) ||
+        (contentTypes && isXmlContentType(contentTypeFor(contentTypes, name)))
+      ) {
+        inspectPart(name, value, mainDocumentPart);
       }
     }
 

@@ -40,6 +40,7 @@ import {
   type XmlElement,
 } from '../../internal/xmlTree';
 import { FOOTER_FILE_NAME } from './ooxmlBuilder';
+import { OUTPUT_LIMITS } from './outputSafety';
 
 const PACKAGE_RELATIONSHIPS_NAMESPACE =
   'http://schemas.openxmlformats.org/package/2006/relationships';
@@ -95,14 +96,16 @@ const collectCandidate = (
 
     if (part === undefined) break;
 
-    if (parts.has(part) || copiedParts.has(part)) continue;
+    const partKey = part.toLowerCase();
+
+    if (parts.has(part) || copiedParts.has(partKey)) continue;
     if (!sourceEntries.has(part)) {
       return { ok: false, part, reason: 'unreachable' };
     }
     if (activePart(part)) {
       return { ok: false, part, reason: 'active-content' };
     }
-    if (generatedParts.has(part)) {
+    if (generatedParts.has(partKey)) {
       return { ok: false, part, reason: 'conflict' };
     }
     const sourceContentType = contentTypeFor(sourceContentTypes, part);
@@ -113,7 +116,7 @@ const collectCandidate = (
     if (activeClaim(sourceContentType)) {
       return { ok: false, part, reason: 'active-content' };
     }
-    const generatedContentType = generatedContentTypes.overrides.get(part);
+    const generatedContentType = generatedContentTypes.overrides.get(partKey);
 
     if (
       generatedContentType !== undefined &&
@@ -135,7 +138,7 @@ const collectCandidate = (
           reason: 'active-content',
         };
       }
-      if (generatedParts.has(relationshipsPart)) {
+      if (generatedParts.has(relationshipsPart.toLowerCase())) {
         return { ok: false, part: relationshipsPart, reason: 'conflict' };
       }
       parts.add(relationshipsPart);
@@ -514,7 +517,9 @@ export const preserveDocxSource = async (
   }
   const sourceContentTypes = readContentTypes(sourceContentTypesSource);
   const generatedContentTypes = readContentTypes(generatedContentTypesSource);
-  const generatedParts = new Set(generatedEntries.keys());
+  const generatedParts = new Set(
+    [...generatedEntries.keys()].map((part) => part.toLowerCase())
+  );
   const copiedParts = new Set<string>();
   const copiedContentTypes = new Map<string, string>();
   const replacements = new Map<string, Uint8Array>();
@@ -539,7 +544,7 @@ export const preserveDocxSource = async (
 
       if (!value) throw new Error(`Accepted DOCX part ${part} is missing.`);
       generatedEntries.set(part, value);
-      copiedParts.add(part);
+      copiedParts.add(part.toLowerCase());
     }
     for (const [part, contentType] of candidate.contentTypes) {
       copiedContentTypes.set(part, contentType);
@@ -728,7 +733,7 @@ export const preserveDocxSource = async (
       }
 
       for (const part of displacedParts) {
-        if (!copiedParts.has(part)) diagnose(part, 'conflict');
+        if (!copiedParts.has(part.toLowerCase())) diagnose(part, 'conflict');
       }
       for (const reference of acceptedReferences.reverse()) {
         xmlInsertBefore(
@@ -826,7 +831,7 @@ export const preserveDocxSource = async (
 
   for (const part of sourcePackage.entries.keys()) {
     if (
-      copiedParts.has(part) ||
+      copiedParts.has(part.toLowerCase()) ||
       regeneratedRootParts.has(part) ||
       regeneratedMainParts.has(part)
     ) {
@@ -847,7 +852,7 @@ export const preserveDocxSource = async (
   throwIfDocxAborted(signal);
 
   try {
-    await readBoundedDocxPackage(blob, source.limits, signal);
+    await readBoundedDocxPackage(blob, OUTPUT_LIMITS, signal);
     throwIfDocxAborted(signal);
   } catch (error) {
     if (signal?.aborted) throwIfDocxAborted(signal);

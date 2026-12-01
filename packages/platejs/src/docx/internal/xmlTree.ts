@@ -12,6 +12,10 @@ export const WORD_MATH_NAMESPACE =
   'http://schemas.openxmlformats.org/officeDocument/2006/math';
 export const STRICT_WORD_MATH_NAMESPACE =
   'http://purl.oclc.org/ooxml/officeDocument/math';
+export const RELATIONSHIPS_NAMESPACE =
+  'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+export const STRICT_RELATIONSHIPS_NAMESPACE =
+  'http://purl.oclc.org/ooxml/officeDocument/relationships';
 
 /** Whether `uri` is a Transitional or Strict WordprocessingML namespace. */
 export const isWordNamespace = (uri: string | null | undefined): boolean =>
@@ -20,6 +24,12 @@ export const isWordNamespace = (uri: string | null | undefined): boolean =>
 /** Whether `uri` is a Transitional or Strict Office Math namespace. */
 export const isMathNamespace = (uri: string | null | undefined): boolean =>
   uri === WORD_MATH_NAMESPACE || uri === STRICT_WORD_MATH_NAMESPACE;
+
+/** Whether `uri` is a Transitional or Strict OPC Relationships namespace. */
+export const isRelationshipNamespace = (
+  uri: string | null | undefined
+): boolean =>
+  uri === RELATIONSHIPS_NAMESPACE || uri === STRICT_RELATIONSHIPS_NAMESPACE;
 
 /** Whether `element` is in a WordprocessingML namespace (and optionally matches `local`). */
 export const isWordElement = (

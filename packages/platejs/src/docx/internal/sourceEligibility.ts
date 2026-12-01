@@ -675,10 +675,14 @@ export const findDocxSourceViolations = (
     } else if (markup) {
       violations.push(markup);
     } else if (
-      markup === undefined &&
-      !RASTER_SIGNATURES.has(contentType ?? '')
+      !RASTER_SIGNATURES.has(contentType ?? '') &&
+      (markup === undefined ||
+        !(
+          part.toLowerCase().endsWith('.xml') ||
+          part.toLowerCase().endsWith('.rels')
+        ))
     ) {
-      // An XML content type on a part the reader did not inspect as XML.
+      // An XML part must be both inspected and stored under an .xml or .rels name.
       violations.push(
         violation(part, { detail: contentType, feature: 'part' })
       );

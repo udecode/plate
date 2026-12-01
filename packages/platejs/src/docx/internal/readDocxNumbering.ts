@@ -250,12 +250,11 @@ const readNums = (
   return nums;
 };
 
-const readParagraphNumbering = (
-  paragraph: XmlElement,
+const readParagraphPropertiesNumbering = (
+  properties: XmlElement | undefined,
   nums: ReadonlyMap<string, WordNum>,
   styles: ReturnType<typeof readStyles>
 ): NumberedParagraph | undefined => {
-  const properties = xmlFindChild(paragraph, 'pPr');
   const numPr = xmlFindChild(properties, 'numPr');
   let numId = xmlGetAttribute(xmlFindChild(numPr, 'numId'), 'val');
   let level = integer(xmlGetAttribute(xmlFindChild(numPr, 'ilvl'), 'val'));
@@ -285,6 +284,79 @@ const readParagraphNumbering = (
 
   return { level: level ?? 0, num };
 };
+
+const toDocxListItem = (
+  numbered: NumberedParagraph,
+  seen?: Set<string>
+): DocxListItem => {
+  const { level, num } = numbered;
+  const rules = num.levels.get(level);
+  const bullet = rules?.format === 'bullet';
+  const listStyle = bullet
+    ? STYLE_BY_BULLET[rules?.label ?? '']
+    : STYLE_BY_FORMAT[rules?.format ?? 'decimal'];
+  const checked = bullet
+    ? CHECKED_BY_BULLET.get(rules?.label ?? '')
+    : undefined;
+  const listLevels = toListLevels(num.levels);
+  // Word counts every instance of a definition in one sequence per level,
+  // and an instance's start override resets it at the instance's first
+  // paragraph there (MS-DOC 2.4.6.4), which a restart on that item counts.
+  const key = `${num.id}:${level}`;
+  const restart = seen
+    ? seen.has(key)
+      ? undefined
+      : num.startOverrides.get(level)
+    : undefined;
+
+  seen?.add(key);
+
+  return {
+    ...(checked === undefined ? {} : { checked }),
+    indent: level + 1,
+    listId: `abstract:${num.abstractId}`,
+    listType:
+      checked === undefined ? (bullet ? 'bulleted' : 'numbered') : 'task',
+    ...(listLevels ? { listLevels } : {}),
+    ...(listStyle === undefined || listStyle === 'disc' ? {} : { listStyle }),
+    ...(restart === undefined || bullet ? {} : { listRestart: restart }),
+  };
+};
+
+export const createDocxNumberingResolver = (
+  parts: Readonly<{ numbering?: XmlDocument; styles?: XmlDocument }>
+): Readonly<{
+  forProperties: (
+    properties: XmlElement | undefined
+  ) => DocxListItem | undefined;
+}> => {
+  const styles = readStyles(parts.styles);
+  const nums = readNums(parts.numbering, styles);
+
+  return {
+    forProperties: (properties) => {
+      if (nums.size === 0 || !properties) return undefined;
+      const numbered = readParagraphPropertiesNumbering(
+        properties,
+        nums,
+        styles
+      );
+
+      return numbered ? toDocxListItem(numbered) : undefined;
+    },
+  };
+};
+
+const readParagraphNumbering = (
+  paragraph: XmlElement,
+  nums: ReadonlyMap<string, WordNum>,
+  styles: ReturnType<typeof readStyles>
+): NumberedParagraph | undefined =>
+  readParagraphPropertiesNumbering(
+    xmlFindChild(paragraph, 'pPr'),
+    nums,
+    styles
+  );
 
 const toListLevels = (levels: ReadonlyMap<number, WordLevel>) => {
   const result: Record<string, DocxListLevel> = {};
@@ -325,33 +397,7 @@ export const readDocxNumbering = (
 
     if (!numbered) continue;
 
-    const { level, num } = numbered;
-    const rules = num.levels.get(level);
-    const bullet = rules?.format === 'bullet';
-    const listStyle = bullet
-      ? STYLE_BY_BULLET[rules?.label ?? '']
-      : STYLE_BY_FORMAT[rules?.format ?? 'decimal'];
-    const checked = bullet
-      ? CHECKED_BY_BULLET.get(rules?.label ?? '')
-      : undefined;
-    const listLevels = toListLevels(num.levels);
-    // Word counts every instance of a definition in one sequence per level,
-    // and an instance's start override resets it at the instance's first
-    // paragraph there (MS-DOC 2.4.6.4), which a restart on that item counts.
-    const key = `${num.id}:${level}`;
-    const restart = seen.has(key) ? undefined : num.startOverrides.get(level);
-
-    seen.add(key);
-    items.set(paragraph, {
-      ...(checked === undefined ? {} : { checked }),
-      indent: level + 1,
-      listId: `abstract:${num.abstractId}`,
-      listType:
-        checked === undefined ? (bullet ? 'bulleted' : 'numbered') : 'task',
-      ...(listLevels ? { listLevels } : {}),
-      ...(listStyle === undefined || listStyle === 'disc' ? {} : { listStyle }),
-      ...(restart === undefined || bullet ? {} : { listRestart: restart }),
-    });
+    items.set(paragraph, toDocxListItem(numbered, seen));
   }
 
   return items;

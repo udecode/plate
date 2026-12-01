@@ -134,6 +134,10 @@ export const toDocxComments = (
     const parentId = rootMessage
       ? (rootOriginal?.id ?? `${thread.id}:${rootMessage.id}`)
       : null;
+    const rootRangeUnchanged = Boolean(
+      rootOriginal?.target?.range &&
+      RangeApi.equals(rootOriginal.target.range, targetRange)
+    );
 
     thread.messages.forEach((message, index) => {
       const key = `${thread.id}:${message.id}`;
@@ -164,7 +168,10 @@ export const toDocxComments = (
         id: original?.id ?? key,
         parentId: index === 0 ? null : parentId,
         resolved,
-        target: Object.freeze({ range: targetRange }),
+        target:
+          index > 0 && original && rootRangeUnchanged
+            ? original.target
+            : Object.freeze({ range: targetRange }),
       });
 
       emitted.push({

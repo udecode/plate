@@ -73,6 +73,7 @@ import {
 import { BaseIndentPlugin } from '../src/features/indent';
 import { BaseLinkPlugin } from '../src/features/link';
 import { BaseListPlugin } from '../src/features/list';
+import { BaseLockPlugin } from '../src/features/lock';
 import { BaseImagePlugin } from '../src/features/media';
 import { BaseTablePlugin } from '../src/features/table';
 import { BaseTocPlugin } from '../src/features/toc';
@@ -2677,7 +2678,150 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     );
   }
 
-  return cases.length + 18;
+  // 17. Authored format time-bomb (locked: true on accepted) rejected, while real locked reviewed blocks round-trip under reject.
+  const lockPlugins = [...REVIEW_PLUGINS, BaseLockPlugin];
+  const timeBombBlob = await craftSmuggledReviewDocx(
+    [{ children: [{ text: 'Plain line' }], type: 'paragraph' }],
+    [
+      {
+        authored: [
+          {
+            at: 1,
+            author: 'eve',
+            before: true,
+            change: 'bomb-1',
+            id: 'bomb-tag',
+            key: 'locked',
+            kind: 'format',
+            write: { kind: 'remove' },
+          },
+        ],
+        children: [{ text: 'Plain line' }],
+        type: 'paragraph',
+      },
+    ]
+  );
+  const timeBombImport = await importDocx(timeBombBlob, {
+    lossPolicy: 'allow',
+    plugins: [...lockPlugins],
+  });
+
+  if (
+    !timeBombImport.ok ||
+    !timeBombImport.diagnostics.some((d) => d.feature === 'authored-review') ||
+    JSON.stringify(timeBombImport.document.children).includes('"locked"')
+  ) {
+    throw new Error(
+      'Expected authored format time-bomb carrying dropped property locked to be rejected.'
+    );
+  }
+  const lockedReviewEditor = createEditor({
+    initialValue: {
+      children: [{ children: [{ text: 'Editable' }], type: 'paragraph' }],
+    },
+    plugins: [...lockPlugins],
+    userId: 'alice',
+  });
+
+  createEditorView(lockedReviewEditor, {
+    authored: { intent: 'propose' },
+  }).update.text.insert(' ok', {
+    at: { offset: 8, path: [0, 0] },
+  });
+  lockedReviewEditor.update.nodes.set({ locked: true }, { at: [0] });
+  const lockedExport = await exportDocx(lockedReviewEditor, {
+    projection: 'review',
+  });
+
+  if (!lockedExport.ok) {
+    throw new Error(
+      `Locked review export failed: ${JSON.stringify(lockedExport.diagnostics)}`
+    );
+  }
+  const lockedReimport = await importDocx(lockedExport.blob, {
+    lossPolicy: 'reject',
+    plugins: [...lockPlugins],
+  });
+
+  if (!lockedReimport.ok) {
+    throw new Error(
+      `Expected locked reviewed block export to pass strict re-import, got: ${JSON.stringify(lockedReimport.diagnostics)}`
+    );
+  }
+
+  // 18. Grown edited document keeps preserved source header past source.limits, and unpaired surrogates export safely.
+  const headerSourceBlob = await writeDocxPackage(
+    new Map<string, string | Uint8Array>([
+      [
+        '[Content_Types].xml',
+        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/header1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/></Types>',
+      ],
+      ['_rels/.rels', baseRels],
+      [
+        'word/_rels/document.xml.rels',
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdHdr" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header1.xml"/></Relationships>',
+      ],
+      [
+        'word/header1.xml',
+        '<w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:p><w:r><w:t>Keep Header</w:t></w:r></w:p></w:hdr>',
+      ],
+      [
+        'word/document.xml',
+        '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:body><w:p><w:r><w:t>Tiny</w:t></w:r></w:p><w:sectPr><w:headerReference w:type="default" r:id="rIdHdr"/></w:sectPr></w:body></w:document>',
+      ],
+    ])
+  );
+  const tightSourceImport = await importDocx(headerSourceBlob, {
+    limits: { maxEntryBytes: 2048 },
+    lossPolicy: 'allow',
+    plugins: [...FULL_PLUGINS],
+    retainSource: true,
+  });
+
+  if (!tightSourceImport.ok || !tightSourceImport.source) {
+    throw new Error(
+      `Tight-limit source import failed: ${JSON.stringify(tightSourceImport)}`
+    );
+  }
+  const grownText = `${'Growing content '.repeat(220)}\uD800safe`;
+  const grownExport = await exportDocx(
+    {
+      children: [{ children: [{ text: grownText }], type: 'paragraph' }],
+    },
+    {
+      plugins: [...FULL_PLUGINS],
+      projection: 'proposed',
+      source: tightSourceImport.source,
+    }
+  );
+
+  tightSourceImport.source.dispose();
+  if (!grownExport.ok) {
+    throw new Error(
+      `Grown source-preserved export failed: ${JSON.stringify(grownExport.diagnostics)}`
+    );
+  }
+  const grownPkg = await readBoundedDocxPackage(
+    grownExport.blob,
+    DEFAULT_DOCX_IMPORT_LIMITS
+  );
+
+  if (!grownPkg.entries.has('word/header1.xml')) {
+    throw new Error(
+      'Expected preserved word/header1.xml to survive when edited document grows past source.limits.maxEntryBytes.'
+    );
+  }
+  const grownDocXml = new TextDecoder().decode(
+    grownPkg.entries.get('word/document.xml')
+  );
+
+  if (grownDocXml.includes('\uD800') || !grownDocXml.includes('safe')) {
+    throw new Error(
+      'Expected unpaired UTF-16 surrogate to be stripped cleanly during XML export.'
+    );
+  }
+
+  return cases.length + 20;
 };
 
 const main = async () => {

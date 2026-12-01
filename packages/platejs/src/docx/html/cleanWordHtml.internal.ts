@@ -133,46 +133,46 @@ const getRtfImagesByType = (
   }, []);
 };
 
-const getRtfImagesMap = (rtf: string): Record<string, RtfImage> => {
-  const images: Record<string, RtfImage> = {};
+const getRtfImagesMap = (rtf: string): Map<string, RtfImage> => {
+  const images = new Map<string, RtfImage>();
 
   for (const image of getRtfImagesByType(rtf, 'i', String.raw`\shppict`)) {
-    images[image.spid] = image;
+    images.set(image.spid, image);
   }
   for (const image of getRtfImagesByType(rtf, 's', String.raw`\shp`)) {
-    images[image.spid] = image;
+    images.set(image.spid, image);
   }
 
   return images;
 };
 
-const getVShapes = (document: Document): Record<string, string> =>
-  getHtmlComments(document).reduce<Record<string, string>>(
-    (shapes, comment) => {
-      for (const shapeTag of comment.match(V_SHAPE_OPEN_TAG) ?? []) {
-        const id = V_SHAPE_ID.exec(shapeTag)?.[1];
-        const spid = V_SHAPE_SPID.exec(shapeTag)?.[1];
+const getVShapes = (document: Document): Map<string, string> => {
+  const shapes = new Map<string, string>();
 
-        if (id && spid) shapes[id] = spid;
-      }
+  for (const comment of getHtmlComments(document)) {
+    for (const shapeTag of comment.match(V_SHAPE_OPEN_TAG) ?? []) {
+      const id = V_SHAPE_ID.exec(shapeTag)?.[1];
+      const spid = V_SHAPE_SPID.exec(shapeTag)?.[1];
 
-      return shapes;
-    },
-    {}
-  );
+      if (id && spid) shapes.set(id, spid);
+    }
+  }
+
+  return shapes;
+};
 
 const getVShapeSpid = (
-  getCachedVShapes: () => Record<string, string>,
+  getCachedVShapes: () => Map<string, string>,
   element: Element
 ): string | null => {
-  const normalize = (spid: string) => spid.split('_')[2];
+  const normalize = (spid: string) => spid.split('_')[2] ?? null;
 
   if (element.tagName === 'IMG') {
     const vShapeId = element.getAttribute('v:shapes');
 
     if (!vShapeId) return null;
 
-    const vShapeSpid = getCachedVShapes()[vShapeId];
+    const vShapeSpid = getCachedVShapes().get(vShapeId);
 
     if (vShapeSpid) return normalize(vShapeSpid);
     if (
@@ -190,6 +190,52 @@ const getVShapeSpid = (
   return spid ? normalize(spid) : null;
 };
 
+const hexNibble = (code: number): number => {
+  if (code >= 48 && code <= 57) return code - 48;
+  if (code >= 65 && code <= 70) return code - 55;
+  if (code >= 97 && code <= 102) return code - 87;
+
+  return -1;
+};
+
+const decodeHexPairsToBytes = (compactHex: string): Uint8Array => {
+  const bytes = new Uint8Array(Math.floor(compactHex.length / 2));
+  let out = 0;
+
+  for (let i = 0; i + 1 < compactHex.length;) {
+    const hi = hexNibble(compactHex.charCodeAt(i));
+
+    if (hi === -1) {
+      i += 1;
+      continue;
+    }
+    const lo = hexNibble(compactHex.charCodeAt(i + 1));
+
+    if (lo === -1) {
+      i += 2;
+      continue;
+    }
+    bytes[out] = (hi << 4) | lo;
+    out += 1;
+    i += 2;
+  }
+
+  return out === bytes.length ? bytes : bytes.subarray(0, out);
+};
+
+const bytesToBase64 = (bytes: Uint8Array): string => {
+  const chunkSize = 0x80_00;
+  let binary = '';
+
+  for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+    const chunk = bytes.subarray(offset, offset + chunkSize);
+
+    binary += String.fromCharCode(...chunk);
+  }
+
+  return btoa(binary);
+};
+
 const MAX_RTF_IMAGE_BYTES = 5 * 1024 * 1024;
 const MAX_TOTAL_RTF_IMAGE_BYTES = 20 * 1024 * 1024;
 
@@ -199,8 +245,8 @@ const cleanWordHtmlImageElements = (
   rootNode: Node,
   onOversizedImage?: () => void
 ): void => {
-  const rtfImagesMap = rtf ? getRtfImagesMap(rtf) : {};
-  let cachedVShapes: Record<string, string> | undefined;
+  const rtfImagesMap = rtf ? getRtfImagesMap(rtf) : new Map<string, RtfImage>();
+  let cachedVShapes: Map<string, string> | undefined;
   const getCachedVShapes = () => {
     cachedVShapes ??= getVShapes(document);
 
@@ -248,7 +294,7 @@ const cleanWordHtmlImageElements = (
     }
 
     const vShapeSpid = getVShapeSpid(getCachedVShapes, element);
-    const rtfImage = vShapeSpid ? rtfImagesMap[vShapeSpid] : undefined;
+    const rtfImage = vShapeSpid ? rtfImagesMap.get(vShapeSpid) : undefined;
 
     if (!rtfImage) {
       const alt = element.getAttribute('alt');
@@ -266,7 +312,7 @@ const cleanWordHtmlImageElements = (
       return true;
     }
 
-    // Check decoded byte size from raw hex length before allocating regex arrays.
+    // Check decoded byte size from raw hex length before allocating byte buffers.
     const compactHex = rtfImage.hex.replaceAll(/\s+/g, '');
     const decodedBytes = Math.floor(compactHex.length / 2);
 
@@ -279,13 +325,12 @@ const cleanWordHtmlImageElements = (
 
       return true;
     }
-    totalRtfBytes += decodedBytes;
 
-    const pairs = compactHex.match(/[0-9a-f]{2}/gi) ?? [];
-    const binary = pairs.map((pair) =>
-      String.fromCodePoint(Number.parseInt(pair, 16))
-    );
-    const dataUri = `data:${rtfImage.mimeType};base64,${btoa(binary.join(''))}`;
+    const bytes = decodeHexPairsToBytes(compactHex);
+
+    totalRtfBytes += bytes.byteLength;
+
+    const dataUri = `data:${rtfImage.mimeType};base64,${bytesToBase64(bytes)}`;
 
     if (element.tagName === 'IMG') {
       element.setAttribute('src', dataUri);

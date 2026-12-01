@@ -298,6 +298,12 @@ export type ReadWordStoryOptions = Readonly<{
   preserveTableStyles?: boolean;
   /** Whether a TOC plugin will collapse recognized TOC blocks (suppresses cached-entry property-dropped warnings). */
   preserveToc?: boolean;
+  /** Resolve a paragraph's prior list membership from `w:pPrChange/w:pPr`. */
+  resolveListItem?: (
+    properties: XmlElement | undefined
+  ) => DocxListItem | undefined;
+  /** Shared package-wide revision counter enforcing `limits.maxRevisions` across stories. */
+  revisionBudget?: { count: number; limitHit: boolean };
   /** Whether to inspect `w:document/w:background` on this story's document root. */
   rootDocument?: XmlElement;
   styles: WordStyleIndex;
@@ -851,6 +857,8 @@ export const readWordStory = (
     part,
     preserveTableStyles = false,
     preserveToc = false,
+    resolveListItem,
+    revisionBudget: providedRevisionBudget,
     rootDocument,
     styles,
     suppressMissingEndnoteRefDiagnostic = false,
@@ -858,6 +866,10 @@ export const readWordStory = (
   } = options;
 
   const imageBudget = providedImageBudget ?? createDocxImportImageBudget();
+  const revisionBudget = providedRevisionBudget ?? {
+    count: 0,
+    limitHit: false,
+  };
   let currentCellBackgroundHex: string | undefined;
   let suppressTocCachedPropertyDrops = 0;
   let inFormatChangeDeletePass = 0;
@@ -879,7 +891,6 @@ export const readWordStory = (
   let sawNameValPrefix = false;
   let sawUnresolvedEndnote = false;
   let sawUnresolvedFootnote = false;
-  let revisionLimitHit = false;
 
   const pushHyperlinkInlines = (
     target: WordInlineNode[],
@@ -929,22 +940,27 @@ export const readWordStory = (
     inHyperlink: boolean
   ): Extract<WordInlineNode, { kind: 'inlineImageBlock' }> | null => {
     if (inFormatChangeDeletePass > 0) return null;
-    if (!allowImages || !images || !entries || !relId) {
+
+    const noteImageLoss = () => {
       sawImage = true;
+    };
+
+    if (!allowImages || !images || !entries || !relId) {
+      noteImageLoss();
 
       return null;
     }
     const rel = images.get(relId);
 
     if (!rel || rel.external || !rel.targetPart) {
-      sawImage = true;
+      noteImageLoss();
 
       return null;
     }
     const bytes = entries.get(rel.targetPart);
 
     if (!bytes || bytes.byteLength === 0) {
-      sawImage = true;
+      noteImageLoss();
 
       return null;
     }
@@ -959,12 +975,12 @@ export const readWordStory = (
         declaredMime !== detectedMime &&
         !(declaredMime === 'image/jpg' && detectedMime === 'image/jpeg'))
     ) {
-      sawImage = true;
+      noteImageLoss();
 
       return null;
     }
     if (bytes.byteLength > limits.maxImageBytes) {
-      sawImage = true;
+      noteImageLoss();
 
       return null;
     }
@@ -975,7 +991,7 @@ export const readWordStory = (
         !imageBudget.chargedParts.has(rel.targetPart) &&
         imageBudget.totalBytes + bytes.byteLength > limits.maxTotalImageBytes
       ) {
-        sawImage = true;
+        noteImageLoss();
 
         return null;
       }
@@ -986,7 +1002,7 @@ export const readWordStory = (
       dataUrl = `data:${detectedMime};base64,${bytesToBase64(bytes)}`;
       imageBudget.dataUrls.set(rel.targetPart, dataUrl);
     }
-    if (inHyperlink) {
+    if (inHyperlink && inFormatChangeDeletePass === 0) {
       sawLinkedImage = true;
     }
     const trimmedAlt = alt?.trim() || undefined;
@@ -1130,14 +1146,17 @@ export const readWordStory = (
       rawId && rawId.trim() ? rawId.trim() : `auto-${revisionsById.size + 1}`;
 
     if (revisionsById.has(id)) return id;
-    if (revisionsById.size >= limits.maxRevisions) {
-      if (!revisionLimitHit) {
-        revisionLimitHit = true;
-        diagnostics.push(REVISION_LIMIT_ERROR(limits, revisionsById.size + 1));
+    if (revisionBudget.count >= limits.maxRevisions) {
+      if (!revisionBudget.limitHit) {
+        revisionBudget.limitHit = true;
+        diagnostics.push(
+          REVISION_LIMIT_ERROR(limits, revisionBudget.count + 1)
+        );
       }
 
       return null;
     }
+    revisionBudget.count += 1;
 
     const rawAuthor = wordAttr(el, 'author')?.trim();
 
@@ -3153,10 +3172,13 @@ export const readWordStory = (
 
           if (revId) {
             const oldPPr = wordChild(pPrChange, 'pPr');
+            const oldListItem = resolveListItem
+              ? resolveListItem(oldPPr)
+              : listItem;
 
             activeRevisions.push({ id: revId, mode: 'delete' });
             inFormatChangeDeletePass += 1;
-            rawBlocks.push(...readSingleParagraph(child, oldPPr, listItem));
+            rawBlocks.push(...readSingleParagraph(child, oldPPr, oldListItem));
             inFormatChangeDeletePass -= 1;
             activeRevisions.pop();
 

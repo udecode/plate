@@ -921,6 +921,7 @@ export async function exportDocx(
                 const storedSnapshot: EditorDocumentValue = Object.freeze({
                   children: source.children,
                   ...(source.meta ? { meta: source.meta } : {}),
+                  ...(source.records ? { records: source.records } : {}),
                   ...(source.roots
                     ? {
                         roots: Object.freeze({ ...source.roots }),

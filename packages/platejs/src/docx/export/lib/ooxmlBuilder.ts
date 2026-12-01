@@ -454,7 +454,7 @@ class DocxNumberingRegistry {
     for (const { marker, numberingId, plateList, type } of this.objects) {
       const levels: XmlRaw[] = [];
 
-      for (let level = 0; level < 8; level += 1) {
+      for (let level = 0; level < 9; level += 1) {
         const levelType = plateList?.firstKindByLevel.get(level) ?? type;
         const rules = plateList?.rules.get(level);
         const style = plateList?.styles.get(level);
@@ -2051,12 +2051,24 @@ export const buildOoxmlEntries = (
       }
     };
 
+    const firstNonEmptyRowIndex = table.rows.findIndex(
+      (r) => r.cells.length > 0
+    );
+    let lastNonEmptyRowIndex = -1;
+
+    for (let i = table.rows.length - 1; i >= 0; i -= 1) {
+      if (table.rows[i].cells.length > 0) {
+        lastNonEmptyRowIndex = i;
+        break;
+      }
+    }
+
     const rowXmls: XmlRaw[] = table.rows.map(
       (row: CompiledTableRow, rowIndex) => {
         const colIdx = { index: 0 };
         const cellXmls: XmlRaw[] = [];
-        const isFirstRow = rowIndex === 0;
-        const isLastRow = rowIndex === table.rows.length - 1;
+        const isFirstRow = rowIndex === firstNonEmptyRowIndex;
+        const isLastRow = rowIndex === lastNonEmptyRowIndex;
 
         row.cells.forEach((cell, cellIndex) => {
           drainRowSpans(colIdx, cellXmls);
@@ -2069,15 +2081,6 @@ export const buildOoxmlEntries = (
               colSpan: colSpan > 1 ? colSpan : 0,
               rowSpan: rowSpan - 1,
             });
-          } else {
-            const prev = rowSpanMap.get(startCol);
-
-            if (prev) {
-              rowSpanMap.set(startCol, {
-                colSpan: colSpan > 1 ? colSpan : prev.colSpan,
-                rowSpan: 0,
-              });
-            }
           }
 
           const spannedGridTwips = colWidthsTwips
