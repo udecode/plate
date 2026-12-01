@@ -103,6 +103,7 @@ const isDOMBeforeInputHandled = (
 
   if (shouldTreatEventAsHandled != null) {
     if (shouldTreatEventAsHandled) {
+      // native-override: app onDOMBeforeInput claimed the event, so cancel browser DOM mutation
       event.preventDefault();
     }
 
@@ -509,6 +510,7 @@ export const useRuntimeBeforeInputEvents = ({
             })
           )
         ) {
+          // native-override: model owns historyUndo and historyRedo beforeinput instead of browser undo stack
           event.preventDefault();
           event.stopImmediatePropagation();
           handledDOMBeforeInputRef.current = true;
@@ -525,6 +527,7 @@ export const useRuntimeBeforeInputEvents = ({
               )
           )
         ) {
+          // native-override: suppress duplicate beforeinput for a command already executed on keydown
           event.preventDefault();
           event.stopImmediatePropagation();
           handledDOMBeforeInputRef.current = true;
@@ -561,6 +564,7 @@ export const useRuntimeBeforeInputEvents = ({
           dropsNativeEdits(editor, readOnly) &&
           ReactEditor.hasEditableTarget(editor, event.target)
         ) {
+          // native-override: block native beforeinput DOM mutations on read-only or authored-preview views
           event.preventDefault();
           event.stopImmediatePropagation();
           handledDOMBeforeInputRef.current = true;
@@ -588,6 +592,7 @@ export const useRuntimeBeforeInputEvents = ({
               inputType: event.inputType,
             })
           ) {
+            // native-override: drop late final composition beforeinput already committed by compositionend fallback
             event.preventDefault();
             event.stopImmediatePropagation();
             handledDOMBeforeInputRef.current = true;
@@ -600,6 +605,7 @@ export const useRuntimeBeforeInputEvents = ({
             event.inputType.startsWith('insert') &&
             openInputTarget(editor) === 'sealed'
           ) {
+            // native-override: block browser insertion into a sealed NodeSelection target before resyncing selection
             event.preventDefault();
             event.stopImmediatePropagation();
             handledDOMBeforeInputRef.current = true;
@@ -615,6 +621,7 @@ export const useRuntimeBeforeInputEvents = ({
           }
 
           if (modelSelectionCommand?.kind === 'insert-text') {
+            // native-override: NodeSelection has no native DOM text range, so model owns insert-text replacement
             event.preventDefault();
             event.stopImmediatePropagation();
             handledDOMBeforeInputRef.current = true;
@@ -652,6 +659,7 @@ export const useRuntimeBeforeInputEvents = ({
           }
 
           if (event.inputType.startsWith('insert')) {
+            // native-override: block remaining raw browser insertions while NodeSelection owns non-text selection
             event.preventDefault();
             event.stopImmediatePropagation();
             handledDOMBeforeInputRef.current = true;
@@ -709,6 +717,7 @@ export const useRuntimeBeforeInputEvents = ({
           selection.settleHiddenEnd(el);
 
           if (textSealedElsewhere(editor)) {
+            // native-override: block native beforeinput when the target text belongs to a sealed region
             event.preventDefault();
             event.stopImmediatePropagation();
             return;
@@ -839,6 +848,7 @@ export const useRuntimeBeforeInputEvents = ({
               inputType: type,
             })
           ) {
+            // native-override: drop late final composition beforeinput already committed by compositionend fallback
             event.preventDefault();
             return;
           }
@@ -854,6 +864,7 @@ export const useRuntimeBeforeInputEvents = ({
 
             if (pendingCompositionInputOwnership === 'external') return;
 
+            // native-override: selection lives in another mounted content root, so redirect beforeinput there
             event.preventDefault();
             event.stopImmediatePropagation();
             handledDOMBeforeInputRef.current = true;
@@ -1169,6 +1180,7 @@ export const useRuntimeBeforeInputEvents = ({
             typeof data === 'string' &&
             isCompositionFinalInputType(type)
           ) {
+            // native-override: queue final composition input on the pending compositionend controller to commit once
             event.preventDefault();
 
             if (
@@ -1190,9 +1202,10 @@ export const useRuntimeBeforeInputEvents = ({
           }
 
           if (!native) {
-            profilePliteReactDuration('beforeinput-prevent-default', () =>
-              event.preventDefault()
-            );
+            profilePliteReactDuration('beforeinput-prevent-default', () => {
+              // native-override: model owns non-native beforeinput edits and blocks unmanaged browser DOM mutations
+              event.preventDefault();
+            });
           }
 
           const queuedPendingNativeTextRepair =

@@ -334,6 +334,7 @@ const preventNoneditableComposition = ({
   const runtimeMarks = captureEditableCompositionRuntimeMarks(editor);
 
   failures.attempt(() => {
+    // native-override: cancel native IME composition on read-only, preview, sealed, or non-writable targets
     event.preventDefault();
   });
   failures.attempt(() => {

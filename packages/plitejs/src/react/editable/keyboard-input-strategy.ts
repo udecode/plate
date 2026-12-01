@@ -30,6 +30,7 @@ import {
   closestShadowAware,
   containsShadowAware,
   FOREIGN_CONTENTEDITABLE_SELECTOR,
+  isDOMHTMLElement,
 } from '../../dom/utils/dom';
 import { runEditableKeyDownFallback } from '../../internal/editable-key-down-fallback';
 import type { EditableKeyDownHandler } from '../components/editable';
@@ -259,6 +260,29 @@ const getNestedEditableSelectionContext = (nested: NestedEditable) => {
   };
 };
 
+const isTargetDOMContentEditable = (target: EventTarget | null) => {
+  const element = isDOMElement(target)
+    ? target
+    : isDOMText(target)
+      ? target.parentElement
+      : null;
+
+  if (!element) return false;
+  if (
+    isDOMHTMLElement(element) &&
+    typeof element.isContentEditable === 'boolean'
+  ) {
+    return element.isContentEditable;
+  }
+
+  const host = closestShadowAware(element, '[contenteditable]');
+
+  return (
+    host !== null &&
+    host.getAttribute('contenteditable')?.toLowerCase() !== 'false'
+  );
+};
+
 const isReadOnlyNativeEditingKey = (nativeEvent: KeyboardEvent) => {
   if (Hotkeys.isUndo(nativeEvent) || Hotkeys.isRedo(nativeEvent)) {
     return true;
@@ -421,6 +445,7 @@ export const applyUserKeyDownHandler = ({
       return keyDownUnhandled();
     }
 
+    // native-override: app onKeyDown claimed the keydown, so suppress the browser default action
     event.preventDefault();
 
     return keyDownHandled(
@@ -575,6 +600,7 @@ export const applyEditableKeyDown = ({
       !nativeEvent.isComposing &&
       !ReactEditor.isComposing(editor)
     ) {
+      // native-override: model replaces an expanded projected cross-root selection instead of mutating one DOM root
       event.preventDefault();
       event.stopPropagation();
       const repair = applyModelOwnedTextInput({
@@ -599,6 +625,7 @@ export const applyEditableKeyDown = ({
       !nativeEvent.defaultPrevented &&
       isEditableEditingEpochCommand(projectedCommand)
     ) {
+      // native-override: model owns destructive and break commands on a projected cross-root selection
       event.preventDefault();
       event.stopPropagation();
       applyEditableCommand({ command: projectedCommand, editor });
@@ -618,16 +645,17 @@ export const applyEditableKeyDown = ({
       !event.isDefaultPrevented() &&
       !nativeEvent.defaultPrevented &&
       !isNativeTextControlTarget(event.target);
+    const historyDirection = ownsHistory
+      ? Hotkeys.isRedo(nativeEvent)
+        ? 'redo'
+        : Hotkeys.isUndo(nativeEvent)
+          ? 'undo'
+          : null
+      : null;
 
-    if (ownsHistory && Hotkeys.isRedo(nativeEvent)) {
-      if (!replay('redo')) return keyDownUnhandled();
-      event.preventDefault();
-      event.stopPropagation();
-      return keyDownHandled();
-    }
-
-    if (ownsHistory && Hotkeys.isUndo(nativeEvent)) {
-      if (!replay('undo')) return keyDownUnhandled();
+    if (historyDirection) {
+      if (!replay(historyDirection)) return keyDownUnhandled();
+      // native-override: model owns undo and redo history outside native text controls
       event.preventDefault();
       event.stopPropagation();
       return keyDownHandled();
@@ -665,7 +693,11 @@ export const applyEditableKeyDown = ({
   }
 
   if (readOnly && ReactEditor.hasEditableTarget(editor, event.target)) {
-    if (isReadOnlyNativeEditingKey(event.nativeEvent)) {
+    if (
+      isTargetDOMContentEditable(target) &&
+      isReadOnlyNativeEditingKey(event.nativeEvent)
+    ) {
+      // native-override: block native editing keys while a read-only target still has contentEditable DOM
       event.preventDefault();
       event.stopPropagation();
       return keyDownHandled({ forceRender: true, kind: 'force-render' });
@@ -739,6 +771,7 @@ export const applyEditableKeyDown = ({
         })
       )
     ) {
+      // native-override: authored preview keeps contentEditable for caret and history, so block editing keys
       event.preventDefault();
       event.stopPropagation();
       return keyDownHandled();
@@ -769,6 +802,7 @@ export const applyEditableKeyDown = ({
       hasExpandedProjectedSelection &&
       isPlainTextKeyboardInput(nativeEvent)
     ) {
+      // native-override: model replaces an expanded projected cross-root selection instead of mutating one DOM root
       event.preventDefault();
       const repair = applyModelOwnedTextInput({
         data: nativeEvent.key,
@@ -798,6 +832,7 @@ export const applyEditableKeyDown = ({
       SelectionApi.isNode(selection) &&
       isPlainTextKeyboardInput(nativeEvent)
     ) {
+      // native-override: NodeSelection has no native DOM text range, so model owns replacement text input
       event.preventDefault();
       const repair = applyModelOwnedTextInput({
         data: nativeEvent.key,
@@ -815,6 +850,7 @@ export const applyEditableKeyDown = ({
         Hotkeys.isSoftBreak(nativeEvent) ||
         Hotkeys.isSplitBlock(nativeEvent))
     ) {
+      // native-override: NodeSelection has no native DOM text range, so model owns break insertion
       event.preventDefault();
       applyEditableCommand({
         command: {
@@ -833,14 +869,12 @@ export const applyEditableKeyDown = ({
     if (
       selectionRoot &&
       selectionRoot !== viewRoot &&
-      nativeEvent.key.length === 1 &&
-      !nativeEvent.altKey &&
-      !nativeEvent.ctrlKey &&
-      !nativeEvent.metaKey
+      isPlainTextKeyboardInput(nativeEvent)
     ) {
       const targetEditor = getMountedViewEditor?.(selectionRoot);
 
       if (targetEditor) {
+        // native-override: selection lives in another mounted content root, so redirect text input there
         event.preventDefault();
         applyModelOwnedTextInput({
           data: nativeEvent.key,
@@ -874,6 +908,7 @@ export const applyEditableKeyDown = ({
     }
 
     if (isSelectAllHotkey(nativeEvent)) {
+      // native-override: model owns select-all across canonical document and virtualized viewport blocks
       event.preventDefault();
       setEditableModelSelectionPreference({
         inputController,
@@ -918,6 +953,7 @@ export const applyEditableKeyDown = ({
       }) &&
       isPlainTextKeyboardInput(nativeEvent)
     ) {
+      // native-override: model replaces selections spanning inline, void, or non-writable boundaries
       event.preventDefault();
       const repair = applyModelOwnedTextInput({
         data: nativeEvent.key,
@@ -939,18 +975,15 @@ export const applyEditableKeyDown = ({
       ? getTextDirection(NodeApi.string(element)) === 'rtl'
       : false;
 
-    // COMPAT: Since we prevent the default behavior on
-    // `beforeinput` events, the browser doesn't think there's ever
-    // any history stack to undo or redo, so we have to manage these
-    // hotkeys ourselves. (2019/11/06)
-    if (Hotkeys.isRedo(nativeEvent)) {
-      if (!replay('redo')) return keyDownUnhandled();
-      event.preventDefault();
-      return keyDownHandled();
-    }
+    const historyDirection = Hotkeys.isRedo(nativeEvent)
+      ? 'redo'
+      : Hotkeys.isUndo(nativeEvent)
+        ? 'undo'
+        : null;
 
-    if (Hotkeys.isUndo(nativeEvent)) {
-      if (!replay('undo')) return keyDownUnhandled();
+    if (historyDirection) {
+      if (!replay(historyDirection)) return keyDownUnhandled();
+      // native-override: model owns undo and redo because prevented beforeinput leaves browser history out of sync
       event.preventDefault();
       return keyDownHandled();
     }
@@ -964,11 +997,9 @@ export const applyEditableKeyDown = ({
         selection: selectionRange,
       }) &&
       selection &&
-      nativeEvent.key.length === 1 &&
-      !nativeEvent.altKey &&
-      !nativeEvent.ctrlKey &&
-      !nativeEvent.metaKey
+      isPlainTextKeyboardInput(nativeEvent)
     ) {
+      // native-override: virtualized viewport-backed selection lacks mounted DOM, so model applies text input
       event.preventDefault();
       const repair = applyModelOwnedTextInput({
         data: nativeEvent.key,
@@ -1028,6 +1059,7 @@ export const applyEditableKeyDown = ({
       SelectionApi.isNode(selection) &&
       collapseNodeSelectionOnEscape(editor, selection, event.currentTarget)
     ) {
+      // native-override: Escape collapsed NodeSelection back to a caret, so consume the key
       event.preventDefault();
       event.stopPropagation();
 
@@ -1179,6 +1211,7 @@ export const applyEditableKeyDown = ({
             : {}),
         });
 
+        // native-override: Chrome and Safari omit beforeinput when deleting a selected void, so model deletes it
         event.preventDefault();
         applyEditableCommand({
           command: {
@@ -1207,6 +1240,7 @@ export const applyEditableKeyDown = ({
     }
 
     if (isDestructiveEditableCommand(keyDownCommand)) {
+      // native-override: model owns non-deferred destructive delete keydowns to prevent raw DOM deletion
       event.preventDefault();
       applyEditableCommand({ command: keyDownCommand, editor });
       markEditableEditingEpochCommandHandled(editor, keyDownCommand);
@@ -1252,6 +1286,7 @@ export const applyEditableKeyDown = ({
         return keyDownUnhandled();
       }
 
+      // native-override: model owns non-deferred break keydowns to avoid browser DOM block splitting
       event.preventDefault();
       applyEditableCommand({ command: keyDownCommand, editor });
       markEditableEditingEpochCommandHandled(editor, keyDownCommand);
@@ -1274,21 +1309,17 @@ export const applyEditableKeyDown = ({
       );
     }
 
-    // COMPAT: Certain browsers don't support the `beforeinput` event, so we
-    // fall back to guessing at the input intention for hotkeys.
-    // COMPAT: In iOS, some of these hotkeys are handled in the
+    // COMPAT: Browsers without beforeinput still need keydown fallbacks for
+    // expanded-range typing and transpose-character (breaks and deletes are
+    // already handled above when supportsDOMBeforeInput is false).
     if (!supportsDOMBeforeInput(nativeEvent)) {
-      const fallbackCommand = getEditableCommandFromKeyDown({
-        event,
-        selection,
-      });
-
       if (
         selectionRange &&
         RangeApi.isExpanded(selectionRange) &&
         isPlainTextKeyboardInput(nativeEvent) &&
         !ReactEditor.isComposing(editor)
       ) {
+        // native-override: browsers without beforeinput require keydown model replacement for expanded ranges
         event.preventDefault();
         const repair = applyModelOwnedTextInput({
           data: nativeEvent.key,
@@ -1301,85 +1332,13 @@ export const applyEditableKeyDown = ({
       }
 
       if (Hotkeys.isTransposeCharacter(nativeEvent)) {
+        // native-override: browsers without beforeinput lack insertTranspose, so model transposes on keydown
         event.preventDefault();
         applyEditableCommand({
           command: { kind: 'transpose-character' },
           editor,
         });
         return keyDownHandled(DEFAULT_MODEL_COMMAND_REPAIR);
-      }
-
-      if (Hotkeys.isSoftBreak(nativeEvent)) {
-        event.preventDefault();
-        if (fallbackCommand) {
-          applyEditableCommand({ command: fallbackCommand, editor });
-        }
-        return keyDownHandled();
-      }
-
-      if (
-        Hotkeys.isSplitBlock(nativeEvent) ||
-        Hotkeys.isOpenLine(nativeEvent)
-      ) {
-        event.preventDefault();
-        if (fallbackCommand) {
-          applyEditableCommand({ command: fallbackCommand, editor });
-        }
-        return keyDownHandled();
-      }
-
-      if (Hotkeys.isDeleteBackward(nativeEvent)) {
-        event.preventDefault();
-        if (fallbackCommand) {
-          applyEditableCommand({ command: fallbackCommand, editor });
-        }
-
-        return keyDownHandled();
-      }
-
-      if (Hotkeys.isDeleteForward(nativeEvent)) {
-        event.preventDefault();
-        if (fallbackCommand) {
-          applyEditableCommand({ command: fallbackCommand, editor });
-        }
-
-        return keyDownHandled();
-      }
-
-      if (Hotkeys.isDeleteLineBackward(nativeEvent)) {
-        event.preventDefault();
-        if (fallbackCommand) {
-          applyEditableCommand({ command: fallbackCommand, editor });
-        }
-
-        return keyDownHandled();
-      }
-
-      if (Hotkeys.isDeleteLineForward(nativeEvent)) {
-        event.preventDefault();
-        if (fallbackCommand) {
-          applyEditableCommand({ command: fallbackCommand, editor });
-        }
-
-        return keyDownHandled();
-      }
-
-      if (Hotkeys.isDeleteWordBackward(nativeEvent)) {
-        event.preventDefault();
-        if (fallbackCommand) {
-          applyEditableCommand({ command: fallbackCommand, editor });
-        }
-
-        return keyDownHandled();
-      }
-
-      if (Hotkeys.isDeleteWordForward(nativeEvent)) {
-        event.preventDefault();
-        if (fallbackCommand) {
-          applyEditableCommand({ command: fallbackCommand, editor });
-        }
-
-        return keyDownHandled();
       }
     }
   } else if (

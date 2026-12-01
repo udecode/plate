@@ -356,46 +356,7 @@
       "event.preventDefault();",
       "event.preventDefault();"
     ],
-    "packages/plitejs/src/react/editable/composition-state.ts": [
-      "event.preventDefault();"
-    ],
     "packages/plitejs/src/react/editable/content-root-navigation.ts": [
-      "event.preventDefault();",
-      "event.preventDefault();"
-    ],
-    "packages/plitejs/src/react/editable/input-router.ts": [
-      "event.preventDefault();",
-      "event.preventDefault();"
-    ],
-    "packages/plitejs/src/react/editable/keyboard-input-strategy.ts": [
-      "event.preventDefault();",
-      "event.preventDefault();",
-      "event.preventDefault();",
-      "event.preventDefault();",
-      "event.preventDefault();",
-      "event.preventDefault();",
-      "event.preventDefault();",
-      "event.preventDefault();",
-      "event.preventDefault();",
-      "event.preventDefault();",
-      "event.preventDefault();",
-      "event.preventDefault();",
-      "event.preventDefault();",
-      "event.preventDefault();",
-      "event.preventDefault();",
-      "event.preventDefault();",
-      "event.preventDefault();",
-      "event.preventDefault();",
-      "event.preventDefault();",
-      "event.preventDefault();",
-      "event.preventDefault();",
-      "event.preventDefault();",
-      "event.preventDefault();",
-      "event.preventDefault();",
-      "event.preventDefault();",
-      "event.preventDefault();",
-      "event.preventDefault();",
-      "event.preventDefault();",
       "event.preventDefault();",
       "event.preventDefault();"
     ],
@@ -403,21 +364,6 @@
       "event.preventDefault();"
     ],
     "packages/plitejs/src/react/editable/root-interaction-controller.ts": [
-      "event.preventDefault();",
-      "event.preventDefault();",
-      "event.preventDefault();",
-      "event.preventDefault();",
-      "event.preventDefault();",
-      "event.preventDefault();",
-      "event.preventDefault();"
-    ],
-    "packages/plitejs/src/react/editable/runtime-before-input-events.ts": [
-      "event.preventDefault()",
-      "event.preventDefault();",
-      "event.preventDefault();",
-      "event.preventDefault();",
-      "event.preventDefault();",
-      "event.preventDefault();",
       "event.preventDefault();",
       "event.preventDefault();",
       "event.preventDefault();",

@@ -1354,7 +1354,6 @@ export const useEditableDOMInputHandler = ({
         }
 
         if (dropsNativeEdits(editor, readOnly)) {
-          event.preventDefault();
           event.stopImmediatePropagation();
           restoreOwnedDOMText(nativeInput, rootRef.current);
           onReadOnlyDOMInput?.();
@@ -1616,14 +1615,14 @@ export const useEditableReactBeforeInputHandler = ({
         !supportsDOMBeforeInput(event) &&
         !dropsNativeEdits(editor, readOnly) &&
         !(onBeforeInput?.(event) ?? event.defaultPrevented) &&
-        ReactEditor.hasSelectableTarget(editor, event.target)
+        ReactEditor.hasSelectableTarget(editor, event.target) &&
+        !ReactEditor.isComposing(editor)
       ) {
-        event.preventDefault();
-        if (!ReactEditor.isComposing(editor)) {
-          const text = event.nativeEvent.data;
-          if (text != null) {
-            handleFallbackInsertText(text);
-          }
+        const text = event.nativeEvent.data;
+        if (text != null) {
+          // native-override: model owns React beforeinput fallback text insertion when native beforeinput is absent
+          event.preventDefault();
+          handleFallbackInsertText(text);
         }
       }
     },
