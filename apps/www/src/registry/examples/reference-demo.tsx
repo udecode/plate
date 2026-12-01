@@ -170,23 +170,45 @@ const INITIAL_WORKSPACE_DOCS: readonly ReferenceWorkspaceDocument[] = [
   },
 ];
 
-const extractDemoBlocks = (document: EditorDocumentValue) =>
-  document.children
-    .filter((node) => 'id' in node && typeof node.id === 'string')
+const extractDemoBlocks = (
+  document: EditorDocumentValue,
+  existingBlocks?: ReferenceWorkspaceDocument['blocks']
+) => {
+  const existingLabelById = new Map(
+    (existingBlocks ?? []).map((block) => [block.id, block.label])
+  );
+  return document.children
+    .filter((node) => {
+      if (!('id' in node) || typeof node.id !== 'string') return false;
+      if (
+        'type' in node &&
+        node.type === 'heading' &&
+        'level' in node &&
+        node.level === 1
+      ) {
+        return false;
+      }
+      return true;
+    })
     .map((node) => {
+      const { id } = node as { id: string };
       const text = NodeApi.string(node).replace(/\s+/g, ' ').trim();
       return {
-        id: (node as { id: string }).id,
-        label: text.slice(0, 36) || (node as { id: string }).id,
+        id,
+        label: existingLabelById.get(id) ?? (text.slice(0, 48) || id),
         text,
       };
-    });
+    })
+    .filter((block) => block.text.length > 0 && !block.text.includes('[['));
+};
 
 function DocumentEditorPane({
   doc,
+  externalVersion,
   onChange,
 }: {
   doc: ReferenceWorkspaceDocument;
+  externalVersion: number;
   onChange: (value: EditorDocumentValue) => void;
 }) {
   const editor = useCreateEditor(
@@ -194,7 +216,7 @@ function DocumentEditorPane({
       initialValue: doc.document.children,
       plugins: [...BasicBlocksKit, ...BasicMarksKit, ...ReferenceKit],
     },
-    [doc.id]
+    [doc.id, externalVersion]
   );
 
   return (
@@ -223,6 +245,7 @@ export default function ReferenceDemo() {
     store.listDocuments
   );
   const [activeId, setActiveId] = React.useState('doc-arch-spec');
+  const [externalVersion, setExternalVersion] = React.useState(0);
 
   const activeDoc = docs.find((doc) => doc.id === activeId) ?? docs[0];
 
@@ -251,10 +274,13 @@ export default function ReferenceDemo() {
 
     store.setDocument({
       ...policy,
-      blocks: extractDemoBlocks(nextDocument),
+      blocks: extractDemoBlocks(nextDocument, policy.blocks),
       document: nextDocument,
       revision: nextRevision,
     });
+    if (activeId === 'doc-security-policy') {
+      setExternalVersion((v) => v + 1);
+    }
   };
 
   if (!activeDoc) return null;
@@ -321,9 +347,12 @@ export default function ReferenceDemo() {
     if (!replaced) return;
     store.setDocument({
       ...sourceDoc,
-      blocks: extractDemoBlocks(nextDocument),
+      blocks: extractDemoBlocks(nextDocument, sourceDoc.blocks),
       document: nextDocument,
     });
+    if (mention.sourceDocumentId === activeId) {
+      setExternalVersion((v) => v + 1);
+    }
   };
 
   return (
@@ -372,13 +401,14 @@ export default function ReferenceDemo() {
 
         <div className="grid gap-3 md:grid-cols-[1fr_280px]">
           <DocumentEditorPane
-            key={activeDoc.id}
+            key={`${activeDoc.id}:${externalVersion}`}
             doc={activeDoc}
+            externalVersion={externalVersion}
             onChange={(nextValue) => {
               const latest = store.getDocument(activeDoc.id) ?? activeDoc;
               store.setDocument({
                 ...latest,
-                blocks: extractDemoBlocks(nextValue),
+                blocks: extractDemoBlocks(nextValue, latest.blocks),
                 document: nextValue,
               });
             }}

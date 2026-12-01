@@ -617,15 +617,22 @@ export function ReferenceElement(
     [cancelPreview]
   );
 
+  const clearHoverTimer = () => {
+    if (hoverTimerRef.current) {
+      clearTimeout(hoverTimerRef.current);
+      hoverTimerRef.current = null;
+    }
+  };
+
   const scheduleOpen = () => {
-    if (hoverTimerRef.current) clearTimeout(hoverTimerRef.current);
+    clearHoverTimer();
     hoverTimerRef.current = setTimeout(() => {
       setOpenedBy((current) => current ?? 'hover');
     }, HOVER_OPEN_DELAY);
   };
 
   const scheduleClose = () => {
-    if (hoverTimerRef.current) clearTimeout(hoverTimerRef.current);
+    clearHoverTimer();
     hoverTimerRef.current = setTimeout(() => {
       setOpenedBy((current) => (current === 'hover' ? null : current));
     }, HOVER_CLOSE_DELAY);
@@ -738,6 +745,7 @@ export function ReferenceElement(
               type="button"
               onClick={(event) => {
                 event.preventDefault();
+                clearHoverTimer();
                 if (event.metaKey || event.ctrlKey) {
                   workspace?.onNavigate?.(element.ref, element.blockId);
                   return;
@@ -749,9 +757,11 @@ export function ReferenceElement(
               onKeyDown={(event) => {
                 if (event.key === 'Enter' || event.key === ' ') {
                   event.preventDefault();
+                  clearHoverTimer();
                   setOpenedBy('keyboard');
                 } else if (event.key === 'Escape' && open) {
                   event.preventDefault();
+                  clearHoverTimer();
                   setOpenedBy(null);
                 }
               }}
@@ -908,6 +918,7 @@ export function ReferenceCombobox({ editableRef }: EditableSiblingProps) {
 
 type ReferenceOption = Readonly<{
   blockId?: string;
+  blockLabel?: string;
   docTitle: string;
   key: string;
   label: string;
@@ -931,6 +942,7 @@ function ReferenceComboboxContent() {
     if (!workspace) return [];
     const items: ReferenceOption[] = [];
     for (const doc of workspaceDocs) {
+      const trimmedTitle = doc.title.trim();
       items.push({
         docTitle: doc.title,
         key: `doc:${doc.id}`,
@@ -940,12 +952,23 @@ function ReferenceComboboxContent() {
       });
       if (doc.blocks) {
         for (const block of doc.blocks) {
+          const trimmedText = block.text.trim();
+          const trimmedBlockLabel = block.label.trim();
+          if (
+            !trimmedBlockLabel ||
+            trimmedBlockLabel === trimmedTitle ||
+            trimmedText === trimmedTitle ||
+            trimmedText.includes('[[')
+          ) {
+            continue;
+          }
           items.push({
             blockId: block.id,
+            blockLabel: trimmedBlockLabel,
             docTitle: doc.title,
             key: `block:${doc.id}#${block.id}`,
-            label: `${doc.title} # ${block.label}`,
-            quote: block.text,
+            label: `${doc.title} # ${trimmedBlockLabel}`,
+            quote: trimmedText || undefined,
             ref: doc.id,
             revision: doc.revision,
           });
@@ -956,44 +979,72 @@ function ReferenceComboboxContent() {
   }, [workspace, workspaceDocs]);
 
   const ranked = rankOptions(options, searchQuery);
+  const docItems = ranked.filter((item) => !item.blockId);
+  const blockItems = ranked.filter((item) => Boolean(item.blockId));
+
+  const renderSelect =
+    (item: ReferenceOption) =>
+    (
+      tx: Parameters<
+        NonNullable<React.ComponentProps<typeof InlineComboboxItem>['onSelect']>
+      >[0]
+    ) => {
+      tx.plugin(ReferencePlugin).insert(
+        {
+          ...(explicitAlias ? { alias: explicitAlias } : {}),
+          ...(item.blockId ? { blockId: item.blockId } : {}),
+          label: item.blockId ? item.label : item.docTitle,
+          ...(item.quote ? { quote: item.quote } : {}),
+          ref: item.ref,
+          ...(item.revision ? { revision: item.revision } : {}),
+        },
+        { trailingSpace: true }
+      );
+    };
 
   return (
-    <InlineComboboxContent className="my-1.5">
+    <InlineComboboxContent className="my-1.5 w-[340px] max-w-[90vw]">
       <InlineComboboxEmpty>
         No matching documents or clauses
       </InlineComboboxEmpty>
-      <InlineComboboxGroup>
-        <InlineComboboxGroupLabel>
-          Link document or cite clause
-        </InlineComboboxGroupLabel>
-        {ranked.map((item) => (
-          <InlineComboboxItem
-            key={item.key}
-            onSelect={(tx) => {
-              tx.plugin(ReferencePlugin).insert(
-                {
-                  ...(explicitAlias ? { alias: explicitAlias } : {}),
-                  ...(item.blockId ? { blockId: item.blockId } : {}),
-                  label: item.blockId ? item.label : item.docTitle,
-                  ...(item.quote ? { quote: item.quote } : {}),
-                  ref: item.ref,
-                  ...(item.revision ? { revision: item.revision } : {}),
-                },
-                { trailingSpace: true }
-              );
-            }}
-          >
-            <div className="flex flex-col">
-              <span className="text-sm font-medium">{item.label}</span>
-              {item.quote && (
-                <span className="line-clamp-1 text-xs text-muted-foreground">
-                  Pin quote: {item.quote}
+      {docItems.length > 0 && (
+        <InlineComboboxGroup>
+          <InlineComboboxGroupLabel>Documents</InlineComboboxGroupLabel>
+          {docItems.map((item) => (
+            <InlineComboboxItem
+              key={item.key}
+              className="h-auto min-h-8 py-1.5"
+              onSelect={renderSelect(item)}
+            >
+              <span className="truncate text-sm font-medium">{item.label}</span>
+            </InlineComboboxItem>
+          ))}
+        </InlineComboboxGroup>
+      )}
+      {blockItems.length > 0 && (
+        <InlineComboboxGroup>
+          <InlineComboboxGroupLabel>
+            Clauses &amp; blocks
+          </InlineComboboxGroupLabel>
+          {blockItems.map((item) => (
+            <InlineComboboxItem
+              key={item.key}
+              className="h-auto min-h-8 items-start py-1.5"
+              onSelect={renderSelect(item)}
+            >
+              <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                <span className="truncate text-sm leading-snug font-medium">
+                  {item.blockLabel ?? item.label}
                 </span>
-              )}
-            </div>
-          </InlineComboboxItem>
-        ))}
-      </InlineComboboxGroup>
+                <span className="truncate text-xs leading-snug text-muted-foreground">
+                  {item.docTitle}
+                  {item.quote ? ` · ${item.quote}` : ''}
+                </span>
+              </div>
+            </InlineComboboxItem>
+          ))}
+        </InlineComboboxGroup>
+      )}
     </InlineComboboxContent>
   );
 }
@@ -1204,12 +1255,16 @@ export function BacklinksPanel({
                   {group.sourceTitle}
                 </button>
                 {group.occurrences.map((occ, idx) => (
-                  <p
+                  <button
                     key={`${group.sourceDocumentId}:${occ.sourceRoot}:${occ.sourceBlockId ?? ''}:${idx}`}
-                    className="line-clamp-2 text-xs text-muted-foreground"
+                    className="line-clamp-2 block w-full text-left text-xs text-muted-foreground hover:text-foreground"
+                    type="button"
+                    onClick={() =>
+                      navigate?.(group.sourceDocumentId, occ.sourceBlockId)
+                    }
                   >
                     {occ.snippet}
-                  </p>
+                  </button>
                 ))}
               </li>
             ))}
