@@ -30,8 +30,8 @@ npx shadcn@latest add @plate/editor-plugins-static
 
 ```tsx title="app/documents/page.tsx" showLineNumbers
 import { createEditor, type Value } from 'platejs';
-import { EditorStatic } from 'platejs/static';
 
+import { EditorStatic } from '@/components/editor/editor-static';
 import { BaseEditorKit } from '@/components/editor/plugins-static';
 
 const value: Value = [

@@ -485,16 +485,30 @@ function toEditorComponentTarget(filePath: string) {
 assert(itemsByName.has('plate-ui'), 'Expected plate-ui registry item');
 assert(itemsByName.has('editor-basic'), 'Expected editor-basic registry item');
 
+const editorItem = itemsByName.get('editor');
+assert(
+  editorItem?.registryDependencies?.includes('@plate/plate-ui'),
+  'Expected editor to depend on namespaced plate-ui registry item after normalization'
+);
+
 const editorBasic = itemsByName.get('editor-basic');
 assert(
-  editorBasic?.registryDependencies?.includes('@plate/plate-ui'),
-  'Expected editor-basic to depend on namespaced plate-ui registry item after normalization'
+  editorBasic?.registryDependencies?.includes('@plate/editor'),
+  'Expected editor-basic to depend on namespaced editor registry item after normalization'
+);
+
+const publicEditor = publicItemsByName.get('editor');
+assert(
+  publicEditor?.registryDependencies?.includes(
+    `${PLATE_PUBLIC_REGISTRY_BASE_URL}/plate-ui.json`
+  ),
+  'Expected public editor to keep direct URL installs on the same Plate registry base'
 );
 
 const publicEditorBasic = publicItemsByName.get('editor-basic');
 assert(
   publicEditorBasic?.registryDependencies?.includes(
-    `${PLATE_PUBLIC_REGISTRY_BASE_URL}/plate-ui.json`
+    `${PLATE_PUBLIC_REGISTRY_BASE_URL}/editor.json`
   ),
   'Expected public editor-basic to keep direct URL installs on the same Plate registry base'
 );
@@ -505,10 +519,16 @@ assert(
   'Expected public editor-basic to avoid @plate self-dependencies'
 );
 
+const runtimeEditor = runtimeItemsByName.get('editor');
+assert(
+  runtimeEditor?.registryDependencies?.includes('@plate/plate-ui'),
+  'Expected runtime editor to depend on namespaced plate-ui'
+);
+
 const runtimeEditorBasic = runtimeItemsByName.get('editor-basic');
 assert(
-  runtimeEditorBasic?.registryDependencies?.includes('@plate/plate-ui'),
-  'Expected runtime editor-basic to depend on namespaced plate-ui'
+  runtimeEditorBasic?.registryDependencies?.includes('@plate/editor'),
+  'Expected runtime editor-basic to depend on namespaced editor'
 );
 
 for (const item of normalizedRegistry.items) {

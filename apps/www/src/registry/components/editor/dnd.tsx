@@ -265,12 +265,15 @@ const queueGutterTop = (draggable: HTMLElement, read: () => number | null) => {
 // beforeinput once the editor holds focus.
 const typeSlash = (editor: Editor) => {
   const editorRoot = editor.api.dom.root();
-  const win = editor.api.dom.resolveWindow();
-  const active = win?.document.activeElement;
+  const win = editor.api.dom.resolveWindow() as
+    | (Window & typeof globalThis)
+    | null;
+  const active = win?.document.activeElement ?? null;
 
   if (
     !editorRoot ||
     !win ||
+    !active ||
     !(active instanceof win.HTMLElement) ||
     !active.isContentEditable ||
     active.closest('[data-editor-root]') !== editorRoot

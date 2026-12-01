@@ -299,7 +299,9 @@ function MountedFontColorToolbarButton({
       >
         <ColorPicker
           clearColor={() => {
-            if (!editor.read.selection()) return;
+            if (editor.read.view.isReadOnly() || !editor.read.selection()) {
+              return;
+            }
 
             clearColor(editor, plugin);
             setOpen(false);

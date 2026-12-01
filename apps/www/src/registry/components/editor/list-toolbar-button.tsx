@@ -235,6 +235,8 @@ export function NumberedListToolbarButton() {
             <DropdownMenuItem
               disabled={numberingDisabled}
               onSelect={() => {
+                if (editor.read.view.isReadOnly()) return;
+
                 editor.plugin(ListPlugin).update.restart();
               }}
             >
@@ -243,6 +245,8 @@ export function NumberedListToolbarButton() {
             <DropdownMenuItem
               disabled={numberingDisabled}
               onSelect={() => {
+                if (editor.read.view.isReadOnly()) return;
+
                 editor.plugin(ListPlugin).update.continue();
               }}
             >
@@ -258,6 +262,7 @@ export function NumberedListToolbarButton() {
               const value = Number(start);
 
               if (
+                editor.read.view.isReadOnly() ||
                 numberingDisabled ||
                 start.trim() === '' ||
                 !Number.isSafeInteger(value)
@@ -322,6 +327,8 @@ export function TodoListToolbarButton(
       disabled={props.disabled || readOnly}
       pressed={pressed}
       onClick={() => {
+        if (editor.read.view.isReadOnly()) return;
+
         editor.plugin(ListPlugin).update.toggle({ type: 'task' });
         editor.api.dom.focus();
       }}
