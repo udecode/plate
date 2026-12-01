@@ -1637,8 +1637,24 @@ export const buildOoxmlEntries = (
     }
 
     if (block.structureRevision) {
+      const prevListPlacement = block.previousListItem
+        ? numbering.allocate(block.previousListItem)
+        : undefined;
+
       pPrChildren.push(
-        el('w:pPrChange', revisionAttrs(block.structureRevision), [el('w:pPr')])
+        el('w:pPrChange', revisionAttrs(block.structureRevision), [
+          el('w:pPr', undefined, [
+            block.previousStyle && block.previousStyle !== 'Normal'
+              ? el('w:pStyle', { 'w:val': block.previousStyle })
+              : null,
+            prevListPlacement
+              ? el('w:numPr', undefined, [
+                  el('w:ilvl', { 'w:val': prevListPlacement.level }),
+                  el('w:numId', { 'w:val': prevListPlacement.numberingId }),
+                ])
+              : null,
+          ]),
+        ])
       );
     }
 
@@ -2362,6 +2378,15 @@ export const buildOoxmlEntries = (
         : undefined;
     const markers = buildBlockCommentMarkers(commentMarkers);
 
+    const hrBorder = el('w:pBdr', undefined, [
+      el('w:bottom', {
+        'w:color': hrColor,
+        'w:space': '1',
+        'w:sz': '6',
+        'w:val': 'single',
+      }),
+    ]);
+    const isDeletedHr = Boolean(reviewRun?.deletion);
     const hrRevision =
       reviewRun?.deletion ??
       reviewRun?.insertionsOuterFirst[0] ??
@@ -2375,14 +2400,7 @@ export const buildOoxmlEntries = (
               el('w:numId', { 'w:val': listPlacement.numberingId }),
             ])
           : null,
-        el('w:pBdr', undefined, [
-          el('w:bottom', {
-            'w:color': hrColor,
-            'w:space': '1',
-            'w:sz': '6',
-            'w:val': 'single',
-          }),
-        ]),
+        isDeletedHr ? null : hrBorder,
         hrBefore !== undefined || hrAfter !== undefined
           ? el('w:spacing', {
               ...(hrAfter !== undefined ? { 'w:after': hrAfter } : {}),
@@ -2390,7 +2408,9 @@ export const buildOoxmlEntries = (
             })
           : null,
         hrRevision
-          ? el('w:pPrChange', revisionAttrs(hrRevision), [el('w:pPr')])
+          ? el('w:pPrChange', revisionAttrs(hrRevision), [
+              el('w:pPr', undefined, isDeletedHr ? [hrBorder] : []),
+            ])
           : null,
       ]),
       ...(reviewBlockStart ?? []).map((name) =>

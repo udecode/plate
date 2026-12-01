@@ -55,6 +55,10 @@ export type ReviewProjection = Readonly<{
   runs: readonly ReviewRunEntry[];
   runsByTarget: ReadonlyMap<string, ReviewRun>;
   stored: EditorDocumentValue;
+  structurePreviousByTarget: ReadonlyMap<
+    string,
+    AuthoredDocumentReview['accepted']
+  >;
   structures: readonly ReviewStructureEntry[];
   structuresByTarget: ReadonlyMap<string, DocxRevision>;
 }>;
@@ -234,6 +238,10 @@ export const createReviewProjection = (
   const runsByTarget = new Map<string, ReviewRun>();
   const structures: ReviewStructureEntry[] = [];
   const structuresByTarget = new Map<string, DocxRevision>();
+  const structurePreviousByTarget = new Map<
+    string,
+    AuthoredDocumentReview['accepted']
+  >();
   const revisionOf = ({
     at,
     author,
@@ -262,9 +270,10 @@ export const createReviewProjection = (
       const marks = review?.marks ?? [];
       const isText = !ElementApi.isElement(node);
 
+      const insertions = marks.filter(({ kind }) => kind === 'insert');
+      const deletion = marks.find(({ kind }) => kind === 'delete');
+
       if (isText || isInlineVoid(node)) {
-        const insertions = marks.filter(({ kind }) => kind === 'insert');
-        const deletion = marks.find(({ kind }) => kind === 'delete');
         const format = isText
           ? marks.find(({ kind }) => kind === 'format')
           : undefined;
@@ -283,6 +292,14 @@ export const createReviewProjection = (
           runs.push({ node: nodeKind, path, root, run });
           runsByTarget.set(reviewTargetKey(root, nodeKind, path), run);
         }
+      } else if (insertions.length > 0 || deletion) {
+        const run: ReviewRun = {
+          deletion: deletion ? revisionOf(deletion) : null,
+          format: null,
+          insertionsOuterFirst: insertions.map(revisionOf),
+        };
+
+        runsByTarget.set(reviewTargetKey(root, 'element', path), run);
       }
       if (!ElementApi.isElement(node)) return plain;
       const gridDiagnostic = gridChecker.diagnosticForTable(node, path, root);
@@ -299,6 +316,7 @@ export const createReviewProjection = (
 
       if (structure) {
         const revision = revisionOf(structure);
+        const key = reviewTargetKey(root, 'element', path);
 
         structures.push({
           node: 'element',
@@ -306,10 +324,10 @@ export const createReviewProjection = (
           revision,
           root,
         });
-        structuresByTarget.set(
-          reviewTargetKey(root, 'element', path),
-          revision
-        );
+        structuresByTarget.set(key, revision);
+        if (review) {
+          structurePreviousByTarget.set(key, review.accepted);
+        }
       }
 
       // The projection drops the marks the table plugin reads, so a table whose
@@ -359,6 +377,7 @@ export const createReviewProjection = (
     runs,
     runsByTarget,
     stored,
+    structurePreviousByTarget,
     structures,
     structuresByTarget,
   });

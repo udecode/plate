@@ -194,6 +194,16 @@ export type CompiledParagraph = CompiledBlockCommon &
     kind: 'paragraph';
     lineHeight?: number;
     preserveWhitespace?: boolean;
+    previousListItem?: DocxListItem;
+    previousStyle?:
+      | 'Heading1'
+      | 'Heading2'
+      | 'Heading3'
+      | 'Heading4'
+      | 'Heading5'
+      | 'Heading6'
+      | 'Normal'
+      | 'Quote';
     structureRevision?: DocxRevision;
     style?:
       | 'Heading1'
@@ -426,6 +436,8 @@ type PendingBlock =
       kind: 'paragraph';
       lineHeight?: number;
       preserveWhitespace?: boolean;
+      previousListItem?: DocxListItem;
+      previousStyle?: CompiledParagraph['style'];
       structureRevision?: DocxRevision;
       style?: CompiledParagraph['style'];
     })
@@ -2006,7 +2018,9 @@ const compileStorySync = (
     blocks: PendingBlock[],
     props: DocxBlockProps,
     listItem: DocxListItem | undefined,
-    structureRevision: DocxRevision | undefined
+    structureRevision: DocxRevision | undefined,
+    previousListItem?: DocxListItem,
+    previousStyle?: CompiledParagraph['style']
   ) => {
     for (const block of blocks) {
       if (block.kind === 'paragraph') {
@@ -2021,13 +2035,17 @@ const compileStorySync = (
         }
         if (structureRevision && !block.structureRevision) {
           block.structureRevision = structureRevision;
+          if (previousListItem) block.previousListItem = previousListItem;
+          if (previousStyle) block.previousStyle = previousStyle;
         }
       } else if (block.kind === 'blockquote' || block.kind === 'toc') {
         applyElementBlockProps(
           block.children,
           props,
           undefined,
-          structureRevision
+          structureRevision,
+          undefined,
+          previousStyle
         );
       }
     }
@@ -2441,9 +2459,51 @@ const compileStorySync = (
         story: storyName,
       }
     );
-    const structureRevision = review?.structuresByTarget.get(
-      reviewTargetKey(root, 'element', path)
-    );
+    const elementTargetKey = reviewTargetKey(root, 'element', path);
+    const structureRevision = review?.structuresByTarget.get(elementTargetKey);
+    const structurePrevious =
+      structureRevision && review
+        ? review.structurePreviousByTarget.get(elementTargetKey)
+        : undefined;
+    let previousListItem: DocxListItem | undefined;
+    let previousStyle: CompiledParagraph['style'] | undefined;
+
+    if (structurePrevious) {
+      const prevRecord: Record<string, unknown> = { ...element };
+
+      for (const [key, value] of Object.entries(structurePrevious)) {
+        if (value === undefined) {
+          delete prevRecord[key];
+        } else {
+          prevRecord[key] = value;
+        }
+      }
+      const prevElement = prevRecord as Element;
+
+      previousListItem = listItemOf(
+        listInstalled,
+        () => storyRuntime.listOrdinal(root, element, path),
+        prevElement,
+        {
+          id: typeof prevElement.listId === 'string' ? prevElement.listId : '',
+          root,
+          story: storyName,
+        }
+      );
+      if (
+        prevElement.type === 'heading' &&
+        typeof prevElement.level === 'number' &&
+        prevElement.level >= 1 &&
+        prevElement.level <= 6
+      ) {
+        previousStyle =
+          `Heading${prevElement.level}` as CompiledParagraph['style'];
+      } else if (prevElement.type === 'blockquote') {
+        previousStyle = 'Quote';
+      } else {
+        previousStyle = 'Normal';
+      }
+    }
     const blockDecorations = readBlockDecorations(root, element, path);
 
     const textFormat = formats.elementTextFormats.get(element.type);
@@ -2510,18 +2570,25 @@ const compileStorySync = (
       if (
         blocks.length === 1 &&
         review &&
-        (isCaptionlessBlockImage ||
+        (firstBlock?.kind === 'blockImage' ||
           (isVoid &&
             (firstBlock?.kind === 'horizontalRule' ||
               firstBlock?.kind === 'blockEquation' ||
               firstBlock?.kind === 'pageBreak')))
       ) {
-        const voidRun = review.runsByTarget.get(
-          reviewTargetKey(root, 'text', [...path, 0])
-        );
+        const elementRun = review.runsByTarget.get(elementTargetKey);
+        const voidRun =
+          elementRun ??
+          (isCaptionlessBlockImage || isVoid
+            ? review.runsByTarget.get(
+                reviewTargetKey(root, 'text', [...path, 0])
+              )
+            : undefined);
 
         if (voidRun) {
-          coverVoidBlockReviewRuns(element, root, path);
+          if (isCaptionlessBlockImage || isVoid) {
+            coverVoidBlockReviewRuns(element, root, path);
+          }
           firstBlock.reviewRun = voidRun;
         }
       }
@@ -2546,7 +2613,14 @@ const compileStorySync = (
           }
         }
       }
-      applyElementBlockProps(blocks, blockProps, listItem, structureRevision);
+      applyElementBlockProps(
+        blocks,
+        blockProps,
+        listItem,
+        structureRevision,
+        previousListItem,
+        previousStyle
+      );
 
       return blocks;
     }
@@ -3751,6 +3825,12 @@ const resolveBlocksAsync = async (
             ? { lineHeight: block.lineHeight }
             : {}),
           ...(block.preserveWhitespace ? { preserveWhitespace: true } : {}),
+          ...(block.previousListItem
+            ? { previousListItem: block.previousListItem }
+            : {}),
+          ...(block.previousStyle
+            ? { previousStyle: block.previousStyle }
+            : {}),
           ...(block.structureRevision
             ? { structureRevision: block.structureRevision }
             : {}),

@@ -1909,16 +1909,43 @@ export const readWordStory = (
           !isWordElement(child, 'proofErr')
       );
 
+      let standaloneMathPara: XmlElement | undefined;
+      let mathWrapperRevisionEl: XmlElement | undefined;
+
+      if (directChildren.length === 1) {
+        const sole = directChildren[0];
+
+        if (isMathEl(sole, 'oMathPara')) {
+          standaloneMathPara = sole;
+        } else if (
+          isWordElement(sole, 'ins') ||
+          isWordElement(sole, 'del') ||
+          isWordElement(sole, 'moveTo') ||
+          isWordElement(sole, 'moveFrom')
+        ) {
+          const inner = xmlChildElements(sole).filter(
+            (child) =>
+              !isWordElement(child, 'bookmarkStart') &&
+              !isWordElement(child, 'bookmarkEnd') &&
+              !isWordElement(child, 'proofErr')
+          );
+
+          if (inner.length === 1 && isMathEl(inner[0], 'oMathPara')) {
+            standaloneMathPara = inner[0];
+            mathWrapperRevisionEl = sole;
+          }
+        }
+      }
+
       if (
-        directChildren.length === 1 &&
-        isMathEl(directChildren[0], 'oMathPara') &&
+        standaloneMathPara &&
         !listItem &&
         resolved.headingLevel === undefined &&
         !resolved.isBlockquote &&
         resolved.indentPx === undefined &&
         !resolved.dropped.includes('indent') &&
         revisions.length === 0 &&
-        !xmlElements(directChildren[0]).some(
+        !xmlElements(standaloneMathPara).some(
           (el) =>
             isWordElement(el, 'commentRangeStart') ||
             isWordElement(el, 'commentRangeEnd')
@@ -1932,8 +1959,27 @@ export const readWordStory = (
             handleBookmarkElement(child);
           }
         }
+        const eqRevisions: ActiveWordRevision[] = [...revisions];
+
+        if (mathWrapperRevisionEl) {
+          const kind =
+            mathWrapperRevisionEl.local === 'ins' ||
+            mathWrapperRevisionEl.local === 'moveTo' ||
+            mathWrapperRevisionEl.local === 'del' ||
+            mathWrapperRevisionEl.local === 'moveFrom'
+              ? mathWrapperRevisionEl.local
+              : 'ins';
+          const revId = registerRevision(mathWrapperRevisionEl, kind);
+
+          if (revId) {
+            eqRevisions.push({
+              id: revId,
+              mode: kind === 'ins' || kind === 'moveTo' ? 'insert' : 'delete',
+            });
+          }
+        }
         const { flattenedRevisions, tex } = ommlElementToTex(
-          directChildren[0],
+          standaloneMathPara,
           () => {
             sawEquationSimplified = true;
           }
@@ -1959,7 +2005,7 @@ export const readWordStory = (
               ...(bindings ? { bindingIds: bindings } : {}),
               kind: 'blockEquation',
               latex: tex,
-              revisions,
+              revisions: eqRevisions,
             },
           ];
         }

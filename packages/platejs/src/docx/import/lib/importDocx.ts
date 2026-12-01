@@ -54,6 +54,7 @@ import type {
 } from '../../../lib/plugin';
 import { coalesceAdjacentText } from '../../../lib/plugins/html/htmlWhitespace.internal';
 import { abortReason, throwIfDocxAborted } from '../../internal/abort';
+import { parseCssColorToHex } from '../../internal/colors';
 import {
   docxLossyContent,
   docxPropertyDropped,
@@ -241,7 +242,7 @@ type DocxImportTarget<V extends Value> = Readonly<{
     review: EditorDocumentValue,
     proposed: EditorDocumentValue,
     nativeReview: EditorDocumentValue,
-    hasWordRevisions: boolean
+    hasUnbackedPendingMarks: boolean
   ) => boolean;
   decodeStory: (
     blocks: readonly WordBlockNode[],
@@ -1845,8 +1846,9 @@ const compileDocxImportTarget = <V extends Value>(
             review,
             proposed,
             nativeReview,
-            hasWordRevisions
+            hasUnbackedPendingMarks
           ) => {
+            if (hasUnbackedPendingMarks) return false;
             const linkDecoder = elementDecoders.get('link');
             const imageDecoder = elementDecoders.get('blockImage');
             const urlProps = ['url', 'href', 'src'] as const;
@@ -2004,6 +2006,16 @@ const compileDocxImportTarget = <V extends Value>(
                 if (entry.kind === 'format' && typeof entry.key === 'string') {
                   if (droppedDocxPropertyKeys.has(entry.key)) return false;
                   if (
+                    entry.before === undefined &&
+                    entry.over === undefined &&
+                    entry.write &&
+                    typeof entry.write === 'object' &&
+                    !Array.isArray(entry.write) &&
+                    (entry.write as Record<string, unknown>).kind === 'remove'
+                  ) {
+                    return false;
+                  }
+                  if (
                     'before' in entry &&
                     entry.before !== undefined &&
                     !admitsPropertyValue(nodeType, entry.key, entry.before)
@@ -2156,11 +2168,15 @@ const compileDocxImportTarget = <V extends Value>(
               }
             }
 
+            const normalizeLatex = (value: string): string =>
+              value
+                .replaceAll(/\s+/g, '')
+                .replaceAll(/\{([A-Za-z0-9])\}/g, '$1');
             const voidDetailOf = (record: Record<string, unknown>): string =>
               typeof record.url === 'string'
                 ? record.url
                 : typeof record.latex === 'string'
-                  ? record.latex
+                  ? normalizeLatex(record.latex)
                   : typeof record.ref === 'string'
                     ? record.ref
                     : '';
@@ -2174,20 +2190,29 @@ const compileDocxImportTarget = <V extends Value>(
               'subscript',
               'superscript',
             ] as const;
+            const canonicalColor = (value: unknown): string => {
+              if (typeof value !== 'string') return '';
+              const trimmed = value.trim();
+
+              if (trimmed.length === 0) return '';
+
+              return parseCssColorToHex(trimmed) ?? trimmed.toLowerCase();
+            };
             const textMarksOf = (record: Record<string, unknown>): string => {
               let sig = markKeys.filter((k) => record[k] === true).join(';');
+              const colorHex = canonicalColor(record.color);
 
-              if (typeof record.color === 'string' && record.color.length > 0) {
-                sig += `;color=${record.color.trim().toLowerCase()}`;
+              if (colorHex) {
+                sig += `;color=${colorHex}`;
               }
-              if (
-                (typeof record.backgroundColor === 'string' &&
-                  record.backgroundColor.length > 0) ||
-                record.highlight === true ||
-                (typeof record.highlight === 'string' &&
-                  record.highlight.length > 0)
-              ) {
-                sig += ';fill';
+              const fillHex =
+                canonicalColor(record.backgroundColor) ||
+                (record.highlight === true
+                  ? 'FFFF00'
+                  : canonicalColor(record.highlight));
+
+              if (fillHex) {
+                sig += `;fill=${fillHex}`;
               }
 
               return sig;
@@ -2337,7 +2362,10 @@ const compileDocxImportTarget = <V extends Value>(
                     const value = record[key];
 
                     if (value !== undefined) {
-                      payload[key] = canonicalizeValue(value);
+                      payload[key] =
+                        key === 'latex' && typeof value === 'string'
+                          ? normalizeLatex(value)
+                          : canonicalizeValue(value);
                     }
                   }
                   const detail =
@@ -2375,7 +2403,10 @@ const compileDocxImportTarget = <V extends Value>(
                   (ElementApi.isElement(n) && hasPendingMarks(n.children))
               );
 
-            if (!hasWordRevisions && hasPendingMarks(review.children)) {
+            if (
+              !hasPendingMarks(nativeReview.children) &&
+              hasPendingMarks(review.children)
+            ) {
               return false;
             }
 
@@ -2395,25 +2426,38 @@ const compileDocxImportTarget = <V extends Value>(
 
               return out;
             };
+            const collectHeadingLevels = (
+              nodes: readonly Descendant[],
+              out: number[] = []
+            ): number[] => {
+              for (const node of nodes) {
+                if (!ElementApi.isElement(node)) continue;
+                const record = node as Record<string, unknown>;
+
+                if (
+                  node.type === 'heading' &&
+                  typeof record.level === 'number'
+                ) {
+                  out.push(record.level);
+                }
+                collectHeadingLevels(node.children, out);
+              }
+
+              return out;
+            };
 
             const acceptedVoids = collectVoids(fittedAcceptedDoc.children);
             const nativeVoids = collectVoids(fittedNativeAccepted);
-            let voidIdx = 0;
-
-            for (const item of nativeVoids) {
-              if (
-                voidIdx < acceptedVoids.length &&
-                acceptedVoids[voidIdx] === item
-              ) {
-                voidIdx += 1;
-              }
-            }
 
             return (
-              voidIdx === acceptedVoids.length &&
+              dequal(acceptedVoids, nativeVoids) &&
               dequal(
                 collectTaskChecked(fittedAcceptedDoc.children),
                 collectTaskChecked(fittedNativeAccepted)
+              ) &&
+              dequal(
+                collectHeadingLevels(fittedAcceptedDoc.children),
+                collectHeadingLevels(fittedNativeAccepted)
               ) &&
               dequal(
                 collectInlines(fittedAcceptedDoc.children, true),
@@ -2827,6 +2871,33 @@ const startsInSpan = (from: number, length: number, offset: number) =>
 const endsInSpan = (from: number, length: number, offset: number) =>
   length > 0 ? offset > from && offset <= from + length : offset === from;
 
+const nodesHoldPendingAuthoredMarks = (
+  nodes: readonly Descendant[],
+  ignoreJoinedOnly = false
+): boolean =>
+  nodes.some((node) => {
+    if ('authored' in node && node.authored !== undefined) {
+      if (!ignoreJoinedOnly) return true;
+      if (Array.isArray(node.authored)) {
+        const hasRealMark = node.authored.some((entry) => {
+          if (!entry || typeof entry !== 'object') return true;
+          const { kind } = entry as Record<string, unknown>;
+
+          return kind !== 'joined' && kind !== 'end';
+        });
+
+        if (hasRealMark) return true;
+      } else {
+        return true;
+      }
+    }
+
+    return (
+      ElementApi.isElement(node) &&
+      nodesHoldPendingAuthoredMarks(node.children, ignoreJoinedOnly)
+    );
+  });
+
 const substituteReviewBindings = (
   decoded: DecodedStoryResult,
   review: VerifiedReviewBindings,
@@ -2834,6 +2905,7 @@ const substituteReviewBindings = (
   diagnostics: DocxDiagnostic[]
 ): Readonly<{
   endpoints: ReadonlyMap<string, Readonly<{ end?: Point; start?: Point }>>;
+  hasUnbackedPendingMarks: boolean;
   nodes: readonly Descendant[];
 }> => {
   const starts = new Map<string, number>();
@@ -2892,6 +2964,7 @@ const substituteReviewBindings = (
     to: number;
   }> = [];
   let cursor = 0;
+  let hasUnbackedPendingMarks = false;
 
   for (const group of groups) {
     for (let i = cursor; i < group.from; i += 1) {
@@ -2899,12 +2972,20 @@ const substituteReviewBindings = (
       resultNodes.push(decoded.nodes[i]);
     }
     const resultStart = resultNodes.length;
-    const rawSourceLeaves = collectTextLeavesWithPaths(
-      decoded.nodes.slice(group.from, group.to + 1)
-    ).map((entry) => ({
-      ...entry,
-      path: [entry.path[0] + group.from, ...entry.path.slice(1)],
-    }));
+    const replacedNodes = decoded.nodes.slice(group.from, group.to + 1);
+
+    if (
+      nodesHoldPendingAuthoredMarks(group.nodes, true) &&
+      !nodesHoldPendingAuthoredMarks(replacedNodes)
+    ) {
+      hasUnbackedPendingMarks = true;
+    }
+    const rawSourceLeaves = collectTextLeavesWithPaths(replacedNodes).map(
+      (entry) => ({
+        ...entry,
+        path: [entry.path[0] + group.from, ...entry.path.slice(1)],
+      })
+    );
     let sourceOffset = 0;
     const sourceLeaves = rawSourceLeaves.map((entry) => {
       const start = sourceOffset;
@@ -3020,7 +3101,11 @@ const substituteReviewBindings = (
     });
   }
 
-  return { endpoints: remappedEndpoints, nodes: resultNodes };
+  return {
+    endpoints: remappedEndpoints,
+    hasUnbackedPendingMarks,
+    nodes: resultNodes,
+  };
 };
 
 const failed = (
@@ -3584,7 +3669,7 @@ const importBoundedDocx = <V extends Value>(
               restoredRepaired.document,
               proposed,
               nativeRepaired.document,
-              mainStory.revisions.length > 0
+              substituted.hasUnbackedPendingMarks
             )
           ) {
             diagnostics.push(

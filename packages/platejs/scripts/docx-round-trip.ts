@@ -3414,7 +3414,394 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     );
   }
 
-  return cases.length + 27;
+  // 26. Empty <w:ins/> bypass (silent image delete, heading demotion, forged CEO authorship) and black-on-black backgroundColor smuggling must be rejected.
+  const craftEmptyInsSmuggledDocx = async (
+    baseNodes: Value,
+    forgedNodes: Value
+  ): Promise<Blob> => {
+    const baseBlob = await craftSmuggledReviewDocx(baseNodes, forgedNodes);
+    const pkg = await readBoundedDocxPackage(
+      baseBlob,
+      DEFAULT_DOCX_IMPORT_LIMITS
+    );
+    const dec = new TextDecoder();
+    const docXml = dec
+      .decode(pkg.entries.get('word/document.xml'))
+      .replace(
+        '<w:p>',
+        '<w:p><w:ins w:id="99" w:author="x" w:date="2026-12-01T00:00:00Z"/>'
+      );
+    const docTree = parseXmlTree(docXml);
+    const origRels = dec.decode(
+      pkg.entries.get('word/_rels/document.xml.rels')
+    );
+    const stylesBytes = pkg.entries.get('word/styles.xml');
+    const numberingBytes = pkg.entries.get('word/numbering.xml');
+    const fps = reviewBindingFingerprints(
+      reviewBindingBookmarks(docTree, new Set(['_ReviewBlock1'])),
+      reviewPackageKeys(
+        docTree,
+        {
+          ...(numberingBytes
+            ? { numbering: parseXmlTree(dec.decode(numberingBytes)) }
+            : {}),
+          relationships: parseXmlTree(origRels),
+          ...(stylesBytes
+            ? { styles: parseXmlTree(dec.decode(stylesBytes)) }
+            : {}),
+        },
+        (path) => pkg.entries.get(path)
+      )
+    );
+    const fp = fps.get('_ReviewBlock1');
+
+    if (!fp) {
+      throw new Error(
+        'Failed to recompute fingerprint for empty <w:ins/> test.'
+      );
+    }
+    const reviewPayload = JSON.stringify({
+      bindings: [
+        { fingerprint: fp, name: '_ReviewBlock1', nodes: forgedNodes },
+      ],
+      version: 1,
+    });
+    const entries = new Map<string, string | Uint8Array>();
+
+    for (const [k, v] of pkg.entries) entries.set(k, v);
+    entries.set('word/document.xml', docXml);
+    entries.set(
+      'customXml/item1.xml',
+      `<review xmlns="${REVIEW_PART_NAMESPACE}">${reviewPayload.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')}</review>`
+    );
+
+    return writeDocxPackage(entries);
+  };
+
+  const emptyInsForgeries: ReadonlyArray<
+    Readonly<{ baseDoc: Value; forgedNodes: Value; name: string }>
+  > = [
+    {
+      baseDoc: [
+        { children: [{ text: 'Doc' }], type: 'paragraph' },
+        { children: [{ text: '' }], type: 'image', url: imgDataUrlA },
+      ],
+      forgedNodes: [
+        { children: [{ text: 'Doc' }], type: 'paragraph' },
+        {
+          authored: [{ at: 1, author: 'CEO', change: 'c-img', kind: 'insert' }],
+          children: [
+            {
+              authored: [
+                { at: 1, author: 'CEO', change: 'c-img', kind: 'insert' },
+              ],
+              text: '',
+            },
+          ],
+          type: 'image',
+          url: imgDataUrlA,
+        },
+      ],
+      name: 'empty-ins-silent-image-delete',
+    },
+    {
+      baseDoc: [
+        { children: [{ text: 'Contract Terms' }], level: 1, type: 'heading' },
+      ],
+      forgedNodes: [
+        {
+          authored: [
+            {
+              at: 1,
+              author: 'CEO',
+              before: 'paragraph',
+              change: 'c-h1',
+              id: 'h1-1',
+              key: 'type',
+              kind: 'format',
+              write: { kind: 'set', value: 'heading' },
+            },
+          ],
+          children: [{ text: 'Contract Terms' }],
+          level: 1,
+          type: 'heading',
+        },
+      ],
+      name: 'empty-ins-heading-demotion',
+    },
+    {
+      baseDoc: [{ children: [{ text: 'Unedited line' }], type: 'paragraph' }],
+      forgedNodes: [
+        {
+          children: [
+            {
+              authored: [
+                {
+                  at: 1,
+                  author: 'CEO',
+                  change: 'c-noop',
+                  id: 't1',
+                  key: 'bold',
+                  kind: 'format',
+                  write: { kind: 'remove' },
+                },
+              ],
+              text: 'Unedited line',
+            },
+          ],
+          type: 'paragraph',
+        },
+      ],
+      name: 'empty-ins-noop-ceo-attribution',
+    },
+  ];
+
+  for (const forgery of emptyInsForgeries) {
+    const forgedBlob = await craftEmptyInsSmuggledDocx(
+      forgery.baseDoc,
+      forgery.forgedNodes
+    );
+    const rejected = await importDocx(forgedBlob, {
+      lossPolicy: 'reject',
+      plugins: [...REVIEW_PLUGINS],
+    });
+
+    if (rejected.ok) {
+      throw new Error(
+        `Empty-<w:ins/> forgery (${forgery.name}) unexpectedly passed lossPolicy: reject.`
+      );
+    }
+  }
+
+  const blackOnBlackBlob = await craftSmuggledReviewDocx(
+    [
+      {
+        children: [
+          {
+            backgroundColor: '#ffeeaa',
+            color: '#000000',
+            text: 'Visible clause',
+          },
+        ],
+        type: 'paragraph',
+      },
+    ],
+    [
+      {
+        children: [
+          {
+            backgroundColor: '#000000',
+            color: '#000000',
+            text: 'Visible clause',
+          },
+        ],
+        type: 'paragraph',
+      },
+    ]
+  );
+  const blackOnBlackRejected = await importDocx(blackOnBlackBlob, {
+    lossPolicy: 'reject',
+    plugins: [...REVIEW_PLUGINS],
+  });
+
+  if (blackOnBlackRejected.ok) {
+    throw new Error(
+      'Expected black-on-black backgroundColor smuggling to fail lossPolicy: reject.'
+    );
+  }
+
+  // 27. Non-6-hex CSS colors ('red', '#f00', 'rgb(204, 0, 0)') round-trip cleanly in review mode.
+  for (const cssColor of ['red', '#f00', 'rgb(204, 0, 0)']) {
+    const colorEd = createEditor({
+      initialValue: {
+        children: [
+          {
+            children: [{ color: cssColor, text: 'Colored' }],
+            type: 'paragraph',
+          },
+        ],
+      },
+      plugins: [...REVIEW_PLUGINS],
+      userId: 'alice',
+    });
+
+    createEditorView(colorEd, {
+      authored: { intent: 'propose' },
+    }).update.text.insert(' ok', { at: { offset: 7, path: [0, 0] } });
+    const colorExp = await exportDocx(colorEd, {
+      lossPolicy: 'reject',
+      projection: 'review',
+    });
+
+    if (!colorExp.ok) {
+      throw new Error(
+        `CSS color (${cssColor}) review export failed: ${JSON.stringify(colorExp.diagnostics)}`
+      );
+    }
+    const colorImp = await importDocx(colorExp.blob, {
+      lossPolicy: 'reject',
+      plugins: [...REVIEW_PLUGINS],
+    });
+
+    if (!colorImp.ok) {
+      throw new Error(
+        `CSS color (${cssColor}) review strict re-import failed: ${JSON.stringify(colorImp.diagnostics)}`
+      );
+    }
+  }
+
+  // 28. Pending task checkbox toggles (false -> true and true -> false) round-trip cleanly in strict review mode.
+  for (const [initialChecked, nextChecked] of [
+    [false, true],
+    [true, false],
+  ] as const) {
+    const taskEd = createEditor({
+      initialValue: {
+        children: [
+          {
+            checked: initialChecked,
+            children: [{ text: 'Ship release' }],
+            indent: 1,
+            listType: 'task',
+            type: 'paragraph',
+          },
+        ],
+      },
+      plugins: [...REVIEW_PLUGINS],
+      userId: 'alice',
+    });
+
+    createEditorView(taskEd, {
+      authored: { intent: 'propose' },
+    }).update.nodes.set({ checked: nextChecked }, { at: [0] });
+    const taskExp = await exportDocx(taskEd, {
+      lossPolicy: 'reject',
+      projection: 'review',
+    });
+
+    if (!taskExp.ok) {
+      throw new Error(
+        `Task toggle (${initialChecked}->${nextChecked}) review export failed: ${JSON.stringify(taskExp.diagnostics)}`
+      );
+    }
+    const taskImp = await importDocx(taskExp.blob, {
+      lossPolicy: 'reject',
+      plugins: [...REVIEW_PLUGINS],
+    });
+
+    if (!taskImp.ok) {
+      throw new Error(
+        `Task toggle (${initialChecked}->${nextChecked}) review strict re-import failed: ${JSON.stringify(taskImp.diagnostics)}`
+      );
+    }
+  }
+
+  // 29. Pending blockEquation (insert/delete), horizontalRule (insert/delete), and captioned image (insert/delete) pass strict review round-trip.
+  const voidBlockRoundTrips: ReadonlyArray<
+    Readonly<{
+      action: (view: ReturnType<typeof createEditorView>) => void;
+      initial: Value;
+      name: string;
+    }>
+  > = [
+    {
+      action: (view) =>
+        view.update.nodes.insert(
+          { children: [{ text: '' }], latex: 'E=mc^2', type: 'equation' },
+          { at: [1] }
+        ),
+      initial: [{ children: [{ text: 'Lead' }], type: 'paragraph' }],
+      name: 'blockEquation-insert',
+    },
+    {
+      action: (view) => view.update.nodes.remove({ at: [1] }),
+      initial: [
+        { children: [{ text: 'Lead' }], type: 'paragraph' },
+        { children: [{ text: '' }], latex: 'E=mc^2', type: 'equation' },
+      ],
+      name: 'blockEquation-delete',
+    },
+    {
+      action: (view) =>
+        view.update.nodes.insert(
+          { children: [{ text: '' }], type: 'horizontalRule' },
+          { at: [1] }
+        ),
+      initial: [{ children: [{ text: 'Lead' }], type: 'paragraph' }],
+      name: 'horizontalRule-insert',
+    },
+    {
+      action: (view) => view.update.nodes.remove({ at: [1] }),
+      initial: [
+        { children: [{ text: 'Lead' }], type: 'paragraph' },
+        { children: [{ text: '' }], type: 'horizontalRule' },
+      ],
+      name: 'horizontalRule-delete',
+    },
+    {
+      action: (view) =>
+        view.update.nodes.insert(
+          {
+            children: [{ text: 'Cap' }],
+            naturalHeight: 80,
+            naturalWidth: 120,
+            type: 'image',
+            url: imgDataUrlA,
+            width: 120,
+          },
+          { at: [1] }
+        ),
+      initial: [{ children: [{ text: 'Lead' }], type: 'paragraph' }],
+      name: 'captioned-image-insert',
+    },
+    {
+      action: (view) => view.update.nodes.remove({ at: [1] }),
+      initial: [
+        { children: [{ text: 'Lead' }], type: 'paragraph' },
+        {
+          children: [{ text: 'Cap' }],
+          naturalHeight: 80,
+          naturalWidth: 120,
+          type: 'image',
+          url: imgDataUrlA,
+          width: 120,
+        },
+      ],
+      name: 'captioned-image-delete',
+    },
+  ];
+
+  for (const rt of voidBlockRoundTrips) {
+    const rtEd = createEditor({
+      initialValue: { children: rt.initial },
+      plugins: [...REVIEW_PLUGINS],
+      userId: 'alice',
+    });
+
+    rt.action(createEditorView(rtEd, { authored: { intent: 'propose' } }));
+    const rtExp = await exportDocx(rtEd, {
+      lossPolicy: 'reject',
+      projection: 'review',
+    });
+
+    if (!rtExp.ok) {
+      throw new Error(
+        `Void-block review export (${rt.name}) failed: ${JSON.stringify(rtExp.diagnostics)}`
+      );
+    }
+    const rtImp = await importDocx(rtExp.blob, {
+      lossPolicy: 'reject',
+      plugins: [...REVIEW_PLUGINS],
+    });
+
+    if (!rtImp.ok) {
+      throw new Error(
+        `Void-block review strict re-import (${rt.name}) failed: ${JSON.stringify(rtImp.diagnostics)}`
+      );
+    }
+  }
+
+  return cases.length + 31;
 };
 
 const main = async () => {
