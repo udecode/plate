@@ -1073,6 +1073,13 @@ export const steps = [
       'packages/platejs/src/internal/utils/mergePlugins.ts',
       'packages/platejs/src/lib/editor/withPlite.ts',
       'packages/plitejs/src/core/plugin-definition.ts',
+      'packages/plitejs/src/core/plugin.ts',
+      'packages/plitejs/src/core/plugin-registry.ts',
+      'packages/plitejs/src/core/commit.ts',
+      'packages/plitejs/src/core/element-id.ts',
+      'packages/plitejs/src/core/reserved-element-id.ts',
+      'packages/plitejs/src/core/state-field.ts',
+      'packages/plitejs/src/utils/node-keys.ts',
       'packages/plitejs/scripts/check-harness',
       'tooling/scripts/finding-baseline.mjs'
     ),
