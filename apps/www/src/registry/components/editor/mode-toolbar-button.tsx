@@ -111,8 +111,8 @@ function ModeToolbarButtonContent({
     syncApi !== null &&
     (syncStatus.connection === 'stopped' || syncStatus.access === 'read');
   const syncSuggestOnly = syncApi !== null && syncStatus.access === 'suggest';
-  const editingDisabled = readOnly || syncReadOnly || syncSuggestOnly;
-  const suggestionDisabled = readOnly || syncReadOnly;
+  const editingDisabled = syncReadOnly || syncSuggestOnly;
+  const suggestionDisabled = syncReadOnly;
   const decideDisabled =
     readOnly ||
     syncReadOnly ||
