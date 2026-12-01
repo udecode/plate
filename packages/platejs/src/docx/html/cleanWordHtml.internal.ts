@@ -1,8 +1,12 @@
 import { decideUrl } from '../../internal/utils/urlPolicy';
 import {
+  parseCssDeclarationPriority,
+  splitCssDeclarations,
+} from '../../lib/plugins/html/cssLexer.internal';
+import {
   getHtmlComments,
+  isHtmlBlockElement,
   isHtmlComment,
-  isHtmlElement,
   isHtmlText,
   postCleanHtml,
   removeHtmlNodesBetweenComments,
@@ -21,56 +25,6 @@ const V_SHAPE_ID = /\bid="([^"]+)"/i;
 const WEB_URL_PATTERN = /^https?:\/\/[^\s/]/i;
 const V_SHAPE_OPEN_TAG = /<v:shape\b[^>]*>/gi;
 const V_SHAPE_SPID = /\bo:spid="([^"]+)"/i;
-const INLINE_TAG_NAMES = new Set([
-  'A',
-  'ABBR',
-  'B',
-  'BR',
-  'CODE',
-  'DEL',
-  'EM',
-  'FONT',
-  'I',
-  'IMG',
-  'INS',
-  'MARK',
-  'O:P',
-  'OBJECT',
-  'Q',
-  'S',
-  'SMALL',
-  'SPAN',
-  'STRONG',
-  'SUB',
-  'SUP',
-  'U',
-]);
-
-const isHtmlBlockElement = (node: Node): boolean => {
-  if (!isHtmlElement(node)) return false;
-  const element = node as HTMLElement;
-  const display = element.style.display.split(' ')[0];
-
-  if (display.startsWith('inline')) return false;
-  if (display === 'inherit' && element.parentElement) {
-    return isHtmlBlockElement(element.parentElement);
-  }
-  if (
-    display &&
-    ![
-      'contents',
-      'initial',
-      'none',
-      'revert',
-      'revert-layer',
-      'unset',
-    ].includes(display)
-  ) {
-    return true;
-  }
-
-  return !INLINE_TAG_NAMES.has(element.tagName);
-};
 
 const replaceTagName = (element: Element, tagName: string): Element => {
   const replacement = element.ownerDocument.createElement(tagName);
@@ -541,44 +495,6 @@ const convertCssLengthToPx = (raw: string): number | undefined => {
   return roundCssPx(amount * scale);
 };
 
-const splitCssDeclarations = (styleText: string): string[] => {
-  const declarations: string[] = [];
-  let start = 0;
-  let quote: string | null = null;
-  let parenDepth = 0;
-
-  for (let index = 0; index < styleText.length; index++) {
-    const ch = styleText[index];
-
-    if (quote) {
-      if (ch === '\\') {
-        index += 1;
-      } else if (ch === quote) {
-        quote = null;
-      }
-      continue;
-    }
-    if (ch === '"' || ch === "'") {
-      quote = ch;
-    } else if (ch === '(') {
-      parenDepth += 1;
-    } else if (ch === ')' && parenDepth > 0) {
-      parenDepth -= 1;
-    } else if (ch === ';' && parenDepth === 0) {
-      const part = styleText.slice(start, index).trim();
-
-      if (part) declarations.push(part);
-      start = index + 1;
-    }
-  }
-
-  const tail = styleText.slice(start).trim();
-
-  if (tail) declarations.push(tail);
-
-  return declarations;
-};
-
 const splitCssValueTokens = (value: string): string[] => {
   const tokens: string[] = [];
   let current = '';
@@ -795,11 +711,15 @@ const normalizeWordTableStyles = (body: HTMLElement): void => {
       if (colonIndex === -1) continue;
 
       const prop = declaration.slice(0, colonIndex).trim().toLowerCase();
-      const rawValue = declaration.slice(colonIndex + 1);
-      const important = /\s*!\s*important\s*$/i.test(rawValue);
-      const value = rawValue.replace(/\s*!\s*important\s*$/i, '').trim();
+      const rawValue = declaration.slice(colonIndex + 1).trim();
 
-      if (!prop || !value) continue;
+      if (!prop || !rawValue) continue;
+      const parsedPriority = parseCssDeclarationPriority(prop, rawValue);
+
+      if (!parsedPriority) continue;
+      const { important, value } = parsedPriority;
+
+      if (!value) continue;
 
       if (prop === 'width' || prop === 'height') {
         setTrackedLength(prop, value, important);

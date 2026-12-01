@@ -19,6 +19,7 @@ import {
 } from '../../../core';
 import {
   type CompiledEditorSchema,
+  EditorSchemaValidationError,
   type InternalEditorSchemaApi,
   mapDetachedSelectionThroughChange,
   normalizeSetValues,
@@ -31,6 +32,7 @@ import {
 } from '../../../internal/plugin/compilePlateModel';
 import {
   assertDetachedPlugins,
+  assertErrorFirstDiagnostics,
   partitionErrorFirstDiagnostics,
   repairLocation,
   resolveLossPolicy,
@@ -3113,9 +3115,10 @@ const failed = (
   diagnostics: readonly DocxDiagnostic[] = []
 ): DocxImportFailure =>
   Object.freeze({
-    diagnostics:
-      partitionErrorFirstDiagnostics([diagnostic, ...diagnostics]) ??
-      Object.freeze([diagnostic]),
+    diagnostics: assertErrorFirstDiagnostics('DOCX', [
+      diagnostic,
+      ...diagnostics,
+    ]),
     ok: false,
   });
 
@@ -3159,14 +3162,21 @@ const failureFromDiagnostics = (
     : null;
 };
 
-const decodeFailure = (part: string): DocxErrorDiagnostic =>
-  Object.freeze({
+const decodeFailure = (part: string, cause?: unknown): DocxErrorDiagnostic => {
+  const detail =
+    cause instanceof EditorSchemaValidationError
+      ? (cause.diagnostics[0]?.message ?? cause.message).trim()
+      : '';
+
+  return Object.freeze({
     code: 'decode-failed',
-    message:
-      'DOCX content could not be decoded by the installed editor schema.',
+    message: detail
+      ? `DOCX content could not be decoded by the installed editor schema: ${detail}`
+      : 'DOCX content could not be decoded by the installed editor schema.',
     part,
     severity: 'error',
   });
+};
 
 const rootValue = (
   nodes: readonly Descendant[],
@@ -3598,8 +3608,8 @@ const importBoundedDocx = <V extends Value>(
       document: proposed,
       repairs,
     } = fittedProposed);
-  } catch {
-    return failed(decodeFailure(mainDocumentPart), diagnostics);
+  } catch (error) {
+    return failed(decodeFailure(mainDocumentPart, error), diagnostics);
   }
 
   let resultDocument = proposed;
@@ -3786,8 +3796,8 @@ const importBoundedDocx = <V extends Value>(
 
         diagnostics.push(...fittedComment.repairs);
         commentBodyById.set(id, fittedComment.document.children);
-      } catch {
-        return failed(decodeFailure(parts.commentsPart), diagnostics);
+      } catch (error) {
+        return failed(decodeFailure(parts.commentsPart, error), diagnostics);
       }
     }
 
@@ -3837,8 +3847,8 @@ const importBoundedDocx = <V extends Value>(
   throwIfDocxAborted(signal, target.abortError);
   try {
     target.assertDocument(resultDocument);
-  } catch {
-    return failed(decodeFailure(mainDocumentPart), diagnostics);
+  } catch (error) {
+    return failed(decodeFailure(mainDocumentPart, error), diagnostics);
   }
   throwIfDocxAborted(signal, target.abortError);
   const policyDiagnostics = applyLossPolicy(diagnostics, lossPolicy);

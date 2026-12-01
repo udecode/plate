@@ -407,6 +407,22 @@ const applySafetyPolicy = (
         removedSource ||= attribute.name.toLowerCase() === 'src';
         continue;
       }
+      if (!VALID_DOM_NAME.test(attribute.name)) {
+        removals.push(
+          Object.freeze({
+            action: 'dropped' as const,
+            code: 'html-unsupported-content' as const,
+            impact: 'lossy' as const,
+            kind: 'attribute' as const,
+            message: `HTML attribute "${attribute.name}" on <${tag}> is not a valid DOM attribute name and was dropped.`,
+            owner: 'core:html',
+            phase: 'parse' as const,
+            severity: 'warning' as const,
+            source: sourceLocation(source, node),
+          })
+        );
+        continue;
+      }
       if (decision) attribute.value = decision.value;
       node.attrs.push(attribute);
     }

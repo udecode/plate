@@ -184,28 +184,14 @@ const getDeclaredListStyles = (html: string) => {
 const OFFICE_HTML_MARKER_PATTERN = /\bmso|_msocom|\bprogid\b/i;
 const MSO_HIDE_ALL_PATTERN = /(?:^|;)\s*mso-hide\s*:\s*all\b/i;
 
-// Single-entry handoff from accept() to decode() for the same clipboard payload
-// so an accepted Word/Excel paste parses with DOMParser once instead of twice.
-let pendingAcceptedOfficeHtml: { document: Document; html: string } | null =
-  null;
-
 // Excel holds its cell formatting and mso- markers in its style block, so its
 // cells carry no inline Word markers until Word paste inlines that block.
-const isOfficePayload = (html: string) => {
-  pendingAcceptedOfficeHtml = null;
-  if (!OFFICE_HTML_MARKER_PATTERN.test(html)) return false;
-  const document = parseDocxHtml(normalizeWordClipboardHtml(html));
-  const accepted =
-    isWordHtml(document.body) ||
-    document
-      .querySelector('meta[name="ProgId" i]')
-      ?.getAttribute('content')
-      ?.startsWith('Excel.') === true;
-
-  pendingAcceptedOfficeHtml = accepted ? { document, html } : null;
-
-  return accepted;
-};
+const isOfficeDocument = (document: Document) =>
+  isWordHtml(document.body) ||
+  document
+    .querySelector('meta[name="ProgId" i]')
+    ?.getAttribute('content')
+    ?.startsWith('Excel.') === true;
 
 const WORD_COMMENT_STYLE_PATTERN =
   /mso-(?:element:\s*comment-list|special-character:\s*comment)/i;
@@ -248,17 +234,11 @@ const hasSupportListsComment = (element: Element): boolean => {
 };
 
 const prepareWordHtml = (
+  document: Document,
   input: string,
   rtf: string,
   markers: EquationMarkers
 ) => {
-  const document =
-    pendingAcceptedOfficeHtml?.html === input
-      ? pendingAcceptedOfficeHtml.document
-      : parseDocxHtml(normalizeWordClipboardHtml(input));
-
-  pendingAcceptedOfficeHtml = null;
-
   inlineHtmlDocumentStyleRules(document);
   const { body } = document;
   const elements = Array.from(body.querySelectorAll<HTMLElement>('*'));
@@ -488,11 +468,16 @@ export const WordPastePlugin = definePlugin(PLUGINS.wordPaste, {
 }).extend(() => ({
   dataTransferFormats: [
     {
-      accept: ({ data }) => fitsHtmlByteLimit(data) && isOfficePayload(data),
+      accept: ({ data }) =>
+        fitsHtmlByteLimit(data) && OFFICE_HTML_MARKER_PATTERN.test(data),
       decode: (context) => {
         const { data, registry, report, snapshot, state } = context;
+        const document = parseDocxHtml(normalizeWordClipboardHtml(data));
+
+        if (!isOfficeDocument(document)) return null;
         const markers = createEquationMarkers(data);
         const prepared = prepareWordHtml(
+          document,
           data,
           snapshot.getData('text/rtf'),
           markers

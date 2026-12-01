@@ -1246,6 +1246,11 @@
             "name": "plugins",
             "required": true,
             "type": "readonly BasePluginInput[]"
+          },
+          {
+            "name": "schema",
+            "required": false,
+            "type": "EditorApplicationSchema"
           }
         ],
         "source": "apps/www/src/registry/components/editor/import-toolbar-button.tsx"

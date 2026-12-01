@@ -576,6 +576,44 @@ const parseStyleBlockInto = (
   }
 };
 
+const sliceUtf8Bytes = (
+  input: string,
+  maxBytes: number
+): Readonly<{ bytes: number; text: string }> => {
+  let bytes = 0;
+  let index = 0;
+
+  while (index < input.length) {
+    const code = input.charCodeAt(index);
+    let charBytes = 1;
+    let step = 1;
+
+    if (code >= 0x80) {
+      if (code < 0x8_00) {
+        charBytes = 2;
+      } else if (
+        code >= 0xd8_00 &&
+        code <= 0xdb_ff &&
+        index + 1 < input.length &&
+        input.charCodeAt(index + 1) >= 0xdc_00 &&
+        input.charCodeAt(index + 1) <= 0xdf_ff
+      ) {
+        charBytes = 4;
+        step = 2;
+      } else {
+        charBytes = 3;
+      }
+    }
+    if (bytes + charBytes > maxBytes) {
+      return { bytes, text: input.slice(0, index) };
+    }
+    bytes += charBytes;
+    index += step;
+  }
+
+  return { bytes, text: input };
+};
+
 const parseStyleSheets = (
   styleTexts: readonly string[],
   maxBytes: number
@@ -595,14 +633,12 @@ const parseStyleSheets = (
       continue;
     }
 
-    const bounded =
-      rawCss.length > state.remainingBytes
-        ? rawCss.slice(0, state.remainingBytes)
-        : rawCss;
+    const bounded = sliceUtf8Bytes(rawCss, state.remainingBytes);
 
-    state.remainingBytes -= bounded.length;
+    state.remainingBytes -= bounded.bytes;
+    if (!bounded.text) continue;
     parseStyleBlockInto(
-      stripCssComments(bounded, { stripHtmlDelimiters: true }),
+      stripCssComments(bounded.text, { stripHtmlDelimiters: true }),
       state,
       rules,
       0

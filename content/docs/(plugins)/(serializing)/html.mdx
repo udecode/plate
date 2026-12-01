@@ -83,7 +83,7 @@ const result = parseHtml(source, {
 });
 
 if (result.ok) {
-  const html = serializeHtml(result.document, {
+  const output = serializeHtml(result.document, {
     plugins: [BaseParagraphPlugin, BaseBoldPlugin],
   });
 }
@@ -99,8 +99,9 @@ Do not import browser parsing from `platejs/html` in Node.js. That entrypoint
 throws an environment error that points to `platejs/html/server`. The server
 entrypoint is ESM.
 
-Browser and server parsing are inert. Plate does not execute scripts, attach the
-tree, load resources, apply CSS, or install DOM globals. Safety checks reject or
+Browser and server parsing are inert. Plate inlines safe `<style>` rules without
+executing scripts, attaching the tree, loading external resources, or installing
+DOM globals. Safety checks reject or
 remove executable elements, event attributes, unsafe URLs, external resource
 attributes, CSS resource loads, and unsafe foreign content before feature
 mappings run.

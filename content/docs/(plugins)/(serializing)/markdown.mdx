@@ -786,7 +786,7 @@ and option types from `platejs/markdown`.
 | Stream option | Use |
 | --- | --- |
 | `incompleteLinks` | `'placeholder'` (default) previews unfinished links with a safe placeholder destination; `'text'` previews them as plain text. |
-| `limits` | Override `maxBytes`, `maxNodes`, or `maxDepth`. |
+| `limits` | Override `maxBytes`, `maxNodes`, or `maxDepth` (positive safe integers; invalid values throw `TypeError`). |
 | `lossPolicy` | Policy used by `finish()`: `'reject'` (default) or `'allow'`. Previews always allow incomplete syntax. |
 | `mode` | `'blocks'` (default) or `'inline'`. |
 

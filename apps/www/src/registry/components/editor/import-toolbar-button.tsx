@@ -6,6 +6,7 @@ import {
   HtmlPlugin,
   type BasePluginInput,
   type Editor,
+  type EditorApplicationSchema,
   type EditorDocumentValue,
 } from 'platejs';
 import { BaseCommentsPlugin } from 'platejs/comments';
@@ -103,17 +104,19 @@ const toastLosses = <
 export function ImportToolbarButton({
   onImport,
   plugins,
+  schema,
 }: {
   onImport: (editor: Editor) => void;
   plugins: readonly BasePluginInput[];
+  schema?: EditorApplicationSchema;
 }) {
   const editor = useEditor();
   const model = useModelEditor();
   const readOnly = useEditorReadOnly();
   const docxSource = useDocxSource();
   const userDirectory = useUserDirectory();
-  const htmlInstalled = editor.plugin(HtmlPlugin).installed;
-  const markdownInstalled = editor.plugin(MarkdownPlugin).installed;
+  const htmlInstalled = model.plugin(HtmlPlugin).installed;
+  const markdownInstalled = model.plugin(MarkdownPlugin).installed;
   const [open, setOpen] = React.useState(false);
   const [isImporting, setIsImporting] = React.useState(false);
   const inFlightRef = React.useRef(false);
@@ -122,22 +125,22 @@ export function ImportToolbarButton({
   // File pickers resolve after later renders; read props and context from here.
   const latestRef = React.useRef({
     docxSource,
-    editor,
     model,
     onImport,
     plugins,
     readOnly,
+    schema,
     userDirectory,
   });
 
   React.useLayoutEffect(() => {
     latestRef.current = {
       docxSource,
-      editor,
       model,
       onImport,
       plugins,
       readOnly,
+      schema,
       userDirectory,
     };
   });
@@ -156,7 +159,7 @@ export function ImportToolbarButton({
 
     return createEditor({
       initialValue,
-      plugins: latest.editor.plugin(CommentsPlugin).installed
+      plugins: latest.model.plugin(CommentsPlugin).installed
         ? [
             ...latest.plugins,
             BaseCommentsPlugin.configure({
@@ -164,6 +167,7 @@ export function ImportToolbarButton({
             }),
           ]
         : latest.plugins,
+      ...(latest.schema ? { schema: latest.schema } : {}),
       userId: latest.model.userId,
     });
   };
@@ -192,6 +196,7 @@ export function ImportToolbarButton({
   const { openFilePicker: openMdFilePicker } = useFilePicker({
     accept: ['.md', '.mdx', '.markdown'],
     multiple: false,
+    readFilesContent: false,
     onFilesSelected: ({ plainFiles }: { plainFiles: File[] }) =>
       runImport(
         plainFiles,
@@ -199,9 +204,9 @@ export function ImportToolbarButton({
         async (file) => {
           const text = await file.text();
 
-          if (!mountedRef.current) return;
+          if (!mountedRef.current || latestRef.current.readOnly) return;
           const latest = latestRef.current;
-          const markdown = latest.editor.plugin(MarkdownPlugin);
+          const markdown = latest.model.plugin(MarkdownPlugin);
 
           if (!markdown.installed) return;
           const result = markdown.api.parse(text, { lossPolicy: 'allow' });
@@ -240,6 +245,7 @@ export function ImportToolbarButton({
   const { openFilePicker: openHtmlFilePicker } = useFilePicker({
     accept: ['.html', '.htm'],
     multiple: false,
+    readFilesContent: false,
     onFilesSelected: ({ plainFiles }: { plainFiles: File[] }) =>
       runImport(
         plainFiles,
@@ -247,11 +253,11 @@ export function ImportToolbarButton({
         async (file) => {
           const text = await file.text();
 
-          if (!mountedRef.current) return;
+          if (!mountedRef.current || latestRef.current.readOnly) return;
           const latest = latestRef.current;
 
-          if (!latest.editor.plugin(HtmlPlugin).installed) return;
-          const result = latest.editor.api.html.parse(text, {
+          if (!latest.model.plugin(HtmlPlugin).installed) return;
+          const result = latest.model.api.html.parse(text, {
             lossPolicy: 'allow',
           });
 
@@ -322,26 +328,27 @@ export function ImportToolbarButton({
   const { openFilePicker: openDocxFilePicker } = useFilePicker({
     accept: ['.docx'],
     multiple: false,
+    readFilesContent: false,
     onFilesSelected: ({ plainFiles }: { plainFiles: File[] }) =>
       runImport(
         plainFiles,
         'The Word document could not be imported.',
         async (file) => {
-          const [{ fromDocxComments, importDocx }, arrayBuffer] =
-            await Promise.all([
-              import('platejs/docx/import'),
-              file.arrayBuffer(),
-            ]);
+          const [{ fromDocxComments, importDocx }, source] = await Promise.all([
+            import('platejs/docx/import'),
+            file instanceof Blob ? Promise.resolve(file) : file.arrayBuffer(),
+          ]);
 
-          if (!mountedRef.current) return;
+          if (!mountedRef.current || latestRef.current.readOnly) return;
           const latest = latestRef.current;
           const controller = new AbortController();
 
           abortControllerRef.current = controller;
-          const result = await importDocx(arrayBuffer, {
+          const result = await importDocx(source, {
             lossPolicy: 'allow',
             plugins: latest.plugins,
             retainSource: latest.docxSource !== null,
+            ...(latest.schema ? { schema: latest.schema } : {}),
             signal: controller.signal,
           }).finally(() => {
             if (abortControllerRef.current === controller) {
@@ -353,7 +360,7 @@ export function ImportToolbarButton({
           let sourceAdopted = false;
 
           try {
-            if (!mountedRef.current) return;
+            if (!mountedRef.current || latestRef.current.readOnly) return;
 
             if (!result.ok) {
               toast.error(
