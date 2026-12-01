@@ -353,11 +353,16 @@ export function extractProcedureOutline(
             typeof (item as CalloutAction).id === 'string' &&
             typeof (item as CalloutAction).label === 'string'
           ) {
-            const action = item as CalloutAction;
+            const rawAction = item as CalloutAction;
+            const trimmedId = rawAction.id.trim();
+            const action: CalloutAction =
+              trimmedId === rawAction.id
+                ? rawAction
+                : { ...rawAction, id: trimmedId };
             actions.push({
               action,
               calloutId: record.id,
-              key: procedureActionKey(record.id, action.id),
+              key: procedureActionKey(record.id, trimmedId),
             });
           }
         }
@@ -506,14 +511,19 @@ export function getActionGateState(
   disabledReason?: string;
   requireConfirm: boolean;
 }> {
+  const normalizedActionId = actionId.trim();
   const gate = rules?.actionGates?.find(
-    (entry) => entry.calloutId === calloutId && entry.actionId === actionId
+    (entry) =>
+      entry.calloutId === calloutId &&
+      entry.actionId.trim() === normalizedActionId
   );
   const confirmKinds = new Set(rules?.requireConfirmKinds);
   const resolvedKind =
     actionKind ??
     outline.actions.find(
-      (entry) => entry.calloutId === calloutId && entry.action.id === actionId
+      (entry) =>
+        entry.calloutId === calloutId &&
+        entry.action.id.trim() === normalizedActionId
     )?.action.kind;
   const requireConfirm = Boolean(
     gate?.requireConfirm || (resolvedKind && confirmKinds.has(resolvedKind))

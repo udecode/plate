@@ -110,7 +110,13 @@ const isSafeJsonValue = (
   }
   if (depth >= MAX_PAYLOAD_DEPTH) return false;
   if (Array.isArray(value)) {
-    return value.every((item) => isSafeJsonValue(item, depth + 1, budget));
+    for (const item of value) {
+      budget.remainingKeys -= 1;
+      if (budget.remainingKeys < 0) return false;
+      if (!isSafeJsonValue(item, depth + 1, budget)) return false;
+    }
+
+    return true;
   }
   if (!isPlainObject(value)) return false;
 
@@ -160,7 +166,7 @@ const isCalloutActions = (
 
     if (!isNonEmptyBoundedString(id, MAX_ACTION_ID_LENGTH)) return false;
     const trimmedId = (id as string).trim();
-    if (seenIds.has(trimmedId)) return false;
+    if (id !== trimmedId || seenIds.has(trimmedId)) return false;
     seenIds.add(trimmedId);
 
     if (!isNonEmptyBoundedString(label, MAX_ACTION_LABEL_LENGTH)) return false;
