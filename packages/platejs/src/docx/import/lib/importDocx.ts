@@ -1356,6 +1356,15 @@ const compileDocxImportTarget = <V extends Value>(
                       }
                     }
                   }
+                } else {
+                  diagnostics.push(
+                    docxLossyContent({
+                      feature: 'tracked-revision',
+                      message:
+                        'DOCX paragraph-break tracked revision adjacent to a non-paragraph block could not be preserved losslessly.',
+                      part,
+                    })
+                  );
                 }
               }
               pendingBreak =
@@ -3422,30 +3431,47 @@ const compileDocxImportTarget = <V extends Value>(
               ancestorDelAuthors: ReadonlySet<string> = new Set(),
               out = {
                 del: new Map<string, string[]>(),
+                dual: new Map<string, string[]>(),
+                formatText: new Map<string, string[]>(),
                 ins: new Map<string, string[]>(),
+                touchedText: new Map<string, string[]>(),
+                voids: new Map<string, number>(),
               }
             ): {
               del: Map<string, string[]>;
+              dual: Map<string, string[]>;
+              formatText: Map<string, string[]>;
               ins: Map<string, string[]>;
+              touchedText: Map<string, string[]>;
+              voids: Map<string, number>;
             } => {
               const pushText = (
                 map: Map<string, string[]>,
-                author: string,
+                key: string,
                 text: string
               ) => {
-                let list = map.get(author);
+                let list = map.get(key);
 
                 if (!list) {
                   list = [];
-                  map.set(author, list);
+                  map.set(key, list);
                 }
                 list.push(text);
+              };
+              const bumpVoid = (key: string) => {
+                out.voids.set(key, (out.voids.get(key) ?? 0) + 1);
+              };
+              const rawTextOf = (target: Descendant): string => {
+                if (TextApi.isText(target)) return target.text;
+
+                return target.children.map(rawTextOf).join('');
               };
 
               for (const node of nodes) {
                 const record = node as Record<string, unknown>;
                 const ownIns = new Set<string>();
                 const ownDel = new Set<string>();
+                const ownFormat = new Set<string>();
 
                 if (Array.isArray(record.authored)) {
                   for (const member of record.authored) {
@@ -3455,6 +3481,14 @@ const compileDocxImportTarget = <V extends Value>(
                     if (typeof author !== 'string') continue;
                     if (kind === 'insert') ownIns.add(author);
                     else if (kind === 'delete') ownDel.add(author);
+                    else if (
+                      kind === 'format' ||
+                      kind === 'wrap' ||
+                      kind === 'unwrap' ||
+                      kind === 'as'
+                    ) {
+                      ownFormat.add(author);
+                    }
                   }
                 }
                 const insAuthors =
@@ -3464,6 +3498,16 @@ const compileDocxImportTarget = <V extends Value>(
 
                 if (TextApi.isText(node)) {
                   if (node.text.length > 0) {
+                    for (const author of insAuthors) {
+                      pushText(out.touchedText, author, node.text);
+                    }
+                    for (const author of delAuthors) {
+                      pushText(out.touchedText, author, node.text);
+                    }
+                    for (const author of ownFormat) {
+                      pushText(out.formatText, author, node.text);
+                      pushText(out.touchedText, author, node.text);
+                    }
                     if (insAuthors.size > 0 && delAuthors.size === 0) {
                       for (const author of insAuthors) {
                         pushText(out.ins, author, node.text);
@@ -3472,15 +3516,54 @@ const compileDocxImportTarget = <V extends Value>(
                       for (const author of delAuthors) {
                         pushText(out.del, author, node.text);
                       }
+                    } else if (insAuthors.size > 0 && delAuthors.size > 0) {
+                      for (const insAuthor of insAuthors) {
+                        for (const delAuthor of delAuthors) {
+                          pushText(
+                            out.dual,
+                            `${insAuthor}\0${delAuthor}`,
+                            node.text
+                          );
+                        }
+                      }
                     }
                   }
-                } else if (!editorSchema.isVoid(node)) {
-                  collectAuthorEditSegments(
-                    node.children,
-                    insAuthors,
-                    delAuthors,
-                    out
-                  );
+                } else {
+                  const isVoidOrObj =
+                    editorSchema.isVoid(node) || editorSchema.isObject(node);
+
+                  if (ownFormat.size > 0 && !isVoidOrObj) {
+                    const blockText = rawTextOf(node);
+
+                    if (blockText.length > 0) {
+                      for (const author of ownFormat) {
+                        pushText(out.formatText, author, blockText);
+                        pushText(out.touchedText, author, blockText);
+                      }
+                    }
+                  }
+                  if (isVoidOrObj) {
+                    for (const author of insAuthors) {
+                      bumpVoid(`${author}\0insert\0${node.type}`);
+                      if (delAuthors.has(author)) {
+                        bumpVoid(`${author}\0format\0${node.type}`);
+                      }
+                    }
+                    for (const author of delAuthors) {
+                      bumpVoid(`${author}\0delete\0${node.type}`);
+                    }
+                    for (const author of ownFormat) {
+                      bumpVoid(`${author}\0format\0${node.type}`);
+                    }
+                  }
+                  if (!editorSchema.isVoid(node)) {
+                    collectAuthorEditSegments(
+                      node.children,
+                      insAuthors,
+                      delAuthors,
+                      out
+                    );
+                  }
                 }
               }
 
@@ -3540,6 +3623,45 @@ const compileDocxImportTarget = <V extends Value>(
                 ).join('');
 
                 if (!segmentsOrderedInText(segments, nativeJoined)) {
+                  return false;
+                }
+              }
+              for (const [pairKey, segments] of reviewAuthorText.dual) {
+                const nativeJoined = (
+                  nativeAuthorText.dual.get(pairKey) ?? []
+                ).join('');
+
+                if (!segmentsOrderedInText(segments, nativeJoined)) {
+                  return false;
+                }
+              }
+              for (const [author, segments] of reviewAuthorText.formatText) {
+                const nativeTouched = (
+                  nativeAuthorText.touchedText.get(author) ?? []
+                ).join('');
+
+                if (!segmentsOrderedInText(segments, nativeTouched)) {
+                  return false;
+                }
+              }
+              for (const [voidKey, count] of reviewAuthorText.voids) {
+                let nativeCount = nativeAuthorText.voids.get(voidKey) ?? 0;
+
+                if (nativeCount < count) {
+                  const [author, kind, nodeType] = voidKey.split('\0');
+
+                  if (kind === 'format') {
+                    nativeCount += Math.min(
+                      nativeAuthorText.voids.get(
+                        `${author}\0insert\0${nodeType}`
+                      ) ?? 0,
+                      nativeAuthorText.voids.get(
+                        `${author}\0delete\0${nodeType}`
+                      ) ?? 0
+                    );
+                  }
+                }
+                if (nativeCount < count) {
                   return false;
                 }
               }
@@ -4681,6 +4803,13 @@ const importBoundedDocx = <V extends Value>(
 
   // Reconcile XML inventory entries by exact startCodeUnit against TOC markup consumed by readWordStory.
   for (const entry of pkg.xmlInventory) {
+    if (
+      entry.location.part !== mainDocumentPart &&
+      !(target.hasFootnotes && entry.location.part === parts.footnotesPart) &&
+      entry.location.part !== parts.commentsPart
+    ) {
+      continue;
+    }
     if (
       entry.location.part === mainDocumentPart &&
       entry.location.startCodeUnit !== undefined &&

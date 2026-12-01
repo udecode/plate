@@ -1338,14 +1338,16 @@ export const buildOoxmlEntries = (
     scope: ScopeContext,
     paragraphStyle: string | undefined,
     preserveWhitespace: boolean,
-    hyperlink: boolean
+    hyperlink: boolean,
+    inDeletion = false
   ): XmlRaw[] => {
     const out: XmlRaw[] = [];
 
     for (const inline of inlines) {
       switch (inline.kind) {
         case 'text': {
-          const textTag = inline.reviewRun?.deletion ? 'w:delText' : 'w:t';
+          const textTag =
+            inDeletion || inline.reviewRun?.deletion ? 'w:delText' : 'w:t';
           const textValue = preserveWhitespace
             ? inline.text.replaceAll(' ', '\u00A0')
             : inline.text;
@@ -1462,14 +1464,16 @@ export const buildOoxmlEntries = (
                 scope,
                 paragraphStyle,
                 preserveWhitespace,
-                false
+                false,
+                true
               );
               const insChildren = buildInlinesXml(
                 inline.children,
                 scope,
                 paragraphStyle,
                 preserveWhitespace,
-                true
+                true,
+                inDeletion
               );
 
               out.push(
@@ -1486,6 +1490,7 @@ export const buildOoxmlEntries = (
                 scope,
                 paragraphStyle,
                 preserveWhitespace,
+                true,
                 true
               );
               const insPlain = buildInlinesXml(
@@ -1493,7 +1498,8 @@ export const buildOoxmlEntries = (
                 scope,
                 paragraphStyle,
                 preserveWhitespace,
-                false
+                false,
+                inDeletion
               );
 
               out.push(
@@ -1510,6 +1516,7 @@ export const buildOoxmlEntries = (
                 scope,
                 paragraphStyle,
                 preserveWhitespace,
+                true,
                 true
               );
               const insChildren = buildInlinesXml(
@@ -1517,7 +1524,8 @@ export const buildOoxmlEntries = (
                 scope,
                 paragraphStyle,
                 preserveWhitespace,
-                true
+                true,
+                inDeletion
               );
 
               out.push(
@@ -1541,7 +1549,8 @@ export const buildOoxmlEntries = (
             scope,
             paragraphStyle,
             preserveWhitespace,
-            true
+            true,
+            inDeletion
           );
 
           out.push(makeHyperlink(inline.targetKind, inline.target, children));
@@ -1628,7 +1637,8 @@ export const buildOoxmlEntries = (
     listPlacement?: Readonly<{ level: number; numberingId: number }>,
     extraReviewStarts?: readonly string[],
     extraReviewEnds?: readonly string[],
-    leadingRuns?: readonly XmlRaw[]
+    leadingRuns?: readonly XmlRaw[],
+    paragraphMarkReviewRun?: ReviewRun
   ): XmlRaw => {
     const isTaskChecked =
       block.isCheckedTaskContinuation === true ||
@@ -1784,6 +1794,21 @@ export const buildOoxmlEntries = (
             block.paragraphBreakRevision.kind === 'del' ? 'w:del' : 'w:ins',
             revisionAttrs(block.paragraphBreakRevision.revision)
           ),
+        ])
+      );
+    } else if (
+      paragraphMarkReviewRun &&
+      (paragraphMarkReviewRun.insertionsOuterFirst.length > 0 ||
+        paragraphMarkReviewRun.deletion)
+    ) {
+      pPrChildren.push(
+        el('w:rPr', undefined, [
+          ...paragraphMarkReviewRun.insertionsOuterFirst.map((rev) =>
+            el('w:ins', revisionAttrs(rev))
+          ),
+          ...(paragraphMarkReviewRun.deletion
+            ? [el('w:del', revisionAttrs(paragraphMarkReviewRun.deletion))]
+            : []),
         ])
       );
     }
@@ -2590,9 +2615,23 @@ export const buildOoxmlEntries = (
               ...(hrBefore !== undefined ? { 'w:before': hrBefore } : {}),
             })
           : null,
-        hrRevision && !isInsertedAndDeletedHr
+        isInsertedAndDeletedHr && reviewRun
+          ? el('w:rPr', undefined, [
+              ...reviewRun.insertionsOuterFirst.map((rev) =>
+                el('w:ins', revisionAttrs(rev))
+              ),
+              ...(reviewRun.deletion
+                ? [el('w:del', revisionAttrs(reviewRun.deletion))]
+                : []),
+            ])
+          : null,
+        hrRevision
           ? el('w:pPrChange', revisionAttrs(hrRevision), [
-              el('w:pPr', undefined, isDeletedHr ? [hrBorder] : []),
+              el(
+                'w:pPr',
+                undefined,
+                isDeletedHr || isInsertedAndDeletedHr ? [hrBorder] : []
+              ),
             ])
           : null,
       ]),
@@ -2609,7 +2648,34 @@ export const buildOoxmlEntries = (
       ),
     ]);
 
-    return isInsertedAndDeletedHr ? wrapReviewRun(hrEl, reviewRun) : hrEl;
+    return hrEl;
+  };
+
+  const attachReviewRunToCompiledInlines = (
+    inlines: readonly CompiledInline[],
+    run: ReviewRun | undefined
+  ): readonly CompiledInline[] => {
+    if (!run) return inlines;
+
+    return inlines.map((inline) => {
+      if (inline.kind === 'link') {
+        return {
+          ...inline,
+          children: attachReviewRunToCompiledInlines(inline.children, run),
+        };
+      }
+      if (
+        inline.kind === 'text' ||
+        inline.kind === 'lineBreak' ||
+        inline.kind === 'inlineEquation' ||
+        inline.kind === 'inlineImage' ||
+        inline.kind === 'footnoteReference'
+      ) {
+        return inline.reviewRun ? inline : { ...inline, reviewRun: run };
+      }
+
+      return inline;
+    });
   };
 
   const buildBlocksXml = (
@@ -2830,7 +2896,10 @@ export const buildOoxmlEntries = (
 
             const captionXml = buildParagraphXml(
               {
-                children: block.caption,
+                children: attachReviewRunToCompiledInlines(
+                  block.caption,
+                  block.reviewRun
+                ),
                 ...(listPlacement
                   ? { indentPx: (listPlacement.level + 1) * 24 }
                   : {}),
@@ -2842,10 +2911,15 @@ export const buildOoxmlEntries = (
                   ? { reviewBlockEnd: block.reviewBlockEnd }
                   : {}),
               },
-              effectiveScope
+              effectiveScope,
+              undefined,
+              undefined,
+              undefined,
+              undefined,
+              block.reviewRun
             );
 
-            out.push(wrapReviewRun(captionXml, block.reviewRun));
+            out.push(captionXml);
           }
           break;
         }
@@ -3126,7 +3200,29 @@ export const buildOoxmlEntries = (
                       : {}),
                   },
                 ];
-          const sdtContentXml = buildBlocksXml(tocChildren, effectiveScope);
+          const sdtContentXml = tocChildren.flatMap((tocChild) =>
+            tocChild.kind === 'paragraph'
+              ? [
+                  buildParagraphXml(
+                    block.reviewRun
+                      ? {
+                          ...tocChild,
+                          children: attachReviewRunToCompiledInlines(
+                            tocChild.children,
+                            block.reviewRun
+                          ),
+                        }
+                      : tocChild,
+                    effectiveScope,
+                    undefined,
+                    undefined,
+                    undefined,
+                    undefined,
+                    block.reviewRun
+                  ),
+                ]
+              : buildBlocksXml([tocChild], effectiveScope)
+          );
 
           const sdtEl = el('w:sdt', undefined, [
             el('w:sdtPr', undefined, [
@@ -3138,7 +3234,7 @@ export const buildOoxmlEntries = (
             el('w:sdtContent', undefined, sdtContentXml),
           ]);
 
-          out.push(wrapReviewRun(sdtEl, block.reviewRun));
+          out.push(sdtEl);
           break;
         }
       }

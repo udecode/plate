@@ -44,7 +44,11 @@ import {
 import { findDocxSourceViolations } from '../src/docx/internal/sourceEligibility';
 import type { DocxComment } from '../src/docx/internal/types';
 import { ommlElementToTex } from '../src/docx/internal/wordMath';
-import { parseXmlTree, xmlTextContent } from '../src/docx/internal/xmlTree';
+import {
+  parseXmlTree,
+  xmlElements,
+  xmlTextContent,
+} from '../src/docx/internal/xmlTree';
 import {
   BaseBlockquotePlugin,
   BaseBoldPlugin,
@@ -5756,7 +5760,683 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     }
   }
 
-  return cases.length + 41;
+  // 42. Native table/section/mixed-image tracked revisions, per-author dual/format/void spoofing,
+  // ZIP extra-field payload & form-field macro smuggling, footnote/comment unsupported markup,
+  // and ECMA-376 OOXML tracked-change export validity.
+  {
+    const baseClean = await exportDocx(
+      { children: [{ children: [{ text: 'Base' }], type: 'paragraph' }] },
+      { plugins: [...REVIEW_PLUGINS], projection: 'proposed' }
+    );
+
+    if (!baseClean.ok) {
+      throw new Error('Case 42 base clean export failed.');
+    }
+    const basePkg = await readBoundedDocxPackage(
+      baseClean.blob,
+      DEFAULT_DOCX_IMPORT_LIMITS
+    );
+    const makePatchedBodyDocx = async (bodyInnerXml: string): Promise<Blob> => {
+      const entries = new Map<string, string | Uint8Array>(basePkg.entries);
+      const xml = new TextDecoder().decode(entries.get('word/document.xml'));
+      const bodyStart = xml.indexOf('<w:body>') + '<w:body>'.length;
+      const sectIdx = xml.lastIndexOf('<w:sectPr');
+
+      entries.set(
+        'word/document.xml',
+        `${xml.slice(0, bodyStart)}${bodyInnerXml}${xml.slice(sectIdx)}`
+      );
+
+      return writeDocxPackage(entries);
+    };
+
+    const tableRevFixtures: ReadonlyArray<
+      Readonly<{ name: string; xml: string }>
+    > = [
+      {
+        name: 'trPr-del',
+        xml: '<w:tbl><w:tr><w:tc><w:p><w:r><w:t>Keep</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:trPr><w:del w:id="1" w:author="alice" w:date="2026-01-01T00:00:00Z"/></w:trPr><w:tc><w:p><w:r><w:t>Gone</w:t></w:r></w:p></w:tc></w:tr></w:tbl>',
+      },
+      {
+        name: 'trPr-ins',
+        xml: '<w:tbl><w:tr><w:trPr><w:ins w:id="1" w:author="alice" w:date="2026-01-01T00:00:00Z"/></w:trPr><w:tc><w:p><w:r><w:t>Added</w:t></w:r></w:p></w:tc></w:tr></w:tbl>',
+      },
+      {
+        name: 'tcPr-cellDel',
+        xml: '<w:tbl><w:tr><w:tc><w:tcPr><w:cellDel w:id="1" w:author="alice" w:date="2026-01-01T00:00:00Z"/></w:tcPr><w:p><w:r><w:t>Cell</w:t></w:r></w:p></w:tc></w:tr></w:tbl>',
+      },
+      {
+        name: 'tblGridChange',
+        xml: '<w:tbl><w:tblGrid><w:gridCol w:w="2400"/><w:tblGridChange w:id="1" w:author="alice" w:date="2026-01-01T00:00:00Z"><w:tblGrid><w:gridCol w:w="1200"/></w:tblGrid></w:tblGridChange></w:tblGrid><w:tr><w:tc><w:p><w:r><w:t>A</w:t></w:r></w:p></w:tc></w:tr></w:tbl>',
+      },
+      {
+        name: 'tblPrChange',
+        xml: '<w:tbl><w:tblPr><w:tblPrChange w:id="1" w:author="alice" w:date="2026-01-01T00:00:00Z"><w:tblPr/></w:tblPrChange></w:tblPr><w:tr><w:tc><w:p><w:r><w:t>A</w:t></w:r></w:p></w:tc></w:tr></w:tbl>',
+      },
+    ];
+
+    for (const fixture of tableRevFixtures) {
+      const blob = await makePatchedBodyDocx(fixture.xml);
+      const impReject = await importDocx(blob, {
+        lossPolicy: 'reject',
+        plugins: [...REVIEW_PLUGINS],
+      });
+
+      if (impReject.ok) {
+        throw new Error(
+          `Expected Word table revision (${fixture.name}) to fail lossPolicy: reject.`
+        );
+      }
+      if (fixture.name === 'trPr-del') {
+        const impAllow = await importDocx(blob, {
+          lossPolicy: 'allow',
+          plugins: [...REVIEW_PLUGINS],
+        });
+
+        if (!impAllow.ok) {
+          throw new Error('Expected trPr-del allow import to succeed.');
+        }
+        const delTableNode = impAllow.document.children[0] as {
+          children?: unknown[];
+        };
+
+        if ((delTableNode.children?.length ?? 0) !== 1) {
+          throw new Error(
+            `Expected deleted table row to be omitted in proposed projection, got ${delTableNode.children?.length} rows.`
+          );
+        }
+      }
+    }
+
+    // sectPrChange inside <w:sectPr> must fail lossPolicy: reject.
+    {
+      const entries = new Map<string, string | Uint8Array>(basePkg.entries);
+      const xml = new TextDecoder().decode(entries.get('word/document.xml'));
+
+      entries.set(
+        'word/document.xml',
+        xml.replace(
+          '</w:sectPr>',
+          '<w:sectPrChange w:id="1" w:author="alice" w:date="2026-01-01T00:00:00Z"><w:sectPr/></w:sectPrChange></w:sectPr>'
+        )
+      );
+      const impSect = await importDocx(await writeDocxPackage(entries), {
+        lossPolicy: 'reject',
+        plugins: [...REVIEW_PLUGINS],
+      });
+
+      if (impSect.ok) {
+        throw new Error('Expected sectPrChange to fail lossPolicy: reject.');
+      }
+    }
+
+    // Mixed text + image paragraph with <w:pPr><w:rPr><w:del/></w:rPr></w:pPr> must fail lossPolicy: reject.
+    {
+      const imgExp = await exportDocx(
+        {
+          children: [
+            {
+              children: [{ text: '' }],
+              naturalHeight: 80,
+              naturalWidth: 120,
+              type: 'image',
+              url: imgDataUrlA,
+              width: 120,
+            },
+          ],
+        },
+        { plugins: [...REVIEW_PLUGINS], projection: 'proposed' }
+      );
+
+      if (!imgExp.ok) {
+        throw new Error('Mixed-image paragraph base export failed.');
+      }
+      const imgPkg = await readBoundedDocxPackage(
+        imgExp.blob,
+        DEFAULT_DOCX_IMPORT_LIMITS
+      );
+      const entries = new Map<string, string | Uint8Array>(imgPkg.entries);
+      const xml = new TextDecoder().decode(entries.get('word/document.xml'));
+
+      entries.set(
+        'word/document.xml',
+        xml
+          .replace(
+            '<w:p>',
+            '<w:p><w:pPr><w:rPr><w:del w:id="1" w:author="alice" w:date="2026-01-01T00:00:00Z"/></w:rPr></w:pPr><w:r><w:t>Before</w:t></w:r>'
+          )
+          .replace('</w:p>', '</w:p><w:p><w:r><w:t>Next</w:t></w:r></w:p>')
+      );
+      const impMixed = await importDocx(await writeDocxPackage(entries), {
+        lossPolicy: 'reject',
+        plugins: [...REVIEW_PLUGINS],
+      });
+
+      if (impMixed.ok) {
+        throw new Error(
+          'Expected mixed text+image paragraph with deleted paragraph mark to fail lossPolicy: reject.'
+        );
+      }
+    }
+
+    // Per-author spoofing on dual-marked text, format-only change, and void HR must fail reject and drop retainSource.
+    const tamperReviewAuthors = async (
+      blob: Blob,
+      mutate: (rawJson: string) => string
+    ): Promise<Blob> => {
+      const pkg = await readBoundedDocxPackage(
+        blob,
+        DEFAULT_DOCX_IMPORT_LIMITS
+      );
+      const entries = new Map<string, string | Uint8Array>(pkg.entries);
+      const rawXml = new TextDecoder().decode(
+        entries.get('customXml/item1.xml')
+      );
+      const openEnd = rawXml.indexOf('>') + 1;
+      const closeStart = rawXml.lastIndexOf('</review>');
+      const decodedJson = rawXml
+        .slice(openEnd, closeStart)
+        .replaceAll('&lt;', '<')
+        .replaceAll('&gt;', '>')
+        .replaceAll('&quot;', '"')
+        .replaceAll('&apos;', "'")
+        .replaceAll('&amp;', '&');
+      const nextJson = mutate(decodedJson);
+
+      entries.set(
+        'customXml/item1.xml',
+        `<review xmlns="${REVIEW_PART_NAMESPACE}">${nextJson.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')}</review>`
+      );
+
+      return writeDocxPackage(entries);
+    };
+
+    // Dual-marked swap (alice inserts "$100", bob deletes "$100" -> swap alice <-> bob).
+    {
+      const edA = createEditor({
+        initialValue: [{ children: [{ text: 'Pay ' }], type: 'paragraph' }],
+        plugins: [...REVIEW_PLUGINS],
+        userId: 'alice',
+      });
+
+      createEditorView(edA, {
+        authored: { intent: 'propose' },
+      }).update.text.insert('$100', { at: { offset: 4, path: [0, 0] } });
+      const edB = createEditor({
+        initialValue: edA.read.value(),
+        plugins: [...REVIEW_PLUGINS],
+        userId: 'bob',
+      });
+
+      createEditorView(edB, {
+        authored: { intent: 'propose' },
+      }).update.text.delete({
+        at: {
+          anchor: { offset: 0, path: [0, 1] },
+          focus: { offset: 4, path: [0, 1] },
+        },
+      });
+      const exp = await exportDocx(edB, { projection: 'review' });
+
+      if (!exp.ok) throw new Error('Dual-marked author swap export failed.');
+      const tampered = await tamperReviewAuthors(exp.blob, (json) =>
+        json
+          .replaceAll('"author":"alice"', '"author":"__TMP__"')
+          .replaceAll('"author":"bob"', '"author":"alice"')
+          .replaceAll('"author":"__TMP__"', '"author":"bob"')
+      );
+      const impReject = await importDocx(tampered, {
+        lossPolicy: 'reject',
+        plugins: [...REVIEW_PLUGINS],
+      });
+      const impAllow = await importDocx(tampered, {
+        lossPolicy: 'allow',
+        plugins: [...REVIEW_PLUGINS],
+        retainSource: true,
+      });
+
+      if (impReject.ok || !impAllow.ok || impAllow.source !== null) {
+        throw new Error(
+          'Expected dual-marked author swap to fail reject and drop retainSource.'
+        );
+      }
+    }
+
+    // Format-only author spoof (alice bolds "Hello", bob inserts "!" -> attribute bold to bob).
+    {
+      const edA = createEditor({
+        initialValue: [
+          { children: [{ text: 'Hello' }], type: 'paragraph' },
+          { children: [{ text: 'World' }], type: 'paragraph' },
+        ],
+        plugins: [...REVIEW_PLUGINS],
+        userId: 'alice',
+      });
+
+      createEditorView(edA, {
+        authored: { intent: 'propose' },
+      }).update.nodes.set({ bold: true }, { at: [0, 0] });
+      const edB = createEditor({
+        initialValue: edA.read.value(),
+        plugins: [...REVIEW_PLUGINS],
+        userId: 'bob',
+      });
+
+      createEditorView(edB, {
+        authored: { intent: 'propose' },
+      }).update.text.insert('!', { at: { offset: 5, path: [1, 0] } });
+      const exp = await exportDocx(edB, { projection: 'review' });
+
+      if (!exp.ok) throw new Error('Format-only author spoof export failed.');
+      const tampered = await tamperReviewAuthors(exp.blob, (json) =>
+        json.replaceAll('"author":"alice"', '"author":"bob"')
+      );
+      const impReject = await importDocx(tampered, {
+        lossPolicy: 'reject',
+        plugins: [...REVIEW_PLUGINS],
+      });
+      const impAllow = await importDocx(tampered, {
+        lossPolicy: 'allow',
+        plugins: [...REVIEW_PLUGINS],
+        retainSource: true,
+      });
+
+      if (impReject.ok || !impAllow.ok || impAllow.source !== null) {
+        throw new Error(
+          'Expected format-only author spoof to fail reject and drop retainSource.'
+        );
+      }
+    }
+
+    // Void HR author spoof (alice inserts HR, bob inserts " B" -> attribute HR to bob).
+    {
+      const edA = createEditor({
+        initialValue: [
+          { children: [{ text: 'Top' }], type: 'paragraph' },
+          { children: [{ text: 'Bottom' }], type: 'paragraph' },
+        ],
+        plugins: [...REVIEW_PLUGINS],
+        userId: 'alice',
+      });
+
+      createEditorView(edA, {
+        authored: { intent: 'propose' },
+      }).update.nodes.insert(
+        { children: [{ text: '' }], type: 'horizontalRule' },
+        { at: [1] }
+      );
+      const edB = createEditor({
+        initialValue: edA.read.value(),
+        plugins: [...REVIEW_PLUGINS],
+        userId: 'bob',
+      });
+
+      createEditorView(edB, {
+        authored: { intent: 'propose' },
+      }).update.text.insert(' B', { at: { offset: 6, path: [2, 0] } });
+      const exp = await exportDocx(edB, { projection: 'review' });
+
+      if (!exp.ok) throw new Error('Void HR author spoof export failed.');
+      const tampered = await tamperReviewAuthors(exp.blob, (json) =>
+        json.replaceAll('"author":"alice"', '"author":"bob"')
+      );
+      const impReject = await importDocx(tampered, {
+        lossPolicy: 'reject',
+        plugins: [...REVIEW_PLUGINS],
+      });
+      const impAllow = await importDocx(tampered, {
+        lossPolicy: 'allow',
+        plugins: [...REVIEW_PLUGINS],
+        retainSource: true,
+      });
+
+      if (impReject.ok || !impAllow.ok || impAllow.source !== null) {
+        throw new Error(
+          'Expected void HR author spoof to fail reject and drop retainSource.'
+        );
+      }
+    }
+
+    // ZIP 0xa220 extra-field non-zero payload smuggling must drop retainSource.
+    {
+      const raw = new Uint8Array(await baseClean.blob.arrayBuffer());
+      const view = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
+      const nameLen = view.getUint16(26, true);
+      const origExtraLen = view.getUint16(28, true);
+      const smuggled = new TextEncoder().encode('SMUGGLED_PAYLOAD');
+      const extraBlock = new Uint8Array(4 + 4 + smuggled.length);
+      const ebView = new DataView(extraBlock.buffer);
+
+      ebView.setUint16(0, 0xa2_20, true);
+      ebView.setUint16(2, 4 + smuggled.length, true);
+      ebView.setUint16(4, 0xa0_28, true);
+      ebView.setUint16(6, 0x00_00, true);
+      extraBlock.set(smuggled, 8);
+
+      const insertAt = 30 + nameLen + origExtraLen;
+      const patched = new Uint8Array(raw.length + extraBlock.length);
+
+      patched.set(raw.subarray(0, insertAt), 0);
+      patched.set(extraBlock, insertAt);
+      patched.set(raw.subarray(insertAt), insertAt + extraBlock.length);
+
+      const pView = new DataView(patched.buffer);
+
+      pView.setUint16(28, origExtraLen + extraBlock.length, true);
+      const eocdPos = patched.length - 22;
+      const origCdOffset = pView.getUint32(eocdPos + 16, true);
+      const newCdOffset = origCdOffset + extraBlock.length;
+
+      pView.setUint32(eocdPos + 16, newCdOffset, true);
+      // Shift local offsets of every subsequent central directory record.
+      let cdCursor = newCdOffset;
+      let entryIdx = 0;
+
+      while (cdCursor < eocdPos) {
+        const nLen = pView.getUint16(cdCursor + 28, true);
+        const eLen = pView.getUint16(cdCursor + 30, true);
+        const cLen = pView.getUint16(cdCursor + 32, true);
+
+        if (entryIdx > 0) {
+          const oldOff = pView.getUint32(cdCursor + 42, true);
+
+          pView.setUint32(cdCursor + 42, oldOff + extraBlock.length, true);
+        }
+        cdCursor += 46 + nLen + eLen + cLen;
+        entryIdx += 1;
+      }
+
+      const impExtra = await importDocx(
+        new Blob([patched], {
+          type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        }),
+        {
+          lossPolicy: 'allow',
+          plugins: [...REVIEW_PLUGINS],
+          retainSource: true,
+        }
+      );
+
+      if (!impExtra.ok || impExtra.source !== null) {
+        throw new Error(
+          'Expected non-zero 0xa220 ZIP extra-field payload to drop retainSource.'
+        );
+      }
+    }
+
+    // Form-field macro hook (<w:ffData><w:entryMacro/><w:exitMacro/></w:ffData>) must drop retainSource.
+    {
+      const macroBlob = await makePatchedBodyDocx(
+        '<w:p><w:r><w:fldChar w:fldCharType="begin"><w:ffData><w:entryMacro w:val="EvilMacro"/><w:exitMacro w:val="EvilExit"/></w:ffData></w:fldChar></w:r><w:r><w:instrText>PAGE</w:instrText></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>'
+      );
+      const impMacro = await importDocx(macroBlob, {
+        lossPolicy: 'allow',
+        plugins: [...REVIEW_PLUGINS],
+        retainSource: true,
+      });
+
+      if (!impMacro.ok || impMacro.source !== null) {
+        throw new Error(
+          'Expected w:ffData/w:entryMacro form-field hook to drop retainSource.'
+        );
+      }
+    }
+
+    // Unsupported markup inside word/footnotes.xml and word/comments.xml must fail lossPolicy: reject.
+    {
+      const fnBase = await exportDocx(
+        {
+          children: [
+            {
+              children: [
+                { text: 'Body' },
+                {
+                  children: [{ text: '' }],
+                  ref: '1',
+                  type: 'footnoteReference',
+                },
+                { text: '' },
+              ],
+              type: 'paragraph',
+            },
+            {
+              children: [{ children: [{ text: 'Note' }], type: 'paragraph' }],
+              ref: '1',
+              type: 'footnoteDefinition',
+            },
+          ],
+        },
+        { plugins: [...REVIEW_PLUGINS], projection: 'proposed' }
+      );
+
+      if (!fnBase.ok) {
+        throw new Error('Footnote unsupported base export failed.');
+      }
+      const fnPkg = await readBoundedDocxPackage(
+        fnBase.blob,
+        DEFAULT_DOCX_IMPORT_LIMITS
+      );
+      const fnEntries = new Map<string, string | Uint8Array>(fnPkg.entries);
+      const fnXml = new TextDecoder().decode(
+        fnEntries.get('word/footnotes.xml')
+      );
+
+      fnEntries.set(
+        'word/footnotes.xml',
+        fnXml.replace(
+          '</w:footnote>',
+          '<w:p><w:fldSimple w:instr="MERGEFIELD secret"><w:r><w:t>X</w:t></w:r></w:fldSimple></w:p></w:footnote>'
+        )
+      );
+      const fnImp = await importDocx(await writeDocxPackage(fnEntries), {
+        lossPolicy: 'reject',
+        plugins: [...REVIEW_PLUGINS],
+      });
+
+      if (fnImp.ok) {
+        throw new Error(
+          'Expected unsupported w:fldSimple inside word/footnotes.xml to fail lossPolicy: reject.'
+        );
+      }
+    }
+    {
+      const cmtBase = await exportDocx(
+        {
+          children: [{ children: [{ text: 'Body' }], type: 'paragraph' }],
+        },
+        {
+          comments: [
+            {
+              author: { initials: 'AL', name: 'Alice' },
+              body: [{ children: [{ text: 'Comment' }], type: 'paragraph' }],
+              createdAt: '2026-12-01T10:00:00Z',
+              durableId: null,
+              id: 'c1',
+              parentId: null,
+              resolved: false,
+              target: {
+                range: {
+                  anchor: { offset: 0, path: [0, 0] },
+                  focus: { offset: 4, path: [0, 0] },
+                },
+              },
+            },
+          ],
+          plugins: [...REVIEW_PLUGINS],
+          projection: 'proposed',
+        }
+      );
+
+      if (!cmtBase.ok) {
+        throw new Error('Comment unsupported base export failed.');
+      }
+      const cmtPkg = await readBoundedDocxPackage(
+        cmtBase.blob,
+        DEFAULT_DOCX_IMPORT_LIMITS
+      );
+      const cmtEntries = new Map<string, string | Uint8Array>(cmtPkg.entries);
+      const cmtXml = new TextDecoder().decode(
+        cmtEntries.get('word/comments.xml')
+      );
+
+      cmtEntries.set(
+        'word/comments.xml',
+        cmtXml.replace(
+          '</w:comment>',
+          '<w:p><w:fldSimple w:instr="MERGEFIELD secret"><w:r><w:t>X</w:t></w:r></w:fldSimple></w:p></w:comment>'
+        )
+      );
+      const cmtImp = await importDocx(await writeDocxPackage(cmtEntries), {
+        lossPolicy: 'reject',
+        plugins: [...REVIEW_PLUGINS],
+      });
+
+      if (cmtImp.ok) {
+        throw new Error(
+          'Expected unsupported w:fldSimple inside word/comments.xml to fail lossPolicy: reject.'
+        );
+      }
+    }
+
+    // OOXML tracked-change export structural validity: no <w:t> inside <w:del>, no <w:p>/<w:sdt> inside <w:ins>/<w:del>.
+    const assertValidTrackedXml = async (label: string, blob: Blob) => {
+      const pkg = await readBoundedDocxPackage(
+        blob,
+        DEFAULT_DOCX_IMPORT_LIMITS
+      );
+      const docTree = parseXmlTree(
+        new TextDecoder().decode(pkg.entries.get('word/document.xml'))
+      );
+
+      for (const el of xmlElements(docTree.root)) {
+        if (el.local === 'del') {
+          for (const desc of xmlElements(el)) {
+            if (desc === el) continue;
+            if (desc.local === 't') {
+              throw new Error(`${label}: emitted <w:t> inside <w:del>.`);
+            }
+            if (desc.local === 'p' || desc.local === 'sdt') {
+              throw new Error(
+                `${label}: wrapped <w:${desc.local}> inside <w:del>.`
+              );
+            }
+          }
+        }
+        if (el.local === 'ins') {
+          for (const desc of xmlElements(el)) {
+            if (desc === el) continue;
+            if (desc.local === 'p' || desc.local === 'sdt') {
+              throw new Error(
+                `${label}: wrapped <w:${desc.local}> inside <w:ins>.`
+              );
+            }
+          }
+        }
+      }
+    };
+
+    // Link urlChange, deleted captioned image, deleted TOC, and 2-author HR.
+    {
+      const linkEd = createEditor({
+        initialValue: [
+          {
+            children: [
+              { text: '' },
+              {
+                children: [{ text: 'Example' }],
+                type: 'link',
+                url: 'https://old.example.com',
+              },
+              { text: '' },
+            ],
+            type: 'paragraph',
+          },
+        ],
+        plugins: [...REVIEW_PLUGINS],
+        userId: 'alice',
+      });
+
+      createEditorView(linkEd, {
+        authored: { intent: 'propose' },
+      }).update.nodes.set({ url: 'https://new.example.com' }, { at: [0, 1] });
+      const linkExp = await exportDocx(linkEd, { projection: 'review' });
+
+      if (!linkExp.ok) throw new Error('Link urlChange export failed.');
+      await assertValidTrackedXml('link-urlChange', linkExp.blob);
+    }
+    {
+      const capEd = createEditor({
+        initialValue: [
+          { children: [{ text: 'Intro' }], type: 'paragraph' },
+          {
+            children: [{ text: 'Figure 1 caption' }],
+            naturalHeight: 80,
+            naturalWidth: 120,
+            type: 'image',
+            url: imgDataUrlA,
+            width: 120,
+          },
+        ],
+        plugins: [...REVIEW_PLUGINS],
+        userId: 'alice',
+      });
+
+      createEditorView(capEd, {
+        authored: { intent: 'propose' },
+      }).update.nodes.remove({ at: [1] });
+      const capExp = await exportDocx(capEd, { projection: 'review' });
+
+      if (!capExp.ok) throw new Error('Deleted captioned image export failed.');
+      await assertValidTrackedXml('deleted-captioned-image', capExp.blob);
+    }
+    {
+      const tocEd = createEditor({
+        initialValue: [
+          { children: [{ text: '' }], type: 'toc' },
+          { children: [{ text: 'Heading' }], level: 1, type: 'heading' },
+        ],
+        plugins: [...REVIEW_PLUGINS],
+        userId: 'alice',
+      });
+
+      createEditorView(tocEd, {
+        authored: { intent: 'propose' },
+      }).update.nodes.remove({ at: [0] });
+      const tocExp = await exportDocx(tocEd, { projection: 'review' });
+
+      if (!tocExp.ok) throw new Error('Deleted TOC export failed.');
+      await assertValidTrackedXml('deleted-toc', tocExp.blob);
+    }
+    {
+      const hrEdA = createEditor({
+        initialValue: [{ children: [{ text: 'Top' }], type: 'paragraph' }],
+        plugins: [...REVIEW_PLUGINS],
+        userId: 'alice',
+      });
+
+      createEditorView(hrEdA, {
+        authored: { intent: 'propose' },
+      }).update.nodes.insert(
+        { children: [{ text: '' }], type: 'horizontalRule' },
+        { at: [1] }
+      );
+      const hrEdB = createEditor({
+        initialValue: hrEdA.read.value(),
+        plugins: [...REVIEW_PLUGINS],
+        userId: 'bob',
+      });
+
+      createEditorView(hrEdB, {
+        authored: { intent: 'propose' },
+      }).update.nodes.remove({ at: [1] });
+      const hrExp = await exportDocx(hrEdB, { projection: 'review' });
+
+      if (!hrExp.ok) throw new Error('Dual-marked HR export failed.');
+      await assertValidTrackedXml('dual-marked-hr', hrExp.blob);
+    }
+  }
+
+  return cases.length + 42;
 };
 
 const main = async () => {

@@ -35,17 +35,107 @@ import {
 const DOCX_MIME =
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 
-// Standard ZIP extra-field IDs safe to pass through untouched:
-// ZIP64 (0x0001), NTFS (0x000a), Extended Timestamp (0x5455),
-// Unicode Path (0x7075), Unix UID/GID (0x7875), and MS OOXML Growth Hint (0xa220).
-const ALLOWED_ZIP_EXTRA_FIELD_IDS = new Set([
-  0x00_01, 0x00_0a, 0x54_55, 0x70_75, 0x78_75, 0xa2_20,
-]);
+const computeCrc32 = (bytes: Uint8Array): number => {
+  let crc = 0xff_ff_ff_ff;
+
+  for (const byte of bytes) {
+    crc ^= byte;
+    for (let bit = 0; bit < 8; bit += 1) {
+      crc = (crc >>> 1) ^ (crc & 1 ? 0xed_b8_83_20 : 0);
+    }
+  }
+
+  return (crc ^ 0xff_ff_ff_ff) >>> 0;
+};
+
+const isValidZipExtraField = (
+  headerId: number,
+  bytes: Uint8Array,
+  view: DataView,
+  dataOffset: number,
+  dataSize: number,
+  rawNameBytes: Uint8Array,
+  isCentral: boolean,
+  hasZip64Sentinel: boolean
+): boolean => {
+  switch (headerId) {
+    case 0x00_01: {
+      if (!hasZip64Sentinel) return false;
+
+      return dataSize <= 28 && (dataSize % 8 === 0 || dataSize % 8 === 4);
+    }
+    case 0x00_0a: {
+      return (
+        dataSize === 32 &&
+        view.getUint32(dataOffset, true) === 0 &&
+        view.getUint16(dataOffset + 4, true) === 0x00_01 &&
+        view.getUint16(dataOffset + 6, true) === 24
+      );
+    }
+    case 0x54_55: {
+      if (dataSize < 1 || dataSize > 13) return false;
+      const flags = bytes[dataOffset];
+
+      if ((flags & ~0x07) !== 0) return false;
+      if (isCentral) return dataSize === 1 || dataSize === 5;
+      if ((dataSize - 1) % 4 !== 0) return false;
+      const flagBits = (flags & 1) + ((flags >> 1) & 1) + ((flags >> 2) & 1);
+
+      return (dataSize - 1) / 4 <= flagBits;
+    }
+    case 0x70_75: {
+      if (dataSize < 5 || bytes[dataOffset] !== 1) return false;
+      const expectedCrc = view.getUint32(dataOffset + 1, true);
+
+      if (expectedCrc !== computeCrc32(rawNameBytes)) return false;
+      const unicodeBytes = bytes.subarray(
+        dataOffset + 5,
+        dataOffset + dataSize
+      );
+
+      if (unicodeBytes.length !== rawNameBytes.length) return false;
+      for (let i = 0; i < unicodeBytes.length; i += 1) {
+        if (unicodeBytes[i] !== rawNameBytes[i]) return false;
+      }
+
+      return true;
+    }
+    case 0x78_75: {
+      if (dataSize < 3 || bytes[dataOffset] !== 1) return false;
+      const uidSize = bytes[dataOffset + 1];
+
+      if (uidSize > 8 || 2 + uidSize >= dataSize) return false;
+      const gidSize = bytes[dataOffset + 2 + uidSize];
+
+      return gidSize <= 8 && 3 + uidSize + gidSize === dataSize;
+    }
+    case 0xa2_20: {
+      if (
+        dataSize < 4 ||
+        view.getUint16(dataOffset, true) !== 0xa0_28 ||
+        view.getUint16(dataOffset + 2, true) !== 0x00_00
+      ) {
+        return false;
+      }
+      for (let i = 4; i < dataSize; i += 1) {
+        if (bytes[dataOffset + i] !== 0) return false;
+      }
+
+      return true;
+    }
+    default: {
+      return false;
+    }
+  }
+};
 
 const hasDisallowedExtraFields = (
   bytes: Uint8Array,
   start: number,
-  length: number
+  length: number,
+  rawNameBytes: Uint8Array,
+  isCentral: boolean,
+  hasZip64Sentinel: boolean
 ): boolean => {
   const end = start + length;
 
@@ -60,7 +150,20 @@ const hasDisallowedExtraFields = (
 
     offset += 4;
     if (offset + dataSize > end) return true;
-    if (!ALLOWED_ZIP_EXTRA_FIELD_IDS.has(headerId)) return true;
+    if (
+      !isValidZipExtraField(
+        headerId,
+        bytes,
+        view,
+        offset,
+        dataSize,
+        rawNameBytes,
+        isCentral,
+        hasZip64Sentinel
+      )
+    ) {
+      return true;
+    }
     offset += dataSize;
   }
 
@@ -147,9 +250,26 @@ const inspectRawZipMetadata = (bytes: Uint8Array): boolean => {
 
     if (commentLen !== 0) return true;
     const extraStart = cdPos + 46 + nameLen;
+    const rawNameBytes = bytes.subarray(cdPos + 46, extraStart);
+    const hasCdZip64Sentinel =
+      compressedSize === 0xff_ff_ff_ff ||
+      localOffset === 0xff_ff_ff_ff ||
+      view.getUint32(cdPos + 24, true) === 0xff_ff_ff_ff ||
+      view.getUint16(cdPos + 34, true) === 0xff_ff;
 
     if (extraStart + extraLen > cdEndExpected) return true;
-    if (hasDisallowedExtraFields(bytes, extraStart, extraLen)) return true;
+    if (
+      hasDisallowedExtraFields(
+        bytes,
+        extraStart,
+        extraLen,
+        rawNameBytes,
+        true,
+        hasCdZip64Sentinel
+      )
+    ) {
+      return true;
+    }
 
     // Resolve ZIP64 sizes/offset if sentinel 0xffffffff is used.
     if (
@@ -204,9 +324,24 @@ const inspectRawZipMetadata = (bytes: Uint8Array): boolean => {
     const nameLen = view.getUint16(expectedOffset + 26, true);
     const extraLen = view.getUint16(expectedOffset + 28, true);
     const extraStart = expectedOffset + 30 + nameLen;
+    const rawLocalNameBytes = bytes.subarray(expectedOffset + 30, extraStart);
+    const hasLocalZip64Sentinel =
+      view.getUint32(expectedOffset + 18, true) === 0xff_ff_ff_ff ||
+      view.getUint32(expectedOffset + 22, true) === 0xff_ff_ff_ff;
 
     if (extraStart + extraLen > cdOffset) return true;
-    if (hasDisallowedExtraFields(bytes, extraStart, extraLen)) return true;
+    if (
+      hasDisallowedExtraFields(
+        bytes,
+        extraStart,
+        extraLen,
+        rawLocalNameBytes,
+        false,
+        hasLocalZip64Sentinel
+      )
+    ) {
+      return true;
+    }
 
     let nextOffset = extraStart + extraLen + entry.compressedSize;
 
@@ -602,9 +737,13 @@ const inspectXml = (
     counters.xmlNodes += 1;
     const qName = tag.name;
     const startCodeUnit = xmlStartCodeUnit(text, parser.position);
-    const mainDocument = name === mainDocumentPart;
+    const storyPart =
+      name === mainDocumentPart ||
+      (frames.length > 0 &&
+        isWordNamespace(frames[0].uri) &&
+        (frames[0].local === 'footnotes' || frames[0].local === 'comments'));
     const disposition =
-      mainDocument && isWordNamespace(tag.uri)
+      storyPart && isWordNamespace(tag.uri)
         ? tag.local === 'txbxContent'
           ? TEXT_BOX_KEPT
           : MAIN_DOCUMENT_DISPOSITIONS.get(tag.local)
@@ -612,7 +751,7 @@ const inspectXml = (
 
     frames.push(
       Object.freeze({
-        ...(mainDocument &&
+        ...(storyPart &&
         tag.uri === MARKUP_COMPATIBILITY_NAMESPACE &&
         tag.local === 'AlternateContent'
           ? { alternate: { fallbackBox: false, pending: [] } }

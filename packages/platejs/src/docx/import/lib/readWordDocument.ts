@@ -503,17 +503,19 @@ const UNCAPTURABLE_TOC_LOCALS = new Set([
 
 const hasUncapturableTocMarkup = (
   element: XmlElement,
-  includeSelf = true
+  includeSelf = true,
+  allowWholeTocRev = false
 ): boolean => {
   if (
     includeSelf &&
     isWordElement(element) &&
-    UNCAPTURABLE_TOC_LOCALS.has(element.local)
+    UNCAPTURABLE_TOC_LOCALS.has(element.local) &&
+    !(allowWholeTocRev && (element.local === 'ins' || element.local === 'del'))
   ) {
     return true;
   }
   for (const child of xmlChildElements(element)) {
-    if (hasUncapturableTocMarkup(child, true)) return true;
+    if (hasUncapturableTocMarkup(child, true, allowWholeTocRev)) return true;
   }
 
   return false;
@@ -521,6 +523,48 @@ const hasUncapturableTocMarkup = (
 
 const EMPTY_TOC_PLACEHOLDER_TEXT =
   'Create a heading to display the table of contents.';
+
+const isUniformWholeTocRevision = (
+  paragraphs: readonly XmlElement[]
+): boolean => {
+  if (paragraphs.length === 0) return false;
+  const revSignature = (rPr: XmlElement | undefined): string => {
+    if (!rPr) return '';
+
+    return xmlChildElements(rPr)
+      .filter((el) => isWordElement(el, 'ins') || isWordElement(el, 'del'))
+      .map(
+        (el) =>
+          `${el.local}:${wordAttr(el, 'id') ?? ''}:${wordAttr(el, 'author') ?? ''}`
+      )
+      .join(',');
+  };
+  const firstSig = revSignature(
+    wordChild(wordChild(paragraphs[0], 'pPr'), 'rPr')
+  );
+
+  if (!firstSig) return false;
+
+  for (const p of paragraphs) {
+    if (revSignature(wordChild(wordChild(p, 'pPr'), 'rPr')) !== firstSig) {
+      return false;
+    }
+    for (const child of xmlChildElements(p)) {
+      if (
+        isWordElement(child, 'pPr') ||
+        isWordElement(child, 'bookmarkStart') ||
+        isWordElement(child, 'bookmarkEnd')
+      ) {
+        continue;
+      }
+      if (!isWordElement(child, 'ins') && !isWordElement(child, 'del')) {
+        return false;
+      }
+    }
+  }
+
+  return true;
+};
 
 const isCleanPlateTocContent = (sdtContent: XmlElement): boolean => {
   const paragraphs: XmlElement[] = [];
@@ -533,7 +577,13 @@ const isCleanPlateTocContent = (sdtContent: XmlElement): boolean => {
       continue;
     }
     if (!isWordElement(child, 'p')) return false;
-    if (hasUncapturableTocMarkup(child, true)) return false;
+    paragraphs.push(child);
+  }
+
+  const uniformWholeTocRev = isUniformWholeTocRevision(paragraphs);
+
+  for (const child of paragraphs) {
+    if (hasUncapturableTocMarkup(child, true, uniformWholeTocRev)) return false;
     if (
       xmlElements(child).some(
         (el) =>
@@ -544,7 +594,6 @@ const isCleanPlateTocContent = (sdtContent: XmlElement): boolean => {
     ) {
       return false;
     }
-    paragraphs.push(child);
   }
 
   if (
@@ -2192,6 +2241,21 @@ export const readWordStory = (
             }
           : undefined;
 
+      const pPrSectPr = wordChild(pPr, 'sectPr');
+
+      if (wordChild(pPrSectPr, 'sectPrChange')) {
+        diagnostics.push(
+          docxUnsupportedContent({
+            action: 'dropped',
+            feature: 'tracked-revision',
+            impact: 'lossy',
+            message:
+              'Unsupported Word tracked revision "sectPrChange" was omitted.',
+            part,
+          })
+        );
+      }
+
       const pPrRPr = wordChild(pPr, 'rPr');
       const pBreakEl = pPrRPr
         ? xmlChildElements(pPrRPr).find(
@@ -2205,6 +2269,7 @@ export const readWordStory = (
       let paragraphBreak:
         | Readonly<{ mode: 'delete' | 'insert'; revision: ActiveWordRevision }>
         | undefined;
+      let blockRevisions: readonly ActiveWordRevision[] = revisions;
 
       if (pBreakEl && revisions.length === 0) {
         const breakKind =
@@ -2219,15 +2284,41 @@ export const readWordStory = (
         if (revId) {
           const mode: 'delete' | 'insert' =
             breakKind === 'ins' || breakKind === 'moveTo' ? 'insert' : 'delete';
+          const visibleInlines = inlines.filter(
+            (item) => item.kind !== 'commentStart' && item.kind !== 'commentEnd'
+          );
+          const allInlinesHaveSameRev =
+            visibleInlines.length > 0 &&
+            visibleInlines.every((item) => {
+              const itemRevs =
+                item.kind === 'link'
+                  ? [
+                      ...item.revisions,
+                      ...item.children.flatMap((c) => c.revisions),
+                    ]
+                  : item.revisions;
 
-          paragraphBreak = { mode, revision: { id: revId, mode } };
+              return itemRevs.some((r) => r.id === revId && r.mode === mode);
+            });
+
+          if (allInlinesHaveSameRev) {
+            blockRevisions = [{ id: revId, mode }];
+          } else {
+            paragraphBreak = { mode, revision: { id: revId, mode } };
+          }
         }
       }
 
       const buildTextBlock = (
         segmentInlines: readonly WordInlineNode[],
         segmentProps: DocxImportBlockProps | undefined,
-        segmentBindings: readonly string[] | undefined
+        segmentBindings: readonly string[] | undefined,
+        segmentBreak:
+          | Readonly<{
+              mode: 'delete' | 'insert';
+              revision: ActiveWordRevision;
+            }>
+          | undefined = paragraphBreak
       ): WordBlockNode => {
         if (resolved.headingLevel !== undefined) {
           return {
@@ -2235,9 +2326,9 @@ export const readWordStory = (
             children: segmentInlines,
             kind: 'heading',
             level: resolved.headingLevel,
-            ...(paragraphBreak ? { paragraphBreak } : {}),
+            ...(segmentBreak ? { paragraphBreak: segmentBreak } : {}),
             ...(segmentProps ? { props: segmentProps } : {}),
-            revisions,
+            revisions: blockRevisions,
           };
         }
 
@@ -2266,7 +2357,7 @@ export const readWordStory = (
             children: codeInlines,
             kind: 'codeBlock',
             ...(segmentProps ? { props: segmentProps } : {}),
-            revisions,
+            revisions: blockRevisions,
           };
         }
 
@@ -2274,9 +2365,9 @@ export const readWordStory = (
           ...(segmentBindings ? { bindingIds: segmentBindings } : {}),
           children: segmentInlines,
           kind: 'paragraph',
-          ...(paragraphBreak ? { paragraphBreak } : {}),
+          ...(segmentBreak ? { paragraphBreak: segmentBreak } : {}),
           ...(segmentProps ? { props: segmentProps } : {}),
-          revisions,
+          revisions: blockRevisions,
         };
 
         if (resolved.isBlockquote) {
@@ -2288,7 +2379,7 @@ export const readWordStory = (
             children: [paragraphBlock],
             kind: 'blockquote',
             ...(quoteProps ? { props: quoteProps } : {}),
-            revisions,
+            revisions: blockRevisions,
           };
         }
 
@@ -2300,7 +2391,24 @@ export const readWordStory = (
       );
 
       if (!hasInlineImage) {
-        return [buildTextBlock(inlines, props, bindings)];
+        const single = buildTextBlock(inlines, props, bindings);
+
+        if (
+          paragraphBreak &&
+          single.kind !== 'paragraph' &&
+          single.kind !== 'heading'
+        ) {
+          diagnostics.push(
+            docxLossyContent({
+              feature: 'tracked-revision',
+              message:
+                'DOCX paragraph-break tracked revision on a non-paragraph block could not be preserved losslessly.',
+              part,
+            })
+          );
+        }
+
+        return [single];
       }
 
       // Split mixed text + image paragraphs into ordered blocks, attaching
@@ -2312,12 +2420,17 @@ export const readWordStory = (
           (item) => item.kind !== 'commentStart' && item.kind !== 'commentEnd'
         );
 
-      const flushTextSegment = () => {
+      const flushTextSegment = (isTrailing = false) => {
         if (!hasVisibleInlines(currentText)) return;
         const isFirst = emitted.length === 0;
 
         emitted.push(
-          buildTextBlock(currentText, isFirst ? props : nonListProps, bindings)
+          buildTextBlock(
+            currentText,
+            isFirst ? props : nonListProps,
+            bindings,
+            isTrailing ? paragraphBreak : undefined
+          )
         );
         currentText = [];
       };
@@ -2363,7 +2476,23 @@ export const readWordStory = (
           currentText.push(item);
         }
       }
-      flushTextSegment();
+      flushTextSegment(true);
+      const lastEmitted = emitted.at(-1);
+
+      if (
+        paragraphBreak &&
+        (!lastEmitted ||
+          (lastEmitted.kind !== 'paragraph' && lastEmitted.kind !== 'heading'))
+      ) {
+        diagnostics.push(
+          docxLossyContent({
+            feature: 'tracked-revision',
+            message:
+              'DOCX paragraph-break tracked revision on a mixed image paragraph could not be preserved losslessly.',
+            part,
+          })
+        );
+      }
 
       // Attach trailing comment markers after the last image to that image
       // block so comment endpoints stay anchored across mixed/image paragraphs.
@@ -2592,6 +2721,13 @@ export const readWordStory = (
         );
       };
 
+      if (
+        wordChild(tblPr, 'tblPrChange') ||
+        wordChild(tblGrid, 'tblGridChange')
+      ) {
+        recordTableStructuralRevision();
+      }
+
       const walkTableChildren = (
         parent: XmlElement,
         targetLocal: 'tc' | 'tr',
@@ -2655,6 +2791,15 @@ export const readWordStory = (
         const tblPrEx = wordChild(child, 'tblPrEx');
         const rowShd = readWordShading(wordChild(tblPrEx, 'shd'));
         const trPr = wordChild(child, 'trPr');
+
+        if (wordChild(trPr, 'del')) {
+          recordTableStructuralRevision();
+
+          return;
+        }
+        if (wordChild(trPr, 'ins') || wordChild(trPr, 'trPrChange')) {
+          recordTableStructuralRevision();
+        }
         const rowHeader = wordChild(trPr, 'tblHeader') !== undefined;
         const gridBefore = Number(
           wordAttr(wordChild(trPr, 'gridBefore'), 'val')
@@ -2685,6 +2830,15 @@ export const readWordStory = (
 
         walkTableChildren(child, 'tc', (cellEl) => {
           const tcPr = wordChild(cellEl, 'tcPr');
+
+          if (
+            wordChild(tcPr, 'cellDel') ||
+            wordChild(tcPr, 'cellIns') ||
+            wordChild(tcPr, 'cellMerge') ||
+            wordChild(tcPr, 'tcPrChange')
+          ) {
+            recordTableStructuralRevision();
+          }
           const cellShd = readWordShading(wordChild(tcPr, 'shd'));
           const effectiveShd =
             cellShd.kind !== 'unset'
@@ -3384,11 +3538,36 @@ export const readWordStory = (
             if (revId) {
               if (isEmptyNonDrawing) {
                 if (oldIsHr && !newIsHr) {
+                  const pPrRPrEl = wordChild(pPr, 'rPr');
+                  const insertedIds: string[] = [];
+
+                  if (pPrRPrEl) {
+                    for (const mark of xmlChildElements(pPrRPrEl)) {
+                      if (
+                        isWordElement(mark, 'ins') ||
+                        isWordElement(mark, 'moveTo')
+                      ) {
+                        const insRevId = registerRevision(
+                          mark,
+                          mark.local === 'ins' ? 'ins' : 'moveTo'
+                        );
+
+                        if (insRevId) {
+                          insertedIds.push(insRevId);
+                          activeRevisions.push({
+                            id: insRevId,
+                            mode: 'insert',
+                          });
+                        }
+                      }
+                    }
+                  }
                   activeRevisions.push({ id: revId, mode: 'delete' });
                   rawBlocks.push(
                     ...readSingleParagraph(child, oldPPr, oldListItem)
                   );
                   activeRevisions.pop();
+                  activeRevisions.length -= insertedIds.length;
                   continue;
                 }
                 if (!oldIsHr && newIsHr) {
@@ -3447,12 +3626,76 @@ export const readWordStory = (
           }
           recordConsumedElement(child);
           const bindings = tocBindings.size > 0 ? [...tocBindings] : undefined;
+          let tocRevisions = currentRevisions();
+
+          if (tocRevisions.length === 0) {
+            const sdtParas = xmlChildElements(sdtContent).filter((el) =>
+              isWordElement(el, 'p')
+            );
+            const inferred: ActiveWordRevision[] = [];
+            const seenKeys = new Set<string>();
+
+            if (
+              sdtParas.length > 0 &&
+              sdtParas.every((pEl) => {
+                const pRPr = wordChild(wordChild(pEl, 'pPr'), 'rPr');
+
+                return Boolean(
+                  pRPr &&
+                  xmlChildElements(pRPr).some(
+                    (el) =>
+                      isWordElement(el, 'ins') ||
+                      isWordElement(el, 'del') ||
+                      isWordElement(el, 'moveTo') ||
+                      isWordElement(el, 'moveFrom')
+                  )
+                );
+              })
+            ) {
+              const firstPRPr = wordChild(wordChild(sdtParas[0], 'pPr'), 'rPr');
+
+              if (firstPRPr) {
+                for (const mark of xmlChildElements(firstPRPr)) {
+                  if (
+                    isWordElement(mark, 'ins') ||
+                    isWordElement(mark, 'moveTo')
+                  ) {
+                    const revId = registerRevision(
+                      mark,
+                      mark.local === 'ins' ? 'ins' : 'moveTo'
+                    );
+
+                    if (revId && !seenKeys.has(`insert:${revId}`)) {
+                      seenKeys.add(`insert:${revId}`);
+                      inferred.push({ id: revId, mode: 'insert' });
+                    }
+                  } else if (
+                    isWordElement(mark, 'del') ||
+                    isWordElement(mark, 'moveFrom')
+                  ) {
+                    const revId = registerRevision(
+                      mark,
+                      mark.local === 'del' ? 'del' : 'moveFrom'
+                    );
+
+                    if (revId && !seenKeys.has(`delete:${revId}`)) {
+                      seenKeys.add(`delete:${revId}`);
+                      inferred.push({ id: revId, mode: 'delete' });
+                    }
+                  }
+                }
+              }
+            }
+            if (inferred.length > 0) {
+              tocRevisions = inferred;
+            }
+          }
 
           rawBlocks.push({
             ...(bindings ? { bindingIds: bindings } : {}),
             children: fallbackBlocks,
             kind: 'toc',
-            revisions: currentRevisions(),
+            revisions: tocRevisions,
           });
           continue;
         }
@@ -3501,6 +3744,22 @@ export const readWordStory = (
         if (revId) activeRevisions.push({ id: revId, mode: 'delete' });
         rawBlocks.push(...readBlockContainer(child, suppressTocFields));
         if (revId) activeRevisions.pop();
+        continue;
+      }
+
+      if (isWordElement(child, 'sectPr')) {
+        if (wordChild(child, 'sectPrChange')) {
+          diagnostics.push(
+            docxUnsupportedContent({
+              action: 'dropped',
+              feature: 'tracked-revision',
+              impact: 'lossy',
+              message:
+                'Unsupported Word tracked revision "sectPrChange" was omitted.',
+              part,
+            })
+          );
+        }
         continue;
       }
 
