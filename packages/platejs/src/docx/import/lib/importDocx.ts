@@ -1229,8 +1229,9 @@ const compileDocxImportTarget = <V extends Value>(
             const pushDecoded = (
               decoded: Descendant | readonly Descendant[],
               block: WordBlockNode
-            ) => {
+            ): Descendant[] => {
               const list = Array.isArray(decoded) ? decoded : [decoded];
+              const pushed: Descendant[] = [];
 
               for (const item of list) {
                 const withProps =
@@ -1247,7 +1248,10 @@ const compileDocxImportTarget = <V extends Value>(
                   bindingIdsByBlock.set(withRev, block.bindingIds);
                 }
                 out.push(withRev);
+                pushed.push(withRev);
               }
+
+              return pushed;
             };
 
             const attachVoidBlockComments = (
@@ -1389,12 +1393,13 @@ const compileDocxImportTarget = <V extends Value>(
                   });
 
                   if (decoded) {
+                    const pushed = pushDecoded(decoded, block);
+
                     attachVoidBlockComments(
-                      decoded,
+                      pushed,
                       block.commentStarts,
                       block.commentEnds
                     );
-                    pushDecoded(decoded, block);
                     continue;
                   }
                 }
@@ -1425,8 +1430,13 @@ const compileDocxImportTarget = <V extends Value>(
                   });
 
                   if (decoded) {
-                    attachVoidBlockComments(decoded);
-                    pushDecoded(decoded, block);
+                    const pushed = pushDecoded(decoded, block);
+
+                    attachVoidBlockComments(
+                      pushed,
+                      block.commentStarts,
+                      block.commentEnds
+                    );
                     continue;
                   }
                 }
@@ -1575,12 +1585,13 @@ const compileDocxImportTarget = <V extends Value>(
                   });
 
                   if (decoded) {
+                    const pushed = pushDecoded(decoded, block);
+
                     attachVoidBlockComments(
-                      decoded,
+                      pushed,
                       block.commentStarts,
                       block.commentEnds
                     );
-                    pushDecoded(decoded, block);
                     continue;
                   }
                 }
@@ -2008,14 +2019,23 @@ const compileDocxImportTarget = <V extends Value>(
                 if (entry.kind === 'format' && typeof entry.key === 'string') {
                   if (droppedDocxPropertyKeys.has(entry.key)) return false;
                   if (
-                    entry.before === undefined &&
                     entry.over === undefined &&
                     entry.write &&
                     typeof entry.write === 'object' &&
-                    !Array.isArray(entry.write) &&
-                    (entry.write as Record<string, unknown>).kind === 'remove'
+                    !Array.isArray(entry.write)
                   ) {
-                    return false;
+                    const writeRec = entry.write as Record<string, unknown>;
+
+                    if (
+                      (writeRec.kind === 'remove' &&
+                        (entry.before === undefined ||
+                          entry.before === false)) ||
+                      (writeRec.kind === 'set' &&
+                        'before' in entry &&
+                        dequal(entry.before, writeRec.value))
+                    ) {
+                      return false;
+                    }
                   }
                   if (
                     'before' in entry &&
@@ -2170,6 +2190,24 @@ const compileDocxImportTarget = <V extends Value>(
               }
             }
 
+            const canonicalizeValue = (value: unknown): unknown => {
+              if (Array.isArray(value)) return value.map(canonicalizeValue);
+              if (value && typeof value === 'object') {
+                const sorted: Record<string, unknown> = {};
+
+                for (const key of Object.keys(value).sort()) {
+                  const entry = (value as Record<string, unknown>)[key];
+
+                  if (entry !== undefined) {
+                    sorted[key] = canonicalizeValue(entry);
+                  }
+                }
+
+                return sorted;
+              }
+
+              return value;
+            };
             const normalizeLatex = (value: string): string =>
               value
                 .replaceAll(/\s+/g, '')
@@ -2182,16 +2220,6 @@ const compileDocxImportTarget = <V extends Value>(
                   : typeof record.ref === 'string'
                     ? record.ref
                     : '';
-            const markKeys = [
-              'bold',
-              'italic',
-              'underline',
-              'strikethrough',
-              'code',
-              'kbd',
-              'subscript',
-              'superscript',
-            ] as const;
             const canonicalColor = (value: unknown): string => {
               if (typeof value !== 'string') return '';
               const trimmed = value.trim();
@@ -2200,39 +2228,123 @@ const compileDocxImportTarget = <V extends Value>(
 
               return parseCssColorToHex(trimmed) ?? trimmed.toLowerCase();
             };
-            const textMarksOf = (record: Record<string, unknown>): string => {
-              let sig = markKeys.filter((k) => record[k] === true).join(';');
-              const colorHex = canonicalColor(record.color);
 
-              if (colorHex) {
-                sig += `;color=${colorHex}`;
+            type TextMarksSig = Readonly<{
+              color: string;
+              fill: string;
+              highlight: boolean;
+              other: string;
+            }>;
+
+            const textMarksOf = (
+              record: Record<string, unknown>
+            ): TextMarksSig => {
+              const otherParts: string[] = [];
+
+              for (const key of Object.keys(record).sort()) {
+                if (
+                  key === 'text' ||
+                  key === 'authored' ||
+                  key === 'color' ||
+                  key === 'backgroundColor' ||
+                  key === 'highlight'
+                ) {
+                  continue;
+                }
+                const value = record[key];
+
+                if (value === undefined || value === false) continue;
+                otherParts.push(
+                  `${key}=${JSON.stringify(canonicalizeValue(value))}`
+                );
               }
-              const fillHex =
-                canonicalColor(record.backgroundColor) ||
-                (record.highlight === true
-                  ? 'FFFF00'
-                  : canonicalColor(record.highlight));
 
-              if (fillHex) {
-                sig += `;fill=${fillHex}`;
+              return {
+                color: canonicalColor(record.color),
+                fill:
+                  canonicalColor(record.backgroundColor) ||
+                  (record.highlight === true
+                    ? ''
+                    : canonicalColor(record.highlight)),
+                highlight: record.highlight === true,
+                other: otherParts.join(';'),
+              };
+            };
+            const textMarksMatch = (
+              reviewMarks: TextMarksSig,
+              wordMarks: TextMarksSig
+            ): boolean => {
+              if (
+                reviewMarks.other !== wordMarks.other ||
+                reviewMarks.color !== wordMarks.color
+              ) {
+                return false;
+              }
+              if (reviewMarks.highlight && reviewMarks.fill === '') {
+                return (
+                  wordMarks.highlight ||
+                  (wordMarks.fill !== '' &&
+                    wordMarks.fill !== '000000' &&
+                    wordMarks.fill !== 'FFFFFF')
+                );
               }
 
-              return sig;
+              return (
+                reviewMarks.fill === wordMarks.fill &&
+                reviewMarks.highlight === wordMarks.highlight
+              );
             };
 
             type InlineToken =
               | Readonly<{
+                  blockContext: string;
                   children: readonly InlineToken[];
                   detail: string;
                   kind: 'inline';
                   type: string;
                 }>
-              | Readonly<{ kind: 'text'; marks: string; text: string }>;
+              | Readonly<{
+                  blockContext: string;
+                  kind: 'text';
+                  marks: TextMarksSig;
+                  text: string;
+                }>;
+
+            const inlineTokensMatch = (
+              reviewTokens: readonly InlineToken[],
+              wordTokens: readonly InlineToken[]
+            ): boolean => {
+              if (reviewTokens.length !== wordTokens.length) return false;
+              for (let i = 0; i < reviewTokens.length; i += 1) {
+                const a = reviewTokens[i];
+                const b = wordTokens[i];
+
+                if (a.kind !== b.kind || a.blockContext !== b.blockContext) {
+                  return false;
+                }
+                if (a.kind === 'text' && b.kind === 'text') {
+                  if (a.text !== b.text || !textMarksMatch(a.marks, b.marks)) {
+                    return false;
+                  }
+                } else if (
+                  a.kind === 'inline' &&
+                  b.kind === 'inline' &&
+                  (a.type !== b.type ||
+                    a.detail !== b.detail ||
+                    !inlineTokensMatch(a.children, b.children))
+                ) {
+                  return false;
+                }
+              }
+
+              return true;
+            };
 
             const collectInlines = (
               nodes: readonly Descendant[],
               flattenBlocks = false,
-              out: InlineToken[] = []
+              out: InlineToken[] = [],
+              blockContext = ''
             ): InlineToken[] => {
               for (const node of nodes) {
                 if (TextApi.isText(node)) {
@@ -2240,35 +2352,75 @@ const compileDocxImportTarget = <V extends Value>(
                   const marks = textMarksOf(node);
                   const prev = out.at(-1);
 
-                  if (prev?.kind === 'text' && prev.marks === marks) {
+                  if (
+                    prev?.kind === 'text' &&
+                    prev.blockContext === blockContext &&
+                    dequal(prev.marks, marks)
+                  ) {
                     out[out.length - 1] = {
+                      blockContext,
                       kind: 'text',
                       marks,
                       text: prev.text + node.text,
                     };
                   } else {
-                    out.push({ kind: 'text', marks, text: node.text });
+                    out.push({
+                      blockContext,
+                      kind: 'text',
+                      marks,
+                      text: node.text,
+                    });
                   }
                 } else if (editorSchema.isInline(node)) {
                   out.push({
+                    blockContext,
                     children: editorSchema.isVoid(node)
                       ? []
-                      : collectInlines(node.children),
+                      : collectInlines(node.children, false, [], blockContext),
                     detail: voidDetailOf(node),
                     kind: 'inline',
                     type: node.type,
                   });
                 } else if (flattenBlocks && !editorSchema.isVoid(node)) {
-                  collectInlines(node.children, true, out);
+                  const record = node as Record<string, unknown>;
+                  let nextContext = blockContext;
+
+                  if (
+                    node.type === 'heading' &&
+                    typeof record.level === 'number'
+                  ) {
+                    nextContext = `h${record.level}`;
+                  } else if (node.type === 'codeBlock') {
+                    nextContext = 'codeBlock';
+                  } else if (node.type === 'blockquote') {
+                    nextContext = 'blockquote';
+                  } else if (
+                    node.type === 'table' ||
+                    (blockContext === 'blockquote' &&
+                      (record.listType !== undefined ||
+                        record.listId !== undefined))
+                  ) {
+                    nextContext = '';
+                  }
+                  collectInlines(node.children, true, out, nextContext);
                 }
               }
 
               return out;
             };
+
+            type BlockSig = Readonly<{
+              checked: boolean | undefined;
+              inlines: readonly InlineToken[];
+              level: number | undefined;
+              type: string;
+              url: string | undefined;
+            }>;
+
             const collectBlocks = (
               nodes: readonly Descendant[],
-              out: unknown[] = []
-            ): unknown[] => {
+              out: BlockSig[] = []
+            ): BlockSig[] => {
               for (const node of nodes) {
                 if (
                   !ElementApi.isElement(node) ||
@@ -2307,6 +2459,28 @@ const compileDocxImportTarget = <V extends Value>(
 
               return out;
             };
+            const blocksMatch = (
+              reviewBlocks: readonly BlockSig[],
+              wordBlocks: readonly BlockSig[]
+            ): boolean => {
+              if (reviewBlocks.length !== wordBlocks.length) return false;
+              for (let i = 0; i < reviewBlocks.length; i += 1) {
+                const a = reviewBlocks[i];
+                const b = wordBlocks[i];
+
+                if (
+                  a.type !== b.type ||
+                  a.level !== b.level ||
+                  a.checked !== b.checked ||
+                  a.url !== b.url ||
+                  !inlineTokensMatch(a.inlines, b.inlines)
+                ) {
+                  return false;
+                }
+              }
+
+              return true;
+            };
             const VOID_LAYOUT_IGNORED_KEYS = new Set([
               'align',
               'alt',
@@ -2329,24 +2503,6 @@ const compileDocxImportTarget = <V extends Value>(
               'width',
               'widthPx',
             ]);
-            const canonicalizeValue = (value: unknown): unknown => {
-              if (Array.isArray(value)) return value.map(canonicalizeValue);
-              if (value && typeof value === 'object') {
-                const sorted: Record<string, unknown> = {};
-
-                for (const key of Object.keys(value).sort()) {
-                  const entry = (value as Record<string, unknown>)[key];
-
-                  if (entry !== undefined) {
-                    sorted[key] = canonicalizeValue(entry);
-                  }
-                }
-
-                return sorted;
-              }
-
-              return value;
-            };
             const collectVoids = (
               nodes: readonly Descendant[],
               out: string[] = []
@@ -2386,7 +2542,7 @@ const compileDocxImportTarget = <V extends Value>(
             };
 
             if (
-              !dequal(
+              !blocksMatch(
                 collectBlocks(fittedProposedDoc.children),
                 collectBlocks(proposed.children)
               ) ||
@@ -2461,7 +2617,7 @@ const compileDocxImportTarget = <V extends Value>(
                 collectHeadingLevels(fittedAcceptedDoc.children),
                 collectHeadingLevels(fittedNativeAccepted)
               ) &&
-              dequal(
+              inlineTokensMatch(
                 collectInlines(fittedAcceptedDoc.children, true),
                 collectInlines(fittedNativeAccepted, true)
               )

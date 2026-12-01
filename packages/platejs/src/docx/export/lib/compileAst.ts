@@ -196,6 +196,7 @@ export type CompiledParagraph = CompiledBlockCommon &
     preserveWhitespace?: boolean;
     previousListItem?: DocxListItem;
     previousStyle?:
+      | 'HTMLPreformatted'
       | 'Heading1'
       | 'Heading2'
       | 'Heading3'
@@ -235,6 +236,7 @@ export type CompiledBlockImage = CompiledBlockCommon &
     image: ResolvedDocxImage;
     kind: 'blockImage';
     reviewRun?: ReviewRun;
+    structureRevision?: DocxRevision;
     widthPx?: number;
   }>;
 
@@ -243,7 +245,9 @@ export type CompiledBlockEquation = CompiledBlockCommon &
     kind: 'blockEquation';
     latex: string;
     omml: string;
+    previousOmml?: string;
     reviewRun?: ReviewRun;
+    structureRevision?: DocxRevision;
   }>;
 
 export type CompiledHorizontalRule = CompiledBlockCommon &
@@ -437,7 +441,7 @@ type PendingBlock =
       lineHeight?: number;
       preserveWhitespace?: boolean;
       previousListItem?: DocxListItem;
-      previousStyle?: CompiledParagraph['style'];
+      previousStyle?: CompiledParagraph['previousStyle'];
       structureRevision?: DocxRevision;
       style?: CompiledParagraph['style'];
     })
@@ -456,13 +460,16 @@ type PendingBlock =
       heightPx?: number;
       kind: 'blockImage';
       reviewRun?: ReviewRun;
+      structureRevision?: DocxRevision;
       url: string;
       widthPx?: number;
     })
   | (PendingBlockBase & {
       kind: 'blockEquation';
       latex: string;
+      previousLatex?: string;
       reviewRun?: ReviewRun;
+      structureRevision?: DocxRevision;
     })
   | (PendingBlockBase & {
       kind: 'horizontalRule';
@@ -2020,7 +2027,7 @@ const compileStorySync = (
     listItem: DocxListItem | undefined,
     structureRevision: DocxRevision | undefined,
     previousListItem?: DocxListItem,
-    previousStyle?: CompiledParagraph['style']
+    previousStyle?: CompiledParagraph['previousStyle']
   ) => {
     for (const block of blocks) {
       if (block.kind === 'paragraph') {
@@ -2466,7 +2473,7 @@ const compileStorySync = (
         ? review.structurePreviousByTarget.get(elementTargetKey)
         : undefined;
     let previousListItem: DocxListItem | undefined;
-    let previousStyle: CompiledParagraph['style'] | undefined;
+    let previousStyle: CompiledParagraph['previousStyle'] | undefined;
 
     if (structurePrevious) {
       const prevRecord: Record<string, unknown> = { ...element };
@@ -2497,9 +2504,11 @@ const compileStorySync = (
         prevElement.level <= 6
       ) {
         previousStyle =
-          `Heading${prevElement.level}` as CompiledParagraph['style'];
+          `Heading${prevElement.level}` as CompiledParagraph['previousStyle'];
       } else if (prevElement.type === 'blockquote') {
         previousStyle = 'Quote';
+      } else if (prevElement.type === 'codeBlock') {
+        previousStyle = 'HTMLPreformatted';
       } else {
         previousStyle = 'Normal';
       }
@@ -2590,6 +2599,19 @@ const compileStorySync = (
             coverVoidBlockReviewRuns(element, root, path);
           }
           firstBlock.reviewRun = voidRun;
+        }
+        if (structureRevision) {
+          if (firstBlock.kind === 'blockImage') {
+            firstBlock.structureRevision = structureRevision;
+          } else if (firstBlock.kind === 'blockEquation') {
+            firstBlock.structureRevision = structureRevision;
+            if (
+              typeof structurePrevious?.latex === 'string' &&
+              structurePrevious.latex !== firstBlock.latex
+            ) {
+              firstBlock.previousLatex = structurePrevious.latex;
+            }
+          }
         }
       }
 
@@ -3899,6 +3921,10 @@ const resolveBlocksAsync = async (
       }
       case 'blockEquation': {
         const { omml } = await renderLatexToOmml(block.latex, 'block');
+        const previousRendered = block.previousLatex
+          ? await renderLatexToOmml(block.previousLatex, 'block')
+          : undefined;
+        const previousOmml = previousRendered?.omml;
 
         throwIfDocxAborted(options.signal);
         out.push({
@@ -3906,7 +3932,11 @@ const resolveBlocksAsync = async (
           kind: 'blockEquation',
           latex: block.latex,
           omml,
+          ...(previousOmml ? { previousOmml } : {}),
           ...(block.reviewRun ? { reviewRun: block.reviewRun } : {}),
+          ...(block.structureRevision
+            ? { structureRevision: block.structureRevision }
+            : {}),
         });
         break;
       }
@@ -3927,6 +3957,9 @@ const resolveBlocksAsync = async (
             image: resolution.image,
             kind: 'blockImage',
             ...(block.reviewRun ? { reviewRun: block.reviewRun } : {}),
+            ...(block.structureRevision
+              ? { structureRevision: block.structureRevision }
+              : {}),
             ...(block.widthPx !== undefined ? { widthPx: block.widthPx } : {}),
           });
         } else {

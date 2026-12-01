@@ -1,3 +1,4 @@
+import { dequal } from 'dequal';
 import { nanoid } from 'nanoid';
 
 import type {
@@ -445,6 +446,35 @@ class DocxNumberingRegistry {
     const counter: OpenCounter = { next: start + 1, numberingId };
 
     listState.counters[level] = counter;
+
+    return { level, numberingId };
+  }
+
+  allocateStatic(
+    item: DocxListItem
+  ): Readonly<{ level: number; numberingId: number }> {
+    const { level, levels, marker } = item;
+
+    if (marker.kind === 'task') {
+      return { level, numberingId: this.taskNumberingId(marker.checked) };
+    }
+    const type: 'ol' | 'ul' = marker.kind === 'numbered' ? 'ol' : 'ul';
+    const listState = this.createPlateList(type, levels);
+
+    listState.definition.firstKindByLevel.set(level, type);
+    listState.definition.styles.set(level, marker.style);
+    let numberingId = listState.definitionId;
+
+    if (type === 'ol' && marker.kind === 'numbered' && marker.number !== 1) {
+      this.lastId += 1;
+      numberingId = this.lastId;
+      this.overrides.push({
+        abstractId: listState.definitionId,
+        level,
+        numberingId,
+        start: marker.number,
+      });
+    }
 
     return { level, numberingId };
   }
@@ -1638,7 +1668,9 @@ export const buildOoxmlEntries = (
 
     if (block.structureRevision) {
       const prevListPlacement = block.previousListItem
-        ? numbering.allocate(block.previousListItem)
+        ? block.listItem && dequal(block.previousListItem, block.listItem)
+          ? listPlacement
+          : numbering.allocateStatic(block.previousListItem)
         : undefined;
 
       pPrChildren.push(
@@ -2386,7 +2418,10 @@ export const buildOoxmlEntries = (
         'w:val': 'single',
       }),
     ]);
-    const isDeletedHr = Boolean(reviewRun?.deletion);
+    const isInsertedAndDeletedHr =
+      Boolean(reviewRun?.deletion) &&
+      (reviewRun?.insertionsOuterFirst.length ?? 0) > 0;
+    const isDeletedHr = Boolean(reviewRun?.deletion) && !isInsertedAndDeletedHr;
     const hrRevision =
       reviewRun?.deletion ??
       reviewRun?.insertionsOuterFirst[0] ??
@@ -2400,7 +2435,7 @@ export const buildOoxmlEntries = (
               el('w:numId', { 'w:val': listPlacement.numberingId }),
             ])
           : null,
-        isDeletedHr ? null : hrBorder,
+        isDeletedHr || isInsertedAndDeletedHr ? null : hrBorder,
         hrBefore !== undefined || hrAfter !== undefined
           ? el('w:spacing', {
               ...(hrAfter !== undefined ? { 'w:after': hrAfter } : {}),
@@ -2500,17 +2535,51 @@ export const buildOoxmlEntries = (
         }
         case 'blockEquation': {
           const markers = buildBlockCommentMarkers(block.commentMarkers);
+          const listPPr = listPlacement
+            ? el('w:pPr', undefined, [
+                el('w:numPr', undefined, [
+                  el('w:ilvl', { 'w:val': listPlacement.level }),
+                  el('w:numId', { 'w:val': listPlacement.numberingId }),
+                ]),
+              ])
+            : null;
+
+          if (
+            block.previousOmml &&
+            block.structureRevision &&
+            !block.reviewRun
+          ) {
+            out.push(
+              el('w:p', undefined, [
+                listPPr,
+                ...(block.reviewBlockStart ?? []).map((name) =>
+                  el('w:bookmarkStart', {
+                    'w:id': getReviewBookmarkId(name),
+                    'w:name': name,
+                  })
+                ),
+                el('w:del', revisionAttrs(block.structureRevision), [
+                  raw(block.previousOmml),
+                ]),
+              ]),
+              el('w:p', undefined, [
+                listPPr,
+                ...markers.starts,
+                el('w:ins', revisionAttrs(block.structureRevision), [
+                  raw(block.omml),
+                ]),
+                ...markers.ends,
+                ...(block.reviewBlockEnd ?? []).map((name) =>
+                  el('w:bookmarkEnd', { 'w:id': getReviewBookmarkId(name) })
+                ),
+              ])
+            );
+            break;
+          }
 
           out.push(
             el('w:p', undefined, [
-              listPlacement
-                ? el('w:pPr', undefined, [
-                    el('w:numPr', undefined, [
-                      el('w:ilvl', { 'w:val': listPlacement.level }),
-                      el('w:numId', { 'w:val': listPlacement.numberingId }),
-                    ]),
-                  ])
-                : null,
+              listPPr,
               ...(block.reviewBlockStart ?? []).map((name) =>
                 el('w:bookmarkStart', {
                   'w:id': getReviewBookmarkId(name),
@@ -2538,16 +2607,24 @@ export const buildOoxmlEntries = (
           );
           const hasCaption = Boolean(block.caption && block.caption.length > 0);
           const markers = buildBlockCommentMarkers(block.commentMarkers);
+          const imgPPrChildren = [
+            listPlacement
+              ? el('w:numPr', undefined, [
+                  el('w:ilvl', { 'w:val': listPlacement.level }),
+                  el('w:numId', { 'w:val': listPlacement.numberingId }),
+                ])
+              : null,
+            block.structureRevision
+              ? el('w:pPrChange', revisionAttrs(block.structureRevision), [
+                  el('w:pPr'),
+                ])
+              : null,
+          ].filter((child): child is XmlRaw => child !== null);
 
           out.push(
             el('w:p', undefined, [
-              listPlacement
-                ? el('w:pPr', undefined, [
-                    el('w:numPr', undefined, [
-                      el('w:ilvl', { 'w:val': listPlacement.level }),
-                      el('w:numId', { 'w:val': listPlacement.numberingId }),
-                    ]),
-                  ])
+              imgPPrChildren.length > 0
+                ? el('w:pPr', undefined, imgPPrChildren)
                 : null,
               ...(block.reviewBlockStart ?? []).map((name) =>
                 el('w:bookmarkStart', {

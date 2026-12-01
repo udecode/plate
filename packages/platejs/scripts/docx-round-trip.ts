@@ -61,6 +61,7 @@ import {
 import {
   BaseFontBackgroundColorPlugin,
   BaseFontColorPlugin,
+  BaseFontSizePlugin,
   BaseLineHeightPlugin,
   BaseTextAlignPlugin,
 } from '../src/features/basic-styles';
@@ -3801,7 +3802,482 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     }
   }
 
-  return cases.length + 31;
+  // 30. Zero-revision script ('sup') and fontSize ('0px') smuggling must be rejected.
+  const scriptSmuggleBlob = await craftSmuggledReviewDocx(
+    [
+      {
+        children: [{ text: '10' }, { script: 'sup', text: '6' }],
+        type: 'paragraph',
+      },
+    ],
+    [{ children: [{ text: '106' }], type: 'paragraph' }]
+  );
+  const scriptSmuggleImp = await importDocx(scriptSmuggleBlob, {
+    lossPolicy: 'reject',
+    plugins: [...REVIEW_PLUGINS],
+  });
+
+  if (scriptSmuggleImp.ok) {
+    throw new Error(
+      'Expected zero-revision script mark smuggling to fail lossPolicy: reject.'
+    );
+  }
+  const fontSizePlugins = [...REVIEW_PLUGINS, BaseFontSizePlugin] as const;
+  const fontSizeSmuggleBlob = await craftSmuggledReviewDocx(
+    [{ children: [{ text: 'Hidden clause' }], type: 'paragraph' }],
+    [
+      {
+        children: [{ fontSize: '0px', text: 'Hidden clause' }],
+        type: 'paragraph',
+      },
+    ]
+  );
+  const fontSizeSmuggleImp = await importDocx(fontSizeSmuggleBlob, {
+    lossPolicy: 'reject',
+    plugins: [...fontSizePlugins],
+  });
+
+  if (fontSizeSmuggleImp.ok) {
+    throw new Error(
+      'Expected zero-revision fontSize: 0px smuggling to fail lossPolicy: reject.'
+    );
+  }
+
+  // 31. No-op <w:pPrChange><w:pPr/></w:pPrChange> equal-value format & codeBlock demotion forgeries must fail,
+  // while legitimate codeBlock -> paragraph pending review passes strict round-trip.
+  const craftNoopPPrChangeDocx = async (
+    seedDoc: Value,
+    forgedNodes: Value
+  ): Promise<Blob> => {
+    const cleanExp = await exportDocx(
+      { children: seedDoc },
+      { plugins: [...REVIEW_PLUGINS], projection: 'proposed' }
+    );
+
+    if (!cleanExp.ok) {
+      throw new Error(
+        `Base export for no-op pPrChange test failed: ${JSON.stringify(cleanExp.diagnostics)}`
+      );
+    }
+    const pkg = await readBoundedDocxPackage(
+      cleanExp.blob,
+      DEFAULT_DOCX_IMPORT_LIMITS
+    );
+    const dec = new TextDecoder();
+    const origDocXml = dec.decode(pkg.entries.get('word/document.xml'));
+    const bodyStart = origDocXml.indexOf('<w:body>') + '<w:body>'.length;
+    const sectIdx = origDocXml.lastIndexOf('<w:sectPr');
+    const docXml =
+      `${origDocXml.slice(0, bodyStart)}<w:bookmarkStart w:id="900" w:name="_ReviewBlock1"/>${origDocXml.slice(bodyStart, sectIdx)}<w:bookmarkEnd w:id="900"/>${origDocXml.slice(sectIdx)}`.replace(
+        '<w:p>',
+        '<w:p><w:pPr><w:pPrChange w:id="99" w:author="x" w:date="2026-12-01T00:00:00Z"><w:pPr/></w:pPrChange></w:pPr>'
+      );
+    const docTree = parseXmlTree(docXml);
+    const origRels = dec.decode(
+      pkg.entries.get('word/_rels/document.xml.rels')
+    );
+    const stylesBytes = pkg.entries.get('word/styles.xml');
+    const numberingBytes = pkg.entries.get('word/numbering.xml');
+    const fps = reviewBindingFingerprints(
+      reviewBindingBookmarks(docTree, new Set(['_ReviewBlock1'])),
+      reviewPackageKeys(
+        docTree,
+        {
+          ...(numberingBytes
+            ? { numbering: parseXmlTree(dec.decode(numberingBytes)) }
+            : {}),
+          relationships: parseXmlTree(origRels),
+          ...(stylesBytes
+            ? { styles: parseXmlTree(dec.decode(stylesBytes)) }
+            : {}),
+        },
+        (path) => pkg.entries.get(path)
+      )
+    );
+    const fp = fps.get('_ReviewBlock1');
+
+    if (!fp) {
+      throw new Error('Failed to recompute fingerprint for no-op pPrChange.');
+    }
+    const reviewPayload = JSON.stringify({
+      bindings: [
+        { fingerprint: fp, name: '_ReviewBlock1', nodes: forgedNodes },
+      ],
+      version: 1,
+    });
+    const entries = new Map<string, string | Uint8Array>();
+
+    for (const [k, v] of pkg.entries) entries.set(k, v);
+    entries.set('word/document.xml', docXml);
+    entries.set(
+      'customXml/item1.xml',
+      `<review xmlns="${REVIEW_PART_NAMESPACE}">${reviewPayload.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')}</review>`
+    );
+
+    return writeDocxPackage(entries);
+  };
+
+  for (const noopCase of [
+    {
+      forgedNodes: [
+        {
+          authored: [
+            {
+              at: 1,
+              author: 'CEO',
+              before: 'paragraph',
+              change: 'c-noop-eq',
+              id: 'm-noop-eq',
+              key: 'type',
+              kind: 'format',
+              write: { kind: 'set', value: 'paragraph' },
+            },
+          ],
+          children: [{ text: 'Plain' }],
+          type: 'paragraph',
+        },
+      ] as Value,
+      name: 'noop-pprchange-equal-type',
+    },
+    {
+      forgedNodes: [
+        {
+          authored: [
+            {
+              at: 1,
+              author: 'CEO',
+              before: 'codeBlock',
+              change: 'c-code-demote',
+              id: 'm-code-demote',
+              key: 'type',
+              kind: 'format',
+              write: { kind: 'set', value: 'paragraph' },
+            },
+          ],
+          children: [{ text: 'Plain' }],
+          type: 'paragraph',
+        },
+      ] as Value,
+      name: 'noop-pprchange-codeblock-demote',
+    },
+  ]) {
+    const forgedBlob = await craftNoopPPrChangeDocx(
+      [{ children: [{ text: 'Plain' }], type: 'paragraph' }],
+      noopCase.forgedNodes
+    );
+    const rejected = await importDocx(forgedBlob, {
+      lossPolicy: 'reject',
+      plugins: [...REVIEW_PLUGINS],
+    });
+
+    if (rejected.ok) {
+      throw new Error(
+        `No-op pPrChange forgery (${noopCase.name}) unexpectedly passed lossPolicy: reject.`
+      );
+    }
+  }
+
+  const codeToParaEd = createEditor({
+    initialValue: {
+      children: [{ children: [{ text: 'const x = 1;' }], type: 'codeBlock' }],
+    },
+    plugins: [...REVIEW_PLUGINS],
+    userId: 'alice',
+  });
+
+  createEditorView(codeToParaEd, {
+    authored: { intent: 'propose' },
+  }).update.nodes.set({ type: 'paragraph' }, { at: [0] });
+  const codeToParaExp = await exportDocx(codeToParaEd, {
+    lossPolicy: 'reject',
+    projection: 'review',
+  });
+
+  if (!codeToParaExp.ok) {
+    throw new Error(
+      `codeBlock->paragraph review export failed: ${JSON.stringify(codeToParaExp.diagnostics)}`
+    );
+  }
+  const codeToParaImp = await importDocx(codeToParaExp.blob, {
+    lossPolicy: 'reject',
+    plugins: [...REVIEW_PLUGINS],
+  });
+
+  if (!codeToParaImp.ok) {
+    throw new Error(
+      `codeBlock->paragraph review strict re-import failed: ${JSON.stringify(codeToParaImp.diagnostics)}`
+    );
+  }
+
+  // 32. Numbered list item 1 pending textAlign must not reset item 2 numbering,
+  // and 2-author HR insert+delete passes strict review round-trip.
+  const numberedAlignEd = createEditor({
+    initialValue: {
+      children: [
+        {
+          children: [{ text: 'First' }],
+          indent: 1,
+          listId: 'n1',
+          listType: 'numbered',
+          type: 'paragraph',
+        },
+        {
+          children: [{ text: 'Second' }],
+          indent: 1,
+          listId: 'n1',
+          listType: 'numbered',
+          type: 'paragraph',
+        },
+      ],
+    },
+    plugins: [...REVIEW_PLUGINS],
+    userId: 'alice',
+  });
+
+  createEditorView(numberedAlignEd, {
+    authored: { intent: 'propose' },
+  }).update.nodes.set({ textAlign: 'center' }, { at: [0] });
+  const numberedAlignExp = await exportDocx(numberedAlignEd, {
+    lossPolicy: 'reject',
+    projection: 'review',
+  });
+
+  if (!numberedAlignExp.ok) {
+    throw new Error(
+      `Numbered list align review export failed: ${JSON.stringify(numberedAlignExp.diagnostics)}`
+    );
+  }
+  const numberedAlignPkg = await readBoundedDocxPackage(
+    numberedAlignExp.blob,
+    DEFAULT_DOCX_IMPORT_LIMITS
+  );
+  const numberedXml = new TextDecoder().decode(
+    numberedAlignPkg.entries.get('word/numbering.xml')
+  );
+
+  if (numberedXml.includes('startOverride')) {
+    throw new Error(
+      `Expected numbered list item 1 pending textAlign not to emit bogus startOverride in numbering.xml, got: ${numberedXml}`
+    );
+  }
+  const numberedAlignImp = await importDocx(numberedAlignExp.blob, {
+    lossPolicy: 'reject',
+    plugins: [...REVIEW_PLUGINS],
+  });
+
+  if (!numberedAlignImp.ok) {
+    throw new Error(
+      `Numbered list align strict re-import failed: ${JSON.stringify(numberedAlignImp.diagnostics)}`
+    );
+  }
+
+  const twoAuthorHrEd = createEditor({
+    initialValue: {
+      children: [{ children: [{ text: 'Lead' }], type: 'paragraph' }],
+    },
+    plugins: [...REVIEW_PLUGINS],
+    userId: 'alice',
+  });
+
+  createEditorView(twoAuthorHrEd, {
+    authored: { intent: 'propose' },
+  }).update.nodes.insert(
+    { children: [{ text: '' }], type: 'horizontalRule' },
+    { at: [1] }
+  );
+  createEditorView(twoAuthorHrEd, {
+    authored: { actor: { id: 'bob' }, intent: 'propose' },
+  }).update.nodes.remove({ at: [1] });
+  const twoAuthorHrExp = await exportDocx(twoAuthorHrEd, {
+    lossPolicy: 'reject',
+    projection: 'review',
+  });
+
+  if (!twoAuthorHrExp.ok) {
+    throw new Error(
+      `Two-author HR insert+delete export failed: ${JSON.stringify(twoAuthorHrExp.diagnostics)}`
+    );
+  }
+  const twoAuthorHrImp = await importDocx(twoAuthorHrExp.blob, {
+    lossPolicy: 'reject',
+    plugins: [...REVIEW_PLUGINS],
+  });
+
+  if (!twoAuthorHrImp.ok) {
+    throw new Error(
+      `Two-author HR insert+delete strict re-import failed: ${JSON.stringify(twoAuthorHrImp.diagnostics)}`
+    );
+  }
+
+  // 33. Pending blockImage width edit and pending blockEquation latex edit pass strict review round-trip.
+  const imgWidthEd = createEditor({
+    initialValue: {
+      children: [
+        {
+          children: [{ text: '' }],
+          naturalHeight: 80,
+          naturalWidth: 120,
+          type: 'image',
+          url: imgDataUrlA,
+          width: 120,
+        },
+      ],
+    },
+    plugins: [...REVIEW_PLUGINS],
+    userId: 'alice',
+  });
+
+  createEditorView(imgWidthEd, {
+    authored: { intent: 'propose' },
+  }).update.nodes.set({ width: 200 }, { at: [0] });
+  const imgWidthExp = await exportDocx(imgWidthEd, {
+    lossPolicy: 'reject',
+    projection: 'review',
+  });
+
+  if (!imgWidthExp.ok) {
+    throw new Error(
+      `blockImage width review export failed: ${JSON.stringify(imgWidthExp.diagnostics)}`
+    );
+  }
+  const imgWidthImp = await importDocx(imgWidthExp.blob, {
+    lossPolicy: 'reject',
+    plugins: [...REVIEW_PLUGINS],
+  });
+
+  if (!imgWidthImp.ok) {
+    throw new Error(
+      `blockImage width review strict re-import failed: ${JSON.stringify(imgWidthImp.diagnostics)}`
+    );
+  }
+
+  const eqLatexEd = createEditor({
+    initialValue: {
+      children: [
+        { children: [{ text: '' }], latex: 'E=mc^2', type: 'equation' },
+      ],
+    },
+    plugins: [...REVIEW_PLUGINS],
+    userId: 'alice',
+  });
+
+  createEditorView(eqLatexEd, {
+    authored: { intent: 'propose' },
+  }).update.nodes.set({ latex: 'a^2+b^2=c^2' }, { at: [0] });
+  const eqLatexExp = await exportDocx(eqLatexEd, {
+    lossPolicy: 'reject',
+    projection: 'review',
+  });
+
+  if (!eqLatexExp.ok) {
+    throw new Error(
+      `blockEquation latex review export failed: ${JSON.stringify(eqLatexExp.diagnostics)}`
+    );
+  }
+  const eqLatexImp = await importDocx(eqLatexExp.blob, {
+    lossPolicy: 'reject',
+    plugins: [...REVIEW_PLUGINS],
+  });
+
+  if (!eqLatexImp.ok) {
+    throw new Error(
+      `blockEquation latex review strict re-import failed: ${JSON.stringify(eqLatexImp.diagnostics)}`
+    );
+  }
+
+  // 34. Custom highlight backgroundColor style and commented deleted blockEquation pass strict review round-trip.
+  const customHlEd = createEditor({
+    initialValue: {
+      children: [
+        {
+          children: [{ highlight: true, text: 'Important' }],
+          type: 'paragraph',
+        },
+      ],
+    },
+    plugins: [...REVIEW_PLUGINS],
+    userId: 'alice',
+  });
+
+  createEditorView(customHlEd, {
+    authored: { intent: 'propose' },
+  }).update.text.insert(' note', { at: { offset: 9, path: [0, 0] } });
+  const customHlExp = await exportDocx(customHlEd, {
+    lossPolicy: 'reject',
+    projection: 'review',
+    styles: { highlight: { backgroundColor: '#ffeeaa' } },
+  });
+
+  if (!customHlExp.ok) {
+    throw new Error(
+      `Custom highlight style review export failed: ${JSON.stringify(customHlExp.diagnostics)}`
+    );
+  }
+  const customHlImp = await importDocx(customHlExp.blob, {
+    lossPolicy: 'reject',
+    plugins: [...REVIEW_PLUGINS],
+  });
+
+  if (!customHlImp.ok) {
+    throw new Error(
+      `Custom highlight style review strict re-import failed: ${JSON.stringify(customHlImp.diagnostics)}`
+    );
+  }
+
+  const eqCommentPlugins = [...REVIEW_PLUGINS, BaseCommentsPlugin] as const;
+  const eqCommentEd = createEditor({
+    initialValue: {
+      children: [
+        { children: [{ text: 'Lead' }], type: 'paragraph' },
+        { children: [{ text: '' }], latex: 'E=mc^2', type: 'equation' },
+      ],
+    },
+    plugins: [...eqCommentPlugins],
+    userId: 'alice',
+  });
+
+  createEditorView(eqCommentEd, {
+    authored: { intent: 'propose' },
+  }).update.nodes.remove({ at: [1] });
+  const eqCommentExp = await exportDocx(eqCommentEd, {
+    comments: [
+      {
+        author: { initials: 'AL', name: 'Alice' },
+        body: [{ children: [{ text: 'Check formula' }], type: 'paragraph' }],
+        createdAt: '2026-12-01T00:00:00Z',
+        durableId: '0000E111',
+        id: 'c-eq',
+        parentId: null,
+        resolved: false,
+        target: {
+          range: {
+            anchor: { offset: 0, path: [0, 0] },
+            focus: { offset: 0, path: [1, 0] },
+          },
+        },
+      },
+    ],
+    lossPolicy: 'reject',
+    projection: 'review',
+  });
+
+  if (!eqCommentExp.ok) {
+    throw new Error(
+      `Commented deleted blockEquation review export failed: ${JSON.stringify(eqCommentExp.diagnostics)}`
+    );
+  }
+  const eqCommentImp = await importDocx(eqCommentExp.blob, {
+    lossPolicy: 'reject',
+    plugins: [...eqCommentPlugins],
+  });
+
+  if (!eqCommentImp.ok || eqCommentImp.comments.length !== 1) {
+    throw new Error(
+      `Commented deleted blockEquation review strict re-import failed: ${JSON.stringify(eqCommentImp)}`
+    );
+  }
+
+  return cases.length + 36;
 };
 
 const main = async () => {

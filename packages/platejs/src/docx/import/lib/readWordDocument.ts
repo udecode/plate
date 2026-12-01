@@ -242,6 +242,8 @@ export type WordBlockNode =
     }>
   | Readonly<{
       bindingIds?: readonly string[];
+      commentEnds?: readonly string[];
+      commentStarts?: readonly string[];
       kind: 'blockEquation';
       latex: string;
       revisions: readonly ActiveWordRevision[];
@@ -1908,31 +1910,84 @@ export const readWordStory = (
           !isWordElement(child, 'bookmarkEnd') &&
           !isWordElement(child, 'proofErr')
       );
+      const isCommentRefOnlyRun = (el: XmlElement): boolean => {
+        if (!isWordElement(el, 'r')) return false;
+        const kids = xmlChildElements(el).filter(
+          (c) => !isWordElement(c, 'rPr')
+        );
+
+        return (
+          kids.length > 0 &&
+          kids.every((c) => isWordElement(c, 'commentReference'))
+        );
+      };
+      const unwrapRevisedMathPara = (
+        el: XmlElement
+      ): XmlElement | undefined => {
+        if (
+          !isWordElement(el, 'ins') &&
+          !isWordElement(el, 'del') &&
+          !isWordElement(el, 'moveTo') &&
+          !isWordElement(el, 'moveFrom')
+        ) {
+          return undefined;
+        }
+        const inner = xmlChildElements(el).filter(
+          (child) =>
+            !isWordElement(child, 'bookmarkStart') &&
+            !isWordElement(child, 'bookmarkEnd') &&
+            !isWordElement(child, 'proofErr')
+        );
+
+        return inner.length === 1 && isMathEl(inner[0], 'oMathPara')
+          ? inner[0]
+          : undefined;
+      };
 
       let standaloneMathPara: XmlElement | undefined;
       let mathWrapperRevisionEl: XmlElement | undefined;
+      const eqCommentStarts: string[] = [];
+      const eqCommentEnds: string[] = [];
 
       if (directChildren.length === 1) {
         const sole = directChildren[0];
 
         if (isMathEl(sole, 'oMathPara')) {
           standaloneMathPara = sole;
-        } else if (
-          isWordElement(sole, 'ins') ||
-          isWordElement(sole, 'del') ||
-          isWordElement(sole, 'moveTo') ||
-          isWordElement(sole, 'moveFrom')
-        ) {
-          const inner = xmlChildElements(sole).filter(
-            (child) =>
-              !isWordElement(child, 'bookmarkStart') &&
-              !isWordElement(child, 'bookmarkEnd') &&
-              !isWordElement(child, 'proofErr')
-          );
+        } else {
+          const revisedMath = unwrapRevisedMathPara(sole);
 
-          if (inner.length === 1 && isMathEl(inner[0], 'oMathPara')) {
-            standaloneMathPara = inner[0];
+          if (revisedMath) {
+            standaloneMathPara = revisedMath;
             mathWrapperRevisionEl = sole;
+          }
+        }
+      } else {
+        const nonCommentChildren = directChildren.filter(
+          (child) =>
+            !isWordElement(child, 'commentRangeStart') &&
+            !isWordElement(child, 'commentRangeEnd') &&
+            !isCommentRefOnlyRun(child)
+        );
+
+        if (nonCommentChildren.length === 1) {
+          const sole = nonCommentChildren[0];
+          const revisedMath = unwrapRevisedMathPara(sole);
+
+          if (revisedMath) {
+            standaloneMathPara = revisedMath;
+            mathWrapperRevisionEl = sole;
+            for (const child of directChildren) {
+              if (isWordElement(child, 'commentRangeStart')) {
+                const id = wordAttr(child, 'id');
+
+                if (id) eqCommentStarts.push(id);
+              } else if (isWordElement(child, 'commentRangeEnd')) {
+                const id = wordAttr(child, 'id');
+
+                if (id) eqCommentEnds.push(id);
+              }
+            }
           }
         }
       }
@@ -2003,6 +2058,12 @@ export const readWordStory = (
           return [
             {
               ...(bindings ? { bindingIds: bindings } : {}),
+              ...(eqCommentEnds.length > 0
+                ? { commentEnds: eqCommentEnds }
+                : {}),
+              ...(eqCommentStarts.length > 0
+                ? { commentStarts: eqCommentStarts }
+                : {}),
               kind: 'blockEquation',
               latex: tex,
               revisions: eqRevisions,
