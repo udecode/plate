@@ -1,5 +1,11 @@
 # @platejs/core
 
+## 53.5.7
+
+### Patch Changes
+
+- [#5382](https://github.com/udecode/plate/pull/5382) by [@dylans](https://github.com/dylans) – Upgrade to slate 0.147.7, slate-dom 0.147.3 and slate-react 0.147.7.
+
 ## 53.5.2
 
 ### Patch Changes
