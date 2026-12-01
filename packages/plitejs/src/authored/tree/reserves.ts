@@ -821,20 +821,12 @@ const noVerdictReaches = (
   root: string,
   built: ReadonlyArray<Readonly<{ slot: ConstructionSlot }>>,
   min = 0
-) => {
-  const slots: ConstructionSlot[] = built.map(({ slot }) => slot);
-
-  if (min > 0 && slots.some((slot) => 'min' in slot)) {
-    slots.push({ min: min - 1 });
-  }
-
-  return (
-    buildClaims(found.node, found.children, root, {
-      slots,
-      unlistedStanding: found.unlistedStanding,
-    }).length === 0
-  );
-};
+) =>
+  buildClaims(found.node, found.children, root, {
+    min,
+    slots: built.map(({ slot }) => slot),
+    unlistedStanding: found.unlistedStanding,
+  }).length === 0;
 
 const emptyCompletionAt = (
   document: JsonEditorValue,

@@ -763,18 +763,31 @@ export const changesBuild = (mark: AuthoredMark, on: 'child' | 'container') =>
       isStructureChange(mark);
 
 export type BuildReach<N> = Readonly<{
-  slots: readonly ConstructionSlot[];
   kept?: (child: N) => boolean;
+  min?: number;
+  slots: readonly ConstructionSlot[];
   unlistedStanding?: number;
 }>;
 
+const minLimitOf = (
+  slots: readonly ConstructionSlot[],
+  min = 0,
+  prefixCount = 0
+) => {
+  const maxSlot = Math.max(
+    ...slots.map((slot) => ('min' in slot ? slot.min : -1))
+  );
+
+  return maxSlot < 0 ? -1 : Math.max(maxSlot, min - prefixCount - 1);
+};
+
 const someSlotInReach = (
   slots: readonly ConstructionSlot[],
-  standingUnderEveryVerdict: number
+  standingUnderEveryVerdict: number,
+  min = 0
 ) =>
   slots.some((slot) => 'prefix' in slot) ||
-  standingUnderEveryVerdict <=
-    Math.max(...slots.map((slot) => ('min' in slot ? slot.min : -1)));
+  standingUnderEveryVerdict <= minLimitOf(slots, min);
 
 export const decidedMarkRemoves = (
   mark: AuthoredMark,
@@ -874,13 +887,11 @@ export const buildClaimsOf = <N extends Readonly<{ children?: readonly N[] }>>(
   if (reach && own.length === 0) {
     const unlisted = reach.unlistedStanding ?? 0;
 
-    if (!someSlotInReach(reach.slots, unlisted)) return [];
+    if (!someSlotInReach(reach.slots, unlisted, reach.min)) return [];
     const hasPrefix = reach.slots.some((slot) => 'prefix' in slot);
 
     if (!hasPrefix) {
-      const limit = Math.max(
-        ...reach.slots.map((slot) => ('min' in slot ? slot.min : -1))
-      );
+      const limit = minLimitOf(reach.slots, reach.min);
       let standing = unlisted;
       let previousStandingIsText = false;
       const found: AuthoredMark[] = [];
@@ -926,14 +937,12 @@ export const buildClaimsOf = <N extends Readonly<{ children?: readonly N[] }>>(
       .slice(0, prefixCount)
       .every((child, index) => prefixStanding(child, perChild[index] ?? []))
   ) {
-    const minSlots = reach.slots.flatMap((slot) =>
-      'min' in slot ? [slot.min] : []
-    );
+    const limit = minLimitOf(reach.slots, reach.min, prefixCount);
 
-    if (minSlots.length === 0) return [];
+    if (limit < 0) return [];
 
-    const limit = Math.max(...minSlots);
     let standing = 0;
+    let previousStandingIsText = false;
 
     for (let index = prefixCount; index < children.length; index += 1) {
       const child = children[index];
@@ -942,8 +951,14 @@ export const buildClaimsOf = <N extends Readonly<{ children?: readonly N[] }>>(
         (reach.kept?.(child) ?? true) &&
         staysAtLeastOne(child, perChild[index] ?? [])
       ) {
-        standing += 1;
-        if (standing > limit) return [];
+        const childIsText =
+          typeof (child as { text?: unknown }).text === 'string';
+
+        if (!(childIsText && previousStandingIsText)) {
+          standing += 1;
+          if (standing > limit) return [];
+        }
+        previousStandingIsText = childIsText;
       }
     }
 
@@ -3510,7 +3525,9 @@ const resolveIn = (
                   (block) => block.children ?? []
                 ),
               ],
-              sparesIn(shell).map(({ slot }) => slot)
+              sparesIn(shell).map(({ slot }) => slot),
+              undefined,
+              typeOf(placedProps)
             )
         ),
         landedSpares.get(original) ?? landedSpares.get(node)
@@ -3700,7 +3717,8 @@ const resolveIn = (
     container: Node | null,
     inside: readonly Node[],
     slots: readonly ConstructionSlot[],
-    resolvedLevel?: readonly Node[]
+    resolvedLevel?: readonly Node[],
+    containerType: string | null = container ? typeOf(container) : null
   ) => {
     const keeps = (mark: AuthoredMark) => decisionOf(mark) === 'keep';
     const joins = new Set<AuthoredMark>();
@@ -3714,6 +3732,7 @@ const resolveIn = (
       );
 
     const surviving = standing(inside);
+    const content = contentOf(containerType);
     const claims = buildClaimsOf(
       container,
       surviving,
@@ -3730,7 +3749,7 @@ const resolveIn = (
 
         return join;
       },
-      { slots },
+      { min: content?.min, slots },
       undefined,
       (mark) => decidedMarkRemoves(mark, decisionOf(mark))
     );
@@ -3738,16 +3757,14 @@ const resolveIn = (
     if (
       claims.length === 0 &&
       container &&
+      content &&
+      (surviving.length < content.min || content.prefix > 0) &&
       pending(container).some(
         (mark) =>
           (mark.kind === 'delete' || mark.kind === 'insert') && keeps(mark)
       )
     ) {
-      const content = contentOf(typeOf(container));
-
-      if (content && (surviving.length < content.min || content.prefix > 0)) {
-        return true;
-      }
+      return true;
     }
 
     if (!resolvedLevel || claims.length === 0) return claims.length > 0;

@@ -150,7 +150,8 @@ type Pass = Readonly<{
     container: Node | null,
     children: readonly Node[],
     root: string,
-    slots: readonly ConstructionSlot[]
+    slots: readonly ConstructionSlot[],
+    type: string | null
   ) => boolean;
 }>;
 
@@ -915,7 +916,8 @@ const withSettledSpares = (
       stored,
       stored.children ?? [],
       root,
-      sparesIn(stored).map(({ slot }) => slot)
+      sparesIn(stored).map(({ slot }) => slot),
+      typeof container.type === 'string' ? container.type : null
     )
   ) {
     return withMembers(
@@ -944,7 +946,8 @@ const settleRootSpares = (
         null,
         stored(),
         root,
-        records.map(({ slot }) => slot)
+        records.map(({ slot }) => slot),
+        null
       ),
       taken,
       pass.reserveWrites
@@ -1369,10 +1372,14 @@ export const settleValue = <V extends JsonEditorValue>(
     resolveSchema: () => (resolve ??= resolveSchema()),
     returnsHeld,
     schema,
-    stillBuilds: (container, children, root, slots) =>
+    stillBuilds: (container, children, root, slots, type) =>
       buildClaims(container, children, root, {
-        slots,
         kept: (child) => !pass.gone.has(child),
+        min:
+          type !== null
+            ? schema.elements.byType.get(type)?.content?.min
+            : pass.resolveSchema().content(null, root)?.min,
+        slots,
       }).length > 0,
   };
 
