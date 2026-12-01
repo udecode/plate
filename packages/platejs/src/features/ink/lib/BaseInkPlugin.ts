@@ -1995,10 +1995,34 @@ export const BaseInkPlugin = definePlugin('ink', {
       const points = encodeSamples(input.samples);
       const id = `m_${nanoid()}`;
 
+      const existingCopies = getRecordSetVersion(
+        getValueRecords(tx.value()),
+        COPIES
+      );
+      const copyIds: string[] = [];
+
       for (const copy of copies) {
-        tx.records.put(COPIES, copy.id, copy.record);
+        let copyId = copy.id;
+        let existing = readRecord(existingCopies, copyId);
+
+        while (
+          existing !== undefined &&
+          (Object.keys(existing).length !== Object.keys(copy.record).length ||
+            !sameFields(copy.record, existing))
+        ) {
+          copyId = `${copy.id}_${nanoid(6)}`;
+          existing = readRecord(existingCopies, copyId);
+        }
+        copyIds.push(copyId);
+        if (existing === undefined) {
+          tx.records.put(COPIES, copyId, copy.record);
+        }
       }
-      tx.records.put(MARKS, id, { ...mark, points });
+      tx.records.put(MARKS, id, {
+        ...mark,
+        copies: copyIds.join(' '),
+        points,
+      });
 
       return id;
     }),
