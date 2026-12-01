@@ -190,6 +190,33 @@ export const shouldEmitTriageEvent = (
 export const shouldEmitTriageDrift = (events, tip, issues, now = Date.now()) =>
   shouldEmitTriageEvent(events, 'triage-drift', tip, issues, now);
 
+const OPERATOR_RELOAD_PATH =
+  /^(?:\.agents\/(?:skills\/operator\/|rules\/operator(?:\.mdc|\/))|tooling\/scripts\/(?:local-ci|dispatch)[^/]*\.mjs$)/u;
+
+export const operatorReloadFiles = (files = []) =>
+  [
+    ...new Set(
+      (Array.isArray(files) ? files : []).filter(
+        (file) =>
+          typeof file === 'string' &&
+          OPERATOR_RELOAD_PATH.test(file) &&
+          !file.endsWith('.test.mjs')
+      )
+    ),
+  ].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+
+export const shouldEmitOperatorReload = (
+  events,
+  tip,
+  privateTip = null,
+  files = []
+) => {
+  if (!Array.isArray(files) || files.length === 0) return false;
+  const last = events.findLast((event) => event.kind === 'operator-reload');
+  if (!last) return true;
+  return last.tip !== tip || (privateTip ?? null) !== (last.privateTip ?? null);
+};
+
 export const localCiRedSince = (
   redStart,
   taskRowTimes = [],
@@ -931,8 +958,8 @@ export const settleCheckCommand = (
   return 0;
 };
 
-const WAKE_USAGE = `Usage: node tooling/scripts/local-ci.mjs wake --kind <x-draft|quota-failover> [--id <id>] [--from <inst> --to <inst> [--hours <n>]]`;
-const WAKE_KINDS = new Set(['x-draft', 'quota-failover']);
+const WAKE_USAGE = `Usage: node tooling/scripts/local-ci.mjs wake --kind <x-draft|quota-failover|operator-reload> [--id <id>] [--from <inst> --to <inst> [--hours <n>]]`;
+const WAKE_KINDS = new Set(['operator-reload', 'quota-failover', 'x-draft']);
 
 export const wakeCommand = (gitCommonDir, args) => {
   const refuse = (why) => {
