@@ -486,6 +486,7 @@ export const steps = [
     affected: formatted,
     key: ['date'],
     filesOnly: true,
+    standaloneLockfiles: true,
   },
   {
     name: 'lint-type-aware',
@@ -494,6 +495,7 @@ export const steps = [
     affected: source,
     key: ['date'],
     filesOnly: true,
+    standaloneLockfiles: true,
   },
   {
     name: 'lint-baseline',
@@ -502,6 +504,7 @@ export const steps = [
     fix: 'pnpm lint:baseline',
     affected: source,
     key: ['date'],
+    standaloneLockfiles: true,
   },
   {
     name: 'typecheck',
@@ -1904,7 +1907,7 @@ const main = async () => {
       step,
     });
   }
-  if (selected.length > 0) {
+  if (selected.some(({ step }) => step.standaloneLockfiles)) {
     const standalone = ensureStandaloneLockfiles(root, {
       onInstall: (dir) =>
         console.info(
