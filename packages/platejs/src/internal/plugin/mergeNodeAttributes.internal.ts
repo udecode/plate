@@ -1,7 +1,7 @@
 import { clsx } from 'clsx';
 
 import type { GetInjectNodePropsReturnType } from '../../lib/plugin';
-import type { UnknownObject } from '../../lib/types/AnyObject';
+import type { UnknownObject } from '../../lib/types/UnknownObject';
 
 type NodeRefCleanup = () => void;
 type NodeRefCallback = (node: unknown) => NodeRefCleanup | void;

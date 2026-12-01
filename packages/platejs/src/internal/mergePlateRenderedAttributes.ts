@@ -1,5 +1,5 @@
 import type { DecorationAttributes } from '../facade';
-import type { UnknownObject } from '../lib/types/AnyObject';
+import type { UnknownObject } from '../lib/types/UnknownObject';
 import { mergeNodeAttributes } from './plugin/mergeNodeAttributes.internal';
 
 export const EMPTY_RENDERED_ATTRIBUTES: DecorationAttributes = Object.freeze(

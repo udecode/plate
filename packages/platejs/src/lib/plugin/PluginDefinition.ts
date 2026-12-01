@@ -28,8 +28,8 @@ import type {
   RuntimePluginDependencyReferenceFor,
   RuntimePluginInstalledCapabilitiesOf,
 } from '../../facade';
-import type { UnknownObject } from '../types/AnyObject';
 import type { Nullable } from '../types/Nullable';
+import type { UnknownObject } from '../types/UnknownObject';
 import type {
   InferPluginAdditionalSchemaPropertyHandles,
   InferPluginElementType,

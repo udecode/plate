@@ -44,7 +44,6 @@ plugin author can declare a different value at creation.
 | Export | Contains | Use |
 | --- | --- | --- |
 | `PLUGINS` | First-party capability names such as `paragraph`, `codeBlock`, `bold`, and `fixedToolbar` | Plugin lookup, dependencies, targets, and copied registry plugin references. Persisted identities come from `editor.plugin(Plugin).schema.type`, `editor.plugin(Plugin).schema.key`, generated schema handles, or explicit document literals. |
-| `PluginName` | Union of all values in `PLUGINS` | APIs that accept any first-party plugin identity. |
 
 ```ts title="Use one identity"
 const value = [

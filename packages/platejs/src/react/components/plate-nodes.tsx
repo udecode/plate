@@ -20,7 +20,7 @@ import type {
   SelectionRules,
 } from '../../lib';
 import type { InternalPluginDefinitionOf } from '../../lib/plugin/pluginDefinitionLookup.internal';
-import type { UnknownObject } from '../../lib/types/AnyObject';
+import type { UnknownObject } from '../../lib/types/UnknownObject';
 import { useComposedRef } from '../internal/react-helpers';
 import type { EditableElementSlots } from '../plite-react';
 import type { AnyPluginContext, PluginContext } from '../plugin';

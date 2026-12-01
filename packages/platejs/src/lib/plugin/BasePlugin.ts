@@ -47,8 +47,8 @@ import type {
   StaticRenderLeafProps,
   RenderTextProps,
 } from '../types';
-import type { UnknownObject } from '../types/AnyObject';
 import type { Nullable } from '../types/Nullable';
+import type { UnknownObject } from '../types/UnknownObject';
 import type {
   BasePluginDependencyDescriptors,
   BasePluginInstalledCapabilityWitness,

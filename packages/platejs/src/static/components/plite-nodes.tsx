@@ -22,7 +22,7 @@ import type {
   RenderTextProps,
 } from '../../lib';
 import type { InternalPluginDefinitionOf } from '../../lib/plugin/pluginDefinitionLookup.internal';
-import type { UnknownObject } from '../../lib/types/AnyObject';
+import type { UnknownObject } from '../../lib/types/UnknownObject';
 import type { EditableElementSlots } from '../internal/plite-react';
 
 type NodeAttributeProps = {

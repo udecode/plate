@@ -12,7 +12,7 @@ import type {
   GetInjectNodePropsOptions,
   GetInjectNodePropsReturnType,
 } from '../../lib';
-import type { UnknownObject } from '../../lib/types/AnyObject';
+import type { UnknownObject } from '../../lib/types/UnknownObject';
 import type { Editor } from '../editor';
 import { createPluginContext } from '../plugin/createPluginContext.internal';
 import type { AnyResolvedPlugin } from '../plugin/PlatePlugin';

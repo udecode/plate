@@ -39,7 +39,6 @@ export type {
   Editor,
   EditorAboveOptions,
   EditorBlockOptions,
-  EditorCan,
   EditorCanTransaction,
   EditorCommandDispatch,
   EditorCommit,
@@ -248,7 +247,11 @@ export type {
   NativeAuthoredDocumentCapability,
   StructuralPlainTextDiagnostic,
 } from 'plitejs/internal';
-export type { AuthoredProjectionDiagnostic } from 'plitejs';
+export type {
+  AuthoredDocumentProjection,
+  AuthoredProjectionDiagnostic,
+} from 'plitejs';
+export type { EditorSchemaContract } from 'plitejs/compiler';
 export {
   afterActiveTransactionEnds,
   buildDefaultChild,
@@ -262,7 +265,6 @@ export {
   createEditorOwner,
   didCommitChangePersistedValue,
   EditorRefusalError,
-  publishEditorRefusal,
   subscribeEditorRefusals,
   hasNonWritableAt,
   hasNonWritableContributors,
@@ -396,8 +398,6 @@ export {
   selectorDependenciesSubscriptionKey,
   closestShadowAware,
   createCompiledHotkeyMatcher,
-  type EditableKeyDownFallbackEvent,
-  type EditableKeyDownFallbackHandler,
   FOREIGN_CONTENTEDITABLE_SELECTOR,
   getActiveElement,
   isGeckoDOMHost,

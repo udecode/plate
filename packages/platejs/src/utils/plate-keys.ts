@@ -67,5 +67,3 @@ export const PLUGINS = {
   video: 'video',
   wordPaste: 'wordPaste',
 } as const;
-
-export type PluginName = (typeof PLUGINS)[keyof typeof PLUGINS];

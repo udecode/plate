@@ -2,7 +2,7 @@ import type {
   GetInjectNodePropsOptions,
   GetInjectNodePropsReturnType,
 } from '../../lib/plugin';
-import type { UnknownObject } from '../../lib/types/AnyObject';
+import type { UnknownObject } from '../../lib/types/UnknownObject';
 import {
   finalizeNodeAttributes,
   mergeNodeAttributes,

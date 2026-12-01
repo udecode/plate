@@ -1,11 +1,6 @@
-import type {
-  AuthoredDocumentProjection,
-  AuthoredProjectionDiagnostic,
-  EditorStateField,
-} from 'plitejs';
-import type { EditorSchemaContract } from 'plitejs/compiler';
-
 import {
+  type AuthoredDocumentProjection,
+  type AuthoredProjectionDiagnostic,
   cloneEditorJsonValue,
   type CompiledEditorSchema,
   containsCompleteEditorSchema,
@@ -19,6 +14,8 @@ import {
   type EditorCoreStateView,
   type EditorDocumentValue,
   type EditorRecordIssue,
+  type EditorSchemaContract,
+  type EditorStateField,
   type EditorStateSchemaApi,
   type RuntimePluginReference,
   type EditorLifecycleErrorSink,

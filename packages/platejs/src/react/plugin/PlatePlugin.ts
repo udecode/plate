@@ -83,8 +83,8 @@ import type {
   InferPluginSchema,
   InferPluginSchemaContribution,
 } from '../../lib/plugin/pluginSchemaModel.internal';
-import type { UnknownObject } from '../../lib/types/AnyObject';
 import type { Nullable } from '../../lib/types/Nullable';
+import type { UnknownObject } from '../../lib/types/UnknownObject';
 import type { EditorNodeProps } from '../components';
 import type {
   InternalReactEditorWithInstalledPlugins,

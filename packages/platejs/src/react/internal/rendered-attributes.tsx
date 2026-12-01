@@ -6,7 +6,7 @@ import {
   EMPTY_RENDERED_ATTRIBUTES,
   mergePlateRenderedAttributes,
 } from '../../internal/mergePlateRenderedAttributes';
-import type { UnknownObject } from '../../lib/types/AnyObject';
+import type { UnknownObject } from '../../lib/types/UnknownObject';
 import type {
   ViewElementAttributeEntry,
   ViewElementAttributes,

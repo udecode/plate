@@ -20,7 +20,7 @@ import type {
 } from '../../lib/plugin/BasePlugin';
 import { createPluginContext } from '../../lib/plugin/createPluginContext.internal';
 import type { BasePluginDefinition } from '../../lib/plugin/PluginDefinition';
-import type { UnknownObject } from '../../lib/types/AnyObject';
+import type { UnknownObject } from '../../lib/types/UnknownObject';
 
 type RenderNodeProps<C extends BasePluginDefinition = BasePluginDefinition> =
   (0 extends 1 & C ? AnyBasePluginContext : BasePluginContext<C>) & {
