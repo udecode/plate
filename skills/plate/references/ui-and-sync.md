@@ -20,4 +20,5 @@ Always check the registry changelog before modifying or upgrading copied Plate U
 1. Fetch `/registry/changelog/index.json` (ordered release events) or `/registry/changelog/components.json` (events indexed by registry item) from the site matching the app's release (`https://beta.platejs.org` for `platejs@beta`, `https://platejs.org` for stable).
 2. Inspect each relevant `/registry/changelog/<event>` JSON payload for affected files, upstream diffs, release dependencies, and notes.
 3. Merge only the relevant upstream hunks into the app's copied files while preserving intentional local styling, layout, and product customizations.
-4. Never blindly run `--overwrite` over customized editor components without reviewing the diff first.
+4. For repeatable three-way UI updates that preserve local restyles automatically, run `npx @platejs/cli sync @plate/<item>` (with `--diff`, `--check`, or `--dry-run`). Untouched files update cleanly; locally customized files stay untouched and write upstream-only patches under `.plate-ui-sync/review/`.
+5. Never blindly run `--overwrite` over customized editor components without reviewing the diff first.

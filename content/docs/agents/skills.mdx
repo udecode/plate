@@ -21,6 +21,16 @@ npx skills add https://platejs.org --skill plate
 
 Every `platejs` package release also bundles the exact version-matched skill directory at `node_modules/platejs/dist/skills/plate/`, which works with `npx skills experimental_sync`.
 
+## Sync authenticated skill bundles
+
+When syncing a skill bundle from an endpoint that requires a Bearer token, use `@platejs/cli`:
+
+```bash
+npx @platejs/cli skills sync --registry <bundle-url> --token-env <ENV_VAR>
+```
+
+`plate skills sync` verifies per-file SHA-256 digests before writing into `.agents/skills/`, records ownership in `.agents/skills/.plate-skills-lock.json`, and supports `--skills <a,b>`, `--check`, and `--dry-run`.
+
 ## What the skill covers
 
 `SKILL.md` stays concise and routes agents to the reference guide that matches the task:

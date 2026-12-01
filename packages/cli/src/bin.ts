@@ -11,6 +11,8 @@ import { registerDepsCommand } from './deps';
 import { generateEditors } from './generate';
 import { createEditorMigration } from './migrate';
 import { runEditorMigrationInput, runEditorMigrations } from './run-migration';
+import { registerSkillsCommand } from './skills';
+import { registerSyncCommand } from './sync';
 
 const DEFAULT_ENTRY = 'src/editor.ts';
 const packageJson = createRequire(import.meta.url)('../package.json') as {
@@ -39,6 +41,8 @@ const program = new Command()
 
 registerDepsCommand(program);
 registerCodemodCommand(program);
+registerSyncCommand(program);
+registerSkillsCommand(program);
 
 program
   .command('generate')
