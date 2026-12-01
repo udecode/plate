@@ -14,6 +14,28 @@ import type {
 import { createListId } from './listIdentity.internal';
 import { getDocumentListOrdinal } from './listIndex.internal';
 
+export const ownsMarkdownListType = (
+  schemaView: {
+    property: (input: {
+      key: string;
+      placement: 'element';
+      type: string;
+    }) => { id: string } | null;
+  },
+  blockType: string,
+  listTypePropertyId: string | null | undefined
+): boolean => {
+  if (!listTypePropertyId) return false;
+
+  return (
+    schemaView.property({
+      key: 'listType',
+      placement: 'element',
+      type: blockType,
+    })?.id === listTypePropertyId
+  );
+};
+
 export const encodeListPlainText = ({
   children,
   document,
@@ -52,34 +74,39 @@ type MdastListNode<TChild extends MdastListChild = MdastListChild> = {
   type: 'list';
 };
 
-export const decodeListMarkdown = <TChild extends MdastListChild>({
-  decode,
-  isInline,
-  node,
-  registry,
-  report,
-  schema: schemaView,
-}: {
-  decode: (children: readonly TChild[]) => Descendant[];
-  isInline: (child: Element) => boolean;
-  node: MdastListNode<TChild>;
-  registry: {
-    type: (plugin: typeof BaseParagraphPlugin) => string | undefined;
-  };
-  report: (
-    diagnostic: MarkdownMappingDiagnosticInput | MarkdownOmittedPropertyInput
-  ) => void;
-  schema: {
-    element: (type: string) => {
-      behavior?: { inline?: boolean; object?: boolean; void?: boolean };
-    } | null;
-    property: (input: {
-      key: string;
-      placement: 'element';
-      type: string;
-    }) => unknown;
-  };
-}): Element[] => {
+export const decodeListMarkdown = <TChild extends MdastListChild>(
+  {
+    decode,
+    isInline,
+    node,
+    registry,
+    report,
+    schema: schemaView,
+  }: {
+    decode: (children: readonly TChild[]) => Descendant[];
+    isInline: (child: Element) => boolean;
+    node: MdastListNode<TChild>;
+    registry: {
+      type: (plugin: typeof BaseParagraphPlugin) => string | undefined;
+    };
+    report: (
+      diagnostic: MarkdownMappingDiagnosticInput | MarkdownOmittedPropertyInput
+    ) => void;
+    schema: {
+      element: (type: string) => {
+        behavior?: { inline?: boolean; object?: boolean; void?: boolean };
+      } | null;
+      property: (input: {
+        key: string;
+        placement: 'element';
+        type: string;
+      }) => { id: string } | null;
+    };
+  },
+  listPropertyIds?: Readonly<
+    Partial<Record<'checked' | 'listId' | 'listStart' | 'listType', string>>
+  >
+): Element[] => {
   const type = registry.type(BaseParagraphPlugin);
 
   if (!type) {
@@ -96,12 +123,21 @@ export const decodeListMarkdown = <TChild extends MdastListChild>({
     reported.add(loss);
     report(diagnostic);
   };
-  const fits = (key: string, blockType: string) =>
-    schemaView.property({
+  const fits = (key: string, blockType: string) => {
+    const resolved = schemaView.property({
       key,
       placement: 'element',
       type: blockType,
-    }) !== null;
+    });
+
+    if (!resolved) return false;
+    const ownedId =
+      listPropertyIds && Object.hasOwn(listPropertyIds, key)
+        ? listPropertyIds[key as keyof typeof listPropertyIds]
+        : undefined;
+
+    return ownedId === undefined || resolved.id === ownedId;
+  };
   const toBlocks = (nodes: readonly Descendant[]) =>
     groupMarkdownInlineRuns(nodes, {
       isBlock: (child) => !isInline(child),

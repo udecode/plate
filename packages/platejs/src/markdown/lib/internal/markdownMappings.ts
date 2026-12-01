@@ -8,6 +8,7 @@ import {
   type MarkdownEncodeContext,
   type MarkdownMarkWrapper,
   type MarkdownRefusal,
+  PLUGINS,
 } from '../../../core';
 import { readNamedRootChildren, type RootKey } from '../../../facade';
 import { failInvariant } from '../../../internal/failInvariant';
@@ -195,6 +196,8 @@ export type CompiledMarkdownMappings = Readonly<{
   decodeByNode: ReadonlyMap<string, readonly MarkdownDecoder[]>;
   decodeByTag: ReadonlyMap<string, readonly MarkdownDecoder[]>;
   encodeByType: ReadonlyMap<string, readonly MarkdownEncoder[]>;
+  /** Compiled property ID of `BaseListPlugin`'s `listType` property, if installed. */
+  listTypePropertyId: string | null;
   /** Mark keys in writing order: standard containers first, then tag wrappers. */
   markOrder: readonly string[];
   /** Writers per mark key, in priority-descending order; the first that accepts and does not decline wins. */
@@ -1524,6 +1527,8 @@ export const compileMarkdownMappings = (
 
       return cachedClipboardUnwrapTypes;
     },
+    listTypePropertyId:
+      model.byName[PLUGINS.list]?.propertyHandles.listType?.id ?? null,
     // Deterministic order by container rank then target plugin name,
     // independent of plugin array order and foreign priority overrides.
     markOrder: Object.freeze(
@@ -1567,9 +1572,10 @@ export const getRegisteredMarkdownMappings = (
 
 const refusedTagText = (
   node: MarkdownTagElement,
+  marks: MdMarks,
   options: DeserializeMdContext
 ): Descendant[] => {
-  const text = { text: serializeUnknownMdxNode(node) };
+  const text = { ...marks, text: serializeUnknownMdxNode(node) };
 
   return node.type === 'mdxJsxTextElement'
     ? [text]
@@ -1697,7 +1703,7 @@ export const runMarkdownDecoders = (
         source: options.sourceLocation(node),
       });
 
-      return isMdxJsxNode(node) ? refusedTagText(node, options) : [];
+      return isMdxJsxNode(node) ? refusedTagText(node, marks, options) : [];
     }
     if (decoded !== undefined) {
       return withInlineText(

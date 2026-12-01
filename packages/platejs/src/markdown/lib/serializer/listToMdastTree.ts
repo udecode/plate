@@ -9,7 +9,7 @@ import { setMarkdownStructureKeys } from '../internal/markdownMappings';
 import { walkMdast } from '../internal/walkMdast';
 import type { MdList, MdListItem, MdRootContent } from '../mdast';
 import type { SerializeMdContext } from '../types';
-import { encodeMdastNode } from './convertNodesSerialize';
+import { encodeMdastNode, isListElement } from './convertNodesSerialize';
 import { isMdFlowContent, isMdPhrasingContent } from './mdastContent';
 import { reportOmittedProperties } from './reportOmittedProperties';
 
@@ -24,6 +24,7 @@ const LIST_KEYS: ReadonlySet<string> = new Set([
   'listStyle',
   'listType',
 ]);
+const CONTINUATION_KEYS: ReadonlySet<string> = new Set(['indent']);
 
 type SerializableListElement = Element & {
   checked?: boolean;
@@ -210,8 +211,10 @@ const getListStart = (
   return start === 1 ? undefined : start;
 };
 
-const isListItemNode = (node: Element): node is SerializableListElement =>
-  typeof node.listType === 'string';
+const isListItemNode = (
+  node: Element,
+  options: SerializeMdContext
+): node is SerializableListElement => isListElement(node, options);
 
 const encodeContinuation = (
   node: Element,
@@ -226,7 +229,7 @@ const encodeContinuation = (
 
     return [encodeMarkdownParagraph(node, options)];
   }
-  setMarkdownStructureKeys(options, node, LIST_KEYS);
+  setMarkdownStructureKeys(options, node, CONTINUATION_KEYS);
   const encoded = encodeMdastNode(node, options);
 
   if (!encoded) return [];
@@ -301,7 +304,7 @@ export const listToMdastTree = (
 ): MdList => {
   const [firstNode] = nodes;
 
-  if (!firstNode || !isListItemNode(firstNode)) {
+  if (!firstNode || !isListItemNode(firstNode, options)) {
     throw new Error('Cannot create a list from empty nodes');
   }
 
@@ -340,7 +343,11 @@ export const listToMdastTree = (
     parentIndent: number,
     next: Element | undefined
   ) => {
-    if (!next || !isListItemNode(next) || (next.indent ?? 1) <= parentIndent) {
+    if (
+      !next ||
+      !isListItemNode(next, options) ||
+      (next.indent ?? 1) <= parentIndent
+    ) {
       return;
     }
     const nestedList: MdList = {
@@ -367,7 +374,7 @@ export const listToMdastTree = (
     const node = nodes[i];
     const nextNode = nodes[i + 1];
 
-    if (!isListItemNode(node)) {
+    if (!isListItemNode(node, options)) {
       const ownerIndent = Number(node.indent) - 1;
 
       while (

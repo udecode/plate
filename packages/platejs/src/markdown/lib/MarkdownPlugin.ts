@@ -4,7 +4,6 @@ import {
   ContentSlice,
   definePlugin,
   ElementApi,
-  NodeApi,
   PLUGINS,
   TextApi,
   type Descendant,
@@ -161,103 +160,69 @@ const toMarkdownBlocks = (
     paragraphType: runtime.registry.type(PLUGINS.paragraph) ?? 'paragraph',
   });
 
-const serializeMarkdownDataTransferSlice = (
+const unwrapSingleOpenBlock = (
   runtime: MarkdownRuntime,
-  slice: ContentSlice
-): string | null => {
-  const unwrapTypes = runtime.formats.getClipboardUnwrapTypes();
-
-  if (slice.openStart === 0 && slice.openEnd === 0) {
-    const result = serializeMarkdownSliceWithRuntime(
-      runtime,
-      toMarkdownBlocks(runtime, slice.content),
-      slice.roots,
-      unwrapTypes
-    );
-
-    return result.ok ? result.data : null;
+  nodes: readonly Descendant[],
+  openStart: number,
+  openEnd: number
+): readonly Descendant[] | null => {
+  if (nodes.length !== 1 || (openStart === 0 && openEnd === 0)) {
+    return null;
   }
-  let failed = false;
-  const serialize = (children: readonly Descendant[]) => {
-    const result = serializeMarkdownSliceWithRuntime(
-      runtime,
-      toMarkdownBlocks(runtime, children),
-      slice.roots,
-      unwrapTypes
-    );
 
-    if (!result.ok) {
-      failed = true;
+  let current: Descendant = nodes[0];
+  let remainingStart = openStart;
+  let remainingEnd = openEnd;
 
-      return '';
-    }
-
-    return result.data.trimEnd();
-  };
-  const paragraphType = runtime.registry.type(PLUGINS.paragraph) ?? 'paragraph';
-  const serializeOpenNodes = (
-    nodes: readonly Descendant[],
-    openStart: number,
-    openEnd: number
-  ): string => {
-    const lastIndex = nodes.length - 1;
-
-    return nodes
-      .map((node, index) =>
-        serializeOpenNode(
-          node,
-          index === 0 ? openStart : 0,
-          index === lastIndex ? openEnd : 0
-        )
-      )
-      .join('\n\n');
-  };
-  const serializeOpenNode = (
-    node: Descendant,
-    openStart: number,
-    openEnd: number
-  ): string => {
-    if ((openStart === 0 && openEnd === 0) || !ElementApi.isElement(node)) {
-      return serialize([node]);
-    }
+  while (
+    (remainingStart > 0 || remainingEnd > 0) &&
+    ElementApi.isElement(current) &&
+    !runtime.state.schema.isVoid(current)
+  ) {
     if (
-      node.children.every(
+      current.children.every(
         (child) =>
           !ElementApi.isElement(child) || runtime.state.schema.isInline(child)
       )
     ) {
-      return serialize([
+      return [
         {
-          children: node.children,
-          type: paragraphType,
+          children: current.children,
+          type: runtime.registry.type(PLUGINS.paragraph) ?? 'paragraph',
         },
-      ]);
+      ];
     }
-    const unwrapped = serializeOpenNodes(
-      node.children,
-      Math.max(0, openStart - 1),
-      Math.max(0, openEnd - 1)
-    );
+    if (current.children.length !== 1) return null;
+    current = current.children[0];
+    remainingStart = Math.max(0, remainingStart - 1);
+    remainingEnd = Math.max(0, remainingEnd - 1);
+  }
 
-    return unwrapped.trim()
-      ? unwrapped
-      : serialize(
-          node.children.map((child) => ({
-            children: [{ text: NodeApi.string(child) }],
-            type: paragraphType,
-          }))
-        );
-  };
-  const data =
-    slice.content.length === 0
-      ? ''
-      : `${serializeOpenNodes(
-          slice.content,
-          slice.openStart,
-          slice.openEnd
-        )}\n`;
+  return [current];
+};
 
-  return failed ? null : data;
+const serializeMarkdownDataTransferSlice = (
+  runtime: MarkdownRuntime,
+  slice: ContentSlice
+): string | null => {
+  if (slice.content.length === 0) return '';
+
+  const unwrapTypes = runtime.formats.getClipboardUnwrapTypes();
+  const nodes =
+    unwrapSingleOpenBlock(
+      runtime,
+      slice.content,
+      slice.openStart,
+      slice.openEnd
+    ) ?? slice.content;
+  const result = serializeMarkdownSliceWithRuntime(
+    runtime,
+    toMarkdownBlocks(runtime, nodes),
+    slice.roots,
+    unwrapTypes
+  );
+
+  return result.ok ? result.data : null;
 };
 
 const NEWLINE_RE = /[\r\n]/;

@@ -821,6 +821,7 @@ const healInlineRegion = (
       working[i - 1] !== '$'
     ) {
       if (mathStart === -1) {
+        if (inUnclosedAutolink) continue;
         const next = working[i + 1];
         const prev = working[i - 1];
         const closesEmphasisAroundDollar =
@@ -849,13 +850,13 @@ const healInlineRegion = (
 
     if (mathStart !== -1 && !mathIsCurrency) continue;
 
-    if (ch === '!' && working[i + 1] === '[') {
+    if (ch === '!' && working[i + 1] === '[' && !inUnclosedAutolink) {
       openBrackets.push({ index: i, isImage: true });
       i += 1;
       continue;
     }
 
-    if (ch === '[') {
+    if (ch === '[' && !inUnclosedAutolink) {
       openBrackets.push({ index: i, isImage: false });
       continue;
     }
@@ -943,7 +944,7 @@ const healInlineRegion = (
         }
       }
 
-      if (remaining > 0 && canOpen) {
+      if (remaining > 0 && canOpen && !inUnclosedAutolink) {
         delimiters.push({
           canClose,
           canOpen,

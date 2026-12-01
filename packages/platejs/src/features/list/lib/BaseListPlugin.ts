@@ -180,7 +180,7 @@ export const BaseListPlugin = definePlugin(PLUGINS.list, {
     },
   }),
   targetPlugins: DEFAULT_LIST_TARGET_PLUGINS,
-  formats: ({ defineFormats }) => [
+  formats: ({ defineFormats, schema: { properties: listProperties } }) => [
     defineFormats({
       docx: [
         {
@@ -272,7 +272,13 @@ export const BaseListPlugin = definePlugin(PLUGINS.list, {
       markdown: {
         node: 'list',
         priority: 40,
-        decode: decodeListMarkdown,
+        decode: (context) =>
+          decodeListMarkdown(context, {
+            checked: listProperties.checked.id,
+            listId: listProperties.listId.id,
+            listStart: listProperties.listStart.id,
+            listType: listProperties.listType.id,
+          }),
       },
     }),
   ],

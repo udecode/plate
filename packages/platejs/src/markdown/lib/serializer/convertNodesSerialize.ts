@@ -1,6 +1,10 @@
-import { type Descendant, type Element, PLUGINS, TextApi } from '../../../core';
+import { type Descendant, type Element, TextApi } from '../../../core';
 import type { ListElement } from '../../../features/list';
-import { listItemDepth } from '../../../features/list/lib/listIndex.internal';
+import {
+  isListType,
+  listItemDepth,
+} from '../../../features/list/lib/listIndex.internal';
+import { ownsMarkdownListType } from '../../../features/list/lib/listMarkdown.internal';
 import {
   getMarkdownParagraphType,
   landsMarkdownParagraph,
@@ -53,12 +57,16 @@ export const convertNodesSerialize = (
       phrasing = [];
       if (!node) continue;
 
-      if (isListElement(node, options) || isListContinuation(listBlock, node)) {
+      if (
+        isListElement(node, options) ||
+        isListContinuation(listBlock, node, options)
+      ) {
         listBlock.push(node);
 
         const next = nodes[i + 1];
         const isNextIndent =
-          isListElement(next, options) || isListContinuation(listBlock, next);
+          isListElement(next, options) ||
+          isListContinuation(listBlock, next, options);
         const firstList = listBlock.find((block) =>
           isListElement(block, options)
         );
@@ -176,37 +184,42 @@ const buildMdastNodes = (
 // Markdown list parsing gives an item's later blocks its indent + 1 and no
 // listType, so such a block stays in the open item at its indent - 1.
 const mayContinueListItem = (
-  node: Descendant | undefined
+  node: Descendant | undefined,
+  options: Pick<SerializeMdContext, 'mappings' | 'state'>
 ): node is Element & { indent: number } =>
   !!node &&
   !TextApi.isText(node) &&
-  node.listType === undefined &&
+  !isListElement(node, options) &&
   typeof node.indent === 'number' &&
   node.indent >= 2;
 
 const isListContinuation = (
   run: readonly Element[],
-  node: Descendant | undefined
+  node: Descendant | undefined,
+  options: Pick<SerializeMdContext, 'mappings' | 'state'>
 ): node is Element => {
-  if (!mayContinueListItem(node)) return false;
+  if (!mayContinueListItem(node, options)) return false;
   const ownerIndent = node.indent - 1;
   const owner = run.findLast((block) => listItemDepth(block) <= ownerIndent);
 
   return (
     owner !== undefined &&
     listItemDepth(owner) === ownerIndent &&
-    owner.listType !== undefined
+    isListElement(owner, options)
   );
 };
 
-// Any schema-valid block carrying `listType` when BaseListPlugin is installed
-// is an admitted list item (including configured targetPlugins such as headings,
-// blockquotes, code blocks, details, and images).
-const isListElement = (
+// Only blocks whose `listType` property is owned by BaseListPlugin are list items;
+// custom plugins with an unrelated `listType` property serialize on their own mapping.
+export const isListElement = (
   node: Descendant | undefined,
-  options: Pick<SerializeMdContext, 'registry'>
+  options: Pick<SerializeMdContext, 'mappings' | 'state'>
 ): node is ListElement =>
   !!node &&
   !TextApi.isText(node) &&
-  typeof node.listType === 'string' &&
-  options.registry.has(PLUGINS.list);
+  isListType(node.listType) &&
+  ownsMarkdownListType(
+    options.state.schema,
+    node.type,
+    options.mappings.listTypePropertyId
+  );

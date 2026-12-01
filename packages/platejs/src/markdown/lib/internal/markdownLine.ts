@@ -301,36 +301,72 @@ const lowerList = (list: List, line: LineWriter): PhrasingContent[] => [
   html(list.ordered ? '</ol>' : '</ul>'),
 ];
 
+const joinLineSegments = (
+  segments: readonly LineSegment[],
+  line: LineWriter
+): PhrasingContent[] =>
+  segments.flatMap((segment, index) => {
+    const previous = segments[index - 1];
+
+    if (!previous || previous.kind === 'list' || segment.kind === 'list') {
+      return segment.phrasing;
+    }
+    if (previous.kind === 'block' || segment.kind === 'block') {
+      return [html('<br/>'), ...segment.phrasing];
+    }
+    line.report({
+      action: 'unwrapped',
+      kind: 'property',
+      message:
+        'Markdown writes this content on one line; block boundaries became <br/>.',
+      nodeType: 'paragraph',
+    });
+
+    return [html('<br/>'), ...segment.phrasing];
+  });
+
 const lowerItem = (
   item: ListItem,
   ordered: boolean,
   line: LineWriter
-): PhrasingContent[] => [
-  html('<li>'),
-  ...(!ordered && typeof item.checked === 'boolean'
-    ? [
-        html(
-          item.checked
-            ? '<input type="checkbox" checked disabled /> '
-            : '<input type="checkbox" disabled /> '
-        ),
-      ]
-    : []),
-  ...item.children.flatMap((child, index): PhrasingContent[] => {
-    if (child.type === 'list') return lowerList(child, line);
-    if (index === 0 && child.type === 'paragraph') {
-      return lowerPhrasing(child.children, line);
-    }
-    line.report({
-      action: 'dropped',
-      message: `Markdown cannot write "${child.type}" inside a list on one line; it was omitted.`,
-      nodeType: child.type,
-    });
+): PhrasingContent[] => {
+  const segments: LineSegment[] = [];
+  let hasNestedList = false;
 
-    return [];
-  }),
-  html('</li>'),
-];
+  for (const child of item.children) {
+    if (child.type === 'list') {
+      hasNestedList = true;
+      segments.push({ kind: 'list', phrasing: lowerList(child, line) });
+      continue;
+    }
+    if (hasNestedList) {
+      // One-line `<li>` syntax puts nested lists last; content after a
+      // nested list cannot read back inside the same item.
+      line.report({
+        action: 'dropped',
+        message: `Markdown cannot write "${child.type}" inside a list on one line; it was omitted.`,
+        nodeType: child.type,
+      });
+      continue;
+    }
+    segments.push(...lowerBlock(child, line));
+  }
+
+  return [
+    html('<li>'),
+    ...(!ordered && typeof item.checked === 'boolean'
+      ? [
+          html(
+            item.checked
+              ? '<input type="checkbox" checked disabled /> '
+              : '<input type="checkbox" disabled /> '
+          ),
+        ]
+      : []),
+    ...joinLineSegments(segments, line),
+    html('</li>'),
+  ];
+};
 
 const lowerBlock = (block: MdRootContent, line: LineWriter): LineSegment[] => {
   const collapse = () =>
@@ -451,27 +487,10 @@ export const encodeMarkdownLine = (
       report(diagnostic);
     },
   };
-  const segments = blocks.flatMap((block) => lowerBlock(block, line));
-
-  return segments.flatMap((segment, index) => {
-    const previous = segments[index - 1];
-
-    if (!previous || previous.kind === 'list' || segment.kind === 'list') {
-      return segment.phrasing;
-    }
-    if (previous.kind === 'block' || segment.kind === 'block') {
-      return [html('<br/>'), ...segment.phrasing];
-    }
-    line.report({
-      action: 'unwrapped',
-      kind: 'property',
-      message:
-        'Markdown writes this content on one line; block boundaries became <br/>.',
-      nodeType: 'paragraph',
-    });
-
-    return [html('<br/>'), ...segment.phrasing];
-  });
+  return joinLineSegments(
+    blocks.flatMap((block) => lowerBlock(block, line)),
+    line
+  );
 };
 
 type ListToken =
