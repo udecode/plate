@@ -511,7 +511,7 @@ export function TagElement(props: EditorElementProps<typeof TagPlugin>) {
       className="m-0.5 inline-flex cursor-pointer select-none"
       attributes={{
         ...props.attributes,
-        draggable: true,
+        draggable: !readOnly,
       }}
     >
       <span contentEditable={false}>

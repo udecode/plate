@@ -1,5 +1,5 @@
 {
-  "generation": "7dc0189dc1454ac3e685ba7b2f3cbcbcfb707b8c3a946d75431e13be5bc180b9",
+  "generation": "6b959e053417f46544ffec038e76657bac6370a5f9d84274b477973a24f36b2e",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -824,7 +824,8 @@
           "type": "registry:component",
           "registryDependencies": [
             "@plate/inline-combobox",
-            "@plate/mention"
+            "@plate/mention",
+            "@plate/plate-ui"
           ]
         },
         {
@@ -9344,7 +9345,8 @@
           "type": "registry:component",
           "registryDependencies": [
             "@plate/inline-combobox",
-            "@plate/mention"
+            "@plate/mention",
+            "@plate/plate-ui"
           ]
         },
         {

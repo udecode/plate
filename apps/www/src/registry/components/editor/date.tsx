@@ -74,7 +74,7 @@ export function DateElement(props: EditorElementProps<typeof DatePlugin>) {
           <PopoverTrigger
             className={cn('cursor-pointer', className)}
             contentEditable={false}
-            draggable
+            draggable={!open}
             onClick={(event) => {
               const beganOpen =
                 event.detail === 0

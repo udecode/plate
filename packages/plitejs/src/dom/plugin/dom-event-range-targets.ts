@@ -118,12 +118,14 @@ export const resolveVoidEventRange = <V extends Value>(
   {
     node,
     path,
+    resolveDOMNode,
     target,
     x,
     y,
   }: {
     node: Node | null;
     path: Path | null;
+    resolveDOMNode?: (node: Node) => HTMLElement | null;
     target: EventTarget | null;
     x: number;
     y: number;
@@ -148,9 +150,24 @@ export const resolveVoidEventRange = <V extends Value>(
     return null;
   }
 
-  const rect = targetElement.getBoundingClientRect();
-  const isPrev = editorIsInline(editor, node)
-    ? x - rect.left < rect.left + rect.width - x
+  const voidHost =
+    resolveDOMNode?.(node) ??
+    targetElement.closest<HTMLElement>(
+      '[data-editor-node][data-editor-void="true"]'
+    ) ??
+    targetElement;
+  const rect = voidHost.getBoundingClientRect();
+  const isInline = editorIsInline(editor, node);
+  const directionHost = voidHost.parentElement ?? voidHost;
+  const isRtl =
+    isInline &&
+    directionHost.ownerDocument.defaultView?.getComputedStyle(directionHost)
+      .direction === 'rtl';
+  const isLeftHalf = x - rect.left < rect.left + rect.width - x;
+  const isPrev = isInline
+    ? isRtl
+      ? !isLeftHalf
+      : isLeftHalf
     : y - rect.top < rect.top + rect.height - y;
 
   const edge = editorPoint(editor, path, {

@@ -44,7 +44,10 @@ import {
 } from '../../dom/plugin/dom-drag';
 import { getDragAutoScrollTarget } from '../../dom/plugin/dom-drag-scroll';
 import { writeViewSelectionPart } from '../../dom/plugin/dom-editor';
-import { isDOMInputOrTextArea } from '../../dom/utils/dom';
+import {
+  FOREIGN_CONTENTEDITABLE_SELECTOR,
+  isDOMInputOrTextArea,
+} from '../../dom/utils/dom';
 import {
   beginDragSession,
   clearDragSession,
@@ -67,7 +70,9 @@ import {
 import { getMountedEditableDOMRuntime } from './editable-dom-runtime';
 import { dropsNativeEdits, type EditableCommand } from './editing-kernel';
 import type { EditableRepairRequest } from './input-controller';
+import { isNativeDraggableTarget } from './input-controller';
 import {
+  classifyEditorEditableTarget,
   isInteractiveEditableTarget,
   resolveEditableEventTarget,
 } from './interaction-owner';
@@ -176,25 +181,81 @@ const isDragEventHandled = ({
   return event.isDefaultPrevented() || event.isPropagationStopped();
 };
 
+const NON_DRAG_ARIA_CONTROL_SELECTOR =
+  '[role="textbox"], [role="searchbox"], [role="combobox"], [role="spinbutton"], [role="slider"]';
+
+const isTextOrFormControl = (element: Element) =>
+  isDOMInputOrTextArea(element) ||
+  element.localName === 'select' ||
+  element.matches(FOREIGN_CONTENTEDITABLE_SELECTOR) ||
+  element.matches(NON_DRAG_ARIA_CONTROL_SELECTOR);
+
+const canVoidControlHandleDrag = ({
+  dragKind,
+  editor,
+  element,
+  hasSession,
+  target,
+}: {
+  dragKind: 'dragend' | 'dragover' | 'dragstart' | 'drop';
+  editor: ReactRuntimeEditor;
+  element: Element;
+  hasSession: boolean;
+  target: EventTarget | null;
+}) => {
+  if (isTextOrFormControl(element)) return false;
+
+  const voidHost = element.closest(
+    '[data-editor-node][data-editor-void="true"]'
+  );
+
+  if (!voidHost || !ReactEditor.hasDOMNode(editor, voidHost)) {
+    return false;
+  }
+
+  const isInlineVoid = voidHost.getAttribute('data-editor-inline') === 'true';
+
+  if (dragKind === 'dragstart') {
+    return isInlineVoid && isNativeDraggableTarget(editor, target);
+  }
+
+  return hasSession || isInlineVoid;
+};
+
 const shouldHandleEditorDragEvent = ({
   blockDrag = false,
+  dragKind,
   editor,
   event,
   handler,
+  hasSession = false,
 }: {
   blockDrag?: boolean;
+  dragKind: 'dragend' | 'dragover' | 'dragstart' | 'drop';
   editor: ReactRuntimeEditor;
   event: DragEvent<HTMLDivElement>;
   handler?: EditableDragHandler;
+  hasSession?: boolean;
 }) => {
   const { root, target } = resolveEditableEventTarget(event);
 
+  if (!ReactEditor.hasTarget(editor, target)) return false;
+  if (isDragEventHandled({ event, handler })) return false;
+  // A block drag over a control resolves against the block that holds it.
+  if (blockDrag) return true;
+  if (!isInteractiveEditableTarget(editor, target, root)) return true;
+
+  const classified = classifyEditorEditableTarget(editor, target, root);
+
   return (
-    ReactEditor.hasTarget(editor, target) &&
-    !isDragEventHandled({ event, handler }) &&
-    // A block drag over a control resolves against the block that holds it;
-    // other drags yield to the control.
-    (blockDrag || !isInteractiveEditableTarget(editor, target, root))
+    classified.kind === 'control' &&
+    canVoidControlHandleDrag({
+      dragKind,
+      editor,
+      element: classified.element,
+      hasSession,
+      target,
+    })
   );
 };
 
@@ -634,9 +695,11 @@ export const applyEditableDragEnd = ({
     onDragEnd
   ) {
     shouldHandleEditorDragEvent({
+      dragKind: 'dragend',
       editor,
       event,
       handler: onDragEnd,
+      hasSession: true,
     });
   }
 
@@ -693,21 +756,29 @@ export const applyEditableDragOver = ({
   editor,
   event,
   onDragOver,
+  readOnly = false,
   state,
 }: {
   editor: ReactRuntimeEditor;
   event: DragEvent<HTMLDivElement>;
   onDragOver?: EditableDragHandler;
+  readOnly?: boolean;
   state: EditableDragState;
 }): 'block' | boolean => {
+  if (dropsNativeEdits(editor, readOnly)) {
+    return false;
+  }
+
   const doc = dragEventDocument(event);
   const session = doc ? readDragSession(doc, event.dataTransfer) : null;
   // The editor's own drag is never external data for a handler to claim.
   const shouldHandleDragOver = shouldHandleEditorDragEvent({
     blockDrag: !!session?.draggedBlock,
+    dragKind: 'dragover',
     editor,
     event,
     handler: session ? undefined : onDragOver,
+    hasSession: Boolean(session),
   });
 
   if (!shouldHandleDragOver) return false;
@@ -807,6 +878,7 @@ export const applyEditableDragStart = ({
   if (
     !dropsNativeEdits(editor, readOnly) &&
     shouldHandleEditorDragEvent({
+      dragKind: 'dragstart',
       editor,
       event,
       handler: onDragStart,
@@ -1025,9 +1097,11 @@ export const applyEditableDrop = ({
     !readOnly &&
     shouldHandleEditorDragEvent({
       blockDrag: !!activeSession?.draggedBlock,
+      dragKind: 'drop',
       editor,
       event,
       handler: activeSession ? undefined : onDrop,
+      hasSession: Boolean(activeSession),
     })
   ) {
     // native-override: model owns drop insertion through session transfer or domCommands.insertData

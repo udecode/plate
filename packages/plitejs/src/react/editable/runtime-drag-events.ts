@@ -88,10 +88,11 @@ export const useRuntimeDragEvents = ({
         editor,
         event,
         onDragOver,
+        readOnly,
         state,
       });
     },
-    [editor, inputController, onDragOver, state, trace]
+    [editor, inputController, onDragOver, readOnly, state, trace]
   );
 
   const handleDragStart = useCallback(

@@ -110,6 +110,32 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-01-inline-void-chip-drag",
+      "href": "/registry/changelog/2026-12-01-inline-void-chip-drag.json",
+      "status": "draft",
+      "kind": "fix",
+      "summary": "Gate inline void chip dragging on read-only mode, make inline equations draggable, and style PromptEditor drop cursor",
+      "change": {
+        "type": "source",
+        "date": "2026-12-01",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": [
+        "date",
+        "field",
+        "footnote",
+        "math",
+        "mention",
+        "prompt-editor",
+        "select-editor"
+      ],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-01-table-toolbar-and-static-guards",
       "href": "/registry/changelog/2026-12-01-table-toolbar-and-static-guards.json",
       "status": "draft",

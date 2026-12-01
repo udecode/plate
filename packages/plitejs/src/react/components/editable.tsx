@@ -669,13 +669,17 @@ export const EditableDOMRoot = (
       runtime.setExternalMouseGesture(event.defaultPrevented);
 
       if (!runtime.externalMouseGestureActive) markViewUse(event);
-      const voidTarget = getDropCursorTargetElement(event.target)?.closest(
+      const targetElement = getDropCursorTargetElement(event.target);
+      const voidTarget = targetElement?.closest(
         '[data-editor-node][data-editor-void="true"]'
       );
       const inlineVoidTarget =
         voidTarget?.getAttribute('data-editor-inline') === 'true';
+      const draggableTarget = targetElement?.closest('[draggable="true"]');
       const draggableInlineVoidTarget =
-        inlineVoidTarget && voidTarget?.getAttribute('draggable') === 'true';
+        inlineVoidTarget &&
+        (voidTarget?.getAttribute('draggable') === 'true' ||
+          Boolean(draggableTarget && voidTarget?.contains(draggableTarget)));
       const selectableOwnerTarget = Boolean(
         resolveEditableSelectableOwnerClickTarget(editor, event.target)
       );

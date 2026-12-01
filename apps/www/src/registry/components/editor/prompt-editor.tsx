@@ -422,6 +422,7 @@ export function PromptEditor({
           'max-h-48 min-h-16 w-full min-w-0 flex-1 cursor-text overflow-y-auto px-3 py-3 text-base outline-none md:text-sm',
           'aria-disabled:cursor-not-allowed aria-disabled:opacity-50',
           'data-drag-over:bg-accent/40 data-drag-over:ring-1 data-drag-over:ring-inset data-drag-over:ring-ring',
+          '**:data-editor-drop-cursor:z-20 **:data-editor-drop-cursor:rounded-full **:data-editor-drop-cursor:bg-editor-primary',
           '**:data-editor-placeholder:text-muted-foreground **:data-editor-placeholder:opacity-100!',
           className
         )}

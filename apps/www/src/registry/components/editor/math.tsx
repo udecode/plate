@@ -313,6 +313,7 @@ export function InlineEquationElement(
   props: EditorElementProps<typeof InlineEquationPlugin>
 ) {
   const { element } = props;
+  const readOnly = useEditorReadOnly();
   const katexRef = React.useRef<HTMLSpanElement | null>(null);
   const selected = useElementSelected({ mode: 'text' });
   const collapsedSelected = useElementSelected({ mode: 'collapsed' });
@@ -367,11 +368,15 @@ export function InlineEquationElement(
                 'text-muted-foreground after:bg-muted-foreground/10'
             )}
             contentEditable={false}
+            draggable={!readOnly && !open}
             onClick={(event) => {
               if (event.detail === 0 || openAtPointerDownRef.current) return;
 
               event.preventDefault();
               setOpen(true);
+            }}
+            onDragStart={() => {
+              setPopoverState({ open: false, selected: true });
             }}
             onPointerDown={() => {
               openAtPointerDownRef.current = open;

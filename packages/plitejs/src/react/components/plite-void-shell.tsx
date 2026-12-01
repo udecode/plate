@@ -64,11 +64,18 @@ export const InlineVoidShell = ({
   content: ReactNode;
 }) => {
   const anchorBeforeContent = useApplePlatformAfterHydration();
+  const readOnly = useInheritedReadOnly();
 
   recordPliteReactRender({ kind: 'void' });
 
   return (
-    <EditorElement as="span" contentEditable={false} isInline isVoid>
+    <EditorElement
+      as="span"
+      contentEditable={false}
+      draggable={!readOnly}
+      isInline
+      isVoid
+    >
       {anchorBeforeContent ? children : null}
       <span contentEditable={false}>{content}</span>
       {anchorBeforeContent ? null : children}

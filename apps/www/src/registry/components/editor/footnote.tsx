@@ -259,7 +259,7 @@ export function FootnoteReferenceElement(
       attributes={{
         ...props.attributes,
         contentEditable: false,
-        draggable: true,
+        draggable: !readOnly,
       }}
     >
       {props.children}

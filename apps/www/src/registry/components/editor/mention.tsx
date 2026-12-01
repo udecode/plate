@@ -8,6 +8,7 @@ import {
   type EditorElementProps,
   EditorElement,
   useEditorFocused,
+  useEditorReadOnly,
   useElementSelected,
 } from 'platejs/react';
 import * as React from 'react';
@@ -33,6 +34,7 @@ export function MentionElement(
   const { element } = props;
   const selected = useElementSelected({ mode: 'text' });
   const focused = useEditorFocused();
+  const readOnly = useEditorReadOnly();
   const mounted = useMounted();
   const label = element.label ?? element.ref;
   const leaf = element.children[0];
@@ -57,7 +59,7 @@ export function MentionElement(
         ...props.attributes,
         contentEditable: false,
         'data-editor-value': label,
-        draggable: true,
+        draggable: !readOnly,
       }}
     >
       {mounted && IS_APPLE ? (

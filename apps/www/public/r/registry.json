@@ -785,7 +785,8 @@
       ],
       "registryDependencies": [
         "https://platejs.org/r/inline-combobox.json",
-        "https://platejs.org/r/mention.json"
+        "https://platejs.org/r/mention.json",
+        "https://platejs.org/r/plate-ui.json"
       ],
       "files": [
         {

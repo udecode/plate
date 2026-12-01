@@ -345,7 +345,7 @@ export function FieldElement(props: EditorElementProps<typeof FieldPlugin>) {
     ),
     contentEditable: false,
     'data-state': open ? 'open' : 'closed',
-    draggable: !filling && !locked,
+    draggable: !readOnly && !filling && !locked && !open,
     onClick: (event: React.MouseEvent) => {
       if (toggles) {
         setRefusedToggle(

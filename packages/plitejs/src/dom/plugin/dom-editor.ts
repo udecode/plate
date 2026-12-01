@@ -1666,6 +1666,8 @@ const DOMEditorImpl: DOMEditorInterface = {
     const voidRange = resolveVoidEventRange(editor, {
       node,
       path,
+      resolveDOMNode: (targetNode) =>
+        DOMEditor.resolveDOMNode(editor, targetNode),
       target,
       x,
       y,
