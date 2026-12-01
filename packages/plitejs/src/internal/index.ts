@@ -282,6 +282,7 @@ export {
   getViewCommitSource,
   hasAuthoredRuntime,
   isAuthoredFormatOnlyPropertyWrite,
+  isAuthoredPreview,
   liftAuthoredRange,
   liftAuthoredViewRange,
   readAuthoredChangeBridge,

@@ -36,8 +36,25 @@ type EdgeNodeState = Pick<
 
 type AffinitySelectionTx = Pick<
   EditorUpdateTransaction,
-  'marks' | 'points' | 'selection'
+  'marks' | 'points' | 'schema' | 'selection'
 >;
+
+const stripMetadataTextProps = (
+  props: Record<string, unknown>,
+  schema: Pick<EditorStateView['schema'], 'property'>
+): Record<string, unknown> => {
+  const result: Record<string, unknown> = {};
+
+  for (const [key, value] of Object.entries(props)) {
+    if (schema.property({ key, placement: 'text' })?.role === 'metadata') {
+      continue;
+    }
+
+    result[key] = value;
+  }
+
+  return result;
+};
 
 const setAffinitySelection = (
   tx: AffinitySelectionTx,
@@ -84,7 +101,9 @@ const setAffinitySelection = (
   select(beforeEnd);
   if (ElementApi.isElement(after[0])) return;
 
-  tx.marks.set(NodeApi.extractProps(after[0]));
+  tx.marks.set(
+    stripMetadataTextProps(NodeApi.extractProps(after[0]), tx.schema)
+  );
 };
 
 export const AffinityPlugin = definePlugin('affinity', {}).extend(
@@ -212,17 +231,23 @@ export const AffinityPlugin = definePlugin('affinity', {}).extend(
     };
     const getMarkBoundaryAffinity = (
       markBoundary: AffinityEdgeNodes,
-      state: Pick<EditorStateView, 'marks' | 'selection'>
+      state: Pick<EditorStateView, 'marks' | 'schema' | 'selection'>
     ): 'backward' | 'forward' | undefined => {
       const selection = state.selection();
       if (!selection) return undefined;
 
-      const currentMarks = state.marks();
+      const rawMarks = state.marks();
+      const currentMarks = rawMarks
+        ? stripMetadataTextProps(rawMarks, state.schema)
+        : null;
       const marksMatchLeaf = (leaf: Element | Text) =>
         Boolean(
           currentMarks &&
           TextApi.isText(leaf) &&
-          isEqual(NodeApi.extractProps(leaf), currentMarks)
+          isEqual(
+            stripMetadataTextProps(NodeApi.extractProps(leaf), state.schema),
+            currentMarks
+          )
         );
       const [backwardLeafEntry, forwardLeafEntry] = markBoundary;
 

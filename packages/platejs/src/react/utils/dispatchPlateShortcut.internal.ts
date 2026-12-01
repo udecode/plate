@@ -1,3 +1,4 @@
+import { isAuthoredPreview } from '../../facade';
 import type { CompiledPlateShortcut } from '../../internal/plugin/compilePlateShortcuts';
 import type { Editor } from '../../lib/editor';
 
@@ -11,7 +12,13 @@ export const dispatchPlateShortcut = (
   event: KeyboardEvent,
   shortcutTable: readonly CompiledPlateShortcut[]
 ) => {
-  if (isImeConfirmKeyEvent(event)) return false;
+  if (
+    isImeConfirmKeyEvent(event) ||
+    editor.read.view.isReadOnly() ||
+    isAuthoredPreview(editor)
+  ) {
+    return false;
+  }
 
   for (const { handler, match } of shortcutTable) {
     if (event.defaultPrevented) return false;

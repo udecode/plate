@@ -168,6 +168,10 @@ export const OverridePlugin = definePlugin('override', {}).extend(
 
           const [blockNode, blockPath] = block;
           const selectionRoot = SelectionApi.root(selection);
+
+          if (hasNonWritableAt(editor, selection, { root: selectionRoot })) {
+            return next();
+          }
           const blockTarget = selectionRoot ? state.key(blockNode) : blockPath;
           const runAction = (action: string | undefined) => {
             if (
@@ -422,6 +426,7 @@ export const OverridePlugin = definePlugin('override', {}).extend(
               !state.schema.isBlock(adjacent[0]) ||
               !state.schema.isVoid(adjacent[0]) ||
               !state.nodes.isSelectable(adjacent[0]) ||
+              hasNonWritableAt(editor, selection, { root: selectionRoot }) ||
               hasNonWritableAt(editor, current[1], { root: selectionRoot })
             ) {
               return null;
@@ -708,6 +713,7 @@ export const OverridePlugin = definePlugin('override', {}).extend(
             if (
               text.length === 0 &&
               !hasAtomicOrRootContent(node, tx.schema) &&
+              !hasNonWritableAt(editor, path) &&
               resolveStructuralRule('normalize.removeEmpty', node, path, tx) ===
                 true
             ) {

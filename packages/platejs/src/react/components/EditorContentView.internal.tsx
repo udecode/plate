@@ -4,7 +4,12 @@ import { clsx } from 'clsx';
 import omit from 'lodash/omit.js';
 import React, { useRef } from 'react';
 
-import type { Element, Range, RootKey } from '../../facade';
+import {
+  type Element,
+  isAuthoredPreview,
+  type Range,
+  type RootKey,
+} from '../../facade';
 import { failInvariant } from '../../internal/failInvariant';
 import { mergePlateRenderedAttributes } from '../../internal/mergePlateRenderedAttributes';
 import {
@@ -320,7 +325,7 @@ function EditorContentBranch<TExtra extends object>({
     if (pointerSelectionEndListeners.length > 0 || propsListener) {
       nextProps.onPointerSelectionEnd = (selection, context) => {
         const view = getHandlerView(context);
-        const readOnly = view.read.view.isReadOnly();
+        const readOnly = view.read.view.isReadOnly() || isAuthoredPreview(view);
         const anchor = view.anchor(selection, {
           association: 'inward',
           deletion: 'nearest',

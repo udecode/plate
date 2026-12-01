@@ -345,6 +345,7 @@ export {
   mapDetachedSelectionThroughChange,
   isAuthorId,
   isAuthoredFormatOnlyPropertyWrite,
+  isAuthoredPreview,
   isDocumentView,
   isProposeOnlyView,
   projectEditorViewCommit,

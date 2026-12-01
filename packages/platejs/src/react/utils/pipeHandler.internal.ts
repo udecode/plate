@@ -1,6 +1,6 @@
 import type React from 'react';
 
-import type { Value } from '../../facade';
+import { isAuthoredPreview, type Value } from '../../facade';
 import {
   getCompiledPlatePlugin,
   getPlateRuntime,
@@ -207,10 +207,11 @@ export function pipeHandler<K extends DOMHandlerProp>(
         : event
     ) as DOMHandlerEvent<K>;
 
+    const readOnly = view.read.view.isReadOnly() || isAuthoredPreview(view);
     const includePropagation = handlerKey !== 'onKeyDown';
     let explicitlyUnhandled = false;
     const eventIsHandled = relevantPlugins.some((plugin) => {
-      if (isEditOnly(view.read.view.isReadOnly(), plugin, 'on')) {
+      if (isEditOnly(readOnly, plugin, 'on')) {
         return false;
       }
 
