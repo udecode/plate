@@ -2,7 +2,7 @@
 'platejs': patch
 ---
 
-- Fix `tx.footnote.insert` so an explicit `at` target ignores an unrelated expanded selection, targeting an existing `ref` preserves selected text, expanded `options.at` ranges seed new definitions, `select: true` places the caret after the inserted reference, and complete captured `footnoteDefinition` blocks stay at root while nested definition blocks passed to `createDefinition` are flattened.
+- Fix `tx.footnote.insert` so an explicit `at` target ignores an unrelated expanded selection, targeting an existing `ref` preserves selected text, expanded `options.at` ranges seed new definitions, `select: true` places the caret after the inserted reference, trailing completely covered `footnoteDefinition` blocks stay untouched at root (avoiding delete and re-insert churn in edit and suggest modes), and nested definition blocks passed to `createDefinition` are flattened.
 - Place definitions added by `tx.footnote.createDefinition` before trailing empty default paragraphs.
 - Declare `BaseFootnoteDefinitionPlugin` and `BaseParagraphPlugin` as dependencies of `BaseFootnotePlugin`, and `FootnoteDefinitionPlugin` as a dependency of `FootnotePlugin` (updates compiled schema fingerprints for reference-only editors while preserving fingerprints when both plugins are already installed).
 - Remove unused or colliding footnote type exports (`FootnoteAnchor`, `FootnoteDefinitionElement`, `FootnoteReferenceElement`, `FootnoteElement`, `FootnoteDefinition`, `FootnotePluginState`, `CreateFootnoteDefinitionOptions`) and redundant reads (`read.isResolved`, `read.definitionText`); replace with `Boolean(read.definition({ ref }))` and joining `definition[0].children` text in UI code.

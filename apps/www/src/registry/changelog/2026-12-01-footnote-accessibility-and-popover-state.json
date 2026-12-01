@@ -1,0 +1,70 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-01-footnote-accessibility-and-popover-state",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-01-footnote-accessibility-and-popover-state.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-01",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Add footnote reference ARIA labels, close stale popovers on mode or count changes, and fold Unicode accents in FootnoteCombobox",
+  "targets": [
+    {
+      "name": "footnote",
+      "files": ["apps/www/src/registry/components/editor/footnote.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "floating-popover",
+      "files": ["apps/www/src/registry/components/editor/floating-popover.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-01-footnote-reference-aria-labels-close-cde0a9b0",
+      "kind": "fix",
+      "summary": "Add footnote reference ARIA labels, close stale popovers on mode or count changes, skip popover mounting for single-citation backlinks, and fold Unicode accents in FootnoteCombobox",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["footnote"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-01",
+          "entry": "2026-12-01-footnote-accessibility-and-popover-state",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-01-footnote-accessibility-and-popover-state-2",
+      "kind": "behavior",
+      "summary": "Dismiss open popovers on Escape from `FloatingPopoverAnchor` and `FloatingPopoverTrigger` even when an ancestor editor stops keydown propagation on void controls",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["floating-popover"],
+      "source": {
+        "line": 15,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2026-12-01",
+          "entry": "2026-12-01-footnote-accessibility-and-popover-state",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

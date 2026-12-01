@@ -48,6 +48,7 @@ type FloatingReactTreeHandlers = {
 type FloatingPopoverContextValue = {
   anchor: FloatingAnchorTarget;
   contentCallbacksRef: React.RefObject<FloatingContentCallbacks>;
+  escapeHandlerRef: React.RefObject<((event: KeyboardEvent) => void) | null>;
   floatingRef: React.RefObject<HTMLDivElement | null>;
   hostRef: React.RefObject<Element | null>;
   open: boolean;
@@ -64,6 +65,7 @@ type FloatingPopoverContextValue = {
 
 const TOUCH_SWIPE_SLOP_PX = 8;
 const openPopoverStack: symbol[] = [];
+const handledEscapeEvents = new WeakSet<KeyboardEvent>();
 
 const FloatingPopoverContext = React.createContext<
   FloatingPopoverContextValue | undefined
@@ -235,6 +237,9 @@ export function FloatingPopover({
   const floatingRef = React.useRef<HTMLDivElement | null>(null);
   const hostRef = React.useRef<Element | null>(null);
   const contentCallbacksRef = React.useRef<FloatingContentCallbacks>({});
+  const escapeHandlerRef = React.useRef<
+    ((event: KeyboardEvent) => void) | null
+  >(null);
   const pointerInsideReactTreeRef = React.useRef(false);
   const focusInsideReactTreeRef = React.useRef(false);
   const focusWasInsideReactTreeRef = React.useRef(false);
@@ -506,6 +511,7 @@ export function FloatingPopover({
     // Listen on window so document-level Escape handlers on portaled child menus run first.
     const onKeyDown = (event: KeyboardEvent) => {
       if (
+        handledEscapeEvents.has(event) ||
         event.key !== 'Escape' ||
         event.isComposing ||
         // oxlint-disable-next-line typescript/no-deprecated -- Safari can clear isComposing before the final IME key event.
@@ -544,6 +550,8 @@ export function FloatingPopover({
 
         if (preventedInReactTree || inChildLayer || otherOverlayOpen) return;
       }
+
+      handledEscapeEvents.add(event);
 
       let vetoed = false;
       const { onEscapeKeyDown } = contentCallbacksRef.current;
@@ -598,6 +606,7 @@ export function FloatingPopover({
 
     const keyTarget = win ?? doc;
 
+    escapeHandlerRef.current = onKeyDown;
     // Bubble phase lets React capture handlers mark portaled descendants first.
     doc.addEventListener('pointerdown', onPointerDown);
     doc.addEventListener('touchstart', onTouchStart);
@@ -608,6 +617,7 @@ export function FloatingPopover({
     doc.addEventListener('focusin', onFocusIn);
 
     return () => {
+      escapeHandlerRef.current = null;
       const index = openPopoverStack.lastIndexOf(token);
 
       if (index !== -1) openPopoverStack.splice(index, 1);
@@ -658,6 +668,7 @@ export function FloatingPopover({
     () => ({
       anchor,
       contentCallbacksRef,
+      escapeHandlerRef,
       floatingRef,
       hostRef,
       open: resolvedOpen,
@@ -691,9 +702,12 @@ export function FloatingPopoverAnchor({
 }: {
   element: FloatingAnchor;
 }) {
-  const { setAnchor, setHost } = useFloatingPopoverContext();
+  const { escapeHandlerRef, setAnchor, setHost } = useFloatingPopoverContext();
   const reactElement = React.isValidElement(element)
-    ? (element as React.ReactElement<{ ref?: React.Ref<Element> }>)
+    ? (element as React.ReactElement<{
+        onKeyDown?: React.KeyboardEventHandler;
+        ref?: React.Ref<Element>;
+      }>)
     : null;
   const ref = useComposedRef(reactElement?.props.ref, setAnchor, setHost);
 
@@ -713,7 +727,21 @@ export function FloatingPopoverAnchor({
     };
   }, [element, setAnchor, setHost]);
 
-  return reactElement ? React.cloneElement(reactElement, { ref }) : null;
+  return reactElement
+    ? React.cloneElement(reactElement, {
+        onKeyDown: (event: React.KeyboardEvent) => {
+          const wasPreventedBefore = event.defaultPrevented;
+          reactElement.props.onKeyDown?.(event);
+          if (event.key !== 'Escape') return;
+          if (event.defaultPrevented && !wasPreventedBefore) {
+            handledEscapeEvents.add(event.nativeEvent);
+            return;
+          }
+          escapeHandlerRef.current?.(event.nativeEvent);
+        },
+        ref,
+      })
+    : null;
 }
 
 export function FloatingPopoverTrigger({
@@ -721,12 +749,13 @@ export function FloatingPopoverTrigger({
 }: {
   children: React.ReactElement;
 }) {
-  const { open, pinned, setAnchor, setHost, setOpen } =
+  const { escapeHandlerRef, open, pinned, setAnchor, setHost, setOpen } =
     useFloatingPopoverContext();
   const trigger = children as React.ReactElement<{
     'aria-expanded'?: boolean;
     'aria-haspopup'?: React.AriaAttributes['aria-haspopup'];
     onClick?: React.MouseEventHandler;
+    onKeyDown?: React.KeyboardEventHandler;
     ref?: React.Ref<Element>;
   }>;
   const ref = useComposedRef(trigger.props.ref, setAnchor, setHost);
@@ -739,6 +768,16 @@ export function FloatingPopoverTrigger({
       if (pinned || event.defaultPrevented) return;
 
       setOpen(!open);
+    },
+    onKeyDown: (event: React.KeyboardEvent) => {
+      const wasPreventedBefore = event.defaultPrevented;
+      trigger.props.onKeyDown?.(event);
+      if (event.key !== 'Escape') return;
+      if (event.defaultPrevented && !wasPreventedBefore) {
+        handledEscapeEvents.add(event.nativeEvent);
+        return;
+      }
+      escapeHandlerRef.current?.(event.nativeEvent);
     },
     ref,
   });

@@ -876,13 +876,7 @@ export const BaseFootnotePlugin = withStaticReuseKey(
         }): NodeEntry<FootnoteDefinitionNode> | undefined =>
           definitions({ ref })[0],
         definitions,
-        refs: () => [
-          ...new Set(
-            definitions().flatMap(([innerDefinition3]) =>
-              innerDefinition3.ref ? [innerDefinition3.ref] : []
-            )
-          ),
-        ],
+        refs: () => [...getRegistry().definitionsByRef.keys()],
         isDuplicateDefinition: ({ path }: { path: Path }) => {
           const entry = state.nodes.get(path, {
             match: (node): node is FootnoteDefinitionNode =>
@@ -1289,14 +1283,50 @@ export const BaseFootnotePlugin = withStaticReuseKey(
               }
             }
 
+            const endMatterBoundary = getEndMatterInsertIndex(
+              tx.schema.create(definitionType, { ref: nextRef })
+            );
+            let trailingStart =
+              lastRootIndex >= endMatterBoundary &&
+              completeIndices.has(endMatterBoundary - 1)
+                ? endMatterBoundary
+                : lastRootIndex + 1;
+
+            while (
+              trailingStart > firstRootIndex + 1 &&
+              completeIndices.has(trailingStart - 1)
+            ) {
+              trailingStart -= 1;
+            }
+
             const rawFragment = tx.fragment({ at: targetRange });
             const flowFragment: Descendant[] = [];
 
             rawFragment.forEach((node, index) => {
-              if (completeIndices.has(firstRootIndex + index)) return;
+              const rootIndex = firstRootIndex + index;
+              if (
+                rootIndex >= trailingStart ||
+                completeIndices.has(rootIndex)
+              ) {
+                return;
+              }
               flowFragment.push(node);
             });
             fragment = flowFragment;
+
+            if (trailingStart <= lastRootIndex) {
+              const clampedEnd = tx.points.end([trailingStart - 1]);
+
+              if (clampedEnd && PointApi.compare(rangeStart, clampedEnd) <= 0) {
+                insertOptions = {
+                  ...options,
+                  at: { anchor: rangeStart, focus: clampedEnd },
+                  ...(options.at === undefined && options.select === undefined
+                    ? { select: true }
+                    : {}),
+                };
+              }
+            }
           }
         }
 

@@ -2,6 +2,24 @@
   "schemaVersion": 1,
   "events": [
     {
+      "id": "2026-12-01-footnote-accessibility-and-popover-state",
+      "href": "/registry/changelog/2026-12-01-footnote-accessibility-and-popover-state.json",
+      "status": "draft",
+      "kind": "fix",
+      "summary": "Add footnote reference ARIA labels, close stale popovers on mode or count changes, and fold Unicode accents in FootnoteCombobox",
+      "change": {
+        "type": "source",
+        "date": "2026-12-01",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["footnote", "floating-popover"],
+      "entries": 2,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-01-upload-locked-draft-and-image-aspect",
       "href": "/registry/changelog/2026-12-01-upload-locked-draft-and-image-aspect.json",
       "status": "draft",

@@ -219,10 +219,10 @@ output reads back as text and reports a `markdown-unsupported-node` warning.
 a back link to its first reference:
 
 ```html
-<sup><a data-editor-footnote-ref="1" href="#fn-1" id="fnref-1">1</a></sup>
-<div data-editor-footnote-definition="1" id="fn-1">
+<sup><a data-editor-html-footnote-ref="1" href="#fn-1" id="fnref-1">1</a></sup>
+<div data-editor-html-footnote-definition="1" id="fn-1">
   <p>Source text</p>
-  <a data-editor-footnote-chrome="" href="#fnref-1">↩</a>
+  <a data-editor-html-footnote-chrome="" href="#fnref-1">↩</a>
 </div>
 ```
 
@@ -232,15 +232,19 @@ duplicate gets `fn-<ref>:<n>` with no back link. Inside a named content root,
 each id scopes by root as `fnref@<root>@<ref>` and `fn@<root>@<ref>` (with
 `:<n>` for duplicates), percent-encoding both root and ref. In both main and
 named roots, a reference without a definition and a definition without a
-reference omit `href` while keeping `data-editor-footnote-ref` so HTML decode
+reference omit `href` while keeping `data-editor-html-footnote-ref` so HTML decode
 round-trips. Pasting the HTML back gives the same references and definitions
-without the back link.
+without the back link. Custom static definition renderers that include a
+rendered label alongside the note body should mark the label with
+`data-editor-html-footnote-chrome="label"` and wrap the note body in
+`data-editor-footnote-body` so partial copies of body text paste as plain
+paragraphs instead of empty definitions.
 
 Footnotes copied from a page GitHub rendered, such as a README or a comment,
 paste as references and root definitions with the numbers GitHub shows. A
 citation pasted without its note becomes an unresolved reference.
 
-### Static and Word output
+### Static, Word, and plain-text output
 
 The `BaseFootnoteKit` static components draw each reference as a link to its
 note and give each canonical note a back link to its first reference, with the
@@ -249,8 +253,11 @@ definitions omit `target` and `href` in both main and named roots. `EditorStatic
 tracks each footnote's anchor key so unchanged footnote blocks reuse across
 rerenders; if a custom static footnote component reads beyond `read.anchor`
 (such as definition text or citation counts), configure it with
-`render: { readsDocument: true }`. Word export writes the label and the note
-text without links.
+`render: { readsDocument: true }`. Word export writes native `w:footnoteReference`
+runs and a `word/footnotes.xml` part, and Word import decodes `word/footnotes.xml`
+back into `footnoteReference` and `footnoteDefinition` nodes. Plain-text
+serialization writes `[<ref>]` for references and `[<ref>]: <text>` for
+definitions.
 
 ### Customize rendering
 

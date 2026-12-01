@@ -168,6 +168,13 @@ export function FootnoteReferenceElement(
   const [openedBy, setOpenedBy] = React.useState<
     'hover' | 'keyboard' | 'pointer' | null
   >(null);
+  const [prevReadOnly, setPrevReadOnly] = React.useState(readOnly);
+  if (prevReadOnly !== readOnly) {
+    setPrevReadOnly(readOnly);
+    if (openedBy !== null) {
+      setOpenedBy(null);
+    }
+  }
   const hoverTimer = React.useRef<ReturnType<typeof setTimeout>>(undefined);
   const returnFocus = React.useRef(false);
   const cardActionRef = React.useRef<HTMLButtonElement | null>(null);
@@ -202,7 +209,7 @@ export function FootnoteReferenceElement(
     { dependsOn: 'selection' }
   );
 
-  React.useEffect(() => () => clearTimeout(hoverTimer.current), []);
+  React.useEffect(() => () => clearTimeout(hoverTimer.current), [readOnly]);
 
   React.useEffect(() => {
     if (openedBy === 'keyboard') {
@@ -214,9 +221,11 @@ export function FootnoteReferenceElement(
     clearTimeout(hoverTimer.current);
     hoverTimer.current = setTimeout(
       () =>
-        setOpenedBy((current) =>
-          next ? (current ?? next) : current === 'hover' ? null : current
-        ),
+        setOpenedBy((current) => {
+          if (next) return current ?? next;
+
+          return current === 'hover' ? null : current;
+        }),
       next ? HOVER_OPEN_DELAY : HOVER_CLOSE_DELAY
     );
   };
@@ -268,8 +277,10 @@ export function FootnoteReferenceElement(
               type="button"
               aria-expanded={readOnly ? undefined : open}
               aria-haspopup={readOnly ? undefined : 'dialog'}
+              aria-label={`Footnote [${ref}]`}
               data-slot="footnote-reference"
               data-state={isResolved ? 'resolved' : 'unresolved'}
+              title={isResolved ? undefined : 'No definition'}
               className={cn(
                 'cursor-pointer rounded-xs px-0.5 font-medium text-primary text-xs focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 group-data-[nav-target=true]/footnote-ref:bg-highlight/30',
                 'data-[state=unresolved]:border data-[state=unresolved]:border-amber-500/60 data-[state=unresolved]:border-dashed data-[state=unresolved]:bg-amber-500/10 data-[state=unresolved]:text-amber-800 dark:data-[state=unresolved]:text-amber-300',
@@ -433,6 +444,15 @@ export function FootnoteDefinitionElement(
       { dependsOn: FOOTNOTE_DEPENDENCIES, equalityFn: sameDefinitionState }
     );
   const hasMultipleReferences = referenceCount > 1;
+  const [hadMultipleReferences, setHadMultipleReferences] = React.useState(
+    hasMultipleReferences
+  );
+  if (hadMultipleReferences !== hasMultipleReferences) {
+    setHadMultipleReferences(hasMultipleReferences);
+    if (!hasMultipleReferences && referencePickerOpen) {
+      setReferencePickerOpen(false);
+    }
+  }
   const renumberLocked = useEditorSelector(
     (current) =>
       isDuplicateDefinition && !readOnly && isPathLocked(current, path),
@@ -480,6 +500,29 @@ export function FootnoteDefinitionElement(
           >
             {ref}
           </span>
+        ) : !hasMultipleReferences ? (
+          <button
+            ref={backlinkRef}
+            type="button"
+            aria-label={`Back to reference ${ref}`}
+            data-slot="footnote-backlink"
+            className="min-w-3 cursor-pointer rounded-xs text-xs text-muted-foreground tabular-nums underline-offset-2 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1"
+            onClick={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              focusReference();
+            }}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' || event.key === ' ') {
+                event.stopPropagation();
+              }
+            }}
+            onMouseDown={(event) => {
+              if (!readOnly) event.preventDefault();
+            }}
+          >
+            {ref}
+          </button>
         ) : (
           <FloatingPopover
             open={referencePickerOpen}
@@ -490,26 +533,17 @@ export function FootnoteDefinitionElement(
                 <button
                   ref={backlinkRef}
                   type="button"
-                  aria-expanded={
-                    hasMultipleReferences ? referencePickerOpen : undefined
-                  }
-                  aria-haspopup={hasMultipleReferences ? 'dialog' : undefined}
+                  aria-expanded={referencePickerOpen}
+                  aria-haspopup="dialog"
                   aria-label={`Back to reference ${ref}`}
                   data-slot="footnote-backlink"
                   className="min-w-3 cursor-pointer rounded-xs text-xs text-muted-foreground tabular-nums underline-offset-2 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1"
                   onClick={(event) => {
                     event.preventDefault();
                     event.stopPropagation();
-
-                    if (hasMultipleReferences) {
-                      pickerFocus.current.initial =
-                        readOnly || event.detail === 0;
-                      setReferencePickerOpen((open) => !open);
-
-                      return;
-                    }
-
-                    focusReference();
+                    pickerFocus.current.initial =
+                      readOnly || event.detail === 0;
+                    setReferencePickerOpen((open) => !open);
                   }}
                   onKeyDown={(event) => {
                     if (event.key === 'Enter' || event.key === ' ') {
@@ -525,7 +559,7 @@ export function FootnoteDefinitionElement(
               }
             />
 
-            {hasMultipleReferences && referencePickerOpen ? (
+            {referencePickerOpen ? (
               <FloatingPopoverContent
                 aria-label={`References to footnote ${ref}`}
                 className="w-72 p-0"
@@ -628,22 +662,27 @@ export function FootnoteCombobox({ editableRef }: EditableSiblingProps) {
   );
 }
 
+const COMBINING_MARKS = /\p{M}+/gu;
+
+const foldSearchText = (text: string) =>
+  text.normalize('NFD').replace(COMBINING_MARKS, '').toUpperCase();
+
 const footnoteMatchBand = (
   ref: string,
   text: string | undefined,
-  lowerQuery: string
+  foldedQuery: string
 ) => {
-  const lowerRef = ref.toLowerCase();
+  const foldedRef = foldSearchText(ref);
 
-  if (lowerRef === lowerQuery) return 0;
-  if (lowerRef.startsWith(lowerQuery)) return 1;
-  if (lowerRef.includes(lowerQuery)) return 2;
+  if (foldedRef === foldedQuery) return 0;
+  if (foldedRef.startsWith(foldedQuery)) return 1;
+  if (foldedRef.includes(foldedQuery)) return 2;
 
-  const lowerText = text?.toLowerCase() ?? '';
+  const foldedText = text ? foldSearchText(text) : '';
 
-  if (!lowerText.includes(lowerQuery)) return null;
+  if (!foldedText.includes(foldedQuery)) return null;
 
-  return lowerText.split(/\s+/).some((word) => word.startsWith(lowerQuery))
+  return foldedText.split(/\s+/).some((word) => word.startsWith(foldedQuery))
     ? 3
     : 4;
 };
@@ -664,6 +703,7 @@ function FootnoteComboboxContent() {
   const createdRef = CREATABLE_FOOTNOTE_REF.test(query) ? query : '';
   const proposedRef = createdRef || nextRef;
   const lowerQuery = query.toLowerCase();
+  const foldedQuery = foldSearchText(query);
   // Markdown matches labels case-insensitively, so `alpha` and `Alpha` are one
   // footnote.
   const showCreateOption =
@@ -671,13 +711,13 @@ function FootnoteComboboxContent() {
     !footnotes.some(
       ({ ref }) => ref.toLowerCase() === proposedRef.toLowerCase()
     );
-  const filteredFootnotes = lowerQuery
+  const filteredFootnotes = foldedQuery
     ? footnotes
         .flatMap((footnote) => {
           const band = footnoteMatchBand(
             footnote.ref,
             footnote.text,
-            lowerQuery
+            foldedQuery
           );
 
           return band === null ? [] : [{ band, footnote }];
