@@ -885,10 +885,16 @@ const readAtNodeTarget = <T>(
 
   if (!route) return miss;
 
-  return inTargetRoot(editor, route.root, () => {
+  const targetRoot =
+    route.root ??
+    (LocationApi.isLocation(route.target)
+      ? getReadLocationRoot(route.target)
+      : undefined);
+
+  return inTargetRoot(editor, targetRoot, () => {
     const at = route.path ?? resolveNodeTargetLocation(editor, route.target);
 
-    return at ? read(at, route.root) : miss;
+    return at ? read(at, targetRoot) : miss;
   });
 };
 
@@ -1246,21 +1252,37 @@ const readNodeParent = (
   return getEditorRuntime(editor).parent(at, pathOptions);
 };
 
+const withActiveRootPoint = (editor: Editor, point: Point): Point => {
+  const root = getEditorChildrenRoot(editor);
+
+  return root && root !== MAIN_ROOT_KEY && point.root !== root
+    ? { ...point, root }
+    : point;
+};
+
+const withActiveRootRange = (editor: Editor, range: Range): Range => ({
+  anchor: withActiveRootPoint(editor, range.anchor),
+  focus: withActiveRootPoint(editor, range.focus),
+});
+
 export const readPoint = (
   editor: Editor,
   at: Location,
   options: EditorPointOptions = {}
 ): Point | undefined => {
   if (!hasLocationPath(editor, at)) return undefined;
-  if (!PathApi.isPath(at)) return getEditorRuntime(editor).point(at, options);
+  if (!PathApi.isPath(at)) {
+    return withActiveRootPoint(
+      editor,
+      getEditorRuntime(editor).point(at, options)
+    );
+  }
 
   const edge = readTextEdge(editor, at, options.edge ?? 'start');
 
   if (!edge) return undefined;
 
-  const root = getEditorChildrenRoot(editor);
-
-  return root && root !== MAIN_ROOT_KEY ? { ...edge, root } : edge;
+  return withActiveRootPoint(editor, edge);
 };
 
 export const readPointEdge = (
@@ -1286,9 +1308,12 @@ const readAdjacentPoint = (
     return undefined;
   }
 
-  return direction === 'after'
-    ? getEditorRuntime(editor).after(at, options)
-    : getEditorRuntime(editor).before(at, options);
+  const adjacent =
+    direction === 'after'
+      ? getEditorRuntime(editor).after(at, options)
+      : getEditorRuntime(editor).before(at, options);
+
+  return adjacent ? withActiveRootPoint(editor, adjacent) : undefined;
 };
 
 const readRangeEdges = (
@@ -1297,7 +1322,12 @@ const readRangeEdges = (
 ): readonly [Point, Point] | undefined => {
   if (!hasLocationTextEdge(editor, at)) return undefined;
 
-  return getEditorRuntime(editor).edges(at);
+  const [start, end] = getEditorRuntime(editor).edges(at);
+
+  return [
+    withActiveRootPoint(editor, start),
+    withActiveRootPoint(editor, end),
+  ] as const;
 };
 
 const readRange = (
@@ -1312,7 +1342,7 @@ const readRange = (
     return undefined;
   }
 
-  return getEditorRuntime(editor).range(at, to);
+  return withActiveRootRange(editor, getEditorRuntime(editor).range(at, to));
 };
 
 const readRangeFromEntries = (
@@ -3402,10 +3432,24 @@ export const getStateView = <
               routedOptions
             );
 
-            return resolvedOptions !== null &&
-              hasReadableNodeCollection(editor, resolvedOptions)
-              ? getEditorRuntime(editor).positions(resolvedOptions)
-              : [];
+            if (
+              resolvedOptions === null ||
+              !hasReadableNodeCollection(editor, resolvedOptions)
+            ) {
+              return [];
+            }
+
+            const root = getEditorChildrenRoot(editor);
+            const iterable =
+              getEditorRuntime(editor).positions(resolvedOptions);
+
+            if (!root || root === MAIN_ROOT_KEY) return iterable;
+
+            return (function* positions() {
+              for (const point of iterable) {
+                yield point.root === root ? point : { ...point, root };
+              }
+            })();
           }),
         start: (target: NodeTarget) =>
           readAtNodeTarget(editor, target, undefined, (at) =>

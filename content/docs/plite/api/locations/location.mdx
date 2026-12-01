@@ -36,6 +36,18 @@ current path. Pure location utilities continue to accept structural locations.
 
 Check if a value implements the `Location` interface.
 
+#### `LocationApi.isPath(at: Location) => at is Path`
+
+Check if a location is a `Path`.
+
+#### `LocationApi.isPoint(at: Location) => at is Point`
+
+Check if a location is a `Point`.
+
+#### `LocationApi.isRange(at: Location) => at is Range`
+
+Check if a location is a `Range`.
+
 #### `LocationApi.isSpan(value: unknown) => value is Span`
 
 Check if a value is a two-path `Span` tuple.

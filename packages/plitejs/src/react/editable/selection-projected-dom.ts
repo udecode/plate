@@ -62,9 +62,13 @@ export const resolveViewBoundaryDOMPoint = (
 
 export const canUseNativeViewSelection = (
   editor: ReactRuntimeEditor<any>,
-  selection: PliteViewSelection
+  selection: PliteViewSelection,
+  editorElement?: HTMLElement | null
 ) => {
-  const runtime = getMountedEditableDOMRuntime(editor);
+  const runtime = getMountedEditableDOMRuntime(
+    editor,
+    editorElement ?? undefined
+  );
   const root = editor.read.view.root() ?? MAIN_ROOT_KEY;
 
   return (
@@ -85,7 +89,7 @@ export const resolveNativeViewSelectionDOMRange = (
   selection: PliteViewSelection,
   editorElement: HTMLElement
 ) => {
-  if (!canUseNativeViewSelection(editor, selection)) return null;
+  if (!canUseNativeViewSelection(editor, selection, editorElement)) return null;
 
   const anchor = resolveViewBoundaryDOMPoint(
     editor,

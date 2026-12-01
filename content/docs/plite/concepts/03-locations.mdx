@@ -103,7 +103,9 @@ const start = {
 };
 ```
 
-A point in a named root carries that root key.
+A point in a named root carries that root key. Omit `root` for the primary
+document; `'main'` and prototype keys are rejected at public selection and root
+boundaries.
 
 ```ts
 const headerStart = {

@@ -29,6 +29,7 @@ import { isSelectableDOMSelection } from '../../dom/plugin/dom-editor';
 import {
   focusedElementOnPage,
   isElementFocused,
+  readEditableDOMSelectionEndpoints,
   readEditableDOMSelectionNodes,
 } from '../../dom/plugin/dom-root-runtime';
 import type { AndroidInputManager } from '../hooks/android-input-manager/android-input-manager';
@@ -310,7 +311,7 @@ const writeImportedDOMRangeSelection = ({
     shown &&
     nextViewSelection &&
     !isPliteViewSelectionCollapsed(nextViewSelection) &&
-    !canUseNativeViewSelection(editor, nextViewSelection)
+    !canUseNativeViewSelection(editor, nextViewSelection, editorElement)
   ) {
     setEditableModelSelectionPreference({
       inputController,
@@ -382,7 +383,7 @@ const importProjectedDOMSelection = ({
   });
   if (
     !isPliteViewSelectionCollapsed(projectedSelection) &&
-    !canUseNativeViewSelection(editor, projectedSelection)
+    !canUseNativeViewSelection(editor, projectedSelection, editorElement)
   ) {
     clearProjectedViewSelectionDOM({
       editor,
@@ -423,19 +424,18 @@ export const syncEditorSelectionFromDOM = ({
   const root = ReactEditor.resolveDocumentOrShadowRoot(editor);
   const domSelection = root ? getSelection(root) : null;
 
-  if (
-    !editorElement ||
-    !root ||
-    !domSelection ||
-    domSelection.rangeCount === 0
-  ) {
+  if (!editorElement || !root || !domSelection) {
     return;
   }
 
-  const { anchorNode, focusNode } = readEditableDOMSelectionNodes(
+  const { anchorNode, focusNode } = readEditableDOMSelectionEndpoints(
     editorElement,
     domSelection
   );
+
+  if (!anchorNode || !focusNode) {
+    return;
+  }
 
   if (
     !!findNestedEditable(editorElement, anchorNode) ||
@@ -727,7 +727,11 @@ export const applyEditableDOMSelectionChange = ({
   const currentSelection = readRuntimeSelection(editor);
   const currentSelectionRange = getSelectionDOMRange(editor, currentSelection);
 
-  if (SelectionApi.isNode(currentSelection) && domSelection.rangeCount === 0) {
+  if (
+    SelectionApi.isNode(currentSelection) &&
+    !selectionAnchorNode &&
+    !selectionFocusNode
+  ) {
     return;
   }
 
@@ -798,10 +802,8 @@ const importDOMSelectionChange = ({
   selectionChangeOrigin: SelectionChangeOrigin;
 }) => {
   const { state } = inputController;
-  const { anchorNode, focusNode } = readEditableDOMSelectionNodes(
-    editorElement,
-    domSelection
-  );
+  const { anchorNode, anchorOffset, focusNode, isCollapsed } =
+    readEditableDOMSelectionEndpoints(editorElement, domSelection);
 
   if (
     readPliteViewSelection(editor) &&
@@ -823,13 +825,13 @@ const importDOMSelectionChange = ({
 
   if (
     selectionChangeOrigin !== 'native-user' &&
-    domSelection.isCollapsed &&
+    isCollapsed &&
     isEditableModelSelectionPreferred(inputController)
   ) {
     return;
   }
 
-  if (selectionChangeOrigin === 'repair-induced' && domSelection.isCollapsed) {
+  if (selectionChangeOrigin === 'repair-induced' && isCollapsed) {
     if (
       state.textInputOwnership === 'model' &&
       (state.activeIntent === 'text-insert' ||
@@ -944,9 +946,7 @@ const importDOMSelectionChange = ({
       currentSelection: currentSelectionRange,
       domSelectionTextBacked: isDOMText(anchorNode) && isDOMText(focusNode),
       pendingNativeTextInputRepairDOMOffset:
-        domSelection.isCollapsed && isDOMText(anchorNode)
-          ? domSelection.anchorOffset
-          : null,
+        isCollapsed && isDOMText(anchorNode) ? anchorOffset : null,
       pendingNativeTextInputRepairOffset:
         state.pendingNativeTextInputRepairOffset ?? null,
       pendingNativeTextInputRepairPathKey,

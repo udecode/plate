@@ -18,7 +18,9 @@ interface Point {
 When `root` is omitted, Plite resolves the point against the current editor or
 view root. The base editor and pure helpers fall back to the primary document;
 root-bound views fall back to their own root. Points in header, footer,
-content-root, or other extra roots carry that root key.
+content-root, or other extra roots carry that root key. Omit `root` for the
+primary document; `'main'` and prototype keys (such as `'__proto__'` or
+`'constructor'`) are rejected at public selection and root boundaries.
 
 - [Static methods](point#static-methods)
   - [Retrieval methods](point#retrieval-methods)

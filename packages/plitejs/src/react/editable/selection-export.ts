@@ -20,6 +20,7 @@ import {
   canWriteEditableDOMSelection,
   getEventTargetInRoot,
   isElementFocused,
+  readEditableDOMSelectionEndpoints,
   readEditableDOMSelectionPoints,
   shouldClearEditableDOMSelection,
 } from '../../dom/plugin/dom-root-runtime';
@@ -98,10 +99,16 @@ const clampDOMSelectionPoint = (
 
 const showsDOMSelection = (
   editor: ReactRuntimeEditor,
+  editorElement: HTMLElement,
   domSelection: globalThis.Selection | null,
   selection: Range
 ) => {
-  if (!domSelection?.rangeCount || domSelection.isCollapsed) return false;
+  const { anchorNode, isCollapsed } = readEditableDOMSelectionEndpoints(
+    editorElement,
+    domSelection
+  );
+
+  if (!anchorNode || isCollapsed || !domSelection) return false;
 
   const shown = ReactEditor.resolveRange(editor, domSelection, {
     exactMatch: false,
@@ -292,7 +299,11 @@ export const syncEditableDOMSelectionToEditor = ({
   const nativeViewSelection =
     !isReconcile &&
     viewSelection &&
-    canUseNativeViewSelection(editor, viewSelection);
+    canUseNativeViewSelection(
+      editor,
+      viewSelection,
+      explicitEditorElement ?? runtime.rootElement
+    );
   const projectedSelection = getSelectionDOMRange(editor, selection);
   const selectionBoundaries =
     projectedSelection &&
@@ -391,7 +402,12 @@ export const syncEditableDOMSelectionToEditor = ({
       // any native range so the two highlights never stack.
       if (
         !viewSelection &&
-        showsDOMSelection(editor, domSelection, projectedSelection)
+        showsDOMSelection(
+          editor,
+          editorElement,
+          domSelection,
+          projectedSelection
+        )
       ) {
         return true;
       }
@@ -509,7 +525,10 @@ export const syncEditableDOMSelectionToEditor = ({
           shouldRunDeferred: () => {
             if (isSuperseded()) return false;
             const current = readPliteViewSelection(editor);
-            if (current && canUseNativeViewSelection(editor, current)) {
+            if (
+              current &&
+              canUseNativeViewSelection(editor, current, editorElement)
+            ) {
               return false;
             }
             if (

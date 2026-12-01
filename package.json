@@ -49,6 +49,7 @@
     "check:clipboard-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/clipboard-invariants.ts",
     "check:diff-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/diff-invariants.ts",
     "check:native-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/native-invariants.ts",
+    "check:selection-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/selection-invariants.ts",
     "check:sync-simulation": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/sync-simulation.ts",
     "check:core": "node tooling/scripts/check-core.mjs",
     "check:plate-feature": "node tooling/scripts/check-plate-feature.mjs",

@@ -403,6 +403,7 @@ export {
   FOREIGN_CONTENTEDITABLE_SELECTOR,
   getActiveElement,
   isGeckoDOMHost,
+  readComposedSelectionRange,
   registerEditableKeyDownFallback,
   runEditableKeyDownFallback,
   withPliteReactPreservedSelection,

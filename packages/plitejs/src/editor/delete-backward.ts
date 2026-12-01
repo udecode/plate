@@ -6,12 +6,15 @@ import { isGridStructureElement } from '../core/node-selection';
 import { refuseVetoedWrite } from '../core/node-write-veto';
 import { hasReadOnlyAncestorOrOwner } from '../core/non-writable';
 import {
+  applyBuiltDocumentChange,
+  getChildren,
   getEditorStateView,
   getEditorUpdateRoot,
   readPoint,
   runEditorTransaction,
   withEditorUpdateRootScope,
 } from '../core/public-state';
+import { completeChildrenAt } from '../core/representation';
 import {
   above as editorAbove,
   type AnyEditor as Editor,
@@ -126,6 +129,20 @@ export const deleteNodeSelection = (
 
     previousAnchor?.release();
     nextAnchor?.release();
+
+    if (!fallbackPoint && getChildren(editor).length === 0) {
+      const completed = completeChildrenAt(editor, [], [], root);
+
+      if (completed.children.length > 0) {
+        for (const [index, node] of completed.children.entries()) {
+          applyBuiltDocumentChange(editor, (builder, targetRoot) =>
+            builder.insertNode(targetRoot, [index], node)
+          );
+        }
+        fallbackPoint = readPoint(editor, [0], { edge: 'start' }) ?? null;
+      }
+    }
+
     const rootedFallbackPoint =
       fallbackPoint && root !== 'main'
         ? { ...fallbackPoint, root }

@@ -10,7 +10,6 @@ import { getSelection } from '../../dom';
 import {
   canWriteEditableDOMSelection,
   type DOMPhaseScheduler,
-  EDITOR_TO_ELEMENT,
 } from '../../dom/internal';
 import { resolveWrittenDOMRange } from '../../dom/plugin/dom-editor';
 import { getDOMRangeSelectionPoints } from '../../dom/utils/selection-writes';
@@ -55,20 +54,16 @@ export const getTripleClickRange = (
 export const exportTripleClickSelectionToDOM = ({
   domPhaseScheduler,
   editor,
+  editorElement,
   inputController,
   range,
 }: {
   domPhaseScheduler: DOMPhaseScheduler;
   editor: ReactRuntimeEditor;
+  editorElement: HTMLElement;
   inputController: EditableInputController;
   range: Range;
 }) => {
-  const editorElement = EDITOR_TO_ELEMENT.get(editor);
-
-  if (!editorElement) {
-    return;
-  }
-
   const domRange = resolveWrittenDOMRange(editor, range);
 
   if (!domRange) {

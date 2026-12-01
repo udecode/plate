@@ -336,5 +336,7 @@ export {
   closestShadowAware,
   FOREIGN_CONTENTEDITABLE_SELECTOR,
   getActiveElement,
+  readComposedSelectionRange,
+  shadowRootsAbove,
 } from './shadow-dom';
 export { withPliteReactPreservedSelection } from './update-policy';

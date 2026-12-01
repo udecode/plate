@@ -93,8 +93,6 @@
       "findEditorDOMRootRuntime(editor)?.rootRef.current !== rootRef.current"
     ],
     "packages/plitejs/src/react/editable/selection-controller.ts": [
-      "(getMountedEditableDOMRuntime(editor)?.domCoverage.getBoundariesForRange(",
-      "const editorElement = ReactEditor.editable(editor);",
       "const root = ReactEditor.resolveDocumentOrShadowRoot(editor);"
     ],
     "packages/plitejs/src/react/editable/selection-export.ts": [
@@ -107,9 +105,6 @@
       "const root = ReactEditor.resolveDocumentOrShadowRoot(editor);",
       "const root = ReactEditor.resolveDocumentOrShadowRoot(editor);"
     ],
-    "packages/plitejs/src/react/editable/selection-projected-dom.ts": [
-      "const runtime = getMountedEditableDOMRuntime(editor);"
-    ],
     "packages/plitejs/src/react/editable/selection-reconciler.ts": [
       "const el = ReactEditor.editable(editor);",
       "const el = ReactEditor.editable(editor);",
@@ -118,9 +113,6 @@
       "const root = ReactEditor.resolveDocumentOrShadowRoot(editor);",
       "const root = ReactEditor.resolveDocumentOrShadowRoot(editor);",
       "findEditorDOMRootRuntime(editor)?.adapter !== runtime"
-    ],
-    "packages/plitejs/src/react/editable/selection-triple-click.ts": [
-      "const editorElement = EDITOR_TO_ELEMENT.get(editor);"
     ],
     "packages/plitejs/src/react/editable/selection-void-target.ts": [
       "const root = ReactEditor.resolveDocumentOrShadowRoot(editor);"
@@ -265,17 +257,6 @@
       "event.preventDefault();",
       "event.preventDefault();"
     ],
-    "packages/platejs/src/react/components/NodeSelection.tsx": [
-      "event.preventDefault();",
-      "event.preventDefault();",
-      "event.preventDefault();",
-      "event.preventDefault();",
-      "event.preventDefault();",
-      "event.preventDefault();",
-      "event.preventDefault();",
-      "event.preventDefault();",
-      "if (areaPress && !pageRefused()) event.preventDefault();"
-    ],
     "packages/platejs/src/react/components/PlateView.tsx": [
       "event.preventDefault();"
     ],
@@ -346,9 +327,6 @@
       "event.preventDefault();",
       "event.preventDefault();",
       "event.preventDefault();",
-      "event.preventDefault();"
-    ],
-    "packages/plitejs/src/react/editable/selection-reconciler.ts": [
       "event.preventDefault();"
     ],
     "packages/plitejs/src/react/hooks/android-input-manager/android-input-manager.ts": [

@@ -250,9 +250,11 @@ when the point is not mounted or the browser cannot resolve the step.
 
 Schedule scrolling to an editor path, point, range, or native DOM range in the
 mounted view. Range targets use their bounding rectangle, so caret scrolling
-follows the actual position inside a text leaf. The returned function cancels
-pending work for this request; return it from an effect to cancel scrolling
-when its target changes or the component unmounts.
+follows the actual position inside a text leaf. Pass `options.scrollMargin` (a
+number in pixels or `{ top?, right?, bottom?, left? }`) to keep extra breathing
+room around the revealed target alongside any CSS `scroll-margin`. The returned
+function cancels pending work for this request; return it from an effect to
+cancel scrolling when its target changes or the component unmounts.
 
 #### `editor.api.dom.resolveEventRange(event: unknown): Range | null`
 

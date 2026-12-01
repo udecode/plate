@@ -1726,7 +1726,7 @@ export const getUpdateView = <
     anchor: (value, options) =>
       runActive(() => {
         assertPublicLocationRoot(value);
-        assertPublicRootKey(options.root);
+        assertPublicRootKey(options?.root);
         const anchor = createAnchor(editor, value, options);
 
         transactionSnapshot.scopedAnchors.add(anchor);

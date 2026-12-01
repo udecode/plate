@@ -64,7 +64,10 @@ import {
   writePliteViewSelection,
 } from '../view-selection';
 import { getInputEventTargetRanges } from './dom-input-event';
-import type { EditableDOMRuntime } from './editable-dom-runtime';
+import {
+  type EditableDOMRuntime,
+  getMountedEditableDOMRuntime,
+} from './editable-dom-runtime';
 import {
   type EditableInputController,
   executeEditableSelectionExport,
@@ -429,6 +432,7 @@ export const applyEditableClick = ({
       exportTripleClickSelectionToDOM({
         domPhaseScheduler,
         editor,
+        editorElement: event.currentTarget,
         inputController,
         range,
       });
@@ -1055,6 +1059,20 @@ export const syncSelectionForBeforeInput = ({
     }
   }
 
+  const resolveBeforeInputDOMSelectionRange = (): Range | null => {
+    if (!domSelection || !domSelectionBelongsToEditor) return null;
+
+    const rawRange =
+      resolvePliteRangeFromDOMSelection(editor, domSelection, editorElement) ??
+      (IS_NODE_MAP_DIRTY.get(editor)
+        ? null
+        : ReactEditor.resolveRange(editor, domSelection, {
+            exactMatch: false,
+          }));
+
+    return rawRange ? withViewRangeRoot(editor, rawRange) : null;
+  };
+
   if (
     canImportDOMSelection &&
     type === 'insertText' &&
@@ -1063,14 +1081,7 @@ export const syncSelectionForBeforeInput = ({
     domSelection &&
     domSelectionBelongsToEditor
   ) {
-    const rawRange =
-      resolvePliteRangeFromDOMSelection(editor, domSelection, editorElement) ??
-      (IS_NODE_MAP_DIRTY.get(editor)
-        ? null
-        : ReactEditor.resolveRange(editor, domSelection, {
-            exactMatch: false,
-          }));
-    const range = rawRange ? withViewRangeRoot(editor, rawRange) : null;
+    const range = resolveBeforeInputDOMSelectionRange();
     const pendingNativeTextInputRepairOwnsSelection =
       !!pendingNativeTextInputRepairPathKey &&
       !!pendingNativeTextInputRepairPath &&
@@ -1174,12 +1185,7 @@ export const syncSelectionForBeforeInput = ({
     domSelectionBelongsToEditor &&
     !IS_NODE_MAP_DIRTY.get(editor)
   ) {
-    const rawRange =
-      resolvePliteRangeFromDOMSelection(editor, domSelection, editorElement) ??
-      ReactEditor.resolveRange(editor, domSelection, {
-        exactMatch: false,
-      });
-    const range = rawRange ? withViewRangeRoot(editor, rawRange) : null;
+    const range = resolveBeforeInputDOMSelectionRange();
 
     if (range && (!nextSelection || !RangeApi.equals(nextSelection, range))) {
       nextNative = false;
@@ -1225,10 +1231,17 @@ export const syncSelectionForBeforeInput = ({
     !didUseBeforeInputTargetRange &&
     !shouldPreferModelSelectionForInput
   ) {
-    const range =
-      domSelectionBelongsToEditor && domSelection
+    const selectionCrossesDOMCoverage =
+      !!nextSelection &&
+      (getMountedEditableDOMRuntime(
+        editor,
+        editorElement
+      )?.domCoverage.getBoundariesForRange(nextSelection).length ?? 0) > 0;
+    const range = selectionCrossesDOMCoverage
+      ? domSelectionBelongsToEditor && domSelection
         ? resolvePliteRangeFromDOMSelection(editor, domSelection, editorElement)
-        : null;
+        : null
+      : resolveBeforeInputDOMSelectionRange();
 
     if (range && (!nextSelection || !RangeApi.equals(nextSelection, range))) {
       writePliteViewSelection(editor, null, {
@@ -1341,6 +1354,7 @@ export const handleWebKitShadowDOMBeforeInput = ({
     });
   }
 
+  // native-override: cancel synthetic WebKit Shadow DOM execCommand('indent') probe beforeinput so it never mutates DOM
   event.preventDefault();
   event.stopImmediatePropagation();
   return true;

@@ -9,5 +9,10 @@ export const range: EditorStaticApi['range'] = (editor, at, to) => {
 
   const start = editorPoint(editor, at, { edge: 'start' });
   const end = editorPoint(editor, to || at, { edge: 'end' });
+
+  if (start.root !== end.root) {
+    throw new Error('Cannot get a range across multiple roots.');
+  }
+
   return { anchor: start, focus: end };
 };

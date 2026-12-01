@@ -188,6 +188,34 @@ export const normalizeCapturedRangeRoot = (
   };
 };
 
+export const freezeAnchorValue = <T extends AnchorValue | null>(
+  anchorValue: T
+): T => {
+  if (anchorValue == null) return anchorValue;
+  if (LocationApi.isPath(anchorValue)) {
+    return Object.isFrozen(anchorValue)
+      ? anchorValue
+      : Object.freeze(anchorValue);
+  }
+  if (PointApi.isPoint(anchorValue)) {
+    if (!Object.isFrozen(anchorValue.path)) Object.freeze(anchorValue.path);
+    return Object.isFrozen(anchorValue)
+      ? anchorValue
+      : Object.freeze(anchorValue);
+  }
+  if (!Object.isFrozen(anchorValue.anchor.path)) {
+    Object.freeze(anchorValue.anchor.path);
+  }
+  if (!Object.isFrozen(anchorValue.anchor)) Object.freeze(anchorValue.anchor);
+  if (!Object.isFrozen(anchorValue.focus.path)) {
+    Object.freeze(anchorValue.focus.path);
+  }
+  if (!Object.isFrozen(anchorValue.focus)) Object.freeze(anchorValue.focus);
+  return Object.isFrozen(anchorValue)
+    ? anchorValue
+    : Object.freeze(anchorValue);
+};
+
 export const cloneAnchorValue = (
   anchorValue: AnchorValue | null
 ): AnchorValue | null => {

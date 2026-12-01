@@ -18,6 +18,10 @@ import {
 } from '../../editor-runtime-view';
 import type { AnyEditor, Editor, RootKey } from '../../interfaces/editor';
 import {
+  readComposedSelectionRange,
+  shadowRootsAbove,
+} from '../../internal/shadow-dom';
+import {
   containsShadowAware,
   getSelection,
   isDOMNode,
@@ -468,54 +472,6 @@ export const canWriteDOMSelection = (editable: Element, editor?: object) => {
     (containsShadowAware(editable, active) &&
       !isNestedEditableOrInput(editable, active))
   );
-};
-
-const shadowRootsAbove = (node: Node) => {
-  const roots: ShadowRoot[] = [];
-  let current: Node | null = node;
-
-  while (current) {
-    const rootNode = current.getRootNode();
-
-    if ('host' in rootNode) {
-      const shadowRoot = rootNode as ShadowRoot;
-
-      roots.push(shadowRoot);
-      current = shadowRoot.host;
-    } else {
-      break;
-    }
-  }
-
-  return roots;
-};
-
-const readComposedSelectionRange = (
-  node: Node,
-  selection: Selection,
-  shadowRoots = shadowRootsAbove(node)
-): AbstractRange | null => {
-  const composedSelection = selection as Selection & {
-    getComposedRanges?: (
-      ...args: ReadonlyArray<
-        ShadowRoot | { shadowRoots?: readonly ShadowRoot[] }
-      >
-    ) => readonly AbstractRange[];
-  };
-
-  if (typeof composedSelection.getComposedRanges !== 'function') {
-    return null;
-  }
-
-  try {
-    return composedSelection.getComposedRanges({ shadowRoots })[0] ?? null;
-  } catch {
-    try {
-      return composedSelection.getComposedRanges(...shadowRoots)[0] ?? null;
-    } catch {
-      return null;
-    }
-  }
 };
 
 export type EditableDOMSelectionEndpoints = Readonly<{

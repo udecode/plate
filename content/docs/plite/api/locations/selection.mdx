@@ -129,12 +129,15 @@ selection returns `undefined`.
 
 Create a text selection from a range and optional affinity or insertion marks.
 
-#### `SelectionApi.nodes(paths: readonly [Path, ...Path[]], options?) => NodeSelection`
+#### `SelectionApi.nodes(paths: readonly [Path, ...Path[]], options: NodeSelectionOptions) => NodeSelection`
 
 Create a detached multi-node selection. Paths are non-empty, deduplicated, and
 sorted in document order. Descendants of selected ancestors are removed.
-`anchorPath` and `focusPath` preserve direction and must both be exact members.
-Live editor code uses `selection.setNodes(targets, { anchor, focus })` instead.
+`options.mode` is required (`'block'` or `'object'`), and `'object'` accepts
+only one path. `anchorPath` and `focusPath` preserve direction and must both be
+exact members. Mapping keeps `'object'` mode only while the target keeps its
+object or atom role. Live editor code uses
+`selection.setNodes(targets, { anchor, focus, mode })` instead.
 
 Read exact selected entries with `editor.read.selection.nodes()` or
 `tx.selection.nodes()`. Use `editor.read.nodes.blocks()` to project the active

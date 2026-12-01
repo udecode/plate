@@ -828,6 +828,7 @@ export const applyEditableCommand = ({
           RangeApi.isRange(appliedSelection) &&
           shouldUseModelBackedSelectAllSelection({
             editor: editor as ReactRuntimeEditor,
+            editorElement: element,
             selection: appliedSelection,
           })
           ? createMainRootPliteViewSelection(

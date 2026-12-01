@@ -133,9 +133,11 @@ export const shouldKeepFullDocumentSelectionModelBacked = ({
 
 export const shouldUseModelBackedSelectAllSelection = ({
   editor,
+  editorElement,
   selection,
 }: {
   editor: ReactRuntimeEditor;
+  editorElement?: HTMLElement | null;
   selection: Range;
 }) => {
   if (!isFullDocumentSelection(editor, selection)) {
@@ -143,14 +145,13 @@ export const shouldUseModelBackedSelectAllSelection = ({
   }
 
   if (
-    (getMountedEditableDOMRuntime(editor)?.domCoverage.getBoundariesForRange(
-      selection
-    ).length ?? 0) > 0
+    (getMountedEditableDOMRuntime(
+      editor,
+      editorElement ?? undefined
+    )?.domCoverage.getBoundariesForRange(selection).length ?? 0) > 0
   ) {
     return true;
   }
-
-  const editorElement = ReactEditor.editable(editor);
 
   return (
     !!editorElement &&

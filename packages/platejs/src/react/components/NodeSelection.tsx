@@ -12,6 +12,7 @@ import {
   closestShadowAware,
   ElementApi,
   PathApi,
+  readComposedSelectionRange,
   SelectionApi,
   setShownSelectionAsView,
   type Descendant,
@@ -116,26 +117,6 @@ const isEditableElementFocused = (element: globalThis.Element) => {
   }
 };
 
-const shadowRootsAbove = (element: globalThis.Element) => {
-  const roots: ShadowRoot[] = [];
-  let current: globalThis.Element | null = element;
-
-  while (current) {
-    const rootNode = current.getRootNode();
-
-    if ('host' in rootNode) {
-      const shadowRoot = rootNode as ShadowRoot;
-
-      roots.push(shadowRoot);
-      current = shadowRoot.host;
-    } else {
-      break;
-    }
-  }
-
-  return roots;
-};
-
 const isNestedEditableOrInput = (
   root: globalThis.Element,
   node: globalThis.Node | null
@@ -192,32 +173,7 @@ const isSelectionOwnedByRoot = (
     return false;
   }
 
-  const composedSelection = selection as globalThis.Selection & {
-    getComposedRanges?: (
-      ...args: ReadonlyArray<
-        ShadowRoot | { shadowRoots?: readonly ShadowRoot[] }
-      >
-    ) => readonly AbstractRange[];
-  };
-
-  if (typeof composedSelection.getComposedRanges !== 'function') {
-    return false;
-  }
-
-  const shadowRoots = shadowRootsAbove(root);
-  let composedRanges: readonly AbstractRange[] = [];
-
-  try {
-    composedRanges = composedSelection.getComposedRanges({ shadowRoots });
-  } catch {
-    try {
-      composedRanges = composedSelection.getComposedRanges(...shadowRoots);
-    } catch {
-      composedRanges = [];
-    }
-  }
-
-  const composed = composedRanges[0];
+  const composed = readComposedSelectionRange(root, selection);
 
   return (
     !!composed && (owns(composed.startContainer) || owns(composed.endContainer))
@@ -1060,6 +1016,7 @@ export function NodeSelectionDrag({
           ElementApi.isElement(node) &&
           editor.read.selection.contains(node)
         ) {
+          // native-override: preserve multi-block NodeSelection when right-clicking a selected block instead of collapsing into a text caret before contextmenu
           event.preventDefault();
           return;
         }
@@ -1079,6 +1036,7 @@ export function NodeSelectionDrag({
           },
           editable
         );
+        // native-override: empty-area marquee drag on editable prevents native text-selection drag; finishGesture restores caret on click
         event.preventDefault();
         event.stopPropagation();
         return;
@@ -1137,6 +1095,7 @@ export function NodeSelectionDrag({
           },
           clip
         );
+        // native-override: prevent browser text-selection drag once area press crosses marquee drag threshold
         event.preventDefault();
       } else if (event.type === 'pointermove') {
         areaPress.previousMove = event;
@@ -1154,6 +1113,7 @@ export function NodeSelectionDrag({
     const onPointerMove = (event: PointerEvent) => {
       if (gesture?.pointerId !== event.pointerId) return;
 
+      // native-override: keep active marquee drag from extending native browser text selection
       event.preventDefault();
       event.stopPropagation();
       // A pointer released outside the viewport can miss pointerup and report
@@ -1170,6 +1130,7 @@ export function NodeSelectionDrag({
       moveGesture({ x: event.clientX, y: event.clientY });
     };
     const onDragStart = (event: Event) => {
+      // native-override: prevent HTML5 drag-and-drop from hijacking a pending marquee area press
       if (areaPress && !pageRefused()) event.preventDefault();
     };
     const onPointerEnd = (event: PointerEvent) => {
@@ -1190,6 +1151,7 @@ export function NodeSelectionDrag({
         return;
       }
 
+      // native-override: end active marquee gesture without triggering native pointer-end selection side effects
       event.preventDefault();
       event.stopPropagation();
       if (event.type === 'pointerup') {
@@ -1207,6 +1169,7 @@ export function NodeSelectionDrag({
         globalThis.clearTimeout(clickResetTimer);
         clickResetTimer = undefined;
       }
+      // native-override: swallow synthetic click immediately trailing a completed marquee gesture
       event.preventDefault();
       event.stopPropagation();
     };
@@ -1250,6 +1213,7 @@ export function NodeSelectionDrag({
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         if (gesture) {
+          // native-override: cancel active marquee drag on Escape without letting outer handlers consume it
           event.preventDefault();
           event.stopPropagation();
           cancelGesture();
@@ -1295,8 +1259,14 @@ export function NodeSelectionDrag({
         !isCandidate(focusNode) ||
         (!event.shiftKey && selection.mode === 'object');
       if (ownerHandlesArrows) return;
-      event.preventDefault();
-      event.stopPropagation();
+      if (
+        event.type === 'keydown' &&
+        (event.key === 'ArrowUp' || event.key === 'ArrowDown')
+      ) {
+        // native-override: block-mode NodeSelection owns vertical arrow navigation and Shift+Arrow extension without native browser caret movement
+        event.preventDefault();
+        event.stopPropagation();
+      }
       // A focused contenteditable can recreate its native caret before keyup.
       clearNodeSelectionDOMSelection(editable);
       if (event.type === 'keyup' || event.key === 'Shift') return;

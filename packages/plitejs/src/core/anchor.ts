@@ -33,6 +33,7 @@ import {
   type ReadonlyAnchor,
   assertAnchorView,
   cloneAnchorValue,
+  freezeAnchorValue,
   getAnchorRuntimeId,
   hasRoot,
   indexedRoot,
@@ -386,12 +387,12 @@ export const createEditorAnchorApi = (
 
   return <TValue extends AnchorValue>(
     value: TValue,
-    options: AnchorOptions<TValue>
+    options?: AnchorOptions<TValue>
   ) => {
     const editor = resolveEditor();
 
     assertPublicLocationRoot(value);
-    assertPublicRootKey(options.root);
+    assertPublicRootKey(options?.root);
     return createAnchor(editor, value, options);
   };
 };
@@ -568,12 +569,17 @@ const createPointState = (
 export function createAnchor<TValue extends AnchorValue>(
   editor: BaseEditor<any, any>,
   value: TValue,
-  options: Omit<AnchorOptions<TValue>, 'root'> & Readonly<{ root?: RootKey }>,
+  rawOptions?: Omit<AnchorOptions<TValue>, 'root'> &
+    Readonly<{ root?: RootKey }>,
   runtimeId?: number,
   explicitRoot?: string,
   onRelease?: () => void
 ): Anchor<TValue> {
   const viewEditor = editor as Editor;
+  const options = {
+    deletion: 'nearest',
+    ...rawOptions,
+  } as Omit<AnchorOptions<TValue>, 'root'> & Readonly<{ root?: RootKey }>;
 
   if (isDocumentView(viewEditor)) {
     return createDocumentViewAnchor(viewEditor, value, options, explicitRoot);
@@ -1778,13 +1784,13 @@ export function createAnchor<TValue extends AnchorValue>(
         if (!subscription.isShadowed()) {
           mapTo(innerValue3);
         } else {
-          return readMappedTo(innerValue3, () =>
-            cloneAnchorValue(current)
+          return freezeAnchorValue(
+            readMappedTo(innerValue3, () => cloneAnchorValue(current))
           ) as TValue | null;
         }
       }
 
-      return current as TValue | null;
+      return freezeAnchorValue(current) as TValue | null;
     });
   };
 

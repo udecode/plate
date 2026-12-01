@@ -68,3 +68,57 @@ export const closestShadowAware = (
 
   return null;
 };
+
+/**
+ * Collects enclosing ShadowRoots from innermost to outermost for a DOM node.
+ */
+export const shadowRootsAbove = (node: Node): ShadowRoot[] => {
+  const roots: ShadowRoot[] = [];
+  let current: Node | null = node;
+
+  while (current) {
+    const rootNode = current.getRootNode();
+
+    if ('host' in rootNode) {
+      const shadowRoot = rootNode as ShadowRoot;
+
+      roots.push(shadowRoot);
+      current = shadowRoot.host;
+    } else {
+      break;
+    }
+  }
+
+  return roots;
+};
+
+/**
+ * Reads the first composed selection range crossing enclosing ShadowRoots.
+ */
+export const readComposedSelectionRange = (
+  node: Node,
+  selection: Selection,
+  shadowRoots = shadowRootsAbove(node)
+): AbstractRange | null => {
+  const composedSelection = selection as Selection & {
+    getComposedRanges?: (
+      ...args: ReadonlyArray<
+        ShadowRoot | { shadowRoots?: readonly ShadowRoot[] }
+      >
+    ) => readonly AbstractRange[];
+  };
+
+  if (typeof composedSelection.getComposedRanges !== 'function') {
+    return null;
+  }
+
+  try {
+    return composedSelection.getComposedRanges({ shadowRoots })[0] ?? null;
+  } catch {
+    try {
+      return composedSelection.getComposedRanges(...shadowRoots)[0] ?? null;
+    } catch {
+      return null;
+    }
+  }
+};

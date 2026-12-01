@@ -202,6 +202,23 @@ const isStrictPoint = (value: unknown): value is Point =>
 const isMarks = (value: unknown): value is Readonly<Record<string, unknown>> =>
   isRecord(value);
 
+const cloneAndFreezeMarkValue = <T>(value: T): T => {
+  if (Array.isArray(value)) {
+    return Object.freeze(value.map(cloneAndFreezeMarkValue)) as T;
+  }
+  if (isRecord(value)) {
+    const copy: Record<string, unknown> = {};
+
+    for (const [key, entry] of Object.entries(value)) {
+      copy[key] = cloneAndFreezeMarkValue(entry);
+    }
+
+    return Object.freeze(copy) as T;
+  }
+
+  return value;
+};
+
 const equalValue = (left: unknown, right: unknown): boolean => {
   if (Object.is(left, right)) return true;
   if (Array.isArray(left) || Array.isArray(right)) {
@@ -457,7 +474,7 @@ export const SelectionApi = Object.freeze({
       anchor,
       focus,
       kind: 'text',
-      ...(marks === undefined ? {} : { marks: Object.freeze({ ...marks }) }),
+      ...(marks === undefined ? {} : { marks: cloneAndFreezeMarkValue(marks) }),
     });
   },
 });

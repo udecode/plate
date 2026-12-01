@@ -263,5 +263,9 @@ export const getAdjacentCharacterPoint = (
     remaining -= 1;
   }
 
-  return current ?? undefined;
+  if (!current) return undefined;
+
+  return point.root !== undefined && current.root !== point.root
+    ? { ...current, root: point.root }
+    : current;
 };
