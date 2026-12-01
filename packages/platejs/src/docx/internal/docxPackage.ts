@@ -703,7 +703,8 @@ const inspectXml = (
   counters: { relationships: number; xmlNodes: number },
   inventory: DocxXmlInventoryEntry[],
   roots: Map<string, DocxSourceLocation>,
-  vocabulary: Map<string, DocxSourceViolation | null>
+  vocabulary: Map<string, DocxSourceViolation | null>,
+  nonHyperlinkRelIds: Map<string, ReadonlySet<string>>
 ) => {
   let text: string;
 
@@ -823,6 +824,11 @@ const inspectXml = (
   }
   if (parseError) throw parseError;
   vocabulary.set(name, markup.finish());
+  const nonHyperlinkIds = markup.nonHyperlinkRelIds();
+
+  if (nonHyperlinkIds.size > 0) {
+    nonHyperlinkRelIds.set(name, nonHyperlinkIds);
+  }
 };
 
 export type BoundedDocxPackage = Readonly<{
@@ -833,6 +839,8 @@ export type BoundedDocxPackage = Readonly<{
   mainDocumentPart: string;
   source: Blob;
   xmlInventory: readonly DocxXmlInventoryEntry[];
+  /** Relationship IDs referenced by non-hyperlink XML elements per XML part. */
+  xmlNonHyperlinkRelIds: ReadonlyMap<string, ReadonlySet<string>>;
   xmlRoots: ReadonlyMap<string, DocxSourceLocation>;
   /** First markup outside the passive source vocabulary per XML part, or null. */
   xmlVocabulary: ReadonlyMap<string, DocxSourceViolation | null>;
@@ -947,6 +955,7 @@ export const readBoundedDocxPackage = async (
     const inventory: DocxXmlInventoryEntry[] = [];
     const roots = new Map<string, DocxSourceLocation>();
     const vocabulary = new Map<string, DocxSourceViolation | null>();
+    const nonHyperlinkRelIds = new Map<string, ReadonlySet<string>>();
     let actualExpandedBytes = 0;
 
     for (const entry of sourceEntries) {
@@ -1007,7 +1016,8 @@ export const readBoundedDocxPackage = async (
         counters,
         inventory,
         roots,
-        vocabulary
+        vocabulary,
+        nonHyperlinkRelIds
       );
     };
 
@@ -1086,6 +1096,7 @@ export const readBoundedDocxPackage = async (
         'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
       ),
       xmlInventory: Object.freeze(inventory),
+      xmlNonHyperlinkRelIds: nonHyperlinkRelIds,
       xmlRoots: roots,
       xmlVocabulary: vocabulary,
     });

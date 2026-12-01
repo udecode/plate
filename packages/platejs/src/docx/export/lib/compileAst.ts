@@ -224,6 +224,7 @@ export type CompiledParagraph = CompiledBlockCommon &
       | 'Heading6'
       | 'Normal'
       | 'Quote';
+    reviewRun?: ReviewRun;
     structureRevision?: DocxRevision;
     style?:
       | 'Heading1'
@@ -477,6 +478,7 @@ type PendingBlock =
       previousLineHeight?: number;
       previousListItem?: DocxListItem;
       previousStyle?: CompiledParagraph['previousStyle'];
+      reviewRun?: ReviewRun;
       structureRevision?: DocxRevision;
       style?: CompiledParagraph['style'];
     })
@@ -2687,6 +2689,14 @@ const compileStorySync = (
         firstBlock?.kind === 'blockImage' &&
         !firstBlock.caption;
 
+      if (blocks.length === 1 && review && firstBlock?.kind === 'paragraph') {
+        const elementRun = review.runsByTarget.get(elementTargetKey);
+
+        if (elementRun) {
+          firstBlock.reviewRun = elementRun;
+        }
+      }
+
       if (
         blocks.length === 1 &&
         review &&
@@ -4049,6 +4059,7 @@ const resolveBlocksAsync = async (
           ...(block.previousStyle
             ? { previousStyle: block.previousStyle }
             : {}),
+          ...(block.reviewRun ? { reviewRun: block.reviewRun } : {}),
           ...(block.structureRevision
             ? { structureRevision: block.structureRevision }
             : {}),

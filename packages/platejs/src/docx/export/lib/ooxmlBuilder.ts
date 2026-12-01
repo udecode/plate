@@ -1346,8 +1346,11 @@ export const buildOoxmlEntries = (
     for (const inline of inlines) {
       switch (inline.kind) {
         case 'text': {
-          const textTag =
-            inDeletion || inline.reviewRun?.deletion ? 'w:delText' : 'w:t';
+          const isInsideDeletion =
+            Boolean(inline.reviewRun?.deletion) ||
+            (inDeletion &&
+              (inline.reviewRun?.insertionsOuterFirst.length ?? 0) === 0);
+          const textTag = isInsideDeletion ? 'w:delText' : 'w:t';
           const textValue = preserveWhitespace
             ? inline.text.replaceAll(' ', '\u00A0')
             : inline.text;
@@ -1787,6 +1790,8 @@ export const buildOoxmlEntries = (
       pPrChildren.push(el('w:jc', { 'w:val': wordAlign }));
     }
 
+    const paraMarkRun = paragraphMarkReviewRun ?? block.reviewRun;
+
     if (block.paragraphBreakRevision) {
       pPrChildren.push(
         el('w:rPr', undefined, [
@@ -1797,17 +1802,16 @@ export const buildOoxmlEntries = (
         ])
       );
     } else if (
-      paragraphMarkReviewRun &&
-      (paragraphMarkReviewRun.insertionsOuterFirst.length > 0 ||
-        paragraphMarkReviewRun.deletion)
+      paraMarkRun &&
+      (paraMarkRun.insertionsOuterFirst.length > 0 || paraMarkRun.deletion)
     ) {
+      const paraIns = paraMarkRun.insertionsOuterFirst.at(-1);
+
       pPrChildren.push(
         el('w:rPr', undefined, [
-          ...paragraphMarkReviewRun.insertionsOuterFirst.map((rev) =>
-            el('w:ins', revisionAttrs(rev))
-          ),
-          ...(paragraphMarkReviewRun.deletion
-            ? [el('w:del', revisionAttrs(paragraphMarkReviewRun.deletion))]
+          ...(paraIns ? [el('w:ins', revisionAttrs(paraIns))] : []),
+          ...(paraMarkRun.deletion
+            ? [el('w:del', revisionAttrs(paraMarkRun.deletion))]
             : []),
         ])
       );
@@ -2595,6 +2599,7 @@ export const buildOoxmlEntries = (
       Boolean(reviewRun?.deletion) &&
       (reviewRun?.insertionsOuterFirst.length ?? 0) > 0;
     const isDeletedHr = Boolean(reviewRun?.deletion) && !isInsertedAndDeletedHr;
+    const hrLastIns = reviewRun?.insertionsOuterFirst.at(-1);
     const hrRevision =
       reviewRun?.deletion ??
       reviewRun?.insertionsOuterFirst[0] ??
@@ -2617,9 +2622,7 @@ export const buildOoxmlEntries = (
           : null,
         isInsertedAndDeletedHr && reviewRun
           ? el('w:rPr', undefined, [
-              ...reviewRun.insertionsOuterFirst.map((rev) =>
-                el('w:ins', revisionAttrs(rev))
-              ),
+              ...(hrLastIns ? [el('w:ins', revisionAttrs(hrLastIns))] : []),
               ...(reviewRun.deletion
                 ? [el('w:del', revisionAttrs(reviewRun.deletion))]
                 : []),
@@ -2765,9 +2768,36 @@ export const buildOoxmlEntries = (
             block.structureRevision &&
             !block.reviewRun
           ) {
+            const eqDelPPr = el('w:pPr', undefined, [
+              ...(listPlacement
+                ? [
+                    el('w:numPr', undefined, [
+                      el('w:ilvl', { 'w:val': listPlacement.level }),
+                      el('w:numId', { 'w:val': listPlacement.numberingId }),
+                    ]),
+                  ]
+                : []),
+              el('w:rPr', undefined, [
+                el('w:del', revisionAttrs(block.structureRevision)),
+              ]),
+            ]);
+            const eqInsPPr = el('w:pPr', undefined, [
+              ...(listPlacement
+                ? [
+                    el('w:numPr', undefined, [
+                      el('w:ilvl', { 'w:val': listPlacement.level }),
+                      el('w:numId', { 'w:val': listPlacement.numberingId }),
+                    ]),
+                  ]
+                : []),
+              el('w:rPr', undefined, [
+                el('w:ins', revisionAttrs(block.structureRevision)),
+              ]),
+            ]);
+
             out.push(
               el('w:p', undefined, [
-                listPPr,
+                eqDelPPr,
                 ...(block.reviewBlockStart ?? []).map((name) =>
                   el('w:bookmarkStart', {
                     'w:id': getReviewBookmarkId(name),
@@ -2779,7 +2809,7 @@ export const buildOoxmlEntries = (
                 ]),
               ]),
               el('w:p', undefined, [
-                listPPr,
+                eqInsPPr,
                 ...markers.starts,
                 el('w:ins', revisionAttrs(block.structureRevision), [
                   raw(block.omml),

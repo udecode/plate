@@ -53,6 +53,11 @@ export const describeDocxSourceViolation = ({
   `${part} ${VIOLATION_PHRASES[feature]}${detail ? ` (${detail})` : ''}`;
 
 const WORD = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+const DRAWINGML = 'http://schemas.openxmlformats.org/drawingml/2006/main';
+const RELATIONSHIPS_NS =
+  'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+const STRICT_RELATIONSHIPS_NS =
+  'http://purl.oclc.org/ooxml/officeDocument/relationships';
 const OFFICE = 'urn:schemas-microsoft-com:office:office';
 const VML = 'urn:schemas-microsoft-com:vml';
 const VML_WORD = 'urn:schemas-microsoft-com:office:word';
@@ -100,6 +105,10 @@ const REVIEW_PART_NAMESPACES: ReadonlySet<string> = new Set([
 // schemas, subdocuments, frames, mail-merge data and XSLT. Macro projects are
 // parts, so the relationship vocabulary refuses them.
 const ACTIVE_ELEMENTS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
+  [
+    DRAWINGML,
+    new Set(['audioFile', 'quickTimeFile', 'videoFile', 'wavAudioFile']),
+  ],
   [OFFICE, new Set(['OLEObject'])],
   [
     WORD,
@@ -114,6 +123,7 @@ const ACTIVE_ELEMENTS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
       'fldData',
       'frameset',
       'mailMerge',
+      'movie',
       'object',
       'saveThroughXslt',
       'subDoc',
@@ -446,6 +456,7 @@ export const createDocxMarkupInspector = (part: string) => {
   const namespaces = isReviewPart ? REVIEW_PART_NAMESPACES : PASSIVE_NAMESPACES;
   let first: DocxSourceViolation | null = null;
   let reviewElements = 0;
+  const nonHyperlinkRelIds = new Set<string>();
   // Complex fields nest; each frame collects its own instruction text.
   const fields: Array<{ instruction: string; open: boolean }> = [];
   let instructionDepth = 0;
@@ -499,7 +510,28 @@ export const createDocxMarkupInspector = (part: string) => {
 
       return first;
     },
+    nonHyperlinkRelIds(): ReadonlySet<string> {
+      return nonHyperlinkRelIds;
+    },
     open(tag: SaxesTagNS) {
+      const isAllowedHyperlinkElement =
+        (tag.uri === WORD && tag.local === 'hyperlink') ||
+        (tag.uri === DRAWINGML &&
+          (tag.local === 'hlinkClick' || tag.local === 'hlinkHover'));
+
+      for (const attribute of Object.values(tag.attributes)) {
+        if (
+          attribute.uri === RELATIONSHIPS_NS ||
+          attribute.uri === STRICT_RELATIONSHIPS_NS
+        ) {
+          if (attribute.local === 'link') {
+            fail({ detail: tag.local, feature: 'resource-url' });
+          }
+          if (!isAllowedHyperlinkElement && attribute.value) {
+            nonHyperlinkRelIds.add(attribute.value);
+          }
+        }
+      }
       if (first) return;
       if (!namespaces.has(tag.uri)) {
         fail({ detail: tag.uri || tag.name, feature: 'markup' });
@@ -615,10 +647,13 @@ export const findDocxSourceViolations = (
       const targetTypes = owner.vocabulary.get(relationship.type);
 
       if (relationship.external) {
+        const nonHyperlinkIds = pkg.xmlNonHyperlinkRelIds.get(owner.part);
+
         if (
           !targetTypes ||
           relationship.type !== HYPERLINK ||
-          !isDocxHyperlinkTarget(relationship.target)
+          !isDocxHyperlinkTarget(relationship.target) ||
+          nonHyperlinkIds?.has(relationship.id)
         ) {
           violations.push(
             violation(relationshipsPart, {

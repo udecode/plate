@@ -263,6 +263,7 @@ export type WordBlockNode =
       commentStarts?: readonly string[];
       kind: 'blockEquation';
       latex: string;
+      props?: DocxImportBlockProps;
       revisions: readonly ActiveWordRevision[];
     }>
   | Readonly<{
@@ -2086,7 +2087,6 @@ export const readWordStory = (
 
       if (
         standaloneMathPara &&
-        !listItem &&
         resolved.headingLevel === undefined &&
         !resolved.isBlockquote &&
         resolved.indentPx === undefined &&
@@ -2146,6 +2146,22 @@ export const readWordStory = (
         if (tex.trim()) {
           const bindings =
             blockBindings.size > 0 ? [...blockBindings] : undefined;
+          const eqProps: DocxImportBlockProps | undefined =
+            resolved.align !== undefined ||
+            resolved.indentPx !== undefined ||
+            resolved.lineHeight !== undefined ||
+            listItem !== undefined
+              ? {
+                  ...(resolved.align ? { align: resolved.align } : {}),
+                  ...(resolved.indentPx === undefined
+                    ? {}
+                    : { indentPx: resolved.indentPx }),
+                  ...(resolved.lineHeight === undefined
+                    ? {}
+                    : { lineHeight: resolved.lineHeight }),
+                  ...(listItem ? { list: listItem } : {}),
+                }
+              : undefined;
 
           return [
             {
@@ -2158,6 +2174,7 @@ export const readWordStory = (
                 : {}),
               kind: 'blockEquation',
               latex: tex,
+              ...(eqProps ? { props: eqProps } : {}),
               revisions: eqRevisions,
             },
           ];
@@ -2452,8 +2469,10 @@ export const readWordStory = (
         if (item.kind === 'inlineImageBlock') {
           flushTextSegment();
           const leadingComments = drainCommentMarkers();
-          const isFirst = emitted.length === 0;
-          const imgProps = isFirst ? props : nonListProps;
+          const isFirstOrAfterDeleted = emitted.every((b) =>
+            b.revisions.some((r) => r.mode === 'delete')
+          );
+          const imgProps = isFirstOrAfterDeleted ? props : nonListProps;
           const imgRevisions = item.revisions;
 
           emitted.push({

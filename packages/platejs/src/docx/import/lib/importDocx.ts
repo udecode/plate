@@ -1282,6 +1282,7 @@ const compileDocxImportTarget = <V extends Value>(
                   block.kind === 'paragraph' ||
                   block.kind === 'heading' ||
                   block.kind === 'blockquote' ||
+                  block.kind === 'blockEquation' ||
                   block.kind === 'blockImage' ||
                   block.kind === 'codeBlock'
                     ? applyBlockProps(item, block.props)
@@ -1539,8 +1540,25 @@ const compileDocxImportTarget = <V extends Value>(
 
               if (block.kind === 'blockEquation') {
                 const blockDecoder = elementDecoders.get('blockEquation');
+                const blockEquationAllowsList = (() => {
+                  if (!blockDecoder || block.props?.list === undefined) {
+                    return true;
+                  }
+                  const allowedProps =
+                    compiled.properties.elementAllowedByType.get(
+                      blockDecoder.targetType
+                    );
+                  const listTypePropIds =
+                    compiled.properties.lookup.element.exact.get('listType');
 
-                if (blockDecoder) {
+                  return Boolean(
+                    allowedProps &&
+                    listTypePropIds &&
+                    listTypePropIds.some((id) => allowedProps.has(id))
+                  );
+                })();
+
+                if (blockDecoder && blockEquationAllowsList) {
                   const ctx = readFormatContext(blockDecoder.owner);
                   const decoded = blockDecoder.decode({
                     ...ctx,
@@ -2572,6 +2590,82 @@ const compileDocxImportTarget = <V extends Value>(
 
               return undefined;
             };
+            const canonicalListLevels = (
+              value: unknown
+            ): string | undefined => {
+              if (!value || typeof value !== 'object' || Array.isArray(value)) {
+                return undefined;
+              }
+              const normalized: Record<string, Record<string, unknown>> = {};
+
+              for (const key of Object.keys(value).sort()) {
+                const entry = (value as Record<string, unknown>)[key];
+
+                if (
+                  !entry ||
+                  typeof entry !== 'object' ||
+                  Array.isArray(entry)
+                ) {
+                  continue;
+                }
+                const rec = entry as Record<string, unknown>;
+                const normEntry: Record<string, unknown> = {};
+
+                for (const prop of Object.keys(rec).sort()) {
+                  const val = rec[prop];
+
+                  if (val !== undefined) {
+                    normEntry[prop] = canonicalizeValue(val);
+                  }
+                }
+                if (Object.keys(normEntry).length > 0) {
+                  normalized[key] = normEntry;
+                }
+              }
+
+              return Object.keys(normalized).length > 0
+                ? JSON.stringify(normalized)
+                : undefined;
+            };
+            const parseColumnWidths = (
+              value: unknown
+            ): Readonly<{
+              nums: readonly number[] | undefined;
+              raw: string | undefined;
+            }> => {
+              if (value === undefined) {
+                return { nums: undefined, raw: undefined };
+              }
+              if (
+                Array.isArray(value) &&
+                value.every(
+                  (entry) =>
+                    typeof entry === 'number' &&
+                    Number.isFinite(entry) &&
+                    entry > 0
+                )
+              ) {
+                return { nums: value as number[], raw: undefined };
+              }
+
+              return {
+                nums: undefined,
+                raw: JSON.stringify(canonicalizeValue(value)),
+              };
+            };
+            const columnWidthsMatch = (
+              reviewWidths: readonly number[] | undefined,
+              wordWidths: readonly number[] | undefined
+            ): boolean => {
+              if (reviewWidths === undefined) return true;
+              if (!wordWidths || reviewWidths.length !== wordWidths.length) {
+                return false;
+              }
+
+              return reviewWidths.every(
+                (w, idx) => Math.abs(w - wordWidths[idx]) <= 3
+              );
+            };
             const parsePxNumber = (value: unknown): number | undefined => {
               if (
                 typeof value === 'number' &&
@@ -2639,6 +2733,8 @@ const compileDocxImportTarget = <V extends Value>(
               checked: boolean | undefined;
               children: readonly NormalizedBlock[];
               colSpan: number;
+              columnWidths: readonly number[] | undefined;
+              columnWidthsRaw: string | undefined;
               ignoreIndent: boolean;
               imageHeight: number | undefined;
               imageRawHeight: string | undefined;
@@ -2650,6 +2746,7 @@ const compileDocxImportTarget = <V extends Value>(
               latex: string | undefined;
               level: number | undefined;
               lineHeight: number | undefined;
+              listLevels: string | undefined;
               listRestart: number | undefined;
               listStyle: string | undefined;
               listType: string | undefined;
@@ -2661,39 +2758,20 @@ const compileDocxImportTarget = <V extends Value>(
               url: string | undefined;
             }>;
 
-            const isListedNonPlainQuote = (node: Descendant): boolean => {
-              if (!ElementApi.isElement(node) || node.type !== 'blockquote') {
+            const isNormalizedListedNonPlainQuote = (
+              block: NormalizedBlock
+            ): boolean => {
+              if (block.type !== 'blockquote' || block.listType === undefined) {
                 return false;
               }
-              const record = node as Record<string, unknown>;
+              const first = block.children[0];
 
-              if (
-                record.listType === undefined &&
-                record.listId === undefined
-              ) {
-                return false;
-              }
-              const first = node.children[0];
-
-              if (!first || !ElementApi.isElement(first)) return false;
-              const firstRec = first as Record<string, unknown>;
+              if (!first) return false;
 
               return (
-                first.type !== defaultBlockType ||
-                firstRec.listType !== undefined ||
-                firstRec.listId !== undefined
+                first.type !== defaultBlockType || first.listType !== undefined
               );
             };
-            const containsListedNonPlainQuote = (
-              nodes: readonly Descendant[]
-            ): boolean =>
-              nodes.some(
-                (node) =>
-                  isListedNonPlainQuote(node) ||
-                  (ElementApi.isElement(node) &&
-                    !editorSchema.isVoid(node) &&
-                    containsListedNonPlainQuote(node.children))
-              );
             const otherBlockPropsOf = (
               record: Record<string, unknown>
             ): string => {
@@ -2714,7 +2792,6 @@ const compileDocxImportTarget = <V extends Value>(
             };
             const normalizeTree = (
               nodes: readonly Descendant[],
-              relaxListedQuote: boolean,
               ignoreQuoteChildIndent = false
             ): NormalizedBlock[] => {
               const out: NormalizedBlock[] = [];
@@ -2736,22 +2813,6 @@ const compileDocxImportTarget = <V extends Value>(
                     ? record.listType
                     : undefined;
 
-                if (
-                  relaxListedQuote &&
-                  node.type === 'blockquote' &&
-                  (isListedNonPlainQuote(node) ||
-                    node.children.every(
-                      (c) =>
-                        ElementApi.isElement(c) &&
-                        c.type === defaultBlockType &&
-                        typeof (c as Record<string, unknown>).indent ===
-                          'number'
-                    ))
-                ) {
-                  out.push(...normalizeTree(node.children, true, true));
-                  continue;
-                }
-
                 if (isImageBlock) {
                   const captionInlines = collectInlines(node.children);
                   const dims = effectiveImageDimensions(record);
@@ -2765,6 +2826,8 @@ const compileDocxImportTarget = <V extends Value>(
                     checked: undefined,
                     children: [],
                     colSpan: 1,
+                    columnWidths: undefined,
+                    columnWidthsRaw: undefined,
                     ignoreIndent: ignoreQuoteChildIndent,
                     imageHeight: dims.height,
                     imageRawHeight: dims.rawHeight,
@@ -2779,6 +2842,7 @@ const compileDocxImportTarget = <V extends Value>(
                     latex: undefined,
                     level: undefined,
                     lineHeight: undefined,
+                    listLevels: canonicalListLevels(record.listLevels),
                     listRestart:
                       typeof record.listRestart === 'number'
                         ? record.listRestart
@@ -2800,6 +2864,8 @@ const compileDocxImportTarget = <V extends Value>(
                       checked: undefined,
                       children: [],
                       colSpan: 1,
+                      columnWidths: undefined,
+                      columnWidthsRaw: undefined,
                       ignoreIndent: true,
                       imageHeight: undefined,
                       imageRawHeight: undefined,
@@ -2811,6 +2877,7 @@ const compileDocxImportTarget = <V extends Value>(
                       latex: undefined,
                       level: undefined,
                       lineHeight: undefined,
+                      listLevels: undefined,
                       listRestart: undefined,
                       listStyle: undefined,
                       listType: undefined,
@@ -2834,21 +2901,13 @@ const compileDocxImportTarget = <V extends Value>(
                 const inlines =
                   isLeaf && !isVoid ? collectInlines(node.children) : [];
 
-                if (
-                  relaxListedQuote &&
-                  node.type === defaultBlockType &&
-                  inlines.length === 0
-                ) {
-                  continue;
-                }
-
                 const childBlocks = isLeaf
                   ? []
                   : normalizeTree(
                       node.children,
-                      relaxListedQuote,
                       ignoreQuoteChildIndent || node.type === 'blockquote'
                     );
+                const colWidths = parseColumnWidths(record.columnWidths);
 
                 out.push({
                   alt:
@@ -2865,6 +2924,8 @@ const compileDocxImportTarget = <V extends Value>(
                     typeof record.colSpan === 'number' && record.colSpan > 1
                       ? record.colSpan
                       : 1,
+                  columnWidths: colWidths.nums,
+                  columnWidthsRaw: colWidths.raw,
                   ignoreIndent: ignoreQuoteChildIndent,
                   imageHeight: undefined,
                   imageRawHeight: undefined,
@@ -2887,6 +2948,7 @@ const compileDocxImportTarget = <V extends Value>(
                     Number.isFinite(record.lineHeight)
                       ? Math.round(record.lineHeight * 100) / 100
                       : undefined,
+                  listLevels: canonicalListLevels(record.listLevels),
                   listRestart:
                     typeof record.listRestart === 'number'
                       ? record.listRestart
@@ -2967,6 +3029,117 @@ const compileDocxImportTarget = <V extends Value>(
 
               return next;
             };
+            const singleNormalizedBlockMatches = (
+              a: NormalizedBlock,
+              b: NormalizedBlock,
+              stripEmptyParagraphs: boolean,
+              stripEmptyTableRows: boolean
+            ): boolean => {
+              if (
+                a.type !== b.type ||
+                a.isLeaf !== b.isLeaf ||
+                a.level !== b.level ||
+                a.checked !== b.checked ||
+                a.url !== b.url ||
+                a.alt !== b.alt ||
+                a.latex !== b.latex ||
+                a.ref !== b.ref ||
+                a.textAlign !== b.textAlign ||
+                a.lineHeight !== b.lineHeight ||
+                a.listType !== b.listType ||
+                a.listStyle !== b.listStyle ||
+                a.listRestart !== b.listRestart ||
+                (a.listLevels !== undefined && a.listLevels !== b.listLevels) ||
+                a.columnWidthsRaw !== b.columnWidthsRaw ||
+                !columnWidthsMatch(a.columnWidths, b.columnWidths) ||
+                a.imageRawWidth !== b.imageRawWidth ||
+                a.imageRawHeight !== b.imageRawHeight ||
+                !imageDimensionsMatch(a.imageWidth, b.imageWidth) ||
+                !imageDimensionsMatch(a.imageHeight, b.imageHeight) ||
+                a.colSpan !== b.colSpan ||
+                a.rowSpan !== b.rowSpan ||
+                a.backgroundColor !== b.backgroundColor ||
+                a.otherProps !== b.otherProps
+              ) {
+                return false;
+              }
+              if (!a.ignoreIndent && !b.ignoreIndent && a.indent !== b.indent) {
+                return false;
+              }
+
+              return (
+                inlineTokensMatch(a.inlines, b.inlines) &&
+                normalizedBlocksMatch(
+                  a.children,
+                  b.children,
+                  stripEmptyParagraphs,
+                  stripEmptyTableRows
+                )
+              );
+            };
+            const matchListedNonPlainQuoteLocally = (
+              quote: NormalizedBlock,
+              wordBlocks: readonly NormalizedBlock[],
+              startIdx: number,
+              stripEmptyParagraphs: boolean,
+              stripEmptyTableRows: boolean
+            ): number => {
+              const marker = wordBlocks[startIdx];
+
+              if (
+                !marker ||
+                !isEmptyNormalizedBlock(marker) ||
+                marker.type !== defaultBlockType ||
+                marker.listType !== quote.listType ||
+                marker.listStyle !== quote.listStyle ||
+                marker.listRestart !== quote.listRestart ||
+                marker.indent !== quote.indent
+              ) {
+                return -1;
+              }
+              let cursor = startIdx + 1;
+
+              for (const child of quote.children) {
+                if (cursor >= wordBlocks.length) return -1;
+                const wordBlock = wordBlocks[cursor];
+
+                if (
+                  child.type === defaultBlockType &&
+                  wordBlock.type === 'blockquote' &&
+                  wordBlock.children.length === 1 &&
+                  singleNormalizedBlockMatches(
+                    { ...child, ignoreIndent: true },
+                    { ...wordBlock.children[0], ignoreIndent: true },
+                    stripEmptyParagraphs,
+                    stripEmptyTableRows
+                  )
+                ) {
+                  cursor += 1;
+                  continue;
+                }
+                if (
+                  !singleNormalizedBlockMatches(
+                    { ...child, ignoreIndent: true },
+                    { ...wordBlock, ignoreIndent: true },
+                    stripEmptyParagraphs,
+                    stripEmptyTableRows
+                  )
+                ) {
+                  return -1;
+                }
+                cursor += 1;
+                if (
+                  child.type === 'table' &&
+                  cursor < wordBlocks.length &&
+                  isEmptyNormalizedBlock(wordBlocks[cursor]) &&
+                  wordBlocks[cursor].listType === undefined
+                ) {
+                  cursor += 1;
+                }
+              }
+
+              return cursor;
+            };
             const normalizedBlocksMatch = (
               reviewBlocks: readonly NormalizedBlock[],
               wordBlocks: readonly NormalizedBlock[],
@@ -2979,76 +3152,51 @@ const compileDocxImportTarget = <V extends Value>(
                 stripEmptyParagraphs,
                 stripEmptyTableRows
               );
+              let wordIdx = 0;
 
-              if (reviewBlocks.length !== alignedWordBlocks.length) {
-                return false;
-              }
-              for (let i = 0; i < reviewBlocks.length; i += 1) {
-                const a = reviewBlocks[i];
-                const b = alignedWordBlocks[i];
+              for (const a of reviewBlocks) {
+                if (isNormalizedListedNonPlainQuote(a)) {
+                  const nextIdx = matchListedNonPlainQuoteLocally(
+                    a,
+                    alignedWordBlocks,
+                    wordIdx,
+                    stripEmptyParagraphs,
+                    stripEmptyTableRows
+                  );
 
-                if (
-                  a.type !== b.type ||
-                  a.isLeaf !== b.isLeaf ||
-                  a.level !== b.level ||
-                  a.checked !== b.checked ||
-                  a.url !== b.url ||
-                  a.alt !== b.alt ||
-                  a.latex !== b.latex ||
-                  a.ref !== b.ref ||
-                  a.textAlign !== b.textAlign ||
-                  a.lineHeight !== b.lineHeight ||
-                  a.listType !== b.listType ||
-                  a.listStyle !== b.listStyle ||
-                  a.listRestart !== b.listRestart ||
-                  a.imageRawWidth !== b.imageRawWidth ||
-                  a.imageRawHeight !== b.imageRawHeight ||
-                  !imageDimensionsMatch(a.imageWidth, b.imageWidth) ||
-                  !imageDimensionsMatch(a.imageHeight, b.imageHeight) ||
-                  a.colSpan !== b.colSpan ||
-                  a.rowSpan !== b.rowSpan ||
-                  a.backgroundColor !== b.backgroundColor ||
-                  a.otherProps !== b.otherProps
-                ) {
-                  return false;
+                  if (nextIdx !== -1) {
+                    wordIdx = nextIdx;
+                    continue;
+                  }
                 }
+                if (wordIdx >= alignedWordBlocks.length) return false;
                 if (
-                  !a.ignoreIndent &&
-                  !b.ignoreIndent &&
-                  a.indent !== b.indent
-                ) {
-                  return false;
-                }
-                if (
-                  !inlineTokensMatch(a.inlines, b.inlines) ||
-                  !normalizedBlocksMatch(
-                    a.children,
-                    b.children,
+                  !singleNormalizedBlockMatches(
+                    a,
+                    alignedWordBlocks[wordIdx],
                     stripEmptyParagraphs,
                     stripEmptyTableRows
                   )
                 ) {
                   return false;
                 }
+                wordIdx += 1;
               }
 
-              return true;
+              return wordIdx === alignedWordBlocks.length;
             };
             const treesMatch = (
               reviewNodes: readonly Descendant[],
               wordNodes: readonly Descendant[],
               stripEmptyParagraphs: boolean,
               stripEmptyTableRows: boolean
-            ): boolean => {
-              const relaxListedQuote = containsListedNonPlainQuote(reviewNodes);
-
-              return normalizedBlocksMatch(
-                normalizeTree(reviewNodes, relaxListedQuote),
-                normalizeTree(wordNodes, relaxListedQuote),
+            ): boolean =>
+              normalizedBlocksMatch(
+                normalizeTree(reviewNodes),
+                normalizeTree(wordNodes),
                 stripEmptyParagraphs,
                 stripEmptyTableRows
               );
-            };
 
             const hasPendingMarks = (nodes: readonly Descendant[]): boolean =>
               nodes.some(
@@ -3429,6 +3577,7 @@ const compileDocxImportTarget = <V extends Value>(
               nodes: readonly Descendant[],
               ancestorInsAuthors: ReadonlySet<string> = new Set(),
               ancestorDelAuthors: ReadonlySet<string> = new Set(),
+              ancestorFormatAuthors: ReadonlySet<string> = new Set(),
               out = {
                 del: new Map<string, string[]>(),
                 dual: new Map<string, string[]>(),
@@ -3461,11 +3610,6 @@ const compileDocxImportTarget = <V extends Value>(
               const bumpVoid = (key: string) => {
                 out.voids.set(key, (out.voids.get(key) ?? 0) + 1);
               };
-              const rawTextOf = (target: Descendant): string => {
-                if (TextApi.isText(target)) return target.text;
-
-                return target.children.map(rawTextOf).join('');
-              };
 
               for (const node of nodes) {
                 const record = node as Record<string, unknown>;
@@ -3495,6 +3639,10 @@ const compileDocxImportTarget = <V extends Value>(
                   ownIns.size > 0 ? ownIns : ancestorInsAuthors;
                 const delAuthors =
                   ownDel.size > 0 ? ownDel : ancestorDelAuthors;
+                const formatAuthors =
+                  ownFormat.size > 0
+                    ? new Set([...ancestorFormatAuthors, ...ownFormat])
+                    : ancestorFormatAuthors;
 
                 if (TextApi.isText(node)) {
                   if (node.text.length > 0) {
@@ -3504,7 +3652,7 @@ const compileDocxImportTarget = <V extends Value>(
                     for (const author of delAuthors) {
                       pushText(out.touchedText, author, node.text);
                     }
-                    for (const author of ownFormat) {
+                    for (const author of formatAuthors) {
                       pushText(out.formatText, author, node.text);
                       pushText(out.touchedText, author, node.text);
                     }
@@ -3532,16 +3680,6 @@ const compileDocxImportTarget = <V extends Value>(
                   const isVoidOrObj =
                     editorSchema.isVoid(node) || editorSchema.isObject(node);
 
-                  if (ownFormat.size > 0 && !isVoidOrObj) {
-                    const blockText = rawTextOf(node);
-
-                    if (blockText.length > 0) {
-                      for (const author of ownFormat) {
-                        pushText(out.formatText, author, blockText);
-                        pushText(out.touchedText, author, blockText);
-                      }
-                    }
-                  }
                   if (isVoidOrObj) {
                     for (const author of insAuthors) {
                       bumpVoid(`${author}\0insert\0${node.type}`);
@@ -3561,6 +3699,7 @@ const compileDocxImportTarget = <V extends Value>(
                       node.children,
                       insAuthors,
                       delAuthors,
+                      isVoidOrObj ? ancestorFormatAuthors : formatAuthors,
                       out
                     );
                   }
@@ -5186,6 +5325,16 @@ const importBoundedDocx = <V extends Value>(
       });
 
       diagnostics.push(...commentStory.diagnostics);
+      if (commentStory.revisions.length > 0) {
+        diagnostics.push(
+          docxLossyContent({
+            feature: 'tracked-revision',
+            message:
+              'Tracked revisions inside DOCX comments were flattened into proposed text.',
+            part: parts.commentsPart,
+          })
+        );
+      }
       const commentLimitError = commentStory.diagnostics.find(
         (diagnostic): diagnostic is DocxErrorDiagnostic =>
           diagnostic.severity === 'error'

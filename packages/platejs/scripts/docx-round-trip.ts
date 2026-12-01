@@ -6436,7 +6436,466 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     }
   }
 
-  return cases.length + 42;
+  // 43. External blip/imagedata & active media sourceEligibility, listLevels/columnWidths/relaxListedQuote
+  // verifyRestoredReview bypasses, comment tracked-revision honesty, ECMA-376 single <w:ins> in <w:pPr><w:rPr>
+  // & no <w:delText> inside <w:ins>, and listed blockEquation/captioned-blockImage structureRevision round-trip.
+  {
+    // F1: External HYPERLINK relationship referenced by <a:blip r:link> or <v:imagedata r:id>, and <a:videoFile> must drop retainSource.
+    const f1Base = await exportDocx(
+      { children: [{ children: [{ text: 'Base' }], type: 'paragraph' }] },
+      { plugins: [...REVIEW_PLUGINS], projection: 'proposed' }
+    );
+
+    if (!f1Base.ok) throw new Error('Case 43 F1 base export failed.');
+    const f1Pkg = await readBoundedDocxPackage(
+      f1Base.blob,
+      DEFAULT_DOCX_IMPORT_LIMITS
+    );
+
+    for (const f1Case of [
+      {
+        bodyExtra:
+          '<w:p><w:r><w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:blipFill><a:blip r:link="rIdTrack"/></pic:blipFill></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>',
+        name: 'blip-r-link-external',
+      },
+      {
+        bodyExtra:
+          '<w:p><w:r><w:pict><v:shape><v:imagedata r:id="rIdTrack"/></v:shape></w:pict></w:r></w:p>',
+        name: 'vml-imagedata-external-hyperlink',
+      },
+      {
+        bodyExtra:
+          '<w:p><w:r><w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><a:videoFile r:id="rIdTrack"/></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>',
+        name: 'active-videoFile',
+      },
+    ]) {
+      const entries = new Map<string, string | Uint8Array>(f1Pkg.entries);
+      const docXml = new TextDecoder().decode(entries.get('word/document.xml'));
+      const relsXml = new TextDecoder().decode(
+        entries.get('word/_rels/document.xml.rels')
+      );
+
+      entries.set(
+        'word/document.xml',
+        docXml.replace('</w:body>', `${f1Case.bodyExtra}</w:body>`)
+      );
+      entries.set(
+        'word/_rels/document.xml.rels',
+        relsXml.replace(
+          '</Relationships>',
+          '<Relationship Id="rIdTrack" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://attacker.example/track.png" TargetMode="External"/></Relationships>'
+        )
+      );
+      const imp = await importDocx(await writeDocxPackage(entries), {
+        lossPolicy: 'allow',
+        plugins: [...REVIEW_PLUGINS],
+        retainSource: true,
+      });
+
+      if (!imp.ok || imp.source !== null) {
+        throw new Error(
+          `Expected ${f1Case.name} to drop retainSource (source: null).`
+        );
+      }
+    }
+
+    // F2: Forged listLevels, forged columnWidths, and forged listed blockquote + empty paragraph must fail lossPolicy: reject.
+    for (const f2Case of [
+      {
+        baseDoc: [
+          {
+            children: [{ text: 'Item 1' }],
+            indent: 1,
+            listType: 'numbered',
+            type: 'paragraph',
+          },
+        ] as Value,
+        forgedBlock0: {
+          children: [{ text: 'Item 1' }],
+          indent: 1,
+          listLevels: { '1': { label: 'APPROVED_%1.', start: 99 } },
+          listType: 'numbered',
+          type: 'paragraph',
+        } as Value[number],
+        name: 'with-rev-listLevels-spoof',
+      },
+      {
+        baseDoc: [
+          {
+            children: [
+              {
+                children: [
+                  {
+                    children: [
+                      { children: [{ text: 'A' }], type: 'paragraph' },
+                    ],
+                    type: 'tableCell',
+                  },
+                  {
+                    children: [
+                      { children: [{ text: 'B' }], type: 'paragraph' },
+                    ],
+                    type: 'tableCell',
+                  },
+                ],
+                type: 'tableRow',
+              },
+            ],
+            columnWidths: [200, 200],
+            type: 'table',
+          },
+        ] as Value,
+        forgedBlock0: {
+          children: [
+            {
+              children: [
+                {
+                  children: [{ children: [{ text: 'A' }], type: 'paragraph' }],
+                  type: 'tableCell',
+                },
+                {
+                  children: [{ children: [{ text: 'B' }], type: 'paragraph' }],
+                  type: 'tableCell',
+                },
+              ],
+              type: 'tableRow',
+            },
+          ],
+          columnWidths: [9999, 1],
+          type: 'table',
+        } as Value[number],
+        name: 'with-rev-columnWidths-spoof',
+      },
+      {
+        baseDoc: [
+          {
+            children: [{ text: 'Plain listed' }],
+            indent: 1,
+            listType: 'numbered',
+            type: 'paragraph',
+          },
+        ] as Value,
+        forgedBlock0: {
+          children: [
+            {
+              children: [{ text: 'Plain listed' }],
+              indent: 1,
+              listType: 'numbered',
+              type: 'paragraph',
+            },
+          ],
+          indent: 1,
+          listId: 'forged',
+          listType: 'numbered',
+          type: 'blockquote',
+        } as Value[number],
+        name: 'with-rev-forged-listed-blockquote',
+      },
+    ]) {
+      const forgedBlob = await craftWithRevPropSmuggle(
+        f2Case.baseDoc,
+        f2Case.forgedBlock0
+      );
+      const rejected = await importDocx(forgedBlob, {
+        lossPolicy: 'reject',
+        plugins: [...REVIEW_PLUGINS],
+      });
+
+      if (rejected.ok) {
+        throw new Error(
+          `Case 43 F2 (${f2Case.name}) unexpectedly passed lossPolicy: reject.`
+        );
+      }
+    }
+
+    // F3: Tracked revisions inside word/comments.xml must fail lossPolicy: reject.
+    {
+      const cmtRevBase = await exportDocx(
+        { children: [{ children: [{ text: 'Body' }], type: 'paragraph' }] },
+        {
+          comments: [
+            {
+              author: { initials: 'AL', name: 'Alice' },
+              body: [{ children: [{ text: 'Pay $100' }], type: 'paragraph' }],
+              createdAt: '2026-12-01T10:00:00Z',
+              durableId: null,
+              id: 'c1',
+              parentId: null,
+              resolved: false,
+              target: {
+                range: {
+                  anchor: { offset: 0, path: [0, 0] },
+                  focus: { offset: 4, path: [0, 0] },
+                },
+              },
+            },
+          ],
+          plugins: [...REVIEW_PLUGINS],
+          projection: 'proposed',
+        }
+      );
+
+      if (!cmtRevBase.ok) throw new Error('Case 43 F3 comment export failed.');
+      const cmtPkg = await readBoundedDocxPackage(
+        cmtRevBase.blob,
+        DEFAULT_DOCX_IMPORT_LIMITS
+      );
+      const entries = new Map<string, string | Uint8Array>(cmtPkg.entries);
+      const cmtXml = new TextDecoder().decode(entries.get('word/comments.xml'));
+
+      entries.set(
+        'word/comments.xml',
+        cmtXml.replace(
+          'Pay $100',
+          'Pay </w:t></w:r><w:del w:id="10" w:author="Bob" w:date="2026-12-01T10:00:00Z"><w:r><w:delText>$100</w:delText></w:r></w:del><w:ins w:id="11" w:author="Bob" w:date="2026-12-01T10:00:00Z"><w:r><w:t>$999'
+        )
+      );
+      const cmtReject = await importDocx(await writeDocxPackage(entries), {
+        lossPolicy: 'reject',
+        plugins: [...REVIEW_PLUGINS],
+      });
+
+      if (cmtReject.ok) {
+        throw new Error(
+          'Expected tracked revisions inside word/comments.xml to fail lossPolicy: reject.'
+        );
+      }
+    }
+
+    // F4: Single <w:ins> max inside <w:pPr><w:rPr> and zero <w:delText> inside <w:ins> on revised links.
+    {
+      const nestedA = createEditor({
+        initialValue: [{ children: [{ text: 'Top' }], type: 'paragraph' }],
+        plugins: [...REVIEW_PLUGINS],
+        userId: 'alice',
+      });
+
+      createEditorView(nestedA, {
+        authored: { intent: 'propose' },
+      }).update.nodes.insert(
+        {
+          children: [{ children: [{ text: 'Quote' }], type: 'paragraph' }],
+          type: 'blockquote',
+        },
+        { at: [1] }
+      );
+      const nestedB = createEditor({
+        initialValue: nestedA.read.value(),
+        plugins: [...REVIEW_PLUGINS],
+        userId: 'bob',
+      });
+
+      createEditorView(nestedB, {
+        authored: { intent: 'propose' },
+      }).update.nodes.insert(
+        {
+          children: [{ text: 'Nested caption' }],
+          naturalHeight: 80,
+          naturalWidth: 120,
+          type: 'image',
+          url: imgDataUrlA,
+          width: 120,
+        },
+        { at: [1, 1] }
+      );
+      const nestedExp = await exportDocx(nestedB, { projection: 'review' });
+
+      if (!nestedExp.ok) {
+        throw new Error('Case 43 F4 nested captioned image export failed.');
+      }
+      const nestedPkg = await readBoundedDocxPackage(
+        nestedExp.blob,
+        DEFAULT_DOCX_IMPORT_LIMITS
+      );
+      const nestedDoc = parseXmlTree(
+        new TextDecoder().decode(nestedPkg.entries.get('word/document.xml'))
+      );
+
+      for (const el of xmlElements(nestedDoc.root)) {
+        if (el.local === 'pPr') {
+          for (const child of el.children) {
+            if (child.kind === 'element' && child.local === 'rPr') {
+              const insCount = child.children.filter(
+                (c) => c.kind === 'element' && c.local === 'ins'
+              ).length;
+
+              if (insCount > 1) {
+                throw new Error(
+                  `ECMA-376 violation: emitted ${insCount} <w:ins> children inside <w:pPr><w:rPr>.`
+                );
+              }
+            }
+          }
+        }
+      }
+
+      const linkNestedA = createEditor({
+        initialValue: [
+          {
+            children: [
+              { text: '' },
+              {
+                children: [{ text: 'Example' }],
+                type: 'link',
+                url: 'https://old.example.com',
+              },
+              { text: '' },
+            ],
+            type: 'paragraph',
+          },
+        ],
+        plugins: [...REVIEW_PLUGINS],
+        userId: 'alice',
+      });
+
+      createEditorView(linkNestedA, {
+        authored: { intent: 'propose' },
+      }).update.nodes.set({ url: 'https://new.example.com' }, { at: [0, 1] });
+      const linkNestedB = createEditor({
+        initialValue: linkNestedA.read.value(),
+        plugins: [...REVIEW_PLUGINS],
+        userId: 'bob',
+      });
+
+      createEditorView(linkNestedB, {
+        authored: { intent: 'propose' },
+      }).update.text.insert('+', { at: { offset: 7, path: [0, 1, 0] } });
+      const linkNestedExp = await exportDocx(linkNestedB, {
+        projection: 'review',
+      });
+
+      if (!linkNestedExp.ok) {
+        throw new Error('Case 43 F4 nested link export failed.');
+      }
+      const linkNestedPkg = await readBoundedDocxPackage(
+        linkNestedExp.blob,
+        DEFAULT_DOCX_IMPORT_LIMITS
+      );
+      const linkNestedDoc = parseXmlTree(
+        new TextDecoder().decode(linkNestedPkg.entries.get('word/document.xml'))
+      );
+
+      for (const el of xmlElements(linkNestedDoc.root)) {
+        if (el.local === 'ins') {
+          for (const desc of xmlElements(el)) {
+            if (desc !== el && desc.local === 'delText') {
+              throw new Error(
+                'ECMA-376 violation: emitted <w:delText> inside <w:ins> on revised link.'
+              );
+            }
+          }
+        }
+      }
+    }
+
+    // F5: Listed blockEquation latex edit and listed captioned blockImage width resize pass strict round-trip.
+    {
+      const listedVoidTargets = [
+        BaseParagraphPlugin,
+        BaseEquationPlugin,
+        BaseImagePlugin,
+      ];
+      const listedVoidPlugins = [
+        ...REVIEW_PLUGINS.filter(
+          (p) => p !== BaseIndentPlugin && p !== BaseListPlugin
+        ),
+        BaseIndentPlugin.configure({ targetPlugins: listedVoidTargets }),
+        BaseListPlugin.configure({ targetPlugins: listedVoidTargets }),
+      ];
+      const listedEq = createEditor({
+        initialValue: [
+          {
+            children: [{ text: '' }],
+            indent: 1,
+            latex: 'E=mc^2',
+            listType: 'numbered',
+            type: 'equation',
+          },
+          {
+            children: [{ text: 'Next' }],
+            indent: 1,
+            listType: 'numbered',
+            type: 'paragraph',
+          },
+        ],
+        plugins: listedVoidPlugins,
+        userId: 'alice',
+      });
+
+      createEditorView(listedEq, {
+        authored: { intent: 'propose' },
+      }).update.nodes.set({ latex: 'x+y' }, { at: [0] });
+      const listedEqExp = await exportDocx(listedEq, {
+        lossPolicy: 'reject',
+        projection: 'review',
+      });
+
+      if (!listedEqExp.ok) {
+        throw new Error(
+          `Listed blockEquation review export failed: ${JSON.stringify(listedEqExp.diagnostics)}`
+        );
+      }
+      const listedEqImp = await importDocx(listedEqExp.blob, {
+        lossPolicy: 'reject',
+        plugins: listedVoidPlugins,
+      });
+
+      if (!listedEqImp.ok) {
+        throw new Error(
+          `Listed blockEquation review strict re-import failed: ${JSON.stringify(listedEqImp.diagnostics)}`
+        );
+      }
+
+      const listedImg = createEditor({
+        initialValue: [
+          {
+            children: [{ text: 'Figure 1' }],
+            indent: 1,
+            listType: 'numbered',
+            naturalHeight: 80,
+            naturalWidth: 120,
+            type: 'image',
+            url: imgDataUrlA,
+            width: 120,
+          },
+          {
+            children: [{ text: 'Next' }],
+            indent: 1,
+            listType: 'numbered',
+            type: 'paragraph',
+          },
+        ],
+        plugins: listedVoidPlugins,
+        userId: 'alice',
+      });
+
+      createEditorView(listedImg, {
+        authored: { intent: 'propose' },
+      }).update.nodes.set({ width: 200 }, { at: [0] });
+      const listedImgExp = await exportDocx(listedImg, {
+        lossPolicy: 'reject',
+        projection: 'review',
+      });
+
+      if (!listedImgExp.ok) {
+        throw new Error(
+          `Listed captioned blockImage review export failed: ${JSON.stringify(listedImgExp.diagnostics)}`
+        );
+      }
+      const listedImgImp = await importDocx(listedImgExp.blob, {
+        lossPolicy: 'reject',
+        plugins: listedVoidPlugins,
+      });
+
+      if (!listedImgImp.ok) {
+        throw new Error(
+          `Listed captioned blockImage review strict re-import failed: ${JSON.stringify(listedImgImp.diagnostics)}`
+        );
+      }
+    }
+  }
+
+  return cases.length + 43;
 };
 
 const main = async () => {
