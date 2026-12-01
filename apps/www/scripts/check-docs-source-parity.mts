@@ -653,7 +653,7 @@ const ALLOWED_SIDEBAR_TITLE_DIFFS = new Map<string, string>([
   ['/docs/unit-testing', 'Unit Testing'],
 ]);
 
-function collectMetaPageLabels(pages: string[]): Map<string, string> {
+function collectMetaPageLabels(pages: string[] = []): Map<string, string> {
   const labels = new Map<string, string>();
   for (const entry of pages) {
     const match = META_LINK_ENTRY_REGEX.exec(entry);

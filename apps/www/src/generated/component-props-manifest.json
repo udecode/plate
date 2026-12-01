@@ -1794,7 +1794,7 @@
         ],
         "description": "Displays kept local edits that could not automatically merge onto the shared room, with Apply, Suggest, Diff preview, Copy, Export JSON, Discard, and stopped-session Recover actions.",
         "extends": [
-          "Readonly<{ className?: string; editor?: SyncReviewEditor; }>"
+          "Readonly<{ className?: string; editor?: SyncReviewEditor; /** Optional editor plugins used when rendering kept-edit inline diffs. */ plugins?: React.ComponentProps<typeof DocumentDiff>['plugins']; /** Optional schema forwarded to `<DocumentDiff>` when rendering kept-edit diffs. */ schema?: React.ComponentProps<typeof DocumentDiff>['schema']; }>"
         ]
       }
     ],

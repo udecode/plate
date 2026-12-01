@@ -12,7 +12,6 @@ import {
   AgentChat,
   type AgentChatInkRequest,
 } from '@/registry/components/editor/agent-chat';
-import { aiVisibilityFilter } from '@/registry/components/editor/ai-config';
 import {
   AllCommentsButton,
   CommentToolbarButton,
@@ -251,12 +250,7 @@ function InkDemoEditor({ initialState }: { initialState: SavedInkDemoState }) {
             {chatOpen ? (
               <AgentChat
                 access="suggest"
-                authorId={aiUser.id}
                 className="w-80 shrink-0 border-s max-md:absolute max-md:inset-y-0 max-md:end-0 max-md:z-20 max-md:shadow-lg"
-                comments
-                debug={process.env.NODE_ENV === 'development'}
-                filter={aiVisibilityFilter}
-                ink
                 onClose={handleCloseChat}
                 onInkRequestHandled={handleInkRequestHandled}
                 pendingInkRequest={pendingInkRequests[0] ?? null}
