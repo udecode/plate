@@ -78,18 +78,29 @@ type NormalizePluginAdapterWithDependencies<
 >;
 
 type DependencyName<T> =
-  T extends Readonly<{ name: infer TName extends string }> ? TName : never;
+  T extends Readonly<{ name: infer TName extends string }>
+    ? string extends TName
+      ? never
+      : TName
+    : never;
 
 type FilterReplacedDependencies<
   TBase extends readonly unknown[],
   TReplacedNames extends string,
-> = number extends TBase['length']
-  ? ReadonlyArray<Exclude<TBase[number], Readonly<{ name: TReplacedNames }>>>
-  : TBase extends readonly [infer THead, ...infer TTail]
-    ? DependencyName<THead> extends TReplacedNames
-      ? FilterReplacedDependencies<TTail, TReplacedNames>
-      : readonly [THead, ...FilterReplacedDependencies<TTail, TReplacedNames>]
-    : readonly [];
+> = [TReplacedNames] extends [never]
+  ? TBase
+  : number extends TBase['length']
+    ? ReadonlyArray<Exclude<TBase[number], Readonly<{ name: TReplacedNames }>>>
+    : TBase extends readonly [infer THead, ...infer TTail]
+      ? [DependencyName<THead>] extends [never]
+        ? readonly [THead, ...FilterReplacedDependencies<TTail, TReplacedNames>]
+        : DependencyName<THead> extends TReplacedNames
+          ? FilterReplacedDependencies<TTail, TReplacedNames>
+          : readonly [
+              THead,
+              ...FilterReplacedDependencies<TTail, TReplacedNames>,
+            ]
+      : readonly [];
 
 type MergeAdapterDependencies<
   C extends AnyBasePluginDefinition,
@@ -117,16 +128,14 @@ type AdaptedBasePluginDefinition<
   'dependencies' | 'name'
 > &
   Readonly<{ name: C['name'] }> &
-  ('dependencies' extends keyof TNormalized
-    ? TNormalized extends {
-        dependencies: infer TDependencies extends ReadonlyArray<
-          RuntimePluginReference | PluginReference
-        >;
-      }
-      ? Readonly<{
-          dependencies: MergeAdapterDependencies<C, TDependencies>;
-        }>
-      : Readonly<Record<never, never>>
+  (TNormalized extends {
+    dependencies: infer TDependencies extends ReadonlyArray<
+      RuntimePluginReference | PluginReference
+    >;
+  }
+    ? Readonly<{
+        dependencies: MergeAdapterDependencies<C, TDependencies>;
+      }>
     : 'dependencies' extends keyof C
       ? Pick<C, 'dependencies'>
       : Readonly<Record<never, never>>);

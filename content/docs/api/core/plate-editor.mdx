@@ -146,10 +146,10 @@ uses the mounted editor returned by `useEditor()`.
 
 | Name | Type | Description |
 | --- | --- | --- |
-| `editor.api.debug.log` | `(message: string, type?: DebugErrorType, details?: any) => void` | Log a debug message when debug logging is enabled. |
-| `editor.api.debug.info` | `(message: string, type?: DebugErrorType, details?: any) => void` | Log an info message when the configured log level allows it. |
-| `editor.api.debug.warn` | `(message: string, type?: DebugErrorType, details?: any) => void` | Log a warning when the configured log level allows it. |
-| `editor.api.debug.error` | `(message: unknown, type?: DebugErrorType, details?: any) => void` | Throw an `EditorError` by default in development. Configure `DebugPlugin` to change logging or `throwErrors`. |
+| `editor.api.debug.log` | `(message: string, type?: DebugErrorType, details?: unknown) => void` | Log a debug message when debug logging is enabled. |
+| `editor.api.debug.info` | `(message: string, type?: DebugErrorType, details?: unknown) => void` | Log an info message when the configured log level allows it. |
+| `editor.api.debug.warn` | `(message: string, type?: DebugErrorType, details?: unknown) => void` | Log a warning when the configured log level allows it. |
+| `editor.api.debug.error` | `(message: unknown, type?: DebugErrorType, details?: unknown) => void` | Throw an `EditorError` by default. Configure `DebugPlugin` to change logging or `throwErrors`. |
 | `editor.api.html.parse` | `(source: string, options?: HtmlEditorParseOptions) => HtmlDocumentParseResult` | Parse one complete semantic HTML document with the installed target. |
 | `editor.api.html.parseSlice` | `(source: string, options?: HtmlEditorParseOptions) => HtmlSliceParseResult` | Parse one closed HTML insertion slice with the installed target. The slice carries `roots` only for content roots a mapping decodes. |
 | `editor.api.html.serialize` | `(options?: HtmlEditorSerializeOptions) => HtmlSerializeResult` | Serialize the current or supplied complete document. Read `data` only after checking `result.ok`. |

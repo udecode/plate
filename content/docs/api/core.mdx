@@ -399,10 +399,12 @@ const generic = useElement();
 ## Core plugins
 
 Required core plugins (`debug`, `html`, `override`, and `inputRules`) cannot be
-disabled; `createEditor` throws if any of them has `enabled: false`. Optional
-core plugins (`HistoryPlugin` and `AffinityPlugin`) uninstall when statically
-disabled and subtract their namespaces from concrete `createEditor` types,
-respecting last-wins tuple order. Erased `Editor` parameters, callback
+disabled; `createEditor` throws if any of them has `enabled: false`. Headless
+`createEditor` allows disabling `HistoryPlugin`, `AffinityPlugin`, and
+`TransferPlugin`; React `createEditor` requires `TransferPlugin`, so only
+`HistoryPlugin` and `AffinityPlugin` are optional. Statically disabled optional
+core plugins uninstall and subtract their namespaces from concrete `createEditor`
+types, respecting last-wins tuple order. Erased `Editor` parameters, callback
 `.configure()`, and `override` keep `CoreEditorApi` intact.
 
 ### `DebugPlugin`

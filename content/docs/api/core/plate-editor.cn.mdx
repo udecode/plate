@@ -158,28 +158,27 @@ export function useBasicEditor() {
   <APIMethods>
     <APIItem
       name="editor.api.debug.log"
-      type="(message: string, type?: DebugErrorType, details?: any) => void"
+      type="(message: string, type?: DebugErrorType, details?: unknown) => void"
     >
       debug logging 启用时记录 debug 消息。
     </APIItem>
     <APIItem
       name="editor.api.debug.info"
-      type="(message: string, type?: DebugErrorType, details?: any) => void"
+      type="(message: string, type?: DebugErrorType, details?: unknown) => void"
     >
       当前 log level 允许时记录 info 消息。
     </APIItem>
     <APIItem
       name="editor.api.debug.warn"
-      type="(message: string, type?: DebugErrorType, details?: any) => void"
+      type="(message: string, type?: DebugErrorType, details?: unknown) => void"
     >
       当前 log level 允许时记录 warning。
     </APIItem>
     <APIItem
       name="editor.api.debug.error"
-      type="(message: unknown, type?: DebugErrorType, details?: any) => void"
+      type="(message: unknown, type?: DebugErrorType, details?: unknown) => void"
     >
-      开发环境默认抛出 `EditorError`。用 `DebugPlugin` 配置 logging 或
-      `throwErrors`。
+      默认抛出 `EditorError`。用 `DebugPlugin` 配置 logging 或 `throwErrors`。
     </APIItem>
     <APIItem
       name="editor.api.html.parse"

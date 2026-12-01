@@ -424,7 +424,7 @@ const generic = useElement();
 
 ## 核心插件
 
-必需核心插件（`debug`、`html`、`override` 和 `inputRules`）不可禁用；若其中任意一个配置了 `enabled: false`，`createEditor` 会直接抛出错误。可选核心插件（`HistoryPlugin` 和 `AffinityPlugin`）在静态禁用时会卸载，并按元组中“后者优先”的顺序从具体 `createEditor` 类型中移除其命名空间。擦除后的 `Editor` 参数、回调形式的 `.configure()` 和 `override` 仍保留完整的 `CoreEditorApi`。
+必需核心插件（`debug`、`html`、`override` 和 `inputRules`）不可禁用；若其中任意一个配置了 `enabled: false`，`createEditor` 会直接抛出错误。无头 `createEditor` 允许禁用 `HistoryPlugin`、`AffinityPlugin` 和 `TransferPlugin`；React `createEditor` 依赖 `TransferPlugin`，因此仅 `HistoryPlugin` 和 `AffinityPlugin` 可选。静态禁用的可选核心插件会卸载，并按元组中“后者优先”的顺序从具体 `createEditor` 类型中移除其命名空间。擦除后的 `Editor` 参数、回调形式的 `.configure()` 和 `override` 仍保留完整的 `CoreEditorApi`。
 
 ### `DebugPlugin`
 
@@ -495,10 +495,6 @@ editor.update((tx) => tx.nodes.remove({ at: { id: "intro" } }));
 ### `AffinityPlugin`
 
 根据插件的 `rules.selection.affinity`（`'default'`、`'directional'`、`'outward'` 或 `'hard'`）控制光标在 mark 与行内元素边界处的移动、删除与 mark 延续行为。该插件为可选核心插件，可通过 `AffinityPlugin.configure({ enabled: false })` 禁用。
-
-### `InlineVoidPlugin`
-
-管理编辑器中的内联和空元素。
 
 ### `HtmlPlugin`
 
