@@ -585,21 +585,132 @@ const createFromMarkdown = (tags: MarkdownTagRegistry) => {
     return depth > 0;
   };
 
+  const LINE_BREAK_TRAILING_SPACES = /\r?\n[ \t]*$/;
+
+  const findPeelableParagraphOpeners = (
+    kids: readonly AnyNode[]
+  ): Readonly<{
+    afterKids: AnyNode[];
+    beforeKids: AnyNode[];
+    openers: AnyNode[];
+  }> | null => {
+    for (let i = 0; i < kids.length; i += 1) {
+      const candidate = kids[i];
+
+      if (!candidate || !isOpeningBlockMarker(candidate)) continue;
+
+      const atStart = kids.slice(0, i).every(isSpaceOnlyText);
+      const prev = i > 0 ? kids[i - 1] : undefined;
+      const afterLineBreak =
+        !atStart &&
+        prev?.type === 'text' &&
+        LINE_BREAK_TRAILING_SPACES.test(prev.value ?? '');
+
+      if (!atStart && !afterLineBreak) continue;
+
+      const openers: AnyNode[] = [];
+      let cursor = i;
+
+      while (cursor < kids.length) {
+        while (cursor < kids.length && isSpaceOnlyText(kids[cursor])) {
+          cursor += 1;
+        }
+        const current = kids[cursor];
+
+        if (!current || !isOpeningBlockMarker(current)) break;
+        const { tag } = current as unknown as Marker;
+
+        if (!isUnclosedInParagraph(kids, cursor, tag.name)) break;
+
+        let nextIdx = cursor + 1;
+
+        while (nextIdx < kids.length && isSpaceOnlyText(kids[nextIdx])) {
+          nextIdx += 1;
+        }
+        // Only peel when another registered block opener immediately follows
+        // (e.g. `<details><summary>...`), never when prose follows a stray tag.
+        if (!kids[nextIdx] || !isOpeningBlockMarker(kids[nextIdx])) break;
+
+        openers.push(current);
+        cursor = nextIdx;
+      }
+
+      if (openers.length === 0) continue;
+
+      const beforeKids: AnyNode[] = [];
+
+      if (afterLineBreak && prev) {
+        beforeKids.push(...kids.slice(0, i - 1));
+        const trimmedPrev = (prev.value ?? '').replace(
+          LINE_BREAK_TRAILING_SPACES,
+          ''
+        );
+
+        if (trimmedPrev.length > 0) {
+          beforeKids.push({ ...prev, value: trimmedPrev });
+        }
+      }
+
+      return {
+        afterKids: kids.slice(cursor),
+        beforeKids,
+        openers,
+      };
+    }
+
+    return null;
+  };
+
   const hasLaterFlowCloser = (
     siblings: readonly AnyNode[],
     afterIndex: number,
     name: string
   ): boolean => {
+    let depth = 0;
+
     for (let i = afterIndex + 1; i < siblings.length; i += 1) {
       const sibling = siblings[i];
 
-      if (sibling?.type !== 'markdownTagMarker') continue;
-      const { tag } = sibling as unknown as Marker;
+      if (sibling?.type === 'markdownTagMarker') {
+        const { tag } = sibling as unknown as Marker;
 
-      if (tag.closing && tag.name === name) return true;
+        if (
+          tag.name !== name ||
+          tag.selfClosing ||
+          HTML_VOID_TAGS.has(tag.name.toLowerCase())
+        ) {
+          continue;
+        }
+        depth += tag.closing ? -1 : 1;
+        if (depth < 0) return true;
+      } else if (sibling?.type === 'paragraph' && sibling.children) {
+        const peeled = findPeelableParagraphOpeners(sibling.children);
+
+        if (peeled) {
+          for (const opener of peeled.openers) {
+            if ((opener as unknown as Marker).tag.name === name) {
+              depth += 1;
+            }
+          }
+        }
+      }
     }
 
     return false;
+  };
+
+  const makeSubParagraph = (
+    paragraph: AnyNode,
+    children: AnyNode[]
+  ): AnyNode => {
+    const start = children[0]?.position?.start;
+    const end = children.at(-1)?.position?.end;
+
+    return {
+      ...paragraph,
+      children,
+      position: start && end ? { end, start } : paragraph.position,
+    };
   };
 
   const peelParagraphOpeners = (
@@ -607,51 +718,43 @@ const createFromMarkdown = (tags: MarkdownTagRegistry) => {
     siblings: readonly AnyNode[],
     siblingIndex: number
   ): AnyNode[] => {
-    const kids = [...(paragraph.children ?? [])];
-    const leadingOpeners: AnyNode[] = [];
+    const kids = paragraph.children ?? [];
+    const peeled = findPeelableParagraphOpeners(kids);
 
-    while (kids.length > 0) {
-      let firstIdx = 0;
+    if (!peeled) return [paragraph];
 
-      while (firstIdx < kids.length && isSpaceOnlyText(kids[firstIdx])) {
-        firstIdx += 1;
-      }
-      const candidate = kids[firstIdx];
+    const matchedOpeners: AnyNode[] = [];
+    let unpeeledIndex = peeled.openers.length;
 
-      if (!candidate || !isOpeningBlockMarker(candidate)) break;
-      const { tag } = candidate as unknown as Marker;
+    for (let i = 0; i < peeled.openers.length; i += 1) {
+      const opener = peeled.openers[i];
+      const { tag } = opener as unknown as Marker;
 
-      if (
-        !isUnclosedInParagraph(kids, firstIdx, tag.name) ||
-        !hasLaterFlowCloser(siblings, siblingIndex, tag.name)
-      ) {
+      if (!hasLaterFlowCloser(siblings, siblingIndex, tag.name)) {
+        unpeeledIndex = i;
         break;
       }
-      leadingOpeners.push({ ...candidate, flow: true } as AnyNode);
-      kids.splice(0, firstIdx + 1);
-      while (kids.length > 0 && isSpaceOnlyText(kids[0])) {
-        kids.shift();
-      }
+      matchedOpeners.push({ ...opener, flow: true } as AnyNode);
     }
 
-    if (leadingOpeners.length === 0) {
-      return [paragraph];
+    if (matchedOpeners.length === 0) return [paragraph];
+
+    const out: AnyNode[] = [];
+
+    if (peeled.beforeKids.length > 0) {
+      out.push(makeSubParagraph(paragraph, peeled.beforeKids));
+    }
+    out.push(...matchedOpeners);
+    const tailKids = [
+      ...peeled.openers.slice(unpeeledIndex),
+      ...peeled.afterKids,
+    ];
+
+    if (tailKids.length > 0) {
+      out.push(makeSubParagraph(paragraph, tailKids));
     }
 
-    const middle: AnyNode[] = [];
-
-    if (kids.length > 0) {
-      const start = kids[0]?.position?.start;
-      const end = kids.at(-1)?.position?.end;
-
-      middle.push({
-        ...paragraph,
-        children: kids,
-        position: start && end ? { end, start } : paragraph.position,
-      });
-    }
-
-    return [...leadingOpeners, ...middle];
+    return out;
   };
 
   // Tags pair among siblings of one container, so an unbalanced tag can never
