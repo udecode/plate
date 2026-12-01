@@ -597,21 +597,13 @@ export const stripMarkdownSuffixFromSlug = (slug: string[] = []) => {
 export const processMdxForLLMs = (content: string) =>
   replaceMdxPrimitives(
     replaceReferenceTags(
-      replaceComponentTags(content, ({ caption, kind, name, src }) => {
+      replaceComponentTags(content, ({ caption, name, src }) => {
         const withCaption = (line: string) => {
           if (!caption) return line;
           if (!line) return `_${caption}_`;
 
           return `${line}\n\n_${caption}_`;
         };
-
-        if (kind === 'PreviewPro') {
-          return withCaption(
-            name
-              ? `_Plate Pro example \`${name}\`, which is not in the free registry._`
-              : ''
-          );
-        }
 
         if (!name) {
           return withCaption(

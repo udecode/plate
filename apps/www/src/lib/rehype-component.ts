@@ -7,7 +7,6 @@ import { visit } from 'unist-util-visit';
 import type { UnistNode, UnistTree } from '@/types/unist';
 
 import { registryExamples } from '../registry/registry-examples';
-import { proExamples } from '../registry/registry-pro';
 import { highlightFiles } from './highlight-code';
 import {
   createFileTreeForRegistryItemFiles,
@@ -28,7 +27,6 @@ export function rehypeComponent() {
       if (
         node.name === 'ComponentSource' ||
         node.name === 'ComponentPreview' ||
-        node.name === 'ComponentPreviewPro' ||
         node.name === 'ComponentInstallation'
       ) {
         const name = getNodeAttributeByName(node, 'name')?.value as string;
@@ -37,19 +35,6 @@ export function rehypeComponent() {
           | undefined;
 
         if (name || (node.name === 'ComponentSource' && src)) {
-          if (node.name === 'ComponentPreviewPro') {
-            const registryItem = proExamples.find((item) => item.name === name);
-            if (registryItem?.description) {
-              node.attributes = [
-                ...(node.attributes || []),
-                {
-                  name: 'description',
-                  type: 'mdxJsxAttribute',
-                  value: registryItem.description,
-                },
-              ];
-            }
-          }
           if (node.name === 'ComponentInstallation') {
             promises.push(
               (async () => {

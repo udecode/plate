@@ -26,9 +26,6 @@
       {
         "route": "/docs/media",
         "title": "Media"
-      },
-      {
-        "route": "https://pro.platejs.org/docs/components/caption"
       }
     ],
     "examples": [

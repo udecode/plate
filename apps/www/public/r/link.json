@@ -31,14 +31,10 @@
     "docs": [
       {
         "route": "/docs/link"
-      },
-      {
-        "route": "https://pro.platejs.org/docs/components/link-toolbar"
       }
     ],
     "examples": [
-      "link-demo",
-      "link-pro"
+      "link-demo"
     ]
   },
   "type": "registry:component"

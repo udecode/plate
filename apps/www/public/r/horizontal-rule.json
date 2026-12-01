@@ -20,9 +20,6 @@
     "docs": [
       {
         "route": "/docs/horizontal-rule"
-      },
-      {
-        "route": "https://pro.platejs.org/docs/components/horizontal-rule"
       }
     ],
     "examples": [

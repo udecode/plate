@@ -20,14 +20,10 @@
     "docs": [
       {
         "route": "/docs/basic-blocks"
-      },
-      {
-        "route": "https://pro.platejs.org/docs/components/paragraph"
       }
     ],
     "examples": [
-      "basic-blocks-demo",
-      "basic-nodes-pro"
+      "basic-blocks-demo"
     ]
   },
   "type": "registry:component"

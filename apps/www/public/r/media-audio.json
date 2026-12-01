@@ -26,14 +26,10 @@
     "docs": [
       {
         "route": "/docs/media"
-      },
-      {
-        "route": "https://pro.platejs.org/docs/components/media-audio"
       }
     ],
     "examples": [
-      "media-demo",
-      "media-pro"
+      "media-demo"
     ]
   },
   "type": "registry:component"

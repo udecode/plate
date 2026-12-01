@@ -25,14 +25,10 @@
     "docs": [
       {
         "route": "/docs/media"
-      },
-      {
-        "route": "https://pro.platejs.org/docs/components/image-preview"
       }
     ],
     "examples": [
-      "media-demo",
-      "media-pro"
+      "media-demo"
     ]
   },
   "type": "registry:component"

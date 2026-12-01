@@ -26,9 +26,6 @@
     "docs": [
       {
         "route": "/docs/callout"
-      },
-      {
-        "route": "https://pro.platejs.org/docs/components/callout"
       }
     ],
     "examples": [

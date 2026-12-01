@@ -36,15 +36,10 @@
       {
         "route": "/docs/ai",
         "title": "AI"
-      },
-      {
-        "route": "https://pro.platejs.org/docs/components/ai-menu",
-        "title": "AI Menu"
       }
     ],
     "examples": [
-      "ai-demo",
-      "ai-pro"
+      "ai-demo"
     ],
     "label": "New"
   },

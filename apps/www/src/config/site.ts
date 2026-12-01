@@ -4,15 +4,11 @@ export const siteConfig = {
   links: {
     discord: 'https://discord.gg/mAZRuBzGM3',
     github: 'https://github.com/udecode/plate',
-    platePro: 'https://pro.platejs.org',
-    plateProIframe: 'https://pro.platejs.org/iframe',
     // Quick fix: playground crashes on iOS
     potionIframe: 'https://potion.platejs.org/ai?iframe=true',
-    potionTemplate: 'https://pro.platejs.org/docs/templates/potion',
+    potionTemplate: '/pricing',
     profile: 'https://github.com/zbeyens',
     twitter: 'https://twitter.com/zbeyens',
-    plateProExample: (id: string) =>
-      `https://pro.platejs.org/docs/examples/${id}`,
   },
   name: 'Plate',
   navItems: [

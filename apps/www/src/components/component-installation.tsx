@@ -5,7 +5,6 @@ import type { RegistryItem } from 'shadcn/schema';
 
 import { Index } from '@/__registry__';
 import { BlockCode, type BlockViewerContext } from '@/components/block-viewer';
-import { ComponentPreviewPro } from '@/components/component-preview-pro';
 import {
   createRegistryItemFallback,
   generatedPropSchemas,
@@ -22,7 +21,7 @@ import { getRegistryTitle } from '@/lib/registry-utils';
 
 import { CodeBlock } from './codeblock';
 import { ComponentPreview } from './component-preview';
-import { H2, H3, Step, Steps } from './typography';
+import { H2, Step, Steps } from './typography';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from './ui/tabs';
 
 type RegistryExample = Omit<RegistryItem, 'item'> &
@@ -148,41 +147,24 @@ export function ComponentInstallation({
           <H2>Examples</H2>
 
           <div className="mb-12">
-            {examples.map((example) => {
-              const isPro = example.name.endsWith('-pro');
-
-              if (isPro) {
-                return (
-                  <React.Fragment key={example.name}>
-                    <H3>Plate Pro</H3>
-
-                    <ComponentPreviewPro
-                      id={example.name.replace('-pro', '')}
-                      description={example.description}
-                    />
-                  </React.Fragment>
-                );
-              }
-
-              return (
-                <ComponentPreview
-                  id={example.name.replace('-demo', '')}
-                  name={example.name}
-                  key={example.name}
-                  dependencies={example.dependencies}
-                  highlightedFiles={example.highlightedFiles}
-                  item={
-                    example.item
-                      ? {
-                          ...example.item,
-                          description: getRegistryTitle(example),
-                        }
-                      : undefined
-                  }
-                  tree={example.tree}
-                />
-              );
-            })}
+            {examples.map((example) => (
+              <ComponentPreview
+                id={example.name.replace('-demo', '')}
+                name={example.name}
+                key={example.name}
+                dependencies={example.dependencies}
+                highlightedFiles={example.highlightedFiles}
+                item={
+                  example.item
+                    ? {
+                        ...example.item,
+                        description: getRegistryTitle(example),
+                      }
+                    : undefined
+                }
+                tree={example.tree}
+              />
+            ))}
           </div>
         </>
       )}

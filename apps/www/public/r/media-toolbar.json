@@ -31,8 +31,7 @@
       }
     ],
     "examples": [
-      "media-demo",
-      "media-pro"
+      "media-demo"
     ]
   },
   "type": "registry:component"

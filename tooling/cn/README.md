@@ -26,7 +26,7 @@ Plate
 
 | 选项 | Plate | 插件 | AI | 后端 |
 | --- | --- | --- | --- | --- |
-| [类Notion模板](https://pro.platejs.org/docs/templates/potion) | ✅ | ✅ | ✅ | ✅ |
+| [类Notion模板](https://platejs.org/cn/pricing) | ✅ | ✅ | ✅ | ✅ |
 | [Plate演示模板](https://github.com/udecode/plate-playground-template) | ✅ | ✅ | ✅ |  |
 | [Plate最小模板](https://github.com/udecode/plate-template) | ✅ |  |  |  |
 

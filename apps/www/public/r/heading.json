@@ -20,14 +20,10 @@
     "docs": [
       {
         "route": "/docs/heading"
-      },
-      {
-        "route": "https://pro.platejs.org/docs/components/heading"
       }
     ],
     "examples": [
-      "basic-blocks-demo",
-      "basic-nodes-pro"
+      "basic-blocks-demo"
     ]
   },
   "type": "registry:component"

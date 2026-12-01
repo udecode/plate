@@ -1,5 +1,5 @@
 {
-  "generation": "6b959e053417f46544ffec038e76657bac6370a5f9d84274b477973a24f36b2e",
+  "generation": "835ef9562e32acc3d64be7a27f106e8029ffc2bc8c75d10735602bc189e32a9c",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -49,9 +49,6 @@
               {
                 "route": "/docs/api/core/plate-components",
                 "title": "Node Selection"
-              },
-              {
-                "route": "https://pro.platejs.org/docs/components/editor"
               }
             ],
             "examples": [
@@ -166,15 +163,10 @@
               {
                 "route": "/docs/ai",
                 "title": "AI"
-              },
-              {
-                "route": "https://pro.platejs.org/docs/components/ai-menu",
-                "title": "AI Menu"
               }
             ],
             "examples": [
-              "ai-demo",
-              "ai-pro"
+              "ai-demo"
             ],
             "label": "New"
           },
@@ -214,15 +206,11 @@
               {
                 "route": "/docs/ai",
                 "title": "AI"
-              },
-              {
-                "route": "https://pro.platejs.org/docs/components/ai-toolbar-button"
               }
             ],
             "examples": [
               "ai-demo",
-              "floating-toolbar-demo",
-              "ai-pro"
+              "floating-toolbar-demo"
             ],
             "label": "New"
           },
@@ -438,9 +426,6 @@
               {
                 "route": "/docs/media",
                 "title": "Media"
-              },
-              {
-                "route": "https://pro.platejs.org/docs/components/caption"
               }
             ],
             "examples": [
@@ -490,9 +475,6 @@
             "docs": [
               {
                 "route": "/docs/font"
-              },
-              {
-                "route": "https://pro.platejs.org/docs/components/font-color-toolbar-button"
               }
             ],
             "examples": [
@@ -529,9 +511,6 @@
             "docs": [
               {
                 "route": "/docs/comment"
-              },
-              {
-                "route": "https://pro.platejs.org/docs/components/comment-toolbar-button"
               }
             ],
             "examples": [
@@ -637,9 +616,6 @@
             "docs": [
               {
                 "route": "/docs/emoji"
-              },
-              {
-                "route": "https://pro.platejs.org/docs/components/emoji-picker"
               }
             ],
             "examples": [
@@ -772,9 +748,6 @@
             "docs": [
               {
                 "route": "/docs/combobox"
-              },
-              {
-                "route": "https://pro.platejs.org/docs/components/inline-combobox"
               }
             ],
             "examples": [
@@ -907,14 +880,10 @@
             "docs": [
               {
                 "route": "/docs/link"
-              },
-              {
-                "route": "https://pro.platejs.org/docs/components/link-toolbar-button"
               }
             ],
             "examples": [
-              "link-demo",
-              "link-pro"
+              "link-demo"
             ]
           },
           "name": "link-toolbar-button",
@@ -946,8 +915,7 @@
               }
             ],
             "examples": [
-              "basic-marks-demo",
-              "basic-nodes-pro"
+              "basic-marks-demo"
             ]
           },
           "name": "mark-toolbar-button",
@@ -980,8 +948,7 @@
               }
             ],
             "examples": [
-              "media-demo",
-              "media-pro"
+              "media-demo"
             ]
           },
           "name": "media-toolbar",
@@ -1019,8 +986,7 @@
               }
             ],
             "examples": [
-              "media-demo",
-              "media-pro"
+              "media-demo"
             ]
           },
           "name": "media-toolbar-button",
@@ -1177,14 +1143,8 @@
             }
           ],
           "meta": {
-            "docs": [
-              {
-                "route": "https://pro.platejs.org/docs/components/more-toolbar-button"
-              }
-            ],
             "examples": [
-              "basic-marks-demo",
-              "basic-nodes-pro"
+              "basic-marks-demo"
             ]
           },
           "name": "more-toolbar-button",
@@ -1215,14 +1175,10 @@
             "docs": [
               {
                 "route": "/docs/api/resizable"
-              },
-              {
-                "route": "https://pro.platejs.org/docs/components/resizable"
               }
             ],
             "examples": [
-              "media-demo",
-              "media-pro"
+              "media-demo"
             ]
           },
           "name": "resize-handle",
@@ -1344,14 +1300,8 @@
             }
           ],
           "meta": {
-            "docs": [
-              {
-                "route": "https://pro.platejs.org/docs/components/turn-into-toolbar-button"
-              }
-            ],
             "examples": [
-              "basic-nodes-demo",
-              "basic-nodes-pro"
+              "basic-nodes-demo"
             ]
           },
           "name": "turn-into-toolbar-button",
@@ -1727,14 +1677,10 @@
             "docs": [
               {
                 "route": "/docs/blockquote"
-              },
-              {
-                "route": "https://pro.platejs.org/docs/components/blockquote"
               }
             ],
             "examples": [
-              "basic-blocks-demo",
-              "basic-nodes-pro"
+              "basic-blocks-demo"
             ]
           },
           "name": "blockquote",
@@ -1773,9 +1719,6 @@
             "docs": [
               {
                 "route": "/docs/code"
-              },
-              {
-                "route": "https://pro.platejs.org/docs/components/code"
               }
             ],
             "examples": [
@@ -1888,14 +1831,10 @@
             "docs": [
               {
                 "route": "/docs/heading"
-              },
-              {
-                "route": "https://pro.platejs.org/docs/components/heading"
               }
             ],
             "examples": [
-              "basic-blocks-demo",
-              "basic-nodes-pro"
+              "basic-blocks-demo"
             ]
           },
           "name": "heading",
@@ -1984,9 +1923,6 @@
             "docs": [
               {
                 "route": "/docs/horizontal-rule"
-              },
-              {
-                "route": "https://pro.platejs.org/docs/components/horizontal-rule"
               }
             ],
             "examples": [
@@ -2034,14 +1970,10 @@
               },
               {
                 "route": "/docs/api/resizable"
-              },
-              {
-                "route": "https://pro.platejs.org/docs/components/image-node"
               }
             ],
             "examples": [
-              "media-demo",
-              "media-pro"
+              "media-demo"
             ]
           },
           "name": "media-image",
@@ -2094,14 +2026,10 @@
             "docs": [
               {
                 "route": "/docs/media"
-              },
-              {
-                "route": "https://pro.platejs.org/docs/components/image-preview"
               }
             ],
             "examples": [
-              "media-demo",
-              "media-pro"
+              "media-demo"
             ]
           },
           "name": "media-preview-dialog",
@@ -2134,8 +2062,7 @@
               }
             ],
             "examples": [
-              "media-demo",
-              "media-pro"
+              "media-demo"
             ]
           },
           "name": "media-url-dialog",
@@ -2207,14 +2134,10 @@
             "docs": [
               {
                 "route": "/docs/media"
-              },
-              {
-                "route": "https://pro.platejs.org/docs/components/media-audio"
               }
             ],
             "examples": [
-              "media-demo",
-              "media-pro"
+              "media-demo"
             ]
           },
           "name": "media-audio",
@@ -2270,14 +2193,10 @@
               },
               {
                 "route": "/docs/api/resizable"
-              },
-              {
-                "route": "https://pro.platejs.org/docs/components/media-embed"
               }
             ],
             "examples": [
-              "media-demo",
-              "media-pro"
+              "media-demo"
             ]
           },
           "name": "media-embed",
@@ -2329,14 +2248,10 @@
             "docs": [
               {
                 "route": "/docs/media"
-              },
-              {
-                "route": "https://pro.platejs.org/docs/components/media-file"
               }
             ],
             "examples": [
-              "media-demo",
-              "media-pro"
+              "media-demo"
             ]
           },
           "name": "media-file",
@@ -2388,14 +2303,10 @@
               },
               {
                 "route": "/docs/api/resizable"
-              },
-              {
-                "route": "https://pro.platejs.org/docs/components/media-video"
               }
             ],
             "examples": [
-              "media-demo",
-              "media-pro"
+              "media-demo"
             ]
           },
           "name": "media-video",
@@ -2447,14 +2358,10 @@
             "docs": [
               {
                 "route": "/docs/basic-blocks"
-              },
-              {
-                "route": "https://pro.platejs.org/docs/components/paragraph"
               }
             ],
             "examples": [
-              "basic-blocks-demo",
-              "basic-nodes-pro"
+              "basic-blocks-demo"
             ]
           },
           "name": "paragraph",
@@ -2978,8 +2885,7 @@
               }
             ],
             "examples": [
-              "ai-demo",
-              "ai-pro"
+              "ai-demo"
             ],
             "label": "New"
           },
@@ -3151,14 +3057,10 @@
             "docs": [
               {
                 "route": "/docs/block-menu"
-              },
-              {
-                "route": "https://pro.platejs.org/docs/components/block-menu"
               }
             ],
             "examples": [
-              "block-menu-demo",
-              "block-menu-pro"
+              "block-menu-demo"
             ]
           },
           "registryDependencies": [
@@ -3294,9 +3196,6 @@
             "docs": [
               {
                 "route": "/docs/callout"
-              },
-              {
-                "route": "https://pro.platejs.org/docs/components/callout"
               }
             ],
             "examples": [
@@ -3361,9 +3260,6 @@
             "docs": [
               {
                 "route": "/docs/code-block"
-              },
-              {
-                "route": "https://pro.platejs.org/docs/components/code-block"
               }
             ],
             "examples": [
@@ -3588,9 +3484,6 @@
             "docs": [
               {
                 "route": "/docs/column"
-              },
-              {
-                "route": "https://pro.platejs.org/docs/components/column"
               }
             ],
             "examples": [
@@ -3627,9 +3520,6 @@
             "docs": [
               {
                 "route": "/docs/comment"
-              },
-              {
-                "route": "https://pro.platejs.org/docs/components/comment-node"
               }
             ],
             "examples": [
@@ -3743,14 +3633,10 @@
             "docs": [
               {
                 "route": "/docs/copilot"
-              },
-              {
-                "route": "https://pro.platejs.org/docs/components/copilot"
               }
             ],
             "examples": [
-              "copilot-demo",
-              "copilot-pro"
+              "copilot-demo"
             ]
           },
           "registryDependencies": [
@@ -3847,9 +3733,6 @@
             "docs": [
               {
                 "route": "/docs/date"
-              },
-              {
-                "route": "https://pro.platejs.org/docs/components/date"
               }
             ],
             "examples": [
@@ -3929,16 +3812,12 @@
               {
                 "route": "/docs/dnd",
                 "title": "Drag & Drop"
-              },
-              {
-                "route": "https://pro.platejs.org/docs/components/dnd"
               }
             ],
             "examples": [
               "dnd-demo",
               "dnd-multi-editor-demo",
-              "dnd-table-demo",
-              "dnd-pro"
+              "dnd-table-demo"
             ],
             "usage": [
               "createEditor({ plugins: DndKit })"
@@ -4070,9 +3949,6 @@
             "docs": [
               {
                 "route": "/docs/emoji"
-              },
-              {
-                "route": "https://pro.platejs.org/docs/components/emoji"
               }
             ],
             "examples": [
@@ -4192,14 +4068,8 @@
           ],
           "name": "floating-toolbar",
           "meta": {
-            "docs": [
-              {
-                "route": "https://pro.platejs.org/docs/components/floating-toolbar"
-              }
-            ],
             "examples": [
-              "floating-toolbar-demo",
-              "floating-toolbar-pro"
+              "floating-toolbar-demo"
             ]
           },
           "title": "Floating Toolbar",
@@ -4226,14 +4096,8 @@
           ],
           "name": "floating-toolbar-buttons",
           "meta": {
-            "docs": [
-              {
-                "route": "https://pro.platejs.org/docs/components/floating-toolbar"
-              }
-            ],
             "examples": [
-              "floating-toolbar-demo",
-              "floating-toolbar-pro"
+              "floating-toolbar-demo"
             ]
           },
           "title": "Floating Toolbar Buttons",
@@ -4418,14 +4282,10 @@
             "docs": [
               {
                 "route": "/docs/link"
-              },
-              {
-                "route": "https://pro.platejs.org/docs/components/link-toolbar"
               }
             ],
             "examples": [
-              "link-demo",
-              "link-pro"
+              "link-demo"
             ]
           },
           "title": "Link",
@@ -4546,8 +4406,7 @@
               }
             ],
             "examples": [
-              "media-demo",
-              "media-pro"
+              "media-demo"
             ]
           },
           "registryDependencies": [
@@ -4647,9 +4506,6 @@
             "docs": [
               {
                 "route": "/docs/mention"
-              },
-              {
-                "route": "https://pro.platejs.org/docs/components/mention"
               }
             ],
             "examples": [
@@ -4687,15 +4543,11 @@
               {
                 "route": "/docs/slash-command",
                 "title": "Slash"
-              },
-              {
-                "route": "https://pro.platejs.org/docs/components/slash"
               }
             ],
             "examples": [
               "slash-command-demo",
-              "slash-command-items-demo",
-              "slash-command-pro"
+              "slash-command-items-demo"
             ]
           },
           "registryDependencies": [
@@ -4785,9 +4637,6 @@
             "docs": [
               {
                 "route": "/docs/table"
-              },
-              {
-                "route": "https://pro.platejs.org/docs/components/table"
               }
             ],
             "examples": [
@@ -4825,14 +4674,10 @@
             "docs": [
               {
                 "route": "/docs/toc"
-              },
-              {
-                "route": "https://pro.platejs.org/docs/components/toc"
               }
             ],
             "examples": [
-              "toc-demo",
-              "toc-pro"
+              "toc-demo"
             ]
           },
           "registryDependencies": [
@@ -8348,19 +8193,6 @@
         {
           "files": [
             {
-              "path": "examples/pro-iframe-demo.tsx",
-              "type": "registry:example"
-            }
-          ],
-          "name": "pro-iframe-demo",
-          "type": "registry:example",
-          "meta": {
-            "registry": false
-          }
-        },
-        {
-          "files": [
-            {
               "path": "examples/potion-iframe-demo.tsx",
               "type": "registry:example"
             }
@@ -8570,9 +8402,6 @@
               {
                 "route": "/docs/api/core/plate-components",
                 "title": "Node Selection"
-              },
-              {
-                "route": "https://pro.platejs.org/docs/components/editor"
               }
             ],
             "examples": [
@@ -8687,15 +8516,10 @@
               {
                 "route": "/docs/ai",
                 "title": "AI"
-              },
-              {
-                "route": "https://pro.platejs.org/docs/components/ai-menu",
-                "title": "AI Menu"
               }
             ],
             "examples": [
-              "ai-demo",
-              "ai-pro"
+              "ai-demo"
             ],
             "label": "New"
           },
@@ -8735,15 +8559,11 @@
               {
                 "route": "/docs/ai",
                 "title": "AI"
-              },
-              {
-                "route": "https://pro.platejs.org/docs/components/ai-toolbar-button"
               }
             ],
             "examples": [
               "ai-demo",
-              "floating-toolbar-demo",
-              "ai-pro"
+              "floating-toolbar-demo"
             ],
             "label": "New"
           },
@@ -8959,9 +8779,6 @@
               {
                 "route": "/docs/media",
                 "title": "Media"
-              },
-              {
-                "route": "https://pro.platejs.org/docs/components/caption"
               }
             ],
             "examples": [
@@ -9011,9 +8828,6 @@
             "docs": [
               {
                 "route": "/docs/font"
-              },
-              {
-                "route": "https://pro.platejs.org/docs/components/font-color-toolbar-button"
               }
             ],
             "examples": [
@@ -9050,9 +8864,6 @@
             "docs": [
               {
                 "route": "/docs/comment"
-              },
-              {
-                "route": "https://pro.platejs.org/docs/components/comment-toolbar-button"
               }
             ],
             "examples": [
@@ -9158,9 +8969,6 @@
             "docs": [
               {
                 "route": "/docs/emoji"
-              },
-              {
-                "route": "https://pro.platejs.org/docs/components/emoji-picker"
               }
             ],
             "examples": [
@@ -9293,9 +9101,6 @@
             "docs": [
               {
                 "route": "/docs/combobox"
-              },
-              {
-                "route": "https://pro.platejs.org/docs/components/inline-combobox"
               }
             ],
             "examples": [
@@ -9428,14 +9233,10 @@
             "docs": [
               {
                 "route": "/docs/link"
-              },
-              {
-                "route": "https://pro.platejs.org/docs/components/link-toolbar-button"
               }
             ],
             "examples": [
-              "link-demo",
-              "link-pro"
+              "link-demo"
             ]
           },
           "name": "link-toolbar-button",
@@ -9467,8 +9268,7 @@
               }
             ],
             "examples": [
-              "basic-marks-demo",
-              "basic-nodes-pro"
+              "basic-marks-demo"
             ]
           },
           "name": "mark-toolbar-button",
@@ -9501,8 +9301,7 @@
               }
             ],
             "examples": [
-              "media-demo",
-              "media-pro"
+              "media-demo"
             ]
           },
           "name": "media-toolbar",
@@ -9540,8 +9339,7 @@
               }
             ],
             "examples": [
-              "media-demo",
-              "media-pro"
+              "media-demo"
             ]
           },
           "name": "media-toolbar-button",
@@ -9698,14 +9496,8 @@
             }
           ],
           "meta": {
-            "docs": [
-              {
-                "route": "https://pro.platejs.org/docs/components/more-toolbar-button"
-              }
-            ],
             "examples": [
-              "basic-marks-demo",
-              "basic-nodes-pro"
+              "basic-marks-demo"
             ]
           },
           "name": "more-toolbar-button",
@@ -9736,14 +9528,10 @@
             "docs": [
               {
                 "route": "/docs/api/resizable"
-              },
-              {
-                "route": "https://pro.platejs.org/docs/components/resizable"
               }
             ],
             "examples": [
-              "media-demo",
-              "media-pro"
+              "media-demo"
             ]
           },
           "name": "resize-handle",
@@ -9865,14 +9653,8 @@
             }
           ],
           "meta": {
-            "docs": [
-              {
-                "route": "https://pro.platejs.org/docs/components/turn-into-toolbar-button"
-              }
-            ],
             "examples": [
-              "basic-nodes-demo",
-              "basic-nodes-pro"
+              "basic-nodes-demo"
             ]
           },
           "name": "turn-into-toolbar-button",
@@ -10246,14 +10028,10 @@
             "docs": [
               {
                 "route": "/docs/blockquote"
-              },
-              {
-                "route": "https://pro.platejs.org/docs/components/blockquote"
               }
             ],
             "examples": [
-              "basic-blocks-demo",
-              "basic-nodes-pro"
+              "basic-blocks-demo"
             ]
           },
           "name": "blockquote",
@@ -10292,9 +10070,6 @@
             "docs": [
               {
                 "route": "/docs/code"
-              },
-              {
-                "route": "https://pro.platejs.org/docs/components/code"
               }
             ],
             "examples": [
@@ -10407,14 +10182,10 @@
             "docs": [
               {
                 "route": "/docs/heading"
-              },
-              {
-                "route": "https://pro.platejs.org/docs/components/heading"
               }
             ],
             "examples": [
-              "basic-blocks-demo",
-              "basic-nodes-pro"
+              "basic-blocks-demo"
             ]
           },
           "name": "heading",
@@ -10503,9 +10274,6 @@
             "docs": [
               {
                 "route": "/docs/horizontal-rule"
-              },
-              {
-                "route": "https://pro.platejs.org/docs/components/horizontal-rule"
               }
             ],
             "examples": [
@@ -10553,14 +10321,10 @@
               },
               {
                 "route": "/docs/api/resizable"
-              },
-              {
-                "route": "https://pro.platejs.org/docs/components/image-node"
               }
             ],
             "examples": [
-              "media-demo",
-              "media-pro"
+              "media-demo"
             ]
           },
           "name": "media-image",
@@ -10613,14 +10377,10 @@
             "docs": [
               {
                 "route": "/docs/media"
-              },
-              {
-                "route": "https://pro.platejs.org/docs/components/image-preview"
               }
             ],
             "examples": [
-              "media-demo",
-              "media-pro"
+              "media-demo"
             ]
           },
           "name": "media-preview-dialog",
@@ -10653,8 +10413,7 @@
               }
             ],
             "examples": [
-              "media-demo",
-              "media-pro"
+              "media-demo"
             ]
           },
           "name": "media-url-dialog",
@@ -10726,14 +10485,10 @@
             "docs": [
               {
                 "route": "/docs/media"
-              },
-              {
-                "route": "https://pro.platejs.org/docs/components/media-audio"
               }
             ],
             "examples": [
-              "media-demo",
-              "media-pro"
+              "media-demo"
             ]
           },
           "name": "media-audio",
@@ -10789,14 +10544,10 @@
               },
               {
                 "route": "/docs/api/resizable"
-              },
-              {
-                "route": "https://pro.platejs.org/docs/components/media-embed"
               }
             ],
             "examples": [
-              "media-demo",
-              "media-pro"
+              "media-demo"
             ]
           },
           "name": "media-embed",
@@ -10848,14 +10599,10 @@
             "docs": [
               {
                 "route": "/docs/media"
-              },
-              {
-                "route": "https://pro.platejs.org/docs/components/media-file"
               }
             ],
             "examples": [
-              "media-demo",
-              "media-pro"
+              "media-demo"
             ]
           },
           "name": "media-file",
@@ -10907,14 +10654,10 @@
               },
               {
                 "route": "/docs/api/resizable"
-              },
-              {
-                "route": "https://pro.platejs.org/docs/components/media-video"
               }
             ],
             "examples": [
-              "media-demo",
-              "media-pro"
+              "media-demo"
             ]
           },
           "name": "media-video",
@@ -10966,14 +10709,10 @@
             "docs": [
               {
                 "route": "/docs/basic-blocks"
-              },
-              {
-                "route": "https://pro.platejs.org/docs/components/paragraph"
               }
             ],
             "examples": [
-              "basic-blocks-demo",
-              "basic-nodes-pro"
+              "basic-blocks-demo"
             ]
           },
           "name": "paragraph",
@@ -11497,8 +11236,7 @@
               }
             ],
             "examples": [
-              "ai-demo",
-              "ai-pro"
+              "ai-demo"
             ],
             "label": "New"
           },
@@ -11670,14 +11408,10 @@
             "docs": [
               {
                 "route": "/docs/block-menu"
-              },
-              {
-                "route": "https://pro.platejs.org/docs/components/block-menu"
               }
             ],
             "examples": [
-              "block-menu-demo",
-              "block-menu-pro"
+              "block-menu-demo"
             ]
           },
           "registryDependencies": [
@@ -11813,9 +11547,6 @@
             "docs": [
               {
                 "route": "/docs/callout"
-              },
-              {
-                "route": "https://pro.platejs.org/docs/components/callout"
               }
             ],
             "examples": [
@@ -11880,9 +11611,6 @@
             "docs": [
               {
                 "route": "/docs/code-block"
-              },
-              {
-                "route": "https://pro.platejs.org/docs/components/code-block"
               }
             ],
             "examples": [
@@ -12107,9 +11835,6 @@
             "docs": [
               {
                 "route": "/docs/column"
-              },
-              {
-                "route": "https://pro.platejs.org/docs/components/column"
               }
             ],
             "examples": [
@@ -12146,9 +11871,6 @@
             "docs": [
               {
                 "route": "/docs/comment"
-              },
-              {
-                "route": "https://pro.platejs.org/docs/components/comment-node"
               }
             ],
             "examples": [
@@ -12262,14 +11984,10 @@
             "docs": [
               {
                 "route": "/docs/copilot"
-              },
-              {
-                "route": "https://pro.platejs.org/docs/components/copilot"
               }
             ],
             "examples": [
-              "copilot-demo",
-              "copilot-pro"
+              "copilot-demo"
             ]
           },
           "registryDependencies": [
@@ -12366,9 +12084,6 @@
             "docs": [
               {
                 "route": "/docs/date"
-              },
-              {
-                "route": "https://pro.platejs.org/docs/components/date"
               }
             ],
             "examples": [
@@ -12448,16 +12163,12 @@
               {
                 "route": "/docs/dnd",
                 "title": "Drag & Drop"
-              },
-              {
-                "route": "https://pro.platejs.org/docs/components/dnd"
               }
             ],
             "examples": [
               "dnd-demo",
               "dnd-multi-editor-demo",
-              "dnd-table-demo",
-              "dnd-pro"
+              "dnd-table-demo"
             ],
             "usage": [
               "createEditor({ plugins: DndKit })"
@@ -12589,9 +12300,6 @@
             "docs": [
               {
                 "route": "/docs/emoji"
-              },
-              {
-                "route": "https://pro.platejs.org/docs/components/emoji"
               }
             ],
             "examples": [
@@ -12711,14 +12419,8 @@
           ],
           "name": "floating-toolbar",
           "meta": {
-            "docs": [
-              {
-                "route": "https://pro.platejs.org/docs/components/floating-toolbar"
-              }
-            ],
             "examples": [
-              "floating-toolbar-demo",
-              "floating-toolbar-pro"
+              "floating-toolbar-demo"
             ]
           },
           "title": "Floating Toolbar",
@@ -12745,14 +12447,8 @@
           ],
           "name": "floating-toolbar-buttons",
           "meta": {
-            "docs": [
-              {
-                "route": "https://pro.platejs.org/docs/components/floating-toolbar"
-              }
-            ],
             "examples": [
-              "floating-toolbar-demo",
-              "floating-toolbar-pro"
+              "floating-toolbar-demo"
             ]
           },
           "title": "Floating Toolbar Buttons",
@@ -12937,14 +12633,10 @@
             "docs": [
               {
                 "route": "/docs/link"
-              },
-              {
-                "route": "https://pro.platejs.org/docs/components/link-toolbar"
               }
             ],
             "examples": [
-              "link-demo",
-              "link-pro"
+              "link-demo"
             ]
           },
           "title": "Link",
@@ -13065,8 +12757,7 @@
               }
             ],
             "examples": [
-              "media-demo",
-              "media-pro"
+              "media-demo"
             ]
           },
           "registryDependencies": [
@@ -13166,9 +12857,6 @@
             "docs": [
               {
                 "route": "/docs/mention"
-              },
-              {
-                "route": "https://pro.platejs.org/docs/components/mention"
               }
             ],
             "examples": [
@@ -13206,15 +12894,11 @@
               {
                 "route": "/docs/slash-command",
                 "title": "Slash"
-              },
-              {
-                "route": "https://pro.platejs.org/docs/components/slash"
               }
             ],
             "examples": [
               "slash-command-demo",
-              "slash-command-items-demo",
-              "slash-command-pro"
+              "slash-command-items-demo"
             ]
           },
           "registryDependencies": [
@@ -13304,9 +12988,6 @@
             "docs": [
               {
                 "route": "/docs/table"
-              },
-              {
-                "route": "https://pro.platejs.org/docs/components/table"
               }
             ],
             "examples": [
@@ -13344,14 +13025,10 @@
             "docs": [
               {
                 "route": "/docs/toc"
-              },
-              {
-                "route": "https://pro.platejs.org/docs/components/toc"
               }
             ],
             "examples": [
-              "toc-demo",
-              "toc-pro"
+              "toc-demo"
             ]
           },
           "registryDependencies": [
@@ -16859,19 +16536,6 @@
             "@plate/ai",
             "@plate/dnd"
           ],
-          "type": "registry:example",
-          "meta": {
-            "registry": false
-          }
-        },
-        {
-          "files": [
-            {
-              "path": "examples/pro-iframe-demo.tsx",
-              "type": "registry:example"
-            }
-          ],
-          "name": "pro-iframe-demo",
           "type": "registry:example",
           "meta": {
             "registry": false

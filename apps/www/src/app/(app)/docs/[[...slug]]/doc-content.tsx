@@ -44,18 +44,6 @@ const defaultDocNeighbours: DocNeighbours = { next: null, previous: null };
 const MAX_RELATED_DOCS = 6;
 
 const getItemVariant = (item: DocLink) => {
-  const allowedHosts = ['pro.platejs.org'];
-
-  try {
-    if (!item.route) return 'outline';
-
-    const url = new URL(item.route);
-
-    if (allowedHosts.includes(url.hostname)) return 'plus';
-  } catch {
-    // Relative docs routes are not absolute URLs.
-  }
-
   if (item.route?.includes('components')) return 'secondary';
 
   return 'outline';

@@ -22,14 +22,8 @@
     }
   ],
   "meta": {
-    "docs": [
-      {
-        "route": "https://pro.platejs.org/docs/components/floating-toolbar"
-      }
-    ],
     "examples": [
-      "floating-toolbar-demo",
-      "floating-toolbar-pro"
+      "floating-toolbar-demo"
     ]
   },
   "type": "registry:component"

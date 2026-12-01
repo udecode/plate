@@ -25,9 +25,6 @@
     "docs": [
       {
         "route": "/docs/date"
-      },
-      {
-        "route": "https://pro.platejs.org/docs/components/date"
       }
     ],
     "examples": [

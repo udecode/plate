@@ -25,14 +25,10 @@
     "docs": [
       {
         "route": "/docs/copilot"
-      },
-      {
-        "route": "https://pro.platejs.org/docs/components/copilot"
       }
     ],
     "examples": [
-      "copilot-demo",
-      "copilot-pro"
+      "copilot-demo"
     ]
   },
   "type": "registry:component"

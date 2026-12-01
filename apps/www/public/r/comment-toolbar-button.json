@@ -27,9 +27,6 @@
     "docs": [
       {
         "route": "/docs/comment"
-      },
-      {
-        "route": "https://pro.platejs.org/docs/components/comment-toolbar-button"
       }
     ],
     "examples": [

@@ -41,7 +41,6 @@ import { CodeBlockCommand } from './code-block-command';
 import { CodeBlockWrapper } from './code-block-wrapper';
 import { ComponentExample } from './component-example';
 import { ComponentPreview } from './component-preview';
-import { ComponentPreviewPro } from './component-preview-pro';
 import { ComponentSource } from './component-source';
 import { QuickstartPrompt } from './copy-prompt-dialog';
 import { FrameworkDocs } from './framework-docs';
@@ -117,7 +116,6 @@ export const mdxComponents = {
   ComponentExample,
   ComponentInstallation,
   ComponentPreview,
-  ComponentPreviewPro,
   ComponentProps,
   ComponentSource,
   DevelopmentOnly,

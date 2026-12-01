@@ -252,11 +252,6 @@ function registryTagAsText(registryFiles, file, { caption, kind, name, src }) {
       .map((source) => `\`apps/www/src/registry/${source}\``)
       .join(', ')}._`;
 
-  if (kind === 'PreviewPro') {
-    return withCaption(
-      `_Plate Pro example \`${name}\`, which is not in the free registry._`
-    );
-  }
   if (!name) {
     if (!src) throw new Error(`${file}: <Component${kind}> has no name or src`);
     return withCaption(sourceNote('Source', [src]));

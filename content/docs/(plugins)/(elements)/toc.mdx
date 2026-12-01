@@ -2,8 +2,6 @@
 title: Table of Contents
 description: Generate a live table of contents linked to document headings.
 docs:
-  - route: https://pro.platejs.org/docs/examples/toc
-    title: Pro
   - route: components/toc
     title: Toc Element
 ---
@@ -187,10 +185,6 @@ render or a document view lists its own headings. The finder walks `state` but
 reads each level through `editor`'s heading plugin, so both must come from the
 same read.
 
-## Plate Pro
-
-<ComponentPreviewPro name="toc-pro" />
-
 ## Plugins
 
 ### `TocPlugin`
@@ -220,8 +214,6 @@ Scroll options belong to the copied view. The heading list belongs to `TocPlugin
 
 Lists the document's headings in document order. The copied TOC renders this
 list, and the static TOC and Word export read it through `BaseTocPlugin`.
-
-
 
 ### `readTocHeadings`
 

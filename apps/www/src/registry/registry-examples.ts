@@ -2072,13 +2072,6 @@ export const internalExamples: Registry['items'] = (
     },
     {
       files: [
-        { path: 'examples/pro-iframe-demo.tsx', type: 'registry:example' },
-      ],
-      name: 'pro-iframe-demo',
-      type: 'registry:example',
-    },
-    {
-      files: [
         { path: 'examples/potion-iframe-demo.tsx', type: 'registry:example' },
       ],
       name: 'potion-iframe-demo',

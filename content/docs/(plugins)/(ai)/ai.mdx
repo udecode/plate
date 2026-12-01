@@ -1,9 +1,6 @@
 ---
 title: AI
 description: Inline AI writing assistance, sidebar agent chat, and WebMCP editor tools.
-docs:
-  - route: https://pro.platejs.org/docs/examples/ai
-    title: Pro
 ---
 
 <ComponentPreview name="ai-demo" caption="Press Cmd+J or space in an empty block to open the AI menu, or open Agent chat to edit the document." />
@@ -692,10 +689,6 @@ export const handler = withMcpAuth(baseHandler, verifyAuthToken);
 - **Copilot suppression:** While `AIPlugin` is installed with `open === true` or `status` equal to `'streaming'` or `'reviewing'`, `CopilotPlugin` suppresses ghost-text triggers.
 
 <ComponentPreview name="markdown-streaming-demo" caption="Click Stream to watch incremental Markdown tokens parse and render into a live Plate document." />
-
-## Plate Pro
-
-<ComponentPreviewPro name="ai-pro" />
 
 ## API Reference
 

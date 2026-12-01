@@ -30,14 +30,10 @@
       },
       {
         "route": "/docs/api/resizable"
-      },
-      {
-        "route": "https://pro.platejs.org/docs/components/image-node"
       }
     ],
     "examples": [
-      "media-demo",
-      "media-pro"
+      "media-demo"
     ]
   },
   "type": "registry:component"

@@ -30,14 +30,10 @@
     "docs": [
       {
         "route": "/docs/block-menu"
-      },
-      {
-        "route": "https://pro.platejs.org/docs/components/block-menu"
       }
     ],
     "examples": [
-      "block-menu-demo",
-      "block-menu-pro"
+      "block-menu-demo"
     ]
   },
   "type": "registry:component"

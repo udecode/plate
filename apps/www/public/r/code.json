@@ -19,9 +19,6 @@
     "docs": [
       {
         "route": "/docs/code"
-      },
-      {
-        "route": "https://pro.platejs.org/docs/components/code"
       }
     ],
     "examples": [

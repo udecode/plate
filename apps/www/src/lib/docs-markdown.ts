@@ -3,11 +3,7 @@ export type MarkdownChunk = {
   text: string;
 };
 
-export type ComponentTagKind =
-  | 'Installation'
-  | 'Preview'
-  | 'PreviewPro'
-  | 'Source';
+export type ComponentTagKind = 'Installation' | 'Preview' | 'Source';
 
 export type ComponentTagMatch = {
   attributes: string;
@@ -39,7 +35,7 @@ export type MdxPrimitiveRenderers = {
 const FENCE_MARKER_REGEX = /^\s*(`{3,}|~{3,})/;
 const INLINE_CODE_REGEX = /(`+)([^\n]+?)\1/g;
 const COMPONENT_TAG_REGEX =
-  /<Component(PreviewPro|Preview|Source|Installation)\b([\s\S]*?)\/>/g;
+  /<Component(Preview|Source|Installation)\b([\s\S]*?)\/>/g;
 const REFERENCE_TAG_REGEX =
   /<(ApiReference|ComponentProps|SpecList)\b([\s\S]*?)\/>/g;
 const QUICKSTART_PROMPT_TAG_REGEX = /<QuickstartPrompt\b[^>]*\/>/g;

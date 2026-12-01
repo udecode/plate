@@ -35,7 +35,7 @@ const LAUNCH_OPTIONS = {
 };
 const TIERS = ['Slate', 'Plate', 'New Slate', 'New Plate', 'unresolved'];
 
-const FRAMED_SITE_DEMOS = new Set(['potion-iframe-demo', 'pro-iframe-demo']);
+const FRAMED_SITE_DEMOS = new Set(['potion-iframe-demo']);
 const EDITORLESS_ROUTES = new Set([
   '/docs/examples/server-side',
   '/examples/plite/persistent-annotation-anchors',
@@ -204,7 +204,7 @@ async function healthRoutes(root) {
   for (const item of items.filter(hasComponentDocsPage)) {
     routes.set(
       `/docs/components/${item.name}`,
-      (item.meta?.examples ?? []).some((name) => !name.endsWith('-pro'))
+      (item.meta?.examples ?? []).length > 0
     );
   }
   for (const { name, route } of exampleRoutes(root, items)) {

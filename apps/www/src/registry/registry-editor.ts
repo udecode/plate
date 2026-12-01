@@ -13,7 +13,6 @@ export const editorComponents: Registry['items'] = [
           route: '/docs/api/core/plate-components',
           title: 'Node Selection',
         },
-        { route: 'https://pro.platejs.org/docs/components/editor' },
       ],
       examples: [
         'editor-default',
@@ -72,14 +71,8 @@ export const editorComponents: Registry['items'] = [
       { path: 'components/editor/ai-menu.tsx', type: 'registry:component' },
     ],
     meta: {
-      docs: [
-        { route: '/docs/ai', title: 'AI' },
-        {
-          route: 'https://pro.platejs.org/docs/components/ai-menu',
-          title: 'AI Menu',
-        },
-      ],
-      examples: ['ai-demo', 'ai-pro'],
+      docs: [{ route: '/docs/ai', title: 'AI' }],
+      examples: ['ai-demo'],
       label: 'New',
     },
     name: 'ai-menu',
@@ -97,11 +90,8 @@ export const editorComponents: Registry['items'] = [
       },
     ],
     meta: {
-      docs: [
-        { route: '/docs/ai', title: 'AI' },
-        { route: 'https://pro.platejs.org/docs/components/ai-toolbar-button' },
-      ],
-      examples: ['ai-demo', 'floating-toolbar-demo', 'ai-pro'],
+      docs: [{ route: '/docs/ai', title: 'AI' }],
+      examples: ['ai-demo', 'floating-toolbar-demo'],
       label: 'New',
     },
     name: 'ai-toolbar-button',
@@ -206,10 +196,7 @@ export const editorComponents: Registry['items'] = [
       { path: 'components/editor/caption.tsx', type: 'registry:component' },
     ],
     meta: {
-      docs: [
-        { route: '/docs/media', title: 'Media' },
-        { route: 'https://pro.platejs.org/docs/components/caption' },
-      ],
+      docs: [{ route: '/docs/media', title: 'Media' }],
       examples: [
         'media-demo',
         // 'upload-demo'
@@ -241,13 +228,7 @@ export const editorComponents: Registry['items'] = [
       },
     ],
     meta: {
-      docs: [
-        { route: '/docs/font' },
-        {
-          route:
-            'https://pro.platejs.org/docs/components/font-color-toolbar-button',
-        },
-      ],
+      docs: [{ route: '/docs/font' }],
       examples: ['font-demo'],
     },
     name: 'font-color-toolbar-button',
@@ -265,13 +246,7 @@ export const editorComponents: Registry['items'] = [
       },
     ],
     meta: {
-      docs: [
-        { route: '/docs/comment' },
-        {
-          route:
-            'https://pro.platejs.org/docs/components/comment-toolbar-button',
-        },
-      ],
+      docs: [{ route: '/docs/comment' }],
       examples: ['discussion-demo', 'floating-toolbar-demo'],
     },
     name: 'comment-toolbar-button',
@@ -323,10 +298,7 @@ export const editorComponents: Registry['items'] = [
       },
     ],
     meta: {
-      docs: [
-        { route: '/docs/emoji' },
-        { route: 'https://pro.platejs.org/docs/components/emoji-picker' },
-      ],
+      docs: [{ route: '/docs/emoji' }],
       examples: ['emoji-demo'],
     },
     name: 'emoji-toolbar-button',
@@ -399,10 +371,7 @@ export const editorComponents: Registry['items'] = [
       },
     ],
     meta: {
-      docs: [
-        { route: '/docs/combobox' },
-        { route: 'https://pro.platejs.org/docs/components/inline-combobox' },
-      ],
+      docs: [{ route: '/docs/combobox' }],
       examples: ['mention-demo', 'slash-command-demo', 'emoji-demo'],
     },
     name: 'inline-combobox',
@@ -474,13 +443,8 @@ export const editorComponents: Registry['items'] = [
       },
     ],
     meta: {
-      docs: [
-        { route: '/docs/link' },
-        {
-          route: 'https://pro.platejs.org/docs/components/link-toolbar-button',
-        },
-      ],
-      examples: ['link-demo', 'link-pro'],
+      docs: [{ route: '/docs/link' }],
+      examples: ['link-demo'],
     },
     name: 'link-toolbar-button',
     title: 'Link Toolbar Button',
@@ -497,7 +461,7 @@ export const editorComponents: Registry['items'] = [
     ],
     meta: {
       docs: [{ route: '/docs/basic-marks' }],
-      examples: ['basic-marks-demo', 'basic-nodes-pro'],
+      examples: ['basic-marks-demo'],
     },
     name: 'mark-toolbar-button',
     title: 'Mark Toolbar Button',
@@ -514,7 +478,7 @@ export const editorComponents: Registry['items'] = [
     ],
     meta: {
       docs: [{ route: '/docs/media' }],
-      examples: ['media-demo', 'media-pro'],
+      examples: ['media-demo'],
     },
     name: 'media-toolbar',
     registryDependencies: ['@plate/media-preview-dialog'],
@@ -532,7 +496,7 @@ export const editorComponents: Registry['items'] = [
     ],
     meta: {
       docs: [{ route: '/docs/media' }],
-      examples: ['media-demo', 'media-pro'],
+      examples: ['media-demo'],
     },
     name: 'media-toolbar-button',
     registryDependencies: ['@plate/upload'],
@@ -612,12 +576,7 @@ export const editorComponents: Registry['items'] = [
       },
     ],
     meta: {
-      docs: [
-        {
-          route: 'https://pro.platejs.org/docs/components/more-toolbar-button',
-        },
-      ],
-      examples: ['basic-marks-demo', 'basic-nodes-pro'],
+      examples: ['basic-marks-demo'],
     },
     name: 'more-toolbar-button',
     title: 'More Toolbar Button',
@@ -633,11 +592,8 @@ export const editorComponents: Registry['items'] = [
       },
     ],
     meta: {
-      docs: [
-        { route: '/docs/api/resizable' },
-        { route: 'https://pro.platejs.org/docs/components/resizable' },
-      ],
-      examples: ['media-demo', 'media-pro'],
+      docs: [{ route: '/docs/api/resizable' }],
+      examples: ['media-demo'],
     },
     name: 'resize-handle',
     title: 'Resize Handle',
@@ -703,13 +659,7 @@ export const editorComponents: Registry['items'] = [
       },
     ],
     meta: {
-      docs: [
-        {
-          route:
-            'https://pro.platejs.org/docs/components/turn-into-toolbar-button',
-        },
-      ],
-      examples: ['basic-nodes-demo', 'basic-nodes-pro'],
+      examples: ['basic-nodes-demo'],
     },
     name: 'turn-into-toolbar-button',
     title: 'Turn Into Toolbar Button',
@@ -924,11 +874,8 @@ export const editorNodes: Registry['items'] = [
       },
     ],
     meta: {
-      docs: [
-        { route: '/docs/blockquote' },
-        { route: 'https://pro.platejs.org/docs/components/blockquote' },
-      ],
-      examples: ['basic-blocks-demo', 'basic-nodes-pro'],
+      docs: [{ route: '/docs/blockquote' }],
+      examples: ['basic-blocks-demo'],
     },
     name: 'blockquote',
     title: 'Blockquote',
@@ -950,10 +897,7 @@ export const editorNodes: Registry['items'] = [
     description: 'An inline component for code snippets.',
     files: [{ path: 'components/editor/code.tsx', type: 'registry:component' }],
     meta: {
-      docs: [
-        { route: '/docs/code' },
-        { route: 'https://pro.platejs.org/docs/components/code' },
-      ],
+      docs: [{ route: '/docs/code' }],
       examples: ['basic-marks-demo'],
     },
     name: 'code',
@@ -1017,11 +961,8 @@ export const editorNodes: Registry['items'] = [
       },
     ],
     meta: {
-      docs: [
-        { route: '/docs/heading' },
-        { route: 'https://pro.platejs.org/docs/components/heading' },
-      ],
-      examples: ['basic-blocks-demo', 'basic-nodes-pro'],
+      docs: [{ route: '/docs/heading' }],
+      examples: ['basic-blocks-demo'],
     },
     name: 'heading',
     title: 'Heading',
@@ -1076,10 +1017,7 @@ export const editorNodes: Registry['items'] = [
       },
     ],
     meta: {
-      docs: [
-        { route: '/docs/horizontal-rule' },
-        { route: 'https://pro.platejs.org/docs/components/horizontal-rule' },
-      ],
+      docs: [{ route: '/docs/horizontal-rule' }],
       examples: ['basic-blocks-demo'],
     },
     name: 'horizontal-rule',
@@ -1108,12 +1046,8 @@ export const editorNodes: Registry['items'] = [
       },
     ],
     meta: {
-      docs: [
-        { route: '/docs/media' },
-        { route: '/docs/api/resizable' },
-        { route: 'https://pro.platejs.org/docs/components/image-node' },
-      ],
-      examples: ['media-demo', 'media-pro'],
+      docs: [{ route: '/docs/media' }, { route: '/docs/api/resizable' }],
+      examples: ['media-demo'],
     },
     name: 'media-image',
     title: 'Media Image',
@@ -1140,11 +1074,8 @@ export const editorNodes: Registry['items'] = [
       },
     ],
     meta: {
-      docs: [
-        { route: '/docs/media' },
-        { route: 'https://pro.platejs.org/docs/components/image-preview' },
-      ],
-      examples: ['media-demo', 'media-pro'],
+      docs: [{ route: '/docs/media' }],
+      examples: ['media-demo'],
     },
     name: 'media-preview-dialog',
     title: 'Media Preview Dialog',
@@ -1162,7 +1093,7 @@ export const editorNodes: Registry['items'] = [
     ],
     meta: {
       docs: [{ route: '/docs/media' }],
-      examples: ['media-demo', 'media-pro'],
+      examples: ['media-demo'],
     },
     name: 'media-url-dialog',
     title: 'Media URL Dialog',
@@ -1198,13 +1129,8 @@ export const editorNodes: Registry['items'] = [
       },
     ],
     meta: {
-      docs: [
-        { route: '/docs/media' },
-        {
-          route: 'https://pro.platejs.org/docs/components/media-audio',
-        },
-      ],
-      examples: ['media-demo', 'media-pro'],
+      docs: [{ route: '/docs/media' }],
+      examples: ['media-demo'],
     },
     name: 'media-audio',
     registryDependencies: ['@plate/resize-handle'],
@@ -1233,14 +1159,8 @@ export const editorNodes: Registry['items'] = [
       },
     ],
     meta: {
-      docs: [
-        { route: '/docs/media' },
-        { route: '/docs/api/resizable' },
-        {
-          route: 'https://pro.platejs.org/docs/components/media-embed',
-        },
-      ],
-      examples: ['media-demo', 'media-pro'],
+      docs: [{ route: '/docs/media' }, { route: '/docs/api/resizable' }],
+      examples: ['media-demo'],
     },
     name: 'media-embed',
     title: 'Media Embed',
@@ -1268,11 +1188,8 @@ export const editorNodes: Registry['items'] = [
       },
     ],
     meta: {
-      docs: [
-        { route: '/docs/media' },
-        { route: 'https://pro.platejs.org/docs/components/media-file' },
-      ],
-      examples: ['media-demo', 'media-pro'],
+      docs: [{ route: '/docs/media' }],
+      examples: ['media-demo'],
     },
     name: 'media-file',
     registryDependencies: ['@plate/resize-handle'],
@@ -1301,14 +1218,8 @@ export const editorNodes: Registry['items'] = [
       },
     ],
     meta: {
-      docs: [
-        { route: '/docs/media' },
-        { route: '/docs/api/resizable' },
-        {
-          route: 'https://pro.platejs.org/docs/components/media-video',
-        },
-      ],
-      examples: ['media-demo', 'media-pro'],
+      docs: [{ route: '/docs/media' }, { route: '/docs/api/resizable' }],
+      examples: ['media-demo'],
     },
     name: 'media-video',
     title: 'Media Video',
@@ -1335,11 +1246,8 @@ export const editorNodes: Registry['items'] = [
       },
     ],
     meta: {
-      docs: [
-        { route: '/docs/basic-blocks' },
-        { route: 'https://pro.platejs.org/docs/components/paragraph' },
-      ],
-      examples: ['basic-blocks-demo', 'basic-nodes-pro'],
+      docs: [{ route: '/docs/basic-blocks' }],
+      examples: ['basic-blocks-demo'],
     },
     name: 'paragraph',
     title: 'Paragraph',

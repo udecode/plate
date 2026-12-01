@@ -28,9 +28,6 @@
     "docs": [
       {
         "route": "/docs/column"
-      },
-      {
-        "route": "https://pro.platejs.org/docs/components/column"
       }
     ],
     "examples": [

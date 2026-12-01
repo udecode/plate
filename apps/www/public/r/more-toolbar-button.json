@@ -21,14 +21,8 @@
     }
   ],
   "meta": {
-    "docs": [
-      {
-        "route": "https://pro.platejs.org/docs/components/more-toolbar-button"
-      }
-    ],
     "examples": [
-      "basic-marks-demo",
-      "basic-nodes-pro"
+      "basic-marks-demo"
     ]
   },
   "type": "registry:component"

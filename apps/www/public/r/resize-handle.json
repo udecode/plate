@@ -21,14 +21,10 @@
     "docs": [
       {
         "route": "/docs/api/resizable"
-      },
-      {
-        "route": "https://pro.platejs.org/docs/components/resizable"
       }
     ],
     "examples": [
-      "media-demo",
-      "media-pro"
+      "media-demo"
     ]
   },
   "type": "registry:component"

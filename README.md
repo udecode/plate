@@ -24,7 +24,7 @@ You can choose one of the following templates to get started:
 
 | Option | Plate | Plugins | AI | Backend |
 | --- | --- | --- | --- | --- |
-| [Notion-like template](https://pro.platejs.org/docs/templates/potion) | ✅ | ✅ | ✅ | ✅ |
+| [Notion-like template](https://platejs.org/pricing) | ✅ | ✅ | ✅ | ✅ |
 | [Plate playground template](https://github.com/udecode/plate-playground-template) | ✅ | ✅ | ✅ |  |
 | [Plate minimal template](https://github.com/udecode/plate-template) | ✅ |  |  |  |
 

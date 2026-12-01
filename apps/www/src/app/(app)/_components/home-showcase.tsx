@@ -87,7 +87,8 @@ export function HomeShowcase({
     () => ({
       description: copy.potionDescription,
       meta: {
-        descriptionSrc: siteConfig.links.potionTemplate,
+        descriptionSrc:
+          locale === 'cn' ? '/cn/pricing' : siteConfig.links.potionTemplate,
         iframeHeight: 800,
         isPro: true,
         src: siteConfig.links.potionIframe,
@@ -95,7 +96,7 @@ export function HomeShowcase({
       name: 'potion',
       type: 'registry:block',
     }),
-    [copy.potionDescription]
+    [copy.potionDescription, locale]
   );
 
   const tabs: ReadonlyArray<{ id: ShowcaseTab; label: string }> = [

@@ -264,7 +264,7 @@ export const registryFeatures: Registry['items'] = [
     title: 'AI',
     meta: {
       docs: [{ route: '/docs/ai', title: 'AI' }],
-      examples: ['ai-demo', 'ai-pro'],
+      examples: ['ai-demo'],
       label: 'New',
     },
   },
@@ -356,11 +356,8 @@ export const registryFeatures: Registry['items'] = [
     description: 'A context menu for block-level operations.',
     title: 'Block Menu',
     meta: {
-      docs: [
-        { route: '/docs/block-menu' },
-        { route: 'https://pro.platejs.org/docs/components/block-menu' },
-      ],
-      examples: ['block-menu-demo', 'block-menu-pro'],
+      docs: [{ route: '/docs/block-menu' }],
+      examples: ['block-menu-demo'],
     },
   },
   {
@@ -433,10 +430,7 @@ export const registryFeatures: Registry['items'] = [
       'A callout component for highlighting important information with customizable icons and styles.',
     title: 'Callout',
     meta: {
-      docs: [
-        { route: '/docs/callout' },
-        { route: 'https://pro.platejs.org/docs/components/callout' },
-      ],
+      docs: [{ route: '/docs/callout' }],
       examples: ['callout-demo'],
     },
   },
@@ -471,10 +465,7 @@ export const registryFeatures: Registry['items'] = [
       'A code block with syntax highlighting and language selection.',
     title: 'Code Block',
     meta: {
-      docs: [
-        { route: '/docs/code-block' },
-        { route: 'https://pro.platejs.org/docs/components/code-block' },
-      ],
+      docs: [{ route: '/docs/code-block' }],
       examples: [
         'code-block-demo',
         'code-block-huge-demo',
@@ -605,12 +596,7 @@ export const registryFeatures: Registry['items'] = [
     description: 'Resizable column components for layout.',
     title: 'Column',
     meta: {
-      docs: [
-        { route: '/docs/column' },
-        {
-          route: 'https://pro.platejs.org/docs/components/column',
-        },
-      ],
+      docs: [{ route: '/docs/column' }],
       examples: ['column-demo'],
     },
   },
@@ -626,10 +612,7 @@ export const registryFeatures: Registry['items'] = [
     description:
       'Rich comment cards, forms, and styling for package-owned thread records and mapped editor ranges.',
     meta: {
-      docs: [
-        { route: '/docs/comment' },
-        { route: 'https://pro.platejs.org/docs/components/comment-node' },
-      ],
+      docs: [{ route: '/docs/comment' }],
       examples: [
         'comment-demo',
         'comment-overlap-demo',
@@ -695,9 +678,8 @@ export const registryFeatures: Registry['items'] = [
         {
           route: '/docs/copilot',
         },
-        { route: 'https://pro.platejs.org/docs/components/copilot' },
       ],
-      examples: ['copilot-demo', 'copilot-pro'],
+      examples: ['copilot-demo'],
       //       1. Hover card: a new style of hover card that is more user-friendly. You can **hover** over the ghost text to see the hover card.
       // 2. Marks: support for marks like bold, italic, underline, etc.This means you can see bold text and **links** in the ghost text
       // 3. Backend: complete backend setup.
@@ -752,10 +734,7 @@ export const registryFeatures: Registry['items'] = [
     description: 'A date field component with calendar picker.',
     title: 'Date',
     meta: {
-      docs: [
-        { route: '/docs/date' },
-        { route: 'https://pro.platejs.org/docs/components/date' },
-      ],
+      docs: [{ route: '/docs/date' }],
       examples: ['date-demo'],
     },
   },
@@ -797,16 +776,8 @@ export const registryFeatures: Registry['items'] = [
     description: 'Block drag handles and drop indicators.',
     title: 'Drag and Drop',
     meta: {
-      docs: [
-        { route: '/docs/dnd', title: 'Drag & Drop' },
-        { route: 'https://pro.platejs.org/docs/components/dnd' },
-      ],
-      examples: [
-        'dnd-demo',
-        'dnd-multi-editor-demo',
-        'dnd-table-demo',
-        'dnd-pro',
-      ],
+      docs: [{ route: '/docs/dnd', title: 'Drag & Drop' }],
+      examples: ['dnd-demo', 'dnd-multi-editor-demo', 'dnd-table-demo'],
       usage: [`createEditor({ plugins: DndKit })`],
       // Click the plus button next to the drag button to insert blocks
     },
@@ -870,12 +841,7 @@ export const registryFeatures: Registry['items'] = [
     description: 'A popup for emoji search and insertion.',
     title: 'Emoji',
     meta: {
-      docs: [
-        { route: '/docs/emoji' },
-        {
-          route: 'https://pro.platejs.org/docs/components/emoji',
-        },
-      ],
+      docs: [{ route: '/docs/emoji' }],
       examples: ['emoji-demo'],
     },
   },
@@ -933,12 +899,7 @@ export const registryFeatures: Registry['items'] = [
     ],
     name: 'floating-toolbar',
     meta: {
-      docs: [
-        {
-          route: 'https://pro.platejs.org/docs/components/floating-toolbar',
-        },
-      ],
-      examples: ['floating-toolbar-demo', 'floating-toolbar-pro'],
+      examples: ['floating-toolbar-demo'],
     },
     title: 'Floating Toolbar',
     type: 'registry:component',
@@ -955,12 +916,7 @@ export const registryFeatures: Registry['items'] = [
     ],
     name: 'floating-toolbar-buttons',
     meta: {
-      docs: [
-        {
-          route: 'https://pro.platejs.org/docs/components/floating-toolbar',
-        },
-      ],
-      examples: ['floating-toolbar-demo', 'floating-toolbar-pro'],
+      examples: ['floating-toolbar-demo'],
     },
     title: 'Floating Toolbar Buttons',
     type: 'registry:component',
@@ -1072,11 +1028,8 @@ export const registryFeatures: Registry['items'] = [
     ],
     name: 'link',
     meta: {
-      docs: [
-        { route: '/docs/link' },
-        { route: 'https://pro.platejs.org/docs/components/link-toolbar' },
-      ],
-      examples: ['link-demo', 'link-pro'],
+      docs: [{ route: '/docs/link' }],
+      examples: ['link-demo'],
     },
     registryDependencies: ['@plate/link-toolbar-button'],
     title: 'Link',
@@ -1152,7 +1105,7 @@ export const registryFeatures: Registry['items'] = [
     title: 'Media',
     meta: {
       docs: [{ route: '/docs/media' }],
-      examples: ['media-demo', 'media-pro'],
+      examples: ['media-demo'],
     },
   },
   {
@@ -1204,10 +1157,7 @@ export const registryFeatures: Registry['items'] = [
       'A mention element with customizable prefix and label, powered by a combobox.',
     title: 'Mention',
     meta: {
-      docs: [
-        { route: '/docs/mention' },
-        { route: 'https://pro.platejs.org/docs/components/mention' },
-      ],
+      docs: [{ route: '/docs/mention' }],
       examples: ['mention-demo'],
     },
   },
@@ -1224,17 +1174,8 @@ export const registryFeatures: Registry['items'] = [
     description: 'A command input component for inserting various elements.',
     title: 'Slash Command',
     meta: {
-      docs: [
-        { route: '/docs/slash-command', title: 'Slash' },
-        {
-          route: 'https://pro.platejs.org/docs/components/slash',
-        },
-      ],
-      examples: [
-        'slash-command-demo',
-        'slash-command-items-demo',
-        'slash-command-pro',
-      ],
+      docs: [{ route: '/docs/slash-command', title: 'Slash' }],
+      examples: ['slash-command-demo', 'slash-command-items-demo'],
     },
   },
   {
@@ -1293,10 +1234,7 @@ export const registryFeatures: Registry['items'] = [
       'A table component with floating toolbar and border customization.',
     title: 'Table',
     meta: {
-      docs: [
-        { route: '/docs/table' },
-        { route: 'https://pro.platejs.org/docs/components/table' },
-      ],
+      docs: [{ route: '/docs/table' }],
       examples: ['table-demo'],
     },
   },
@@ -1314,11 +1252,8 @@ export const registryFeatures: Registry['items'] = [
       'A table of contents component with links to document headings.',
     title: 'Table of Contents',
     meta: {
-      docs: [
-        { route: '/docs/toc' },
-        { route: 'https://pro.platejs.org/docs/components/toc' },
-      ],
-      examples: ['toc-demo', 'toc-pro'],
+      docs: [{ route: '/docs/toc' }],
+      examples: ['toc-demo'],
       // - Responsive design that adapts to different screen sizes
       // - Dynamic highlighting of the corresponding thumbnail on the right side based on the current section
       // - Hover thumbnail to see the preview of the section with smooth animation

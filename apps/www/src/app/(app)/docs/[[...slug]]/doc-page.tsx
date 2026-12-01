@@ -14,7 +14,6 @@ import { ComponentInstallation } from '@/components/component-installation';
 import { ComponentPreview } from '@/components/component-preview';
 import { mdxComponents } from '@/components/mdx-components';
 import { MdxProvider } from '@/components/mdx-provider';
-import { siteConfig } from '@/config/site';
 import { absoluteUrl } from '@/lib/absoluteUrl';
 import { getDocsSidebar, getPagerForDoc } from '@/lib/docs-page-tree';
 import { selectDocsSidebar } from '@/lib/docs-sidebar';
@@ -42,7 +41,6 @@ import { source } from '@/lib/source';
 import { getTableOfContents } from '@/lib/toc';
 import { hrefWithLocale } from '@/lib/withLocale';
 import { registryExamples } from '@/registry/registry-examples';
-import { proExamples } from '@/registry/registry-pro';
 
 export type DocsLocale = 'cn' | 'en';
 
@@ -468,11 +466,7 @@ function getRegistryDocs({
         title: getDocTitle(doc),
       };
 
-      if (doc.route.startsWith(siteConfig.links.platePro)) {
-        acc.external.push(titledDoc);
-      } else if (
-        titledDoc.route.startsWith(getDocsPath(['components'], locale))
-      ) {
+      if (titledDoc.route.startsWith(getDocsPath(['components'], locale))) {
         acc.components.push(titledDoc);
       } else if (titledDoc.route.startsWith(getDocsPath(['api'], locale))) {
         acc.docs.push({
@@ -490,24 +484,17 @@ function getRegistryDocs({
 
       return acc;
     },
-    { components: [], docs: [], external: [] }
+    { components: [], docs: [] }
   );
 
   const sortDocs = (docs: typeof relatedDocs) =>
     docs.sort((a: any, b: any) => getDocTitle(a).localeCompare(getDocTitle(b)));
 
-  return [
-    ...sortDocs(groups.docs),
-    ...sortDocs(groups.components),
-    ...sortDocs(groups.external),
-  ];
+  return [...sortDocs(groups.docs), ...sortDocs(groups.components)];
 }
 
 async function getExampleCode(name?: string) {
   if (!name) return null;
-  if (name.endsWith('-pro')) {
-    return proExamples.find((ex) => ex.name === name);
-  }
 
   const example = registryExamples.find((ex) => ex.name === name);
 

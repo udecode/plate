@@ -19,14 +19,10 @@
     "docs": [
       {
         "route": "/docs/blockquote"
-      },
-      {
-        "route": "https://pro.platejs.org/docs/components/blockquote"
       }
     ],
     "examples": [
-      "basic-blocks-demo",
-      "basic-nodes-pro"
+      "basic-blocks-demo"
     ]
   },
   "type": "registry:component"

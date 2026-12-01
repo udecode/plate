@@ -5,10 +5,6 @@ docs:
     title: 公式元素
   - route: /docs/components/equation-toolbar-button
     title: 公式工具栏按钮
-  - route: https://pro.platejs.org/docs/components/math
-    title: 公式元素
-  - route: https://pro.platejs.org/docs/components/equation-toolbar-button
-    title: 公式工具栏按钮
 ---
 
 <ComponentPreview name="equation-demo" />
@@ -206,10 +202,6 @@ HTML 映射由公式插件负责。`editor.api.html.serialize` 和复制会把�
 只有安装了公式插件的编辑器才读取公式标记。在 `math` 元素中，MathML 元素经过与 HTML 元素相同的安全检查，会去掉所有 URL 属性，Plate 会移除其中的 HTML 或 SVG。没有公式插件的编辑器会丢弃粘贴的公式。
 
 只安装 `BaseInlineEquationPlugin` 时，所有粘贴的公式都成为 `inlineEquation`。只安装 `BaseEquationPlugin` 时，块级公式成为 `equation`。Plate 会丢弃行内公式，以及列表项或标题中的块级公式，并给出一条诊断。被丢弃的 KaTeX 公式会把它绘制的字形作为文本留下。
-
-## Plate Plus
-
-<ComponentPreviewPro name="equation-pro" />
 
 ## 插件
 

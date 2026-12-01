@@ -420,9 +420,15 @@ function BlockViewerToolbar({ block }: { block: boolean }) {
                 'h-[26px] px-2 text-xs'
               )}
               href={toLinkHref(
-                item.meta?.descriptionSrc ?? siteConfig.links.potionIframe
+                item.meta?.descriptionSrc ?? siteConfig.links.potionTemplate
               )}
-              target="_blank"
+              target={
+                (
+                  item.meta?.descriptionSrc ?? siteConfig.links.potionTemplate
+                ).startsWith('/')
+                  ? undefined
+                  : '_blank'
+              }
             >
               <span
                 className={cn(
@@ -535,9 +541,13 @@ function InlineBlockViewerToolbar() {
   const { copyToClipboard, isCopied } = useCopyToClipboard();
   const installCommand = getRegistryInstallCommand(item.name);
   const clipboardInstallCommand = getRegistryClipboardInstallCommand(item.name);
-  const previewUrl = item.meta?.isPro
-    ? (item.meta.descriptionSrc ?? item.meta.src?.replace('?iframe=true', ''))
-    : (item.meta?.src?.replace('?iframe=true', '') ?? `/blocks/${item.name}`);
+  const previewUrl =
+    item.meta?.src?.replace('?iframe=true', '') ??
+    (item.meta?.isPro
+      ? siteConfig.links.potionIframe.replace('?iframe=true', '')
+      : `/blocks/${item.name}`);
+  const proCtaHref =
+    item.meta?.descriptionSrc ?? siteConfig.links.potionTemplate;
 
   return (
     <div className="flex w-full items-center justify-between gap-2 border-b bg-muted/30 px-3 py-1.5">
@@ -622,10 +632,8 @@ function InlineBlockViewerToolbar() {
               'hover:ring-2 hover:ring-primary hover:ring-offset-2',
               'transition-shadow duration-300 ease-out'
             )}
-            href={toLinkHref(
-              item.meta?.descriptionSrc ?? siteConfig.links.potionIframe
-            )}
-            target="_blank"
+            href={toLinkHref(proCtaHref)}
+            target={proCtaHref.startsWith('/') ? undefined : '_blank'}
           >
             <span
               className={cn(

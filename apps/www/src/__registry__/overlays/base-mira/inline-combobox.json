@@ -25,9 +25,6 @@
     "docs": [
       {
         "route": "/docs/combobox"
-      },
-      {
-        "route": "https://pro.platejs.org/docs/components/inline-combobox"
       }
     ],
     "examples": [

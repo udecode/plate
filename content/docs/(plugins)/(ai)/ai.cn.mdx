@@ -1,9 +1,6 @@
 ---
 title: AI
 description: 内联 AI 写作辅助、侧边栏 Agent 聊天与 WebMCP 编辑器工具。
-docs:
-  - route: https://pro.platejs.org/docs/examples/ai
-    title: Plus
 ---
 
 <ComponentPreview name="ai-demo" />
@@ -681,10 +678,6 @@ export const handler = withMcpAuth(baseHandler, verifyAuthToken);
 - **Copilot 抑制：** 当已安装的 `AIPlugin` 处于 `open === true`，或 `status` 为 `'streaming'` / `'reviewing'` 时，`CopilotPlugin` 会暂停幽灵文本触发。
 
 <ComponentPreview name="markdown-streaming-demo" />
-
-## Plate Plus
-
-<ComponentPreviewPro name="ai-pro" />
 
 ## API 参考
 

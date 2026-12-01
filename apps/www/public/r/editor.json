@@ -25,9 +25,6 @@
       {
         "route": "/docs/api/core/plate-components",
         "title": "Node Selection"
-      },
-      {
-        "route": "https://pro.platejs.org/docs/components/editor"
       }
     ],
     "examples": [

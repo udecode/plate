@@ -27,15 +27,11 @@
       {
         "route": "/docs/ai",
         "title": "AI"
-      },
-      {
-        "route": "https://pro.platejs.org/docs/components/ai-toolbar-button"
       }
     ],
     "examples": [
       "ai-demo",
-      "floating-toolbar-demo",
-      "ai-pro"
+      "floating-toolbar-demo"
     ],
     "label": "New"
   },

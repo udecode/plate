@@ -29,9 +29,6 @@
     "docs": [
       {
         "route": "/docs/code-block"
-      },
-      {
-        "route": "https://pro.platejs.org/docs/components/code-block"
       }
     ],
     "examples": [

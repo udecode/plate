@@ -27,9 +27,6 @@
     "docs": [
       {
         "route": "/docs/font"
-      },
-      {
-        "route": "https://pro.platejs.org/docs/components/font-color-toolbar-button"
       }
     ],
     "examples": [

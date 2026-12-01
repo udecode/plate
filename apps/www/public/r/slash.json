@@ -27,15 +27,11 @@
       {
         "route": "/docs/slash-command",
         "title": "Slash"
-      },
-      {
-        "route": "https://pro.platejs.org/docs/components/slash"
       }
     ],
     "examples": [
       "slash-command-demo",
-      "slash-command-items-demo",
-      "slash-command-pro"
+      "slash-command-items-demo"
     ]
   },
   "type": "registry:component"

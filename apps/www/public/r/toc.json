@@ -24,14 +24,10 @@
     "docs": [
       {
         "route": "/docs/toc"
-      },
-      {
-        "route": "https://pro.platejs.org/docs/components/toc"
       }
     ],
     "examples": [
-      "toc-demo",
-      "toc-pro"
+      "toc-demo"
     ]
   },
   "type": "registry:component"

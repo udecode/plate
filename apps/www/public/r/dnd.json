@@ -26,16 +26,12 @@
       {
         "route": "/docs/dnd",
         "title": "Drag & Drop"
-      },
-      {
-        "route": "https://pro.platejs.org/docs/components/dnd"
       }
     ],
     "examples": [
       "dnd-demo",
       "dnd-multi-editor-demo",
-      "dnd-table-demo",
-      "dnd-pro"
+      "dnd-table-demo"
     ],
     "usage": [
       "createEditor({ plugins: DndKit })"

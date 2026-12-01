@@ -164,6 +164,7 @@ function ComponentPreviewInner({
       ...item,
       meta: {
         ...item.meta,
+        descriptionSrc: '/pricing',
         isPro: true,
       },
     };
