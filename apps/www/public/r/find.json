@@ -4,8 +4,8 @@
   "title": "Find",
   "description": "A search bar over the editor’s current text matches.",
   "dependencies": [
-    "platejs",
-    "diff-match-patch-ts@^0.6.0"
+    "diff-match-patch-ts@^0.6.0",
+    "platejs"
   ],
   "registryDependencies": [
     "https://platejs.org/r/editor.json",

@@ -3,8 +3,8 @@
   "name": "collaboration-demo",
   "description": "Two-peer native sync collaboration with remote cursors, offline queuing, kept conflict review, schema guards, and history.",
   "dependencies": [
-    "platejs",
     "diff-match-patch-ts@^0.6.0",
+    "platejs",
     "remark-parse@^11.0.0",
     "remark-stringify@^11.0.0",
     "unified@^11.0.5"

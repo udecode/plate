@@ -4,7 +4,7 @@ import { registryFeatures } from './registry-features';
 
 const registryApi: Registry['items'] = [
   {
-    dependencies: ['@ai-sdk/gateway@4', 'ai@7', 'platejs', 'zod'],
+    dependencies: ['@ai-sdk/gateway@4', 'ai@7'],
     files: [
       {
         path: 'app/api/ai/command/route.ts',
@@ -85,7 +85,6 @@ export const registryComponents: Registry['items'] = [
   ...registryFeatures,
   ...registryApi,
   {
-    dependencies: ['platejs'],
     files: [
       {
         path: 'components/editor/settings-dialog.tsx',
@@ -97,7 +96,7 @@ export const registryComponents: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['@ai-sdk/react@4', 'ai@7', 'platejs', 'sonner'],
+    dependencies: ['@ai-sdk/react@4', 'ai@7'],
     description:
       'Inline Ask AI chat that streams AI drafts, suggestions and comments into the editor.',
     files: [
@@ -110,7 +109,6 @@ export const registryComponents: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs'],
     description:
       'Shared AI route, gateway key, model and visibility filter for every AI request.',
     files: [
@@ -123,7 +121,6 @@ export const registryComponents: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs'],
     description:
       'Placeholder card that keeps pending or untrusted remote media from loading.',
     files: [

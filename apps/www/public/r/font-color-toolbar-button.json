@@ -4,9 +4,9 @@
   "title": "Font Color Toolbar Button",
   "description": "A color picker toolbar button with text and background color controls.",
   "dependencies": [
-    "platejs",
     "cn",
-    "diff-match-patch-ts@^0.6.0"
+    "diff-match-patch-ts@^0.6.0",
+    "platejs"
   ],
   "registryDependencies": [
     "https://platejs.org/r/editor-dropdown-menu.json",

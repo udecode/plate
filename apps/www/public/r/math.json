@@ -4,11 +4,11 @@
   "title": "Math",
   "description": "Displays a LaTeX equation element with an editable popover for inputting and rendering mathematical expressions.",
   "dependencies": [
-    "platejs",
     "katex@0.16.22",
-    "react-textarea-autosize",
     "cn",
-    "diff-match-patch-ts@^0.6.0"
+    "diff-match-patch-ts@^0.6.0",
+    "platejs",
+    "react-textarea-autosize"
   ],
   "registryDependencies": [
     "https://platejs.org/r/equation-toolbar-button.json",

@@ -4,9 +4,9 @@
   "title": "Comment Toolbar Button",
   "description": "Toolbar controls for creating comments and discovering every published conversation.",
   "dependencies": [
-    "platejs",
     "cn",
-    "diff-match-patch-ts@^0.6.0"
+    "diff-match-patch-ts@^0.6.0",
+    "platejs"
   ],
   "registryDependencies": [
     "https://platejs.org/r/comment.json",

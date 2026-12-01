@@ -231,6 +231,44 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-01-ui-hardening-a11y-mobile-print",
+      "href": "/registry/changelog/2026-12-01-ui-hardening-a11y-mobile-print.json",
+      "status": "draft",
+      "kind": "fix",
+      "summary": "Harden toolbar keyboard accessibility, Base UI submenu focus, mobile menu sizing, print chrome, and editor-basic layout",
+      "change": {
+        "type": "source",
+        "date": "2026-12-01",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": [
+        "toolbar",
+        "editor-dropdown-menu",
+        "floating-toolbar",
+        "fixed-toolbar",
+        "toolbar-overlay",
+        "insert-toolbar-button",
+        "font-size-toolbar-button",
+        "draw-toolbar-button",
+        "ink-switch-toolbar-button",
+        "field-toolbar-button",
+        "emoji-toolbar-button",
+        "block-menu",
+        "turn-into-toolbar-button",
+        "turn-into-block",
+        "settings-dialog",
+        "block-placeholder",
+        "editor",
+        "editor-static",
+        "editor-basic"
+      ],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-01-upload-locked-draft-and-image-aspect",
       "href": "/registry/changelog/2026-12-01-upload-locked-draft-and-image-aspect.json",
       "status": "draft",

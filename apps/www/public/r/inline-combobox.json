@@ -5,10 +5,10 @@
   "description": "A combobox for inline suggestions.",
   "dependencies": [
     "@floating-ui/react",
-    "platejs",
     "class-variance-authority",
     "cn",
-    "diff-match-patch-ts@^0.6.0"
+    "diff-match-patch-ts@^0.6.0",
+    "platejs"
   ],
   "registryDependencies": [
     "https://platejs.org/r/use-visible-anchor.json"

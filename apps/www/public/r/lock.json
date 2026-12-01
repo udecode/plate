@@ -4,8 +4,8 @@
   "title": "Lock",
   "description": "Per-block locking that keeps chosen blocks selectable and copyable but not editable.",
   "dependencies": [
-    "platejs",
-    "diff-match-patch-ts@^0.6.0"
+    "diff-match-patch-ts@^0.6.0",
+    "platejs"
   ],
   "files": [
     {

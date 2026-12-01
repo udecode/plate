@@ -2,7 +2,6 @@ import type { Registry } from 'shadcn/schema';
 
 export const registryHooks: Registry['items'] = [
   {
-    dependencies: ['@floating-ui/react', 'platejs'],
     files: [
       {
         path: 'hooks/use-floating-rect.ts',
@@ -13,7 +12,6 @@ export const registryHooks: Registry['items'] = [
     type: 'registry:hook',
   },
   {
-    dependencies: ['platejs'],
     files: [
       {
         path: 'hooks/use-visible-anchor.ts',
@@ -64,7 +62,6 @@ export const registryHooks: Registry['items'] = [
     type: 'registry:hook',
   },
   {
-    dependencies: ['platejs'],
     files: [
       {
         path: 'hooks/use-shortcut-props.tsx',

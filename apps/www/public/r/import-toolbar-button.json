@@ -4,12 +4,12 @@
   "title": "Import Toolbar Button",
   "description": "A toolbar button to import editor content from a file.",
   "dependencies": [
-    "platejs",
     "use-file-picker@2.1.2",
-    "sonner",
     "diff-match-patch-ts@^0.6.0",
+    "platejs",
     "remark-parse@^11.0.0",
     "remark-stringify@^11.0.0",
+    "sonner",
     "unified@^11.0.5"
   ],
   "registryDependencies": [

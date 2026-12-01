@@ -2,11 +2,11 @@
   "$schema": "https://ui.shadcn.com/schema/registry-item.json",
   "name": "preview-markdown-demo",
   "dependencies": [
-    "platejs",
     "@platejs/test",
-    "prismjs",
     "cn",
-    "diff-match-patch-ts@^0.6.0"
+    "diff-match-patch-ts@^0.6.0",
+    "platejs",
+    "prismjs"
   ],
   "registryDependencies": [
     "https://platejs.org/r/editor-plugins.json",

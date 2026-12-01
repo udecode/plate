@@ -4,9 +4,9 @@
   "title": "Sync Status Indicator",
   "description": "Compact sync status badge showing connection state, queue depth, active grant restrictions, and inline recovery when stopped.",
   "dependencies": [
-    "platejs",
     "cn",
-    "diff-match-patch-ts@^0.6.0"
+    "diff-match-patch-ts@^0.6.0",
+    "platejs"
   ],
   "registryDependencies": [
     "badge",

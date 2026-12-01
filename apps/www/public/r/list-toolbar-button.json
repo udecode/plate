@@ -4,8 +4,8 @@
   "title": "List Toolbar Button",
   "description": "Toolbar controls for bulleted, numbered, and todo lists.",
   "dependencies": [
-    "platejs",
-    "diff-match-patch-ts@^0.6.0"
+    "diff-match-patch-ts@^0.6.0",
+    "platejs"
   ],
   "registryDependencies": [
     "https://platejs.org/r/editor-dropdown-menu.json",

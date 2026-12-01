@@ -4,9 +4,9 @@
   "title": "Date",
   "description": "A date field component with calendar picker.",
   "dependencies": [
-    "platejs",
     "cn",
-    "diff-match-patch-ts@^0.6.0"
+    "diff-match-patch-ts@^0.6.0",
+    "platejs"
   ],
   "registryDependencies": [
     "https://platejs.org/r/suggestion-style.json",

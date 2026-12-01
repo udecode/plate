@@ -53,7 +53,10 @@ import {
   getLeafFormat,
   getLeafFormatShortcutKeys,
   getRefusedLeafFormats,
+  HEADING_LEAF_FORMATS,
+  isWrappedInBlockquote,
   type LeafFormat,
+  LIST_LEAF_FORMATS,
   readBlocks,
   setLeafFormat,
   toggleBlockquote,
@@ -85,23 +88,9 @@ function useBlockMenuState() {
     getProp: (node) =>
       ElementApi.isElement(node) ? (node.textAlign ?? 'default') : undefined,
   });
-  const quoteActive = useEditorSelector((current) => {
-    const quote = current.plugin(BaseBlockquotePlugin);
-    const entries = readBlocks(current);
-
-    return (
-      quote.installed &&
-      entries.length > 0 &&
-      entries.every(
-        ([node, path]) =>
-          node.type === quote.schema.type ||
-          !!current.read.nodes.above({
-            at: path,
-            type: BaseBlockquotePlugin,
-          })
-      )
-    );
-  });
+  const quoteActive = useEditorSelector((current) =>
+    isWrappedInBlockquote(current, readBlocks(current))
+  );
   const numberedActive = useEditorSelector((current) => {
     const list = current.plugin(BaseListPlugin);
 
@@ -183,26 +172,14 @@ function useBlockMenuState() {
       onSelect: () => setLeafFormat(editor, 'text'),
     },
     ...(editor.plugin(BaseHeadingPlugin).installed
-      ? (
-          [
-            ['heading-1', 'Heading 1'],
-            ['heading-2', 'Heading 2'],
-            ['heading-3', 'Heading 3'],
-          ] as const
-        ).map(([value, label]) => ({
+      ? HEADING_LEAF_FORMATS.slice(0, 3).map(([value, label]) => ({
           label,
           value,
           onSelect: () => setLeafFormat(editor, value),
         }))
       : []),
     ...(editor.plugin(BaseListPlugin).installed
-      ? (
-          [
-            ['bulleted', 'Bulleted list'],
-            ['numbered', 'Numbered list'],
-            ['task', 'To-do list'],
-          ] as const
-        ).map(([value, label]) => ({
+      ? LIST_LEAF_FORMATS.map(([value, label]) => ({
           label,
           value,
           onSelect: () => setLeafFormat(editor, value),

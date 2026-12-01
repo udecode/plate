@@ -4,10 +4,9 @@
   "title": "Suggestion Review Bar",
   "description": "Keyboard multi-hunk review bar over pending authored suggestions with Prev/Next stepping, Accept/Reject and advance, author filter, and bulk actions.",
   "dependencies": [
-    "lucide-react",
-    "platejs",
     "cn",
-    "diff-match-patch-ts@^0.6.0"
+    "diff-match-patch-ts@^0.6.0",
+    "platejs"
   ],
   "registryDependencies": [
     "https://platejs.org/r/user-directory.json",

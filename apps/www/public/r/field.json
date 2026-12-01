@@ -4,9 +4,9 @@
   "title": "Field",
   "description": "A form field chip that one role fills, with a settings popover for its kind, options, counts and condition.",
   "dependencies": [
-    "platejs",
     "cn",
-    "diff-match-patch-ts@^0.6.0"
+    "diff-match-patch-ts@^0.6.0",
+    "platejs"
   ],
   "registryDependencies": [
     "https://platejs.org/r/field-toolbar-button.json",

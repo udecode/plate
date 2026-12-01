@@ -4,10 +4,10 @@
   "title": "Comment Threads",
   "description": "Rich comment cards, forms, and styling for package-owned thread records and mapped editor ranges.",
   "dependencies": [
-    "platejs",
-    "date-fns",
     "cn",
-    "diff-match-patch-ts@^0.6.0"
+    "date-fns",
+    "diff-match-patch-ts@^0.6.0",
+    "platejs"
   ],
   "registryDependencies": [
     "https://platejs.org/r/basic-marks.json",

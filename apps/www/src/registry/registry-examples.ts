@@ -199,7 +199,6 @@ export const examples: Registry['items'] = [
     registryDependencies: ['@plate/suggestion'],
   },
   {
-    dependencies: ['@platejs/test'],
     description: 'Renders AI ghost text suggestions at the cursor position.',
     files: [
       { path: 'examples/copilot-demo.tsx', type: 'registry:example' },
@@ -221,7 +220,6 @@ export const examples: Registry['items'] = [
     type: 'registry:example',
   },
   {
-    dependencies: ['@hookform/resolvers', 'react-hook-form', 'zod'],
     description: 'A form with a select editor component for managing labels.',
     files: [
       {
@@ -269,7 +267,6 @@ export const examples: Registry['items'] = [
     type: 'registry:example',
   },
   {
-    dependencies: ['@faker-js/faker', 'platejs', 'slate', 'slate-react'],
     files: [
       {
         path: 'examples/huge-document-demo.tsx',
@@ -284,7 +281,6 @@ export const examples: Registry['items'] = [
     type: 'registry:example',
   },
   {
-    dependencies: ['@platejs/test'],
     files: [
       {
         path: 'examples/hundreds-editors-demo.tsx',
@@ -300,7 +296,6 @@ export const examples: Registry['items'] = [
     type: 'registry:example',
   },
   {
-    dependencies: ['@platejs/test'],
     files: [
       {
         path: 'examples/multiple-editors-demo.tsx',
@@ -324,7 +319,6 @@ export const examples: Registry['items'] = [
     type: 'registry:example',
   },
   {
-    dependencies: ['platejs'],
     files: [
       {
         path: 'examples/version-history-demo.tsx',
@@ -335,7 +329,6 @@ export const examples: Registry['items'] = [
     type: 'registry:example',
   },
   {
-    dependencies: ['platejs'],
     files: [
       {
         path: 'examples/merge-demo.tsx',
@@ -346,7 +339,6 @@ export const examples: Registry['items'] = [
     type: 'registry:example',
   },
   {
-    dependencies: ['platejs', '@platejs/test', 'prismjs'],
     files: [
       {
         path: 'examples/preview-markdown-demo.tsx',
@@ -364,7 +356,6 @@ export const examples: Registry['items'] = [
   {
     dependencies: [
       'remark-emoji',
-      'platejs',
       'remark-cjk-friendly',
       'remark-cjk-friendly-gfm-strikethrough',
       'remark-gfm',
@@ -381,7 +372,6 @@ export const examples: Registry['items'] = [
     type: 'registry:example',
   },
   {
-    dependencies: ['platejs'],
     files: [
       {
         path: 'examples/markdown-streaming-demo.tsx',
@@ -393,7 +383,6 @@ export const examples: Registry['items'] = [
     type: 'registry:example',
   },
   {
-    dependencies: ['platejs'],
     description:
       'Two-peer native sync collaboration with remote cursors, offline queuing, kept conflict review, schema guards, and history.',
     files: [
@@ -407,7 +396,6 @@ export const examples: Registry['items'] = [
     type: 'registry:example',
   },
   {
-    dependencies: ['platejs'],
     files: [
       {
         path: 'examples/installation-next-04-value-demo.tsx',
@@ -419,7 +407,6 @@ export const examples: Registry['items'] = [
     type: 'registry:example',
   },
   {
-    dependencies: ['platejs', '@platejs/test'],
     files: [
       { path: 'examples/tabbable-demo.tsx', type: 'registry:example' },
       {

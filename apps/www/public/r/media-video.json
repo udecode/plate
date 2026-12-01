@@ -4,10 +4,10 @@
   "title": "Media Video",
   "description": "A video player component with YouTube and file upload support.",
   "dependencies": [
-    "platejs",
-    "react-lite-youtube-embed",
     "cn",
-    "diff-match-patch-ts@^0.6.0"
+    "diff-match-patch-ts@^0.6.0",
+    "platejs",
+    "react-lite-youtube-embed"
   ],
   "registryDependencies": [
     "https://platejs.org/r/caption.json",

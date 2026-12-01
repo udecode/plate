@@ -26,7 +26,6 @@ export const registryLib: Registry['items'] = [
     type: 'registry:lib',
   },
   {
-    dependencies: ['platejs'],
     description:
       'Shared leaf block conversion helpers for Block Menu and Turn Into.',
     files: [

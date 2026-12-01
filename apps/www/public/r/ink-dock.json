@@ -4,9 +4,9 @@
   "title": "Ink Dock",
   "description": "Floating ink dock with Pen, Highlighter, Eraser and Lasso, color swatches, width flyout, dimmed ink toggle, lasso actions, and 1-tap Send to the document agent.",
   "dependencies": [
-    "platejs",
     "cn",
-    "diff-match-patch-ts@^0.6.0"
+    "diff-match-patch-ts@^0.6.0",
+    "platejs"
   ],
   "registryDependencies": [
     "https://platejs.org/r/draw-toolbar-button.json",

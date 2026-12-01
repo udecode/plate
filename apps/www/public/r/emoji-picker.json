@@ -4,10 +4,10 @@
   "title": "Emoji Picker",
   "description": "A searchable emoji picker with frequent emoji storage.",
   "dependencies": [
-    "platejs",
     "frimousse@0.4.0",
     "cn",
-    "diff-match-patch-ts@^0.6.0"
+    "diff-match-patch-ts@^0.6.0",
+    "platejs"
   ],
   "registryDependencies": [
     "https://platejs.org/r/emoji-data.json",

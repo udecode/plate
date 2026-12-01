@@ -4,9 +4,9 @@
   "title": "Media Audio",
   "description": "An audio player component with caption support.",
   "dependencies": [
-    "platejs",
     "cn",
-    "diff-match-patch-ts@^0.6.0"
+    "diff-match-patch-ts@^0.6.0",
+    "platejs"
   ],
   "registryDependencies": [
     "https://platejs.org/r/resize-handle.json",

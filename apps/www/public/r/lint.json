@@ -4,8 +4,8 @@
   "title": "Lint",
   "description": "Lint rules with severity underlines, a caret popover with fixes, and F8 to move between findings.",
   "dependencies": [
-    "platejs",
-    "diff-match-patch-ts@^0.6.0"
+    "diff-match-patch-ts@^0.6.0",
+    "platejs"
   ],
   "registryDependencies": [
     "https://platejs.org/r/floating-popover.json",

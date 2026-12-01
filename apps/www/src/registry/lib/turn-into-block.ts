@@ -12,6 +12,41 @@ import type { Editor } from 'platejs/react';
 
 export type LeafFormat = `heading-${1 | 2 | 3 | 4 | 5 | 6}` | ListType | 'text';
 
+export const HEADING_LEAF_FORMATS = [
+  ['heading-1', 'Heading 1'],
+  ['heading-2', 'Heading 2'],
+  ['heading-3', 'Heading 3'],
+  ['heading-4', 'Heading 4'],
+  ['heading-5', 'Heading 5'],
+  ['heading-6', 'Heading 6'],
+] as const;
+
+export const LIST_LEAF_FORMATS = [
+  ['bulleted', 'Bulleted list'],
+  ['numbered', 'Numbered list'],
+  ['task', 'To-do list'],
+] as const;
+
+export const isWrappedInBlockquote = (
+  editor: Editor,
+  entries: ReturnType<Editor['read']['nodes']['blocks']>
+) => {
+  const quote = editor.plugin(BaseBlockquotePlugin);
+
+  return (
+    quote.installed &&
+    entries.length > 0 &&
+    entries.every(
+      ([node, path]) =>
+        node.type === quote.schema.type ||
+        !!editor.read.nodes.above({
+          at: path,
+          type: BaseBlockquotePlugin,
+        })
+    )
+  );
+};
+
 export const readBlocks = (
   editor: Editor,
   mode: 'highest' | 'lowest' = 'highest'

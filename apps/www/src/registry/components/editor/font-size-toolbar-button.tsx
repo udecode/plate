@@ -14,13 +14,15 @@ import {
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
 import {
   FloatingPopover,
   FloatingPopoverContent,
   FloatingPopoverAnchor,
 } from '@/registry/components/editor/floating-popover';
-import { ToolbarButton } from '@/registry/components/editor/toolbar';
+import {
+  ToolbarButton,
+  ToolbarInput,
+} from '@/registry/components/editor/toolbar';
 
 import {
   getOwnerWindow,
@@ -70,9 +72,9 @@ export function FontSizeToolbarButton() {
         <ToolbarButton aria-label="Decrease font size" disabled>
           <Minus />
         </ToolbarButton>
-        <Input
+        <ToolbarInput
           aria-label="Font size"
-          className="h-full w-10 shrink-0 border-none bg-transparent px-1 text-center"
+          className="h-full w-10 shrink-0 rounded-md border-none bg-transparent px-1 text-center"
           disabled
           readOnly
           type="text"
@@ -217,8 +219,15 @@ function MountedFontSizeToolbarButton() {
   const hasInlineSize =
     !!sources && (sources.mixed || sources.sizes.length > 0);
 
+  const [activeIndex, setActiveIndex] = React.useState(-1);
+  const listboxId = React.useId();
   const displayValue = isFocused ? inputValue : cursorFontSize;
   const stepDisabled = disabled || toPixels(displayValue) === undefined;
+  const presetCount = FONT_SIZES.length + 1;
+  const activeOptionId =
+    isFocused && activeIndex >= 0
+      ? `${listboxId}-option-${activeIndex}`
+      : undefined;
 
   const setFontSize = (size: number) => {
     inputDirtyRef.current = false;
@@ -256,37 +265,62 @@ function MountedFontSizeToolbarButton() {
       <FloatingPopover open={isFocused} modal={false}>
         <FloatingPopoverAnchor
           element={
-            <Input
+            <ToolbarInput
               ref={inputRef}
               disabled={disabled}
+              aria-activedescendant={activeOptionId}
+              aria-controls={listboxId}
+              aria-expanded={isFocused}
               aria-label="Font size"
               className={cn(
-                'h-full w-10 shrink-0 border-none bg-transparent px-1 text-center hover:bg-muted focus-visible:ring-transparent'
+                'h-full w-10 shrink-0 rounded-md border-none bg-transparent px-1 text-center hover:bg-muted focus-visible:ring-transparent'
               )}
               placeholder="—"
               value={displayValue}
               onBlur={() => {
                 setIsFocused(false);
+                setActiveIndex(-1);
                 handleInputChange();
               }}
               onChange={(e) => {
                 inputDirtyRef.current = true;
+                setActiveIndex(-1);
                 setInputValue(e.target.value);
               }}
               onFocus={() => {
                 beginInteraction();
                 inputDirtyRef.current = false;
+                setActiveIndex(-1);
                 setIsFocused(true);
                 setInputValue(cursorFontSize);
               }}
               onKeyDown={(e) => {
-                if (e.key === 'Enter') {
+                if (e.key === 'ArrowDown') {
                   e.preventDefault();
-                  handleInputChange();
+                  setActiveIndex((current) =>
+                    current < 0 ? 0 : (current + 1) % presetCount
+                  );
+                } else if (e.key === 'ArrowUp') {
+                  e.preventDefault();
+                  setActiveIndex((current) =>
+                    current <= 0 ? presetCount - 1 : current - 1
+                  );
+                } else if (e.key === 'Enter') {
+                  e.preventDefault();
+                  if (activeIndex === 0) {
+                    inputDirtyRef.current = false;
+                    editor.plugin(FontSizePlugin).update.clear();
+                  } else if (activeIndex > 0) {
+                    setFontSize(Number(FONT_SIZES[activeIndex - 1]));
+                  } else {
+                    handleInputChange();
+                  }
+                  setActiveIndex(-1);
                   editor.api.dom.focus();
                 } else if (e.key === 'Escape') {
                   e.preventDefault();
                   inputDirtyRef.current = false;
+                  setActiveIndex(-1);
                   setInputValue(cursorFontSize);
                   setIsFocused(false);
                   editor.api.dom.focus();
@@ -298,49 +332,67 @@ function MountedFontSizeToolbarButton() {
           }
         />
         <FloatingPopoverContent
+          id={listboxId}
+          aria-label="Font size presets"
           className="w-auto min-w-16 px-px py-1"
           onInitialFocus={(e) => {
             e.preventDefault();
           }}
         >
           <Button
+            id={`${listboxId}-option-0`}
+            aria-pressed={!!sources && !hasInlineSize}
             disabled={disabled}
             className="h-8 w-full data-[highlighted=true]:bg-accent"
             onClick={() => {
               inputDirtyRef.current = false;
+              setActiveIndex(-1);
               editor.plugin(FontSizePlugin).update.clear();
               editor.api.dom.focus();
             }}
             onMouseDown={(e) => {
               e.preventDefault();
             }}
-            data-highlighted={!!sources && !hasInlineSize}
+            data-highlighted={
+              activeIndex === 0 ||
+              (activeIndex < 0 && !!sources && !hasInlineSize)
+            }
             size="sm"
             type="button"
             variant="ghost"
           >
             Default
           </Button>
-          {FONT_SIZES.map((size) => (
-            <Button
-              disabled={disabled}
-              key={size}
-              className="h-8 w-full data-[highlighted=true]:bg-accent"
-              onClick={() => {
-                setFontSize(Number(size));
-                editor.api.dom.focus();
-              }}
-              onMouseDown={(e) => {
-                e.preventDefault();
-              }}
-              data-highlighted={hasInlineSize && size === displayValue}
-              size="sm"
-              type="button"
-              variant="ghost"
-            >
-              {size}
-            </Button>
-          ))}
+          {FONT_SIZES.map((size, index) => {
+            const optionIndex = index + 1;
+            const selected = hasInlineSize && size === displayValue;
+
+            return (
+              <Button
+                id={`${listboxId}-option-${optionIndex}`}
+                aria-pressed={selected}
+                disabled={disabled}
+                key={size}
+                className="h-8 w-full data-[highlighted=true]:bg-accent"
+                onClick={() => {
+                  setActiveIndex(-1);
+                  setFontSize(Number(size));
+                  editor.api.dom.focus();
+                }}
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                }}
+                data-highlighted={
+                  activeIndex === optionIndex || (activeIndex < 0 && selected)
+                }
+                size="sm"
+                type="button"
+                variant="ghost"
+              >
+                {size}
+              </Button>
+            );
+          })}
         </FloatingPopoverContent>
       </FloatingPopover>
 

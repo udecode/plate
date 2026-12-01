@@ -4,9 +4,9 @@
   "title": "Media URL Dialog",
   "description": "A dialog for inserting an image, video, audio, file or embed by URL.",
   "dependencies": [
+    "diff-match-patch-ts@^0.6.0",
     "platejs",
-    "sonner",
-    "diff-match-patch-ts@^0.6.0"
+    "sonner"
   ],
   "registryDependencies": [
     "alert-dialog",

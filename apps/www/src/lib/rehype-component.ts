@@ -6,7 +6,6 @@ import { visit } from 'unist-util-visit';
 
 import type { UnistNode, UnistTree } from '@/types/unist';
 
-import { registryExamples } from '../registry/registry-examples';
 import { highlightFiles } from './highlight-code';
 import {
   createFileTreeForRegistryItemFiles,
@@ -86,29 +85,6 @@ export function rehypeComponent() {
                       type: 'mdxJsxAttribute',
                       value: name,
                     });
-                  }
-
-                  const component = getRegistryDefinition(name);
-
-                  if (component?.meta?.preview) {
-                    const example = registryExamples.find(
-                      (ex) => ex.name === name
-                    );
-
-                    if (example) {
-                      node.attributes.push(
-                        {
-                          name: '__previewFiles__',
-                          type: 'mdxJsxAttribute',
-                          value: JSON.stringify(example.dependencies),
-                        },
-                        {
-                          name: '__previewDependencies__',
-                          type: 'mdxJsxAttribute',
-                          value: JSON.stringify(example.files),
-                        }
-                      );
-                    }
                   }
                 } catch (error) {
                   console.error(error);

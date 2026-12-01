@@ -59,6 +59,14 @@ export function ToolbarGroup(
   return <Component {...props} />;
 }
 
+export function ToolbarInput(
+  props: React.ComponentProps<ToolbarModule['ToolbarInput']>
+) {
+  const Component = useToolbarModule().ToolbarInput;
+
+  return <Component {...props} />;
+}
+
 export function ToolbarMenuGroup(
   props: React.ComponentProps<ToolbarModule['ToolbarMenuGroup']>
 ) {

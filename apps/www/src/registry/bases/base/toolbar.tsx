@@ -370,6 +370,22 @@ export function ToolbarGroup({
   );
 }
 
+export function ToolbarInput({
+  className,
+  ...props
+}: ToolbarPrimitive.Input.Props) {
+  return (
+    <ToolbarPrimitive.Input
+      data-slot="toolbar-input"
+      className={cn(
+        'flex h-full min-w-0 bg-transparent text-sm outline-none disabled:pointer-events-none disabled:opacity-50',
+        className
+      )}
+      {...props}
+    />
+  );
+}
+
 export function ToolbarMenuGroup({
   children,
   className,
@@ -377,30 +393,27 @@ export function ToolbarMenuGroup({
   ...props
 }: React.ComponentProps<'div'> & { label?: string }) {
   return (
-    <>
-      <hr
-        className={cn(
-          'hidden',
-          'mb-0 shrink-0 peer-has-[[role=gridcell]]/menu-group:block peer-has-[[role=menuitem]]/menu-group:block peer-has-[[role=menuitemcheckbox]]/menu-group:block peer-has-[[role=menuitemradio]]/menu-group:block peer-has-[[role=option]]/menu-group:block'
-        )}
-      />
-
-      <div
-        role="group"
-        {...props}
-        className={cn(
-          'hidden',
-          'peer/menu-group group/menu-group my-1.5 has-[[role=gridcell]]:block has-[[role=menuitem]]:block has-[[role=menuitemcheckbox]]:block has-[[role=menuitemradio]]:block has-[[role=option]]:block',
-          className
-        )}
-      >
-        {label && (
-          <div className="px-2 py-1.5 text-xs font-semibold text-muted-foreground select-none">
-            {label}
-          </div>
-        )}
-        {children}
-      </div>
-    </>
+    <div
+      role="group"
+      {...props}
+      className={cn(
+        'hidden',
+        'peer/menu-group group/menu-group my-1.5',
+        'has-[[role=gridcell]]:block has-[[role=menuitem]]:block has-[[role=menuitemcheckbox]]:block has-[[role=menuitemradio]]:block has-[[role=option]]:block',
+        'peer-has-[[role=gridcell]]/menu-group:border-t peer-has-[[role=gridcell]]/menu-group:border-border peer-has-[[role=gridcell]]/menu-group:pt-1.5',
+        'peer-has-[[role=menuitem]]/menu-group:border-t peer-has-[[role=menuitem]]/menu-group:border-border peer-has-[[role=menuitem]]/menu-group:pt-1.5',
+        'peer-has-[[role=menuitemcheckbox]]/menu-group:border-t peer-has-[[role=menuitemcheckbox]]/menu-group:border-border peer-has-[[role=menuitemcheckbox]]/menu-group:pt-1.5',
+        'peer-has-[[role=menuitemradio]]/menu-group:border-t peer-has-[[role=menuitemradio]]/menu-group:border-border peer-has-[[role=menuitemradio]]/menu-group:pt-1.5',
+        'peer-has-[[role=option]]/menu-group:border-t peer-has-[[role=option]]/menu-group:border-border peer-has-[[role=option]]/menu-group:pt-1.5',
+        className
+      )}
+    >
+      {label && (
+        <div className="px-2 py-1.5 text-xs font-semibold text-muted-foreground select-none">
+          {label}
+        </div>
+      )}
+      {children}
+    </div>
   );
 }

@@ -981,6 +981,9 @@
               "fixed-toolbar-fade-start",
               "fixed-toolbar-scroll-controls"
             ]
+          },
+          {
+            "name": "data-toolbar-scroll-control"
           }
         ],
         "extends": [
@@ -1992,6 +1995,22 @@
         "extends": [
           "Omit<ToolbarPrimitive.Button.Props, 'render'>",
           "VariantProps<typeof toggleVariants>"
+        ]
+      },
+      {
+        "name": "ToolbarInput",
+        "props": [],
+        "source": "apps/www/src/registry/bases/base/toolbar.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "toolbar-input"
+            ]
+          }
+        ],
+        "extends": [
+          "ToolbarPrimitive.Input.Props"
         ]
       },
       {

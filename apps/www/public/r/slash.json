@@ -4,8 +4,8 @@
   "title": "Slash Command",
   "description": "A command input component for inserting various elements.",
   "dependencies": [
-    "platejs",
     "diff-match-patch-ts@^0.6.0",
+    "platejs",
     "remark-parse@^11.0.0",
     "remark-stringify@^11.0.0",
     "unified@^11.0.5"

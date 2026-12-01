@@ -7,7 +7,10 @@ import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
 import { Toolbar } from '@/registry/components/editor/toolbar';
-import { getOwnerWindow } from '@/registry/components/editor/toolbar-overlay';
+import {
+  getOwnerWindow,
+  useToolbarKeyboardShortcut,
+} from '@/registry/components/editor/toolbar-overlay';
 
 function syncObservedChildren(
   toolbar: HTMLDivElement,
@@ -38,6 +41,9 @@ export function FixedToolbar({
   const [toolbar, setToolbar] = React.useState<HTMLDivElement | null>(null);
   const toolbarRef = useComposedRef(ref, setToolbar);
   const [overflow, setOverflow] = React.useState({ end: false, start: false });
+  const [overlayOpen, setOverlayOpen] = React.useState(false);
+
+  useToolbarKeyboardShortcut(toolbar, 'fixed', { overlayOpen });
 
   React.useEffect(() => {
     if (!toolbar) return undefined;
@@ -145,6 +151,10 @@ export function FixedToolbar({
       data-editor-keep-selection-visible=""
       aria-label={ariaLabel}
       {...props}
+      onOverlayOpenChange={(nextOpen) => {
+        setOverlayOpen(nextOpen);
+        props.onOverlayOpenChange?.(nextOpen);
+      }}
       ref={toolbarRef}
       className={cn(
         'no-scrollbar z-50 w-full shrink-0 justify-between overflow-x-auto rounded-t-lg border-b border-b-border bg-background p-1 print:hidden',
@@ -177,6 +187,7 @@ export function FixedToolbar({
               <Button
                 className="pointer-events-auto text-muted-foreground pointer-coarse:hidden"
                 aria-label="Scroll toolbar to start"
+                data-toolbar-scroll-control=""
                 size="icon-sm"
                 tabIndex={-1}
                 type="button"
@@ -191,6 +202,7 @@ export function FixedToolbar({
               <Button
                 className="pointer-events-auto text-muted-foreground pointer-coarse:hidden"
                 aria-label="Scroll toolbar to end"
+                data-toolbar-scroll-control=""
                 size="icon-sm"
                 tabIndex={-1}
                 type="button"

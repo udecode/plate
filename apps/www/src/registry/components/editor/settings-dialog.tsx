@@ -331,7 +331,7 @@ export function SettingsDialog({
             variant="default"
             className={cn(
               'group fixed end-4 bottom-4 z-50 size-10 overflow-hidden',
-              'rounded-full shadow-md hover:shadow-lg'
+              'rounded-full shadow-md hover:shadow-lg print:hidden'
             )}
           >
             <Settings className="size-4" />

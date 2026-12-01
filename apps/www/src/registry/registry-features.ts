@@ -2,7 +2,6 @@ import type { Registry } from 'shadcn/schema';
 
 export const registryStaticFeatures: Registry['items'] = [
   {
-    dependencies: ['platejs'],
     files: [
       {
         path: 'components/editor/basic-blocks-static.tsx',
@@ -13,7 +12,6 @@ export const registryStaticFeatures: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs'],
     files: [
       {
         path: 'components/editor/basic-marks-static.tsx',
@@ -24,7 +22,6 @@ export const registryStaticFeatures: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs'],
     files: [
       {
         path: 'components/editor/callout-static.tsx',
@@ -48,7 +45,6 @@ export const registryStaticFeatures: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs', 'lowlight'],
     files: [
       {
         path: 'components/editor/code-block-static.tsx',
@@ -63,7 +59,6 @@ export const registryStaticFeatures: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs'],
     files: [
       {
         path: 'components/editor/column-static.tsx',
@@ -74,7 +69,6 @@ export const registryStaticFeatures: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs'],
     files: [
       {
         path: 'components/editor/date-static.tsx',
@@ -85,7 +79,6 @@ export const registryStaticFeatures: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs'],
     files: [
       {
         path: 'components/editor/field-static.tsx',
@@ -99,7 +92,6 @@ export const registryStaticFeatures: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs'],
     files: [
       {
         path: 'components/editor/footnote-static.tsx',
@@ -110,7 +102,6 @@ export const registryStaticFeatures: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs'],
     files: [
       {
         path: 'components/editor/font-static.tsx',
@@ -121,7 +112,6 @@ export const registryStaticFeatures: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs'],
     files: [
       {
         path: 'components/editor/indent-static.tsx',
@@ -132,7 +122,6 @@ export const registryStaticFeatures: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs'],
     files: [
       {
         path: 'components/editor/link-static.tsx',
@@ -143,7 +132,6 @@ export const registryStaticFeatures: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs'],
     files: [
       {
         path: 'components/editor/lock-static.tsx',
@@ -158,7 +146,6 @@ export const registryStaticFeatures: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs'],
     files: [
       {
         path: 'components/editor/list-static.tsx',
@@ -169,7 +156,7 @@ export const registryStaticFeatures: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs', 'katex@0.16.22'],
+    dependencies: ['katex@0.16.22'],
     files: [
       {
         path: 'components/editor/math-static.tsx',
@@ -180,7 +167,6 @@ export const registryStaticFeatures: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs'],
     files: [
       {
         path: 'components/editor/media-static.tsx',
@@ -191,7 +177,6 @@ export const registryStaticFeatures: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs'],
     files: [
       {
         path: 'components/editor/mention-static.tsx',
@@ -202,7 +187,6 @@ export const registryStaticFeatures: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs'],
     files: [
       {
         path: 'components/editor/table-static.tsx',
@@ -213,7 +197,6 @@ export const registryStaticFeatures: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs'],
     files: [
       {
         path: 'components/editor/toc-static.tsx',
@@ -224,7 +207,6 @@ export const registryStaticFeatures: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs'],
     files: [
       {
         path: 'components/editor/details-static.tsx',
@@ -250,7 +232,6 @@ export const registryStaticFeatures: Registry['items'] = [
 export const registryFeatures: Registry['items'] = [
   ...registryStaticFeatures,
   {
-    dependencies: ['platejs'],
     files: [
       {
         path: 'components/editor/ai.tsx',
@@ -269,7 +250,7 @@ export const registryFeatures: Registry['items'] = [
     },
   },
   {
-    dependencies: ['@ai-sdk/react@4', 'ai@7', 'platejs'],
+    dependencies: ['@ai-sdk/react@4', 'ai@7'],
     files: [
       {
         path: 'components/editor/agent-chat.tsx',
@@ -289,7 +270,6 @@ export const registryFeatures: Registry['items'] = [
     },
   },
   {
-    dependencies: ['platejs'],
     files: [
       {
         path: 'components/editor/align.tsx',
@@ -300,7 +280,6 @@ export const registryFeatures: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs'],
     files: [
       {
         path: 'components/editor/autoformat.tsx',
@@ -311,7 +290,6 @@ export const registryFeatures: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs'],
     files: [
       {
         path: 'components/editor/basic-blocks.tsx',
@@ -322,7 +300,6 @@ export const registryFeatures: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs'],
     files: [
       {
         path: 'components/editor/basic-marks.tsx',
@@ -344,7 +321,6 @@ export const registryFeatures: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs'],
     files: [
       {
         path: 'components/editor/block-menu.tsx',
@@ -372,7 +348,7 @@ export const registryFeatures: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs', 'sonner', 'use-file-picker@2.1.2'],
+    dependencies: ['use-file-picker@2.1.2'],
     files: [
       {
         path: 'components/editor/board.tsx',
@@ -398,7 +374,6 @@ export const registryFeatures: Registry['items'] = [
     },
   },
   {
-    dependencies: ['platejs'],
     description:
       'Pen markup on document text and media, drawn over the Editable with blended highlighters, stylus eraser support, and 1-tap Send to the document agent.',
     files: [
@@ -417,7 +392,6 @@ export const registryFeatures: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs'],
     files: [
       {
         path: 'components/editor/callout.tsx',
@@ -448,7 +422,6 @@ export const registryFeatures: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs', 'lowlight'],
     files: [
       {
         path: 'components/editor/code-block.tsx',
@@ -474,14 +447,6 @@ export const registryFeatures: Registry['items'] = [
     },
   },
   {
-    dependencies: [
-      '@codemirror/autocomplete',
-      '@codemirror/language-data',
-      '@codemirror/commands',
-      '@lezer/highlight',
-      '@codemirror/search',
-      'platejs',
-    ],
     files: [
       {
         path: 'components/editor/code-block-codemirror.tsx',
@@ -584,7 +549,6 @@ export const registryFeatures: Registry['items'] = [
     },
   },
   {
-    dependencies: ['platejs'],
     files: [
       {
         path: 'components/editor/column.tsx',
@@ -601,7 +565,6 @@ export const registryFeatures: Registry['items'] = [
     },
   },
   {
-    dependencies: ['platejs', 'date-fns'],
     files: [
       {
         path: 'components/editor/comment.tsx',
@@ -624,7 +587,6 @@ export const registryFeatures: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs'],
     files: [
       {
         path: 'components/editor/comment-static.ts',
@@ -642,7 +604,6 @@ export const registryFeatures: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs'],
     files: [
       {
         path: 'components/editor/discussion.tsx',
@@ -661,7 +622,6 @@ export const registryFeatures: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs'],
     files: [
       {
         path: 'components/editor/copilot.tsx',
@@ -686,7 +646,6 @@ export const registryFeatures: Registry['items'] = [
     },
   },
   {
-    dependencies: ['platejs'],
     files: [
       {
         path: 'components/editor/find.tsx',
@@ -704,7 +663,6 @@ export const registryFeatures: Registry['items'] = [
     },
   },
   {
-    dependencies: ['platejs'],
     files: [
       {
         path: 'components/editor/lint.tsx',
@@ -722,7 +680,6 @@ export const registryFeatures: Registry['items'] = [
     },
   },
   {
-    dependencies: ['platejs'],
     files: [
       {
         path: 'components/editor/date.tsx',
@@ -739,7 +696,6 @@ export const registryFeatures: Registry['items'] = [
     },
   },
   {
-    dependencies: ['platejs'],
     files: [
       {
         path: 'components/editor/field.tsx',
@@ -764,7 +720,6 @@ export const registryFeatures: Registry['items'] = [
     },
   },
   {
-    dependencies: ['platejs'],
     files: [
       {
         path: 'components/editor/dnd.tsx',
@@ -783,7 +738,6 @@ export const registryFeatures: Registry['items'] = [
     },
   },
   {
-    dependencies: ['platejs'],
     files: [
       {
         path: 'components/editor/docx.tsx',
@@ -794,7 +748,6 @@ export const registryFeatures: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs'],
     files: [
       {
         path: 'components/editor/docx-source.tsx',
@@ -805,7 +758,6 @@ export const registryFeatures: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs'],
     files: [
       {
         path: 'components/editor/docx-export.tsx',
@@ -816,7 +768,6 @@ export const registryFeatures: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs'],
     files: [
       {
         path: 'components/editor/plugins.ts',
@@ -829,7 +780,6 @@ export const registryFeatures: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs'],
     files: [
       {
         path: 'components/editor/emoji.tsx',
@@ -890,7 +840,6 @@ export const registryFeatures: Registry['items'] = [
     description: 'Default formatting buttons and kit for the fixed toolbar.',
   },
   {
-    dependencies: ['platejs'],
     files: [
       {
         path: 'components/editor/floating-toolbar.tsx',
@@ -907,7 +856,6 @@ export const registryFeatures: Registry['items'] = [
       'A selection-anchored floating toolbar container that docks above touch keyboards.',
   },
   {
-    dependencies: ['platejs'],
     files: [
       {
         path: 'components/editor/floating-toolbar-buttons.tsx',
@@ -923,7 +871,6 @@ export const registryFeatures: Registry['items'] = [
     description: 'Default formatting buttons and kit for the floating toolbar.',
   },
   {
-    dependencies: ['platejs'],
     files: [
       {
         path: 'components/editor/footnote.tsx',
@@ -941,7 +888,6 @@ export const registryFeatures: Registry['items'] = [
     },
   },
   {
-    dependencies: ['platejs'],
     files: [
       {
         path: 'components/editor/font.tsx',
@@ -956,7 +902,6 @@ export const registryFeatures: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs'],
     files: [
       {
         path: 'components/editor/indent.tsx',
@@ -968,7 +913,6 @@ export const registryFeatures: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs'],
     files: [
       {
         path: 'components/editor/line-height.tsx',
@@ -979,7 +923,6 @@ export const registryFeatures: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs'],
     files: [
       {
         path: 'components/editor/lock.tsx',
@@ -997,7 +940,6 @@ export const registryFeatures: Registry['items'] = [
     },
   },
   {
-    dependencies: ['platejs'],
     files: [
       {
         path: 'components/editor/formatting.tsx',
@@ -1008,7 +950,6 @@ export const registryFeatures: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs'],
     files: [
       {
         path: 'components/editor/format-painter.tsx',
@@ -1019,7 +960,6 @@ export const registryFeatures: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs'],
     files: [
       {
         path: 'components/editor/link.tsx',
@@ -1037,7 +977,6 @@ export const registryFeatures: Registry['items'] = [
     description: 'A component for rendering hyperlinks with hover states.',
   },
   {
-    dependencies: ['platejs'],
     files: [
       {
         path: 'components/editor/list.tsx',
@@ -1049,14 +988,6 @@ export const registryFeatures: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: [
-      'platejs',
-      'remark-cjk-friendly',
-      'remark-cjk-friendly-gfm-strikethrough',
-      'remark-emoji',
-      'remark-gfm',
-      'remark-math',
-    ],
     files: [
       {
         path: 'components/editor/markdown.tsx',
@@ -1067,7 +998,7 @@ export const registryFeatures: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs', 'katex@0.16.22', 'react-textarea-autosize'],
+    dependencies: ['katex@0.16.22'],
     files: [
       {
         path: 'components/editor/math.tsx',
@@ -1091,7 +1022,6 @@ export const registryFeatures: Registry['items'] = [
     },
   },
   {
-    dependencies: ['platejs'],
     description: 'Completed image, video, audio, file and embed nodes.',
     files: [
       {
@@ -1109,12 +1039,7 @@ export const registryFeatures: Registry['items'] = [
     },
   },
   {
-    dependencies: [
-      'platejs',
-      'files-sdk@3.2.0',
-      'sonner',
-      'use-file-picker@2.1.2',
-    ],
+    dependencies: ['files-sdk@3.2.0', 'use-file-picker@2.1.2'],
     description:
       'Upload draft slots, progress, retry, cancellation, and copied Files SDK handler.',
     files: [
@@ -1129,7 +1054,6 @@ export const registryFeatures: Registry['items'] = [
     meta: { docs: [{ route: '/docs/upload' }], examples: ['media-demo'] },
   },
   {
-    dependencies: ['platejs'],
     description: 'Browser-local uploads for demos and disposable editors.',
     files: [
       {
@@ -1144,7 +1068,6 @@ export const registryFeatures: Registry['items'] = [
     meta: { docs: [{ route: '/docs/upload' }], examples: ['playground-demo'] },
   },
   {
-    dependencies: ['platejs'],
     files: [
       {
         path: 'components/editor/mention.tsx',
@@ -1162,7 +1085,6 @@ export const registryFeatures: Registry['items'] = [
     },
   },
   {
-    dependencies: ['platejs'],
     files: [
       {
         path: 'components/editor/slash.tsx',
@@ -1179,7 +1101,6 @@ export const registryFeatures: Registry['items'] = [
     },
   },
   {
-    dependencies: ['platejs'],
     files: [
       {
         path: 'components/editor/suggestion.tsx',
@@ -1197,7 +1118,6 @@ export const registryFeatures: Registry['items'] = [
     },
   },
   {
-    dependencies: ['lucide-react', 'platejs'],
     files: [
       {
         path: 'components/editor/suggestion-review-bar.tsx',
@@ -1215,7 +1135,6 @@ export const registryFeatures: Registry['items'] = [
     },
   },
   {
-    dependencies: ['platejs'],
     files: [
       {
         path: 'components/editor/tabbable.tsx',
@@ -1239,7 +1158,6 @@ export const registryFeatures: Registry['items'] = [
     title: 'User Directory',
   },
   {
-    dependencies: ['platejs'],
     files: [
       {
         path: 'components/editor/table.tsx',
@@ -1257,7 +1175,6 @@ export const registryFeatures: Registry['items'] = [
     },
   },
   {
-    dependencies: ['platejs'],
     files: [
       {
         path: 'components/editor/toc.tsx',
@@ -1280,7 +1197,6 @@ export const registryFeatures: Registry['items'] = [
     },
   },
   {
-    dependencies: ['platejs'],
     files: [
       {
         path: 'components/editor/details.tsx',

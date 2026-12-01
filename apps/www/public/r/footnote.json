@@ -4,9 +4,9 @@
   "title": "Footnote",
   "description": "Inline footnote references, definitions, and a reference picker.",
   "dependencies": [
-    "platejs",
     "cn",
-    "diff-match-patch-ts@^0.6.0"
+    "diff-match-patch-ts@^0.6.0",
+    "platejs"
   ],
   "registryDependencies": [
     "https://platejs.org/r/floating-popover.json",

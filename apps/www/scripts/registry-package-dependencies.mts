@@ -234,13 +234,18 @@ function reconcileDependencies(
   for (const [name, requirement] of derivedRequirements) {
     const authored = authoredByName.get(name);
 
-    if (!authored || !requirement.range) continue;
+    if (!authored) continue;
     if (!authored.range) {
       throw new Error(
-        `${requirement.context}: authored ${authored.dependency} hides derived ${name}@${requirement.range}; delete it.`
+        requirement.range
+          ? `${requirement.context}: authored ${authored.dependency} hides derived ${name}@${requirement.range}; delete it.`
+          : `${requirement.context}: authored ${authored.dependency} duplicates derived ${name}; delete it.`
       );
     }
-    if (!packageVersionRangesIntersect(authored.range, requirement.range)) {
+    if (
+      requirement.range &&
+      !packageVersionRangesIntersect(authored.range, requirement.range)
+    ) {
       throw new Error(
         `${requirement.context}: authored ${authored.dependency} is incompatible with derived ${name}@${requirement.range}.`
       );

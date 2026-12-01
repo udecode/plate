@@ -3,12 +3,12 @@
   "name": "huge-document-demo",
   "dependencies": [
     "@faker-js/faker",
-    "platejs",
-    "slate",
-    "slate-react",
     "@tanstack/react-virtual@^3.13.25",
     "diff-match-patch-ts@^0.6.0",
-    "next"
+    "next",
+    "platejs",
+    "slate",
+    "slate-react"
   ],
   "registryDependencies": [
     "https://platejs.org/r/use-mounted.json",

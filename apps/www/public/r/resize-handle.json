@@ -4,10 +4,10 @@
   "title": "Resize Handle",
   "description": "A resizable wrapper with resize handles.",
   "dependencies": [
-    "platejs",
     "class-variance-authority",
     "cn",
-    "diff-match-patch-ts@^0.6.0"
+    "diff-match-patch-ts@^0.6.0",
+    "platejs"
   ],
   "files": [
     {

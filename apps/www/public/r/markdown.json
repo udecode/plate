@@ -2,13 +2,13 @@
   "$schema": "https://ui.shadcn.com/schema/registry-item.json",
   "name": "markdown",
   "dependencies": [
+    "diff-match-patch-ts@^0.6.0",
     "platejs",
     "remark-cjk-friendly",
     "remark-cjk-friendly-gfm-strikethrough",
     "remark-emoji",
     "remark-gfm",
     "remark-math",
-    "diff-match-patch-ts@^0.6.0",
     "remark-parse@^11.0.0",
     "remark-stringify@^11.0.0",
     "unified@^11.0.5"

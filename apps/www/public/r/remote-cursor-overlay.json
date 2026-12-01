@@ -4,9 +4,9 @@
   "title": "Remote Cursor Overlay",
   "description": "Copied sync selection highlights, carets, and AI status pills.",
   "dependencies": [
-    "platejs",
     "cn",
-    "diff-match-patch-ts@^0.6.0"
+    "diff-match-patch-ts@^0.6.0",
+    "platejs"
   ],
   "registryDependencies": [
     "https://platejs.org/r/user-directory.json",

@@ -4,9 +4,9 @@
   "title": "Drag and Drop",
   "description": "Block drag handles and drop indicators.",
   "dependencies": [
-    "platejs",
     "cn",
-    "diff-match-patch-ts@^0.6.0"
+    "diff-match-patch-ts@^0.6.0",
+    "platejs"
   ],
   "registryDependencies": [
     "https://platejs.org/r/editor-dropdown-menu.json",

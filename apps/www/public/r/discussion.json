@@ -4,8 +4,8 @@
   "title": "Discussion",
   "description": "A Floating Discussion surface that combines each block's comment threads and authored-change reviews.",
   "dependencies": [
-    "platejs",
-    "diff-match-patch-ts@^0.6.0"
+    "diff-match-patch-ts@^0.6.0",
+    "platejs"
   ],
   "registryDependencies": [
     "https://platejs.org/r/suggestion.json",

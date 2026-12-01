@@ -4,10 +4,9 @@
   "title": "Media Toolbar Button",
   "description": "Toolbar button for inserting and managing media.",
   "dependencies": [
-    "platejs",
     "use-file-picker@2.1.2",
-    "sonner",
-    "diff-match-patch-ts@^0.6.0"
+    "diff-match-patch-ts@^0.6.0",
+    "platejs"
   ],
   "registryDependencies": [
     "https://platejs.org/r/upload.json",

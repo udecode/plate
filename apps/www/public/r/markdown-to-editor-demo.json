@@ -3,12 +3,12 @@
   "name": "markdown-to-editor-demo",
   "dependencies": [
     "remark-emoji",
-    "platejs",
     "remark-cjk-friendly",
     "remark-cjk-friendly-gfm-strikethrough",
     "remark-gfm",
     "remark-math",
-    "diff-match-patch-ts@^0.6.0"
+    "diff-match-patch-ts@^0.6.0",
+    "platejs"
   ],
   "registryDependencies": [
     "https://platejs.org/r/ai.json",

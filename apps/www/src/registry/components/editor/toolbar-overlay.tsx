@@ -755,3 +755,124 @@ export function ToolbarOverlayProvider({
     </ToolbarOverlayContext.Provider>
   );
 }
+
+type RegisteredToolbars = {
+  fixed: Set<HTMLElement>;
+  floating: Set<HTMLElement>;
+};
+
+const editorToolbars = new WeakMap<object, RegisteredToolbars>();
+
+function getRegisteredToolbars(editor: object): RegisteredToolbars {
+  let entry = editorToolbars.get(editor);
+
+  if (!entry) {
+    entry = { fixed: new Set(), floating: new Set() };
+    editorToolbars.set(editor, entry);
+  }
+
+  return entry;
+}
+
+function getPreferredToolbar(editor: object): HTMLElement | null {
+  const entry = editorToolbars.get(editor);
+
+  if (!entry) return null;
+
+  for (const el of entry.floating) {
+    if (el.isConnected) return el;
+  }
+  for (const el of entry.fixed) {
+    if (el.isConnected) return el;
+  }
+
+  return null;
+}
+
+function findFirstFocusableToolbarControl(
+  toolbar: HTMLElement
+): HTMLElement | null {
+  const buttons = toolbar.querySelectorAll<HTMLElement>(
+    'button:not([disabled]):not([data-toolbar-scroll-control]), [role="button"]:not([aria-disabled="true"])'
+  );
+  let fallbackButton: HTMLElement | null = null;
+
+  for (const button of buttons) {
+    if (button.hidden) continue;
+    if (button.tabIndex === 0) return button;
+    if (!fallbackButton) fallbackButton = button;
+  }
+
+  if (fallbackButton) return fallbackButton;
+
+  return toolbar.querySelector<HTMLElement>('input:not([disabled])');
+}
+
+export function useToolbarKeyboardShortcut(
+  element: HTMLElement | null,
+  kind: 'fixed' | 'floating',
+  options?: { overlayOpen?: boolean }
+) {
+  const editor = useOptionalEditor();
+  const overlayOpenRef = React.useRef(options?.overlayOpen ?? false);
+
+  React.useInsertionEffect(() => {
+    overlayOpenRef.current = options?.overlayOpen ?? false;
+  }, [options?.overlayOpen]);
+
+  React.useEffect(() => {
+    if (!editor || !element) return undefined;
+
+    const entry = getRegisteredToolbars(editor);
+
+    entry[kind].add(element);
+
+    const doc = element.ownerDocument;
+    const NodeCtor = doc.defaultView?.Node ?? Node;
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented) return;
+
+      if (
+        event.key === 'F10' &&
+        event.altKey &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        !event.shiftKey
+      ) {
+        if (getPreferredToolbar(editor) !== element) return;
+        if (!editor.api.dom.isFocused()) return;
+
+        const target = findFirstFocusableToolbarControl(element);
+
+        if (!target) return;
+
+        event.preventDefault();
+        target.focus();
+
+        return;
+      }
+
+      if (
+        event.key === 'Escape' &&
+        !overlayOpenRef.current &&
+        doc.activeElement instanceof NodeCtor &&
+        element.contains(doc.activeElement)
+      ) {
+        const tag = doc.activeElement.tagName;
+
+        if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+
+        event.preventDefault();
+        editor.api.dom.focus();
+      }
+    };
+
+    doc.addEventListener('keydown', onKeyDown);
+
+    return () => {
+      doc.removeEventListener('keydown', onKeyDown);
+      entry[kind].delete(element);
+    };
+  }, [editor, element, kind]);
+}

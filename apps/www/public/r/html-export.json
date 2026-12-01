@@ -2,12 +2,12 @@
   "$schema": "https://ui.shadcn.com/schema/registry-item.json",
   "name": "html-export",
   "dependencies": [
-    "platejs",
     "@platejs/test",
-    "next-themes",
     "class-variance-authority",
     "diff-match-patch-ts@^0.6.0",
-    "next"
+    "next",
+    "next-themes",
+    "platejs"
   ],
   "registryDependencies": [
     "https://platejs.org/r/plate-ui.json",

@@ -25,6 +25,14 @@ const KINDS = [
 
 export function FieldToolbarButton() {
   const editor = useEditor();
+
+  if (!editor.plugin(BaseFieldPlugin).installed) return null;
+
+  return <FieldToolbarButtonInner />;
+}
+
+function FieldToolbarButtonInner() {
+  const editor = useEditor();
   const readOnly = useEditorReadOnly();
   const filling = usePluginStore(
     BaseFieldPlugin,

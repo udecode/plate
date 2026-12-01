@@ -4,8 +4,8 @@
   "title": "Align Toolbar Button",
   "description": "A dropdown menu for text alignment controls.",
   "dependencies": [
-    "platejs",
-    "diff-match-patch-ts@^0.6.0"
+    "diff-match-patch-ts@^0.6.0",
+    "platejs"
   ],
   "registryDependencies": [
     "https://platejs.org/r/editor-dropdown-menu.json",

@@ -4,10 +4,10 @@
   "title": "Caption",
   "description": "Inline caption UI for media elements.",
   "dependencies": [
-    "platejs",
     "class-variance-authority",
     "cn",
-    "diff-match-patch-ts@^0.6.0"
+    "diff-match-patch-ts@^0.6.0",
+    "platejs"
   ],
   "registryDependencies": [
     "https://platejs.org/r/caption-static.json",

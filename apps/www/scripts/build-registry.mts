@@ -368,13 +368,15 @@ const sourceIdentity = sha256(
 const build = await acquireRegistryBuildLock({ buildRoot, sourceIdentity });
 
 try {
-  console.info('Writing the /create preview trees...');
-  await writeCreatePreviewTrees({
-    editors: PLATE_CREATE_EDITORS.map(({ name }) => name),
-    outDir: path.join(root, CREATE_PREVIEW_DIR),
-    registries: sourceRegistries,
-    sourceRoot,
-  });
+  if (!checkOnly) {
+    console.info('Writing the /create preview trees...');
+    await writeCreatePreviewTrees({
+      editors: PLATE_CREATE_EDITORS.map(({ name }) => name),
+      outDir: path.join(root, CREATE_PREVIEW_DIR),
+      registries: sourceRegistries,
+      sourceRoot,
+    });
+  }
 
   const buildTargets = getRegistryBuildTargets(build.stageDir);
   const stage = getRegistryStageTargets(build.stageDir);

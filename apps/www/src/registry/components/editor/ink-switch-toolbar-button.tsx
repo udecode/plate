@@ -39,6 +39,19 @@ const DIGITIZED_MODES = [
 
 export function InkSwitchToolbarButton() {
   const editor = useEditor();
+
+  if (
+    !editor.plugin(InkPlugin).installed ||
+    !editor.plugin(BaseInkPlugin).installed
+  ) {
+    return null;
+  }
+
+  return <InkSwitchToolbarButtonInner />;
+}
+
+function InkSwitchToolbarButtonInner() {
+  const editor = useEditor();
   const hidden = useViewStore(InkPlugin, (state) => state.hidden);
   const digitizedMode = useViewStore(InkPlugin, (state) => state.digitizedMode);
   const readOnly = useEditorSelector(

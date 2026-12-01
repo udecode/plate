@@ -4,12 +4,12 @@
   "title": "Upload",
   "description": "Upload draft slots, progress, retry, cancellation, and copied Files SDK handler.",
   "dependencies": [
-    "platejs",
     "files-sdk@3.2.0",
-    "sonner",
     "use-file-picker@2.1.2",
     "cn",
-    "diff-match-patch-ts@^0.6.0"
+    "diff-match-patch-ts@^0.6.0",
+    "platejs",
+    "sonner"
   ],
   "registryDependencies": [
     "https://platejs.org/r/use-object-url.json"

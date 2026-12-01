@@ -25,6 +25,7 @@ import { Toolbar } from '@/registry/components/editor/toolbar';
 import {
   useCoarsePointer,
   useFloatingToolbarYielded,
+  useToolbarKeyboardShortcut,
 } from '@/registry/components/editor/toolbar-overlay';
 import { useFloatingRect } from '@/registry/hooks/use-floating-rect';
 
@@ -261,7 +262,7 @@ function KeyboardToolbar({ children }: { children: React.ReactNode }) {
       data-slot="keyboard-toolbar"
       onOverlayOpenChange={setOwnedOverlayOpen}
       style={{ top: viewportBottom }}
-      className="fixed inset-x-0 z-50 no-scrollbar -translate-y-full overflow-x-auto border-t bg-popover p-1 whitespace-nowrap print:hidden"
+      className="fixed inset-x-0 z-50 no-scrollbar -translate-y-full overflow-x-auto border-t bg-popover p-1 pb-[calc(0.25rem+env(safe-area-inset-bottom))] whitespace-nowrap print:hidden"
     >
       {children}
     </Toolbar>,
@@ -398,7 +399,11 @@ function PositionedFloatingToolbar({
   onOverlayOpenChange: (open: boolean) => void;
   ownedOverlayOpen: boolean;
 }) {
+  const editor = useEditor();
   const editableRef = useEditableRef();
+  const [floatingEl, setFloatingEl] = React.useState<HTMLDivElement | null>(
+    null
+  );
   const geometry = useSelectionGeometry({ editableRef });
   const lastGeometryRef = React.useRef<RangeGeometry | null>(null);
   const [heldGeometry, setHeldGeometry] = React.useState<RangeGeometry | null>(
@@ -439,7 +444,7 @@ function PositionedFloatingToolbar({
     onOpenChange,
   });
   const dismiss = useDismiss(floating.context, {
-    escapeKey: false,
+    escapeKey: !ownedOverlayOpen,
     outsidePress: (event) => {
       const ElementCtor =
         floating.elements.floating?.ownerDocument.defaultView?.Element;
@@ -451,7 +456,29 @@ function PositionedFloatingToolbar({
     },
   });
   const { getFloatingProps } = useInteractions([dismiss]);
-  const ref = useComposedRef(floating.refs.setFloating);
+  const ref = useComposedRef(floating.refs.setFloating, setFloatingEl);
+
+  useToolbarKeyboardShortcut(floatingEl, 'floating', {
+    overlayOpen: ownedOverlayOpen,
+  });
+
+  React.useEffect(() => {
+    const el = floatingEl;
+
+    if (!el) return undefined;
+
+    return () => {
+      const doc = el.ownerDocument;
+      const NodeCtor = doc.defaultView?.Node ?? Node;
+
+      if (
+        doc.activeElement instanceof NodeCtor &&
+        el.contains(doc.activeElement)
+      ) {
+        editor.api.dom.focus();
+      }
+    };
+  }, [editor, floatingEl]);
 
   return (
     <Toolbar
@@ -460,7 +487,7 @@ function PositionedFloatingToolbar({
       aria-label="Formatting toolbar"
       onOverlayOpenChange={onOverlayOpenChange}
       style={floating.style}
-      className="absolute z-50 no-scrollbar max-w-[80vw] overflow-x-auto rounded-md border bg-popover p-1 whitespace-nowrap opacity-100 shadow-md print:hidden"
+      className="absolute z-50 no-scrollbar max-w-[min(80vw,calc(100%-1rem))] overflow-x-auto rounded-md border bg-popover p-1 whitespace-nowrap opacity-100 shadow-md print:hidden"
     >
       {children}
     </Toolbar>

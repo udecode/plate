@@ -59,7 +59,9 @@ import {
   getLeafFormat,
   getLeafFormatShortcutKeys,
   getRefusedLeafFormats,
+  HEADING_LEAF_FORMATS,
   type LeafFormat,
+  LIST_LEAF_FORMATS,
   readBlocks,
   setLeafFormat,
   toggleBlockquote,
@@ -72,6 +74,21 @@ type LeafItem = {
   value: LeafFormat;
   shortcut?: Shortcut;
 };
+
+const HEADING_ICONS = {
+  'heading-1': <Heading1Icon key="heading-1" />,
+  'heading-2': <Heading2Icon key="heading-2" />,
+  'heading-3': <Heading3Icon key="heading-3" />,
+  'heading-4': <Heading4Icon key="heading-4" />,
+  'heading-5': <Heading5Icon key="heading-5" />,
+  'heading-6': <Heading6Icon key="heading-6" />,
+} as const;
+
+const LIST_ICONS = {
+  bulleted: <ListIcon key="bulleted" className="[&:dir(rtl)]:-scale-x-100" />,
+  numbered: <ListOrderedIcon key="numbered" />,
+  task: <SquareIcon key="task" />,
+} as const;
 
 type StructuralActionState = {
   active: boolean;
@@ -396,18 +413,9 @@ export function TurnIntoToolbarButton() {
   ];
 
   if (heading.installed) {
-    (
-      [
-        ['heading-1', 'Heading 1', <Heading1Icon key="heading-1" />],
-        ['heading-2', 'Heading 2', <Heading2Icon key="heading-2" />],
-        ['heading-3', 'Heading 3', <Heading3Icon key="heading-3" />],
-        ['heading-4', 'Heading 4', <Heading4Icon key="heading-4" />],
-        ['heading-5', 'Heading 5', <Heading5Icon key="heading-5" />],
-        ['heading-6', 'Heading 6', <Heading6Icon key="heading-6" />],
-      ] as const
-    ).forEach(([value, label, icon]) => {
+    HEADING_LEAF_FORMATS.forEach(([value, label]) => {
       leafItems.push({
-        icon,
+        icon: HEADING_ICONS[value],
         label,
         shortcut: formatShortcut(getLeafFormatShortcutKeys(editor, value)),
         value,
@@ -417,19 +425,9 @@ export function TurnIntoToolbarButton() {
   }
 
   if (list.installed) {
-    (
-      [
-        [
-          'bulleted',
-          'Bulleted list',
-          <ListIcon key="bulleted" className="[&:dir(rtl)]:-scale-x-100" />,
-        ],
-        ['numbered', 'Numbered list', <ListOrderedIcon key="numbered" />],
-        ['task', 'To-do list', <SquareIcon key="task" />],
-      ] as const
-    ).forEach(([type, label, icon]) => {
+    LIST_LEAF_FORMATS.forEach(([type, label]) => {
       leafItems.push({
-        icon,
+        icon: LIST_ICONS[type],
         label,
         value: type,
         onSelect: () => setLeafFormat(editor, type),

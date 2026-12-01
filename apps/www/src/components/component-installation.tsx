@@ -31,8 +31,6 @@ export function ComponentInstallation({
   __dependencies__: __registryDependencies__ = '[]',
   __highlightedFiles__: __highlightedFilesProp__ = '[]',
   __item__: __itemProp__ = '[]',
-  __previewDependencies__ = '[]',
-  __previewFiles__ = '[]',
   __tree__: __treeProp__ = '[]',
   examples,
   inline,
@@ -43,8 +41,6 @@ export function ComponentInstallation({
   __dependencies__?: string;
   __highlightedFiles__?: string;
   __item__?: string;
-  __previewDependencies__?: string;
-  __previewFiles__?: string;
   __tree__?: string;
   dependencies?: string[];
   examples?: RegistryExample[];

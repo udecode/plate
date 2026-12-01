@@ -3,8 +3,8 @@
   "name": "editor-plugins",
   "title": "Editor Plugins",
   "dependencies": [
-    "platejs",
-    "diff-match-patch-ts@^0.6.0"
+    "diff-match-patch-ts@^0.6.0",
+    "platejs"
   ],
   "registryDependencies": [
     "https://platejs.org/r/editor.json",

@@ -3,8 +3,8 @@
   "name": "use-floating-rect",
   "dependencies": [
     "@floating-ui/react",
-    "platejs",
-    "diff-match-patch-ts@^0.6.0"
+    "diff-match-patch-ts@^0.6.0",
+    "platejs"
   ],
   "files": [
     {

@@ -9,7 +9,7 @@ import {
 } from '@/registry/components/editor/editor';
 import { EditorKit } from '@/registry/components/editor/plugins';
 
-export default function EditorDefault() {
+export default function EditorFullWidth() {
   const editor = useCreateEditor({
     plugins: EditorKit,
   });

@@ -4,13 +4,13 @@
   "dependencies": [
     "@ai-sdk/gateway@4",
     "ai@7",
-    "platejs",
-    "zod",
     "diff-match-patch-ts@^0.6.0",
     "next",
+    "platejs",
     "remark-parse@^11.0.0",
     "remark-stringify@^11.0.0",
-    "unified@^11.0.5"
+    "unified@^11.0.5",
+    "zod"
   ],
   "registryDependencies": [
     "https://platejs.org/r/copilot-api.json"

@@ -370,14 +370,45 @@ export function DropdownMenuContent({
 }
 
 export function DropdownMenuSubContent({
+  children,
   className,
+  onFocusCapture,
+  onMouseDown,
   ...props
 }: React.ComponentProps<typeof ShadcnDropdownMenuSubContent>) {
+  const root = React.useContext(MenuRootContext);
+
   return (
     <ShadcnDropdownMenuSubContent
       {...props}
       className={cn('data-closed:animate-none!', className)}
-    />
+      onFocusCapture={(event) => {
+        if (
+          root?.keepEditorFocus &&
+          !isInteractiveMenuTarget(event.currentTarget, event.target) &&
+          handBackFocus(event)
+        ) {
+          return;
+        }
+
+        onFocusCapture?.(event);
+      }}
+      onMouseDown={(event) => {
+        if (
+          root?.keepEditorFocus &&
+          !isInteractiveMenuTarget(event.currentTarget, event.target, {
+            includeLabel: true,
+          })
+        ) {
+          event.preventDefault();
+        }
+
+        onMouseDown?.(event);
+      }}
+    >
+      {root && <MenuPopupHold root={root} />}
+      {children}
+    </ShadcnDropdownMenuSubContent>
   );
 }
 

@@ -1201,8 +1201,8 @@ details > summary {
   left: -9999px;
   z-index: 20;
   border-radius: 4px;
-  background: white;
-  color: black;
+  background: var(--popover);
+  color: var(--popover-foreground);
   box-shadow: 0 1px 5px rgba(0, 0, 0, 0.2);
   padding: 3px;
 }

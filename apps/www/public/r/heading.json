@@ -4,9 +4,9 @@
   "title": "Heading",
   "description": "A heading with multiple level support.",
   "dependencies": [
-    "platejs",
     "class-variance-authority",
-    "diff-match-patch-ts@^0.6.0"
+    "diff-match-patch-ts@^0.6.0",
+    "platejs"
   ],
   "files": [
     {

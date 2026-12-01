@@ -4,11 +4,11 @@
   "title": "Media Embed",
   "description": "A component for embedded media content with resizing and caption support.",
   "dependencies": [
-    "platejs",
-    "react-tweet",
-    "react-lite-youtube-embed",
     "cn",
-    "diff-match-patch-ts@^0.6.0"
+    "diff-match-patch-ts@^0.6.0",
+    "platejs",
+    "react-lite-youtube-embed",
+    "react-tweet"
   ],
   "registryDependencies": [
     "https://platejs.org/r/caption.json",

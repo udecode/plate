@@ -3,7 +3,6 @@ import type { Registry } from 'shadcn/schema';
 export const registryBlocks: Registry['items'] = [
   {
     categories: ['Editors'],
-    dependencies: ['sonner'],
     description: 'An AI editor',
     files: [
       {
@@ -66,7 +65,6 @@ export const registryBlocks: Registry['items'] = [
   },
   {
     categories: ['Serializers'],
-    dependencies: ['platejs', '@platejs/test', 'next-themes'],
     files: [
       {
         path: 'blocks/html-export/page.tsx',

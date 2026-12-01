@@ -6,9 +6,9 @@
   "dependencies": [
     "@ai-sdk/react@4",
     "ai@7",
-    "platejs",
     "cn",
     "diff-match-patch-ts@^0.6.0",
+    "platejs",
     "remark-parse@^11.0.0",
     "remark-stringify@^11.0.0",
     "unified@^11.0.5"

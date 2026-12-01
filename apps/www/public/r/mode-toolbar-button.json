@@ -4,9 +4,9 @@
   "title": "Mode Toolbar Button",
   "description": "A menu for switching between editor modes and deciding suggestions in the selection, by author, or all at once.",
   "dependencies": [
+    "diff-match-patch-ts@^0.6.0",
     "platejs",
-    "sonner",
-    "diff-match-patch-ts@^0.6.0"
+    "sonner"
   ],
   "registryDependencies": [
     "https://platejs.org/r/suggestion.json",

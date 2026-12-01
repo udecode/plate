@@ -2,9 +2,9 @@
   "$schema": "https://ui.shadcn.com/schema/registry-item.json",
   "name": "docx-source",
   "dependencies": [
-    "platejs",
     "diff-match-patch-ts@^0.6.0",
-    "katex@0.16.22"
+    "katex@0.16.22",
+    "platejs"
   ],
   "files": [
     {

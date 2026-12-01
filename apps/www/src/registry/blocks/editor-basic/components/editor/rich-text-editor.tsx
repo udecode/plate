@@ -3,7 +3,11 @@
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 
 import { BasicNodesKit } from '@/registry/components/editor/basic-nodes';
-import { Editor, EditorContainer } from '@/registry/components/editor/editor';
+import {
+  Editor,
+  EditorContainer,
+  EditorFrame,
+} from '@/registry/components/editor/editor';
 
 export function RichTextEditor() {
   const editor = useCreateEditor({
@@ -13,9 +17,11 @@ export function RichTextEditor() {
 
   return (
     <EditorRoot editor={editor}>
-      <EditorContainer>
-        <Editor variant="demo" placeholder="Type..." />
-      </EditorContainer>
+      <EditorFrame>
+        <EditorContainer>
+          <Editor variant="demo" placeholder="Type..." />
+        </EditorContainer>
+      </EditorFrame>
     </EditorRoot>
   );
 }

@@ -17,7 +17,7 @@ export function EmojiToolbarButton(
   return (
     <EmojiPicker
       onEmojiSelect={(emoji) => {
-        if (!editor.read.selection()) return;
+        if (editor.read.view.isReadOnly() || !editor.read.selection()) return;
 
         editor.update({ history: 'new-batch' }, (tx) => {
           tx.text.insert(emoji);

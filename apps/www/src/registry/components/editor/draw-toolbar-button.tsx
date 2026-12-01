@@ -198,6 +198,14 @@ const KIND_ICONS = {
 
 export function DrawToolbarButton() {
   const editor = useEditor();
+
+  if (!editor.plugin(InkPlugin).installed) return null;
+
+  return <DrawToolbarButtonInner />;
+}
+
+function DrawToolbarButtonInner() {
+  const editor = useEditor();
   const prefs = useInkBrushPrefs();
   const tool = useViewStore(InkPlugin, (state) => state.tool);
   const hidden = useViewStore(InkPlugin, (state) => state.hidden);

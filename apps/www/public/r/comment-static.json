@@ -4,8 +4,8 @@
   "title": "Static Comment Styling",
   "description": "Decoration attributes for static comment ranges and overlaps.",
   "dependencies": [
-    "platejs",
-    "diff-match-patch-ts@^0.6.0"
+    "diff-match-patch-ts@^0.6.0",
+    "platejs"
   ],
   "registryDependencies": [
     "https://platejs.org/r/highlight-style.json"

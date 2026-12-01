@@ -39,7 +39,6 @@ export const editorComponents: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs'],
     description:
       'Document comparison: DocumentDiff renders inline suggestion marks with change navigation, Diff lists filterable change groups, and inlineDiffClassName styles the marks.',
     files: [{ path: 'components/editor/diff.tsx', type: 'registry:component' }],
@@ -51,7 +50,6 @@ export const editorComponents: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs'],
     description:
       'Three-way merge workspace: MergeView previews merged output, lists conflicts with keep-current, take-incoming, keep-both, and custom controls, and commits directly without suggestions.',
     files: [
@@ -65,7 +63,6 @@ export const editorComponents: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs', 'cmdk'],
     description: 'A menu for AI-powered content generation and insertion.',
     files: [
       { path: 'components/editor/ai-menu.tsx', type: 'registry:component' },
@@ -81,7 +78,6 @@ export const editorComponents: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs'],
     description: 'A toolbar button for accessing AI features.',
     files: [
       {
@@ -99,7 +95,6 @@ export const editorComponents: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs'],
     description: 'A dropdown menu for text alignment controls.',
     files: [
       {
@@ -116,7 +111,6 @@ export const editorComponents: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs'],
     description: 'A toolbar button that clears text and block formatting.',
     files: [
       {
@@ -133,7 +127,6 @@ export const editorComponents: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs'],
     description:
       'A toolbar button that copies the look of the selection onto the next text you select.',
     files: [
@@ -151,7 +144,7 @@ export const editorComponents: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs', 'use-file-picker@2.1.2', 'sonner'],
+    dependencies: ['use-file-picker@2.1.2'],
     description: 'A toolbar button to import editor content from a file.',
     files: [
       {
@@ -169,7 +162,6 @@ export const editorComponents: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs', 'sonner'],
     description:
       'A toolbar button that exports HTML, Markdown, or Word named after the document heading, copies Markdown, and prints or saves a PDF.',
     files: [
@@ -190,7 +182,6 @@ export const editorComponents: Registry['items'] = [
   },
 
   {
-    dependencies: ['platejs'],
     description: 'Inline caption UI for media elements.',
     files: [
       { path: 'components/editor/caption.tsx', type: 'registry:component' },
@@ -218,7 +209,6 @@ export const editorComponents: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs'],
     description:
       'A color picker toolbar button with text and background color controls.',
     files: [
@@ -236,7 +226,6 @@ export const editorComponents: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs'],
     description:
       'Toolbar controls for creating comments and discovering every published conversation.',
     files: [
@@ -254,7 +243,7 @@ export const editorComponents: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs', 'fzf@0.5.2'],
+    dependencies: ['fzf@0.5.2'],
     description: 'An editor to select tags.',
     files: [
       {
@@ -272,7 +261,7 @@ export const editorComponents: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs', 'frimousse@0.4.0'],
+    dependencies: ['frimousse@0.4.0'],
     description: 'A searchable emoji picker with frequent emoji storage.',
     files: [
       {
@@ -328,7 +317,6 @@ export const editorComponents: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs'],
     description: 'Toolbar controls for bulleted, numbered, and todo lists.',
     files: [
       {
@@ -345,7 +333,6 @@ export const editorComponents: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs'],
     description: 'Toolbar controls for block indentation.',
     files: [
       {
@@ -362,7 +349,6 @@ export const editorComponents: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['@floating-ui/react', 'platejs'],
     description: 'A combobox for inline suggestions.',
     files: [
       {
@@ -379,7 +365,6 @@ export const editorComponents: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs'],
     description:
       'A message field for a chat form: a text area that holds mention chips, sends on Enter through the Send button of its form and gives the message as text with each chip as a tag.',
     files: [
@@ -417,7 +402,6 @@ export const editorComponents: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs'],
     description: 'A menu for controlling text line spacing.',
     files: [
       {
@@ -434,7 +418,6 @@ export const editorComponents: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs'],
     description: 'A toolbar control for link management.',
     files: [
       {
@@ -451,7 +434,6 @@ export const editorComponents: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs'],
     description: 'A toolbar control for basic text formatting.',
     files: [
       {
@@ -468,7 +450,6 @@ export const editorComponents: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs', 'sonner'],
     description: 'A toolbar interface for media settings.',
     files: [
       {
@@ -486,7 +467,7 @@ export const editorComponents: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs', 'use-file-picker@2.1.2', 'sonner'],
+    dependencies: ['use-file-picker@2.1.2'],
     description: 'Toolbar button for inserting and managing media.',
     files: [
       {
@@ -504,7 +485,6 @@ export const editorComponents: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs', 'sonner'],
     description:
       'A menu for switching between editor modes and deciding suggestions in the selection, by author, or all at once.',
     files: [
@@ -522,7 +502,6 @@ export const editorComponents: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs'],
     description:
       'A toolbar button that turns the ink Draw tool on or off with the last tool used, and the brush preferences each tool remembers per editor.',
     files: [
@@ -537,7 +516,6 @@ export const editorComponents: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs'],
     description:
       'Ink visibility dropdown menu to hide ink, preview digitized ink faded, and permanently drop saved digitized ink after confirmation.',
     files: [
@@ -552,7 +530,6 @@ export const editorComponents: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs'],
     description:
       'Floating ink dock with Pen, Highlighter, Eraser and Lasso, color swatches, width flyout, dimmed ink toggle, lasso actions, and 1-tap Send to the document agent.',
     files: [
@@ -567,7 +544,6 @@ export const editorComponents: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs'],
     description: 'A menu for additional text formatting options.',
     files: [
       {
@@ -583,7 +559,6 @@ export const editorComponents: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs'],
     description: 'A resizable wrapper with resize handles.',
     files: [
       {
@@ -600,7 +575,6 @@ export const editorComponents: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs'],
     description: 'A menu for table manipulation and formatting.',
     files: [
       {
@@ -617,7 +591,6 @@ export const editorComponents: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs'],
     description: 'A toolbar button for wrapping or unwrapping Details blocks.',
     files: [
       {
@@ -650,7 +623,6 @@ export const editorComponents: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs'],
     description: 'A menu for converting between different block types.',
     files: [
       {
@@ -666,7 +638,6 @@ export const editorComponents: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs'],
     description:
       'Copied sync selection highlights, carets, and AI status pills.',
     files: [
@@ -684,7 +655,6 @@ export const editorComponents: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs'],
     description:
       'Solo AI caret and activity status pill for editors without SyncPlugin.',
     files: [
@@ -702,7 +672,6 @@ export const editorComponents: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs'],
     description:
       'Review panel for kept sync edits and stopped sessions with Apply, Suggest, Diff preview, Copy, Export JSON, Discard, and Recover actions.',
     files: [
@@ -720,7 +689,6 @@ export const editorComponents: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs'],
     description:
       'Compact sync status badge showing connection state, queue depth, active grant restrictions, and inline recovery when stopped.',
     files: [
@@ -777,7 +745,6 @@ export const editorComponents: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['@floating-ui/react', 'platejs'],
     description: 'Provider-neutral anchored floating content for Plate UI.',
     files: [
       {
@@ -820,7 +787,6 @@ export const editorComponents: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs'],
     description: 'A toolbar button for toggling suggestion mode in the editor.',
     files: [
       {
@@ -840,7 +806,6 @@ export const editorComponents: Registry['items'] = [
 
 export const editorNodes: Registry['items'] = [
   {
-    dependencies: ['platejs'],
     description: 'List components.',
     files: [
       { path: 'components/editor/block-list.tsx', type: 'registry:component' },
@@ -854,7 +819,6 @@ export const editorNodes: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs'],
     files: [
       {
         path: 'components/editor/block-list-static.tsx',
@@ -865,7 +829,6 @@ export const editorNodes: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs'],
     description: 'A quote component for block quotes.',
     files: [
       {
@@ -882,7 +845,6 @@ export const editorNodes: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs'],
     files: [
       {
         path: 'components/editor/blockquote-static.tsx',
@@ -893,7 +855,6 @@ export const editorNodes: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs'],
     description: 'An inline component for code snippets.',
     files: [{ path: 'components/editor/code.tsx', type: 'registry:component' }],
     meta: {
@@ -905,7 +866,6 @@ export const editorNodes: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs'],
     files: [
       { path: 'components/editor/code-static.tsx', type: 'registry:component' },
     ],
@@ -913,7 +873,6 @@ export const editorNodes: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs'],
     description: 'A toolbar button for inserting and editing equations.',
     files: [
       {
@@ -935,7 +894,6 @@ export const editorNodes: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs'],
     description: 'A toolbar control for adjusting font size.',
     files: [
       {
@@ -952,7 +910,6 @@ export const editorNodes: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs'],
     description: 'A heading with multiple level support.',
     files: [
       {
@@ -969,7 +926,6 @@ export const editorNodes: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs'],
     files: [
       {
         path: 'components/editor/heading-static.tsx',
@@ -980,7 +936,6 @@ export const editorNodes: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs'],
     description: 'A text highlighter with customizable colors.',
     files: [
       {
@@ -997,7 +952,6 @@ export const editorNodes: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs'],
     files: [
       {
         path: 'components/editor/highlight-static.tsx',
@@ -1008,7 +962,6 @@ export const editorNodes: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs'],
     description: 'A horizontal rule component with focus states.',
     files: [
       {
@@ -1025,7 +978,6 @@ export const editorNodes: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs'],
     files: [
       {
         path: 'components/editor/horizontal-rule-static.tsx',
@@ -1036,7 +988,6 @@ export const editorNodes: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs'],
     description:
       'Image element with lazy loading, resizing capabilities, and optional caption.',
     files: [
@@ -1054,7 +1005,6 @@ export const editorNodes: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs'],
     files: [
       {
         path: 'components/editor/media-image-static.tsx',
@@ -1065,7 +1015,6 @@ export const editorNodes: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs'],
     description: 'A modal component for previewing and manipulating images.',
     files: [
       {
@@ -1082,7 +1031,6 @@ export const editorNodes: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs', 'sonner'],
     description:
       'A dialog for inserting an image, video, audio, file or embed by URL.',
     files: [
@@ -1100,7 +1048,6 @@ export const editorNodes: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs'],
     description: 'A component for styling keyboard shortcuts.',
     files: [{ path: 'components/editor/kbd.tsx', type: 'registry:component' }],
     meta: {
@@ -1112,7 +1059,6 @@ export const editorNodes: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs'],
     files: [
       { path: 'components/editor/kbd-static.tsx', type: 'registry:component' },
     ],
@@ -1120,7 +1066,6 @@ export const editorNodes: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs'],
     description: 'An audio player component with caption support.',
     files: [
       {
@@ -1138,7 +1083,6 @@ export const editorNodes: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs'],
     files: [
       {
         path: 'components/editor/media-audio-static.tsx',
@@ -1149,7 +1093,6 @@ export const editorNodes: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs', 'react-tweet', 'react-lite-youtube-embed'],
     description:
       'A component for embedded media content with resizing and caption support.',
     files: [
@@ -1167,7 +1110,6 @@ export const editorNodes: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs'],
     files: [
       {
         path: 'components/editor/media-embed-static.tsx',
@@ -1178,7 +1120,6 @@ export const editorNodes: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs'],
     description:
       'A file attachment component with download capability and caption.',
     files: [
@@ -1197,7 +1138,6 @@ export const editorNodes: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs'],
     files: [
       {
         path: 'components/editor/media-file-static.tsx',
@@ -1208,7 +1148,6 @@ export const editorNodes: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs', 'react-lite-youtube-embed'],
     description:
       'A video player component with YouTube and file upload support.',
     files: [
@@ -1226,7 +1165,6 @@ export const editorNodes: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['platejs'],
     files: [
       {
         path: 'components/editor/media-video-static.tsx',
@@ -1265,7 +1203,6 @@ export const editorNodes: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['class-variance-authority'],
     description: 'Chat message bubble primitive for the agent sidebar.',
     files: [
       { path: 'components/editor/bubble.tsx', type: 'registry:component' },
@@ -1275,7 +1212,6 @@ export const editorNodes: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['class-variance-authority'],
     description:
       'Inline tool and status marker primitive for the agent sidebar.',
     files: [
@@ -1296,7 +1232,6 @@ export const editorNodes: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    dependencies: ['@shadcn/react'],
     description:
       'Auto-scrolling chat viewport primitive for the agent sidebar.',
     files: [

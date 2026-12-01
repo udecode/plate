@@ -1053,7 +1053,7 @@ function buildRegistryChangelogTargets(
       registryRoot,
     });
     const diagnostics =
-      registryHints.files.length === 0
+      registryHints.files.length === 0 && !registryHints.fileless
         ? toDiagnostics([`No exact registry source file found for ${name}.`])
         : [];
 
@@ -1459,6 +1459,13 @@ export function inferRegistryHints(
   const explicitItemFiles = registryDefinitions.flatMap(
     ({ content }) => extractRegistryItemFiles(content).get(itemName) ?? []
   );
+  const fileless = registryDefinitions.some(({ content }) => {
+    const itemFiles = extractRegistryItemFiles(content);
+
+    return (
+      itemFiles.has(itemName) && (itemFiles.get(itemName)?.length ?? 0) === 0
+    );
+  });
   const explicitFiles = explicitItemFiles.map(({ path: filePath }) =>
     path.join(registryRoot, filePath)
   );
@@ -1485,7 +1492,7 @@ export function inferRegistryHints(
     .map(({ path: filePath }) => relativePath(filePath))
     .sort();
 
-  return { definitionFiles, files };
+  return { definitionFiles, fileless, files };
 }
 
 export function listFiles(root) {
