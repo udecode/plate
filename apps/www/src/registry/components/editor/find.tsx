@@ -15,6 +15,7 @@ import { isHotkey, usesAppleDOMHotkeys } from 'platejs/dom';
 import { BaseFindPlugin, type FindOptions } from 'platejs/find';
 import {
   type Editor,
+  type EditorRootAreas,
   type WrapRootProps,
   definePlugin,
   toReactPlugin,
@@ -118,7 +119,7 @@ const scrollMatchIntoView = ({
   scrollMarginTop,
   viewRoot,
 }: {
-  areas: ReturnType<typeof useEditorRootAreas>;
+  areas: EditorRootAreas<Editor>;
   editor: Editor;
   range: Range;
   scrollMarginTop?: number;
