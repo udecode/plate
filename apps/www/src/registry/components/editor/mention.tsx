@@ -1,12 +1,14 @@
 'use client';
 
 import { cn } from 'cn';
-import { IS_APPLE } from 'platejs';
+import { ChevronLeftIcon, ChevronRightIcon } from 'lucide-react';
+import { IS_APPLE, RangeApi } from 'platejs';
 import { MentionPlugin } from 'platejs/mention/react';
 import {
   type EditableSiblingProps,
   type EditorElementProps,
   EditorElement,
+  useEditor,
   useEditorFocused,
   useEditorReadOnly,
   useElementSelected,
@@ -17,21 +19,68 @@ import { useMounted } from '@/registry/hooks/use-mounted';
 import { inlineSuggestionVariants } from '@/registry/lib/inline-suggestion';
 
 import {
+  FloatingPopover,
+  FloatingPopoverAnchor,
+  FloatingPopoverContent,
+} from './floating-popover';
+import {
   InlineCombobox,
   InlineComboboxContent,
   InlineComboboxEmpty,
   InlineComboboxGroup,
+  InlineComboboxGroupLabel,
   InlineComboboxItem,
   rankOptions,
+  useInlineComboboxMatch,
   useInlineComboboxQuery,
 } from './inline-combobox';
 
+export type MentionPreviewElement = {
+  label?: string;
+  ref: string;
+};
+
+export type MentionSourceItem = {
+  description?: string;
+  group?: string;
+  keywords?: readonly string[];
+  label: string;
+  preview?: string;
+  ref: string;
+};
+
+export type MentionContextSource = {
+  icon?: React.ReactNode;
+  id: string;
+  items: readonly MentionSourceItem[];
+  label: string;
+};
+
+type AsyncPreviewState =
+  | { status: 'empty' }
+  | { error: string; status: 'error' }
+  | { status: 'idle' }
+  | { status: 'loading' }
+  | { content: React.ReactNode; status: 'ready' };
+
 export function MentionElement(
   props: EditorElementProps<typeof MentionPlugin> & {
+    /** Optional async preview loader with abort and stale-result protection. */
+    loadPreview?: (
+      element: MentionPreviewElement,
+      signal: AbortSignal
+    ) => Promise<React.ReactNode>;
     prefix?: string;
+    /** Optional synchronous preview renderer (or header/actions around async content). */
+    renderPreview?: (
+      element: MentionPreviewElement,
+      controls: { close: () => void }
+    ) => React.ReactNode;
   }
 ) {
-  const { element } = props;
+  const { element, loadPreview, prefix, renderPreview, ...elementProps } =
+    props;
+  const editor = useEditor();
   const selected = useElementSelected({ mode: 'text' });
   const focused = useEditorFocused();
   const readOnly = useEditorReadOnly();
@@ -40,13 +89,109 @@ export function MentionElement(
   const leaf = element.children[0];
   const hasUnderline = leaf.underline === true;
   const hasStrikethrough = leaf.strikethrough === true;
+  const hasPreview = Boolean(renderPreview || loadPreview);
 
-  return (
+  const [previewOpen, setPreviewOpen] = React.useState(false);
+  const [chipEl, setChipEl] = React.useState<HTMLElement | null>(null);
+  const [asyncState, setAsyncState] = React.useState<AsyncPreviewState>({
+    status: 'idle',
+  });
+  const requestIdRef = React.useRef(0);
+  const loadPreviewRef = React.useRef(loadPreview);
+
+  React.useLayoutEffect(() => {
+    loadPreviewRef.current = loadPreview;
+  });
+
+  const closePreview = React.useCallback(() => {
+    setPreviewOpen(false);
+    editor.api.dom.focus();
+  }, [editor]);
+
+  // Keyboard toggle when this inline void chip is selected (`Alt+Enter`).
+  React.useEffect(() => {
+    if (!hasPreview || !selected || !focused) return undefined;
+
+    const root = editor.api.dom.root();
+
+    if (!root) return undefined;
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.altKey && event.key === 'Enter' && !event.isComposing) {
+        event.preventDefault();
+        event.stopPropagation();
+        setPreviewOpen((open) => !open);
+      }
+    };
+
+    root.addEventListener('keydown', handleKeyDown, true);
+
+    return () => {
+      root.removeEventListener('keydown', handleKeyDown, true);
+    };
+  }, [editor, focused, hasPreview, selected]);
+
+  // Abort in-flight async preview requests on close, unmount, or ref change
+  // and guard against A -> B -> A stale responses via monotonic request id.
+  React.useEffect(() => {
+    if (!previewOpen || !loadPreviewRef.current) {
+      requestIdRef.current += 1;
+      setAsyncState({ status: 'idle' });
+
+      return undefined;
+    }
+
+    requestIdRef.current += 1;
+    const requestId = requestIdRef.current;
+    const controller = new AbortController();
+
+    setAsyncState({ status: 'loading' });
+
+    Promise.resolve()
+      .then(() =>
+        loadPreviewRef.current?.(
+          { label: element.label, ref: element.ref },
+          controller.signal
+        )
+      )
+      .then((content) => {
+        if (controller.signal.aborted || requestIdRef.current !== requestId) {
+          return;
+        }
+        if (content === null || content === undefined || content === '') {
+          setAsyncState({ status: 'empty' });
+        } else {
+          setAsyncState({ content, status: 'ready' });
+        }
+      })
+      .catch((error: unknown) => {
+        if (controller.signal.aborted || requestIdRef.current !== requestId) {
+          return;
+        }
+        setAsyncState({
+          error:
+            error instanceof Error && error.message
+              ? error.message
+              : 'Failed to load preview.',
+          status: 'error',
+        });
+      });
+
+    return () => {
+      controller.abort();
+      requestIdRef.current += 1;
+    };
+  }, [element.label, element.ref, previewOpen]);
+
+  const chip = (
     <EditorElement
-      {...props}
+      {...elementProps}
+      ref={hasPreview ? setChipEl : undefined}
+      element={element}
       as="span"
       className={cn(
         'inline-block rounded-md bg-muted px-1.5 py-0.5 align-baseline font-medium text-sm',
+        hasPreview && 'cursor-pointer hover:bg-muted/80',
         inlineSuggestionVariants(),
         selected && focused && 'ring-2 ring-ring',
         leaf.bold === true && 'font-bold',
@@ -59,44 +204,303 @@ export function MentionElement(
         ...props.attributes,
         contentEditable: false,
         'data-editor-value': label,
-        draggable: !readOnly,
+        'data-state': hasPreview
+          ? previewOpen
+            ? 'open'
+            : 'closed'
+          : undefined,
+        draggable: !readOnly && !previewOpen,
+        onClick: hasPreview
+          ? (event: React.MouseEvent<HTMLSpanElement>) => {
+              event.stopPropagation();
+              setChipEl(event.currentTarget);
+              setPreviewOpen((open) => !open);
+            }
+          : undefined,
       }}
     >
       {mounted && IS_APPLE ? (
         // Mac OS IME https://github.com/ianstormtaylor/slate/issues/3490
         <>
           {props.children}
-          {props.prefix}
+          {prefix}
           {label}
         </>
       ) : (
         // Others like Android https://github.com/ianstormtaylor/slate/pull/5360
         <>
-          {props.prefix}
+          {prefix}
           {label}
           {props.children}
         </>
       )}
     </EditorElement>
   );
+
+  if (!hasPreview) return chip;
+
+  return (
+    <>
+      {chip}
+      {previewOpen && chipEl ? (
+        <FloatingPopover open={previewOpen} onOpenChange={setPreviewOpen}>
+          <FloatingPopoverAnchor element={chipEl} />
+          <FloatingPopoverContent
+            align="start"
+            className="w-72 p-3 text-sm"
+            data-slot="mention-preview"
+            side="bottom"
+            sideOffset={6}
+          >
+            {renderPreview?.(
+              { label: element.label, ref: element.ref },
+              { close: closePreview }
+            )}
+            {loadPreview ? (
+              <div className="mt-2" data-slot="mention-preview-async">
+                {asyncState.status === 'loading' ? (
+                  <p className="text-xs text-muted-foreground">
+                    Loading preview…
+                  </p>
+                ) : asyncState.status === 'error' ? (
+                  <p className="text-xs text-destructive" role="alert">
+                    {asyncState.error}
+                  </p>
+                ) : asyncState.status === 'empty' ? (
+                  <p className="text-xs text-muted-foreground">
+                    No preview available.
+                  </p>
+                ) : asyncState.status === 'ready' ? (
+                  <div>{asyncState.content}</div>
+                ) : null}
+              </div>
+            ) : null}
+          </FloatingPopoverContent>
+        </FloatingPopover>
+      ) : null}
+    </>
+  );
 }
 
 const MENTION_PREVIOUS_CHAR_PATTERN = /^$|^[\s"']$/;
 
-export function MentionCombobox({ editableRef }: EditableSiblingProps) {
+export function MentionCombobox({
+  editableRef,
+  sources,
+}: EditableSiblingProps & {
+  /** Optional multi-source context groups (`Files`, `Diffs`, `Docs`, `People`). */
+  sources?: readonly MentionContextSource[];
+}) {
+  const [drillState, setDrillState] = React.useState<{
+    anchorKey: string;
+    sourceId: string;
+  } | null>(null);
+  const activeSourceRef = React.useRef<string | null>(null);
+
   return (
     <InlineCombobox
       editableRef={editableRef}
       trigger="@"
       triggerPreviousCharPattern={MENTION_PREVIOUS_CHAR_PATTERN}
+      onKeyDown={(event) => {
+        if (event.key === 'Escape' && activeSourceRef.current) {
+          setDrillState(null);
+
+          return true;
+        }
+
+        return false;
+      }}
     >
-      <MentionComboboxContent />
+      <MentionComboboxContent
+        activeSourceRef={activeSourceRef}
+        drillState={drillState}
+        setDrillState={setDrillState}
+        sources={sources}
+      />
     </InlineCombobox>
   );
 }
 
-function MentionComboboxContent() {
+function MentionComboboxContent({
+  activeSourceRef,
+  drillState,
+  setDrillState,
+  sources,
+}: {
+  activeSourceRef: React.RefObject<string | null>;
+  drillState: { anchorKey: string; sourceId: string } | null;
+  setDrillState: React.Dispatch<
+    React.SetStateAction<{ anchorKey: string; sourceId: string } | null>
+  >;
+  sources?: readonly MentionContextSource[];
+}) {
+  const editor = useEditor();
   const query = useInlineComboboxQuery();
+  const match = useInlineComboboxMatch();
+  const anchorKey = match
+    ? `${match.range.anchor.path.join(',')}:${match.range.anchor.offset}`
+    : '';
+  const activeSourceId =
+    drillState && drillState.anchorKey === anchorKey
+      ? drillState.sourceId
+      : null;
+
+  React.useLayoutEffect(() => {
+    activeSourceRef.current = activeSourceId;
+  }, [activeSourceId, activeSourceRef]);
+
+  const clearPostTriggerQuery = React.useCallback(() => {
+    if (!match || !match.query) return;
+
+    const triggerStart = RangeApi.start(match.range);
+    const queryStart = {
+      offset: triggerStart.offset + match.trigger.length,
+      path: triggerStart.path,
+    };
+    const queryEnd = RangeApi.end(match.range);
+
+    editor.update({ history: 'skip' }, (tx) => {
+      tx.text.delete({ at: { anchor: queryStart, focus: queryEnd } });
+      tx.selection.set(queryStart);
+    });
+  }, [editor, match]);
+
+  if (sources && sources.length > 0) {
+    const activeSource = activeSourceId
+      ? sources.find((source) => source.id === activeSourceId)
+      : undefined;
+
+    if (activeSource) {
+      const items = rankOptions(
+        activeSource.items.map((item) => ({
+          ...item,
+          keywords: [
+            item.ref,
+            ...(item.description ? [item.description] : []),
+            ...(item.keywords ?? []),
+          ],
+        })),
+        query
+      );
+
+      return (
+        <InlineComboboxContent className="my-1.5">
+          <div className="flex items-center gap-1 border-b px-2 py-1.5 text-xs">
+            <button
+              className="inline-flex items-center gap-1 rounded px-1 py-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+              type="button"
+              onClick={() => setDrillState(null)}
+            >
+              <ChevronLeftIcon className="size-3.5" />
+              All sources
+            </button>
+            <span className="text-muted-foreground">/</span>
+            <span className="font-medium text-foreground">
+              {activeSource.label}
+            </span>
+          </div>
+          <InlineComboboxEmpty>No results</InlineComboboxEmpty>
+          <InlineComboboxGroup>
+            {items.map((item) => (
+              <InlineComboboxItem
+                key={item.ref}
+                className="h-auto flex-col items-start gap-0 py-1"
+                onSelect={(tx) => {
+                  tx.plugin(MentionPlugin).insert(
+                    { label: item.label, ref: item.ref },
+                    { trailingSpace: true }
+                  );
+                }}
+              >
+                <span className="max-w-full truncate">{item.label}</span>
+                {item.description ? (
+                  <span className="max-w-full truncate text-xs text-muted-foreground">
+                    {item.description}
+                  </span>
+                ) : null}
+              </InlineComboboxItem>
+            ))}
+          </InlineComboboxGroup>
+        </InlineComboboxContent>
+      );
+    }
+
+    const showCategories = sources.length > 1 && query.trim().length === 0;
+    const seenRefs = new Set<string>();
+    const allItems: Array<MentionSourceItem & { keywords: string[] }> = [];
+
+    for (const source of sources) {
+      for (const item of source.items) {
+        if (seenRefs.has(item.ref)) continue;
+        seenRefs.add(item.ref);
+        allItems.push({
+          ...item,
+          group: item.group ?? source.label,
+          keywords: [
+            source.label,
+            item.ref,
+            ...(item.description ? [item.description] : []),
+            ...(item.keywords ?? []),
+          ],
+        });
+      }
+    }
+    const ranked = rankOptions(allItems, query).slice(0, 50);
+
+    return (
+      <InlineComboboxContent className="my-1.5">
+        <InlineComboboxEmpty>No results</InlineComboboxEmpty>
+        {showCategories ? (
+          <InlineComboboxGroup>
+            <InlineComboboxGroupLabel>Sources</InlineComboboxGroupLabel>
+            {sources.map((source) => (
+              <InlineComboboxItem
+                key={`source:${source.id}`}
+                complete={false}
+                onClick={() => {
+                  clearPostTriggerQuery();
+                  setDrillState({ anchorKey, sourceId: source.id });
+                }}
+              >
+                {source.icon ? (
+                  <span className="me-2 shrink-0 text-muted-foreground">
+                    {source.icon}
+                  </span>
+                ) : null}
+                <span className="truncate">{source.label}</span>
+                <ChevronRightIcon className="ms-auto size-3.5 text-muted-foreground" />
+              </InlineComboboxItem>
+            ))}
+          </InlineComboboxGroup>
+        ) : null}
+        <InlineComboboxGroup>
+          {showCategories ? (
+            <InlineComboboxGroupLabel>Suggested</InlineComboboxGroupLabel>
+          ) : null}
+          {ranked.map((item) => (
+            <InlineComboboxItem
+              key={item.ref}
+              className="h-auto flex-col items-start gap-0 py-1"
+              onSelect={(tx) => {
+                tx.plugin(MentionPlugin).insert(
+                  { label: item.label, ref: item.ref },
+                  { trailingSpace: true }
+                );
+              }}
+            >
+              <span className="max-w-full truncate">{item.label}</span>
+              {item.description ? (
+                <span className="max-w-full truncate text-xs text-muted-foreground">
+                  {item.description}
+                </span>
+              ) : null}
+            </InlineComboboxItem>
+          ))}
+        </InlineComboboxGroup>
+      </InlineComboboxContent>
+    );
+  }
 
   return (
     <InlineComboboxContent className="my-1.5">

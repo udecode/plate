@@ -74,6 +74,31 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-01-context-chips-command-bar",
+      "href": "/registry/changelog/2026-12-01-context-chips-command-bar.json",
+      "status": "draft",
+      "kind": "behavior",
+      "summary": "Add multi-source expandable @ context chips, parameterized / slash argument popovers, and the Raycast-style CommandBar (Cmd+K / Cmd+Shift+K).",
+      "change": {
+        "type": "source",
+        "date": "2026-12-01",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": [
+        "inline-combobox",
+        "prompt-editor",
+        "mention",
+        "slash",
+        "command-argument-popover",
+        "command-bar"
+      ],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-01-export-button-disabled",
       "href": "/registry/changelog/2026-12-01-export-button-disabled.json",
       "status": "draft",

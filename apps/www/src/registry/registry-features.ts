@@ -1110,7 +1110,31 @@ export const registryFeatures: Registry['items'] = [
     title: 'Slash Command',
     meta: {
       docs: [{ route: '/docs/slash-command', title: 'Slash' }],
-      examples: ['slash-command-demo', 'slash-command-items-demo'],
+      examples: [
+        'slash-command-demo',
+        'slash-command-items-demo',
+        'context-chips-demo',
+      ],
+    },
+  },
+  {
+    files: [
+      {
+        path: 'components/editor/command-bar.tsx',
+        type: 'registry:component',
+      },
+    ],
+    name: 'command-bar',
+    type: 'registry:component',
+    description:
+      'A Raycast-style Cmd+K / Cmd+Shift+K command palette with inline typed argument forms and context attachment.',
+    title: 'Command Bar',
+    meta: {
+      docs: [
+        { route: '/docs/slash-command', title: 'Slash' },
+        { route: '/docs/prompt-editor', title: 'Prompt Editor' },
+      ],
+      examples: ['context-chips-demo'],
     },
   },
   {

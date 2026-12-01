@@ -1,0 +1,688 @@
+'use client';
+
+import { ArrowLeftIcon } from 'lucide-react';
+import { type Anchor, IS_APPLE, type Range } from 'platejs';
+import {
+  type EditableSiblingProps,
+  type Editor,
+  definePlugin,
+  useEditor,
+  usePluginStore,
+  useViewStore,
+} from 'platejs/react';
+import * as React from 'react';
+
+import {
+  Command,
+  CommandEmpty,
+  CommandGroup,
+  CommandInput,
+  CommandItem,
+  CommandList,
+  CommandShortcut,
+} from '@/components/ui/command';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+
+import { CommandArgumentForm } from './command-argument-popover';
+import type { CommandArgument } from './command-arguments';
+import type { MentionSourceItem } from './mention';
+import {
+  getAvailableSlashGroups,
+  type SlashMenuItem,
+  SlashPlugin,
+} from './slash';
+
+export type CommandBarAction = {
+  arguments?: readonly CommandArgument[];
+  description?: string;
+  group?: string;
+  icon?: React.ReactNode | (() => React.ReactNode);
+  id: string;
+  keywords?: readonly string[];
+  label: string;
+  shortcut?: string;
+  onRun: (args: Record<string, string>) => void;
+};
+
+/** Plugin-configured action whose icon is a render function so `initialState` stays data-only in React 19 dev mode. */
+export type EditorCommandBarAction = Omit<CommandBarAction, 'icon'> & {
+  icon?: () => React.ReactNode;
+};
+
+const renderCommandIcon = (icon?: React.ReactNode | (() => React.ReactNode)) =>
+  typeof icon === 'function' ? icon() : icon;
+
+const matchesKeyBinding = (event: KeyboardEvent, shortcut: string) => {
+  if (event.repeat) return false;
+
+  const parts = shortcut
+    .toLowerCase()
+    .split('+')
+    .map((part) => part.trim())
+    .filter(Boolean);
+  const key = parts.at(-1);
+
+  if (!key) return false;
+
+  const normalizedKey = event.key.toLowerCase();
+  const codeKey =
+    key.length === 1 && /^[a-z]$/u.test(key) ? `key${key}` : undefined;
+  const keyMatches =
+    normalizedKey === key ||
+    (codeKey !== undefined && event.code.toLowerCase() === codeKey);
+
+  if (!keyMatches) return false;
+
+  const modifiers = new Set(parts.slice(0, -1));
+  const needsMeta = modifiers.has('meta') || (modifiers.has('mod') && IS_APPLE);
+  const needsCtrl =
+    modifiers.has('ctrl') ||
+    modifiers.has('control') ||
+    (modifiers.has('mod') && !IS_APPLE);
+  const needsShift = modifiers.has('shift');
+  const needsAlt = modifiers.has('alt');
+
+  if (needsMeta !== event.metaKey) return false;
+  if (needsCtrl !== event.ctrlKey) return false;
+  if (needsShift !== event.shiftKey) return false;
+  if (needsAlt !== event.altKey) return false;
+
+  return true;
+};
+
+const EMPTY_BAR_COMMANDS: readonly CommandBarAction[] = [];
+const EMPTY_BAR_ITEMS: readonly MentionSourceItem[] = [];
+
+/**
+ * Raycast-style standalone command palette (`Cmd+K` by default, bubble-phase
+ * honoring `event.defaultPrevented` so editor shortcuts such as Link's `mod+k`
+ * stay collision-free). Renders `<CommandArgumentForm>` as a sibling
+ * replacement for `<Command>` so `cmdk` never hijacks form input keys.
+ */
+export function CommandBar({
+  commands = EMPTY_BAR_COMMANDS,
+  description = 'Search commands and context items',
+  items = EMPTY_BAR_ITEMS,
+  open: controlledOpen,
+  placeholder = 'Type a command or search…',
+  shortcut = 'mod+k',
+  title = 'Command Bar',
+  onOpenChange,
+  onSelectItem,
+}: {
+  commands?: readonly CommandBarAction[];
+  description?: string;
+  /** Optional `@` context items offered for quick attachment from the palette. */
+  items?: readonly MentionSourceItem[];
+  open?: boolean;
+  placeholder?: string;
+  /** Global bubble-phase shortcut (`null` disables). Defaults to `'mod+k'`. */
+  shortcut?: string | null;
+  title?: string;
+  onOpenChange?: (open: boolean) => void;
+  onSelectItem?: (item: MentionSourceItem) => void;
+}) {
+  const [uncontrolledOpen, setUncontrolledOpen] = React.useState(false);
+  const open = controlledOpen ?? uncontrolledOpen;
+  const [pending, setPending] = React.useState<CommandBarAction | null>(null);
+
+  const setOpen = React.useCallback(
+    (next: boolean) => {
+      if (!next) setPending(null);
+      if (controlledOpen === undefined) setUncontrolledOpen(next);
+      onOpenChange?.(next);
+    },
+    [controlledOpen, onOpenChange]
+  );
+
+  React.useEffect(() => {
+    if (!open || !pending) return undefined;
+
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.isComposing) return;
+
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      setPending(null);
+    };
+
+    window.addEventListener('keydown', handleEscape, true);
+
+    return () => {
+      window.removeEventListener('keydown', handleEscape, true);
+    };
+  }, [open, pending]);
+
+  const onToggleShortcut = React.useEffectEvent(() => {
+    setOpen(!open);
+  });
+
+  React.useEffect(() => {
+    if (!shortcut) return undefined;
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing) return;
+      if (!matchesKeyBinding(event, shortcut)) return;
+
+      event.preventDefault();
+      onToggleShortcut();
+    };
+
+    document.addEventListener('keydown', handleKeyDown);
+
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [shortcut]);
+
+  const groupedCommands = React.useMemo(() => {
+    const map = new Map<string, CommandBarAction[]>();
+
+    for (const command of commands) {
+      const group = command.group ?? 'Commands';
+      const list = map.get(group) ?? [];
+
+      list.push(command);
+      map.set(group, list);
+    }
+
+    return Array.from(map.entries());
+  }, [commands]);
+
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogContent
+        className="overflow-hidden p-0 sm:max-w-lg"
+        data-slot="command-bar-dialog"
+        showCloseButton={false}
+      >
+        <DialogHeader className="sr-only">
+          <DialogTitle>{title}</DialogTitle>
+          <DialogDescription>{description}</DialogDescription>
+        </DialogHeader>
+
+        <div
+          onKeyDownCapture={(event) => {
+            if (event.key === 'Escape' && pending) {
+              event.preventDefault();
+              event.stopPropagation();
+              setPending(null);
+            }
+          }}
+        >
+          {pending?.arguments ? (
+            <div className="p-4" data-slot="command-bar-arguments">
+              <button
+                className="mb-3 inline-flex items-center gap-1 rounded px-1 py-0.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
+                type="button"
+                onClick={() => setPending(null)}
+              >
+                <ArrowLeftIcon className="size-3.5" />
+                Back to commands
+              </button>
+              <CommandArgumentForm
+                key={pending.id}
+                arguments={pending.arguments}
+                description={pending.description}
+                title={pending.label}
+                onCancel={() => setPending(null)}
+                onSubmit={(values) => {
+                  const chosen = pending;
+
+                  setOpen(false);
+                  chosen.onRun(values);
+                }}
+              />
+            </div>
+          ) : (
+            <Command>
+              <CommandInput placeholder={placeholder} />
+              <CommandList>
+                <CommandEmpty>No results found.</CommandEmpty>
+
+                {groupedCommands.map(([group, groupCommands]) => (
+                  <CommandGroup key={group} heading={group}>
+                    {groupCommands.map((command) => (
+                      <CommandItem
+                        key={command.id}
+                        keywords={
+                          command.keywords ? [...command.keywords] : undefined
+                        }
+                        value={`${command.label} ${command.id}`}
+                        onSelect={() => {
+                          if (command.arguments?.length) {
+                            setPending(command);
+                          } else {
+                            setOpen(false);
+                            command.onRun({});
+                          }
+                        }}
+                      >
+                        {command.icon ? (
+                          <span className="shrink-0 text-muted-foreground">
+                            {renderCommandIcon(command.icon)}
+                          </span>
+                        ) : null}
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5">
+                            <span className="truncate">{command.label}</span>
+                            {command.arguments?.length ? (
+                              <span className="rounded bg-muted px-1 py-0.5 font-mono text-xs text-muted-foreground">
+                                {command.arguments
+                                  .map((arg) => arg.name)
+                                  .join(' · ')}
+                              </span>
+                            ) : null}
+                          </div>
+                          {command.description ? (
+                            <div className="truncate text-xs text-muted-foreground">
+                              {command.description}
+                            </div>
+                          ) : null}
+                        </div>
+                        {command.shortcut ? (
+                          <CommandShortcut>{command.shortcut}</CommandShortcut>
+                        ) : null}
+                      </CommandItem>
+                    ))}
+                  </CommandGroup>
+                ))}
+
+                {items.length > 0 && onSelectItem ? (
+                  <CommandGroup heading="Attach context">
+                    {items.map((item) => (
+                      <CommandItem
+                        key={item.ref}
+                        keywords={[
+                          item.ref,
+                          ...(item.group ? [item.group] : []),
+                          ...(item.description ? [item.description] : []),
+                          ...(item.keywords ?? []),
+                        ]}
+                        value={`${item.label} ${item.ref}`}
+                        onSelect={() => {
+                          setOpen(false);
+                          onSelectItem(item);
+                        }}
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate">{item.label}</div>
+                          {item.description ? (
+                            <div className="truncate text-xs text-muted-foreground">
+                              {item.description}
+                            </div>
+                          ) : null}
+                        </div>
+                        {item.group ? (
+                          <CommandShortcut>{item.group}</CommandShortcut>
+                        ) : null}
+                      </CommandItem>
+                    ))}
+                  </CommandGroup>
+                ) : null}
+              </CommandList>
+            </Command>
+          )}
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+type CommandBarRequest = {
+  anchor: Anchor<Range> | null;
+  host: HTMLElement | null;
+};
+
+const captureSelectionAnchor = (editor: Editor) => {
+  const selection = editor.read.selection();
+
+  return selection
+    ? editor.anchor(selection, { association: 'inward', deletion: 'nearest' })
+    : null;
+};
+
+export const EditorCommandBar = ({ editableRef }: EditableSiblingProps) => {
+  const editor = useEditor();
+  const request = useViewStore(CommandBarPlugin, 'request');
+  const open = useViewStore(
+    CommandBarPlugin,
+    (state) =>
+      state.request !== null &&
+      (state.request.host === null ||
+        editableRef.current === state.request.host)
+  );
+  const extraCommands = usePluginStore(CommandBarPlugin, 'commands');
+  const slashPlugin = editor.plugin(SlashPlugin);
+
+  React.useEffect(() => {
+    const mounted = editableRef.current;
+
+    return () => {
+      const current = editor.plugin(CommandBarPlugin);
+
+      if (
+        mounted !== null &&
+        current.installed &&
+        current.viewStore.get('request')?.host === mounted
+      ) {
+        current.api.close();
+      }
+    };
+  }, [editableRef, editor]);
+
+  const [pendingSlash, setPendingSlash] = React.useState<SlashMenuItem | null>(
+    null
+  );
+  const [pendingCustom, setPendingCustom] =
+    React.useState<CommandBarAction | null>(null);
+  const skipFocusRestoreRef = React.useRef(false);
+
+  const closeDialog = React.useCallback(() => {
+    const shouldFocus = !skipFocusRestoreRef.current;
+
+    skipFocusRestoreRef.current = false;
+    setPendingSlash(null);
+    setPendingCustom(null);
+    editor.plugin(CommandBarPlugin).api.close();
+
+    if (shouldFocus) {
+      requestAnimationFrame(() => {
+        editor.api.dom.focus();
+      });
+    }
+  }, [editor]);
+
+  const slashGroups = React.useMemo(() => {
+    if (!open) return [];
+
+    const appItems = slashPlugin.installed
+      ? slashPlugin.store.get('items')
+      : [];
+
+    return getAvailableSlashGroups(editor, appItems);
+  }, [editor, open, slashPlugin]);
+
+  const restoreAnchorSelection = () => {
+    const range = request?.anchor?.resolve(editor);
+
+    if (range) {
+      editor.update({ history: 'skip' }, (tx) => {
+        tx.selection.set(range);
+      });
+    }
+  };
+
+  const hasPending = Boolean(pendingSlash || pendingCustom);
+
+  React.useEffect(() => {
+    if (!open || !hasPending) return undefined;
+
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.isComposing) return;
+
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      setPendingSlash(null);
+      setPendingCustom(null);
+    };
+
+    window.addEventListener('keydown', handleEscape, true);
+
+    return () => {
+      window.removeEventListener('keydown', handleEscape, true);
+    };
+  }, [hasPending, open]);
+
+  if (!open) return null;
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) closeDialog();
+      }}
+    >
+      <DialogContent
+        className="overflow-hidden p-0 sm:max-w-lg"
+        data-slot="editor-command-bar-dialog"
+        showCloseButton={false}
+      >
+        <DialogHeader className="sr-only">
+          <DialogTitle>Editor Command Bar</DialogTitle>
+          <DialogDescription>
+            Run document commands and insert blocks
+          </DialogDescription>
+        </DialogHeader>
+
+        <div
+          onKeyDownCapture={(event) => {
+            if (event.key === 'Escape' && hasPending) {
+              event.preventDefault();
+              event.stopPropagation();
+              setPendingSlash(null);
+              setPendingCustom(null);
+            }
+          }}
+        >
+          {pendingSlash?.arguments ? (
+            <div className="p-4" data-slot="command-bar-arguments">
+              <button
+                className="mb-3 inline-flex items-center gap-1 rounded px-1 py-0.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
+                type="button"
+                onClick={() => setPendingSlash(null)}
+              >
+                <ArrowLeftIcon className="size-3.5" />
+                Back to commands
+              </button>
+              <CommandArgumentForm
+                arguments={pendingSlash.arguments}
+                description={pendingSlash.description}
+                title={pendingSlash.label}
+                onCancel={() => setPendingSlash(null)}
+                onSubmit={(values) => {
+                  const chosen = pendingSlash;
+
+                  if (chosen.focusEditor === false) {
+                    skipFocusRestoreRef.current = true;
+                  }
+                  restoreAnchorSelection();
+                  closeDialog();
+                  if (!editor.read.view.isReadOnly()) {
+                    editor.update({ history: 'new-batch' }, (tx) =>
+                      chosen.onRun?.(editor, tx, values)
+                    );
+                  }
+                }}
+              />
+            </div>
+          ) : pendingCustom?.arguments ? (
+            <div className="p-4" data-slot="command-bar-arguments">
+              <button
+                className="mb-3 inline-flex items-center gap-1 rounded px-1 py-0.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
+                type="button"
+                onClick={() => setPendingCustom(null)}
+              >
+                <ArrowLeftIcon className="size-3.5" />
+                Back to commands
+              </button>
+              <CommandArgumentForm
+                arguments={pendingCustom.arguments}
+                description={pendingCustom.description}
+                title={pendingCustom.label}
+                onCancel={() => setPendingCustom(null)}
+                onSubmit={(values) => {
+                  const chosen = pendingCustom;
+
+                  restoreAnchorSelection();
+                  closeDialog();
+                  chosen.onRun(values);
+                }}
+              />
+            </div>
+          ) : (
+            <Command>
+              <CommandInput placeholder="Run an editor command…" />
+              <CommandList>
+                <CommandEmpty>No commands available.</CommandEmpty>
+
+                {slashGroups.map(({ group, items }) => (
+                  <CommandGroup key={group} heading={group}>
+                    {items.map((item) => (
+                      <CommandItem
+                        key={item.label}
+                        keywords={
+                          item.keywords ? [...item.keywords] : undefined
+                        }
+                        value={`${item.label} ${group}`}
+                        onSelect={() => {
+                          if (item.arguments?.length) {
+                            setPendingSlash(item);
+
+                            return;
+                          }
+                          if (item.focusEditor === false) {
+                            skipFocusRestoreRef.current = true;
+                          }
+                          restoreAnchorSelection();
+                          closeDialog();
+                          if (item.onSelect && !editor.read.view.isReadOnly()) {
+                            editor.update({ history: 'new-batch' }, (tx) =>
+                              item.onSelect?.(editor, tx)
+                            );
+                          }
+                          item.onClick?.(editor);
+                        }}
+                      >
+                        <span className="shrink-0 text-muted-foreground">
+                          {item.icon}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5">
+                            <span className="truncate">{item.label}</span>
+                            {item.arguments?.length ? (
+                              <span className="rounded bg-muted px-1 py-0.5 font-mono text-xs text-muted-foreground">
+                                {item.arguments
+                                  .map((arg) => arg.name)
+                                  .join(' · ')}
+                              </span>
+                            ) : null}
+                          </div>
+                          {item.description ? (
+                            <div className="truncate text-xs text-muted-foreground">
+                              {item.description}
+                            </div>
+                          ) : null}
+                        </div>
+                        {item.shortcut ? (
+                          <CommandShortcut>{item.shortcut}</CommandShortcut>
+                        ) : null}
+                      </CommandItem>
+                    ))}
+                  </CommandGroup>
+                ))}
+
+                {extraCommands.length > 0 ? (
+                  <CommandGroup heading="Actions">
+                    {extraCommands.map((command) => (
+                      <CommandItem
+                        key={command.id}
+                        keywords={
+                          command.keywords ? [...command.keywords] : undefined
+                        }
+                        value={`${command.label} ${command.id}`}
+                        onSelect={() => {
+                          if (command.arguments?.length) {
+                            setPendingCustom(command);
+
+                            return;
+                          }
+                          restoreAnchorSelection();
+                          closeDialog();
+                          command.onRun({});
+                        }}
+                      >
+                        {command.icon ? (
+                          <span className="shrink-0 text-muted-foreground">
+                            {renderCommandIcon(command.icon)}
+                          </span>
+                        ) : null}
+                        <span className="truncate">{command.label}</span>
+                        {command.shortcut ? (
+                          <CommandShortcut>{command.shortcut}</CommandShortcut>
+                        ) : null}
+                      </CommandItem>
+                    ))}
+                  </CommandGroup>
+                ) : null}
+              </CommandList>
+            </Command>
+          )}
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+};
+
+/**
+ * Document-level command palette plugin defaulting to `mod+shift+k` so
+ * `LinkPlugin`'s `mod+k` stays collision-free. Stores its open request and
+ * selection anchor in `initialViewState` so each mounted view stays isolated.
+ */
+export const CommandBarPlugin = definePlugin('commandBar', {
+  api: ({ editor, viewStore }) => {
+    const close = () => {
+      const current = viewStore.get('request');
+
+      current?.anchor?.release();
+      viewStore.set({ request: null });
+    };
+    const open = () => {
+      if (editor.read.view.isReadOnly()) return;
+
+      const current = viewStore.get('request');
+
+      current?.anchor?.release();
+      viewStore.set({
+        request: {
+          anchor: captureSelectionAnchor(editor),
+          host: editor.api.dom.editable(),
+        },
+      });
+    };
+    const toggle = () => {
+      if (viewStore.get('request')) {
+        close();
+      } else {
+        open();
+      }
+    };
+
+    return { close, open, toggle };
+  },
+  editOnly: true,
+  initialState: {
+    commands: [] as readonly EditorCommandBarAction[],
+  },
+  initialViewState: (): { request: CommandBarRequest | null } => ({
+    request: null,
+  }),
+  slots: { afterEditable: EditorCommandBar },
+}).extend(({ api }) => ({
+  shortcuts: {
+    open: {
+      keys: 'mod+shift+k',
+      handler: () => {
+        api.toggle();
+      },
+    },
+  },
+}));
+
+export const CommandBarKit = [CommandBarPlugin];

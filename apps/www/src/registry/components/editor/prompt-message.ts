@@ -1,6 +1,18 @@
+export {
+  type CommandArgument,
+  type CommandArgumentOption,
+  type ParameterizedCommandLike,
+  getCommandDefaultArguments,
+  matchParameterizedCommand,
+  validateCommandArguments,
+} from './command-arguments';
+
 export type PromptEditorItem = {
   description?: string;
+  group?: string;
+  keywords?: readonly string[];
   label: string;
+  preview?: string;
   ref: string;
 };
 

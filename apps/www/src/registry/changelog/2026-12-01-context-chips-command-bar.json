@@ -1,0 +1,90 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-01-context-chips-command-bar",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-01-context-chips-command-bar.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-01",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Add multi-source expandable @ context chips, parameterized / slash argument popovers, and the Raycast-style CommandBar (Cmd+K / Cmd+Shift+K).",
+  "targets": [
+    {
+      "name": "inline-combobox",
+      "files": ["apps/www/src/registry/components/editor/inline-combobox.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "prompt-editor",
+      "files": [
+        "apps/www/src/registry/components/editor/prompt-editor.tsx",
+        "apps/www/src/registry/components/editor/prompt-message.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "mention",
+      "files": ["apps/www/src/registry/components/editor/mention.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "slash",
+      "files": ["apps/www/src/registry/components/editor/slash.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "command-argument-popover",
+      "files": [
+        "apps/www/src/registry/components/editor/command-argument-popover.tsx",
+        "apps/www/src/registry/components/editor/command-arguments.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "command-bar",
+      "files": ["apps/www/src/registry/components/editor/command-bar.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-01-inline-combobox-multi-source-expandable-context-9ccd3807",
+      "kind": "behavior",
+      "summary": "Add multi-source expandable @ context chips, parameterized / slash argument popovers, and the Raycast-style CommandBar (Cmd+K / Cmd+Shift+K).",
+      "details": [],
+      "migrationNotes": [],
+      "targets": [
+        "inline-combobox",
+        "prompt-editor",
+        "mention",
+        "slash",
+        "command-argument-popover",
+        "command-bar"
+      ],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-01",
+          "entry": "2026-12-01-context-chips-command-bar",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

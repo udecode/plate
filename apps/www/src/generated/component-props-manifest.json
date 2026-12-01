@@ -436,6 +436,217 @@
         ]
       }
     ],
+    "command-argument-popover": [
+      {
+        "name": "CommandArgumentForm",
+        "props": [
+          {
+            "name": "arguments",
+            "required": true,
+            "type": "readonly CommandArgument[]"
+          },
+          {
+            "name": "onCancel",
+            "required": true,
+            "type": "() => void"
+          },
+          {
+            "name": "onSubmit",
+            "required": true,
+            "type": "(values: Record<string, string>) => void"
+          },
+          {
+            "name": "title",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "description",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "inlineArg",
+            "required": false,
+            "type": "string",
+            "default": "''"
+          },
+          {
+            "name": "submitLabel",
+            "required": false,
+            "type": "string",
+            "default": "'Run'"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/command-argument-popover.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-arg-name"
+          },
+          {
+            "name": "data-slot",
+            "values": [
+              "command-argument-error",
+              "command-argument-form"
+            ]
+          }
+        ],
+        "description": "Keyboard-first typed argument form rendered as a `<div>` (never a nested `<form>`) so Enter never submits a host chat `<form>` and inputs never leak into outer `FormData`."
+      },
+      {
+        "name": "CommandArgumentPopover",
+        "props": [
+          {
+            "name": "anchorRect",
+            "required": true,
+            "type": "DOMRect | null"
+          },
+          {
+            "name": "arguments",
+            "required": true,
+            "type": "readonly CommandArgument[]"
+          },
+          {
+            "name": "onCancel",
+            "required": true,
+            "type": "() => void"
+          },
+          {
+            "name": "onSubmit",
+            "required": true,
+            "type": "(values: Record<string, string>) => void"
+          },
+          {
+            "name": "open",
+            "required": true,
+            "type": "boolean"
+          },
+          {
+            "name": "title",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "description",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "inlineArg",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "submitLabel",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/command-argument-popover.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "command-argument-popover"
+            ]
+          }
+        ],
+        "description": "Caret-anchored popover hosting `<CommandArgumentForm>` outside `<InlineCombobox>` so dismissing the combobox never unmounts the form."
+      }
+    ],
+    "command-bar": [
+      {
+        "name": "CommandBar",
+        "props": [
+          {
+            "name": "commands",
+            "required": false,
+            "type": "readonly CommandBarAction[]",
+            "default": "EMPTY_BAR_COMMANDS"
+          },
+          {
+            "name": "description",
+            "required": false,
+            "type": "string",
+            "default": "'Search commands and context items'"
+          },
+          {
+            "name": "items",
+            "required": false,
+            "type": "readonly MentionSourceItem[]",
+            "default": "EMPTY_BAR_ITEMS",
+            "description": "Optional `@` context items offered for quick attachment from the palette."
+          },
+          {
+            "name": "onOpenChange",
+            "required": false,
+            "type": "(open: boolean) => void"
+          },
+          {
+            "name": "onSelectItem",
+            "required": false,
+            "type": "(item: MentionSourceItem) => void"
+          },
+          {
+            "name": "open",
+            "required": false,
+            "type": "boolean"
+          },
+          {
+            "name": "placeholder",
+            "required": false,
+            "type": "string",
+            "default": "'Type a command or search…'"
+          },
+          {
+            "name": "shortcut",
+            "required": false,
+            "type": "string | null",
+            "default": "'mod+k'",
+            "description": "Global bubble-phase shortcut (`null` disables). Defaults to `'mod+k'`."
+          },
+          {
+            "name": "title",
+            "required": false,
+            "type": "string",
+            "default": "'Command Bar'"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/command-bar.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "command-bar-arguments",
+              "command-bar-dialog"
+            ]
+          }
+        ],
+        "description": "Raycast-style standalone command palette (`Cmd+K` by default, bubble-phase honoring `event.defaultPrevented` so editor shortcuts such as Link's `mod+k` stay collision-free). Renders `<CommandArgumentForm>` as a sibling replacement for `<Command>` so `cmdk` never hijacks form input keys."
+      },
+      {
+        "name": "EditorCommandBar",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/command-bar.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "command-bar-arguments",
+              "editor-command-bar-dialog"
+            ]
+          }
+        ],
+        "extends": [
+          "EditableSiblingProps"
+        ]
+      }
+    ],
     "comment": [
       {
         "name": "CommentComposer",
@@ -1525,15 +1736,51 @@
     ],
     "mention": [
       {
+        "name": "MentionCombobox",
+        "props": [
+          {
+            "name": "sources",
+            "required": false,
+            "type": "readonly MentionContextSource[]",
+            "description": "Optional multi-source context groups (`Files`, `Diffs`, `Docs`, `People`)."
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/mention.tsx",
+        "extends": [
+          "EditableSiblingProps"
+        ]
+      },
+      {
         "name": "MentionElement",
         "props": [
+          {
+            "name": "loadPreview",
+            "required": false,
+            "type": "( element: MentionPreviewElement, signal: AbortSignal ) => Promise<React.ReactNode>",
+            "description": "Optional async preview loader with abort and stale-result protection."
+          },
           {
             "name": "prefix",
             "required": false,
             "type": "string"
+          },
+          {
+            "name": "renderPreview",
+            "required": false,
+            "type": "( element: MentionPreviewElement, controls: { close: () => void } ) => React.ReactNode",
+            "description": "Optional synchronous preview renderer (or header/actions around async content)."
           }
         ],
         "source": "apps/www/src/registry/components/editor/mention.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "mention-preview",
+              "mention-preview-async"
+            ]
+          }
+        ],
         "extends": [
           "EditorElementProps<typeof MentionPlugin>"
         ]
@@ -1634,6 +1881,12 @@
             "type": "string"
           },
           {
+            "name": "commands",
+            "required": false,
+            "type": "readonly PromptCommand[]",
+            "description": "Parameterized `/` commands offered in this composer."
+          },
+          {
             "name": "disabled",
             "required": false,
             "type": "boolean"
@@ -1654,7 +1907,13 @@
             "name": "items",
             "required": false,
             "type": "readonly PromptEditorItem[]",
-            "description": "What the @ menu offers. Without items, a typed @ stays text."
+            "description": "What the `@` menu offers. Without `items` or `sources`, a typed `@` stays text."
+          },
+          {
+            "name": "loadChipPreview",
+            "required": false,
+            "type": "( element: MentionPreviewElement, signal: AbortSignal ) => Promise<React.ReactNode>",
+            "description": "Optional async loader for expandable chip preview popovers."
           },
           {
             "name": "name",
@@ -1678,12 +1937,25 @@
             "name": "onKeyDown",
             "required": false,
             "type": "React.KeyboardEventHandler<HTMLDivElement>",
-            "description": "Runs after the `@` menu and Enter send shortcuts (`Enter`, `Ctrl+Enter`, `Meta+Enter`, and `Alt+Enter` never reach it). Call `event.preventDefault()` to claim a key such as `ArrowUp` or `Backspace`; guard IME events with `event.nativeEvent.isComposing || event.keyCode === 229`."
+            "description": "Runs after the `@` / `/` menus and Enter send shortcuts (`Enter`, `Ctrl+Enter`, `Meta+Enter`, and `Alt+Enter` never reach it). Call `event.preventDefault()` to claim a key such as `ArrowUp` or `Backspace`; guard IME events with `event.nativeEvent.isComposing || event.keyCode === 229`."
           },
           {
             "name": "placeholder",
             "required": false,
             "type": "string"
+          },
+          {
+            "name": "searchTimeoutMs",
+            "required": false,
+            "type": "number",
+            "default": "DEFAULT_SEARCH_TIMEOUT_MS",
+            "description": "Timeout in ms for async `sources[].search` calls. Defaults to `5000`."
+          },
+          {
+            "name": "sources",
+            "required": false,
+            "type": "readonly PromptContextSource[]",
+            "description": "Multi-source `@` context categories (e.g. Files, Diffs, Docs, People)."
           },
           {
             "name": "value",
@@ -1704,7 +1976,7 @@
             ]
           }
         ],
-        "description": "A message field for a chat form: a text area that also holds chips. Enter presses the form's Send button, and the message is the typed text with each chip as `<mention ref=\"…\">label</mention>`."
+        "description": "A message field for a chat form: a text area that also holds expandable `@` context chips and parameterized `/` commands. Enter presses the form's Send button, and the message is the typed text with each chip as `<mention ref=\"…\">label</mention>`."
       }
     ],
     "remote-cursor-overlay": [

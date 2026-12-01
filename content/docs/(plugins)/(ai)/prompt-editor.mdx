@@ -85,6 +85,12 @@ Enter presses the form's first submit button, so the form sends from `onSubmit` 
 
 ## Examples
 
+### Multi-source `@` context chips, parameterized `/` commands, and `Cmd+K`
+
+Pass `sources` for grouped `@` categories (`Files`, `Diffs`, `Docs`, `People`) with drill-down and async `search`, `commands` for parameterized `/` commands with a caret-anchored argument popover, and `CommandBar` (`npx shadcn@latest add @plate/command-bar`) for a unified `Cmd+K` palette. Clicking a chip or pressing `Alt+Enter` on a selected chip opens its preview popover.
+
+<ComponentPreview name="context-chips-demo" caption="Type @ to drill into Files, Diffs, Docs, or People, click a chip to expand its preview, type /review for parameterized arguments, or press Cmd+K to open the command bar." />
+
 ### AI SDK chat
 
 The demo sends the message and its attached files through the AI SDK's `useChat`, with a local transport that streams a fixed reply instead of calling a model. Pasted and dropped files go to `onFiles`, and removing one moves focus back to the field through its `ref`.
@@ -205,7 +211,11 @@ Edit `PromptEditorPlugin` in the copied `prompt-editor.tsx` to change these rule
 
 **Props**
 
-- `items` (`readonly PromptEditorItem[]` *(optional)*): What the @ menu offers (`{ label, ref, description? }`). The menu displays `description` under `label` when provided and matches the start of any word in `label`, `ref`, or `description`.
+- `items` (`readonly PromptEditorItem[]` *(optional)*): What the @ menu offers (`{ label, ref, description?, group?, keywords?, preview? }`). The menu displays `description` under `label` when provided and matches the start of any word in `label`, `ref`, `group`, `keywords`, or `description`.
+- `sources` (`readonly PromptContextSource[]` *(optional)*): Multi-source `@` context categories (`{ id, label, icon?, items?, search?(query, signal) }`) with category drill-down (`Escape` pops back to all sources) and abortable async search.
+- `commands` (`readonly PromptCommand[]` *(optional)*): Parameterized `/` commands (`{ name, label, arguments?, onRun({ args, insertMention, insertText, message, setMessage }) }`) rendered with a caret-anchored argument popover.
+- `loadChipPreview` (`(element: { label?: string; ref: string }, signal: AbortSignal) => Promise<React.ReactNode>` *(optional)*): Async preview loader for expanded chips with cancellation on close, unmount, or ref change.
+- `searchTimeoutMs` (`number` *(optional)*): Timeout in milliseconds for async `sources[].search` calls. Defaults to `5000`.
 - `name` (`string` *(optional)*): The key the message takes in the form's `FormData`.
 - `value` (`string` *(optional)*): The message of a controlled field.
 - `onChange` (`(message: string) => void` *(optional)*): Called with the message after each change, and before Enter sends.

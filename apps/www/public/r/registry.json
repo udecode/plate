@@ -750,15 +750,52 @@
       "type": "registry:component"
     },
     {
+      "name": "command-argument-popover",
+      "title": "Command Argument Popover",
+      "description": "Keyboard-first typed argument form and caret-anchored popover shared by parameterized slash commands, PromptEditor, and CommandBar.",
+      "dependencies": [
+        "cn"
+      ],
+      "registryDependencies": [
+        "https://platejs.org/r/floating-popover.json",
+        "button",
+        "input"
+      ],
+      "files": [
+        {
+          "path": "src/registry/components/editor/command-argument-popover.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/command-argument-popover.tsx"
+        },
+        {
+          "path": "src/registry/components/editor/command-arguments.ts",
+          "type": "registry:component",
+          "target": "@components/editor/command-arguments.ts"
+        }
+      ],
+      "meta": {
+        "docs": [
+          {
+            "route": "/docs/slash-command"
+          }
+        ],
+        "examples": [
+          "context-chips-demo"
+        ]
+      },
+      "type": "registry:component"
+    },
+    {
       "name": "prompt-editor",
       "title": "Prompt Editor",
-      "description": "A message field for a chat form: a text area that holds mention chips, sends on Enter through the Send button of its form and gives the message as text with each chip as a tag.",
+      "description": "A message field for a chat form: a text area that holds expandable @ context chips and parameterized / commands, sends on Enter through its form, and serializes each chip as a tag.",
       "dependencies": [
         "cn",
         "diff-match-patch-ts@^0.6.0",
         "platejs"
       ],
       "registryDependencies": [
+        "https://platejs.org/r/command-argument-popover.json",
         "https://platejs.org/r/inline-combobox.json",
         "https://platejs.org/r/mention.json",
         "https://platejs.org/r/plate-ui.json"
@@ -782,7 +819,8 @@
           }
         ],
         "examples": [
-          "prompt-editor-demo"
+          "prompt-editor-demo",
+          "context-chips-demo"
         ]
       },
       "type": "registry:component"
@@ -4468,6 +4506,7 @@
         "platejs"
       ],
       "registryDependencies": [
+        "https://platejs.org/r/floating-popover.json",
         "https://platejs.org/r/inline-combobox.json",
         "https://platejs.org/r/suggestion-style.json",
         "https://platejs.org/r/use-mounted.json"
@@ -4503,6 +4542,7 @@
         "unified@^11.0.5"
       ],
       "registryDependencies": [
+        "https://platejs.org/r/command-argument-popover.json",
         "https://platejs.org/r/inline-combobox.json",
         "https://platejs.org/r/media-url-dialog.json"
       ],
@@ -4522,7 +4562,47 @@
         ],
         "examples": [
           "slash-command-demo",
-          "slash-command-items-demo"
+          "slash-command-items-demo",
+          "context-chips-demo"
+        ]
+      },
+      "type": "registry:component"
+    },
+    {
+      "name": "command-bar",
+      "title": "Command Bar",
+      "description": "A Raycast-style Cmd+K / Cmd+Shift+K command palette with inline typed argument forms and context attachment.",
+      "dependencies": [
+        "diff-match-patch-ts@^0.6.0",
+        "platejs"
+      ],
+      "registryDependencies": [
+        "https://platejs.org/r/command-argument-popover.json",
+        "https://platejs.org/r/mention.json",
+        "https://platejs.org/r/slash.json",
+        "command",
+        "dialog"
+      ],
+      "files": [
+        {
+          "path": "src/registry/components/editor/command-bar.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/command-bar.tsx"
+        }
+      ],
+      "meta": {
+        "docs": [
+          {
+            "route": "/docs/slash-command",
+            "title": "Slash"
+          },
+          {
+            "route": "/docs/prompt-editor",
+            "title": "Prompt Editor"
+          }
+        ],
+        "examples": [
+          "context-chips-demo"
         ]
       },
       "type": "registry:component"
@@ -5841,6 +5921,42 @@
         "docs": [
           {
             "route": "/docs/prompt-editor"
+          }
+        ]
+      },
+      "type": "registry:example"
+    },
+    {
+      "name": "context-chips-demo",
+      "title": "Context Chips & Command Bar",
+      "description": "Multi-source expandable @ context chips, parameterized / slash argument popovers, and a Cmd+K / Cmd+Shift+K command bar across AI chat composers and document editors.",
+      "dependencies": [
+        "diff-match-patch-ts@^0.6.0",
+        "platejs"
+      ],
+      "registryDependencies": [
+        "https://platejs.org/r/basic-blocks.json",
+        "https://platejs.org/r/command-bar.json",
+        "https://platejs.org/r/editor.json",
+        "https://platejs.org/r/mention.json",
+        "https://platejs.org/r/prompt-editor.json",
+        "https://platejs.org/r/slash.json",
+        "button",
+        "input-group"
+      ],
+      "files": [
+        {
+          "path": "src/registry/examples/context-chips-demo.tsx",
+          "type": "registry:example"
+        }
+      ],
+      "meta": {
+        "docs": [
+          {
+            "route": "/docs/prompt-editor"
+          },
+          {
+            "route": "/docs/slash-command"
           }
         ]
       },

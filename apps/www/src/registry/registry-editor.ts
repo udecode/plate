@@ -365,7 +365,28 @@ export const editorComponents: Registry['items'] = [
   },
   {
     description:
-      'A message field for a chat form: a text area that holds mention chips, sends on Enter through the Send button of its form and gives the message as text with each chip as a tag.',
+      'Keyboard-first typed argument form and caret-anchored popover shared by parameterized slash commands, PromptEditor, and CommandBar.',
+    files: [
+      {
+        path: 'components/editor/command-argument-popover.tsx',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/command-arguments.ts',
+        type: 'registry:component',
+      },
+    ],
+    meta: {
+      docs: [{ route: '/docs/slash-command' }],
+      examples: ['context-chips-demo'],
+    },
+    name: 'command-argument-popover',
+    title: 'Command Argument Popover',
+    type: 'registry:component',
+  },
+  {
+    description:
+      'A message field for a chat form: a text area that holds expandable @ context chips and parameterized / commands, sends on Enter through its form, and serializes each chip as a tag.',
     files: [
       {
         path: 'components/editor/prompt-editor.tsx',
@@ -378,7 +399,7 @@ export const editorComponents: Registry['items'] = [
     ],
     meta: {
       docs: [{ route: '/docs/prompt-editor' }],
-      examples: ['prompt-editor-demo'],
+      examples: ['prompt-editor-demo', 'context-chips-demo'],
     },
     name: 'prompt-editor',
     title: 'Prompt Editor',

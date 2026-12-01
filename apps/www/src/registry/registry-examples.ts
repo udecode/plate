@@ -251,6 +251,22 @@ export const examples: Registry['items'] = [
     type: 'registry:example',
   },
   {
+    description:
+      'Multi-source expandable @ context chips, parameterized / slash argument popovers, and a Cmd+K / Cmd+Shift+K command bar across AI chat composers and document editors.',
+    files: [
+      { path: 'examples/context-chips-demo.tsx', type: 'registry:example' },
+    ],
+    meta: {
+      docs: [
+        { route: '/docs/prompt-editor' },
+        { route: '/docs/slash-command' },
+      ],
+    },
+    name: 'context-chips-demo',
+    title: 'Context Chips & Command Bar',
+    type: 'registry:example',
+  },
+  {
     files: [
       {
         path: 'examples/controlled-demo.tsx',

@@ -29,6 +29,7 @@ import {
   TableOfContentsIcon,
 } from 'lucide-react';
 import {
+  type Anchor,
   BaseBlockquotePlugin,
   BaseCodeBlockPlugin,
   BaseCodePlugin,
@@ -38,6 +39,8 @@ import {
   BaseParagraphPlugin,
   type Element as PlateElement,
   type PluginTransaction,
+  type Range,
+  RangeApi,
 } from 'platejs';
 import { AIPlugin } from 'platejs/ai/react';
 import { BaseBoardPlugin } from 'platejs/board';
@@ -66,6 +69,11 @@ import { BaseTocPlugin } from 'platejs/toc';
 import { BaseUploadPlugin, type UploadKind } from 'platejs/upload';
 import * as React from 'react';
 
+import { CommandArgumentPopover } from './command-argument-popover';
+import {
+  type CommandArgument,
+  matchParameterizedCommand,
+} from './command-arguments';
 import {
   InlineCombobox,
   InlineComboboxContent,
@@ -74,28 +82,40 @@ import {
   InlineComboboxGroupLabel,
   InlineComboboxItem,
   rankOptions,
+  useInlineComboboxDismiss,
+  useInlineComboboxMatch,
   useInlineComboboxQuery,
 } from './inline-combobox';
 import { MediaUrlPlugin, type MediaUrlTarget } from './media-url-dialog';
 
 type CanTransaction = Omit<PluginTransaction, 'dom' | 'history' | 'plugins'>;
 
-type Item = {
-  icon: React.ReactNode;
-  label: string;
+export type SlashMenuItem = {
+  arguments?: readonly CommandArgument[];
   /**
    * The block an `onClick` insert places later, such as media a URL dialog
    * asks for. The menu dry-runs it to disable the item.
    */
   block?: (editor: Editor) => PlateElement | undefined;
+  /** Optional dry-run probe for parameterized `onRun` items. */
+  canRun?: (editor: Editor, tx: CanTransaction) => boolean | void;
   description?: string;
   focusEditor?: boolean;
+  icon: React.ReactNode;
   isAvailable?: (editor: Editor) => boolean;
   keywords?: readonly string[];
+  label: string;
   shortcut?: string;
   onClick?: (editor: Editor) => void;
+  onRun?: (
+    editor: Editor,
+    tx: CanTransaction,
+    args: Record<string, string>
+  ) => boolean | void;
   onSelect?: (editor: Editor, tx: CanTransaction) => boolean | void;
 };
+
+type Item = SlashMenuItem;
 
 const columnsItem = (columns: 2 | 3): Item => ({
   icon: columns === 2 ? <Columns2Icon /> : <Columns3Icon />,
@@ -175,10 +195,12 @@ const mediaItem = ({
       : undefined,
 });
 
-type Group = {
+export type SlashMenuGroup = {
   group: string;
-  items: readonly Item[];
+  items: readonly SlashMenuItem[];
 };
+
+type Group = SlashMenuGroup;
 
 /**
  * A slash menu item an app adds through `SlashPlugin`'s `items` state. It joins
@@ -462,7 +484,7 @@ const groups: Group[] = [
   },
 ];
 
-const isNotInCode = (editor: Editor) => {
+export const isNotInCode = (editor: Editor) => {
   const codeBlock = editor.plugin(BaseCodeBlockPlugin);
   const code = editor.plugin(BaseCodePlugin);
 
@@ -518,6 +540,45 @@ const mergeGroups = (appItems: readonly SlashItem[]): readonly Group[] => {
   });
 };
 
+const SLASH_RUN_REFUSED = new Error('slash-run-refused');
+
+const computeRefusedSlashLabels = (
+  allGroups: readonly Group[],
+  editor: Editor
+) => {
+  const entry = editor.read.selection() ? editor.read.nodes.block() : undefined;
+  const readOnly = editor.read.view.isReadOnly();
+
+  return new Set(
+    allGroups.flatMap(({ items }) =>
+      items.flatMap(
+        ({ block, canRun, isAvailable, label, onRun, onSelect }) => {
+          if (!(isAvailable?.(editor) ?? true)) return [];
+          if (readOnly && (onSelect || onRun || block)) return [label];
+          if (onSelect && !editor.can((tx) => onSelect(editor, tx))) {
+            return [label];
+          }
+          if (canRun && !editor.can((tx) => canRun(editor, tx))) {
+            return [label];
+          }
+
+          const placeholder = block?.(editor);
+
+          return placeholder &&
+            (!entry ||
+              !editor.can(
+                (tx) =>
+                  tx.blocks.insert(placeholder, { after: entry[1] }) !==
+                  undefined
+              ))
+            ? [label]
+            : [];
+        }
+      )
+    )
+  );
+};
+
 const getAvailableGroups = (
   allGroups: readonly Group[],
   editor: Editor,
@@ -534,84 +595,211 @@ const getAvailableGroups = (
     }))
     .filter(({ items }) => items.length > 0);
 
+/**
+ * Resolves the available `SlashPlugin` groups for the current editor selection
+ * (respecting `isNotInCode`, locks, Suggesting mode, read-only, and `editor.can`
+ * dry-runs). Shared by `SlashCombobox` and `EditorCommandBar`.
+ */
+export function getAvailableSlashGroups(
+  editor: Editor,
+  appItems: readonly SlashItem[] = []
+): readonly SlashMenuGroup[] {
+  if (!isNotInCode(editor)) return [];
+
+  const allGroups = mergeGroups(appItems);
+  const refused = computeRefusedSlashLabels(allGroups, editor);
+
+  return getAvailableGroups(allGroups, editor, refused, null);
+}
+
+type PendingSlashCommand = {
+  anchor: Anchor<Range>;
+  anchorRect: DOMRect;
+  inlineArg: string;
+  item: SlashMenuItem;
+};
+
 export function SlashCombobox({ editableRef }: EditableSiblingProps) {
+  const editor = useEditor();
+  const [pending, setPending] = React.useState<PendingSlashCommand | null>(
+    null
+  );
+
+  const pendingRef = React.useRef<PendingSlashCommand | null>(null);
+
+  React.useLayoutEffect(() => {
+    pendingRef.current = pending;
+  });
+
+  React.useEffect(
+    () => () => {
+      pendingRef.current?.anchor.release();
+    },
+    []
+  );
+
+  const openParameterized = React.useCallback(
+    (item: SlashMenuItem, matchRange: Range, inlineArg: string) => {
+      const anchorRect =
+        editor.api.dom.resolveRangeRect(matchRange) ??
+        editableRef.current?.getBoundingClientRect() ??
+        new DOMRect(0, 0, 0, 0);
+      const anchor = editor.anchor(matchRange, { deletion: 'drop' });
+
+      pendingRef.current?.anchor.release();
+      setPending({ anchor, anchorRect, inlineArg, item });
+    },
+    [editableRef, editor]
+  );
+
+  const cancelPending = React.useCallback(() => {
+    pendingRef.current?.anchor.release();
+    setPending(null);
+    editor.api.dom.focus();
+  }, [editor]);
+
   return (
-    <InlineCombobox
-      editableRef={editableRef}
-      trigger="/"
-      triggerQuery={isNotInCode}
-    >
-      <SlashComboboxContent />
-    </InlineCombobox>
+    <>
+      <InlineCombobox
+        editableRef={editableRef}
+        maxQueryLength={200}
+        trigger="/"
+        triggerQuery={isNotInCode}
+      >
+        <SlashComboboxContent onOpenParameterized={openParameterized} />
+      </InlineCombobox>
+
+      {pending?.item.arguments ? (
+        <CommandArgumentPopover
+          anchorRect={pending.anchorRect}
+          arguments={pending.item.arguments}
+          description={pending.item.description}
+          inlineArg={pending.inlineArg}
+          open={true}
+          title={pending.item.label}
+          onCancel={cancelPending}
+          onSubmit={(values) => {
+            const current = pending;
+
+            setPending(null);
+            const range = current.anchor.resolve(editor);
+
+            current.anchor.release();
+            if (range && !editor.read.view.isReadOnly()) {
+              try {
+                editor.update({ history: 'new-batch' }, (tx) => {
+                  tx.text.delete({ at: range });
+                  tx.selection.set(RangeApi.start(range));
+
+                  if (current.item.onRun?.(editor, tx, values) === false) {
+                    throw SLASH_RUN_REFUSED;
+                  }
+                });
+              } catch (error) {
+                if (error !== SLASH_RUN_REFUSED) throw error;
+              }
+            }
+            if (current.item.focusEditor !== false) {
+              editor.api.dom.focus();
+            }
+          }}
+        />
+      ) : null}
+    </>
   );
 }
 
-function SlashComboboxContent() {
+function SlashComboboxContent({
+  onOpenParameterized,
+}: {
+  onOpenParameterized: (
+    item: SlashMenuItem,
+    matchRange: Range,
+    inlineArg: string
+  ) => void;
+}) {
   const editor = useEditor();
 
   if (editor.plugin(BaseUploadPlugin).installed) {
-    return <UploadAwareSlashComboboxContent />;
+    return (
+      <UploadAwareSlashComboboxContent
+        onOpenParameterized={onOpenParameterized}
+      />
+    );
   }
 
-  return <SlashComboboxContentView uploadRules={null} />;
+  return (
+    <SlashComboboxContentView
+      uploadRules={null}
+      onOpenParameterized={onOpenParameterized}
+    />
+  );
 }
 
-function UploadAwareSlashComboboxContent() {
+function UploadAwareSlashComboboxContent({
+  onOpenParameterized,
+}: {
+  onOpenParameterized: (
+    item: SlashMenuItem,
+    matchRange: Range,
+    inlineArg: string
+  ) => void;
+}) {
   const uploadRules = usePluginStore(BaseUploadPlugin, 'rules');
 
-  return <SlashComboboxContentView uploadRules={uploadRules} />;
+  return (
+    <SlashComboboxContentView
+      uploadRules={uploadRules}
+      onOpenParameterized={onOpenParameterized}
+    />
+  );
 }
 
-function SlashComboboxContentView({ uploadRules }: { uploadRules: unknown }) {
+function SlashComboboxContentView({
+  onOpenParameterized,
+  uploadRules,
+}: {
+  onOpenParameterized: (
+    item: SlashMenuItem,
+    matchRange: Range,
+    inlineArg: string
+  ) => void;
+  uploadRules: unknown;
+}) {
   const editor = useEditor();
   const query = useInlineComboboxQuery();
+  const match = useInlineComboboxMatch();
+  const dismiss = useInlineComboboxDismiss();
   const appItems = usePluginStore(SlashPlugin, 'items');
   const allGroups = mergeGroups(appItems);
   // This content mounts when the menu opens, so each item's insert is dry-run
   // once per open rather than on every query keystroke. A lock, the schema,
   // read-only or Suggesting can refuse it.
-  const [refused] = React.useState(() => {
-    const entry = editor.read.selection()
-      ? editor.read.nodes.block()
-      : undefined;
-
-    return new Set(
-      allGroups.flatMap(({ items }) =>
-        items.flatMap(({ block, isAvailable, label, onSelect }) => {
-          if (!(isAvailable?.(editor) ?? true)) return [];
-          if (onSelect && !editor.can((tx) => onSelect(editor, tx))) {
-            return [label];
-          }
-
-          const placeholder = block?.(editor);
-
-          return placeholder &&
-            (!entry ||
-              !editor.can(
-                (tx) =>
-                  tx.blocks.insert(placeholder, { after: entry[1] }) !==
-                  undefined
-              ))
-            ? [label]
-            : [];
-        })
-      )
-    );
-  });
+  const [refused] = React.useState(() =>
+    computeRefusedSlashLabels(allGroups, editor)
+  );
   const availableGroups = getAvailableGroups(
     allGroups,
     editor,
     refused,
     uploadRules
   );
-  const rankedAcrossGroups = rankOptions(
-    availableGroups.flatMap(({ group, items }) =>
-      items.map((item) => ({ ...item, group }))
-    ),
-    query
+  const flatAvailable = availableGroups.flatMap(({ group, items }) =>
+    items.map((item) => ({ ...item, group }))
   );
+  const rankedAcrossGroups = rankOptions(flatAvailable, query);
+  const paramMatch =
+    rankedAcrossGroups.length === 0
+      ? matchParameterizedCommand(query, flatAvailable)
+      : null;
+  const inlineArg = paramMatch?.inlineArg ?? '';
   const sections = query.trim()
-    ? [{ group: undefined, items: rankedAcrossGroups }]
+    ? [
+        {
+          group: undefined,
+          items: paramMatch ? [paramMatch.command] : rankedAcrossGroups,
+        },
+      ]
     : availableGroups;
 
   return (
@@ -624,8 +812,9 @@ function SlashComboboxContentView({ uploadRules }: { uploadRules: unknown }) {
             <InlineComboboxGroupLabel>{group}</InlineComboboxGroupLabel>
           ) : null}
 
-          {items.map(
-            ({
+          {items.map((item) => {
+            const {
+              arguments: args,
               description,
               focusEditor,
               icon,
@@ -633,7 +822,10 @@ function SlashComboboxContentView({ uploadRules }: { uploadRules: unknown }) {
               onClick,
               onSelect,
               shortcut,
-            }) => (
+            } = item;
+            const hasArgs = Boolean(args?.length);
+
+            return (
               <InlineComboboxItem
                 key={label}
                 className={
@@ -641,24 +833,47 @@ function SlashComboboxContentView({ uploadRules }: { uploadRules: unknown }) {
                     ? 'group/slash-item h-auto py-1.5'
                     : 'group/slash-item'
                 }
+                complete={!hasArgs}
+                focusEditor={hasArgs ? false : focusEditor}
                 onClick={() => {
-                  onClick?.(editor);
+                  if (hasArgs) {
+                    if (!match) return;
+                    const { range } = match;
+
+                    dismiss();
+                    onOpenParameterized(item, range, inlineArg);
+                  } else {
+                    onClick?.(editor);
+                  }
                 }}
-                onSelect={(tx) => onSelect?.(editor, tx)}
-                focusEditor={focusEditor}
+                onSelect={hasArgs ? undefined : (tx) => onSelect?.(editor, tx)}
               >
                 <div className="me-2 shrink-0 text-muted-foreground">
                   {icon}
                 </div>
                 {description ? (
                   <div className="min-w-0 flex-1">
-                    <div className="truncate">{label}</div>
+                    <div className="flex items-center gap-1.5">
+                      <span className="truncate">{label}</span>
+                      {args && args.length > 0 ? (
+                        <span className="rounded bg-muted px-1 py-0.5 font-mono text-xs text-muted-foreground">
+                          {args.map((arg) => arg.name).join(' · ')}
+                        </span>
+                      ) : null}
+                    </div>
                     <div className="truncate text-xs text-muted-foreground">
                       {description}
                     </div>
                   </div>
                 ) : (
-                  <span className="truncate">{label}</span>
+                  <div className="flex min-w-0 items-center gap-1.5">
+                    <span className="truncate">{label}</span>
+                    {args && args.length > 0 ? (
+                      <span className="rounded bg-muted px-1 py-0.5 font-mono text-xs text-muted-foreground">
+                        {args.map((arg) => arg.name).join(' · ')}
+                      </span>
+                    ) : null}
+                  </div>
                 )}
                 {shortcut ? (
                   <span
@@ -669,8 +884,8 @@ function SlashComboboxContentView({ uploadRules }: { uploadRules: unknown }) {
                   </span>
                 ) : null}
               </InlineComboboxItem>
-            )
-          )}
+            );
+          })}
         </InlineComboboxGroup>
       ))}
     </InlineComboboxContent>

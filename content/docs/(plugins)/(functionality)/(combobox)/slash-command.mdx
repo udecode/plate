@@ -117,6 +117,53 @@ const editor = createEditor({
 
 An item takes `label`, `icon`, `group`, optional `isAvailable`, `keywords`, `description`, `shortcut`, and `onSelect` or `onClick`. Its `icon` is a function that returns the icon, such as `() => <PenLineIcon />`, because plugin state holds data and functions rather than React elements. `onSelect` runs inside the menu's transaction and replaces the typed `/` and query; return `false` to keep them.
 
+## Parameterized commands and `CommandBar`
+
+Add `arguments` (`text` or `select`) and `onRun(editor, tx, args)` to any `SlashItem` to collect typed arguments in a caret-anchored popover before running the command in a single undoable transaction. Pair `SlashPlugin` with `CommandBarPlugin` (`npx shadcn@latest add @plate/command-bar`) to expose the same catalog via `Cmd+Shift+K` (`LinkPlugin` keeps `Cmd+K`).
+
+```tsx
+import { BookOpenCheck } from 'lucide-react';
+import { createEditor } from 'platejs/react';
+
+import { CommandBarPlugin } from '@/components/editor/command-bar';
+import { SlashPlugin } from '@/components/editor/slash';
+
+const editor = createEditor({
+  plugins: [
+    SlashPlugin.configure({
+      initialState: {
+        items: [
+          {
+            arguments: [
+              {
+                defaultValue: 'fr',
+                label: 'Language',
+                name: 'language',
+                options: [
+                  { label: 'French', value: 'fr' },
+                  { label: 'Spanish', value: 'es' },
+                ],
+                required: true,
+                type: 'select',
+              },
+            ],
+            group: 'Commands',
+            icon: () => <BookOpenCheck className="size-4" />,
+            label: 'Translate',
+            onRun: (_editor, tx, args) => {
+              tx.text.insert(`[Translate -> ${args.language}] `);
+            },
+          },
+        ],
+      },
+    }),
+    CommandBarPlugin,
+  ],
+});
+```
+
+<ComponentPreview name="context-chips-demo" caption="Type /Translate or /Review stamp in the document editor to open the parameterized argument popover, or press Cmd+Shift+K to open the command bar." />
+
 ## Usage
 
 How to use slash commands:
@@ -142,6 +189,7 @@ Available options include:
 | API | Source | Use |
 |-----|--------|-----|
 | `SlashPlugin` | `slash` registry | Edit-only plugin that mounts `SlashCombobox` in `afterEditable` and holds app `items` in state. |
-| `SlashItem` | `slash` registry | One app item: `label`, `icon` function, `group`, optional `isAvailable`, `keywords`, `description`, `shortcut`, and `onSelect` or `onClick`. |
+| `SlashItem` | `slash` registry | One app item: `label`, `icon` function, `group`, optional `isAvailable`, `keywords`, `description`, `shortcut`, `arguments`, `canRun`, `onRun`, and `onSelect` or `onClick`. |
+| `CommandBarPlugin` | `command-bar` registry | Edit-only plugin exposing `SlashPlugin` items and custom actions in a `Cmd+Shift+K` dialog with inline typed argument forms. |
 | `SlashKit` | `slash` registry | Single-element kit containing `SlashPlugin`. |
 | `SlashCombobox` | `slash` registry | The slash menu, passing `trigger="/"` and the code `triggerQuery` to `InlineCombobox`, built from the file's `groups` list merged with the plugin's `items`. Edit `groups` to remove or reorder built-in options. While you type, the menu lists matches best first and keeps list order only between equal matches. |

@@ -52,6 +52,7 @@ type InlineComboboxContextValue = {
   box: UseComboboxReturn;
   editableRef: React.RefObject<HTMLDivElement | null>;
   itemCount: number;
+  loading: boolean;
   match: ComboboxMatch | null;
   open: boolean;
   registerContent: (node: HTMLDivElement | null) => void;
@@ -492,6 +493,7 @@ const InlineCombobox = ({
   label,
   loading = false,
   maxQueryLength,
+  onKeyDown: onKeyDownProp,
   queryPattern,
   trigger,
   triggerPreviousCharPattern,
@@ -505,6 +507,8 @@ const InlineCombobox = ({
   /** Options are still loading: Enter and Tab do nothing. */
   loading?: boolean;
   maxQueryLength?: UseComboboxOptions['maxQueryLength'];
+  /** Runs before the default list key handler; return true to claim the key (e.g. Escape to pop a submenu). */
+  onKeyDown?: UseComboboxOptions['onKeyDown'];
   queryPattern?: UseComboboxOptions['queryPattern'];
   triggerPreviousCharPattern?: UseComboboxOptions['triggerPreviousCharPattern'];
   triggerQuery?: UseComboboxOptions['triggerQuery'];
@@ -578,6 +582,7 @@ const InlineCombobox = ({
 
   const onKeyDown = React.useCallback(
     (event: React.KeyboardEvent<HTMLDivElement>) => {
+      if (onKeyDownProp?.(event)) return true;
       if (loading) {
         return event.key === 'Enter' || event.key === 'Tab';
       }
@@ -608,7 +613,7 @@ const InlineCombobox = ({
 
       return true;
     },
-    [activateOption, loading]
+    [activateOption, loading, onKeyDownProp]
   );
 
   const editor = useEditor();
@@ -703,6 +708,7 @@ const InlineCombobox = ({
       box,
       editableRef,
       itemCount: items.count,
+      loading,
       match,
       onOptionPointerMove,
       onUserScroll,
@@ -718,6 +724,7 @@ const InlineCombobox = ({
       editableRef,
       effectiveActiveId,
       items.count,
+      loading,
       match,
       onOptionPointerMove,
       onUserScroll,
@@ -746,6 +753,7 @@ const InlineComboboxContent = ({
     anchor: anchorCache,
     box,
     editableRef,
+    loading,
     match,
     onUserScroll,
     open,
@@ -989,10 +997,12 @@ const InlineComboboxContent = ({
           {...props}
           id={box.listboxId}
           ref={setListboxRef}
+          aria-busy={loading || undefined}
           className={cn(
             'cn-command cn-command-list cn-menu-target cn-menu-translucent max-h-[min(--spacing(72),var(--popover-available-height,--spacing(72)))] w-[300px] overflow-x-hidden overflow-y-auto shadow-md',
             className
           )}
+          data-loading={loading ? 'true' : undefined}
           role="listbox"
           tabIndex={-1}
           // Keep the editor focused unless an IME is composing: the blur ends it.
@@ -1012,6 +1022,7 @@ const comboboxItemVariants = cva(
 
 const InlineComboboxItem = ({
   className,
+  complete = true,
   focusEditor = true,
   id: providedId,
   onClick,
@@ -1019,6 +1030,12 @@ const InlineComboboxItem = ({
   onSelect,
   ...props
 }: Omit<React.HTMLAttributes<HTMLDivElement>, 'onSelect'> & {
+  /**
+   * When false, clicking or pressing Enter invokes `onClick` without deleting
+   * the trigger/query or closing the combobox (for submenu drill-down or
+   * deferred anchor-backed actions). Defaults to `true`.
+   */
+  complete?: boolean;
   focusEditor?: boolean;
   /** Insert the completion. Return false to refuse and keep the query. */
   onSelect?: ComboboxCompletion;
@@ -1051,8 +1068,10 @@ const InlineComboboxItem = ({
       role="option"
       tabIndex={-1}
       onClick={(event) => {
-        if (!box.complete(match, (tx) => onSelect?.(tx))) return;
-        if (focusEditor) editor.api.dom.focus();
+        if (complete) {
+          if (!box.complete(match, (tx) => onSelect?.(tx))) return;
+          if (focusEditor) editor.api.dom.focus();
+        }
         onClick?.(event);
       }}
       onPointerMove={(event) => {
@@ -1144,6 +1163,10 @@ function InlineComboboxGroupLabel({
   );
 }
 
+const useInlineComboboxMatch = () => useInlineComboboxContext().match;
+
+const useInlineComboboxDismiss = () => useInlineComboboxContext().box.dismiss;
+
 export {
   InlineCombobox,
   InlineComboboxContent,
@@ -1152,5 +1175,7 @@ export {
   InlineComboboxGroupLabel,
   InlineComboboxItem,
   rankOptions,
+  useInlineComboboxDismiss,
+  useInlineComboboxMatch,
   useInlineComboboxQuery,
 };

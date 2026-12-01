@@ -1,5 +1,5 @@
 {
-  "generation": "dade757d3c88f6a510f4aa8b85229230381faddfbfaf78b6c99734132fb396cc",
+  "generation": "507183b8240d3b9a0851f01b4779f5260209bafe676f465cc4433ec193403a56",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -766,7 +766,44 @@
           ]
         },
         {
-          "description": "A message field for a chat form: a text area that holds mention chips, sends on Enter through the Send button of its form and gives the message as text with each chip as a tag.",
+          "description": "Keyboard-first typed argument form and caret-anchored popover shared by parameterized slash commands, PromptEditor, and CommandBar.",
+          "files": [
+            {
+              "path": "components/editor/command-argument-popover.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/command-argument-popover.tsx"
+            },
+            {
+              "path": "components/editor/command-arguments.ts",
+              "type": "registry:component",
+              "target": "@components/editor/command-arguments.ts"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/slash-command"
+              }
+            ],
+            "examples": [
+              "context-chips-demo"
+            ]
+          },
+          "name": "command-argument-popover",
+          "title": "Command Argument Popover",
+          "type": "registry:component",
+          "dependencies": [
+            "cn",
+            "lucide-react"
+          ],
+          "registryDependencies": [
+            "@plate/floating-popover",
+            "button",
+            "input"
+          ]
+        },
+        {
+          "description": "A message field for a chat form: a text area that holds expandable @ context chips and parameterized / commands, sends on Enter through its form, and serializes each chip as a tag.",
           "files": [
             {
               "path": "components/editor/prompt-editor.tsx",
@@ -786,7 +823,8 @@
               }
             ],
             "examples": [
-              "prompt-editor-demo"
+              "prompt-editor-demo",
+              "context-chips-demo"
             ]
           },
           "name": "prompt-editor",
@@ -795,9 +833,11 @@
           "dependencies": [
             "cn",
             "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
             "platejs"
           ],
           "registryDependencies": [
+            "@plate/command-argument-popover",
             "@plate/inline-combobox",
             "@plate/mention",
             "@plate/plate-ui"
@@ -4544,9 +4584,11 @@
           "dependencies": [
             "cn",
             "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
             "platejs"
           ],
           "registryDependencies": [
+            "@plate/floating-popover",
             "@plate/inline-combobox",
             "@plate/suggestion-style",
             "@plate/use-mounted"
@@ -4573,7 +4615,8 @@
             ],
             "examples": [
               "slash-command-demo",
-              "slash-command-items-demo"
+              "slash-command-items-demo",
+              "context-chips-demo"
             ]
           },
           "dependencies": [
@@ -4585,8 +4628,49 @@
             "unified@^11.0.5"
           ],
           "registryDependencies": [
+            "@plate/command-argument-popover",
             "@plate/inline-combobox",
             "@plate/media-url-dialog"
+          ]
+        },
+        {
+          "files": [
+            {
+              "path": "components/editor/command-bar.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/command-bar.tsx"
+            }
+          ],
+          "name": "command-bar",
+          "type": "registry:component",
+          "description": "A Raycast-style Cmd+K / Cmd+Shift+K command palette with inline typed argument forms and context attachment.",
+          "title": "Command Bar",
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/slash-command",
+                "title": "Slash"
+              },
+              {
+                "route": "/docs/prompt-editor",
+                "title": "Prompt Editor"
+              }
+            ],
+            "examples": [
+              "context-chips-demo"
+            ]
+          },
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/command-argument-popover",
+            "@plate/mention",
+            "@plate/slash",
+            "command",
+            "dialog"
           ]
         },
         {
@@ -5912,6 +5996,43 @@
           ],
           "registryDependencies": [
             "@plate/prompt-editor",
+            "input-group"
+          ]
+        },
+        {
+          "description": "Multi-source expandable @ context chips, parameterized / slash argument popovers, and a Cmd+K / Cmd+Shift+K command bar across AI chat composers and document editors.",
+          "files": [
+            {
+              "path": "examples/context-chips-demo.tsx",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/prompt-editor"
+              },
+              {
+                "route": "/docs/slash-command"
+              }
+            ]
+          },
+          "name": "context-chips-demo",
+          "title": "Context Chips & Command Bar",
+          "type": "registry:example",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/basic-blocks",
+            "@plate/command-bar",
+            "@plate/editor",
+            "@plate/mention",
+            "@plate/prompt-editor",
+            "@plate/slash",
+            "button",
             "input-group"
           ]
         },
@@ -9327,7 +9448,44 @@
           ]
         },
         {
-          "description": "A message field for a chat form: a text area that holds mention chips, sends on Enter through the Send button of its form and gives the message as text with each chip as a tag.",
+          "description": "Keyboard-first typed argument form and caret-anchored popover shared by parameterized slash commands, PromptEditor, and CommandBar.",
+          "files": [
+            {
+              "path": "components/editor/command-argument-popover.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/command-argument-popover.tsx"
+            },
+            {
+              "path": "components/editor/command-arguments.ts",
+              "type": "registry:component",
+              "target": "@components/editor/command-arguments.ts"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/slash-command"
+              }
+            ],
+            "examples": [
+              "context-chips-demo"
+            ]
+          },
+          "name": "command-argument-popover",
+          "title": "Command Argument Popover",
+          "type": "registry:component",
+          "dependencies": [
+            "cn",
+            "lucide-react"
+          ],
+          "registryDependencies": [
+            "@plate/floating-popover",
+            "button",
+            "input"
+          ]
+        },
+        {
+          "description": "A message field for a chat form: a text area that holds expandable @ context chips and parameterized / commands, sends on Enter through its form, and serializes each chip as a tag.",
           "files": [
             {
               "path": "components/editor/prompt-editor.tsx",
@@ -9347,7 +9505,8 @@
               }
             ],
             "examples": [
-              "prompt-editor-demo"
+              "prompt-editor-demo",
+              "context-chips-demo"
             ]
           },
           "name": "prompt-editor",
@@ -9356,9 +9515,11 @@
           "dependencies": [
             "cn",
             "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
             "platejs"
           ],
           "registryDependencies": [
+            "@plate/command-argument-popover",
             "@plate/inline-combobox",
             "@plate/mention",
             "@plate/plate-ui"
@@ -13103,9 +13264,11 @@
           "dependencies": [
             "cn",
             "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
             "platejs"
           ],
           "registryDependencies": [
+            "@plate/floating-popover",
             "@plate/inline-combobox",
             "@plate/suggestion-style",
             "@plate/use-mounted"
@@ -13132,7 +13295,8 @@
             ],
             "examples": [
               "slash-command-demo",
-              "slash-command-items-demo"
+              "slash-command-items-demo",
+              "context-chips-demo"
             ]
           },
           "dependencies": [
@@ -13144,8 +13308,49 @@
             "unified@^11.0.5"
           ],
           "registryDependencies": [
+            "@plate/command-argument-popover",
             "@plate/inline-combobox",
             "@plate/media-url-dialog"
+          ]
+        },
+        {
+          "files": [
+            {
+              "path": "components/editor/command-bar.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/command-bar.tsx"
+            }
+          ],
+          "name": "command-bar",
+          "type": "registry:component",
+          "description": "A Raycast-style Cmd+K / Cmd+Shift+K command palette with inline typed argument forms and context attachment.",
+          "title": "Command Bar",
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/slash-command",
+                "title": "Slash"
+              },
+              {
+                "route": "/docs/prompt-editor",
+                "title": "Prompt Editor"
+              }
+            ],
+            "examples": [
+              "context-chips-demo"
+            ]
+          },
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/command-argument-popover",
+            "@plate/mention",
+            "@plate/slash",
+            "command",
+            "dialog"
           ]
         },
         {
@@ -14471,6 +14676,43 @@
           ],
           "registryDependencies": [
             "@plate/prompt-editor",
+            "input-group"
+          ]
+        },
+        {
+          "description": "Multi-source expandable @ context chips, parameterized / slash argument popovers, and a Cmd+K / Cmd+Shift+K command bar across AI chat composers and document editors.",
+          "files": [
+            {
+              "path": "examples/context-chips-demo.tsx",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/prompt-editor"
+              },
+              {
+                "route": "/docs/slash-command"
+              }
+            ]
+          },
+          "name": "context-chips-demo",
+          "title": "Context Chips & Command Bar",
+          "type": "registry:example",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/basic-blocks",
+            "@plate/command-bar",
+            "@plate/editor",
+            "@plate/mention",
+            "@plate/prompt-editor",
+            "@plate/slash",
+            "button",
             "input-group"
           ]
         },
