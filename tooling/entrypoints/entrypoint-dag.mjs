@@ -623,7 +623,9 @@ export const entrypointDags = {
           peerDependencies: ['@testing-library/react', 'react', 'react-dom'],
         })
       ),
-      root: headless(root([], ['platejs', 'platejs/testing'])),
+      root: headless(
+        root([], ['platejs', 'platejs/compiler', 'platejs/testing'])
+      ),
     },
     packageRoot: 'packages/test',
     sourceMarker: '/packages/test/src/',

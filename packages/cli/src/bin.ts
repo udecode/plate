@@ -13,6 +13,7 @@ import { createEditorMigration } from './migrate';
 import { runEditorMigrationInput, runEditorMigrations } from './run-migration';
 import { registerSkillsCommand } from './skills';
 import { registerSyncCommand } from './sync';
+import { runVerifyPassthrough } from './verify';
 
 const DEFAULT_ENTRY = 'src/editor.ts';
 const packageJson = createRequire(import.meta.url)('../package.json') as {
@@ -43,6 +44,14 @@ registerDepsCommand(program);
 registerCodemodCommand(program);
 registerSyncCommand(program);
 registerSkillsCommand(program);
+
+program
+  .command('verify')
+  .description(
+    'Forward all arguments verbatim to plate-verify from node_modules/.bin or PATH.'
+  )
+  .allowUnknownOption(true)
+  .argument('[args...]', 'arguments forwarded to plate-verify');
 
 program
   .command('generate')
@@ -178,9 +187,13 @@ migrateCommand
     }
   );
 
-program.parseAsync().catch((error: unknown) => {
-  process.stderr.write(
-    `${error instanceof Error ? error.message : String(error)}\n`
-  );
-  process.exitCode = 1;
-});
+if (process.argv[2] === 'verify') {
+  process.exitCode = runVerifyPassthrough(process.argv.slice(3));
+} else {
+  program.parseAsync().catch((error: unknown) => {
+    process.stderr.write(
+      `${error instanceof Error ? error.message : String(error)}\n`
+    );
+    process.exitCode = 1;
+  });
+}

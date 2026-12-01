@@ -337,3 +337,32 @@ The built-in `fragment`, `element`, and `text` tags construct nodes; `cursor`,
 `anchor`, and `focus` place selection endpoints. The `selection` tag constructs
 a range. Use `@platejs/test` when its Plate vocabulary and harnesses cover the
 fixture.
+
+## Schema-derived document generation
+
+Use `createEditorArbitrary` from `@platejs/test` with a compiled
+`EditorSchemaContract` from `platejs/compiler` to generate deterministic,
+schema-valid documents for property tests without extra dependencies.
+
+```ts
+import { createEditorArbitrary } from '@platejs/test';
+import { BaseBoldPlugin, BaseParagraphPlugin, createEditor } from 'platejs';
+import { compileEditor } from 'platejs/compiler';
+
+const plugins = [BaseParagraphPlugin, BaseBoldPlugin] as const;
+const { schema } = compileEditor({ plugins });
+const arbitrary = createEditorArbitrary(schema, {
+  maxChildren: 4,
+  maxDepth: 3,
+});
+
+const editor = createEditor({ plugins });
+const value = arbitrary.generate(42);
+
+editor.read.schema.assertDocument({ children: value });
+```
+
+Pass `propertyValues` in options when a custom plugin declares a required
+property with a runtime `validate` function that cannot be inferred from the
+JSON contract alone. Compose with `fast-check` using
+`fc.integer().map(arbitrary.generate)`.

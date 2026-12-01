@@ -230,6 +230,7 @@
     "source-hash:partition:root": {
       "cache": true,
       "dependsOn": [
+        "platejs#source-hash:partition:compiler",
         "platejs#source-hash:partition:root",
         "platejs#source-hash:partition:testing"
       ],
@@ -362,7 +363,9 @@
     "test:partition:root": {
       "cache": true,
       "dependsOn": [
+        "platejs#source-hash:partition:compiler",
         "platejs#source-hash:partition:root",
+        "platejs#source-hash:partition:table",
         "platejs#source-hash:partition:testing",
         "plitejs#source-hash:partition:core",
         "plitejs#source-hash:partition:testing",
