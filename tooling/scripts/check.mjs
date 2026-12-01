@@ -502,6 +502,7 @@ export const steps = [
   },
   {
     name: 'lint-baseline',
+    land: true,
     quick: true,
     run: 'node tooling/oxlint/plate-baseline.mjs --check',
     fix: 'pnpm lint:baseline',
@@ -912,6 +913,7 @@ export const steps = [
   },
   {
     name: 'markdown-round-trip',
+    optIn: '--audit',
     cores: 4,
     private: true,
     run: 'pnpm check:markdown-round-trip && bun test ./packages/platejs/scripts/markdown-round-trip-previews.spec.ts',
@@ -1212,7 +1214,9 @@ export const steps = [
       'packages/test/dist',
     ],
     after: ['public-types'],
-    run: 'pnpm plite:release:packages',
+    run: hasPrivateHalf(root)
+      ? 'pnpm plite:release:packages && node tooling/scripts/measure-browser-handle.mjs --skip-build'
+      : 'pnpm plite:release:packages',
     affected: (files) =>
       touches(
         'apps/www/src/generated/api-reference-manifest.json',
@@ -1226,7 +1230,8 @@ export const steps = [
         'tooling/entrypoints/',
         'tooling/scripts/build-package-docs.mjs',
         'tooling/scripts/check-plite-release-artifacts.mjs',
-        'tooling/scripts/docs-sources.mjs'
+        'tooling/scripts/docs-sources.mjs',
+        'tooling/scripts/measure-browser-handle.mjs'
       )(files) ||
       files.some(
         (file) =>
