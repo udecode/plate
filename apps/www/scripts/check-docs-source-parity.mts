@@ -1,7 +1,7 @@
 import { promises as fs } from 'node:fs';
-import { createRequire } from 'node:module';
 import path from 'node:path';
 
+import ts from '@typescript/typescript6';
 import { getTableOfContents } from 'fumadocs-core/content/toc';
 import matter from 'gray-matter';
 
@@ -892,9 +892,6 @@ async function checkPlateDocsHouseStyle(
     );
   }
 }
-
-const require = createRequire(import.meta.url);
-const ts = require('@typescript/typescript6') as typeof import('typescript');
 
 const SKILLS_PLATE_DIR = path.join(process.cwd(), '../../skills/plate');
 const FENCE_OPEN_REGEX = /^\s*(`{3,}|~{3,})([^\n]*)$/;

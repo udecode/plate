@@ -1944,7 +1944,7 @@
           "kind": "type",
           "name": "EditorCanonicalUpdateTag",
           "runtime": false,
-          "signature": "type EditorCanonicalUpdateTag = 'history-isolate' | 'history-push' | 'history-merge' | 'history-skip' | 'historic' | 'paste' | 'collaboration' | 'collaboration-snapshot' | 'skip-collab' | 'skip-dom-selection' | 'skip-scroll-into-view' | 'skip-selection-focus' | 'native-text-input' | 'semantic-command' | 'focus' | 'composition-start' | 'composition-end';",
+          "signature": "type EditorCanonicalUpdateTag = 'history-isolate' | 'history-push' | 'history-merge' | 'history-skip' | 'historic' | 'paste' | 'collaboration' | 'collaboration-snapshot' | 'sync-admit' | 'skip-collab' | 'skip-dom-selection' | 'skip-scroll-into-view' | 'skip-selection-focus' | 'native-text-input' | 'semantic-command' | 'focus' | 'composition-start' | 'composition-end';",
           "source": null,
           "typeParameters": []
         },
@@ -12989,7 +12989,7 @@
           "kind": "type",
           "name": "DocxExportOptions",
           "runtime": false,
-          "signature": "type DocxExportOptions = Readonly<{\n  /** Fetch remote HTTP(S) images during export. @default false */\n  allowRemoteImages?: boolean;\n  /** Word comments whose ranges address the editor's stored document. */\n  comments?: readonly DocxComment[];\n  /**\n   * Font family for the document body. Passing it rebuilds an unchanged\n   * `source` instead of returning its original file. Overridden by\n   * `styles.body.run.fontFamily` when both are provided.\n   */\n  fontFamily?: string;\n  /**\n   * `reject` fails the export when content would be dropped, such as an image\n   * DOCX cannot embed, an unmapped element or mark, or a comment without a\n   * representable range; `allow` returns the file with warnings. A removed link\n   * destination keeps its text, and named roots, metadata and other properties\n   * DOCX cannot represent are warnings under both policies.\n   *\n   * @default 'reject'\n   */\n  lossPolicy?: 'allow' | 'reject';\n  /** Page margins in twentieths of a point. */\n  margins?: Margins;\n  /** Page orientation. @default 'portrait' */\n  orientation?: 'landscape' | 'portrait';\n  /**\n   * Number the pages in a footer, left-aligned in the document font. Setting\n   * it to `true` rebuilds an unchanged `source`. The page-number footer\n   * replaces the source's default footer and fills its empty first-page and\n   * even-page footers.\n   *\n   * @default false\n   */\n  pageNumber?: boolean;\n  /** Page size in twentieths of a point. */\n  pageSize?: PageSize;\n  /** Visible document projection to export. */\n  projection: 'accepted' | 'proposed' | 'review';\n  /** Cooperative cancellation signal. */\n  signal?: AbortSignal;\n  /**\n   * Retained import source used for exact or source-aware export. `null`, as\n   * returned for a package exact reuse does not admit, generates the document\n   * from editor content.\n   */\n  source?: DocxSource | null;\n  /**\n   * Optional typed visual style preset applied over neutral Word defaults.\n   * Passing it rebuilds an unchanged `source` instead of returning its\n   * original file.\n   */\n  styles?: DocxExportStyles;\n  /** Document metadata title. */\n  title?: string;\n}>;",
+          "signature": "type DocxExportOptions = Readonly<{\n  /** Fetch remote HTTP(S) images during export. @default false */\n  allowRemoteImages?: boolean;\n  /** Word comments whose ranges address the editor's stored document. */\n  comments?: readonly DocxComment[];\n  /**\n   * Font family for the document body. Passing it rebuilds an unchanged\n   * `source` instead of returning its original file. Overridden by\n   * `styles.body.run.fontFamily` when both are provided.\n   */\n  fontFamily?: string;\n  /**\n   * `reject` fails the export when content would be dropped, such as an image\n   * DOCX cannot embed, an unmapped element or mark, or a comment without a\n   * representable range; `allow` returns the file with warnings. A removed link\n   * destination keeps its text, and named roots, metadata and other properties\n   * DOCX cannot represent are warnings under both policies.\n   *\n   * @default 'reject'\n   */\n  lossPolicy?: 'allow' | 'reject';\n  /** Page margins in twips (twentieths of a point) or CSS unit strings (`px`, `pt`, `in`, `cm`, `mm`). */\n  margins?: Margins;\n  /** Page orientation. @default 'portrait' */\n  orientation?: 'landscape' | 'portrait';\n  /**\n   * Number the pages in a footer, left-aligned in the document font. Setting\n   * it to `true` rebuilds an unchanged `source`. The page-number footer\n   * replaces the source's default footer and fills its empty first-page and\n   * even-page footers.\n   *\n   * @default false\n   */\n  pageNumber?: boolean;\n  /** Page dimensions in twips (twentieths of a point) or CSS unit strings (`px`, `pt`, `in`, `cm`, `mm`). */\n  pageSize?: PageSize;\n  /** Visible document projection to export. */\n  projection: 'accepted' | 'proposed' | 'review';\n  /** Cooperative cancellation signal. */\n  signal?: AbortSignal;\n  /**\n   * Retained import source used for exact or source-aware export. `null`, as\n   * returned for a package exact reuse does not admit, generates the document\n   * from editor content.\n   */\n  source?: DocxSource | null;\n  /**\n   * Optional typed visual style preset applied over neutral Word defaults.\n   * Passing it rebuilds an unchanged `source` instead of returning its\n   * original file.\n   */\n  styles?: DocxExportStyles;\n  /** Document metadata title. */\n  title?: string;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -15129,7 +15129,7 @@
         },
         "platejs/lock:BaseLockPlugin": {
           "aliases": [],
-          "documentation": "Headless plugin for client-side per-block locking. Stores an optional\n`locked: true` property on any block element, protects locked blocks against\nlocal edits, deletion, structural wraps/unwraps/merges, moves, and local undo\nreplays, keeps locked text selectable/copyable/searchable, and lets\n`lockWriteExemption` contributors approve validated property writes (such as\ninline field fills) inside locked blocks.",
+          "documentation": "Headless plugin for per-block locking. Stores an optional `locked: true`\nproperty on any block element, protects locked blocks and locked content\nroots against local edits, deletion, structural wraps/unwraps/merges, moves,\nlocal undo replays, and peer sync server admission (`'sync-admit'`), keeps\nlocked text selectable/copyable/searchable, and lets `lockWriteExemption`\ncontributors approve validated property writes (such as inline field fills)\ninside locked blocks. Per-actor restrictions on which `edit` peers may lock\nor unlock blocks belong in `SyncServerOptions.onAdmit`.",
           "entrypoint": "platejs/lock",
           "kind": "const",
           "name": "BaseLockPlugin",
@@ -18865,7 +18865,7 @@
           "kind": "type",
           "name": "EditorCanonicalUpdateTag",
           "runtime": false,
-          "signature": "type EditorCanonicalUpdateTag = 'history-isolate' | 'history-push' | 'history-merge' | 'history-skip' | 'historic' | 'paste' | 'collaboration' | 'collaboration-snapshot' | 'skip-collab' | 'skip-dom-selection' | 'skip-scroll-into-view' | 'skip-selection-focus' | 'native-text-input' | 'semantic-command' | 'focus' | 'composition-start' | 'composition-end';",
+          "signature": "type EditorCanonicalUpdateTag = 'history-isolate' | 'history-push' | 'history-merge' | 'history-skip' | 'historic' | 'paste' | 'collaboration' | 'collaboration-snapshot' | 'sync-admit' | 'skip-collab' | 'skip-dom-selection' | 'skip-scroll-into-view' | 'skip-selection-focus' | 'native-text-input' | 'semantic-command' | 'focus' | 'composition-start' | 'composition-end';",
           "source": null,
           "typeParameters": []
         },
@@ -28596,7 +28596,7 @@
           "kind": "const",
           "name": "renderStaticHtml",
           "runtime": true,
-          "signature": "renderStaticHtml: <T extends EditorStaticProps = EditorStaticProps>(editor: EditorReference, { component: Component, document: documentOption, presentation, projection, props }?: RenderStaticHtmlOptions<T>) => Promise<StaticHtmlResult>",
+          "signature": "renderStaticHtml: <T extends EditorStaticProps = EditorStaticProps>(editor: EditorReference, options?: RenderStaticHtmlOptions<T>) => Promise<StaticHtmlResult>",
           "source": null,
           "typeParameters": []
         },
