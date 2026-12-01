@@ -297,6 +297,33 @@
         ]
       }
     ],
+    "callout": [
+      {
+        "name": "CalloutElement",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/callout.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-action-id"
+          },
+          {
+            "name": "data-slot",
+            "values": [
+              "callout-action",
+              "callout-action-confirm",
+              "callout-action-editor",
+              "callout-actions"
+            ]
+          },
+          {
+            "name": "data-state"
+          }
+        ],
+        "extends": [
+          "EditorElementProps<typeof CalloutPlugin>"
+        ]
+      }
+    ],
     "callout-static": [
       {
         "name": "CalloutElementStatic",
@@ -304,7 +331,17 @@
         "source": "apps/www/src/registry/components/editor/callout-static.tsx",
         "dataAttributes": [
           {
+            "name": "data-action-id"
+          },
+          {
             "name": "data-editor-prevent-deserialization"
+          },
+          {
+            "name": "data-slot",
+            "values": [
+              "callout-action",
+              "callout-actions"
+            ]
           }
         ],
         "extends": [
@@ -1842,6 +1879,26 @@
         ],
         "extends": [
           "Readonly<{ /** Common ancestor document snapshot where the incoming draft branched. */ base: EditorDocumentValue; className?: string; /** Latest local document snapshot to merge against. */ current: EditorDocumentValue; /** Display label for the local branch. Defaults to `\"Current\"`. */ currentLabel?: string; /** Optional live editor to receive direct `applyDiff` commits. */ editor?: Editor; /** Incoming document or ID-less draft snapshot. Pass `null` while drafting. */ incoming: EditorDocumentValue | InitialValue | null; /** Display label for the incoming branch. Defaults to `\"Incoming\"`. */ incomingLabel?: string; /** Called after `applyDiff` finishes on `editor`. */ onApplied?: (outcome: ApplyDiffResult) => void; /** Called when the user clicks refresh after a stale apply refusal. */ onRefresh?: () => void; /** Called whenever a new `MergeResult` finishes computing. */ onResultChange?: (result: MergeResult) => void; /** Plugins used to render the read-only merged preview and schema fallback. */ plugins?: readonly PluginReference[]; /** Pass `\"drafting\"` while an incoming AI or remote draft is still streaming. */ status?: 'drafting' | 'ready'; }>"
+        ]
+      }
+    ],
+    "procedure-runner": [
+      {
+        "name": "ProcedureRunView",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/procedure-runner.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "procedure-audit-trail",
+              "procedure-run-view"
+            ]
+          }
+        ],
+        "description": "Isolated, read-only procedure runner over a frozen template with external run state and audit trail.",
+        "extends": [
+          "Readonly<{ actor: string; actorRole?: string; className?: string; onAction?: ( invocation: Readonly<{ action: CalloutAction; calloutId: string; run: ProcedureRunState; }> ) => Promise<ProcedureActionResult> | ProcedureActionResult; onRunChange: (next: ProcedureRunState) => void; rules?: ProcedureRules; run: ProcedureRunState; template: Value; }>"
         ]
       }
     ],

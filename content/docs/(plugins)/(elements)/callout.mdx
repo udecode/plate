@@ -13,21 +13,30 @@ docs:
 ## Features
 
 - Multi-block callout container holding paragraphs, lists, code blocks, quotes, and nested blocks
-- Neutral optional `variant`, `icon`, and `backgroundColor` document properties with copied-UI styling, background color swatches, and emoji picker
+- Neutral optional `variant`, `icon`, `backgroundColor`, and `actions` document properties with copied-UI styling, background color swatches, emoji picker, and clickable workflow buttons
 - Wrap, unwrap, toggle, insert, and upsert transforms
-- Dual Markdown serialization: GitHub Flavored Markdown Alerts (`> [!NOTE]` .. `> [!CAUTION]`) with `<callout>` MDX fallback for custom icons, colors, and extra properties
+- Dual Markdown serialization: GitHub Flavored Markdown Alerts (`> [!NOTE]` .. `> [!CAUTION]`) with `<callout>` MDX fallback for custom icons, colors, workflow actions, and extra properties
 
 </PackageInfo>
 
 ## Document model
 
-A Callout node is a block container (`blockContent`, `min: 1`) with optional neutral metadata:
+A Callout node is a block container (`blockContent`, `min: 1`) with optional neutral metadata and optional declarative workflow `actions`:
 
 ```tsx
 const value = [
   {
     type: 'callout',
-    variant: 'note',
+    variant: 'warning',
+    actions: [
+      {
+        id: 'trigger-rollback',
+        label: 'Rollback release',
+        kind: 'webhook',
+        confirm: 'Roll back production to the previous build?',
+        payload: { webhookKey: 'deploy-rollback' },
+      },
+    ],
     children: [
       { type: 'paragraph', children: [{ text: 'First paragraph.' }] },
       {
@@ -41,16 +50,43 @@ const value = [
 ];
 ```
 
-`BaseCalloutPlugin` sets no default `icon`, `variant`, or `backgroundColor` on the node. Copied UI (`CalloutElement` and `CalloutElementStatic`) owns visual styling and fallback icons. For Word export, `exportDocx` keeps callouts neutral by default and applies per-variant tint shading and a left accent border when `styles.callout.variants` is provided (configured in `DOCX_EXPORT_STYLES`).
+`BaseCalloutPlugin` sets no default `icon`, `variant`, `backgroundColor`, or `actions` on the node. When `actions` is set, it must be a non-empty array of 1 to 16 `CalloutAction` objects with unique non-empty `id` values, non-empty `label` strings, optional `kind` and `confirm` strings, and optional plain-JSON `payload` objects (without prototype-polluting keys). Remove the `actions` property with `unset('actions')` instead of storing an empty array.
+
+Copied UI (`CalloutElement` and `CalloutElementStatic`) owns visual styling, fallback icons, and button rendering. HTML serialization stores valid `actions` in `data-editor-html-callout-actions` and omits malformed values on import. For Word export, `exportDocx` keeps callouts neutral by default, applies per-variant tint shading and a left accent border when `styles.callout.variants` is provided (configured in `DOCX_EXPORT_STYLES`), and appends a readable `Actions: [Label]` paragraph with a `lossy-content` diagnostic when `actions` are present.
 
 ## Markdown serialization
 
 `BaseCalloutPlugin` registers two Markdown mappings:
 
-- **GFM Alerts (priority `5`):** Decodes GitHub alert blockquotes (`> [!NOTE]`, `> [!TIP]`, `> [!IMPORTANT]`, `> [!WARNING]`, `> [!CAUTION]`) into `callout` nodes with lowercase `variant`. Encodes clean alert callouts (one of those five variants and no custom `icon`, `backgroundColor`, or extra block properties) back to GFM alert syntax.
-- **`<callout>` MDX fallback (priority `0`):** Decodes and encodes `<callout>` flow elements when custom `icon`, `backgroundColor`, custom `variant`, or extra block properties (such as `indent`) are present.
+- **GFM Alerts (priority `5`):** Decodes GitHub alert blockquotes (`> [!NOTE]`, `> [!TIP]`, `> [!IMPORTANT]`, `> [!WARNING]`, `> [!CAUTION]`) into `callout` nodes with lowercase `variant`. Encodes clean alert callouts (one of those five variants and no custom `icon`, `backgroundColor`, `actions`, or extra block properties) back to GFM alert syntax.
+- **`<callout>` MDX fallback (priority `0`):** Decodes and encodes `<callout>` flow elements when custom `icon`, `backgroundColor`, `actions` (encoded as a quoted JSON attribute), custom `variant`, or extra block properties (such as `indent`) are present.
 
 A custom Markdown mapping at priority `10` overrides both built-in mappings.
+
+## Workflow actions and run view
+
+Wrap an editor in `CalloutActionProvider` from `@/components/editor/callout` to handle clickable workflow buttons, runtime disabled or completed states, and inline confirmation prompts. Set `mode="run"` to hide author-only variant, color, emoji, and action-editing controls while keeping workflow buttons interactive inside a read-only run view.
+
+```tsx
+import { CalloutActionProvider } from '@/components/editor/callout';
+
+<CalloutActionProvider
+  mode="run"
+  getActionState={(calloutId, action) => ({
+    disabled: false,
+    status: 'idle',
+  })}
+  onAction={async ({ action, calloutId }) => {
+    await runWorkflowAction(calloutId, action);
+  }}
+>
+  {children}
+</CalloutActionProvider>
+```
+
+For repeatable checklists, diagnostic branches, and runbooks whose runs stay separate from the authored template, install `procedure-runner` (`ProcedureRunView`) alongside `CalloutKit`, `ListKit`, `DetailsKit`, and `FieldKit`.
+
+<ComponentPreview name="procedure-demo" caption="Switch between Template and Run View, complete the Stop Step, answer the diagnostic field to reveal a branch, and trigger the confirmed workflow callout button without mutating the template." />
 
 ## Kit usage
 
@@ -149,6 +185,7 @@ Insert a multi-block callout element seeded with one empty paragraph.
 | `props.variant` | `string` *(optional)* | Optional callout variant token (for example `'note'`, `'tip'`, `'important'`, `'warning'`, `'caution'`). |
 | `props.icon` | `string` *(optional)* | Optional callout icon or emoji. Omitted unless set. |
 | `props.backgroundColor` | `string` *(optional)* | Optional background color override. |
+| `props.actions` | `readonly CalloutAction[]` *(optional)* | Optional non-empty list of 1 to 16 declarative workflow actions. |
 | `options` | `BlockInsertOptions` *(optional)* | Standard block insertion options such as `at`, `after`, `before`, and `select`. |
 
 ### `editor.plugin(BaseCalloutPlugin).update.upsert`
@@ -172,10 +209,10 @@ Unwrap when every selected block is inside a callout; otherwise wrap the selecte
 ### `CalloutElement`
 
 ```typescript
-import type { CalloutElement } from 'platejs/callout';
+import type { CalloutAction, CalloutElement } from 'platejs/callout';
 ```
 
-`CalloutElement` is derived from `BaseCalloutPlugin`. Its schema holds block children (`min: 1`) and exposes optional `backgroundColor`, `icon`, and `variant` properties.
+`CalloutElement` is derived from `BaseCalloutPlugin`. Its schema holds block children (`min: 1`) and exposes optional `actions`, `backgroundColor`, `icon`, and `variant` properties.
 
 **Attributes**
 
@@ -184,3 +221,14 @@ import type { CalloutElement } from 'platejs/callout';
 | `variant` | `string` *(optional)* | Optional variant token of the callout. |
 | `icon` | `string` *(optional)* | Optional icon or emoji to display. |
 | `backgroundColor` | `string` *(optional)* | Optional background color override. |
+| `actions` | `readonly CalloutAction[]` *(optional)* | Optional non-empty list of 1 to 16 declarative workflow actions. |
+
+### `CalloutAction`
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `id` | `string` | Required unique trimmed action identifier within the callout (up to 64 characters). |
+| `label` | `string` | Required non-empty trimmed button label (up to 120 characters). |
+| `kind` | `string` *(optional)* | Optional action category token such as `'webhook'`, `'approve'`, `'notify'`, or `'run'` (up to 64 characters). |
+| `confirm` | `string` *(optional)* | Optional confirmation prompt text shown before running the action (up to 500 characters). |
+| `payload` | `Readonly<Record<string, EditorJsonValue>>` *(optional)* | Optional plain-JSON metadata object (depth up to 6, up to 64 keys, no prototype-polluting keys). |

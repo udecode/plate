@@ -66,6 +66,7 @@ export interface BlockquoteElement extends Element {
 export interface CalloutElement extends Element {
   readonly children: readonly (AudioElement | BlockquoteElement | CalloutElement | CodeBlockElement | ColumnGroupElement | DetailsElement | EquationElement | FileElement | FootnoteDefinitionElement | HeadingElement | HorizontalRuleElement | ImageElement | MediaEmbedElement | ParagraphElement | TableElement | TocElement | UploadElement | VideoElement)[];
   readonly type: "callout";
+  readonly actions?: readonly ({ readonly confirm?: string; readonly id: string; readonly kind?: string; readonly label: string; readonly payload?: { readonly [key: string]: EditorJsonValue; }; })[];
   readonly authored?: readonly (EditorJsonValue)[];
   readonly backgroundColor?: string;
   readonly icon?: string;

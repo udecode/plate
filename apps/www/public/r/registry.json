@@ -3206,7 +3206,7 @@
     {
       "name": "callout",
       "title": "Callout",
-      "description": "A callout component for highlighting important information with customizable icons and styles.",
+      "description": "A callout component for highlighting important information with customizable icons, styles, and clickable workflow action buttons.",
       "dependencies": [
         "cn",
         "diff-match-patch-ts@^0.6.0",
@@ -3232,8 +3232,47 @@
           }
         ],
         "examples": [
-          "callout-demo"
+          "callout-demo",
+          "procedure-demo"
         ]
+      },
+      "type": "registry:component"
+    },
+    {
+      "name": "procedure-runner",
+      "title": "Procedure Runner",
+      "description": "Isolated read-only procedure runner over frozen Plate templates with Stop-Step gating, inline diagnostic fields, clickable workflow callouts, and an append-only audit trail.",
+      "dependencies": [
+        "cn",
+        "diff-match-patch-ts@^0.6.0",
+        "platejs"
+      ],
+      "registryDependencies": [
+        "https://platejs.org/r/basic-blocks.json",
+        "https://platejs.org/r/basic-marks.json",
+        "https://platejs.org/r/callout.json",
+        "https://platejs.org/r/details.json",
+        "https://platejs.org/r/editor.json",
+        "https://platejs.org/r/indent.json",
+        "checkbox"
+      ],
+      "files": [
+        {
+          "path": "src/registry/components/editor/procedure-runner.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/procedure-runner.tsx"
+        }
+      ],
+      "meta": {
+        "docs": [
+          {
+            "route": "/docs/callout"
+          }
+        ],
+        "examples": [
+          "procedure-demo"
+        ],
+        "label": "New"
       },
       "type": "registry:component"
     },

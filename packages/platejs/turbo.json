@@ -5397,6 +5397,7 @@
         "source-hash:partition:callout",
         "source-hash:partition:core",
         "source-hash:partition:lock",
+        "source-hash:partition:markdown",
         "source-hash:partition:standard-basic-nodes"
       ],
       "inputs": [

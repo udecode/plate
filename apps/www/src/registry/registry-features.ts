@@ -416,11 +416,29 @@ export const registryFeatures: Registry['items'] = [
     name: 'callout',
     type: 'registry:component',
     description:
-      'A callout component for highlighting important information with customizable icons and styles.',
+      'A callout component for highlighting important information with customizable icons, styles, and clickable workflow action buttons.',
     title: 'Callout',
     meta: {
       docs: [{ route: '/docs/callout' }],
-      examples: ['callout-demo'],
+      examples: ['callout-demo', 'procedure-demo'],
+    },
+  },
+  {
+    files: [
+      {
+        path: 'components/editor/procedure-runner.tsx',
+        type: 'registry:component',
+      },
+    ],
+    name: 'procedure-runner',
+    type: 'registry:component',
+    description:
+      'Isolated read-only procedure runner over frozen Plate templates with Stop-Step gating, inline diagnostic fields, clickable workflow callouts, and an append-only audit trail.',
+    title: 'Procedure Runner',
+    meta: {
+      docs: [{ route: '/docs/callout' }],
+      examples: ['procedure-demo'],
+      label: 'New',
     },
   },
   {

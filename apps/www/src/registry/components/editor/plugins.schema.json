@@ -186,6 +186,7 @@
         "construction": {
           "materializedPropertyIds": [],
           "propertyIds": [
+            "element:actions@057b045ae5c0d425",
             "element:authored@0b98e5d9806e5194",
             "element:backgroundColor@abc86032ce5e8381",
             "element:icon@b610536939eb3f13",
@@ -200,6 +201,7 @@
           "element"
         ],
         "propertyIds": [
+          "element:actions@057b045ae5c0d425",
           "element:authored@0b98e5d9806e5194",
           "element:backgroundColor@abc86032ce5e8381",
           "element:icon@b610536939eb3f13",
@@ -1832,10 +1834,10 @@
       ]
     ]
   },
-  "fingerprint": "fnv1a64:eee2278d4b61df39",
+  "fingerprint": "fnv1a64:1bc821b5ec6f5a26",
   "formatVersion": 2,
   "identity": {
-    "fingerprint": "fnv1a64:eee2278d4b61df39",
+    "fingerprint": "fnv1a64:1bc821b5ec6f5a26",
     "kind": "derived"
   },
   "primaryRoot": {
@@ -1873,6 +1875,31 @@
   },
   "properties": {
     "byId": [
+      {
+        "descriptor": {
+          "kind": "json",
+          "omitDefault": false,
+          "required": false,
+          "validationVersion": 1
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:actions@057b045ae5c0d425",
+        "key": "actions",
+        "lifecycle": {
+          "copy": "preserve",
+          "inclusive": null,
+          "split": "preserve",
+          "typeChange": "drop"
+        },
+        "merge": "replace",
+        "owner": "callout",
+        "placement": "element",
+        "role": "content",
+        "target": {
+          "kind": "type",
+          "type": "callout"
+        }
+      },
       {
         "descriptor": {
           "kind": "string",

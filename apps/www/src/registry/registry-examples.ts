@@ -968,6 +968,18 @@ export const demoExamples: Registry['items'] = (
     },
     {
       description:
+        'Run a branching incident runbook with clickable workflow callout buttons, Stop-Step gates, inline diagnostic fields, confirmation prompts, and an append-only audit trail kept separate from the template.',
+      files: [
+        { path: 'examples/procedure-demo.tsx', type: 'registry:example' },
+      ],
+      meta: {
+        docs: [{ route: '/docs/callout', title: 'Callout' }],
+      },
+      name: 'procedure-demo',
+      type: 'registry:example',
+    },
+    {
+      description:
         'Author a lease template: insert fields from the toolbar and click a chip to change its kind, role, name or condition.',
       files: [
         { path: 'examples/field-authoring-demo.tsx', type: 'registry:example' },

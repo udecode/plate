@@ -21,6 +21,7 @@ import {
 } from '../../../core';
 import {
   canPlaceBlocksAtPath,
+  type EditorJsonValue,
   hasNonWritableAt,
   MAIN_ROOT_KEY,
   vetoesWrite,
@@ -47,7 +48,142 @@ const GFM_ALERT_EXACT_RE = /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\][ \t]*$/i;
 
 const CALLOUT_GFM_ALLOWED_KEYS = new Set(['children', 'id', 'type', 'variant']);
 
+const MAX_CALLOUT_ACTIONS = 16;
+const MAX_ACTION_ID_LENGTH = 64;
+const MAX_ACTION_LABEL_LENGTH = 120;
+const MAX_ACTION_KIND_LENGTH = 64;
+const MAX_ACTION_CONFIRM_LENGTH = 500;
+const MAX_PAYLOAD_DEPTH = 6;
+const MAX_PAYLOAD_KEYS = 64;
+const CALLOUT_ACTION_KEYS = new Set([
+  'confirm',
+  'id',
+  'kind',
+  'label',
+  'payload',
+]);
+const FORBIDDEN_JSON_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+/** Declarative workflow action button attached to a callout block. */
+export type CalloutAction = Readonly<{
+  /** Optional confirmation prompt shown before invoking the action. */
+  confirm?: string;
+  /** Stable identifier unique within the callout's actions list. */
+  id: string;
+  /** Optional application-defined action intent discriminator. */
+  kind?: string;
+  /** Visible button label. */
+  label: string;
+  /** Optional JSON-serializable metadata forwarded to the application handler. */
+  payload?: Readonly<Record<string, EditorJsonValue>>;
+}>;
+
+const isPlainObject = (value: unknown): value is Record<string, unknown> => {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return false;
+  }
+
+  const proto = Object.getPrototypeOf(value);
+
+  return proto === Object.prototype || proto === null;
+};
+
+const isNonEmptyBoundedString = (value: unknown, maxLength: number): boolean =>
+  typeof value === 'string' &&
+  value.trim().length > 0 &&
+  value.length <= maxLength;
+
+const isSafeJsonValue = (
+  value: unknown,
+  depth: number,
+  budget: { remainingKeys: number }
+): value is EditorJsonValue => {
+  if (
+    value === null ||
+    typeof value === 'boolean' ||
+    typeof value === 'string'
+  ) {
+    return true;
+  }
+  if (typeof value === 'number') {
+    return Number.isFinite(value);
+  }
+  if (depth >= MAX_PAYLOAD_DEPTH) return false;
+  if (Array.isArray(value)) {
+    return value.every((item) => isSafeJsonValue(item, depth + 1, budget));
+  }
+  if (!isPlainObject(value)) return false;
+
+  for (const [key, entry] of Object.entries(value)) {
+    if (FORBIDDEN_JSON_KEYS.has(key)) return false;
+    budget.remainingKeys -= 1;
+    if (budget.remainingKeys < 0) return false;
+    if (!isSafeJsonValue(entry, depth + 1, budget)) return false;
+  }
+
+  return true;
+};
+
+const isSafeJsonObject = (
+  value: unknown
+): value is Readonly<Record<string, EditorJsonValue>> => {
+  if (!isPlainObject(value)) return false;
+
+  const budget = { remainingKeys: MAX_PAYLOAD_KEYS };
+
+  return isSafeJsonValue(value, 0, budget);
+};
+
+const isCalloutActions = (
+  value: unknown
+): value is readonly CalloutAction[] => {
+  if (
+    !Array.isArray(value) ||
+    value.length === 0 ||
+    value.length > MAX_CALLOUT_ACTIONS
+  ) {
+    return false;
+  }
+
+  const seenIds = new Set<string>();
+
+  for (const item of value) {
+    if (!isPlainObject(item)) return false;
+
+    for (const key of Object.keys(item)) {
+      if (!CALLOUT_ACTION_KEYS.has(key) || FORBIDDEN_JSON_KEYS.has(key)) {
+        return false;
+      }
+    }
+
+    const { confirm, id, kind, label, payload } = item;
+
+    if (!isNonEmptyBoundedString(id, MAX_ACTION_ID_LENGTH)) return false;
+    const trimmedId = (id as string).trim();
+    if (seenIds.has(trimmedId)) return false;
+    seenIds.add(trimmedId);
+
+    if (!isNonEmptyBoundedString(label, MAX_ACTION_LABEL_LENGTH)) return false;
+    if (
+      kind !== undefined &&
+      !isNonEmptyBoundedString(kind, MAX_ACTION_KIND_LENGTH)
+    ) {
+      return false;
+    }
+    if (
+      confirm !== undefined &&
+      !isNonEmptyBoundedString(confirm, MAX_ACTION_CONFIRM_LENGTH)
+    ) {
+      return false;
+    }
+    if (payload !== undefined && !isSafeJsonObject(payload)) return false;
+  }
+
+  return true;
+};
+
 type CalloutProps = Readonly<{
+  actions?: readonly CalloutAction[];
   backgroundColor?: string;
   icon?: string;
   variant?: string;
@@ -59,10 +195,12 @@ type CalloutWrapOptions = CalloutProps &
   }>;
 
 const pickCalloutProps = ({
+  actions,
   backgroundColor,
   icon,
   variant,
 }: CalloutProps): CalloutProps => ({
+  ...(actions !== undefined ? { actions } : {}),
   ...(backgroundColor !== undefined ? { backgroundColor } : {}),
   ...(icon !== undefined ? { icon } : {}),
   ...(variant !== undefined ? { variant } : {}),
@@ -182,6 +320,10 @@ export const BaseCalloutPlugin = definePlugin(PLUGINS.callout, {
         min: 1,
       }),
       properties: {
+        actions: property.json({
+          validate: isCalloutActions,
+          validationVersion: 1,
+        }),
         backgroundColor: property.string(),
         icon: property.string(),
         variant: property.string(),
@@ -191,15 +333,44 @@ export const BaseCalloutPlugin = definePlugin(PLUGINS.callout, {
   formats: ({ defineFormats, schema: { type } }) =>
     defineFormats({
       docx: {
-        encode: ({ encodeBlocks, node }) => ({
-          ...(node.backgroundColor
-            ? { backgroundColor: node.backgroundColor }
-            : {}),
-          ...(node.icon ? { icon: node.icon } : {}),
-          ...(node.variant ? { variant: node.variant } : {}),
-          children: encodeBlocks(),
-          kind: 'callout',
-        }),
+        encode: ({ encodeBlocks, node, report }) => {
+          const encodedChildren = encodeBlocks();
+
+          if (node.actions && node.actions.length > 0) {
+            report({
+              action: 'replaced',
+              code: 'lossy-content',
+              feature: 'callout.actions',
+              impact: 'lossy',
+              message:
+                'Word export renders workflow callout actions as plain labels and drops interactive handlers.',
+            });
+          }
+
+          return {
+            ...(node.backgroundColor
+              ? { backgroundColor: node.backgroundColor }
+              : {}),
+            ...(node.icon ? { icon: node.icon } : {}),
+            ...(node.variant ? { variant: node.variant } : {}),
+            children:
+              node.actions && node.actions.length > 0
+                ? [
+                    ...encodedChildren,
+                    {
+                      children: [
+                        {
+                          kind: 'text',
+                          text: `Actions: ${node.actions.map((action) => `[${action.label}]`).join(' ')}`,
+                        },
+                      ],
+                      kind: 'paragraph',
+                    },
+                  ]
+                : encodedChildren,
+            kind: 'callout',
+          };
+        },
       },
       html: {
         decode: ({ element, preserve }) => {
@@ -209,6 +380,24 @@ export const BaseCalloutPlugin = definePlugin(PLUGINS.callout, {
             'data-editor-html-callout-icon',
             'data-editor-html-callout-variant'
           );
+          const rawActions = element.getAttribute(
+            'data-editor-html-callout-actions'
+          );
+          let actions: readonly CalloutAction[] | undefined;
+
+          if (rawActions !== null) {
+            try {
+              const parsed: unknown = JSON.parse(rawActions);
+
+              if (isCalloutActions(parsed)) {
+                preserve('data-editor-html-callout-actions');
+                actions = parsed;
+              }
+            } catch {
+              // Malformed action JSON stays unclaimed and is omitted on decode.
+            }
+          }
+
           const backgroundColor = element.getAttribute(
             'data-editor-html-callout-background-color'
           );
@@ -218,17 +407,21 @@ export const BaseCalloutPlugin = definePlugin(PLUGINS.callout, {
           );
 
           return {
+            ...(actions !== undefined ? { actions } : {}),
             ...(backgroundColor !== null ? { backgroundColor } : {}),
             ...(icon !== null ? { icon } : {}),
             ...(variant !== null ? { variant } : {}),
           };
         },
         encode: ({ content, node, preserve }) => {
-          preserve('backgroundColor', 'icon', 'variant');
+          preserve('actions', 'backgroundColor', 'icon', 'variant');
 
           return {
             attributes: {
               'data-editor-html-callout': 'true',
+              'data-editor-html-callout-actions': node.actions
+                ? JSON.stringify(node.actions)
+                : undefined,
               'data-editor-html-callout-background-color': node.backgroundColor,
               'data-editor-html-callout-icon': node.icon,
               'data-editor-html-callout-variant': node.variant,

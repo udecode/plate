@@ -113,7 +113,26 @@ export function CalloutElementStatic({
             <span>💡</span>
           )}
         </div>
-        <div className="min-w-0 flex-1">{children}</div>
+        <div className="min-w-0 flex-1">
+          {children}
+          {element.actions && element.actions.length > 0 && (
+            <div
+              className="mt-3 flex flex-wrap items-center gap-2"
+              data-slot="callout-actions"
+            >
+              {element.actions.map((action) => (
+                <span
+                  key={action.id}
+                  className="inline-flex h-7 items-center rounded-md border bg-background/80 px-2.5 text-xs font-medium text-foreground"
+                  data-action-id={action.id}
+                  data-slot="callout-action"
+                >
+                  {action.label}
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
       </div>
     </EditorElement>
   );

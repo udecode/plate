@@ -1,5 +1,5 @@
 {
-  "generation": "6f93530fb7c02437c7d8033e8e8302a060785bc3cd08bad5cff1d3f83e94f2b8",
+  "generation": "03d6aad318113c74ff5a09103bed8052efce6add481a8dff3ef33bf96072fd49",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -3261,7 +3261,7 @@
           ],
           "name": "callout",
           "type": "registry:component",
-          "description": "A callout component for highlighting important information with customizable icons and styles.",
+          "description": "A callout component for highlighting important information with customizable icons, styles, and clickable workflow action buttons.",
           "title": "Callout",
           "meta": {
             "docs": [
@@ -3270,7 +3270,8 @@
               }
             ],
             "examples": [
-              "callout-demo"
+              "callout-demo",
+              "procedure-demo"
             ]
           },
           "dependencies": [
@@ -3284,6 +3285,45 @@
             "@plate/emoji-picker",
             "@plate/font-color-toolbar-button",
             "button"
+          ]
+        },
+        {
+          "files": [
+            {
+              "path": "components/editor/procedure-runner.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/procedure-runner.tsx"
+            }
+          ],
+          "name": "procedure-runner",
+          "type": "registry:component",
+          "description": "Isolated read-only procedure runner over frozen Plate templates with Stop-Step gating, inline diagnostic fields, clickable workflow callouts, and an append-only audit trail.",
+          "title": "Procedure Runner",
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/callout"
+              }
+            ],
+            "examples": [
+              "procedure-demo"
+            ],
+            "label": "New"
+          },
+          "dependencies": [
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/basic-blocks",
+            "@plate/basic-marks",
+            "@plate/callout",
+            "@plate/details",
+            "@plate/editor",
+            "@plate/indent",
+            "checkbox"
           ]
         },
         {
@@ -7332,6 +7372,43 @@
             "@plate/toolbar",
             "button",
             "toggle-group"
+          ]
+        },
+        {
+          "description": "Run a branching incident runbook with clickable workflow callout buttons, Stop-Step gates, inline diagnostic fields, confirmation prompts, and an append-only audit trail kept separate from the template.",
+          "files": [
+            {
+              "path": "examples/procedure-demo.tsx",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/callout",
+                "title": "Callout"
+              }
+            ],
+            "registry": false
+          },
+          "name": "procedure-demo",
+          "type": "registry:example",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/basic-blocks",
+            "@plate/basic-marks",
+            "@plate/callout",
+            "@plate/details",
+            "@plate/editor",
+            "@plate/field",
+            "@plate/list",
+            "@plate/procedure-runner",
+            "@plate/slash",
+            "button"
           ]
         },
         {
@@ -11941,7 +12018,7 @@
           ],
           "name": "callout",
           "type": "registry:component",
-          "description": "A callout component for highlighting important information with customizable icons and styles.",
+          "description": "A callout component for highlighting important information with customizable icons, styles, and clickable workflow action buttons.",
           "title": "Callout",
           "meta": {
             "docs": [
@@ -11950,7 +12027,8 @@
               }
             ],
             "examples": [
-              "callout-demo"
+              "callout-demo",
+              "procedure-demo"
             ]
           },
           "dependencies": [
@@ -11964,6 +12042,45 @@
             "@plate/emoji-picker",
             "@plate/font-color-toolbar-button",
             "button"
+          ]
+        },
+        {
+          "files": [
+            {
+              "path": "components/editor/procedure-runner.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/procedure-runner.tsx"
+            }
+          ],
+          "name": "procedure-runner",
+          "type": "registry:component",
+          "description": "Isolated read-only procedure runner over frozen Plate templates with Stop-Step gating, inline diagnostic fields, clickable workflow callouts, and an append-only audit trail.",
+          "title": "Procedure Runner",
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/callout"
+              }
+            ],
+            "examples": [
+              "procedure-demo"
+            ],
+            "label": "New"
+          },
+          "dependencies": [
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/basic-blocks",
+            "@plate/basic-marks",
+            "@plate/callout",
+            "@plate/details",
+            "@plate/editor",
+            "@plate/indent",
+            "checkbox"
           ]
         },
         {
@@ -16012,6 +16129,43 @@
             "@plate/toolbar",
             "button",
             "toggle-group"
+          ]
+        },
+        {
+          "description": "Run a branching incident runbook with clickable workflow callout buttons, Stop-Step gates, inline diagnostic fields, confirmation prompts, and an append-only audit trail kept separate from the template.",
+          "files": [
+            {
+              "path": "examples/procedure-demo.tsx",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/callout",
+                "title": "Callout"
+              }
+            ],
+            "registry": false
+          },
+          "name": "procedure-demo",
+          "type": "registry:example",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/basic-blocks",
+            "@plate/basic-marks",
+            "@plate/callout",
+            "@plate/details",
+            "@plate/editor",
+            "@plate/field",
+            "@plate/list",
+            "@plate/procedure-runner",
+            "@plate/slash",
+            "button"
           ]
         },
         {
