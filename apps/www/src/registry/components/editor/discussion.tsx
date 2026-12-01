@@ -50,6 +50,7 @@ import {
   useModelEditor,
   usePath,
 } from 'platejs/react';
+import { useSyncApi, useSyncStatus } from 'platejs/sync/react';
 import {
   BaseTableCellPlugin,
   BaseTablePlugin,
@@ -864,6 +865,13 @@ function SuggestionDiscussionCard({
     (current) => current.read.view.isReadOnly(),
     { dependsOn: 'readOnly' }
   );
+  const syncApi = useSyncApi(editor);
+  const syncStatus = useSyncStatus(syncApi ? editor : null);
+  const syncDecideDenied = syncApi !== null && syncStatus.decide === false;
+  const isOwnGroup =
+    editor.userId !== undefined && group.authorId === editor.userId;
+  const canAccept = !readOnly && !syncDecideDenied;
+  const canReject = !readOnly && (!syncDecideDenied || isOwnGroup);
   const user = useUser(group.authorId);
   const groupKey = `${group.id}:${group.revision}`;
   const [outcomeState, setOutcomeState] = React.useState<{
@@ -919,16 +927,33 @@ function SuggestionDiscussionCard({
       return change ? [change] : [];
     });
     const resolveSettledThreads = watchSuggestionThreads(editor);
+    const groupChanges =
+      action === 'reject' && syncDecideDenied && isOwnGroup
+        ? (authored.read.groupMembers(group.id)?.flatMap((member) => {
+            const change = authored.read.change(member.id);
+
+            return change ? [change] : [];
+          }) ?? [])
+        : [];
+    const withdrawChanges = [...groupChanges, ...relatedChanges];
+    const shouldWithdrawOwn =
+      action === 'reject' &&
+      syncDecideDenied &&
+      isOwnGroup &&
+      groupChanges.length > 0 &&
+      withdrawChanges.every((change) => change.authorId === editor.userId);
 
     const outcomeResult = editor.update.result((tx) =>
-      tx
-        .plugin(AuthoredPlugin)
-        .decide([
-          { action, groups: [group] },
-          ...(relatedChanges.length > 0
-            ? [{ action, changes: relatedChanges }]
-            : []),
-        ])
+      shouldWithdrawOwn
+        ? tx.plugin(AuthoredPlugin).withdraw(withdrawChanges)
+        : tx
+            .plugin(AuthoredPlugin)
+            .decide([
+              { action, groups: [group] },
+              ...(relatedChanges.length > 0
+                ? [{ action, changes: relatedChanges }]
+                : []),
+            ])
     );
 
     if (outcomeResult.status === 'refused') {
@@ -1021,7 +1046,7 @@ function SuggestionDiscussionCard({
             aria-label="Accept suggestion"
             className="size-6 p-1 text-muted-foreground"
             data-ink-passthrough=""
-            disabled={readOnly}
+            disabled={!canAccept}
             onClick={() => decide('accept')}
             variant="ghost"
           >
@@ -1031,7 +1056,7 @@ function SuggestionDiscussionCard({
             aria-label="Reject suggestion"
             className="size-6 p-1 text-muted-foreground"
             data-ink-passthrough=""
-            disabled={readOnly}
+            disabled={!canReject}
             onClick={() => decide('reject')}
             variant="ghost"
           >
@@ -1081,7 +1106,7 @@ function SuggestionDiscussionCard({
               <div className="flex gap-2">
                 <Button
                   data-ink-passthrough=""
-                  disabled={readOnly}
+                  disabled={!canAccept}
                   onClick={() => decide('accept', relatedIds)}
                   size="sm"
                   variant="outline"
@@ -1090,7 +1115,7 @@ function SuggestionDiscussionCard({
                 </Button>
                 <Button
                   data-ink-passthrough=""
-                  disabled={readOnly}
+                  disabled={!canReject}
                   onClick={() => decide('reject', relatedIds)}
                   size="sm"
                   variant="outline"

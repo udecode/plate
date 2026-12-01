@@ -835,7 +835,8 @@ export const sync = (options: SyncPluginOptions) => {
         resolvedActor = actor;
         const injected = SYNC_TEST_DRIVERS.get(options.transport);
         const { locks, store } =
-          injected ?? getSyncMemoryDrivers(`${options.room}:${actor}`);
+          injected ??
+          getSyncMemoryDrivers(JSON.stringify([options.room, actor]));
 
         const beginOpen = () => {
           openAttempt += 1;

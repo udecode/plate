@@ -62,7 +62,7 @@ export type ConnectionStore = Readonly<{
   getMeta: (key: string) => number | null;
   load: (peer: string) => SyncConnectionSnapshot | null;
   loadAll: () => Map<string, SyncConnectionSnapshot>;
-  loadLeases: (now: number) => readonly SyncPresenceLeaseSnapshot[];
+  loadLeases: () => readonly SyncPresenceLeaseSnapshot[];
   nextDeadline: () => number | null;
   nextLeaseDeadline: () => number | null;
   pruneExpiredLeases: (now: number) => readonly string[];
@@ -234,13 +234,11 @@ export const createConnectionStore = (
 
       return map;
     },
-    loadLeases: (now) => {
+    loadLeases: () => {
       ensure();
-      sql.exec('DELETE FROM sync_presence_leases WHERE expires_at <= ?', now);
       const rows = sql
         .exec(
-          'SELECT peer, actor, epoch, presence, expires_at, generation FROM sync_presence_leases WHERE expires_at > ?',
-          now
+          'SELECT peer, actor, epoch, presence, expires_at, generation FROM sync_presence_leases'
         )
         .toArray();
       const result: SyncPresenceLeaseSnapshot[] = [];

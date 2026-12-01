@@ -26,12 +26,12 @@ import * as React from 'react';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { BasicMarksKit } from '@/registry/components/editor/basic-marks';
+import { BasicNodesKit } from '@/registry/components/editor/basic-nodes';
 import { DocumentDiff } from '@/registry/components/editor/diff';
 
 type SyncReviewEditor = Parameters<typeof useSyncKept>[0];
 
-const DIFF_PREVIEW_PLUGINS = [...BasicMarksKit, AuthoredPlugin];
+const DIFF_PREVIEW_PLUGINS = [...BasicNodesKit, AuthoredPlugin];
 
 const reasonLabel = (reason: KeptReason): string => {
   switch (reason.kind) {
@@ -99,9 +99,13 @@ const refusalMessage = (reason: SyncKeptRefusal): string => {
 function KeptDiffPreview({
   editor,
   item,
+  plugins,
+  schema,
 }: Readonly<{
   editor: NonNullable<ReturnType<typeof useOptionalEditor>>;
   item: SyncKeptItem;
+  plugins?: React.ComponentProps<typeof DocumentDiff>['plugins'];
+  schema?: React.ComponentProps<typeof DocumentDiff>['schema'];
 }>) {
   const currentDocument = useEditorSelector(
     editor,
@@ -149,7 +153,8 @@ function KeptDiffPreview({
         afterLabel="Kept edit"
         before={pair.before}
         beforeLabel="Current room"
-        plugins={DIFF_PREVIEW_PLUGINS}
+        plugins={plugins ?? DIFF_PREVIEW_PLUGINS}
+        schema={schema}
         showInspector={false}
       />
     </div>
@@ -159,6 +164,10 @@ function KeptDiffPreview({
 export type SyncReviewProps = Readonly<{
   className?: string;
   editor?: SyncReviewEditor;
+  /** Optional editor plugins used when rendering kept-edit inline diffs. */
+  plugins?: React.ComponentProps<typeof DocumentDiff>['plugins'];
+  /** Optional schema forwarded to `<DocumentDiff>` when rendering kept-edit diffs. */
+  schema?: React.ComponentProps<typeof DocumentDiff>['schema'];
 }>;
 
 /**
@@ -166,7 +175,12 @@ export type SyncReviewProps = Readonly<{
  * room, with Apply, Suggest, Diff preview, Copy, Export JSON, Discard, and
  * stopped-session Recover actions.
  */
-export function SyncReview({ className, editor }: SyncReviewProps) {
+export function SyncReview({
+  className,
+  editor,
+  plugins,
+  schema,
+}: SyncReviewProps) {
   const contextEditor = useOptionalEditor();
   const resolvedEditor = editor ?? contextEditor ?? undefined;
   const syncApi = useSyncApi(resolvedEditor);
@@ -446,7 +460,12 @@ export function SyncReview({ className, editor }: SyncReviewProps) {
                   )}
 
                   {isDiffOpen && runtimeEditor && (
-                    <KeptDiffPreview editor={runtimeEditor} item={item} />
+                    <KeptDiffPreview
+                      editor={runtimeEditor}
+                      item={item}
+                      plugins={plugins}
+                      schema={schema}
+                    />
                   )}
 
                   {refusal && (

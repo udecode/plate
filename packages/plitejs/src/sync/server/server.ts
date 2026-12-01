@@ -4666,7 +4666,6 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       const now = Date.now();
 
       for (const entry of leases) {
-        if (entry.expiresAt <= now) continue;
         if (
           !slot.serverPresence.has(entry.peer) &&
           slot.serverPresence.size >= MAX_SERVER_PRESENCE_LEASES
@@ -4683,7 +4682,9 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         };
 
         slot.serverPresence.set(entry.peer, lease);
-        armServerLeaseTimer(name, slot, lease, now);
+        if (entry.expiresAt > now) {
+          armServerLeaseTimer(name, slot, lease, now);
+        }
       }
     },
     pruneLeases: (name, now) => {

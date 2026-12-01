@@ -101,24 +101,26 @@ export class SyncRoomHost<
       void this.#ensureAlarm(deadline);
     });
 
-    if (room) {
-      const now = Date.now();
-      const activeLeases = this.#connections.loadLeases(now);
+    const now = Date.now();
+    const persistedLeases = room ? this.#connections.loadLeases() : [];
 
-      if (activeLeases.length > 0) {
-        hydrateSyncServerPresenceLeases(server, room, activeLeases);
-        const nextLease = this.#connections.nextLeaseDeadline();
-
-        if (nextLease !== null) {
-          void this.#ensureAlarm(nextLease);
-        }
-      }
+    if (room && persistedLeases.length > 0) {
+      hydrateSyncServerPresenceLeases(server, room, persistedLeases);
     }
 
     const sockets = state.getWebSockets();
 
     if (sockets.length === 0) {
       this.#connections.clearAll();
+      if (room && persistedLeases.length > 0) {
+        this.#connections.pruneExpiredLeases(now);
+        void pruneSyncServerPresenceLeases(server, room, now);
+        const nextLease = this.#connections.nextLeaseDeadline();
+
+        if (nextLease !== null) {
+          void this.#ensureAlarm(nextLease);
+        }
+      }
 
       return;
     }
@@ -145,6 +147,18 @@ export class SyncRoomHost<
         }
       } else {
         socket.close(1011, 'The room lost this connection.');
+      }
+    }
+
+    if (room && persistedLeases.length > 0) {
+      if (persistedLeases.some((lease) => lease.expiresAt <= now)) {
+        this.#connections.pruneExpiredLeases(now);
+        void pruneSyncServerPresenceLeases(server, room, now);
+      }
+      const nextLease = this.#connections.nextLeaseDeadline();
+
+      if (nextLease !== null) {
+        void this.#ensureAlarm(nextLease);
       }
     }
 
