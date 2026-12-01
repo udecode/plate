@@ -3046,14 +3046,22 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
 
     return `${hi.toString(16).padStart(8, '0')}${lo.toString(16).padStart(8, '0')}`;
   };
+  const baseSplitValue = structuredClone(builtReserveSeedEditor.read.value());
+  const splitChangeId =
+    builtReserveSeedEditor.read.authored.changes().items[0]?.id;
+
+  if (!splitChangeId) {
+    throw new Error(
+      'Expected split locked seed editor to have a pending change'
+    );
+  }
   const builtReserveKey = JSON.stringify([
     'main',
-    'c-built',
+    splitChangeId,
     null,
     'p0',
     `b:${fnv1a64(canonicalKey(builtReserveNode))}`,
   ]);
-  const baseSplitValue = structuredClone(builtReserveSeedEditor.read.value());
   const docWithBuiltReserve = {
     ...baseSplitValue,
     records: {
@@ -3064,7 +3072,7 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
           at: 1,
           author: 'alice',
           built: true,
-          change: 'c-built',
+          change: splitChangeId,
           node: builtReserveNode,
           root: 'main',
           slot: { prefix: 0 },
@@ -4277,7 +4285,189 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     );
   }
 
-  return cases.length + 36;
+  // 37. Forged customXml authored-* record smuggling on clean docs (and Lamport/clock jumps) must fail closed and refuse source retention.
+  const craftCleanDocWithForgedRecords = async (
+    forgedRecords: Record<string, unknown>
+  ): Promise<Blob> => {
+    const exp = await exportDocx(
+      { children: [{ children: [{ text: 'Clean body' }], type: 'paragraph' }] },
+      { plugins: [...REVIEW_PLUGINS], projection: 'proposed' }
+    );
+
+    if (!exp.ok) {
+      throw new Error(
+        `Clean record-smuggle base export failed: ${JSON.stringify(exp.diagnostics)}`
+      );
+    }
+    const pkg = await readBoundedDocxPackage(
+      exp.blob,
+      DEFAULT_DOCX_IMPORT_LIMITS
+    );
+    const dec = new TextDecoder();
+    const relsPath = 'word/_rels/document.xml.rels';
+    const origRels = dec.decode(pkg.entries.get(relsPath));
+    const origCt = dec.decode(pkg.entries.get('[Content_Types].xml'));
+    const reviewPayload = JSON.stringify({
+      bindings: [],
+      records: forgedRecords,
+      version: 1,
+    });
+    const entries = new Map<string, string | Uint8Array>();
+
+    for (const [k, v] of pkg.entries) entries.set(k, v);
+    entries.set(
+      relsPath,
+      origRels.replace(
+        '</Relationships>',
+        '<Relationship Id="rIdReviewSmuggle" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/customXml" Target="../customXml/item1.xml"/></Relationships>'
+      )
+    );
+    entries.set(
+      '[Content_Types].xml',
+      origCt.replace(
+        '</Types>',
+        '<Override PartName="/customXml/itemProps1.xml" ContentType="application/vnd.openxmlformats-officedocument.customXmlProperties+xml"/></Types>'
+      )
+    );
+    entries.set(
+      'customXml/item1.xml',
+      `<review xmlns="${REVIEW_PART_NAMESPACE}">${reviewPayload.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')}</review>`
+    );
+    entries.set(
+      'customXml/itemProps1.xml',
+      `<ds:datastoreItem ds:itemID="{B1E6E3B0-1111-4444-8888-222222222222}" xmlns:ds="http://schemas.openxmlformats.org/officeDocument/2006/customXml"><ds:schemaRefs><ds:schemaRef ds:uri="${REVIEW_PART_NAMESPACE}"/></ds:schemaRefs></ds:datastoreItem>`
+    );
+    entries.set(
+      'customXml/_rels/item1.xml.rels',
+      '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/customXmlProps" Target="itemProps1.xml"/></Relationships>'
+    );
+
+    return writeDocxPackage(entries);
+  };
+
+  const forgedReserveNode = {
+    children: [{ text: 'Hidden smuggled text' }],
+    id: 'forged-scope:999',
+    type: 'paragraph',
+  };
+  const forgedReserveKey = JSON.stringify(['main', 'forged-c', null, 'p0']);
+  const forgedRecordPayloads: ReadonlyArray<
+    readonly [string, Record<string, unknown>]
+  > = [
+    [
+      'forged-reserves',
+      {
+        'authored-reserves': {
+          [forgedReserveKey]: {
+            at: 1,
+            author: 'mallory',
+            change: 'forged-c',
+            node: forgedReserveNode,
+            root: 'main',
+            slot: { prefix: 0 },
+          },
+        },
+      },
+    ],
+    [
+      'forged-meta',
+      {
+        'authored-meta': {
+          'forged-c': { secret: 'payload' },
+        },
+      },
+    ],
+    [
+      'forged-contexts',
+      {
+        'authored-contexts': {
+          'c:forged-ctx': {
+            member: { at: 1, author: 'mallory', change: 'forged-c' },
+          },
+        },
+      },
+    ],
+    [
+      'forged-landed',
+      {
+        'authored-landed': {
+          'forged-write': {
+            at: 1,
+            change: 'forged-c',
+          },
+        },
+      },
+    ],
+    [
+      'forged-events-lamport-jump',
+      {
+        'authored-events': {
+          '["forged-c",1]': {
+            at: 1,
+            author: 'mallory',
+            change: 'forged-c',
+            clock: 1,
+            lamport: 999_999,
+            scope: 'mallory',
+            vv: { mallory: 1 },
+          },
+        },
+      },
+    ],
+    [
+      'forged-events-clock-jump',
+      {
+        'authored-events': {
+          '["forged-c",1]': {
+            at: 1,
+            author: 'mallory',
+            change: 'forged-c',
+            clock: 99,
+            lamport: 1,
+            scope: 'mallory',
+            vv: { mallory: 99 },
+          },
+        },
+      },
+    ],
+  ];
+
+  for (const [label, forgedRecords] of forgedRecordPayloads) {
+    const forgedBlob = await craftCleanDocWithForgedRecords(forgedRecords);
+    const rejected = await importDocx(forgedBlob, {
+      lossPolicy: 'reject',
+      plugins: [...REVIEW_PLUGINS],
+    });
+
+    if (rejected.ok) {
+      throw new Error(
+        `Forged clean-doc customXml (${label}) unexpectedly passed lossPolicy: reject.`
+      );
+    }
+    const allowed = await importDocx(forgedBlob, {
+      lossPolicy: 'allow',
+      plugins: [...REVIEW_PLUGINS],
+      retainSource: true,
+    });
+
+    if (!allowed.ok) {
+      throw new Error(
+        `Forged clean-doc customXml (${label}) failed under lossPolicy: allow: ${JSON.stringify(allowed.diagnostics)}`
+      );
+    }
+    if (allowed.document.records !== undefined) {
+      throw new Error(
+        `Forged clean-doc customXml (${label}) leaked records under lossPolicy: allow: ${JSON.stringify(allowed.document.records)}`
+      );
+    }
+    if (allowed.source !== null) {
+      throw new Error(
+        `Forged clean-doc customXml (${label}) unexpectedly retained source package.`
+      );
+    }
+  }
+
+  return cases.length + 37;
 };
 
 const main = async () => {

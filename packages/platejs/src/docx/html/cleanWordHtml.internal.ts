@@ -25,6 +25,7 @@ const V_SHAPE_ID = /\bid="([^"]+)"/i;
 const WEB_URL_PATTERN = /^https?:\/\/[^\s/]/i;
 const V_SHAPE_OPEN_TAG = /<v:shape\b[^>]*>/gi;
 const V_SHAPE_SPID = /\bo:spid="([^"]+)"/i;
+const MAX_MSO_TAB_COUNT = 32;
 
 const replaceTagName = (element: Element, tagName: string): Element => {
   const replacement = element.ownerDocument.createElement(tagName);
@@ -378,11 +379,14 @@ const cleanWordHtmlSpans = (rootNode: Node): void => {
     }
     if (style.startsWith('mso-tab-count:')) {
       const [, count = '0'] = style.split(':');
+      const parsedCount = Number.parseInt(count, 10);
+      const safeCount =
+        Number.isFinite(parsedCount) && parsedCount > 0
+          ? Math.min(parsedCount, MAX_MSO_TAB_COUNT)
+          : 0;
 
       element.replaceWith(
-        element.ownerDocument.createTextNode(
-          '\t'.repeat(Number.parseInt(count, 10))
-        )
+        element.ownerDocument.createTextNode('\t'.repeat(safeCount))
       );
     }
 
@@ -705,7 +709,9 @@ const normalizeWordTableStyles = (body: HTMLElement): void => {
       borders[side][field] = value;
     };
 
-    for (const declaration of splitCssDeclarations(rawStyle)) {
+    for (const declaration of splitCssDeclarations(rawStyle, {
+      stripComments: true,
+    })) {
       const colonIndex = declaration.indexOf(':');
 
       if (colonIndex === -1) continue;

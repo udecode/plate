@@ -191,7 +191,12 @@ const isOfficeDocument = (document: Document) =>
   document
     .querySelector('meta[name="ProgId" i]')
     ?.getAttribute('content')
-    ?.startsWith('Excel.') === true;
+    ?.startsWith('Excel.') === true ||
+  /microsoft\s+excel/i.test(
+    document
+      .querySelector('meta[name="Generator" i]')
+      ?.getAttribute('content') ?? ''
+  );
 
 const WORD_COMMENT_STYLE_PATTERN =
   /mso-(?:element:\s*comment-list|special-character:\s*comment)/i;

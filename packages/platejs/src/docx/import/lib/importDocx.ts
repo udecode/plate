@@ -2560,12 +2560,258 @@ const compileDocxImportTarget = <V extends Value>(
                   ('authored' in n && n.authored !== undefined) ||
                   (ElementApi.isElement(n) && hasPendingMarks(n.children))
               );
+            const hasAnyReviewRecords = (
+              records: EditorDocumentRecords | undefined
+            ): boolean =>
+              Boolean(
+                records &&
+                Object.values(records).some(
+                  (set) =>
+                    Boolean(set) &&
+                    typeof set === 'object' &&
+                    Object.keys(set).length > 0
+                )
+              );
 
             if (
               !hasPendingMarks(nativeReview.children) &&
               hasPendingMarks(review.children)
             ) {
               return false;
+            }
+            if (hasAnyReviewRecords(review.records)) {
+              const liveChanges = new Set<string>();
+              const liveCtxIds = new Set<string>();
+              const collectOverRefs = (over: unknown): void => {
+                if (!Array.isArray(over)) return;
+                for (const item of over) {
+                  if (Array.isArray(item)) {
+                    collectOverRefs(item);
+                    continue;
+                  }
+                  if (!item || typeof item !== 'object') continue;
+                  const rec = item as Record<string, unknown>;
+
+                  if (typeof rec.change === 'string') {
+                    liveChanges.add(rec.change);
+                  }
+                  if (typeof rec.ctx === 'string') {
+                    liveCtxIds.add(rec.ctx);
+                  }
+                  if (rec.member && typeof rec.member === 'object') {
+                    const member = rec.member as Record<string, unknown>;
+
+                    if (typeof member.change === 'string') {
+                      liveChanges.add(member.change);
+                    }
+                    if (typeof member.ctx === 'string') {
+                      liveCtxIds.add(member.ctx);
+                    }
+                  }
+                }
+              };
+              const collectLiveRefs = (nodes: readonly Descendant[]): void => {
+                for (const node of nodes) {
+                  const record = node as Record<string, unknown>;
+
+                  if (Array.isArray(record.authored)) {
+                    for (const member of record.authored) {
+                      if (
+                        !member ||
+                        typeof member !== 'object' ||
+                        Array.isArray(member)
+                      ) {
+                        continue;
+                      }
+                      const entry = member as Record<string, unknown>;
+
+                      if (typeof entry.change === 'string') {
+                        liveChanges.add(entry.change);
+                      }
+                      if (typeof entry.ctx === 'string') {
+                        liveCtxIds.add(entry.ctx);
+                      }
+                      collectOverRefs(entry.over);
+                      if (
+                        entry.kind === 'reserve' &&
+                        entry.node &&
+                        typeof entry.node === 'object' &&
+                        !Array.isArray(entry.node)
+                      ) {
+                        collectLiveRefs([entry.node as Descendant]);
+                      }
+                    }
+                  }
+                  if (ElementApi.isElement(node)) {
+                    collectLiveRefs(node.children);
+                  }
+                }
+              };
+
+              collectLiveRefs(review.children);
+
+              const contexts = review.records?.['authored-contexts'];
+
+              if (contexts && typeof contexts === 'object') {
+                const reachableCtxIds = new Set<string>();
+                const queue = [...liveCtxIds];
+
+                while (queue.length > 0) {
+                  const ctxId = queue.pop();
+
+                  if (!ctxId || reachableCtxIds.has(ctxId)) continue;
+                  const entry = contexts[ctxId];
+
+                  if (!entry || typeof entry !== 'object') continue;
+                  reachableCtxIds.add(ctxId);
+                  const rec = entry as Record<string, unknown>;
+
+                  if (typeof rec.base === 'string') queue.push(rec.base);
+                  if (
+                    rec.member &&
+                    typeof rec.member === 'object' &&
+                    typeof (rec.member as Record<string, unknown>).change ===
+                      'string'
+                  ) {
+                    liveChanges.add(
+                      (rec.member as Record<string, unknown>).change as string
+                    );
+                  }
+                }
+                for (const key of Object.keys(contexts)) {
+                  if (!reachableCtxIds.has(key)) return false;
+                }
+              }
+
+              const hasChangeIn = (
+                set: Record<string, Record<string, unknown>> | undefined,
+                allowed: ReadonlySet<string>
+              ): boolean => {
+                if (!set || typeof set !== 'object') return true;
+                for (const entry of Object.values(set)) {
+                  if (
+                    !entry ||
+                    typeof entry !== 'object' ||
+                    Array.isArray(entry)
+                  ) {
+                    return false;
+                  }
+                  if (
+                    typeof entry.change !== 'string' ||
+                    !allowed.has(entry.change)
+                  ) {
+                    return false;
+                  }
+                }
+
+                return true;
+              };
+
+              if (
+                !hasChangeIn(
+                  review.records?.['authored-reserves'],
+                  liveChanges
+                ) ||
+                !hasChangeIn(review.records?.['authored-landed'], liveChanges)
+              ) {
+                return false;
+              }
+
+              const meta = review.records?.['authored-meta'];
+
+              if (meta && typeof meta === 'object') {
+                for (const changeId of Object.keys(meta)) {
+                  if (!liveChanges.has(changeId)) return false;
+                }
+              }
+
+              const events = review.records?.['authored-events'];
+              const eventEntries =
+                events && typeof events === 'object'
+                  ? Object.values(events)
+                  : [];
+              const verdicts = review.records?.['authored-verdicts'];
+
+              if (verdicts && typeof verdicts === 'object') {
+                for (const entry of Object.values(verdicts)) {
+                  if (
+                    !entry ||
+                    typeof entry !== 'object' ||
+                    Array.isArray(entry) ||
+                    typeof entry.change !== 'string' ||
+                    (entry.order !== undefined &&
+                      (typeof entry.order !== 'number' ||
+                        !Number.isSafeInteger(entry.order) ||
+                        entry.order < 1 ||
+                        entry.order > eventEntries.length))
+                  ) {
+                    return false;
+                  }
+                }
+              }
+
+              if (eventEntries.length > 0) {
+                const scopeAuthor = new Map<string, string>();
+                const scopeClocks = new Map<string, Set<number>>();
+
+                for (const entry of eventEntries) {
+                  if (
+                    !entry ||
+                    typeof entry !== 'object' ||
+                    Array.isArray(entry) ||
+                    typeof entry.author !== 'string' ||
+                    typeof entry.scope !== 'string' ||
+                    typeof entry.clock !== 'number' ||
+                    !Number.isSafeInteger(entry.clock) ||
+                    entry.clock < 1 ||
+                    typeof entry.lamport !== 'number' ||
+                    !Number.isSafeInteger(entry.lamport) ||
+                    entry.lamport < 1 ||
+                    entry.lamport > eventEntries.length
+                  ) {
+                    return false;
+                  }
+                  const existingAuthor = scopeAuthor.get(entry.scope);
+
+                  if (
+                    existingAuthor !== undefined &&
+                    existingAuthor !== entry.author
+                  ) {
+                    return false;
+                  }
+                  scopeAuthor.set(entry.scope, entry.author);
+                  let clocks = scopeClocks.get(entry.scope);
+
+                  if (!clocks) {
+                    clocks = new Set<number>();
+                    scopeClocks.set(entry.scope, clocks);
+                  }
+                  if (clocks.has(entry.clock)) return false;
+                  clocks.add(entry.clock);
+                }
+                for (const entry of eventEntries) {
+                  const rec = entry as Record<string, unknown>;
+                  const scope = rec.scope as string;
+                  const clock = rec.clock as number;
+                  const scopeMax = scopeClocks.get(scope)?.size ?? 0;
+
+                  if (clock > scopeMax) return false;
+                  if (rec.vv && typeof rec.vv === 'object') {
+                    for (const [seenScope, seenClock] of Object.entries(
+                      rec.vv as Record<string, unknown>
+                    )) {
+                      if (
+                        typeof seenClock !== 'number' ||
+                        !Number.isSafeInteger(seenClock) ||
+                        seenClock < 1 ||
+                        seenClock > (scopeClocks.get(seenScope)?.size ?? 0)
+                      ) {
+                        return false;
+                      }
+                    }
+                  }
+                }
+              }
             }
 
             const collectTaskChecked = (
@@ -4063,6 +4309,30 @@ const runDocxImport = async <V extends Value, TRetainSource extends boolean>(
     throwIfDocxAborted(options.signal, target.abortError);
     if (!result.ok || !options.retainSource) {
       return result;
+    }
+    const rejectedReviewPart = result.diagnostics.some(
+      (diagnostic) =>
+        diagnostic.code === 'lossy-content' &&
+        diagnostic.feature === 'authored-review' &&
+        diagnostic.message.startsWith('The DOCX review part ')
+    );
+
+    if (rejectedReviewPart) {
+      return Object.freeze({
+        ...result,
+        diagnostics: Object.freeze([
+          ...result.diagnostics,
+          Object.freeze({
+            code: 'source-unavailable' as const,
+            message:
+              'DOCX source cannot be reused because its review part failed verification; export will generate the document from editor content.',
+            part: 'customXml',
+            reason: 'ineligible' as const,
+            severity: 'warning' as const,
+          }),
+        ]),
+        source: null,
+      });
     }
     const retained = retainDocxSource(pkg, {
       comments: result.comments,

@@ -27,6 +27,8 @@ const MAX_DECLARATIONS_PER_RULE = 256;
 const MAX_SELECTOR_COMPOUNDS = 16;
 const MAX_MATCHES_PER_RULE = 20_000;
 const MAX_EVAL_STEPS = 500_000;
+const MAX_MATCHED_DECLARATIONS = 200_000;
+const MAX_INLINED_STYLE_BYTES = 5 * 1024 * 1024;
 const MAX_AT_RULE_DEPTH = 8;
 const WHITESPACE_RE = /\s+/;
 const ONLY_MEDIA_PREFIX_RE = /^only\s+/;
@@ -914,21 +916,37 @@ const applyParsedRulesToIndexedTree = <TNode extends object>(
 
   const matchedByNode = new Map<TNode, MatchedDeclaration[]>();
   const budget: EvalBudget = { remaining: MAX_EVAL_STEPS };
+  let matchedDeclarations = 0;
 
   for (const rule of rules) {
-    if (budget.remaining <= 0) break;
+    if (
+      budget.remaining <= 0 ||
+      matchedDeclarations >= MAX_MATCHED_DECLARATIONS
+    ) {
+      break;
+    }
 
     let matchedCount = 0;
 
     for (const selector of rule.selectors) {
-      if (budget.remaining <= 0 || matchedCount >= MAX_MATCHES_PER_RULE) break;
+      if (
+        budget.remaining <= 0 ||
+        matchedCount >= MAX_MATCHES_PER_RULE ||
+        matchedDeclarations >= MAX_MATCHED_DECLARATIONS
+      ) {
+        break;
+      }
 
       const candidates = candidatesForSelector(index, selector);
       const lastIndex = selector.compounds.length - 1;
       const failedMask = new Map<TNode, number>();
 
       for (const node of candidates) {
-        if (budget.remaining <= 0 || matchedCount >= MAX_MATCHES_PER_RULE) {
+        if (
+          budget.remaining <= 0 ||
+          matchedCount >= MAX_MATCHES_PER_RULE ||
+          matchedDeclarations >= MAX_MATCHED_DECLARATIONS
+        ) {
           break;
         }
         if (
@@ -958,8 +976,16 @@ const applyParsedRulesToIndexedTree = <TNode extends object>(
           declOrder < rule.declarations.length;
           declOrder += 1
         ) {
+          if (
+            budget.remaining <= 0 ||
+            matchedDeclarations >= MAX_MATCHED_DECLARATIONS
+          ) {
+            break;
+          }
           const decl = rule.declarations[declOrder];
 
+          budget.remaining -= 1;
+          matchedDeclarations += 1;
           list.push({
             declOrder,
             important: decl.important,
@@ -972,10 +998,15 @@ const applyParsedRulesToIndexedTree = <TNode extends object>(
     }
   }
 
+  let inlinedStyleBytes = 0;
+
   for (const [node, matched] of matchedByNode) {
+    if (inlinedStyleBytes >= MAX_INLINED_STYLE_BYTES) break;
     const merged = mergeInlinedStyle(adapter.getAttr(node, 'style'), matched);
 
     if (merged !== null) {
+      if (inlinedStyleBytes + merged.length > MAX_INLINED_STYLE_BYTES) break;
+      inlinedStyleBytes += merged.length;
       adapter.setStyle(node, merged);
     }
   }
