@@ -40,7 +40,7 @@ export const parseHtml = (
   source: string,
   options: HtmlParseOptions
 ): HtmlDocumentParseResult =>
-  parseHtmlWithDocument(source, options, createServerHtmlDocument());
+  parseHtmlWithDocument(source, options, createServerHtmlDocument);
 
 export { serializeHtml };
 

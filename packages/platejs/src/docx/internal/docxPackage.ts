@@ -10,6 +10,7 @@ import {
 } from '@zip.js/zip.js';
 import { SaxesParser } from 'saxes';
 
+import { resolvePositiveIntegerLimits } from '../../internal/plugin/conversionLaws';
 import { throwIfDocxAborted } from './abort';
 import { readRelationships } from './packageParts';
 import {
@@ -324,35 +325,11 @@ export class DocxPackageError extends Error {
 
 export const resolveDocxImportLimits = (
   overrides: Partial<DocxImportLimits> | undefined
-): DocxImportLimits => {
-  if (overrides === undefined) return DEFAULT_DOCX_IMPORT_LIMITS;
-  if (
-    typeof overrides !== 'object' ||
-    overrides === null ||
-    Array.isArray(overrides)
-  ) {
-    throw new TypeError('DOCX import limits must be an object.');
-  }
-
-  const resolved: Record<keyof DocxImportLimits, number> = {
-    ...DEFAULT_DOCX_IMPORT_LIMITS,
-  };
-
-  for (const [name, value] of Object.entries(overrides)) {
-    if (!Object.hasOwn(DEFAULT_DOCX_IMPORT_LIMITS, name)) continue;
-    if (value === undefined) continue;
-    if (
-      typeof value !== 'number' ||
-      !Number.isSafeInteger(value) ||
-      value <= 0
-    ) {
-      throw new TypeError(`${name} must be a positive safe integer.`);
-    }
-    resolved[name as keyof DocxImportLimits] = value;
-  }
-
-  return Object.freeze(resolved);
-};
+): DocxImportLimits =>
+  resolvePositiveIntegerLimits(DEFAULT_DOCX_IMPORT_LIMITS, overrides, {
+    invalidLimit: (name) => `${name} must be a positive safe integer.`,
+    notObject: 'DOCX import limits must be an object.',
+  });
 
 const limitError = (
   limit: keyof DocxImportLimits,

@@ -19,7 +19,7 @@ import {
   isWordHtml,
   normalizeWordClipboardHtml,
 } from '../../html/cleanWordHtml.internal';
-import { parseDocxHtml } from '../../internal/domParser';
+import { parseDocxHtml } from '../../html/domParser.internal';
 import { MARKER_END, MARKER_START } from '../../internal/markerCharacters';
 import {
   type EquationMarkers,
@@ -263,9 +263,12 @@ const getDeclaredListStyles = (html: string) => {
   return styles;
 };
 
+const OFFICE_HTML_MARKER_PATTERN = /mso|progid/i;
+
 // Excel holds its cell formatting and mso- markers in its style block, so its
 // cells carry no inline Word markers until Word paste inlines that block.
 const isOfficePayload = (html: string) => {
+  if (!OFFICE_HTML_MARKER_PATTERN.test(html)) return false;
   const document = parseDocxHtml(html);
 
   return (

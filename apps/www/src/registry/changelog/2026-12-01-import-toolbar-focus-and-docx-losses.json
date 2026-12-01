@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-01-import-toolbar-focus-and-docx-losses",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-01-import-toolbar-focus-and-docx-losses.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-01",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Restore editor focus on ImportToolbarButton close and bucket non-dropped DOCX formatting losses accurately",
+  "targets": [
+    {
+      "name": "import-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/import-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-01-import-toolbar-restore-editor-focus-importtoolbarbutton-877079c9",
+      "kind": "fix",
+      "summary": "Restore editor focus on ImportToolbarButton close and bucket non-dropped DOCX formatting losses accurately",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["import-toolbar-button"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-01",
+          "entry": "2026-12-01-import-toolbar-focus-and-docx-losses",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

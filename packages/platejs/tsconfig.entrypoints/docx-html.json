@@ -22,9 +22,6 @@
   "references": [
     {
       "path": "./core.json"
-    },
-    {
-      "path": "./docx-internal.json"
     }
   ]
 }

@@ -21,10 +21,11 @@ import type {
 export const parseHtmlWithDocument = (
   source: string,
   options: HtmlParseOptions,
-  ownerDocument: Document
+  getOwnerDocument: () => Document
 ): HtmlDocumentParseResult => {
   resolveLossPolicy(options.lossPolicy);
   resolveTextParseLimits('HTML', options.limits);
+  const ownerDocument = getOwnerDocument();
 
   return withPlateFormatCompilation(
     {
@@ -40,7 +41,7 @@ export const parseHtml = (
   source: string,
   options: HtmlParseOptions
 ): HtmlDocumentParseResult =>
-  parseHtmlWithDocument(source, options, createBrowserHtmlDocument());
+  parseHtmlWithDocument(source, options, createBrowserHtmlDocument);
 
 /**
  * Serialize a Plate document into semantic HTML using the configured plugins'

@@ -92,6 +92,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-01-import-toolbar-focus-and-docx-losses",
+      "href": "/registry/changelog/2026-12-01-import-toolbar-focus-and-docx-losses.json",
+      "status": "draft",
+      "kind": "fix",
+      "summary": "Restore editor focus on ImportToolbarButton close and bucket non-dropped DOCX formatting losses accurately",
+      "change": {
+        "type": "source",
+        "date": "2026-12-01",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["import-toolbar-button"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-01-table-toolbar-and-static-guards",
       "href": "/registry/changelog/2026-12-01-table-toolbar-and-static-guards.json",
       "status": "draft",

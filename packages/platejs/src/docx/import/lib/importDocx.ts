@@ -31,6 +31,7 @@ import {
 } from '../../../internal/plugin/compilePlateModel';
 import {
   partitionErrorFirstDiagnostics,
+  repairLocation,
   resolveLossPolicy,
 } from '../../../internal/plugin/conversionLaws';
 import { createPluginFormatOperationContext } from '../../../internal/plugin/pluginFormatOperation';
@@ -255,7 +256,6 @@ type DocxImportTarget<V extends Value> = Readonly<{
     part: string
   ) => readonly Descendant[];
   defaultBlockType: string;
-  fitDocument: (document: EditorDocumentValue) => EditorDocumentValue<V>;
   fitReportedDocument: (
     document: EditorDocumentValue,
     endpoints?: ReadonlyMap<string, Readonly<{ end?: Point; start?: Point }>>
@@ -443,17 +443,6 @@ const withoutKeys = (
         ? { ...kept, children: withoutKeys(node.children, keys) }
         : kept
     ) as Descendant;
-  });
-
-const repairLocation = (
-  location: ReturnType<
-    InternalEditorSchemaApi['fitDocumentWithReport']
-  >['repairs'][number]['inputs'][number]
-) =>
-  Object.freeze({
-    path: location.path,
-    ...(location.property ? { property: location.property } : {}),
-    root: location.root,
   });
 
 const repairDiagnostic = (
@@ -1781,10 +1770,6 @@ const compileDocxImportTarget = <V extends Value>(
           },
           decodeStory,
           defaultBlockType,
-          fitDocument: (document) =>
-            (editorSchema as InternalEditorSchemaApi).fitDocument(document, {
-              elementIds: 'mint',
-            }) as EditorDocumentValue<V>,
           fitReportedDocument: (document, endpoints) => {
             const coalesced = coalesceAdjacentTextWithPoints(
               document.children,
@@ -2968,11 +2953,16 @@ const importBoundedDocx = <V extends Value>(
         revisions: commentStory.revisions,
         selectedRevisionIds: new Set(commentStory.revisions.map((r) => r.id)),
       });
-      const fittedComment = target.fitDocument({
-        children: rootValue(commentDecoded.nodes, target.defaultBlockType),
-      });
+      try {
+        const fittedComment = target.fitReportedDocument({
+          children: rootValue(commentDecoded.nodes, target.defaultBlockType),
+        });
 
-      commentBodyById.set(id, fittedComment.children);
+        diagnostics.push(...fittedComment.repairs);
+        commentBodyById.set(id, fittedComment.document.children);
+      } catch {
+        return failed(decodeFailure(parts.commentsPart), diagnostics);
+      }
     }
 
     for (const [feature, { count, message }] of droppedComments) {
@@ -3116,12 +3106,6 @@ export function importDocx<const TRetainSource extends boolean = false>(
   source: ArrayBuffer | Blob,
   options: DocxImportOptions<TRetainSource>
 ): Promise<DocxImportResult<TRetainSource>> {
-  const signal = options?.signal;
-
-  if (signal?.aborted) {
-    // oxlint-disable-next-line typescript/prefer-promise-reject-errors -- Reject with the caller's AbortSignal.reason, as fetch does.
-    return Promise.reject(signal.reason);
-  }
   if (!options || !Array.isArray(options.plugins)) {
     throw new TypeError('DOCX import requires a plugins array.');
   }
@@ -3133,6 +3117,12 @@ export function importDocx<const TRetainSource extends boolean = false>(
     throw new TypeError('retainSource must be a boolean.');
   }
   const limits = resolveDocxImportLimits(options.limits);
+  const { signal } = options;
+
+  if (signal?.aborted) {
+    // oxlint-disable-next-line typescript/prefer-promise-reject-errors -- Reject with the caller's AbortSignal.reason, as fetch does.
+    return Promise.reject(signal.reason);
+  }
   const retainSource = (options.retainSource ?? false) as TRetainSource;
   const plugins = Object.freeze([...options.plugins]);
   const target = compileDocxImportTarget<Value>(plugins, options.schema);

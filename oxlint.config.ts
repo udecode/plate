@@ -62,7 +62,7 @@ const htmlParserOwnerMessage =
   'Parse HTML with parseHtmlAst from packages/platejs/src/lib/plugins/html/htmlAst.ts, which needs no browser DOM.';
 
 const docxDomParserOwnerMessage =
-  'DOCX builds a DOM document only through parseDocxHtml, parseDocxXml or captureDocxDomParsers in packages/platejs/src/docx/internal/domParser.ts. HTML that needs no DOM document goes through parseHtmlAst from packages/platejs/src/lib/plugins/html/htmlAst.ts.';
+  'DOCX Word paste builds a DOM document only through parseDocxHtml in packages/platejs/src/docx/html/domParser.internal.ts. HTML that needs no DOM document goes through parseHtmlAst from packages/platejs/src/lib/plugins/html/htmlAst.ts.';
 
 const nodeConstantRestriction = {
   object: 'Node',
@@ -480,7 +480,7 @@ const config = defineConfig({
         'packages/platejs/src/docx/**/*.{cjs,cts,js,jsx,mjs,mjsx,mts,ts,tsx}',
       ],
       excludeFiles: [
-        'packages/platejs/src/docx/internal/domParser.ts',
+        'packages/platejs/src/docx/html/domParser.internal.ts',
         'packages/platejs/src/docx/**/*.spec.*',
         'packages/platejs/src/docx/**/*.test.*',
         'packages/platejs/src/docx/**/__tests__/**',

@@ -309,10 +309,10 @@ export const entrypointDags = {
       'docx/paste': client(
         directory('docx/paste', ['core', 'docx-html', 'docx-internal'])
       ),
-      'docx-internal': client(
+      'docx-internal': headless(
         privateDirectory('docx/internal', ['authored', 'core'])
       ),
-      'docx/export': client(
+      'docx/export': headless(
         directory(
           'docx/export',
           [
@@ -330,7 +330,7 @@ export const entrypointDags = {
           }
         )
       ),
-      'docx/import': client(
+      'docx/import': headless(
         directory('docx/import', [
           'authored',
           'comments',

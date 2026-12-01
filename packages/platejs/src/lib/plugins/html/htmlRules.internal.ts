@@ -11,7 +11,10 @@ import type {
   CompiledPlateModel,
   CompiledModelBinding,
 } from '../../../internal/plugin/compilePlateModel';
-import { partitionErrorFirstDiagnostics } from '../../../internal/plugin/conversionLaws';
+import {
+  partitionErrorFirstDiagnostics,
+  repairLocation,
+} from '../../../internal/plugin/conversionLaws';
 import type { createPluginFormatOperationContext } from '../../../internal/plugin/pluginFormatOperation';
 import {
   getHtmlMappingSchemaFamilies,
@@ -1065,13 +1068,6 @@ const repairAction = (
     }
   }
 };
-
-const repairLocation = (location: HtmlSchemaRepair['inputs'][number]) =>
-  Object.freeze({
-    path: location.path,
-    ...(location.property ? { property: location.property } : {}),
-    root: location.root,
-  });
 
 export const repairDiagnostic = (
   repair: HtmlSchemaRepair,

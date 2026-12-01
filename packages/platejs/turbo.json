@@ -3783,10 +3783,7 @@
     },
     "source-hash:partition:docx-html": {
       "cache": true,
-      "dependsOn": [
-        "source-hash:partition:core",
-        "source-hash:partition:docx-internal"
-      ],
+      "dependsOn": ["source-hash:partition:core"],
       "inputs": [
         "src/docx/html/**",
         "!src/**/*.spec.*",
@@ -6457,8 +6454,7 @@
         "plitejs#source-hash:partition:core",
         "plitejs#source-hash:partition:testing",
         "source-hash:partition:core",
-        "source-hash:partition:docx-html",
-        "source-hash:partition:docx-internal"
+        "source-hash:partition:docx-html"
       ],
       "inputs": [
         "src/docx/html/**",

@@ -3318,7 +3318,7 @@ export const readWordStory = (
       docxResourceOmitted({
         feature: 'image',
         impact: 'lossy',
-        message: 'DOCX embedded images are not imported into the document.',
+        message: 'One or more DOCX embedded images could not be imported.',
         part,
       })
     );

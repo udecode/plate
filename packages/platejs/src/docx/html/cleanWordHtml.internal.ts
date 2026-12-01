@@ -9,7 +9,7 @@ import {
   traverseHtmlElements,
   traverseHtmlNode,
 } from '../../lib/plugins/html/htmlDom';
-import { parseDocxHtml } from '../internal/domParser';
+import { parseDocxHtml } from './domParser.internal';
 
 type RtfImage = {
   hex: string;

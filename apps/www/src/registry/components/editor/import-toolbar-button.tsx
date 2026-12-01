@@ -431,7 +431,11 @@ export function ImportToolbarButton({
                 }
 
                 return {
-                  format: diagnostic.code === 'property-dropped',
+                  format:
+                    diagnostic.code === 'property-dropped' ||
+                    (diagnostic.code === 'unsupported-content' &&
+                      (diagnostic.action === 'unwrapped' ||
+                        diagnostic.action === 'replaced')),
                   name: diagnostic.feature,
                 };
               }
@@ -478,7 +482,13 @@ export function ImportToolbarButton({
         </ToolbarButton>
       </DropdownMenuTrigger>
 
-      <DropdownMenuContent align="start">
+      <DropdownMenuContent
+        align="start"
+        onFinalFocus={(event) => {
+          event.preventDefault();
+          editor.api.dom.focus();
+        }}
+      >
         <DropdownMenuGroup>
           {htmlInstalled && (
             <DropdownMenuItem
