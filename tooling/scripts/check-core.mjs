@@ -233,8 +233,8 @@ const main = () => {
   );
 
   // Collecting each package's runtime test files refuses an ambient value
-  // declaration that no generic type config owns; plite-test and cli-test run
-  // the files themselves.
+  // declaration that no generic type config owns; plitejs-test, platejs-test,
+  // test-package-test and cli-test run the files themselves.
   for (const target of packageTestTargets) {
     collectPackageTestFiles(target, genericTypeFiles);
   }

@@ -1,5 +1,6 @@
 {
   "$schema": "https://turbo.build/schema.json",
+  "globalPassThroughEnv": ["CHECK_CORES"],
   "tasks": {
     "dev": {
       "cache": false,

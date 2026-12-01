@@ -104,6 +104,13 @@ const runsScript = (script, ...paths) => {
 };
 const TEST = /\.(?:test|spec)\.[cm]?[jt]sx?$/u;
 const BUILD_CONFIG = /(?:^|\/)(?:package|turbo|tsconfig[\w.-]*)\.json$/u;
+const isPackageCodeOrConfig = (pkg) => (file) =>
+  file.startsWith(`packages/${pkg}/`) &&
+  !file.startsWith(`packages/${pkg}/test/`) &&
+  !TEST.test(file) &&
+  !PROSE.test(file);
+const turboPackageTestCommand = (filter, fallbackCores) =>
+  `pnpm turbo run test --filter=${filter} --concurrency=\${CHECK_CORES:-${fallbackCores}} --continue --output-logs=errors-only --log-order=grouped`;
 const inTestSuite = (file) =>
   TEST_FILE_PATTERNS.some((pattern) => matchesGlob(file, pattern)) &&
   !TEST_FAST_IGNORE_PATTERNS.some((pattern) => matchesGlob(file, pattern));
@@ -494,6 +501,12 @@ export const steps = [
   {
     name: 'lint-type-aware',
     cores: 2,
+    holds: [
+      'packages/plitejs/dist',
+      'packages/platejs/dist',
+      'packages/cli/dist',
+      'packages/test/dist',
+    ],
     run: 'pnpm lint:type-aware',
     affected: source,
     key: ['date'],
@@ -579,6 +592,7 @@ export const steps = [
   },
   {
     name: 'www-tokens-browser',
+    cores: 2,
     holds: ['apps/www/.source-dev', 'apps/www/.next'],
     run: 'PLATE_WWW_SKIP_REGISTRY_BUILD=1 pnpm --filter www test:www-browser:chromium tests/browser/suggestion-colors.spec.ts tests/browser/diff-and-cursor-colors.spec.ts tests/browser/dark-mode-chrome-contrast.spec.ts',
     optIn: '--browser',
@@ -595,23 +609,65 @@ export const steps = [
     ),
   },
   {
-    name: 'plite-test',
+    name: 'plitejs-test',
     cores: 4,
     private: true,
-    run: 'pnpm plite:test',
-    affected: touches(
-      'content/docs/',
-      'packages/platejs/',
-      'packages/plitejs/',
-      'packages/test/',
-      'tooling/entrypoints/'
-    ),
+    run: turboPackageTestCommand('plitejs', 4),
+    affected: (files) =>
+      touches(
+        '.changeset/',
+        'apps/plite/tests/plite-browser/',
+        'apps/www/src/app/(app)/examples/plite/',
+        'content/docs/',
+        'packages/plitejs/',
+        'tooling/entrypoints/',
+        'tooling/scripts/run-entrypoint-package-task.mjs',
+        'tooling/scripts/run-entrypoint-task.mjs'
+      )(files) ||
+      files.some((file) =>
+        /^packages\/[^/]+\/(?:package\.json|README\.md|Readme\.md)$/u.test(file)
+      ),
+    key: [],
+  },
+  {
+    name: 'platejs-test',
+    cores: 4,
+    private: true,
+    run: turboPackageTestCommand('platejs', 4),
+    affected: (files) =>
+      touches(
+        'apps/www/src/__tests__/package-integration/docx/',
+        'packages/platejs/',
+        'packages/test/package.json',
+        'tooling/entrypoints/',
+        'tooling/scripts/run-entrypoint-package-task.mjs',
+        'tooling/scripts/run-entrypoint-task.mjs'
+      )(files) || files.some(isPackageCodeOrConfig('plitejs')),
+    key: [],
+  },
+  {
+    name: 'test-package-test',
+    cores: 2,
+    private: true,
+    run: turboPackageTestCommand('@platejs/test', 2),
+    affected: (files) =>
+      touches(
+        'packages/test/',
+        'tooling/entrypoints/',
+        'tooling/scripts/run-entrypoint-package-task.mjs',
+        'tooling/scripts/run-entrypoint-task.mjs'
+      )(files) ||
+      files.some(
+        (file) =>
+          isPackageCodeOrConfig('platejs')(file) ||
+          isPackageCodeOrConfig('plitejs')(file)
+      ),
     key: [],
   },
   {
     name: 'package-tests',
     land: true,
-    partOf: 'plite-test',
+    partOf: ['plitejs-test', 'platejs-test', 'test-package-test'],
     onlyAffectedFiles: true,
     cores: 2,
     private: true,
@@ -1640,7 +1696,9 @@ export const manualOnly = {
   'p:test': 'Template that each package test script calls.',
   test: 'Runs every root test file, which the test and test-slow steps split between them.',
   'plite:browser:test':
-    'Runs the @platejs/test package tests, which the plite-test step runs.',
+    'Runs the @platejs/test package tests, which the test-package-test step runs.',
+  'plite:test':
+    'Runs plitejs, platejs and @platejs/test together, which the plitejs-test, platejs-test and test-package-test steps cover.',
   'plite:typecheck':
     'Typechecks plitejs, platejs and @platejs/test, which the typecheck step covers.',
   'templates:check':
@@ -1650,10 +1708,12 @@ export const manualOnly = {
   'test:coverage': 'Reports coverage for the root suite; it gates nothing.',
   'test:deferred':
     'Runs quarantined __deferred__ specs, which are kept out of every gate.',
+  'test:plite':
+    'Alias for plite:test, which the plitejs-test, platejs-test and test-package-test steps cover.',
   'test:plite:browser':
     'Runs Plite browser proof, which the plite-browser step covers.',
   'test:plite:full':
-    'Runs plite:test and Plite browser proof, which the plite-test and plite-browser steps cover.',
+    'Runs plite:test and Plite browser proof, which the plitejs-test, platejs-test, test-package-test and plite-browser steps cover.',
   'test:profile':
     'Timing report; the owner keeps aggregate timing out of the gate.',
   'test:slowest':
@@ -2025,9 +2085,11 @@ const main = async () => {
     }
     chosen = chosen.filter((step) => step.land);
   }
-  chosen = chosen.filter(
-    (step) => !chosen.some((other) => other.name === step.partOf)
-  );
+  chosen = chosen.filter((step) => {
+    if (!step.partOf) return true;
+    const owners = Array.isArray(step.partOf) ? step.partOf : [step.partOf];
+    return !owners.every((name) => chosen.some((other) => other.name === name));
+  });
   if (!hasPrivateHalf(root)) {
     const asked = chosen.filter(
       (step) =>

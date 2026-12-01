@@ -160,6 +160,12 @@ if (process.env.TURBO_HASH) {
   process.exit(assertDependencyCache());
 }
 
+const parsedCheckCores = Number(process.env.CHECK_CORES);
+const turboConcurrencyArgs =
+  Number.isInteger(parsedCheckCores) && parsedCheckCores > 0
+    ? [`--concurrency=${parsedCheckCores}`]
+    : [];
+
 process.exit(
   run(
     turboExecutable,
@@ -167,6 +173,7 @@ process.exit(
       'run',
       taskName,
       `--filter=${packageName}`,
+      ...turboConcurrencyArgs,
       '--continue=always',
       '--output-logs=errors-only',
       '--log-order=grouped',

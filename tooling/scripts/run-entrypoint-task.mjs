@@ -158,17 +158,30 @@ const runTests = async (runtimeTestFiles, partitionOf, traceEnv) => {
       : ['--reporter=junit', `--reporter-outfile=${outfile}`];
   };
 
+  const parsedCheckCores = Number(process.env.CHECK_CORES);
+  const coreBudget =
+    Number.isInteger(parsedCheckCores) && parsedCheckCores > 0
+      ? Math.min(parsedCheckCores, availableParallelism())
+      : null;
+
   const bunParallelWorkers = (fileCount, { isolated = false } = {}) => {
     if (fileCount < (isolated ? 2 : 4)) return 1;
 
-    const cpus = availableParallelism();
+    const cpus = coreBudget ?? availableParallelism();
     // Turbo runs multiple partitions concurrently, so bound per-batch workers
     // tightly under Turbo to avoid CPU oversubscription and test timeouts, and
-    // stay single-process on <= 4-core runners.
+    // stay single-process on <= 4-core budgets except on large shared batches.
     const turboCap = isolated ? 2 : fileCount >= 35 ? 3 : 2;
-    const maxWorkers = process.env.TURBO_HASH
-      ? Math.min(turboCap, Math.floor(cpus / 6))
-      : Math.min(6, Math.floor(cpus / 2));
+    let maxWorkers;
+    if (!process.env.TURBO_HASH) {
+      maxWorkers = Math.min(6, Math.floor(cpus / 2));
+    } else if (coreBudget === null) {
+      maxWorkers = Math.min(turboCap, Math.floor(cpus / 6));
+    } else if (coreBudget <= 4) {
+      maxWorkers = !isolated && fileCount >= 35 && coreBudget >= 2 ? 2 : 1;
+    } else {
+      maxWorkers = Math.min(turboCap, Math.floor(coreBudget / 3));
+    }
 
     if (maxWorkers <= 1) return 1;
 
@@ -186,10 +199,10 @@ const runTests = async (runtimeTestFiles, partitionOf, traceEnv) => {
       return [];
     }
 
-    const workers = Math.max(
-      1,
-      Math.min(6, Math.floor(availableParallelism() / 3))
-    );
+    const workers =
+      coreBudget !== null
+        ? Math.max(1, Math.min(4, Math.floor(coreBudget / 2)))
+        : Math.max(1, Math.min(6, Math.floor(availableParallelism() / 3)));
 
     return [`--maxWorkers=${workers}`];
   };
