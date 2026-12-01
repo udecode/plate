@@ -436,6 +436,24 @@ export const BaseIndentPlugin = definePlugin(PLUGINS.indent, {
       },
       html: {
         decode: ({ element, pluginState, preserve, registry }) => {
+          const clampDecoded = (level: number | undefined) => {
+            if (level === undefined) return undefined;
+
+            const { indentMax } = pluginState;
+
+            if (
+              element.tagName === 'LI' &&
+              registry.has(PLUGINS.list) &&
+              typeof indentMax === 'number' &&
+              Number.isFinite(indentMax) &&
+              Math.trunc(indentMax) <= 0
+            ) {
+              return level;
+            }
+
+            return clampToIndentMax(level, indentMax) ?? undefined;
+          };
+
           const dataIndent = element.getAttribute('data-editor-html-indent');
           const parsedDataIndent =
             dataIndent !== null ? toIndentLevel(Number(dataIndent)) : undefined;
@@ -443,18 +461,20 @@ export const BaseIndentPlugin = definePlugin(PLUGINS.indent, {
           if (parsedDataIndent !== undefined) {
             preserve('data-editor-html-indent');
 
-            return parsedDataIndent;
+            return clampDecoded(parsedDataIndent);
           }
 
           const ariaLevel = element.getAttribute('aria-level');
           const parsedAriaLevel =
             ariaLevel !== null ? toIndentLevel(Number(ariaLevel)) : undefined;
 
-          if (parsedAriaLevel !== undefined) return parsedAriaLevel;
+          if (parsedAriaLevel !== undefined) {
+            return clampDecoded(parsedAriaLevel);
+          }
 
           const marginIndent = readHtmlMarginIndent(element, pluginState);
 
-          if (marginIndent !== undefined) return marginIndent;
+          if (marginIndent !== undefined) return clampDecoded(marginIndent);
           if (element.tagName !== 'LI' || !registry.has(PLUGINS.list)) {
             return undefined;
           }
@@ -471,7 +491,7 @@ export const BaseIndentPlugin = definePlugin(PLUGINS.indent, {
             if (parent.tagName === 'UL' || parent.tagName === 'OL') depth += 1;
           }
 
-          return toIndentLevel(depth);
+          return clampDecoded(toIndentLevel(depth));
         },
         encode: ({ pluginState, value }) => {
           const { offset = 24, unit = 'px' } = pluginState;
@@ -603,6 +623,14 @@ export const BaseIndentPlugin = definePlugin(PLUGINS.indent, {
         const [node, path] = entry;
 
         if (!ElementApi.isElement(node)) return;
+        if (!getInjectMatch(editor, plugin)(node)) return;
+        if (
+          hasNonWritableBlock(editor, path, editor.read.view.root(), {
+            descendants: true,
+          })
+        ) {
+          return;
+        }
 
         const { indentMax } = editor.plugin(BaseIndentPlugin).store.get();
         const { indent } = node;

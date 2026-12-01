@@ -165,7 +165,7 @@
       "style": "radix-rhea"
     }
   ],
-  "generation": "2f5d133f43050e7c507aaf5e7d7963abc9416bb5e33153717b3de2260d69c99c",
+  "generation": "31deaa1f6aec5f93c5714922f2faecdc4717b22ef40fcaa771886942381dafb0",
   "itemCount": 223,
   "payloads": {
     "overlays/base-luma/block-list-static.json": "18bf18594c0142896af03b3ec713098fecb3e1f051817fdce7b0711fc9d665c5",
@@ -299,7 +299,7 @@
     "r/code.json": "81e534be74d8b3eb5cb29cafe6c800c000eb95320e5600551f6b755b17e75417",
     "r/collaboration-demo.json": "6d7b16c209d5287b6be0d0826e535861cef31adcc423f6453b73d14fd5e0c96c",
     "r/column-static.json": "cb0b59cdc665169e4667743714b8ba0d5b6354b26b1bd172aa808bfab64dc66b",
-    "r/column.json": "a9cd34f2ea9d66aeb52d33a4e334aa665193ca318f4447d612024dd49e5fe861",
+    "r/column.json": "fcabd72ba446eb9475487c6001b40d7e93ca8bd4127d21e9ab67bbe57913e231",
     "r/comment-demo.json": "87d0816243d0e250eabaa6003a975091d4a9f0f451222c0566917ed9d5bbc3ad",
     "r/comment-overlap-demo.json": "b7da38d4ba304dfa2d084429a758fa6f2879c44e01391628d4a8d6670d8e4edf",
     "r/comment-persistence-demo.json": "686f1fb7e8f2b0b77f2ea86b7eefdc3802ab266718c4d817e8e16ec03f1a4284",
@@ -523,7 +523,7 @@
     "rd/code.json": "81e534be74d8b3eb5cb29cafe6c800c000eb95320e5600551f6b755b17e75417",
     "rd/collaboration-demo.json": "4143302b9c96fb582d24003e8d10051610431a363bfeb1b8a0e455d997bedfa9",
     "rd/column-static.json": "cb0b59cdc665169e4667743714b8ba0d5b6354b26b1bd172aa808bfab64dc66b",
-    "rd/column.json": "ac036522b338dab701089ec53c1d78ccb6e58d2cf3a5bed5696a99fdbf4c4ab0",
+    "rd/column.json": "e5170d3cbc19a979a143ceef36f14ddf9ad2b21a4fb7440521d30004307819d7",
     "rd/comment-demo.json": "30ba51f3054168a516ca65936f0a83e161b5daf1f4241861a491ca53a1691277",
     "rd/comment-overlap-demo.json": "dd95b2d5c77911e4989b98ff122b7fe1b8b0ab3ededfbd082f3c1a47859b27c1",
     "rd/comment-persistence-demo.json": "d6cf32e904f29ae55420248f536ec2b3aa4fb7957bf86c99c2339fb3790318b2",

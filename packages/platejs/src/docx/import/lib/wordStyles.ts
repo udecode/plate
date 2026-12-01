@@ -196,14 +196,20 @@ const readParagraphIndent = (
   ind: XmlElement | undefined
 ): Readonly<{
   indentPx?: number | 'unset';
-  indentUnsupported?: boolean;
+  indentUnsupportedAttrs?: Readonly<Record<string, boolean>>;
 }> => {
   if (!ind) return {};
 
   let indentPx: number | 'unset' | undefined;
-  let indentUnsupported = UNSUPPORTED_INDENT_ATTRIBUTES.some((attr) =>
-    isNonZeroXmlAttr(wordAttr(ind, attr))
-  );
+  const indentUnsupportedAttrs: Record<string, boolean> = {};
+
+  for (const attr of UNSUPPORTED_INDENT_ATTRIBUTES) {
+    const raw = wordAttr(ind, attr);
+
+    if (raw !== undefined) {
+      indentUnsupportedAttrs[attr] = isNonZeroXmlAttr(raw);
+    }
+  }
 
   const rawStart = wordAttr(ind, 'start') ?? wordAttr(ind, 'left');
 
@@ -211,17 +217,21 @@ const readParagraphIndent = (
     const twips = Number(rawStart);
 
     if (!Number.isFinite(twips) || twips < 0) {
-      indentUnsupported = true;
+      indentUnsupportedAttrs.start = true;
     } else if (twips === 0) {
       indentPx = 'unset';
+      indentUnsupportedAttrs.start = false;
     } else {
       indentPx = twips / 15;
+      indentUnsupportedAttrs.start = false;
     }
   }
 
   return {
     ...(indentPx !== undefined ? { indentPx } : {}),
-    ...(indentUnsupported ? { indentUnsupported: true } : {}),
+    ...(Object.keys(indentUnsupportedAttrs).length > 0
+      ? { indentUnsupportedAttrs }
+      : {}),
   };
 };
 
@@ -399,9 +409,10 @@ type PartialRunFormat = {
 
 type PartialParagraphFormat = {
   align?: DocxBlockProps['align'] | 'unset';
+  alignUnsupported?: boolean;
   hasBackground?: boolean;
   indentPx?: number | 'unset';
-  indentUnsupported?: boolean;
+  indentUnsupportedAttrs?: Readonly<Record<string, boolean>>;
   lineHeight?: number;
   lineHeightUnsupported?: boolean;
 };
@@ -548,8 +559,16 @@ const readParagraphPr = (
   if (jc) {
     const drawn = DRAWN_ALIGNMENTS.get(jc);
 
-    if (drawn) result.align = drawn;
-    else if (UNSET_ALIGNMENTS.has(jc)) result.align = 'unset';
+    if (drawn) {
+      result.align = drawn;
+      result.alignUnsupported = false;
+    } else if (UNSET_ALIGNMENTS.has(jc)) {
+      result.align = 'unset';
+      result.alignUnsupported = false;
+    } else {
+      result.align = undefined;
+      result.alignUnsupported = true;
+    }
   }
   if (readWordShading(wordChild(pPr, 'shd')).kind !== 'unset') {
     result.hasBackground = true;
@@ -558,7 +577,9 @@ const readParagraphPr = (
     const indent = readParagraphIndent(wordChild(pPr, 'ind'));
 
     if (indent.indentPx !== undefined) result.indentPx = indent.indentPx;
-    if (indent.indentUnsupported) result.indentUnsupported = true;
+    if (indent.indentUnsupportedAttrs) {
+      result.indentUnsupportedAttrs = indent.indentUnsupportedAttrs;
+    }
   }
 
   const spacing = readParagraphLineSpacing(wordChild(pPr, 'spacing'));
@@ -792,7 +813,15 @@ export const createWordStyleIndex = (
         const part = readParagraphPr(style.pPr, isListItem);
 
         if (!isStructural) {
+          const prevIndentAttrs = mergedP.indentUnsupportedAttrs;
+
           Object.assign(mergedP, part);
+          if (prevIndentAttrs || part.indentUnsupportedAttrs) {
+            mergedP.indentUnsupportedAttrs = {
+              ...prevIndentAttrs,
+              ...part.indentUnsupportedAttrs,
+            };
+          }
         } else if (part.hasBackground) {
           mergedP.hasBackground = true;
         }
@@ -845,18 +874,21 @@ export const createWordStyleIndex = (
     }
 
     const directP = readParagraphPr(pPr, isListItem);
+    const mergedIndentAttrs = {
+      ...mergedP.indentUnsupportedAttrs,
+      ...directP.indentUnsupportedAttrs,
+    };
+    const hasUnsupportedIndent = Object.values(mergedIndentAttrs).some(Boolean);
     const finalP: PartialParagraphFormat = {
       ...mergedP,
       ...directP,
       hasBackground: Boolean(mergedP.hasBackground || directP.hasBackground),
-      indentUnsupported: Boolean(
-        mergedP.indentUnsupported || directP.indentUnsupported
-      ),
     };
     const dropped: WordDroppedFeature[] = [];
 
+    if (finalP.alignUnsupported && !isCodeBlock) dropped.push('alignment');
     if (finalP.hasBackground && !isCodeBlock) dropped.push('background-color');
-    if (finalP.indentUnsupported) dropped.push('indent');
+    if (hasUnsupportedIndent) dropped.push('indent');
     if (finalP.lineHeightUnsupported && !isCodeBlock) {
       dropped.push('line-height');
     }

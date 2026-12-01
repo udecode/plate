@@ -82,7 +82,8 @@ export const readHtmlMarginIndent = (
 ) =>
   readMarginLevel(element.style.marginInlineStart, state) ??
   readMarginLevel(
-    element.closest('[dir]')?.getAttribute('dir') === 'rtl'
+    element.closest('[dir]')?.getAttribute('dir')?.trim().toLowerCase() ===
+      'rtl'
       ? element.style.marginRight
       : element.style.marginLeft,
     state

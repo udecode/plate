@@ -404,6 +404,32 @@ export const BaseLineHeightPlugin = definePlugin(PLUGINS.lineHeight, {
   update: blockStyleUpdate<number>('lineHeight'),
 });
 
+const HTML_ALIGNMENT_ALIASES = new Map<string, Alignment>([
+  ['-moz-center', 'center'],
+  ['-moz-left', 'left'],
+  ['-moz-right', 'right'],
+  ['-webkit-center', 'center'],
+  ['-webkit-left', 'left'],
+  ['-webkit-right', 'right'],
+]);
+
+const IGNORED_HTML_ALIGNMENTS = new Set([
+  'inherit',
+  'initial',
+  'revert',
+  'revert-layer',
+  'unset',
+]);
+
+const parseHtmlAlignment = (raw: string): Alignment | 'ignored' | undefined => {
+  const normalized = raw.trim().toLowerCase();
+
+  if (!normalized || IGNORED_HTML_ALIGNMENTS.has(normalized)) return 'ignored';
+  if (isAlignment(normalized)) return normalized;
+
+  return HTML_ALIGNMENT_ALIASES.get(normalized);
+};
+
 /** Creates a plugin that adds alignment functionality to the editor. */
 export const BaseTextAlignPlugin = definePlugin(PLUGINS.textAlign, {
   contributions: [formatting.of({ block: ['textAlign'] })],
@@ -424,18 +450,25 @@ export const BaseTextAlignPlugin = definePlugin(PLUGINS.textAlign, {
         encode: ({ value }) => (isAlignment(value) ? { align: value } : null),
       },
       html: {
-        decode: ({ element }) =>
-          isAlignment(element.style.textAlign)
-            ? element.style.textAlign
-            : undefined,
+        decode: ({ element, report }) => {
+          const raw = element.style.textAlign;
+          const parsed = parseHtmlAlignment(raw);
+
+          if (parsed === 'ignored') return undefined;
+          if (parsed === undefined) {
+            report({
+              action: 'dropped',
+              kind: 'style',
+              message: `HTML text alignment "${raw}" is not supported; it was omitted.`,
+            });
+
+            return undefined;
+          }
+
+          return parsed;
+        },
         encode: ({ value }) => ({ style: { textAlign: value } }),
-        match: [
-          {
-            style: {
-              textAlign: ALIGNMENTS,
-            },
-          },
-        ],
+        match: [{ style: { textAlign: '*' } }],
       },
     }),
   inject: {

@@ -155,6 +155,7 @@ const columnGroup = editor.plugin(ColumnGroupPlugin);
 const column = editor.plugin(ColumnItemPlugin);
 
 columnGroup.update.insert({ columns: 3 }, { select: true });
+columnGroup.update.upsert({ columns: 2 }, { select: true });
 columnGroup.update.setColumns({ at: columnGroupPath, widths: [1, 2] });
 columnGroup.update.resizeColumns({
   columns: [leftColumnKey, rightColumnKey],
@@ -173,6 +174,7 @@ column.update.selectAll();
 - `insert` 在当前区块之后插入一组分栏项（拒绝在分栏内嵌套插入）。`select: true` 选中首个段落；
   `replaceEmpty: true` 在同一个撤销步骤中替换空的来源区块。`after` 指定来源区块，
   `at` 指定节点插入位置。
+- `upsert` 与 `insert` 类似，在目标区块尚无分栏组时插入，已有匹配分栏组时原地更新。
 - `setColumns` 修改现有分栏组的数量和数字 flex 权重，同时保持锁定分栏的权重不变。
 - `resizeColumns` 按实时 `NodeKey` 调整一对相邻内容分栏的数字 flex 权重，不修改其他同级分栏。
 - `insertColumn` 在目标分栏前或后插入新分栏，权重取当前分栏组的平均值，最多五栏。

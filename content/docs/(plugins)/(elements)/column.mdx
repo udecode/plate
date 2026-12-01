@@ -154,6 +154,7 @@ const columnGroup = editor.plugin(ColumnGroupPlugin);
 const column = editor.plugin(ColumnItemPlugin);
 
 columnGroup.update.insert({ columns: 3 }, { select: true });
+columnGroup.update.upsert({ columns: 2 }, { select: true });
 columnGroup.update.setColumns({ at: columnGroupPath, widths: [1, 2] });
 columnGroup.update.resizeColumns({
   columns: [leftColumnKey, rightColumnKey],
@@ -173,6 +174,7 @@ commands are available through `editor.update.column`.
   `select: true` selects its first paragraph; `replaceEmpty: true` replaces an
   empty source in the same history step. Use `after` to identify another source
   block or `at` for explicit node-insertion placement.
+- `upsert` inserts a column group like `insert`, or updates the matching group at the target block when one is already there.
 - `setColumns` changes the count and numeric flex weights of an existing group while keeping locked columns' weights intact.
 - `resizeColumns` updates the numeric flex weights of two adjacent content columns by their live `NodeKey`s without mutating other siblings.
 - `insertColumn` inserts a sibling column before or after a column with the group's average weight, up to five content columns.

@@ -312,6 +312,21 @@ export const BaseColumnItemPlugin = definePlugin(PLUGINS.column, {
   formats: ({ defineFormats, schema: { type } }) =>
     defineFormats({
       html: {
+        prepareDocument: ({ document }) => {
+          for (const nested of Array.from(
+            document.querySelectorAll(
+              '[data-editor-html-column] [data-editor-html-column-group], [data-editor-html-column] [data-editor-html-column]'
+            )
+          ).reverse()) {
+            const parent = nested.parentNode;
+
+            if (!parent) continue;
+            while (nested.firstChild) {
+              nested.before(nested.firstChild);
+            }
+            nested.remove();
+          }
+        },
         decode: ({ element, preserve, report }) => {
           preserve('data-editor-html-column', 'data-editor-html-column-width');
 
@@ -859,6 +874,16 @@ export const BaseColumnGroupPlugin = definePlugin(PLUGINS.columnGroup, {
 
           if (hasLockedBlocks(activeEditor, affectedPaths, root)) return;
 
+          const groupKey = tx.key(path);
+
+          if (
+            hasNonContentNode(tx.nodes.isContent, { children, type }) ||
+            (groupKey &&
+              hasStoredStruckGroup(groupKey, root, tx.nodes.isContent))
+          ) {
+            return;
+          }
+
           tx.nodes.replaceChildren(
             live
               .slice(targetCount - 1)
@@ -880,26 +905,44 @@ export const BaseColumnGroupPlugin = definePlugin(PLUGINS.columnGroup, {
 
           if (!target) return null;
 
-          const groupEntry =
-            activeEditor.read.nodes.get(target, { type: plugin }) ??
-            activeEditor.read.nodes.above({ at: target, type: plugin });
+          const readInRoot = () => {
+            const groupEntry =
+              activeEditor.read.nodes.get(target, { type: plugin }) ??
+              activeEditor.read.nodes.above({ at: target, type: plugin });
 
-          if (!groupEntry || !ElementApi.isElement(groupEntry[0])) return null;
+            if (!groupEntry || !ElementApi.isElement(groupEntry[0])) {
+              return null;
+            }
 
-          const { children } = groupEntry[0];
-          let liveCount = 0;
+            const { children } = groupEntry[0];
+            let liveCount = 0;
 
-          for (const child of children) {
-            if (activeEditor.read.nodes.isContent(child)) liveCount += 1;
+            for (const child of children) {
+              if (activeEditor.read.nodes.isContent(child)) liveCount += 1;
+            }
+
+            return {
+              hasStruck: hasNonContentNode(
+                activeEditor.read.nodes.isContent,
+                groupEntry[0]
+              ),
+              liveCount,
+            };
+          };
+
+          const targetRoot = resolveLocationRoot(activeEditor, target);
+
+          if (targetRoot && targetRoot !== activeEditor.read.view.root()) {
+            let scoped: { hasStruck: boolean; liveCount: number } | null = null;
+
+            withEditorUpdateRootScope(activeEditor, targetRoot, () => {
+              scoped = readInRoot();
+            });
+
+            return scoped;
           }
 
-          return {
-            hasStruck: hasNonContentNode(
-              activeEditor.read.nodes.isContent,
-              groupEntry[0]
-            ),
-            liveCount,
-          };
+          return readInRoot();
         };
 
         const unwrapGroup = ({ at }: ColumnTargetOptions = {}): boolean => {
@@ -1239,7 +1282,24 @@ export const BaseColumnGroupPlugin = definePlugin(PLUGINS.columnGroup, {
 
             return args;
           }, resizeColumns),
-          setColumns: txLocate(locateAt(0), setColumns),
+          setColumns: txLocate((args: [SetColumnsOptions], place) => {
+            const [options] = args;
+            const nextWidths = resolveRequestedWidths(
+              options?.columns,
+              options?.widths
+            );
+            const state = nextWidths ? getStoredGroupState(options?.at) : null;
+
+            if (
+              nextWidths &&
+              state?.hasStruck &&
+              nextWidths.length < state.liveCount
+            ) {
+              return null;
+            }
+
+            return locateAt(0)(args, place);
+          }, setColumns),
           toggle: txLocate(
             locateAt(0),
             ({ at, columns, widths }: ToggleColumnGroupOptions = {}) => {
@@ -1464,8 +1524,25 @@ export const BaseColumnGroupPlugin = definePlugin(PLUGINS.columnGroup, {
             return false;
           }
 
+          let siblingIndex = -1;
+
+          for (let i = colIndex - 1; i >= 0; i -= 1) {
+            if (state.nodes.isContent(group.children[i])) {
+              siblingIndex = i;
+              break;
+            }
+          }
+          if (siblingIndex === -1) {
+            for (let i = colIndex + 1; i < group.children.length; i += 1) {
+              if (state.nodes.isContent(group.children[i])) {
+                siblingIndex = i;
+                break;
+              }
+            }
+          }
+          if (siblingIndex === -1) return false;
+
           return state.transaction((tx) => {
-            const siblingIndex = colIndex > 0 ? colIndex - 1 : colIndex + 1;
             const siblingPath = groupPath.concat([siblingIndex]);
             const siblingNode = group.children[siblingIndex];
             const survivingBlockCount = ElementApi.isElement(siblingNode)
@@ -1476,16 +1553,19 @@ export const BaseColumnGroupPlugin = definePlugin(PLUGINS.columnGroup, {
 
             if (!removed) return;
 
-            if (collapsingToUnwrap) {
+            const groupUnwrapped =
+              collapsingToUnwrap && (!groupKey || !tx.nodes.get(groupKey));
+
+            if (groupUnwrapped) {
               const lastPromotedPath =
-                colIndex > 0 && survivingBlockCount > 1
+                siblingIndex < colIndex && survivingBlockCount > 1
                   ? [
                       ...PathApi.parent(groupPath),
                       (groupPath.at(-1) ?? 0) + survivingBlockCount - 1,
                     ]
                   : groupPath;
               const point =
-                colIndex > 0
+                siblingIndex < colIndex
                   ? tx.points.end(lastPromotedPath)
                   : tx.points.start(groupPath);
 
@@ -1495,7 +1575,7 @@ export const BaseColumnGroupPlugin = definePlugin(PLUGINS.columnGroup, {
 
               if (nextSibling) {
                 const point =
-                  colIndex > 0
+                  siblingIndex < colIndex
                     ? tx.points.end(nextSibling[1])
                     : tx.points.start(nextSibling[1]);
 
@@ -1504,6 +1584,44 @@ export const BaseColumnGroupPlugin = definePlugin(PLUGINS.columnGroup, {
             }
           });
         }),
+      ],
+      corrections: [
+        {
+          event: 'content',
+          correct({ entry: [node, path], tx }) {
+            if (!ElementApi.isElement(node) || node.type !== type) return;
+            if (!tx.nodes.above({ at: path, type: BaseColumnItemPlugin })) {
+              return;
+            }
+            if (hasLockedBlocks(editor, [path], editor.read.view.root())) {
+              return;
+            }
+
+            const parentPath = PathApi.parent(path);
+            const index = path.at(-1);
+
+            if (index === undefined) return;
+
+            const { nodes: flattened } = flattenColumnNodes(
+              [node],
+              type,
+              getColumnType(),
+              true
+            );
+
+            if (flattened.length === 0) {
+              tx.nodes.remove({ at: path });
+
+              return;
+            }
+
+            tx.nodes.replaceChildren(flattened, {
+              at: parentPath,
+              count: 1,
+              index,
+            });
+          },
+        },
       ],
     };
   });

@@ -176,6 +176,39 @@ export function ColumnElement({
   );
 }
 
+type ColumnDividerDrag = {
+  left: HTMLElement;
+  leftKey: NodeKey;
+  leftWeight: number;
+  next: [number, number] | null;
+  pairWidth: number;
+  right: HTMLElement;
+  rightKey: NodeKey;
+  rightWeight: number;
+  rtl: boolean;
+  startX: number;
+};
+
+// React owns these variables; restore current document weights so an update
+// that landed during the drag is not overwritten with stale pointer-down weights.
+const restoreDragWeights = (editor: Editor, current: ColumnDividerDrag) => {
+  const liveLeft = editor.read.nodes.get(current.leftKey, {
+    type: BaseColumnItemPlugin,
+  })?.[0];
+  const liveRight = editor.read.nodes.get(current.rightKey, {
+    type: BaseColumnItemPlugin,
+  })?.[0];
+
+  current.left.style.setProperty(
+    '--column-weight',
+    String(liveLeft ? weightOf(liveLeft) : current.leftWeight)
+  );
+  current.right.style.setProperty(
+    '--column-weight',
+    String(liveRight ? weightOf(liveRight) : current.rightWeight)
+  );
+};
+
 /**
  * Resizes this column and the next one. A pointer drag previews through the
  * `--column-weight` variables and commits one history step on release.
@@ -196,18 +229,7 @@ function ColumnDivider({
 
     return node ? weightOf(node) : 1;
   });
-  const drag = React.useRef<{
-    left: HTMLElement;
-    leftKey: NodeKey;
-    leftWeight: number;
-    next: [number, number] | null;
-    pairWidth: number;
-    right: HTMLElement;
-    rightKey: NodeKey;
-    rightWeight: number;
-    rtl: boolean;
-    startX: number;
-  } | null>(null);
+  const drag = React.useRef<ColumnDividerDrag | null>(null);
   const leftWeight = weightOf(element);
   const total = leftWeight + partnerWeight;
 
@@ -220,6 +242,18 @@ function ColumnDivider({
       widths,
     });
   };
+
+  React.useEffect(
+    () => () => {
+      const { current } = drag;
+
+      if (!current) return;
+
+      drag.current = null;
+      restoreDragWeights(editor, current);
+    },
+    [editor]
+  );
 
   const finish = (
     event: React.PointerEvent<HTMLDivElement>,
@@ -236,23 +270,7 @@ function ColumnDivider({
       event.currentTarget.releasePointerCapture(event.pointerId);
     }
 
-    // React owns these variables; restore current document weights so an update
-    // that landed during the drag is not overwritten with stale pointer-down weights.
-    const liveLeft = editor.read.nodes.get(current.leftKey, {
-      type: BaseColumnItemPlugin,
-    })?.[0];
-    const liveRight = editor.read.nodes.get(current.rightKey, {
-      type: BaseColumnItemPlugin,
-    })?.[0];
-
-    current.left.style.setProperty(
-      '--column-weight',
-      String(liveLeft ? weightOf(liveLeft) : current.leftWeight)
-    );
-    current.right.style.setProperty(
-      '--column-weight',
-      String(liveRight ? weightOf(liveRight) : current.rightWeight)
-    );
+    restoreDragWeights(editor, current);
 
     if (
       commit &&
