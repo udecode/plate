@@ -1438,6 +1438,8 @@ export const BaseCommentsPlugin = definePlugin('comments', {
 
                 touchedRootKeys.forEach((rootKey) => {
                   const byElement = unresolvedAnchors.forRootElement(rootKey);
+                  const contextByElement =
+                    unresolvedAnchors.forRootElementWithContext(rootKey);
                   const multiIds = unresolvedAnchors.multiBlockForRoot(rootKey);
                   if (
                     (!byElement || byElement.size === 0) &&
@@ -1515,7 +1517,7 @@ export const BaseCommentsPlugin = definePlugin('comments', {
                     }
                   }
 
-                  if (byElement && byElement.size > 0) {
+                  if (contextByElement && contextByElement.size > 0) {
                     changedTopBlocks.forEach((blockIndex) => {
                       const [startIdx, endIdx] = expandNeighborBounds(
                         children,
@@ -1526,12 +1528,12 @@ export const BaseCommentsPlugin = definePlugin('comments', {
                         if (visitedBlocks.has(idx)) continue;
                         visitedBlocks.add(idx);
                         const top = children[idx];
-                        if (top) collectElementIds(top, byElement, true);
+                        if (top) collectElementIds(top, contextByElement, true);
                       }
                     });
 
                     if (hasDeletedPresence) {
-                      byElement.forEach((ids, elementId) => {
+                      contextByElement.forEach((ids, elementId) => {
                         let needsCheck = false;
                         ids.forEach((id) => {
                           if (
