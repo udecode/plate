@@ -171,7 +171,7 @@ CommentsPlugin.configure({
 
 ### 构建 API 路由
 
-复制的 `/api/ai/command/route.ts` 在 `mode: 'inline'` 下读取客户端序列化好的 Markdown 上下文，在 `mode: 'agent'` 下读取客户端声明的工具 Schema，并将 `abortSignal: req.signal` 传递给 `streamText`，全程不在服务端创建编辑器。
+复制的 `/api/ai/command/route.ts` 在 `mode: 'inline'` 下读取客户端序列化好的 Markdown 上下文，在 `mode: 'agent'` 下基于校验后的 `body.agent` 标志在服务端构建 `platejs/ai` 工具目录与系统指令、过滤客户端 `role: 'system'` 消息，并将 `abortSignal: req.signal` 传递给 `streamText`，全程不在服务端创建编辑器。
 
 ```ts title="app/api/ai/command/route.ts"
 import { createGateway } from '@ai-sdk/gateway';
@@ -189,6 +189,16 @@ import {
 } from 'ai';
 import type { NextRequest } from 'next/server';
 import { NextResponse } from 'next/server';
+import { getEditorTools } from 'platejs/ai';
+import { z } from 'zod';
+
+const agentConfigSchema = z.strictObject({
+  access: z.enum(['edit', 'suggest']).optional(),
+  comments: z.boolean().optional(),
+  debug: z.boolean().optional(),
+  ink: z.boolean().optional(),
+  prefix: z.string().min(1).max(40).regex(/^[A-Za-z0-9_-]+$/).optional(),
+});
 
 export async function POST(req: NextRequest) {
   const body = await req.json();
@@ -210,20 +220,29 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: validated.error.message }, { status: 400 });
     }
 
+    const parsedAgent = agentConfigSchema.safeParse(
+      body.agent === undefined ? {} : body.agent
+    );
+
+    if (!parsedAgent.success) {
+      return NextResponse.json({ error: 'Invalid agent configuration.' }, { status: 400 });
+    }
+
     const tools: ToolSet = Object.fromEntries(
-      (body.tools ?? []).map((def: { description: string; inputSchema: JSONSchema7; name: string }) => [
+      getEditorTools(parsedAgent.data).map((def) => [
         def.name,
         tool({
           description: def.description,
-          inputSchema: jsonSchema(def.inputSchema),
+          inputSchema: jsonSchema(def.inputSchema as JSONSchema7),
         }),
       ])
     );
 
+    const messages = validated.data.filter((msg) => msg.role !== 'system');
     const result = streamText({
       abortSignal: req.signal,
-      instructions: body.system,
-      messages: await convertToModelMessages(validated.data, { tools }),
+      instructions: 'Use the declared editor tools to inspect and edit blocks.',
+      messages: await convertToModelMessages(messages, { tools }),
       model,
       tools,
     });

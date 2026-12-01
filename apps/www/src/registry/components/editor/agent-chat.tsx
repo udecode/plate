@@ -829,11 +829,11 @@ function AgentChatSession({
           return false;
         }
 
-        for (const [node, path] of editor.read.nodes.entries({
+        for (const [, path] of editor.read.nodes.entries({
           at: localRange,
           match: ElementApi.isElement,
         })) {
-          if (!aiVisibilityFilter(node, path, root)) {
+          if (!isAIVisiblePath(editor, path)) {
             return false;
           }
         }
