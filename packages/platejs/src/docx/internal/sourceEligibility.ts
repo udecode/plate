@@ -564,6 +564,7 @@ export const findDocxSourceViolations = (
     Readonly<{ part: string; vocabulary: RelationshipVocabulary }>
   > = [{ part: '', vocabulary: PACKAGE_VOCABULARY }];
   let mainDocuments = 0;
+  let reviewCustomXmlParts = 0;
   const rootRelationshipCounts = new Map<string, number>();
 
   for (const owner of owners) {
@@ -620,14 +621,19 @@ export const findDocxSourceViolations = (
         );
         continue;
       }
-      if (
-        relationship.type === `${OFFICE_RELATIONSHIPS}/customXml` &&
-        !isCustomXmlItem(target)
-      ) {
-        violations.push(
-          violation(target, { detail: contentType, feature: 'part' })
-        );
-        continue;
+      if (relationship.type === `${OFFICE_RELATIONSHIPS}/customXml`) {
+        if (!isCustomXmlItem(target)) {
+          violations.push(
+            violation(target, { detail: contentType, feature: 'part' })
+          );
+          continue;
+        }
+        reviewCustomXmlParts += 1;
+        if (reviewCustomXmlParts > 1) {
+          violations.push(
+            violation(relationshipsPart, { detail, feature: 'relationship' })
+          );
+        }
       }
       if (relationship.type === OFFICE_DOCUMENT) {
         mainDocuments += 1;

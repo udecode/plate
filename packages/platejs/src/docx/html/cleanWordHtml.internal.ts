@@ -93,14 +93,14 @@ const getRtfImageHex = (imageData: string): string | null => {
   const [beforeBracket, afterBracket] = bracketSplit;
 
   if (bracketSplit.length > 2 && beforeBracket.includes('blipuid')) {
-    return afterBracket.split(' ').join('');
+    return afterBracket.replaceAll(/\s+/g, '');
   }
 
-  const spaceSplit = beforeBracket.split(' ');
+  const whitespaceMatch = /\s/.exec(beforeBracket);
 
-  if (spaceSplit.length < 2) return null;
+  if (!whitespaceMatch) return null;
 
-  return spaceSplit.slice(1).join('');
+  return beforeBracket.slice(whitespaceMatch.index + 1).replaceAll(/\s+/g, '');
 };
 
 const getRtfImagesByType = (
@@ -1043,13 +1043,30 @@ export const cleanWordHtmlDocument = (
   cleanWordHtmlListElements(body);
   normalizeWordTableStyles(body);
 
+  const hasBlockDescendant = (root: HTMLElement): boolean => {
+    let found = false;
+
+    traverseHtmlElements(root, (child) => {
+      if (child !== root && isHtmlBlockElement(child)) {
+        found = true;
+
+        return false;
+      }
+
+      return true;
+    });
+
+    return found;
+  };
+
   traverseHtmlElements(body, (element) => {
     const htmlElement = element as HTMLElement;
 
     if (
       !element.hasAttribute('style') ||
       !isHtmlBlockElement(htmlElement) ||
-      htmlElement.nodeName === 'TABLE'
+      htmlElement.nodeName === 'TABLE' ||
+      hasBlockDescendant(htmlElement)
     ) {
       return true;
     }

@@ -56,6 +56,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-01-export-button-disabled",
+      "href": "/registry/changelog/2026-12-01-export-button-disabled.json",
+      "status": "draft",
+      "kind": "fix",
+      "summary": "Disable ExportToolbarButton trigger while an export is in progress",
+      "change": {
+        "type": "source",
+        "date": "2026-12-01",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["export-toolbar-button"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-01-export-warning-priority",
       "href": "/registry/changelog/2026-12-01-export-warning-priority.json",
       "status": "draft",

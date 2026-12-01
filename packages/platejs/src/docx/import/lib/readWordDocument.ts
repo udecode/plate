@@ -227,6 +227,8 @@ export type WordBlockNode =
     }>
   | Readonly<{
       bindingIds?: readonly string[];
+      commentEnds?: readonly string[];
+      commentStarts?: readonly string[];
       kind: 'horizontalRule';
       revisions: readonly ActiveWordRevision[];
     }>
@@ -299,6 +301,8 @@ export type ReadWordStoryOptions = Readonly<{
   /** Whether to inspect `w:document/w:background` on this story's document root. */
   rootDocument?: XmlElement;
   styles: WordStyleIndex;
+  /** Suppress per-reference unresolved endnote diagnostics when the endnotes part was already reported. */
+  suppressMissingEndnoteRefDiagnostic?: boolean;
   /** Suppress per-reference unresolved footnote diagnostics when the footnotes part was already reported missing-plugin. */
   suppressMissingFootnoteRefDiagnostic?: boolean;
 }>;
@@ -849,6 +853,7 @@ export const readWordStory = (
     preserveToc = false,
     rootDocument,
     styles,
+    suppressMissingEndnoteRefDiagnostic = false,
     suppressMissingFootnoteRefDiagnostic = false,
   } = options;
 
@@ -872,8 +877,49 @@ export const readWordStory = (
   let sawLinkedImage = false;
   let sawEquationSimplified = false;
   let sawNameValPrefix = false;
+  let sawUnresolvedEndnote = false;
   let sawUnresolvedFootnote = false;
   let revisionLimitHit = false;
+
+  const pushHyperlinkInlines = (
+    target: WordInlineNode[],
+    linkChildren: WordInlineNode[],
+    url: string
+  ) => {
+    const linkRevisions = currentRevisions();
+
+    if (!linkChildren.some((item) => item.kind === 'inlineImageBlock')) {
+      target.push({
+        children: linkChildren,
+        kind: 'link',
+        revisions: linkRevisions,
+        url,
+      });
+
+      return;
+    }
+    let pending: WordInlineNode[] = [];
+    const flushLink = () => {
+      if (pending.length === 0) return;
+      target.push({
+        children: pending,
+        kind: 'link',
+        revisions: linkRevisions,
+        url,
+      });
+      pending = [];
+    };
+
+    for (const item of linkChildren) {
+      if (item.kind === 'inlineImageBlock') {
+        flushLink();
+        target.push(item);
+      } else {
+        pending.push(item);
+      }
+    }
+    flushLink();
+  };
 
   const resolveEmbeddedImage = (
     relId: string | undefined,
@@ -1287,44 +1333,11 @@ export const readWordStory = (
               revisions: currentRevisions(),
             });
           } else if (popped?.linkUrl && popped.linkChildren) {
-            const target = activeFieldTarget(out, fieldState);
-            const { linkUrl } = popped;
-
-            if (
-              popped.linkChildren.some(
-                (item) => item.kind === 'inlineImageBlock'
-              )
-            ) {
-              const linkRevisions = currentRevisions();
-              let pending: WordInlineNode[] = [];
-              const flushLink = () => {
-                if (pending.length === 0) return;
-                target.push({
-                  children: pending,
-                  kind: 'link',
-                  revisions: linkRevisions,
-                  url: linkUrl,
-                });
-                pending = [];
-              };
-
-              for (const item of popped.linkChildren) {
-                if (item.kind === 'inlineImageBlock') {
-                  flushLink();
-                  target.push(item);
-                } else {
-                  pending.push(item);
-                }
-              }
-              flushLink();
-            } else {
-              target.push({
-                children: popped.linkChildren,
-                kind: 'link',
-                revisions: currentRevisions(),
-                url: popped.linkUrl,
-              });
-            }
+            pushHyperlinkInlines(
+              activeFieldTarget(out, fieldState),
+              popped.linkChildren,
+              popped.linkUrl
+            );
           }
         }
         continue;
@@ -1416,6 +1429,9 @@ export const readWordStory = (
         continue;
       }
       if (isWordElement(child, 'endnoteReference')) {
+        if (!suppressMissingEndnoteRefDiagnostic) {
+          sawUnresolvedEndnote = true;
+        }
         continue;
       }
       if (isWordElement(child, 'drawing')) {
@@ -1749,37 +1765,7 @@ export const readWordStory = (
           fieldState
         );
         if (url) {
-          if (linkChildren.some((item) => item.kind === 'inlineImageBlock')) {
-            const linkRevisions = currentRevisions();
-            let pending: WordInlineNode[] = [];
-            const flushLink = () => {
-              if (pending.length === 0) return;
-              out.push({
-                children: pending,
-                kind: 'link',
-                revisions: linkRevisions,
-                url,
-              });
-              pending = [];
-            };
-
-            for (const item of linkChildren) {
-              if (item.kind === 'inlineImageBlock') {
-                flushLink();
-                out.push(item);
-              } else {
-                pending.push(item);
-              }
-            }
-            flushLink();
-          } else {
-            out.push({
-              children: linkChildren,
-              kind: 'link',
-              revisions: currentRevisions(),
-              url,
-            });
-          }
+          pushHyperlinkInlines(out, linkChildren, url);
         } else {
           diagnostics.push(
             docxUnsupportedContent({
@@ -1967,13 +1953,25 @@ export const readWordStory = (
       const bindings = blockBindings.size > 0 ? [...blockBindings] : undefined;
 
       if (
-        inlines.length === 0 &&
+        inlines.every(
+          (item) => item.kind === 'commentStart' || item.kind === 'commentEnd'
+        ) &&
         !resolved.isCodeBlock &&
         hasParagraphBottomRule(pPr)
       ) {
+        const commentStarts: string[] = [];
+        const commentEnds: string[] = [];
+
+        for (const item of inlines) {
+          if (item.kind === 'commentStart') commentStarts.push(item.id);
+          else if (item.kind === 'commentEnd') commentEnds.push(item.id);
+        }
+
         return [
           {
             ...(bindings ? { bindingIds: bindings } : {}),
+            ...(commentEnds.length > 0 ? { commentEnds } : {}),
+            ...(commentStarts.length > 0 ? { commentStarts } : {}),
             kind: 'horizontalRule',
             revisions,
           },
@@ -3370,6 +3368,18 @@ export const readWordStory = (
         feature: 'equation',
         impact: 'lossy',
         message: 'An equation used Word math that imports as its text only.',
+        part,
+      })
+    );
+  }
+  if (sawUnresolvedEndnote) {
+    diagnostics.push(
+      docxUnsupportedContent({
+        action: 'dropped',
+        feature: 'endnote',
+        impact: 'lossy',
+        message:
+          'DOCX contains an unresolved endnote reference that was omitted.',
         part,
       })
     );

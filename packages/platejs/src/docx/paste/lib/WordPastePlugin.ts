@@ -182,20 +182,29 @@ const getDeclaredListStyles = (html: string) => {
 };
 
 const OFFICE_HTML_MARKER_PATTERN = /\bmso|_msocom|\bprogid\b/i;
+const MSO_HIDE_ALL_PATTERN = /(?:^|;)\s*mso-hide\s*:\s*all\b/i;
+
+// Single-entry handoff from accept() to decode() for the same clipboard payload
+// so an accepted Word/Excel paste parses with DOMParser once instead of twice.
+let pendingAcceptedOfficeHtml: { document: Document; html: string } | null =
+  null;
 
 // Excel holds its cell formatting and mso- markers in its style block, so its
 // cells carry no inline Word markers until Word paste inlines that block.
 const isOfficePayload = (html: string) => {
+  pendingAcceptedOfficeHtml = null;
   if (!OFFICE_HTML_MARKER_PATTERN.test(html)) return false;
-  const document = parseDocxHtml(html);
-
-  return (
+  const document = parseDocxHtml(normalizeWordClipboardHtml(html));
+  const accepted =
     isWordHtml(document.body) ||
     document
       .querySelector('meta[name="ProgId" i]')
       ?.getAttribute('content')
-      ?.startsWith('Excel.') === true
-  );
+      ?.startsWith('Excel.') === true;
+
+  pendingAcceptedOfficeHtml = accepted ? { document, html } : null;
+
+  return accepted;
 };
 
 const WORD_COMMENT_STYLE_PATTERN =
@@ -203,7 +212,9 @@ const WORD_COMMENT_STYLE_PATTERN =
 
 const WORD_LEFT_OUT_PAYLOADS = [
   {
-    matches: (element: HTMLElement) => element.style.display === 'none',
+    matches: (element: HTMLElement) =>
+      element.style.display === 'none' ||
+      MSO_HIDE_ALL_PATTERN.test(element.getAttribute('style') ?? ''),
     message: 'Word hidden text was left out.',
   },
   {
@@ -220,13 +231,33 @@ const WORD_LEFT_OUT_PAYLOADS = [
   },
 ];
 
+const hasSupportListsComment = (element: Element): boolean => {
+  let found = false;
+
+  traverseHtmlNode(element, (node) => {
+    if (isHtmlComment(node) && node.data === '[if !supportLists]') {
+      found = true;
+
+      return false;
+    }
+
+    return true;
+  });
+
+  return found;
+};
+
 const prepareWordHtml = (
   input: string,
   rtf: string,
   markers: EquationMarkers
 ) => {
-  const normalizedInput = normalizeWordClipboardHtml(input);
-  const document = parseDocxHtml(normalizedInput);
+  const document =
+    pendingAcceptedOfficeHtml?.html === input
+      ? pendingAcceptedOfficeHtml.document
+      : parseDocxHtml(normalizeWordClipboardHtml(input));
+
+  pendingAcceptedOfficeHtml = null;
 
   inlineHtmlDocumentStyleRules(document);
   const { body } = document;
@@ -280,7 +311,7 @@ const prepareWordHtml = (
     // Firefox's CSS parser drops the mso-list style on copy, while the
     // marker's conditional comment survives.
     if (
-      element.outerHTML.includes('<!--[if !supportLists]-->') ||
+      hasSupportListsComment(element) ||
       (MSO_LIST_PATTERN.test(style) &&
         [...element.querySelectorAll('[style]')].some((child) =>
           MSO_LIST_IGNORE_PATTERN.test(child.getAttribute('style') ?? '')

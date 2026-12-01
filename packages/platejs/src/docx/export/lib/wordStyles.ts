@@ -452,12 +452,14 @@ export class WordStyles {
     bodyFont,
     bodyFontSizeHalfPt,
     bodyLineHeight,
+    includeCommentStyles = false,
     includeFootnoteStyles = false,
     lang = DEFAULT_LANG,
   }: Readonly<{
     bodyFont: string;
     bodyFontSizeHalfPt: number;
     bodyLineHeight?: number;
+    includeCommentStyles?: boolean;
     includeFootnoteStyles?: boolean;
     lang?: string;
   }>): string {
@@ -586,6 +588,23 @@ export class WordStyles {
         })
     );
 
+    const commentStyles: XmlChild[] = includeCommentStyles
+      ? [
+          el(
+            'w:style',
+            { 'w:styleId': 'CommentReference', 'w:type': 'character' },
+            [
+              el('w:name', { 'w:val': 'annotation reference' }),
+              el('w:basedOn', { 'w:val': 'DefaultParagraphFont' }),
+              el('w:rPr', undefined, [
+                el('w:sz', { 'w:val': '16' }),
+                el('w:szCs', { 'w:val': '16' }),
+              ]),
+            ]
+          ),
+        ]
+      : [];
+
     const footnoteStyles: XmlChild[] = includeFootnoteStyles
       ? [
           el(
@@ -677,6 +696,7 @@ export class WordStyles {
           ]),
         ]),
         hyperlinkStyle,
+        ...commentStyles,
         ...footnoteStyles,
         ...headingNodes,
         quoteStyle,

@@ -2,6 +2,7 @@ import { type Descendant, type Element, TextApi } from '../../core';
 import { WORD_MATH_ACCENTS, WORD_MATH_VARIANTS } from './wordMathVocabulary';
 import {
   isMathNamespace,
+  isWordElement,
   isWordNamespace,
   parseXmlTree,
   STRICT_WORD_MATH_NAMESPACE,
@@ -137,7 +138,7 @@ const isXmlMath = (element: XmlElement, name: string) =>
   isMathNamespace(element.uri) && element.local === name;
 
 const isXmlWord = (element: XmlElement, name: string) =>
-  isWordNamespace(element.uri) && element.local === name;
+  isWordElement(element, name);
 
 const xmlChildMath = (element: XmlElement, name: string) =>
   xmlChildElements(element).find((child) => isXmlMath(child, name));

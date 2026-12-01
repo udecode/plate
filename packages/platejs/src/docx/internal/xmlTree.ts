@@ -21,6 +21,28 @@ export const isWordNamespace = (uri: string | null | undefined): boolean =>
 export const isMathNamespace = (uri: string | null | undefined): boolean =>
   uri === WORD_MATH_NAMESPACE || uri === STRICT_WORD_MATH_NAMESPACE;
 
+/** Whether `element` is in a WordprocessingML namespace (and optionally matches `local`). */
+export const isWordElement = (
+  element: XmlElement | undefined,
+  local?: string
+): boolean =>
+  element !== undefined &&
+  isWordNamespace(element.uri) &&
+  (local === undefined || element.local === local);
+
+/** First direct WordprocessingML child element matching `local`. */
+export const wordChild = (
+  element: XmlElement | undefined,
+  local: string
+): XmlElement | undefined =>
+  element
+    ? xmlChildElements(element).find((child) => isWordElement(child, local))
+    : undefined;
+
+/** Start code-unit offset of the open tag ending near `position` in `xml`. */
+export const xmlStartCodeUnit = (xml: string, position: number): number =>
+  Math.max(0, xml.lastIndexOf('<', Math.max(0, position - 1)));
+
 export type XmlAttribute = {
   local: string;
   name: string;
@@ -94,10 +116,7 @@ export const parseXmlTree = (
       name: tag.name,
       parent,
       prefix: tag.prefix,
-      startCodeUnit: Math.max(
-        0,
-        xml.lastIndexOf('<', Math.max(0, parser.position - 1))
-      ),
+      startCodeUnit: xmlStartCodeUnit(xml, parser.position),
       uri: tag.uri,
     };
 

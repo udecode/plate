@@ -1,7 +1,9 @@
 import type { EditorDocumentRecords, Value } from '../../core';
 import { readDocxNumbering } from './readDocxNumbering';
 import {
+  isWordElement,
   wordAttr,
+  wordChild,
   xmlChildElements,
   xmlElements,
   xmlGetAttribute,
@@ -11,7 +13,6 @@ import {
   type XmlElement,
 } from './xmlTree';
 
-const WORD = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
 const MATH = 'http://schemas.openxmlformats.org/officeDocument/2006/math';
 const RELATIONSHIPS =
   'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
@@ -118,7 +119,7 @@ const wordAttribute = (element: XmlElement, name: string): string | null =>
   wordAttr(element, name) ?? null;
 
 const isWord = (element: XmlElement, ...names: string[]) =>
-  element.uri === WORD && names.includes(element.local);
+  isWordElement(element) && names.includes(element.local);
 
 // Word drops the milliseconds of a revision date when it saves.
 const revisionKey = (element: XmlElement) => {
@@ -133,9 +134,7 @@ const revisionKey = (element: XmlElement) => {
 const CONTENT_REVISIONS = ['del', 'ins', 'moveFrom', 'moveTo'];
 
 const childOf = (element: XmlElement | null | undefined, name: string) =>
-  element
-    ? xmlChildElements(element).find((child) => isWord(child, name))
-    : undefined;
+  wordChild(element ?? undefined, name);
 
 const FINGERPRINTED_RUN_PROPERTIES = [
   'b',

@@ -21,6 +21,7 @@ import {
   definePlugin,
   type Descendant,
   ElementApi,
+  property,
   TextApi,
   type Value,
 } from '../src/core';
@@ -734,6 +735,71 @@ const checkRoundTripAndIdempotency = async (
           );
         }
 
+        // Retained-source exact reuse & detached export checks on first 5 runs
+        if (count <= 5) {
+          const retainedEditor = createEditor({
+            initialValue: imported1.document,
+            plugins: [...FULL_PLUGINS],
+          });
+          const exactExport = await exportDocx(retainedEditor, {
+            lossPolicy: 'reject',
+            projection: 'review',
+            source: imported1.source,
+          });
+
+          if (!exactExport.ok) {
+            throw new Error(
+              `Retained-source exact export failed: ${JSON.stringify(exactExport.diagnostics)}`
+            );
+          }
+          const origBytes = new Uint8Array(await exported1.blob.arrayBuffer());
+          const exactBytes = new Uint8Array(
+            await exactExport.blob.arrayBuffer()
+          );
+
+          if (
+            origBytes.byteLength !== exactBytes.byteLength ||
+            origBytes.some((b, i) => b !== exactBytes[i])
+          ) {
+            throw new Error(
+              'Expected unchanged retained-source review export to reuse exact package bytes.'
+            );
+          }
+
+          const detachedExport = await exportDocx(imported1.document, {
+            lossPolicy: 'reject',
+            plugins: [...FULL_PLUGINS],
+            projection: 'proposed',
+            ...(styles ? { styles } : {}),
+          });
+
+          if (!detachedExport.ok) {
+            throw new Error(
+              `Detached exportDocx failed: ${JSON.stringify(detachedExport.diagnostics)}`
+            );
+          }
+          const detachedImport = await importDocx(detachedExport.blob, {
+            lossPolicy: 'reject',
+            plugins: [...FULL_PLUGINS],
+          });
+
+          if (!detachedImport.ok) {
+            throw new Error(
+              `Detached export re-import failed: ${JSON.stringify(detachedImport.diagnostics)}`
+            );
+          }
+          if (
+            JSON.stringify(
+              stripVolatileIds(detachedImport.document.children)
+            ) !== JSON.stringify(stripVolatileIds(imported1.document.children))
+          ) {
+            throw new Error(
+              'Detached exportDocx drifted from live exportDocx.'
+            );
+          }
+        }
+        imported1.source.dispose();
+
         // Idempotency: round 2 must match round 1 structurally
         const editor2 = createEditor({
           initialValue: imported1.document.children,
@@ -884,12 +950,122 @@ const checkCommentsRoundTrip = async (
             `Comment anchor drift: expected ${start}..${end}, got ${JSON.stringify(root.target)}`
           );
         }
+
+        // Verify CommentReference style definition & fromDocxComments -> toDocxComments round-trip
+        if (count === 1) {
+          const commentPkg = await readBoundedDocxPackage(
+            exported.blob,
+            DEFAULT_DOCX_IMPORT_LIMITS
+          );
+          const stylesEntry = commentPkg.entries.get('word/styles.xml');
+          const stylesText = stylesEntry
+            ? new TextDecoder().decode(stylesEntry)
+            : '';
+
+          if (!stylesText.includes('w:styleId="CommentReference"')) {
+            throw new Error(
+              'Expected word/styles.xml to define CommentReference when comments are exported.'
+            );
+          }
+
+          const commentEditor = createEditor({
+            initialValue: imported.document,
+            plugins: [...FULL_PLUGINS, BaseCommentsPlugin],
+          });
+          const adapted = fromDocxComments(commentEditor, imported.comments);
+
+          if (adapted.imported !== 2 || adapted.skipped !== 0) {
+            throw new Error(
+              `Expected fromDocxComments to adopt 2 comments, got ${JSON.stringify(adapted)}`
+            );
+          }
+          commentEditor
+            .plugin(BaseCommentsPlugin)
+            .api.applyRemote({ upserts: adapted.upserts });
+          const reExportedComments = toDocxComments(commentEditor, {
+            originals: adapted.originals,
+            projection: 'proposed',
+          });
+
+          if (reExportedComments.comments.length !== 2) {
+            throw new Error(
+              `Expected toDocxComments to return 2 comments, got ${reExportedComments.comments.length}`
+            );
+          }
+        }
       }
     ),
     { numRuns: Math.max(8, Math.floor(runs / 2)), seed: seed + 1 }
   );
 
-  return count;
+  // Void-block comment anchors (horizontalRule, blockEquation, captionless image, toc)
+  const voidCommentEditor = createEditor({
+    initialValue: [
+      { children: [{ text: 'Before' }], type: 'paragraph' },
+      { children: [{ text: '' }], type: 'horizontalRule' },
+      { children: [{ text: '' }], latex: 'a+b', type: 'equation' },
+      {
+        alt: 'Diagram',
+        children: [{ text: '' }],
+        naturalHeight: 16,
+        naturalWidth: 16,
+        type: 'image',
+        url: TINY_PNG_DATA_URL,
+        width: 16,
+      },
+      { children: [{ text: '' }], type: 'toc' },
+      { children: [{ text: 'Section' }], level: 1, type: 'heading' },
+    ],
+    plugins: [...FULL_PLUGINS],
+  });
+  const voidRanges: ReadonlyArray<
+    Readonly<{
+      anchor: Readonly<{ offset: number; path: readonly number[] }>;
+      focus: Readonly<{ offset: number; path: readonly number[] }>;
+    }>
+  > = [
+    { anchor: { offset: 0, path: [0, 0] }, focus: { offset: 0, path: [1, 0] } },
+    { anchor: { offset: 6, path: [0, 0] }, focus: { offset: 0, path: [1, 0] } },
+    { anchor: { offset: 0, path: [1, 0] }, focus: { offset: 0, path: [2, 0] } },
+    { anchor: { offset: 0, path: [2, 0] }, focus: { offset: 0, path: [3, 0] } },
+    { anchor: { offset: 0, path: [3, 0] }, focus: { offset: 0, path: [4, 0] } },
+    { anchor: { offset: 0, path: [4, 0] }, focus: { offset: 7, path: [5, 0] } },
+  ];
+  const voidComments: DocxComment[] = voidRanges.map((range, index) => ({
+    author: { initials: 'AL', name: 'Alice' },
+    body: [
+      { children: [{ text: `Void note ${index + 1}` }], type: 'paragraph' },
+    ],
+    createdAt: '2026-12-01T10:00:00Z',
+    durableId: null,
+    id: `void-${index + 1}`,
+    parentId: null,
+    resolved: false,
+    target: { range },
+  }));
+  const voidExport = await exportDocx(voidCommentEditor, {
+    comments: voidComments,
+    lossPolicy: 'reject',
+    projection: 'proposed',
+  });
+
+  if (!voidExport.ok) {
+    throw new Error(
+      `Void-block comment export failed: ${JSON.stringify(voidExport.diagnostics)}`
+    );
+  }
+  const voidImport = await importDocx(voidExport.blob, {
+    lossPolicy: 'reject',
+    plugins: [...FULL_PLUGINS],
+  });
+
+  if (!voidImport.ok || voidImport.comments.length !== voidRanges.length) {
+    throw new Error(
+      `Expected ${voidRanges.length} void-block comments after round-trip, got ok=${voidImport.ok}, count=${voidImport.ok ? voidImport.comments.length : 0}, diagnostics=${JSON.stringify(voidImport.diagnostics)}`
+    );
+  }
+
+  return count + 1;
 };
 
 const checkAuthoredReviewRoundTrip = async (
@@ -989,6 +1165,39 @@ const checkAuthoredReviewRoundTrip = async (
           throw new Error(
             `Review projection drift:\naccepted: ${expectedAccepted} vs ${actualAccepted}\nproposed: ${expectedProposed} vs ${actualProposed}`
           );
+        }
+
+        // Accepted projection export must drop pending insertions/changes cleanly.
+        if (count === 1) {
+          const acceptedExport = await exportDocx(editor, {
+            lossPolicy: 'reject',
+            projection: 'accepted',
+          });
+
+          if (!acceptedExport.ok) {
+            throw new Error(
+              `Accepted projection export failed: ${JSON.stringify(acceptedExport.diagnostics)}`
+            );
+          }
+          const acceptedImport = await importDocx(acceptedExport.blob, {
+            lossPolicy: 'reject',
+            plugins: [...REVIEW_PLUGINS],
+          });
+
+          if (!acceptedImport.ok) {
+            throw new Error(
+              `Accepted projection re-import failed: ${JSON.stringify(acceptedImport.diagnostics)}`
+            );
+          }
+          const acceptedText = collectVisibleText(
+            acceptedImport.document.children
+          );
+
+          if (acceptedText !== expectedAccepted) {
+            throw new Error(
+              `Accepted export text drift: expected ${JSON.stringify(expectedAccepted)}, got ${JSON.stringify(acceptedText)}`
+            );
+          }
         }
       }
     ),
@@ -2319,7 +2528,156 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     );
   }
 
-  return cases.length + 15;
+  // 14. Dangling endnoteReference without word/endnotes.xml must fail reject and report lossy under allow.
+  const danglingEndnoteBlob = await writeDocxPackage(
+    new Map([
+      ['[Content_Types].xml', baseCt],
+      ['_rels/.rels', baseRels],
+      [
+        'word/document.xml',
+        '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Body</w:t></w:r><w:r><w:endnoteReference w:id="99"/></w:r></w:p></w:body></w:document>',
+      ],
+    ])
+  );
+  const endnoteStrict = await importDocx(danglingEndnoteBlob, {
+    lossPolicy: 'reject',
+    plugins: [...FULL_PLUGINS],
+  });
+
+  if (endnoteStrict.ok) {
+    throw new Error(
+      'Expected dangling endnoteReference to fail lossPolicy: reject.'
+    );
+  }
+  const endnoteAllowed = await importDocx(danglingEndnoteBlob, {
+    lossPolicy: 'allow',
+    plugins: [...FULL_PLUGINS],
+  });
+
+  if (
+    !endnoteAllowed.ok ||
+    !endnoteAllowed.diagnostics.some(
+      (d) =>
+        d.code === 'unsupported-content' &&
+        d.feature === 'endnote' &&
+        d.impact === 'lossy'
+    )
+  ) {
+    throw new Error(
+      `Expected lossy endnote diagnostic for dangling endnoteReference, got: ${JSON.stringify(endnoteAllowed.diagnostics)}`
+    );
+  }
+
+  // 15. Duplicate customXml review parts must fail source eligibility and fall back cleanly.
+  const dupReviewXml = `<review xmlns="${REVIEW_PART_NAMESPACE}">${JSON.stringify({ bindings: [], version: 1 })}</review>`;
+  const duplicateReviewBlob = await writeDocxPackage(
+    new Map([
+      [
+        '[Content_Types].xml',
+        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>',
+      ],
+      ['_rels/.rels', baseRels],
+      [
+        'word/_rels/document.xml.rels',
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/customXml" Target="../customXml/item1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/customXml" Target="../customXml/item2.xml"/></Relationships>',
+      ],
+      [
+        'word/document.xml',
+        '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Body</w:t></w:r></w:p></w:body></w:document>',
+      ],
+      ['customXml/item1.xml', dupReviewXml],
+      ['customXml/item2.xml', dupReviewXml],
+    ])
+  );
+  const duplicateReviewPkg = await readBoundedDocxPackage(
+    duplicateReviewBlob,
+    DEFAULT_DOCX_IMPORT_LIMITS
+  );
+
+  if (
+    !findDocxSourceViolations(duplicateReviewPkg).some(
+      (v) => v.feature === 'relationship'
+    )
+  ) {
+    throw new Error(
+      'Expected duplicate customXml review parts to fail source eligibility.'
+    );
+  }
+  const duplicateReviewImport = await importDocx(duplicateReviewBlob, {
+    lossPolicy: 'allow',
+    plugins: [...REVIEW_PLUGINS],
+  });
+
+  if (
+    !duplicateReviewImport.ok ||
+    !duplicateReviewImport.diagnostics.some(
+      (d) => d.code === 'lossy-content' && d.feature === 'authored-review'
+    )
+  ) {
+    throw new Error(
+      `Expected authored-review lossy fallback on duplicate review parts, got: ${JSON.stringify(duplicateReviewImport.diagnostics)}`
+    );
+  }
+
+  // 16. Markable inline void with { dropped, text } must preserve marks on export.
+  const MarkableBadgePlugin = definePlugin('markableBadge', {
+    formats: ({ defineFormats }) =>
+      defineFormats({
+        docx: {
+          dropped: 'Word keeps badge labels as plain text.',
+          text: ({ node }) => `[${node.label}]`,
+        },
+      }),
+    schema: {
+      element: {
+        markableVoid: true,
+        properties: { label: property.string({ required: true }) },
+        void: 'inline',
+      },
+    },
+  });
+  const badgeEditor = createEditor({
+    initialValue: [
+      {
+        children: [
+          { text: 'Hello ' },
+          {
+            children: [{ bold: true, text: '' }],
+            label: 'VIP',
+            type: 'markableBadge',
+          },
+          { text: '' },
+        ],
+        type: 'paragraph',
+      },
+    ],
+    plugins: [BaseParagraphPlugin, BaseBoldPlugin, MarkableBadgePlugin],
+  });
+  const badgeExport = await exportDocx(badgeEditor, {
+    lossPolicy: 'reject',
+    projection: 'proposed',
+  });
+
+  if (!badgeExport.ok) {
+    throw new Error(
+      `Markable { dropped, text } export failed: ${JSON.stringify(badgeExport.diagnostics)}`
+    );
+  }
+  const badgePkg = await readBoundedDocxPackage(
+    badgeExport.blob,
+    DEFAULT_DOCX_IMPORT_LIMITS
+  );
+  const badgeDocXml = new TextDecoder().decode(
+    badgePkg.entries.get('word/document.xml')
+  );
+
+  if (!badgeDocXml.includes('<w:b/>')) {
+    throw new Error(
+      `Expected bold mark to survive on markable { dropped, text } export, got: ${badgeDocXml}`
+    );
+  }
+
+  return cases.length + 18;
 };
 
 const main = async () => {

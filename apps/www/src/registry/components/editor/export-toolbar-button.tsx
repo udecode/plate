@@ -1,6 +1,6 @@
 'use client';
 
-import { ArrowDownToLineIcon } from 'lucide-react';
+import { ArrowDownToLineIcon, Loader2Icon } from 'lucide-react';
 import { type Editor, NodeApi } from 'platejs';
 import { AuthoredPlugin, projectAuthoredDocument } from 'platejs/authored';
 import { CommentsPlugin } from 'platejs/comments/react';
@@ -529,8 +529,18 @@ export function ExportToolbarButton({ filename }: { filename?: string } = {}) {
       modal={false}
     >
       <DropdownMenuTrigger>
-        <ToolbarButton pressed={open} tooltip="Export" isDropdown>
-          <ArrowDownToLineIcon className="size-4" />
+        <ToolbarButton
+          aria-busy={isExporting || undefined}
+          disabled={isExporting}
+          pressed={open}
+          tooltip="Export"
+          isDropdown
+        >
+          {isExporting ? (
+            <Loader2Icon className="size-4 animate-spin" />
+          ) : (
+            <ArrowDownToLineIcon className="size-4" />
+          )}
         </ToolbarButton>
       </DropdownMenuTrigger>
 

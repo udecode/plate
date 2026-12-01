@@ -89,6 +89,18 @@ export const getImageDimensions = (
       }
       const marker = bytes[offset + 1];
 
+      if (marker === 0xff) {
+        offset += 1;
+        continue;
+      }
+      if (
+        marker === 0x00 ||
+        marker === 0x01 ||
+        (marker >= 0xd0 && marker <= 0xd9)
+      ) {
+        offset += 2;
+        continue;
+      }
       if (marker === 0xc0 || marker === 0xc1 || marker === 0xc2) {
         const height = (bytes[offset + 5] << 8) | bytes[offset + 6];
         const width = (bytes[offset + 7] << 8) | bytes[offset + 8];

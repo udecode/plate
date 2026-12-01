@@ -22,7 +22,11 @@ import type {
   DocxImportLimits,
   DocxSourceLocation,
 } from './types';
-import { isWordNamespace, WORD_MAIN_NAMESPACE } from './xmlTree';
+import {
+  isWordNamespace,
+  WORD_MAIN_NAMESPACE,
+  xmlStartCodeUnit,
+} from './xmlTree';
 
 const DOCX_MIME =
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
@@ -372,10 +376,15 @@ const assertSafePartName = (entry: Entry) => {
   }
 };
 
-const isXmlPart = (name: string) =>
-  name === '[Content_Types].xml' ||
-  name.endsWith('.xml') ||
-  name.endsWith('.rels');
+const isXmlPart = (name: string) => {
+  const lower = name.toLowerCase();
+
+  return (
+    lower === '[content_types].xml' ||
+    lower.endsWith('.xml') ||
+    lower.endsWith('.rels')
+  );
+};
 
 type DocxXmlDisposition = Readonly<{
   action: 'dropped' | 'replaced' | 'unwrapped';
@@ -552,10 +561,7 @@ const inspectXml = (
     depth += 1;
     counters.xmlNodes += 1;
     const qName = tag.name;
-    const startCodeUnit = Math.max(
-      0,
-      text.lastIndexOf('<', Math.max(0, parser.position - 1))
-    );
+    const startCodeUnit = xmlStartCodeUnit(text, parser.position);
     const mainDocument = name === mainDocumentPart;
     const disposition =
       mainDocument && isWordNamespace(tag.uri)
@@ -590,7 +596,7 @@ const inspectXml = (
         counters.xmlNodes
       );
     }
-    if (name.endsWith('.rels') && tag.local === 'Relationship') {
+    if (name.toLowerCase().endsWith('.rels') && tag.local === 'Relationship') {
       counters.relationships += 1;
 
       if (counters.relationships > limits.maxRelationships) {

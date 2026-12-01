@@ -170,7 +170,13 @@ export type CompiledTableRow = Readonly<{
   minHeightPx?: number;
 }>;
 
+export type CompiledCommentMarker = Extract<
+  CompiledInline,
+  { kind: 'commentRangeEnd' | 'commentRangeStart' }
+>;
+
 export type CompiledBlockCommon = Readonly<{
+  commentMarkers?: readonly CompiledCommentMarker[];
   isCheckedTaskContinuation?: boolean;
   listItem?: DocxListItem;
   reviewBlockEnd?: readonly string[];
@@ -383,6 +389,7 @@ type PendingBlockBase = {
   roots: Set<string>;
   sourcePath?: Path;
   sourceRoot?: string;
+  voidAnchors?: PendingInline[];
 };
 
 /**
@@ -2280,10 +2287,22 @@ const compileStorySync = (
         textFormat.dropped
       );
       const renderedText = textFormat.text({ node: element });
+      const voidMarks =
+        readSchema.isMarkableVoid(element) &&
+        element.children.length === 1 &&
+        TextApi.isText(element.children[0])
+          ? resolveTextLeafMarks(element.children[0], root, [...path, 0])
+          : undefined;
       const base: PendingInline[] = [
         ...voidAnchors,
         ...(renderedText
-          ? [{ kind: 'text' as const, text: renderedText }]
+          ? [
+              {
+                kind: 'text' as const,
+                ...(voidMarks ? { marks: voidMarks } : {}),
+                text: renderedText,
+              },
+            ]
           : []),
       ];
 
@@ -2475,11 +2494,18 @@ const compileStorySync = (
       const list = Array.isArray(rawResult) ? rawResult : [rawResult];
       const blocks = lowerBlocks(list as DocxBlock[], rootsUsed, root);
 
+      const firstBlock = blocks[0];
+      const isCaptionlessBlockImage =
+        !isVoid &&
+        blocks.length === 1 &&
+        firstBlock?.kind === 'blockImage' &&
+        !firstBlock.caption;
+
       if (
         !isVoid &&
         blocks.length === 1 &&
-        blocks[0].kind === 'blockImage' &&
-        !blocks[0].caption &&
+        firstBlock?.kind === 'blockImage' &&
+        !firstBlock.caption &&
         review
       ) {
         const captionRun = review.runsByTarget.get(
@@ -2488,11 +2514,11 @@ const compileStorySync = (
 
         if (captionRun) {
           coverVoidBlockReviewRuns(element, root, path);
-          blocks[0].reviewRun = captionRun;
+          firstBlock.reviewRun = captionRun;
         }
       }
 
-      if (isVoid && blocks.length > 0) {
+      if ((isVoid || isCaptionlessBlockImage) && blocks.length > 0) {
         const voidAnchors = compileVoidTextAnchors(
           element,
           root,
@@ -2501,8 +2527,15 @@ const compileStorySync = (
           rootsUsed
         );
 
-        if (voidAnchors.length > 0 && blocks[0].kind === 'paragraph') {
-          blocks[0].children.unshift(...voidAnchors);
+        if (voidAnchors.length > 0) {
+          if (blocks[0].kind === 'paragraph') {
+            blocks[0].children.unshift(...voidAnchors);
+          } else {
+            blocks[0].voidAnchors = [
+              ...(blocks[0].voidAnchors ?? []),
+              ...voidAnchors,
+            ];
+          }
         }
       }
       applyElementBlockProps(blocks, blockProps, listItem, structureRevision);
@@ -2623,7 +2656,6 @@ const compileStorySync = (
     return out;
   };
 
-  const topRoots = new Set<string>();
   const mainOccurrence = nextOccurrence(MAIN_ROOT_KEY);
   const rawBlocks = compileBlockList(
     storyDocument.children,
@@ -2631,7 +2663,7 @@ const compileStorySync = (
     [],
     mainOccurrence,
     [MAIN_ROOT_KEY],
-    topRoots
+    new Set<string>()
   );
   const extractedFootnotes =
     storyName === 'body'
@@ -2805,6 +2837,9 @@ const compileStorySync = (
         }
       };
 
+      if (block.voidAnchors?.length) {
+        recordInlines(block.voidAnchors);
+      }
       if (block.kind === 'paragraph') {
         recordInlines(block.children);
       } else if (block.kind === 'blockImage' && block.caption) {
@@ -3154,6 +3189,9 @@ const anchorCommentsOnAst = (
 
   const spliceBlocks = (list: PendingBlock[]) => {
     for (const block of list) {
+      if (block.voidAnchors?.length) {
+        block.voidAnchors = spliceInlines(block.voidAnchors);
+      }
       if (block.kind === 'paragraph') {
         block.children = spliceInlines(block.children);
       } else if (block.kind === 'blockImage' && block.caption) {
@@ -3418,7 +3456,12 @@ const resolveBlocksAsync = async (
 
   for (const block of blocks) {
     throwIfDocxAborted(options.signal);
+    const commentMarkers = block.voidAnchors?.filter(
+      (inline): inline is CompiledCommentMarker =>
+        inline.kind === 'commentRangeStart' || inline.kind === 'commentRangeEnd'
+    );
     const common: CompiledBlockCommon = {
+      ...(commentMarkers?.length ? { commentMarkers } : {}),
       ...(block.isCheckedTaskContinuation
         ? { isCheckedTaskContinuation: true }
         : {}),
@@ -3556,7 +3599,7 @@ const resolveBlocksAsync = async (
               message: `An image was omitted because ${resolution.reason}.`,
             })
           );
-          const fallbackBlocks: CompiledBlock[] = [];
+          const fallbackBlocks: CompiledParagraph[] = [];
 
           if (alt.length > 0) {
             fallbackBlocks.push({
@@ -3574,26 +3617,49 @@ const resolveBlocksAsync = async (
           const last = fallbackBlocks.at(-1);
 
           if (first && last) {
+            const startMarkers = common.commentMarkers?.filter(
+              (marker) => marker.kind === 'commentRangeStart'
+            );
+            const endMarkers = common.commentMarkers?.filter(
+              (marker) => marker.kind === 'commentRangeEnd'
+            );
+
             fallbackBlocks[0] = {
               ...first,
+              ...(startMarkers?.length
+                ? { children: [...startMarkers, ...first.children] }
+                : {}),
               ...(common.listItem ? { listItem: common.listItem } : {}),
               ...(common.reviewBlockStart
                 ? { reviewBlockStart: common.reviewBlockStart }
                 : {}),
             };
-            fallbackBlocks[fallbackBlocks.length - 1] = {
-              ...last,
-              ...(common.reviewBlockEnd
-                ? { reviewBlockEnd: common.reviewBlockEnd }
-                : {}),
-            };
+            const lastIndex = fallbackBlocks.length - 1;
+            const updatedLast = fallbackBlocks[lastIndex];
+
+            if (updatedLast) {
+              fallbackBlocks[lastIndex] = {
+                ...updatedLast,
+                ...(endMarkers?.length
+                  ? { children: [...updatedLast.children, ...endMarkers] }
+                  : {}),
+                ...(common.reviewBlockEnd
+                  ? { reviewBlockEnd: common.reviewBlockEnd }
+                  : {}),
+              };
+            }
             out.push(...fallbackBlocks);
           } else if (
+            common.commentMarkers?.length ||
             common.listItem ||
             common.reviewBlockStart ||
             common.reviewBlockEnd
           ) {
-            out.push({ ...common, children: [], kind: 'paragraph' });
+            out.push({
+              ...common,
+              children: common.commentMarkers ? [...common.commentMarkers] : [],
+              kind: 'paragraph',
+            });
           }
         }
         break;

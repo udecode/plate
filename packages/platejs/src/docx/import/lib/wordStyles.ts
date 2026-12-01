@@ -1,32 +1,15 @@
 import type { DocxBlockProps, DocxRunMarks } from '../../../lib/plugin';
 import {
-  STRICT_WORD_MAIN_NAMESPACE,
-  WORD_MAIN_NAMESPACE,
+  isWordElement,
   wordAttr,
+  wordChild,
   xmlChildElements,
   xmlElements,
   type XmlDocument,
   type XmlElement,
 } from '../../internal/xmlTree';
 
-export { wordAttr };
-
-export const isWordElement = (
-  element: XmlElement | undefined,
-  local?: string
-): boolean =>
-  element !== undefined &&
-  (element.uri === WORD_MAIN_NAMESPACE ||
-    element.uri === STRICT_WORD_MAIN_NAMESPACE) &&
-  (local === undefined || element.local === local);
-
-export const wordChild = (
-  element: XmlElement | undefined,
-  local: string
-): XmlElement | undefined =>
-  element
-    ? xmlChildElements(element).find((child) => isWordElement(child, local))
-    : undefined;
+export { isWordElement, wordAttr, wordChild };
 
 const OFF_VALUES = new Set(['0', 'false', 'off']);
 const HEX_COLOR = /^[\da-f]{6}$/i;
@@ -39,7 +22,7 @@ const HIGHLIGHT_COLORS = new Map<string, string>([
   ['darkCyan', '008080'],
   ['darkGray', '808080'],
   ['darkGreen', '008000'],
-  ['darkMagenta', '008080'],
+  ['darkMagenta', '800080'],
   ['darkRed', '800000'],
   ['darkYellow', '808000'],
   ['green', '00ff00'],
@@ -48,7 +31,6 @@ const HIGHLIGHT_COLORS = new Map<string, string>([
   ['red', 'ff0000'],
   ['white', 'ffffff'],
 ]);
-HIGHLIGHT_COLORS.set('darkMagenta', '800080');
 
 const DRAWN_ALIGNMENTS = new Map<string, DocxBlockProps['align']>([
   ['both', 'justify'],
@@ -168,7 +150,7 @@ const relativeLuminance = (hex: string) => {
   return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
 };
 
-export const isReadableOnWhite = (hex: string) =>
+const isReadableOnWhite = (hex: string) =>
   1.05 / (relativeLuminance(hex) + 0.05) >= 1.5;
 
 const isReadableOnBackground = (hex: string, backgroundHex: string) => {

@@ -90,6 +90,7 @@
       "2026-08-16-direct-react-component-families"
     ],
     "export-toolbar-button": [
+      "2026-12-01-export-button-disabled",
       "2026-12-01-export-warning-priority",
       "2026-11-30-comments-docx-and-discussion-fixes",
       "2026-11-30-export-toolbar-ergonomics",

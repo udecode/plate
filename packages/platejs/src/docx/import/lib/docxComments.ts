@@ -35,7 +35,7 @@ const docxCommentText = (comment: DocxComment) =>
     .trim();
 
 /**
- * Convert imported `DocxComment[]` records into quote-verified
+ * Convert imported `DocxComment[]` records into anchor-resolved
  * `BaseCommentsPlugin` remote upserts, synthetic `word:` author profiles, and
  * original-record mappings for lossless DOCX round-trips.
  */

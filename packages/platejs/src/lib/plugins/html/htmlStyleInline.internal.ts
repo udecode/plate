@@ -823,11 +823,6 @@ const mergeInlinedStyle = (
   existingStyle: string | undefined,
   matched: MatchedDeclaration[]
 ): string | null => {
-  // Preserve unsafe inline styles untouched so applySafetyPolicy reports them.
-  if (existingStyle && isResourceBearingCss(existingStyle)) {
-    return null;
-  }
-
   matched.sort(
     (left, right) =>
       left.specificity - right.specificity ||
@@ -847,12 +842,20 @@ const mergeInlinedStyle = (
   const inlineImportant: string[] = [];
 
   if (existingStyle?.trim()) {
-    for (const decl of parseDeclarations(
-      stripCssComments(existingStyle),
-      false
-    )) {
+    const strippedInline = stripCssComments(existingStyle);
+
+    for (const decl of parseDeclarations(strippedInline, false)) {
       if (decl.important) inlineImportant.push(`${decl.raw} !important`);
       else inlineNormal.push(decl.raw);
+    }
+
+    // If resource-bearing inline CSS was malformed and skipped by
+    // parseDeclarations, keep it raw so applySafetyPolicy still reports it.
+    if (
+      isResourceBearingCss(existingStyle) &&
+      !isResourceBearingCss([...inlineNormal, ...inlineImportant].join('; '))
+    ) {
+      inlineNormal.push(strippedInline.trim());
     }
   }
 

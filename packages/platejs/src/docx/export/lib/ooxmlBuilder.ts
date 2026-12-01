@@ -2308,11 +2308,42 @@ export const buildOoxmlEntries = (
     ]);
   };
 
-  const buildHorizontalRuleXml = (
-    listPlacement: Readonly<{ level: number; numberingId: number }> | undefined,
-    reviewBlockStart: readonly string[] | undefined,
-    reviewBlockEnd: readonly string[] | undefined
-  ): XmlRaw => {
+  const buildBlockCommentMarkers = (
+    markers: CompiledBlock['commentMarkers']
+  ): Readonly<{ ends: XmlChild[]; starts: XmlChild[] }> => {
+    const starts: XmlChild[] = [];
+    const ends: XmlChild[] = [];
+
+    for (const marker of markers ?? []) {
+      if (marker.kind === 'commentRangeStart') {
+        starts.push(el('w:commentRangeStart', { 'w:id': marker.id }));
+      } else {
+        ends.push(
+          el('w:commentRangeEnd', { 'w:id': marker.id }),
+          el('w:r', undefined, [
+            el('w:rPr', undefined, [
+              el('w:rStyle', { 'w:val': 'CommentReference' }),
+            ]),
+            el('w:commentReference', { 'w:id': marker.id }),
+          ])
+        );
+      }
+    }
+
+    return { ends, starts };
+  };
+
+  const buildHorizontalRuleXml = ({
+    commentMarkers,
+    listPlacement,
+    reviewBlockEnd,
+    reviewBlockStart,
+  }: Readonly<{
+    commentMarkers?: CompiledBlock['commentMarkers'];
+    listPlacement?: Readonly<{ level: number; numberingId: number }>;
+    reviewBlockEnd?: readonly string[];
+    reviewBlockStart?: readonly string[];
+  }>): XmlRaw => {
     const hrColor = parseCssColorToHex(styles?.hr?.borderColor) ?? 'auto';
     const hrBefore =
       styles?.hr?.marginTopPt !== undefined && styles.hr.marginTopPt >= 0
@@ -2322,6 +2353,7 @@ export const buildOoxmlEntries = (
       styles?.hr?.marginBottomPt !== undefined && styles.hr.marginBottomPt >= 0
         ? pointToTwip(styles.hr.marginBottomPt)
         : undefined;
+    const markers = buildBlockCommentMarkers(commentMarkers);
 
     return el('w:p', undefined, [
       el('w:pPr', undefined, [
@@ -2352,6 +2384,8 @@ export const buildOoxmlEntries = (
           'w:name': name,
         })
       ),
+      ...markers.starts,
+      ...markers.ends,
       ...(reviewBlockEnd ?? []).map((name) =>
         el('w:bookmarkEnd', { 'w:id': getReviewBookmarkId(name) })
       ),
@@ -2387,74 +2421,17 @@ export const buildOoxmlEntries = (
         }
         case 'horizontalRule': {
           out.push(
-            buildHorizontalRuleXml(
+            buildHorizontalRuleXml({
+              commentMarkers: block.commentMarkers,
               listPlacement,
-              block.reviewBlockStart,
-              block.reviewBlockEnd
-            )
+              reviewBlockEnd: block.reviewBlockEnd,
+              reviewBlockStart: block.reviewBlockStart,
+            })
           );
           break;
         }
         case 'pageBreak': {
-          out.push(
-            el('w:p', undefined, [
-              listPlacement
-                ? el('w:pPr', undefined, [
-                    el('w:numPr', undefined, [
-                      el('w:ilvl', { 'w:val': listPlacement.level }),
-                      el('w:numId', { 'w:val': listPlacement.numberingId }),
-                    ]),
-                  ])
-                : null,
-              ...(block.reviewBlockStart ?? []).map((name) =>
-                el('w:bookmarkStart', {
-                  'w:id': getReviewBookmarkId(name),
-                  'w:name': name,
-                })
-              ),
-              el('w:r', undefined, [el('w:br', { 'w:type': 'page' })]),
-              ...(block.reviewBlockEnd ?? []).map((name) =>
-                el('w:bookmarkEnd', { 'w:id': getReviewBookmarkId(name) })
-              ),
-            ])
-          );
-          break;
-        }
-        case 'blockEquation': {
-          out.push(
-            el('w:p', undefined, [
-              listPlacement
-                ? el('w:pPr', undefined, [
-                    el('w:numPr', undefined, [
-                      el('w:ilvl', { 'w:val': listPlacement.level }),
-                      el('w:numId', { 'w:val': listPlacement.numberingId }),
-                    ]),
-                  ])
-                : null,
-              ...(block.reviewBlockStart ?? []).map((name) =>
-                el('w:bookmarkStart', {
-                  'w:id': getReviewBookmarkId(name),
-                  'w:name': name,
-                })
-              ),
-              raw(block.omml),
-              ...(block.reviewBlockEnd ?? []).map((name) =>
-                el('w:bookmarkEnd', { 'w:id': getReviewBookmarkId(name) })
-              ),
-            ])
-          );
-          break;
-        }
-        case 'blockImage': {
-          const drawing = buildDrawingXml(
-            block.image,
-            effectiveScope.relTarget,
-            effectiveScope.maximumWidth,
-            block.widthPx,
-            block.heightPx,
-            block.alt
-          );
-          const hasCaption = Boolean(block.caption && block.caption.length > 0);
+          const markers = buildBlockCommentMarkers(block.commentMarkers);
 
           out.push(
             el('w:p', undefined, [
@@ -2472,7 +2449,76 @@ export const buildOoxmlEntries = (
                   'w:name': name,
                 })
               ),
+              ...markers.starts,
+              el('w:r', undefined, [el('w:br', { 'w:type': 'page' })]),
+              ...markers.ends,
+              ...(block.reviewBlockEnd ?? []).map((name) =>
+                el('w:bookmarkEnd', { 'w:id': getReviewBookmarkId(name) })
+              ),
+            ])
+          );
+          break;
+        }
+        case 'blockEquation': {
+          const markers = buildBlockCommentMarkers(block.commentMarkers);
+
+          out.push(
+            el('w:p', undefined, [
+              listPlacement
+                ? el('w:pPr', undefined, [
+                    el('w:numPr', undefined, [
+                      el('w:ilvl', { 'w:val': listPlacement.level }),
+                      el('w:numId', { 'w:val': listPlacement.numberingId }),
+                    ]),
+                  ])
+                : null,
+              ...(block.reviewBlockStart ?? []).map((name) =>
+                el('w:bookmarkStart', {
+                  'w:id': getReviewBookmarkId(name),
+                  'w:name': name,
+                })
+              ),
+              ...markers.starts,
+              raw(block.omml),
+              ...markers.ends,
+              ...(block.reviewBlockEnd ?? []).map((name) =>
+                el('w:bookmarkEnd', { 'w:id': getReviewBookmarkId(name) })
+              ),
+            ])
+          );
+          break;
+        }
+        case 'blockImage': {
+          const drawing = buildDrawingXml(
+            block.image,
+            effectiveScope.relTarget,
+            effectiveScope.maximumWidth,
+            block.widthPx,
+            block.heightPx,
+            block.alt
+          );
+          const hasCaption = Boolean(block.caption && block.caption.length > 0);
+          const markers = buildBlockCommentMarkers(block.commentMarkers);
+
+          out.push(
+            el('w:p', undefined, [
+              listPlacement
+                ? el('w:pPr', undefined, [
+                    el('w:numPr', undefined, [
+                      el('w:ilvl', { 'w:val': listPlacement.level }),
+                      el('w:numId', { 'w:val': listPlacement.numberingId }),
+                    ]),
+                  ])
+                : null,
+              ...(block.reviewBlockStart ?? []).map((name) =>
+                el('w:bookmarkStart', {
+                  'w:id': getReviewBookmarkId(name),
+                  'w:name': name,
+                })
+              ),
+              ...markers.starts,
               wrapReviewRun(el('w:r', undefined, [drawing]), block.reviewRun),
+              ...markers.ends,
               ...(!hasCaption ? (block.reviewBlockEnd ?? []) : []).map((name) =>
                 el('w:bookmarkEnd', { 'w:id': getReviewBookmarkId(name) })
               ),
@@ -2598,11 +2644,12 @@ export const buildOoxmlEntries = (
               !child.listItem
             ) {
               out.push(
-                buildHorizontalRuleXml(
+                buildHorizontalRuleXml({
+                  commentMarkers: child.commentMarkers,
                   listPlacement,
-                  block.reviewBlockStart,
-                  isLast ? block.reviewBlockEnd : undefined
-                )
+                  reviewBlockEnd: isLast ? block.reviewBlockEnd : undefined,
+                  reviewBlockStart: block.reviewBlockStart,
+                })
               );
             } else {
               // Non-paragraph or listed child leaves Quote style (matches quoteDiagnostics).
@@ -2708,21 +2755,45 @@ export const buildOoxmlEntries = (
           break;
         }
         case 'toc': {
+          const tocStartMarkers = block.commentMarkers?.filter(
+            (marker) => marker.kind === 'commentRangeStart'
+          );
+          const tocEndMarkers = block.commentMarkers?.filter(
+            (marker) => marker.kind === 'commentRangeEnd'
+          );
           const tocChildren: CompiledBlock[] =
             block.children.length > 0
               ? block.children.map((child, idx) => {
                   const isFirst = idx === 0;
                   const isLast = idx === block.children.length - 1;
+                  const addStarts = isFirst && Boolean(tocStartMarkers?.length);
+                  const addEnds = isLast && Boolean(tocEndMarkers?.length);
 
                   if (
                     !(isFirst && block.reviewBlockStart?.length) &&
-                    !(isLast && block.reviewBlockEnd?.length)
+                    !(isLast && block.reviewBlockEnd?.length) &&
+                    !addStarts &&
+                    !addEnds
                   ) {
                     return child;
                   }
 
+                  const withMarkers =
+                    child.kind === 'paragraph' && (addStarts || addEnds)
+                      ? {
+                          ...child,
+                          children: [
+                            ...(addStarts && tocStartMarkers
+                              ? tocStartMarkers
+                              : []),
+                            ...child.children,
+                            ...(addEnds && tocEndMarkers ? tocEndMarkers : []),
+                          ],
+                        }
+                      : child;
+
                   return {
-                    ...child,
+                    ...withMarkers,
                     ...(isFirst && block.reviewBlockStart?.length
                       ? {
                           reviewBlockStart: [
@@ -2743,7 +2814,10 @@ export const buildOoxmlEntries = (
                 })
               : [
                   {
-                    children: [],
+                    children: [
+                      ...(tocStartMarkers ?? []),
+                      ...(tocEndMarkers ?? []),
+                    ],
                     kind: 'paragraph',
                     ...(block.reviewBlockStart?.length
                       ? { reviewBlockStart: block.reviewBlockStart }
@@ -3071,6 +3145,7 @@ export const buildOoxmlEntries = (
     bodyFont,
     bodyFontSizeHalfPt,
     bodyLineHeight: styles?.body?.lineHeight,
+    includeCommentStyles: compiled.comments.length > 0,
     includeFootnoteStyles: compiled.footnotes.length > 0,
     lang: DEFAULT_LANG,
   });

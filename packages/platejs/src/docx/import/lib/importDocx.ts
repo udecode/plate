@@ -53,7 +53,7 @@ import type {
   DocxRunMarks,
 } from '../../../lib/plugin';
 import { coalesceAdjacentText } from '../../../lib/plugins/html/htmlWhitespace.internal';
-import { throwIfDocxAborted } from '../../internal/abort';
+import { abortReason, throwIfDocxAborted } from '../../internal/abort';
 import {
   docxLossyContent,
   docxPropertyDropped,
@@ -917,19 +917,19 @@ const compileDocxImportTarget = <V extends Value>(
             return undefined;
           };
 
+          const flushPendingStartsOnto = (leaf: Descendant, offset = 0) => {
+            while (pendingStarts.length > 0) {
+              const id = pendingStarts.shift() as string;
+
+              addAnchor(leaf, { id, kind: 'start', offset });
+            }
+          };
+
           const decodeWordInlines = (
             inlines: readonly WordInlineNode[]
           ): Descendant[] => {
             const out: Descendant[] = [];
             let lastTextLeaf: Descendant | undefined;
-
-            const flushPendingStartsOnto = (leaf: Descendant, offset = 0) => {
-              while (pendingStarts.length > 0) {
-                const id = pendingStarts.shift() as string;
-
-                addAnchor(leaf, { id, kind: 'start', offset });
-              }
-            };
 
             const pushInlineVoid = (node: Descendant) => {
               if (pendingStarts.length > 0) {
@@ -1182,6 +1182,12 @@ const compileDocxImportTarget = <V extends Value>(
 
               flushPendingStartsOnto(emptyLeaf);
               out.push(emptyLeaf);
+            } else if (
+              pendingStarts.length > 0 &&
+              lastTextLeaf &&
+              TextApi.isText(lastTextLeaf)
+            ) {
+              flushPendingStartsOnto(lastTextLeaf, lastTextLeaf.text.length);
             }
 
             return out;
@@ -1235,6 +1241,26 @@ const compileDocxImportTarget = <V extends Value>(
                   bindingIdsByBlock.set(withRev, block.bindingIds);
                 }
                 out.push(withRev);
+              }
+            };
+
+            const attachVoidBlockComments = (
+              decoded: Descendant | readonly Descendant[],
+              commentStarts?: readonly string[],
+              commentEnds?: readonly string[]
+            ) => {
+              const nodes = Array.isArray(decoded) ? decoded : [decoded];
+              const firstLeaf = nodes
+                .map((node) => findFirstTextLeaf(node as Descendant))
+                .find(Boolean);
+
+              if (!firstLeaf) return;
+              flushPendingStartsOnto(firstLeaf);
+              for (const id of commentStarts ?? []) {
+                addAnchor(firstLeaf, { id, kind: 'start', offset: 0 });
+              }
+              for (const id of commentEnds ?? []) {
+                addAnchor(firstLeaf, { id, kind: 'end', offset: 0 });
               }
             };
 
@@ -1357,6 +1383,11 @@ const compileDocxImportTarget = <V extends Value>(
                   });
 
                   if (decoded) {
+                    attachVoidBlockComments(
+                      decoded,
+                      block.commentStarts,
+                      block.commentEnds
+                    );
                     pushDecoded(decoded, block);
                     continue;
                   }
@@ -1388,6 +1419,7 @@ const compileDocxImportTarget = <V extends Value>(
                   });
 
                   if (decoded) {
+                    attachVoidBlockComments(decoded);
                     pushDecoded(decoded, block);
                     continue;
                   }
@@ -1537,21 +1569,11 @@ const compileDocxImportTarget = <V extends Value>(
                   });
 
                   if (decoded) {
-                    const imageNodes = Array.isArray(decoded)
-                      ? decoded
-                      : [decoded];
-                    const firstLeaf = imageNodes
-                      .map((node) => findFirstTextLeaf(node as Descendant))
-                      .find(Boolean);
-
-                    if (firstLeaf) {
-                      for (const id of block.commentStarts ?? []) {
-                        addAnchor(firstLeaf, { id, kind: 'start', offset: 0 });
-                      }
-                      for (const id of block.commentEnds ?? []) {
-                        addAnchor(firstLeaf, { id, kind: 'end', offset: 0 });
-                      }
-                    }
+                    attachVoidBlockComments(
+                      decoded,
+                      block.commentStarts,
+                      block.commentEnds
+                    );
                     pushDecoded(decoded, block);
                     continue;
                   }
@@ -1632,6 +1654,58 @@ const compileDocxImportTarget = <V extends Value>(
                   });
 
                   if (decoded) {
+                    const tocNodes = Array.isArray(decoded)
+                      ? decoded
+                      : [decoded];
+                    const firstLeaf = tocNodes
+                      .map((node) => findFirstTextLeaf(node as Descendant))
+                      .find(Boolean);
+
+                    if (firstLeaf) {
+                      flushPendingStartsOnto(firstLeaf);
+                      const collectTocComments = (
+                        items: readonly WordBlockNode[]
+                      ) => {
+                        for (const item of items) {
+                          if (
+                            item.kind === 'paragraph' ||
+                            item.kind === 'heading' ||
+                            item.kind === 'codeBlock'
+                          ) {
+                            const walkInlines = (
+                              inlines: readonly WordInlineNode[]
+                            ) => {
+                              for (const inline of inlines) {
+                                if (inline.kind === 'commentStart') {
+                                  addAnchor(firstLeaf, {
+                                    id: inline.id,
+                                    kind: 'start',
+                                    offset: 0,
+                                  });
+                                } else if (inline.kind === 'commentEnd') {
+                                  addAnchor(firstLeaf, {
+                                    id: inline.id,
+                                    kind: 'end',
+                                    offset: 0,
+                                  });
+                                } else if (inline.kind === 'link') {
+                                  walkInlines(inline.children);
+                                }
+                              }
+                            };
+
+                            walkInlines(item.children);
+                          } else if (
+                            item.kind === 'blockquote' ||
+                            item.kind === 'toc'
+                          ) {
+                            collectTocComments(item.children);
+                          }
+                        }
+                      };
+
+                      collectTocComments(block.children);
+                    }
                     pushDecoded(decoded, block);
                     continue;
                   }
@@ -1761,6 +1835,24 @@ const compileDocxImportTarget = <V extends Value>(
 
               return urls;
             };
+            const collectTypes = (
+              nodes: readonly Descendant[],
+              types = new Set<string>()
+            ): Set<string> => {
+              for (const node of nodes) {
+                if (!ElementApi.isElement(node)) continue;
+                types.add(node.type);
+                collectTypes(node.children, types);
+              }
+
+              return types;
+            };
+            const admittedElementTypes = collectTypes(nativeReview.children);
+
+            admittedElementTypes.add(defaultBlockType);
+            for (const entry of elementDecoders.values()) {
+              admittedElementTypes.add(entry.targetType);
+            }
             const nativeUrls = collectNativeUrls(nativeReview.children);
             const admitsReviewNodes = (
               nodes: readonly Descendant[]
@@ -1772,6 +1864,7 @@ const compileDocxImportTarget = <V extends Value>(
                   if (record[key] !== undefined) return false;
                 }
                 if (!ElementApi.isElement(node)) continue;
+                if (!admittedElementTypes.has(node.type)) return false;
                 for (const prop of urlProps) {
                   const value = record[prop];
 
@@ -2816,12 +2909,13 @@ const importBoundedDocx = <V extends Value>(
   }
 
   const endnotesDoc = parseOptionalXml(pkg.entries, parts.endnotesPart);
-
-  if (
+  const reportedMissingEndnotePart = Boolean(
     parts.endnotesPart &&
     (!endnotesDoc ||
       xmlPartHoldsNotes(endnotesDoc, styleIndex.mayParagraphDraw))
-  ) {
+  );
+
+  if (reportedMissingEndnotePart && parts.endnotesPart) {
     diagnostics.push({
       action: 'dropped',
       code: 'unsupported-content',
@@ -2888,6 +2982,7 @@ const importBoundedDocx = <V extends Value>(
     preserveToc: target.hasToc,
     rootDocument: mainDoc.root,
     styles: styleIndex,
+    suppressMissingEndnoteRefDiagnostic: reportedMissingEndnotePart,
     suppressMissingFootnoteRefDiagnostic: reportedMissingFootnotePart,
   });
 
@@ -3139,47 +3234,56 @@ const importBoundedDocx = <V extends Value>(
         review &&
         (review.bindings.size > 0 || review.records !== undefined)
       ) {
-        const substituted = substituteReviewBindings(
-          decodedReview,
-          review,
-          mainDocumentPart,
-          diagnostics
-        );
-        const fitted = target.fitReportedDocument(
-          {
-            children: rootValue(
-              [...substituted.nodes, ...footnoteDefNodes],
-              target.defaultBlockType
-            ),
-            ...(review.records === undefined
-              ? {}
-              : { records: review.records }),
-          },
-          substituted.endpoints
-        );
-        const restoredRepaired = target.repairDocument(
-          fitted.document,
-          fitted.commentRanges
-        );
+        try {
+          const substituted = substituteReviewBindings(
+            decodedReview,
+            review,
+            mainDocumentPart,
+            diagnostics
+          );
+          const fitted = target.fitReportedDocument(
+            {
+              children: rootValue(
+                [...substituted.nodes, ...footnoteDefNodes],
+                target.defaultBlockType
+              ),
+              ...(review.records === undefined
+                ? {}
+                : { records: review.records }),
+            },
+            substituted.endpoints
+          );
+          const restoredRepaired = target.repairDocument(
+            fitted.document,
+            fitted.commentRanges
+          );
 
-        if (
-          !target.verifyRestoredReview(
-            restoredRepaired.document,
-            proposed,
-            nativeRepaired.document,
-            mainStory.revisions.length > 0
-          )
-        ) {
+          if (
+            !target.verifyRestoredReview(
+              restoredRepaired.document,
+              proposed,
+              nativeRepaired.document,
+              mainStory.revisions.length > 0
+            )
+          ) {
+            diagnostics.push(
+              reviewLoss(
+                'The DOCX review part did not match the visible Word document, so tracked revisions were read from Word markup instead.',
+                mainDocumentPart
+              )
+            );
+          } else {
+            resultDocument = restoredRepaired.document;
+            resultCommentRanges = restoredRepaired.commentRanges;
+            ({ repairs } = fitted);
+          }
+        } catch {
           diagnostics.push(
             reviewLoss(
-              'The DOCX review part did not match the visible Word document, so tracked revisions were read from Word markup instead.',
+              'The DOCX review part could not be restored, so tracked revisions were read from Word markup instead.',
               mainDocumentPart
             )
           );
-        } else {
-          resultDocument = restoredRepaired.document;
-          resultCommentRanges = restoredRepaired.commentRanges;
-          ({ repairs } = fitted);
         }
       }
     } catch {
@@ -3425,7 +3529,7 @@ export function importDocx<const TRetainSource extends boolean = false>(
 
   if (signal?.aborted) {
     // oxlint-disable-next-line typescript/prefer-promise-reject-errors -- Reject with the caller's AbortSignal.reason, as fetch does.
-    return Promise.reject(signal.reason);
+    return Promise.reject(abortReason(signal));
   }
   const retainSource = (options.retainSource ?? false) as TRetainSource;
   const plugins = Object.freeze([...options.plugins]);
