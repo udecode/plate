@@ -22,4 +22,5 @@ pages it lists. They match the installed version.
 description. A `/docs/plite/<path>` link inside a page is the file `<path>.md`
 in `node_modules/plitejs/dist/docs/` when `llms.txt` lists it. In a monorepo,
 point the block at the `node_modules` folder your package resolves `plitejs`
-from.
+from. When `plitejs` is not installed yet, fetch `/llms-plite.txt` for the
+single-file Plite bundle or append `.md` to any `/docs/plite/<path>` URL.

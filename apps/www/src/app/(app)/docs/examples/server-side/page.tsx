@@ -10,7 +10,7 @@ import { Code } from '@/components/code';
 import { Link } from '@/components/link';
 import { Markdown } from '@/components/markdown';
 import { H2, H3, P } from '@/components/typography';
-import { getExampleLLMPageMarkdown } from '@/lib/llm';
+import { getAbsoluteUrl, getExampleLLMPageMarkdown } from '@/lib/llm';
 import { BaseEditorKit } from '@/registry/components/editor/plugins-static';
 import { basicBlocksValue } from '@/registry/examples/values/basic-blocks-value';
 import { basicMarksValue } from '@/registry/examples/values/basic-marks-value';
@@ -40,12 +40,14 @@ export const metadata: Metadata = {
 };
 
 export default function RSCPage() {
+  const docUrl = getAbsoluteUrl('/docs/examples/server-side');
   const copyMarkdown = getExampleLLMPageMarkdown({
+    docUrl,
     slug: ['examples', 'server-side'],
   });
   const mockDoc: DocContentDoc = {
     copyPage: copyMarkdown
-      ? { markdown: copyMarkdown, product: 'plate' }
+      ? { markdown: copyMarkdown, product: 'plate', url: docUrl }
       : undefined,
     description: 'Server-side rendering.',
     slug: '/docs/examples/server-side',

@@ -20,7 +20,7 @@ import { cn } from '@/lib/utils';
 import { toLinkHref } from '@/lib/withLocale';
 
 export type DocContentDoc = {
-  copyPage?: { markdown: string; product: string };
+  copyPage?: { markdown: string; product: string; url?: string };
   description?: string;
   docs?: Array<{ route?: string; title?: string }>;
   experimental?: true;
@@ -107,7 +107,10 @@ export function DocContent({
                       page={doc.copyPage.markdown}
                       product={doc.copyPage.product}
                       sourcePath={doc.sourcePath}
-                      url={`https://platejs.org${doc.slug}`}
+                      url={
+                        doc.copyPage.url ??
+                        `${process.env.NEXT_PUBLIC_SITE_URL || 'https://platejs.org'}${doc.slug}`
+                      }
                     />
                   </div>
                 ) : null}

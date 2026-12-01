@@ -36,10 +36,21 @@ import type { SidebarNavItem } from '@/types/nav';
 const AGENTS_EXPORTS_SECTION: SidebarNavItem = {
   items: [
     { href: '/llms.txt', title: 'llms.txt', titleCn: 'llms.txt' },
-    { href: '/docs/agents.md', title: 'agents.md', titleCn: 'agents.md' },
-    { href: '/docs/guides.md', title: 'guides.md', titleCn: 'guides.md' },
-    { href: '/docs/plugins.md', title: 'plugins.md', titleCn: 'plugins.md' },
-    { href: '/docs/plite.md', title: 'plite.md', titleCn: 'plite.md' },
+    {
+      href: '/llms-agents.txt',
+      title: 'llms-agents.txt',
+      titleCn: 'llms-agents.txt',
+    },
+    {
+      href: '/llms-guides.txt',
+      title: 'llms-guides.txt',
+      titleCn: 'llms-guides.txt',
+    },
+    {
+      href: '/llms-plugins.txt',
+      title: 'llms-plugins.txt',
+      titleCn: 'llms-plugins.txt',
+    },
     {
       href: '/llms-full.txt',
       title: 'llms-full.txt',
@@ -49,6 +60,9 @@ const AGENTS_EXPORTS_SECTION: SidebarNavItem = {
   title: 'Markdown Exports',
   titleCn: 'Markdown 导出',
 };
+
+const LOCALIZED_BUNDLE_HREF_REGEX =
+  /^\/llms-(?:agents|guides|plugins|plite)\.txt$/;
 
 function getLabelValues(label: SidebarNavItem['label']) {
   return castArray(label).filter(Boolean);
@@ -307,9 +321,14 @@ function DocsNavItem({
   const isRawExport = item.href.endsWith('.md') || item.href.endsWith('.txt');
 
   if (isRawExport) {
+    const rawHref =
+      locale === 'cn' && LOCALIZED_BUNDLE_HREF_REGEX.test(item.href)
+        ? `/cn${item.href}`
+        : item.href;
+
     return (
       <SidebarMenuButton asChild className={docsNavItemButtonClassName}>
-        <a href={item.href} rel="noreferrer" target="_blank">
+        <a href={rawHref} rel="noreferrer" target="_blank">
           <DocsNavItemContent
             experimental={item.experimental}
             statusLabel={statusLabel}

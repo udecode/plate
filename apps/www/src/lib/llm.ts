@@ -13,17 +13,25 @@ import {
   replaceMdxPrimitives,
   replaceReferenceTags,
 } from './docs-markdown';
-import { getSidebarSectionCategory } from './docs-nav-metadata';
+import {
+  getDocsCategoryGroups,
+  getDocsNavMeta,
+  getLocalizedNavTitle,
+  getSidebarSectionCategory,
+  normalizeDocsHref,
+} from './docs-nav-metadata';
 import { getDocsSidebar } from './docs-page-tree';
 import {
   renderApiReferenceMarkdown,
   renderComponentPropsMarkdown,
   renderSpecListMarkdown,
 } from './docs-reference';
+import { renderToolbarButtonsCatalogMarkdownFromItems } from './docs-reference-markdown';
 import { hasComponentDocsPage, registryExampleSlug } from './docs-routes';
 import { isMainDocsHref } from './docs-sidebar';
 import { PLATE_DEFAULT_REGISTRY_STYLE } from './plate-registry-styles';
 import { getRegistryMetadata } from './registry-metadata';
+import { hrefWithLocale } from './withLocale';
 
 const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || 'https://platejs.org';
 const PLATE_REGISTRY_URL = `${SITE_URL}/r/${PLATE_DEFAULT_REGISTRY_STYLE}`;
@@ -66,9 +74,11 @@ export function estimateMarkdownTokens(markdown: string) {
 }
 
 export function getMarkdownResponseHeaders(markdown: string, docUrl: string) {
-  const canonicalUrl = docUrl.replace(TRAILING_SLASH_OR_MD_REGEX, '');
+  const alternateUrl = docUrl.endsWith('.txt')
+    ? docUrl
+    : `${docUrl.replace(TRAILING_SLASH_OR_MD_REGEX, '')}.md`;
   const links = [
-    `<${canonicalUrl}.md>; rel="alternate"; type="text/markdown"`,
+    `<${alternateUrl}>; rel="alternate"; type="text/markdown"`,
     `<${getAbsoluteUrl('/llms.txt')}>; rel="describedby"`,
     `<${getAbsoluteUrl('/.well-known/skills/index.json')}>; rel="service-meta"`,
   ];
@@ -144,6 +154,7 @@ export const getPlateLLMPageMarkdownFromPage = async ({
   textKind?: 'processed' | 'raw';
 }) => {
   let content: string;
+  let isRaw = textKind === 'raw';
 
   try {
     content = await page.data.getText(textKind);
@@ -157,6 +168,11 @@ export const getPlateLLMPageMarkdownFromPage = async ({
     }
 
     content = await page.data.getText('raw');
+    isRaw = true;
+  }
+
+  if (isRaw) {
+    content = frontmatter(content).content.trimStart();
   }
 
   return getPlateLLMPageMarkdown({
@@ -306,7 +322,9 @@ export async function getSectionBundleMarkdown({
 
     chunks.push(
       await getPlateLLMPageMarkdownFromPage({
-        docUrl: getAbsoluteUrl(href),
+        docUrl: getAbsoluteUrl(
+          locale === 'cn' ? hrefWithLocale(href, 'cn') : href
+        ),
         includeRegistryUrls: false,
         page,
       })
@@ -331,28 +349,27 @@ export async function getSectionBundleMarkdown({
   return [...headerLines, chunks.join('\n\n---\n\n')].join('\n');
 }
 
-const DOCS_LINK_REGEX = /(\[[^\]]+\]\((\/docs(?:\/[^)#\s]+)?)\))/g;
+const DOCS_LINK_REGEX = /(\[[^\]]+\]\((\/docs(?:\/[^)#\s]*)?)\))/g;
+const TRAILING_SLASHES_REGEX = /\/+$/;
 
 function appendMarkdownHints(indexBlock: string) {
-  return indexBlock.replace(DOCS_LINK_REGEX, '$1 ([.md]($2.md))');
+  return indexBlock.replace(
+    DOCS_LINK_REGEX,
+    (full, _link: string, rawPath: string) => {
+      const normalized = rawPath.replace(TRAILING_SLASHES_REGEX, '');
+
+      if (!normalized || normalized.endsWith('.md')) return full;
+
+      return `${full} ([.md](${normalized}.md))`;
+    }
+  );
 }
 
 function renderToolbarButtonsCatalogMarkdown() {
-  const rows = [...COMPONENT_DOCS_BY_NAME.values()]
-    .filter((item) => item.name.endsWith('-toolbar-button'))
-    .sort((a, b) => (a.title || a.name).localeCompare(b.title || b.name))
-    .map(
-      (item) =>
-        `| [${item.title || item.name}](/docs/components/${item.name}.md) | ${item.description ?? ''} | \`npx shadcn@latest add @plate/${item.name}\` |`
-    );
-
-  if (rows.length === 0) return '';
-
-  return [
-    '| Button | Purpose | Install |',
-    '| --- | --- | --- |',
-    ...rows,
-  ].join('\n');
+  return renderToolbarButtonsCatalogMarkdownFromItems(
+    [...COMPONENT_DOCS_BY_NAME.values()],
+    { linkToComponentDocs: true }
+  );
 }
 
 export function getPlateLLMsIndex<C extends LoaderConfig>(
@@ -386,10 +403,9 @@ export function getPlateLLMsIndex<C extends LoaderConfig>(
     '',
     '## Section Bundles',
     '',
-    '- [Agents bundle](/docs/agents.md): Agent setup, skills, and MCP server in one file',
-    '- [Guides bundle](/docs/guides.md): Get Started, Installation, Guides, and Core Concepts',
-    '- [Plugins bundle](/docs/plugins.md): Plate plugin documentation',
-    '- [Plite engine bundle](/docs/plite.md): Low-level Plite engine concepts and API',
+    '- [Agents bundle](/llms-agents.txt): Agent setup, skills, and MCP server in one file',
+    '- [Guides bundle](/llms-guides.txt): Get Started, Installation, Guides, and Core Concepts',
+    '- [Plugins bundle](/llms-plugins.txt): Plate plugin documentation',
     '- [Pricing](/pricing.md): Free (MIT), Pro ($149/mo), Business ($499/mo), Enterprise, and Founding Plus',
     '- [Full docs](/llms-full.txt): Complete Plate documentation',
     '',
@@ -561,14 +577,119 @@ export function getExampleLLMPageMarkdown({
   });
 }
 
-export function getRegistryDocLLMPageMarkdown({
+const CATEGORY_INDEX_META: Record<
+  string,
+  {
+    category: 'api' | 'component' | 'example' | 'plugin';
+    description: string;
+    title: string;
+  }
+> = {
+  api: {
+    category: 'api',
+    description: 'Browse all Plate API reference pages.',
+    title: 'API',
+  },
+  components: {
+    category: 'component',
+    description: 'Browse all copied Plate UI components.',
+    title: 'Components',
+  },
+  examples: {
+    category: 'example',
+    description: 'Browse all interactive Plate examples.',
+    title: 'Examples',
+  },
+  plugins: {
+    category: 'plugin',
+    description: 'Browse all Plate plugins.',
+    title: 'Plugins',
+  },
+};
+
+const CATEGORY_INDEX_HREFS = new Set([
+  '/docs/api',
+  '/docs/components',
+  '/docs/examples',
+  '/docs/plugins',
+]);
+
+export function getCategoryIndexLLMPageMarkdown({
   docUrl,
+  locale = 'en',
   slug,
 }: {
   docUrl?: string;
+  locale?: 'cn' | 'en';
+  slug: string[] | undefined;
+}) {
+  if (slug?.length !== 1) return null;
+
+  const meta = CATEGORY_INDEX_META[slug[0]];
+
+  if (!meta) return null;
+
+  const groups = getDocsCategoryGroups(meta.category);
+  const sections: string[] = [meta.description];
+
+  for (const group of groups) {
+    const items = (group.items ?? []).filter(
+      (item) =>
+        item.href && !CATEGORY_INDEX_HREFS.has(normalizeDocsHref(item.href))
+    );
+
+    if (items.length === 0) continue;
+
+    const lines: string[] = [];
+
+    if (group.title) {
+      lines.push(`## ${getLocalizedNavTitle(group, locale)}`, '');
+    }
+
+    for (const item of items) {
+      if (!item.href) continue;
+      const normalized = normalizeDocsHref(item.href);
+      const localized =
+        locale === 'cn' ? hrefWithLocale(normalized, 'cn') : normalized;
+      const title = getLocalizedNavTitle(item, locale);
+      const description =
+        item.description ??
+        getDocsNavMeta(normalized)?.description ??
+        COMPONENT_DOCS_BY_NAME.get(
+          normalized.replace(/^\/docs\/components\//, '')
+        )?.description;
+
+      lines.push(
+        `- [${title}](${localized}) ([.md](${localized}.md))${description ? `: ${description}` : ''}`
+      );
+    }
+
+    sections.push(lines.join('\n'));
+  }
+
+  const defaultPath =
+    locale === 'cn' ? `/cn/docs/${slug[0]}` : `/docs/${slug[0]}`;
+
+  return getPlateLLMPageMarkdown({
+    content: sections.join('\n\n'),
+    docUrl: docUrl ?? getAbsoluteUrl(defaultPath),
+    includeRegistryUrls:
+      meta.category === 'component' || meta.category === 'example',
+    title: meta.title,
+  });
+}
+
+export function getRegistryDocLLMPageMarkdown({
+  docUrl,
+  locale = 'en',
+  slug,
+}: {
+  docUrl?: string;
+  locale?: 'cn' | 'en';
   slug: string[] | undefined;
 }) {
   return (
+    getCategoryIndexLLMPageMarkdown({ docUrl, locale, slug }) ??
     getComponentLLMPageMarkdown({ docUrl, slug }) ??
     getExampleLLMPageMarkdown({ docUrl, slug })
   );

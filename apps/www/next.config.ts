@@ -142,6 +142,9 @@ const nextConfig = (_phase: string) => {
       // Keys are globs matched against the route, so route brackets are escaped.
       // This matches both /docs/[[...slug]] and /cn/docs/[[...slug]].
       '/docs/\\[\\[...slug\\]\\]': ['../../content/docs/**/*'],
+      '/llm/\\[\\[...slug\\]\\]': ['../../content/docs/**/*'],
+      '/llms/\\[section\\]': ['../../content/docs/**/*'],
+      '/llms-full.txt': ['../../content/docs/**/*'],
       '/r/\\[style\\]/\\[name\\]': [
         './public/r/*.json',
         './src/__registry__/generation.json',
@@ -227,6 +230,16 @@ const nextConfig = (_phase: string) => {
           permanent: true,
           source: '/cn/editors',
         },
+        {
+          destination: '/llms-guides.txt',
+          permanent: true,
+          source: '/docs/guides.md',
+        },
+        {
+          destination: '/cn/llms-guides.txt',
+          permanent: true,
+          source: '/cn/docs/guides.md',
+        },
         ...Object.entries(docsRedirects).flatMap(([source, destination]) =>
           ['', '/cn'].flatMap((locale) => [
             {
@@ -251,6 +264,14 @@ const nextConfig = (_phase: string) => {
 
     rewrites() {
       return [
+        {
+          destination: '/llms/:section',
+          source: '/llms-:section(agents|guides|plugins|plite).txt',
+        },
+        {
+          destination: '/cn/llms/:section',
+          source: '/cn/llms-:section(agents|guides|plugins|plite).txt',
+        },
         {
           destination: '/llm',
           source: '/docs.md',

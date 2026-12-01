@@ -14,6 +14,12 @@ import { listDocPages, readRegistryItems } from './docs-sources.mjs';
 
 const { replaceComponentTags, replaceMdxPrimitives, replaceReferenceTags } =
   await import('../../apps/www/src/lib/docs-markdown.ts');
+const {
+  renderApiReferenceMarkdownFromSymbols,
+  renderComponentPropsMarkdownFromExports,
+  renderSpecListMarkdownFromDomain,
+  renderToolbarButtonsCatalogMarkdownFromItems,
+} = await import('../../apps/www/src/lib/docs-reference-markdown.ts');
 
 export const DOCS_DIR = 'dist/docs';
 export const PLATE_SKILL_DIR = 'dist/skills/plate';
@@ -120,125 +126,59 @@ const inSeparateDocsSite = (file) => {
 
 let cachedReferenceManifests = null;
 
+function readRequiredManifest(relPath) {
+  const fullPath = path.join(ROOT, relPath);
+
+  if (!existsSync(fullPath)) {
+    throw new Error(
+      `Missing generated docs manifest "${relPath}". Run "pnpm generate" before packing docs.`
+    );
+  }
+
+  return JSON.parse(readFileSync(fullPath, 'utf-8'));
+}
+
 function getReferenceManifests() {
   if (cachedReferenceManifests) return cachedReferenceManifests;
 
-  const readJson = (relPath) => {
-    const fullPath = path.join(ROOT, relPath);
-
-    return existsSync(fullPath)
-      ? JSON.parse(readFileSync(fullPath, 'utf-8'))
-      : null;
-  };
+  const api = readRequiredManifest(
+    'apps/www/src/generated/api-reference-manifest.json'
+  );
 
   cachedReferenceManifests = {
-    api: readJson('apps/www/src/generated/api-reference-manifest.json'),
-    props: readJson('apps/www/src/generated/component-props-manifest.json'),
-    spec: readJson('apps/www/src/generated/spec-evidence-manifest.json'),
+    apiSymbols: Object.values(api.packages.platejs.symbols),
+    props: readRequiredManifest(
+      'apps/www/src/generated/component-props-manifest.json'
+    ),
+    spec: readRequiredManifest(
+      'apps/www/src/generated/spec-evidence-manifest.json'
+    ),
   };
 
   return cachedReferenceManifests;
 }
 
-function escapeCell(value) {
-  return String(value ?? '')
-    .replace(/\|/g, '\\|')
-    .replace(/\r?\n/g, ' ')
-    .trim();
-}
-
 function referenceTagAsMarkdown(tag) {
-  const { api, props, spec } = getReferenceManifests();
+  const { apiSymbols, props, spec } = getReferenceManifests();
 
-  if (tag.kind === 'SpecList' && tag.spec && spec?.specs?.[tag.spec]) {
-    const domain = spec.specs[tag.spec];
-    const sections = [
-      `_Verified by ${domain.count} automated test${domain.count === 1 ? '' : 's'}._`,
-    ];
-
-    for (const group of domain.groups) {
-      sections.push(
-        `### ${group.title}\n\n${group.items.map((item) => `- [x] ${item.text} (\`${item.id}\`)`).join('\n')}`
-      );
-    }
-
-    return sections.join('\n\n');
+  if (tag.kind === 'SpecList' && tag.spec) {
+    return renderSpecListMarkdownFromDomain(spec.specs[tag.spec]);
   }
 
-  if (
-    tag.kind === 'ComponentProps' &&
-    tag.name &&
-    props?.components?.[tag.name]
-  ) {
-    const exportsList = props.components[tag.name];
-    const blocks = ['## Props'];
-
-    for (const exp of exportsList) {
-      const lines = [`### ${exp.name}`];
-      if (exp.description) lines.push('', exp.description);
-      if (exp.extends?.length) {
-        lines.push(
-          '',
-          `Extends: ${exp.extends.map((x) => `\`${x}\``).join(', ')}`
-        );
-      }
-      lines.push(
-        '',
-        '| Prop | Type | Default | Description |',
-        '| --- | --- | --- | --- |'
-      );
-      for (const prop of exp.props) {
-        const badges = [
-          prop.required ? '_(required)_' : '',
-          prop.deprecated ? '_(deprecated)_' : '',
-          prop.experimental ? '_(experimental)_' : '',
-        ]
-          .filter(Boolean)
-          .join(' ');
-        const nameCell = badges
-          ? `\`${prop.name}\` ${badges}`
-          : `\`${prop.name}\``;
-        lines.push(
-          `| ${nameCell} | \`${escapeCell(prop.type)}\` | ${prop.default ? `\`${escapeCell(prop.default)}\`` : '—'} | ${escapeCell(prop.description || '—')} |`
-        );
-      }
-      blocks.push(lines.join('\n'));
-    }
-
-    return blocks.join('\n\n');
+  if (tag.kind === 'ComponentProps' && tag.name) {
+    return renderComponentPropsMarkdownFromExports(
+      props.components[tag.name] ?? []
+    );
   }
 
-  if (tag.kind === 'ApiReference' && api?.packages?.platejs?.symbols) {
-    const symbolSet = tag.symbols?.length ? new Set(tag.symbols) : null;
-    const entries = Object.values(api.packages.platejs.symbols)
-      .filter((entry) => {
-        if (tag.entrypoint && entry.entrypoint !== tag.entrypoint) return false;
-        if (tag.symbolKind && entry.kind !== tag.symbolKind) return false;
-        if (tag.runtimeOnly && !entry.runtime) return false;
-        if (tag.prefix && !entry.name.startsWith(tag.prefix)) return false;
-        if (symbolSet && !symbolSet.has(entry.name)) return false;
-        return true;
-      })
-      .sort((a, b) =>
-        a.runtime !== b.runtime
-          ? a.runtime
-            ? -1
-            : 1
-          : a.name.localeCompare(b.name)
-      );
-
-    if (entries.length === 0) return '';
-
-    const rows = [
-      '| Symbol | Kind | Signature | Description |',
-      '| --- | --- | --- | --- |',
-      ...entries.map(
-        (entry) =>
-          `| \`${entry.name}\` | \`${entry.kind}\` | \`${escapeCell(entry.signature.split('\n')[0])}\` | ${escapeCell(entry.documentation || '—')} |`
-      ),
-    ];
-
-    return `${tag.entrypoint ? `Exports from \`${tag.entrypoint}\`:\n\n` : ''}${rows.join('\n')}`;
+  if (tag.kind === 'ApiReference') {
+    return renderApiReferenceMarkdownFromSymbols(apiSymbols, {
+      entrypoint: tag.entrypoint,
+      kind: tag.symbolKind,
+      prefix: tag.prefix,
+      runtimeOnly: tag.runtimeOnly,
+      symbols: tag.symbols,
+    });
   }
 
   return '';
@@ -268,21 +208,9 @@ function registryTagAsText(registryFiles, file, { caption, kind, name, src }) {
 }
 
 function renderToolbarButtonsCatalogMarkdown(registryItems) {
-  const rows = registryItems
-    .filter((item) => item.name.endsWith('-toolbar-button'))
-    .sort((a, b) => (a.title || a.name).localeCompare(b.title || b.name))
-    .map(
-      (item) =>
-        `| ${item.title || item.name} | ${escapeCell(item.description)} | \`npx shadcn@latest add @plate/${item.name}\` |`
-    );
-
-  if (rows.length === 0) return '';
-
-  return [
-    '| Button | Purpose | Install |',
-    '| --- | --- | --- |',
-    ...rows,
-  ].join('\n');
+  return renderToolbarButtonsCatalogMarkdownFromItems(registryItems, {
+    linkToComponentDocs: false,
+  });
 }
 
 function toMarkdown(registryFiles, registryItems, file) {

@@ -30,11 +30,13 @@ import { cn } from '@/lib/utils';
 
 import { Icons } from './icons';
 
+const DOCS_GITHUB_BRANCH = process.env.NEXT_PUBLIC_DOCS_BRANCH || 'next';
+
 const getMarkdownUrl = (url: string) => `${url}.md`;
 
 const getGitHubSourceUrl = (sourcePath: string | undefined) =>
   sourcePath
-    ? `https://github.com/udecode/plate/blob/main/content/docs/${sourcePath
+    ? `https://github.com/udecode/plate/blob/${DOCS_GITHUB_BRANCH}/content/docs/${sourcePath
         .split('/')
         .map(encodeURIComponent)
         .join('/')}`

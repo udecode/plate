@@ -35,6 +35,9 @@ import {
   PLATE_SKILL_PATH,
 } from './build-package-docs.mjs';
 
+const { findRawJsxTags } =
+  await import('../../apps/www/src/lib/docs-markdown.ts');
+
 const compareStrings = (left, right) => {
   if (left < right) return -1;
   if (left > right) return 1;
@@ -604,6 +607,38 @@ function auditPackedDocs({ docs, files, packageJson }) {
   for (const page of pages) {
     if (!packedFiles.has(`${docs}/${page}`)) {
       errors.push(`${indexPath} lists ${page}, which the package lacks`);
+    }
+    if (
+      packageJson.name === 'platejs' &&
+      (page === 'plite.md' || page.startsWith('plite/'))
+    ) {
+      errors.push(
+        `${indexPath} lists Plite page ${page}, violating the Plate/Plite boundary`
+      );
+    }
+  }
+
+  for (const file of files) {
+    const packedPath = normalizePackedPath(file);
+    if (!packedPath.startsWith(`${docs}/`) || !packedPath.endsWith('.md')) {
+      continue;
+    }
+
+    if (
+      packageJson.name === 'platejs' &&
+      (packedPath === `${docs}/plite.md` ||
+        packedPath.startsWith(`${docs}/plite/`))
+    ) {
+      errors.push(
+        `${packedPath} must not be packed in platejs (Plite belongs in plitejs)`
+      );
+    }
+
+    const leakedTags = findRawJsxTags(file.source ?? '');
+    if (leakedTags.length > 0) {
+      errors.push(
+        `${packedPath} leaks raw JSX tag(s) in packed Markdown: ${leakedTags.map((tag) => `<${tag}>`).join(', ')}`
+      );
     }
   }
 
@@ -2009,7 +2044,7 @@ function packAndInstallPackage({
   };
 }
 
-function auditInstalledPackage({
+export function auditInstalledPackage({
   packageContract,
   packageDirectory,
   packageJson,
@@ -2019,7 +2054,8 @@ function auditInstalledPackage({
     source:
       absolutePath.endsWith('.js') ||
       absolutePath.endsWith('.d.ts') ||
-      absolutePath.endsWith('.txt')
+      absolutePath.endsWith('.txt') ||
+      absolutePath.endsWith('.md')
         ? readFileSync(absolutePath, 'utf-8')
         : '',
   }));

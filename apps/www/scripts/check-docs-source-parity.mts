@@ -1,9 +1,11 @@
 import { promises as fs } from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 
 import { getTableOfContents } from 'fumadocs-core/content/toc';
 import matter from 'gray-matter';
 
+import apiReferenceData from '@/generated/api-reference-manifest.json';
 import { apiItemAnchor, apiListAnchor } from '@/lib/docs-anchors';
 import {
   findRawJsxTags,
@@ -891,6 +893,189 @@ async function checkPlateDocsHouseStyle(
   }
 }
 
+const require = createRequire(import.meta.url);
+const ts = require('@typescript/typescript6') as typeof import('typescript');
+
+const SKILLS_PLATE_DIR = path.join(process.cwd(), '../../skills/plate');
+const FENCE_OPEN_REGEX = /^\s*(`{3,}|~{3,})([^\n]*)$/;
+const CODE_LANG_REGEX = /^(?:tsx?|jsx?|typescript|javascript)(?:\s|$)/;
+const REMOVED_REGISTRY_KIT_PREFIX = '@/components/editor/plugins/';
+const LEGACY_UDECODE_PLATE_REGEX = /^@udecode\/plate(?:\/|-|$)/;
+const ARCHIVE_DOC_PREFIX_REGEX = /^(?:changelog|releases|migration)\//;
+
+function extractCodeFences(markdown: string) {
+  const fences: Array<{ code: string; meta: string }> = [];
+  let activeFence: string | null = null;
+  let activeMeta = '';
+  let lines: string[] = [];
+
+  for (const line of markdown.split('\n')) {
+    const match = FENCE_OPEN_REGEX.exec(line);
+    const marker = match?.[1];
+
+    if (!activeFence) {
+      if (marker) {
+        activeFence = marker;
+        activeMeta = (match?.[2] ?? '').trim();
+        lines = [];
+      }
+      continue;
+    }
+
+    if (
+      marker &&
+      marker.startsWith(activeFence[0]) &&
+      marker.length >= activeFence.length &&
+      (match?.[2] ?? '').trim() === ''
+    ) {
+      if (CODE_LANG_REGEX.test(activeMeta)) {
+        fences.push({ code: lines.join('\n'), meta: activeMeta });
+      }
+      activeFence = null;
+      activeMeta = '';
+      lines = [];
+      continue;
+    }
+
+    lines.push(line);
+  }
+
+  return fences;
+}
+
+async function collectMarkdownFiles(dir: string, out: string[] = []) {
+  for (const entry of await fs.readdir(dir, { withFileTypes: true })) {
+    const fullPath = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      await collectMarkdownFiles(fullPath, out);
+    } else if (entry.name.endsWith('.md') || entry.name.endsWith('.mdx')) {
+      out.push(fullPath);
+    }
+  }
+  return out;
+}
+
+async function checkPlateDocCodeImports() {
+  const symbolsByEntrypoint = new Map<string, Set<string>>();
+  for (const symbol of Object.values(
+    apiReferenceData.packages.platejs.symbols
+  )) {
+    let set = symbolsByEntrypoint.get(symbol.entrypoint);
+    if (!set) {
+      set = new Set();
+      symbolsByEntrypoint.set(symbol.entrypoint, set);
+    }
+    set.add(symbol.name);
+  }
+
+  const allDocFiles = await collectMarkdownFiles(CONTENT_DIR);
+  const docFiles = allDocFiles.filter((fullPath) => {
+    const rel = path.relative(CONTENT_DIR, fullPath).replaceAll('\\', '/');
+    return !ARCHIVE_DOC_PREFIX_REGEX.test(rel);
+  });
+  const skillFiles = await collectMarkdownFiles(SKILLS_PLATE_DIR);
+  const findings: string[] = [];
+  const repoRoot = path.resolve(process.cwd(), '../..');
+
+  for (const fullPath of [...docFiles, ...skillFiles]) {
+    const rel = path.relative(repoRoot, fullPath).replaceAll('\\', '/');
+    const source = await fs.readFile(fullPath, 'utf-8');
+
+    for (const { code, meta } of extractCodeFences(source)) {
+      if (/\bdont\b/.test(meta)) continue;
+
+      const sf = ts.createSourceFile(
+        'snippet.tsx',
+        code,
+        ts.ScriptTarget.Latest,
+        false,
+        ts.ScriptKind.TSX
+      );
+
+      for (const stmt of sf.statements) {
+        if (!ts.isImportDeclaration(stmt) && !ts.isExportDeclaration(stmt)) {
+          continue;
+        }
+        if (
+          !stmt.moduleSpecifier ||
+          !ts.isStringLiteral(stmt.moduleSpecifier)
+        ) {
+          continue;
+        }
+
+        const specifier = stmt.moduleSpecifier.text;
+
+        if (specifier.startsWith(REMOVED_REGISTRY_KIT_PREFIX)) {
+          findings.push(
+            `${rel}: removed v53 registry kit import "${specifier}" (use "@/components/editor/<name>")`
+          );
+          continue;
+        }
+
+        if (LEGACY_UDECODE_PLATE_REGEX.test(specifier)) {
+          findings.push(
+            `${rel}: legacy "@udecode/plate*" import "${specifier}" (use "platejs" subpaths)`
+          );
+          continue;
+        }
+
+        if (
+          (specifier !== 'platejs' && !specifier.startsWith('platejs/')) ||
+          specifier === 'platejs/package.json'
+        ) {
+          continue;
+        }
+
+        const exportedSymbols = symbolsByEntrypoint.get(specifier);
+        if (!exportedSymbols) {
+          findings.push(`${rel}: unknown platejs entrypoint "${specifier}"`);
+          continue;
+        }
+
+        if (ts.isImportDeclaration(stmt)) {
+          if (stmt.importClause?.name && !exportedSymbols.has('default')) {
+            findings.push(
+              `${rel}: "${specifier}" has no default export ("${stmt.importClause.name.text}")`
+            );
+          }
+
+          const bindings = stmt.importClause?.namedBindings;
+          if (bindings && ts.isNamedImports(bindings)) {
+            for (const element of bindings.elements) {
+              const importedName = (element.propertyName ?? element.name).text;
+              if (!exportedSymbols.has(importedName)) {
+                findings.push(
+                  `${rel}: "${importedName}" is not exported from "${specifier}"`
+                );
+              }
+            }
+          }
+        } else if (
+          ts.isExportDeclaration(stmt) &&
+          stmt.exportClause &&
+          ts.isNamedExports(stmt.exportClause)
+        ) {
+          for (const element of stmt.exportClause.elements) {
+            const exportedName = (element.propertyName ?? element.name).text;
+            if (!exportedSymbols.has(exportedName)) {
+              findings.push(
+                `${rel}: "${exportedName}" is not exported from "${specifier}"`
+              );
+            }
+          }
+        }
+      }
+    }
+  }
+
+  assert(
+    findings.length === 0,
+    `Plate docs/skills import-export parity check found ${findings.length} violation(s):\n${findings
+      .map((line) => `- ${line}`)
+      .join('\n')}`
+  );
+}
+
 try {
   const sourcePaths = [...new Set(await getGeneratedSourcePaths())];
   const sourceRoutes = getSourceRoutes(sourcePaths);
@@ -905,6 +1090,7 @@ try {
   await checkPackageDocs();
   await checkDocsAnchors(sourcePaths);
   await checkPlateDocsHouseStyle(docsMeta, sourceRoutes.en);
+  await checkPlateDocCodeImports();
   console.info('Docs source parity check passed.');
 } catch (error) {
   console.error(error);

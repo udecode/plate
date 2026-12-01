@@ -1140,7 +1140,11 @@ export const steps = [
     run: 'pnpm plite:release:packages',
     affected: (files) =>
       touches(
+        'apps/www/src/generated/api-reference-manifest.json',
+        'apps/www/src/generated/component-props-manifest.json',
+        'apps/www/src/generated/spec-evidence-manifest.json',
         'apps/www/src/lib/docs-markdown.ts',
+        'apps/www/src/lib/docs-reference-markdown.ts',
         'content/docs/',
         'skills/plate/',
         'tooling/config/tsdown.config.ts',

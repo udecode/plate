@@ -291,8 +291,10 @@ async function DocPageContent({
         : undefined,
     ]);
 
+    const docUrl = getAbsoluteUrl(slug);
     const markdown = getRegistryDocLLMPageMarkdown({
-      docUrl: getAbsoluteUrl(slug),
+      docUrl,
+      locale,
       slug: params.slug,
     });
 
@@ -302,7 +304,9 @@ async function DocPageContent({
         {...file}
         doc={{
           ...file.meta,
-          copyPage: markdown ? { markdown, product: 'plate' } : undefined,
+          copyPage: markdown
+            ? { markdown, product: 'plate', url: docUrl }
+            : undefined,
           docs,
           experimental: getDocsNavMeta(slug)?.experimental,
           slug,
@@ -372,6 +376,7 @@ async function DocPageContent({
           product:
             selectDocsSidebar(sidebar, doc.url).nested?.title ??
             sidebar.main.title,
+          url: docUrl,
         },
         docs: frontmatterData.docs,
         experimental: getDocsNavMeta(localizedDocUrl)?.experimental,

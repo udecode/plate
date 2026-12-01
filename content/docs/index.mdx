@@ -13,28 +13,26 @@ Add a starter editor with the shadcn CLI, or drop directly into the headless Rea
 npx shadcn@latest add @plate/editor-basic
 ```
 
-Every Plate editor follows the same three-part React loop: create an editor with your plugin kits, wrap it in `<Plate>`, and render `<PlateContent />`:
+Every Plate editor follows the same three-part React loop: create an editor with your plugin kits, wrap it in `<EditorRoot>`, and render `<EditorContent />`:
 
 ```tsx title="editor.tsx"
 'use client';
 
-import { Plate, PlateContent, useCreateEditor } from 'platejs/react';
+import { EditorContent, EditorRoot, useCreateEditor } from 'platejs/react';
 
-import { BasicBlocksKit } from '@/components/editor/plugins/basic-blocks-kit';
-import { BasicMarksKit } from '@/components/editor/plugins/basic-marks-kit';
+import { BasicBlocksKit } from '@/components/editor/basic-blocks';
+import { BasicMarksKit } from '@/components/editor/basic-marks';
 
 export function MyEditor() {
   const editor = useCreateEditor({
+    initialValue: [{ children: [{ text: 'Hello Plate.' }], type: 'paragraph' }],
     plugins: [...BasicBlocksKit, ...BasicMarksKit],
   });
 
   return (
-    <Plate
-      editor={editor}
-      initialValue={[{ children: [{ text: 'Hello Plate.' }], type: 'p' }]}
-    >
-      <PlateContent placeholder="Type..." />
-    </Plate>
+    <EditorRoot editor={editor}>
+      <EditorContent placeholder="Type..." />
+    </EditorRoot>
   );
 }
 ```
