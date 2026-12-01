@@ -28,13 +28,17 @@ export const attachBoardClipboard = (
       : active;
   };
   const onCopy = (event: ClipboardEvent, rawTarget: EventTarget | null) => {
+    const target = clipboardTarget(rawTarget);
+
     if (
-      clipboardTarget(rawTarget) !== core.focusTarget.current ||
+      !target ||
+      target !== core.focusTarget.current ||
       !event.clipboardData ||
       core.selectedShapes().length === 0
     ) {
       return;
     }
+    // native-override: write selected board shapes to clipboardData instead of letting the browser copy an empty DOM range
     event.preventDefault();
     event.stopPropagation();
     editor.api.dom.clipboard.writeSelection(event.clipboardData);
@@ -42,28 +46,23 @@ export const attachBoardClipboard = (
   const onCut = (event: ClipboardEvent, rawTarget: EventTarget | null) => {
     const shapes = core.selectedShapes();
     const target = clipboardTarget(rawTarget);
-
-    if (target === core.focusTarget.current && shapes.length === 0) {
-      event.preventDefault();
-      event.stopPropagation();
-
-      return;
-    }
+    const onTarget = !!target && target === core.focusTarget.current;
     const ids = shapes.map(({ id }) => id);
 
     if (
-      ids.length === 0 ||
-      !(
-        target === core.focusTarget.current ||
-        editor.api.dom.hasEditableTarget(target)
-      ) ||
-      !host.contains(target)
+      !onTarget &&
+      (ids.length === 0 ||
+        !editor.api.dom.hasEditableTarget(target) ||
+        !host.contains(target))
     ) {
       return;
     }
+    // native-override: board owns shape cut and blocks stale outer-document range cuts while its focus target is active
     event.preventDefault();
     event.stopPropagation();
-    if (!event.clipboardData || !core.canRemove(ids)) return;
+    if (ids.length === 0 || !event.clipboardData || !core.canRemove(ids)) {
+      return;
+    }
     editor.api.dom.clipboard.writeSelection(event.clipboardData);
     core.commit({ ids, kind: 'remove' });
   };
@@ -129,6 +128,7 @@ export const attachBoardClipboard = (
     const pictureFiles = takesFiles && !pictures ? pastedUploadFiles(data) : [];
 
     if (pictures || pictureFiles.length > 0) {
+      // native-override: board inserts pasted images and picture files as shapes instead of letting the editable paste them
       event.preventDefault();
       event.stopPropagation();
       if (pictures) core.landPictures(pictures, point, fallbackFiles);
@@ -148,6 +148,7 @@ export const attachBoardClipboard = (
               core.pasteNote(data, point)));
 
     if (!(pasted || onTarget)) return;
+    // native-override: board already landed pasted content or owns focusTarget so paste must not leak into the outer document
     event.preventDefault();
     event.stopPropagation();
   };

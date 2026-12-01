@@ -141,6 +141,7 @@ const routerFor = (view: Window): WindowRouter => {
     }
 
     if (!taken) return;
+    // native-override: block browser default actions for keyboard shortcuts and Escape cancels already handled by a board
     event.preventDefault();
     event.stopPropagation();
   };

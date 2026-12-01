@@ -363,11 +363,12 @@ export const createBoardCamera = ({
   const onWheel = (event: WheelEvent) => {
     const host = surface;
 
-    if (!host) return;
+    if (!host || event.defaultPrevented) return;
 
     const zooms = event.ctrlKey || event.metaKey;
 
     if (!zooms && toolbarScrollsWith(host, event)) return;
+    // native-override: board camera owns wheel panning and Mod+wheel zoom outside scrollable toolbar controls
     event.preventDefault();
     measure();
 

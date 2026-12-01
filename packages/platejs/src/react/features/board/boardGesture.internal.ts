@@ -699,7 +699,12 @@ export const attachBoardGestures = (
     pressed = undefined;
     lastPress = 'blocked';
     swallowClick = false;
-    if (event.button > 1 || !(event.target instanceof Element)) return;
+    if (
+      (event.button !== 0 && event.button !== 1) ||
+      !(event.target instanceof Element)
+    ) {
+      return;
+    }
     if (event.target.closest('[data-board-toolbar]')) return;
 
     core.measure();
@@ -743,6 +748,7 @@ export const attachBoardGestures = (
         shapeElement && nonTextEdgeInEditedShape(shapeElement, event);
 
       if (edge) {
+        // native-override: keep text editing active and place the caret at the shape edge when clicking non-text padding
         event.preventDefault();
         event.stopPropagation();
         core.edit(shape.key, edge);
@@ -961,6 +967,7 @@ export const attachBoardGestures = (
       });
       core.voice.hold(kind === 'box');
     }
+    // native-override: board canvas gestures own pointerdown to block native text selection, focus steal, and middle-click autoscroll
     event.preventDefault();
     event.stopPropagation();
     host.setPointerCapture(pointerId);
@@ -1061,6 +1068,7 @@ export const attachBoardGestures = (
     ) {
       return;
     }
+    // native-override: suppress the synthesized pointer click after a board-captured press so links inside shapes do not activate
     event.preventDefault();
     event.stopPropagation();
   };
@@ -1088,6 +1096,7 @@ export const attachBoardGestures = (
       ) {
         return;
       }
+      // native-override: double-clicking an unedited text shape enters edit mode without native word selection clobbering the caret
       event.preventDefault();
       event.stopPropagation();
       core.edit(shape.key);
@@ -1116,6 +1125,7 @@ export const attachBoardGestures = (
     ) {
       return;
     }
+    // native-override: double-clicking empty canvas creates and focuses free text without native word selection in nearby DOM
     event.preventDefault();
     event.stopPropagation();
 

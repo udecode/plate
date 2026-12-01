@@ -225,6 +225,7 @@ export const createBoardLanding = ({
     const data = event.dataTransfer;
 
     if (
+      event.defaultPrevented ||
       !data ||
       !Array.from(data.types).includes('Files') ||
       editedShape() ||
@@ -232,6 +233,7 @@ export const createBoardLanding = ({
     ) {
       return;
     }
+    // native-override: HTML5 file drag-and-drop requires preventDefault to accept the drop and stop browser file navigation
     event.preventDefault();
     event.stopPropagation();
     data.dropEffect = 'copy';
