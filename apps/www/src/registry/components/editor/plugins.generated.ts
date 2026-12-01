@@ -90,7 +90,7 @@ export interface CodeBlockElement extends Element {
 }
 
 export interface ColumnElement extends Element {
-  readonly children: readonly (AudioElement | BlockquoteElement | CalloutElement | CodeBlockElement | ColumnGroupElement | DetailsElement | EquationElement | FileElement | FootnoteDefinitionElement | HeadingElement | HorizontalRuleElement | ImageElement | MediaEmbedElement | ParagraphElement | TableElement | TocElement | UploadElement | VideoElement)[];
+  readonly children: readonly (AudioElement | BlockquoteElement | CalloutElement | CodeBlockElement | DetailsElement | EquationElement | FileElement | FootnoteDefinitionElement | HeadingElement | HorizontalRuleElement | ImageElement | MediaEmbedElement | ParagraphElement | TableElement | TocElement | UploadElement | VideoElement)[];
   readonly type: "column";
   readonly authored?: readonly (EditorJsonValue)[];
   readonly width?: number;

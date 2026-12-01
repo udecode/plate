@@ -45,8 +45,8 @@ import {
   FloatingPopoverAnchor,
   FloatingPopoverContent,
 } from '@/registry/components/editor/floating-popover';
+import { getOwnerWindow } from '@/registry/components/editor/toolbar-overlay';
 
-const MAX_COLUMNS = 5;
 // Smallest share of the resized pair either column keeps.
 const MIN_PAIR_SHARE = 0.15;
 const KEYBOARD_PAIR_STEP = 0.1;
@@ -101,7 +101,8 @@ const readResizePartner = (editor: Editor, element: Element) => {
 
   if (
     lock.installed &&
-    (lock.read.isLocked(editor.key(element)) || lock.read.isLocked(key))
+    (lock.read.containsLocked(editor.key(element)) ||
+      lock.read.containsLocked(key))
   ) {
     return null;
   }
@@ -276,7 +277,7 @@ function ColumnDivider({
         '[:root:has([data-editor-dragging])_&]:pointer-events-none'
       )}
       contentEditable={false}
-      data-plate-column-divider=""
+      data-editor-column-divider=""
       data-resizing={resizing || undefined}
       draggable={false}
       role="separator"
@@ -287,7 +288,10 @@ function ColumnDivider({
         event.preventDefault();
         event.stopPropagation();
 
-        const rtl = getComputedStyle(event.currentTarget).direction === 'rtl';
+        const rtl =
+          getOwnerWindow(event.currentTarget)?.getComputedStyle(
+            event.currentTarget
+          ).direction === 'rtl';
         const grow = (event.key === 'ArrowRight') !== rtl;
 
         resize(
@@ -325,7 +329,7 @@ function ColumnDivider({
           right,
           rightKey: partner,
           rightWeight: partnerWeight,
-          rtl: getComputedStyle(left).direction === 'rtl',
+          rtl: getOwnerWindow(left)?.getComputedStyle(left).direction === 'rtl',
           startX: event.clientX,
         };
         setResizing(true);
@@ -358,22 +362,12 @@ function ColumnDragHandle({ element }: { element: Element }) {
   const editor = useEditor();
   const [open, setOpen] = React.useState(false);
   const [rtl, setRtl] = React.useState(false);
-  const [admitted, setAdmitted] = React.useState({
+  const [actions, setActions] = React.useState({
+    canInsert: false,
+    canRemove: false,
     next: false,
     previous: false,
   });
-  const columnCount = useEditorSelector(
-    (current) => readGroupColumns(current, element)?.columns.length ?? 0
-  );
-  // A lock on the column, around it or inside it keeps it in place.
-  const locked = useEditorSelector((current) => {
-    const lock = current.plugin(BaseLockPlugin);
-
-    return lock.installed && lock.read.containsLocked(current.key(element));
-  });
-  const admits = (to: 'next' | 'previous') =>
-    !locked &&
-    editor.read.transfer.check({ nodes: [editor.key(element)], to }).admitted;
   const columns = editor.plugin(BaseColumnGroupPlugin);
   const move = (to: 'next' | 'previous', announce: string) => {
     editor.api.transfer.move({
@@ -382,7 +376,6 @@ function ColumnDragHandle({ element }: { element: Element }) {
       to,
     });
   };
-  const atCap = columnCount >= MAX_COLUMNS;
 
   return (
     <TooltipProvider>
@@ -397,8 +390,32 @@ function ColumnDragHandle({ element }: { element: Element }) {
             draggable
             onClick={(event) => {
               event.preventDefault();
-              setRtl(getComputedStyle(event.currentTarget).direction === 'rtl');
-              setAdmitted({
+              setRtl(
+                getOwnerWindow(event.currentTarget)?.getComputedStyle(
+                  event.currentTarget
+                ).direction === 'rtl'
+              );
+
+              const lock = editor.plugin(BaseLockPlugin);
+              const key = editor.key(element);
+              // A lock on the column, around it or inside it keeps it in place.
+              const locked = lock.installed && lock.read.containsLocked(key);
+              const admits = (to: 'next' | 'previous') =>
+                !locked &&
+                editor.read.transfer.check({ nodes: [key], to }).admitted;
+
+              setActions({
+                canInsert: editor.can((tx) => {
+                  tx.plugin(BaseColumnGroupPlugin).insertColumn({
+                    at: element,
+                    side: 'after',
+                  });
+                }),
+                canRemove: editor.can((tx) => {
+                  tx.plugin(BaseColumnGroupPlugin).removeColumn({
+                    at: element,
+                  });
+                }),
                 next: admits('next'),
                 previous: admits('previous'),
               });
@@ -417,19 +434,19 @@ function ColumnDragHandle({ element }: { element: Element }) {
       <HandleActionsMenu
         actions={[
           {
-            disabled: !admitted[rtl ? 'next' : 'previous'],
+            disabled: !actions[rtl ? 'next' : 'previous'],
             icon: <ArrowLeftIcon />,
             label: 'Move left',
             run: () => move(rtl ? 'next' : 'previous', 'Moved left'),
           },
           {
-            disabled: !admitted[rtl ? 'previous' : 'next'],
+            disabled: !actions[rtl ? 'previous' : 'next'],
             icon: <ArrowRightIcon />,
             label: 'Move right',
             run: () => move(rtl ? 'previous' : 'next', 'Moved right'),
           },
           {
-            disabled: atCap || locked,
+            disabled: !actions.canInsert,
             icon: <BetweenVerticalStartIcon />,
             label: 'Add column left',
             run: () =>
@@ -439,7 +456,7 @@ function ColumnDragHandle({ element }: { element: Element }) {
               }),
           },
           {
-            disabled: atCap || locked,
+            disabled: !actions.canInsert,
             icon: <BetweenVerticalEndIcon />,
             label: 'Add column right',
             run: () =>
@@ -449,7 +466,7 @@ function ColumnDragHandle({ element }: { element: Element }) {
               }),
           },
           {
-            disabled: locked,
+            disabled: !actions.canRemove,
             icon: <Trash2Icon />,
             label: 'Delete column',
             run: () => columns.update.removeColumn({ at: element }),
@@ -520,7 +537,6 @@ const readActivePreset = (editor: Editor, at: Path) => {
 };
 
 function ColumnFloatingToolbar({ children }: { children: React.ReactElement }) {
-  const editor = useEditor();
   const readOnly = useEditorReadOnly();
   const element = useElement(ColumnGroupPlugin);
   const selected = useElementSelected();
@@ -528,13 +544,7 @@ function ColumnFloatingToolbar({ children }: { children: React.ReactElement }) {
     innerEditor.read.selection.isCollapsed()
   );
   const isFocusedLast = useFocusedLast();
-
   const open = isFocusedLast && !readOnly && selected && isCollapsed;
-  const path = usePath();
-  const activePreset = useEditorSelector((current) =>
-    readActivePreset(current, path)
-  );
-  const columns = editor.plugin(BaseColumnGroupPlugin);
 
   return (
     <FloatingPopover open={open} modal={false}>
@@ -548,48 +558,121 @@ function ColumnFloatingToolbar({ children }: { children: React.ReactElement }) {
         side="top"
         sideOffset={10}
       >
-        <TooltipProvider>
-          <div className="box-content flex h-8 items-center">
-            {COLUMN_PRESETS.map(({ icon, label, widths }) => (
-              <ColumnToolbarButton
-                key={label}
-                active={label === activePreset}
-                label={label}
-                onClick={() => {
-                  columns.update.setColumns({ at: element, widths });
-                }}
-              >
-                {icon}
-              </ColumnToolbarButton>
-            ))}
-
-            <Separator orientation="vertical" className="mx-1 h-6" />
-            <ColumnToolbarButton
-              label="Unwrap columns"
-              onClick={() => {
-                columns.update.unwrap({ at: element });
-              }}
-            >
-              <UngroupIcon />
-            </ColumnToolbarButton>
-            <ColumnToolbarButton
-              label="Delete columns"
-              onClick={() => {
-                editor.update.nodes.remove({ at: element });
-              }}
-            >
-              <Trash2Icon />
-            </ColumnToolbarButton>
-          </div>
-        </TooltipProvider>
+        {open && <ColumnFloatingToolbarControls element={element} />}
       </FloatingPopoverContent>
     </FloatingPopover>
+  );
+}
+
+// Rendered only while the floating toolbar is open, so dry-run action checks
+// cost nothing on ordinary edits.
+function ColumnFloatingToolbarControls({
+  element,
+}: {
+  element: EditorElementProps<typeof ColumnGroupPlugin>['element'];
+}) {
+  const editor = useEditor();
+  const path = usePath();
+  const state = useEditorSelector(
+    (current) => {
+      const activePreset = readActivePreset(current, path);
+      const group = current.read.nodes.get(path, {
+        type: BaseColumnGroupPlugin,
+      })?.[0];
+      const liveColumns = group
+        ? group.children.filter((child) => current.read.nodes.isContent(child))
+        : [];
+      const lock = current.plugin(BaseLockPlugin);
+      const groupKey = current.key(element);
+      const groupSelfLocked = Boolean(
+        lock.installed && groupKey && lock.read.isLocked(groupKey)
+      );
+      const allColumnsLocked =
+        liveColumns.length > 0 &&
+        liveColumns.every(
+          (column) =>
+            lock.installed && lock.read.containsLocked(current.key(column))
+        );
+      const presetDisabled = COLUMN_PRESETS.map(({ label, widths }) => {
+        if (groupSelfLocked) return true;
+        if (label === activePreset) return allColumnsLocked;
+
+        return !current.can((tx) => {
+          tx.plugin(BaseColumnGroupPlugin).setColumns({
+            at: element,
+            widths,
+          });
+        });
+      });
+
+      return {
+        activePreset,
+        canRemove: current.can((tx) => {
+          tx.nodes.remove({ at: element });
+        }),
+        canUnwrap: current.can((tx) => {
+          tx.plugin(BaseColumnGroupPlugin).unwrap({ at: element });
+        }),
+        presetDisabled,
+      };
+    },
+    {
+      equalityFn: (a, b) =>
+        a.activePreset === b.activePreset &&
+        a.canRemove === b.canRemove &&
+        a.canUnwrap === b.canUnwrap &&
+        a.presetDisabled.every(
+          (value, index) => value === b.presetDisabled[index]
+        ),
+    }
+  );
+  const columns = editor.plugin(BaseColumnGroupPlugin);
+
+  return (
+    <TooltipProvider>
+      <div className="box-content flex h-8 items-center">
+        {COLUMN_PRESETS.map(({ icon, label, widths }, index) => (
+          <ColumnToolbarButton
+            key={label}
+            active={label === state.activePreset}
+            disabled={state.presetDisabled[index]}
+            label={label}
+            onClick={() => {
+              columns.update.setColumns({ at: element, widths });
+            }}
+          >
+            {icon}
+          </ColumnToolbarButton>
+        ))}
+
+        <Separator orientation="vertical" className="mx-1 h-6" />
+        <ColumnToolbarButton
+          disabled={!state.canUnwrap}
+          label="Unwrap columns"
+          onClick={() => {
+            columns.update.unwrap({ at: element });
+          }}
+        >
+          <UngroupIcon />
+        </ColumnToolbarButton>
+        <ColumnToolbarButton
+          disabled={!state.canRemove}
+          label="Delete columns"
+          onClick={() => {
+            editor.update.nodes.remove({ at: element });
+          }}
+        >
+          <Trash2Icon />
+        </ColumnToolbarButton>
+      </div>
+    </TooltipProvider>
   );
 }
 
 function ColumnToolbarButton({
   active,
   children,
+  disabled,
   label,
   onClick,
 }: {
@@ -597,6 +680,7 @@ function ColumnToolbarButton({
   label: string;
   onClick: () => void;
   active?: boolean;
+  disabled?: boolean;
 }) {
   return (
     <Tooltip>
@@ -607,6 +691,7 @@ function ColumnToolbarButton({
           variant="ghost"
           className={cn('size-8', active && 'bg-accent')}
           data-active={active || undefined}
+          disabled={disabled}
           onClick={onClick}
           onMouseDown={(event) => {
             event.preventDefault();

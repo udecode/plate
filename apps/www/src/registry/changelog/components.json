@@ -1,6 +1,23 @@
 {
   "schemaVersion": 1,
   "components": {
+    "column": [
+      "2026-12-01-column-lock-and-neutral-divider",
+      "2026-11-28-column-resize-unwrap-and-entrypoint",
+      "2026-11-28-dnd-unified-handle-ui",
+      "2026-11-26-column-drop-selection-tint",
+      "2026-11-19-rtl-editor-ui",
+      "2026-11-18-registry-icon-elements",
+      "2026-11-18-registry-icon-library",
+      "2026-11-17-cn-package",
+      "2026-10-18-layout-style-values",
+      "2026-10-01-block-move-actions",
+      "2026-10-01-native-block-drag",
+      "2026-08-27-self-contained-editor-utilities",
+      "2026-08-24-react-compiler-owned-editor-state",
+      "2026-08-18-complete-v54-ast-contracts",
+      "2026-08-17-flat-editor-registry"
+    ],
     "export-toolbar-button": [
       "2026-12-01-export-warning-priority",
       "2026-11-30-comments-docx-and-discussion-fixes",
@@ -1849,22 +1866,6 @@
     "code-block-codemirror-demo": [
       "2026-11-28-code-block-ui-split",
       "2026-09-04-code-block-editing-and-syntax"
-    ],
-    "column": [
-      "2026-11-28-column-resize-unwrap-and-entrypoint",
-      "2026-11-28-dnd-unified-handle-ui",
-      "2026-11-26-column-drop-selection-tint",
-      "2026-11-19-rtl-editor-ui",
-      "2026-11-18-registry-icon-elements",
-      "2026-11-18-registry-icon-library",
-      "2026-11-17-cn-package",
-      "2026-10-18-layout-style-values",
-      "2026-10-01-block-move-actions",
-      "2026-10-01-native-block-drag",
-      "2026-08-27-self-contained-editor-utilities",
-      "2026-08-24-react-compiler-owned-editor-state",
-      "2026-08-18-complete-v54-ast-contracts",
-      "2026-08-17-flat-editor-registry"
     ],
     "use-floating-rect": [
       "2026-11-28-fix-link-dismiss-and-diagram-mount",

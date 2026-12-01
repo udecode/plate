@@ -3529,6 +3529,7 @@
       "registryDependencies": [
         "https://platejs.org/r/dnd.json",
         "https://platejs.org/r/floating-popover.json",
+        "https://platejs.org/r/toolbar-overlay.json",
         "button",
         "separator",
         "tooltip"

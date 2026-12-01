@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-01-column-lock-and-neutral-divider",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-01-column-lock-and-neutral-divider.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-01",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Hide locked column dividers, guard locked column toolbar actions, use owner-window RTL reads, and rename the divider attribute to data-editor-column-divider",
+  "targets": [
+    {
+      "name": "column",
+      "files": ["apps/www/src/registry/components/editor/column.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-01-column-lock-and-neutral-divider-column",
+      "kind": "fix",
+      "summary": "Check descendant locks (`containsLocked`) before showing column resize dividers or enabling column floating toolbar actions, read computed RTL direction through `getOwnerWindow`, and rename `data-plate-column-divider` to `data-editor-column-divider`.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["column"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-01",
+          "entry": "2026-12-01-column-lock-and-neutral-divider",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

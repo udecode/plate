@@ -1863,6 +1863,14 @@ const noBrandedValue = {
       FunctionExpression({ id }) {
         if (id && COMPONENT_NAME.test(id.name)) reportName(id, id.name);
       },
+      JSXAttribute(node) {
+        if (
+          node.name?.type === 'JSXIdentifier' &&
+          /^(?:data|aria)-/iu.test(node.name.name)
+        ) {
+          reportText(node.name, node.name.name);
+        }
+      },
       JSXText(node) {
         reportText(node, node.value);
       },

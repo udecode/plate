@@ -298,7 +298,6 @@
             "blockquote",
             "callout",
             "codeBlock",
-            "columnGroup",
             "details",
             "equation",
             "file",
@@ -1833,10 +1832,10 @@
       ]
     ]
   },
-  "fingerprint": "fnv1a64:6d49385a91922530",
+  "fingerprint": "fnv1a64:eee2278d4b61df39",
   "formatVersion": 2,
   "identity": {
-    "fingerprint": "fnv1a64:6d49385a91922530",
+    "fingerprint": "fnv1a64:eee2278d4b61df39",
     "kind": "derived"
   },
   "primaryRoot": {

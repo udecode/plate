@@ -2,6 +2,24 @@
   "schemaVersion": 1,
   "events": [
     {
+      "id": "2026-12-01-column-lock-and-neutral-divider",
+      "href": "/registry/changelog/2026-12-01-column-lock-and-neutral-divider.json",
+      "status": "draft",
+      "kind": "fix",
+      "summary": "Hide locked column dividers, guard locked column toolbar actions, use owner-window RTL reads, and rename the divider attribute to data-editor-column-divider",
+      "change": {
+        "type": "source",
+        "date": "2026-12-01",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["column"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-01-export-warning-priority",
       "href": "/registry/changelog/2026-12-01-export-warning-priority.json",
       "status": "draft",

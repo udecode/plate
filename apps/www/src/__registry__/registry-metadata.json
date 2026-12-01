@@ -1,5 +1,5 @@
 {
-  "generation": "564d47ec1fc041f515f98f898b5953516d9fae1660e5ec9a6ee6f553872a3db6",
+  "generation": "a826dd065fa32e1f1789d4abcade13b237297f2ed99890058a739cfb308554fb",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -3599,6 +3599,7 @@
           "registryDependencies": [
             "@plate/dnd",
             "@plate/floating-popover",
+            "@plate/toolbar-overlay",
             "button",
             "separator",
             "tooltip"
@@ -12131,6 +12132,7 @@
           "registryDependencies": [
             "@plate/dnd",
             "@plate/floating-popover",
+            "@plate/toolbar-overlay",
             "button",
             "separator",
             "tooltip"
