@@ -298,7 +298,7 @@ export const applyEditableFocus = ({
   // COMPAT: If the editor has nested editable elements, the focus
   // can go to them. In Firefox, this must be prevented because it
   // results in issues with keyboard navigation. (2017/03/30)
-  if (isGeckoDOMHost(event) && event.target !== el) {
+  if (isGeckoDOMHost(event) && focusTarget !== el) {
     state.latestElement = focusedElementOnPage(el);
     el.focus();
     return false;
@@ -477,7 +477,7 @@ export const applyEditableClick = ({
       startVoid &&
       endVoid &&
       PathApi.equals(startVoid[1], endVoid[1]) &&
-      !isNonSelectableControlOrChrome(event.target, event.currentTarget)
+      !isNonSelectableControlOrChrome(clickTarget, event.currentTarget)
     ) {
       const range = withViewRangeRoot(editor, editorRange(editor, start));
       selectThenFocusUnlessMoved(editor, () =>
@@ -541,7 +541,7 @@ export const applyEditableMouseDown = ({
 
   if (
     (event.button ?? 0) !== 0 ||
-    isNativeDraggableTarget(editor, event.target)
+    isNativeDraggableTarget(editor, clickTarget)
   ) {
     onMouseDown?.(event);
     return false;
@@ -551,12 +551,12 @@ export const applyEditableMouseDown = ({
     preferModelSelectionForSelectableOwnerTarget({
       editor,
       inputController,
-      target: event.target,
+      target: clickTarget,
     }) ||
     preferModelSelectionForVoidTarget({
       editor,
       inputController,
-      target: event.target,
+      target: clickTarget,
     });
 
   if (modelTargetOwnsSelection) {

@@ -222,7 +222,9 @@ export const applyEditableInput = ({
         : null;
     const fallbackInsertOffset =
       hostInsertOffset ??
-      (anchorOffset != null ? anchorOffset - nativeInput.data.length : null);
+      (isDOMText(anchorNode) && anchorOffset != null
+        ? anchorOffset - nativeInput.data.length
+        : null);
 
     if (editorNode && path && (runtimePoint || fallbackInsertOffset != null)) {
       const offset = runtimePoint

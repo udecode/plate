@@ -644,13 +644,13 @@ export const applyEditableKeyDown = ({
       );
     }
 
-    const insideForeignEditable =
-      classified.kind === 'control' &&
-      isForeignEditableTarget(classified.element, root);
+    const insideForeignEditable = isForeignEditableTarget(target, root);
     const ownsHistory =
       !readOnly &&
       !event.isDefaultPrevented() &&
       !nativeEvent.defaultPrevented &&
+      classified.kind !== 'external-text' &&
+      nested?.kind !== 'foreign' &&
       !isNativeTextControlTarget(target) &&
       !insideForeignEditable;
     const historyDirection = ownsHistory

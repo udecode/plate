@@ -945,7 +945,9 @@ export const applyEditableCompositionEnd = ({
     clearCompositionIntent();
     return;
   }
-  if (ReactEditor.hasSelectableTarget(editor, event.target)) {
+  const { target: eventTarget } = resolveEditableEventTarget(event);
+
+  if (ReactEditor.hasSelectableTarget(editor, eventTarget)) {
     const wasComposing = ReactEditor.isComposing(editor);
     const runtimeOwnsComposing = inputController.state.isComposing;
     const compositionText =
@@ -1171,7 +1173,9 @@ export const applyEditableCompositionStart = ({
   ) {
     return;
   }
-  if (ReactEditor.hasSelectableTarget(editor, event.target)) {
+  const { target } = resolveEditableEventTarget(event);
+
+  if (ReactEditor.hasSelectableTarget(editor, target)) {
     // The browser owns the preedit caret, so no settling focus request may
     // write the model selection over it.
     supersedeEditableFocusRequests(editor);
@@ -1297,7 +1301,9 @@ export const applyEditableCompositionUpdate = ({
     return;
   }
 
-  if (ReactEditor.hasSelectableTarget(editor, event.target)) {
+  const { target } = resolveEditableEventTarget(event);
+
+  if (ReactEditor.hasSelectableTarget(editor, target)) {
     const compositionUpdateIsExternallyOwned = isEditableEventHandled({
       event,
       handler: onCompositionUpdate,
@@ -1313,10 +1319,7 @@ export const applyEditableCompositionUpdate = ({
           openAndroidComposition({ editor, inputController, setComposing });
         }
       } else if (!ReactEditor.isComposing(editor)) {
-        lease?.protectLateHost?.(
-          readRuntimeSelectionRange(editor),
-          event.target
-        );
+        lease?.protectLateHost?.(readRuntimeSelectionRange(editor), target);
         if (inputController) {
           beginEditableCompositionSession(inputController);
           openCompositionReceipt(editor, inputController);

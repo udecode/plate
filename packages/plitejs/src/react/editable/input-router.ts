@@ -57,7 +57,10 @@ import {
   type RepairDOMInput,
   setEditablePendingNativeTextInputRepair,
 } from './input-state';
-import { isInteractiveEditableTarget } from './interaction-owner';
+import {
+  isInteractiveEditableTarget,
+  resolveEditableEventTarget,
+} from './interaction-owner';
 import { getNativeTextInsertDelta } from './native-text-input-delta';
 import {
   failInvariant,
@@ -1575,7 +1578,7 @@ export const useEditableReactBeforeInputHandler = ({
         !supportsDOMBeforeInput(event) &&
         !dropsNativeEdits(editor, readOnly) &&
         !(onBeforeInput?.(event) ?? event.defaultPrevented) &&
-        ReactEditor.hasSelectableTarget(editor, event.target) &&
+        ReactEditor.hasSelectableTarget(editor, target) &&
         !ReactEditor.isComposing(editor)
       ) {
         const text = event.nativeEvent.data;
@@ -1589,6 +1592,22 @@ export const useEditableReactBeforeInputHandler = ({
     [editor, handleFallbackInsertText, onBeforeInput, readOnly]
   );
 
+export const isEditableEventInCurrentTarget = (
+  event: Readonly<{
+    currentTarget: Element;
+    nativeEvent?: Event;
+    target: EventTarget | null;
+  }>
+) => {
+  const { target } = resolveEditableEventTarget(event);
+
+  return (
+    !!target &&
+    'nodeType' in target &&
+    containsShadowAware(event.currentTarget, target as Node)
+  );
+};
+
 export const useEditableFocusHandler = ({
   handleFocus,
 }: {
@@ -1597,7 +1616,7 @@ export const useEditableFocusHandler = ({
   useCallback(
     (event: FocusEvent<HTMLDivElement>) => {
       // React portals bubble through this view without belonging to its DOM.
-      if (!containsShadowAware(event.currentTarget, event.target)) return;
+      if (!isEditableEventInCurrentTarget(event)) return;
 
       handleFocus(event);
     },
@@ -1611,7 +1630,7 @@ export const useEditableMouseHandler = ({
 }) =>
   useCallback(
     (event: MouseEvent<HTMLDivElement>) => {
-      if (!containsShadowAware(event.currentTarget, event.target as Node)) {
+      if (!isEditableEventInCurrentTarget(event)) {
         return;
       }
 

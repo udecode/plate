@@ -236,9 +236,10 @@ export const useRuntimeFocusMouseEvents = ({
         ownership: decision.ownership,
         target: event.target,
       });
+      const eventTarget = getEditableEventTarget(event);
       const focusTarget = classifyEditorEditableTarget(
         editor,
-        getEditableEventTarget(event),
+        eventTarget,
         event.currentTarget
       );
 
@@ -264,7 +265,7 @@ export const useRuntimeFocusMouseEvents = ({
       const editorElement = ReactEditor.editable(editor);
       if (
         editorElement &&
-        event.target === editorElement &&
+        eventTarget === editorElement &&
         findSelectionNestedEditable(editorElement)
       ) {
         // While this editor holds the caret, the nested editor's DOM
@@ -286,7 +287,7 @@ export const useRuntimeFocusMouseEvents = ({
 
       if (
         handled &&
-        event.target === editorElement &&
+        eventTarget === editorElement &&
         !nativePointerFocusRef.current
       ) {
         if (findMountedEditableDOMRuntime(editorElement)?.longPressSelected) {
