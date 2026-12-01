@@ -1126,19 +1126,21 @@ interface PluginMethods<
     ...compatibility: PluginCompatibilityArguments<
       PluginStageCompatibility<C, S, TApi, TRead, TSelectors, TUpdate>
     >
-  ): InternalPluginAuthorExtension<
-    this,
-    C,
-    TKeys,
-    S,
-    TApi,
-    TRead,
-    TSelectors,
-    TUpdate,
-    TConflictNames,
-    TEnabled,
-    TTargetPlugins
-  >;
+  ): Plugin<
+    PluginStageDefinition<
+      C,
+      TKeys,
+      S,
+      TApi,
+      TRead,
+      TSelectors,
+      TUpdate,
+      TConflictNames,
+      TEnabled,
+      TTargetPlugins
+    >
+  > &
+    RuntimePluginTypeProviderOf<this>;
   extend<const TPlugin extends RuntimePluginReference>(
     plugin: (
       context: PluginContext<C>
@@ -1200,19 +1202,21 @@ interface PluginMethods<
     ...compatibility: PluginCompatibilityArguments<
       PluginStageCompatibility<C, S, TApi, TRead, TSelectors, TUpdate>
     >
-  ): InternalPluginAuthorExtension<
-    this,
-    C,
-    TKeys,
-    S,
-    TApi,
-    TRead,
-    TSelectors,
-    TUpdate,
-    TConflictNames,
-    TEnabled,
-    TTargetPlugins
-  >;
+  ): Plugin<
+    PluginStageDefinition<
+      C,
+      TKeys,
+      S,
+      TApi,
+      TRead,
+      TSelectors,
+      TUpdate,
+      TConflictNames,
+      TEnabled,
+      TTargetPlugins
+    >
+  > &
+    RuntimePluginTypeProviderOf<this>;
 }
 
 export type ConfiguredPlugin<

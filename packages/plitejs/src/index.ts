@@ -145,6 +145,7 @@ export type {
   EditorElementEntry,
   DefinitionOf,
   Plugin,
+  SchemaPlugin,
   PluginApiFactory,
   PluginApiFactoryContext,
   PluginDefinition,

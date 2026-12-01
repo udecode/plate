@@ -2,6 +2,7 @@ import type {
   BaseEditor,
   AnyEditor as Editor,
   Plugin,
+  SchemaPlugin,
   PluginDependencyReferenceFor,
   PluginReference,
   PluginApiMap,
@@ -582,7 +583,7 @@ export const defineEditorSchema = <
 >(
   name: N,
   definition: EditorSchemaDefinitionInput<TInput>
-): Plugin<
+): SchemaPlugin<
   NormalizePluginDefinition<
     Readonly<{ schema: NormalizedEditorSchemaInput<TInput> }>,
     N

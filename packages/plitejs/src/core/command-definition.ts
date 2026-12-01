@@ -197,29 +197,38 @@ export const createCommandRegistration = <
   return registration;
 };
 
+type ResolvedCommandEditor<TEditor extends BaseEditor<any, any> | undefined> = [
+  TEditor,
+] extends [undefined]
+  ? Editor
+  : Exclude<TEditor, undefined>;
+
 /** Define a semantic command with descriptor-owned identity and pure behavior. */
 export function defineCommand<
   Input extends void = void,
-  TEditor extends BaseEditor<any, any> = Editor,
+  TEditor extends BaseEditor<any, any> | undefined = undefined,
 >(
   id: string,
-  spec?: VoidCommandDefinitionSpec<Input, TEditor>
+  spec?: VoidCommandDefinitionSpec<Input, ResolvedCommandEditor<TEditor>>
 ): EditorCommand<Input, TEditor>;
 export function defineCommand<
   Input,
-  TEditor extends BaseEditor<any, any> = Editor,
+  TEditor extends BaseEditor<any, any> | undefined = undefined,
 >(
   id: string,
-  spec: ParameterizedCommandDefinitionSpec<Input, TEditor>
+  spec: ParameterizedCommandDefinitionSpec<
+    Input,
+    ResolvedCommandEditor<TEditor>
+  >
 ): EditorCommand<Input, TEditor>;
 export function defineCommand<
   Input = void,
-  TEditor extends BaseEditor<any, any> = Editor,
+  TEditor extends BaseEditor<any, any> | undefined = undefined,
 >(
   id: string,
   spec: Readonly<{
     build?: (
-      context: EditorCommandContext<Input, TEditor>
+      context: EditorCommandContext<Input, ResolvedCommandEditor<TEditor>>
     ) => EditorCommandResult;
     locate?: CommandLocate<Input> | false;
     selection?: boolean;

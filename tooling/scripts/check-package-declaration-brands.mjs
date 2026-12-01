@@ -73,14 +73,7 @@ const internalPlatePluginCompilerTypeSymbols = [
   'ToConfiguredPlatePluginResult',
   'InternalBaseEditorWithInstalledPlugins',
 ];
-const knownPublicDeclarationLeaks = [
-  {
-    finding:
-      'dist/math/index.d.ts: public declaration exposes internal Plate plugin compiler type InternalBaseEditorWithInstalledPlugins',
-    owner: 'Ziad',
-    packageName: 'platejs',
-  },
-];
+const knownPublicDeclarationLeaks = [];
 const publicPackageDeclarationEntrypointPattern =
   /^dist\/(?:(?:react|static)\/)?index\.d\.(?:c|m)?ts$/;
 const pliteRootDeclarationEntrypointPattern = /^dist\/index\.d\.(?:c|m)?ts$/;

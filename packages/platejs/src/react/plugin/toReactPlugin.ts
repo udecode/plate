@@ -378,7 +378,15 @@ export function toReactPlugin<
   basePlugin: TBasePlugin &
     (TBasePlugin extends ConfiguredPluginDescriptor ? never : unknown),
   adapter: TAdapter
-): InternalReactPluginAdapterResult<TBasePlugin, TAdapter>;
+): Plugin<
+  AdaptedBasePluginDefinition<
+    BasePluginDefinitionOf<TBasePlugin>,
+    NormalizePluginAdapterInput<
+      AdapterResult<TAdapter>,
+      BasePluginDefinitionOf<TBasePlugin>['name']
+    >
+  >
+>;
 
 export function toReactPlugin(basePlugin: unknown, adapter?: unknown): unknown {
   return toReactPluginRuntime(basePlugin, adapter);

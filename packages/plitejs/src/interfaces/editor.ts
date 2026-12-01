@@ -3011,12 +3011,15 @@ type PrivateEditorCommandTypes<Input, TEditor> = Readonly<{
 
 export type EditorCommand<
   Input = void,
-  TEditor extends BaseEditor<any, any> = Editor,
+  TEditor extends BaseEditor<any, any> | undefined = undefined,
 > = Readonly<{
   /** Stable configuration and diagnostics identity. */
   id: string;
 }> &
-  PrivateEditorCommandTypes<Input, TEditor>;
+  PrivateEditorCommandTypes<
+    Input,
+    [TEditor] extends [undefined] ? Editor : Exclude<TEditor, undefined>
+  >;
 
 /** Minimal descriptor shape shared by every semantic editor command. */
 export type EditorCommandDescriptor = Readonly<{
@@ -3798,6 +3801,10 @@ export type Plugin<TDefinition extends PluginDefinition> = Readonly<{
 }> &
   PluginWitnessFor<() => TDefinition> &
   PrivatePluginReferenceBrand;
+
+/** Complete schema descriptor returned by `defineEditorSchema`. */
+export type SchemaPlugin<TDefinition extends PluginDefinition> =
+  Plugin<TDefinition>;
 
 /**
  * Contextually typed author input. `definePlugin` normalizes this

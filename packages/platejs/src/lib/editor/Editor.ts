@@ -113,30 +113,62 @@ export type InternalBaseEditorWithPlugins<
   PluginRuntime<V, P> &
   EditorReference;
 
+type ResolvedBaseEditorDefinitions<TPlugins> = [TPlugins] extends [never]
+  ? AnyBasePluginDefinition
+  : InferBaseEditorPlugins<TPlugins>;
+
+type ResolvedBaseEditorMutationProvider<TPlugins, D, TSchema> = [
+  TPlugins,
+] extends [never]
+  ? AnyBasePluginDefinition
+  : InternalBaseEditorMutationProvider<TPlugins, D, TSchema>;
+
+type ResolvedBaseRuntimePlugins<
+  TPlugins,
+  TRuntimePlugins extends readonly unknown[],
+> = [TRuntimePlugins] extends [never]
+  ? [TPlugins] extends [never]
+    ? readonly RuntimePluginReference[]
+    : readonly []
+  : TRuntimePlugins;
+
+type ResolvedBaseExcludedCore<TPlugins> = [TPlugins] extends [never]
+  ? never
+  : DisabledOptionalCoreNames<NormalizeBasePluginInput<TPlugins>>;
+
+type BaseEditorBody<
+  V extends Value,
+  TRuntimePlugins extends readonly unknown[],
+  TPlugins,
+  TSchema,
+  D = ResolvedBaseEditorDefinitions<TPlugins>,
+  S = ResolvedBaseEditorMutationProvider<TPlugins, D, TSchema>,
+> = Omit<
+  InternalEditorWithInstalledPluginDefinitions<
+    V,
+    D,
+    S,
+    ResolvedBaseRuntimePlugins<TPlugins, TRuntimePlugins>,
+    ResolvedBaseExcludedCore<TPlugins>
+  >,
+  'plugin'
+> &
+  PluginRuntime<V, S> &
+  EditorReference;
+
 /** Editor selected by value, runtime plugins, Plate plugins, and schema. */
-export type Editor<
+export interface Editor<
   V extends Value = Value,
   TRuntimePlugins extends readonly unknown[] = never,
   TPlugins = never,
   TSchema = undefined,
-> = [TPlugins] extends [never]
-  ? InternalBaseEditorWithInstalledPlugins<
-      V,
-      AnyBasePluginDefinition,
-      AnyBasePluginDefinition,
-      [TRuntimePlugins] extends [never]
-        ? readonly RuntimePluginReference[]
-        : TRuntimePlugins
-    >
-  : InferBaseEditorPlugins<TPlugins> extends infer D
-    ? InternalBaseEditorWithInstalledPlugins<
-        V,
-        D,
-        InternalBaseEditorMutationProvider<TPlugins, D, TSchema>,
-        [TRuntimePlugins] extends [never] ? readonly [] : TRuntimePlugins,
-        DisabledOptionalCoreNames<NormalizeBasePluginInput<TPlugins>>
-      >
-    : never;
+> extends BaseEditorBody<V, TRuntimePlugins, TPlugins, TSchema> {
+  /**
+   * The user this editor writes and comments as, fixed for its life: the
+   * `createEditor` `userId`, or the local user, `'local'`, without one.
+   */
+  readonly userId: string;
+}
 
 /**
  * Editor whose plugin definition union is already lowered.

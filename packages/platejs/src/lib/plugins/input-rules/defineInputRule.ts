@@ -18,7 +18,11 @@ import type {
 } from './types';
 
 type InputRuleOwner = AnyBasePlugin & PluginReference;
-type OwnerEditor<P extends InputRuleOwner> = Editor<Value, readonly [], P>;
+type OwnerEditor<P extends InputRuleOwner> = Editor<
+  Value,
+  readonly [],
+  NoInfer<P>
+>;
 
 type BoundResolvedInsertBreakRule<P extends InputRuleOwner, TMatch> = Omit<
   InsertBreakInputRule<TMatch, OwnerEditor<P>>,

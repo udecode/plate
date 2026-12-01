@@ -155,39 +155,62 @@ export type InternalReactEditorWithInstalledPlugins<
   TRuntimePlugins extends readonly unknown[] = readonly [],
   TExcludedCore extends PropertyKey = never,
 > = InternalReactEditorBase<V, D, S, TRuntimePlugins, TExcludedCore> & {
-  readonly api: InternalBaseEditorWithInstalledPlugins<
+  plugin: InternalPluginPortal<V, S>;
+};
+
+type ResolvedReactEditorDefinitions<TPlugins> = [TPlugins] extends [never]
+  ? AnyBasePluginDefinition
+  : InferEditorPlugins<TPlugins>;
+
+type ResolvedReactEditorMutationProvider<TPlugins, D, TSchema> = [
+  TPlugins,
+] extends [never]
+  ? AnyBasePluginDefinition
+  : InternalReactEditorMutationProvider<TPlugins, D, TSchema>;
+
+type ResolvedReactRuntimePlugins<
+  TPlugins,
+  TRuntimePlugins extends readonly unknown[],
+> = [TRuntimePlugins] extends [never]
+  ? [TPlugins] extends [never]
+    ? readonly RuntimePluginReference[]
+    : readonly []
+  : TRuntimePlugins;
+
+type ResolvedReactExcludedCore<TPlugins> = [TPlugins] extends [never]
+  ? never
+  : DisabledOptionalCoreNames<NormalizePluginInput<TPlugins>>;
+
+type ReactEditorBody<
+  V extends Value,
+  TRuntimePlugins extends readonly unknown[],
+  TPlugins,
+  TSchema,
+  D = ResolvedReactEditorDefinitions<TPlugins>,
+  S = ResolvedReactEditorMutationProvider<TPlugins, D, TSchema>,
+> = Omit<
+  InternalReactEditorBase<
     V,
     D,
     S,
-    TRuntimePlugins,
-    TExcludedCore
-  >['api'] & {
-    react: ReactApi;
-  };
+    ResolvedReactRuntimePlugins<TPlugins, TRuntimePlugins>,
+    ResolvedReactExcludedCore<TPlugins>
+  >,
+  'userId'
+> & {
   plugin: InternalPluginPortal<V, S>;
 };
 
 /** Editor selected by value, runtime plugins, Plate plugins, and schema. */
-export type Editor<
+export interface Editor<
   V extends Value = Value,
   TRuntimePlugins extends readonly unknown[] = never,
   TPlugins = never,
   TSchema = undefined,
-> = [TPlugins] extends [never]
-  ? InternalReactEditorWithInstalledPlugins<
-      V,
-      AnyBasePluginDefinition,
-      AnyBasePluginDefinition,
-      [TRuntimePlugins] extends [never]
-        ? readonly RuntimePluginReference[]
-        : TRuntimePlugins
-    >
-  : InferEditorPlugins<TPlugins> extends infer D
-    ? InternalReactEditorWithInstalledPlugins<
-        V,
-        D,
-        InternalReactEditorMutationProvider<TPlugins, D, TSchema>,
-        [TRuntimePlugins] extends [never] ? readonly [] : TRuntimePlugins,
-        DisabledOptionalCoreNames<NormalizePluginInput<TPlugins>>
-      >
-    : never;
+> extends ReactEditorBody<V, TRuntimePlugins, TPlugins, TSchema> {
+  /**
+   * The user this editor writes and comments as, fixed for its life: the
+   * `createEditor` `userId`, or the local user, `'local'`, without one.
+   */
+  readonly userId: string;
+}
