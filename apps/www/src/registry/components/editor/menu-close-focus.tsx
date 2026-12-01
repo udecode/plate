@@ -40,6 +40,15 @@ export function isFocusEvent(event: Event): boolean {
   );
 }
 
+export function isOwnMenuEvent(
+  container: Element,
+  target: EventTarget | null
+): boolean {
+  const element = resolveEventElement(target);
+
+  return !!element && container.contains(element);
+}
+
 export function isInteractiveMenuTarget(
   container: Element,
   target: EventTarget | null,

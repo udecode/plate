@@ -1130,6 +1130,20 @@
         ]
       }
     ],
+    "floating-toolbar": [
+      {
+        "name": "FloatingToolbar",
+        "props": [
+          {
+            "name": "showInReadOnly",
+            "required": false,
+            "type": "boolean",
+            "default": "false"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/floating-toolbar.tsx"
+      }
+    ],
     "font-color-toolbar-button": [
       {
         "name": "ColorDropdownMenuItems",

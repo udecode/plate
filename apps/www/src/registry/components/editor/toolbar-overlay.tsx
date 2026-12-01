@@ -1,6 +1,8 @@
 'use client';
 
+import { getEditorRuntimeOwner } from 'platejs';
 import {
+  type Editor,
   EditorProvider,
   useIsomorphicLayoutEffect,
   useOptionalEditor,
@@ -763,19 +765,28 @@ type RegisteredToolbars = {
 
 const editorToolbars = new WeakMap<object, RegisteredToolbars>();
 
-function getRegisteredToolbars(editor: object): RegisteredToolbars {
-  let entry = editorToolbars.get(editor);
+function getToolbarOwner(editor: Editor): object {
+  try {
+    return getEditorRuntimeOwner(editor);
+  } catch {
+    return editor;
+  }
+}
+
+function getRegisteredToolbars(editor: Editor): RegisteredToolbars {
+  const owner = getToolbarOwner(editor);
+  let entry = editorToolbars.get(owner);
 
   if (!entry) {
     entry = { fixed: new Set(), floating: new Set() };
-    editorToolbars.set(editor, entry);
+    editorToolbars.set(owner, entry);
   }
 
   return entry;
 }
 
-function getPreferredToolbar(editor: object): HTMLElement | null {
-  const entry = editorToolbars.get(editor);
+function getPreferredToolbar(editor: Editor): HTMLElement | null {
+  const entry = editorToolbars.get(getToolbarOwner(editor));
 
   if (!entry) return null;
 
@@ -789,6 +800,16 @@ function getPreferredToolbar(editor: object): HTMLElement | null {
   return null;
 }
 
+function isToolbarControlVisible(element: HTMLElement): boolean {
+  if (element.hidden || element.closest('[hidden], [aria-hidden="true"]')) {
+    return false;
+  }
+
+  const style = element.ownerDocument.defaultView?.getComputedStyle(element);
+
+  return style?.display !== 'none' && style?.visibility !== 'hidden';
+}
+
 function findFirstFocusableToolbarControl(
   toolbar: HTMLElement
 ): HTMLElement | null {
@@ -798,27 +819,35 @@ function findFirstFocusableToolbarControl(
   let fallbackButton: HTMLElement | null = null;
 
   for (const button of buttons) {
-    if (button.hidden) continue;
+    if (!isToolbarControlVisible(button)) continue;
     if (button.tabIndex === 0) return button;
     if (!fallbackButton) fallbackButton = button;
   }
 
   if (fallbackButton) return fallbackButton;
 
-  return toolbar.querySelector<HTMLElement>('input:not([disabled])');
+  for (const input of toolbar.querySelectorAll<HTMLElement>(
+    'input:not([disabled])'
+  )) {
+    if (isToolbarControlVisible(input)) return input;
+  }
+
+  return null;
 }
 
 export function useToolbarKeyboardShortcut(
   element: HTMLElement | null,
   kind: 'fixed' | 'floating',
-  options?: { overlayOpen?: boolean }
+  options?: { onEscape?: () => void; overlayOpen?: boolean }
 ) {
   const editor = useOptionalEditor();
   const overlayOpenRef = React.useRef(options?.overlayOpen ?? false);
+  const onEscapeRef = React.useRef(options?.onEscape);
 
   React.useInsertionEffect(() => {
     overlayOpenRef.current = options?.overlayOpen ?? false;
-  }, [options?.overlayOpen]);
+    onEscapeRef.current = options?.onEscape;
+  }, [options?.onEscape, options?.overlayOpen]);
 
   React.useEffect(() => {
     if (!editor || !element) return undefined;
@@ -864,6 +893,7 @@ export function useToolbarKeyboardShortcut(
         if (tag === 'INPUT' || tag === 'TEXTAREA') return;
 
         event.preventDefault();
+        onEscapeRef.current?.();
         editor.api.dom.focus();
       }
     };

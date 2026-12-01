@@ -65,6 +65,7 @@ const toDisplaySize = (value: string) => String(toPixels(value) ?? value);
 
 export function FontSizeToolbarButton() {
   const editor = useOptionalEditor();
+  const fallbackListboxId = React.useId();
 
   if (!editor) {
     return (
@@ -73,10 +74,15 @@ export function FontSizeToolbarButton() {
           <Minus />
         </ToolbarButton>
         <ToolbarInput
+          aria-autocomplete="list"
+          aria-controls={fallbackListboxId}
+          aria-expanded={false}
+          aria-haspopup="listbox"
           aria-label="Font size"
           className="h-full w-10 shrink-0 rounded-md border-none bg-transparent px-1 text-center"
           disabled
           readOnly
+          role="combobox"
           type="text"
           value={DEFAULT_FONT_SIZE}
         />
@@ -250,6 +256,14 @@ function MountedFontSizeToolbarButton() {
     }
   };
 
+  const clearFontSize = () => {
+    if (editor.read.view.isReadOnly()) return;
+
+    inputDirtyRef.current = false;
+    setActiveIndex(-1);
+    editor.plugin(FontSizePlugin).update.clear();
+  };
+
   return (
     <div className="flex h-7 items-center gap-1 rounded-md bg-muted/60 p-0">
       <ToolbarButton
@@ -269,13 +283,16 @@ function MountedFontSizeToolbarButton() {
               ref={inputRef}
               disabled={disabled}
               aria-activedescendant={activeOptionId}
+              aria-autocomplete="list"
               aria-controls={listboxId}
               aria-expanded={isFocused}
+              aria-haspopup="listbox"
               aria-label="Font size"
               className={cn(
                 'h-full w-10 shrink-0 rounded-md border-none bg-transparent px-1 text-center hover:bg-muted focus-visible:ring-transparent'
               )}
               placeholder="—"
+              role="combobox"
               value={displayValue}
               onBlur={() => {
                 setIsFocused(false);
@@ -308,8 +325,7 @@ function MountedFontSizeToolbarButton() {
                 } else if (e.key === 'Enter') {
                   e.preventDefault();
                   if (activeIndex === 0) {
-                    inputDirtyRef.current = false;
-                    editor.plugin(FontSizePlugin).update.clear();
+                    clearFontSize();
                   } else if (activeIndex > 0) {
                     setFontSize(Number(FONT_SIZES[activeIndex - 1]));
                   } else {
@@ -335,19 +351,18 @@ function MountedFontSizeToolbarButton() {
           id={listboxId}
           aria-label="Font size presets"
           className="w-auto min-w-16 px-px py-1"
+          role="listbox"
           onInitialFocus={(e) => {
             e.preventDefault();
           }}
         >
           <Button
             id={`${listboxId}-option-0`}
-            aria-pressed={!!sources && !hasInlineSize}
+            aria-selected={!!sources && !hasInlineSize}
             disabled={disabled}
             className="h-8 w-full data-[highlighted=true]:bg-accent"
             onClick={() => {
-              inputDirtyRef.current = false;
-              setActiveIndex(-1);
-              editor.plugin(FontSizePlugin).update.clear();
+              clearFontSize();
               editor.api.dom.focus();
             }}
             onMouseDown={(e) => {
@@ -357,7 +372,9 @@ function MountedFontSizeToolbarButton() {
               activeIndex === 0 ||
               (activeIndex < 0 && !!sources && !hasInlineSize)
             }
+            role="option"
             size="sm"
+            tabIndex={-1}
             type="button"
             variant="ghost"
           >
@@ -370,7 +387,7 @@ function MountedFontSizeToolbarButton() {
             return (
               <Button
                 id={`${listboxId}-option-${optionIndex}`}
-                aria-pressed={selected}
+                aria-selected={selected}
                 disabled={disabled}
                 key={size}
                 className="h-8 w-full data-[highlighted=true]:bg-accent"
@@ -385,7 +402,9 @@ function MountedFontSizeToolbarButton() {
                 data-highlighted={
                   activeIndex === optionIndex || (activeIndex < 0 && selected)
                 }
+                role="option"
                 size="sm"
+                tabIndex={-1}
                 type="button"
                 variant="ghost"
               >

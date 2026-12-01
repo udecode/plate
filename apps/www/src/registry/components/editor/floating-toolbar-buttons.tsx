@@ -8,6 +8,7 @@ import {
   UnderlineIcon,
   WandSparklesIcon,
 } from 'lucide-react';
+import { CommentsPlugin } from 'platejs/comments/react';
 import {
   BoldPlugin,
   CodePlugin,
@@ -16,6 +17,7 @@ import {
   StrikethroughPlugin,
   UnderlinePlugin,
   useEditorReadOnly,
+  useEditorSelector,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -90,13 +92,21 @@ function StyleButtons() {
   );
 }
 
+function FloatingToolbarSlot() {
+  const showInReadOnly = useEditorSelector(
+    (editor) => editor.plugin(CommentsPlugin).installed
+  );
+
+  return (
+    <FloatingToolbar showInReadOnly={showInReadOnly}>
+      <FloatingToolbarButtons />
+    </FloatingToolbar>
+  );
+}
+
 export const FloatingToolbarPlugin = definePlugin('floatingToolbar', {
   slots: {
-    caret: () => (
-      <FloatingToolbar>
-        <FloatingToolbarButtons />
-      </FloatingToolbar>
-    ),
+    caret: () => <FloatingToolbarSlot />,
   },
 });
 

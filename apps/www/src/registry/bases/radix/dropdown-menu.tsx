@@ -22,6 +22,7 @@ import {
   handBackFocus,
   isFocusEvent,
   isInteractiveMenuTarget,
+  isOwnMenuEvent,
   MenuRootContext,
   outsideFinalFocus,
   takeFinalFocus,
@@ -211,6 +212,7 @@ export function DropdownMenuContent({
           // Radix focuses a submenu trigger on its click.
           if (
             root?.keepEditorFocus &&
+            isOwnMenuEvent(event.currentTarget, event.target) &&
             !isInteractiveMenuTarget(event.currentTarget, event.target) &&
             handBackFocus(event)
           ) {
@@ -222,6 +224,7 @@ export function DropdownMenuContent({
         onMouseDown={(event) => {
           if (
             root?.keepEditorFocus &&
+            isOwnMenuEvent(event.currentTarget, event.target) &&
             !isInteractiveMenuTarget(event.currentTarget, event.target, {
               includeLabel: true,
             })
@@ -289,7 +292,9 @@ export function DropdownMenuContent({
 
 export function DropdownMenuSubContent({
   className,
+  onFocusCapture,
   onInteractOutside,
+  onMouseDown,
   onOpenAutoFocus,
   ...props
 }: React.ComponentProps<typeof RadixDropdownMenuSubContent>) {
@@ -299,6 +304,18 @@ export function DropdownMenuSubContent({
     <RadixDropdownMenuSubContent
       {...props}
       className={cn('data-[state=closed]:animate-none!', className)}
+      onFocusCapture={(event) => {
+        if (
+          root?.keepEditorFocus &&
+          isOwnMenuEvent(event.currentTarget, event.target) &&
+          !isInteractiveMenuTarget(event.currentTarget, event.target) &&
+          handBackFocus(event)
+        ) {
+          return;
+        }
+
+        onFocusCapture?.(event);
+      }}
       onInteractOutside={(event) => {
         if (root?.keepEditorFocus && isFocusEvent(event.detail.originalEvent)) {
           event.preventDefault();
@@ -306,6 +323,19 @@ export function DropdownMenuSubContent({
           return;
         }
         onInteractOutside?.(event);
+      }}
+      onMouseDown={(event) => {
+        if (
+          root?.keepEditorFocus &&
+          isOwnMenuEvent(event.currentTarget, event.target) &&
+          !isInteractiveMenuTarget(event.currentTarget, event.target, {
+            includeLabel: true,
+          })
+        ) {
+          event.preventDefault();
+        }
+
+        onMouseDown?.(event);
       }}
       onOpenAutoFocus={(event) => {
         if (root?.keepEditorFocus) event.preventDefault();

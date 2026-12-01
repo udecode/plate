@@ -332,13 +332,11 @@ export function ToolbarMenuGroup({
       {...props}
       className={cn(
         'hidden',
-        'peer/menu-group group/menu-group my-1.5',
+        'group/menu-group my-1.5 border-border',
         'has-[[role=gridcell]]:block has-[[role=menuitem]]:block has-[[role=menuitemcheckbox]]:block has-[[role=menuitemradio]]:block has-[[role=option]]:block',
-        'peer-has-[[role=gridcell]]/menu-group:border-t peer-has-[[role=gridcell]]/menu-group:border-border peer-has-[[role=gridcell]]/menu-group:pt-1.5',
-        'peer-has-[[role=menuitem]]/menu-group:border-t peer-has-[[role=menuitem]]/menu-group:border-border peer-has-[[role=menuitem]]/menu-group:pt-1.5',
-        'peer-has-[[role=menuitemcheckbox]]/menu-group:border-t peer-has-[[role=menuitemcheckbox]]/menu-group:border-border peer-has-[[role=menuitemcheckbox]]/menu-group:pt-1.5',
-        'peer-has-[[role=menuitemradio]]/menu-group:border-t peer-has-[[role=menuitemradio]]/menu-group:border-border peer-has-[[role=menuitemradio]]/menu-group:pt-1.5',
-        'peer-has-[[role=option]]/menu-group:border-t peer-has-[[role=option]]/menu-group:border-border peer-has-[[role=option]]/menu-group:pt-1.5',
+        '[[role=group]:has([role=gridcell],[role=menuitem],[role=menuitemcheckbox],[role=menuitemradio],[role=option])~&]:border-t',
+        '[[role=group]:has([role=gridcell],[role=menuitem],[role=menuitemcheckbox],[role=menuitemradio],[role=option])~&]:border-solid',
+        '[[role=group]:has([role=gridcell],[role=menuitem],[role=menuitemcheckbox],[role=menuitemradio],[role=option])~&]:pt-1.5',
         className
       )}
     >

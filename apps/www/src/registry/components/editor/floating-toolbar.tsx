@@ -29,7 +29,13 @@ import {
 } from '@/registry/components/editor/toolbar-overlay';
 import { useFloatingRect } from '@/registry/hooks/use-floating-rect';
 
-export function FloatingToolbar({ children }: { children: React.ReactNode }) {
+export function FloatingToolbar({
+  children,
+  showInReadOnly = false,
+}: {
+  children: React.ReactNode;
+  showInReadOnly?: boolean;
+}) {
   const hasNodeSelection = useEditorSelector(
     (editor) => editor.read.selection.nodes().length > 0,
     { dependsOn: 'selection' }
@@ -39,9 +45,13 @@ export function FloatingToolbar({ children }: { children: React.ReactNode }) {
   if (hasNodeSelection) return null;
 
   return touch ? (
-    <KeyboardToolbar>{children}</KeyboardToolbar>
+    <KeyboardToolbar showInReadOnly={showInReadOnly}>
+      {children}
+    </KeyboardToolbar>
   ) : (
-    <TextFloatingToolbar>{children}</TextFloatingToolbar>
+    <TextFloatingToolbar showInReadOnly={showInReadOnly}>
+      {children}
+    </TextFloatingToolbar>
   );
 }
 
@@ -69,7 +79,13 @@ function readViewportBottom(view: Window | null) {
 }
 
 // A page cannot move the phone's own selection menu, which opens above the selection, and iOS gives it no way to hide it, so touch screens dock the toolbar above the keyboard.
-function KeyboardToolbar({ children }: { children: React.ReactNode }) {
+function KeyboardToolbar({
+  children,
+  showInReadOnly,
+}: {
+  children: React.ReactNode;
+  showInReadOnly: boolean;
+}) {
   const editor = useEditor();
   const editableRef = useEditableRef();
   const editorFocused = useEditorFocused();
@@ -79,7 +95,9 @@ function KeyboardToolbar({ children }: { children: React.ReactNode }) {
   const [barFocused, setBarFocused] = React.useState(false);
   const barRef = React.useRef<HTMLDivElement>(null);
   const open =
-    !yielded && !readOnly && (editorFocused || barFocused || ownedOverlayOpen);
+    !yielded &&
+    (!readOnly || showInReadOnly) &&
+    (editorFocused || barFocused || ownedOverlayOpen);
   const [ownerDoc, setOwnerDoc] = React.useState<Document | null>(() =>
     typeof document === 'undefined' ? null : document
   );
@@ -270,7 +288,25 @@ function KeyboardToolbar({ children }: { children: React.ReactNode }) {
   );
 }
 
-function TextFloatingToolbar({ children }: { children: React.ReactNode }) {
+function sameRange(a: Range | null, b: Range | null): boolean {
+  return (
+    a !== null &&
+    b !== null &&
+    a.startContainer === b.startContainer &&
+    a.startOffset === b.startOffset &&
+    a.endContainer === b.endContainer &&
+    a.endOffset === b.endOffset
+  );
+}
+
+function TextFloatingToolbar({
+  children,
+  showInReadOnly,
+}: {
+  children: React.ReactNode;
+  showInReadOnly: boolean;
+}) {
+  const editor = useEditor();
   const editableRef = useEditableRef();
   const editorFocused = useEditorFocused();
   const readOnly = useEditorReadOnly();
@@ -278,6 +314,7 @@ function TextFloatingToolbar({ children }: { children: React.ReactNode }) {
   const [selectionRange, setSelectionRange] = React.useState<Range | null>(
     null
   );
+  const latestSelectionRef = React.useRef<Range | null>(null);
   const [dismissedSelection, setDismissedSelection] =
     React.useState<Range | null>(null);
   const [yieldSelection, setYieldSelection] = React.useState<Range | null>(
@@ -290,6 +327,8 @@ function TextFloatingToolbar({ children }: { children: React.ReactNode }) {
     null
   );
   const [ownedOverlayOpen, setOwnedOverlayOpen] = React.useState(false);
+  const [barFocused, setBarFocused] = React.useState(false);
+  const barRef = React.useRef<HTMLDivElement>(null);
 
   if (yieldState.dismissActive && yieldSelection !== selectionRange) {
     setYieldSelection(selectionRange);
@@ -304,14 +343,15 @@ function TextFloatingToolbar({ children }: { children: React.ReactNode }) {
     }
   }
 
-  // WebKit clears the DOM selection when an owned overlay takes focus, so the overlay alone holds the toolbar.
+  // WebKit clears the DOM selection when an owned overlay takes focus, so the overlay or focused bar holds the toolbar.
   const open =
     !yieldState.yielded &&
-    !readOnly &&
+    (!readOnly || showInReadOnly) &&
     mouseDownOpen !== false &&
     (ownedOverlayOpen ||
+      barFocused ||
       (selectionRange !== null &&
-        editorFocused &&
+        (editorFocused || readOnly) &&
         dismissedSelection !== selectionRange));
   const openStateRef = React.useRef(open);
 
@@ -320,12 +360,31 @@ function TextFloatingToolbar({ children }: { children: React.ReactNode }) {
   }, [open]);
 
   React.useEffect(() => {
+    const doc = editableRef.current?.ownerDocument ?? document;
+    const NodeCtor = doc.defaultView?.Node ?? Node;
+    const trackFocus = (event: FocusEvent) => {
+      const next =
+        event.type === 'focusin' ? event.target : event.relatedTarget;
+
+      setBarFocused(
+        next instanceof NodeCtor && !!barRef.current?.contains(next)
+      );
+    };
+
+    doc.addEventListener('focusin', trackFocus, true);
+    doc.addEventListener('focusout', trackFocus, true);
+
+    return () => {
+      doc.removeEventListener('focusin', trackFocus, true);
+      doc.removeEventListener('focusout', trackFocus, true);
+    };
+  }, [editableRef]);
+
+  React.useEffect(() => {
     const editable = editableRef.current;
     const doc = editable?.ownerDocument;
 
     if (!editable || !doc) return undefined;
-
-    let latestSelection: Range | null = null;
 
     const readSelection = () => {
       const root = editable.getRootNode() as Document | ShadowRoot;
@@ -341,16 +400,16 @@ function TextFloatingToolbar({ children }: { children: React.ReactNode }) {
           ? range
           : null;
       const same =
-        latestSelection &&
-        next &&
-        latestSelection.startContainer === next.startContainer &&
-        latestSelection.startOffset === next.startOffset &&
-        latestSelection.endContainer === next.endContainer &&
-        latestSelection.endOffset === next.endOffset;
+        latestSelectionRef.current === null
+          ? next === null
+          : sameRange(latestSelectionRef.current, next);
 
       if (!same) {
-        latestSelection = next ? next.cloneRange() : null;
-        setSelectionRange(latestSelection);
+        latestSelectionRef.current = next ? next.cloneRange() : null;
+        setSelectionRange(latestSelectionRef.current);
+        if (!latestSelectionRef.current) {
+          setDismissedSelection(null);
+        }
       }
     };
     const onMouseUp = () => {
@@ -377,9 +436,28 @@ function TextFloatingToolbar({ children }: { children: React.ReactNode }) {
 
   return (
     <PositionedFloatingToolbar
+      barFocused={barFocused}
+      barRef={barRef}
       ownedOverlayOpen={ownedOverlayOpen}
       onOpenChange={(nextOpen) => {
-        setDismissedSelection(nextOpen ? null : selectionRange);
+        if (!nextOpen) {
+          const el = barRef.current;
+          const doc = el?.ownerDocument;
+          const NodeCtor = doc?.defaultView?.Node ?? Node;
+
+          if (
+            el &&
+            doc &&
+            doc.activeElement instanceof NodeCtor &&
+            el.contains(doc.activeElement)
+          ) {
+            editor.api.dom.focus();
+          }
+          setBarFocused(false);
+        }
+        setDismissedSelection(
+          nextOpen ? null : (latestSelectionRef.current ?? selectionRange)
+        );
       }}
       onOverlayOpenChange={setOwnedOverlayOpen}
     >
@@ -389,11 +467,15 @@ function TextFloatingToolbar({ children }: { children: React.ReactNode }) {
 }
 
 function PositionedFloatingToolbar({
+  barFocused,
+  barRef,
   children,
   onOpenChange,
   onOverlayOpenChange,
   ownedOverlayOpen,
 }: {
+  barFocused: boolean;
+  barRef: React.RefObject<HTMLDivElement | null>;
   children: React.ReactNode;
   onOpenChange: (open: boolean) => void;
   onOverlayOpenChange: (open: boolean) => void;
@@ -407,23 +489,24 @@ function PositionedFloatingToolbar({
   const [heldGeometry, setHeldGeometry] = React.useState<RangeGeometry | null>(
     null
   );
+  const holdPosition = ownedOverlayOpen || barFocused;
 
   useIsomorphicLayoutEffect(() => {
     if (geometry) {
       lastGeometryRef.current = geometry;
     }
-    if (ownedOverlayOpen) {
+    if (holdPosition) {
       const next = geometry ?? lastGeometryRef.current;
 
       setHeldGeometry((prev) => (prev === next ? prev : next));
     } else {
       setHeldGeometry((prev) => (prev === null ? prev : null));
     }
-  }, [geometry, ownedOverlayOpen]);
+  }, [geometry, holdPosition]);
 
-  const activeGeometry = geometry ?? (ownedOverlayOpen ? heldGeometry : null);
+  const activeGeometry = geometry ?? (holdPosition ? heldGeometry : null);
   const floating = useFloatingRect(activeGeometry, {
-    hideWhenClipped: !ownedOverlayOpen,
+    hideWhenClipped: !holdPosition,
     open: true,
     middleware: [
       offset(12),
@@ -454,13 +537,14 @@ function PositionedFloatingToolbar({
     },
   });
   const { getFloatingProps } = useInteractions([dismiss]);
-  const ref = useComposedRef(floating.refs.setFloating, setFloatingEl);
+  const ref = useComposedRef(floating.refs.setFloating, setFloatingEl, barRef);
 
   useToolbarKeyboardShortcut(floatingEl, 'floating', {
+    onEscape: () => onOpenChange(false),
     overlayOpen: ownedOverlayOpen,
   });
 
-  React.useEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     const el = floatingEl;
 
     if (!el) return undefined;
@@ -483,6 +567,7 @@ function PositionedFloatingToolbar({
       {...getFloatingProps()}
       ref={ref}
       aria-label="Formatting toolbar"
+      data-editor-keep-selection-visible=""
       onOverlayOpenChange={onOverlayOpenChange}
       style={floating.style}
       className="absolute z-50 no-scrollbar max-w-[min(80vw,calc(100%-1rem))] overflow-x-auto rounded-md border bg-popover p-1 whitespace-nowrap opacity-100 shadow-md print:hidden"

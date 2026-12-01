@@ -577,17 +577,17 @@ export function TurnIntoToolbarButton() {
         }}
         align="start"
       >
-        <DropdownMenuRadioGroup
-          value={leafValue ?? ''}
-          onValueChange={(value) => {
-            const item = leafItems.find(
-              (candidate) => candidate.value === value
-            );
+        <ToolbarMenuGroup label="Turn into">
+          <DropdownMenuRadioGroup
+            value={leafValue ?? ''}
+            onValueChange={(value) => {
+              const item = leafItems.find(
+                (candidate) => candidate.value === value
+              );
 
-            item?.onSelect();
-          }}
-        >
-          <ToolbarMenuGroup label="Turn into">
+              item?.onSelect();
+            }}
+          >
             {leafItems.map((item) => (
               <TurnIntoLeafItem
                 key={item.value}
@@ -599,8 +599,8 @@ export function TurnIntoToolbarButton() {
                 {item.label}
               </TurnIntoLeafItem>
             ))}
-          </ToolbarMenuGroup>
-        </DropdownMenuRadioGroup>
+          </DropdownMenuRadioGroup>
+        </ToolbarMenuGroup>
 
         {structuralItems.length > 0 && (
           <ToolbarMenuGroup label="Structure">
