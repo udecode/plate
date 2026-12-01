@@ -165,7 +165,7 @@
       "style": "radix-rhea"
     }
   ],
-  "generation": "d5e3019036c4b9209a89cbd832c185907fab337f986866a756882505517b7d05",
+  "generation": "968313589098af54dadd86702c2ba2e5575f888348bc4eecf02fdaaff2d1d894",
   "itemCount": 223,
   "payloads": {
     "overlays/base-luma/block-list-static.json": "18bf18594c0142896af03b3ec713098fecb3e1f051817fdce7b0711fc9d665c5",
@@ -451,7 +451,7 @@
     "r/suggestion-toolbar-button.json": "83e358da2c33e20f3f000cff0cf889f11657219aa0668c1556c71c34c628670d",
     "r/suggestion-view-demo.json": "bdedc933638d1fac8ad851f9d8656122e2c20494e41de8d009b690ce73b74ba8",
     "r/suggestion.json": "3e204ef3d30ea67614644452b56db43fda641a2bdb0c1d0b94056adc2511862e",
-    "r/sync-review.json": "002cdc9bdda2b871ecb7f867cc43f8f16974336eff7d8e179ce2eccb40fb1be0",
+    "r/sync-review.json": "7dc0e6ae2ed3506edb10bcc751c05d401ac1ec3cdb5c6f718ad9822cd0a1da7a",
     "r/sync-status-indicator.json": "84e993f4ae0d3722ba1f6b646a03bbe7747308967dea59e8cfeb64d23af3861e",
     "r/tabbable-demo.json": "6364fc4c2d3588acc60235fb7837a58032f02366a105eec977df02c8d45b2796",
     "r/tabbable.json": "9422f6d19c8dd46ded1ca218142112f13af4db3aaf9da40987d1116b6ba65725",
@@ -478,7 +478,7 @@
     "r/use-shortcut-props.json": "81362d986651d19ca15d1a9b33ce750f375faa95d5f3f54ab5e4bc5fdc1da6ba",
     "r/use-visible-anchor.json": "180ba71463dfb246f4aae24d25b8d8bc7e723f7bdd85074880a44e1be8406e3b",
     "r/user-directory.json": "46d7ac79a1b40c7abaa4b9a6b28aa555aa6e218f33194d5c8ee2def63e0d8d1b",
-    "r/version-history-demo.json": "e9a6575695c7f7b83d77bab51b3be77eec4e98f6992ea80a58c65719942db74b",
+    "r/version-history-demo.json": "0a5685224e3fd35b910a20248c50cf8750d56402f897bc0ee96ad7fadf0fadc3",
     "r/webmcp.json": "ea2b3b72ee99abbdd6f5b436dfc958bad501f6e7b91ec9f51749605de121f3fa",
     "rd/agent-chat.json": "60466dfffab63a14ab832939c3a471f69000d3fbf0c82a53b36d94cc2bda2942",
     "rd/ai-api.json": "aa0a24ca2b9cbc3be7128bd9380de2d264eb271924128de77077fee71a6fcff3",
@@ -675,7 +675,7 @@
     "rd/suggestion-toolbar-button.json": "feddf536d0e9f2c1bbdbc6f6351f8af6abfdf609ccb5b2e78d4905ccfffaa2be",
     "rd/suggestion-view-demo.json": "a215685a3879b5823e04cf6837e57ee061b6a7f5e120911385c85313c73bcaca",
     "rd/suggestion.json": "aaaee844b9576c2511e2183906bf5c55a597b5a425812cb31396e71cbbe4df45",
-    "rd/sync-review.json": "dbc330784ec084842666898b451a676473d5a28444d3f7c60bcf7a57b2ec8182",
+    "rd/sync-review.json": "c915a8636fd99de4f55a342343f7454ef35a714c38fdb8433b7ef7612fd716c5",
     "rd/sync-status-indicator.json": "84e993f4ae0d3722ba1f6b646a03bbe7747308967dea59e8cfeb64d23af3861e",
     "rd/tabbable-demo.json": "fec7814b75d5345cf01a4c75dcad5e10e519a66c35e9f4aa42746c79fd4120a5",
     "rd/tabbable.json": "9422f6d19c8dd46ded1ca218142112f13af4db3aaf9da40987d1116b6ba65725",
@@ -702,7 +702,7 @@
     "rd/use-shortcut-props.json": "d887337ff381c62e63cb81750e84bb6de08be1687442ffc3b56a80c92385b790",
     "rd/use-visible-anchor.json": "180ba71463dfb246f4aae24d25b8d8bc7e723f7bdd85074880a44e1be8406e3b",
     "rd/user-directory.json": "46d7ac79a1b40c7abaa4b9a6b28aa555aa6e218f33194d5c8ee2def63e0d8d1b",
-    "rd/version-history-demo.json": "b1ae12edd54519816c2425858fe9f11eea8c1408397dc6ef0a276229cfe009fa",
+    "rd/version-history-demo.json": "ef31d11e8d26452306734c9071241eb5e514390f91a06fc2349cc4869bcbf67b",
     "rd/webmcp.json": "ea2b3b72ee99abbdd6f5b436dfc958bad501f6e7b91ec9f51749605de121f3fa"
   },
   "shadcnStyleCommit": "bfa64ff4d1cb7317d2403ecb176df6826d4caffc"

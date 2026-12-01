@@ -78,7 +78,15 @@ export function useSyncApi(editor?: AnyEditor | null): SyncApi | null {
   return useMemo(
     () =>
       resolved && controller
-        ? createViewSyncApi(resolved, () => controller)
+        ? createViewSyncApi(resolved, () => {
+            const active = getActiveSyncController(resolved);
+
+            if (!active) {
+              throw new Error('Sync plugin is not active on this editor.');
+            }
+
+            return active;
+          })
         : null,
     [controller, resolved]
   );

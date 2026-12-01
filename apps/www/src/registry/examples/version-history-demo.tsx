@@ -17,6 +17,7 @@ import {
   useCreateEditor,
   useEditor,
 } from 'platejs/react';
+import { useSyncApi } from 'platejs/sync/react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -145,18 +146,27 @@ function RevisionControls({
   status: string | null;
 }) {
   const editor = useEditor();
+  const syncApi = useSyncApi(editor);
   const [restoring, setRestoring] = React.useState(false);
 
   const restoreTarget = async (
     baseline: EditorDocumentValue,
-    target: EditorDocumentValue
+    target: EditorDocumentValue,
+    initialSyncVersion?: number | null
   ) => {
+    const syncVersionBefore =
+      initialSyncVersion !== undefined
+        ? initialSyncVersion
+        : (syncApi?.status().version ?? null);
     const comparison = await compare({
       after: target,
       before: baseline,
       identity: 'authoritative',
       schema: editor.read.schema,
     });
+    if (syncApi && syncApi.status().version !== syncVersionBefore) {
+      return { kind: 'stale', reason: 'room-head' } as const;
+    }
     const prepared = prepareDiff({
       comparison,
       editor,
@@ -176,8 +186,13 @@ function RevisionControls({
     onStatus(null);
 
     try {
+      const syncVersionBefore = syncApi?.status().version ?? null;
       const baseline = structuredClone(editor.read.value());
-      const outcome = await restoreTarget(baseline, selectedRevision.value);
+      const outcome = await restoreTarget(
+        baseline,
+        selectedRevision.value,
+        syncVersionBefore
+      );
 
       if (outcome) {
         onStatus(describeApplyOutcome(outcome));
@@ -195,6 +210,7 @@ function RevisionControls({
     onStatus(null);
 
     try {
+      const syncVersionBefore = syncApi?.status().version ?? null;
       const liveBaseline = structuredClone(editor.read.value());
       const selectedSet = new Set(selectedChangeIds);
       const selectedSignatures = new Set(
@@ -208,6 +224,10 @@ function RevisionControls({
         identity: 'authoritative',
         schema: editor.read.schema,
       });
+      if (syncApi && syncApi.status().version !== syncVersionBefore) {
+        onStatus(describeApplyOutcome({ kind: 'stale', reason: 'room-head' }));
+        return;
+      }
       const matchedIds = liveComparison.changes
         .filter((change) => selectedSignatures.has(changeSignature(change)))
         .map(({ id }) => id);
@@ -236,7 +256,11 @@ function RevisionControls({
         return;
       }
 
-      const outcome = await restoreTarget(liveBaseline, kept.diff.after);
+      const outcome = await restoreTarget(
+        liveBaseline,
+        kept.diff.after,
+        syncVersionBefore
+      );
 
       if (outcome) {
         onStatus(describeApplyOutcome(outcome));

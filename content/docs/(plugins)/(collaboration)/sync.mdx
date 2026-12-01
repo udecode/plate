@@ -32,10 +32,10 @@ The preview runs two independent editors connected to a credential-free local sy
 npm install platejs
 ```
 
-Add the copied cursor overlay, status indicator, and offline conflict review components when building a React editor:
+Add the copied cursor overlay, status indicator, and conflict review components when building a React editor:
 
 ```bash
-npx shadcn@latest add @plate/remote-cursor-overlay @plate/sync-status-indicator @plate/sync-review
+npx shadcn@latest add @plate/remote-cursor-overlay @plate/sync-review @plate/sync-status-indicator
 ```
 
 ### Add the sync server
@@ -96,7 +96,7 @@ Use `syncServer.listPeers(room)` to inspect live joined peers and their grants, 
 
 Use `memoryStorage()` for local development and tests. For production servers, use `platejs/sync/postgres` with PostgreSQL, deploy on Cloudflare Durable Objects with `platejs/sync/cloudflare`, or implement `SyncStorage` against another transactional database.
 
-For server-side reads and mutations against a room head (including background agents via `createSyncServerAgent` in `platejs/ai`), use `syncServer.run(room, grant, (view) => ...)` or `syncServer.update(room, grant, (tx, view) => ...)`. Read-only `run` callbacks return `{ ok: true, receipt: null, value }` without writing storage, while committing turns pass the same grant, `onAdmit`, `propose-only`, schema, and broadcast pipeline as connected peers.
+For server-side reads and mutations against a room head (including background agents via `createSyncServerAgent` in `platejs/ai`), use `syncServer.run(room, grant, (view) => ..., options?)` or `syncServer.update(room, grant, (tx, view) => ..., options?)`. Read-only `run` callbacks return `{ epoch, ok: true, receipt: null, value, version }` without writing storage, while committing turns pass the same grant, `onAdmit`, `propose-only`, schema, and broadcast pipeline as connected peers. Pass `{ ifHead: { epoch, version } }` as the optional fourth argument to fence a read-then-write turn against concurrent edits; if the room head moved, the turn skips the callback and returns a `'room-head'` (or `'epoch'`) refusal. On synced React or headless editors, `applyDiff()` from `platejs/diff` uses the same conditional-head commit slot when `unsent === 0` (capturing the room head synchronously in `prepareDiff({ editor })` or `merge({ editor })`) and lands as one local Undo step without stopping the session or creating a kept card on a head miss.
 
 ### Connect the React editor
 
@@ -133,29 +133,24 @@ Give every production room a named `schema: { id, version }` identity. A peer wh
 
 ### Gate initial loading and render kept conflicts
 
-Subscribe to connection, access, and outbox state with `useSyncStatus(editor)`. `SyncPlugin` enforces write admission in core while `connection === 'opening'`, on any terminal `connection === 'stopped'`, and when `access === 'read'`. Transient `'connecting'` and `'offline'` states remain writable so local edits queue into the outbox. Render `SyncReview` from `@/components/editor/sync-review` to apply, copy full text, export lossless JSON, or discard offline edits that could not rebase automatically.
+Subscribe to connection, access, decision rights, and outbox state with `useSyncStatus(editor)`. `SyncPlugin` enforces write admission in core while `connection === 'opening'`, on any terminal `connection === 'stopped'`, and when `access === 'read'`, automatically exposing read-only state to the editor without overriding your own `readOnly` prop and clamping `AuthoredPlugin` to Suggesting mode under `access === 'suggest'`. Transient `'connecting'` and `'offline'` states remain writable so local edits queue into the reconnect buffer. Render `SyncStatusIndicator` and `SyncReview` to show live connection and grant badges, preview kept edits inline, and apply, suggest, recover, or discard edits that could not rebase automatically.
 
 ```tsx
 import { EditorRoot } from "platejs/react";
 import { useSyncStatus } from "platejs/sync/react";
 import { Editor, EditorContainer } from "@/components/editor/editor";
 import { SyncReview } from "@/components/editor/sync-review";
+import { SyncStatusIndicator } from "@/components/editor/sync-status-indicator";
 
 function CollaborativeEditor({ editor }: { editor: AppEditor }) {
   const status = useSyncStatus(editor);
-  const locked =
-    status.connection === "opening" ||
-    status.connection === "stopped" ||
-    status.access === "read";
 
   return (
     <EditorRoot editor={editor}>
+      <SyncStatusIndicator editor={editor} />
       <SyncReview editor={editor} />
       <EditorContainer>
-        <Editor
-          aria-busy={status.connection === "opening"}
-          readOnly={locked}
-        />
+        <Editor aria-busy={status.connection === "opening"} />
       </EditorContainer>
     </EditorRoot>
   );
@@ -253,11 +248,11 @@ export const DocumentRoom = syncRoom({
 - **`SyncGrant.meta`:** Attach plain JSON metadata to a grant (validated recursively inside the 1,024-byte total grant budget) for policy checks, projections, and audit trails.
 - **`onAdmit(ctx)`:** Run async write admission before a batch settles (at-least-once if a storage CAS retry fires). Return `{ allow: true, entryMeta? }` (`entryMeta` up to 4,096 bytes persisted on `StoredEntry`) or `{ allow: false, reason: 'policy' | 'grant', code? }` (`1` to `64` printable ASCII characters). Policy codes flow to `KeptReason.code` on clients and `policyCode` on `createSyncServerAgent` in `platejs/ai`.
 - **`projectRead(document, grant)` and `projectionKey?(grant)`:** Transform a cloned `JsonEditorValue` for `access: 'read'` peers. Projected peers always receive schema-validated projected snapshots (never raw log entries), stay isolated from canonical offline caches and outboxes, suppress presence selections bidirectionally, and fail closed (`1011`) per viewer if a projection throws or violates schema. Writable peers (`edit` or `suggest`) with withheld content must use separate rooms fanned out via `onSettled` and `server.update`.
-- **`server.broadcast(room, event, match?)`:** Push a best-effort one-way `SyncRoomEvent` (`{ name, payload? }`, up to `SYNC_MAX_EVENT_BYTES = 16384` UTF-8 bytes) to live, non-expired, non-rejoining peers without writing to `SyncStorage`. Pass an optional `SyncPeerMatch` object or synchronous `(grant, peer) => boolean` predicate returning literal `true` to filter recipients. Subscribe on the client with `editor.api.sync.subscribeEvent(listener)` (held in order behind document frames during IME composition, capped at 64 held events).
+- **`server.broadcast(room, event, match?)`:** Push a best-effort one-way `SyncRoomEvent` (`{ name, payload? }`, up to `SYNC_MAX_EVENT_BYTES = 16384` UTF-8 bytes) to live, non-expired, non-rejoining peers without writing to `SyncStorage`. When `projectRead` is active on the room, `broadcast` fails closed and excludes projected peers both when `match` is omitted and when `match` is a `SyncPeerMatch` object; pass an explicit synchronous `(grant, peer) => boolean` predicate returning literal `true` to opt projected peers in. Subscribe on the client with `editor.api.sync.subscribeEvent(listener)` (held in order behind document frames during IME composition, capped at 64 held events).
 - **`server.setPresence(room, lease)`:** Publish or clear a non-socket versioned presence lease (`actor`, `peer`, `epoch`, `version`, `selection`, `meta`, `ttlMs`) for server-side agents. Active leases fan out on `p:` frames alongside connected peers, replay to late joiners and reconnects, and expire automatically (including across Cloudflare Durable Object hibernation via `sync_presence_leases`).
 - **`server.getDocument(room, options?)`:** Turn-free read returning `SyncDocumentSnapshot | null` (`{ digest, document, epoch, projected?, schema, version }`), safe to call inside `onAdmit` or `onSettled`. When `projectRead` is configured, `getDocument` fails closed unless you pass `{ grant }` (for a projected snapshot) or `{ raw: true }` (for explicit trusted server access).
 - **Conditional-head CAS (`SyncServerTurnOptions`):** Pass `{ ifHead: { epoch, version } }` to `server.run` or `server.update` (and `exactHead: true` with `expectedEpoch` on `SyncSubmit`) to fence writes to an exact room head, returning a `'room-head'` refusal when concurrent edits advance the room first.
-- **`onSettled` and `onRefused`:** Run in strict per-room FIFO order outside the room write turn so callbacks can call `server.getDocument`, `server.update`, or `server.disconnect` without deadlocking. Errors route to `onError`.
+- **`onSettled` and `onRefused`:** Run in strict per-room FIFO order outside the room write turn so callbacks can call `server.getDocument`, `server.update`, `server.updateGrant`, or `server.disconnect` without deadlocking. Use `onRefused` as an out-of-band kill switch to revoke or downgrade abusive or unauthorized sessions on repeated refusals; returning or throwing inside `onRefused` never overrides the refusal, and observer errors route to `onError`.
 - **`retentionMs` and `onBeforeCompact`:** Control history compaction window (default 30 days; pass `null` to disable compaction). `onBeforeCompact({ epoch, floor, room, throughVersion })` runs before compaction cuts entries (at-least-once if a storage CAS retry fires); returning `false` or throwing preserves history while still writing the checkpoint.
 
 ## Schema evolution
@@ -310,7 +305,7 @@ Import `SyncPlugin` from `platejs/sync` for headless editors or `SyncReactPlugin
 | `recover()`                        | Moves unsent batches into kept cards, clears stopped base state, and reconnects fresh.                            |
 | `kept()`                           | Returns kept conflict items (`SyncKeptItem[]`, including `preview`, full `text`, and lazy `exportChange()`).      |
 | `subscribeKept(listener)`          | Subscribes to kept conflict list changes.                                                                         |
-| `decide(id, action)`               | Resolves a kept conflict item with `'apply'`, `'discard'`, or `'suggest'` (submits kept edits as suggestions).   |
+| `decide(id, action)`               | Resolves a kept conflict item with `'apply'`, `'suggest'` (landing a plain edit as a tracked suggestion and returning `{ status: 'suggested', seq }`), or `'discard'`. |
 | `remoteCursor(peer)`               | Returns the projected `SyncRemoteCursor` (`{ actor, meta?, peer, selection }`) for `peer`, or `null`.            |
 | `remoteCursors()`                  | Returns all active remote cursors projected onto the current document.                                            |
 | `setPresenceMeta(meta \| null)`    | Advertises a plain JSON metadata object (`<= 256` UTF-8 bytes, masked under `projectRead`) on live non-preview views, or clears it with `null`. |

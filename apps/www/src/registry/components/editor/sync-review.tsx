@@ -11,7 +11,7 @@ import {
   Trash2Icon,
   TriangleAlertIcon,
 } from 'lucide-react';
-import { DocumentChange } from 'platejs';
+import type { EditorDocumentValue } from 'platejs';
 import { AuthoredPlugin } from 'platejs/authored';
 import { useEditorSelector, useOptionalEditor } from 'platejs/react';
 import type {
@@ -103,18 +103,41 @@ function KeptDiffPreview({
   editor: NonNullable<ReturnType<typeof useOptionalEditor>>;
   item: SyncKeptItem;
 }>) {
-  const before = useEditorSelector(editor, (current) => current.read.value(), {
-    dependsOn: 'document',
-  });
-  const after = React.useMemo(() => {
+  const currentDocument = useEditorSelector(
+    editor,
+    (current) => current.read.value(),
+    { dependsOn: 'document' }
+  );
+  const pair = React.useMemo((): Readonly<{
+    after: EditorDocumentValue;
+    before: EditorDocumentValue;
+  }> | null => {
+    void currentDocument;
     try {
-      return DocumentChange.fromJSON(item.exportChange()).apply(before);
+      const preview = item.previewDocuments?.();
+
+      if (!preview) return null;
+
+      return {
+        after: preview.after as EditorDocumentValue,
+        before: preview.before as EditorDocumentValue,
+      };
     } catch {
       return null;
     }
-  }, [before, item]);
+  }, [currentDocument, item]);
 
-  if (!after) return null;
+  if (!pair) {
+    return (
+      <p
+        className="rounded-sm border border-border/70 bg-background px-2 py-1.5 text-xs text-muted-foreground"
+        data-sync-kept-diff=""
+      >
+        Inline diff unavailable for this conflicted edit. Use Copy or Export
+        JSON to inspect it.
+      </p>
+    );
+  }
 
   return (
     <div
@@ -122,9 +145,9 @@ function KeptDiffPreview({
       data-sync-kept-diff=""
     >
       <DocumentDiff
-        after={after}
+        after={pair.after}
         afterLabel="Kept edit"
-        before={before}
+        before={pair.before}
         beforeLabel="Current room"
         plugins={DIFF_PREVIEW_PLUGINS}
         showInspector={false}

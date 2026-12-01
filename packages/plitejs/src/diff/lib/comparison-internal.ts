@@ -555,12 +555,14 @@ export const validComparison = (comparison: Comparison): boolean => {
 export const renewInsertedIds = (
   editor: AnyEditor,
   before: JsonEditorValue,
-  change: DocumentChange
+  change: DocumentChange,
+  mintId?: () => string
 ): DocumentChange => {
   const compiled = getCompiledEditorSchema(editor);
 
   if (!compiled.reservedElementId) return change;
 
+  const mintNext = mintId ?? (() => compiled.elementIdMint.next());
   const v4Options = { isSetValued: schemaSetValuedResolver(compiled) };
   const beforeIds = new Set<string>();
   const collect = (nodes: readonly JsonNode[]) => {
@@ -584,8 +586,8 @@ export const renewInsertedIds = (
     let next = renamed.get(id);
 
     if (!next) {
-      next = compiled.elementIdMint.next();
-      while (usedIds.has(next)) next = compiled.elementIdMint.next();
+      next = mintNext();
+      while (usedIds.has(next)) next = mintNext();
       usedIds.add(next);
       renamed.set(id, next);
     }

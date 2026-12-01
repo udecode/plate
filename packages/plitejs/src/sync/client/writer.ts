@@ -71,7 +71,13 @@ import {
   type SavedBatch,
   type StepRebuild,
 } from './outbox';
-import type { SyncEvent, SyncLink, SyncTransport } from './transport';
+import {
+  type Clock,
+  type SyncEvent,
+  type SyncLink,
+  type SyncTransport,
+  systemClock,
+} from './transport';
 
 export type SyncStop =
   | Readonly<{ epoch: string; kind: 'epoch' }>
@@ -84,6 +90,7 @@ export type SyncClientState = Readonly<{
   access?: SyncAccess;
   caughtUp: boolean;
   decide: boolean;
+  deferredShow: boolean;
   delegatedActors: readonly SyncDelegatedActor[];
   joined: boolean;
   kept: ReadonlyArray<Readonly<{ reason: KeptReason; seq: number }>>;
@@ -101,6 +108,7 @@ type UnsentBatch = Extract<SavedBatch, { state: 'saved' }>;
 
 export type PreparedLand = Readonly<{
   also?: OutboxAlsoWrite;
+  delegated?: OutboxHead['delegated'];
   drop?: number;
   nextSeq: number;
   put: UnsentBatch;
@@ -504,8 +512,10 @@ const takenBackAt = (
 export const createWriter = ({
   asOpened,
   changed,
+  clock = systemClock,
   compiledSchema,
   decide,
+  deferInitialShow = false,
   fits,
   fresh,
   gridSpec,
@@ -533,8 +543,10 @@ export const createWriter = ({
 }: Readonly<{
   asOpened: (document: JsonEditorValue) => JsonEditorValue;
   changed: () => void;
+  clock?: Clock;
   compiledSchema?: CompiledEditorSchema;
   decide: SyncDecide;
+  deferInitialShow?: boolean;
   fits: Fits;
   fresh: boolean;
   gridSpec?: GridSchemaSpec | null;
@@ -585,13 +597,21 @@ export const createWriter = ({
   let stalled = false;
   let stopped: SyncStop | null = null;
   let destroyed = false;
+  let deferredShow = deferInitialShow;
+  let awaitingProjectedSnapshot = false;
   let drifted = false;
   let handedOnConnection = false;
+  const CONDITIONAL_DEADLINE_MS = 15_000;
   type PendingConditional = Readonly<{
+    cancelTimer: () => void;
     change: DocumentChange;
     epoch: string;
     expectedVersion: number;
-    onApply: (logged: DocumentChange, afterDoc: JsonEditorValue) => void;
+    onApply: (
+      logged: DocumentChange,
+      afterDoc: JsonEditorValue,
+      isolate: boolean
+    ) => void;
     resolve: (result: SharedRoomConditionalCommitResult) => void;
     seq: number;
     writer: string;
@@ -602,6 +622,7 @@ export const createWriter = ({
 
     if (!active) return;
     pendingConditional = null;
+    active.cancelTimer();
     active.resolve(result);
   };
   const savedLive = new Set<number>();
@@ -756,6 +777,8 @@ export const createWriter = ({
   const stop = (reason: SyncStop) => {
     settleConditional({ kind: 'blocked', reason: 'room-unavailable' });
     stopped = reason;
+    deferredShow = false;
+    awaitingProjectedSnapshot = false;
     joined = false;
     handedOnConnection = false;
     savedLive.clear();
@@ -997,7 +1020,16 @@ export const createWriter = ({
   };
 
   const convertReadOnlyDrafts = () => {
-    if (destroyed || stopped || access !== 'read' || !caughtUp()) return;
+    if (
+      destroyed ||
+      stopped ||
+      access !== 'read' ||
+      !caughtUp() ||
+      deferredShow ||
+      awaitingProjectedSnapshot
+    ) {
+      return;
+    }
     if (handedOnConnection && inFlight()) return;
     if (!record.batches.some((batch) => batch.state !== 'kept')) return;
 
@@ -1384,6 +1416,88 @@ export const createWriter = ({
     writer: batch.submitWriter ?? record.head.writer,
   });
 
+  const applyConditionalConfirmed = (
+    active: PendingConditional,
+    logged: DocumentChange,
+    version: number
+  ) => {
+    const at = record.confirmed.document;
+
+    if (record.batches.some((batch) => batch.state !== 'kept')) {
+      const prevKeptCount = record.batches.filter(
+        (batch) => batch.state === 'kept'
+      ).length;
+      const document = logged.apply(at);
+      const batches = withConflictsOfTeammate(record.batches, logged);
+      const groups = takeBackGroups(batches);
+      let carried: DocumentChange | null = null;
+      const runCrossing = (fitting?: Fits) =>
+        crossChain(logged, at, batches, {
+          cancels: groups,
+          compiledSchema,
+          crossAs: redecidedIn(batches, groups),
+          fits: fitting,
+          gridSpec,
+          isSetValued,
+        });
+
+      let drop: readonly number[] = [];
+      let put: readonly SavedBatch[] = [];
+
+      try {
+        const crossed = runCrossing();
+
+        ({ carried, dropped: drop } = crossed);
+        put = replaced(batches, crossed.batches);
+      } catch {
+        try {
+          const crossed = runCrossing(fits);
+
+          ({ carried, dropped: drop } = crossed);
+          put = replaced(batches, crossed.batches);
+        } catch {
+          drop = [];
+          put = replaced(batches, withdrawn(batches, at, movedDecision));
+        }
+      }
+
+      save({
+        confirmed: { document, version },
+        drop,
+        put: [...replaced(record.batches, batches), ...put],
+        ...forgetRebuilds(),
+      });
+      const targetDoc = shownValue(record.confirmed.document, record.batches);
+      const nextKeptCount = record.batches.filter(
+        (batch) => batch.state === 'kept'
+      ).length;
+      const isolate =
+        carried !== null && !carried.empty && nextKeptCount <= prevKeptCount;
+
+      try {
+        active.onApply(carried ?? logged, targetDoc, isolate);
+      } catch {
+        drifted = showDocument(targetDoc) === 'rewritten';
+      }
+      showExactly();
+
+      return;
+    }
+
+    const afterDoc = logged.apply(at);
+
+    save({
+      confirmed: { document: afterDoc, version },
+      ...forgetRebuilds(),
+    });
+    try {
+      active.onApply(logged, afterDoc, true);
+    } catch {
+      drifted = showDocument(afterDoc) === 'rewritten';
+      showExactly();
+    }
+  };
+
   const install = (entries: readonly SyncEntry[]) => {
     for (const entry of entries) {
       const { version } = record.confirmed;
@@ -1407,17 +1521,8 @@ export const createWriter = ({
           const active = pendingConditional;
 
           pendingConditional = null;
-          if (record.batches.some((batch) => batch.state !== 'kept')) {
-            cross(change, entry.version);
-          } else {
-            const afterDoc = change.apply(beforeDoc);
-
-            save({
-              confirmed: { document: afterDoc, version: entry.version },
-              ...forgetRebuilds(),
-            });
-            active.onApply(change, afterDoc);
-          }
+          active.cancelTimer();
+          applyConditionalConfirmed(active, change, entry.version);
           onConfirmedEntry?.(entry, beforeDoc, record.confirmed.document);
           active.resolve({ kind: 'applied' });
           continue;
@@ -1446,14 +1551,25 @@ export const createWriter = ({
         settle(front, change, entry.version);
       } else {
         cross(change, entry.version);
-        // Drop any stale kept card whose (writer, seq) was admitted on a retry
-        // or before a transient refusal arrived, preventing duplicate recovery cards.
+        // Drop any stale kept card whose (writer, seq) and exact change were
+        // admitted on a retry or before a transient refusal arrived, skipping
+        // `'reused'` cards which intentionally hold a different edit.
         const admittedKept = record.batches
           .filter((batch) => {
             if (batch.state !== 'kept') return false;
+            if (
+              batch.reason.kind === 'refused' &&
+              batch.reason.reason === 'reused'
+            ) {
+              return false;
+            }
             const wire = wireOf(batch);
 
-            return wire.writer === entry.writer && wire.seq === entry.seq;
+            return (
+              wire.writer === entry.writer &&
+              wire.seq === entry.seq &&
+              jsonEqual(batch.change, entry.change)
+            );
           })
           .map((batch) => batch.seq);
 
@@ -1466,6 +1582,10 @@ export const createWriter = ({
   };
 
   const installSnapshot = (document: JsonEditorValue, version: number) => {
+    const wasDeferred = deferredShow;
+
+    deferredShow = false;
+    awaitingProjectedSnapshot = false;
     if (pendingConditional && version !== pendingConditional.expectedVersion) {
       settleConditional({ kind: 'stale', reason: 'room-head' });
     }
@@ -1474,6 +1594,7 @@ export const createWriter = ({
       sameDocument(asOpened(document), record.confirmed.document)
     ) {
       save({ confirmed: { document, version } });
+      if (wasDeferred) drifted = true;
       showExactly();
       onSnapshot?.(document, version);
 
@@ -1613,8 +1734,12 @@ export const createWriter = ({
       const active = pendingConditional;
 
       pendingConditional = null;
+      active.cancelTimer();
       if (receipt.status === 'refused') {
-        if (receipt.reason === 'room-head' || receipt.reason === 'epoch') {
+        if (receipt.reason === 'epoch') {
+          stop({ epoch: receipt.epoch, kind: 'epoch' });
+          active.resolve({ kind: 'stale', reason: 'room-head' });
+        } else if (receipt.reason === 'room-head') {
           active.resolve({ kind: 'stale', reason: 'room-head' });
         } else if (receipt.reason === 'grant' || receipt.reason === 'policy') {
           active.resolve({ kind: 'blocked', reason: 'write-policy' });
@@ -1643,17 +1768,7 @@ export const createWriter = ({
         ? DocumentChange.fromJSON(receipt.published)
         : active.change;
 
-      if (record.batches.some((batch) => batch.state !== 'kept')) {
-        cross(logged, receipt.version);
-      } else {
-        const afterDoc = logged.apply(beforeDoc);
-
-        save({
-          confirmed: { document: afterDoc, version: receipt.version },
-          ...forgetRebuilds(),
-        });
-        active.onApply(logged, afterDoc);
-      }
+      applyConditionalConfirmed(active, logged, receipt.version);
       onConfirmedEntry?.(
         {
           change: logged.toJSON(),
@@ -1680,6 +1795,37 @@ export const createWriter = ({
       receipt.writer !== batchWire.writer ||
       receipt.seq !== batchWire.seq
     ) {
+      if (receipt.status !== 'refused') {
+        const admittedKept = record.batches
+          .filter((other) => {
+            if (other.state !== 'kept') return false;
+            if (
+              other.reason.kind === 'refused' &&
+              other.reason.reason === 'reused'
+            ) {
+              return false;
+            }
+            const wire = wireOf(other);
+
+            if (wire.writer !== receipt.writer || wire.seq !== receipt.seq) {
+              return false;
+            }
+            if (receipt.published !== undefined) {
+              return jsonEqual(other.change, receipt.published);
+            }
+
+            return !resequenced.has(other.seq);
+          })
+          .map((other) => other.seq);
+
+        if (admittedKept.length > 0) {
+          save({ drop: admittedKept });
+          if (version === null || receipt.version > version) {
+            link?.rejoin();
+          }
+        }
+      }
+
       return false;
     }
 
@@ -1937,6 +2083,11 @@ export const createWriter = ({
               ? Object.freeze([])
               : Object.freeze([...event.delegatedActors]);
           if (nextProjected !== projected) {
+            if (nextProjected) {
+              awaitingProjectedSnapshot = true;
+            } else {
+              awaitingProjectedSnapshot = false;
+            }
             projected = nextProjected;
             save({ head: withProjectedHead(record.head, projected) });
           }
@@ -1985,6 +2136,7 @@ export const createWriter = ({
         }
         case 'refused': {
           settleConditional({ kind: 'blocked', reason: 'room-unavailable' });
+          awaitingProjectedSnapshot = false;
           connectionEpoch += 1;
           heldEvents.length = 0;
           if (event.reason === 'epoch' && seedSource === 'ssr') {
@@ -2100,6 +2252,7 @@ export const createWriter = ({
             seedSource = null;
             seedDigest = undefined;
             projected = false;
+            awaitingProjectedSnapshot = false;
             if (!helloSentVersionNull && record.confirmed.version !== null) {
               access = undefined;
               joined = false;
@@ -2161,6 +2314,18 @@ export const createWriter = ({
             holdOnLink(null);
           } else {
             release();
+          }
+          if (nextProjected) {
+            if (deferredShow || !wasProjected) {
+              awaitingProjectedSnapshot = true;
+            }
+          } else {
+            awaitingProjectedSnapshot = false;
+            if (deferredShow) {
+              deferredShow = false;
+              drifted = true;
+              showExactly();
+            }
           }
           if (
             record.head.epoch === null ||
@@ -2370,14 +2535,24 @@ export const createWriter = ({
         ...forgetRebuilds(),
       });
     },
-    land: ({ also, drop, nextSeq, put }: PreparedLand): number | null => {
+    land: ({
+      also,
+      delegated,
+      drop,
+      nextSeq,
+      put,
+    }: PreparedLand): number | null => {
       if (destroyed) return null;
       if (caughtUp()) savedLive.add(put.seq);
 
       return save({
         ...(also ? { also: [also] } : {}),
         ...(drop === undefined ? {} : { drop: [drop] }),
-        head: { ...record.head, nextSeq },
+        head: {
+          ...record.head,
+          ...(delegated ? { delegated } : {}),
+          nextSeq,
+        },
         put: [put],
         ...forgetRebuilds(),
       });
@@ -2385,34 +2560,99 @@ export const createWriter = ({
     outbox: () => record,
     prepareAdoptedLand: (
       also: OutboxAlsoWrite,
-      change: DocumentChange
+      change: DocumentChange,
+      delegated?: Readonly<{ actor: string; writer: string }>
     ): PreparedLand => {
-      const { nextSeq } = record.head;
+      const { head } = record;
+      const { nextSeq } = head;
+      let nextDelegated: OutboxHead['delegated'] | undefined;
+      let delegatedFields:
+        | Readonly<{
+            submitActor: string;
+            submitSeq: number;
+            submitWriter: string;
+          }>
+        | undefined;
+
+      if (delegated) {
+        const currentDelegated = head.delegated?.[delegated.actor];
+        const submitWriter = currentDelegated?.writer ?? delegated.writer;
+        const submitSeq = currentDelegated?.nextSeq ?? 1;
+
+        delegatedFields = {
+          submitActor: delegated.actor,
+          submitSeq,
+          submitWriter,
+        };
+        nextDelegated = {
+          ...head.delegated,
+          [delegated.actor]: {
+            nextSeq: submitSeq + 1,
+            writer: submitWriter,
+          },
+        };
+      }
 
       return {
         also,
+        ...(nextDelegated ? { delegated: nextDelegated } : {}),
         nextSeq: nextSeq + 1,
         put: {
           change: change.toJSON(),
           decision: null,
+          ...delegatedFields,
           seq: nextSeq,
           state: 'saved',
         },
       };
     },
-    prepareLand: (seq: number, change: DocumentChange): PreparedLand => {
+    prepareLand: (
+      seq: number,
+      change: DocumentChange,
+      delegated?: Readonly<{ actor: string; writer: string }>
+    ): PreparedLand => {
       if (batchAt(seq)?.state !== 'kept') {
         throw new Error(`The outbox keeps no batch ${seq}.`);
       }
 
-      const { nextSeq } = record.head;
+      const { head } = record;
+      const { nextSeq } = head;
+      let nextDelegated: OutboxHead['delegated'] | undefined;
+      let delegatedFields:
+        | Readonly<{
+            submitActor: string;
+            submitSeq: number;
+            submitWriter: string;
+          }>
+        | undefined;
+
+      if (delegated) {
+        const currentDelegated = head.delegated?.[delegated.actor];
+        const submitWriter = currentDelegated?.writer ?? delegated.writer;
+        const submitSeq = currentDelegated?.nextSeq ?? 1;
+
+        delegatedFields = {
+          submitActor: delegated.actor,
+          submitSeq,
+          submitWriter,
+        };
+        nextDelegated = {
+          ...head.delegated,
+          [delegated.actor]: {
+            nextSeq: submitSeq + 1,
+            writer: submitWriter,
+          },
+        };
+      }
 
       return {
+        ...(nextDelegated ? { delegated: nextDelegated } : {}),
         drop: seq,
         nextSeq: nextSeq + 1,
         put: {
           change: change.toJSON(),
           decision: null,
+          ...delegatedFields,
           seq: nextSeq,
           state: 'saved',
         },
@@ -2621,6 +2861,7 @@ export const createWriter = ({
       save({ head: { ...record.head, offline } });
       if (offline) {
         settleConditional({ kind: 'blocked', reason: 'room-unavailable' });
+        awaitingProjectedSnapshot = false;
         connectionEpoch += 1;
         heldEvents.length = 0;
         joined = false;
@@ -2628,6 +2869,11 @@ export const createWriter = ({
         savedLive.clear();
         link?.close();
         link = null;
+        if (deferredShow) {
+          deferredShow = false;
+          drifted = true;
+          showExactly();
+        }
       } else {
         connect();
       }
@@ -2637,6 +2883,7 @@ export const createWriter = ({
       ...(access === undefined ? {} : { access }),
       caughtUp: caughtUp(),
       decide: decideGrant,
+      deferredShow,
       delegatedActors: delegatedActorsGrant,
       joined,
       kept: record.batches.flatMap((batch) =>
@@ -2652,12 +2899,18 @@ export const createWriter = ({
     }),
     submitConditional: async ({
       change,
+      delegated,
       expectedHead,
       onApply,
     }: Readonly<{
       change: DocumentChange;
+      delegated?: Readonly<{ actor: string; writer: string }>;
       expectedHead: SharedRoomHead;
-      onApply: (logged: DocumentChange, afterDoc: JsonEditorValue) => void;
+      onApply: (
+        logged: DocumentChange,
+        afterDoc: JsonEditorValue,
+        isolate: boolean
+      ) => void;
     }>): Promise<SharedRoomConditionalCommitResult> => {
       const checkReady = (): SharedRoomConditionalCommitResult | null => {
         if (
@@ -2691,9 +2944,17 @@ export const createWriter = ({
 
       if (initialProblem) return initialProblem;
 
-      const seq = record.head.nextSeq;
-      const writerId = record.head.writer;
+      const currentDelegated = delegated
+        ? record.head.delegated?.[delegated.actor]
+        : undefined;
+      const writerId = delegated
+        ? (currentDelegated?.writer ?? delegated.writer)
+        : record.head.writer;
+      const seq = delegated
+        ? (currentDelegated?.nextSeq ?? 1)
+        : record.head.nextSeq;
       const submitBase = {
+        ...(delegated ? { actor: delegated.actor } : {}),
         base: expectedHead.version,
         change: change.toJSON(),
         exactHead: true as const,
@@ -2705,7 +2966,11 @@ export const createWriter = ({
       const afterDigestProblem = checkReady();
 
       if (afterDigestProblem) return afterDigestProblem;
-      if (record.head.nextSeq !== seq) {
+      const liveSeq = delegated
+        ? (record.head.delegated?.[delegated.actor]?.nextSeq ?? 1)
+        : record.head.nextSeq;
+
+      if (liveSeq !== seq) {
         return { kind: 'stale', reason: 'room-head' };
       }
 
@@ -2720,10 +2985,41 @@ export const createWriter = ({
         return { kind: 'blocked', reason: 'rewritten' };
       }
 
-      save({ head: { ...record.head, nextSeq: seq + 1 } });
+      if (delegated) {
+        save({
+          head: {
+            ...record.head,
+            delegated: {
+              ...record.head.delegated,
+              [delegated.actor]: {
+                nextSeq: seq + 1,
+                writer: writerId,
+              },
+            },
+          },
+        });
+      } else {
+        save({ head: { ...record.head, nextSeq: seq + 1 } });
+      }
 
       return new Promise<SharedRoomConditionalCommitResult>((resolve) => {
+        const cancelTimer = clock.wait(CONDITIONAL_DEADLINE_MS, () => {
+          if (
+            !pendingConditional ||
+            pendingConditional.writer !== writerId ||
+            pendingConditional.seq !== seq
+          ) {
+            return;
+          }
+          const active = pendingConditional;
+
+          pendingConditional = null;
+          link?.rejoin();
+          active.resolve({ kind: 'blocked', reason: 'room-unavailable' });
+        });
+
         pendingConditional = {
+          cancelTimer,
           change,
           epoch: expectedHead.epoch,
           expectedVersion: expectedHead.version,

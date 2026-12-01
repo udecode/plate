@@ -28857,12 +28857,12 @@
         },
         "platejs/sync:SyncKeptItem": {
           "aliases": [],
-          "documentation": "One kept conflict item surfaced for user review (`apply` or `discard`).",
+          "documentation": "One kept conflict item surfaced for user review (`apply`, `suggest`, or `discard`).",
           "entrypoint": "platejs/sync",
           "kind": "type",
           "name": "SyncKeptItem",
           "runtime": false,
-          "signature": "type SyncKeptItem = Readonly<{\n  /** Lazily returns the stored canonical v4 change for lossless export. */\n  exportChange: () => DocumentChangeJson;\n  /** Opaque stable identifier (`<writerId>:<seq>`). */\n  id: string;\n  /** Single-line summary excerpt (<= 160 chars) or operation label. */\n  preview: string;\n  /** Why this local batch could not merge automatically. */\n  reason: KeptReason;\n  /** Full uncompressed inserted plain text (one line per block; `''` if none). */\n  text: string;\n}>;",
+          "signature": "type SyncKeptItem = Readonly<{\n  /** Lazily returns the stored canonical v4 change for lossless export. */\n  exportChange: () => DocumentChangeJson;\n  /** Opaque stable identifier (`<writerId>:<seq>`). */\n  id: string;\n  /** Single-line summary excerpt (<= 160 chars) or operation label. */\n  preview: string;\n  /** Lazily computes the rebased `{ before, after }` documents matching `apply`, or `null` when unavailable. */\n  previewDocuments?: () => Readonly<{\n    after: JsonEditorValue;\n    before: JsonEditorValue;\n  }> | null;\n  /** Why this local batch could not merge automatically. */\n  reason: KeptReason;\n  /** Full uncompressed inserted plain text (one line per block; `''` if none). */\n  text: string;\n}>;",
           "source": null,
           "typeParameters": []
         },

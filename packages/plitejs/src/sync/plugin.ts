@@ -243,9 +243,11 @@ const statusOfClient = (client: SyncClient): SyncStatus => {
 
   const connection: Exclude<SyncConnectionState, 'stopped'> = s.offline
     ? 'offline'
-    : s.joined
-      ? 'connected'
-      : 'connecting';
+    : s.deferredShow
+      ? 'opening'
+      : s.joined
+        ? 'connected'
+        : 'connecting';
 
   return Object.freeze({
     ...base,
@@ -343,7 +345,11 @@ export const createViewSyncApi = (
   });
 
 const assertCanMutateSync = (view: AnyEditor, operation: string): void => {
-  if (isProposeOnlyView(view)) {
+  if (
+    isDocumentView(view) ||
+    isAuthoredPreview(view) ||
+    isProposeOnlyView(view)
+  ) {
     refuseWritePolicy(operation);
   }
 };
@@ -889,7 +895,6 @@ export const sync = (options: SyncPluginOptions) => {
 
               client = openedClient;
               injected?.onClient?.(openedClient);
-              setOpening(false);
 
               stopClientSub = openedClient.subscribe(syncSnapshots);
               stopEventSub = openedClient.subscribeEvent((event) => {
@@ -916,6 +921,7 @@ export const sync = (options: SyncPluginOptions) => {
                 openedClient.setOnline(desiredOnline);
               }
               syncSnapshots();
+              setOpening(false);
               for (const waiter of [...preOpenSyncWaiters]) {
                 preOpenSyncWaiters.delete(waiter);
                 openedClient.whenSynced().then(waiter.resolve, waiter.reject);

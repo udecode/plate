@@ -49,7 +49,7 @@ const useResolvedSyncEditor = (
 export function useSyncApi(editor?: AnyEditor | null): SyncApi | null {
   const resolved = useResolvedSyncEditor(editor);
 
-  return useRuntimeSyncApi(resolved ?? null);
+  return useRuntimeSyncApi(resolved);
 }
 
 /**

@@ -3674,11 +3674,20 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     fn: (view: SyncServerEditorView<TEditor>) => T,
     options?: SyncServerTurnOptions
   ): Promise<SyncServerRunResult<T>> => {
-    const ifHead = readTurnIfHead(options);
+    let ifHead: Readonly<{ epoch: string; version: number }> | null;
+
+    try {
+      ifHead = readTurnIfHead(options);
+    } catch (error) {
+      return Promise.reject(
+        error instanceof Error ? error : new Error(String(error))
+      );
+    }
 
     return writeTurn(
       name,
-      async (room, slot): Promise<SyncServerRunResult<T>> => {
+      async (initialRoom, slot): Promise<SyncServerRunResult<T>> => {
+        let room = initialRoom;
         const checkedGrant = readSyncGrant(grant, Date.now());
         const failRun = (receipt: SyncReceipt): SyncServerRunResult<T> => {
           if (receipt.status === 'refused') {
@@ -3709,6 +3718,57 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         const nextSeq = async () =>
           (await storage.lastSeq(room.name, writer)) + 1;
 
+        if (ifHead) {
+          const peeked = await storage.peek(room.name);
+
+          if (
+            peeked !== null &&
+            (peeked.epoch !== room.epoch || peeked.head !== room.head)
+          ) {
+            slot.room = null;
+            if (peeked.epoch !== ifHead.epoch) {
+              return failRun({
+                epoch: peeked.epoch,
+                reason: 'epoch',
+                seq: await nextSeq(),
+                status: 'refused',
+                type: 'receipt',
+                version: peeked.head,
+                writer,
+              });
+            }
+            if (peeked.head !== ifHead.version) {
+              return failRun(
+                refusal(
+                  { seq: await nextSeq(), writer },
+                  'room-head',
+                  peeked.head
+                )
+              );
+            }
+            room = await load(name);
+            slot.room = room;
+            refuseOtherEpochs(room, slot);
+            initRestoredPeers(room, slot);
+          }
+          if (room.epoch !== ifHead.epoch) {
+            return failRun({
+              epoch: room.epoch,
+              reason: 'epoch',
+              seq: await nextSeq(),
+              status: 'refused',
+              type: 'receipt',
+              version: room.head,
+              writer,
+            });
+          }
+          if (room.head !== ifHead.version) {
+            return failRun(
+              refusal({ seq: await nextSeq(), writer }, 'room-head', room.head)
+            );
+          }
+        }
+
         if (!room.serving) {
           return failRun(
             refusal({ seq: await nextSeq(), writer }, 'schema', room.head)
@@ -3728,25 +3788,6 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
           return failRun(
             refusal({ seq: await nextSeq(), writer }, 'grant', room.head)
           );
-        }
-
-        if (ifHead) {
-          if (room.epoch !== ifHead.epoch) {
-            return failRun({
-              epoch: room.epoch,
-              reason: 'epoch',
-              seq: await nextSeq(),
-              status: 'refused',
-              type: 'receipt',
-              version: room.head,
-              writer,
-            });
-          }
-          if (room.head !== ifHead.version) {
-            return failRun(
-              refusal({ seq: await nextSeq(), writer }, 'room-head', room.head)
-            );
-          }
         }
 
         const view = createAuthoredEditorView(editor, {

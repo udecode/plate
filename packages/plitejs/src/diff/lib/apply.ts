@@ -24,10 +24,11 @@ import {
   isBoundToSharedRoom,
   readSharedRoomCommitState,
   readSharedRoomHead,
+  readSyncActorElementMint,
 } from '../../core/shared-room';
 import { runTrustedUpdate } from '../../core/transaction-runner';
 import type { SpeculativeUpdate } from '../../core/update-policy';
-import { isProposeOnlyView } from '../../editor-runtime-view';
+import { getViewAuthor, isProposeOnlyView } from '../../editor-runtime-view';
 import { isEditor } from '../../editor/is-editor';
 import type { AnyEditor } from '../../interfaces/editor';
 import {
@@ -247,7 +248,9 @@ export function applyDiff<V extends Value>(
     return Promise.resolve({ kind: 'blocked', reason: 'room-unavailable' });
   }
 
-  const syncPolicy = bound ? readEditorSyncPolicy(liveEditor) : undefined;
+  const syncPolicy = bound
+    ? readEditorSyncPolicy(liveEditor, getViewAuthor(liveEditor))
+    : undefined;
 
   if (
     liveEditor.read.view.isReadOnly() ||
@@ -288,10 +291,16 @@ export function applyDiff<V extends Value>(
     return Promise.resolve({ kind: 'unchanged' });
   }
 
+  const viewAuthor = getViewAuthor(liveEditor);
+  const actorMint =
+    viewAuthor === undefined
+      ? null
+      : readSyncActorElementMint(liveEditor, viewAuthor);
   const reminted = renewInsertedIds(
     liveEditor,
     payload.before.document,
-    payload.change
+    payload.change,
+    actorMint ? () => actorMint.next() : undefined
   );
   const expected = documentContentOf(reminted.apply(payload.before.document));
   const compiled = getCompiledEditorSchema(liveEditor);
@@ -343,12 +352,24 @@ export function applyDiff<V extends Value>(
       targetHead = roomState.head;
     }
 
+    let rewritten = false;
+
     try {
       const allowed = liveEditor.can(() => {
         runTrustedUpdate(liveEditor, (rawTx) => {
           registerEditorDraftGuard(
             liveEditor,
-            guard,
+            (written) => {
+              const writtenNormalized = stripUniqueProps(
+                documentContentOf(written),
+                uniqueKeys
+              );
+
+              if (!jsonEqual(writtenNormalized, expectedNormalized)) {
+                rewritten = true;
+                throw REWRITTEN_REFUSAL;
+              }
+            },
             'recorded',
             'transaction'
           );
@@ -357,10 +378,17 @@ export function applyDiff<V extends Value>(
       });
 
       if (!allowed) {
+        return Promise.resolve({
+          kind: 'blocked',
+          reason: rewritten ? 'rewritten' : 'write-policy',
+        });
+      }
+    } catch (error) {
+      if (error === REWRITTEN_REFUSAL) {
         return Promise.resolve({ kind: 'blocked', reason: 'rewritten' });
       }
-    } catch {
-      return Promise.resolve({ kind: 'blocked', reason: 'rewritten' });
+
+      return Promise.resolve({ kind: 'blocked', reason: 'write-policy' });
     }
 
     return commitSharedRoomConditional(liveEditor, {

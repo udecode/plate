@@ -29,6 +29,7 @@ import type { PreparedLand } from './writer';
 
 export type Landing = Readonly<{
   change: DocumentChange;
+  delegated?: Readonly<{ actor: string; writer: string }>;
   draft: JsonEditorValue;
   head: JsonEditorValue;
   kept: SavedBatch;
@@ -83,7 +84,8 @@ export const openLandingGate = ({
   prepare: (
     seq: number,
     change: DocumentChange,
-    sourceWriter?: string
+    sourceWriter?: string,
+    delegated?: Readonly<{ actor: string; writer: string }>
   ) => PreparedLand;
   stop: () => void;
 }>) => {
@@ -198,7 +200,12 @@ export const openLandingGate = ({
         try {
           open.held.set(
             open.id,
-            prepare(landing.seq, change, landing.sourceWriter)
+            prepare(
+              landing.seq,
+              change,
+              landing.sourceWriter,
+              landing.delegated
+            )
           );
         } catch (error) {
           open.verdict = 'failed';

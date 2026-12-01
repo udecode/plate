@@ -333,6 +333,7 @@ export const commitAuthoredActors = (
   const { writes } = authoredWritesOf(step);
   const actors = new Set<string>();
   const mintedActors = new Set<string>();
+  const mutatedActors = new Set<string>();
   let hasPlainEdit = false;
 
   for (const write of writes) {
@@ -340,6 +341,7 @@ export const commitAuthoredActors = (
       case 'minted': {
         actors.add(write.claim.author);
         mintedActors.add(write.claim.author);
+        mutatedActors.add(write.claim.author);
         break;
       }
       case 'claimed': {
@@ -348,6 +350,7 @@ export const commitAuthoredActors = (
       }
       case 'released': {
         actors.add(write.claim.author);
+        mutatedActors.add(write.claim.author);
         break;
       }
       case 'born': {
@@ -383,6 +386,7 @@ export const commitAuthoredActors = (
 
         if (record) {
           actors.add(record.author);
+          mutatedActors.add(record.author);
           if (write.op === 'put') mintedActors.add(record.author);
         }
         break;
@@ -392,6 +396,7 @@ export const commitAuthoredActors = (
 
         if (record) {
           actors.add(record.author);
+          mutatedActors.add(record.author);
           if (write.op === 'put') mintedActors.add(record.author);
         }
         break;
@@ -428,6 +433,7 @@ export const commitAuthoredActors = (
     hasPlainEdit,
     hasVerdicts,
     mintedActors: [...mintedActors],
+    mutatedActors: [...mutatedActors],
   };
 };
 

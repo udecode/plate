@@ -190,6 +190,7 @@ export type CommitAuthoredActors = Readonly<{
   hasPlainEdit: boolean;
   hasVerdicts: boolean;
   mintedActors: readonly string[];
+  mutatedActors?: readonly string[];
 }>;
 
 export type SyncAuthoredCapability = SyncAuthored &

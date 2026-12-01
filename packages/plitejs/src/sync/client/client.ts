@@ -158,7 +158,7 @@ const resolveClientDecisions = (
   return PLAIN_CLIENT_DECISIONS;
 };
 
-/** One kept conflict item surfaced for user review (`apply` or `discard`). */
+/** One kept conflict item surfaced for user review (`apply`, `suggest`, or `discard`). */
 export type SyncKeptItem = Readonly<{
   /** Lazily returns the stored canonical v4 change for lossless export. */
   exportChange: () => DocumentChangeJson;
@@ -166,6 +166,11 @@ export type SyncKeptItem = Readonly<{
   id: string;
   /** Single-line summary excerpt (<= 160 chars) or operation label. */
   preview: string;
+  /** Lazily computes the rebased `{ before, after }` documents matching `apply`, or `null` when unavailable. */
+  previewDocuments?: () => Readonly<{
+    after: JsonEditorValue;
+    before: JsonEditorValue;
+  }> | null;
   /** Why this local batch could not merge automatically. */
   reason: KeptReason;
   /** Full uncompressed inserted plain text (one line per block; `''` if none). */
@@ -735,8 +740,10 @@ const startClient = (
   const writer = createWriter({
     asOpened,
     changed: writerChanged,
+    clock,
     compiledSchema,
     decide,
+    deferInitialShow: Boolean(opened && !opened.head.offline),
     fits,
     fresh: !opened,
     gridSpec,
@@ -963,6 +970,7 @@ const startClient = (
       before,
       change,
     });
+    const mutatedActors = info.mutatedActors ?? info.actors;
     const mintedDelegated = info.mintedActors.filter((name) =>
       delegatedSet.has(name)
     );
@@ -974,11 +982,20 @@ const startClient = (
     }
     if (info.mintedActors.length === 1) {
       const [only] = info.mintedActors;
+
+      if (onDelegatedView && only !== activeViewAuthor) {
+        throw new Error(
+          'A delegated actor view cannot mint claims for another actor.'
+        );
+      }
+
       const delegatedWriter =
         only === undefined ? undefined : delegatedWriters.get(only);
 
       if (only !== undefined && delegatedWriter !== undefined) {
-        if (info.hasPlainEdit) {
+        const mutatesOtherActor = mutatedActors.some((name) => name !== only);
+
+        if (info.hasPlainEdit || mutatesOtherActor) {
           throw new Error(
             'A single commit cannot mix human and delegated actor writes.'
           );
@@ -996,12 +1013,21 @@ const startClient = (
     }
 
     if (onDelegatedView && activeViewAuthor !== undefined) {
-      if (info.actors.some((name) => name !== activeViewAuthor)) {
+      const mutatesOtherActor = mutatedActors.some(
+        (name) => name !== activeViewAuthor
+      );
+      const referencesOtherDelegate = info.actors.some(
+        (name) => name !== activeViewAuthor && delegatedSet.has(name)
+      );
+      const foreignOnlyActors =
+        info.actors.length > 0 && !info.actors.includes(activeViewAuthor);
+
+      if (mutatesOtherActor || referencesOtherDelegate || foreignOnlyActors) {
         throw new Error(
           'A single commit cannot mix human and delegated actor writes.'
         );
       }
-      if (info.hasPlainEdit && info.actors.length > 0) {
+      if (info.hasPlainEdit && mutatedActors.length > 0) {
         throw new Error(
           'A single commit cannot mix plain edits and authored suggestion marks.'
         );
@@ -1011,10 +1037,10 @@ const startClient = (
 
       if (
         delegatedWriter !== undefined &&
-        (info.actors.length === 0 ||
+        (mutatedActors.length === 0 ||
           (!info.hasPlainEdit &&
-            info.actors.length === 1 &&
-            info.actors[0] === activeViewAuthor))
+            mutatedActors.length === 1 &&
+            mutatedActors[0] === activeViewAuthor))
       ) {
         return {
           actor: activeViewAuthor,
@@ -1115,8 +1141,8 @@ const startClient = (
 
       return target?.outbox().batches.find((batch) => batch.seq === seq);
     },
-    prepare: (seq, change, sourceWriter) => {
-      if (!sourceWriter) return writer.prepareLand(seq, change);
+    prepare: (seq, change, sourceWriter, delegated) => {
+      if (!sourceWriter) return writer.prepareLand(seq, change, delegated);
 
       const target = findAdoptedWriter(sourceWriter);
       const outbox = target?.outbox();
@@ -1134,7 +1160,8 @@ const startClient = (
           ...(prune ? { prune: true as const } : {}),
           writer: sourceWriter,
         },
-        change
+        change,
+        delegated
       );
     },
     stop: () => {
@@ -1236,6 +1263,41 @@ const startClient = (
     );
   };
 
+  const delegatedForView = (
+    view: AnyEditor,
+    required: 'edit' | 'write'
+  ):
+    | Readonly<{
+        delegated?: Readonly<{ actor: string; writer: string }>;
+        ok: true;
+      }>
+    | Readonly<{ ok: false }> => {
+    const viewAuthor = getViewAuthor(view);
+    const policy = readEditorSyncPolicy(view, viewAuthor);
+
+    if (required === 'edit') {
+      if (policy?.access !== undefined && policy.access !== 'edit') {
+        return { ok: false };
+      }
+    } else if (policy?.access === 'read') {
+      return { ok: false };
+    }
+
+    if (viewAuthor === undefined || viewAuthor === actor) {
+      return { ok: true };
+    }
+
+    const delegatedWriter = delegatedWriters.get(viewAuthor);
+
+    if (!delegatedWriter) return { ok: false };
+    if (policy === undefined) return { ok: false };
+
+    return {
+      delegated: { actor: viewAuthor, writer: delegatedWriter },
+      ok: true,
+    };
+  };
+
   const decideNow = (
     seq: number,
     action: SyncKeptAction,
@@ -1255,15 +1317,19 @@ const startClient = (
     if (kept.decision) return refused('decision');
     if (action === 'suggest') {
       if (readAuthoredView(editor) === undefined) return refused('suggesting');
-      if (
-        writer.state().access === 'read' ||
-        readEditorSyncPolicy(view)?.access === 'read'
-      ) {
+      if (writer.state().access === 'read') {
         return refused('blocked');
       }
     } else if (proposing(view)) {
       return refused('suggesting');
     }
+
+    const route = delegatedForView(
+      view,
+      action === 'suggest' ? 'write' : 'edit'
+    );
+
+    if (!route.ok) return refused('blocked');
 
     const rebased = rebasedKept(
       writer.outbox(),
@@ -1279,8 +1345,12 @@ const startClient = (
       return refused('stale');
     }
 
+    const decideMint = route.delegated
+      ? (delegatedMints.get(route.delegated.actor) ??
+        getCompiledEditorSchema(editor).elementIdMint)
+      : getCompiledEditorSchema(editor).elementIdMint;
     const freshChange = remintIntroducedIds(rebased.change, rebased.view, () =>
-      getCompiledEditorSchema(editor).elementIdMint.next()
+      decideMint.next()
     );
     const freshDraft =
       freshChange === rebased.change
@@ -1294,6 +1364,7 @@ const startClient = (
     const { landedSeq, refusal, thrown, verdict } = landNow(
       {
         change: freshChange,
+        ...(route.delegated ? { delegated: route.delegated } : {}),
         draft: freshDraft,
         head: rebased.view,
         kept,
@@ -1330,6 +1401,7 @@ const startClient = (
 
   const itemOfKeptBatch = (
     targetId: string,
+    targetWriter: Writer,
     batch: Extract<SavedBatch, { state: 'kept' }>
   ): SyncKeptItem => {
     const cached = keptItemCache.get(batch);
@@ -1341,6 +1413,50 @@ const startClient = (
       exportChange: () => structuredClone(batch.change),
       id: keptIdOf(targetId, batch.seq),
       preview: previewOfChange(batch.change, text),
+      previewDocuments: () => {
+        if (destroyed) return null;
+        const outbox = targetWriter.outbox();
+        const liveBatch = outbox.batches.find(
+          (entry) => entry.state === 'kept' && entry.seq === batch.seq
+        );
+
+        if (liveBatch?.state !== 'kept') return null;
+
+        const rebased = rebasedKept(
+          outbox,
+          liveBatch,
+          resolvedDecisions.writesAuthored,
+          rebaseOptions
+        );
+
+        if ('refused' in rebased || rebased.authored) return null;
+
+        const currentDoc = documentOf(editor.read.value());
+
+        if (sameDocument(currentDoc, rebased.view)) {
+          return { after: rebased.draft, before: rebased.view };
+        }
+        try {
+          const drift = documentChangeBetween(rebased.view, currentDoc, {
+            isSetValued,
+          });
+          const moved = rebaseOver(
+            [drift],
+            rebased.change,
+            rebased.view,
+            rebaseOptions
+          );
+
+          if (moved.kind !== 'rebased') return null;
+
+          return {
+            after: moved.change.apply(currentDoc),
+            before: currentDoc,
+          };
+        } catch {
+          return null;
+        }
+      },
       reason: batch.reason,
       text,
     });
@@ -1358,7 +1474,7 @@ const startClient = (
 
       for (const batch of outbox.batches) {
         if (batch.state !== 'kept') continue;
-        items.push(itemOfKeptBatch(targetId, batch));
+        items.push(itemOfKeptBatch(targetId, targetWriter, batch));
       }
     };
 
@@ -1414,15 +1530,19 @@ const startClient = (
     if (kept.decision) return refused('decision');
     if (action === 'suggest') {
       if (readAuthoredView(editor) === undefined) return refused('suggesting');
-      if (
-        writer.state().access === 'read' ||
-        readEditorSyncPolicy(view)?.access === 'read'
-      ) {
+      if (writer.state().access === 'read') {
         return refused('blocked');
       }
     } else if (proposing(view)) {
       return refused('suggesting');
     }
+
+    const route = delegatedForView(
+      view,
+      action === 'suggest' ? 'write' : 'edit'
+    );
+
+    if (!route.ok) return refused('blocked');
 
     const rebased = rebasedKept(
       targetWriter.outbox(),
@@ -1462,8 +1582,12 @@ const startClient = (
       }
     }
 
+    const adoptedMint = route.delegated
+      ? (delegatedMints.get(route.delegated.actor) ??
+        getCompiledEditorSchema(editor).elementIdMint)
+      : getCompiledEditorSchema(editor).elementIdMint;
     const freshChange = remintIntroducedIds(targetChange, targetHead, () =>
-      getCompiledEditorSchema(editor).elementIdMint.next()
+      adoptedMint.next()
     );
     const freshDraft =
       freshChange === targetChange
@@ -1477,6 +1601,7 @@ const startClient = (
     const { landedRevision, landedSeq, refusal, thrown, verdict } = landNow(
       {
         change: freshChange,
+        ...(route.delegated ? { delegated: route.delegated } : {}),
         draft: freshDraft,
         head: targetHead,
         kept,
@@ -1537,7 +1662,9 @@ const startClient = (
   let deciding: Promise<unknown> = Promise.resolve();
 
   try {
-    onReady?.();
+    if (!writer.state().deferredShow) {
+      onReady?.();
+    }
     const online = initialOnline?.();
 
     if (online === false) {
@@ -1562,36 +1689,97 @@ const startClient = (
         return Promise.resolve({ kind: 'blocked', reason: 'write-policy' });
       }
 
+      const route = delegatedForView(view, 'edit');
+
+      if (!route.ok) {
+        return Promise.resolve({ kind: 'blocked', reason: 'write-policy' });
+      }
+
       return writer.submitConditional({
         change,
+        ...(route.delegated ? { delegated: route.delegated } : {}),
         expectedHead,
-        onApply: (logged) => {
+        onApply: (logged, targetDoc, isolate) => {
           const owner = getEditorRuntimeOwner(editor);
-          const run = () => {
-            withoutUpdateTagContext(editor, () =>
-              withAuthoredUpdateView(editor, view, () =>
-                gate.suppressCapture(() =>
-                  getEditorRuntime(editor).update(
-                    () => {
-                      applyDocumentChange(owner, logged);
-                    },
-                    {
-                      skipCorrections: true,
-                      tags: [
-                        'history-isolate',
-                        'skip-dom-selection',
-                        'skip-selection-focus',
-                        'skip-scroll-into-view',
-                      ],
-                    }
-                  )
-                )
-              )
-            );
-          };
+          const canLocalIsolate =
+            isolate &&
+            !editor.read.view.isReadOnly() &&
+            !view.read.view.isReadOnly() &&
+            !proposing(view);
+          let converged = false;
 
-          if (runOwn) runOwn(run);
-          else run();
+          if (canLocalIsolate) {
+            const run = () => {
+              withoutUpdateTagContext(editor, () =>
+                withAuthoredUpdateView(editor, view, () =>
+                  gate.suppressCapture(() => {
+                    getEditorRuntime(editor).update(
+                      () => {
+                        applyDocumentChange(owner, logged);
+                      },
+                      {
+                        skipCorrections: true,
+                        tags: [
+                          'history-isolate',
+                          'skip-dom-selection',
+                          'skip-selection-focus',
+                          'skip-scroll-into-view',
+                        ],
+                      }
+                    );
+
+                    converged = sameDocument(
+                      documentOf(editor.read.value()),
+                      targetDoc
+                    );
+                  })
+                )
+              );
+            };
+
+            try {
+              if (runOwn) runOwn(run);
+              else run();
+            } catch {
+              converged = false;
+            }
+          }
+
+          if (!converged) {
+            showDocument(targetDoc);
+            if (!sameDocument(documentOf(editor.read.value()), targetDoc)) {
+              const current = documentOf(editor.read.value());
+              const target = withValueRecords(
+                { ...targetDoc },
+                getValueRecords(targetDoc)
+              );
+              const diff = documentChangeBetween(current, target, {
+                isSetValued: setValuedIn(editor),
+              });
+
+              if (!diff.empty) {
+                const forceShow = () => {
+                  withoutUpdateTagContext(editor, () =>
+                    gate.suppressCapture(() => {
+                      getEditorRuntime(editor).update(
+                        () => {
+                          applyDocumentChange(owner, diff);
+                        },
+                        {
+                          ignoreGuardRefusals: true,
+                          skipCorrections: true,
+                          tags: REMOTE_UPDATE.tags,
+                        }
+                      );
+                    })
+                  );
+                };
+
+                if (runOwn) runOwn(forceShow);
+                else forceShow();
+              }
+            }
+          }
         },
       });
     },
@@ -1752,7 +1940,9 @@ export const openSyncClient = async (
       try {
         const value = shownValue(record.confirmed.document, record.batches);
 
-        showDocument(value, { snapshot: true });
+        if (record.head.offline) {
+          showDocument(value, { snapshot: true });
+        }
 
         return true;
       } catch {
