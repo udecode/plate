@@ -255,10 +255,6 @@
     "packages/platejs/src/react/components/PlateView.tsx": [
       "event.preventDefault();"
     ],
-    "packages/platejs/src/react/features/board/boardKeys.internal.ts": [
-      "event.preventDefault();",
-      "event.preventDefault();"
-    ],
     "packages/plitejs/src/sync/client/lifecycle.ts": ["e?.preventDefault?.();"]
   },
   "plate/no-wall-clock-bound": {}

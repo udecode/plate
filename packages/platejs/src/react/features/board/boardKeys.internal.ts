@@ -844,11 +844,13 @@ export const attachBoardKeys = (host: HTMLElement, core: BoardViewCore) => {
 // opens on Mod with Down, skips a key that is already prevented.
 export const keepToolbarArrowFromBrowser = (event: React.KeyboardEvent) => {
   if (
+    !event.isDefaultPrevented() &&
     ARROWS[event.key] &&
     pickKey(event.nativeEvent) &&
     event.target instanceof Element &&
     !isTextField(event.target)
   ) {
+    // native-override: stop browser navigation and page jumps on Mod+Arrow over non-text board toolbar controls
     event.preventDefault();
   }
 };
@@ -871,6 +873,7 @@ export const takeTextTab = (
   const edited = core.editedShape();
 
   if (!edited) return;
+  // native-override: exit shape text editing into shape selection instead of letting native Tab focus escape the board
   event.preventDefault();
   core.select([edited.key]);
 };
