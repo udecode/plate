@@ -343,6 +343,12 @@ export function PricingPageClient() {
             </div>
 
             <div className="flex shrink-0 flex-col gap-2">
+              <Button asChild className="shadow-none" size="sm">
+                <Link href="/account">
+                  Sign in / Manage account
+                  <ArrowRightIcon className="size-3.5" />
+                </Link>
+              </Button>
               <Button
                 asChild
                 className="shadow-none"
