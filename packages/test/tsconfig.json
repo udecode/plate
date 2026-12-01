@@ -75,6 +75,7 @@
       "platejs/pagination/react": ["../platejs/src/pagination/react/index.ts"],
       "platejs/react": ["../platejs/src/react/index.tsx"],
       "platejs/react/virtualized": ["../platejs/src/react/virtualized.tsx"],
+      "platejs/reference": ["../platejs/src/features/reference/index.ts"],
       "platejs/resizable/react": [
         "../platejs/src/react/features/resizable/index.ts"
       ],

@@ -1394,6 +1394,24 @@ export const demoExamples: Registry['items'] = (
       type: 'registry:example',
     },
     {
+      description:
+        'Bidirectional wikilinks, rename-safe backlinks panel, hover transclusion cards, and version-pinned citation drift detection.',
+      files: [
+        { path: 'examples/reference-demo.tsx', type: 'registry:example' },
+      ],
+      meta: {
+        docs: [
+          {
+            route: '/docs/reference',
+            title: 'Reference',
+          },
+        ],
+      },
+      name: 'reference-demo',
+      title: 'Reference',
+      type: 'registry:example',
+    },
+    {
       files: [{ path: 'examples/demo.tsx', type: 'registry:example' }],
       name: 'block-placeholder-demo',
       type: 'registry:example',

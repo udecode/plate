@@ -94,6 +94,7 @@ export const publicFeatureDependencies = Object.freeze({
   lock: [],
   media: ['dom'],
   mention: [],
+  reference: [],
   table: ['authored', 'dom'],
   toc: ['standard/basic-nodes'],
 });

@@ -92,6 +92,7 @@
     "---Inline---",
     "[Link](/docs/link)",
     "[Mention](/docs/mention)",
+    "[Reference](/docs/reference)",
     "[Date](/docs/date)",
     "[Equation](/docs/equation)",
     "[Emoji](/docs/emoji)",
@@ -503,6 +504,10 @@
       },
       "/docs/mention": {
         "description": "Enable autocompletion for user mentions.",
+        "label": "Element"
+      },
+      "/docs/reference": {
+        "description": "Insert rename-safe wikilinks, backlinks, hover transclusion cards, and version-pinned citations.",
         "label": "Element"
       },
       "/docs/table": {

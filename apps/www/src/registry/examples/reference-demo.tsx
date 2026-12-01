@@ -1,0 +1,394 @@
+'use client';
+
+import { type EditorDocumentValue, NodeApi } from 'platejs';
+import { EditorRoot, useCreateEditor } from 'platejs/react';
+import * as React from 'react';
+
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { BasicBlocksKit } from '@/registry/components/editor/basic-blocks';
+import { BasicMarksKit } from '@/registry/components/editor/basic-marks';
+import {
+  Editor,
+  EditorContainer,
+  EditorFrame,
+} from '@/registry/components/editor/editor';
+import {
+  type ReferenceWorkspaceDocument,
+  type UnlinkedMention,
+  BacklinksPanel,
+  createReferenceWorkspaceStore,
+  ReferenceKit,
+  ReferenceWorkspaceProvider,
+} from '@/registry/components/editor/reference';
+
+const INITIAL_WORKSPACE_DOCS: readonly ReferenceWorkspaceDocument[] = [
+  {
+    blocks: [
+      {
+        id: 'arch-overview',
+        label: 'Overview',
+        text: 'Customer sync rooms enforce server redaction before bytes leave the worker.',
+      },
+    ],
+    document: {
+      children: [
+        {
+          children: [{ text: 'Architecture Spec' }],
+          id: 'arch-h1',
+          level: 1,
+          type: 'heading',
+        },
+        {
+          children: [
+            { text: 'All sync rooms must follow ' },
+            {
+              children: [{ text: '' }],
+              label: 'Security Policy',
+              ref: 'doc-security-policy',
+              type: 'reference',
+            },
+            { text: ' and enforce ' },
+            {
+              alias: 'Residency Clause',
+              blockId: 'clause-4',
+              children: [{ text: '' }],
+              label: 'Security Policy # Clause 4',
+              quote:
+                'Customer data must remain within customer-owned infrastructure.',
+              ref: 'doc-security-policy',
+              revision: 'v1',
+              type: 'reference',
+            },
+            { text: '. Type [[ to link another page or clause.' },
+          ],
+          id: 'arch-overview',
+          type: 'paragraph',
+        },
+        {
+          children: [
+            {
+              text: 'Before shipping, check the Release Runbook for pre-flight steps.',
+            },
+          ],
+          id: 'arch-unlinked',
+          type: 'paragraph',
+        },
+      ],
+    },
+    id: 'doc-arch-spec',
+    revision: 'v1',
+    title: 'Architecture Spec',
+  },
+  {
+    blocks: [
+      {
+        id: 'clause-4',
+        label: 'Clause 4 — Data Residency',
+        text: 'Customer data must remain within customer-owned infrastructure.',
+      },
+    ],
+    document: {
+      children: [
+        {
+          children: [{ text: 'Security Policy' }],
+          id: 'policy-h1',
+          level: 1,
+          type: 'heading',
+        },
+        {
+          children: [
+            {
+              text: 'Customer data must remain within customer-owned infrastructure.',
+            },
+          ],
+          id: 'clause-4',
+          type: 'paragraph',
+        },
+        {
+          children: [
+            { text: 'Implemented by ' },
+            {
+              children: [{ text: '' }],
+              label: 'Architecture Spec',
+              ref: 'doc-arch-spec',
+              type: 'reference',
+            },
+            { text: '.' },
+          ],
+          id: 'policy-impl',
+          type: 'paragraph',
+        },
+      ],
+    },
+    id: 'doc-security-policy',
+    revision: 'v1',
+    title: 'Security Policy',
+  },
+  {
+    blocks: [
+      {
+        id: 'runbook-step-1',
+        label: 'Step 1 — Verify Policy',
+        text: 'Confirm every policy citation is current before tagging a release.',
+      },
+    ],
+    document: {
+      children: [
+        {
+          children: [{ text: 'Release Runbook' }],
+          id: 'runbook-h1',
+          level: 1,
+          type: 'heading',
+        },
+        {
+          children: [
+            { text: 'Verify citations against ' },
+            {
+              children: [{ text: '' }],
+              label: 'Security Policy',
+              ref: 'doc-security-policy',
+              type: 'reference',
+            },
+            { text: ' and review ' },
+            {
+              children: [{ text: '' }],
+              label: 'Architecture Spec',
+              ref: 'doc-arch-spec',
+              type: 'reference',
+            },
+            { text: '.' },
+          ],
+          id: 'runbook-step-1',
+          type: 'paragraph',
+        },
+      ],
+    },
+    id: 'doc-release-runbook',
+    revision: 'v1',
+    title: 'Release Runbook',
+  },
+];
+
+const extractDemoBlocks = (document: EditorDocumentValue) =>
+  document.children
+    .filter((node) => 'id' in node && typeof node.id === 'string')
+    .map((node) => {
+      const text = NodeApi.string(node).replace(/\s+/g, ' ').trim();
+      return {
+        id: (node as { id: string }).id,
+        label: text.slice(0, 36) || (node as { id: string }).id,
+        text,
+      };
+    });
+
+function DocumentEditorPane({
+  doc,
+  onChange,
+}: {
+  doc: ReferenceWorkspaceDocument;
+  onChange: (value: EditorDocumentValue) => void;
+}) {
+  const editor = useCreateEditor(
+    {
+      initialValue: doc.document.children,
+      plugins: [...BasicBlocksKit, ...BasicMarksKit, ...ReferenceKit],
+    },
+    [doc.id]
+  );
+
+  return (
+    <EditorRoot
+      editor={editor}
+      onValueChange={() => {
+        onChange(editor.read.value());
+      }}
+    >
+      <EditorFrame className="h-[340px]">
+        <EditorContainer>
+          <Editor placeholder="Type [[ to insert a wikilink or pinned clause..." />
+        </EditorContainer>
+      </EditorFrame>
+    </EditorRoot>
+  );
+}
+
+export default function ReferenceDemo() {
+  const [store] = React.useState(() =>
+    createReferenceWorkspaceStore(INITIAL_WORKSPACE_DOCS)
+  );
+  const docs = React.useSyncExternalStore(
+    store.subscribe,
+    store.listDocuments,
+    store.listDocuments
+  );
+  const [activeId, setActiveId] = React.useState('doc-arch-spec');
+
+  const activeDoc = docs.find((doc) => doc.id === activeId) ?? docs[0];
+
+  const handleRename = (nextTitle: string) => {
+    if (!activeDoc) return;
+    store.renameDocument(activeDoc.id, nextTitle);
+  };
+
+  const handleSimulateClauseEdit = () => {
+    const policy = store.getDocument('doc-security-policy');
+    if (!policy) return;
+    const nextRevision = policy.revision === 'v1' ? 'v2' : 'v1';
+    const nextClauseText =
+      nextRevision === 'v2'
+        ? 'Customer data must remain within customer-owned EU infrastructure.'
+        : 'Customer data must remain within customer-owned infrastructure.';
+
+    const nextDocument: EditorDocumentValue = {
+      ...policy.document,
+      children: policy.document.children.map((node) =>
+        'id' in node && node.id === 'clause-4'
+          ? { ...node, children: [{ text: nextClauseText }] }
+          : node
+      ),
+    };
+
+    store.setDocument({
+      ...policy,
+      blocks: extractDemoBlocks(nextDocument),
+      document: nextDocument,
+      revision: nextRevision,
+    });
+  };
+
+  if (!activeDoc) return null;
+
+  const handleLinkMention = (mention: UnlinkedMention) => {
+    const sourceDoc = store.getDocument(mention.sourceDocumentId);
+    if (!sourceDoc || !activeDoc) return;
+    const title = activeDoc.title.trim();
+    if (!title) return;
+
+    const escaped = title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const pattern = new RegExp(escaped, 'i');
+    let replaced = false;
+
+    const replaceInChildren = (
+      children: ReadonlyArray<Record<string, unknown>>
+    ): Array<Record<string, unknown>> => {
+      const next: Array<Record<string, unknown>> = [];
+      for (const child of children) {
+        if (!replaced && typeof child.text === 'string') {
+          const match = pattern.exec(child.text);
+          if (match) {
+            replaced = true;
+            const before = child.text.slice(0, match.index);
+            const after = child.text.slice(match.index + match[0].length);
+            if (before) next.push({ ...child, text: before });
+            next.push({
+              children: [{ text: '' }],
+              label: activeDoc.title,
+              ref: activeDoc.id,
+              type: 'reference',
+            });
+            if (after) next.push({ ...child, text: after });
+            continue;
+          }
+        }
+        next.push(child);
+      }
+      return next;
+    };
+
+    const nextDocument: EditorDocumentValue = {
+      ...sourceDoc.document,
+      children: sourceDoc.document.children.map((node) => {
+        if (
+          replaced ||
+          (mention.sourceBlockId &&
+            (!('id' in node) || node.id !== mention.sourceBlockId))
+        ) {
+          return node;
+        }
+        if ('children' in node && Array.isArray(node.children)) {
+          return {
+            ...node,
+            children: replaceInChildren(
+              node.children as ReadonlyArray<Record<string, unknown>>
+            ),
+          } as typeof node;
+        }
+        return node;
+      }),
+    };
+
+    if (!replaced) return;
+    store.setDocument({
+      ...sourceDoc,
+      blocks: extractDemoBlocks(nextDocument),
+      document: nextDocument,
+    });
+  };
+
+  return (
+    <ReferenceWorkspaceProvider
+      currentDocumentId={activeDoc.id}
+      store={store}
+      onNavigate={(ref) => setActiveId(ref)}
+    >
+      <div className="space-y-3" data-slot="reference-demo">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {docs.map((doc) => (
+              <Button
+                key={doc.id}
+                size="sm"
+                variant={doc.id === activeDoc.id ? 'default' : 'outline'}
+                onClick={() => setActiveId(doc.id)}
+              >
+                {doc.title}
+              </Button>
+            ))}
+          </div>
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={handleSimulateClauseEdit}
+          >
+            Toggle Security Policy Clause 4 edit
+          </Button>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <label
+            className="shrink-0 text-xs font-medium text-muted-foreground"
+            htmlFor="reference-demo-title"
+          >
+            Document title (rename-safe):
+          </label>
+          <Input
+            id="reference-demo-title"
+            className="h-8 max-w-xs text-sm"
+            value={activeDoc.title}
+            onChange={(event) => handleRename(event.target.value)}
+          />
+        </div>
+
+        <div className="grid gap-3 md:grid-cols-[1fr_280px]">
+          <DocumentEditorPane
+            key={activeDoc.id}
+            doc={activeDoc}
+            onChange={(nextValue) => {
+              const latest = store.getDocument(activeDoc.id) ?? activeDoc;
+              store.setDocument({
+                ...latest,
+                blocks: extractDemoBlocks(nextValue),
+                document: nextValue,
+              });
+            }}
+          />
+          <BacklinksPanel
+            documentId={activeDoc.id}
+            onLinkMention={handleLinkMention}
+          />
+        </div>
+      </div>
+    </ReferenceWorkspaceProvider>
+  );
+}

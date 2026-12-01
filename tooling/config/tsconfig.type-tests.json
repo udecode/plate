@@ -123,6 +123,9 @@
       "platejs/react/virtualized": [
         "../../packages/platejs/src/react/virtualized.tsx"
       ],
+      "platejs/reference": [
+        "../../packages/platejs/src/features/reference/index.ts"
+      ],
       "platejs/resizable/react": [
         "../../packages/platejs/src/react/features/resizable/index.ts"
       ],

@@ -251,6 +251,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-01-reference-wikilinks-backlinks",
+      "href": "/registry/changelog/2026-12-01-reference-wikilinks-backlinks.json",
+      "status": "draft",
+      "kind": "feat",
+      "summary": "Add reference, reference-static, and reference-demo for rename-safe bidirectional wikilinks, hover transclusion cards, version-pinned citation drift badges, and Backlinks panels",
+      "change": {
+        "type": "source",
+        "date": "2026-12-01",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["reference", "reference-static", "reference-demo"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-01-suggestion-review-bar",
       "href": "/registry/changelog/2026-12-01-suggestion-review-bar.json",
       "status": "draft",

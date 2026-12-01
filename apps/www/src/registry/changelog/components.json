@@ -455,6 +455,9 @@
       "2026-08-13-fix-registry-install-dependencies",
       "2025-11-20-biome-ultracite"
     ],
+    "reference": ["2026-12-01-reference-wikilinks-backlinks"],
+    "reference-static": ["2026-12-01-reference-wikilinks-backlinks"],
+    "reference-demo": ["2026-12-01-reference-wikilinks-backlinks"],
     "suggestion-review-bar": [
       "2026-12-01-suggestion-review-bar",
       "2026-12-01-ui-menu-parity-print-and-deps"

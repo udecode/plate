@@ -2036,6 +2036,106 @@
         "description": "A message field for a chat form: a text area that also holds expandable `@` context chips and parameterized `/` commands. Enter presses the form's Send button, and the message is the typed text with each chip as `<mention ref=\"…\">label</mention>`."
       }
     ],
+    "reference": [
+      {
+        "name": "BacklinksPanel",
+        "props": [
+          {
+            "name": "documentId",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "onLinkMention",
+            "required": false,
+            "type": "(mention: UnlinkedMention) => void"
+          },
+          {
+            "name": "onNavigate",
+            "required": false,
+            "type": "(sourceDocumentId: string, sourceBlockId?: string) => void"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/reference.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "backlinks-count",
+              "backlinks-panel",
+              "unlinked-mentions-count"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "ReferenceElement",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/reference.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "reference-drift-badge",
+              "reference-drift-details",
+              "reference-preview-card",
+              "reference-preview-excerpt",
+              "reference-trigger"
+            ]
+          }
+        ],
+        "extends": [
+          "EditorElementProps<typeof ReferencePlugin>"
+        ]
+      },
+      {
+        "name": "ReferenceWorkspaceProvider",
+        "props": [
+          {
+            "name": "store",
+            "required": true,
+            "type": "ReferenceWorkspaceStore"
+          },
+          {
+            "name": "ancestorDocIds",
+            "required": false,
+            "type": "ReadonlySet<string>"
+          },
+          {
+            "name": "currentDocumentId",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "depth",
+            "required": false,
+            "type": "number",
+            "default": "0"
+          },
+          {
+            "name": "grantKey",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "onNavigate",
+            "required": false,
+            "type": "(ref: string, blockId?: string) => void"
+          },
+          {
+            "name": "resolvePreview",
+            "required": false,
+            "type": "( request: ReferencePreviewRequest, signal: AbortSignal ) => Promise<ReferencePreviewResult>"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/reference.tsx"
+      }
+    ],
     "remote-cursor-overlay": [
       {
         "name": "RemoteCursorOverlay",

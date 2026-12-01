@@ -1,0 +1,59 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-01-reference-wikilinks-backlinks",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-01-reference-wikilinks-backlinks.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-01",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "feat",
+  "summary": "Add reference, reference-static, and reference-demo for rename-safe bidirectional wikilinks, hover transclusion cards, version-pinned citation drift badges, and Backlinks panels",
+  "targets": [
+    {
+      "name": "reference",
+      "files": ["apps/www/src/registry/components/editor/reference.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "reference-static",
+      "files": ["apps/www/src/registry/components/editor/reference-static.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "reference-demo",
+      "files": ["apps/www/src/registry/examples/reference-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-01-reference-wikilinks-backlinks-a1b2c3d4",
+      "kind": "feat",
+      "summary": "Add rename-safe `[[` wikilinks (`ReferenceCombobox`), live title resolution with explicit alias overrides (`ReferenceWorkspaceProvider`), async `FloatingPopover` hover transclusion cards with cycle guards and stale-request cancellation, version-pinned citation drift badges with `Update pin`, and `BacklinksPanel` for linked references and unlinked mentions.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["reference", "reference-static", "reference-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-01",
+          "entry": "2026-12-01-reference-wikilinks-backlinks",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

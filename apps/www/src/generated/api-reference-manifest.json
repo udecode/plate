@@ -7048,7 +7048,7 @@
           "kind": "const",
           "name": "PLUGINS",
           "runtime": true,
-          "signature": "PLUGINS: {\n  readonly affinity: 'affinity';\n  readonly ai: 'ai';\n  readonly audio: 'audio';\n  readonly backgroundColor: 'backgroundColor';\n  readonly blockPlaceholder: 'blockPlaceholder';\n  readonly blockquote: 'blockquote';\n  readonly board: 'board';\n  readonly bold: 'bold';\n  readonly callout: 'callout';\n  readonly code: 'code';\n  readonly codeBlock: 'codeBlock';\n  readonly codeSyntax: 'codeSyntax';\n  readonly color: 'color';\n  readonly column: 'column';\n  readonly columnGroup: 'columnGroup';\n  readonly copilot: 'copilot';\n  readonly date: 'date';\n  readonly debug: 'debug';\n  readonly dnd: 'dnd';\n  readonly dom: 'dom';\n  readonly equation: 'equation';\n  readonly file: 'file';\n  readonly fixedToolbar: 'fixedToolbar';\n  readonly floatingToolbar: 'floatingToolbar';\n  readonly fontFamily: 'fontFamily';\n  readonly fontSize: 'fontSize';\n  readonly footnote: 'footnote';\n  readonly footnoteDefinition: 'footnoteDefinition';\n  readonly formatPainter: 'formatPainter';\n  readonly formatting: 'formatting';\n  readonly heading: 'heading';\n  readonly highlight: 'highlight';\n  readonly history: 'history';\n  readonly horizontalRule: 'horizontalRule';\n  readonly html: 'html';\n  readonly image: 'image';\n  readonly indent: 'indent';\n  readonly inlineEquation: 'inlineEquation';\n  readonly inputRules: 'inputRules';\n  readonly italic: 'italic';\n  readonly kbd: 'kbd';\n  readonly lineHeight: 'lineHeight';\n  readonly link: 'link';\n  readonly list: 'list';\n  readonly markdown: 'markdown';\n  readonly mediaEmbed: 'mediaEmbed';\n  readonly mention: 'mention';\n  readonly override: 'override';\n  readonly paragraph: 'paragraph';\n  readonly script: 'script';\n  readonly singleBlock: 'singleBlock';\n  readonly singleLine: 'singleLine';\n  readonly strikethrough: 'strikethrough';\n  readonly tabbable: 'tabbable';\n  readonly table: 'table';\n  readonly tableCell: 'tableCell';\n  readonly tableRow: 'tableRow';\n  readonly textAlign: 'textAlign';\n  readonly toc: 'toc';\n  readonly details: 'details';\n  readonly detailsSummary: 'detailsSummary';\n  readonly trailingBlock: 'trailingBlock';\n  readonly underline: 'underline';\n  readonly upload: 'upload';\n  readonly video: 'video';\n  readonly wordPaste: 'wordPaste';\n}",
+          "signature": "PLUGINS: {\n  readonly affinity: 'affinity';\n  readonly ai: 'ai';\n  readonly audio: 'audio';\n  readonly backgroundColor: 'backgroundColor';\n  readonly blockPlaceholder: 'blockPlaceholder';\n  readonly blockquote: 'blockquote';\n  readonly board: 'board';\n  readonly bold: 'bold';\n  readonly callout: 'callout';\n  readonly code: 'code';\n  readonly codeBlock: 'codeBlock';\n  readonly codeSyntax: 'codeSyntax';\n  readonly color: 'color';\n  readonly column: 'column';\n  readonly columnGroup: 'columnGroup';\n  readonly copilot: 'copilot';\n  readonly date: 'date';\n  readonly debug: 'debug';\n  readonly dnd: 'dnd';\n  readonly dom: 'dom';\n  readonly equation: 'equation';\n  readonly file: 'file';\n  readonly fixedToolbar: 'fixedToolbar';\n  readonly floatingToolbar: 'floatingToolbar';\n  readonly fontFamily: 'fontFamily';\n  readonly fontSize: 'fontSize';\n  readonly footnote: 'footnote';\n  readonly footnoteDefinition: 'footnoteDefinition';\n  readonly formatPainter: 'formatPainter';\n  readonly formatting: 'formatting';\n  readonly heading: 'heading';\n  readonly highlight: 'highlight';\n  readonly history: 'history';\n  readonly horizontalRule: 'horizontalRule';\n  readonly html: 'html';\n  readonly image: 'image';\n  readonly indent: 'indent';\n  readonly inlineEquation: 'inlineEquation';\n  readonly inputRules: 'inputRules';\n  readonly italic: 'italic';\n  readonly kbd: 'kbd';\n  readonly lineHeight: 'lineHeight';\n  readonly link: 'link';\n  readonly list: 'list';\n  readonly markdown: 'markdown';\n  readonly mediaEmbed: 'mediaEmbed';\n  readonly mention: 'mention';\n  readonly override: 'override';\n  readonly paragraph: 'paragraph';\n  readonly reference: 'reference';\n  readonly script: 'script';\n  readonly singleBlock: 'singleBlock';\n  readonly singleLine: 'singleLine';\n  readonly strikethrough: 'strikethrough';\n  readonly tabbable: 'tabbable';\n  readonly table: 'table';\n  readonly tableCell: 'tableCell';\n  readonly tableRow: 'tableRow';\n  readonly textAlign: 'textAlign';\n  readonly toc: 'toc';\n  readonly details: 'details';\n  readonly detailsSummary: 'detailsSummary';\n  readonly trailingBlock: 'trailingBlock';\n  readonly underline: 'underline';\n  readonly upload: 'upload';\n  readonly video: 'video';\n  readonly wordPaste: 'wordPaste';\n}",
           "source": null,
           "typeParameters": []
         },
@@ -24748,7 +24748,7 @@
           "kind": "const",
           "name": "PLUGINS",
           "runtime": true,
-          "signature": "PLUGINS: {\n  readonly affinity: 'affinity';\n  readonly ai: 'ai';\n  readonly audio: 'audio';\n  readonly backgroundColor: 'backgroundColor';\n  readonly blockPlaceholder: 'blockPlaceholder';\n  readonly blockquote: 'blockquote';\n  readonly board: 'board';\n  readonly bold: 'bold';\n  readonly callout: 'callout';\n  readonly code: 'code';\n  readonly codeBlock: 'codeBlock';\n  readonly codeSyntax: 'codeSyntax';\n  readonly color: 'color';\n  readonly column: 'column';\n  readonly columnGroup: 'columnGroup';\n  readonly copilot: 'copilot';\n  readonly date: 'date';\n  readonly debug: 'debug';\n  readonly dnd: 'dnd';\n  readonly dom: 'dom';\n  readonly equation: 'equation';\n  readonly file: 'file';\n  readonly fixedToolbar: 'fixedToolbar';\n  readonly floatingToolbar: 'floatingToolbar';\n  readonly fontFamily: 'fontFamily';\n  readonly fontSize: 'fontSize';\n  readonly footnote: 'footnote';\n  readonly footnoteDefinition: 'footnoteDefinition';\n  readonly formatPainter: 'formatPainter';\n  readonly formatting: 'formatting';\n  readonly heading: 'heading';\n  readonly highlight: 'highlight';\n  readonly history: 'history';\n  readonly horizontalRule: 'horizontalRule';\n  readonly html: 'html';\n  readonly image: 'image';\n  readonly indent: 'indent';\n  readonly inlineEquation: 'inlineEquation';\n  readonly inputRules: 'inputRules';\n  readonly italic: 'italic';\n  readonly kbd: 'kbd';\n  readonly lineHeight: 'lineHeight';\n  readonly link: 'link';\n  readonly list: 'list';\n  readonly markdown: 'markdown';\n  readonly mediaEmbed: 'mediaEmbed';\n  readonly mention: 'mention';\n  readonly override: 'override';\n  readonly paragraph: 'paragraph';\n  readonly script: 'script';\n  readonly singleBlock: 'singleBlock';\n  readonly singleLine: 'singleLine';\n  readonly strikethrough: 'strikethrough';\n  readonly tabbable: 'tabbable';\n  readonly table: 'table';\n  readonly tableCell: 'tableCell';\n  readonly tableRow: 'tableRow';\n  readonly textAlign: 'textAlign';\n  readonly toc: 'toc';\n  readonly details: 'details';\n  readonly detailsSummary: 'detailsSummary';\n  readonly trailingBlock: 'trailingBlock';\n  readonly underline: 'underline';\n  readonly upload: 'upload';\n  readonly video: 'video';\n  readonly wordPaste: 'wordPaste';\n}",
+          "signature": "PLUGINS: {\n  readonly affinity: 'affinity';\n  readonly ai: 'ai';\n  readonly audio: 'audio';\n  readonly backgroundColor: 'backgroundColor';\n  readonly blockPlaceholder: 'blockPlaceholder';\n  readonly blockquote: 'blockquote';\n  readonly board: 'board';\n  readonly bold: 'bold';\n  readonly callout: 'callout';\n  readonly code: 'code';\n  readonly codeBlock: 'codeBlock';\n  readonly codeSyntax: 'codeSyntax';\n  readonly color: 'color';\n  readonly column: 'column';\n  readonly columnGroup: 'columnGroup';\n  readonly copilot: 'copilot';\n  readonly date: 'date';\n  readonly debug: 'debug';\n  readonly dnd: 'dnd';\n  readonly dom: 'dom';\n  readonly equation: 'equation';\n  readonly file: 'file';\n  readonly fixedToolbar: 'fixedToolbar';\n  readonly floatingToolbar: 'floatingToolbar';\n  readonly fontFamily: 'fontFamily';\n  readonly fontSize: 'fontSize';\n  readonly footnote: 'footnote';\n  readonly footnoteDefinition: 'footnoteDefinition';\n  readonly formatPainter: 'formatPainter';\n  readonly formatting: 'formatting';\n  readonly heading: 'heading';\n  readonly highlight: 'highlight';\n  readonly history: 'history';\n  readonly horizontalRule: 'horizontalRule';\n  readonly html: 'html';\n  readonly image: 'image';\n  readonly indent: 'indent';\n  readonly inlineEquation: 'inlineEquation';\n  readonly inputRules: 'inputRules';\n  readonly italic: 'italic';\n  readonly kbd: 'kbd';\n  readonly lineHeight: 'lineHeight';\n  readonly link: 'link';\n  readonly list: 'list';\n  readonly markdown: 'markdown';\n  readonly mediaEmbed: 'mediaEmbed';\n  readonly mention: 'mention';\n  readonly override: 'override';\n  readonly paragraph: 'paragraph';\n  readonly reference: 'reference';\n  readonly script: 'script';\n  readonly singleBlock: 'singleBlock';\n  readonly singleLine: 'singleLine';\n  readonly strikethrough: 'strikethrough';\n  readonly tabbable: 'tabbable';\n  readonly table: 'table';\n  readonly tableCell: 'tableCell';\n  readonly tableRow: 'tableRow';\n  readonly textAlign: 'textAlign';\n  readonly toc: 'toc';\n  readonly details: 'details';\n  readonly detailsSummary: 'detailsSummary';\n  readonly trailingBlock: 'trailingBlock';\n  readonly underline: 'underline';\n  readonly upload: 'upload';\n  readonly video: 'video';\n  readonly wordPaste: 'wordPaste';\n}",
           "source": null,
           "typeParameters": []
         },
@@ -28478,6 +28478,127 @@
             "TElement extends Element$1 = Element$1",
             "TRoot extends RootKey = RootKey"
           ]
+        },
+        "platejs/reference:BaseReferencePlugin": {
+          "aliases": [],
+          "documentation": "Stateless inline markable-void primitive unifying rename-safe wikilinks,\nblock references, hover-transclusion anchors, and version-pinned citations.",
+          "entrypoint": "platejs/reference",
+          "kind": "const",
+          "name": "BaseReferencePlugin",
+          "runtime": true,
+          "signature": "BaseReferencePlugin: BasePlugin<Readonly<{\n  formats: true;\n}> & Readonly<{\n  name: \"reference\";\n}> & Readonly<Record<never, never>> & Readonly<{\n  update: {\n    readonly insert: TxDeclaredMethod<(input: ReferenceInsertInput, options?: ReferenceInsertOptions) => void>;\n  };\n}> & Readonly<{\n  __pluginWritableProperties: Readonly<{\n    descriptor: PropertyStringDescriptor<{\n      readonly validate: typeof isValidReferenceString;\n      readonly validationVersion: 1;\n    }>;\n    key: \"alias\";\n    localId: \"alias\";\n    ownerName: \"reference\";\n    placement: \"element\";\n    unaliased: true;\n    value: string;\n  }> | Readonly<{\n    descriptor: PropertyStringDescriptor<{\n      readonly validate: typeof isValidReferenceString;\n      readonly validationVersion: 1;\n    }>;\n    key: \"blockId\";\n    localId: \"blockId\";\n    ownerName: \"reference\";\n    placement: \"element\";\n    unaliased: true;\n    value: string;\n  }> | Readonly<{\n    descriptor: PropertyStringDescriptor<{\n      readonly validate: typeof isValidReferenceString;\n      readonly validationVersion: 1;\n    }>;\n    key: \"label\";\n    localId: \"label\";\n    ownerName: \"reference\";\n    placement: \"element\";\n    unaliased: true;\n    value: string;\n  }> | Readonly<{\n    descriptor: PropertyStringDescriptor<{\n      readonly validate: typeof isValidReferenceString;\n      readonly validationVersion: 1;\n    }>;\n    key: \"quote\";\n    localId: \"quote\";\n    ownerName: \"reference\";\n    placement: \"element\";\n    unaliased: true;\n    value: string;\n  }> | Readonly<{\n    descriptor: PropertyStringDescriptor<{\n      readonly required: true;\n      readonly validate: typeof isValidReferenceString;\n      readonly validationVersion: 1;\n    }>;\n    key: \"ref\";\n    localId: \"ref\";\n    ownerName: \"reference\";\n    placement: \"element\";\n    unaliased: true;\n    value: string;\n  }> | Readonly<{\n    descriptor: PropertyStringDescriptor<{\n      readonly validate: typeof isValidReferenceString;\n      readonly validationVersion: 1;\n    }>;\n    key: \"revision\";\n    localId: \"revision\";\n    ownerName: \"reference\";\n    placement: \"element\";\n    unaliased: true;\n    value: string;\n  }> | Readonly<{\n    descriptor: PropertyStringDescriptor<{\n      readonly validate: typeof isValidReferenceString;\n      readonly validationVersion: 1;\n    }>;\n    key: \"root\";\n    localId: \"root\";\n    ownerName: \"reference\";\n    placement: \"element\";\n    unaliased: true;\n    value: string;\n  }>;\n  schema: {\n    readonly element: {\n      readonly properties: {\n        alias: PropertyStringDescriptor<{\n          readonly validate: typeof isValidReferenceString;\n          readonly validationVersion: 1;\n        }>;\n        blockId: PropertyStringDescriptor<{\n          readonly validate: typeof isValidReferenceString;\n          readonly validationVersion: 1;\n        }>;\n        label: PropertyStringDescriptor<{\n          readonly validate: typeof isValidReferenceString;\n          readonly validationVersion: 1;\n        }>;\n        quote: PropertyStringDescriptor<{\n          readonly validate: typeof isValidReferenceString;\n          readonly validationVersion: 1;\n        }>;\n        ref: PropertyStringDescriptor<{\n          readonly required: true;\n          readonly validate: typeof isValidReferenceString;\n          readonly validationVersion: 1;\n        }>;\n        revision: PropertyStringDescriptor<{\n          readonly validate: typeof isValidReferenceString;\n          readonly validationVersion: 1;\n        }>;\n        root: PropertyStringDescriptor<{\n          readonly validate: typeof isValidReferenceString;\n          readonly validationVersion: 1;\n        }>;\n      };\n      readonly void: \"markable-inline\";\n    };\n  };\n}>>",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/reference:evaluateReferenceDrift": {
+          "aliases": [],
+          "documentation": "Evaluate whether a pinned reference or citation has drifted from its target.\n\nWhen `quote` is present, quote matching always runs even if `revision` equals\n`target.revision`, preventing silent drift or spoofed revision tokens.",
+          "entrypoint": "platejs/reference",
+          "kind": "function",
+          "name": "evaluateReferenceDrift",
+          "runtime": true,
+          "signature": "declare function evaluateReferenceDrift(reference: Pick<ReferenceInsertInput, 'blockId' | 'quote' | 'ref' | 'revision' | 'root'>, target: ReferenceDriftTarget | null): ReferenceDriftResult;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/reference:extractDocumentReferences": {
+          "aliases": [],
+          "documentation": "Extract all outgoing reference occurrences across `main` and all named `roots`\nof a detached `EditorDocumentValue` without constructing an editor.",
+          "entrypoint": "platejs/reference",
+          "kind": "function",
+          "name": "extractDocumentReferences",
+          "runtime": true,
+          "signature": "declare function extractDocumentReferences(document: EditorDocumentValue, options?: ExtractDocumentReferencesOptions): readonly ExtractedDocumentReference[];",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/reference:ExtractDocumentReferencesOptions": {
+          "aliases": [],
+          "documentation": "Options for `extractDocumentReferences`.",
+          "entrypoint": "platejs/reference",
+          "kind": "type",
+          "name": "ExtractDocumentReferencesOptions",
+          "runtime": false,
+          "signature": "type ExtractDocumentReferencesOptions = Readonly<{\n  /** Include references inside authored-deleted nodes when `true`. Defaults to `false`. */\n  includeDeleted?: boolean;\n  /** Custom persisted element type name when `BaseReferencePlugin` was configured with a different type. */\n  type?: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/reference:ExtractedDocumentReference": {
+          "aliases": [],
+          "documentation": "Extracted outgoing reference occurrence from a detached `EditorDocumentValue`.",
+          "entrypoint": "platejs/reference",
+          "kind": "type",
+          "name": "ExtractedDocumentReference",
+          "runtime": false,
+          "signature": "type ExtractedDocumentReference = Readonly<{\n  /** Explicit display override when authored on the node. */\n  alias?: string;\n  /** Target block element ID when pinned to a specific block or clause. */\n  blockId?: string;\n  /** Fallback display title snapshot stored on the node. */\n  label?: string;\n  /** Path of the reference node within `sourceRoot`. */\n  path: Path;\n  /** Pinned verbatim quote when present on the node. */\n  quote?: string;\n  /** Stable target document or source identifier. */\n  ref: string;\n  /** Opaque pinned revision token when present on the node. */\n  revision?: string;\n  /** Target named root when addressing a whole tab. */\n  root?: string;\n  /** Persisted ID of the enclosing block containing this reference, if present. */\n  sourceBlockId?: string;\n  /** Root name (`'main'` or named root) where this reference occurs. */\n  sourceRoot: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/reference:ReferenceDefinition": {
+          "aliases": [],
+          "documentation": "Inferred definition type of `BaseReferencePlugin`.",
+          "entrypoint": "platejs/reference",
+          "kind": "type",
+          "name": "ReferenceDefinition",
+          "runtime": false,
+          "signature": "type ReferenceDefinition = DefinitionOf<typeof BaseReferencePlugin>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/reference:ReferenceDriftResult": {
+          "aliases": [],
+          "documentation": "Discriminated drift evaluation result returned by `evaluateReferenceDrift`.",
+          "entrypoint": "platejs/reference",
+          "kind": "type",
+          "name": "ReferenceDriftResult",
+          "runtime": false,
+          "signature": "type ReferenceDriftResult = Readonly<{\n  status: 'unpinned';\n}> | Readonly<{\n  status: 'unavailable';\n}> | Readonly<{\n  status: 'unverifiable';\n}> | Readonly<{\n  currentRevision?: string;\n  liveText?: string;\n  status: 'current';\n}> | Readonly<{\n  currentRevision?: string;\n  liveText?: string;\n  pinnedQuote?: string;\n  pinnedRevision?: string;\n  reanchoredBlockId?: string;\n  reason: 'quote-changed' | 'revision-changed' | 'target-not-found';\n  status: 'drifted';\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/reference:ReferenceDriftTarget": {
+          "aliases": [],
+          "documentation": "Resolved target document or text input passed to `evaluateReferenceDrift`.",
+          "entrypoint": "platejs/reference",
+          "kind": "type",
+          "name": "ReferenceDriftTarget",
+          "runtime": false,
+          "signature": "type ReferenceDriftTarget = Readonly<{\n  /** Target document value (accepted or viewer-redacted). */\n  document?: EditorDocumentValue;\n  /** Pre-extracted visible target text; overrides text extraction from `document` when provided. */\n  liveText?: string;\n  /** Set `true` when redaction hid part of the target so drift cannot be truthfully asserted. */\n  partialVisibility?: boolean;\n  /** Current opaque app or content revision token of the target. */\n  revision?: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/reference:ReferenceElement": {
+          "aliases": [],
+          "documentation": "Inferred element node type produced by `BaseReferencePlugin`.",
+          "entrypoint": "platejs/reference",
+          "kind": "type",
+          "name": "ReferenceElement",
+          "runtime": false,
+          "signature": "type ReferenceElement = ElementOf<typeof BaseReferencePlugin>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/reference:ReferenceInsertInput": {
+          "aliases": [],
+          "documentation": "Input payload for inserting an inline cross-document reference or citation.",
+          "entrypoint": "platejs/reference",
+          "kind": "type",
+          "name": "ReferenceInsertInput",
+          "runtime": false,
+          "signature": "type ReferenceInsertInput = Readonly<{\n  /** Explicit display override that remains stable when the target document is renamed. */\n  alias?: string;\n  /** Optional target block or clause element ID inside the target document. */\n  blockId?: string;\n  /** Offline and export fallback title snapshot; yields to live target title on rename. */\n  label?: string;\n  /** Optional pinned verbatim quote used for citation drift detection. */\n  quote?: string;\n  /** Stable target document or source identifier. */\n  ref: string;\n  /** Optional opaque app or content revision token pinned alongside the citation. */\n  revision?: string;\n  /** Optional target named root for whole-tab references. */\n  root?: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/reference:ReferenceInsertOptions": {
+          "aliases": [],
+          "documentation": "Options for inserting a reference node through `BaseReferencePlugin`.",
+          "entrypoint": "platejs/reference",
+          "kind": "type",
+          "name": "ReferenceInsertOptions",
+          "runtime": false,
+          "signature": "type ReferenceInsertOptions = NodeInsertOptions & {\n  /**\n   * Insert a trailing space when inserting at the current selection at the end\n   * of a block.\n   */\n  trailingSpace?: boolean;\n};",
+          "source": null,
+          "typeParameters": []
         },
         "platejs/resizable/react:Resizable": {
           "aliases": [],

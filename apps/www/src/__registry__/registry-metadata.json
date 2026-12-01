@@ -1,5 +1,5 @@
 {
-  "generation": "03d6aad318113c74ff5a09103bed8052efce6add481a8dff3ef33bf96072fd49",
+  "generation": "8d0457f3aaa00eef633d1603b9906388dbcf514551cd9ba548992078d64d29e5",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -2808,6 +2808,22 @@
         {
           "files": [
             {
+              "path": "components/editor/reference-static.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/reference-static.tsx"
+            }
+          ],
+          "name": "reference-static",
+          "type": "registry:component",
+          "dependencies": [
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ]
+        },
+        {
+          "files": [
+            {
               "path": "components/editor/table-static.tsx",
               "type": "registry:component",
               "target": "@components/editor/table-static.tsx"
@@ -4632,6 +4648,41 @@
             "@plate/inline-combobox",
             "@plate/suggestion-style",
             "@plate/use-mounted"
+          ]
+        },
+        {
+          "files": [
+            {
+              "path": "components/editor/reference.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/reference.tsx"
+            }
+          ],
+          "name": "reference",
+          "type": "registry:component",
+          "description": "Rename-safe bidirectional wikilinks, hover transclusion cards, version-pinned citation drift badges, and a Backlinks panel.",
+          "title": "Reference",
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/reference"
+              }
+            ],
+            "examples": [
+              "reference-demo"
+            ]
+          },
+          "dependencies": [
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/floating-popover",
+            "@plate/inline-combobox",
+            "@plate/suggestion-style",
+            "@plate/use-mounted",
+            "button"
           ]
         },
         {
@@ -8160,6 +8211,39 @@
           "registryDependencies": [
             "@plate/editor",
             "@plate/editor-plugins"
+          ]
+        },
+        {
+          "description": "Bidirectional wikilinks, rename-safe backlinks panel, hover transclusion cards, and version-pinned citation drift detection.",
+          "files": [
+            {
+              "path": "examples/reference-demo.tsx",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/reference",
+                "title": "Reference"
+              }
+            ],
+            "registry": false
+          },
+          "name": "reference-demo",
+          "title": "Reference",
+          "type": "registry:example",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/basic-blocks",
+            "@plate/basic-marks",
+            "@plate/editor",
+            "@plate/reference",
+            "button",
+            "input"
           ]
         },
         {
@@ -11565,6 +11649,22 @@
         {
           "files": [
             {
+              "path": "components/editor/reference-static.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/reference-static.tsx"
+            }
+          ],
+          "name": "reference-static",
+          "type": "registry:component",
+          "dependencies": [
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ]
+        },
+        {
+          "files": [
+            {
               "path": "components/editor/table-static.tsx",
               "type": "registry:component",
               "target": "@components/editor/table-static.tsx"
@@ -13389,6 +13489,41 @@
             "@plate/inline-combobox",
             "@plate/suggestion-style",
             "@plate/use-mounted"
+          ]
+        },
+        {
+          "files": [
+            {
+              "path": "components/editor/reference.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/reference.tsx"
+            }
+          ],
+          "name": "reference",
+          "type": "registry:component",
+          "description": "Rename-safe bidirectional wikilinks, hover transclusion cards, version-pinned citation drift badges, and a Backlinks panel.",
+          "title": "Reference",
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/reference"
+              }
+            ],
+            "examples": [
+              "reference-demo"
+            ]
+          },
+          "dependencies": [
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/floating-popover",
+            "@plate/inline-combobox",
+            "@plate/suggestion-style",
+            "@plate/use-mounted",
+            "button"
           ]
         },
         {
@@ -16917,6 +17052,39 @@
           "registryDependencies": [
             "@plate/editor",
             "@plate/editor-plugins"
+          ]
+        },
+        {
+          "description": "Bidirectional wikilinks, rename-safe backlinks panel, hover transclusion cards, and version-pinned citation drift detection.",
+          "files": [
+            {
+              "path": "examples/reference-demo.tsx",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/reference",
+                "title": "Reference"
+              }
+            ],
+            "registry": false
+          },
+          "name": "reference-demo",
+          "title": "Reference",
+          "type": "registry:example",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/basic-blocks",
+            "@plate/basic-marks",
+            "@plate/editor",
+            "@plate/reference",
+            "button",
+            "input"
           ]
         },
         {

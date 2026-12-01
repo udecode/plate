@@ -189,6 +189,16 @@ export const registryStaticFeatures: Registry['items'] = [
   {
     files: [
       {
+        path: 'components/editor/reference-static.tsx',
+        type: 'registry:component',
+      },
+    ],
+    name: 'reference-static',
+    type: 'registry:component',
+  },
+  {
+    files: [
+      {
         path: 'components/editor/table-static.tsx',
         type: 'registry:component',
       },
@@ -1113,6 +1123,23 @@ export const registryFeatures: Registry['items'] = [
     meta: {
       docs: [{ route: '/docs/mention' }],
       examples: ['mention-demo'],
+    },
+  },
+  {
+    files: [
+      {
+        path: 'components/editor/reference.tsx',
+        type: 'registry:component',
+      },
+    ],
+    name: 'reference',
+    type: 'registry:component',
+    description:
+      'Rename-safe bidirectional wikilinks, hover transclusion cards, version-pinned citation drift badges, and a Backlinks panel.',
+    title: 'Reference',
+    meta: {
+      docs: [{ route: '/docs/reference' }],
+      examples: ['reference-demo'],
     },
   },
   {

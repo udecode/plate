@@ -21,6 +21,7 @@ export const plateAdditionalEntries = [
   'src/features/lock/index.ts',
   'src/features/media/index.ts',
   'src/features/mention/index.ts',
+  'src/features/reference/index.ts',
   'src/features/table/index.ts',
   'src/features/toc/index.ts',
   'src/react/features/board/index.ts',

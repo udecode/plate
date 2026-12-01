@@ -1,0 +1,208 @@
+---
+title: Reference
+description: Insert rename-safe wikilinks, backlinks, hover transclusion cards, and version-pinned citations.
+docs:
+  - route: /docs/combobox
+    title: Combobox
+  - route: /docs/mention
+    title: Mention
+  - route: /docs/footnote
+    title: Footnote
+  - route: /docs/link
+    title: Link
+---
+
+Typing `[[` opens an inline popup that searches workspace documents and blocks. Selecting an item inserts a markable void `reference` node storing a stable document `ref` and optional `blockId`, `root`, `label`, `alias`, `revision`, and `quote`. The package owns node schema validation, insertion, lossless Markdown and HTML serialization, detached reference extraction, and citation drift evaluation. The copied registry UI owns the `[[` combobox trigger, reactive workspace title lookup, async hover transclusion cards, and the Backlinks panel.
+
+<ComponentPreview name="reference-demo" caption="Switch documents, rename the active document title to watch wikilinks and backlinks update in place, click a reference chip to inspect its hover transclusion card, or toggle a Security Policy clause edit to see citation drift and Update pin." />
+
+<PackageInfo>
+
+## Features
+
+- Inline markable void `reference` nodes with a required non-blank `ref` and optional `blockId`, `root`, `label`, `alias`, `revision`, and `quote`.
+- Rename-safe live title resolution through `ReferenceWorkspaceProvider`, with explicit `alias` overrides (`[[Policy|Residency Clause`) kept intact across renames.
+- Async `FloatingPopover` hover transclusion cards with request cancellation, stale-response rejection, ancestor cycle detection, keyboard/pointer support, and `Update pin` actions.
+- Detached `extractDocumentReferences(document)` across `main` and named `roots` (skipping authored-deleted nodes by default) and `evaluateReferenceDrift(reference, target)` for version-pinned quote verification.
+- Portable RFC 3986 Markdown (`[display](ref:docId?root=...&rev=...&label=...&alias=1#blockId "quote")`), HTML (`data-editor-html-reference-*`), DOCX, and plain-text output.
+
+</PackageInfo>
+
+## Kit usage
+
+<Steps>
+
+### Add the kit
+
+`ReferenceKit` adapts `BaseReferencePlugin` locally via `toReactPlugin(BaseReferencePlugin)` with `ReferenceElement` and the `ReferenceCombobox` (`[[`) slot. Wrap your editor and `BacklinksPanel` in `ReferenceWorkspaceProvider`.
+
+<ComponentSource name="reference" />
+
+```tsx
+import { createEditor } from 'platejs/react';
+
+import {
+  BacklinksPanel,
+  createReferenceWorkspaceStore,
+  ReferenceKit,
+  ReferenceWorkspaceProvider,
+} from '@/components/editor/reference';
+
+export const editor = createEditor({
+  plugins: ReferenceKit,
+});
+```
+
+### Add static rendering
+
+`reference-static` pairs `BaseReferencePlugin` with `ReferenceElementStatic` for server-safe read-only rendering without recursive transclusion.
+
+<ComponentSource name="reference-static" />
+
+</Steps>
+
+## Ownership
+
+| Layer | Owner | What It Does |
+|-------|-------|--------------|
+| `platejs/reference` | Package | Exports `BaseReferencePlugin`, `extractDocumentReferences`, `evaluateReferenceDrift`, and reference TypeScript contracts. |
+| `platejs/combobox/react` | Package | Exports `useCombobox`, which opens the `[[` popup on typed input. |
+| `reference` | Registry UI | Adapts `BaseReferencePlugin` via `toReactPlugin`, and owns `ReferenceWorkspaceProvider`, `ReferenceElement`, `ReferenceCombobox`, `BacklinksPanel`, and `ReferenceKit`. |
+| `reference-static` | Registry UI | Configures `BaseReferencePlugin` with `ReferenceElementStatic` in `BaseReferenceKit`. |
+| `platejs/markdown` | Package | Serializes references as `ref:` links at priority `11` and parses them back alongside mentions and ordinary links. |
+
+## Manual usage
+
+<Steps>
+
+### Install package
+
+```bash
+npm install platejs
+```
+
+### Register the plugin
+
+```tsx
+import { BaseReferencePlugin } from 'platejs/reference';
+import { createEditor, toReactPlugin } from 'platejs/react';
+
+import {
+  ReferenceCombobox,
+  ReferenceElement,
+} from '@/components/editor/reference';
+
+const ReferencePlugin = toReactPlugin(BaseReferencePlugin);
+
+export const editor = createEditor({
+  plugins: [
+    ReferencePlugin.configure({
+      component: ReferenceElement,
+      slots: { afterEditable: ReferenceCombobox },
+    }),
+  ],
+});
+```
+
+### Insert a reference or pinned citation
+
+Call `update.insert` inside a transaction. Pass `{ trailingSpace: true }` to insert a trailing space when the reference lands at the end of a block.
+
+```tsx
+editor.update((tx) => {
+  tx.plugin(BaseReferencePlugin).insert(
+    {
+      blockId: 'clause-4',
+      label: 'Security Policy # Clause 4',
+      quote: 'Customer data must remain within customer-owned infrastructure.',
+      ref: 'doc-security-policy',
+      revision: 'v1',
+    },
+    { trailingSpace: true }
+  );
+});
+```
+
+### Extract backlinks and check citation drift
+
+Use `extractDocumentReferences` and `evaluateReferenceDrift` on detached `EditorDocumentValue` payloads without constructing a live editor.
+
+```ts
+import {
+  evaluateReferenceDrift,
+  extractDocumentReferences,
+} from 'platejs/reference';
+
+const references = extractDocumentReferences(sourceDocument);
+const drift = evaluateReferenceDrift(references[0], {
+  document: targetDocument,
+  revision: targetRevision,
+});
+```
+
+</Steps>
+
+## Value shape
+
+`PLUGINS.reference` identifies the capability and its default persisted element type is `reference`.
+
+```tsx
+const value = [
+  {
+    children: [
+      { text: 'Enforces ' },
+      {
+        alias: 'Residency Clause',
+        blockId: 'clause-4',
+        children: [{ text: '' }],
+        label: 'Security Policy',
+        quote: 'Customer data must remain within customer-owned infrastructure.',
+        ref: 'doc-security-policy',
+        revision: 'v1',
+        type: 'reference',
+      },
+      { text: '.' },
+    ],
+    type: 'paragraph',
+  },
+];
+```
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `type` | `'reference'` | Inline markable void reference node. |
+| `ref` | `string` | Required non-blank target document or source identifier (no NUL bytes). |
+| `blockId` | `string` | Optional non-blank block or clause ID in the target document; preserved unchanged across copy and paste. |
+| `root` | `string` | Optional non-blank named root for whole-tab references; block lookups search across all roots by `blockId`. |
+| `label` | `string` | Optional offline and export fallback title snapshot; yields to the live workspace title on rename. |
+| `alias` | `string` | Optional explicit display override that stays unchanged when the target document is renamed. |
+| `revision` | `string` | Optional opaque app or content version token pinned alongside a citation. |
+| `quote` | `string` | Optional verbatim quote verified independently of `revision` equality during drift evaluation. |
+| `children` | `[{ text: '' }]` | Empty child required for Plate inline void nodes. |
+
+## Formats
+
+### Markdown
+
+`platejs/markdown` writes references at priority `11` (distinct from `BaseMentionPlugin` at `10` and `BaseLinkPlugin` at `0`) using RFC 3986 query-before-fragment `ref:` URLs: `[display](ref:<ref>[?root=...&rev=...&label=...&alias=1&quote=...][#<blockId>] "quote")`. Single-line quotes serialize in the CommonMark link title; multiline quotes serialize in the `quote` query parameter so blank lines remain lossless. Uniform marks on the reference child leaf round-trip cleanly; partial marks report a lossy diagnostic.
+
+### HTML
+
+Serializes as `<span data-editor-html-reference data-editor-html-reference-ref="..." ...>display</span>` with optional `block-id`, `root`, `label`, `alias`, `revision`, and `quote` attributes, wrapped by installed mark tags and parsed back losslessly.
+
+### DOCX and plain text
+
+Exports the resolved display text (`alias ?? label ?? ref`) without a prefix. DOCX export is encode-only and writes plain display text rather than overriding `BaseLinkPlugin`'s hyperlink decoder.
+
+## API Reference
+
+| API | Package | Use |
+|-----|---------|-----|
+| `BaseReferencePlugin` | `platejs/reference` | Stateless headless inline markable void reference plugin with insertion and format mappings. |
+| `ReferenceInsertInput`, `ReferenceInsertOptions` | `platejs/reference` | Input payload and insertion options (`trailingSpace?: boolean`) for `update.insert`. |
+| `ReferenceDefinition`, `ReferenceElement` | `platejs/reference` | Derived plugin definition and element types for `BaseReferencePlugin`. |
+| `extractDocumentReferences(document, options?)` | `platejs/reference` | Pure detached extractor returning outgoing reference occurrences across `main` and named `roots`. |
+| `evaluateReferenceDrift(reference, target)` | `platejs/reference` | Pure drift evaluator returning `'unpinned' \| 'unavailable' \| 'unverifiable' \| 'current' \| 'drifted'`, always verifying `quote` independently of `revision`. |
+| `ExtractedDocumentReference`, `ExtractDocumentReferencesOptions`, `ReferenceDriftTarget`, `ReferenceDriftResult` | `platejs/reference` | Type contracts for detached extraction and citation drift evaluation. |
+| `ReferenceWorkspaceProvider`, `createReferenceWorkspaceStore`, `ReferenceElement`, `ReferenceCombobox`, `BacklinksPanel`, `ReferenceKit` | Copied registry UI (`reference`) | Workspace title store, rename-safe inline chip with async hover transclusion card, `[[` combobox, and Backlinks panel. |
+| `ReferenceElementStatic`, `BaseReferenceKit` | Copied registry UI (`reference-static`) | Server-safe static reference renderer and kit. |

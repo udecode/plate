@@ -1,0 +1,18 @@
+{
+  "$schema": "https://ui.shadcn.com/schema/registry-item.json",
+  "name": "reference-static",
+  "dependencies": [
+    "cn",
+    "diff-match-patch-ts@^0.6.0",
+    "platejs"
+  ],
+  "files": [
+    {
+      "path": "src/registry/components/editor/reference-static.tsx",
+      "content": "import { cn } from 'cn';\nimport { BaseReferencePlugin } from 'platejs/reference';\nimport { type EditorElementProps, EditorElement } from 'platejs/static';\nimport * as React from 'react';\n\nexport function ReferenceElementStatic(\n  props: EditorElementProps<typeof BaseReferencePlugin>\n) {\n  const { element } = props;\n  const label = element.alias ?? element.label ?? element.ref;\n  const leaf = element.children[0];\n  const hasUnderline = leaf.underline === true;\n  const hasStrikethrough = leaf.strikethrough === true;\n\n  return (\n    <EditorElement\n      {...props}\n      as=\"span\"\n      className={cn(\n        'inline-block rounded-md border border-border bg-muted/70 px-1.5 py-0.5 align-baseline font-medium text-sm',\n        leaf.bold === true && 'font-bold',\n        leaf.italic === true && 'italic',\n        hasUnderline && hasStrikethrough\n          ? '[text-decoration-line:underline_line-through]'\n          : cn(hasUnderline && 'underline', hasStrikethrough && 'line-through')\n      )}\n      attributes={{\n        ...props.attributes,\n        'data-editor-value': label,\n        'data-slot': 'reference-static',\n      }}\n    >\n      {props.children}\n      {label}\n    </EditorElement>\n  );\n}\n\nexport const BaseReferenceKit = [\n  BaseReferencePlugin.configure({\n    component: ReferenceElementStatic,\n  }),\n];\n",
+      "type": "registry:component",
+      "target": "@components/editor/reference-static.tsx"
+    }
+  ],
+  "type": "registry:component"
+}

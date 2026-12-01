@@ -74,6 +74,7 @@
     "../src/features/lock/**/*",
     "../src/features/media/**/*",
     "../src/features/mention/**/*",
+    "../src/features/reference/**/*",
     "../src/features/table/**/*",
     "../src/features/toc/**/*",
     "../src/react/features/board/**/*",
