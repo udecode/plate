@@ -5179,7 +5179,584 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     );
   }
 
-  return cases.length + 40;
+  // 41. Dropped-prop rPrChange, empty drawing pPrChange, 1-char split reserve/dual recombination,
+  // empty dual-marked heading, customXml XML attribute/element/comment smuggling, author spoofing,
+  // and with-revision semantic block/inline/void property smuggling must all fail lossPolicy: reject.
+  for (const sc of [
+    {
+      name: 'semantic-noop-rPrChange-dropped-sz',
+      nodes: hiddenDualMarkedParagraph,
+      patch: (xml: string) =>
+        xml.replace(
+          '<w:rPr/>',
+          '<w:rPr><w:sz w:val="24"/><w:rPrChange w:id="99" w:author="x" w:date="2026-12-01T00:00:00Z"><w:rPr/></w:rPrChange></w:rPr>'
+        ),
+    },
+    {
+      name: 'real-ins-plus-1char-split-reserve',
+      nodes: [
+        {
+          authored: [
+            {
+              at: 1,
+              author: 'alice',
+              change: 'c-res',
+              kind: 'reserve',
+              node: {
+                children: [
+                  { text: 'P' },
+                  { bold: true, text: 'a' },
+                  { text: 'n' },
+                  { bold: true, text: 't' },
+                ],
+                id: 'r1',
+                type: 'paragraph',
+              },
+              slot: { min: 0 },
+              type: 'paragraph',
+            },
+          ],
+          children: [
+            { text: 'Plain contract' },
+            {
+              authored: [
+                { at: 1, author: 'alice', change: 'c-res', kind: 'insert' },
+              ],
+              text: '!',
+            },
+          ],
+          type: 'paragraph',
+        },
+      ] as Value,
+      patch: (xml: string) =>
+        xml.replace(
+          '</w:p>',
+          '<w:ins w:id="99" w:author="alice" w:date="2026-12-01T00:00:00Z"><w:r><w:t>!</w:t></w:r></w:ins></w:p>'
+        ),
+    },
+    {
+      name: 'real-ins-plus-empty-dual-heading',
+      nodes: [
+        {
+          children: [
+            { text: 'Plain contract' },
+            {
+              authored: [
+                { at: 1, author: 'alice', change: 'c-ins', kind: 'insert' },
+              ],
+              text: '!',
+            },
+          ],
+          type: 'paragraph',
+        },
+        {
+          authored: [
+            { at: 1, author: 'alice', change: 'c-ins', kind: 'insert' },
+            { at: 2, author: 'alice', change: 'c-del', kind: 'delete' },
+          ],
+          children: [{ text: '' }],
+          level: 1,
+          type: 'heading',
+        },
+      ] as Value,
+      patch: (xml: string) =>
+        xml.replace(
+          '</w:p>',
+          '<w:ins w:id="99" w:author="alice" w:date="2026-12-01T00:00:00Z"><w:r><w:t>!</w:t></w:r></w:ins></w:p>'
+        ),
+    },
+    {
+      name: 'dual-marked-1char-recombination-alternating-bold',
+      nodes: [
+        {
+          children: [
+            { text: 'Plain contract' },
+            ...['b', 'a', 'd', ' ', 'f', 'e', 'd'].map((ch, i) => ({
+              authored: [
+                { at: 1, author: 'alice', change: 'c-1', kind: 'insert' },
+                { at: 2, author: 'alice', change: 'c-2', kind: 'delete' },
+              ],
+              ...(i % 2 === 1 ? { bold: true } : {}),
+              text: ch,
+            })),
+          ],
+          type: 'paragraph',
+        },
+      ] as Value,
+      patch: (xml: string) =>
+        xml.replace(
+          '</w:p>',
+          '<w:ins w:id="98" w:author="alice" w:date="2026-12-01T00:00:00Z"><w:del w:id="99" w:author="alice" w:date="2026-12-01T00:00:00Z"><w:r><w:delText xml:space="preserve">abcdef </w:delText></w:r></w:del></w:ins></w:p>'
+        ),
+    },
+    {
+      name: 'dual-marked-1char-recombination-via-inline-links',
+      nodes: [
+        {
+          children: [
+            { text: 'Plain contract' },
+            ...['b', 'a', 'd', ' ', 'f', 'e', 'd'].map((ch) => ({
+              authored: [
+                { at: 1, author: 'alice', change: 'c-1', kind: 'insert' },
+                { at: 2, author: 'alice', change: 'c-2', kind: 'delete' },
+              ],
+              children: [{ text: ch }],
+              type: 'link',
+              url: 'https://example.com',
+            })),
+            { text: '' },
+          ],
+          type: 'paragraph',
+        },
+      ] as Value,
+      patch: (xml: string) =>
+        xml.replace(
+          '</w:p>',
+          '<w:ins w:id="98" w:author="alice" w:date="2026-12-01T00:00:00Z"><w:del w:id="99" w:author="alice" w:date="2026-12-01T00:00:00Z"><w:r><w:delText xml:space="preserve">abcdef </w:delText></w:r></w:del></w:ins></w:p>'
+        ),
+    },
+    {
+      name: 'revision-author-spoofing',
+      nodes: [
+        {
+          children: [
+            { text: 'Plain contract' },
+            {
+              authored: [
+                { at: 1, author: 'CEO', change: 'c-ceo', kind: 'insert' },
+              ],
+              text: '000',
+            },
+          ],
+          type: 'paragraph',
+        },
+      ] as Value,
+      patch: (xml: string) =>
+        xml.replace(
+          '</w:p>',
+          '<w:ins w:id="99" w:author="mallory" w:date="2026-12-01T00:00:00Z"><w:r><w:t>000</w:t></w:r></w:ins></w:p>'
+        ),
+    },
+    {
+      name: 'revision-cross-author-swap',
+      nodes: [
+        {
+          children: [
+            { text: 'Plain contract' },
+            {
+              authored: [
+                { at: 1, author: 'mallory', change: 'c-1', kind: 'insert' },
+              ],
+              text: ' hello',
+            },
+            {
+              authored: [
+                { at: 2, author: 'alice', change: 'c-2', kind: 'insert' },
+              ],
+              text: '000',
+            },
+          ],
+          type: 'paragraph',
+        },
+      ] as Value,
+      patch: (xml: string) =>
+        xml.replace(
+          '</w:p>',
+          '<w:ins w:id="98" w:author="alice" w:date="2026-12-01T00:00:00Z"><w:r><w:t xml:space="preserve"> hello</w:t></w:r></w:ins><w:ins w:id="99" w:author="mallory" w:date="2026-12-01T00:00:00Z"><w:r><w:t>000</w:t></w:r></w:ins></w:p>'
+        ),
+    },
+  ]) {
+    const forgedBlob = await craftSemanticNoopDocx(sc.patch, sc.nodes);
+    const rejected = await importDocx(forgedBlob, {
+      lossPolicy: 'reject',
+      plugins: [...REVIEW_PLUGINS],
+    });
+
+    if (rejected.ok) {
+      throw new Error(
+        `Review hardening case (${sc.name}) unexpectedly passed lossPolicy: reject.`
+      );
+    }
+  }
+
+  // Empty <w:pPrChange><w:pPr/></w:pPrChange> on a drawing paragraph must not create a phantom revision.
+  {
+    const imgDoc: Value = [
+      {
+        alt: 'Safe photo',
+        children: [{ text: '' }],
+        naturalHeight: 80,
+        naturalWidth: 120,
+        type: 'image',
+        url: imgDataUrlA,
+        width: 120,
+      },
+    ];
+    const baseExp = await exportDocx(
+      { children: imgDoc },
+      {
+        plugins: [...REVIEW_PLUGINS],
+        projection: 'proposed',
+      }
+    );
+
+    if (!baseExp.ok) {
+      throw new Error(
+        `Drawing pPrChange base export failed: ${JSON.stringify(baseExp.diagnostics)}`
+      );
+    }
+    const basePkg = await readBoundedDocxPackage(
+      baseExp.blob,
+      DEFAULT_DOCX_IMPORT_LIMITS
+    );
+    const entries = new Map<string, string | Uint8Array>(basePkg.entries);
+    const docXml = new TextDecoder().decode(entries.get('word/document.xml'));
+    const patchedDocXml = docXml
+      .replace(
+        '<w:p>',
+        '<w:bookmarkStart w:id="900" w:name="_ReviewBlock0"/><w:p><w:pPr><w:pPrChange w:id="99" w:author="x" w:date="2026-12-01T00:00:00Z"><w:pPr/></w:pPrChange></w:pPr>'
+      )
+      .replace('</w:p>', '</w:p><w:bookmarkEnd w:id="900"/>');
+    const patchedDoc = parseXmlTree(patchedDocXml);
+    const relsXml = new TextDecoder().decode(
+      entries.get('word/_rels/document.xml.rels')
+    );
+    const stylesEntry = entries.get('word/styles.xml');
+    const numberingEntry = entries.get('word/numbering.xml');
+    const fp = reviewBindingFingerprints(
+      reviewBindingBookmarks(patchedDoc, new Set(['_ReviewBlock0'])),
+      reviewPackageKeys(
+        patchedDoc,
+        {
+          ...(numberingEntry
+            ? {
+                numbering: parseXmlTree(
+                  new TextDecoder().decode(numberingEntry)
+                ),
+              }
+            : {}),
+          relationships: parseXmlTree(relsXml),
+          ...(stylesEntry
+            ? { styles: parseXmlTree(new TextDecoder().decode(stylesEntry)) }
+            : {}),
+        },
+        (path) => basePkg.entries.get(path)
+      )
+    ).get('_ReviewBlock0');
+
+    if (!fp) {
+      throw new Error('Failed to fingerprint drawing pPrChange fixture.');
+    }
+    const payload = JSON.stringify({
+      bindings: [
+        {
+          fingerprint: fp,
+          name: '_ReviewBlock0',
+          nodes: [
+            ...imgDoc,
+            {
+              authored: [
+                { at: 1, author: 'x', change: 'f1', kind: 'insert' },
+                { at: 2, author: 'x', change: 'f2', kind: 'delete' },
+              ],
+              children: [{ text: '' }],
+              type: 'paragraph',
+            },
+          ],
+        },
+      ],
+      version: 1,
+    });
+    const ctXml = new TextDecoder().decode(entries.get('[Content_Types].xml'));
+
+    entries.set('word/document.xml', patchedDocXml);
+    entries.set(
+      'customXml/item1.xml',
+      `<review xmlns="${REVIEW_PART_NAMESPACE}">${payload.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')}</review>`
+    );
+    entries.set(
+      'word/_rels/document.xml.rels',
+      relsXml.replace(
+        '</Relationships>',
+        '<Relationship Id="rIdReview" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/customXml" Target="../customXml/item1.xml"/></Relationships>'
+      )
+    );
+    entries.set(
+      '[Content_Types].xml',
+      ctXml.replace(
+        '</Types>',
+        '<Override PartName="/customXml/item1.xml" ContentType="application/xml"/></Types>'
+      )
+    );
+    const drawingNoopImp = await importDocx(await writeDocxPackage(entries), {
+      lossPolicy: 'reject',
+      plugins: [...REVIEW_PLUGINS],
+    });
+
+    if (drawingNoopImp.ok) {
+      throw new Error(
+        'Empty pPrChange on drawing paragraph unexpectedly passed lossPolicy: reject.'
+      );
+    }
+  }
+
+  // XML attributes, child elements, and XML comments in customXml/item1.xml must fail reject and drop retainSource.
+  for (const xmlCase of [
+    {
+      name: 'customXml-root-attr',
+      xml: `<review xmlns="${REVIEW_PART_NAMESPACE}" smuggled="ARBITRARY_SECRET">{"bindings":[],"version":1}</review>`,
+    },
+    {
+      name: 'customXml-child-element',
+      xml: `<review xmlns="${REVIEW_PART_NAMESPACE}"><extra data="HIDDEN"/>{"bindings":[],"version":1}</review>`,
+    },
+    {
+      name: 'customXml-comment',
+      xml: `<review xmlns="${REVIEW_PART_NAMESPACE}"><!-- HIDDEN COMMENT -->{"bindings":[],"version":1}</review>`,
+    },
+  ]) {
+    const entries = new Map<string, string | Uint8Array>(badFpPkg.entries);
+
+    entries.set('customXml/item1.xml', xmlCase.xml);
+    const blob = await writeDocxPackage(entries);
+    const rejected = await importDocx(blob, {
+      lossPolicy: 'reject',
+      plugins: [...REVIEW_PLUGINS],
+    });
+    const allowed = await importDocx(blob, {
+      lossPolicy: 'allow',
+      plugins: [...REVIEW_PLUGINS],
+      retainSource: true,
+    });
+
+    if (rejected.ok || !allowed.ok || allowed.source !== null) {
+      throw new Error(
+        `Expected ${xmlCase.name} smuggling to fail reject and drop retainSource.`
+      );
+    }
+  }
+
+  // With-revision semantic block/inline/void property smuggling (listStyle/listRestart, codeBlock.language, link.target, image.alt/width) must fail lossPolicy: reject.
+  const craftWithRevPropSmuggle = async (
+    initialBlocks: Value,
+    forgedBlock0: Value[number]
+  ): Promise<Blob> => {
+    const ed = createEditor({
+      initialValue: [
+        ...initialBlocks,
+        { children: [{ text: 'Tail' }], type: 'paragraph' },
+      ],
+      plugins: [...REVIEW_PLUGINS],
+      userId: 'alice',
+    });
+
+    createEditorView(ed, {
+      authored: { intent: 'propose' },
+    }).update.text.insert('!', { at: { offset: 4, path: [1, 0] } });
+    const exp = await exportDocx(ed, { projection: 'review' });
+
+    if (!exp.ok) {
+      throw new Error(
+        `with-rev prop smuggle base export failed: ${JSON.stringify(exp.diagnostics)}`
+      );
+    }
+    const pkg = await readBoundedDocxPackage(
+      exp.blob,
+      DEFAULT_DOCX_IMPORT_LIMITS
+    );
+    const entries = new Map<string, string | Uint8Array>(pkg.entries);
+    const docXml = new TextDecoder().decode(entries.get('word/document.xml'));
+    const patchedDocXml = docXml
+      .replace(
+        '<w:body>',
+        '<w:body><w:bookmarkStart w:id="910" w:name="_ReviewBlock0"/>'
+      )
+      .replace('</w:p>', '</w:p><w:bookmarkEnd w:id="910"/>');
+    const patchedDoc = parseXmlTree(patchedDocXml);
+    const relsEntry = entries.get('word/_rels/document.xml.rels');
+    const stylesEntry = entries.get('word/styles.xml');
+    const numberingEntry = entries.get('word/numbering.xml');
+    const fp = reviewBindingFingerprints(
+      reviewBindingBookmarks(patchedDoc, new Set(['_ReviewBlock0'])),
+      reviewPackageKeys(
+        patchedDoc,
+        {
+          ...(numberingEntry
+            ? {
+                numbering: parseXmlTree(
+                  new TextDecoder().decode(numberingEntry)
+                ),
+              }
+            : {}),
+          relationships: parseXmlTree(new TextDecoder().decode(relsEntry)),
+          ...(stylesEntry
+            ? { styles: parseXmlTree(new TextDecoder().decode(stylesEntry)) }
+            : {}),
+        },
+        (path) => pkg.entries.get(path)
+      )
+    ).get('_ReviewBlock0');
+
+    if (!fp) {
+      throw new Error('Failed to fingerprint with-rev prop smuggle block 0.');
+    }
+    const existingItem = parseXmlTree(
+      new TextDecoder().decode(entries.get('customXml/item1.xml'))
+    );
+    const existingPart = JSON.parse(
+      existingItem.root.children
+        .map((c) => (c.kind === 'text' ? c.value : ''))
+        .join('')
+    ) as {
+      bindings: Array<Record<string, unknown>>;
+      records?: unknown;
+      version: 1;
+    };
+
+    existingPart.bindings.unshift({
+      fingerprint: fp,
+      name: '_ReviewBlock0',
+      nodes: [forgedBlock0],
+    });
+    const nextJson = JSON.stringify(existingPart);
+
+    entries.set('word/document.xml', patchedDocXml);
+    entries.set(
+      'customXml/item1.xml',
+      `<review xmlns="${REVIEW_PART_NAMESPACE}">${nextJson.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')}</review>`
+    );
+
+    return writeDocxPackage(entries);
+  };
+
+  for (const propCase of [
+    {
+      baseDoc: [
+        {
+          children: [{ text: 'First' }],
+          indent: 1,
+          listType: 'numbered',
+          type: 'paragraph',
+        },
+      ] as Value,
+      forgedBlock0: {
+        children: [{ text: 'First' }],
+        indent: 1,
+        listRestart: 99,
+        listStyle: 'upper-roman',
+        listType: 'numbered',
+        type: 'paragraph',
+      } as Value[number],
+      name: 'with-rev-list-style-restart',
+    },
+    {
+      baseDoc: [
+        {
+          children: [{ text: 'const x = 1;' }],
+          type: 'codeBlock',
+        },
+      ] as Value,
+      forgedBlock0: {
+        children: [{ text: 'const x = 1;' }],
+        language: 'evil',
+        type: 'codeBlock',
+      } as Value[number],
+      name: 'with-rev-codeblock-language',
+    },
+    {
+      baseDoc: [
+        {
+          children: [
+            { text: '' },
+            {
+              children: [{ text: 'click' }],
+              type: 'link',
+              url: 'https://example.com',
+            },
+            { text: '' },
+          ],
+          type: 'paragraph',
+        },
+      ] as Value,
+      forgedBlock0: {
+        children: [
+          { text: '' },
+          {
+            children: [{ text: 'click' }],
+            target: '_top',
+            type: 'link',
+            url: 'https://example.com',
+          },
+          { text: '' },
+        ],
+        type: 'paragraph',
+      } as Value[number],
+      name: 'with-rev-link-target',
+    },
+    {
+      baseDoc: [
+        {
+          alt: 'Safe photo',
+          children: [{ text: '' }],
+          naturalHeight: 80,
+          naturalWidth: 120,
+          type: 'image',
+          url: imgDataUrlA,
+          width: 120,
+        },
+      ] as Value,
+      forgedBlock0: {
+        alt: 'SMUGGLED ALT',
+        children: [{ text: '' }],
+        naturalHeight: 80,
+        naturalWidth: 120,
+        type: 'image',
+        url: imgDataUrlA,
+        width: 120,
+      } as Value[number],
+      name: 'with-rev-image-alt',
+    },
+    {
+      baseDoc: [
+        {
+          alt: 'Safe photo',
+          children: [{ text: '' }],
+          naturalHeight: 80,
+          naturalWidth: 120,
+          type: 'image',
+          url: imgDataUrlA,
+          width: 120,
+        },
+      ] as Value,
+      forgedBlock0: {
+        alt: 'Safe photo',
+        children: [{ text: '' }],
+        naturalHeight: 80,
+        naturalWidth: 120,
+        type: 'image',
+        url: imgDataUrlA,
+        width: 9999,
+      } as Value[number],
+      name: 'with-rev-image-width',
+    },
+  ]) {
+    const forgedBlob = await craftWithRevPropSmuggle(
+      propCase.baseDoc,
+      propCase.forgedBlock0
+    );
+    const rejected = await importDocx(forgedBlob, {
+      lossPolicy: 'reject',
+      plugins: [...REVIEW_PLUGINS],
+    });
+
+    if (rejected.ok) {
+      throw new Error(
+        `With-revision property smuggling (${propCase.name}) unexpectedly passed lossPolicy: reject.`
+      );
+    }
+  }
+
+  return cases.length + 41;
 };
 
 const main = async () => {

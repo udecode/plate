@@ -1763,8 +1763,7 @@ export const readWordStory = (
           );
           const isSemanticNoop =
             oldRunResolved.hidden === newRunResolved.hidden &&
-            dequal(oldRunResolved.marks, newRunResolved.marks) &&
-            dequal(oldRunResolved.dropped, newRunResolved.dropped);
+            dequal(oldRunResolved.marks, newRunResolved.marks);
 
           if (!isSemanticNoop) {
             const revId = registerRevision(rPrChange, 'rPrChange');
@@ -3369,7 +3368,6 @@ export const readWordStory = (
             listItem !== undefined
           );
           const isSemanticNoop =
-            !hasDrawing &&
             oldIsHr === newIsHr &&
             dequal(oldListItem, listItem) &&
             oldResolved.headingLevel === newResolved.headingLevel &&
@@ -3378,8 +3376,7 @@ export const readWordStory = (
             normalizeSemanticAlign(oldResolved.align) ===
               normalizeSemanticAlign(newResolved.align) &&
             oldResolved.indentPx === newResolved.indentPx &&
-            oldResolved.lineHeight === newResolved.lineHeight &&
-            dequal(oldResolved.dropped, newResolved.dropped);
+            oldResolved.lineHeight === newResolved.lineHeight;
 
           if (!isSemanticNoop) {
             const revId = registerRevision(pPrChange, 'pPrChange');

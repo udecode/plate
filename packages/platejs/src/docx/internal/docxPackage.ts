@@ -593,6 +593,7 @@ const inspectXml = (
     parseError ??= invalidPackage(`DOCX contains malformed XML in ${name}.`);
   });
   parser.on('processinginstruction', () => markup.processingInstruction());
+  parser.on('comment', () => markup.comment());
   parser.on('text', (value) => markup.text(value));
   parser.on('cdata', (value) => markup.text(value));
   parser.on('opentag', (tag) => {

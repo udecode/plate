@@ -274,7 +274,8 @@ export const createReviewProjection = (
   const build = (
     nodes: readonly Descendant[],
     root: string,
-    parentPath: Path
+    parentPath: Path,
+    ancestorInsertions: readonly DocxRevision[] = []
   ): Descendant[] =>
     nodes.map((node, index) => {
       const path = [...parentPath, index];
@@ -285,31 +286,41 @@ export const createReviewProjection = (
       const marks = review?.marks ?? [];
       const isText = !ElementApi.isElement(node);
 
-      const insertions = marks.filter(({ kind }) => kind === 'insert');
+      const ownInsertions = marks
+        .filter(({ kind }) => kind === 'insert')
+        .map(revisionOf);
+      const seenInsertionIds = new Set<number>();
+      const insertionsOuterFirst: DocxRevision[] = [];
+
+      for (const rev of [...ancestorInsertions, ...ownInsertions]) {
+        if (seenInsertionIds.has(rev.id)) continue;
+        seenInsertionIds.add(rev.id);
+        insertionsOuterFirst.push(rev);
+      }
       const deletion = marks.find(({ kind }) => kind === 'delete');
 
       if (isText || isInlineVoid(node)) {
         const format = marks.find(({ kind }) => kind === 'format');
 
-        if (insertions.length > 0 || deletion || format) {
+        if (insertionsOuterFirst.length > 0 || deletion || format) {
           const run: ReviewRun = {
             deletion: deletion ? revisionOf(deletion) : null,
             format:
               format && review
                 ? { ...revisionOf(format), previous: review.accepted }
                 : null,
-            insertionsOuterFirst: insertions.map(revisionOf),
+            insertionsOuterFirst,
           };
           const nodeKind = isText ? 'text' : 'element';
 
           runs.push({ node: nodeKind, path, root, run });
           runsByTarget.set(reviewTargetKey(root, nodeKind, path), run);
         }
-      } else if (insertions.length > 0 || deletion) {
+      } else if (insertionsOuterFirst.length > 0 || deletion) {
         const run: ReviewRun = {
           deletion: deletion ? revisionOf(deletion) : null,
           format: null,
-          insertionsOuterFirst: insertions.map(revisionOf),
+          insertionsOuterFirst,
         };
 
         runsByTarget.set(reviewTargetKey(root, 'element', path), run);
@@ -385,7 +396,7 @@ export const createReviewProjection = (
       return {
         ...plain,
         ...shownWidths,
-        children: build(node.children, root, path),
+        children: build(node.children, root, path, insertionsOuterFirst),
       };
     });
   const rootValue = (nodes: Descendant[]): Value =>

@@ -104,6 +104,8 @@ import type {
 } from '../../internal/types';
 import {
   parseXmlTree,
+  XMLNS_NAMESPACE,
+  xmlChildElements,
   xmlElements,
   xmlFindChild,
   xmlGetAttribute,
@@ -245,6 +247,8 @@ type DocxImportTarget<V extends Value> = Readonly<{
     review: EditorDocumentValue,
     proposed: EditorDocumentValue,
     nativeReview: EditorDocumentValue,
+    nativeRawReview: EditorDocumentValue,
+    wordRevisionAuthors: ReadonlySet<string>,
     hasUnbackedPendingMarks: boolean,
     hasReviewBindings: boolean
   ) => boolean;
@@ -1964,6 +1968,8 @@ const compileDocxImportTarget = <V extends Value>(
             review,
             proposed,
             nativeReview,
+            nativeRawReview,
+            wordRevisionAuthors,
             hasUnbackedPendingMarks,
             hasReviewBindings
           ) => {
@@ -2318,14 +2324,31 @@ const compileDocxImportTarget = <V extends Value>(
               value
                 .replaceAll(/\s+/g, '')
                 .replaceAll(/\{([A-Za-z0-9])\}/g, '$1');
-            const voidDetailOf = (record: Record<string, unknown>): string =>
-              typeof record.url === 'string'
-                ? record.url
-                : typeof record.latex === 'string'
-                  ? normalizeLatex(record.latex)
-                  : typeof record.ref === 'string'
-                    ? record.ref
-                    : '';
+            const INLINE_IGNORED_KEYS = new Set([
+              'authored',
+              'children',
+              'id',
+              'type',
+            ]);
+            const inlinePropsOf = (record: Record<string, unknown>): string => {
+              const payload: Record<string, unknown> = {};
+
+              for (const key of Object.keys(record).sort()) {
+                if (INLINE_IGNORED_KEYS.has(key)) continue;
+                const value = record[key];
+
+                if (value !== undefined) {
+                  payload[key] =
+                    key === 'latex' && typeof value === 'string'
+                      ? normalizeLatex(value)
+                      : canonicalizeValue(value);
+                }
+              }
+
+              return Object.keys(payload).length > 0
+                ? JSON.stringify(payload)
+                : '';
+            };
             const canonicalColor = (value: unknown): string => {
               if (typeof value !== 'string') return '';
               const trimmed = value.trim();
@@ -2477,7 +2500,7 @@ const compileDocxImportTarget = <V extends Value>(
                     children: editorSchema.isVoid(node)
                       ? []
                       : collectInlines(node.children),
-                    detail: voidDetailOf(node),
+                    detail: inlinePropsOf(node),
                     kind: 'inline',
                     type: node.type,
                   });
@@ -2487,16 +2510,23 @@ const compileDocxImportTarget = <V extends Value>(
               return out;
             };
 
-            const VOID_LAYOUT_IGNORED_KEYS = new Set([
+            const BLOCK_CHECKED_OR_EPHEMERAL_KEYS = new Set([
               'align',
               'alt',
               'authored',
+              'backgroundColor',
               'caption',
+              'checked',
               'children',
+              'colSizes',
+              'colSpan',
+              'columnWidths',
               'height',
               'heightPx',
               'id',
               'indent',
+              'latex',
+              'level',
               'lineHeight',
               'listId',
               'listLevels',
@@ -2505,7 +2535,12 @@ const compileDocxImportTarget = <V extends Value>(
               'listType',
               'naturalHeight',
               'naturalWidth',
+              'ref',
+              'rowSpan',
+              'size',
+              'textAlign',
               'type',
+              'url',
               'width',
               'widthPx',
             ]);
@@ -2516,24 +2551,103 @@ const compileDocxImportTarget = <V extends Value>(
 
               return '';
             };
+            const canonicalListStyle = (
+              listType: string | undefined,
+              listStyle: unknown
+            ): string | undefined => {
+              if (typeof listStyle === 'string' && listStyle.length > 0) {
+                return listStyle;
+              }
+              if (listType === 'numbered') return 'decimal';
+              if (listType === 'bulleted') return 'disc';
+
+              return undefined;
+            };
+            const parsePxNumber = (value: unknown): number | undefined => {
+              if (
+                typeof value === 'number' &&
+                Number.isFinite(value) &&
+                value > 0
+              ) {
+                return value;
+              }
+              if (
+                typeof value === 'string' &&
+                /^\d+(?:\.\d+)?px$/i.test(value.trim())
+              ) {
+                const parsed = Number.parseFloat(value);
+
+                return Number.isFinite(parsed) && parsed > 0
+                  ? parsed
+                  : undefined;
+              }
+
+              return undefined;
+            };
+            const nonPxDimension = (value: unknown): string | undefined => {
+              if (value === undefined) return undefined;
+              if (parsePxNumber(value) !== undefined) return undefined;
+
+              return JSON.stringify(canonicalizeValue(value));
+            };
+            const effectiveImageDimensions = (
+              record: Record<string, unknown>
+            ): Readonly<{
+              height: number | undefined;
+              rawHeight: string | undefined;
+              rawWidth: string | undefined;
+              width: number | undefined;
+            }> => {
+              const rawWidth = nonPxDimension(record.width);
+              const rawHeight = nonPxDimension(record.height);
+              const naturalWidth = parsePxNumber(record.naturalWidth);
+              const naturalHeight = parsePxNumber(record.naturalHeight);
+              const width = parsePxNumber(record.width) ?? naturalWidth;
+              const explicitHeight = parsePxNumber(record.height);
+              const height =
+                explicitHeight ??
+                (width !== undefined &&
+                naturalWidth !== undefined &&
+                naturalHeight !== undefined
+                  ? Math.round((width / naturalWidth) * naturalHeight)
+                  : naturalHeight);
+
+              return { height, rawHeight, rawWidth, width };
+            };
+            const imageDimensionsMatch = (
+              reviewDim: number | undefined,
+              wordDim: number | undefined
+            ): boolean => {
+              if (reviewDim === undefined) return true;
+              if (wordDim === undefined) return false;
+
+              return Math.abs(reviewDim - wordDim) <= 2;
+            };
 
             type NormalizedBlock = Readonly<{
+              alt: string | undefined;
               backgroundColor: string;
               checked: boolean | undefined;
               children: readonly NormalizedBlock[];
               colSpan: number;
               ignoreIndent: boolean;
+              imageHeight: number | undefined;
+              imageRawHeight: string | undefined;
+              imageRawWidth: string | undefined;
+              imageWidth: number | undefined;
+              indent: number;
               inlines: readonly InlineToken[];
               isLeaf: boolean;
               latex: string | undefined;
               level: number | undefined;
               lineHeight: number | undefined;
+              listRestart: number | undefined;
+              listStyle: string | undefined;
               listType: string | undefined;
               otherProps: string;
               ref: string | undefined;
               rowSpan: number;
               textAlign: string;
-              indent: number;
               type: string;
               url: string | undefined;
             }>;
@@ -2571,24 +2685,17 @@ const compileDocxImportTarget = <V extends Value>(
                     !editorSchema.isVoid(node) &&
                     containsListedNonPlainQuote(node.children))
               );
-            const otherVoidPropsOf = (
-              node: EditorElement,
+            const otherBlockPropsOf = (
               record: Record<string, unknown>
             ): string => {
-              if (!editorSchema.isVoid(node) && !editorSchema.isObject(node)) {
-                return '';
-              }
               const payload: Record<string, unknown> = {};
 
               for (const key of Object.keys(record).sort()) {
-                if (VOID_LAYOUT_IGNORED_KEYS.has(key)) continue;
+                if (BLOCK_CHECKED_OR_EPHEMERAL_KEYS.has(key)) continue;
                 const value = record[key];
 
                 if (value !== undefined) {
-                  payload[key] =
-                    key === 'latex' && typeof value === 'string'
-                      ? normalizeLatex(value)
-                      : canonicalizeValue(value);
+                  payload[key] = canonicalizeValue(value);
                 }
               }
 
@@ -2615,6 +2722,10 @@ const compileDocxImportTarget = <V extends Value>(
                 const isImageBlock =
                   imageDecoder !== undefined &&
                   node.type === imageDecoder.targetType;
+                const listType =
+                  typeof record.listType === 'string'
+                    ? record.listType
+                    : undefined;
 
                 if (
                   relaxListedQuote &&
@@ -2634,13 +2745,22 @@ const compileDocxImportTarget = <V extends Value>(
 
                 if (isImageBlock) {
                   const captionInlines = collectInlines(node.children);
+                  const dims = effectiveImageDimensions(record);
 
                   out.push({
+                    alt:
+                      typeof record.alt === 'string' && record.alt.length > 0
+                        ? record.alt
+                        : undefined,
                     backgroundColor: '',
                     checked: undefined,
                     children: [],
                     colSpan: 1,
                     ignoreIndent: ignoreQuoteChildIndent,
+                    imageHeight: dims.height,
+                    imageRawHeight: dims.rawHeight,
+                    imageRawWidth: dims.rawWidth,
+                    imageWidth: dims.width,
                     indent:
                       typeof record.indent === 'number' && record.indent > 0
                         ? record.indent
@@ -2650,11 +2770,13 @@ const compileDocxImportTarget = <V extends Value>(
                     latex: undefined,
                     level: undefined,
                     lineHeight: undefined,
-                    listType:
-                      typeof record.listType === 'string'
-                        ? record.listType
+                    listRestart:
+                      typeof record.listRestart === 'number'
+                        ? record.listRestart
                         : undefined,
-                    otherProps: otherVoidPropsOf(node, record),
+                    listStyle: canonicalListStyle(listType, record.listStyle),
+                    listType,
+                    otherProps: otherBlockPropsOf(record),
                     ref: undefined,
                     rowSpan: 1,
                     textAlign: canonicalAlign(record.textAlign),
@@ -2664,17 +2786,24 @@ const compileDocxImportTarget = <V extends Value>(
                   });
                   if (captionInlines.length > 0) {
                     out.push({
+                      alt: undefined,
                       backgroundColor: '',
                       checked: undefined,
                       children: [],
                       colSpan: 1,
                       ignoreIndent: true,
+                      imageHeight: undefined,
+                      imageRawHeight: undefined,
+                      imageRawWidth: undefined,
+                      imageWidth: undefined,
                       indent: 0,
                       inlines: captionInlines,
                       isLeaf: true,
                       latex: undefined,
                       level: undefined,
                       lineHeight: undefined,
+                      listRestart: undefined,
+                      listStyle: undefined,
                       listType: undefined,
                       otherProps: '',
                       ref: undefined,
@@ -2713,6 +2842,10 @@ const compileDocxImportTarget = <V extends Value>(
                     );
 
                 out.push({
+                  alt:
+                    typeof record.alt === 'string' && record.alt.length > 0
+                      ? record.alt
+                      : undefined,
                   backgroundColor: canonicalColor(record.backgroundColor),
                   checked:
                     typeof record.checked === 'boolean'
@@ -2724,6 +2857,10 @@ const compileDocxImportTarget = <V extends Value>(
                       ? record.colSpan
                       : 1,
                   ignoreIndent: ignoreQuoteChildIndent,
+                  imageHeight: undefined,
+                  imageRawHeight: undefined,
+                  imageRawWidth: undefined,
+                  imageWidth: undefined,
                   indent:
                     typeof record.indent === 'number' && record.indent > 0
                       ? record.indent
@@ -2741,11 +2878,13 @@ const compileDocxImportTarget = <V extends Value>(
                     Number.isFinite(record.lineHeight)
                       ? Math.round(record.lineHeight * 100) / 100
                       : undefined,
-                  listType:
-                    typeof record.listType === 'string'
-                      ? record.listType
+                  listRestart:
+                    typeof record.listRestart === 'number'
+                      ? record.listRestart
                       : undefined,
-                  otherProps: otherVoidPropsOf(node, record),
+                  listStyle: canonicalListStyle(listType, record.listStyle),
+                  listType,
+                  otherProps: otherBlockPropsOf(record),
                   ref: typeof record.ref === 'string' ? record.ref : undefined,
                   rowSpan:
                     typeof record.rowSpan === 'number' && record.rowSpan > 1
@@ -2845,11 +2984,18 @@ const compileDocxImportTarget = <V extends Value>(
                   a.level !== b.level ||
                   a.checked !== b.checked ||
                   a.url !== b.url ||
+                  a.alt !== b.alt ||
                   a.latex !== b.latex ||
                   a.ref !== b.ref ||
                   a.textAlign !== b.textAlign ||
                   a.lineHeight !== b.lineHeight ||
                   a.listType !== b.listType ||
+                  a.listStyle !== b.listStyle ||
+                  a.listRestart !== b.listRestart ||
+                  a.imageRawWidth !== b.imageRawWidth ||
+                  a.imageRawHeight !== b.imageRawHeight ||
+                  !imageDimensionsMatch(a.imageWidth, b.imageWidth) ||
+                  !imageDimensionsMatch(a.imageHeight, b.imageHeight) ||
                   a.colSpan !== b.colSpan ||
                   a.rowSpan !== b.rowSpan ||
                   a.backgroundColor !== b.backgroundColor ||
@@ -3207,12 +3353,221 @@ const compileDocxImportTarget = <V extends Value>(
               }
             }
 
+            const collectAuthoredAuthors = (
+              nodes: readonly Descendant[],
+              excludeKinds: ReadonlySet<string>,
+              out = new Set<string>()
+            ): Set<string> => {
+              const addFromOver = (over: unknown): void => {
+                if (!Array.isArray(over)) return;
+                for (const item of over) {
+                  if (Array.isArray(item)) {
+                    addFromOver(item);
+                    continue;
+                  }
+                  if (!item || typeof item !== 'object') continue;
+                  const rec = item as Record<string, unknown>;
+
+                  if (typeof rec.author === 'string') out.add(rec.author);
+                  if (rec.member && typeof rec.member === 'object') {
+                    const member = rec.member as Record<string, unknown>;
+
+                    if (
+                      typeof member.author === 'string' &&
+                      (typeof member.kind !== 'string' ||
+                        !excludeKinds.has(member.kind))
+                    ) {
+                      out.add(member.author);
+                    }
+                  }
+                }
+              };
+
+              for (const node of nodes) {
+                const record = node as Record<string, unknown>;
+
+                if (Array.isArray(record.authored)) {
+                  for (const member of record.authored) {
+                    if (
+                      !member ||
+                      typeof member !== 'object' ||
+                      Array.isArray(member)
+                    ) {
+                      continue;
+                    }
+                    const entry = member as Record<string, unknown>;
+
+                    if (
+                      typeof entry.kind === 'string' &&
+                      excludeKinds.has(entry.kind)
+                    ) {
+                      continue;
+                    }
+                    if (typeof entry.author === 'string') {
+                      out.add(entry.author);
+                    }
+                    addFromOver(entry.over);
+                  }
+                }
+                if (ElementApi.isElement(node)) {
+                  collectAuthoredAuthors(node.children, excludeKinds, out);
+                }
+              }
+
+              return out;
+            };
+            const collectAuthorEditSegments = (
+              nodes: readonly Descendant[],
+              ancestorInsAuthors: ReadonlySet<string> = new Set(),
+              ancestorDelAuthors: ReadonlySet<string> = new Set(),
+              out = {
+                del: new Map<string, string[]>(),
+                ins: new Map<string, string[]>(),
+              }
+            ): {
+              del: Map<string, string[]>;
+              ins: Map<string, string[]>;
+            } => {
+              const pushText = (
+                map: Map<string, string[]>,
+                author: string,
+                text: string
+              ) => {
+                let list = map.get(author);
+
+                if (!list) {
+                  list = [];
+                  map.set(author, list);
+                }
+                list.push(text);
+              };
+
+              for (const node of nodes) {
+                const record = node as Record<string, unknown>;
+                const ownIns = new Set<string>();
+                const ownDel = new Set<string>();
+
+                if (Array.isArray(record.authored)) {
+                  for (const member of record.authored) {
+                    if (!member || typeof member !== 'object') continue;
+                    const { author, kind } = member as Record<string, unknown>;
+
+                    if (typeof author !== 'string') continue;
+                    if (kind === 'insert') ownIns.add(author);
+                    else if (kind === 'delete') ownDel.add(author);
+                  }
+                }
+                const insAuthors =
+                  ownIns.size > 0 ? ownIns : ancestorInsAuthors;
+                const delAuthors =
+                  ownDel.size > 0 ? ownDel : ancestorDelAuthors;
+
+                if (TextApi.isText(node)) {
+                  if (node.text.length > 0) {
+                    if (insAuthors.size > 0 && delAuthors.size === 0) {
+                      for (const author of insAuthors) {
+                        pushText(out.ins, author, node.text);
+                      }
+                    } else if (delAuthors.size > 0 && insAuthors.size === 0) {
+                      for (const author of delAuthors) {
+                        pushText(out.del, author, node.text);
+                      }
+                    }
+                  }
+                } else if (!editorSchema.isVoid(node)) {
+                  collectAuthorEditSegments(
+                    node.children,
+                    insAuthors,
+                    delAuthors,
+                    out
+                  );
+                }
+              }
+
+              return out;
+            };
+            const segmentsOrderedInText = (
+              segments: readonly string[],
+              haystack: string
+            ): boolean => {
+              let offset = 0;
+
+              for (const segment of segments) {
+                const found = haystack.indexOf(segment, offset);
+
+                if (found === -1) return false;
+                offset = found + segment.length;
+              }
+
+              return true;
+            };
+            if (hasWordRevisions) {
+              const nativeAuthors = collectAuthoredAuthors(
+                nativeRawReview.children,
+                new Set()
+              );
+
+              for (const author of wordRevisionAuthors) {
+                nativeAuthors.add(author);
+              }
+              const reviewAuthors = collectAuthoredAuthors(
+                review.children,
+                new Set(['joined'])
+              );
+
+              for (const author of reviewAuthors) {
+                if (!nativeAuthors.has(author)) return false;
+              }
+              const reviewAuthorText = collectAuthorEditSegments(
+                review.children
+              );
+              const nativeAuthorText = collectAuthorEditSegments(
+                nativeRawReview.children
+              );
+
+              for (const [author, segments] of reviewAuthorText.ins) {
+                const nativeJoined = (
+                  nativeAuthorText.ins.get(author) ?? []
+                ).join('');
+
+                if (!segmentsOrderedInText(segments, nativeJoined)) {
+                  return false;
+                }
+              }
+              for (const [author, segments] of reviewAuthorText.del) {
+                const nativeJoined = (
+                  nativeAuthorText.del.get(author) ?? []
+                ).join('');
+
+                if (!segmentsOrderedInText(segments, nativeJoined)) {
+                  return false;
+                }
+              }
+            }
+
             const collectDualMarkedContent = (
               nodes: readonly Descendant[],
               ancestorIns = false,
               ancestorDel = false,
-              out = { blocks: 0, text: '', texts: [] as string[] }
-            ): { blocks: number; text: string; texts: string[] } => {
+              out = {
+                blocks: 0,
+                currentSegment: '',
+                segments: [] as string[],
+                text: '',
+              }
+            ): {
+              blocks: number;
+              currentSegment: string;
+              segments: string[];
+              text: string;
+            } => {
+              const flushSegment = () => {
+                if (out.currentSegment.length > 0) {
+                  out.segments.push(out.currentSegment);
+                  out.currentSegment = '';
+                }
+              };
+
               for (const node of nodes) {
                 const record = node as Record<string, unknown>;
                 let hasIns = ancestorIns;
@@ -3228,23 +3583,29 @@ const compileDocxImportTarget = <V extends Value>(
                   }
                 }
                 if (TextApi.isText(node)) {
-                  if (hasIns && hasDel && node.text.length > 0) {
-                    out.text += node.text;
-                    out.texts.push(node.text);
+                  if (hasIns && hasDel) {
+                    if (node.text.length > 0) {
+                      out.text += node.text;
+                      out.currentSegment += node.text;
+                    }
+                  } else if (node.text.length > 0) {
+                    flushSegment();
                   }
                 } else {
+                  const isInline = editorSchema.isInline(node);
+
+                  if (!isInline) flushSegment();
                   const isVoidOrObj =
                     editorSchema.isVoid(node) || editorSchema.isObject(node);
-                  const isEmptyDualPara =
+                  const isEmptyDualBlock =
                     !isVoidOrObj &&
-                    node.type === defaultBlockType &&
                     hasIns &&
                     hasDel &&
                     node.children.every(
                       (c) => TextApi.isText(c) && c.text.length === 0
                     );
 
-                  if ((isVoidOrObj && hasIns && hasDel) || isEmptyDualPara) {
+                  if ((isVoidOrObj && hasIns && hasDel) || isEmptyDualBlock) {
                     out.blocks += 1;
                   }
                   if (!editorSchema.isVoid(node)) {
@@ -3255,41 +3616,54 @@ const compileDocxImportTarget = <V extends Value>(
                       out
                     );
                   }
+                  if (!isInline) flushSegment();
                 }
               }
+              flushSegment();
 
               return out;
             };
-            const collectAllRawText = (
-              nodes: readonly Descendant[]
-            ): string => {
-              let out = '';
+            const dualSegmentsBacked = (
+              reviewSegments: readonly string[],
+              nativeSegments: readonly string[]
+            ): boolean => {
+              let segIndex = 0;
+              let charOffset = 0;
 
-              for (const node of nodes) {
-                if (TextApi.isText(node)) {
-                  out += node.text;
-                } else {
-                  out += collectAllRawText(node.children);
+              for (const segment of reviewSegments) {
+                let matched = false;
+
+                while (segIndex < nativeSegments.length) {
+                  const found = nativeSegments[segIndex].indexOf(
+                    segment,
+                    charOffset
+                  );
+
+                  if (found !== -1) {
+                    charOffset = found + segment.length;
+                    matched = true;
+                    break;
+                  }
+                  segIndex += 1;
+                  charOffset = 0;
                 }
+                if (!matched) return false;
               }
 
-              return out;
+              return true;
             };
             const reserveNodeHasUnbackedContent = (
-              node: Descendant,
-              nativeRawText: string
+              node: Descendant
             ): boolean => {
               if (TextApi.isText(node)) {
-                return (
-                  node.text.length > 0 && !nativeRawText.includes(node.text)
-                );
+                return node.text.length > 0;
               }
               if (editorSchema.isVoid(node) || editorSchema.isObject(node)) {
                 return true;
               }
 
               return node.children.some((child) =>
-                reserveNodeHasUnbackedContent(child, nativeRawText)
+                reserveNodeHasUnbackedContent(child)
               );
             };
             const collectReserveNodes = (
@@ -3328,9 +3702,7 @@ const compileDocxImportTarget = <V extends Value>(
 
             if (
               reviewDual.text.length > nativeDual.text.length ||
-              reviewDual.texts.some(
-                (piece) => !nativeDual.text.includes(piece)
-              ) ||
+              !dualSegmentsBacked(reviewDual.segments, nativeDual.segments) ||
               reviewDual.blocks > nativeDual.blocks
             ) {
               return false;
@@ -3351,16 +3723,10 @@ const compileDocxImportTarget = <V extends Value>(
                 }
               }
             }
-            if (reserveNodes.length > 0) {
-              const nativeRawText = collectAllRawText(nativeReview.children);
-
-              if (
-                reserveNodes.some((node) =>
-                  reserveNodeHasUnbackedContent(node, nativeRawText)
-                )
-              ) {
-                return false;
-              }
+            if (
+              reserveNodes.some((node) => reserveNodeHasUnbackedContent(node))
+            ) {
+              return false;
             }
 
             return (
@@ -3554,12 +3920,28 @@ const readReviewPart = (
   let matchCount = 0;
 
   for (const part of candidates) {
+    const bytes = entries.get(part);
     const doc = parseOptionalXml(entries, part);
 
-    if (!doc || doc.root.uri !== REVIEW_PART_NAMESPACE) continue;
+    if (!doc || !bytes || doc.root.uri !== REVIEW_PART_NAMESPACE) continue;
 
     matchCount += 1;
     if (matchCount > 1) return null;
+    const hasExtraRootAttr = doc.root.attributes.some(
+      (attr) =>
+        attr.uri !== XMLNS_NAMESPACE &&
+        attr.name !== 'xmlns' &&
+        attr.prefix !== 'xmlns'
+    );
+
+    if (
+      doc.root.local !== 'review' ||
+      hasExtraRootAttr ||
+      xmlChildElements(doc.root).length > 0 ||
+      decodeXml(bytes).includes('<!--')
+    ) {
+      return null;
+    }
     matched = parseReviewPart(xmlTextContent(doc.root));
   }
 
@@ -4590,6 +4972,8 @@ const importBoundedDocx = <V extends Value>(
               restoredRepaired.document,
               proposed,
               nativeRepaired.document,
+              native.document,
+              new Set(mainStory.revisions.map((rev) => rev.authorId)),
               substituted.hasUnbackedPendingMarks,
               review.bindings.size > 0
             )

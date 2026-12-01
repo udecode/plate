@@ -2727,11 +2727,37 @@ const compileStorySync = (
             ) {
               firstBlock.previousWidthPx = structurePrevious.width;
             }
+            const prevNaturalWidth =
+              typeof structurePrevious?.naturalWidth === 'number'
+                ? structurePrevious.naturalWidth
+                : typeof (element as Record<string, unknown>).naturalWidth ===
+                    'number'
+                  ? ((element as Record<string, unknown>)
+                      .naturalWidth as number)
+                  : undefined;
+            const prevNaturalHeight =
+              typeof structurePrevious?.naturalHeight === 'number'
+                ? structurePrevious.naturalHeight
+                : typeof (element as Record<string, unknown>).naturalHeight ===
+                    'number'
+                  ? ((element as Record<string, unknown>)
+                      .naturalHeight as number)
+                  : undefined;
+
             if (
               typeof structurePrevious?.height === 'number' &&
               structurePrevious.height !== firstBlock.heightPx
             ) {
               firstBlock.previousHeightPx = structurePrevious.height;
+            } else if (
+              firstBlock.previousWidthPx !== undefined &&
+              prevNaturalWidth &&
+              prevNaturalHeight
+            ) {
+              firstBlock.previousHeightPx = Math.round(
+                (firstBlock.previousWidthPx / prevNaturalWidth) *
+                  prevNaturalHeight
+              );
             }
           } else if (firstBlock.kind === 'blockEquation') {
             firstBlock.structureRevision = structureRevision;

@@ -438,10 +438,10 @@ const wordAttribute = (tag: SaxesTagNS, local: string) =>
 
 /** Collects the first non-passive markup of one XML part during its SAX pass. */
 export const createDocxMarkupInspector = (part: string) => {
-  const namespaces = isCustomXmlItem(part)
-    ? REVIEW_PART_NAMESPACES
-    : PASSIVE_NAMESPACES;
+  const isReviewPart = isCustomXmlItem(part);
+  const namespaces = isReviewPart ? REVIEW_PART_NAMESPACES : PASSIVE_NAMESPACES;
   let first: DocxSourceViolation | null = null;
+  let reviewElements = 0;
   // Complex fields nest; each frame collects its own instruction text.
   const fields: Array<{ instruction: string; open: boolean }> = [];
   let instructionDepth = 0;
@@ -485,6 +485,11 @@ export const createDocxMarkupInspector = (part: string) => {
         instructionDepth -= 1;
       }
     },
+    comment() {
+      if (isReviewPart) {
+        fail({ detail: 'comment', feature: 'markup' });
+      }
+    },
     finish() {
       if (fields.length > 0) fail({ feature: 'field-instruction' });
 
@@ -494,6 +499,21 @@ export const createDocxMarkupInspector = (part: string) => {
       if (first) return;
       if (!namespaces.has(tag.uri)) {
         fail({ detail: tag.uri || tag.name, feature: 'markup' });
+
+        return;
+      }
+      if (isReviewPart) {
+        reviewElements += 1;
+        const hasExtraAttr = Object.values(tag.attributes).some(
+          (attribute) =>
+            attribute.uri !== XMLNS &&
+            attribute.name !== 'xmlns' &&
+            attribute.prefix !== 'xmlns'
+        );
+
+        if (reviewElements > 1 || tag.local !== 'review' || hasExtraAttr) {
+          fail({ detail: tag.local, feature: 'markup' });
+        }
 
         return;
       }
