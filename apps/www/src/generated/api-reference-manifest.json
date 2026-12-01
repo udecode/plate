@@ -28783,10 +28783,9 @@
           "kind": "function",
           "name": "renderStaticHtml",
           "runtime": true,
-          "signature": "declare function renderStaticHtml<TTarget extends EditorDocumentValue | EditorReference, T extends EditorStaticProps = EditorStaticProps>(target: TTarget, ...args: TTarget extends EditorReference ? [options?: RenderStaticHtmlOptions<T>] : [options: RenderStaticHtmlDocumentOptions<T>]): Promise<StaticHtmlResult>;",
+          "signature": "declare function renderStaticHtml<T extends EditorStaticProps = EditorStaticProps>(editor: EditorReference, options?: RenderStaticHtmlOptions<T>): Promise<StaticHtmlResult>;\ndeclare function renderStaticHtml<T extends EditorStaticProps = EditorStaticProps>(document: EditorDocumentValue, options: RenderStaticHtmlDocumentOptions<T>): Promise<StaticHtmlResult>;",
           "source": null,
           "typeParameters": [
-            "TTarget extends EditorDocumentValue | EditorReference",
             "T extends EditorStaticProps = EditorStaticProps"
           ]
         },

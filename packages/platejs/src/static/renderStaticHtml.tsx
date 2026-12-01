@@ -157,16 +157,24 @@ const createDetachedStaticOwner = (
  * `presentation` when given. Accepts either a live editor or a detached
  * `EditorDocumentValue` paired with `{ plugins, schema? }`.
  */
-export async function renderStaticHtml<
-  TTarget extends EditorDocumentValue | EditorReference,
+export function renderStaticHtml<
   T extends EditorStaticProps = EditorStaticProps,
 >(
-  target: TTarget,
-  ...args: TTarget extends EditorReference
-    ? [options?: RenderStaticHtmlOptions<T>]
-    : [options: RenderStaticHtmlDocumentOptions<T>]
+  editor: EditorReference,
+  options?: RenderStaticHtmlOptions<T>
+): Promise<StaticHtmlResult>;
+export function renderStaticHtml<
+  T extends EditorStaticProps = EditorStaticProps,
+>(
+  document: EditorDocumentValue,
+  options: RenderStaticHtmlDocumentOptions<T>
+): Promise<StaticHtmlResult>;
+export async function renderStaticHtml<
+  T extends EditorStaticProps = EditorStaticProps,
+>(
+  target: EditorDocumentValue | EditorReference,
+  rawOptions?: RenderStaticHtmlDocumentOptions<T> | RenderStaticHtmlOptions<T>
 ): Promise<StaticHtmlResult> {
-  const rawOptions = args[0];
   const live = isLiveEditor(target);
 
   if (live) {
