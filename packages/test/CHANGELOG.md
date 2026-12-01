@@ -1,5 +1,11 @@
 # @platejs/test
 
+## 54.0.0-beta.13
+
+### Patch Changes
+
+- [`8bf4dd4`](https://github.com/udecode/plate/commit/8bf4dd41cae0843cf08430f5f27194bdfaf6831b) by [@zbeyens](https://github.com/zbeyens) – Add `createEditorArbitrary` for deterministic, zero-dependency document generation from a compiled `EditorSchemaContract`.
+
 ## 54.0.0-beta.12
 
 ### Patch Changes

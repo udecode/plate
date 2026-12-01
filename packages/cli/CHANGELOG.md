@@ -1,5 +1,16 @@
 # @platejs/cli
 
+## 54.0.0-beta.13
+
+### Patch Changes
+
+- [`101ecde`](https://github.com/udecode/plate/commit/101ecded0e5fdfd712c6bc65820bd0a8c478f20b) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Add `plate sync` for three-way hash-tracked shadcn registry UI updates that preserve local customizations and write upstream review patches
+  - Add `plate skills sync` for syncing SHA-256 verified `SkillBundleV1` skill bundles with Bearer token support via `--token-env`
+
+- [`8bf4dd4`](https://github.com/udecode/plate/commit/8bf4dd41cae0843cf08430f5f27194bdfaf6831b) by [@zbeyens](https://github.com/zbeyens) – Forward `plate verify [args...]` verbatim to a local `plate-verify` executable in `node_modules/.bin` or `PATH`.
+
 ## 54.0.0-beta.12
 
 ## 54.0.0-beta.11
