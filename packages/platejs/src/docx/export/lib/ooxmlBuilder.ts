@@ -1384,6 +1384,22 @@ export const buildOoxmlEntries = (
           break;
         }
         case 'inlineEquation': {
+          if (
+            inline.previousOmml &&
+            inline.reviewRun?.format &&
+            !inline.reviewRun.deletion &&
+            inline.reviewRun.insertionsOuterFirst.length === 0
+          ) {
+            out.push(
+              el('w:del', revisionAttrs(inline.reviewRun.format), [
+                raw(inline.previousOmml),
+              ]),
+              el('w:ins', revisionAttrs(inline.reviewRun.format), [
+                raw(inline.omml),
+              ])
+            );
+            break;
+          }
           const omml = raw(inline.omml);
 
           out.push(wrapReviewRun(omml, inline.reviewRun));
@@ -1412,6 +1428,114 @@ export const buildOoxmlEntries = (
           break;
         }
         case 'link': {
+          const makeHyperlink = (
+            targetKind: 'bookmark' | 'external',
+            target: string,
+            linkChildren: readonly XmlChild[]
+          ): XmlRaw => {
+            if (targetKind === 'bookmark') {
+              const anchor = bookmarks.get(target)?.name ?? target;
+
+              return el('w:hyperlink', { 'w:anchor': anchor }, linkChildren);
+            }
+            const relId = addRel(
+              scope.relTarget,
+              NS.hyperlinks,
+              target,
+              'External'
+            );
+
+            return el('w:hyperlink', { 'r:id': relId }, linkChildren);
+          };
+
+          if (inline.linkRevision) {
+            const linkRev = inline.linkRevision;
+            const nonCommentChildren = inline.children.filter(
+              (c) =>
+                c.kind !== 'commentRangeStart' && c.kind !== 'commentRangeEnd'
+            );
+            const revAttrs = revisionAttrs(linkRev.revision);
+
+            if (linkRev.kind === 'wrap') {
+              const delPlain = buildInlinesXml(
+                nonCommentChildren,
+                scope,
+                paragraphStyle,
+                preserveWhitespace,
+                false
+              );
+              const insChildren = buildInlinesXml(
+                inline.children,
+                scope,
+                paragraphStyle,
+                preserveWhitespace,
+                true
+              );
+
+              out.push(
+                el('w:del', revAttrs, delPlain),
+                el('w:ins', revAttrs, [
+                  makeHyperlink(inline.targetKind, inline.target, insChildren),
+                ])
+              );
+              break;
+            }
+            if (linkRev.kind === 'unwrap') {
+              const delChildren = buildInlinesXml(
+                nonCommentChildren,
+                scope,
+                paragraphStyle,
+                preserveWhitespace,
+                true
+              );
+              const insPlain = buildInlinesXml(
+                inline.children,
+                scope,
+                paragraphStyle,
+                preserveWhitespace,
+                false
+              );
+
+              out.push(
+                el('w:del', revAttrs, [
+                  makeHyperlink(inline.targetKind, inline.target, delChildren),
+                ]),
+                el('w:ins', revAttrs, insPlain)
+              );
+              break;
+            }
+            if (linkRev.kind === 'urlChange') {
+              const delChildren = buildInlinesXml(
+                nonCommentChildren,
+                scope,
+                paragraphStyle,
+                preserveWhitespace,
+                true
+              );
+              const insChildren = buildInlinesXml(
+                inline.children,
+                scope,
+                paragraphStyle,
+                preserveWhitespace,
+                true
+              );
+
+              out.push(
+                el('w:del', revAttrs, [
+                  makeHyperlink(
+                    linkRev.previousTargetKind,
+                    linkRev.previousTarget,
+                    delChildren
+                  ),
+                ]),
+                el('w:ins', revAttrs, [
+                  makeHyperlink(inline.targetKind, inline.target, insChildren),
+                ])
+              );
+            }
+            break;
+          }
+
           const children = buildInlinesXml(
             inline.children,
             scope,
@@ -1420,20 +1544,7 @@ export const buildOoxmlEntries = (
             true
           );
 
-          if (inline.targetKind === 'bookmark') {
-            const anchor = bookmarks.get(inline.target)?.name ?? inline.target;
-
-            out.push(el('w:hyperlink', { 'w:anchor': anchor }, children));
-          } else {
-            const relId = addRel(
-              scope.relTarget,
-              NS.hyperlinks,
-              inline.target,
-              'External'
-            );
-
-            out.push(el('w:hyperlink', { 'r:id': relId }, children));
-          }
+          out.push(makeHyperlink(inline.targetKind, inline.target, children));
           break;
         }
         case 'footnoteReference': {
@@ -1666,11 +1777,38 @@ export const buildOoxmlEntries = (
       pPrChildren.push(el('w:jc', { 'w:val': wordAlign }));
     }
 
+    if (block.paragraphBreakRevision) {
+      pPrChildren.push(
+        el('w:rPr', undefined, [
+          el(
+            block.paragraphBreakRevision.kind === 'del' ? 'w:del' : 'w:ins',
+            revisionAttrs(block.paragraphBreakRevision.revision)
+          ),
+        ])
+      );
+    }
+
     if (block.structureRevision) {
       const prevListPlacement = block.previousListItem
         ? block.listItem && dequal(block.previousListItem, block.listItem)
           ? listPlacement
           : numbering.allocateStatic(block.previousListItem)
+        : undefined;
+      const prevLineSpacing =
+        typeof block.previousLineHeight === 'number' &&
+        Number.isFinite(block.previousLineHeight) &&
+        block.previousLineHeight > 0
+          ? Math.round(block.previousLineHeight * 240)
+          : undefined;
+      const prevLeftIndent =
+        !prevListPlacement &&
+        typeof block.previousIndentPx === 'number' &&
+        Number.isFinite(block.previousIndentPx) &&
+        block.previousIndentPx > 0
+          ? pixelToTwip(block.previousIndentPx)
+          : undefined;
+      const prevWordAlign = block.previousAlign
+        ? LTR_ALIGNMENTS.get(block.previousAlign)
         : undefined;
 
       pPrChildren.push(
@@ -1685,6 +1823,16 @@ export const buildOoxmlEntries = (
                   el('w:numId', { 'w:val': prevListPlacement.numberingId }),
                 ])
               : null,
+            prevLineSpacing !== undefined
+              ? el('w:spacing', {
+                  'w:line': prevLineSpacing,
+                  'w:lineRule': 'auto',
+                })
+              : null,
+            prevLeftIndent !== undefined
+              ? el('w:ind', { 'w:left': prevLeftIndent })
+              : null,
+            prevWordAlign ? el('w:jc', { 'w:val': prevWordAlign }) : null,
           ]),
         ])
       );
@@ -2427,7 +2575,7 @@ export const buildOoxmlEntries = (
       reviewRun?.insertionsOuterFirst[0] ??
       reviewRun?.format;
 
-    return el('w:p', undefined, [
+    const hrEl = el('w:p', undefined, [
       el('w:pPr', undefined, [
         listPlacement
           ? el('w:numPr', undefined, [
@@ -2442,7 +2590,7 @@ export const buildOoxmlEntries = (
               ...(hrBefore !== undefined ? { 'w:before': hrBefore } : {}),
             })
           : null,
-        hrRevision
+        hrRevision && !isInsertedAndDeletedHr
           ? el('w:pPrChange', revisionAttrs(hrRevision), [
               el('w:pPr', undefined, isDeletedHr ? [hrBorder] : []),
             ])
@@ -2460,6 +2608,8 @@ export const buildOoxmlEntries = (
         el('w:bookmarkEnd', { 'w:id': getReviewBookmarkId(name) })
       ),
     ]);
+
+    return isInsertedAndDeletedHr ? wrapReviewRun(hrEl, reviewRun) : hrEl;
   };
 
   const buildBlocksXml = (
@@ -2607,6 +2757,13 @@ export const buildOoxmlEntries = (
           );
           const hasCaption = Boolean(block.caption && block.caption.length > 0);
           const markers = buildBlockCommentMarkers(block.commentMarkers);
+          const hasImageSwap = Boolean(
+            block.structureRevision &&
+            !block.reviewRun &&
+            (block.previousImage !== undefined ||
+              block.previousWidthPx !== undefined ||
+              block.previousHeightPx !== undefined)
+          );
           const imgPPrChildren = [
             listPlacement
               ? el('w:numPr', undefined, [
@@ -2614,12 +2771,37 @@ export const buildOoxmlEntries = (
                   el('w:numId', { 'w:val': listPlacement.numberingId }),
                 ])
               : null,
-            block.structureRevision
+            block.structureRevision && !hasImageSwap
               ? el('w:pPrChange', revisionAttrs(block.structureRevision), [
                   el('w:pPr'),
                 ])
               : null,
           ].filter((child): child is XmlRaw => child !== null);
+          const imageContent: XmlChild[] =
+            hasImageSwap && block.structureRevision
+              ? [
+                  el('w:del', revisionAttrs(block.structureRevision), [
+                    el('w:r', undefined, [
+                      buildDrawingXml(
+                        block.previousImage ?? block.image,
+                        effectiveScope.relTarget,
+                        effectiveScope.maximumWidth,
+                        block.previousWidthPx ?? block.widthPx,
+                        block.previousHeightPx ?? block.heightPx,
+                        block.alt
+                      ),
+                    ]),
+                  ]),
+                  el('w:ins', revisionAttrs(block.structureRevision), [
+                    el('w:r', undefined, [drawing]),
+                  ]),
+                ]
+              : [
+                  wrapReviewRun(
+                    el('w:r', undefined, [drawing]),
+                    block.reviewRun
+                  ),
+                ];
 
           out.push(
             el('w:p', undefined, [
@@ -2633,7 +2815,7 @@ export const buildOoxmlEntries = (
                 })
               ),
               ...markers.starts,
-              wrapReviewRun(el('w:r', undefined, [drawing]), block.reviewRun),
+              ...imageContent,
               ...markers.ends,
               ...(!hasCaption ? (block.reviewBlockEnd ?? []) : []).map((name) =>
                 el('w:bookmarkEnd', { 'w:id': getReviewBookmarkId(name) })
@@ -2646,24 +2828,24 @@ export const buildOoxmlEntries = (
               (block.listItem?.marker.kind === 'task' &&
                 block.listItem.marker.checked);
 
-            out.push(
-              buildParagraphXml(
-                {
-                  children: block.caption,
-                  ...(listPlacement
-                    ? { indentPx: (listPlacement.level + 1) * 24 }
-                    : {}),
-                  ...(isCheckedImageTask
-                    ? { isCheckedTaskContinuation: true }
-                    : {}),
-                  kind: 'paragraph',
-                  ...(block.reviewBlockEnd
-                    ? { reviewBlockEnd: block.reviewBlockEnd }
-                    : {}),
-                },
-                effectiveScope
-              )
+            const captionXml = buildParagraphXml(
+              {
+                children: block.caption,
+                ...(listPlacement
+                  ? { indentPx: (listPlacement.level + 1) * 24 }
+                  : {}),
+                ...(isCheckedImageTask
+                  ? { isCheckedTaskContinuation: true }
+                  : {}),
+                kind: 'paragraph',
+                ...(block.reviewBlockEnd
+                  ? { reviewBlockEnd: block.reviewBlockEnd }
+                  : {}),
+              },
+              effectiveScope
             );
+
+            out.push(wrapReviewRun(captionXml, block.reviewRun));
           }
           break;
         }
@@ -2946,17 +3128,17 @@ export const buildOoxmlEntries = (
                 ];
           const sdtContentXml = buildBlocksXml(tocChildren, effectiveScope);
 
-          out.push(
-            el('w:sdt', undefined, [
-              el('w:sdtPr', undefined, [
-                el('w:tag', { 'w:val': 'editor:toc' }),
-                el('w:docPartObj', undefined, [
-                  el('w:docPartGallery', { 'w:val': 'Table of Contents' }),
-                ]),
+          const sdtEl = el('w:sdt', undefined, [
+            el('w:sdtPr', undefined, [
+              el('w:tag', { 'w:val': 'editor:toc' }),
+              el('w:docPartObj', undefined, [
+                el('w:docPartGallery', { 'w:val': 'Table of Contents' }),
               ]),
-              el('w:sdtContent', undefined, sdtContentXml),
-            ])
-          );
+            ]),
+            el('w:sdtContent', undefined, sdtContentXml),
+          ]);
+
+          out.push(wrapReviewRun(sdtEl, block.reviewRun));
           break;
         }
       }

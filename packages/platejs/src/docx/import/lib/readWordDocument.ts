@@ -115,6 +115,35 @@ export const createDocxImportImageBudget = (): DocxImportImageBudget => ({
   totalBytes: 0,
 });
 
+const serializePrElement = (
+  element: XmlElement | undefined,
+  excludeLocal?: string
+): string => {
+  if (!element) return '';
+  const parts: string[] = [];
+
+  for (const child of xmlChildElements(element)) {
+    if (excludeLocal && isWordElement(child, excludeLocal)) continue;
+    const attrs = child.attributes
+      .map((attr) => `${attr.local}=${JSON.stringify(attr.value)}`)
+      .sort()
+      .join(',');
+
+    parts.push(
+      `<${child.local}(${attrs})>${serializePrElement(child)}</${child.local}>`
+    );
+  }
+
+  return parts.join('');
+};
+
+const isNoopPropertyChange = (
+  currentPr: XmlElement | undefined,
+  oldPr: XmlElement | undefined,
+  changeLocal: 'pPrChange' | 'rPrChange'
+): boolean =>
+  serializePrElement(currentPr, changeLocal) === serializePrElement(oldPr);
+
 const isMathEl = (el: XmlElement, local?: string) =>
   (el.uri === MATH_NS || el.uri === STRICT_MATH_NS) &&
   (local === undefined || el.local === local);
@@ -207,6 +236,10 @@ export type WordBlockNode =
       bindingIds?: readonly string[];
       children: readonly WordInlineNode[];
       kind: 'paragraph';
+      paragraphBreak?: Readonly<{
+        mode: 'delete' | 'insert';
+        revision: ActiveWordRevision;
+      }>;
       props?: DocxImportBlockProps;
       revisions: readonly ActiveWordRevision[];
     }>
@@ -215,6 +248,10 @@ export type WordBlockNode =
       children: readonly WordInlineNode[];
       kind: 'heading';
       level: 1 | 2 | 3 | 4 | 5 | 6;
+      paragraphBreak?: Readonly<{
+        mode: 'delete' | 'insert';
+        revision: ActiveWordRevision;
+      }>;
       props?: DocxImportBlockProps;
       revisions: readonly ActiveWordRevision[];
     }>
@@ -1727,13 +1764,12 @@ export const readWordStory = (
       if (isWordElement(child, 'r')) {
         const rPr = wordChild(child, 'rPr');
         const rPrChange = wordChild(rPr, 'rPrChange');
+        const oldRPr = wordChild(rPrChange, 'rPr');
 
-        if (rPrChange) {
+        if (rPrChange && !isNoopPropertyChange(rPr, oldRPr, 'rPrChange')) {
           const revId = registerRevision(rPrChange, 'rPrChange');
 
           if (revId) {
-            const oldRPr = wordChild(rPrChange, 'rPr');
-
             activeRevisions.push({ id: revId, mode: 'delete' });
             inFormatChangeDeletePass += 1;
             extractRunContent(child, oldRPr, paragraphStyle, inHyperlink, out, {
@@ -2149,6 +2185,38 @@ export const readWordStory = (
             }
           : undefined;
 
+      const pPrRPr = wordChild(pPr, 'rPr');
+      const pBreakEl = pPrRPr
+        ? xmlChildElements(pPrRPr).find(
+            (child) =>
+              isWordElement(child, 'del') ||
+              isWordElement(child, 'ins') ||
+              isWordElement(child, 'moveFrom') ||
+              isWordElement(child, 'moveTo')
+          )
+        : undefined;
+      let paragraphBreak:
+        | Readonly<{ mode: 'delete' | 'insert'; revision: ActiveWordRevision }>
+        | undefined;
+
+      if (pBreakEl && revisions.length === 0) {
+        const breakKind =
+          pBreakEl.local === 'del' ||
+          pBreakEl.local === 'ins' ||
+          pBreakEl.local === 'moveFrom' ||
+          pBreakEl.local === 'moveTo'
+            ? pBreakEl.local
+            : 'del';
+        const revId = registerRevision(pBreakEl, breakKind);
+
+        if (revId) {
+          const mode: 'delete' | 'insert' =
+            breakKind === 'ins' || breakKind === 'moveTo' ? 'insert' : 'delete';
+
+          paragraphBreak = { mode, revision: { id: revId, mode } };
+        }
+      }
+
       const buildTextBlock = (
         segmentInlines: readonly WordInlineNode[],
         segmentProps: DocxImportBlockProps | undefined,
@@ -2160,6 +2228,7 @@ export const readWordStory = (
             children: segmentInlines,
             kind: 'heading',
             level: resolved.headingLevel,
+            ...(paragraphBreak ? { paragraphBreak } : {}),
             ...(segmentProps ? { props: segmentProps } : {}),
             revisions,
           };
@@ -2198,6 +2267,7 @@ export const readWordStory = (
           ...(segmentBindings ? { bindingIds: segmentBindings } : {}),
           children: segmentInlines,
           kind: 'paragraph',
+          ...(paragraphBreak ? { paragraphBreak } : {}),
           ...(segmentProps ? { props: segmentProps } : {}),
           revisions,
         };
@@ -2240,11 +2310,7 @@ export const readWordStory = (
         const isFirst = emitted.length === 0;
 
         emitted.push(
-          buildTextBlock(
-            currentText,
-            isFirst ? props : nonListProps,
-            isFirst ? bindings : undefined
-          )
+          buildTextBlock(currentText, isFirst ? props : nonListProps, bindings)
         );
         currentText = [];
       };
@@ -2272,7 +2338,7 @@ export const readWordStory = (
 
           emitted.push({
             ...(item.alt ? { alt: item.alt } : {}),
-            ...(isFirst && bindings ? { bindingIds: bindings } : {}),
+            ...(bindings ? { bindingIds: bindings } : {}),
             ...(leadingComments.ends.length > 0
               ? { commentEnds: leadingComments.ends }
               : {}),
@@ -3275,24 +3341,68 @@ export const readWordStory = (
         }
 
         if (pPrChange) {
-          const revId = registerRevision(pPrChange, 'pPrChange');
+          const oldPPr = wordChild(pPrChange, 'pPr');
+          const hasDrawing = xmlElements(child).some(
+            (el) => el.local === 'drawing'
+          );
+          const isEmptyNonDrawing =
+            !hasDrawing && xmlTextContent(child).length === 0;
+          const isNoop =
+            isNoopPropertyChange(pPr, oldPPr, 'pPrChange') &&
+            !hasDrawing &&
+            !isEmptyNonDrawing;
 
-          if (revId) {
-            const oldPPr = wordChild(pPrChange, 'pPr');
-            const oldListItem = resolveListItem
-              ? resolveListItem(oldPPr)
-              : listItem;
+          if (!isNoop) {
+            const revId = registerRevision(pPrChange, 'pPrChange');
 
-            activeRevisions.push({ id: revId, mode: 'delete' });
-            inFormatChangeDeletePass += 1;
-            rawBlocks.push(...readSingleParagraph(child, oldPPr, oldListItem));
-            inFormatChangeDeletePass -= 1;
-            activeRevisions.pop();
+            if (revId) {
+              const oldListItem = resolveListItem
+                ? resolveListItem(oldPPr)
+                : listItem;
 
-            activeRevisions.push({ id: revId, mode: 'insert' });
-            rawBlocks.push(...readSingleParagraph(child, pPr, listItem));
-            activeRevisions.pop();
-            continue;
+              if (isEmptyNonDrawing) {
+                const oldIsHr = hasParagraphBottomRule(oldPPr);
+                const newIsHr = hasParagraphBottomRule(pPr);
+
+                if (oldIsHr && !newIsHr) {
+                  activeRevisions.push({ id: revId, mode: 'delete' });
+                  rawBlocks.push(
+                    ...readSingleParagraph(child, oldPPr, oldListItem)
+                  );
+                  activeRevisions.pop();
+                  continue;
+                }
+                if (!oldIsHr && newIsHr) {
+                  activeRevisions.push({ id: revId, mode: 'insert' });
+                  rawBlocks.push(...readSingleParagraph(child, pPr, listItem));
+                  activeRevisions.pop();
+                  continue;
+                }
+                if (!oldIsHr && !newIsHr) {
+                  activeRevisions.push(
+                    { id: revId, mode: 'insert' },
+                    { id: revId, mode: 'delete' }
+                  );
+                  rawBlocks.push(...readSingleParagraph(child, pPr, listItem));
+                  activeRevisions.pop();
+                  activeRevisions.pop();
+                  continue;
+                }
+              }
+
+              activeRevisions.push({ id: revId, mode: 'delete' });
+              inFormatChangeDeletePass += 1;
+              rawBlocks.push(
+                ...readSingleParagraph(child, oldPPr, oldListItem)
+              );
+              inFormatChangeDeletePass -= 1;
+              activeRevisions.pop();
+
+              activeRevisions.push({ id: revId, mode: 'insert' });
+              rawBlocks.push(...readSingleParagraph(child, pPr, listItem));
+              activeRevisions.pop();
+              continue;
+            }
           }
         }
 

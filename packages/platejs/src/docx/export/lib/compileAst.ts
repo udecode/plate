@@ -67,6 +67,7 @@ import {
 } from './outputSafety';
 import {
   type DocxRevision,
+  type ParagraphBreakRevision,
   type PreparedDocxReviewBinding,
   type ReviewProjection,
   type ReviewRun,
@@ -89,6 +90,18 @@ export type DocxListItem = Readonly<{
     | Readonly<{ kind: 'task'; checked: boolean }>;
 }>;
 
+export type CompiledLinkRevision =
+  | Readonly<{
+      kind: 'unwrap' | 'wrap';
+      revision: DocxRevision;
+    }>
+  | Readonly<{
+      kind: 'urlChange';
+      previousTarget: string;
+      previousTargetKind: 'bookmark' | 'external';
+      revision: DocxRevision;
+    }>;
+
 export type CompiledInline =
   | Readonly<{
       kind: 'text';
@@ -102,6 +115,7 @@ export type CompiledInline =
   | Readonly<{
       children: readonly CompiledInline[];
       kind: 'link';
+      linkRevision?: CompiledLinkRevision;
       target: string;
       targetKind: 'bookmark' | 'external';
     }>
@@ -109,6 +123,7 @@ export type CompiledInline =
       kind: 'inlineEquation';
       latex: string;
       omml: string;
+      previousOmml?: string;
       reviewRun?: ReviewRun;
     }>
   | Readonly<{
@@ -193,7 +208,11 @@ export type CompiledParagraph = CompiledBlockCommon &
     isCodeBlock?: boolean;
     kind: 'paragraph';
     lineHeight?: number;
+    paragraphBreakRevision?: ParagraphBreakRevision;
     preserveWhitespace?: boolean;
+    previousAlign?: DocxBlockProps['align'];
+    previousIndentPx?: number;
+    previousLineHeight?: number;
     previousListItem?: DocxListItem;
     previousStyle?:
       | 'HTMLPreformatted'
@@ -235,6 +254,9 @@ export type CompiledBlockImage = CompiledBlockCommon &
     heightPx?: number;
     image: ResolvedDocxImage;
     kind: 'blockImage';
+    previousHeightPx?: number;
+    previousImage?: ResolvedDocxImage;
+    previousWidthPx?: number;
     reviewRun?: ReviewRun;
     structureRevision?: DocxRevision;
     widthPx?: number;
@@ -272,6 +294,7 @@ export type CompiledToc = CompiledBlockCommon &
   Readonly<{
     children: readonly CompiledBlock[];
     kind: 'toc';
+    reviewRun?: ReviewRun;
   }>;
 
 export type CompiledBlock =
@@ -332,11 +355,19 @@ type PendingInline =
   | {
       children: PendingInline[];
       kind: 'link';
+      linkRevision?:
+        | Readonly<{ kind: 'unwrap' | 'wrap'; revision: DocxRevision }>
+        | Readonly<{
+            kind: 'urlChange';
+            previousUrl: string;
+            revision: DocxRevision;
+          }>;
       url: string;
     }
   | {
       kind: 'inlineEquation';
       latex: string;
+      previousLatex?: string;
       reviewRun?: ReviewRun;
     }
   | {
@@ -439,7 +470,11 @@ type PendingBlock =
       isCodeBlock?: boolean;
       kind: 'paragraph';
       lineHeight?: number;
+      paragraphBreakRevision?: ParagraphBreakRevision;
       preserveWhitespace?: boolean;
+      previousAlign?: DocxBlockProps['align'];
+      previousIndentPx?: number;
+      previousLineHeight?: number;
       previousListItem?: DocxListItem;
       previousStyle?: CompiledParagraph['previousStyle'];
       structureRevision?: DocxRevision;
@@ -459,6 +494,9 @@ type PendingBlock =
       caption?: PendingInline[];
       heightPx?: number;
       kind: 'blockImage';
+      previousHeightPx?: number;
+      previousUrl?: string;
+      previousWidthPx?: number;
       reviewRun?: ReviewRun;
       structureRevision?: DocxRevision;
       url: string;
@@ -491,6 +529,7 @@ type PendingBlock =
   | (PendingBlockBase & {
       children: PendingBlock[];
       kind: 'toc';
+      reviewRun?: ReviewRun;
     });
 
 type FragmentPayload =
@@ -2027,7 +2066,9 @@ const compileStorySync = (
     listItem: DocxListItem | undefined,
     structureRevision: DocxRevision | undefined,
     previousListItem?: DocxListItem,
-    previousStyle?: CompiledParagraph['previousStyle']
+    previousStyle?: CompiledParagraph['previousStyle'],
+    previousProps?: DocxBlockProps,
+    paragraphBreakRevision?: ParagraphBreakRevision
   ) => {
     for (const block of blocks) {
       if (block.kind === 'paragraph') {
@@ -2044,6 +2085,15 @@ const compileStorySync = (
           block.structureRevision = structureRevision;
           if (previousListItem) block.previousListItem = previousListItem;
           if (previousStyle) block.previousStyle = previousStyle;
+          if (previousProps?.align !== undefined) {
+            block.previousAlign = previousProps.align;
+          }
+          if (previousProps?.indentPx !== undefined) {
+            block.previousIndentPx = previousProps.indentPx;
+          }
+          if (previousProps?.lineHeight !== undefined) {
+            block.previousLineHeight = previousProps.lineHeight;
+          }
         }
       } else if (block.kind === 'blockquote' || block.kind === 'toc') {
         applyElementBlockProps(
@@ -2052,8 +2102,22 @@ const compileStorySync = (
           undefined,
           structureRevision,
           undefined,
-          previousStyle
+          previousStyle,
+          previousProps
         );
+      }
+    }
+    if (paragraphBreakRevision && blocks.length > 0) {
+      const last = blocks.at(-1);
+
+      if (last?.kind === 'paragraph') {
+        last.paragraphBreakRevision = paragraphBreakRevision;
+      } else if (last?.kind === 'blockquote' && last.children.length > 0) {
+        const lastInner = last.children.at(-1);
+
+        if (lastInner?.kind === 'paragraph') {
+          lastInner.paragraphBreakRevision = paragraphBreakRevision;
+        }
       }
     }
     if (listItem && blocks.length > 0) {
@@ -2368,6 +2432,46 @@ const compileStorySync = (
           ? resolveTextLeafMarks(element.children[0], root, [...path, 0])
           : undefined;
       const lowered = lowerInlines(list as DocxInline[], rootsUsed, voidMarks);
+      const inlineTargetKey = reviewTargetKey(root, 'element', path);
+      const inlineStructureRev = !isVoid
+        ? review?.structuresByTarget.get(inlineTargetKey)
+        : undefined;
+
+      if (inlineStructureRev && review) {
+        const structureKind = review.structureKindByTarget.get(inlineTargetKey);
+        const structurePrev =
+          review.structurePreviousByTarget.get(inlineTargetKey);
+
+        for (const item of lowered) {
+          if (item.kind !== 'link') continue;
+          if (structureKind === 'wrap' || structureKind === 'unwrap') {
+            item.linkRevision = {
+              kind: structureKind,
+              revision: inlineStructureRev,
+            };
+          } else if (
+            typeof structurePrev?.url === 'string' &&
+            structurePrev.url !== item.url
+          ) {
+            item.linkRevision = {
+              kind: 'urlChange',
+              previousUrl: structurePrev.url,
+              revision: inlineStructureRev,
+            };
+          }
+        }
+      }
+      if (reviewRun?.format?.previous) {
+        const prevLatex = reviewRun.format.previous.latex;
+
+        if (typeof prevLatex === 'string') {
+          for (const item of lowered) {
+            if (item.kind === 'inlineEquation' && prevLatex !== item.latex) {
+              item.previousLatex = prevLatex;
+            }
+          }
+        }
+      }
       const combined = [...voidAnchors, ...lowered];
 
       return reviewRun
@@ -2468,12 +2572,16 @@ const compileStorySync = (
     );
     const elementTargetKey = reviewTargetKey(root, 'element', path);
     const structureRevision = review?.structuresByTarget.get(elementTargetKey);
+    const structureKind = review?.structureKindByTarget.get(elementTargetKey);
     const structurePrevious =
       structureRevision && review
         ? review.structurePreviousByTarget.get(elementTargetKey)
         : undefined;
+    const paragraphBreakRevision =
+      review?.paragraphBreakByTarget.get(elementTargetKey);
     let previousListItem: DocxListItem | undefined;
     let previousStyle: CompiledParagraph['previousStyle'] | undefined;
+    let previousProps: DocxBlockProps | undefined;
 
     if (structurePrevious) {
       const prevRecord: Record<string, unknown> = { ...element };
@@ -2487,6 +2595,7 @@ const compileStorySync = (
       }
       const prevElement = prevRecord as Element;
 
+      previousProps = collectElementProperties(prevElement, root, path);
       previousListItem = listItemOf(
         listInstalled,
         () => storyRuntime.listOrdinal(root, element, path),
@@ -2497,7 +2606,9 @@ const compileStorySync = (
           story: storyName,
         }
       );
-      if (
+      if (structureKind === 'wrap' && element.type === 'blockquote') {
+        previousStyle = 'Normal';
+      } else if (
         prevElement.type === 'heading' &&
         typeof prevElement.level === 'number' &&
         prevElement.level >= 1 &&
@@ -2583,7 +2694,8 @@ const compileStorySync = (
           (isVoid &&
             (firstBlock?.kind === 'horizontalRule' ||
               firstBlock?.kind === 'blockEquation' ||
-              firstBlock?.kind === 'pageBreak')))
+              firstBlock?.kind === 'pageBreak' ||
+              firstBlock?.kind === 'toc')))
       ) {
         const elementRun = review.runsByTarget.get(elementTargetKey);
         const voidRun =
@@ -2603,6 +2715,24 @@ const compileStorySync = (
         if (structureRevision) {
           if (firstBlock.kind === 'blockImage') {
             firstBlock.structureRevision = structureRevision;
+            if (
+              typeof structurePrevious?.url === 'string' &&
+              structurePrevious.url !== firstBlock.url
+            ) {
+              firstBlock.previousUrl = structurePrevious.url;
+            }
+            if (
+              typeof structurePrevious?.width === 'number' &&
+              structurePrevious.width !== firstBlock.widthPx
+            ) {
+              firstBlock.previousWidthPx = structurePrevious.width;
+            }
+            if (
+              typeof structurePrevious?.height === 'number' &&
+              structurePrevious.height !== firstBlock.heightPx
+            ) {
+              firstBlock.previousHeightPx = structurePrevious.height;
+            }
           } else if (firstBlock.kind === 'blockEquation') {
             firstBlock.structureRevision = structureRevision;
             if (
@@ -2641,7 +2771,9 @@ const compileStorySync = (
         listItem,
         structureRevision,
         previousListItem,
-        previousStyle
+        previousStyle,
+        previousProps,
+        paragraphBreakRevision
       );
 
       return blocks;
@@ -3733,9 +3865,30 @@ const resolveInlinesAsync = async (
           if (link.diagnostic) diagnostics.push(link.diagnostic);
           out.push(...resolvedChildren);
         } else {
+          let compiledLinkRev: CompiledLinkRevision | undefined;
+
+          if (inline.linkRevision) {
+            if (inline.linkRevision.kind === 'urlChange') {
+              const prevLink = resolveDocxLinkUrl(
+                inline.linkRevision.previousUrl
+              );
+
+              if (prevLink.kind !== 'unwrapped') {
+                compiledLinkRev = {
+                  kind: 'urlChange',
+                  previousTarget: prevLink.target,
+                  previousTargetKind: prevLink.kind,
+                  revision: inline.linkRevision.revision,
+                };
+              }
+            } else {
+              compiledLinkRev = inline.linkRevision;
+            }
+          }
           out.push({
             children: resolvedChildren,
             kind: 'link',
+            ...(compiledLinkRev ? { linkRevision: compiledLinkRev } : {}),
             target: link.target,
             targetKind: link.kind,
           });
@@ -3744,12 +3897,17 @@ const resolveInlinesAsync = async (
       }
       case 'inlineEquation': {
         const { omml } = await renderLatexToOmml(inline.latex, 'inline');
+        const previousRendered = inline.previousLatex
+          ? await renderLatexToOmml(inline.previousLatex, 'inline')
+          : undefined;
+        const previousOmml = previousRendered?.omml;
 
         throwIfDocxAborted(options.signal);
         out.push({
           kind: 'inlineEquation',
           latex: inline.latex,
           omml,
+          ...(previousOmml ? { previousOmml } : {}),
           ...(inline.reviewRun ? { reviewRun: inline.reviewRun } : {}),
         });
         break;
@@ -3846,7 +4004,19 @@ const resolveBlocksAsync = async (
           ...(block.lineHeight !== undefined
             ? { lineHeight: block.lineHeight }
             : {}),
+          ...(block.paragraphBreakRevision
+            ? { paragraphBreakRevision: block.paragraphBreakRevision }
+            : {}),
           ...(block.preserveWhitespace ? { preserveWhitespace: true } : {}),
+          ...(block.previousAlign !== undefined
+            ? { previousAlign: block.previousAlign }
+            : {}),
+          ...(block.previousIndentPx !== undefined
+            ? { previousIndentPx: block.previousIndentPx }
+            : {}),
+          ...(block.previousLineHeight !== undefined
+            ? { previousLineHeight: block.previousLineHeight }
+            : {}),
           ...(block.previousListItem
             ? { previousListItem: block.previousListItem }
             : {}),
@@ -3893,7 +4063,12 @@ const resolveBlocksAsync = async (
           diagnostics
         );
 
-        out.push({ ...common, children, kind: 'toc' });
+        out.push({
+          ...common,
+          children,
+          kind: 'toc',
+          ...(block.reviewRun ? { reviewRun: block.reviewRun } : {}),
+        });
         break;
       }
       case 'footnoteDefinition': {
@@ -3945,6 +4120,9 @@ const resolveBlocksAsync = async (
           ? await resolveInlinesAsync(block.caption, options, diagnostics)
           : undefined;
         const resolution = await resolveDocxImage(block.url, options);
+        const prevResolution = block.previousUrl
+          ? await resolveDocxImage(block.previousUrl, options)
+          : undefined;
 
         if (resolution.ok) {
           out.push({
@@ -3956,6 +4134,15 @@ const resolveBlocksAsync = async (
               : {}),
             image: resolution.image,
             kind: 'blockImage',
+            ...(block.previousHeightPx !== undefined
+              ? { previousHeightPx: block.previousHeightPx }
+              : {}),
+            ...(prevResolution?.ok
+              ? { previousImage: prevResolution.image }
+              : {}),
+            ...(block.previousWidthPx !== undefined
+              ? { previousWidthPx: block.previousWidthPx }
+              : {}),
             ...(block.reviewRun ? { reviewRun: block.reviewRun } : {}),
             ...(block.structureRevision
               ? { structureRevision: block.structureRevision }
@@ -4469,16 +4656,60 @@ export const compileDocxAstSync = (
     }
   }
 
+  const rawReviewRecords = stripDroppedReviewRecords(
+    filterAuthoredReviewRecords(review?.stored.records),
+    droppedReviewPropertyKeys
+  );
+  const reviewRecords = (() => {
+    if (!rawReviewRecords || reviewBindings.length > 0) return rawReviewRecords;
+    const verdicts = rawReviewRecords['authored-verdicts'];
+
+    if (
+      !verdicts ||
+      typeof verdicts !== 'object' ||
+      Object.keys(verdicts).length === 0
+    ) {
+      return undefined;
+    }
+    const decidedChanges = new Set<string>();
+
+    for (const entry of Object.values(verdicts)) {
+      if (
+        entry &&
+        typeof entry === 'object' &&
+        typeof (entry as Record<string, unknown>).change === 'string'
+      ) {
+        decidedChanges.add((entry as Record<string, unknown>).change as string);
+      }
+    }
+    const events = rawReviewRecords['authored-events'];
+    const filteredEvents =
+      events && typeof events === 'object'
+        ? Object.fromEntries(
+            Object.entries(events).filter(([, entry]) => {
+              if (!entry || typeof entry !== 'object') return false;
+              const { change } = entry as Record<string, unknown>;
+
+              return typeof change === 'string' && decidedChanges.has(change);
+            })
+          )
+        : undefined;
+
+    return {
+      ...(filteredEvents && Object.keys(filteredEvents).length > 0
+        ? { 'authored-events': filteredEvents }
+        : {}),
+      'authored-verdicts': verdicts,
+    };
+  })();
+
   return Object.freeze({
     diagnostics,
     mainStory,
     pendingCommentStories,
     quoteDiagnostics,
     reviewBindings,
-    reviewRecords: stripDroppedReviewRecords(
-      filterAuthoredReviewRecords(review?.stored.records),
-      droppedReviewPropertyKeys
-    ),
+    reviewRecords,
   });
 };
 

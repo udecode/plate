@@ -11,6 +11,7 @@ import {
   type EditorDocumentValue,
   type EditorSchemaIdentity,
   type EditorStateSchemaApi,
+  type Element as EditorElement,
   type Path,
   type Point,
   type Range,
@@ -1225,6 +1226,44 @@ const compileDocxImportTarget = <V extends Value>(
             topLevel: boolean
           ): Descendant[] => {
             const out: Descendant[] = [];
+            let pendingBreak:
+              | Readonly<{
+                  mode: 'delete' | 'insert';
+                  revision: ActiveWordRevision;
+                }>
+              | undefined;
+
+            const isInlineBearingBlock = (
+              node: Descendant
+            ): node is EditorElement =>
+              ElementApi.isElement(node) &&
+              !editorSchema.isVoid(node) &&
+              !editorSchema.isObject(node) &&
+              (node.children.length === 0 ||
+                node.children.every(
+                  (c) => TextApi.isText(c) || editorSchema.isInline(c)
+                ));
+
+            const attachAuthoredMark = (
+              index: number,
+              mark: AuthoredMark
+            ): Descendant => {
+              const current = out[index];
+              const existing =
+                'authored' in current && Array.isArray(current.authored)
+                  ? current.authored
+                  : [];
+              const next = {
+                ...current,
+                authored: [...existing, mark],
+              } as Descendant;
+              const ids = bindingIdsByBlock.get(current);
+
+              if (ids) bindingIdsByBlock.set(next, ids);
+              out[index] = next;
+
+              return next;
+            };
 
             const pushDecoded = (
               decoded: Descendant | readonly Descendant[],
@@ -1250,6 +1289,74 @@ const compileDocxImportTarget = <V extends Value>(
                 out.push(withRev);
                 pushed.push(withRev);
               }
+
+              if (
+                pendingBreak &&
+                pushed.length > 0 &&
+                out.length > pushed.length
+              ) {
+                const prevIdx = out.length - pushed.length - 1;
+                const prevNode = out[prevIdx];
+                const currNode = pushed[0];
+
+                if (
+                  isInlineBearingBlock(prevNode) &&
+                  isInlineBearingBlock(currNode)
+                ) {
+                  if (mode === 'proposed' && pendingBreak.mode === 'delete') {
+                    const merged = {
+                      ...prevNode,
+                      children: [...prevNode.children, ...currNode.children],
+                    } as Descendant;
+                    const prevIds = bindingIdsByBlock.get(prevNode) ?? [];
+                    const currIds = bindingIdsByBlock.get(currNode) ?? [];
+                    const combinedIds = [...new Set([...prevIds, ...currIds])];
+
+                    if (combinedIds.length > 0) {
+                      bindingIdsByBlock.set(merged, combinedIds);
+                    }
+                    out[prevIdx] = merged;
+                    out.splice(prevIdx + 1, 1);
+                    pushed[0] = merged;
+                  } else if (mode === 'review') {
+                    const rev = revisionsById.get(pendingBreak.revision.id);
+
+                    if (rev) {
+                      const changeId = `docx-${rev.id}`;
+
+                      if (pendingBreak.mode === 'delete') {
+                        pushed[0] = attachAuthoredMark(prevIdx + 1, {
+                          at: rev.createdAt,
+                          author: rev.authorId,
+                          change: changeId,
+                          key: changeId,
+                          kind: 'join',
+                        });
+                      } else {
+                        attachAuthoredMark(prevIdx, {
+                          at: rev.createdAt,
+                          author: rev.authorId,
+                          change: changeId,
+                          key: changeId,
+                          kind: 'end',
+                        } as unknown as AuthoredMark);
+                        pushed[0] = attachAuthoredMark(prevIdx + 1, {
+                          at: rev.createdAt,
+                          author: rev.authorId,
+                          change: changeId,
+                          gave: {},
+                          key: changeId,
+                          kind: 'split',
+                        });
+                      }
+                    }
+                  }
+                }
+              }
+              pendingBreak =
+                block.kind === 'paragraph' || block.kind === 'heading'
+                  ? block.paragraphBreak
+                  : undefined;
 
               return pushed;
             };
@@ -1671,11 +1778,9 @@ const compileDocxImportTarget = <V extends Value>(
                   });
 
                   if (decoded) {
-                    const tocNodes = Array.isArray(decoded)
-                      ? decoded
-                      : [decoded];
-                    const firstLeaf = tocNodes
-                      .map((node) => findFirstTextLeaf(node as Descendant))
+                    const pushed = pushDecoded(decoded, block);
+                    const firstLeaf = pushed
+                      .map((node) => findFirstTextLeaf(node))
                       .find(Boolean);
 
                     if (firstLeaf) {
@@ -1723,7 +1828,6 @@ const compileDocxImportTarget = <V extends Value>(
 
                       collectTocComments(block.children);
                     }
-                    pushDecoded(decoded, block);
                     continue;
                   }
                 }
@@ -2270,6 +2374,14 @@ const compileDocxImportTarget = <V extends Value>(
                 other: otherParts.join(';'),
               };
             };
+            const isLightHighlightHex = (hex: string): boolean => {
+              if (hex.length !== 6 || hex === 'FFFFFF') return false;
+              const r = Number.parseInt(hex.slice(0, 2), 16);
+              const g = Number.parseInt(hex.slice(2, 4), 16);
+              const b = Number.parseInt(hex.slice(4, 6), 16);
+
+              return 0.2126 * r + 0.7152 * g + 0.0722 * b > 128;
+            };
             const textMarksMatch = (
               reviewMarks: TextMarksSig,
               wordMarks: TextMarksSig
@@ -2282,10 +2394,7 @@ const compileDocxImportTarget = <V extends Value>(
               }
               if (reviewMarks.highlight && reviewMarks.fill === '') {
                 return (
-                  wordMarks.highlight ||
-                  (wordMarks.fill !== '' &&
-                    wordMarks.fill !== '000000' &&
-                    wordMarks.fill !== 'FFFFFF')
+                  wordMarks.highlight || isLightHighlightHex(wordMarks.fill)
                 );
               }
 
@@ -2297,14 +2406,12 @@ const compileDocxImportTarget = <V extends Value>(
 
             type InlineToken =
               | Readonly<{
-                  blockContext: string;
                   children: readonly InlineToken[];
                   detail: string;
                   kind: 'inline';
                   type: string;
                 }>
               | Readonly<{
-                  blockContext: string;
                   kind: 'text';
                   marks: TextMarksSig;
                   text: string;
@@ -2319,7 +2426,7 @@ const compileDocxImportTarget = <V extends Value>(
                 const a = reviewTokens[i];
                 const b = wordTokens[i];
 
-                if (a.kind !== b.kind || a.blockContext !== b.blockContext) {
+                if (a.kind !== b.kind) {
                   return false;
                 }
                 if (a.kind === 'text' && b.kind === 'text') {
@@ -2342,9 +2449,7 @@ const compileDocxImportTarget = <V extends Value>(
 
             const collectInlines = (
               nodes: readonly Descendant[],
-              flattenBlocks = false,
-              out: InlineToken[] = [],
-              blockContext = ''
+              out: InlineToken[] = []
             ): InlineToken[] => {
               for (const node of nodes) {
                 if (TextApi.isText(node)) {
@@ -2352,20 +2457,14 @@ const compileDocxImportTarget = <V extends Value>(
                   const marks = textMarksOf(node);
                   const prev = out.at(-1);
 
-                  if (
-                    prev?.kind === 'text' &&
-                    prev.blockContext === blockContext &&
-                    dequal(prev.marks, marks)
-                  ) {
+                  if (prev?.kind === 'text' && dequal(prev.marks, marks)) {
                     out[out.length - 1] = {
-                      blockContext,
                       kind: 'text',
                       marks,
                       text: prev.text + node.text,
                     };
                   } else {
                     out.push({
-                      blockContext,
                       kind: 'text',
                       marks,
                       text: node.text,
@@ -2373,114 +2472,19 @@ const compileDocxImportTarget = <V extends Value>(
                   }
                 } else if (editorSchema.isInline(node)) {
                   out.push({
-                    blockContext,
                     children: editorSchema.isVoid(node)
                       ? []
-                      : collectInlines(node.children, false, [], blockContext),
+                      : collectInlines(node.children),
                     detail: voidDetailOf(node),
                     kind: 'inline',
                     type: node.type,
                   });
-                } else if (flattenBlocks && !editorSchema.isVoid(node)) {
-                  const record = node as Record<string, unknown>;
-                  let nextContext = blockContext;
-
-                  if (
-                    node.type === 'heading' &&
-                    typeof record.level === 'number'
-                  ) {
-                    nextContext = `h${record.level}`;
-                  } else if (node.type === 'codeBlock') {
-                    nextContext = 'codeBlock';
-                  } else if (node.type === 'blockquote') {
-                    nextContext = 'blockquote';
-                  } else if (
-                    node.type === 'table' ||
-                    (blockContext === 'blockquote' &&
-                      (record.listType !== undefined ||
-                        record.listId !== undefined))
-                  ) {
-                    nextContext = '';
-                  }
-                  collectInlines(node.children, true, out, nextContext);
                 }
               }
 
               return out;
             };
 
-            type BlockSig = Readonly<{
-              checked: boolean | undefined;
-              inlines: readonly InlineToken[];
-              level: number | undefined;
-              type: string;
-              url: string | undefined;
-            }>;
-
-            const collectBlocks = (
-              nodes: readonly Descendant[],
-              out: BlockSig[] = []
-            ): BlockSig[] => {
-              for (const node of nodes) {
-                if (
-                  !ElementApi.isElement(node) ||
-                  editorSchema.isInline(node) ||
-                  editorSchema.isVoid(node)
-                ) {
-                  continue;
-                }
-                const inlines = collectInlines(node.children);
-
-                if (inlines.length > 0) {
-                  const record = node as Record<string, unknown>;
-                  const isImageBlock =
-                    imageDecoder !== undefined &&
-                    node.type === imageDecoder.targetType;
-
-                  out.push({
-                    checked:
-                      typeof record.checked === 'boolean'
-                        ? record.checked
-                        : undefined,
-                    inlines,
-                    level:
-                      !isImageBlock && typeof record.level === 'number'
-                        ? record.level
-                        : undefined,
-                    type: isImageBlock ? defaultBlockType : node.type,
-                    url:
-                      !isImageBlock && typeof record.url === 'string'
-                        ? record.url
-                        : undefined,
-                  });
-                }
-                collectBlocks(node.children, out);
-              }
-
-              return out;
-            };
-            const blocksMatch = (
-              reviewBlocks: readonly BlockSig[],
-              wordBlocks: readonly BlockSig[]
-            ): boolean => {
-              if (reviewBlocks.length !== wordBlocks.length) return false;
-              for (let i = 0; i < reviewBlocks.length; i += 1) {
-                const a = reviewBlocks[i];
-                const b = wordBlocks[i];
-
-                if (
-                  a.type !== b.type ||
-                  a.level !== b.level ||
-                  a.checked !== b.checked ||
-                  a.url !== b.url ||
-                  !inlineTokensMatch(a.inlines, b.inlines)
-                ) {
-                  return false;
-                }
-              }
-
-              return true;
-            };
             const VOID_LAYOUT_IGNORED_KEYS = new Set([
               'align',
               'alt',
@@ -2503,56 +2507,391 @@ const compileDocxImportTarget = <V extends Value>(
               'width',
               'widthPx',
             ]);
-            const collectVoids = (
+            const canonicalAlign = (value: unknown): string => {
+              if (typeof value !== 'string') return '';
+              if (value === 'end' || value === 'right') return 'right';
+              if (value === 'center' || value === 'justify') return value;
+
+              return '';
+            };
+
+            type NormalizedBlock = Readonly<{
+              backgroundColor: string;
+              checked: boolean | undefined;
+              children: readonly NormalizedBlock[];
+              colSpan: number;
+              ignoreIndent: boolean;
+              inlines: readonly InlineToken[];
+              isLeaf: boolean;
+              latex: string | undefined;
+              level: number | undefined;
+              lineHeight: number | undefined;
+              listType: string | undefined;
+              otherProps: string;
+              ref: string | undefined;
+              rowSpan: number;
+              textAlign: string;
+              indent: number;
+              type: string;
+              url: string | undefined;
+            }>;
+
+            const isListedNonPlainQuote = (node: Descendant): boolean => {
+              if (!ElementApi.isElement(node) || node.type !== 'blockquote') {
+                return false;
+              }
+              const record = node as Record<string, unknown>;
+
+              if (
+                record.listType === undefined &&
+                record.listId === undefined
+              ) {
+                return false;
+              }
+              const first = node.children[0];
+
+              if (!first || !ElementApi.isElement(first)) return false;
+              const firstRec = first as Record<string, unknown>;
+
+              return (
+                first.type !== defaultBlockType ||
+                firstRec.listType !== undefined ||
+                firstRec.listId !== undefined
+              );
+            };
+            const containsListedNonPlainQuote = (
+              nodes: readonly Descendant[]
+            ): boolean =>
+              nodes.some(
+                (node) =>
+                  isListedNonPlainQuote(node) ||
+                  (ElementApi.isElement(node) &&
+                    !editorSchema.isVoid(node) &&
+                    containsListedNonPlainQuote(node.children))
+              );
+            const otherVoidPropsOf = (
+              node: EditorElement,
+              record: Record<string, unknown>
+            ): string => {
+              if (!editorSchema.isVoid(node) && !editorSchema.isObject(node)) {
+                return '';
+              }
+              const payload: Record<string, unknown> = {};
+
+              for (const key of Object.keys(record).sort()) {
+                if (VOID_LAYOUT_IGNORED_KEYS.has(key)) continue;
+                const value = record[key];
+
+                if (value !== undefined) {
+                  payload[key] =
+                    key === 'latex' && typeof value === 'string'
+                      ? normalizeLatex(value)
+                      : canonicalizeValue(value);
+                }
+              }
+
+              return Object.keys(payload).length > 0
+                ? JSON.stringify(payload)
+                : '';
+            };
+            const normalizeTree = (
               nodes: readonly Descendant[],
-              out: string[] = []
-            ): string[] => {
+              relaxListedQuote: boolean,
+              ignoreQuoteChildIndent = false
+            ): NormalizedBlock[] => {
+              const out: NormalizedBlock[] = [];
+
               for (const node of nodes) {
-                if (!ElementApi.isElement(node)) continue;
+                if (
+                  !ElementApi.isElement(node) ||
+                  editorSchema.isInline(node)
+                ) {
+                  continue;
+                }
+                const record = node as Record<string, unknown>;
                 const isVoid = editorSchema.isVoid(node);
+                const isImageBlock =
+                  imageDecoder !== undefined &&
+                  node.type === imageDecoder.targetType;
 
-                if (isVoid || editorSchema.isObject(node)) {
-                  const record = node as Record<string, unknown>;
-                  const payload: Record<string, unknown> = {};
+                if (
+                  relaxListedQuote &&
+                  node.type === 'blockquote' &&
+                  (isListedNonPlainQuote(node) ||
+                    node.children.every(
+                      (c) =>
+                        ElementApi.isElement(c) &&
+                        c.type === defaultBlockType &&
+                        typeof (c as Record<string, unknown>).indent ===
+                          'number'
+                    ))
+                ) {
+                  out.push(...normalizeTree(node.children, true, true));
+                  continue;
+                }
 
-                  for (const key of Object.keys(record).sort()) {
-                    if (VOID_LAYOUT_IGNORED_KEYS.has(key)) continue;
-                    const value = record[key];
+                if (isImageBlock) {
+                  const captionInlines = collectInlines(node.children);
 
-                    if (value !== undefined) {
-                      payload[key] =
-                        key === 'latex' && typeof value === 'string'
-                          ? normalizeLatex(value)
-                          : canonicalizeValue(value);
-                    }
+                  out.push({
+                    backgroundColor: '',
+                    checked: undefined,
+                    children: [],
+                    colSpan: 1,
+                    ignoreIndent: ignoreQuoteChildIndent,
+                    indent:
+                      typeof record.indent === 'number' && record.indent > 0
+                        ? record.indent
+                        : 0,
+                    inlines: [],
+                    isLeaf: true,
+                    latex: undefined,
+                    level: undefined,
+                    lineHeight: undefined,
+                    listType:
+                      typeof record.listType === 'string'
+                        ? record.listType
+                        : undefined,
+                    otherProps: otherVoidPropsOf(node, record),
+                    ref: undefined,
+                    rowSpan: 1,
+                    textAlign: canonicalAlign(record.textAlign),
+                    type: node.type,
+                    url:
+                      typeof record.url === 'string' ? record.url : undefined,
+                  });
+                  if (captionInlines.length > 0) {
+                    out.push({
+                      backgroundColor: '',
+                      checked: undefined,
+                      children: [],
+                      colSpan: 1,
+                      ignoreIndent: true,
+                      indent: 0,
+                      inlines: captionInlines,
+                      isLeaf: true,
+                      latex: undefined,
+                      level: undefined,
+                      lineHeight: undefined,
+                      listType: undefined,
+                      otherProps: '',
+                      ref: undefined,
+                      rowSpan: 1,
+                      textAlign: '',
+                      type: defaultBlockType,
+                      url: undefined,
+                    });
                   }
-                  const detail =
-                    Object.keys(payload).length > 0
-                      ? JSON.stringify(payload)
-                      : '';
+                  continue;
+                }
 
-                  out.push(`${node.type}\0${detail}`);
+                const hasElementChild =
+                  !isVoid &&
+                  node.children.some(
+                    (c) => ElementApi.isElement(c) && !editorSchema.isInline(c)
+                  );
+                const isLeaf = isVoid || !hasElementChild;
+                const inlines =
+                  isLeaf && !isVoid ? collectInlines(node.children) : [];
+
+                if (
+                  relaxListedQuote &&
+                  node.type === defaultBlockType &&
+                  inlines.length === 0
+                ) {
+                  continue;
                 }
-                if (!isVoid) {
-                  collectVoids(node.children, out);
-                }
+
+                const childBlocks = isLeaf
+                  ? []
+                  : normalizeTree(
+                      node.children,
+                      relaxListedQuote,
+                      ignoreQuoteChildIndent || node.type === 'blockquote'
+                    );
+
+                out.push({
+                  backgroundColor: canonicalColor(record.backgroundColor),
+                  checked:
+                    typeof record.checked === 'boolean'
+                      ? record.checked
+                      : undefined,
+                  children: childBlocks,
+                  colSpan:
+                    typeof record.colSpan === 'number' && record.colSpan > 1
+                      ? record.colSpan
+                      : 1,
+                  ignoreIndent: ignoreQuoteChildIndent,
+                  indent:
+                    typeof record.indent === 'number' && record.indent > 0
+                      ? record.indent
+                      : 0,
+                  inlines,
+                  isLeaf,
+                  latex:
+                    typeof record.latex === 'string'
+                      ? normalizeLatex(record.latex)
+                      : undefined,
+                  level:
+                    typeof record.level === 'number' ? record.level : undefined,
+                  lineHeight:
+                    typeof record.lineHeight === 'number' &&
+                    Number.isFinite(record.lineHeight)
+                      ? Math.round(record.lineHeight * 100) / 100
+                      : undefined,
+                  listType:
+                    typeof record.listType === 'string'
+                      ? record.listType
+                      : undefined,
+                  otherProps: otherVoidPropsOf(node, record),
+                  ref: typeof record.ref === 'string' ? record.ref : undefined,
+                  rowSpan:
+                    typeof record.rowSpan === 'number' && record.rowSpan > 1
+                      ? record.rowSpan
+                      : 1,
+                  textAlign: canonicalAlign(record.textAlign),
+                  type: node.type,
+                  url: typeof record.url === 'string' ? record.url : undefined,
+                });
               }
 
               return out;
             };
+            const isEmptyNormalizedBlock = (
+              block: NormalizedBlock
+            ): boolean => {
+              if (block.type === defaultBlockType && block.isLeaf) {
+                return block.inlines.length === 0 && block.otherProps === '';
+              }
+              if (block.type === 'blockquote' && !block.isLeaf) {
+                return block.children.every(isEmptyNormalizedBlock);
+              }
 
-            if (
-              !blocksMatch(
-                collectBlocks(fittedProposedDoc.children),
-                collectBlocks(proposed.children)
-              ) ||
-              !dequal(
-                collectVoids(fittedProposedDoc.children),
-                collectVoids(proposed.children)
-              )
-            ) {
               return false;
-            }
+            };
+            const isEmptyNormalizedTableRow = (
+              block: NormalizedBlock
+            ): boolean =>
+              block.type === 'tableRow' &&
+              !block.isLeaf &&
+              block.children.every(
+                (cell) =>
+                  cell.type === 'tableCell' &&
+                  cell.backgroundColor === '' &&
+                  cell.children.every(isEmptyNormalizedBlock)
+              );
+            const stripHiddenRevisionEmpties = (
+              reviewBlocks: readonly NormalizedBlock[],
+              wordBlocks: readonly NormalizedBlock[],
+              stripEmptyParagraphs: boolean,
+              stripEmptyTableRows: boolean
+            ): readonly NormalizedBlock[] => {
+              let next = wordBlocks;
+
+              if (
+                stripEmptyParagraphs &&
+                next.length > reviewBlocks.length &&
+                next.some(isEmptyNormalizedBlock)
+              ) {
+                const filtered = next.filter(
+                  (block) => !isEmptyNormalizedBlock(block)
+                );
+
+                if (filtered.length === reviewBlocks.length) {
+                  next = filtered;
+                }
+              }
+              if (
+                stripEmptyTableRows &&
+                next.length > reviewBlocks.length &&
+                next.some(isEmptyNormalizedTableRow)
+              ) {
+                const filtered = next.filter(
+                  (block) => !isEmptyNormalizedTableRow(block)
+                );
+
+                if (filtered.length === reviewBlocks.length) {
+                  next = filtered;
+                }
+              }
+
+              return next;
+            };
+            const normalizedBlocksMatch = (
+              reviewBlocks: readonly NormalizedBlock[],
+              wordBlocks: readonly NormalizedBlock[],
+              stripEmptyParagraphs: boolean,
+              stripEmptyTableRows: boolean
+            ): boolean => {
+              const alignedWordBlocks = stripHiddenRevisionEmpties(
+                reviewBlocks,
+                wordBlocks,
+                stripEmptyParagraphs,
+                stripEmptyTableRows
+              );
+
+              if (reviewBlocks.length !== alignedWordBlocks.length) {
+                return false;
+              }
+              for (let i = 0; i < reviewBlocks.length; i += 1) {
+                const a = reviewBlocks[i];
+                const b = alignedWordBlocks[i];
+
+                if (
+                  a.type !== b.type ||
+                  a.isLeaf !== b.isLeaf ||
+                  a.level !== b.level ||
+                  a.checked !== b.checked ||
+                  a.url !== b.url ||
+                  a.latex !== b.latex ||
+                  a.ref !== b.ref ||
+                  a.textAlign !== b.textAlign ||
+                  a.lineHeight !== b.lineHeight ||
+                  a.listType !== b.listType ||
+                  a.colSpan !== b.colSpan ||
+                  a.rowSpan !== b.rowSpan ||
+                  a.backgroundColor !== b.backgroundColor ||
+                  a.otherProps !== b.otherProps
+                ) {
+                  return false;
+                }
+                if (
+                  !a.ignoreIndent &&
+                  !b.ignoreIndent &&
+                  a.indent !== b.indent
+                ) {
+                  return false;
+                }
+                if (
+                  !inlineTokensMatch(a.inlines, b.inlines) ||
+                  !normalizedBlocksMatch(
+                    a.children,
+                    b.children,
+                    stripEmptyParagraphs,
+                    stripEmptyTableRows
+                  )
+                ) {
+                  return false;
+                }
+              }
+
+              return true;
+            };
+            const treesMatch = (
+              reviewNodes: readonly Descendant[],
+              wordNodes: readonly Descendant[],
+              stripEmptyParagraphs: boolean,
+              stripEmptyTableRows: boolean
+            ): boolean => {
+              const relaxListedQuote = containsListedNonPlainQuote(reviewNodes);
+
+              return normalizedBlocksMatch(
+                normalizeTree(reviewNodes, relaxListedQuote),
+                normalizeTree(wordNodes, relaxListedQuote),
+                stripEmptyParagraphs,
+                stripEmptyTableRows
+              );
+            };
 
             const hasPendingMarks = (nodes: readonly Descendant[]): boolean =>
               nodes.some(
@@ -2572,10 +2911,61 @@ const compileDocxImportTarget = <V extends Value>(
                     Object.keys(set).length > 0
                 )
               );
+            const admitsZeroRevisionRecords = (
+              records: EditorDocumentRecords | undefined
+            ): boolean => {
+              if (!records) return true;
+              const decidedChanges = new Set<string>();
+              const verdicts = records['authored-verdicts'];
+
+              if (verdicts && typeof verdicts === 'object') {
+                for (const entry of Object.values(verdicts)) {
+                  if (
+                    entry &&
+                    typeof entry === 'object' &&
+                    typeof (entry as Record<string, unknown>).change ===
+                      'string'
+                  ) {
+                    decidedChanges.add(
+                      (entry as Record<string, unknown>).change as string
+                    );
+                  }
+                }
+              }
+              for (const [bucketKey, bucket] of Object.entries(records)) {
+                if (
+                  !bucket ||
+                  typeof bucket !== 'object' ||
+                  Object.keys(bucket).length === 0
+                ) {
+                  continue;
+                }
+                if (bucketKey === 'authored-verdicts') continue;
+                if (bucketKey !== 'authored-events') return false;
+                for (const entry of Object.values(bucket)) {
+                  if (
+                    !entry ||
+                    typeof entry !== 'object' ||
+                    typeof (entry as Record<string, unknown>).change !==
+                      'string' ||
+                    !decidedChanges.has(
+                      (entry as Record<string, unknown>).change as string
+                    )
+                  ) {
+                    return false;
+                  }
+                }
+              }
+
+              return true;
+            };
+
+            const hasWordRevisions = hasPendingMarks(nativeReview.children);
 
             if (
-              !hasPendingMarks(nativeReview.children) &&
-              hasPendingMarks(review.children)
+              !hasWordRevisions &&
+              (hasPendingMarks(review.children) ||
+                !admitsZeroRevisionRecords(review.records))
             ) {
               return false;
             }
@@ -2814,58 +3204,18 @@ const compileDocxImportTarget = <V extends Value>(
               }
             }
 
-            const collectTaskChecked = (
-              nodes: readonly Descendant[],
-              out: boolean[] = []
-            ): boolean[] => {
-              for (const node of nodes) {
-                if (!ElementApi.isElement(node)) continue;
-                const record = node as Record<string, unknown>;
-
-                if (typeof record.checked === 'boolean') {
-                  out.push(record.checked);
-                }
-                collectTaskChecked(node.children, out);
-              }
-
-              return out;
-            };
-            const collectHeadingLevels = (
-              nodes: readonly Descendant[],
-              out: number[] = []
-            ): number[] => {
-              for (const node of nodes) {
-                if (!ElementApi.isElement(node)) continue;
-                const record = node as Record<string, unknown>;
-
-                if (
-                  node.type === 'heading' &&
-                  typeof record.level === 'number'
-                ) {
-                  out.push(record.level);
-                }
-                collectHeadingLevels(node.children, out);
-              }
-
-              return out;
-            };
-
-            const acceptedVoids = collectVoids(fittedAcceptedDoc.children);
-            const nativeVoids = collectVoids(fittedNativeAccepted);
-
             return (
-              dequal(acceptedVoids, nativeVoids) &&
-              dequal(
-                collectTaskChecked(fittedAcceptedDoc.children),
-                collectTaskChecked(fittedNativeAccepted)
+              treesMatch(
+                fittedProposedDoc.children,
+                proposed.children,
+                false,
+                hasWordRevisions
               ) &&
-              dequal(
-                collectHeadingLevels(fittedAcceptedDoc.children),
-                collectHeadingLevels(fittedNativeAccepted)
-              ) &&
-              inlineTokensMatch(
-                collectInlines(fittedAcceptedDoc.children, true),
-                collectInlines(fittedNativeAccepted, true)
+              treesMatch(
+                fittedAcceptedDoc.children,
+                fittedNativeAccepted,
+                hasWordRevisions,
+                hasWordRevisions
               )
             );
           },

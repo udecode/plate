@@ -4093,10 +4093,16 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     { children: [{ text: '' }], type: 'horizontalRule' },
     { at: [1] }
   );
-  createEditorView(twoAuthorHrEd, {
-    authored: { actor: { id: 'bob' }, intent: 'propose' },
+  const twoAuthorHrBobEd = createEditor({
+    initialValue: twoAuthorHrEd.read.value(),
+    plugins: [...REVIEW_PLUGINS],
+    userId: 'bob',
+  });
+
+  createEditorView(twoAuthorHrBobEd, {
+    authored: { intent: 'propose' },
   }).update.nodes.remove({ at: [1] });
-  const twoAuthorHrExp = await exportDocx(twoAuthorHrEd, {
+  const twoAuthorHrExp = await exportDocx(twoAuthorHrBobEd, {
     lossPolicy: 'reject',
     projection: 'review',
   });
@@ -4467,7 +4473,397 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     }
   }
 
-  return cases.length + 37;
+  // 38. Structural & records smuggling defenses: zero-rev orphan records, table->paragraphs,
+  // void reorder, block props, empty blocks, white-on-dark highlight, and no-op rPrChange/pPrChange forgeries.
+  const zeroRevSmuggles: ReadonlyArray<
+    Readonly<{ baseDoc: Value; forgedNodes: Value; name: string }>
+  > = [
+    {
+      baseDoc: [
+        {
+          children: [
+            {
+              children: [
+                {
+                  children: [{ children: [{ text: 'A' }], type: 'paragraph' }],
+                  type: 'tableCell',
+                },
+                {
+                  children: [{ children: [{ text: 'B' }], type: 'paragraph' }],
+                  type: 'tableCell',
+                },
+              ],
+              type: 'tableRow',
+            },
+          ],
+          type: 'table',
+        },
+      ],
+      forgedNodes: [
+        { children: [{ text: 'A' }], type: 'paragraph' },
+        { children: [{ text: 'B' }], type: 'paragraph' },
+      ],
+      name: 'zero-rev-table-to-paragraphs',
+    },
+    {
+      baseDoc: [
+        { children: [{ text: 'Before' }], type: 'paragraph' },
+        { children: [{ text: '' }], type: 'image', url: imgDataUrlA },
+        { children: [{ text: 'After' }], type: 'paragraph' },
+      ],
+      forgedNodes: [
+        { children: [{ text: '' }], type: 'image', url: imgDataUrlA },
+        { children: [{ text: 'Before' }], type: 'paragraph' },
+        { children: [{ text: 'After' }], type: 'paragraph' },
+      ],
+      name: 'zero-rev-void-reorder',
+    },
+    {
+      baseDoc: [{ children: [{ text: 'Plain' }], type: 'paragraph' }],
+      forgedNodes: [
+        {
+          children: [{ text: 'Plain' }],
+          indent: 2,
+          lineHeight: 2,
+          listType: 'numbered',
+          textAlign: 'right',
+          type: 'paragraph',
+        },
+      ],
+      name: 'zero-rev-block-props',
+    },
+    {
+      baseDoc: [{ children: [{ text: 'Only' }], type: 'paragraph' }],
+      forgedNodes: [
+        { children: [{ text: '' }], type: 'paragraph' },
+        { children: [{ text: 'Only' }], type: 'paragraph' },
+        {
+          children: [{ children: [{ text: '' }], type: 'paragraph' }],
+          type: 'blockquote',
+        },
+      ],
+      name: 'zero-rev-empty-blocks',
+    },
+    {
+      baseDoc: [
+        {
+          children: [
+            {
+              backgroundColor: '#000001',
+              color: '#ffffff',
+              text: 'White on dark',
+            },
+          ],
+          type: 'paragraph',
+        },
+      ],
+      forgedNodes: [
+        {
+          children: [
+            { color: '#ffffff', highlight: true, text: 'White on dark' },
+          ],
+          type: 'paragraph',
+        },
+      ],
+      name: 'zero-rev-white-on-dark-to-highlight',
+    },
+  ];
+
+  for (const smuggle of zeroRevSmuggles) {
+    const forgedBlob = await craftSmuggledReviewDocx(
+      smuggle.baseDoc,
+      smuggle.forgedNodes
+    );
+    const rejected = await importDocx(forgedBlob, {
+      lossPolicy: 'reject',
+      plugins: [...REVIEW_PLUGINS],
+    });
+
+    if (rejected.ok) {
+      throw new Error(
+        `Structural smuggling (${smuggle.name}) unexpectedly passed lossPolicy: reject.`
+      );
+    }
+  }
+
+  // Zero-revision forged orphan authored-events record (bindings: []) must fail lossPolicy: reject.
+  const orphanRecBaseExp = await exportDocx(
+    { children: [{ children: [{ text: 'Plain' }], type: 'paragraph' }] },
+    { plugins: [...REVIEW_PLUGINS], projection: 'proposed' }
+  );
+
+  if (!orphanRecBaseExp.ok) {
+    throw new Error('Base export for orphan records test failed.');
+  }
+  const orphanPkg = await readBoundedDocxPackage(
+    orphanRecBaseExp.blob,
+    DEFAULT_DOCX_IMPORT_LIMITS
+  );
+  const orphanEntries = new Map<string, string | Uint8Array>(orphanPkg.entries);
+  const orphanPayload = JSON.stringify({
+    bindings: [],
+    records: {
+      'authored-events': {
+        '["fake-change",1]': {
+          at: 1,
+          author: 'CEO',
+          change: 'fake-change',
+          clock: 1,
+          lamport: 1,
+          scope: 'fake',
+          vv: { fake: 1 },
+        },
+      },
+    },
+    version: 1,
+  });
+
+  orphanEntries.set(
+    'customXml/item1.xml',
+    `<review xmlns="${REVIEW_PART_NAMESPACE}">${orphanPayload.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')}</review>`
+  );
+  const orphanTypes = new TextDecoder()
+    .decode(orphanEntries.get('[Content_Types].xml'))
+    .replace(
+      '</Types>',
+      '<Override PartName="/customXml/item1.xml" ContentType="application/xml"/></Types>'
+    );
+
+  orphanEntries.set('[Content_Types].xml', orphanTypes);
+  const orphanBlob = await writeDocxPackage(orphanEntries);
+  const orphanImp = await importDocx(orphanBlob, {
+    lossPolicy: 'reject',
+    plugins: [...REVIEW_PLUGINS],
+  });
+
+  if (orphanImp.ok) {
+    throw new Error(
+      'Zero-revision orphan authored-events record unexpectedly passed lossPolicy: reject.'
+    );
+  }
+
+  // No-op <w:pPrChange> textAlign & forged merge, plus no-op <w:rPrChange> del+ins same text must fail.
+  for (const noopForgery of [
+    {
+      forgedNodes: [
+        {
+          authored: [
+            {
+              at: 1,
+              author: 'CEO',
+              before: 'left',
+              change: 'c-align',
+              id: 'm-align',
+              key: 'textAlign',
+              kind: 'format',
+              write: { kind: 'set', value: 'right' },
+            },
+          ],
+          children: [{ text: 'Plain' }],
+          textAlign: 'right',
+          type: 'paragraph',
+        },
+      ] as Value,
+      name: 'noop-pprchange-textAlign',
+    },
+    {
+      forgedNodes: [
+        { children: [{ text: 'Pay ' }], type: 'paragraph' },
+        {
+          authored: [
+            {
+              at: 1,
+              author: 'CEO',
+              change: 'c-merge',
+              key: 'k-merge',
+              kind: 'join',
+            },
+          ],
+          children: [{ text: '$100' }],
+          type: 'paragraph',
+        },
+      ] as Value,
+      name: 'noop-pprchange-forged-merge',
+    },
+  ]) {
+    const forgedBlob = await craftNoopPPrChangeDocx(
+      [{ children: [{ text: 'Pay $100' }], type: 'paragraph' }],
+      noopForgery.forgedNodes
+    );
+    const rejected = await importDocx(forgedBlob, {
+      lossPolicy: 'reject',
+      plugins: [...REVIEW_PLUGINS],
+    });
+
+    if (rejected.ok) {
+      throw new Error(
+        `No-op pPrChange forgery (${noopForgery.name}) unexpectedly passed lossPolicy: reject.`
+      );
+    }
+  }
+
+  // 39. All 9 AuthoredPlugin proposing edits pass strict review export -> import round-trips.
+  const authoredEditCases: ReadonlyArray<
+    Readonly<{
+      action: (view: ReturnType<typeof createEditorView>) => void;
+      initial: Value;
+      name: string;
+    }>
+  > = [
+    {
+      action: (view) => view.update.nodes.merge({ at: [1] }),
+      initial: [
+        { children: [{ text: 'Hello ' }], type: 'paragraph' },
+        { children: [{ text: 'World' }], type: 'paragraph' },
+      ],
+      name: 'para-merge',
+    },
+    {
+      action: (view) =>
+        view.update.nodes.split({ at: { offset: 6, path: [0, 0] } }),
+      initial: [{ children: [{ text: 'Hello World' }], type: 'paragraph' }],
+      name: 'para-split',
+    },
+    {
+      action: (view) => view.update.nodes.set({ latex: 'y^3' }, { at: [0, 1] }),
+      initial: [
+        {
+          children: [
+            { text: 'See ' },
+            { children: [{ text: '' }], latex: 'x^2', type: 'inlineEquation' },
+            { text: '.' },
+          ],
+          type: 'paragraph',
+        },
+      ],
+      name: 'inlineEquation-edit-latex',
+    },
+    {
+      action: (view) =>
+        view.update.nodes.set({ url: 'https://b.example' }, { at: [0, 1] }),
+      initial: [
+        {
+          children: [
+            { text: '' },
+            {
+              children: [{ text: 'Site' }],
+              type: 'link',
+              url: 'https://a.example',
+            },
+            { text: '' },
+          ],
+          type: 'paragraph',
+        },
+      ],
+      name: 'link-url-change',
+    },
+    {
+      action: (view) =>
+        view.update.nodes.wrap(
+          { children: [], type: 'link', url: 'https://a.example' },
+          {
+            at: {
+              anchor: { offset: 0, path: [0, 0] },
+              focus: { offset: 5, path: [0, 0] },
+            },
+            split: true,
+          }
+        ),
+      initial: [{ children: [{ text: 'Click here' }], type: 'paragraph' }],
+      name: 'link-wrap',
+    },
+    {
+      action: (view) => view.update.nodes.unwrap({ at: [0, 1] }),
+      initial: [
+        {
+          children: [
+            { text: '' },
+            {
+              children: [{ text: 'Click' }],
+              type: 'link',
+              url: 'https://a.example',
+            },
+            { text: '' },
+          ],
+          type: 'paragraph',
+        },
+      ],
+      name: 'link-unwrap',
+    },
+    {
+      action: (view) =>
+        view.update.nodes.wrap(
+          { children: [], type: 'blockquote' },
+          { at: [0] }
+        ),
+      initial: [{ children: [{ text: 'Quoted' }], type: 'paragraph' }],
+      name: 'blockquote-wrap',
+    },
+    {
+      action: (view) =>
+        view.update.nodes.set({ url: imgDataUrlB }, { at: [0] }),
+      initial: [
+        {
+          children: [{ text: '' }],
+          naturalHeight: 80,
+          naturalWidth: 120,
+          type: 'image',
+          url: imgDataUrlA,
+          width: 120,
+        },
+      ],
+      name: 'image-url-change',
+    },
+    {
+      action: (view) =>
+        view.update.nodes.insert(
+          { children: [{ text: '' }], type: 'toc' },
+          { at: [1] }
+        ),
+      initial: [{ children: [{ text: 'Lead' }], type: 'paragraph' }],
+      name: 'toc-insert',
+    },
+    {
+      action: (view) => view.update.nodes.remove({ at: [1] }),
+      initial: [
+        { children: [{ text: 'Lead' }], type: 'paragraph' },
+        { children: [{ text: '' }], type: 'toc' },
+      ],
+      name: 'toc-delete',
+    },
+  ];
+
+  for (const editCase of authoredEditCases) {
+    const ed = createEditor({
+      initialValue: { children: editCase.initial },
+      plugins: [...REVIEW_PLUGINS],
+      userId: 'alice',
+    });
+
+    editCase.action(createEditorView(ed, { authored: { intent: 'propose' } }));
+    const exp = await exportDocx(ed, {
+      lossPolicy: 'reject',
+      projection: 'review',
+    });
+
+    if (!exp.ok) {
+      throw new Error(
+        `Authored edit (${editCase.name}) export failed: ${JSON.stringify(exp.diagnostics)}`
+      );
+    }
+    const imp = await importDocx(exp.blob, {
+      lossPolicy: 'reject',
+      plugins: [...REVIEW_PLUGINS],
+    });
+
+    if (!imp.ok) {
+      throw new Error(
+        `Authored edit (${editCase.name}) strict re-import failed: ${JSON.stringify(imp.diagnostics)}`
+      );
+    }
+  }
+
+  return cases.length + 39;
 };
 
 const main = async () => {

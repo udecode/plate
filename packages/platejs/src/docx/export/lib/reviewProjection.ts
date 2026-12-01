@@ -47,14 +47,24 @@ export type ReviewStructureEntry = ReviewHostTarget &
     revision: DocxRevision;
   }>;
 
+export type ParagraphBreakRevision = Readonly<{
+  kind: 'del' | 'ins';
+  revision: DocxRevision;
+}>;
+
 export type ReviewProjection = Readonly<{
   /** Top-level blocks of the main root that hold review marks. */
   bound: readonly number[];
   diagnostics: readonly DocxDiagnostic[];
   document: EditorDocumentValue;
+  paragraphBreakByTarget: ReadonlyMap<string, ParagraphBreakRevision>;
   runs: readonly ReviewRunEntry[];
   runsByTarget: ReadonlyMap<string, ReviewRun>;
   stored: EditorDocumentValue;
+  structureKindByTarget: ReadonlyMap<
+    string,
+    AuthoredDocumentReviewMark['kind']
+  >;
   structurePreviousByTarget: ReadonlyMap<
     string,
     AuthoredDocumentReview['accepted']
@@ -238,10 +248,15 @@ export const createReviewProjection = (
   const runsByTarget = new Map<string, ReviewRun>();
   const structures: ReviewStructureEntry[] = [];
   const structuresByTarget = new Map<string, DocxRevision>();
+  const structureKindByTarget = new Map<
+    string,
+    AuthoredDocumentReviewMark['kind']
+  >();
   const structurePreviousByTarget = new Map<
     string,
     AuthoredDocumentReview['accepted']
   >();
+  const paragraphBreakByTarget = new Map<string, ParagraphBreakRevision>();
   const revisionOf = ({
     at,
     author,
@@ -274,9 +289,7 @@ export const createReviewProjection = (
       const deletion = marks.find(({ kind }) => kind === 'delete');
 
       if (isText || isInlineVoid(node)) {
-        const format = isText
-          ? marks.find(({ kind }) => kind === 'format')
-          : undefined;
+        const format = marks.find(({ kind }) => kind === 'format');
 
         if (insertions.length > 0 || deletion || format) {
           const run: ReviewRun = {
@@ -307,11 +320,30 @@ export const createReviewProjection = (
       if (gridDiagnostic) {
         diagnostics.push(gridDiagnostic);
       }
+      if (index > 0 && ElementApi.isElement(nodes[index - 1])) {
+        const joinMark = marks.find(({ kind }) => kind === 'join');
+        const splitMark = marks.find(({ kind }) => kind === 'split');
+        const breakMark = joinMark ?? splitMark;
+
+        if (breakMark) {
+          const prevKey = reviewTargetKey(root, 'element', [
+            ...parentPath,
+            index - 1,
+          ]);
+
+          paragraphBreakByTarget.set(prevKey, {
+            kind: joinMark ? 'del' : 'ins',
+            revision: revisionOf(breakMark),
+          });
+        }
+      }
       const structure = marks.find(
         (mark) =>
           mark.kind !== 'insert' &&
           mark.kind !== 'delete' &&
-          mark.kind !== 'joined'
+          mark.kind !== 'joined' &&
+          mark.kind !== 'join' &&
+          mark.kind !== 'split'
       );
 
       if (structure) {
@@ -325,6 +357,7 @@ export const createReviewProjection = (
           root,
         });
         structuresByTarget.set(key, revision);
+        structureKindByTarget.set(key, structure.kind);
         if (review) {
           structurePreviousByTarget.set(key, review.accepted);
         }
@@ -374,9 +407,11 @@ export const createReviewProjection = (
       children,
       ...(Object.keys(roots).length > 0 ? { roots } : {}),
     }),
+    paragraphBreakByTarget,
     runs,
     runsByTarget,
     stored,
+    structureKindByTarget,
     structurePreviousByTarget,
     structures,
     structuresByTarget,
