@@ -1,10 +1,12 @@
 import { spawnSync } from 'node:child_process';
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   statSync,
   unlinkSync,
@@ -224,6 +226,58 @@ export const sync = (root) => {
   return null;
 };
 
+const readOptionalText = (file) => {
+  try {
+    return readFileSync(file, 'utf-8');
+  } catch (error) {
+    if (error?.code === 'ENOENT') return null;
+    throw error;
+  }
+};
+
+const hasActiveLefthookConfig = (root) => {
+  const config = readOptionalText(path.join(root, 'lefthook.yml'));
+  if (!config) return false;
+  return config.split(/\r?\n/u).some((line) => {
+    const trimmed = line.trim();
+    return trimmed.length > 0 && !trimmed.startsWith('#');
+  });
+};
+
+const writeHookAtomically = (file, content) => {
+  try {
+    if (
+      readFileSync(file, 'utf-8') === content &&
+      (statSync(file).mode & 0o777) === 0o755
+    ) {
+      return;
+    }
+  } catch (error) {
+    if (error?.code !== 'ENOENT') throw error;
+  }
+  const temp = `${file}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
+  try {
+    writeFileSync(temp, content, { mode: 0o755 });
+    chmodSync(temp, 0o755);
+    renameSync(temp, file);
+  } catch (error) {
+    rmSync(temp, { force: true });
+    throw error;
+  }
+};
+
+// Subpackages such as private-apps/{paper,potion} ship lefthook for standalone
+// buyer repos; if lefthook install runs inside Plate's monorepo, it writes a
+// shared prepare-commit-msg hook that races across worktrees and breaks commits.
+const removeStrayLefthookPrepareCommitMsg = (root, folder) => {
+  const file = path.join(folder, 'prepare-commit-msg');
+  const content = readOptionalText(file);
+  if (!content?.includes('call_lefthook')) return;
+  if (content.includes('private-apps/') || !hasActiveLefthookConfig(root)) {
+    rmSync(file, { force: true });
+  }
+};
+
 const installHooks = (root) => {
   const folder = must(root, [
     'rev-parse',
@@ -234,16 +288,17 @@ const installHooks = (root) => {
   const skipped = [];
   for (const name of HOOKS) {
     const file = path.join(folder, name);
-    if (existsSync(file) && !readFileSync(file, 'utf-8').includes(HOOK_MARK)) {
+    const existing = readOptionalText(file);
+    if (existing !== null && !existing.includes(HOOK_MARK)) {
       skipped.push(file);
       continue;
     }
-    writeFileSync(
+    writeHookAtomically(
       file,
-      `#!/bin/sh\n[ -f tooling/scripts/git-private.mjs ] || exit 0\nexec node ${HOOK_MARK} ${name} "$@"\n`,
-      { mode: 0o755 }
+      `#!/bin/sh\n[ -f tooling/scripts/git-private.mjs ] || exit 0\nexec node ${HOOK_MARK} ${name} "$@"\n`
     );
   }
+  removeStrayLefthookPrepareCommitMsg(root, folder);
   return skipped;
 };
 

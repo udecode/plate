@@ -124,7 +124,7 @@ node "$BASE/tooling/scripts/prepare-template-refresh.mjs" "$TEMPLATE_DIR"
 # Stay within the template's declared semver ranges. Registry dependencies are
 # installed by shadcn below; jumping tooling majors makes refresh nondeterministic.
 echo "Running bun update..."
-bun update
+CI=1 LEFTHOOK=0 bun update
 
 # Add registry component via shadcn
 echo "Adding $REGISTRY_NAME via shadcn..."
