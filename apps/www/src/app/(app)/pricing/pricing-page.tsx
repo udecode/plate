@@ -156,11 +156,11 @@ function CheckoutBanner({
   accountHref,
   locale,
 }: {
-  accountHref: string;
+  accountHref: '/account' | '/cn/account';
   locale: PricingLocale;
 }) {
   const searchParams = useSearchParams();
-  const rawStatus = searchParams.get('checkout');
+  const rawStatus = searchParams?.get('checkout');
   const checkoutStatus: CheckoutBannerState =
     rawStatus === 'success' || rawStatus === 'canceled' ? rawStatus : null;
   const [dismissedStatus, setDismissedStatus] =
