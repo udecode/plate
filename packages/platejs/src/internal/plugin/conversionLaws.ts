@@ -3,6 +3,11 @@ import type { Editor } from '../../lib/editor';
 
 export type FormatLossPolicy = 'allow' | 'reject';
 
+export type FormatProjection = 'accepted' | 'proposed';
+
+export const FORMAT_PROJECTION_REQUIRED_MESSAGE =
+  'Exporting a document with suggestions requires projection "accepted" or "proposed".';
+
 export type TextParseLimits = Readonly<{
   maxBytes: number;
   maxDepth: number;
@@ -28,6 +33,21 @@ export const resolveLossPolicy = (
   }
 
   return lossPolicy ?? 'reject';
+};
+
+/** Validate an authored export `projection` option upfront before compilation or assertion. */
+export const resolveFormatProjection = (
+  projection?: FormatProjection
+): FormatProjection | undefined => {
+  if (
+    projection !== undefined &&
+    projection !== 'accepted' &&
+    projection !== 'proposed'
+  ) {
+    throw new TypeError(FORMAT_PROJECTION_REQUIRED_MESSAGE);
+  }
+
+  return projection;
 };
 
 /** Validate and default positive safe-integer format resource limits upfront. */
@@ -128,4 +148,22 @@ export const partitionErrorFirstDiagnostics = <
     Extract<T, Readonly<{ severity: 'error' }>>,
     ...T[],
   ];
+};
+
+/** Partition a failed conversion's diagnostics error-first, throwing when no error exists. */
+export const assertErrorFirstDiagnostics = <
+  T extends Readonly<{ severity: 'error' | 'warning' }>,
+>(
+  formatLabel: string,
+  diagnostics: readonly T[]
+): readonly [Extract<T, Readonly<{ severity: 'error' }>>, ...T[]] => {
+  const partitioned = partitionErrorFirstDiagnostics(diagnostics);
+
+  if (!partitioned) {
+    throw new Error(
+      `Failed ${formatLabel} result requires at least one error.`
+    );
+  }
+
+  return partitioned;
 };

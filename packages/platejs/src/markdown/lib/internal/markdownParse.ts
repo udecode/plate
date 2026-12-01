@@ -15,8 +15,14 @@ import {
   EditorSchemaValidationError,
   type Element,
   ElementApi,
+  type RootKey,
 } from '../../../core';
-import { resolveLossPolicy } from '../../../internal/plugin/conversionLaws';
+import {
+  assertErrorFirstDiagnostics,
+  repairLocation,
+  resolveLossPolicy,
+  resolveTextParseLimits,
+} from '../../../internal/plugin/conversionLaws';
 import {
   getMarkdownParagraphType,
   landsMarkdownParagraph,
@@ -39,8 +45,8 @@ import {
   checkMarkdownTreeLimits,
   createMarkdownSourceLocation,
   MarkdownDiagnostics,
+  reportMarkdownByteLimit,
   ReportedMarkdownFailureError,
-  resolveMarkdownParseLimits,
 } from './markdownDiagnostics';
 import { groupMarkdownInlineRuns } from './markdownDocument';
 import {
@@ -215,46 +221,15 @@ const shiftMdastPositions = (
   }
 };
 
-const shiftBomPosition = (position: NonNullable<Nodes['position']>): void => {
-  const { end, start } = position;
-
-  if (start.offset !== undefined) start.offset += 1;
-  if (start.line === 1) start.column += 1;
-  if (end.offset !== undefined) end.offset += 1;
-  if (end.line === 1) end.column += 1;
-};
-
-const shiftBomPositions = (node: Nodes): void => {
-  if (node.position) shiftBomPosition(node.position);
-  const tagData = (
-    node as {
-      data?: {
-        markdownTag?: {
-          close?: NonNullable<Nodes['position']>;
-          open: NonNullable<Nodes['position']>;
-        };
-      };
-    }
-  ).data?.markdownTag;
-
-  if (tagData) {
-    shiftBomPosition(tagData.open);
-    if (tagData.close) shiftBomPosition(tagData.close);
-  }
-  if ('children' in node) {
-    for (const child of node.children) {
-      shiftBomPositions(child);
-    }
-  }
-};
-
 const parseMarkdownAst = (
   parser: ReturnType<typeof getMarkdownParser>,
   text: string
 ): Root => {
   const parsed = parser.parse(text);
 
-  if (text.startsWith(BYTE_ORDER_MARK)) shiftBomPositions(parsed);
+  if (text.startsWith(BYTE_ORDER_MARK)) {
+    shiftMdastPositions(parsed, { firstLineColumn: 1, lines: 0, offset: 1 });
+  }
 
   return parser.runSync(parsed, text);
 };
@@ -330,29 +305,15 @@ const compileMarkdownTree = (
   );
 };
 
-export const markdownParseLimits = (
-  options: Pick<MarkdownParsePolicy, 'limits'>
-) => resolveMarkdownParseLimits(options.limits);
-
 export const reportByteLimit = (
   source: string,
   options: MarkdownParsePolicy,
   diagnostics: MarkdownDiagnostics
 ) => {
-  const limits = markdownParseLimits(options);
+  const limits = resolveTextParseLimits('Markdown', options.limits);
   const bytes = new TextEncoder().encode(source).byteLength;
 
-  if (bytes <= limits.maxBytes) return false;
-  diagnostics.report({
-    actual: bytes,
-    code: 'markdown-limit-exceeded',
-    limit: 'maxBytes',
-    maximum: limits.maxBytes,
-    message: `Markdown source exceeds ${limits.maxBytes} UTF-8 bytes.`,
-    severity: 'error',
-  });
-
-  return true;
+  return reportMarkdownByteLimit(bytes, limits.maxBytes, diagnostics);
 };
 
 const runParsedNodes = (
@@ -545,8 +506,20 @@ const fitMarkdownDocument = (
           Readonly<{
             code: MarkdownSchemaRepair['repair'];
             impact: MarkdownSchemaRepair['impact'];
-            inputs: MarkdownSchemaRepair['inputs'];
-            outputs: MarkdownSchemaRepair['outputs'];
+            inputs: ReadonlyArray<
+              Readonly<{
+                path: readonly number[];
+                property?: string;
+                root: RootKey;
+              }>
+            >;
+            outputs: ReadonlyArray<
+              Readonly<{
+                path: readonly number[];
+                property?: string;
+                root: RootKey;
+              }>
+            >;
             owner: MarkdownSchemaRepair['owner'];
           }>
         >;
@@ -558,9 +531,9 @@ const fitMarkdownDocument = (
     diagnostics.report({
       code: 'markdown-schema-repair',
       impact: repair.impact,
-      inputs: repair.inputs,
+      inputs: Object.freeze(repair.inputs.map(repairLocation)),
       message: `Markdown schema fitting applied "${repair.code}".`,
-      outputs: repair.outputs,
+      outputs: Object.freeze(repair.outputs.map(repairLocation)),
       owner: repair.owner,
       repair: repair.code,
       severity:
@@ -573,25 +546,11 @@ const fitMarkdownDocument = (
   return report.document;
 };
 
-const documentParseFailure = (
-  diagnostics: MarkdownDiagnostics
-): MarkdownDocumentParseResult => {
-  const failure = diagnostics.failure();
-
-  if (!failure) throw new Error('Markdown parse failed without a diagnostic.');
-
-  return Object.freeze({ diagnostics: failure, ok: false });
-};
-
-const sliceParseFailure = (
-  diagnostics: MarkdownDiagnostics
-): MarkdownSliceParseResult => {
-  const failure = diagnostics.failure();
-
-  if (!failure) throw new Error('Markdown parse failed without a diagnostic.');
-
-  return Object.freeze({ diagnostics: failure, ok: false });
-};
+const failedMarkdownParse = (diagnostics: MarkdownDiagnostics) =>
+  Object.freeze({
+    diagnostics: assertErrorFirstDiagnostics('Markdown', diagnostics.all()),
+    ok: false as const,
+  });
 
 const deliverMarkdownDocument = (
   runtime: MarkdownRuntime,
@@ -647,7 +606,7 @@ export const parseMarkdownDocumentWithRuntime = (
   options: MarkdownParsePolicy = {}
 ): MarkdownDocumentParseResult => {
   resolveLossPolicy(options.lossPolicy);
-  markdownParseLimits(options);
+  resolveTextParseLimits('Markdown', options.limits);
   const diagnostics = new MarkdownDiagnostics();
   const frontmatter = readMarkdownFrontmatter(source);
   const text = frontmatter
@@ -673,7 +632,7 @@ export const parseMarkdownDocumentWithRuntime = (
       : null;
 
   if (!document || diagnostics.failure()) {
-    return documentParseFailure(diagnostics);
+    return failedMarkdownParse(diagnostics);
   }
 
   return Object.freeze({
@@ -720,17 +679,17 @@ export const parseMarkdownSliceWithRuntime = (
   hooks?: Pick<MarkdownSegmentHooks, 'onRootChildren'>
 ): MarkdownSliceParseResult => {
   resolveLossPolicy(options.lossPolicy);
-  markdownParseLimits(options);
+  resolveTextParseLimits('Markdown', options.limits);
   const diagnostics = new MarkdownDiagnostics();
   const parsed = runParsedNodes(runtime, source, options, diagnostics, hooks);
 
   if (!parsed || diagnostics.failure()) {
-    return sliceParseFailure(diagnostics);
+    return failedMarkdownParse(diagnostics);
   }
 
   const nodes = validateMarkdownFragmentBlocks(runtime, parsed, diagnostics);
 
-  if (!nodes) return sliceParseFailure(diagnostics);
+  if (!nodes) return failedMarkdownParse(diagnostics);
 
   const slice = createValidatedContentSlice(nodes, runtime.state.schema);
 
@@ -992,28 +951,13 @@ const splitListAroundPlaceholders = (
   flushItems();
 };
 
-const placeholderParseFailure = (
-  diagnostics: MarkdownDiagnostics
-): MarkdownPlaceholderParseResult => {
-  const failure = diagnostics.failure();
-
-  if (!failure) {
-    throw new Error('Markdown parse failed without a diagnostic.');
-  }
-
-  return Object.freeze({
-    diagnostics: failure,
-    ok: false,
-  });
-};
-
 export const parseMarkdownPlaceholdersWithRuntime = (
   runtime: MarkdownRuntime,
   source: string,
   options: MarkdownPlaceholderParseOptions
 ): MarkdownPlaceholderParseResult => {
   const lossPolicy = resolveLossPolicy(options.lossPolicy);
-  const limits = markdownParseLimits(options);
+  const limits = resolveTextParseLimits('Markdown', options.limits);
   const parseOptions: MarkdownParsePolicy = {
     limits,
     lossPolicy,
@@ -1029,7 +973,7 @@ export const parseMarkdownPlaceholdersWithRuntime = (
       `Placeholder tag "${tag}" must match ${MARKDOWN_TAG_NAME}.`
     );
 
-    return placeholderParseFailure(diagnostics);
+    return failedMarkdownParse(diagnostics);
   }
 
   if (runtime.formats.tags.has(tag)) {
@@ -1039,11 +983,11 @@ export const parseMarkdownPlaceholdersWithRuntime = (
       `Placeholder tag "${tag}" collides with an already registered Markdown tag.`
     );
 
-    return placeholderParseFailure(diagnostics);
+    return failedMarkdownParse(diagnostics);
   }
 
   if (reportByteLimit(source, parseOptions, diagnostics)) {
-    return placeholderParseFailure(diagnostics);
+    return failedMarkdownParse(diagnostics);
   }
 
   if (
@@ -1055,7 +999,7 @@ export const parseMarkdownPlaceholdersWithRuntime = (
       `The schema declares "${UNLANDED_MARKDOWN_PARAGRAPH_TYPE}", which Markdown reserves for its own paragraph.`
     );
 
-    return placeholderParseFailure(diagnostics);
+    return failedMarkdownParse(diagnostics);
   }
 
   const mergedOptions = getMergedOptionsDeserialize(runtime, parseOptions, {
@@ -1071,7 +1015,7 @@ export const parseMarkdownPlaceholdersWithRuntime = (
     root = parseMarkdownAst(parser, source);
   } catch (error) {
     if (error instanceof ReportedMarkdownFailureError) {
-      return placeholderParseFailure(diagnostics);
+      return failedMarkdownParse(diagnostics);
     }
     throw error;
   }
@@ -1083,7 +1027,7 @@ export const parseMarkdownPlaceholdersWithRuntime = (
   );
 
   if (syntaxNodes === null) {
-    return placeholderParseFailure(diagnostics);
+    return failedMarkdownParse(diagnostics);
   }
 
   cleanMarkdownDestinations(root, {
@@ -1141,7 +1085,7 @@ export const parseMarkdownPlaceholdersWithRuntime = (
   flushPendingMdast();
 
   if (diagnostics.failure()) {
-    return placeholderParseFailure(diagnostics);
+    return failedMarkdownParse(diagnostics);
   }
 
   const slateOptions: DeserializeMdContext = {
@@ -1163,7 +1107,7 @@ export const parseMarkdownPlaceholdersWithRuntime = (
     const converted = mdastToSlate(subRoot, slateOptions);
 
     if (diagnostics.failure()) {
-      return placeholderParseFailure(diagnostics);
+      return failedMarkdownParse(diagnostics);
     }
 
     const blocks = validateMarkdownFragmentBlocks(
@@ -1172,7 +1116,7 @@ export const parseMarkdownPlaceholdersWithRuntime = (
       diagnostics
     );
 
-    if (!blocks) return placeholderParseFailure(diagnostics);
+    if (!blocks) return failedMarkdownParse(diagnostics);
 
     segments.push(
       Object.freeze({
@@ -1235,11 +1179,11 @@ export const parseMarkdownInlineWithRuntime = (
   options: MarkdownParsePolicy = {}
 ): MarkdownSliceParseResult => {
   resolveLossPolicy(options.lossPolicy);
-  markdownParseLimits(options);
+  resolveTextParseLimits('Markdown', options.limits);
   const diagnostics = new MarkdownDiagnostics();
 
   if (reportByteLimit(source, options, diagnostics)) {
-    return sliceParseFailure(diagnostics);
+    return failedMarkdownParse(diagnostics);
   }
   const bomLength = source.startsWith(BYTE_ORDER_MARK) ? 1 : 0;
   const body = bomLength > 0 ? source.slice(1) : source;
@@ -1281,14 +1225,16 @@ export const parseMarkdownInlineWithRuntime = (
       ? deliverMarkdownInline(runtime, body, parsed, diagnostics)
       : null;
 
-  if (!children || diagnostics.failure()) return sliceParseFailure(diagnostics);
+  if (!children || diagnostics.failure()) {
+    return failedMarkdownParse(diagnostics);
+  }
 
   try {
     runtime.state.schema.assertFragment(children);
   } catch (error) {
     reportSchemaInvalid(error, diagnostics);
 
-    return sliceParseFailure(diagnostics);
+    return failedMarkdownParse(diagnostics);
   }
 
   return Object.freeze({

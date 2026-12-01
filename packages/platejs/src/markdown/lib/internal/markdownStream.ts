@@ -14,6 +14,7 @@ import { sameUpToListIds } from '../../../features/list/lib/listIdentity.interna
 import {
   partitionErrorFirstDiagnostics,
   resolveLossPolicy,
+  resolveTextParseLimits,
 } from '../../../internal/plugin/conversionLaws';
 import {
   getMarkdownParagraphType,
@@ -31,13 +32,13 @@ import type {
 } from '../types';
 import {
   MarkdownDiagnostics,
+  reportMarkdownByteLimit,
   ReportedMarkdownFailureError,
 } from './markdownDiagnostics';
 import { BYTE_ORDER_MARK } from './markdownFrontmatter';
 import {
   findMarkdownParagraph,
   knowsPluginSyntax,
-  markdownParseLimits,
   markdownToSlateNodesWithRuntime,
   parseMarkdownInlineWithRuntime,
   parseMarkdownSliceWithRuntime,
@@ -599,9 +600,19 @@ export const createMarkdownStream = <V extends Value = Value>(
   options: MarkdownStreamOptions = {}
 ): MarkdownStream<V> => {
   const mode = options.mode ?? 'blocks';
+
+  if (mode !== 'blocks' && mode !== 'inline') {
+    throw new TypeError('Markdown stream mode must be "blocks" or "inline".');
+  }
   const incompleteLinks = options.incompleteLinks ?? 'placeholder';
+
+  if (incompleteLinks !== 'placeholder' && incompleteLinks !== 'text') {
+    throw new TypeError(
+      'Markdown stream incompleteLinks must be "placeholder" or "text".'
+    );
+  }
   const finishLossPolicy = resolveLossPolicy(options.lossPolicy);
-  const policyLimits = markdownParseLimits({ limits: options.limits });
+  const policyLimits = resolveTextParseLimits('Markdown', options.limits);
 
   let rawSource = '';
   let rawByteLength = 0;
@@ -652,19 +663,8 @@ export const createMarkdownStream = <V extends Value = Value>(
     lastFinalResult = null;
   };
 
-  const exceedsByteLimit = (diagnostics: MarkdownDiagnostics): boolean => {
-    if (rawByteLength <= policyLimits.maxBytes) return false;
-    diagnostics.report({
-      actual: rawByteLength,
-      code: 'markdown-limit-exceeded',
-      limit: 'maxBytes',
-      maximum: policyLimits.maxBytes,
-      message: `Markdown source exceeds ${policyLimits.maxBytes} UTF-8 bytes.`,
-      severity: 'error',
-    });
-
-    return true;
-  };
+  const exceedsByteLimit = (diagnostics: MarkdownDiagnostics): boolean =>
+    reportMarkdownByteLimit(rawByteLength, policyLimits.maxBytes, diagnostics);
 
   const appendNormalized = (chunk: string): string => {
     if (!chunk) return '';

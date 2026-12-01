@@ -19,6 +19,7 @@ import type { RuntimePluginReference } from '../../facade';
 import { getPlateNodeMappingContributions } from '../../internal/plugin/collectPlateNodeMappings';
 import { getCompiledPlateModel } from '../../internal/plugin/compilePlateModel';
 import {
+  resolveFormatProjection,
   resolveLossPolicy,
   resolveTextParseLimits,
 } from '../../internal/plugin/conversionLaws';
@@ -515,11 +516,12 @@ export const MarkdownPlugin = definePlugin(PLUGINS.markdown, {
       ),
     serialize: (options = {}) => {
       resolveLossPolicy(options.lossPolicy);
+      const projection = resolveFormatProjection(options.projection);
 
       return withProjectedFormatEditor(
         editor,
         options.document ?? context.read.value(),
-        options.projection,
+        projection,
         (view, state, projectedDocument, projectionDiagnostics) =>
           serializeMarkdownWithRuntime(
             createMarkdownRuntime(view, store.get(), state),
@@ -585,25 +587,23 @@ export const serializeMarkdown = (
   const { plugins, schema, ...policy } = options;
 
   resolveLossPolicy(policy.lossPolicy);
+  const projection = resolveFormatProjection(policy.projection);
 
   return withPlateFormatCompilation(
     { plugins: [MarkdownPlugin, ...plugins], ...(schema ? { schema } : {}) },
     ({ editor, readDocument }) =>
-      readDocument(
-        document,
-        policy.projection,
-        (state, ownedDocument, diagnostics) =>
-          serializeMarkdownWithRuntime(
-            createMarkdownRuntime(
-              editor,
-              editor.plugin(MarkdownPlugin).store.get(),
-              state
-            ),
-            ownedDocument,
-            policy,
-            diagnostics,
-            { skipAssertDocument: true }
-          )
+      readDocument(document, projection, (state, ownedDocument, diagnostics) =>
+        serializeMarkdownWithRuntime(
+          createMarkdownRuntime(
+            editor,
+            editor.plugin(MarkdownPlugin).store.get(),
+            state
+          ),
+          ownedDocument,
+          policy,
+          diagnostics,
+          { skipAssertDocument: true }
+        )
       )
   );
 };

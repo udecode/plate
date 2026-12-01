@@ -1,5 +1,6 @@
 import type { EditorDocumentValue } from '../../../facade';
 import {
+  resolveFormatProjection,
   resolveLossPolicy,
   resolveTextParseLimits,
 } from '../../../internal/plugin/conversionLaws';
@@ -52,6 +53,7 @@ export const serializeHtml = (
   options: HtmlSerializeOptions
 ): HtmlSerializeResult => {
   const lossPolicy = resolveLossPolicy(options.lossPolicy);
+  const projection = resolveFormatProjection(options.projection);
 
   return withPlateFormatCompilation(
     {
@@ -59,17 +61,14 @@ export const serializeHtml = (
       ...(options.schema ? { schema: options.schema } : {}),
     },
     ({ editor, readDocument }) =>
-      readDocument(
-        document,
-        options.projection,
-        (state, ownedDocument, diagnostics) =>
-          serializeHtmlDocumentWithState(
-            editor,
-            state,
-            ownedDocument,
-            diagnostics as readonly HtmlWarningDiagnostic[],
-            lossPolicy
-          )
+      readDocument(document, projection, (state, ownedDocument, diagnostics) =>
+        serializeHtmlDocumentWithState(
+          editor,
+          state,
+          ownedDocument,
+          diagnostics as readonly HtmlWarningDiagnostic[],
+          lossPolicy
+        )
       )
   );
 };

@@ -12,7 +12,7 @@ import type {
   CompiledModelBinding,
 } from '../../../internal/plugin/compilePlateModel';
 import {
-  partitionErrorFirstDiagnostics,
+  assertErrorFirstDiagnostics,
   repairLocation,
 } from '../../../internal/plugin/conversionLaws';
 import type { createPluginFormatOperationContext } from '../../../internal/plugin/pluginFormatOperation';
@@ -1006,20 +1006,11 @@ type HtmlSchemaRepair = ReturnType<
   InternalEditorSchemaApi['fitDocumentWithReport']
 >['repairs'][number];
 
-export const failedHtmlDiagnostics = (
-  diagnostics: readonly HtmlDiagnostic[]
-) => {
-  const partitioned = partitionErrorFirstDiagnostics(diagnostics);
-
-  if (!partitioned) {
-    throw new Error('Failed HTML result requires at least one error.');
-  }
-
-  return Object.freeze({
-    diagnostics: partitioned,
+export const failedHtmlDiagnostics = (diagnostics: readonly HtmlDiagnostic[]) =>
+  Object.freeze({
+    diagnostics: assertErrorFirstDiagnostics('HTML', diagnostics),
     ok: false as const,
   });
-};
 
 const schemaDiagnostic = (
   error: EditorSchemaValidationError

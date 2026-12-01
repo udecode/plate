@@ -17,6 +17,7 @@ import {
   type CompiledPlateModel,
 } from '../../../internal/plugin/compilePlateModel';
 import {
+  resolveFormatProjection,
   resolveLossPolicy,
   resolveTextParseLimits,
 } from '../../../internal/plugin/conversionLaws';
@@ -590,11 +591,12 @@ const serializeHtmlWithEditor = <V extends Value = Value>(
   options: HtmlEditorSerializeOptions<V> = {}
 ): HtmlSerializeResult => {
   const lossPolicy = resolveLossPolicy(options.lossPolicy);
+  const projection = resolveFormatProjection(options.projection);
 
   return withProjectedFormatEditor(
     editor,
     options.document ?? editor.read.value(),
-    options.projection,
+    projection,
     (view, state, outputDocument, projectionDiagnostics) =>
       serializeHtmlDocumentWithState(
         view,

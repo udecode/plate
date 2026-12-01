@@ -1093,7 +1093,8 @@ const compileDocxImportTarget = <V extends Value>(
                         action: 'unwrapped',
                         feature: 'link',
                         impact: 'lossless',
-                        message: `DOCX removed an unsafe link destination (${inline.url}).`,
+                        message:
+                          'DOCX removed an unsafe link destination and kept its text.',
                         part,
                       })
                     );

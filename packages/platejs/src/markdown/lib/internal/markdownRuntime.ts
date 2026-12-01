@@ -14,7 +14,10 @@ import {
   getCompiledPlateModelBinding,
   getCompiledPlatePlugin,
 } from '../../../internal/plugin/compilePlateModel';
-import { resolveLossPolicy } from '../../../internal/plugin/conversionLaws';
+import {
+  resolveLossPolicy,
+  resolveTextParseLimits,
+} from '../../../internal/plugin/conversionLaws';
 import { createPluginFormatRegistry } from '../../../internal/plugin/pluginFormatOperation';
 import type { NormalizePluginState } from '../../../lib/plugin/PluginDefinition';
 import type { MarkdownPluginState } from '../MarkdownPlugin';
@@ -39,7 +42,6 @@ import {
   createMarkdownModelLocator,
   createMarkdownSourceLocation,
   MarkdownDiagnostics,
-  resolveMarkdownParseLimits,
 } from './markdownDiagnostics';
 import type { MarkdownSerializeDocumentValue } from './markdownDocument';
 import { remarkFootnoteDefinitionWriter } from './markdownFootnoteWriter';
@@ -239,7 +241,7 @@ export const getMergedOptionsDeserialize = (
 
   return {
     ...createConversionContext(runtime),
-    limits: resolveMarkdownParseLimits(options.limits),
+    limits: resolveTextParseLimits('Markdown', options.limits),
     lossPolicy: resolveLossPolicy(options.lossPolicy),
     mappings: runtime.formats,
     remarkPlugins: getCachedRemarkPlugins(runtime),

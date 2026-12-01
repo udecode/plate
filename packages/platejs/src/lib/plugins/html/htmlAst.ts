@@ -28,10 +28,6 @@ import type {
   HtmlWarningDiagnostic,
 } from './htmlTypes';
 
-const resolveHtmlParseLimits = (
-  overrides?: Partial<HtmlParseLimits>
-): HtmlParseLimits => resolveTextParseLimits('HTML', overrides);
-
 const getByteLength = (source: string) =>
   new TextEncoder().encode(source).byteLength;
 
@@ -486,7 +482,7 @@ export const parseHtmlAst = (
     skipMaxBytes?: boolean;
   }> = {}
 ): HtmlAstParseResult => {
-  const limits = resolveHtmlParseLimits(limitOverrides);
+  const limits = resolveTextParseLimits('HTML', limitOverrides);
 
   if (!skipMaxBytes) {
     const bytes = getByteLength(source);

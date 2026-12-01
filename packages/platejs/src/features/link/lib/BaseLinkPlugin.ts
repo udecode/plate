@@ -29,7 +29,6 @@ import {
 import {
   decideUrl,
   encodeUrlInput,
-  isScriptCapableUrl,
   isStoredUrl,
 } from '../../../internal/utils/urlPolicy';
 import { rangeHasVetoedMark } from '../../../lib/plugins/input-rules/inputRuleVeto.internal';
@@ -421,17 +420,6 @@ export const BaseLinkPlugin = definePlugin('link', {
           const children = decodeInlines(node.children);
 
           if (!node.url) return children;
-          if (isScriptCapableUrl(node.url)) {
-            report({
-              action: 'unwrapped',
-              code: 'unsupported-content',
-              feature: 'link',
-              impact: 'lossless',
-              message: `DOCX removed an unsafe link destination (${node.url}).`,
-            });
-
-            return children;
-          }
 
           const url = getLinkHref(node.url, {
             allowedSchemes: pluginState.allowedSchemes,

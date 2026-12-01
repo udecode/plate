@@ -4,7 +4,10 @@ import type {
   StructuralPlainTextDiagnostic,
 } from './facade';
 import { serializePlatePlainText } from './internal/plugin/compilePlainTextMappings';
-import { isLiveEditor } from './internal/plugin/conversionLaws';
+import {
+  isLiveEditor,
+  resolveFormatProjection,
+} from './internal/plugin/conversionLaws';
 import type { Editor } from './lib/editor';
 import type { EditorApplicationSchema } from './lib/editor/editorApplicationSchema';
 import type { BasePluginInput } from './lib/editor/pluginRuntimeTypes';
@@ -83,15 +86,27 @@ export function serializePlainText(
   source: Editor | EditorDocumentValue,
   options: PlainTextDocumentOptions | PlainTextEditorOptions = {}
 ): PlainTextSerializeResult {
+  const projection = resolveFormatProjection(options.projection);
+
   if (isLiveEditor(source)) {
-    return serializeEditorPlainText(source, source.read.value(), options);
+    const extra = options as Partial<PlainTextDocumentOptions>;
+
+    if (extra.plugins !== undefined || extra.schema !== undefined) {
+      throw new TypeError(
+        'Plain-text serialization from a live editor does not accept plugins or schema options.'
+      );
+    }
+
+    return serializeEditorPlainText(source, source.read.value(), {
+      projection,
+    });
   }
-  if (!('plugins' in options)) {
+  if (!('plugins' in options) || !Array.isArray(options.plugins)) {
     throw new TypeError(
       'Detached plain-text serialization requires plugins configuration.'
     );
   }
-  const { plugins, projection, schema } = options;
+  const { plugins, schema } = options;
 
   return withPlateFormatCompilation(
     { plugins, ...(schema ? { schema } : {}) },

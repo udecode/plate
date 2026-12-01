@@ -67,6 +67,10 @@ import {
   withCompiledPlatePluginCandidate,
   withPlateModelPublicationSchema,
 } from '../../internal/plugin/compilePlateModel';
+import {
+  FORMAT_PROJECTION_REQUIRED_MESSAGE,
+  resolveFormatProjection,
+} from '../../internal/plugin/conversionLaws';
 import { clearPlateRuntimeCandidate } from '../../internal/plugin/plateRuntime';
 import { clearPluginStores } from '../../internal/plugin/pluginStore';
 import {
@@ -1098,26 +1102,20 @@ const projectFormatDocument = (
     pending: 0,
   });
 
-  const required =
-    'Exporting a document with suggestions requires projection "accepted" or "proposed".';
-
   // A projection can arrive from a request body, so a value outside the type
   // refuses instead of reading as no projection.
-  if (
-    projection !== undefined &&
-    projection !== 'accepted' &&
-    projection !== 'proposed'
-  ) {
-    throw new TypeError(required);
-  }
+  const resolvedProjection = resolveFormatProjection(projection);
+
   if (!authored) return unchanged;
-  if (!projection) {
-    if (authored.pending(document) > 0) throw new TypeError(required);
+  if (!resolvedProjection) {
+    if (authored.pending(document) > 0) {
+      throw new TypeError(FORMAT_PROJECTION_REQUIRED_MESSAGE);
+    }
 
     return unchanged;
   }
 
-  const projected = authored.project(document, projection, schema);
+  const projected = authored.project(document, resolvedProjection, schema);
 
   if (!projected.ok) {
     throw new EditorSchemaValidationError(projected.diagnostics[0].message);
@@ -1132,6 +1130,7 @@ export const projectPlateFormatDocument = (
   document: EditorDocumentValue,
   projection: 'accepted' | 'proposed' | undefined
 ): AuthoredDocumentProjection => {
+  const resolvedProjection = resolveFormatProjection(projection);
   const schema: EditorStateSchemaApi = editor.read.schema;
 
   return readingCovered({
@@ -1139,7 +1138,7 @@ export const projectPlateFormatDocument = (
     read: () => {
       const projected = projectFormatDocument(
         document,
-        projection,
+        resolvedProjection,
         getEditorAuthoredDocumentCapability(editor),
         getCompiledEditorSchema(editor)
       );
@@ -1242,10 +1241,12 @@ export const withPlateFormatCompilation = <T>(
             )
           ),
         readDocument: (document, projection, read) => {
+          const resolvedProjection = resolveFormatProjection(projection);
+
           detachedSchema.assertDocument(document);
           const projected = projectFormatDocument(
             document,
-            projection,
+            resolvedProjection,
             authored,
             schema
           );

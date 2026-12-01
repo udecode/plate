@@ -263,7 +263,7 @@ const getDeclaredListStyles = (html: string) => {
   return styles;
 };
 
-const OFFICE_HTML_MARKER_PATTERN = /mso|progid/i;
+const OFFICE_HTML_MARKER_PATTERN = /\bmso|_msocom|\bprogid\b/i;
 
 // Excel holds its cell formatting and mso- markers in its style block, so its
 // cells carry no inline Word markers until Word paste inlines that block.

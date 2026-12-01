@@ -1,10 +1,7 @@
 import type { Node as UnistNode, Position } from 'unist';
 
 import { ElementApi, type Descendant } from '../../../core';
-import {
-  partitionErrorFirstDiagnostics,
-  resolveTextParseLimits,
-} from '../../../internal/plugin/conversionLaws';
+import { partitionErrorFirstDiagnostics } from '../../../internal/plugin/conversionLaws';
 import type {
   MarkdownDiagnostic,
   MarkdownErrorDiagnostic,
@@ -14,9 +11,23 @@ import type {
   MarkdownWarningDiagnostic,
 } from '../types';
 
-export const resolveMarkdownParseLimits = (
-  overrides?: Partial<MarkdownParseLimits>
-): MarkdownParseLimits => resolveTextParseLimits('Markdown', overrides);
+export const reportMarkdownByteLimit = (
+  byteLength: number,
+  maxBytes: number,
+  diagnostics: MarkdownDiagnostics
+): boolean => {
+  if (byteLength <= maxBytes) return false;
+  diagnostics.report({
+    actual: byteLength,
+    code: 'markdown-limit-exceeded',
+    limit: 'maxBytes',
+    maximum: maxBytes,
+    message: `Markdown source exceeds ${maxBytes} UTF-8 bytes.`,
+    severity: 'error',
+  });
+
+  return true;
+};
 
 const freezeSourceLocation = (
   source: MarkdownSourceLocation
