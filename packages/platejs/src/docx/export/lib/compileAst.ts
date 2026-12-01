@@ -233,16 +233,19 @@ export type CompiledBlockEquation = CompiledBlockCommon &
     kind: 'blockEquation';
     latex: string;
     omml: string;
+    reviewRun?: ReviewRun;
   }>;
 
 export type CompiledHorizontalRule = CompiledBlockCommon &
   Readonly<{
     kind: 'horizontalRule';
+    reviewRun?: ReviewRun;
   }>;
 
 export type CompiledPageBreak = CompiledBlockCommon &
   Readonly<{
     kind: 'pageBreak';
+    reviewRun?: ReviewRun;
   }>;
 
 export type CompiledBlockquote = CompiledBlockCommon &
@@ -447,12 +450,15 @@ type PendingBlock =
   | (PendingBlockBase & {
       kind: 'blockEquation';
       latex: string;
+      reviewRun?: ReviewRun;
     })
   | (PendingBlockBase & {
       kind: 'horizontalRule';
+      reviewRun?: ReviewRun;
     })
   | (PendingBlockBase & {
       kind: 'pageBreak';
+      reviewRun?: ReviewRun;
     })
   | (PendingBlockBase & {
       children: PendingBlock[];
@@ -2502,19 +2508,21 @@ const compileStorySync = (
         !firstBlock.caption;
 
       if (
-        !isVoid &&
         blocks.length === 1 &&
-        firstBlock?.kind === 'blockImage' &&
-        !firstBlock.caption &&
-        review
+        review &&
+        (isCaptionlessBlockImage ||
+          (isVoid &&
+            (firstBlock?.kind === 'horizontalRule' ||
+              firstBlock?.kind === 'blockEquation' ||
+              firstBlock?.kind === 'pageBreak')))
       ) {
-        const captionRun = review.runsByTarget.get(
+        const voidRun = review.runsByTarget.get(
           reviewTargetKey(root, 'text', [...path, 0])
         );
 
-        if (captionRun) {
+        if (voidRun) {
           coverVoidBlockReviewRuns(element, root, path);
-          firstBlock.reviewRun = captionRun;
+          firstBlock.reviewRun = voidRun;
         }
       }
 
@@ -3751,11 +3759,19 @@ const resolveBlocksAsync = async (
         break;
       }
       case 'horizontalRule': {
-        out.push({ ...common, kind: 'horizontalRule' });
+        out.push({
+          ...common,
+          kind: 'horizontalRule',
+          ...(block.reviewRun ? { reviewRun: block.reviewRun } : {}),
+        });
         break;
       }
       case 'pageBreak': {
-        out.push({ ...common, kind: 'pageBreak' });
+        out.push({
+          ...common,
+          kind: 'pageBreak',
+          ...(block.reviewRun ? { reviewRun: block.reviewRun } : {}),
+        });
         break;
       }
       case 'blockquote': {
@@ -3810,6 +3826,7 @@ const resolveBlocksAsync = async (
           kind: 'blockEquation',
           latex: block.latex,
           omml,
+          ...(block.reviewRun ? { reviewRun: block.reviewRun } : {}),
         });
         break;
       }

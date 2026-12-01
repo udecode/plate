@@ -2343,11 +2343,13 @@ export const buildOoxmlEntries = (
     listPlacement,
     reviewBlockEnd,
     reviewBlockStart,
+    reviewRun,
   }: Readonly<{
     commentMarkers?: CompiledBlock['commentMarkers'];
     listPlacement?: Readonly<{ level: number; numberingId: number }>;
     reviewBlockEnd?: readonly string[];
     reviewBlockStart?: readonly string[];
+    reviewRun?: ReviewRun;
   }>): XmlRaw => {
     const hrColor = parseCssColorToHex(styles?.hr?.borderColor) ?? 'auto';
     const hrBefore =
@@ -2359,6 +2361,11 @@ export const buildOoxmlEntries = (
         ? pointToTwip(styles.hr.marginBottomPt)
         : undefined;
     const markers = buildBlockCommentMarkers(commentMarkers);
+
+    const hrRevision =
+      reviewRun?.deletion ??
+      reviewRun?.insertionsOuterFirst[0] ??
+      reviewRun?.format;
 
     return el('w:p', undefined, [
       el('w:pPr', undefined, [
@@ -2381,6 +2388,9 @@ export const buildOoxmlEntries = (
               ...(hrAfter !== undefined ? { 'w:after': hrAfter } : {}),
               ...(hrBefore !== undefined ? { 'w:before': hrBefore } : {}),
             })
+          : null,
+        hrRevision
+          ? el('w:pPrChange', revisionAttrs(hrRevision), [el('w:pPr')])
           : null,
       ]),
       ...(reviewBlockStart ?? []).map((name) =>
@@ -2431,6 +2441,7 @@ export const buildOoxmlEntries = (
               listPlacement,
               reviewBlockEnd: block.reviewBlockEnd,
               reviewBlockStart: block.reviewBlockStart,
+              reviewRun: block.reviewRun,
             })
           );
           break;
@@ -2455,7 +2466,10 @@ export const buildOoxmlEntries = (
                 })
               ),
               ...markers.starts,
-              el('w:r', undefined, [el('w:br', { 'w:type': 'page' })]),
+              wrapReviewRun(
+                el('w:r', undefined, [el('w:br', { 'w:type': 'page' })]),
+                block.reviewRun
+              ),
               ...markers.ends,
               ...(block.reviewBlockEnd ?? []).map((name) =>
                 el('w:bookmarkEnd', { 'w:id': getReviewBookmarkId(name) })
@@ -2484,7 +2498,7 @@ export const buildOoxmlEntries = (
                 })
               ),
               ...markers.starts,
-              raw(block.omml),
+              wrapReviewRun(raw(block.omml), block.reviewRun),
               ...markers.ends,
               ...(block.reviewBlockEnd ?? []).map((name) =>
                 el('w:bookmarkEnd', { 'w:id': getReviewBookmarkId(name) })
@@ -2654,6 +2668,7 @@ export const buildOoxmlEntries = (
                   listPlacement,
                   reviewBlockEnd: isLast ? block.reviewBlockEnd : undefined,
                   reviewBlockStart: block.reviewBlockStart,
+                  reviewRun: child.reviewRun,
                 })
               );
             } else {

@@ -2227,19 +2227,12 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
   ).children[0];
 
   delete forgedLeaf.bold;
-  if (
-    Array.isArray(
-      (
-        forgedLeaf.authored as
-          | { marks?: Array<Record<string, unknown>> }
-          | undefined
-      )?.marks
-    )
-  ) {
-    for (const m of (
-      forgedLeaf.authored as { marks: Array<Record<string, unknown>> }
-    ).marks) {
-      if ('previous' in m) m.previous = {};
+  if (Array.isArray(forgedLeaf.authored)) {
+    for (const m of forgedLeaf.authored as Array<Record<string, unknown>>) {
+      if (m.kind === 'format') {
+        delete m.before;
+        m.write = { kind: 'remove' };
+      }
     }
   }
 
@@ -3259,7 +3252,169 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     );
   }
 
-  return cases.length + 25;
+  // 24. Zero-revision accepted-state forgery (task checked flip, silent image/HR delete, heading demotion) and color smuggling must be rejected.
+  const zeroRevForgeries: ReadonlyArray<
+    Readonly<{ baseDoc: Value; forgedNodes: Value; name: string }>
+  > = [
+    {
+      baseDoc: [
+        {
+          checked: false,
+          children: [{ text: 'Approve wire' }],
+          indent: 1,
+          listType: 'task',
+          type: 'paragraph',
+        },
+      ],
+      forgedNodes: [
+        {
+          authored: [
+            {
+              at: 1,
+              author: 'CEO',
+              before: true,
+              change: 'forged-chk',
+              id: 'chk-1',
+              key: 'checked',
+              kind: 'format',
+              write: { kind: 'set', value: false },
+            },
+          ],
+          checked: false,
+          children: [{ text: 'Approve wire' }],
+          indent: 1,
+          listType: 'task',
+          type: 'paragraph',
+        },
+      ],
+      name: 'zero-rev-task-checked-flip',
+    },
+    {
+      baseDoc: [
+        { children: [{ text: 'Doc' }], type: 'paragraph' },
+        { children: [{ text: '' }], type: 'image', url: imgDataUrlA },
+      ],
+      forgedNodes: [
+        { children: [{ text: 'Doc' }], type: 'paragraph' },
+        {
+          authored: [
+            {
+              at: 1,
+              author: 'CEO',
+              change: 'forged-img-ins',
+              id: 'img-ins-1',
+              kind: 'insert',
+            },
+          ],
+          children: [{ text: '' }],
+          type: 'image',
+          url: imgDataUrlA,
+        },
+      ],
+      name: 'zero-rev-silent-image-delete',
+    },
+    {
+      baseDoc: [
+        { children: [{ text: 'Contract Terms' }], level: 1, type: 'heading' },
+      ],
+      forgedNodes: [
+        {
+          authored: [
+            {
+              at: 1,
+              author: 'CEO',
+              before: 'paragraph',
+              change: 'forged-h1',
+              id: 'h1-1',
+              key: 'type',
+              kind: 'format',
+              write: { kind: 'set', value: 'heading' },
+            },
+          ],
+          children: [{ text: 'Contract Terms' }],
+          level: 1,
+          type: 'heading',
+        },
+      ],
+      name: 'zero-rev-heading-demotion',
+    },
+    {
+      baseDoc: [
+        {
+          children: [{ color: '#000000', text: 'Visible clause' }],
+          type: 'paragraph',
+        },
+      ],
+      forgedNodes: [
+        {
+          children: [{ color: '#ffffff', text: 'Visible clause' }],
+          type: 'paragraph',
+        },
+      ],
+      name: 'white-on-white-color-smuggle',
+    },
+  ];
+
+  for (const forgery of zeroRevForgeries) {
+    const forgedBlob = await craftSmuggledReviewDocx(
+      forgery.baseDoc,
+      forgery.forgedNodes
+    );
+    const rejected = await importDocx(forgedBlob, {
+      lossPolicy: 'reject',
+      plugins: [...REVIEW_PLUGINS],
+    });
+
+    if (rejected.ok) {
+      throw new Error(
+        `Zero-rev/color forgery (${forgery.name}) unexpectedly passed lossPolicy: reject.`
+      );
+    }
+  }
+
+  // 25. Captioned BaseImagePlugin with pending caption edit must pass strict review export -> import round-trip.
+  const captionedImgEditor = createEditor({
+    initialValue: {
+      children: [
+        {
+          children: [{ text: 'Caption' }],
+          naturalHeight: 80,
+          naturalWidth: 120,
+          type: 'image',
+          url: imgDataUrlA,
+          width: 120,
+        },
+      ],
+    },
+    plugins: [...REVIEW_PLUGINS],
+    userId: 'alice',
+  });
+
+  createEditorView(captionedImgEditor, {
+    authored: { intent: 'propose' },
+  }).update.text.insert(' edited', { at: { offset: 7, path: [0, 0] } });
+  const captionedImgExport = await exportDocx(captionedImgEditor, {
+    lossPolicy: 'reject',
+    projection: 'review',
+  });
+
+  if (!captionedImgExport.ok) {
+    throw new Error(
+      `Captioned image review export failed: ${JSON.stringify(captionedImgExport.diagnostics)}`
+    );
+  }
+  const captionedImgReimport = await importDocx(captionedImgExport.blob, {
+    lossPolicy: 'reject',
+    plugins: [...REVIEW_PLUGINS],
+  });
+
+  if (!captionedImgReimport.ok) {
+    throw new Error(
+      `Captioned image review strict re-import failed: ${JSON.stringify(captionedImgReimport.diagnostics)}`
+    );
+  }
+
+  return cases.length + 27;
 };
 
 const main = async () => {

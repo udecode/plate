@@ -2178,7 +2178,7 @@ const compileDocxImportTarget = <V extends Value>(
               let sig = markKeys.filter((k) => record[k] === true).join(';');
 
               if (typeof record.color === 'string' && record.color.length > 0) {
-                sig += ';color';
+                sig += `;color=${record.color.trim().toLowerCase()}`;
               }
               if (
                 (typeof record.backgroundColor === 'string' &&
@@ -2254,6 +2254,9 @@ const compileDocxImportTarget = <V extends Value>(
 
                 if (inlines.length > 0) {
                   const record = node as Record<string, unknown>;
+                  const isImageBlock =
+                    imageDecoder !== undefined &&
+                    node.type === imageDecoder.targetType;
 
                   out.push({
                     checked:
@@ -2262,12 +2265,14 @@ const compileDocxImportTarget = <V extends Value>(
                         : undefined,
                     inlines,
                     level:
-                      typeof record.level === 'number'
+                      !isImageBlock && typeof record.level === 'number'
                         ? record.level
                         : undefined,
-                    type: node.type,
+                    type: isImageBlock ? defaultBlockType : node.type,
                     url:
-                      typeof record.url === 'string' ? record.url : undefined,
+                      !isImageBlock && typeof record.url === 'string'
+                        ? record.url
+                        : undefined,
                   });
                 }
                 collectBlocks(node.children, out);
@@ -2370,16 +2375,26 @@ const compileDocxImportTarget = <V extends Value>(
                   (ElementApi.isElement(n) && hasPendingMarks(n.children))
               );
 
-            if (
-              !hasWordRevisions &&
-              hasPendingMarks(review.children) &&
-              dequal(
-                comparable(fittedProposedDoc),
-                comparable(fittedAcceptedDoc)
-              )
-            ) {
+            if (!hasWordRevisions && hasPendingMarks(review.children)) {
               return false;
             }
+
+            const collectTaskChecked = (
+              nodes: readonly Descendant[],
+              out: boolean[] = []
+            ): boolean[] => {
+              for (const node of nodes) {
+                if (!ElementApi.isElement(node)) continue;
+                const record = node as Record<string, unknown>;
+
+                if (typeof record.checked === 'boolean') {
+                  out.push(record.checked);
+                }
+                collectTaskChecked(node.children, out);
+              }
+
+              return out;
+            };
 
             const acceptedVoids = collectVoids(fittedAcceptedDoc.children);
             const nativeVoids = collectVoids(fittedNativeAccepted);
@@ -2396,6 +2411,10 @@ const compileDocxImportTarget = <V extends Value>(
 
             return (
               voidIdx === acceptedVoids.length &&
+              dequal(
+                collectTaskChecked(fittedAcceptedDoc.children),
+                collectTaskChecked(fittedNativeAccepted)
+              ) &&
               dequal(
                 collectInlines(fittedAcceptedDoc.children, true),
                 collectInlines(fittedNativeAccepted, true)

@@ -252,7 +252,6 @@ const relationshipIdsOf = (element: XmlElement) =>
   );
 
 const packagePathOf = (target: string, basePart = 'word/document.xml') => {
-  if (target.startsWith('/')) return target.slice(1);
   const slash = basePart.lastIndexOf('/');
   const baseDir = slash !== -1 ? basePart.slice(0, slash + 1) : '';
 
