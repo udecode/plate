@@ -1,7 +1,6 @@
 import { clsx } from 'clsx';
 import type React from 'react';
 
-import type { Path } from '../../facade';
 import { getPluginRenderAttributes } from '../../internal/plugin/getPluginRenderAttributes';
 import { isEditOnly } from '../../internal/plugin/isEditOnlyDisabled';
 import { finalizeNodeAttributes } from '../../internal/plugin/mergeNodeAttributes.internal';
@@ -46,8 +45,6 @@ export const getRenderNodeStaticProps = <TProps extends StaticNodePropsInput>({
 }: {
   editor: Editor;
   props: TProps;
-  /** Pre-computed path kept on callers for static render context symmetry. */
-  path?: Path;
   plugin?: AnyBasePluginPortal | AnyPluginBase;
 }): TProps & { attributes: GetInjectNodePropsReturnType } & (
     | RenderNodeProps<any>

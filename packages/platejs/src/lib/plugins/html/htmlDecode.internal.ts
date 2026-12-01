@@ -1052,7 +1052,7 @@ export const decodeCompiledHtml = (
           break;
         }
 
-        if (!structural && element.tagName === 'MATH') {
+        if (!structural && element.tagName.toLowerCase() === 'math') {
           lossAt(element)?.(
             Object.freeze({
               action: 'dropped' as const,

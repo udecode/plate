@@ -4,6 +4,7 @@ import {
   isScriptUrl,
   type UrlRole,
 } from '../../../internal/utils/urlPolicy';
+import { isCssWhitespaceCode } from './cssLexer.internal';
 import { isHtmlElement, MATHML_ELEMENTS } from './htmlDom';
 
 const HTML_NAMESPACE = 'http://www.w3.org/1999/xhtml';
@@ -35,9 +36,22 @@ const NON_RENDERING_TAGS = new Set([
   'style',
   'template',
 ]);
-export const HTML_SURROUNDING_WHITESPACE = /^[\t\n\f\r ]+|[\t\n\f\r ]+$/gu;
 const CSS_RESOURCE = /(?:\burl\s*\(|\bimage-set\s*\(|\bsrc\s*\(|@import\b)/iu;
 const CSS_ESCAPE = /\\(?:([\da-f]{1,6})[\t\n\f\r ]?|([^\n\f\r\da-f]))/giu;
+
+const trimHtmlWhitespace = (value: string): string => {
+  let start = 0;
+  let end = value.length;
+
+  while (start < end && isCssWhitespaceCode(value.charCodeAt(start))) {
+    start += 1;
+  }
+  while (end > start && isCssWhitespaceCode(value.charCodeAt(end - 1))) {
+    end -= 1;
+  }
+
+  return start === 0 && end === value.length ? value : value.slice(start, end);
+};
 
 export type HtmlUnsafeRemoval = Readonly<{
   /**
@@ -67,22 +81,26 @@ const urlRole = (tag: string, name: string): UrlRole | undefined => {
 };
 
 // A CSS escape can spell `url(` without the letters appearing in the source.
+// Normalize CRLF first per CSS Syntax Level 3 §3.3 so `\75\r\nrl(` decodes
+// identically to browsers.
 const decodeCssEscapes = (value: string) =>
-  value.replaceAll(
-    CSS_ESCAPE,
-    (_, hex: string | undefined, character: string | undefined) => {
-      if (hex === undefined) return character ?? '';
-      const codePoint = Number.parseInt(hex, 16);
+  value
+    .replaceAll('\r\n', '\n')
+    .replaceAll(
+      CSS_ESCAPE,
+      (_, hex: string | undefined, character: string | undefined) => {
+        if (hex === undefined) return character ?? '';
+        const codePoint = Number.parseInt(hex, 16);
 
-      return String.fromCodePoint(
-        codePoint === 0 ||
-          codePoint > 0x10_ff_ff ||
-          (codePoint >= 0xd8_00 && codePoint <= 0xdf_ff)
-          ? 0xff_fd
-          : codePoint
-      );
-    }
-  );
+        return String.fromCodePoint(
+          codePoint === 0 ||
+            codePoint > 0x10_ff_ff ||
+            (codePoint >= 0xd8_00 && codePoint <= 0xdf_ff)
+            ? 0xff_fd
+            : codePoint
+        );
+      }
+    );
 
 export const isResourceBearingCss = (value: string) =>
   CSS_RESOURCE.test(decodeCssEscapes(value));
@@ -171,7 +189,7 @@ export const decideHtmlAttribute = (
   const role = urlRole(tag, name);
 
   if (!role) return undefined;
-  const url = value.replaceAll(HTML_SURROUNDING_WHITESPACE, '');
+  const url = trimHtmlWhitespace(value);
   const decision = decideUrl(role, url);
 
   if (decision.ok || decision.reason === 'empty') {

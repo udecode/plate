@@ -55,6 +55,16 @@ const isValidAbsolute = (url: string) => {
   }
 };
 
+const trimAsciiSpaces = (value: string): string => {
+  let start = 0;
+  let end = value.length;
+
+  while (start < end && value.charCodeAt(start) === 0x20) start += 1;
+  while (end > start && value.charCodeAt(end - 1) === 0x20) end -= 1;
+
+  return start === 0 && end === value.length ? value : value.slice(start, end);
+};
+
 /**
  * Decide whether `url` may be an active destination for `role`. Only
  * surrounding spaces are trimmed; escapes are not decoded again and relative
@@ -66,7 +76,7 @@ export const decideUrl = (
   value: string,
   options: Readonly<{ allowedSchemes?: readonly string[] }> = {}
 ): UrlDecision => {
-  const url = value.replace(/^ +| +$/gu, '');
+  const url = trimAsciiSpaces(value);
 
   if (url === '') return { ok: false, reason: 'empty' };
   if (isMalformed(url)) return { ok: false, reason: 'malformed' };

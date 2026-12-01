@@ -30,7 +30,6 @@ export const pipeRenderElementStatic = (editor: Editor): PliteRenderElement =>
 
     const ctxProps = getRenderNodeStaticProps({
       editor,
-      path: props.path,
       props: { ...props } as any,
     });
 

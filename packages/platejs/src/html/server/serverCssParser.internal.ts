@@ -1,3 +1,13 @@
+import {
+  findLastTopLevelCssBang,
+  findTopLevelCssColon,
+  isCssWhitespaceCode,
+  normalizeCssPropertyName,
+  parseCssDeclarationPriority,
+  splitCssDeclarations,
+  splitCssTopLevel,
+} from '../../lib/plugins/html/cssLexer.internal';
+
 export type StyleEntry = {
   important: boolean;
   value: string;
@@ -14,7 +24,6 @@ type EntryWriter = Readonly<{
   write: (name: string, value: string) => void;
 }>;
 
-const STANDARD_PROPERTY_RE = /^-?[a-z][a-z0-9-]*$/;
 const CSS_NUMBER_RE = /^\+?(?:\d+|\d*\.\d+)(?:e[+-]?\d+)?$/i;
 const CSS_LENGTH_OR_PERCENT_RE =
   /^\+?(?:\d+|\d*\.\d+)(?:e[+-]?\d+)?(?:%|px|pt|pc|in|cm|mm|q|em|rem|ex|rex|ch|rch|cap|rcap|ic|ric|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|lvw|lvh|dvw|dvh|cqw|cqh|cqi|cqb|cqmin|cqmax)$/i;
@@ -117,168 +126,26 @@ const LOWERCASE_VALUE_PROPERTIES = new Set([
   'white-space',
 ]);
 
-const isWhitespace = (code: number) =>
-  code === 0x20 ||
-  code === 0x09 ||
-  code === 0x0a ||
-  code === 0x0c ||
-  code === 0x0d;
-
-export const normalizeCssPropertyName = (rawName: string): string | null => {
-  const trimmed = rawName.trim();
-
-  if (trimmed.startsWith('--')) {
-    return trimmed.length > 2 && !/\s/.test(trimmed) ? trimmed : null;
-  }
-
-  const lower = trimmed.toLowerCase();
-
-  return STANDARD_PROPERTY_RE.test(lower) ? lower : null;
+export {
+  findLastTopLevelCssBang as findLastTopLevelBang,
+  normalizeCssPropertyName,
 };
 
-export const stripCommentsAndSplitDeclarations = (
-  cssText: string
-): string[] => {
-  const declarations: string[] = [];
-  let current = '';
-  let quote: '"' | "'" | null = null;
-  let parenDepth = 0;
-  let bracketDepth = 0;
-  let braceDepth = 0;
-  let index = 0;
+export const stripCommentsAndSplitDeclarations = (cssText: string): string[] =>
+  splitCssDeclarations(cssText, { stripComments: true });
 
-  while (index < cssText.length) {
-    const ch = cssText[index];
-
-    if (quote !== null) {
-      current += ch;
-      if (ch === '\\' && index + 1 < cssText.length) {
-        current += cssText[index + 1];
-        index += 2;
-        continue;
-      }
-      if (ch === quote) quote = null;
-      index += 1;
-      continue;
-    }
-
-    if (ch === '/' && cssText[index + 1] === '*') {
-      const end = cssText.indexOf('*/', index + 2);
-
-      current += ' ';
-      index = end === -1 ? cssText.length : end + 2;
-      continue;
-    }
-
-    if (ch === '\\' && index + 1 < cssText.length) {
-      current += ch + cssText[index + 1];
-      index += 2;
-      continue;
-    }
-
-    if (ch === '"' || ch === "'") {
-      quote = ch;
-      current += ch;
-      index += 1;
-      continue;
-    }
-
-    if (ch === '(') parenDepth += 1;
-    else if (ch === ')' && parenDepth > 0) parenDepth -= 1;
-    else if (ch === '[') bracketDepth += 1;
-    else if (ch === ']' && bracketDepth > 0) bracketDepth -= 1;
-    else if (ch === '{') braceDepth += 1;
-    else if (ch === '}' && braceDepth > 0) braceDepth -= 1;
-
-    if (
-      ch === ';' &&
-      parenDepth === 0 &&
-      bracketDepth === 0 &&
-      braceDepth === 0
-    ) {
-      if (current.trim()) declarations.push(current);
-      current = '';
-      index += 1;
-      continue;
-    }
-
-    current += ch;
-    index += 1;
-  }
-
-  if (current.trim()) declarations.push(current);
-
-  return declarations;
-};
-
-const scanTopLevel = (
-  value: string,
-  onChar: (ch: string, index: number) => void
-) => {
-  let quote: '"' | "'" | null = null;
-  let parenDepth = 0;
-  let bracketDepth = 0;
-  let braceDepth = 0;
-
-  for (let index = 0; index < value.length; index += 1) {
-    const ch = value[index];
-
-    if (quote !== null) {
-      if (ch === '\\') index += 1;
-      else if (ch === quote) quote = null;
-      continue;
-    }
-    if (ch === '\\') {
-      index += 1;
-      continue;
-    }
-    if (ch === '"' || ch === "'") {
-      quote = ch;
-      continue;
-    }
-    if (ch === '(') parenDepth += 1;
-    else if (ch === ')' && parenDepth > 0) parenDepth -= 1;
-    else if (ch === '[') bracketDepth += 1;
-    else if (ch === ']' && bracketDepth > 0) bracketDepth -= 1;
-    else if (ch === '{') braceDepth += 1;
-    else if (ch === '}' && braceDepth > 0) braceDepth -= 1;
-    else if (parenDepth === 0 && bracketDepth === 0 && braceDepth === 0) {
-      onChar(ch, index);
-    }
-  }
-};
-
-export const findLastTopLevelBang = (value: string): number => {
-  let lastBang = -1;
-
-  scanTopLevel(value, (ch, index) => {
-    if (ch === '!') lastBang = index;
-  });
-
-  return lastBang;
-};
-
-const splitTopLevelComma = (value: string): string[] => {
-  const parts: string[] = [];
-  let start = 0;
-
-  scanTopLevel(value, (ch, index) => {
-    if (ch === ',') {
-      parts.push(value.slice(start, index).trim());
-      start = index + 1;
-    }
-  });
-  parts.push(value.slice(start).trim());
-
-  return parts;
-};
+const splitTopLevelComma = (value: string): string[] =>
+  splitCssTopLevel(value, ',').map((part) => part.trim());
 
 const tokenizeTopLevel = (value: string, splitSlash = false): CssToken[] => {
   const tokens: CssToken[] = [];
   let index = 0;
 
   while (index < value.length) {
-    while (index < value.length && isWhitespace(value.charCodeAt(index))) {
+    while (
+      index < value.length &&
+      isCssWhitespaceCode(value.charCodeAt(index))
+    ) {
       index += 1;
     }
     if (index >= value.length) break;
@@ -319,7 +186,7 @@ const tokenizeTopLevel = (value: string, splitSlash = false): CssToken[] => {
       else if (
         parenDepth === 0 &&
         bracketDepth === 0 &&
-        (isWhitespace(ch.charCodeAt(0)) || (splitSlash && ch === '/'))
+        (isCssWhitespaceCode(ch.charCodeAt(0)) || (splitSlash && ch === '/'))
       ) {
         break;
       }
@@ -679,9 +546,9 @@ export const parseCssDeclarationsInto = (
   entries.clear();
 
   for (const declaration of stripCommentsAndSplitDeclarations(cssText)) {
-    const colon = declaration.indexOf(':');
+    const colon = findTopLevelCssColon(declaration);
 
-    if (colon === -1) continue;
+    if (colon <= 0) continue;
 
     const name = normalizeCssPropertyName(declaration.slice(0, colon));
 
@@ -691,27 +558,11 @@ export const parseCssDeclarationsInto = (
 
     if (!rawValue) continue;
 
-    const lastBang = findLastTopLevelBang(rawValue);
-    let important = false;
-    let value = rawValue;
+    const parsed = parseCssDeclarationPriority(name, rawValue);
 
-    if (lastBang !== -1) {
-      const suffix = rawValue
-        .slice(lastBang + 1)
-        .trim()
-        .toLowerCase();
+    if (!parsed) continue;
 
-      if (suffix === 'important') {
-        important = true;
-        value = rawValue.slice(0, lastBang).trim();
-      } else if (!name.startsWith('--')) {
-        continue;
-      }
-    }
-
-    if (!value) continue;
-
-    applyCssDeclaration(entries, name, value, important, false);
+    applyCssDeclaration(entries, name, parsed.value, parsed.important, false);
   }
 };
 

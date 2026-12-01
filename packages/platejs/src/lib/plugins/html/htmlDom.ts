@@ -116,10 +116,6 @@ export const MATHML_ELEMENTS: ReadonlySet<string> = new Set(
   MATHML_ELEMENT_NAMES
 );
 
-const MATHML_TAG_NAMES = new Set(
-  Array.from(MATHML_ELEMENTS, (name) => name.toUpperCase())
-);
-
 export const isHtmlComment = (node: Node): node is Comment =>
   node.nodeType === 8;
 
@@ -134,18 +130,21 @@ export const isHtmlText = (node: Node): node is Text => node.nodeType === 3;
  * The fallback tag list mirrors browser defaults, except that it leaves out
  * `audio`.
  */
-export const isHtmlInlineElement = (node: Node): boolean => {
+const isHtmlInlineElement = (node: Node): boolean => {
   if (!isHtmlElement(node)) return false;
 
   const element = node as HTMLElement;
 
-  if (MATHML_TAG_NAMES.has(element.tagName) && element.closest('math')) {
+  if (
+    MATHML_ELEMENTS.has(element.tagName.toLowerCase()) &&
+    element.closest('math')
+  ) {
     return true;
   }
   // Browsers lay out custom and namespaced elements inline by default.
   const tagNameIsInline =
     INLINE_TAG_NAMES.has(element.tagName) || /[-:]/.test(element.tagName);
-  const display = element.style.display.split(' ')[0];
+  const display = (element.style?.display ?? '').split(' ')[0];
 
   if (display === '') return tagNameIsInline;
   if (display.startsWith('inline')) return true;

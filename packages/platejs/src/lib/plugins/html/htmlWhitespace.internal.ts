@@ -120,7 +120,7 @@ const collapseWhiteSpaceNode = (node: Node, state: CollapseWhiteSpaceState) => {
   if (isHtmlElement(node)) {
     const element = node as HTMLElement;
 
-    if (element.tagName === 'MATH') {
+    if (element.tagName.toLowerCase() === 'math') {
       state.inlineFormattingContext =
         element.getAttribute('display') === 'block'
           ? null

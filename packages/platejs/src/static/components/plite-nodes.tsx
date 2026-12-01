@@ -191,12 +191,7 @@ export const EditorElement = function EditorElement({
 
   if (isHtmlVoidElementTag(Tag)) {
     return (
-      <div
-        data-editor-node="element"
-        data-editor-inline={attributes['data-editor-inline']}
-        {...attributes}
-        style={style}
-      >
+      <div data-editor-node="element" {...attributes} style={style}>
         <Tag />
         {children}
       </div>
@@ -204,12 +199,7 @@ export const EditorElement = function EditorElement({
   }
 
   return (
-    <Tag
-      data-editor-node="element"
-      data-editor-inline={attributes['data-editor-inline']}
-      {...attributes}
-      style={style}
-    >
+    <Tag data-editor-node="element" {...attributes} style={style}>
       {children}
     </Tag>
   );

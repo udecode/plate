@@ -98,7 +98,6 @@ export const pluginRenderElementStatic = (
 
     nodeProps = getRenderNodeStaticProps({
       editor,
-      path: nodeProps.path,
       plugin,
       props: nodeProps as any,
     });

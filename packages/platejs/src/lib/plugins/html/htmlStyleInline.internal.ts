@@ -1,6 +1,18 @@
 import { defaultTreeAdapter, html, type DefaultTreeAdapterTypes } from 'parse5';
 
 import { DEFAULT_TEXT_PARSE_LIMITS } from '../../../internal/plugin/conversionLaws';
+import {
+  findTopLevelCssColon,
+  hasUnbalancedCssDelimiters,
+  isCssWhitespaceChar,
+  normalizeCssPropertyName,
+  parseCssDeclarationPriority,
+  skipBalancedCssBlock,
+  skipQuotedCssString,
+  splitCssDeclarations,
+  splitCssTopLevel,
+  stripCssComments,
+} from './cssLexer.internal';
 import { isResourceBearingCss } from './htmlSafety';
 import type { HtmlParseLimits } from './htmlTypes';
 
@@ -8,15 +20,17 @@ type HtmlAstElement = DefaultTreeAdapterTypes.Element;
 type HtmlAstParentNode = DefaultTreeAdapterTypes.ParentNode;
 
 const HTML_NAMESPACE = html.NS.HTML;
+const HTML_NAMESPACE_URI: string = HTML_NAMESPACE;
 const MAX_RULES = 4000;
 const MAX_SELECTORS_PER_RULE = 64;
 const MAX_DECLARATIONS_PER_RULE = 256;
 const MAX_SELECTOR_COMPOUNDS = 16;
 const MAX_MATCHES_PER_RULE = 20_000;
 const MAX_EVAL_STEPS = 500_000;
-const CSS_PROPERTY_NAME_RE = /^(?:--[A-Za-z0-9_-]+|-?[a-zA-Z][a-zA-Z0-9-]*)$/;
-const IMPORTANT_SUFFIX_RE = /\s*!\s*important$/i;
+const MAX_AT_RULE_DEPTH = 8;
 const WHITESPACE_RE = /\s+/;
+const ONLY_MEDIA_PREFIX_RE = /^only\s+/;
+const MEDIA_AT_RULE_RE = /^@media(?:\s|$)/i;
 const NON_STYLE_CONTAINER_TAGS = new Set([
   'math',
   'noscript',
@@ -79,6 +93,21 @@ type NodeAdapter<TNode extends object> = Readonly<{
   setStyle: (node: TNode, value: string) => void;
 }>;
 
+type TreeWalkerAdapter<
+  TRoot extends object,
+  TNode extends object,
+> = NodeAdapter<TNode> &
+  Readonly<{
+    forEachChildElement: (
+      parent: TRoot | TNode,
+      visit: (child: TNode) => void
+    ) => void;
+    getStyleText: (node: TNode) => string;
+    isHtmlElement: (node: TNode) => boolean;
+    onElementVisited?: (child: TNode, previousElement: TNode | null) => void;
+    removeStyleNode?: (node: TNode) => void;
+  }>;
+
 type IndexedTree<TNode extends object> = Readonly<{
   all: readonly TNode[];
   byClass: ReadonlyMap<string, readonly TNode[]>;
@@ -95,300 +124,14 @@ type EvalBudget = {
   remaining: number;
 };
 
-const isWhitespaceChar = (ch: string) =>
-  ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r' || ch === '\f';
-
-/**
- * Strip CSS comments and HTML comment delimiters outside quoted strings so
- * quoted attribute selectors such as `[data-note="<!--"]` remain intact.
- */
-const stripCssComments = (input: string): string => {
-  let out = '';
-  let i = 0;
-
-  while (i < input.length) {
-    const ch = input[i];
-
-    if (ch === '"' || ch === "'") {
-      const quote = ch;
-
-      out += ch;
-      i += 1;
-
-      while (i < input.length) {
-        const inner = input[i];
-
-        out += inner;
-        i += 1;
-
-        if (inner === '\\' && i < input.length) {
-          out += input[i];
-          i += 1;
-          continue;
-        }
-        if (inner === quote) break;
-      }
-      continue;
-    }
-
-    if (ch === '/' && input[i + 1] === '*') {
-      const end = input.indexOf('*/', i + 2);
-
-      if (end === -1) break;
-      out += ' ';
-      i = end + 2;
-      continue;
-    }
-
-    if (ch === '<' && input.startsWith('<!--', i)) {
-      out += ' ';
-      i += 4;
-      continue;
-    }
-
-    if (ch === '-' && input.startsWith('-->', i)) {
-      out += ' ';
-      i += 3;
-      continue;
-    }
-
-    out += ch;
-    i += 1;
-  }
-
-  return out;
-};
-
-const skipQuoted = (text: string, start: number): number => {
-  const quote = text[start];
-  let i = start + 1;
-
-  while (i < text.length) {
-    const ch = text[i];
-
-    if (ch === '\\') {
-      i += 2;
-      continue;
-    }
-    if (ch === quote) return i + 1;
-    i += 1;
-  }
-
-  return text.length;
-};
-
-const hasUnclosedQuote = (text: string): boolean => {
-  let i = 0;
-
-  while (i < text.length) {
-    const ch = text[i];
-
-    if (ch === '\\') {
-      i += 2;
-      continue;
-    }
-    if (ch === '"' || ch === "'") {
-      const quote = ch;
-
-      i += 1;
-      let closed = false;
-
-      while (i < text.length) {
-        const inner = text[i];
-
-        if (inner === '\\') {
-          i += 2;
-          continue;
-        }
-        if (inner === quote) {
-          closed = true;
-          i += 1;
-          break;
-        }
-        i += 1;
-      }
-      if (!closed) return true;
-      continue;
-    }
-    i += 1;
-  }
-
-  return false;
-};
-
-const skipBalancedBlock = (text: string, start: number): number => {
-  let depth = 1;
-  let i = start + 1;
-
-  while (i < text.length && depth > 0) {
-    const ch = text[i];
-
-    if (ch === '"' || ch === "'") {
-      i = skipQuoted(text, i);
-      continue;
-    }
-    if (ch === '\\') {
-      i += 2;
-      continue;
-    }
-    if (ch === '{') depth += 1;
-    else if (ch === '}') depth -= 1;
-    i += 1;
-  }
-
-  return i;
-};
-
-const splitTopLevel = (
-  text: string,
-  separator: string,
-  maxItems: number
-): string[] => {
-  const items: string[] = [];
-  let start = 0;
-  let parenDepth = 0;
-  let bracketDepth = 0;
-  let braceDepth = 0;
-  let i = 0;
-
-  while (i < text.length) {
-    const ch = text[i];
-
-    if (ch === '"' || ch === "'") {
-      i = skipQuoted(text, i);
-      continue;
-    }
-    if (ch === '\\') {
-      i += 2;
-      continue;
-    }
-    if (ch === '(') parenDepth += 1;
-    else if (ch === ')' && parenDepth > 0) parenDepth -= 1;
-    else if (ch === '[') bracketDepth += 1;
-    else if (ch === ']' && bracketDepth > 0) bracketDepth -= 1;
-    else if (ch === '{') braceDepth += 1;
-    else if (ch === '}' && braceDepth > 0) braceDepth -= 1;
-    else if (
-      ch === separator &&
-      parenDepth === 0 &&
-      bracketDepth === 0 &&
-      braceDepth === 0
-    ) {
-      items.push(text.slice(start, i));
-      start = i + 1;
-      if (items.length >= maxItems) return items;
-    }
-    i += 1;
-  }
-
-  if (start <= text.length) {
-    items.push(text.slice(start));
-  }
-
-  return items;
-};
-
-/**
- * Split top-level declarations inside a rule block while discarding CSS
- * Nesting child blocks (`&:hover { ... }`, nested `@media { ... }`) so nested
- * declarations never leak onto the outer selector.
- */
-const splitTopLevelDeclarations = (block: string): string[] => {
-  const items: string[] = [];
-  let start = 0;
-  let parenDepth = 0;
-  let bracketDepth = 0;
-  let i = 0;
-
-  while (i < block.length) {
-    const ch = block[i];
-
-    if (ch === '"' || ch === "'") {
-      i = skipQuoted(block, i);
-      continue;
-    }
-    if (ch === '\\') {
-      i += 2;
-      continue;
-    }
-    if (ch === '(') {
-      parenDepth += 1;
-      i += 1;
-      continue;
-    }
-    if (ch === ')' && parenDepth > 0) {
-      parenDepth -= 1;
-      i += 1;
-      continue;
-    }
-    if (ch === '[') {
-      bracketDepth += 1;
-      i += 1;
-      continue;
-    }
-    if (ch === ']' && bracketDepth > 0) {
-      bracketDepth -= 1;
-      i += 1;
-      continue;
-    }
-    if (parenDepth === 0 && bracketDepth === 0) {
-      if (ch === '{') {
-        i = skipBalancedBlock(block, i);
-        start = i;
-        continue;
-      }
-      if (ch === '}') {
-        start = i + 1;
-        i += 1;
-        continue;
-      }
-      if (ch === ';') {
-        items.push(block.slice(start, i));
-        start = i + 1;
-        if (items.length >= MAX_DECLARATIONS_PER_RULE) return items;
-        i += 1;
-        continue;
-      }
-    }
-    i += 1;
-  }
-
-  if (start < block.length && items.length < MAX_DECLARATIONS_PER_RULE) {
-    items.push(block.slice(start));
-  }
-
-  return items;
-};
-
-const findTopLevelColon = (declaration: string): number => {
-  let parenDepth = 0;
-  let i = 0;
-
-  while (i < declaration.length) {
-    const ch = declaration[i];
-
-    if (ch === '"' || ch === "'") {
-      i = skipQuoted(declaration, i);
-      continue;
-    }
-    if (ch === '\\') {
-      i += 2;
-      continue;
-    }
-    if (ch === '(') parenDepth += 1;
-    else if (ch === ')' && parenDepth > 0) parenDepth -= 1;
-    else if (ch === ':' && parenDepth === 0) return i;
-    i += 1;
-  }
-
-  return -1;
-};
-
 const parseDeclarations = (
   block: string,
   filterUnsafe: boolean
 ): ParsedDeclaration[] => {
-  const parts = splitTopLevelDeclarations(block);
+  const parts = splitCssDeclarations(block, {
+    maxItems: MAX_DECLARATIONS_PER_RULE,
+    skipNestedBlocks: true,
+  });
   const declarations: ParsedDeclaration[] = [];
 
   for (const part of parts) {
@@ -396,31 +139,26 @@ const parseDeclarations = (
 
     if (!trimmed) continue;
 
-    const colonIndex = findTopLevelColon(trimmed);
+    const colonIndex = findTopLevelCssColon(trimmed);
 
     if (colonIndex <= 0) continue;
 
-    const property = trimmed.slice(0, colonIndex).trim();
+    const property = normalizeCssPropertyName(trimmed.slice(0, colonIndex));
 
-    if (!CSS_PROPERTY_NAME_RE.test(property)) continue;
+    if (!property) continue;
 
-    let value = trimmed.slice(colonIndex + 1).trim();
+    const rawValue = trimmed.slice(colonIndex + 1).trim();
 
-    if (!value || hasUnclosedQuote(value)) continue;
+    if (!rawValue || hasUnbalancedCssDelimiters(rawValue)) continue;
 
-    let important = false;
+    const parsed = parseCssDeclarationPriority(property, rawValue);
 
-    if (IMPORTANT_SUFFIX_RE.test(value)) {
-      important = true;
-      value = value.replace(IMPORTANT_SUFFIX_RE, '').trim();
-    }
-
-    if (!value) continue;
-    if (filterUnsafe && isResourceBearingCss(value)) continue;
+    if (!parsed) continue;
+    if (filterUnsafe && isResourceBearingCss(parsed.value)) continue;
 
     declarations.push({
-      important,
-      raw: `${property}: ${value}`,
+      important: parsed.important,
+      raw: `${property}: ${parsed.value}`,
     });
   }
 
@@ -459,7 +197,7 @@ const parseAttributeSelector = (
 ): Readonly<{ end: number; matcher: AttrMatcher }> | null => {
   let i = start + 1;
 
-  while (i < selector.length && isWhitespaceChar(selector[i])) i += 1;
+  while (i < selector.length && isCssWhitespaceChar(selector[i])) i += 1;
 
   const nameToken = readCssIdentifier(selector, i);
 
@@ -469,7 +207,7 @@ const parseAttributeSelector = (
 
   i = nameToken.end;
 
-  while (i < selector.length && isWhitespaceChar(selector[i])) i += 1;
+  while (i < selector.length && isCssWhitespaceChar(selector[i])) i += 1;
 
   if (selector[i] === ']') {
     return { end: i + 1, matcher: { caseInsensitive: false, name } };
@@ -494,7 +232,7 @@ const parseAttributeSelector = (
     return null;
   }
 
-  while (i < selector.length && isWhitespaceChar(selector[i])) i += 1;
+  while (i < selector.length && isCssWhitespaceChar(selector[i])) i += 1;
 
   let value = '';
 
@@ -520,7 +258,7 @@ const parseAttributeSelector = (
     while (
       i < selector.length &&
       selector[i] !== ']' &&
-      !isWhitespaceChar(selector[i])
+      !isCssWhitespaceChar(selector[i])
     ) {
       if (selector[i] === '\\' && i + 1 < selector.length) {
         value += selector[i + 1];
@@ -533,17 +271,17 @@ const parseAttributeSelector = (
     if (i === valueStart) return null;
   }
 
-  while (i < selector.length && isWhitespaceChar(selector[i])) i += 1;
+  while (i < selector.length && isCssWhitespaceChar(selector[i])) i += 1;
 
   let caseInsensitive = false;
 
   if (selector[i] === 'i' || selector[i] === 'I') {
     caseInsensitive = true;
     i += 1;
-    while (i < selector.length && isWhitespaceChar(selector[i])) i += 1;
+    while (i < selector.length && isCssWhitespaceChar(selector[i])) i += 1;
   } else if (selector[i] === 's' || selector[i] === 'S') {
     i += 1;
-    while (i < selector.length && isWhitespaceChar(selector[i])) i += 1;
+    while (i < selector.length && isCssWhitespaceChar(selector[i])) i += 1;
   }
 
   if (selector[i] !== ']') return null;
@@ -629,7 +367,7 @@ const parseSelector = (rawSelector: string): ParsedSelector | null => {
         continue;
       }
 
-      if (isWhitespaceChar(ch) || ch === '>' || ch === '+' || ch === '~') {
+      if (isCssWhitespaceChar(ch) || ch === '>' || ch === '+' || ch === '~') {
         break;
       }
 
@@ -642,7 +380,7 @@ const parseSelector = (rawSelector: string): ParsedSelector | null => {
 
     let sawSpace = false;
 
-    while (i < selector.length && isWhitespaceChar(selector[i])) {
+    while (i < selector.length && isCssWhitespaceChar(selector[i])) {
       sawSpace = true;
       i += 1;
     }
@@ -654,7 +392,7 @@ const parseSelector = (rawSelector: string): ParsedSelector | null => {
     if (next === '>' || next === '+' || next === '~') {
       combinators.push(next);
       i += 1;
-      while (i < selector.length && isWhitespaceChar(selector[i])) i += 1;
+      while (i < selector.length && isCssWhitespaceChar(selector[i])) i += 1;
       if (i >= selector.length) return null;
     } else if (sawSpace) {
       combinators.push(' ');
@@ -675,65 +413,132 @@ const parseSelector = (rawSelector: string): ParsedSelector | null => {
   return { combinators, compounds, specificity };
 };
 
-const parseStyleSheetInto = (
-  rawCss: string,
+const matchesInlineMediaTarget = (media: string | undefined): boolean => {
+  const trimmed = media?.trim().toLowerCase();
+
+  if (!trimmed) return true;
+
+  return trimmed.split(',').some((raw) => {
+    const target = raw.trim().replace(ONLY_MEDIA_PREFIX_RE, '');
+
+    return target === 'all' || target === 'screen';
+  });
+};
+
+const shouldInlineStyleElement = (
+  getAttr: (name: string) => string | undefined
+): boolean => {
+  if (getAttr('disabled') !== undefined) return false;
+
+  const type = getAttr('type')?.trim().toLowerCase();
+
+  if (type && type !== 'text/css') return false;
+
+  return matchesInlineMediaTarget(getAttr('media'));
+};
+
+const parseStyleBlockInto = (
+  css: string,
   state: StyleSheetParseState,
-  rules: ParsedStyleRule[]
+  rules: ParsedStyleRule[],
+  mediaDepth: number
 ): void => {
-  if (
-    !rawCss.trim() ||
-    state.remainingBytes <= 0 ||
-    rules.length >= MAX_RULES
-  ) {
-    return;
-  }
-
-  const bounded =
-    rawCss.length > state.remainingBytes
-      ? rawCss.slice(0, state.remainingBytes)
-      : rawCss;
-
-  state.remainingBytes -= bounded.length;
-
-  const css = stripCssComments(bounded);
   let i = 0;
 
   while (i < css.length && rules.length < MAX_RULES) {
-    while (i < css.length && (isWhitespaceChar(css[i]) || css[i] === '}')) {
+    while (i < css.length && (isCssWhitespaceChar(css[i]) || css[i] === '}')) {
       i += 1;
     }
     if (i >= css.length) break;
 
     if (css[i] === '@') {
-      while (i < css.length && css[i] !== ';' && css[i] !== '{') {
-        if (css[i] === '"' || css[i] === "'") {
-          i = skipQuoted(css, i);
+      const preludeStart = i;
+      let parenDepth = 0;
+      let bracketDepth = 0;
+
+      while (i < css.length) {
+        const ch = css[i];
+
+        if (ch === '"' || ch === "'") {
+          i = skipQuotedCssString(css, i);
           continue;
         }
-        if (css[i] === '\\') {
+        if (ch === '\\') {
           i += 2;
           continue;
         }
+        if (ch === '(') parenDepth += 1;
+        else if (ch === ')' && parenDepth > 0) parenDepth -= 1;
+        else if (ch === '[') bracketDepth += 1;
+        else if (ch === ']' && bracketDepth > 0) bracketDepth -= 1;
+        else if (
+          parenDepth === 0 &&
+          bracketDepth === 0 &&
+          (ch === ';' || ch === '{')
+        ) {
+          break;
+        }
         i += 1;
       }
+
       if (i >= css.length) break;
-      i = css[i] === '{' ? skipBalancedBlock(css, i) : i + 1;
+
+      if (css[i] === ';') {
+        i += 1;
+        continue;
+      }
+
+      const prelude = css.slice(preludeStart, i).trim();
+      const blockEnd = skipBalancedCssBlock(css, i);
+      const blockContentEnd =
+        blockEnd > i + 1 && css[blockEnd - 1] === '}' ? blockEnd - 1 : blockEnd;
+
+      if (
+        mediaDepth < MAX_AT_RULE_DEPTH &&
+        MEDIA_AT_RULE_RE.test(prelude) &&
+        matchesInlineMediaTarget(prelude.slice(6))
+      ) {
+        parseStyleBlockInto(
+          css.slice(i + 1, blockContentEnd),
+          state,
+          rules,
+          mediaDepth + 1
+        );
+      }
+
+      i = blockEnd;
       continue;
     }
 
     const selectorStart = i;
+    let parenDepth = 0;
+    let bracketDepth = 0;
 
-    while (i < css.length && css[i] !== '{' && css[i] !== '}') {
-      if (css[i] === '"' || css[i] === "'") {
-        i = skipQuoted(css, i);
+    while (i < css.length) {
+      const ch = css[i];
+
+      if (ch === '"' || ch === "'") {
+        i = skipQuotedCssString(css, i);
         continue;
       }
-      if (css[i] === '\\') {
+      if (ch === '\\') {
         i += 2;
         continue;
       }
+      if (ch === '(') parenDepth += 1;
+      else if (ch === ')' && parenDepth > 0) parenDepth -= 1;
+      else if (ch === '[') bracketDepth += 1;
+      else if (ch === ']' && bracketDepth > 0) bracketDepth -= 1;
+      else if (
+        parenDepth === 0 &&
+        bracketDepth === 0 &&
+        (ch === '{' || ch === '}')
+      ) {
+        break;
+      }
       i += 1;
     }
+
     if (i >= css.length) break;
     if (css[i] === '}') {
       i += 1;
@@ -741,7 +546,7 @@ const parseStyleSheetInto = (
     }
 
     const selectorListText = css.slice(selectorStart, i);
-    const blockEnd = skipBalancedBlock(css, i);
+    const blockEnd = skipBalancedCssBlock(css, i);
     const blockContentEnd =
       blockEnd > i + 1 && css[blockEnd - 1] === '}' ? blockEnd - 1 : blockEnd;
     const blockText = css.slice(i + 1, blockContentEnd);
@@ -754,7 +559,7 @@ const parseStyleSheetInto = (
 
     const selectors: ParsedSelector[] = [];
 
-    for (const part of splitTopLevel(
+    for (const part of splitCssTopLevel(
       selectorListText,
       ',',
       MAX_SELECTORS_PER_RULE
@@ -781,33 +586,30 @@ const parseStyleSheets = (
     remainingBytes: maxBytes,
   };
 
-  for (const text of styleTexts) {
-    parseStyleSheetInto(text, state, rules);
+  for (const rawCss of styleTexts) {
+    if (
+      !rawCss.trim() ||
+      state.remainingBytes <= 0 ||
+      rules.length >= MAX_RULES
+    ) {
+      continue;
+    }
+
+    const bounded =
+      rawCss.length > state.remainingBytes
+        ? rawCss.slice(0, state.remainingBytes)
+        : rawCss;
+
+    state.remainingBytes -= bounded.length;
+    parseStyleBlockInto(
+      stripCssComments(bounded, { stripHtmlDelimiters: true }),
+      state,
+      rules,
+      0
+    );
   }
 
   return rules;
-};
-
-const shouldInlineStyleElement = (
-  getAttr: (name: string) => string | undefined
-): boolean => {
-  if (getAttr('disabled') !== undefined) return false;
-
-  const type = getAttr('type')?.trim().toLowerCase();
-
-  if (type && type !== 'text/css') return false;
-
-  const media = getAttr('media')?.trim().toLowerCase();
-
-  if (media) {
-    const targets = media.split(',').map((item) => item.trim());
-
-    if (!targets.some((target) => target === 'all' || target === 'screen')) {
-      return false;
-    }
-  }
-
-  return true;
 };
 
 const matchesAttr = (
@@ -1172,9 +974,84 @@ const indexNode = <TNode extends object>(
   const classAttr = adapter.getAttr(node, 'class');
 
   if (classAttr) {
+    const seenClasses = new Set<string>();
+
     for (const token of classAttr.trim().split(WHITESPACE_RE)) {
-      if (token) addToMapList(byClass, token, node);
+      if (token && !seenClasses.has(token)) {
+        seenClasses.add(token);
+        addToMapList(byClass, token, node);
+      }
     }
+  }
+};
+
+const inlineStyleSheetsInTree = <TRoot extends object, TNode extends object>(
+  root: TRoot,
+  adapter: TreeWalkerAdapter<TRoot, TNode>,
+  limits?: Partial<HtmlParseLimits>
+): void => {
+  const styleNodes: TNode[] = [];
+  const styleTexts: string[] = [];
+
+  const collectStyles = (parent: TRoot | TNode) => {
+    adapter.forEachChildElement(parent, (child) => {
+      if (!adapter.isHtmlElement(child)) return;
+
+      const tag = adapter.getTagName(child);
+
+      if (tag === 'style') {
+        if (adapter.removeStyleNode) styleNodes.push(child);
+        if (shouldInlineStyleElement((name) => adapter.getAttr(child, name))) {
+          const text = adapter.getStyleText(child);
+
+          if (text.trim()) styleTexts.push(text);
+        }
+
+        return;
+      }
+      if (NON_STYLE_CONTAINER_TAGS.has(tag)) return;
+
+      collectStyles(child);
+    });
+  };
+
+  collectStyles(root);
+
+  const maxBytes = limits?.maxBytes ?? DEFAULT_TEXT_PARSE_LIMITS.maxBytes;
+  const rules =
+    styleTexts.length > 0 ? parseStyleSheets(styleTexts, maxBytes) : [];
+
+  if (rules.length > 0) {
+    const all: TNode[] = [];
+    const byId = new Map<string, TNode[]>();
+    const byClass = new Map<string, TNode[]>();
+    const byTag = new Map<string, TNode[]>();
+
+    const walkElements = (parent: TRoot | TNode) => {
+      let previousElement: TNode | null = null;
+
+      adapter.forEachChildElement(parent, (child) => {
+        adapter.onElementVisited?.(child, previousElement);
+        previousElement = child;
+
+        if (!adapter.isHtmlElement(child)) return;
+        if (NON_STYLE_CONTAINER_TAGS.has(adapter.getTagName(child))) return;
+
+        indexNode(child, adapter, all, byId, byClass, byTag);
+        walkElements(child);
+      });
+    };
+
+    walkElements(root);
+    applyParsedRulesToIndexedTree(
+      rules,
+      { all, byClass, byId, byTag },
+      adapter
+    );
+  }
+
+  if (adapter.removeStyleNode) {
+    for (const node of styleNodes) adapter.removeStyleNode(node);
   }
 };
 
@@ -1196,27 +1073,64 @@ const getAstAttr = (node: HtmlAstElement, name: string): string | undefined => {
   return undefined;
 };
 
-const astAdapterWithPrev = (
-  prevByElement: ReadonlyMap<HtmlAstElement, HtmlAstElement | null>
-): NodeAdapter<HtmlAstElement> => ({
-  getAttr: getAstAttr,
-  getParent: (node) =>
-    node.parentNode && defaultTreeAdapter.isElementNode(node.parentNode)
-      ? node.parentNode
-      : null,
-  getPreviousElementSibling: (node) => prevByElement.get(node) ?? null,
-  getTagName: (node) => node.tagName.toLowerCase(),
-  setStyle: (node, value) => {
-    for (const attr of node.attrs) {
-      if (attr.name === 'style') {
-        attr.value = value;
+const createAstWalkerAdapter = (): TreeWalkerAdapter<
+  HtmlAstParentNode,
+  HtmlAstElement
+> => {
+  const prevByElement = new Map<HtmlAstElement, HtmlAstElement | null>();
 
-        return;
+  return {
+    forEachChildElement: (parent, visit) => {
+      for (const child of defaultTreeAdapter.getChildNodes(parent)) {
+        if (defaultTreeAdapter.isElementNode(child)) visit(child);
       }
+    },
+    getAttr: getAstAttr,
+    getParent: (node) =>
+      node.parentNode && defaultTreeAdapter.isElementNode(node.parentNode)
+        ? node.parentNode
+        : null,
+    getPreviousElementSibling: (node) => prevByElement.get(node) ?? null,
+    getStyleText: collectAstStyleText,
+    getTagName: (node) => node.tagName.toLowerCase(),
+    isHtmlElement: (node) => node.namespaceURI === HTML_NAMESPACE,
+    onElementVisited: (child, previousElement) => {
+      // Record sibling order across all elements so `+` and `~` match DOM semantics.
+      prevByElement.set(child, previousElement);
+    },
+    setStyle: (node, value) => {
+      for (const attr of node.attrs) {
+        if (attr.name === 'style') {
+          attr.value = value;
+
+          return;
+        }
+      }
+      node.attrs.push({ name: 'style', value });
+    },
+  };
+};
+
+const DOM_WALKER_ADAPTER: TreeWalkerAdapter<Document, Element> = {
+  forEachChildElement: (parent, visit) => {
+    for (const child of Array.from(parent.childNodes)) {
+      if (child.nodeType === 1) visit(child as Element);
     }
-    node.attrs.push({ name: 'style', value });
   },
-});
+  getAttr: (node, name) => node.getAttribute(name) ?? undefined,
+  getParent: (node) => node.parentElement,
+  getPreviousElementSibling: (node) => node.previousElementSibling,
+  getStyleText: (node) => node.textContent ?? '',
+  getTagName: (node) => node.tagName.toLowerCase(),
+  isHtmlElement: (node) =>
+    node.namespaceURI === null || node.namespaceURI === HTML_NAMESPACE_URI,
+  removeStyleNode: (node) => {
+    node.remove();
+  },
+  setStyle: (node, value) => {
+    node.setAttribute('style', value);
+  },
+};
 
 /**
  * Inline safe CSS rules from HTML `<style>` elements (both `<head>` and in-body
@@ -1229,78 +1143,7 @@ export const inlineHtmlAstStyleSheets = (
   tree: HtmlAstParentNode,
   limits?: Partial<HtmlParseLimits>
 ): void => {
-  const styleTexts: string[] = [];
-
-  const collectStyles = (parent: HtmlAstParentNode) => {
-    for (const child of defaultTreeAdapter.getChildNodes(parent)) {
-      if (!defaultTreeAdapter.isElementNode(child)) continue;
-      if (child.namespaceURI !== HTML_NAMESPACE) continue;
-
-      const tag = child.tagName.toLowerCase();
-
-      if (tag === 'style') {
-        if (shouldInlineStyleElement((name) => getAstAttr(child, name))) {
-          const text = collectAstStyleText(child);
-
-          if (text.trim()) styleTexts.push(text);
-        }
-        continue;
-      }
-      if (NON_STYLE_CONTAINER_TAGS.has(tag)) continue;
-
-      collectStyles(child);
-    }
-  };
-
-  collectStyles(tree);
-
-  if (styleTexts.length === 0) return;
-
-  const maxBytes = limits?.maxBytes ?? DEFAULT_TEXT_PARSE_LIMITS.maxBytes;
-  const rules = parseStyleSheets(styleTexts, maxBytes);
-
-  if (rules.length === 0) return;
-
-  const all: HtmlAstElement[] = [];
-  const byId = new Map<string, HtmlAstElement[]>();
-  const byClass = new Map<string, HtmlAstElement[]>();
-  const byTag = new Map<string, HtmlAstElement[]>();
-  const prevByElement = new Map<HtmlAstElement, HtmlAstElement | null>();
-  const adapter = astAdapterWithPrev(prevByElement);
-
-  const walkElements = (parent: HtmlAstParentNode) => {
-    let previousElement: HtmlAstElement | null = null;
-
-    for (const child of defaultTreeAdapter.getChildNodes(parent)) {
-      if (!defaultTreeAdapter.isElementNode(child)) continue;
-
-      // Record sibling order across all elements so `+` and `~` match DOM semantics.
-      prevByElement.set(child, previousElement);
-      previousElement = child;
-
-      if (child.namespaceURI !== HTML_NAMESPACE) continue;
-
-      const tag = child.tagName.toLowerCase();
-
-      if (NON_STYLE_CONTAINER_TAGS.has(tag)) continue;
-
-      indexNode(child, adapter, all, byId, byClass, byTag);
-      walkElements(child);
-    }
-  };
-
-  walkElements(tree);
-  applyParsedRulesToIndexedTree(rules, { all, byClass, byId, byTag }, adapter);
-};
-
-const DOM_ADAPTER: NodeAdapter<Element> = {
-  getAttr: (node, name) => node.getAttribute(name) ?? undefined,
-  getParent: (node) => node.parentElement,
-  getPreviousElementSibling: (node) => node.previousElementSibling,
-  getTagName: (node) => node.tagName.toLowerCase(),
-  setStyle: (node, value) => {
-    node.setAttribute('style', value);
-  },
+  inlineStyleSheetsInTree(tree, createAstWalkerAdapter(), limits);
 };
 
 /**
@@ -1314,68 +1157,5 @@ export const inlineHtmlDocumentStyleRules = (
   document: Document,
   limits?: Partial<HtmlParseLimits>
 ): void => {
-  const styleElements: Element[] = [];
-  const styleTexts: string[] = [];
-
-  const collectStyles = (parent: ParentNode) => {
-    for (const child of Array.from(parent.childNodes)) {
-      if (child.nodeType !== 1) continue;
-
-      const element = child as Element;
-      const tag = element.tagName.toLowerCase();
-
-      if (tag === 'style') {
-        styleElements.push(element);
-        if (
-          shouldInlineStyleElement(
-            (name) => element.getAttribute(name) ?? undefined
-          )
-        ) {
-          const text = element.textContent ?? '';
-
-          if (text.trim()) styleTexts.push(text);
-        }
-        continue;
-      }
-      if (NON_STYLE_CONTAINER_TAGS.has(tag)) continue;
-
-      collectStyles(element);
-    }
-  };
-
-  collectStyles(document);
-
-  const maxBytes = limits?.maxBytes ?? DEFAULT_TEXT_PARSE_LIMITS.maxBytes;
-  const rules =
-    styleTexts.length > 0 ? parseStyleSheets(styleTexts, maxBytes) : [];
-
-  if (rules.length > 0) {
-    const all: Element[] = [];
-    const byId = new Map<string, Element[]>();
-    const byClass = new Map<string, Element[]>();
-    const byTag = new Map<string, Element[]>();
-
-    const walkElements = (parent: ParentNode) => {
-      for (const child of Array.from(parent.childNodes)) {
-        if (child.nodeType !== 1) continue;
-
-        const element = child as Element;
-        const tag = element.tagName.toLowerCase();
-
-        if (NON_STYLE_CONTAINER_TAGS.has(tag)) continue;
-
-        indexNode(element, DOM_ADAPTER, all, byId, byClass, byTag);
-        walkElements(element);
-      }
-    };
-
-    walkElements(document);
-    applyParsedRulesToIndexedTree(
-      rules,
-      { all, byClass, byId, byTag },
-      DOM_ADAPTER
-    );
-  }
-
-  for (const element of styleElements) element.remove();
+  inlineStyleSheetsInTree(document, DOM_WALKER_ADAPTER, limits);
 };

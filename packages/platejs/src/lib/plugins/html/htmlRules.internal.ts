@@ -183,10 +183,9 @@ export const HTML_TAG_RE = /^[a-z][a-z0-9-]*$/;
 export const HTML_STYLE_NAME_RE =
   /^(?:--[A-Za-z_][A-Za-z0-9_-]*|-?[a-z][a-z0-9-]*)$/;
 
-// A declaration value cannot open another declaration, block or comment, hide
-// a function name behind an escape, or load through a function besides url().
-const HTML_UNSAFE_STYLE_VALUE_RE =
-  /[;{}\\]|\/\*|\*\/|\bimage-set\s*\(|\bsrc\s*\(/i;
+// A declaration value cannot open another declaration, block or comment, or
+// hide a function name behind an escape.
+const HTML_UNSAFE_STYLE_VALUE_RE = /[;{}\\]|\/\*|\*\//;
 
 // Unmapped embedded content is lost even when its fallback children survive.
 // A <picture> is only a container: its <img> reports for itself. Mappings that
@@ -650,8 +649,10 @@ export const getMatchedRules = (
   element.classList.forEach((className) => {
     add(index.classes.get(className));
   });
-  for (const style of Array.from(element.style)) {
-    add(index.styles.get(normalizeStyleName(style)));
+  if (index.styles.size > 0 && element.hasAttribute('style')) {
+    for (const style of Array.from(element.style)) {
+      add(index.styles.get(normalizeStyleName(style)));
+    }
   }
 
   return [...candidates]
@@ -929,7 +930,7 @@ export const htmlMappingDiagnostics = (
 
 // A link keeps its label when it loses a destination (`unwrapped`), so that
 // loss warns under every policy; other lossy removals follow `lossPolicy`.
-export const followsLossPolicy = ({
+const followsLossPolicy = ({
   action,
   impact,
 }: Readonly<{ action: string; impact: string }>) =>

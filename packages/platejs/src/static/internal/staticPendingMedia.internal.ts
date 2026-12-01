@@ -72,6 +72,28 @@ const getPendingMediaEntry = (
   };
 };
 
+const mergePendingMediaEntries = (
+  existing: StaticPendingMediaEntry | undefined,
+  next: StaticPendingMediaEntry
+): StaticPendingMediaEntry => {
+  if (!existing) return next;
+
+  const authors = [
+    ...new Set(
+      [...existing.author.split(' '), ...next.author.split(' ')].filter(Boolean)
+    ),
+  ].join(' ');
+  const kind =
+    existing.kind === 'insert' || next.kind === 'insert' ? 'insert' : undefined;
+  const urlAfter = existing.urlAfter ?? next.urlAfter;
+
+  return {
+    author: authors,
+    ...(kind ? { kind } : {}),
+    ...(urlAfter ? { urlAfter } : {}),
+  };
+};
+
 /**
  * Snapshot pending media provenance from `sourceDocument` before `proposed`
  * projection strips authored marks, so static media renderers keep pending
@@ -105,12 +127,17 @@ export const recordStaticPendingMedia = (
 
     if (urls.length === 0) return;
     if (typeof element.id === 'string' && element.id.length > 0) {
-      byId.set(element.id, entry);
+      byId.set(
+        element.id,
+        mergePendingMediaEntries(byId.get(element.id), entry)
+      );
 
       return;
     }
     for (const url of urls) {
-      byTypeUrl.set(`${element.type}\0${url}`, entry);
+      const key = `${element.type}\0${url}`;
+
+      byTypeUrl.set(key, mergePendingMediaEntries(byTypeUrl.get(key), entry));
     }
   };
 
@@ -134,12 +161,17 @@ export const recordStaticPendingMedia = (
 
           if (effective) {
             if (typeof node.id === 'string' && node.id.length > 0) {
-              byId.set(node.id, effective);
+              byId.set(
+                node.id,
+                mergePendingMediaEntries(byId.get(node.id), effective)
+              );
             } else {
               for (const url of childUrls) {
+                const key = `${node.type}\0${child.type}\0${url}`;
+
                 byChildKey.set(
-                  `${node.type}\0${child.type}\0${url}`,
-                  effective
+                  key,
+                  mergePendingMediaEntries(byChildKey.get(key), effective)
                 );
               }
             }

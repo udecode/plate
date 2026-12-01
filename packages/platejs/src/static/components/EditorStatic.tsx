@@ -45,8 +45,10 @@ import {
   sameStaticElementProps,
 } from '../internal/staticViewState.internal';
 import { pipeRenderElementStatic } from '../pipeRenderElementStatic.internal';
-import { pipeRenderLeafStatic } from '../pluginRenderLeafStatic.internal';
-import { pipeRenderTextStatic } from '../pluginRenderTextStatic.internal';
+import {
+  pipeRenderLeafStatic,
+  pipeRenderTextStatic,
+} from '../pluginRenderMarkStatic.internal';
 
 const EMPTY_DECORATIONS: readonly Decoration[] = [];
 const EMPTY_PATH: Path = [];

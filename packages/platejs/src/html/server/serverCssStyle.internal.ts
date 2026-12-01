@@ -1,4 +1,8 @@
 import {
+  scanCssTopLevel,
+  stripCssComments,
+} from '../../lib/plugins/html/cssLexer.internal';
+import {
   applyCssDeclaration,
   findLastTopLevelBang,
   FONT_LONGHANDS,
@@ -6,7 +10,6 @@ import {
   normalizeCssPropertyName,
   parseCssDeclarationsInto,
   serializeCssEntries,
-  stripCommentsAndSplitDeclarations,
   type StyleEntry,
 } from './serverCssParser.internal';
 
@@ -215,11 +218,21 @@ const createServerCssStyleDeclaration = (
         return;
       }
 
-      const parts = stripCommentsAndSplitDeclarations(text);
+      const stripped = stripCssComments(text);
+      let hasTopLevelSemicolon = false;
 
-      if (parts.length !== 1) return;
+      scanCssTopLevel(stripped, (ch) => {
+        if (ch === ';') {
+          hasTopLevelSemicolon = true;
 
-      const cleaned = parts[0].trim();
+          return false;
+        }
+
+        return true;
+      });
+      if (hasTopLevelSemicolon) return;
+
+      const cleaned = stripped.trim();
 
       if (
         !cleaned ||
