@@ -1,11 +1,8 @@
 {
   "render-state-read": {
     "apps/www/src/registry/components/editor/discussion.tsx": [
-      "...activeGroups.map((group) => suggestionItemOf(editor, threads, group)),",
       "...store.getComments(targetKey),",
-      "cards.length > 0 ? blockThreadCount(editor, threads, blockKey) : 0",
-      "const item = store.getComment(id);",
-      "suggestionItemOf(editor, threads, group)"
+      "const item = store.getComment(id);"
     ]
   }
 }

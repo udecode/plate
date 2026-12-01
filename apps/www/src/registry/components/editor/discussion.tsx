@@ -956,14 +956,24 @@ function SuggestionDiscussionCard({
     setOutcome(result);
   };
   const relatedIds = outcome?.status === 'blocked' ? outcome.with : [];
-  const canRejectRelated =
-    canReject &&
-    (!syncDecideDenied ||
-      relatedIds.every((id) => {
-        const change = authored.read.change(id);
+  const allRelatedOwned = useEditorSelector(
+    (current) => {
+      if (!syncDecideDenied || relatedIds.length === 0) return true;
+      const { read } = current.plugin(AuthoredPlugin);
 
-        return change !== null && change.authorId === editor.userId;
-      }));
+      return relatedIds.every((id) => {
+        const change = read.change(id);
+
+        return (
+          change !== null &&
+          current.userId !== undefined &&
+          change.authorId === current.userId
+        );
+      });
+    },
+    { dependsOn: DISCUSSION_DOCUMENT_DEPENDENCIES }
+  );
+  const canRejectRelated = canReject && (!syncDecideDenied || allRelatedOwned);
   const outcomeMessage = (() => {
     if (!outcome) return null;
     const { status } = outcome;
