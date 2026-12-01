@@ -167,10 +167,12 @@ const parseTwipUnit = (
   fallback: number,
   allowZero = false
 ): number => {
-  const admit = (twips: number) =>
-    !Number.isFinite(twips) || twips < 0 || (!allowZero && twips === 0)
-      ? fallback
-      : Math.round(twips);
+  const admit = (twips: number) => {
+    if (!Number.isFinite(twips)) return fallback;
+    const rounded = Math.round(twips);
+
+    return rounded < 0 || (!allowZero && rounded === 0) ? fallback : rounded;
+  };
 
   if (typeof value === 'number') {
     return admit(value);
@@ -206,19 +208,19 @@ const stampCommentLastParagraphId = (
   paraId: string
 ): XmlRaw[] => {
   const result = [...blocks];
+  const last = result.at(-1);
 
-  for (let i = result.length - 1; i >= 0; i -= 1) {
-    const { xml } = result[i];
+  if (
+    last &&
+    (last.xml.startsWith('<w:p>') ||
+      last.xml.startsWith('<w:p ') ||
+      last.xml.startsWith('<w:p/>'))
+  ) {
+    result[result.length - 1] = raw(
+      `<w:p w14:paraId="${escapeXml(paraId)}"${last.xml.slice(4)}`
+    );
 
-    if (
-      xml.startsWith('<w:p>') ||
-      xml.startsWith('<w:p ') ||
-      xml.startsWith('<w:p/>')
-    ) {
-      result[i] = raw(`<w:p w14:paraId="${escapeXml(paraId)}"${xml.slice(4)}`);
-
-      return result;
-    }
+    return result;
   }
   result.push(el('w:p', { 'w14:paraId': paraId }));
 

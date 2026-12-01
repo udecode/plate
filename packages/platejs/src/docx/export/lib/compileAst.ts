@@ -3262,24 +3262,46 @@ const stripDroppedAuthoredMembers = (
       }
       continue;
     }
-    if (
-      record.kind === 'split' &&
-      record.kept &&
-      typeof record.kept === 'object' &&
-      !Array.isArray(record.kept)
-    ) {
-      const kept = stripDroppedKeysFromRecord(
-        record.kept as Record<string, unknown>,
-        droppedKeys
-      );
+    if (record.kind === 'split') {
+      let updated: Record<string, unknown> = record;
 
-      if (Object.keys(kept).length > 0) {
-        next.push({ ...record, kept });
-      } else {
-        const { kept: _kept, ...rest } = record;
+      if (
+        record.kept &&
+        typeof record.kept === 'object' &&
+        !Array.isArray(record.kept)
+      ) {
+        const kept = stripDroppedKeysFromRecord(
+          record.kept as Record<string, unknown>,
+          droppedKeys
+        );
 
-        next.push(rest);
+        if (Object.keys(kept).length > 0) {
+          updated = { ...updated, kept };
+        } else {
+          const { kept: _kept, ...rest } = updated;
+
+          updated = rest;
+        }
       }
+      if (
+        record.gave &&
+        typeof record.gave === 'object' &&
+        !Array.isArray(record.gave)
+      ) {
+        const gave = stripDroppedKeysFromRecord(
+          record.gave as Record<string, unknown>,
+          droppedKeys
+        );
+
+        if (Object.keys(gave).length > 0) {
+          updated = { ...updated, gave };
+        } else {
+          const { gave: _gave, ...rest } = updated;
+
+          updated = rest;
+        }
+      }
+      next.push(updated);
       continue;
     }
     if (
@@ -3328,6 +3350,68 @@ const stripDroppedReviewNode = <T extends Descendant>(
   return next as unknown as T;
 };
 
+const canonicalReserveJsonKey = (value: unknown): string => {
+  if (value === null) return 'null';
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => canonicalReserveJsonKey(item)).join(',')}]`;
+  }
+  if (typeof value === 'object' && value !== null) {
+    const record = value as Record<string, unknown>;
+
+    return `{${Object.keys(record)
+      .sort()
+      .map(
+        (key) =>
+          `${JSON.stringify(key)}:${canonicalReserveJsonKey(record[key])}`
+      )
+      .join(',')}}`;
+  }
+
+  return `${typeof value}:${JSON.stringify(value)}`;
+};
+
+// Matches plitejs `hashSchemaIdentityString` (FNV-1a 64-bit) so stripped
+// `built: true` authored-reserves keep valid content-hashed record IDs.
+const hashReserveNodeKey = (value: string): string => {
+  let high = 0xcb_f2_9c_e4;
+  let low = 0x84_22_23_25;
+
+  for (let index = 0; index < value.length; index++) {
+    low = (low ^ value.charCodeAt(index)) >>> 0;
+
+    const lowProduct = low * 0x01_b3;
+    const carry = Math.floor(lowProduct / 0x1_00_00_00_00);
+
+    high = (Math.imul(high, 0x01_b3) + Math.imul(low, 0x01_00) + carry) >>> 0;
+    low = lowProduct >>> 0;
+  }
+
+  return `${high.toString(16).padStart(8, '0')}${low.toString(16).padStart(8, '0')}`;
+};
+
+const recomputeBuiltReserveId = (id: string, node: Descendant): string => {
+  try {
+    const parsed: unknown = JSON.parse(id);
+
+    if (
+      Array.isArray(parsed) &&
+      parsed.length === 5 &&
+      typeof parsed[4] === 'string' &&
+      parsed[4].startsWith('b:')
+    ) {
+      const next = [...parsed];
+
+      next[4] = `b:${hashReserveNodeKey(canonicalReserveJsonKey(node))}`;
+
+      return JSON.stringify(next);
+    }
+  } catch {
+    return id;
+  }
+
+  return id;
+};
+
 const stripDroppedReviewRecords = (
   records: EditorDocumentRecords | undefined,
   droppedKeys: ReadonlySet<string>
@@ -3348,9 +3432,20 @@ const stripDroppedReviewRecords = (
       typeof entry.node === 'object' &&
       !Array.isArray(entry.node)
     ) {
-      nextReserves[id] = {
+      const strippedNode = stripDroppedReviewNode(
+        entry.node as Descendant,
+        droppedKeys
+      );
+      const nextId =
+        entry.built === true &&
+        canonicalReserveJsonKey(strippedNode) !==
+          canonicalReserveJsonKey(entry.node)
+          ? recomputeBuiltReserveId(id, strippedNode)
+          : id;
+
+      nextReserves[nextId] = {
         ...entry,
-        node: stripDroppedReviewNode(entry.node as Descendant, droppedKeys),
+        node: strippedNode,
       };
     } else {
       nextReserves[id] = entry;

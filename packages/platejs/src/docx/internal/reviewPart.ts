@@ -251,11 +251,14 @@ const relationshipIdsOf = (element: XmlElement) =>
     isRelationshipNamespace(attribute.uri) ? [attribute.value] : []
   );
 
-const packagePathOf = (target: string) => {
+const packagePathOf = (target: string, basePart = 'word/document.xml') => {
   if (target.startsWith('/')) return target.slice(1);
+  const slash = basePart.lastIndexOf('/');
+  const baseDir = slash !== -1 ? basePart.slice(0, slash + 1) : '';
+
   try {
     return decodeURIComponent(
-      new URL(target, 'file:///word/').pathname.slice(1)
+      new URL(target, `file:///${baseDir}`).pathname.slice(1)
     );
   } catch {
     return undefined;
@@ -264,7 +267,8 @@ const packagePathOf = (target: string) => {
 
 const relationshipKeys = (
   relationships: XmlDocument | undefined,
-  part: (path: string) => Uint8Array | undefined
+  part: (path: string) => Uint8Array | undefined,
+  mainDocumentPart = 'word/document.xml'
 ): RelationshipKey => {
   const targets = new Map(
     (relationships
@@ -278,7 +282,8 @@ const relationshipKeys = (
           xmlGetAttribute(relationship, 'Id') ?? '',
           {
             external:
-              xmlGetAttribute(relationship, 'TargetMode') === 'External',
+              xmlGetAttribute(relationship, 'TargetMode')?.toLowerCase() ===
+              'external',
             target: xmlGetAttribute(relationship, 'Target') ?? '',
           },
         ] as const
@@ -291,7 +296,9 @@ const relationshipKeys = (
 
     if (key === undefined) {
       const { external = true, target = '' } = targets.get(id) ?? {};
-      const path = external ? undefined : packagePathOf(target);
+      const path = external
+        ? undefined
+        : packagePathOf(target, mainDocumentPart);
       const bytes = path === undefined ? undefined : part(path);
 
       key = bytes ? fnv1a64Hex(bytes) : target;
@@ -314,7 +321,8 @@ export const reviewPackageKeys = (
     relationships?: XmlDocument;
     styles?: XmlDocument;
   }>,
-  part: (path: string) => Uint8Array | undefined
+  part: (path: string) => Uint8Array | undefined,
+  mainDocumentPart = 'word/document.xml'
 ): ReviewPackageKeys => {
   const items = readDocxNumbering(document, parts);
 
@@ -328,7 +336,7 @@ export const reviewPackageKeys = (
 
       return JSON.stringify(list);
     },
-    relationship: relationshipKeys(parts.relationships, part),
+    relationship: relationshipKeys(parts.relationships, part, mainDocumentPart),
   };
 };
 

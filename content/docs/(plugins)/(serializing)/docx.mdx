@@ -125,7 +125,7 @@ const result = await importDocx(file, {
 });
 ```
 
-An attribute or formatting property that import cannot represent warns under both policies and never fails the import. It returns a `property-dropped` warning whose `feature` names what was lost, such as `font-size`, `font-family`, `background-color`, or `list`, and whose `count` is the number of runs, paragraphs, or cells affected. When a link destination is refused by the navigation URL policy, the link keeps its label text and reports `impact: "lossless"` if the destination could run script, or a warning otherwise. When schema fitting drops one property between two exclusive marks (`resolve-exclusive-property`), import returns a warning-only `schema-repair` diagnostic without failing strict import.
+An attribute or formatting property that import cannot represent warns under both policies and never fails the import. It returns a `property-dropped` warning whose `feature` names what was lost, such as `font-size`, `font-family`, `background-color`, or `listType`, and whose `count` is the number of runs, paragraphs, or cells affected. When a link destination is refused by the navigation URL policy, the link keeps its label text and reports `impact: "lossless"` if the destination could run script, or a warning otherwise. When schema fitting drops one property between two exclusive marks (`resolve-exclusive-property`), import returns a warning-only `schema-repair` diagnostic without failing strict import.
 
 ```tsx
 for (const diagnostic of result.diagnostics) {

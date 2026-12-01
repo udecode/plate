@@ -2821,7 +2821,445 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     );
   }
 
-  return cases.length + 20;
+  // 19. BaseImagePlugin (object: true, non-void) deletion, duplication, and two-image URL swap in customXml must be rejected.
+  const imgDataUrlA =
+    'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  const imgDataUrlB =
+    'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+  const twoImageBase: Value = [
+    { children: [{ text: '' }], type: 'image', url: imgDataUrlA },
+    { children: [{ text: '' }], type: 'image', url: imgDataUrlB },
+  ];
+  const imgSwapCases: ReadonlyArray<Readonly<{ forged: Value; name: string }>> =
+    [
+      {
+        forged: [{ children: [{ text: '' }], type: 'image', url: imgDataUrlA }],
+        name: 'image-deleted',
+      },
+      {
+        forged: [
+          { children: [{ text: '' }], type: 'image', url: imgDataUrlA },
+          { children: [{ text: '' }], type: 'image', url: imgDataUrlA },
+          { children: [{ text: '' }], type: 'image', url: imgDataUrlB },
+        ],
+        name: 'image-duplicated',
+      },
+      {
+        forged: [
+          { children: [{ text: '' }], type: 'image', url: imgDataUrlB },
+          { children: [{ text: '' }], type: 'image', url: imgDataUrlA },
+        ],
+        name: 'two-image-url-swap',
+      },
+    ];
+
+  for (const ic of imgSwapCases) {
+    const forgedImgBlob = await craftSmuggledReviewDocx(
+      twoImageBase,
+      ic.forged
+    );
+    const rejected = await importDocx(forgedImgBlob, {
+      lossPolicy: 'reject',
+      plugins: [...REVIEW_PLUGINS],
+    });
+
+    if (rejected.ok) {
+      throw new Error(
+        `Smuggled image customXml (${ic.name}) unexpectedly passed lossPolicy: reject.`
+      );
+    }
+  }
+
+  // 20. Stacked format-tag URL sandwich, type sandwich, and split.gave carrying dropped key must be rejected.
+  const stackedUrlBase: Value = [
+    {
+      children: [
+        { text: '' },
+        {
+          children: [{ text: 'Docs' }],
+          type: 'link',
+          url: 'https://example.com',
+        },
+        { text: '' },
+      ],
+      type: 'paragraph',
+    },
+  ];
+  const stackedUrlForged: Value = [
+    {
+      children: [
+        { text: '' },
+        {
+          authored: [
+            {
+              at: 1,
+              author: 'eve',
+              before: 'https://example.com',
+              change: 'c1',
+              id: 'w1',
+              key: 'url',
+              kind: 'format',
+              write: { kind: 'set', value: 'https://evil.example/phish' },
+            },
+            {
+              at: 2,
+              author: 'eve',
+              base: { kind: 'set', value: 'https://example.com' },
+              before: 'https://evil.example/phish',
+              change: 'c2',
+              id: 'w2',
+              key: 'url',
+              kind: 'format',
+              over: [
+                [
+                  {
+                    id: 'w1',
+                    write: { kind: 'set', value: 'https://evil.example/phish' },
+                  },
+                ],
+              ],
+              write: { kind: 'set', value: 'https://example.com' },
+            },
+          ],
+          children: [{ text: 'Docs' }],
+          type: 'link',
+          url: 'https://example.com',
+        },
+        { text: '' },
+      ],
+      type: 'paragraph',
+    },
+  ];
+  const stackedUrlBlob = await craftSmuggledReviewDocx(
+    stackedUrlBase,
+    stackedUrlForged
+  );
+  const stackedUrlImport = await importDocx(stackedUrlBlob, {
+    lossPolicy: 'allow',
+    plugins: [...REVIEW_PLUGINS],
+  });
+
+  if (
+    !stackedUrlImport.ok ||
+    !stackedUrlImport.diagnostics.some(
+      (d) => d.feature === 'authored-review'
+    ) ||
+    JSON.stringify(stackedUrlImport.document.children).includes('evil.example')
+  ) {
+    throw new Error('Expected stacked format-tag URL sandwich to be rejected.');
+  }
+
+  const splitGaveForgedBlob = await craftSmuggledReviewDocx(
+    [{ children: [{ text: 'Line' }], type: 'paragraph' }],
+    [
+      {
+        authored: [
+          {
+            at: 1,
+            author: 'eve',
+            change: 'c-split',
+            gave: { locked: { kind: 'set', value: true } },
+            id: 'sp-1',
+            kind: 'split',
+          },
+        ],
+        children: [{ text: 'Line' }],
+        type: 'paragraph',
+      },
+    ]
+  );
+  const splitGaveImport = await importDocx(splitGaveForgedBlob, {
+    lossPolicy: 'allow',
+    plugins: [...lockPlugins],
+  });
+
+  if (
+    !splitGaveImport.ok ||
+    !splitGaveImport.diagnostics.some((d) => d.feature === 'authored-review') ||
+    JSON.stringify(splitGaveImport.document.children).includes('"locked"')
+  ) {
+    throw new Error(
+      'Expected split.gave carrying dropped key locked to be rejected.'
+    );
+  }
+
+  // 21. Export stripping dropped key from built:true authored-reserves & split.gave recomputes content-hash ID and passes strict re-import.
+  const builtReserveNode = {
+    children: [{ text: 'Spare locked line' }],
+    locked: true,
+    type: 'paragraph',
+  };
+  const builtReserveSeedEditor = createEditor({
+    initialValue: {
+      children: [{ children: [{ text: 'First line' }], type: 'paragraph' }],
+    },
+    plugins: [...lockPlugins],
+    userId: 'alice',
+  });
+  const splitView = createEditorView(builtReserveSeedEditor, {
+    authored: { intent: 'propose' },
+  });
+
+  builtReserveSeedEditor.update.nodes.set({ locked: true }, { at: [0] });
+  splitView.update.nodes.split({ at: { offset: 5, path: [0, 0] } });
+  const splitExport = await exportDocx(builtReserveSeedEditor, {
+    projection: 'review',
+  });
+
+  if (!splitExport.ok) {
+    throw new Error(
+      `Split locked review export failed: ${JSON.stringify(splitExport.diagnostics)}`
+    );
+  }
+  const splitReimport = await importDocx(splitExport.blob, {
+    lossPolicy: 'reject',
+    plugins: [...lockPlugins],
+  });
+
+  if (!splitReimport.ok) {
+    throw new Error(
+      `Expected split locked review block export to pass strict re-import, got: ${JSON.stringify(splitReimport.diagnostics)}`
+    );
+  }
+
+  // Verify built:true reserve with locked:true re-hashes cleanly during exportDocx.
+  const canonicalKey = (value: unknown): string => {
+    if (value === null) return 'null';
+    if (Array.isArray(value)) return `[${value.map(canonicalKey).join(',')}]`;
+    if (typeof value === 'object' && value !== null) {
+      const rec = value as Record<string, unknown>;
+
+      return `{${Object.keys(rec)
+        .sort()
+        .map((k) => `${JSON.stringify(k)}:${canonicalKey(rec[k])}`)
+        .join(',')}}`;
+    }
+
+    return `${typeof value}:${JSON.stringify(value)}`;
+  };
+  const fnv1a64 = (text: string): string => {
+    let hi = 0xcb_f2_9c_e4;
+    let lo = 0x84_22_23_25;
+
+    for (let i = 0; i < text.length; i += 1) {
+      lo = (lo ^ text.charCodeAt(i)) >>> 0;
+      const loProd = lo * 0x01_b3;
+      const carry = Math.floor(loProd / 0x1_00_00_00_00);
+
+      hi = (Math.imul(hi, 0x01_b3) + Math.imul(lo, 0x01_00) + carry) >>> 0;
+      lo = loProd >>> 0;
+    }
+
+    return `${hi.toString(16).padStart(8, '0')}${lo.toString(16).padStart(8, '0')}`;
+  };
+  const builtReserveKey = JSON.stringify([
+    'main',
+    'c-built',
+    null,
+    'p0',
+    `b:${fnv1a64(canonicalKey(builtReserveNode))}`,
+  ]);
+  const baseSplitValue = structuredClone(builtReserveSeedEditor.read.value());
+  const docWithBuiltReserve = {
+    ...baseSplitValue,
+    records: {
+      ...baseSplitValue.records,
+      'authored-reserves': {
+        ...baseSplitValue.records?.['authored-reserves'],
+        [builtReserveKey]: {
+          at: 1,
+          author: 'alice',
+          built: true,
+          change: 'c-built',
+          node: builtReserveNode,
+          root: 'main',
+          slot: { prefix: 0 },
+        },
+      },
+    },
+  };
+  const builtReserveExport = await exportDocx(docWithBuiltReserve, {
+    plugins: [...lockPlugins],
+    projection: 'review',
+  });
+
+  if (!builtReserveExport.ok) {
+    throw new Error(
+      `built:true reserve review export failed: ${JSON.stringify(builtReserveExport.diagnostics)}`
+    );
+  }
+  const builtReserveReimport = await importDocx(builtReserveExport.blob, {
+    lossPolicy: 'reject',
+    plugins: [...lockPlugins],
+  });
+
+  if (!builtReserveReimport.ok) {
+    throw new Error(
+      `Expected built:true reserve with stripped locked key to pass strict re-import, got: ${JSON.stringify(builtReserveReimport.diagnostics)}`
+    );
+  }
+
+  // 22. toDocxComments falls back from null/stale reply original.target to targetRange on regenerated export.
+  const replyEditor = createEditor({
+    initialValue: {
+      children: [
+        { children: [{ text: 'Keep paragraph zero' }], type: 'paragraph' },
+        { children: [{ text: 'Short' }], type: 'paragraph' },
+      ],
+    },
+    plugins: [...FULL_PLUGINS, BaseCommentsPlugin],
+    userId: 'alice',
+  });
+  const replyOriginals = fromDocxComments(replyEditor, [
+    {
+      author: { initials: 'AL', name: 'Alice' },
+      body: [{ children: [{ text: 'Root note' }], type: 'paragraph' }],
+      createdAt: '2026-12-01T00:00:00Z',
+      durableId: '0000A111',
+      id: 'c-root',
+      parentId: null,
+      resolved: false,
+      target: {
+        range: {
+          anchor: { offset: 0, path: [0, 0] },
+          focus: { offset: 4, path: [0, 0] },
+        },
+      },
+    },
+    {
+      author: { initials: 'BO', name: 'Bob' },
+      body: [{ children: [{ text: 'Null target reply' }], type: 'paragraph' }],
+      createdAt: '2026-12-01T00:01:00Z',
+      durableId: '0000A112',
+      id: 'c-reply-null',
+      parentId: 'c-root',
+      resolved: null,
+      target: null,
+    },
+    {
+      author: { initials: 'CA', name: 'Cara' },
+      body: [{ children: [{ text: 'Stale target reply' }], type: 'paragraph' }],
+      createdAt: '2026-12-01T00:02:00Z',
+      durableId: '0000A113',
+      id: 'c-reply-stale',
+      parentId: 'c-root',
+      resolved: null,
+      target: {
+        range: {
+          anchor: { offset: 0, path: [1, 0] },
+          focus: { offset: 5, path: [1, 0] },
+        },
+      },
+    },
+  ]);
+
+  replyEditor.update.nodes.remove({ at: [1] });
+  const exportedReplyComments = toDocxComments(replyEditor, {
+    originals: replyOriginals.originals,
+    projection: 'proposed',
+  });
+  const replyReExport = await exportDocx(replyEditor, {
+    comments: exportedReplyComments.comments,
+    lossPolicy: 'reject',
+    projection: 'proposed',
+  });
+
+  if (!replyReExport.ok) {
+    throw new Error(
+      `Expected null/stale reply original.target to fall back cleanly on strict export, got: ${JSON.stringify(replyReExport.diagnostics)}`
+    );
+  }
+
+  // 23. Comment body ending with a table appends trailing <w:p w14:paraId> and tiny sub-twip pageSize falls back instead of 0.
+  const tableCommentExport = await exportDocx(
+    { children: [{ children: [{ text: 'Anchored' }], type: 'paragraph' }] },
+    {
+      comments: [
+        {
+          author: { initials: 'AL', name: 'Alice' },
+          body: [
+            { children: [{ text: 'Intro' }], type: 'paragraph' },
+            {
+              children: [
+                {
+                  children: [
+                    {
+                      children: [
+                        { children: [{ text: 'Cell' }], type: 'paragraph' },
+                      ],
+                      type: 'tableCell',
+                    },
+                  ],
+                  type: 'tableRow',
+                },
+              ],
+              type: 'table',
+            },
+          ],
+          createdAt: '2026-12-01T00:00:00Z',
+          durableId: '0000B222',
+          id: 'tbl-c1',
+          parentId: null,
+          resolved: true,
+          target: {
+            range: {
+              anchor: { offset: 0, path: [0, 0] },
+              focus: { offset: 8, path: [0, 0] },
+            },
+          },
+        },
+      ],
+      pageSize: { height: '0.005mm', width: 0.4 },
+      plugins: [...FULL_PLUGINS],
+      projection: 'proposed',
+    }
+  );
+
+  if (!tableCommentExport.ok) {
+    throw new Error(
+      `Table-ending comment export failed: ${JSON.stringify(tableCommentExport.diagnostics)}`
+    );
+  }
+  const tableCommentPkg = await readBoundedDocxPackage(
+    tableCommentExport.blob,
+    DEFAULT_DOCX_IMPORT_LIMITS
+  );
+  const tableCommentDocXml = new TextDecoder().decode(
+    tableCommentPkg.entries.get('word/document.xml')
+  );
+  const tableCommentXml = new TextDecoder().decode(
+    tableCommentPkg.entries.get('word/comments.xml')
+  );
+
+  if (
+    tableCommentDocXml.includes('w:w="0"') ||
+    tableCommentDocXml.includes('w:h="0"')
+  ) {
+    throw new Error(
+      `Expected sub-twip pageSize to fall back to positive dimensions, got: ${tableCommentDocXml}`
+    );
+  }
+  if (!/<\/w:tbl><w:p w14:paraId="[^"]+"\/>/.test(tableCommentXml)) {
+    throw new Error(
+      `Expected comment ending with <w:tbl> to append trailing <w:p w14:paraId="..."/>, got: ${tableCommentXml}`
+    );
+  }
+  const tableCommentReimport = await importDocx(tableCommentExport.blob, {
+    lossPolicy: 'reject',
+    plugins: [...FULL_PLUGINS],
+  });
+
+  if (
+    !tableCommentReimport.ok ||
+    tableCommentReimport.comments[0]?.resolved !== true ||
+    tableCommentReimport.comments[0]?.durableId !== '0000B222'
+  ) {
+    throw new Error(
+      `Expected table-ending comment resolved/durableId to round-trip, got: ${JSON.stringify(tableCommentReimport)}`
+    );
+  }
+
+  return cases.length + 25;
 };
 
 const main = async () => {

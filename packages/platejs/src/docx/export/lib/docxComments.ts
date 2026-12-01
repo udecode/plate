@@ -1,4 +1,13 @@
-import { type Editor, PointApi, type Range, RangeApi } from '../../../core';
+import {
+  type Descendant,
+  type Editor,
+  type EditorDocumentValue,
+  ElementApi,
+  PointApi,
+  type Range,
+  RangeApi,
+  TextApi,
+} from '../../../core';
 import { BaseCommentsPlugin } from '../../../features/comments';
 import {
   getStoredDocxCommentEditor,
@@ -57,6 +66,47 @@ const compareRanges = (left: Range, right: Range) => {
   return startOrder !== 0 ? startOrder : PointApi.compare(leftEnd, rightEnd);
 };
 
+const isValidStoredRange = (
+  stored: EditorDocumentValue,
+  range: Range
+): boolean => {
+  for (const point of [range.anchor, range.focus]) {
+    let nodes: readonly Descendant[] | undefined =
+      point.root === undefined
+        ? stored.children
+        : stored.roots && Object.hasOwn(stored.roots, point.root)
+          ? stored.roots[point.root]
+          : undefined;
+
+    if (!nodes || point.path.length === 0) return false;
+    let current: Descendant | undefined;
+
+    for (let i = 0; i < point.path.length; i += 1) {
+      const idx = point.path[i];
+
+      if (!Number.isSafeInteger(idx) || idx < 0 || idx >= nodes.length) {
+        return false;
+      }
+      current = nodes[idx];
+      if (i + 1 < point.path.length) {
+        if (!ElementApi.isElement(current)) return false;
+        nodes = current.children;
+      }
+    }
+    if (
+      !current ||
+      !TextApi.isText(current) ||
+      !Number.isSafeInteger(point.offset) ||
+      point.offset < 0 ||
+      point.offset > current.text.length
+    ) {
+      return false;
+    }
+  }
+
+  return true;
+};
+
 /**
  * Convert live `BaseCommentsPlugin` threads on `editor` into stored-coordinate
  * `DocxComment[]` records for `exportDocx`, preserving unmodified Word metadata
@@ -76,6 +126,8 @@ export const toDocxComments = (
       omittedCount: 0,
     });
   }
+
+  const storedDocument = storedEditor.read.value();
 
   const { getAuthor, originals, projection } = options;
   const commentsApi = commentsPortal.api;
@@ -169,7 +221,10 @@ export const toDocxComments = (
         parentId: index === 0 ? null : parentId,
         resolved,
         target:
-          index > 0 && original && rootRangeUnchanged
+          index > 0 &&
+          original?.target &&
+          rootRangeUnchanged &&
+          isValidStoredRange(storedDocument, original.target.range)
             ? original.target
             : Object.freeze({ range: targetRange }),
       });

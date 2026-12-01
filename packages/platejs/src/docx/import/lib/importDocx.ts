@@ -1750,15 +1750,16 @@ const compileDocxImportTarget = <V extends Value>(
 
                 if (decoded) {
                   const list = Array.isArray(decoded) ? decoded : [decoded];
+                  const props = 'props' in block ? block.props : undefined;
+                  const withProps = props
+                    ? list.map((item) =>
+                        ElementApi.isElement(item)
+                          ? applyBlockProps(item, props)
+                          : item
+                      )
+                    : list;
 
-                  if ('props' in block && block.props) {
-                    for (const item of list) {
-                      if (ElementApi.isElement(item)) {
-                        applyBlockProps(item, block.props);
-                      }
-                    }
-                  }
-                  out.push(...list);
+                  out.push(...withProps);
                   continue;
                 }
               }
@@ -1773,8 +1774,11 @@ const compileDocxImportTarget = <V extends Value>(
                   type: defaultBlockType,
                 };
 
-                if (block.props) applyBlockProps(fallback, block.props);
-                out.push(fallback);
+                out.push(
+                  block.props
+                    ? applyBlockProps(fallback, block.props)
+                    : fallback
+                );
               } else if (
                 block.kind === 'blockquote' ||
                 block.kind === 'toc' ||
@@ -1883,10 +1887,109 @@ const compileDocxImportTarget = <V extends Value>(
               admittedElementTypes.add(entry.targetType);
             }
             const nativeUrls = collectNativeUrls(nativeReview.children);
-            const hasDroppedAuthoredKey = (
+            const isUrlProp = (key: string): boolean =>
+              key === 'url' || key === 'href' || key === 'src';
+            const admitsUrlValue = (
+              nodeType: string,
+              prop: string,
+              value: string
+            ): boolean => {
+              if (!nativeUrls.has(`${nodeType}\0${prop}\0${value}`)) {
+                return false;
+              }
+              if (
+                linkDecoder &&
+                nodeType === linkDecoder.targetType &&
+                prop === 'url'
+              ) {
+                const decoded = linkDecoder.decode({
+                  ...readFormatContext(linkDecoder.owner),
+                  decodeBlocks: () => [],
+                  decodeInlines: () => [{ text: '' }],
+                  node: { children: [], kind: 'link', url: value },
+                  report: () => {},
+                });
+
+                return Boolean(
+                  decoded &&
+                  !Array.isArray(decoded) &&
+                  ElementApi.isElement(decoded) &&
+                  decoded.type === linkDecoder.targetType &&
+                  typeof decoded.url === 'string'
+                );
+              }
+              if (
+                imageDecoder &&
+                nodeType === imageDecoder.targetType &&
+                prop === 'url'
+              ) {
+                return decideUrl('image', value).ok;
+              }
+
+              return (
+                decideUrl('navigation', value).ok ||
+                decideUrl('image', value).ok
+              );
+            };
+            const admitsPropertyValue = (
+              nodeType: string,
+              key: string,
+              value: unknown
+            ): boolean => {
+              if (droppedDocxPropertyKeys.has(key)) return false;
+              if (key === 'type') {
+                return (
+                  typeof value === 'string' && admittedElementTypes.has(value)
+                );
+              }
+              if (isUrlProp(key) && typeof value === 'string') {
+                return admitsUrlValue(nodeType, key, value);
+              }
+
+              return true;
+            };
+            const admitsWrite = (
+              nodeType: string,
+              key: string,
+              write: unknown
+            ): boolean => {
+              if (!write || typeof write !== 'object' || Array.isArray(write)) {
+                return true;
+              }
+              const rec = write as Record<string, unknown>;
+
+              if (rec.kind === 'set') {
+                return admitsPropertyValue(nodeType, key, rec.value);
+              }
+
+              return true;
+            };
+            const admitsOverWrites = (
+              nodeType: string,
+              key: string,
+              over: unknown
+            ): boolean => {
+              if (!Array.isArray(over)) return true;
+
+              for (const item of over) {
+                if (Array.isArray(item)) {
+                  if (!admitsOverWrites(nodeType, key, item)) return false;
+                  continue;
+                }
+                if (item && typeof item === 'object') {
+                  const rec = item as Record<string, unknown>;
+
+                  if (!admitsWrite(nodeType, key, rec.write)) return false;
+                }
+              }
+
+              return true;
+            };
+            const admitsAuthoredMembers = (
+              nodeType: string,
               authoredMembers: unknown
             ): boolean => {
-              if (!Array.isArray(authoredMembers)) return false;
+              if (!Array.isArray(authoredMembers)) return true;
 
               for (const member of authoredMembers) {
                 if (
@@ -1898,12 +2001,24 @@ const compileDocxImportTarget = <V extends Value>(
                 }
                 const entry = member as Record<string, unknown>;
 
-                if (
-                  entry.kind === 'format' &&
-                  typeof entry.key === 'string' &&
-                  droppedDocxPropertyKeys.has(entry.key)
-                ) {
-                  return true;
+                if (entry.kind === 'format' && typeof entry.key === 'string') {
+                  if (droppedDocxPropertyKeys.has(entry.key)) return false;
+                  if (
+                    'before' in entry &&
+                    entry.before !== undefined &&
+                    !admitsPropertyValue(nodeType, entry.key, entry.before)
+                  ) {
+                    return false;
+                  }
+                  if (!admitsWrite(nodeType, entry.key, entry.write)) {
+                    return false;
+                  }
+                  if (!admitsWrite(nodeType, entry.key, entry.base)) {
+                    return false;
+                  }
+                  if (!admitsOverWrites(nodeType, entry.key, entry.over)) {
+                    return false;
+                  }
                 }
                 if (
                   entry.kind === 'as' &&
@@ -1911,18 +2026,37 @@ const compileDocxImportTarget = <V extends Value>(
                   typeof entry.values === 'object' &&
                   !Array.isArray(entry.values)
                 ) {
-                  for (const key of Object.keys(entry.values)) {
-                    if (droppedDocxPropertyKeys.has(key)) return true;
+                  for (const [key, value] of Object.entries(entry.values)) {
+                    if (!admitsPropertyValue(nodeType, key, value)) {
+                      return false;
+                    }
                   }
                 }
-                if (
-                  entry.kind === 'split' &&
-                  entry.kept &&
-                  typeof entry.kept === 'object' &&
-                  !Array.isArray(entry.kept)
-                ) {
-                  for (const key of Object.keys(entry.kept)) {
-                    if (droppedDocxPropertyKeys.has(key)) return true;
+                if (entry.kind === 'split') {
+                  if (
+                    entry.kept &&
+                    typeof entry.kept === 'object' &&
+                    !Array.isArray(entry.kept)
+                  ) {
+                    for (const [key, value] of Object.entries(entry.kept)) {
+                      if (!admitsPropertyValue(nodeType, key, value)) {
+                        return false;
+                      }
+                    }
+                  }
+                  if (
+                    entry.gave &&
+                    typeof entry.gave === 'object' &&
+                    !Array.isArray(entry.gave)
+                  ) {
+                    for (const [key, value] of Object.entries(entry.gave)) {
+                      if (
+                        droppedDocxPropertyKeys.has(key) ||
+                        !admitsWrite(nodeType, key, value)
+                      ) {
+                        return false;
+                      }
+                    }
                   }
                 }
                 if (
@@ -1932,63 +2066,32 @@ const compileDocxImportTarget = <V extends Value>(
                   !Array.isArray(entry.node) &&
                   !admitsReviewNodes([entry.node as Descendant])
                 ) {
-                  return true;
+                  return false;
                 }
               }
 
-              return false;
+              return true;
             };
             const admitsReviewNodes = (
               nodes: readonly Descendant[]
             ): boolean => {
               for (const node of nodes) {
                 const record = node as Record<string, unknown>;
+                const nodeType = ElementApi.isElement(node) ? node.type : '';
 
                 for (const key of droppedDocxPropertyKeys) {
                   if (record[key] !== undefined) return false;
                 }
-                if (hasDroppedAuthoredKey(record.authored)) return false;
+                if (!admitsAuthoredMembers(nodeType, record.authored)) {
+                  return false;
+                }
                 if (!ElementApi.isElement(node)) continue;
                 if (!admittedElementTypes.has(node.type)) return false;
                 for (const prop of urlProps) {
                   const value = record[prop];
 
                   if (typeof value !== 'string') continue;
-                  if (!nativeUrls.has(`${node.type}\0${prop}\0${value}`)) {
-                    return false;
-                  }
-                  if (
-                    linkDecoder &&
-                    node.type === linkDecoder.targetType &&
-                    prop === 'url'
-                  ) {
-                    const decoded = linkDecoder.decode({
-                      ...readFormatContext(linkDecoder.owner),
-                      decodeBlocks: () => [],
-                      decodeInlines: () => [{ text: '' }],
-                      node: { children: [], kind: 'link', url: value },
-                      report: () => {},
-                    });
-
-                    if (
-                      !decoded ||
-                      Array.isArray(decoded) ||
-                      !ElementApi.isElement(decoded) ||
-                      decoded.type !== linkDecoder.targetType ||
-                      typeof decoded.url !== 'string'
-                    ) {
-                      return false;
-                    }
-                  } else if (
-                    imageDecoder &&
-                    node.type === imageDecoder.targetType &&
-                    prop === 'url'
-                  ) {
-                    if (!decideUrl('image', value).ok) return false;
-                  } else if (
-                    !decideUrl('navigation', value).ok &&
-                    !decideUrl('image', value).ok
-                  ) {
+                  if (!admitsUrlValue(node.type, prop, value)) {
                     return false;
                   }
                 }
@@ -2163,6 +2266,8 @@ const compileDocxImportTarget = <V extends Value>(
                         ? record.level
                         : undefined,
                     type: node.type,
+                    url:
+                      typeof record.url === 'string' ? record.url : undefined,
                   });
                 }
                 collectBlocks(node.children, out);
@@ -2186,6 +2291,8 @@ const compileDocxImportTarget = <V extends Value>(
               'listRestart',
               'listStyle',
               'listType',
+              'naturalHeight',
+              'naturalWidth',
               'type',
               'width',
               'widthPx',
@@ -2214,7 +2321,9 @@ const compileDocxImportTarget = <V extends Value>(
             ): string[] => {
               for (const node of nodes) {
                 if (!ElementApi.isElement(node)) continue;
-                if (editorSchema.isVoid(node)) {
+                const isVoid = editorSchema.isVoid(node);
+
+                if (isVoid || editorSchema.isObject(node)) {
                   const record = node as Record<string, unknown>;
                   const payload: Record<string, unknown> = {};
 
@@ -2232,7 +2341,8 @@ const compileDocxImportTarget = <V extends Value>(
                       : '';
 
                   out.push(`${node.type}\0${detail}`);
-                } else {
+                }
+                if (!isVoid) {
                   collectVoids(node.children, out);
                 }
               }
@@ -2523,7 +2633,8 @@ const verifyReviewBindings = (
         ),
         styles: stylesDoc,
       },
-      (path) => entries.get(path)
+      (path) => entries.get(path),
+      mainDocumentPart
     )
   );
   const bindingBookmarks = new Map<string, string>();
