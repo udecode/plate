@@ -4,25 +4,55 @@
 //   node tooling/scripts/check-steps.mjs [--days <n>] [--log <file>]
 // With no run in the log yet, it reads the passes the check cache recorded.
 import { spawnSync } from 'node:child_process';
-import { appendFileSync, existsSync, readdirSync, readFileSync } from 'node:fs';
-import { basename, join } from 'node:path';
+import {
+  appendFileSync,
+  existsSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  statSync,
+} from 'node:fs';
+import { basename, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const STEP_LOG = 'plate-check-steps.jsonl';
 export const INTERRUPTED = 'interrupted';
 const CACHE = join('plate-check', 'v2');
 const DAY_MS = 86_400_000;
+const PNPM_SHIM_NODE_PATH_RE =
+  /export NODE_PATH="([^":]+)\/node_modules\/\.pnpm\//u;
+
+const binShimsMatchRoot = (root) => {
+  const binDir = join(root, 'node_modules', '.bin');
+  if (!existsSync(binDir)) return true;
+
+  const expectedRoots = new Set([resolve(root), realpathSync(root)]);
+
+  for (const entry of readdirSync(binDir, { withFileTypes: true })) {
+    if (!entry.isFile() || /\.(?:cmd|ps1)$/u.test(entry.name)) continue;
+    const shimPath = join(binDir, entry.name);
+    if (statSync(shimPath).size > 8192) continue;
+    const match = PNPM_SHIM_NODE_PATH_RE.exec(readFileSync(shimPath, 'utf-8'));
+    if (!match) continue;
+    return expectedRoots.has(match[1]);
+  }
+  return true;
+};
 
 /**
- * Whether node_modules holds `root`'s pnpm-lock.yaml, read from the copy pnpm
- * writes to node_modules/.pnpm/lock.yaml; null when pnpm never installed there.
+ * Whether node_modules holds `root`'s pnpm-lock.yaml and its pnpm `.bin` shims
+ * still point at `root`; null when pnpm never installed there.
  */
 export const lockfileInstalled = (root) => {
   const installed = join(root, 'node_modules', '.pnpm', 'lock.yaml');
-  return existsSync(installed)
-    ? readFileSync(installed, 'utf-8') ===
-        readFileSync(join(root, 'pnpm-lock.yaml'), 'utf-8')
-    : null;
+  if (!existsSync(installed)) return null;
+  if (
+    readFileSync(installed, 'utf-8') !==
+    readFileSync(join(root, 'pnpm-lock.yaml'), 'utf-8')
+  ) {
+    return false;
+  }
+  return binShimsMatchRoot(root);
 };
 
 /**

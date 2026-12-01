@@ -785,6 +785,9 @@ importers:
       lowlight:
         specifier: ^3.3.0
         version: 3.3.0
+      mdast-util-to-markdown:
+        specifier: 2.2.3
+        version: 2.2.3
       react:
         specifier: 19.2.8
         version: 19.2.8

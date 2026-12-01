@@ -563,6 +563,7 @@
     "katex": "0.16.22",
     "linkedom": "0.18.13",
     "lowlight": "^3.3.0",
+    "mdast-util-to-markdown": "2.2.3",
     "react": "19.2.8",
     "react-dom": "19.2.8",
     "remark-cjk-friendly": "2.3.4",
