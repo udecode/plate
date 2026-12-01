@@ -408,7 +408,7 @@ const fitCommentValue = (body: Value): Value => {
     type: string;
   }) =>
     node.type !== 'paragraph' &&
-    !node.children.some(TextApi.isText) &&
+    !node.children.some((child) => TextApi.isText(child)) &&
     node.children.some(
       (child) =>
         ElementApi.isElement(child) &&
@@ -419,9 +419,9 @@ const fitCommentValue = (body: Value): Value => {
           child.type === 'tableRow' ||
           child.type === 'tableCell' ||
           child.type === 'li' ||
-          child.children.some(ElementApi.isElement))
+          child.children.some((grandchild) => ElementApi.isElement(grandchild)))
     );
-  const paragraphs: Value = [];
+  const paragraphs: Array<{ children: Text[]; type: 'paragraph' }> = [];
   const collectBlocks = (nodes: readonly Descendant[]) => {
     let inlineRun: Text[] = [];
     const flushRun = () => {
