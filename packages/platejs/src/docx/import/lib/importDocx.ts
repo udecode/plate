@@ -245,7 +245,8 @@ type DocxImportTarget<V extends Value> = Readonly<{
     review: EditorDocumentValue,
     proposed: EditorDocumentValue,
     nativeReview: EditorDocumentValue,
-    hasUnbackedPendingMarks: boolean
+    hasUnbackedPendingMarks: boolean,
+    hasReviewBindings: boolean
   ) => boolean;
   decodeStory: (
     blocks: readonly WordBlockNode[],
@@ -1963,7 +1964,8 @@ const compileDocxImportTarget = <V extends Value>(
             review,
             proposed,
             nativeReview,
-            hasUnbackedPendingMarks
+            hasUnbackedPendingMarks,
+            hasReviewBindings
           ) => {
             if (hasUnbackedPendingMarks) return false;
             const linkDecoder = elementDecoders.get('link');
@@ -2964,7 +2966,8 @@ const compileDocxImportTarget = <V extends Value>(
 
             if (
               !hasWordRevisions &&
-              (hasPendingMarks(review.children) ||
+              (hasReviewBindings ||
+                hasPendingMarks(review.children) ||
                 !admitsZeroRevisionRecords(review.records))
             ) {
               return false;
@@ -3201,6 +3204,162 @@ const compileDocxImportTarget = <V extends Value>(
                     }
                   }
                 }
+              }
+            }
+
+            const collectDualMarkedContent = (
+              nodes: readonly Descendant[],
+              ancestorIns = false,
+              ancestorDel = false,
+              out = { blocks: 0, text: '', texts: [] as string[] }
+            ): { blocks: number; text: string; texts: string[] } => {
+              for (const node of nodes) {
+                const record = node as Record<string, unknown>;
+                let hasIns = ancestorIns;
+                let hasDel = ancestorDel;
+
+                if (Array.isArray(record.authored)) {
+                  for (const member of record.authored) {
+                    if (!member || typeof member !== 'object') continue;
+                    const { kind } = member as Record<string, unknown>;
+
+                    if (kind === 'insert') hasIns = true;
+                    else if (kind === 'delete') hasDel = true;
+                  }
+                }
+                if (TextApi.isText(node)) {
+                  if (hasIns && hasDel && node.text.length > 0) {
+                    out.text += node.text;
+                    out.texts.push(node.text);
+                  }
+                } else {
+                  const isVoidOrObj =
+                    editorSchema.isVoid(node) || editorSchema.isObject(node);
+                  const isEmptyDualPara =
+                    !isVoidOrObj &&
+                    node.type === defaultBlockType &&
+                    hasIns &&
+                    hasDel &&
+                    node.children.every(
+                      (c) => TextApi.isText(c) && c.text.length === 0
+                    );
+
+                  if ((isVoidOrObj && hasIns && hasDel) || isEmptyDualPara) {
+                    out.blocks += 1;
+                  }
+                  if (!editorSchema.isVoid(node)) {
+                    collectDualMarkedContent(
+                      node.children,
+                      hasIns,
+                      hasDel,
+                      out
+                    );
+                  }
+                }
+              }
+
+              return out;
+            };
+            const collectAllRawText = (
+              nodes: readonly Descendant[]
+            ): string => {
+              let out = '';
+
+              for (const node of nodes) {
+                if (TextApi.isText(node)) {
+                  out += node.text;
+                } else {
+                  out += collectAllRawText(node.children);
+                }
+              }
+
+              return out;
+            };
+            const reserveNodeHasUnbackedContent = (
+              node: Descendant,
+              nativeRawText: string
+            ): boolean => {
+              if (TextApi.isText(node)) {
+                return (
+                  node.text.length > 0 && !nativeRawText.includes(node.text)
+                );
+              }
+              if (editorSchema.isVoid(node) || editorSchema.isObject(node)) {
+                return true;
+              }
+
+              return node.children.some((child) =>
+                reserveNodeHasUnbackedContent(child, nativeRawText)
+              );
+            };
+            const collectReserveNodes = (
+              nodes: readonly Descendant[],
+              out: Descendant[] = []
+            ): Descendant[] => {
+              for (const node of nodes) {
+                const record = node as Record<string, unknown>;
+
+                if (Array.isArray(record.authored)) {
+                  for (const member of record.authored) {
+                    if (
+                      member &&
+                      typeof member === 'object' &&
+                      (member as Record<string, unknown>).kind === 'reserve' &&
+                      (member as Record<string, unknown>).node &&
+                      typeof (member as Record<string, unknown>).node ===
+                        'object'
+                    ) {
+                      out.push(
+                        (member as Record<string, unknown>).node as Descendant
+                      );
+                    }
+                  }
+                }
+                if (ElementApi.isElement(node)) {
+                  collectReserveNodes(node.children, out);
+                }
+              }
+
+              return out;
+            };
+
+            const reviewDual = collectDualMarkedContent(review.children);
+            const nativeDual = collectDualMarkedContent(nativeReview.children);
+
+            if (
+              reviewDual.text.length > nativeDual.text.length ||
+              reviewDual.texts.some(
+                (piece) => !nativeDual.text.includes(piece)
+              ) ||
+              reviewDual.blocks > nativeDual.blocks
+            ) {
+              return false;
+            }
+            const reserveNodes = collectReserveNodes(review.children);
+            const reserveRecordMap = review.records?.['authored-reserves'];
+
+            if (reserveRecordMap && typeof reserveRecordMap === 'object') {
+              for (const entry of Object.values(reserveRecordMap)) {
+                if (
+                  entry &&
+                  typeof entry === 'object' &&
+                  'node' in entry &&
+                  entry.node &&
+                  typeof entry.node === 'object'
+                ) {
+                  reserveNodes.push(entry.node as Descendant);
+                }
+              }
+            }
+            if (reserveNodes.length > 0) {
+              const nativeRawText = collectAllRawText(nativeReview.children);
+
+              if (
+                reserveNodes.some((node) =>
+                  reserveNodeHasUnbackedContent(node, nativeRawText)
+                )
+              ) {
+                return false;
               }
             }
 
@@ -4431,7 +4590,8 @@ const importBoundedDocx = <V extends Value>(
               restoredRepaired.document,
               proposed,
               nativeRepaired.document,
-              substituted.hasUnbackedPendingMarks
+              substituted.hasUnbackedPendingMarks,
+              review.bindings.size > 0
             )
           ) {
             diagnostics.push(
@@ -4663,8 +4823,7 @@ const runDocxImport = async <V extends Value, TRetainSource extends boolean>(
     const rejectedReviewPart = result.diagnostics.some(
       (diagnostic) =>
         diagnostic.code === 'lossy-content' &&
-        diagnostic.feature === 'authored-review' &&
-        diagnostic.message.startsWith('The DOCX review part ')
+        diagnostic.feature === 'authored-review'
     );
 
     if (rejectedReviewPart) {

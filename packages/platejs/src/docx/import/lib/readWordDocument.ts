@@ -1,3 +1,5 @@
+import { dequal } from 'dequal';
+
 import type {
   DocxBorder,
   DocxImportBlockProps,
@@ -115,34 +117,12 @@ export const createDocxImportImageBudget = (): DocxImportImageBudget => ({
   totalBytes: 0,
 });
 
-const serializePrElement = (
-  element: XmlElement | undefined,
-  excludeLocal?: string
-): string => {
-  if (!element) return '';
-  const parts: string[] = [];
+const normalizeSemanticAlign = (align: string | undefined): string => {
+  if (align === 'right' || align === 'end') return 'right';
+  if (align === 'center' || align === 'justify') return align;
 
-  for (const child of xmlChildElements(element)) {
-    if (excludeLocal && isWordElement(child, excludeLocal)) continue;
-    const attrs = child.attributes
-      .map((attr) => `${attr.local}=${JSON.stringify(attr.value)}`)
-      .sort()
-      .join(',');
-
-    parts.push(
-      `<${child.local}(${attrs})>${serializePrElement(child)}</${child.local}>`
-    );
-  }
-
-  return parts.join('');
+  return '';
 };
-
-const isNoopPropertyChange = (
-  currentPr: XmlElement | undefined,
-  oldPr: XmlElement | undefined,
-  changeLocal: 'pPrChange' | 'rPrChange'
-): boolean =>
-  serializePrElement(currentPr, changeLocal) === serializePrElement(oldPr);
 
 const isMathEl = (el: XmlElement, local?: string) =>
   (el.uri === MATH_NS || el.uri === STRICT_MATH_NS) &&
@@ -1766,29 +1746,57 @@ export const readWordStory = (
         const rPrChange = wordChild(rPr, 'rPrChange');
         const oldRPr = wordChild(rPrChange, 'rPr');
 
-        if (rPrChange && !isNoopPropertyChange(rPr, oldRPr, 'rPrChange')) {
-          const revId = registerRevision(rPrChange, 'rPrChange');
+        if (rPrChange) {
+          const isInHyperlink =
+            inHyperlink || inActiveHyperlinkField(fieldState);
+          const oldRunResolved = styles.resolveRun(
+            oldRPr,
+            paragraphStyle,
+            isInHyperlink,
+            currentCellBackgroundHex
+          );
+          const newRunResolved = styles.resolveRun(
+            rPr,
+            paragraphStyle,
+            isInHyperlink,
+            currentCellBackgroundHex
+          );
+          const isSemanticNoop =
+            oldRunResolved.hidden === newRunResolved.hidden &&
+            dequal(oldRunResolved.marks, newRunResolved.marks) &&
+            dequal(oldRunResolved.dropped, newRunResolved.dropped);
 
-          if (revId) {
-            activeRevisions.push({ id: revId, mode: 'delete' });
-            inFormatChangeDeletePass += 1;
-            extractRunContent(child, oldRPr, paragraphStyle, inHyperlink, out, {
-              stack: fieldState.stack.map((frame) => ({ ...frame })),
-            });
-            inFormatChangeDeletePass -= 1;
-            activeRevisions.pop();
+          if (!isSemanticNoop) {
+            const revId = registerRevision(rPrChange, 'rPrChange');
 
-            activeRevisions.push({ id: revId, mode: 'insert' });
-            extractRunContent(
-              child,
-              rPr,
-              paragraphStyle,
-              inHyperlink,
-              out,
-              fieldState
-            );
-            activeRevisions.pop();
-            continue;
+            if (revId) {
+              activeRevisions.push({ id: revId, mode: 'delete' });
+              inFormatChangeDeletePass += 1;
+              extractRunContent(
+                child,
+                oldRPr,
+                paragraphStyle,
+                inHyperlink,
+                out,
+                {
+                  stack: fieldState.stack.map((frame) => ({ ...frame })),
+                }
+              );
+              inFormatChangeDeletePass -= 1;
+              activeRevisions.pop();
+
+              activeRevisions.push({ id: revId, mode: 'insert' });
+              extractRunContent(
+                child,
+                rPr,
+                paragraphStyle,
+                inHyperlink,
+                out,
+                fieldState
+              );
+              activeRevisions.pop();
+              continue;
+            }
           }
         }
         extractRunContent(
@@ -3347,23 +3355,37 @@ export const readWordStory = (
           );
           const isEmptyNonDrawing =
             !hasDrawing && xmlTextContent(child).length === 0;
-          const isNoop =
-            isNoopPropertyChange(pPr, oldPPr, 'pPrChange') &&
+          const oldListItem = resolveListItem
+            ? resolveListItem(oldPPr)
+            : listItem;
+          const oldIsHr = hasParagraphBottomRule(oldPPr);
+          const newIsHr = hasParagraphBottomRule(pPr);
+          const oldResolved = styles.resolveParagraph(
+            oldPPr,
+            oldListItem !== undefined
+          );
+          const newResolved = styles.resolveParagraph(
+            pPr,
+            listItem !== undefined
+          );
+          const isSemanticNoop =
             !hasDrawing &&
-            !isEmptyNonDrawing;
+            oldIsHr === newIsHr &&
+            dequal(oldListItem, listItem) &&
+            oldResolved.headingLevel === newResolved.headingLevel &&
+            oldResolved.isBlockquote === newResolved.isBlockquote &&
+            oldResolved.isCodeBlock === newResolved.isCodeBlock &&
+            normalizeSemanticAlign(oldResolved.align) ===
+              normalizeSemanticAlign(newResolved.align) &&
+            oldResolved.indentPx === newResolved.indentPx &&
+            oldResolved.lineHeight === newResolved.lineHeight &&
+            dequal(oldResolved.dropped, newResolved.dropped);
 
-          if (!isNoop) {
+          if (!isSemanticNoop) {
             const revId = registerRevision(pPrChange, 'pPrChange');
 
             if (revId) {
-              const oldListItem = resolveListItem
-                ? resolveListItem(oldPPr)
-                : listItem;
-
               if (isEmptyNonDrawing) {
-                const oldIsHr = hasParagraphBottomRule(oldPPr);
-                const newIsHr = hasParagraphBottomRule(pPr);
-
                 if (oldIsHr && !newIsHr) {
                   activeRevisions.push({ id: revId, mode: 'delete' });
                   rawBlocks.push(
@@ -3375,16 +3397,6 @@ export const readWordStory = (
                 if (!oldIsHr && newIsHr) {
                   activeRevisions.push({ id: revId, mode: 'insert' });
                   rawBlocks.push(...readSingleParagraph(child, pPr, listItem));
-                  activeRevisions.pop();
-                  continue;
-                }
-                if (!oldIsHr && !newIsHr) {
-                  activeRevisions.push(
-                    { id: revId, mode: 'insert' },
-                    { id: revId, mode: 'delete' }
-                  );
-                  rawBlocks.push(...readSingleParagraph(child, pPr, listItem));
-                  activeRevisions.pop();
                   activeRevisions.pop();
                   continue;
                 }

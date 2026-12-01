@@ -79,8 +79,17 @@ const isRecords = (value: unknown): value is EditorDocumentRecords =>
       Object.values(set).every(isRecord)
   );
 
+const REVIEW_ROOT_KEYS = new Set(['bindings', 'records', 'version']);
+const REVIEW_BINDING_KEYS = new Set(['fingerprint', 'name', 'nodes']);
+
+const hasOnlyKeys = (
+  record: Record<string, unknown>,
+  allowed: ReadonlySet<string>
+): boolean => Object.keys(record).every((key) => allowed.has(key));
+
 const isBinding = (value: unknown): value is ReviewPartBinding =>
   isRecord(value) &&
+  hasOnlyKeys(value, REVIEW_BINDING_KEYS) &&
   typeof value.name === 'string' &&
   typeof value.fingerprint === 'string' &&
   isElementList(value.nodes) &&
@@ -96,6 +105,7 @@ export const parseReviewPart = (source: string): ReviewPart | null => {
   }
   if (
     !isRecord(value) ||
+    !hasOnlyKeys(value, REVIEW_ROOT_KEYS) ||
     value.version !== 1 ||
     !Array.isArray(value.bindings) ||
     !value.bindings.every(isBinding) ||

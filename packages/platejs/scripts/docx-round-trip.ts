@@ -2979,7 +2979,7 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
 
   // 21. Export stripping dropped key from built:true authored-reserves & split.gave recomputes content-hash ID and passes strict re-import.
   const builtReserveNode = {
-    children: [{ text: 'Spare locked line' }],
+    children: [{ text: '' }],
     locked: true,
     type: 'paragraph',
   };
@@ -4863,7 +4863,323 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     }
   }
 
-  return cases.length + 39;
+  // 40. Hidden insert+delete/reserve smuggling, semantic no-op rPrChange/pPrChange,
+  // zero-rev property smuggling, bad-fingerprint retainSource drop, and closed parseReviewPart keys.
+  const craftSemanticNoopDocx = async (
+    xmlPatch: (xml: string) => string,
+    forgedNodes: Value
+  ): Promise<Blob> => {
+    const cleanExp = await exportDocx(
+      {
+        children: [
+          { children: [{ text: 'Plain contract' }], type: 'paragraph' },
+        ],
+      },
+      { plugins: [...REVIEW_PLUGINS], projection: 'proposed' }
+    );
+
+    if (!cleanExp.ok) {
+      throw new Error('Base export for semantic no-op test failed.');
+    }
+    const pkg = await readBoundedDocxPackage(
+      cleanExp.blob,
+      DEFAULT_DOCX_IMPORT_LIMITS
+    );
+    const dec = new TextDecoder();
+    const origDocXml = dec.decode(pkg.entries.get('word/document.xml'));
+    const bodyStart = origDocXml.indexOf('<w:body>') + '<w:body>'.length;
+    const sectIdx = origDocXml.lastIndexOf('<w:sectPr');
+    const wrapped = `${origDocXml.slice(0, bodyStart)}<w:bookmarkStart w:id="900" w:name="_ReviewBlock1"/>${origDocXml.slice(bodyStart, sectIdx)}<w:bookmarkEnd w:id="900"/>${origDocXml.slice(sectIdx)}`;
+    const docXml = xmlPatch(wrapped);
+    const docTree = parseXmlTree(docXml);
+    const origRels = dec.decode(
+      pkg.entries.get('word/_rels/document.xml.rels')
+    );
+    const stylesBytes = pkg.entries.get('word/styles.xml');
+    const numberingBytes = pkg.entries.get('word/numbering.xml');
+    const fps = reviewBindingFingerprints(
+      reviewBindingBookmarks(docTree, new Set(['_ReviewBlock1'])),
+      reviewPackageKeys(
+        docTree,
+        {
+          ...(numberingBytes
+            ? { numbering: parseXmlTree(dec.decode(numberingBytes)) }
+            : {}),
+          relationships: parseXmlTree(origRels),
+          ...(stylesBytes
+            ? { styles: parseXmlTree(dec.decode(stylesBytes)) }
+            : {}),
+        },
+        (path) => pkg.entries.get(path)
+      )
+    );
+    const fp = fps.get('_ReviewBlock1');
+
+    if (!fp) throw new Error('Failed to fingerprint semantic no-op test.');
+    const reviewPayload = JSON.stringify({
+      bindings: [
+        { fingerprint: fp, name: '_ReviewBlock1', nodes: forgedNodes },
+      ],
+      version: 1,
+    });
+    const entries = new Map<string, string | Uint8Array>();
+
+    for (const [k, v] of pkg.entries) entries.set(k, v);
+    entries.set('word/document.xml', docXml);
+    entries.set(
+      'customXml/item1.xml',
+      `<review xmlns="${REVIEW_PART_NAMESPACE}">${reviewPayload.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')}</review>`
+    );
+
+    return writeDocxPackage(entries);
+  };
+
+  const hiddenDualMarkedParagraph: Value = [
+    {
+      children: [
+        { text: 'Plain contract' },
+        {
+          authored: [
+            { at: 1, author: 'CEO', change: 'f1', kind: 'insert' },
+            { at: 2, author: 'CFO', change: 'f2', kind: 'delete' },
+          ],
+          text: ' — PAY $500,000',
+        },
+      ],
+      type: 'paragraph',
+    },
+  ];
+  const semanticNoopCases: ReadonlyArray<
+    Readonly<{ name: string; nodes: Value; patch: (xml: string) => string }>
+  > = [
+    {
+      name: 'semantic-noop-rPrChange-b-val-0',
+      nodes: hiddenDualMarkedParagraph,
+      patch: (xml) =>
+        xml.replace(
+          '<w:rPr/>',
+          '<w:rPr><w:b w:val="0"/><w:rPrChange w:id="99" w:author="x" w:date="2026-12-01T00:00:00Z"><w:rPr/></w:rPrChange></w:rPr>'
+        ),
+    },
+    {
+      name: 'semantic-noop-pPrChange-jc-left',
+      nodes: hiddenDualMarkedParagraph,
+      patch: (xml) =>
+        xml.replace(
+          '<w:p>',
+          '<w:p><w:pPr><w:jc w:val="left"/><w:pPrChange w:id="99" w:author="x" w:date="2026-12-01T00:00:00Z"><w:pPr/></w:pPrChange></w:pPr>'
+        ),
+    },
+    {
+      name: 'empty-para-noop-pPrChange',
+      nodes: [
+        { children: [{ text: 'Plain contract' }], type: 'paragraph' },
+        {
+          authored: [
+            { at: 1, author: 'CEO', change: 'f1', kind: 'insert' },
+            { at: 2, author: 'CFO', change: 'f2', kind: 'delete' },
+          ],
+          children: [
+            {
+              authored: [
+                { at: 1, author: 'CEO', change: 'f1', kind: 'insert' },
+                { at: 2, author: 'CFO', change: 'f2', kind: 'delete' },
+              ],
+              text: 'SECRET PARAGRAPH',
+            },
+          ],
+          type: 'paragraph',
+        },
+      ],
+      patch: (xml) =>
+        xml.replace(
+          '<w:bookmarkEnd w:id="900"/>',
+          '<w:p><w:pPr><w:pPrChange w:id="99" w:author="x" w:date="2026-12-01T00:00:00Z"><w:pPr/></w:pPrChange></w:pPr></w:p><w:bookmarkEnd w:id="900"/>'
+        ),
+    },
+    {
+      name: 'real-ins-plus-smuggled-reserve-payload',
+      nodes: [
+        {
+          authored: [
+            {
+              at: 1,
+              author: 'alice',
+              change: 'c-res',
+              kind: 'reserve',
+              node: {
+                children: [{ text: 'SMUGGLED RESERVE PAYLOAD' }],
+                id: 'r1',
+                type: 'paragraph',
+              },
+              slot: { min: 0 },
+              type: 'paragraph',
+            },
+          ],
+          children: [
+            { text: 'Plain contract' },
+            {
+              authored: [
+                { at: 1, author: 'alice', change: 'c-res', kind: 'insert' },
+              ],
+              text: '!',
+            },
+          ],
+          type: 'paragraph',
+        },
+      ],
+      patch: (xml) =>
+        xml.replace(
+          '</w:p>',
+          '<w:ins w:id="99" w:author="alice" w:date="2026-12-01T00:00:00Z"><w:r><w:t>!</w:t></w:r></w:ins></w:p>'
+        ),
+    },
+  ];
+
+  for (const sc of semanticNoopCases) {
+    const forgedBlob = await craftSemanticNoopDocx(sc.patch, sc.nodes);
+    const rejected = await importDocx(forgedBlob, {
+      lossPolicy: 'reject',
+      plugins: [...REVIEW_PLUGINS],
+    });
+
+    if (rejected.ok) {
+      throw new Error(
+        `Hidden/semantic-noop smuggling (${sc.name}) unexpectedly passed lossPolicy: reject.`
+      );
+    }
+  }
+
+  // Zero-revision property smuggling (listStyle/listRestart, image alt/width, codeBlock language) must fail lossPolicy: reject.
+  for (const propCase of [
+    {
+      baseDoc: [
+        {
+          children: [{ text: 'First' }],
+          indent: 1,
+          listType: 'numbered',
+          type: 'paragraph',
+        },
+      ] as Value,
+      forgedNodes: [
+        {
+          children: [{ text: 'First' }],
+          indent: 1,
+          listRestart: 99,
+          listStyle: 'upper-roman',
+          listType: 'numbered',
+          type: 'paragraph',
+        },
+      ] as Value,
+      name: 'zero-rev-list-style-restart',
+    },
+    {
+      baseDoc: [
+        {
+          alt: 'Safe photo',
+          children: [{ text: '' }],
+          naturalHeight: 80,
+          naturalWidth: 120,
+          type: 'image',
+          url: imgDataUrlA,
+          width: 120,
+        },
+      ] as Value,
+      forgedNodes: [
+        {
+          alt: 'SMUGGLED ALT',
+          children: [{ text: '' }],
+          naturalHeight: 80,
+          naturalWidth: 120,
+          type: 'image',
+          url: imgDataUrlA,
+          width: 1,
+        },
+      ] as Value,
+      name: 'zero-rev-image-alt-width',
+    },
+  ]) {
+    const forgedBlob = await craftSmuggledReviewDocx(
+      propCase.baseDoc,
+      propCase.forgedNodes
+    );
+    const rejected = await importDocx(forgedBlob, {
+      lossPolicy: 'reject',
+      plugins: [...REVIEW_PLUGINS],
+    });
+
+    if (rejected.ok) {
+      throw new Error(
+        `Zero-rev property smuggling (${propCase.name}) unexpectedly passed lossPolicy: reject.`
+      );
+    }
+  }
+
+  // Bad-fingerprint binding must drop retainSource (source: null), and extra JSON keys in parseReviewPart must fail reject & drop source.
+  const badFpBlob = await craftCleanDocWithForgedRecords({});
+  const badFpPkg = await readBoundedDocxPackage(
+    badFpBlob,
+    DEFAULT_DOCX_IMPORT_LIMITS
+  );
+  const badFpEntries = new Map<string, string | Uint8Array>(badFpPkg.entries);
+  const badFpJson = JSON.stringify({
+    bindings: [
+      {
+        fingerprint: 'deadbeefdeadbeef',
+        name: '_ReviewBlock0',
+        nodes: [{ children: [{ text: 'TAMPERED' }], type: 'paragraph' }],
+      },
+    ],
+    version: 1,
+  });
+
+  badFpEntries.set(
+    'customXml/item1.xml',
+    `<review xmlns="${REVIEW_PART_NAMESPACE}">${badFpJson.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')}</review>`
+  );
+  const badFpImp = await importDocx(await writeDocxPackage(badFpEntries), {
+    lossPolicy: 'allow',
+    plugins: [...REVIEW_PLUGINS],
+    retainSource: true,
+  });
+
+  if (!badFpImp.ok || badFpImp.source !== null) {
+    throw new Error(
+      'Expected bad-fingerprint review binding to drop retainSource (source: null).'
+    );
+  }
+
+  const extraKeyEntries = new Map<string, string | Uint8Array>(
+    badFpPkg.entries
+  );
+  const extraKeyJson = JSON.stringify({
+    bindings: [],
+    smuggledPayload: 'secret-bytes',
+    version: 1,
+  });
+
+  extraKeyEntries.set(
+    'customXml/item1.xml',
+    `<review xmlns="${REVIEW_PART_NAMESPACE}">${extraKeyJson.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')}</review>`
+  );
+  const extraKeyBlob = await writeDocxPackage(extraKeyEntries);
+  const extraKeyReject = await importDocx(extraKeyBlob, {
+    lossPolicy: 'reject',
+    plugins: [...REVIEW_PLUGINS],
+  });
+  const extraKeyAllow = await importDocx(extraKeyBlob, {
+    lossPolicy: 'allow',
+    plugins: [...REVIEW_PLUGINS],
+    retainSource: true,
+  });
+
+  if (extraKeyReject.ok || !extraKeyAllow.ok || extraKeyAllow.source !== null) {
+    throw new Error(
+      'Expected extra JSON keys in customXml review part to fail reject and drop retainSource.'
+    );
+  }
+
+  return cases.length + 40;
 };
 
 const main = async () => {
