@@ -1,5 +1,161 @@
 # platejs
 
+## 54.0.0-beta.12
+
+### Minor Changes
+
+- [`af255eb`](https://github.com/udecode/plate/commit/af255ebe1904a606f103204d3e268aea8daa0ce4) by [@zbeyens](https://github.com/zbeyens) – Enable remote sync server ink agents, richer `platejs/ai` ink/comment tools, SVG-first WebMCP outputs, and automatic ink restore on suggestion rejection:
+
+  - Add `ink?: boolean` to `SyncServerAgentOptions` (`createSyncServerAgent`), exposing synchronous single-revision `<prefix>_read_ink` (with `svg`, `clusters`, `suggestions`, and `blockRevisions`) and `<prefix>_set_ink_digitized` under `suggest` and `edit` grants.
+  - Widen `<prefix>_read_ink` with `author`, `roundId`, and `includePrior` filters, attach `clusters`, `priorMarkIds`, leaf-level `suggestions`, and pure-JS `svg` to `EditorInkPassage`, and return `code: 'denied'` when `BaseInkPlugin` is not installed.
+  - Widen `<prefix>_set_ink_digitized` with `roundId`, `changeIds`, and `threadIds` stored in `InkDigitizedMeta`, and automatically restore digitized ink when a mounted ink agent observes all linked `changeIds` rejected and no linked `threadIds` remain.
+  - Widen `<prefix>_comment` with `kind?: 'answer' | 'note' | 'question'` (explicit `kind` wins over `question`'s `'answer'` default) and surface `CommentInvalidReason` on invalid comment mutations.
+  - Strip raw base64 PNG data URLs from WebMCP `<prefix>_read_ink` tool results in `registerEditorTools`.
+
+### Patch Changes
+
+- [`842897a`](https://github.com/udecode/plate/commit/842897a5da759a00589985c3b65fc95c3656dcd6) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Add `BaseDetailsPlugin.update.toggle()`, return `boolean` atomically from `wrap` and `unwrap` with schema and lock pre-checks, and defer `reveal`, `insert`, and `wrap` view-store opens until transaction end without leaking guards or mutating during `editor.can` dry runs.
+  - Forward `callout.variant` through DOCX export and add `DocxCalloutVariantStyle` (`DocxExportStyles['callout']['variants']`) for neutral caller-supplied callout variant shading and left accent borders.
+
+- [`2e533f7`](https://github.com/udecode/plate/commit/2e533f7dbfed76360f15ca2ef9d2f1ec7f735989) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Validate `lossPolicy` and parse `limits` upfront before plugin compilation, browser DOM lookup, projection, or document assertion across HTML and Markdown serializers, parsers, and `parsePlaceholders`
+  - Accept `EditorView` instances in `exportDocx` alongside root `Editor` instances
+  - Project editor state during `editor.api.markdown.serialize()` so serializer callbacks observe the requested document and authored projection
+  - Enforce `maxBytes` on untrimmed input in `editor.api.markdown.parseInline()` and inline `editor.api.markdown.stream()`, and validate both preview and final inline output against the editor schema (`markdown-schema-invalid`)
+  - Avoid false `named-root` omission warnings when `exportDocx` reuses an exact retained DOCX source
+  - Unwrap malformed navigation URLs and trim link URLs before custom link decoders run during `importDocx`
+  - Compare Markdown default property values structurally in property-omission diagnostics
+
+- [`31ff880`](https://github.com/udecode/plate/commit/31ff88051d6af377aabe87bf8cd2d75b853a8e7f) by [@zbeyens](https://github.com/zbeyens) – Remove `platejs/excalidraw` and `platejs/excalidraw/react` in favor of `platejs/board`, and convert legacy v53 `excalidraw` drawings in `migrateV54`
+
+  - Remove the `platejs/excalidraw` and `platejs/excalidraw/react` entrypoints, the `@excalidraw/excalidraw` optional peer dependency, and `PLUGINS.excalidraw` (replaced by `PLUGINS.board`).
+  - Convert legacy v53 `excalidraw` elements on a best-effort basis to `board` blocks with an exclusive `shapes` content root inside `migrateV54` whenever the target schema installs `BaseBoardPlugin` and does not declare a custom `excalidraw` element (rotation angles, unsupported element types such as embeds/iframes, and schema-rejected image URLs such as SVG data URLs are dropped).
+
+  **Migration:** Replace `platejs/excalidraw` and `platejs/excalidraw/react` with `platejs/board` and `platejs/board/react`, and run `migrateDocument` with `migrateV54` on stored v53 documents. Apps that keep Excalidraw's file format can define a custom `excalidraw` void element plugin, which `migrateV54` leaves untouched.
+
+- [`fafcb2b`](https://github.com/udecode/plate/commit/fafcb2bccc81a1a1b2cefc1ac66764a0b8d12704) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Remove the optional `jszip` peer dependency from `platejs/docx/import` so import-only apps load without installing `jszip`
+  - Validate `lossPolicy` and `limits` objects consistently across HTML, Markdown, and DOCX import and serialization APIs
+  - Order failed Markdown stream snapshots with errors before warnings, report canonical schema property keys on invalid aliased Markdown attributes, route DOCX footnote definition diagnostics through `lossPolicy` and `property-dropped` aggregation, and fix Word HTML paste `fontStyle`, shaded-cell span wrapping, and RTF hex decoding
+
+- [`2de5d39`](https://github.com/udecode/plate/commit/2de5d39208a8263398a2055152ee04f29e622a05) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Fix plain-text paste dropping leading and trailing spaces when `MarkdownPlugin` is installed, preserving active marks and inline containment for single-line plain text and keeping edge spaces on Markdown-parsed paragraphs.
+
+- [`2d67216`](https://github.com/udecode/plate/commit/2d67216ad31ea27e8ba73bb3e7632aec3161ee36) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Remove `CreateCommentThreadInput.withHistory`, `resolveCommentChangeTarget`, `ResolvedCommentChangeTarget`, and `BaseCommentsPlugin.api.encodeAnchor` from `platejs/comments`.
+  - Replace `BaseCommentsPlugin.api.encodeAnchor(range)` with stateless `encodeCommentAnchor(editor, range)` from `platejs/comments`, returning `null` when destroyed, cross-root, invalid, or empty.
+  - Resolve `{ type: 'change' }` targets directly in `api.attachment(id)` with `status` (`'pending' | 'accepted' | 'rejected' | 'contested' | 'deleted' | 'unavailable'`), `activeChangeId`, `groupId`, `ranges`, and `locations` (clearing stored coordinates under authored preview).
+  - Enforce `document` and `propose-only` view write and composer confinement on comment mutations, `applyRemote`, and `discardOrphan`.
+  - Fix collapsed live anchor preservation with Tier-1/2 remote recovery, Redo local-undo tombstone and anchor persistence, `settledMutationIds` version upgrades, collaboration snapshot block-deletion handling, and `activeStores` presentation cleanup.
+  - Eliminate per-thread metadata serialization and cloning in `useCommentThreadIndex`.
+  - Fix DOCX comment import empty-root author and date promotion without phantom users and guard `getStoredDocxCommentEditor` on `document` views.
+
+- [`27232f2`](https://github.com/udecode/plate/commit/27232f29632815b58fd26141736e492396acbe2e) by [@felixfeng33](https://github.com/felixfeng33) –
+
+  - Fix typing over a DOM selection spanning multiple table cells throwing `RangeError` in Editing and Suggesting modes, and prevent multi-cell text inserts from clearing read-only cells or clobbering unrelated explicit targets.
+
+- [`a4811c9`](https://github.com/udecode/plate/commit/a4811c95a5e6a1dc1c61bc0c01fa9875185ad069) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Resolve Shadow DOM targets via `event.composedPath()` in `NodeSelection` keydown and pointer-end listeners so arrow navigation and `lostpointercapture` work inside a `ShadowRoot`.
+  - Route `NodeSelection` arrow selection updates through `setShownSelectionAsView` so authored preview views lift projected paths to stored targets.
+
+- [`b7b5f91`](https://github.com/udecode/plate/commit/b7b5f91fc01a263057a345dccc5da389dcbc4941) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Fix table `Backspace` after a table with a node-selected empty paragraph and route table `NodeSelection` reads directly through `state.selection.value()`
+  - Fix Shadow DOM and nested-editor pointer and right-click containment in `NodeSelection`
+  - Remove internal `EditorTargetRuntime` and `TargetFreshnessRequest` re-exports from root barrels
+
+- [`caeaa41`](https://github.com/udecode/plate/commit/caeaa41bd879e3700fdf87e5184e41ddb53c95cb) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Re-export `SyncConnectedPeer` from `platejs/sync/server` and `SyncTokenResult` from `platejs/sync`.
+
+- [`9c0cbe6`](https://github.com/udecode/plate/commit/9c0cbe6af3929978d636d2839db0b99ec6272dd6) by [@zbeyens](https://github.com/zbeyens) – Harden `platejs/ai` and `platejs/ai/react` agent tools, pagination, and lifecycle
+
+  - Remove `createAIDraftSession` and its draft-session types from `platejs/ai` and re-export `AIPlugin`'s draft types (`AIDraftActionResult`, `AIDraftCommentMatch`, `AIDraftMode`, `AIDraftSnapshot`, `AIDraftTableCellRecord`, `AIPluginStatus`) from `platejs/ai/react`.
+  - Return `nextCursor: string | null` from `editor_list_suggestions` and `editor_list_comments`, return the created message ID as `commentId` in `editor_comment`, and map `block-locked` / `node-write-veto` update refusals to `'locked'` in `editor_suggest_edit` and `editor_set_ink_digitized`.
+  - Reject invalid or mismatched `editorId` inputs on unnamed agents before calling `allow` in `registerEditorTools` and `createEditorAgent`.
+  - Revive `useEditorAgent` in layout effect on React StrictMode remounts and apply runtime `debounceDelay` changes in `CopilotPlugin`.
+
+- [`46d35cc`](https://github.com/udecode/plate/commit/46d35ccd392d2910f9ecbf0222201a1efdf4a497) by [@felixfeng33](https://github.com/felixfeng33) – Promote AI agents to first-class collaborative authors in `platejs/ai` and `platejs/ai/react`: unify `editor_suggest_edit` into `editor_edit` with decoupled `access: 'suggest' | 'edit'`, enforce an unconditional `'suggest'` ceiling across WebMCP contexts, publish anchor-mapped live agent presence (`presence`, `setPresence`, `subscribePresence`, `useEditorAgentPresence`, `useEditorAgentCaretGeometry`), and wire `createSyncServerAgent` to `server.setPresence` leases.
+
+- [`16c6afc`](https://github.com/udecode/plate/commit/16c6afca8d2f1f16c083aa6a50b9975804206f76) by [@zbeyens](https://github.com/zbeyens) – Re-export `AuthoredGroupQuery` and expose place-scoped `decide({ action, at, authorId? })`, optional `read.groups(query?)`, and `read.changes({ kind })` on `platejs/authored`.
+
+- [`bc54649`](https://github.com/udecode/plate/commit/bc54649cc5f4ea1319e5bbe4725a91de2cf2a23e) by [@zbeyens](https://github.com/zbeyens) – Re-export `SyncRoomEvent`, `SyncBroadcastMatch`, `SYNC_MAX_EVENT_BYTES`, `SyncPresenceMeta`, and `SYNC_MAX_PRESENCE_META_BYTES` from `platejs/sync` and `platejs/sync/server`. Upgrade `createAIDraftSession` to per-block revision anchoring, atomic single-commit `withdraw + propose` replacement, and direct refusal handling.
+
+- [`5a19ae4`](https://github.com/udecode/plate/commit/5a19ae451e66d26fedbbed246830ffd98dbf2448) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Remove `clearSyncCache`, `SyncPersistenceMode`, `SyncPluginOptions.persistence`, and `SyncStatus.saveFailed` from `platejs/sync`, rename `SyncApi.resetOutbox()` to `recover()`, and remove `remoteCursorDecoration` from `platejs/sync/react`
+  - Add view-bound `useSyncApi()` and `AnyEditor | null` safety across `platejs/sync/react` hooks, expose `SyncStatus.decide`, re-export `SyncPresenceMeta` and `SYNC_MAX_PRESENCE_META_BYTES` from `platejs/sync/server`, and support synced-room conditional-head `applyDiff()` via `platejs/diff`
+
+- [`675f4a0`](https://github.com/udecode/plate/commit/675f4a0f4619c501cb1d22af7c7453f2796a6e53) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Add `reason: CommentInvalidReason` to `{ status: 'invalid' }` results returned by `BaseCommentsPlugin` mutations, and return `{ status: 'stale' }` for calls against a destroyed editor.
+  - Move `resolveCommentChangeTarget`, `CommentChangeTargetStatus`, and `ResolvedCommentChangeTarget` from `platejs/comments/react` to `platejs/comments`.
+  - Add `fromDocxComments` to `platejs/docx/import` and `toDocxComments` to `platejs/docx/export` to map Word comments to and from `BaseCommentsPlugin` with exact source reuse, reopened-comment export, and pending suggestion-comment export.
+
+- [`bf86051`](https://github.com/udecode/plate/commit/bf860515c45296c04bfa27be5c5409f5310d403d) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Hydrate unresolved comment anchors via quote verification and re-verify touched live comment anchors on `'collaboration-snapshot'` sync commits in `BaseCommentsPlugin`.
+
+- [`122ae04`](https://github.com/udecode/plate/commit/122ae04bb97815991f50f64eda81af09a297b16e) by [@felixfeng33](https://github.com/felixfeng33) – Re-export three-way `merge()` and `MergeConflict` / `MergeResolution` / `MergeResult` types from `platejs/diff`.
+
+- [`76ae983`](https://github.com/udecode/plate/commit/76ae983bb5aa31a2e8aae363bec24b4cf51bfe50) by [@felixfeng33](https://github.com/felixfeng33) – Re-export `prepareDiff`, `applyDiff`, and `compare({ identity: 'authoritative' })` from `platejs/diff` for checked selective direct application without suggestions.
+
+- [`b2a6d3f`](https://github.com/udecode/plate/commit/b2a6d3f682b60b3f70062f54e5359f27e16882a0) by [@felixfeng33](https://github.com/felixfeng33) – Add `presentation`, `fragment`, and `inertRemoteMedia` props to `EditorStatic` and `EditorPreview` in `platejs/static`, allowing live editors to render static previews and block fragments without schema drift while keeping remote media inert, and reject those reserved keys on `renderStaticHtml` `props`.
+
+- [`2de2c33`](https://github.com/udecode/plate/commit/2de2c33f9e17ce053ef09a74795d801adbb0c67a) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Fix `normalize.removeEmpty` deleting elements that contain inline voids, atoms, objects, or content roots, and skip removal on locked or read-only nodes
+  - Delegate `insertBreak` on locked or read-only blocks from `OverridePlugin` so `BaseLockPlugin` can insert an escape paragraph cleanly
+  - Fix `AffinityPlugin` trapping arrow-key movement at block boundaries on single-mark `hard`-affinity text and leaking metadata text properties such as `authored` into pending marks
+  - Prevent plugin keyboard shortcuts and `editOnly` DOM handlers from running or throwing in `AuthoredPlugin` preview views
+  - Pass a root-scoped editor to `BlockPlaceholderPlugin` `query` callbacks inside named content roots
+
+- [`e02d156`](https://github.com/udecode/plate/commit/e02d1564a354f988ca6379878b43bdf5cb4ef9b4) by [@zbeyens](https://github.com/zbeyens) – Export `BrowserHandleRead` from `platejs/testing` for typed read access to the browser handle attached under `BROWSER_HANDLE_KEY`.
+
+- [`a266833`](https://github.com/udecode/plate/commit/a26683346efe7689acc2a8f69c0e221dee04d0e9) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Add `ink-rounds` (`submitRound`, `read.round`, `read.rounds`) with `ownerField: 'author'` on `ink-marks` and `ink-rounds` plus client `read.canRemoveMark` filtering
+  - Widen `setDigitized` to store structured `InkDigitizedMeta` (`read.digitized`) and enrich `InkPassage` with spatial `clusters` and `{ author, kind, roundId?, shape }` on `InkPassageMark`
+  - Export pure-JS zero-DOM `renderInkPassageSvg` from `platejs/ink`
+
+- [`c00a868`](https://github.com/udecode/plate/commit/c00a868b8c8ba745c6d12c486adb044a0186464c) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Preserve bare URL serialization and incremental Markdown streaming fast paths in minified production bundles.
+  - Parse GitHub-style same-line `<details><summary>...</summary>` openers with their body and closing tag cleanly, and report loss instead of silently dropping void/media blocks inside `<summary>`.
+  - Round-trip GFM table column alignment (`:---`, `:---:`, `---:`) via `textAlign` when `BaseTextAlignPlugin` is installed, and report `markdown-property-omitted` when the schema cannot store it.
+  - Strip leading BOM and align diagnostic source offsets in `editor.api.markdown.parseInline` and inline streams, and preserve leading/trailing spaces on plain-text paste surrounded by blank lines.
+
+- [`d4437a6`](https://github.com/udecode/plate/commit/d4437a6b3a25132cf769acad5821b137ccf8da02) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Simplify `MarkdownStream`: remove `MarkdownStreamDelta`, `revision`, `baseRevision`, `stableCount`, `done`, optional `slice?`, and `stream.snapshot`; narrow `MarkdownStreamSnapshot` to a discriminated union (`ok: true` with frozen `nodes` and warning diagnostics, `ok: false` with error-first diagnostics and no `nodes`); return `MarkdownSliceParseResult` directly from `stream.finish()`.
+    - Migration: check `snapshot.ok` before reading `snapshot.nodes`, read `final.slice.content` from `stream.finish()` when `final.ok`, and reconcile live previews from frozen `===` object identity on committed blocks and table rows instead of `snapshot.delta` or `snapshot.revision`.
+  - Fix `MarkdownStream` inline-mode BOM/whitespace handling and surface `stream.finish()` parse errors in `createAIDraftSession`.
+
+- [`7a2234c`](https://github.com/udecode/plate/commit/7a2234cd2bf26a709c0644e46c59c39466bb1f17) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Refuse combining legacy `suggestion_*` marks with native node `.authored` marks or `authored-*` document record sets in `migrateV54` instead of silently overwriting native marks.
+  - Preserve `fill.*` element IDs when `migrateDocument` validates an already-current envelope with no migration steps or comment anchor/range mappings, restoring strict idempotency for `plate migrate run --check`.
+
+- [`04d0e75`](https://github.com/udecode/plate/commit/04d0e759eed0c44902c6eb77f2bbc6ea1d509528) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Export `Editor` as an interface on `platejs` and `platejs/react` and inline internal return aliases on `toReactPlugin` and `.extend()` so consumer `.d.ts` files emit without `TS2883` errors
+  - Preserve base plugin `dependencies` in `toReactPlugin` (replacing same-family entries with React descriptors and appending new dependencies), freeze returned descriptors, and throw when passing adapter options to a configured base plugin
+  - Keep `TransferPlugin` required in React `createEditor` (only `HistoryPlugin` and `AffinityPlugin` are optional on React)
+  - Remove `applyDeepToNodes`, `ApplyDeepToNodesOptions`, `defaultsDeepToNodes`, `mergeDeepToNodes`, and `PluginName` from `platejs`
+
+- [`1afc3a5`](https://github.com/udecode/plate/commit/1afc3a5dbde21360182c72b00015d5036753ffb6) by [@felixfeng33](https://github.com/felixfeng33) – Pin the current user's own suggestions to palette slot 0 and map other authors to slots 1 through 6 via `suggestionColorOf(authorId, { userId })`
+
+- [`8639d6e`](https://github.com/udecode/plate/commit/8639d6e1c854b1f01ef19f9b78117bb8eebc4245) by [@zbeyens](https://github.com/zbeyens) – Remove duplicate `editor.plugin(UploadPlugin).api.accept(kind)` in favor of `editor.plugin(UploadPlugin).store.get('accept', kind)` (and `usePluginStore(UploadPlugin, 'accept', kind)` in React). Reject pending-deleted drafts in `admit().fill()` and `submit({ slot })`, and fix the `.odt` fallback MIME mapping to `application/vnd.oasis.opendocument.text`.
+
+- [`e7096b5`](https://github.com/udecode/plate/commit/e7096b50b267b805b6dc1aa889a89e4da4ac67b0) by [@zbeyens](https://github.com/zbeyens) – Report lossy diagnostics through `onPasteResult` when HTML, Markdown, or exact table pastes crop onto a smaller multi-cell selection, and trim ragged pasted tables to the selection bounds before padding.
+
 ## 54.0.0-beta.11
 
 ### Patch Changes

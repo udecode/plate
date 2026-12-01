@@ -1,5 +1,13 @@
 # @platejs/test
 
+## 54.0.0-beta.12
+
+### Patch Changes
+
+- [`e02d156`](https://github.com/udecode/plate/commit/e02d1564a354f988ca6379878b43bdf5cb4ef9b4) by [@zbeyens](https://github.com/zbeyens) – Remove `@platejs/test/proof`, `@platejs/test/browser`, `openExampleWithOptions`, `defineBrowserFeatureContract`, and `createBrowserFeatureContractRegistry`, and export `PlaceholderShape` from `@platejs/test/playwright`.
+
+  **Migration:** Call `openExample(page, name, options)` from `@platejs/test/playwright` instead of `openExampleWithOptions`, and import test utilities from `@platejs/test`, `@platejs/test/react`, or `@platejs/test/playwright`.
+
 ## 54.0.0-beta.11
 
 ## 54.0.0-beta.10

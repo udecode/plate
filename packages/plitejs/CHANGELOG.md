@@ -1,5 +1,97 @@
 # plite
 
+## 54.0.0-beta.12
+
+### Patch Changes
+
+- [`87fa537`](https://github.com/udecode/plate/commit/87fa5372d95154c639279eb81c34d68c52c84bce) by [@zbeyens](https://github.com/zbeyens) – Keep authored completion spares across partial decisions in containers whose minimum child count exceeds their default slot count
+
+- [`e7096b5`](https://github.com/udecode/plate/commit/e7096b50b267b805b6dc1aa889a89e4da4ac67b0) by [@zbeyens](https://github.com/zbeyens) – Flatten rich slices on copy-drags into `slice.plainText` blocks consistently with paste, and block native read-only cut defaults even when `clipboardData` is absent.
+
+- [`0ea198c`](https://github.com/udecode/plate/commit/0ea198cd6e03b51ab61855e06b12f8cc87573a44) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Keep pointer caret placement on the clicked text when a sibling inline span on the same line is taller (such as a comment-decorated link, superscript, or subscript)
+
+- [`9ae8d9a`](https://github.com/udecode/plate/commit/9ae8d9aac4986e20a7c171eeb75814719ddde4a8) by [@felixfeng33](https://github.com/felixfeng33) – Fix `editor.api.dom.scrollIntoView` to reveal targets in outer scrollable ancestors and the window when a registered scroll container sits outside the viewport, while keeping smooth-scroll displacement clamped to each container's bounds.
+
+- [`a4811c9`](https://github.com/udecode/plate/commit/a4811c95a5e6a1dc1c61bc0c01fa9875185ad069) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Keep scoped-view `tx.selection.setNodes` calls in the active view root even after an earlier transaction step moved selection to another root.
+  - Require matching endpoint roots across stateless range, selection, anchor, and `unhangRange` boundaries so mixed-root ranges fail loudly instead of mutating the wrong root.
+  - Normalize endpoint roots in `setSelection` and whole-block landings, preserve `Span` inputs in `stripLocationRoots`, and compare aliased roots against live target roots during block drops from proposed previews.
+
+- [`b7b5f91`](https://github.com/udecode/plate/commit/b7b5f91fc01a263057a345dccc5da389dcbc4941) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Validate, copy, and freeze `SelectionApi.text` output symmetrically with `SelectionApi.nodes`
+  - Tighten `LocationApi.{isPath,isPoint,isRange}`, `PathApi.isPath`, `PointApi.isPoint`, and `RangeApi.isRange` to reject sparse arrays, malformed indices/offsets, `Span` passed as `Path`, and cross-root ranges
+  - Exclude `NodeSelection` from `useElementSelected({ mode: 'collapsed' })`
+  - Prevent `NodeSelection` replacement, deletion, and cut from removing or shifting grid cells out of rows
+  - Fix Shadow DOM probe latch recovery, refused parked-export recording, named-root anchor/unhang handling, and move internal `EditorTargetRuntime`/`TargetFreshnessRequest` types from the root barrel to `plitejs/internal`
+
+- [`caeaa41`](https://github.com/udecode/plate/commit/caeaa41bd879e3700fdf87e5184e41ddb53c95cb) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Add `SyncServer.listPeers(room)` and optional/predicate `SyncServer.disconnect(room, match?)` so hosts can enumerate connected peers and refresh or revoke all grants across Cloudflare Durable Object hibernation.
+  - Support `{ stop: 'auth' | 'room' }` (`SyncTokenResult`) from `webSocketTransport` `token()` callbacks to halt reconnects with terminal `stoppedReason` instead of retrying permanent access loss.
+  - Coalesce contiguous offline edits into one `SyncKeptItem` card on read-only downgrade, outbox reset, or snapshot catch-up instead of creating one kept item per keystroke.
+
+- [`46d35cc`](https://github.com/udecode/plate/commit/46d35ccd392d2910f9ecbf0222201a1efdf4a497) by [@felixfeng33](https://github.com/felixfeng33) – Add non-socket versioned server presence leases (`server.setPresence`), per-actor `SyncGrant.delegatedActors` access policies (`SyncDelegatedActor`), Cloudflare Durable Object `sync_presence_leases` persistence, non-`AuthoredPlugin` delegated plain-edit routing, and exact `epoch` / `version` metadata on read-only `server.run` results.
+
+- [`16c6afc`](https://github.com/udecode/plate/commit/16c6afca8d2f1f16c083aa6a50b9975804206f76) by [@zbeyens](https://github.com/zbeyens) – Add `{ action, at, authorId? }` range/node decisions to `AuthoredDecision`, optional `{ at?, authorId? }` filtering to `read.authored.groups()`, and `kind` filtering to `read.authored.changes()`.
+
+- [`7444992`](https://github.com/udecode/plate/commit/74449922f1afe0432ebe69445fcceeff2f72ffe0) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Fix wire-deserialized v4 `DocumentChange.fromJSON` compound `withdraw + propose` sync admission when withdrawing a structural wrap (at head and across remote gaps)
+  - Mint causal `authored-events` for explicit `tx.authored.propose(...)` and `api.authored.proposeComparison(...)` calls
+  - Refuse duplicate `tx.authored.propose(...)` calls in the same update and cap `authored-meta` `data` at 16 KiB UTF-8 with no own `__proto__` keys
+  - Reuse unchanged named roots and keep live-preview `nodes.byId` / `nodes.byUnique` directory updates O(changed named roots)
+  - Forward post-mount `view.api.authored.setView(...)` updates into uncontrolled `<EditorRoot editor={view}>`
+
+- [`bc54649`](https://github.com/udecode/plate/commit/bc54649cc5f4ea1319e5bbe4725a91de2cf2a23e) by [@zbeyens](https://github.com/zbeyens) – Add one-way server room broadcast events (`server.broadcast`, `sync.subscribeEvent`, `SYNC_MAX_EVENT_BYTES`) and the `'collaboration-snapshot'` canonical update tag on true sync snapshot installs. Add bounded `p:` presence metadata (`sync.setPresenceMeta`, `SyncRemoteCursor.meta`, `SYNC_MAX_PRESENCE_META_BYTES = 256`) with bidirectional `projectRead` masking and view-keyed indexed cursor decorations. Bump `SYNC_RULES` to `11` with compound `withdraw + propose` gap admission across client and server, own-actor delegated withdrawal verdicts, narrowed element format-mark staleness checks, container-aware take-back checks, and `suggest`-grant admission for property mutations on an author's own innermost pending insertions (including upload completion).
+
+- [`5a19ae4`](https://github.com/udecode/plate/commit/5a19ae451e66d26fedbbed246830ffd98dbf2448) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Switch `plitejs/sync` to online-first in-memory reconnect buffering with a browser `beforeunload` warning when `unsent > 0`; remove `clearSyncCache`, `SyncPersistenceMode`, `SyncPluginOptions.persistence`, and `SyncStatus.saveFailed`, and rename `SyncApi.resetOutbox()` to `recover()`
+  - Enforce `SyncGrant` continuously across read-only state (`core/view-state`), `AuthoredPlugin` Suggesting clamping, `SyncStatus.decide`, live `delegatedActors` revocation, and fail-closed `server.broadcast()` under `projectRead`
+  - Add conditional-head CAS to synced `applyDiff()` (`prepareDiff({ editor })` / `merge({ editor })`) and `server.run()` / `server.update()` (`{ ifHead }`), add `'suggest'` recovery to `SyncApi.decide()`, add view-bound `useSyncApi()` to `plitejs/sync/react`, widen `loopbackTransport` `token` to `SyncTokenResult`, and re-export presence metadata types from `plitejs/sync/server`
+  - Fix nested human/delegated suggestions mixing actors in `commitAuthoredActors`, in-flight batch stalling after `edit -> read -> edit` grant transitions, and stale kept cards remaining after retried entries settle
+
+- [`04d0e75`](https://github.com/udecode/plate/commit/04d0e759eed0c44902c6eb77f2bbc6ea1d509528) by [@zbeyens](https://github.com/zbeyens) – Export `SchemaPlugin` from `plitejs`, return it from `defineEditorSchema`, and default `EditorCommand` to the core editor without referencing internal types in generated consumer `.d.ts` files.
+
+- [`122ae04`](https://github.com/udecode/plate/commit/122ae04bb97815991f50f64eda81af09a297b16e) by [@felixfeng33](https://github.com/felixfeng33) – Add pure stateless three-way `merge()` and `MergeConflict` / `MergeResolution` / `MergeResult` types to `plitejs/diff`.
+
+- [`76ae983`](https://github.com/udecode/plate/commit/76ae983bb5aa31a2e8aae363bec24b4cf51bfe50) by [@felixfeng33](https://github.com/felixfeng33) – Add `prepareDiff`, `applyDiff`, and `compare({ identity: 'authoritative' })` to `plitejs/diff` for checked selective direct application without suggestions.
+
+- [`5f2895d`](https://github.com/udecode/plate/commit/5f2895dad03641d0a98a878d94fee0bd28c8d7c4) by [@zbeyens](https://github.com/zbeyens) – Preserve matched element IDs, native V4 `move_node` steps, and live anchor mapping across ID-stripped and cross-editor (shifted, differing, asymmetric, or partial element ID) document comparisons, authored imports, and undo; fix shifted mark-boundary tracking in containers and inline-bearing blocks; bound matcher split/join and word-move work on large edits; and improve structural matching for moved items, renumbered lists, short paragraphs, cross-moved sections, and moved table columns.
+
+- [`bd9256f`](https://github.com/udecode/plate/commit/bd9256faa7129bf9f2ccc4848e08457890c41d66) by [@zbeyens](https://github.com/zbeyens) – Fix shared content-root loss checks on block copies, enforce non-writable block and file transfer guards uniformly, fix RTL horizontal drop edge and indicator geometry, and guard inline-void drag starts without adjacent text siblings.
+
+- [`e02d156`](https://github.com/udecode/plate/commit/e02d1564a354f988ca6379878b43bdf5cb4ef9b4) by [@zbeyens](https://github.com/zbeyens) – Export `BrowserHandleRead` from `plitejs/testing` for typed read access to the browser handle attached under `BROWSER_HANDLE_KEY`.
+
+- [`2de2c33`](https://github.com/udecode/plate/commit/2de2c33f9e17ce053ef09a74795d801adbb0c67a) by [@zbeyens](https://github.com/zbeyens) – Allow built-in keyboard actions to run when an `onKeyDown` handler calls `event.stopPropagation()` without `event.preventDefault()` or returning `true`
+
+- [`64bdbc2`](https://github.com/udecode/plate/commit/64bdbc2db61f92ab592db790f5b2306ea873b738) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Fix leaked keyboard and pointer listeners and stale press state on unmount or root swap during Shift selection extension and read-only presses
+  - Fix Shadow DOM selection lookup and `getComposedRanges` unwrapping in `editor.api.dom.resolveVisualPoint` and multi-editor Shadow DOM `selectionchange` routing
+  - Ignore cross-realm form input `selectionchange` events inside mounted editors
+
+- [`a705114`](https://github.com/udecode/plate/commit/a7051142fa9baccf707de2ffb2348f4c7d0f0896) by [@felixfeng33](https://github.com/felixfeng33) – Route `DOMEditor.textToCaret`, `DOMEditor.resolveRange`, `isSelectableDOMSelection`, and `react/editable/` selection readers through Shadow DOM `getComposedRanges`, fix Android zero-width span cleanup (`textContent`), clear `activeSelectionExport` and advance `syncSelectionRepairId` on root swap/unmount, and collapse duplicate keydown classification into single-pass `resolveEditableKeyDownClassification`.
+
+- [`7a2234c`](https://github.com/udecode/plate/commit/7a2234cd2bf26a709c0644e46c59c39466bb1f17) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Reject malformed `records['shared-state']` entries (missing/extra keys, empty `writeId`, or non-JSON `encoded`) fail-closed across `createEditor`, `schema.assertDocument`, `schema.fitDocument`, and `tx.value.replace`.
+  - Remove legacy pre-release v1-v4 node selection decoders from history selection decoding and zero-pad `fingerprintEditorJson` output halves to fixed width.
+
+- [`26c9b72`](https://github.com/udecode/plate/commit/26c9b728f5bc65535c1e1e04a6ffbd4d9ad35569) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Add `SchemaRecordSet.ownerField` to enforce per-author record ownership under `access: 'suggest'` grants
+  - Protect `namedBy` record sets under `access: 'suggest'` (put-if-absent and drop only when unreferenced) and refuse `set_register` writes to owned or `namedBy` sets
+  - Allow `propose-only` views to write `suggestWritable` record sets
+
+- [`914d9ae`](https://github.com/udecode/plate/commit/914d9aec2b3e75503a257b71c725fe214dba7d69) by [@zbeyens](https://github.com/zbeyens) –
+  - Fix v4 replay container validation to check the post-rebase document instead of the pre-rebase base, and reject `set_props` steps that mutate reserved element `id` properties during v4 step validation
+  - Enforce consistent created element ID collision checks across scoped and `computeAfter: false` v4 rebases, and replace ID-changed elements with balanced element replacements under `preserveElementIds`
+
 ## 54.0.0-beta.11
 
 ### Patch Changes
