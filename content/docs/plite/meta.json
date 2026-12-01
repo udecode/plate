@@ -52,6 +52,7 @@
     "[Overlays](/docs/plite/libraries/plite-react/annotations)",
     "---Subpaths---",
     "[Core](/docs/plite/libraries/plite)",
+    "[Compiler](/docs/plite/libraries/plite-compiler)",
     "[DOM](/docs/plite/libraries/plite-dom)",
     "[History](/docs/plite/libraries/plite-history)",
     "[Authored Changes](/docs/plite/libraries/plite-authored)",

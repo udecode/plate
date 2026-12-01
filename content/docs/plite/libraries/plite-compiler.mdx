@@ -1,0 +1,55 @@
+---
+title: "Compiler"
+description: "Read and diff serialized Plite editor schema contracts across versions."
+---
+
+`plitejs/compiler` validates serialized schema contracts produced from a compiled Plite schema and computes structured contract diffs between two schema versions.
+
+## Install
+
+```bash
+npm install plitejs
+```
+
+## Read a schema contract
+
+Use `readEditorSchemaContract` to parse and validate an untrusted or serialized `EditorSchemaContract` payload:
+
+```ts
+import { readEditorSchemaContract } from "plitejs/compiler";
+
+const contract = readEditorSchemaContract(storedPayload);
+
+if (!contract) {
+  throw new Error("Invalid schema contract");
+}
+```
+
+`readEditorSchemaContract` validates the contract format version, fingerprint, roots, elements, properties, and content programs, returning a frozen `EditorSchemaContract` or `undefined` when the payload is invalid.
+
+## Diff two schema contracts
+
+Use `diffEditorSchemaContracts` to compare a previous schema contract against a next schema contract and classify breaking or additive changes:
+
+```ts
+import { diffEditorSchemaContracts } from "plitejs/compiler";
+
+const diff = diffEditorSchemaContracts(previousContract, nextContract);
+```
+
+`diffEditorSchemaContracts` validates both inputs through `readEditorSchemaContract`, throws if either input is invalid, and returns an `EditorSchemaContractDiff` listing each `EditorSchemaContractChange` (`kind` and affected root, element, or property).
+
+## Exports
+
+| Symbol | Kind | Purpose |
+| --- | --- | --- |
+| `readEditorSchemaContract` | function | Validate and freeze a serialized `EditorSchemaContract`, returning `undefined` on invalid input. |
+| `diffEditorSchemaContracts` | function | Compare two schema contracts and return a structured `EditorSchemaContractDiff`. |
+| `EditorSchemaContract` | type | Serialized compiled schema contract shape (`elements`, `roots`, `contentRoots`, `fingerprint`). |
+| `EditorSchemaContractDiff` | type | Result returned by `diffEditorSchemaContracts`. |
+| `EditorSchemaContractChange` | type | Single contract change record inside a diff. |
+| `EditorSchemaContractChangeKind` | type | Union of change classifications emitted in a contract diff. |
+| `EditorSchemaContractElement` | type | Element entry inside a serialized schema contract. |
+| `EditorSchemaContractRoot` | type | Root entry inside a serialized schema contract. |
+| `EditorSchemaContractContentRoot` | type | Content root entry inside a serialized schema contract. |
+| `EditorSchemaContractContentProgram` | type | Allowed content program description for an element or root. |

@@ -1,6 +1,6 @@
 ---
 title: Point
-description: "Point helpers for text-node positions."
+description: "Compare and transform text-node positions with PointApi helpers."
 ---
 
 `Point` objects refer to a specific location in a text node in a Plate document. Its `path` refers to the location of the node in the tree, and its `offset` refers to distance into the node's string of text. Points may only refer to `Text` nodes.
@@ -19,6 +19,8 @@ When `root` is omitted, Plate resolves the point against the current editor or
 view root. The base editor and pure helpers fall back to the primary document;
 root-bound views fall back to their own root. Points in header, footer,
 content-root, or other extra roots carry that root key.
+
+## On this page
 
 - [Static methods](/docs/api/point#static-methods)
   - [Retrieval methods](/docs/api/point#retrieval-methods)

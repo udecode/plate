@@ -1,6 +1,6 @@
 ---
 title: Element
-description: "Element node API for schema behavior, void rendering, and element checks."
+description: "Inspect and match element nodes, schema behavior, and void rendering with ElementApi."
 ---
 
 `Element` objects are a type of `Node` in a Plate document that contain other `Element` nodes or `Text` nodes.
@@ -83,7 +83,7 @@ Check if a `value` is an array of `Element` objects.
 
 Check if a value is an object that can be used as partial `Element` props.
 
-#### `ElementApi.isElementType<T extends Element>(value: unknown, elementVal: string, elementKey: string = 'type'): value is T`
+#### `ElementApi.isElementType(value: unknown, elementVal: string, elementKey?: string) => value is Element`
 
 Check if a value implements the `Element` interface and has `elementKey` with
 the selected value. The default key is `type`.

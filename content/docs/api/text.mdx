@@ -1,6 +1,6 @@
 ---
 title: Text
-description: "Text leaf API for marks and text checks."
+description: "Compare, match, and inspect text leaves and marks with TextApi."
 ---
 
 `Text` objects represent the nodes that contain the actual text content of a Plate document along with any formatting properties. They are always leaf nodes in the document tree as they cannot contain any children.
@@ -47,7 +47,7 @@ Options: `{loose?: boolean}`
 
 Check if a `value` implements the `Text` interface.
 
-#### `TextApi.isTextList(value: unknown): value is Text[]`
+#### `TextApi.isTextList<N extends Text = Text>(value: unknown) => value is readonly N[]`
 
 Check if `value` is an `Array` of only `Text` objects.
 

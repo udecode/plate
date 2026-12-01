@@ -200,8 +200,8 @@ Extends a BasePlugin to create a React Plugin.
 
 | Name | Type | Description |
 | --- | --- | --- |
-| `basePlugin` | `BasePlugin` | The base BasePlugin to be extended. |
-| `reactFields` | `PlatePluginReactFields \| ((ctx: PluginContext) => PlatePluginReactFields)` *(optional)* | React-specific fields to add to the exact Base plugin definition. |
+| `basePlugin` | `BasePlugin` | The base plugin to adapt for React. |
+| `adapter` | `AdapterInput` *(optional)* | React-specific fields or adapter factory (for example `render`, `shortcuts`, `dependencies`, or `hooks`) to attach to the base plugin. |
 
 ### `useCreateEditor`
 
@@ -217,9 +217,11 @@ Creates a memoized Plate editor for React components.
 
 ### `useEditorRootElement`
 
-
+Returns the mounted DOM root element for the active editor, or `null` before mount. See [React Hooks](/docs/api/react-hooks#geometry-hooks).
 
 ### `useEditorScrollElement`
+
+Returns the resolved scroll container element for the active editor, or `null` when unavailable. See [React Hooks](/docs/api/react-hooks#geometry-hooks).
 
 
 
@@ -279,7 +281,7 @@ return (
 
 `<EditorProvider editor={editor}>` binds descendant controls to an existing editor; `editor={null}` represents no target. It creates no editable view.
 
-See [Editor Context](/docs/api/core/plate-store) and [Plate Controller](/docs/api/core/plate-controller).
+See [Editor Context](/docs/api/core/plate-store) and [Controller](/docs/api/core/plate-controller).
 
 ### `useSelectionFragmentProp`
 
@@ -292,12 +294,8 @@ Returns a prop value derived from the current selection fragment.
 - `getProp` (`(node: Element | Text) => any` *(optional)*): Custom function to extract the prop value from a node.
 - `mode` (`'all' | 'block' | 'text'` *(optional)*):
 
-  Determines how to traverse the fragment:
-  - 'all': Check both block and text nodes
-  - 'block': Only check block nodes
-  - 'text': Only check text nodes
-    
-  - **Default**: `'block'`
+  Determines how to traverse the fragment (`'all'` checks block and text nodes, `'block'` checks block nodes, `'text'` checks text nodes).
+  - **Default:** `'block'`
 
 ### `usePath`
 

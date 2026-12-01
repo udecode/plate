@@ -12,7 +12,7 @@ import { pathToFileURL } from 'node:url';
 
 import { listDocPages, readRegistryItems } from './docs-sources.mjs';
 
-const { replaceComponentTags, replaceReferenceTags } =
+const { replaceComponentTags, replaceMdxPrimitives, replaceReferenceTags } =
   await import('../../apps/www/src/lib/docs-markdown.ts');
 
 export const DOCS_DIR = 'dist/docs';
@@ -272,7 +272,25 @@ function registryTagAsText(registryFiles, file, { caption, kind, name, src }) {
   return withCaption(sourceNote(`Example \`${name}\``, files));
 }
 
-function toMarkdown(registryFiles, file) {
+function renderToolbarButtonsCatalogMarkdown(registryItems) {
+  const rows = registryItems
+    .filter((item) => item.name.endsWith('-toolbar-button'))
+    .sort((a, b) => (a.title || a.name).localeCompare(b.title || b.name))
+    .map(
+      (item) =>
+        `| ${item.title || item.name} | ${escapeCell(item.description)} | \`npx shadcn@latest add @plate/${item.name}\` |`
+    );
+
+  if (rows.length === 0) return '';
+
+  return [
+    '| Button | Purpose | Install |',
+    '| --- | --- | --- |',
+    ...rows,
+  ].join('\n');
+}
+
+function toMarkdown(registryFiles, registryItems, file) {
   const text = readFileSync(path.join(ROOT, file), 'utf-8');
   const [, head, body] = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/.exec(text) ?? [];
   if (head === undefined) throw new Error(`${file} has no frontmatter`);
@@ -284,11 +302,17 @@ function toMarkdown(registryFiles, file) {
   const title = field('title');
   if (!title) throw new Error(`${file} has no title`);
   const description = field('description');
-  const content = replaceReferenceTags(
-    replaceComponentTags(body, (tag) =>
-      registryTagAsText(registryFiles, file, tag)
+  const content = replaceMdxPrimitives(
+    replaceReferenceTags(
+      replaceComponentTags(body, (tag) =>
+        registryTagAsText(registryFiles, file, tag)
+      ),
+      referenceTagAsMarkdown
     ),
-    referenceTagAsMarkdown
+    {
+      toolbarButtonsCatalog: () =>
+        renderToolbarButtonsCatalogMarkdown(registryItems),
+    }
   ).trim();
 
   return {
@@ -319,8 +343,9 @@ export function writePackageDocs(targetName = 'platejs') {
     readFileSync(path.join(packageDir, 'package.json'), 'utf-8')
   );
   const outDir = path.join(packageDir, DOCS_DIR);
+  const registryItems = readRegistryItems(ROOT);
   const registryFiles = new Map(
-    readRegistryItems(ROOT).map((item) => [
+    registryItems.map((item) => [
       item.name,
       item.files.map((file) => file.path),
     ])
@@ -329,7 +354,7 @@ export function writePackageDocs(targetName = 'platejs') {
     .filter(({ file }) => target.includeFile(file))
     .map(({ file, route }) => ({
       out: routeToOutputPath(route, target.baseRoute),
-      ...toMarkdown(registryFiles, file),
+      ...toMarkdown(registryFiles, registryItems, file),
     }))
     .sort((a, b) => (a.out < b.out ? -1 : 1));
 

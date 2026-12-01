@@ -8,7 +8,11 @@ import {
 
 import { registryExamples } from '@/registry/registry-examples';
 
-import { replaceComponentTags, replaceReferenceTags } from './docs-markdown';
+import {
+  replaceComponentTags,
+  replaceMdxPrimitives,
+  replaceReferenceTags,
+} from './docs-markdown';
 import { getSidebarSectionCategory } from './docs-nav-metadata';
 import { getDocsSidebar } from './docs-page-tree';
 import {
@@ -590,72 +594,73 @@ export const stripMarkdownSuffixFromSlug = (slug: string[] = []) => {
   return [...slug.slice(0, -1), last.slice(0, -3)];
 };
 
-const TOOLBAR_BUTTONS_CATALOG_REGEX = /<ToolbarButtonsCatalog\s*\/>/g;
-
 export const processMdxForLLMs = (content: string) =>
-  replaceReferenceTags(
-    replaceComponentTags(content, ({ caption, kind, name, src }) => {
-      const withCaption = (line: string) => {
-        if (!caption) return line;
-        if (!line) return `_${caption}_`;
+  replaceMdxPrimitives(
+    replaceReferenceTags(
+      replaceComponentTags(content, ({ caption, kind, name, src }) => {
+        const withCaption = (line: string) => {
+          if (!caption) return line;
+          if (!line) return `_${caption}_`;
 
-        return `${line}\n\n_${caption}_`;
-      };
+          return `${line}\n\n_${caption}_`;
+        };
 
-      if (kind === 'PreviewPro') {
-        return withCaption(
-          name
-            ? `_Plate Pro example \`${name}\`, which is not in the free registry._`
-            : ''
-        );
+        if (kind === 'PreviewPro') {
+          return withCaption(
+            name
+              ? `_Plate Pro example \`${name}\`, which is not in the free registry._`
+              : ''
+          );
+        }
+
+        if (!name) {
+          return withCaption(
+            src
+              ? `_Source in the Plate repository: \`apps/www/src/registry/${src}\`._`
+              : ''
+          );
+        }
+
+        if (PUBLISHED_REGISTRY_NAMES.has(name)) {
+          return withCaption(
+            `[${name} registry content](${PLATE_REGISTRY_URL}/${name}.json)`
+          );
+        }
+
+        return withCaption('');
+      }),
+      ({
+        entrypoint,
+        kind,
+        name,
+        prefix,
+        runtimeOnly,
+        spec,
+        symbolKind,
+        symbols,
+      }) => {
+        if (kind === 'ApiReference') {
+          return renderApiReferenceMarkdown({
+            entrypoint,
+            kind: symbolKind,
+            prefix,
+            runtimeOnly,
+            symbols,
+          });
+        }
+
+        if (kind === 'ComponentProps' && name) {
+          return renderComponentPropsMarkdown(name);
+        }
+
+        if (kind === 'SpecList' && spec) {
+          return renderSpecListMarkdown(spec);
+        }
+
+        return '';
       }
-
-      if (!name) {
-        return withCaption(
-          src
-            ? `_Source in the Plate repository: \`apps/www/src/registry/${src}\`._`
-            : ''
-        );
-      }
-
-      if (PUBLISHED_REGISTRY_NAMES.has(name)) {
-        return withCaption(
-          `[${name} registry content](${PLATE_REGISTRY_URL}/${name}.json)`
-        );
-      }
-
-      return withCaption('');
-    }),
-    ({
-      entrypoint,
-      kind,
-      name,
-      prefix,
-      runtimeOnly,
-      spec,
-      symbolKind,
-      symbols,
-    }) => {
-      if (kind === 'ApiReference') {
-        return renderApiReferenceMarkdown({
-          entrypoint,
-          kind: symbolKind,
-          prefix,
-          runtimeOnly,
-          symbols,
-        });
-      }
-
-      if (kind === 'ComponentProps' && name) {
-        return renderComponentPropsMarkdown(name);
-      }
-
-      if (kind === 'SpecList' && spec) {
-        return renderSpecListMarkdown(spec);
-      }
-
-      return '';
+    ),
+    {
+      toolbarButtonsCatalog: renderToolbarButtonsCatalogMarkdown,
     }
-  ).replace(TOOLBAR_BUTTONS_CATALOG_REGEX, () =>
-    renderToolbarButtonsCatalogMarkdown()
   );

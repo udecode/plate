@@ -161,8 +161,6 @@ import { installBrowserHandle } from "plitejs/react";
 installBrowserHandle();
 ```
 
-Plate apps import the same installer from `platejs/react`.
-
 Each Playwright project sets `use.clipboardTransport` to `'native'`, `'event'`
 or `'handle'`, typed by `BrowserTestOptions` from `@platejs/test/playwright`.
 Clipboard paste helpers fail when that transport did not apply the paste.
@@ -199,5 +197,3 @@ Use browser proof when a claim depends on browser events, focus, native selectio
 | Own paste, copy, drop, or fragment import policy        | [Clipboard And Paste](17-clipboard-and-paste)                               |
 | Build comments, highlights, diagnostics, or floating UI | [Decorations, annotations, and widgets](18-decorations-annotations-widgets) |
 | Prove a browser editing claim                           | [Browser proof](#browser-proof)                                             |
-
-Done. You can now place an editing behavior in the layer that owns it.

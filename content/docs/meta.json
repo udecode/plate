@@ -23,6 +23,7 @@
     "[Upload Files](/docs/upload)",
     "[Feature Kits](/docs/feature-kits)",
     "[Authored Changes](/docs/authored-changes)",
+    "[Diff & Merge](/docs/diff)",
     "[Static Rendering](/docs/static)",
     "[Performance](/docs/performance)",
     "[Form](/docs/form)",
@@ -198,7 +199,7 @@
     "[Controller](/docs/api/core/plate-controller)",
     "[Utilities](/docs/api/utils)",
     "[Resizable](/docs/api/resizable)",
-    "[DOM API](/docs/api/dom)",
+    "[DOM](/docs/api/dom)",
     "[React Hooks](/docs/api/react-hooks)",
     "---Document API---",
     "[Editor API](/docs/api/editor-api)",
@@ -212,7 +213,7 @@
     "[Location](/docs/api/location)",
     "[Location Ref](/docs/api/anchor)",
     "[Selection](/docs/api/selection)",
-    "[Document Change](/docs/api/document-change)",
+    "[Document Changes](/docs/api/document-change)",
     "---Engine---",
     "plite"
   ],
@@ -964,7 +965,7 @@
       },
       "/docs/examples/huge-document": {
         "titleCn": "大型文档",
-        "description": "Compare Plate and Plate on a large document."
+        "description": "Compare Plate performance on a large document."
       },
       "/docs/examples/hundreds-editors": {
         "titleCn": "数百个编辑器",
@@ -979,7 +980,7 @@
         "titleCn": "Markdown 预览",
         "description": "Decorate texts with markdown preview."
       },
-      "/docs/examples/collaboration": {
+      "/docs/examples/collaboration-example": {
         "title": "Collaboration Demo",
         "titleCn": "协作演示",
         "description": "Collaborative editing."

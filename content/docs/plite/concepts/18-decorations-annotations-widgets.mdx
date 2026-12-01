@@ -14,7 +14,6 @@ so a paint update does not force an editor-wide React render.
 | Paint a transient range | `DecorationSource` and `<EditorRoot decorations>` | `plitejs/react` |
 | Track a durable range id | `editor.anchor`, `commit.changed.anchors()`, and a feature-owned view index | `plitejs` and feature |
 | Place UI against a node, selection, or annotation | App UI; `useSelectionGeometry` for selection geometry | App and `plitejs/react` |
-| Add text paint from a Plate feature | `plugin.decorate` | `platejs/react` |
 
 Document content stays in Plite nodes, roots, and document state. Decorations,
 annotation metadata, and widget geometry are view data.

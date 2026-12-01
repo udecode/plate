@@ -17,20 +17,23 @@ applies actions to nodes from the editor selection.
 
 <ComponentPreview name="block-menu-demo" caption="Right-click any block or click its handle to open the block context menu for turn-into, duplicate, and delete." />
 
-## Add the kit
+## Kit usage
 
 `BlockMenuKit` renders `BlockContextMenu` above the editable and extends the `DndKit` drag-handle menu with Ask AI, Turn into, Indent/Outdent, list numbering, and Align when both kits are installed. The copied `Editor` component renders node-selection presentation.
 
 <ComponentSource name="block-menu" />
 
 ```tsx
-import { createEditor } from "platejs/react";
+import { useCreateEditor } from "platejs/react";
 
 import { BlockMenuKit } from "@/components/editor/block-menu";
 
-export const editor = createEditor({
-  plugins: [...BlockMenuKit],
-});
+export function MyEditor() {
+  const editor = useCreateEditor({
+    plugins: [...BlockMenuKit],
+  });
+  return editor;
+}
 ```
 
 Install `platejs/ai` only when the menu keeps the Ask AI action.

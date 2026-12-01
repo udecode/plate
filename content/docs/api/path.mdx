@@ -1,6 +1,6 @@
 ---
 title: Path
-description: "Path array helpers for locating and comparing nodes in a Plate tree."
+description: "Locate and compare nodes in a Plate tree with PathApi helpers."
 ---
 
 `Path` arrays are a list of indexes that describe a node's exact position in a Plate node tree. Although they are usually relative to the root `Editor` object, they can be relative to any `Node` object.
@@ -85,7 +85,7 @@ Check if a path is exactly equal to another.
 
 #### `PathApi.hasPrevious(path: Path) => boolean`
 
-Check if the path of previous sibling node exists
+Check if a previous sibling node path exists.
 
 #### `PathApi.isAfter(path: Path, another: Path) => boolean`
 

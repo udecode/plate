@@ -1,6 +1,6 @@
 ---
 title: "Virtualized Rendering"
-description: "Explicitly omit offscreen top-level blocks from a large editor's DOM."
+description: "Omit offscreen top-level blocks from a large editor's DOM."
 ---
 
 `VirtualizedEditorContent` mounts a measured window of top-level blocks. Use it when
@@ -38,18 +38,6 @@ return (
 `estimatedBlockSize` defaults to `32` CSS pixels and must be a positive finite
 number. `overscan` defaults to `2` and must be a nonnegative integer. Plite owns
 the item keys, range extraction, measurement, and scroll targeting.
-
-Plate applications use the matching facade:
-
-```bash
-npm install platejs @tanstack/react-virtual react react-dom
-```
-
-```tsx
-import { VirtualizedEditorContent } from "platejs/react/virtualized";
-
-<VirtualizedEditorContent estimatedBlockSize={32} overscan={4} />;
-```
 
 ## Initial rendering
 

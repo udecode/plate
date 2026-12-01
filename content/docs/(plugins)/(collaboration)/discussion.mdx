@@ -24,7 +24,11 @@ Discussion is copied UI that opens a block's comments and authored changes in on
 
 The application stores thread rows in its own tables, saves `api.anchors()` with each document revision, supplies author profiles through `UserDirectoryProvider`, and authorizes durable writes through `initialState.mutate`. Review marks stay on the document's nodes and review records in its envelope. Comment threads contain semantic targets; current placement comes from `attachment(id)` and may refer to a stable authored change ID and member incarnations.
 
-## Installation
+## Kit usage
+
+<Steps>
+
+### Installation
 
 Install the combined view and the comment toolbar action. The registry command copies its Comment and Suggestion UI dependencies.
 
@@ -34,7 +38,7 @@ npx shadcn@latest add @plate/discussion @plate/comment-toolbar-button
 
 `DiscussionKit` installs Comments and the complete review surface. Add `SuggestionKit` to editors that review authored changes.
 
-## Usage
+### Add kit
 
 Pass thread rows from your tables and the anchors saved with the document revision to `CommentsPlugin`. `EditorKit` includes the copied `SuggestionKit`; a smaller kit can install it explicitly.
 
@@ -97,6 +101,8 @@ export function DiscussionEditor({
 ```
 
 For a smaller editor composition, configure `AuthoredReactPlugin` from `platejs/authored/react`, or use `SuggestionKit` with its default styles. `DiscussionSlots` reads suggestion state from the package hooks; it does not require a registry-local semantic plugin.
+
+</Steps>
 
 ## Review model
 

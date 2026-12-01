@@ -31,12 +31,34 @@ export type ReferenceTagMatch = {
   symbols?: string[];
 };
 
+export type MdxPrimitiveRenderers = {
+  releaseIndex?: () => string;
+  toolbarButtonsCatalog?: () => string;
+};
+
 const FENCE_MARKER_REGEX = /^\s*(`{3,}|~{3,})/;
+const INLINE_CODE_REGEX = /(`+)([^\n]+?)\1/g;
 const COMPONENT_TAG_REGEX =
   /<Component(PreviewPro|Preview|Source|Installation)\b([\s\S]*?)\/>/g;
 const REFERENCE_TAG_REGEX =
   /<(ApiReference|ComponentProps|SpecList)\b([\s\S]*?)\/>/g;
 const QUICKSTART_PROMPT_TAG_REGEX = /<QuickstartPrompt\b[^>]*\/>/g;
+const DEVELOPMENT_ONLY_TAG_REGEX =
+  /<DevelopmentOnly\b[^>]*>[\s\S]*?<\/DevelopmentOnly>/g;
+const STEPS_TAG_REGEX = /<Steps\b[^>]*>([\s\S]*?)<\/Steps>/g;
+const PACKAGE_INFO_TAG_REGEX = /<PackageInfo\b[^>]*>([\s\S]*?)<\/PackageInfo>/g;
+const CALLOUT_TAG_REGEX = /<Callout\b([^>]*)>([\s\S]*?)<\/Callout>/g;
+const CARDS_TAG_REGEX = /<Cards\b[^>]*>([\s\S]*?)<\/Cards>/g;
+const CARD_SELF_CLOSING_TAG_REGEX = /<Card\b((?:[^>"']|"[^"]*"|'[^']*')*?)\/>/g;
+const CARD_BLOCK_TAG_REGEX =
+  /<Card\b((?:[^>"']|"[^"]*"|'[^']*')*?)(?<!\/)>([\s\S]*?)<\/Card>/g;
+const KEY_TABLE_TAG_REGEX = /<KeyTable\b[^>]*>([\s\S]*?)<\/KeyTable>/g;
+const KEY_TABLE_ITEM_REGEX =
+  /<KeyTableItem\b([^>]*)>([\s\S]*?)<\/KeyTableItem>/g;
+const CODE_BLOCK_COMMAND_REGEX = /<CodeBlockCommand\b([\s\S]*?)\/>/g;
+const RELEASE_INDEX_TAG_REGEX = /<ReleaseIndex\b[^>]*\/>/g;
+const TOOLBAR_BUTTONS_CATALOG_TAG_REGEX = /<ToolbarButtonsCatalog\b[^>]*\/>/g;
+const RAW_JSX_TAG_REGEX = /<\/?([A-Z][A-Za-z0-9]*)\b[^>]*>/g;
 const STRING_LITERAL_REGEX = /"([^"]+)"|'([^']+)'/g;
 
 const DEFAULT_QUICKSTART_MARKDOWN = [
@@ -166,4 +188,182 @@ export function replaceReferenceTags(
         : text
     )
     .join('\n');
+}
+
+function maskFences(markdown: string) {
+  const fences: string[] = [];
+  const outLines: string[] = [];
+  let activeFence: string | null = null;
+  let currentBlock: string[] = [];
+
+  for (const line of markdown.split('\n')) {
+    const marker = FENCE_MARKER_REGEX.exec(line)?.[1];
+
+    if (!activeFence) {
+      if (marker) {
+        activeFence = marker;
+        currentBlock = [line];
+      } else {
+        outLines.push(line);
+      }
+    } else {
+      currentBlock.push(line);
+      if (
+        marker?.startsWith(activeFence[0]) &&
+        marker.length >= activeFence.length
+      ) {
+        const index = fences.length;
+        fences.push(currentBlock.join('\n'));
+        outLines.push(`\u0000FENCE_${index}\u0000`);
+        activeFence = null;
+        currentBlock = [];
+      }
+    }
+  }
+
+  if (currentBlock.length > 0) {
+    const index = fences.length;
+    fences.push(currentBlock.join('\n'));
+    outLines.push(`\u0000FENCE_${index}\u0000`);
+  }
+
+  return {
+    fences,
+    masked: outLines.join('\n'),
+  };
+}
+
+function maskInlineCode(text: string) {
+  const codes: string[] = [];
+  const masked = text.replace(INLINE_CODE_REGEX, (match) => {
+    const index = codes.length;
+    codes.push(match);
+    return `\u0000CODE_${index}\u0000`;
+  });
+
+  return { codes, masked };
+}
+
+function unmaskTokens(text: string, prefix: string, items: string[]) {
+  if (items.length === 0) return text;
+  const regex = new RegExp(`\\u0000${prefix}_(\\d+)\\u0000`, 'g');
+  return text.replace(regex, (_match, rawIndex: string) => {
+    const index = Number(rawIndex);
+    return items[index] ?? '';
+  });
+}
+
+function renderCardMarkdown(attributes: string, inner?: string) {
+  const title = readTagAttribute(attributes, 'title') ?? '';
+  const href = readTagAttribute(attributes, 'href');
+  const description = (
+    readTagAttribute(attributes, 'description') ??
+    inner ??
+    ''
+  )
+    .replace(/\s+/g, ' ')
+    .trim();
+  const label = href ? `[${title || href}](${href})` : `**${title}**`;
+
+  return description ? `- ${label}: ${description}` : `- ${label}`;
+}
+
+function renderKeyTableMarkdown(inner: string) {
+  const rows: string[] = [];
+
+  for (const match of inner.matchAll(KEY_TABLE_ITEM_REGEX)) {
+    const hotkey = readTagAttribute(match[1], 'hotkey') ?? '';
+    const action = match[2].replace(/\s+/g, ' ').trim().replace(/\|/g, '\\|');
+    rows.push(`| \`${hotkey.replace(/\|/g, '\\|')}\` | ${action} |`);
+  }
+
+  if (rows.length === 0) return '';
+
+  return ['| Shortcut | Action |', '| --- | --- |', ...rows].join('\n');
+}
+
+export function replaceMdxPrimitives(
+  markdown: string,
+  renderers?: MdxPrimitiveRenderers
+) {
+  const { fences, masked: fenceMasked } = maskFences(markdown);
+  const { codes, masked: codeMasked } = maskInlineCode(fenceMasked);
+
+  const transformed = codeMasked
+    .replace(DEVELOPMENT_ONLY_TAG_REGEX, '')
+    .replace(STEPS_TAG_REGEX, (_match, inner: string) => inner.trim())
+    .replace(PACKAGE_INFO_TAG_REGEX, (_match, inner: string) => inner.trim())
+    .replace(CALLOUT_TAG_REGEX, (_match, attributes: string, inner: string) => {
+      const title = readTagAttribute(attributes, 'title');
+      const type = readTagAttribute(attributes, 'type');
+      const body = unmaskTokens(inner.trim(), 'FENCE', fences);
+      const header = title
+        ? `**${title}**`
+        : type === 'warning'
+          ? '**Warning**'
+          : undefined;
+      const lines = body.split('\n').map((line) => (line ? `> ${line}` : '>'));
+
+      return header ? `> ${header}\n>\n${lines.join('\n')}` : lines.join('\n');
+    })
+    .replace(CARDS_TAG_REGEX, (_match, inner: string) => {
+      const cards = inner
+        .replace(CARD_SELF_CLOSING_TAG_REGEX, (_cardMatch, attrs: string) =>
+          renderCardMarkdown(attrs)
+        )
+        .replace(
+          CARD_BLOCK_TAG_REGEX,
+          (_cardMatch, attrs: string, cardInner: string) =>
+            renderCardMarkdown(attrs, cardInner)
+        )
+        .split('\n')
+        .map((line) => line.trim())
+        .filter(Boolean);
+
+      return cards.join('\n');
+    })
+    .replace(CARD_SELF_CLOSING_TAG_REGEX, (_match, attrs: string) =>
+      renderCardMarkdown(attrs)
+    )
+    .replace(CARD_BLOCK_TAG_REGEX, (_match, attrs: string, cardInner: string) =>
+      renderCardMarkdown(attrs, cardInner)
+    )
+    .replace(KEY_TABLE_TAG_REGEX, (_match, inner: string) =>
+      renderKeyTableMarkdown(inner)
+    )
+    .replace(CODE_BLOCK_COMMAND_REGEX, (_match, attrs: string) => {
+      const command =
+        readTagAttribute(attrs, '__pnpmCommand__') ??
+        readTagAttribute(attrs, '__npmCommand__') ??
+        readTagAttribute(attrs, '__bunCommand__') ??
+        readTagAttribute(attrs, '__yarnCommand__');
+
+      return command ? `\`\`\`bash\n${command}\n\`\`\`` : '';
+    })
+    .replace(
+      RELEASE_INDEX_TAG_REGEX,
+      () =>
+        renderers?.releaseIndex?.() ??
+        'See [Plate Releases](https://github.com/udecode/plate/releases) for the full release history.'
+    )
+    .replace(
+      TOOLBAR_BUTTONS_CATALOG_TAG_REGEX,
+      () => renderers?.toolbarButtonsCatalog?.() ?? ''
+    )
+    .replace(/\n{3,}/g, '\n\n');
+
+  const unmaskedCodes = unmaskTokens(transformed, 'CODE', codes);
+  return unmaskTokens(unmaskedCodes, 'FENCE', fences);
+}
+
+export function findRawJsxTags(markdown: string): string[] {
+  const { masked: fenceMasked } = maskFences(markdown);
+  const { masked: codeMasked } = maskInlineCode(fenceMasked);
+  const found = new Set<string>();
+
+  for (const match of codeMasked.matchAll(RAW_JSX_TAG_REGEX)) {
+    if (match[1]) found.add(match[1]);
+  }
+
+  return [...found].sort();
 }

@@ -6,6 +6,12 @@ import matter from 'gray-matter';
 
 import { apiItemAnchor, apiListAnchor } from '@/lib/docs-anchors';
 import {
+  findRawJsxTags,
+  replaceComponentTags,
+  replaceMdxPrimitives,
+  replaceReferenceTags,
+} from '@/lib/docs-markdown';
+import {
   hasComponentDocsPage,
   registryExampleSlug,
   sourcePathToDocsRoute,
@@ -25,6 +31,7 @@ const META_PAGE_HREF_REGEX = /\]\(([^)]+)\)$/;
 const TRAILING_SLASH_REGEX = /\/$/;
 const CONTENT_DIR = path.join(process.cwd(), '../../content/docs');
 const META_FILE = path.join(CONTENT_DIR, 'meta.json');
+const PLITE_META_FILE = path.join(CONTENT_DIR, 'plite/meta.json');
 const SOURCE_FILES = [
   path.join(process.cwd(), '.source/index.ts'),
   path.join(process.cwd(), '.source/server.ts'),
@@ -614,24 +621,62 @@ function checkChinesePagerHrefLookup() {
 }
 
 const NON_VERB_DESC_REGEX =
-  /^(A |An |The |This |Documentation |API reference |Overview |Guide )/i;
+  /^(A |An |The |This |Documentation |API reference |Overview |Guide |How |Why |Common |Headless |Real-time |Learn how to |Core |Element |Text |Path |Point helpers |Range |Tuple |Union |Location |Node |Active |Debug |Transaction |Source |Root-aware |Pure )/i;
 const LEGACY_SHADCN_ADD_REGEX =
   /npx\s+shadcn(?:@latest)?\s+add\b[^\n]*https:\/\/platejs\.org\/r\//;
-const RETIRED_PLATE_PLUS_REGEX = /^##\s+Plate Plus\b/m;
+const RETIRED_PLATE_PLUS_REGEX = /^##\s+(?:Plate\s+)?Plus\b/m;
 const DRIFTED_PLUGIN_H2_REGEX =
-  /^##\s+(Kit Usage|Fast path|Manual setup|API reference|API)$/gm;
+  /^##\s+(Kit Usage|Manual Usage|Add the kit|Fast path|Manual setup|API reference|API)$/gm;
+const PLITE_INSTALLS_PLATE_REGEX =
+  /\b(?:npm\s+(?:i|install)|pnpm\s+add|yarn\s+add|bun\s+add)\s+[^\n]*\bplatejs\b/;
 const CURLY_QUOTE_REGEX = /[“”‘’]/;
 const AI_SLOP_REGEX =
   /\b(seamless|seamlessly|leverage|leveraging|comprehensive|out-of-the-box|out of the box|delve|streamline|effortless|effortlessly|tailored|in order to)\b/i;
 const INTERNAL_DOCS_LINK_REGEX = /\]\((\/docs(?:\/[^)#\s]+)?)\)/g;
 const API_REPEATED_TITLE_REGEX = /^Plate\s|API$/i;
-const ALLOWED_API_TITLES = new Set(['DOM API', 'Editor API']);
+const ALLOWED_API_TITLES = new Set(['Editor API']);
+const META_LINK_ENTRY_REGEX = /^\[([^\]]+)\]\(([^)]+)\)$/;
+const ALLOWED_SIDEBAR_TITLE_DIFFS = new Map<string, string>([
+  ['/docs', 'Introduction'],
+  ['/docs/agents', 'Overview'],
+  ['/docs/plite', 'Overview'],
+  ['/docs/plite/why-this-fork', 'Why Plite'],
+  ['/docs/plite/migration', 'From Slate 0.x'],
+  ['/docs/plite/general/faq', 'FAQ'],
+  ['/docs/plite/api/locations', 'Location Types'],
+  ['/docs/plite/api/nodes', 'Node Types'],
+  ['/docs/plite/api/scrubber', 'Debug Value Scrubbing'],
+  ['/docs/api/anchor', 'Location Ref'],
+  ['/docs/api/core/plate-editor', 'Editor'],
+  ['/docs/editor', 'Editor'],
+  ['/docs/plugin', 'Plugin'],
+  ['/docs/unit-testing', 'Unit Testing'],
+]);
+
+function collectMetaPageLabels(pages: string[]): Map<string, string> {
+  const labels = new Map<string, string>();
+  for (const entry of pages) {
+    const match = META_LINK_ENTRY_REGEX.exec(entry);
+    if (!match) continue;
+    labels.set(normalizeDocsHref(match[2]), match[1]);
+  }
+  return labels;
+}
 
 async function checkPlateDocsHouseStyle(
   meta: DocsMeta,
   sourceRoutes: Set<string>
 ) {
+  const pliteMeta = JSON.parse(await fs.readFile(PLITE_META_FILE, 'utf-8')) as {
+    pages?: string[];
+  };
+  const plitePages = pliteMeta.pages ?? [];
   const metaPageHrefs = collectMetaPageHrefs(meta.pages);
+  const pliteMetaPageHrefs = collectMetaPageHrefs(plitePages);
+  const allMetaLabels = new Map<string, string>([
+    ...collectMetaPageLabels(meta.pages),
+    ...collectMetaPageLabels(plitePages),
+  ]);
   const registryFallbackUrls = new Set([
     ...registry.items
       .filter(hasComponentDocsPage)
@@ -640,6 +685,14 @@ async function checkPlateDocsHouseStyle(
       (item) => `/docs/examples/${registryExampleSlug(item.name)}`
     ),
   ]);
+  const registryLinkedDocs = new Set<string>();
+  for (const item of registry.items) {
+    for (const doc of item.meta?.docs ?? []) {
+      if (typeof doc.route === 'string' && doc.route.startsWith('/docs/')) {
+        registryLinkedDocs.add(normalizeDocsHref(doc.route));
+      }
+    }
+  }
   const validRoutes = new Set([
     ...appOnlyDocsRoutes,
     ...registryFallbackUrls,
@@ -647,6 +700,8 @@ async function checkPlateDocsHouseStyle(
     '/docs/examples/huge-document',
   ]);
   const findings: string[] = [];
+  const incomingLinks = new Set<string>(registryLinkedDocs);
+  const exampleRoutes: Array<{ rel: string; route: string }> = [];
   let previewsWithCaption = 0;
   let fenceCommentFiles = 0;
 
@@ -654,6 +709,7 @@ async function checkPlateDocsHouseStyle(
     if (file.endsWith('.cn.mdx')) continue;
 
     const rel = path.relative(CONTENT_DIR, file);
+    const route = sourcePathToDocsRoute(rel);
     const isPlite = rel.startsWith('plite/');
     const isPlugin = rel.includes('(plugins)/');
     const isApi = rel.startsWith('api/');
@@ -663,21 +719,38 @@ async function checkPlateDocsHouseStyle(
       rel.startsWith('releases/') ||
       rel.includes('why-this-fork');
 
-    if (!isPlite && !isArchive && !isExample) {
-      const route = sourcePathToDocsRoute(rel);
-      if (!metaPageHrefs.has(route)) {
-        findings.push(
-          `${rel}: orphan EN page "${route}" missing from content/docs/meta.json pages`
-        );
-      }
+    if (isExample) {
+      exampleRoutes.push({ rel, route });
+    } else if (isPlite && !isArchive && !pliteMetaPageHrefs.has(route)) {
+      findings.push(
+        `${rel}: orphan EN Plite page "${route}" missing from content/docs/plite/meta.json pages`
+      );
+    } else if (!isPlite && !isArchive && !metaPageHrefs.has(route)) {
+      findings.push(
+        `${rel}: orphan EN page "${route}" missing from content/docs/meta.json pages`
+      );
     }
 
     const raw = await fs.readFile(file, 'utf-8');
     const parsed = matter(raw);
     const body = parsed.content;
     const bodyNoFences = body.replace(/```[\s\S]*?```/g, '');
+    const title =
+      typeof parsed.data.title === 'string' ? parsed.data.title.trim() : '';
 
-    if (!isPlite && !isArchive) {
+    const sidebarLabel = allMetaLabels.get(route);
+    if (
+      sidebarLabel &&
+      title &&
+      sidebarLabel.toLowerCase() !== title.toLowerCase() &&
+      ALLOWED_SIDEBAR_TITLE_DIFFS.get(route) !== sidebarLabel
+    ) {
+      findings.push(
+        `${rel}: frontmatter title "${title}" drifts from sidebar label "${sidebarLabel}"`
+      );
+    }
+
+    if (!isArchive) {
       const desc =
         typeof parsed.data.description === 'string'
           ? parsed.data.description.trim()
@@ -689,18 +762,23 @@ async function checkPlateDocsHouseStyle(
       }
     }
 
-    if (isApi) {
-      const title =
-        typeof parsed.data.title === 'string' ? parsed.data.title.trim() : '';
-      if (
-        title &&
-        API_REPEATED_TITLE_REGEX.test(title) &&
-        !ALLOWED_API_TITLES.has(title)
-      ) {
-        findings.push(
-          `${rel}: API title "${title}" repeats Plate or API suffix`
-        );
-      }
+    if (
+      isApi &&
+      title &&
+      API_REPEATED_TITLE_REGEX.test(title) &&
+      !ALLOWED_API_TITLES.has(title)
+    ) {
+      findings.push(`${rel}: API title "${title}" repeats Plate or API suffix`);
+    }
+
+    if (
+      isPlite &&
+      rel !== 'plite/to-plate.mdx' &&
+      PLITE_INSTALLS_PLATE_REGEX.test(body)
+    ) {
+      findings.push(
+        `${rel}: raw Plite doc tells readers to install platejs instead of plitejs`
+      );
     }
 
     if (LEGACY_SHADCN_ADD_REGEX.test(body)) {
@@ -710,9 +788,7 @@ async function checkPlateDocsHouseStyle(
     }
 
     if (RETIRED_PLATE_PLUS_REGEX.test(bodyNoFences)) {
-      findings.push(
-        `${rel}: uses retired "## Plate Plus" heading instead of "## Plate Pro"`
-      );
+      findings.push(`${rel}: uses retired Plus heading instead of Pro`);
     }
 
     if (isPlugin) {
@@ -734,10 +810,10 @@ async function checkPlateDocsHouseStyle(
     }
 
     for (const match of bodyNoFences.matchAll(INTERNAL_DOCS_LINK_REGEX)) {
-      const target = match[1].replace(/\.md$/, '');
+      const target = normalizeDocsHref(match[1].replace(/\.md$/, ''));
+      incomingLinks.add(target);
       if (
         target === '/docs' ||
-        target.startsWith('/docs/plite') ||
         target.startsWith('/docs/releases/') ||
         target.startsWith('/docs/migration/') ||
         validRoutes.has(target)
@@ -771,8 +847,33 @@ async function checkPlateDocsHouseStyle(
       );
     }
 
+    const renderedMarkdown = replaceMdxPrimitives(
+      replaceReferenceTags(
+        replaceComponentTags(body, () => ''),
+        () => ''
+      ),
+      {
+        releaseIndex: () => 'Releases',
+        toolbarButtonsCatalog: () => 'Catalog',
+      }
+    );
+    const leakedJsxTags = findRawJsxTags(renderedMarkdown);
+    if (leakedJsxTags.length > 0) {
+      findings.push(
+        `${rel}: raw JSX tag(s) leak into Markdown export: ${leakedJsxTags.map((tag) => `<${tag}>`).join(', ')}`
+      );
+    }
+
     if (/```(?:tsx?|jsx?)\b[^\n]*\n[\s\S]*?^\s*\/\//m.test(body)) {
       fenceCommentFiles += 1;
+    }
+  }
+
+  for (const { rel, route } of exampleRoutes) {
+    if (!incomingLinks.has(route) && !metaPageHrefs.has(route)) {
+      findings.push(
+        `${rel}: unlisted example page "${route}" has zero incoming links from docs or registry metadata`
+      );
     }
   }
 
@@ -785,7 +886,7 @@ async function checkPlateDocsHouseStyle(
 
   if (process.argv.includes('--audit')) {
     console.info(
-      `[plate-docs audit] 0 hard blockers (${previewsWithCaption} captioned previews, 0 legacy <API*> EN files, 0 orphan EN pages; advisory: ${fenceCommentFiles} files with // lines in ts/tsx fences)`
+      `[plate-docs audit] 0 hard blockers (${previewsWithCaption} captioned previews, 0 legacy <API*> EN files, 0 raw JSX leaks, 0 orphan EN Plate/Plite pages; advisory: ${fenceCommentFiles} files with // lines in ts/tsx fences)`
     );
   }
 }

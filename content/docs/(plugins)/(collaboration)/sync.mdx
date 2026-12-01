@@ -1,6 +1,6 @@
 ---
 title: Sync
-description: Real-time collaboration with in-memory reconnect buffering, remote cursors, and server-authoritative rooms.
+description: Connect Plate editors to server-authoritative collaborative sync rooms with reconnect buffering, remote cursors, and status indicators.
 toc: true
 ---
 
@@ -32,10 +32,10 @@ The preview runs two independent editors connected to a credential-free local sy
 npm install platejs
 ```
 
-Add the copied cursor overlay and offline conflict review components when building a React editor:
+Add the copied cursor overlay, status indicator, and offline conflict review components when building a React editor:
 
 ```bash
-npx shadcn@latest add @plate/remote-cursor-overlay @plate/sync-review
+npx shadcn@latest add @plate/remote-cursor-overlay @plate/sync-status-indicator @plate/sync-review
 ```
 
 ### Add the sync server
@@ -256,6 +256,7 @@ export const DocumentRoom = syncRoom({
 - **`server.broadcast(room, event, match?)`:** Push a best-effort one-way `SyncRoomEvent` (`{ name, payload? }`, up to `SYNC_MAX_EVENT_BYTES = 16384` UTF-8 bytes) to live, non-expired, non-rejoining peers without writing to `SyncStorage`. Pass an optional `SyncPeerMatch` object or synchronous `(grant, peer) => boolean` predicate returning literal `true` to filter recipients. Subscribe on the client with `editor.api.sync.subscribeEvent(listener)` (held in order behind document frames during IME composition, capped at 64 held events).
 - **`server.setPresence(room, lease)`:** Publish or clear a non-socket versioned presence lease (`actor`, `peer`, `epoch`, `version`, `selection`, `meta`, `ttlMs`) for server-side agents. Active leases fan out on `p:` frames alongside connected peers, replay to late joiners and reconnects, and expire automatically (including across Cloudflare Durable Object hibernation via `sync_presence_leases`).
 - **`server.getDocument(room, options?)`:** Turn-free read returning `SyncDocumentSnapshot | null` (`{ digest, document, epoch, projected?, schema, version }`), safe to call inside `onAdmit` or `onSettled`. When `projectRead` is configured, `getDocument` fails closed unless you pass `{ grant }` (for a projected snapshot) or `{ raw: true }` (for explicit trusted server access).
+- **Conditional-head CAS (`SyncServerTurnOptions`):** Pass `{ ifHead: { epoch, version } }` to `server.run` or `server.update` (and `exactHead: true` with `expectedEpoch` on `SyncSubmit`) to fence writes to an exact room head, returning a `'room-head'` refusal when concurrent edits advance the room first.
 - **`onSettled` and `onRefused`:** Run in strict per-room FIFO order outside the room write turn so callbacks can call `server.getDocument`, `server.update`, or `server.disconnect` without deadlocking. Errors route to `onError`.
 - **`retentionMs` and `onBeforeCompact`:** Control history compaction window (default 30 days; pass `null` to disable compaction). `onBeforeCompact({ epoch, floor, room, throughVersion })` runs before compaction cuts entries (at-least-once if a storage CAS retry fires); returning `false` or throwing preserves history while still writing the checkpoint.
 
@@ -301,7 +302,7 @@ Import `SyncPlugin` from `platejs/sync` for headless editors or `SyncReactPlugin
 
 | Method                             | Description                                                                                                       |
 | ---------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| `status()`                         | Returns `SyncStatus`: `{ access?, connection, stalled, stoppedReason?, unsent, version }`.                        |
+| `status()`                         | Returns `SyncStatus`: `{ access?, connection, decide?, stalled, stoppedReason?, unsent, version }`.               |
 | `subscribeStatus(listener)`        | Subscribes to status snapshot changes. Returns an unsubscribe function.                                           |
 | `setOnline(online)`                | Switches the sync client offline (`false`) or online (`true`).                                                    |
 | `whenSynced()`                     | Resolves when connected, caught up, and `unsent === 0`. Rejects on stopped, offline, or destroy.                  |
@@ -309,7 +310,7 @@ Import `SyncPlugin` from `platejs/sync` for headless editors or `SyncReactPlugin
 | `recover()`                        | Moves unsent batches into kept cards, clears stopped base state, and reconnects fresh.                            |
 | `kept()`                           | Returns kept conflict items (`SyncKeptItem[]`, including `preview`, full `text`, and lazy `exportChange()`).      |
 | `subscribeKept(listener)`          | Subscribes to kept conflict list changes.                                                                         |
-| `decide(id, action)`               | Resolves a kept conflict item with `'apply'` or `'discard'`.                                                      |
+| `decide(id, action)`               | Resolves a kept conflict item with `'apply'`, `'discard'`, or `'suggest'` (submits kept edits as suggestions).   |
 | `remoteCursor(peer)`               | Returns the projected `SyncRemoteCursor` (`{ actor, meta?, peer, selection }`) for `peer`, or `null`.            |
 | `remoteCursors()`                  | Returns all active remote cursors projected onto the current document.                                            |
 | `setPresenceMeta(meta \| null)`    | Advertises a plain JSON metadata object (`<= 256` UTF-8 bytes, masked under `projectRead`) on live non-preview views, or clears it with `null`. |
@@ -336,7 +337,7 @@ Import `SyncPlugin` from `platejs/sync` for headless editors or `SyncReactPlugin
 | Durable storage adapters                            | `platejs/sync/postgres` or `platejs/sync/cloudflare` |
 | Client outbox, SSR hydration, and presence          | `platejs/sync`                                    |
 | Remote selection decorations and React hooks        | `platejs/sync/react`                              |
-| Cursor carets, labels, and conflict review UI       | Copied `remote-cursor-overlay` and `sync-review`  |
+| Cursor carets, labels, status, and conflict review UI | Copied `remote-cursor-overlay`, `sync-status-indicator`, and `sync-review` |
 | Selection, editing, and local undo/redo             | `platejs` and `platejs/history`                   |
 
 ## Troubleshooting
