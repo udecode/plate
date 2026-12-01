@@ -401,9 +401,7 @@ function PositionedFloatingToolbar({
 }) {
   const editor = useEditor();
   const editableRef = useEditableRef();
-  const [floatingEl, setFloatingEl] = React.useState<HTMLDivElement | null>(
-    null
-  );
+  const [floatingEl, setFloatingEl] = React.useState<HTMLElement | null>(null);
   const geometry = useSelectionGeometry({ editableRef });
   const lastGeometryRef = React.useRef<RangeGeometry | null>(null);
   const [heldGeometry, setHeldGeometry] = React.useState<RangeGeometry | null>(

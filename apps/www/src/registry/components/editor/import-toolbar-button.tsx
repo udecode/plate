@@ -34,6 +34,11 @@ const MAX_DETAIL_WARNINGS = 2;
 const plural = (count: number, noun: string) =>
   `${count} ${noun}${count === 1 ? '' : 's'}`;
 
+const readDocxSource = (
+  file: Blob | { arrayBuffer: () => Promise<ArrayBuffer> }
+): Promise<ArrayBuffer | Blob> =>
+  file instanceof Blob ? Promise.resolve(file) : file.arrayBuffer();
+
 const toastLosses = <
   D extends Readonly<{ impact?: string; message?: string; severity: string }>,
 >(
@@ -336,7 +341,7 @@ export function ImportToolbarButton({
         async (file) => {
           const [{ fromDocxComments, importDocx }, source] = await Promise.all([
             import('platejs/docx/import'),
-            file instanceof Blob ? Promise.resolve(file) : file.arrayBuffer(),
+            readDocxSource(file),
           ]);
 
           if (!mountedRef.current || latestRef.current.readOnly) return;
