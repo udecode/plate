@@ -266,6 +266,7 @@ export type DeviceLane = {
     name: RegExp | string
   ) => Promise<void>;
   keyboard: {
+    candidates: () => Promise<string[]>;
     readonly languages: readonly DeviceLanguage[];
     shown: () => Promise<boolean>;
     tap: (label: string) => Promise<void>;
@@ -933,6 +934,7 @@ export const createDeviceLane = ({
       );
     },
     keyboard: {
+      candidates: keyboard.candidates,
       languages: keyboard.languages,
       shown: keyboard.shown,
       tap: keyboard.tap,

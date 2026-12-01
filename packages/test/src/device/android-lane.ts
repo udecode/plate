@@ -487,7 +487,7 @@ export const createAndroidDriver = ({
       return target;
     };
 
-    const strip: DeviceKeyboard['strip'] = async (candidate) => {
+    const readStripCandidates = () => {
       const nodes = readKeyboard(state.serial, { unclickable: true });
       const map = currentKeyMap(state.serial, language);
       const letterTops = map.letterLabels.map((label) => {
@@ -506,10 +506,15 @@ export const createAndroidDriver = ({
       }
 
       const letterTop = Math.min(...letterTops);
-      const shown = Object.entries(nodes).filter(
+
+      return Object.entries(nodes).filter(
         ([label, key]) =>
           key.bounds[3] <= letterTop && !STRIP_CHROME.test(label)
       );
+    };
+
+    const strip: DeviceKeyboard['strip'] = async (candidate) => {
+      const shown = readStripCandidates();
       const match = shown.find(([label]) =>
         typeof candidate === 'string'
           ? label === candidate
@@ -545,6 +550,7 @@ export const createAndroidDriver = ({
     };
 
     return {
+      candidates: async () => readStripCandidates().map(([label]) => label),
       languages: calibratedLanguages(state.serial),
       forgetPage: () => {
         pinyinCandidatePending = false;

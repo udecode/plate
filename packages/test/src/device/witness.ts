@@ -83,10 +83,11 @@ const expectedKey = (
  * repeat and close the composition already active before that Enter step.
  * Every `beforeinput` needs its own preceding `keydown`, except a
  * composition commit carried by a content touch, an autocorrect replacement
- * that shares its key's `keydown`, and on iOS a commit by a candidate-bar tap
- * or by Return, a Korean syllable join that pairs `deleteContentBackward`
- * with Hangul `insertText` on one `keydown`, and a repeated composition draft
- * in one keyed step. Every `input` needs its own preceding `beforeinput` of
+ * that shares its key's `keydown`, and on iOS a commit or prediction-bar
+ * replacement (`insertReplacementText`) by a candidate-bar tap or by Return,
+ * a Korean syllable join that pairs `deleteContentBackward` with Hangul
+ * `insertText` on one `keydown`, and a repeated composition draft in one
+ * keyed step. Every `input` needs its own preceding `beforeinput` of
  * the same input type. A key or strip step that expects a key must show one,
  * except an iOS Return that commits the open composition. Content touches
  * must deliver a `pointerdown` near their target. An insertion that copies
@@ -266,27 +267,56 @@ export const judgeDeviceWitness = ({
           event.inputType === 'deleteCompositionText' ||
           event.inputType === 'insertFromComposition');
 
+      // On iOS Safari, tapping a prediction in the typing-predictions bar
+      // replaces the current word with insertReplacementText and no keydown,
+      // optionally followed by an automatic trailing space insertText.
+      const prevBeforeInput = traced
+        .slice(0, index)
+        .findLast((candidate) => candidate.type === 'beforeinput');
+      const iosPredictionReplace =
+        platform === 'ios' &&
+        step.kind === 'strip' &&
+        !compositionOpen &&
+        (event.inputType === 'insertReplacementText' ||
+          (event.inputType === 'insertText' &&
+            event.data === ' ' &&
+            prevBeforeInput !== undefined &&
+            prevBeforeInput.seq >= step.seqStart &&
+            prevBeforeInput.inputType === 'insertReplacementText'));
+
       // The iPhone keyboard's autocorrect replaces the word before the key's
       // own text, so the replacement shares that key's keydown.
       const autocorrect =
         step.kind === 'key' && event.inputType === 'insertReplacementText';
 
-      // On iOS Safari, a Korean jamo that joins the preceding syllable emits
-      // deleteContentBackward followed by Hangul insertText for one keydown.
-      const nextBeforeInput = traced
+      // On iOS Safari, a Korean jamo that joins or rewrites the preceding
+      // word (including multi-syllable bilingual rewrites like `한그` -> `한글`)
+      // emits one or more deleteContentBackward events followed by one Hangul
+      // insertText for a single keydown.
+      const remainingBeforeInputs = traced
         .slice(index + 1)
-        .find((candidate) => candidate.type === 'beforeinput');
+        .filter(
+          (candidate) =>
+            candidate.seq < step.seqEnd && candidate.type === 'beforeinput'
+        );
+      const finalBeforeInput = remainingBeforeInputs.at(-1);
       const iosKoreanJoinDelete =
         platform === 'ios' &&
         step.kind === 'key' &&
         !compositionOpen &&
         event.inputType === 'deleteContentBackward' &&
-        nextBeforeInput !== undefined &&
-        nextBeforeInput.seq < step.seqEnd &&
-        nextBeforeInput.isTrusted &&
-        nextBeforeInput.inputType === 'insertText' &&
-        typeof nextBeforeInput.data === 'string' &&
-        HANGUL.test(nextBeforeInput.data);
+        finalBeforeInput !== undefined &&
+        remainingBeforeInputs
+          .slice(0, -1)
+          .every(
+            (candidate) =>
+              candidate.isTrusted &&
+              candidate.inputType === 'deleteContentBackward'
+          ) &&
+        finalBeforeInput.isTrusted &&
+        finalBeforeInput.inputType === 'insertText' &&
+        typeof finalBeforeInput.data === 'string' &&
+        HANGUL.test(finalBeforeInput.data);
 
       // On iOS Safari, resuming Pinyin composition after replacing an expanded
       // selection can repeat the same composition draft twice in one step.
@@ -314,6 +344,7 @@ export const judgeDeviceWitness = ({
       } else if (
         !touchCommit &&
         !iosCompositionCommit &&
+        !iosPredictionReplace &&
         !iosDuplicateCompositionUpdate
       ) {
         violations.push({

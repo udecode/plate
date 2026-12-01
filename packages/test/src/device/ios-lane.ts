@@ -501,6 +501,13 @@ export const createIosDriver = (
       };
 
       return {
+        candidates: async () => {
+          const { candidates = [] } = await sendKeyboard({
+            action: 'candidates',
+          });
+
+          return candidates;
+        },
         languages: IOS_LANGUAGES,
         forgetPage: () => {},
         shown: async () => {
