@@ -675,7 +675,7 @@ const healInlineRegion = (
     labelEnd: number;
     parenDepth: number;
   } | null = null;
-  let openBracket: { index: number; isImage: boolean } | null = null;
+  const openBrackets: Array<{ index: number; isImage: boolean }> = [];
   let inUnclosedHtml = false;
   let inUnclosedAutolink = false;
   let lastMatchedCloserEnd = -1;
@@ -840,31 +840,31 @@ const healInlineRegion = (
     if (mathStart !== -1 && !mathIsCurrency) continue;
 
     if (ch === '!' && working[i + 1] === '[') {
-      openBracket = { index: i, isImage: true };
+      openBrackets.push({ index: i, isImage: true });
       i += 1;
       continue;
     }
 
     if (ch === '[') {
-      openBracket = { index: i, isImage: false };
+      openBrackets.push({ index: i, isImage: false });
       continue;
     }
 
-    if (ch === ']' && openBracket) {
-      if (working[i + 1] === '(') {
+    if (ch === ']') {
+      const matched = openBrackets.pop();
+
+      if (matched && working[i + 1] === '(') {
         linkOpen = {
-          bracket: openBracket.index,
+          bracket: matched.index,
           destStart: i + 2,
-          isImage: openBracket.isImage,
+          isImage: matched.isImage,
           labelEnd: i,
           parenDepth: 0,
         };
-        openBracket = null;
         i += 1;
         continue;
       }
-      openBracket = null;
-      continue;
+      if (matched) continue;
     }
 
     if (
@@ -1016,6 +1016,10 @@ const healInlineRegion = (
     const label = working.slice(linkOpen.bracket + 1, linkOpen.labelEnd);
 
     if (isStreamingUrlPrefix(dest) && (linkOpen.isImage || label.length > 0)) {
+      const labelHasUnclosedMarker = delimiters.some(
+        (d) => d.index > linkOpen.bracket && d.count > 0
+      );
+
       for (const d of delimiters) {
         if (d.index > linkOpen.bracket) d.count = 0;
       }
@@ -1024,7 +1028,7 @@ const healInlineRegion = (
         // issue live HTTP fetches for truncated URLs.
         working = working.slice(0, linkOpen.bracket);
       } else if (incompleteLinks === 'text') {
-        linkLabelHasMarkers = /[*_~]/.test(label);
+        linkLabelHasMarkers = labelHasUnclosedMarker;
         working = `${working.slice(0, linkOpen.bracket)}${label}`;
       } else {
         working = `${working.slice(0, linkOpen.destStart)}#)`;
@@ -1382,38 +1386,46 @@ export const healMarkdownTail = (
     blockState.activeBlockStart
   );
 
-  // Suppress 1-2 char setext underline flashes (`Hello\n-`, `Hello\n=`) before
-  // `- item` or `---` completes, without injecting zero-width characters.
-  // Run for both block and inline modes so `markdown-stream-parse` parity holds.
+  // Suppress 1-2 char setext underline flashes (`Hello\n-`, `Hello\n- `, `Hello\n=`,
+  // `> Hello\n> -`) before `- item` or `---` completes, without injecting zero-width
+  // characters. Run for both block and inline modes so `markdown-stream-parse` parity holds.
   let blockSource = trimmed;
+  let effectiveBlockStart = blockState.activeBlockStart;
   const lastNlIdx = blockSource.lastIndexOf('\n');
 
-  if (lastNlIdx >= blockState.activeBlockStart) {
-    const trailingLine = blockSource.slice(lastNlIdx + 1);
+  if (lastNlIdx !== -1) {
+    const rawTrailing = blockSource.slice(lastNlIdx + 1);
+    const prevNlIdx = blockSource.lastIndexOf('\n', lastNlIdx - 1);
+    const rawPrev = blockSource.slice(prevNlIdx + 1, lastNlIdx);
+    const trailingQuote = /^(?: {0,3}>[ \t]?)+/.exec(rawTrailing)?.[0] ?? '';
+    const prevQuote = /^(?: {0,3}>[ \t]?)+/.exec(rawPrev)?.[0] ?? '';
+    const quoteDepth = (prefix: string) => (prefix.match(/>/g) ?? []).length;
+    const sameQuoteDepth = quoteDepth(trailingQuote) === quoteDepth(prevQuote);
+    const trailingLine = sameQuoteDepth
+      ? rawTrailing.slice(trailingQuote.length)
+      : rawTrailing;
+    const prevLine = sameQuoteDepth ? rawPrev.slice(prevQuote.length) : rawPrev;
 
-    if (/^ {0,3}(?:-{1,2}|={1,2})$/.test(trailingLine)) {
-      const prevNlIdx = blockSource.lastIndexOf('\n', lastNlIdx - 1);
-      const prevLine = blockSource.slice(
-        Math.max(blockState.activeBlockStart, prevNlIdx + 1),
-        lastNlIdx
-      );
-
-      if (
-        prevLine.trim().length > 0 &&
-        !prevLine.endsWith('\\') &&
-        !/^ {0,3}(?:>|#{1,6}(?:[ \t]|$)|(?:[-+*]|\d{1,9}[.)])(?: +|\t))/.test(
-          prevLine
-        ) &&
-        !THEMATIC_BREAK_LINE_RE.test(prevLine)
-      ) {
-        blockSource = blockSource.slice(0, lastNlIdx);
+    if (
+      sameQuoteDepth &&
+      /^ {0,3}(?:-{1,2}|={1,2})[ \t]*$/.test(trailingLine) &&
+      prevLine.trim().length > 0 &&
+      !prevLine.endsWith('\\') &&
+      !/^ {0,3}(?:>|#{1,6}(?:[ \t]|$)|(?:[-+*]|\d{1,9}[.)])(?: +|\t))/.test(
+        prevLine
+      ) &&
+      !THEMATIC_BREAK_LINE_RE.test(prevLine)
+    ) {
+      blockSource = blockSource.slice(0, lastNlIdx);
+      if (effectiveBlockStart > blockSource.length) {
+        effectiveBlockStart = prevNlIdx + 1;
       }
     }
   }
 
   if (options.mode === 'inline') {
     const windowStart = Math.max(
-      blockState.activeBlockStart,
+      effectiveBlockStart,
       blockSource.length - MAX_INLINE_HEAL_WINDOW
     );
     const prefix = blockSource.slice(0, windowStart);
@@ -1448,7 +1460,7 @@ export const healMarkdownTail = (
   }
 
   const tailStart = Math.max(
-    blockState.activeBlockStart,
+    effectiveBlockStart,
     blockSource.length - MAX_INLINE_HEAL_WINDOW
   );
   const { healed: healedTail, heldSuffix } = healInlineRegion(

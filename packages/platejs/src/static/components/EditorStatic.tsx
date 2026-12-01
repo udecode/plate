@@ -1001,7 +1001,21 @@ function Children({
                     p,
                     own
                   )
-                : block
+                : parentPath.length === 1 &&
+                    sources.length > 0 &&
+                    !block.readsDocument &&
+                    block.authoredKey === '' &&
+                    block.documentKeys.length === 0
+                  ? readBlockInputs(
+                      sources,
+                      editor,
+                      readerRoot,
+                      schema,
+                      child,
+                      p,
+                      ds
+                    )
+                  : block
             }
             sources={sources}
             decorations={ds}

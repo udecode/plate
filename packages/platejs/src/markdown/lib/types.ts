@@ -214,7 +214,8 @@ export type MarkdownSliceParseResult<V extends Value = Value> =
 export type MarkdownStreamOptions = Readonly<{
   /**
    * How incomplete inline links (`[label](https://...`) render before `)` arrives.
-   * - `'placeholder'` (default): renders a link with the arrived URL prefix (or `'#'` fallback).
+   * Unclosed streaming images (`![alt](https://...`) are always held until `)` closes.
+   * - `'placeholder'` (default): renders a link with an inert `'#'` target until `)` closes.
    * - `'text'`: renders the link label as plain text until `)` arrives.
    */
   incompleteLinks?: 'placeholder' | 'text';
