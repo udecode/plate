@@ -309,26 +309,28 @@ const buildPreflightSummary = ({
     return `${stem}.docx · Accepted text only; drops comments and source metadata`;
   }
 
-  const notes: string[] = [];
-
-  if (unresolved) {
-    notes.push(
-      wordProjection === 'review'
-        ? 'tracked changes'
-        : wordProjection === 'proposed'
-          ? 'suggested changes'
-          : 'accepted text only'
-    );
-  }
-  if (commentCount > 0) {
-    notes.push(plural(commentCount, 'comment'));
-  }
-
   const keepsOriginalSource =
     hasRetainedSource &&
     !pageNumber &&
     pageSize === 'default' &&
     (!unresolved || wordProjection === 'review');
+
+  if (unresolved && wordProjection === 'accepted') {
+    return commentCount > 0
+      ? `${stem}.docx · Accepted text only; includes ${plural(commentCount, 'comment')}`
+      : `${stem}.docx · Accepted text only`;
+  }
+
+  const notes: string[] = [];
+
+  if (unresolved) {
+    notes.push(
+      wordProjection === 'review' ? 'tracked changes' : 'suggested changes'
+    );
+  }
+  if (commentCount > 0) {
+    notes.push(plural(commentCount, 'comment'));
+  }
 
   if (notes.length === 0) {
     return keepsOriginalSource
@@ -473,7 +475,9 @@ export function ExportToolbarButton({ filename }: { filename?: string } = {}) {
       }
     });
 
-  const serializeMarkdown = () => {
+  const serializeMarkdown = (
+    markdownProjection: CleanProjection = projection
+  ) => {
     const markdown = model.plugin(MarkdownPlugin);
 
     if (!markdown.installed) {
@@ -482,7 +486,7 @@ export function ExportToolbarButton({ filename }: { filename?: string } = {}) {
       return null;
     }
 
-    const result = markdown.api.serialize({ projection });
+    const result = markdown.api.serialize({ projection: markdownProjection });
 
     if (!result.ok) {
       toast.error(
@@ -514,10 +518,10 @@ export function ExportToolbarButton({ filename }: { filename?: string } = {}) {
     }
   };
 
-  const copyAsMarkdown = () =>
+  const copyAsMarkdown = (markdownProjection: CleanProjection = projection) =>
     runExclusive(async () => {
       try {
-        const result = serializeMarkdown();
+        const result = serializeMarkdown(markdownProjection);
 
         if (!result) return;
         await navigator.clipboard.writeText(result.data);
@@ -737,7 +741,9 @@ export function ExportToolbarButton({ filename }: { filename?: string } = {}) {
     if (exportingRef.current) return;
     suppressFinalFocusRef.current = false;
     setOpen(false);
-    void copyAsMarkdown();
+    void copyAsMarkdown(
+      activeFormat === 'docx' && cleanCopy ? 'accepted' : projection
+    );
   };
 
   const showSuggestions = unresolved && !(activeFormat === 'docx' && cleanCopy);
@@ -758,12 +764,7 @@ export function ExportToolbarButton({ filename }: { filename?: string } = {}) {
     : '';
 
   return (
-    <FloatingPopover
-      open={open}
-      onOpenChange={handleOpenChange}
-      modal={false}
-      toolbar
-    >
+    <FloatingPopover open={open} onOpenChange={handleOpenChange} modal={false}>
       <FloatingPopoverTrigger>
         <ToolbarButton
           aria-busy={isExporting || undefined}
