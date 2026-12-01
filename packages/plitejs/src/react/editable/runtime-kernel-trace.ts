@@ -1,13 +1,8 @@
 import { useCallback, useRef } from 'react';
 
-import type { DOMPhaseScheduler } from '../../dom/internal';
+import { DOMRootRuntime, type DOMPhaseScheduler } from '../../dom/internal';
 import { ReactEditor, type ReactRuntimeEditor } from '../plugin/react-editor';
 import type { DOMInputRepair, DOMRepairQueue } from './dom-repair-queue';
-import {
-  beginEditableEditingEpoch,
-  beginOrJoinEditableEditingEpoch,
-  isEditableEditingEpochCommand,
-} from './editing-epoch-adapter';
 import {
   beginEditableEventFrame,
   createEditableKernelResult,
@@ -18,6 +13,7 @@ import {
   type EditableOwnership,
   getCurrentEditableEventFrame,
   getEditableMovementOwnershipTrace,
+  isEditableEditingEpochCommand,
   mapSelectionSourceToKernelState,
   recordEditableKernelTrace,
 } from './editing-kernel';
@@ -135,7 +131,9 @@ export const useRuntimeKernelTraceEngine = ({
       pendingKernelFrameIdRef.current = null;
 
       if (isEditableEditingEpochCommand(command ?? null)) {
-        beginOrJoinEditableEditingEpoch(editor, {
+        DOMRootRuntime.resolveInputRuntime(
+          editor
+        ).beginOrJoinCommandEditingEpoch({
           command: command ?? null,
           modelSelectionBefore: selection,
           ownership: nextOwnership,
@@ -257,7 +255,7 @@ export const useRuntimeKernelTraceEngine = ({
       });
 
       if (isEditableEditingEpochCommand(decision.command)) {
-        beginEditableEditingEpoch(editor, {
+        DOMRootRuntime.resolveInputRuntime(editor).beginCommandEditingEpoch({
           command: decision.command,
           modelSelectionBefore: decision.selectionBefore,
           ownership: decision.ownership,

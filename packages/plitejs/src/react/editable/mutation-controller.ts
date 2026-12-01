@@ -1,6 +1,10 @@
 import {
+  type Descendant,
   type EditorMarks,
   type EditorUpdateTransaction,
+  type Node,
+  NodeApi,
+  PathApi,
   type Point,
   PointApi,
   type Range,
@@ -75,27 +79,23 @@ import {
   getLineBoundarySelection,
   getRenderedLineStart,
 } from './line-boundary';
-import {
-  applyParagraphBreakAfterSelectedBlockVoid,
-  createDefaultParagraph,
-} from './mutation-block-editing';
-import {
-  readUserTextLanding,
-  type UserTextLanding,
-} from './mutation-full-block-editing';
 import { applyModelOwnedHistoryIntent } from './mutation-history';
 import {
   type ProjectedSelectionTarget,
   resolveProjectedSelectionTarget,
 } from './projected-selection-target';
 import {
+  above as editorAbove,
   applyTransactionSpec,
   continueTransactionSpecOrDiscardPrefix,
   dispatchCommand,
   evaluateCommandWithState,
   type Editor,
   editorCommands,
+  hasPath as editorHasPath,
   insertText as editorInsertText,
+  isBlock as editorIsBlock,
+  isVoid as editorIsVoid,
   move as editorMove,
   failInvariant,
   getEditorRuntimeOwner,
@@ -1454,14 +1454,10 @@ export const applyEditableRepairRequest = ({
         return;
       }
 
-      if (request.kind === 'repair-caret') {
-        profilePliteReactDuration('repair.dom-repair-queue', () => {
-          domRepairQueue.repair(repairPolicy);
-        });
-        return;
-      }
-
-      if (request.kind === 'repair-caret-after-text-insert') {
+      if (
+        request.kind === 'repair-caret' ||
+        request.kind === 'repair-caret-after-text-insert'
+      ) {
         profilePliteReactDuration('repair.dom-repair-queue', () => {
           domRepairQueue.repair(repairPolicy);
         });
@@ -1469,4 +1465,96 @@ export const applyEditableRepairRequest = ({
     },
     repairPolicy,
   });
+};
+
+const createDefaultParagraph = (): Descendant => ({
+  type: 'paragraph',
+  children: [{ text: '' }],
+});
+
+const applyParagraphBreakAfterSelectedBlockVoid = (
+  editor: RuntimeEditor,
+  selection: Range | null
+) => {
+  if (!selection || !RangeApi.isCollapsed(selection)) {
+    return false;
+  }
+
+  const blockPath = editorAbove(editor, {
+    at: selection.anchor,
+    match: (node) => NodeApi.isElement(node) && editorIsBlock(editor, node),
+    mode: 'highest',
+    voids: true,
+  })?.[1];
+
+  if (!blockPath || !editorHasPath(editor, blockPath)) {
+    return false;
+  }
+
+  const blockNode = NodeApi.get(editor, blockPath);
+  if (
+    !NodeApi.isElement(blockNode) ||
+    !editorIsBlock(editor, blockNode) ||
+    !editorIsVoid(editor, blockNode)
+  ) {
+    return false;
+  }
+
+  const insertionPath = PathApi.next(blockPath);
+  const selectionPoint = { path: insertionPath.concat(0), offset: 0 };
+
+  editor.update((tx) => {
+    dispatchCommand(editor, editorCommands.insertNodes, {
+      nodes: createDefaultParagraph(),
+      options: { at: insertionPath },
+    });
+    tx.selection.set({
+      anchor: selectionPoint,
+      focus: selectionPoint,
+    });
+  });
+
+  return true;
+};
+
+const hasActiveMarks = (marks: Record<string, unknown> | null) =>
+  !!marks && Object.keys(marks).length > 0;
+
+export const isUnmarkedTextNode = (node: Node) =>
+  NodeApi.isText(node) && Object.keys(node).length === 1;
+
+type UserTextLanding = 'pinned' | 'selection';
+
+const readUserTextLanding = ({
+  editor,
+  marks,
+  target,
+}: {
+  editor: RuntimeEditor;
+  marks?: EditorMarks | null;
+  target: Range;
+}): UserTextLanding => {
+  const currentSelection = readRuntimeSelection(editor);
+  const pending =
+    marks !== undefined
+      ? marks
+      : SelectionApi.isText(currentSelection)
+        ? (currentSelection.marks ?? null)
+        : null;
+  const point = target.anchor;
+  const plainLeaf = editor.read((state) => {
+    const [node] =
+      state.nodes.get(point.path) ??
+      failInvariant(
+        `Expected text insertion anchor at ${JSON.stringify(point.path)}`
+      );
+
+    return isUnmarkedTextNode(node);
+  });
+
+  return hasActiveMarks(pending)
+    ? 'selection'
+    : plainLeaf
+      ? 'pinned'
+      : 'selection';
 };

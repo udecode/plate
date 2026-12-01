@@ -3,12 +3,16 @@ import type { InputEvent as ReactInputEvent, RefObject } from 'react';
 import { type Range, RangeApi, type Selection } from '../..';
 import { hasNonWritableAt } from '../../core/non-writable';
 import { getSelection, isDOMElement, isDOMText } from '../../dom';
-import { readEditableDOMSelectionEndpoints } from '../../dom/internal';
+import {
+  closestShadowAware,
+  readEditableDOMSelectionEndpoints,
+} from '../../dom/internal';
 import type { AndroidInputManager } from '../hooks/android-input-manager/android-input-manager';
 import { getPliteNodePathFromDOMElement } from '../hooks/use-plite-node-ref';
 import { ReactEditor, type ReactRuntimeEditor } from '../plugin/react-editor';
 import { commitInsertFromComposition } from './composition-state';
 import { isDataTransferInput } from './dom-input-event';
+import { getTextHostSelectionOffset } from './dom-repair-text';
 import type { EditableDOMRuntime } from './editable-dom-runtime';
 import {
   dropsNativeEdits,
@@ -79,7 +83,7 @@ const isInputEventHandled = ({
     return shouldTreatEventAsHandled;
   }
 
-  return event.isDefaultPrevented() || event.isPropagationStopped();
+  return event.isDefaultPrevented();
 };
 
 export const applyEditableInput = ({
@@ -206,11 +210,14 @@ export const applyEditableInput = ({
     const { anchorNode, anchorOffset } = domSelection
       ? readEditableDOMSelectionEndpoints(root, domSelection)
       : { anchorNode: null, anchorOffset: null };
-    const textHost = isDOMText(anchorNode)
-      ? anchorNode.parentElement?.closest('[data-editor-node="text"]')
+    const anchorElement = isDOMText(anchorNode)
+      ? anchorNode.parentElement
       : isDOMElement(anchorNode)
-        ? anchorNode.closest('[data-editor-node="text"]')
+        ? anchorNode
         : null;
+    const textHost = anchorElement
+      ? closestShadowAware(anchorElement, '[data-editor-node="text"]')
+      : null;
     const runtimeSelection = readRuntimeSelection(editor);
     const runtimePoint =
       androidInputManager &&
@@ -225,14 +232,25 @@ export const applyEditableInput = ({
       (textHost ? getPliteNodePathFromDOMElement(textHost) : null);
     const editorNode = path ? readRuntimeText(editor, path) : null;
 
-    if (editorNode && path && (runtimePoint || anchorOffset != null)) {
+    const hostSelectionOffset =
+      !runtimePoint && textHost
+        ? getTextHostSelectionOffset({
+            anchorNode,
+            anchorOffset,
+            textHost,
+          })
+        : null;
+    const resolvedDOMOffset = hostSelectionOffset ?? anchorOffset;
+
+    if (editorNode && path && (runtimePoint || resolvedDOMOffset != null)) {
       const offset = runtimePoint
         ? runtimePoint.offset
         : Math.max(
             0,
             Math.min(
               editorNode.text.length,
-              (anchorOffset ?? failInvariant('Expected value to be defined')) -
+              (resolvedDOMOffset ??
+                failInvariant('Expected value to be defined')) -
                 nativeInput.data.length
             )
           );

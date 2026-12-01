@@ -5,7 +5,7 @@ import { getEditorRuntimeOwner } from '../../core/editor-runtime';
 import { toPublicRoot } from '../../core/public-root';
 import { getMutationVersion } from '../../core/public-state';
 import { getSelection } from '../../dom';
-import { findEditorDOMRootRuntime } from '../../dom/internal';
+import { DOMRootRuntime, findEditorDOMRootRuntime } from '../../dom/internal';
 import { projectEditorView } from '../../editor-runtime-view';
 import type { RootKey } from '../../interfaces/editor';
 import type {
@@ -29,7 +29,6 @@ import {
   getInputEventTargetRanges,
 } from './dom-input-event';
 import type { EditableDOMRuntime } from './editable-dom-runtime';
-import { completeDuplicateEditableEditingEpochCommand } from './editing-epoch-adapter';
 import {
   dropsNativeEdits,
   type EditableCommand,
@@ -521,10 +520,9 @@ export const useRuntimeBeforeInputEvents = ({
           profilePliteReactDuration(
             'beforeinput-complete-duplicate-command',
             () =>
-              completeDuplicateEditableEditingEpochCommand(
-                editor,
-                decision.command
-              )
+              DOMRootRuntime.resolveInputRuntime(
+                editor
+              ).completeDuplicateCommandEditingEpoch(decision.command)
           )
         ) {
           // native-override: suppress duplicate beforeinput for a command already executed on keydown
@@ -539,15 +537,6 @@ export const useRuntimeBeforeInputEvents = ({
           return;
         }
 
-        const compositionTarget =
-          runtime.isAndroidHost && !dropsNativeEdits(editor, readOnly)
-            ? settleAndroidCompositionBeforeInput({
-                editor,
-                event,
-                inputController,
-                setComposing,
-              })
-            : null;
         const el = profilePliteReactDuration('beforeinput-root-node', () =>
           ReactEditor.editable(editor)
         );
@@ -560,9 +549,19 @@ export const useRuntimeBeforeInputEvents = ({
           return;
         }
 
+        const compositionTarget =
+          runtime.isAndroidHost && !dropsNativeEdits(editor, readOnly)
+            ? settleAndroidCompositionBeforeInput({
+                editor,
+                event,
+                inputController,
+                setComposing,
+              })
+            : null;
+
         if (
           dropsNativeEdits(editor, readOnly) &&
-          ReactEditor.hasEditableTarget(editor, event.target)
+          ReactEditor.hasEditableTarget(editor, eventTarget)
         ) {
           // native-override: block native beforeinput DOM mutations on read-only or authored-preview views
           event.preventDefault();
@@ -580,7 +579,7 @@ export const useRuntimeBeforeInputEvents = ({
 
         if (
           !readOnly &&
-          ReactEditor.hasEditableTarget(editor, event.target) &&
+          ReactEditor.hasEditableTarget(editor, eventTarget) &&
           SelectionApi.isNode(modelSelection)
         ) {
           profilePliteReactDuration('beforeinput-on-user-input', onUserInput);
@@ -684,7 +683,7 @@ export const useRuntimeBeforeInputEvents = ({
 
         const editableTarget = profilePliteReactDuration(
           'beforeinput-has-editable-target',
-          () => ReactEditor.hasEditableTarget(editor, event.target)
+          () => ReactEditor.hasEditableTarget(editor, eventTarget)
         );
 
         if (!readOnly && editableTarget) {

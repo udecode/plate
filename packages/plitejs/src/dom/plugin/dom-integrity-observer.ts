@@ -1,4 +1,8 @@
-import { containsShadowAware, getSelection } from '../utils/dom';
+import {
+  closestShadowAware,
+  containsShadowAware,
+  getSelection,
+} from '../utils/dom';
 import type { DOMSelectionPoints } from '../utils/selection-writes';
 import {
   markDOMTextFlowMutation,
@@ -88,8 +92,13 @@ const isElement = (node: Node): node is Element =>
 const closestElement = (node: Node) =>
   isElement(node) ? node : node.parentElement;
 
-const nonEditableOwnerOf = (mutation: MutationRecord) =>
-  closestElement(mutation.target)?.closest('[contenteditable="false"]');
+const nonEditableOwnerOf = (mutation: MutationRecord) => {
+  const targetElement = closestElement(mutation.target);
+
+  return targetElement
+    ? closestShadowAware(targetElement, '[contenteditable="false"]')
+    : null;
+};
 
 const isInsideOwnedRoot = (
   root: HTMLElement,
@@ -104,17 +113,22 @@ const isInsideOwnedRoot = (
 
   if (nonEditableOwner && nonEditableOwner !== root) return false;
 
-  const nestedRoot = targetElement?.closest<HTMLElement>('[data-editor]');
+  const nestedRoot = targetElement
+    ? (closestShadowAware(targetElement, '[data-editor]') as HTMLElement | null)
+    : null;
 
   if (nestedRoot && nestedRoot !== root) return false;
 
-  if (mutation.target === root || root.contains(mutation.target)) return true;
+  if (mutation.target === root || containsShadowAware(root, mutation.target)) {
+    return true;
+  }
 
   const parentMutation = batch.find((candidate) => {
     if (candidate === mutation || candidate.type !== 'childList') return false;
 
     return [...candidate.addedNodes, ...candidate.removedNodes].some(
-      (node) => node === mutation.target || node.contains(mutation.target)
+      (node) =>
+        node === mutation.target || containsShadowAware(node, mutation.target)
     );
   });
 
@@ -131,8 +145,14 @@ const PAGINATION_VIEW_ATTRIBUTES = new Set([
   'data-editor-pagination-measuring',
 ]);
 
-const isRootChromeNode = (node: Node) =>
-  !!closestElement(node)?.closest('[data-editor-root-chrome-ignore="true"]');
+const isRootChromeNode = (node: Node) => {
+  const element = closestElement(node);
+
+  return (
+    !!element &&
+    !!closestShadowAware(element, '[data-editor-root-chrome-ignore="true"]')
+  );
+};
 
 const isRootChromeMutation = (mutation: MutationRecord) => {
   if (

@@ -1,3 +1,5 @@
+import { DEFAULT_CLIPBOARD_FORMAT_KEY } from '../../internal/clipboard-format-key';
+
 /**
  * Types.
  */
@@ -130,11 +132,33 @@ export const isDOMSelection = (value: unknown): value is DOMSelection => {
     return false;
   }
 
+  const GlobalSelection = globalThis.Selection;
+
+  if (
+    typeof GlobalSelection === 'function' &&
+    value instanceof GlobalSelection
+  ) {
+    return true;
+  }
+
   const { anchorNode } = value as { anchorNode?: unknown };
   const window = anchorNode ? getDefaultView(anchorNode) : null;
   const Selection = window?.Selection;
 
-  return typeof Selection === 'function' && value instanceof Selection;
+  if (typeof Selection === 'function' && value instanceof Selection) {
+    return true;
+  }
+
+  const ctorName = (value as { constructor?: { name?: unknown } }).constructor
+    ?.name;
+
+  return (
+    ctorName === 'Selection' &&
+    typeof (value as { getRangeAt?: unknown }).getRangeAt === 'function' &&
+    typeof (value as { rangeCount?: unknown }).rangeCount === 'number' &&
+    'anchorNode' in value &&
+    'focusNode' in value
+  );
 };
 
 /**
@@ -329,7 +353,6 @@ export const getPlainText = (domNode: DOMNode, skip?: ReadonlySet<DOMNode>) => {
   return lines.join('\n');
 };
 
-const DEFAULT_CLIPBOARD_FORMAT_KEY = 'x-editor-fragment';
 const catchOpeningHtmlTag = /<[A-Za-z][^<>]*?>/g;
 const catchEditorFragment = /\bdata-editor-fragment\s*=\s*(["'])(.*?)\1/i;
 const catchEditorFragmentFormat =

@@ -31,10 +31,6 @@ import {
 } from './dom-coverage-vertical-selection';
 import { getInputEventData, isDataTransferInput } from './dom-input-event';
 import type { EditableCommand } from './editable-command-types';
-import {
-  closeEditableEditingEpochAfterTrace,
-  getEditableEditingEpochForTrace,
-} from './editing-epoch-adapter';
 import { getHistoryDirectionFromNativeEvent } from './history-keyboard';
 import {
   classifyBeforeInputIntent,
@@ -514,6 +510,26 @@ export const beginEditableEventFrame = (
   });
 };
 
+type DestructiveEditableCommand = Extract<
+  EditableCommand,
+  { kind: 'delete' } | { kind: 'delete-both' } | { kind: 'delete-slice' }
+>;
+
+type EditableEditingEpochCommand = Extract<
+  EditableCommand,
+  DestructiveEditableCommand | { kind: 'insert-break' }
+>;
+
+export const isDestructiveEditableCommand = (
+  command: EditableCommand | null
+): command is DestructiveEditableCommand =>
+  DOMRootRuntime.isDestructiveInputCommand(command);
+
+export const isEditableEditingEpochCommand = (
+  command: EditableCommand | null
+): command is EditableEditingEpochCommand =>
+  DOMRootRuntime.isInputEditingEpochCommand(command);
+
 export const recordEditableKernelTrace = ({
   editor,
   trace,
@@ -522,8 +538,10 @@ export const recordEditableKernelTrace = ({
   trace: EditableKernelTraceInput;
 }) => {
   const entry = createEditableKernelTraceEntry({ editor, trace });
-  DOMRootRuntime.resolveInputRuntime(editor).recordTrace(entry);
-  closeEditableEditingEpochAfterTrace(editor, {
+  const inputRuntime = DOMRootRuntime.resolveInputRuntime(editor);
+
+  inputRuntime.recordTrace(entry);
+  inputRuntime.closeCommandEditingEpochAfterTrace({
     command: entry.command,
     epochId: entry.epochId,
     eventFamily: entry.eventFamily,
@@ -641,7 +659,9 @@ export const createEditableKernelTraceEntry = ({
   trace: EditableKernelTraceInput;
 }): EditableKernelTraceEntry => {
   const frame = getCurrentEditableEventFrame(editor);
-  const epoch = getEditableEditingEpochForTrace(editor, {
+  const epoch = DOMRootRuntime.resolveInputRuntime(
+    editor
+  ).editingEpochForCommandTrace({
     command: trace.command,
     eventFamily: trace.eventFamily,
     ownership: trace.ownership,

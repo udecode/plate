@@ -3,6 +3,7 @@ import type { DOMPhaseScheduler } from '../../dom/internal';
 
 type Press = {
   readonly before: Selection;
+  cancelReleaseTurn: (() => void) | null;
   readonly holds: Set<object>;
   place: (() => void) | null;
   released: boolean;
@@ -34,8 +35,10 @@ export class PressFence {
   }
 
   open() {
+    this.cancel();
     this.press = {
       before: this.selection(),
+      cancelReleaseTurn: null,
       holds: new Set(),
       place: null,
       released: false,
@@ -43,7 +46,10 @@ export class PressFence {
   }
 
   cancel() {
+    const cancelReleaseTurn = this.press?.cancelReleaseTurn;
+
     this.press = null;
+    cancelReleaseTurn?.();
   }
 
   hold() {
@@ -65,9 +71,19 @@ export class PressFence {
 
     if (!press || press.released) return;
     press.released = true;
-    this.schedule('model', 'press-fence-release-turn', this.hold(), {
-      timing: 'timeout',
-    });
+    const releaseHold = this.hold();
+
+    press.cancelReleaseTurn = this.schedule(
+      'model',
+      'press-fence-release-turn',
+      () => {
+        press.cancelReleaseTurn = null;
+        releaseHold();
+      },
+      {
+        timing: 'timeout',
+      }
+    );
   }
 
   awaitCollapse(place: () => void) {

@@ -9,7 +9,7 @@ import {
 } from '../../dom/internal';
 import { ReactEditor, type ReactRuntimeEditor } from '../plugin/react-editor';
 import { getInputEventData } from './dom-input-event';
-import { isUnmarkedTextNode } from './mutation-full-block-editing';
+import { isUnmarkedTextNode } from './mutation-controller';
 import {
   string as editorString,
   above as editorAbove,

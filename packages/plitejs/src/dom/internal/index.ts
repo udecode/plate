@@ -121,7 +121,6 @@ export {
 } from '../plugin/dom-scroll-into-view';
 export {
   CAN_USE_DOM,
-  getDOMHostLanguage,
   hasDOMHostQuirk,
   isAndroidDOMHost,
   isBlinkDOMHost,
@@ -194,9 +193,7 @@ export {
 } from '../utils/plite-dom-markers';
 export {
   EDITOR_TO_ELEMENT,
-  EDITOR_TO_DOM_EDITABLE,
   EDITOR_TO_DOM_ROOT,
-  EDITOR_TO_DOM_SCOPE_LISTENERS,
   EDITOR_TO_DOM_SCROLL,
   EDITOR_TO_KEY_TO_ELEMENT,
   EDITOR_TO_PENDING_INSERTION_MARKS,
@@ -208,7 +205,6 @@ export {
   IS_NODE_MAP_DIRTY,
   NODE_TO_ELEMENT,
   NODE_TO_INDEX,
-  NODE_TO_KEY,
   NODE_TO_PARENT,
   resolveLastEditorWindow,
 } from '../utils/weak-maps';

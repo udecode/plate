@@ -1270,7 +1270,7 @@ export const findDOMPointElementInRoot = (
   const element =
     nodeElement &&
     !partialText &&
-    (!root || nodeElement.closest('[data-editor="true"]') === root)
+    (!root || closestShadowAware(nodeElement, '[data-editor="true"]') === root)
       ? nodeElement
       : findMountedDOMNodeByPath(editor, resolvedPoint.path, root, {
           offset: resolvedPoint.offset,
@@ -1397,15 +1397,28 @@ const readTextToCaret = (editor: DOMEditor<any>, from: Point) => {
 
   if (!root || !start) return null;
 
-  const selection = getSelection(root.getRootNode() as Document | ShadowRoot);
-  const points = readEditableDOMSelectionPoints(root, selection);
+  const selectionScope = isDOMElement(start[0])
+    ? start[0]
+    : (start[0].parentElement ?? root);
+  const selection = getSelection(
+    selectionScope.getRootNode() as Document | ShadowRoot
+  );
+  const points = readEditableDOMSelectionPoints(selectionScope, selection);
   const focus = points?.focus[0];
   const focusOffset = points?.focus[1];
-  const focusEditor = (
-    isDOMElement(focus) ? focus : focus?.parentElement
-  )?.closest('[data-editor="true"]');
+  const focusElement = isDOMElement(focus) ? focus : focus?.parentElement;
+  const focusEditor = focusElement
+    ? closestShadowAware(focusElement, '[data-editor="true"]')
+    : null;
 
-  if (!focus || focusOffset === undefined || focusEditor !== root) return null;
+  if (
+    !focus ||
+    focusOffset === undefined ||
+    focusEditor !== root ||
+    start[0].getRootNode() !== focus.getRootNode()
+  ) {
+    return null;
+  }
 
   const range = root.ownerDocument.createRange();
 
@@ -1522,14 +1535,10 @@ export const resolveDOMRangeInRoot = (
   // A Plite Point at zero-width Leaf always has an offset of 0 but a native DOM selection at
   // zero-width node has an offset of 1 so we have to check if we are in a zero-width node and
   // adjust the offset accordingly.
-  const startEl = (
-    isDOMElement(startNode) ? startNode : startNode.parentElement
-  ) as HTMLElement;
-  const isStartAtZeroWidth = !!startEl.getAttribute('data-editor-zero-width');
-  const endEl = (
-    isDOMElement(endNode) ? endNode : endNode.parentElement
-  ) as HTMLElement;
-  const isEndAtZeroWidth = !!endEl.getAttribute('data-editor-zero-width');
+  const startEl = isDOMElement(startNode) ? startNode : startNode.parentElement;
+  const isStartAtZeroWidth = !!startEl?.getAttribute('data-editor-zero-width');
+  const endEl = isDOMElement(endNode) ? endNode : endNode.parentElement;
+  const isEndAtZeroWidth = !!endEl?.getAttribute('data-editor-zero-width');
 
   try {
     domRange.setStart(startNode, isStartAtZeroWidth ? 1 : startOffset);
@@ -2649,7 +2658,10 @@ const DOMEditorImpl: DOMEditorInterface = {
     let offset = 0;
 
     if (parentNode) {
-      const potentialVoidNode = parentNode.closest('[data-editor-void="true"]');
+      const potentialVoidNode = closestShadowAware(
+        parentNode,
+        '[data-editor-void="true"]'
+      );
       // Need to ensure that the closest void node is actually a void node
       // within this editor, and not a void node within some parent editor. This can happen
       // if this editor is within a void node of another editor ("nested editors", like in
@@ -2658,7 +2670,8 @@ const DOMEditorImpl: DOMEditorInterface = {
         potentialVoidNode && containsShadowAware(editorEl, potentialVoidNode)
           ? potentialVoidNode
           : null;
-      const potentialNonEditableNode = parentNode.closest(
+      const potentialNonEditableNode = closestShadowAware(
+        parentNode,
         '[contenteditable="false"]'
       );
       const nonEditableNode =
@@ -2666,7 +2679,10 @@ const DOMEditorImpl: DOMEditorInterface = {
         containsShadowAware(editorEl, potentialNonEditableNode)
           ? potentialNonEditableNode
           : null;
-      const potentialLeafNode = parentNode.closest('[data-editor-leaf]');
+      const potentialLeafNode = closestShadowAware(
+        parentNode,
+        '[data-editor-leaf]'
+      );
       let leafNode =
         potentialLeafNode &&
         closestShadowAware(potentialLeafNode, '[data-editor]') === editorEl
@@ -2677,7 +2693,7 @@ const DOMEditorImpl: DOMEditorInterface = {
       // Calculate how far into the text node the `nearestNode` is, so that we
       // can determine what the offset relative to the text node is.
       if (leafNode) {
-        textNode = leafNode.closest('[data-editor-node="text"]');
+        textNode = closestShadowAware(leafNode, '[data-editor-node="text"]');
 
         if (textNode) {
           const textFlowOffset = resolveDOMTextFlowOffset(
@@ -2747,7 +2763,7 @@ const DOMEditorImpl: DOMEditorInterface = {
         // COMPAT: In read-only editors the leaf is not rendered.
         if (leafNode) {
           textNode =
-            leafNode.closest('[data-editor-node="text"]') ??
+            closestShadowAware(leafNode, '[data-editor-node="text"]') ??
             failInvariant('Expected value to be defined');
           domNode = leafNode;
           offset = domNode.textContent.length;
@@ -2776,7 +2792,8 @@ const DOMEditorImpl: DOMEditorInterface = {
                 '[data-editor-leaf]:not(:scope [data-editor] [data-editor-leaf])'
               )
             : [];
-        const elementNode = nonEditableNode.closest(
+        const elementNode = closestShadowAware(
+          nonEditableNode,
           '[data-editor-node="element"]'
         );
 
@@ -2811,7 +2828,7 @@ const DOMEditorImpl: DOMEditorInterface = {
 
         if (leafNode) {
           textNode =
-            leafNode.closest('[data-editor-node="text"]') ??
+            closestShadowAware(leafNode, '[data-editor-node="text"]') ??
             failInvariant('Expected value to be defined');
           domNode = leafNode;
           if (searchDirection === 'forward') {
@@ -2858,7 +2875,7 @@ const DOMEditorImpl: DOMEditorInterface = {
     ) {
       const node = parentNode.hasAttribute('data-editor-node')
         ? parentNode
-        : parentNode.closest('[data-editor-node]');
+        : closestShadowAware(parentNode, '[data-editor-node]');
 
       if (node && DOMEditorImpl.hasDOMNode(editor, node, { editable: true })) {
         const editorNode = DOMEditorImpl.resolveNode(editor, node);
@@ -2979,6 +2996,7 @@ const extractDOMRangeEndpoints = (
     let resolvedFocusOffset = focusOffset;
 
     if (
+      isDOMText(focusNode) &&
       isGeckoDOMHost(focusNode) &&
       focusNode.textContent?.endsWith('\n\n') &&
       resolvedFocusOffset === focusNode.textContent.length
@@ -3132,6 +3150,7 @@ const extractDOMRangeEndpoints = (
   // when isTrailing is true) in the focusOffset, resulting in an invalid
   // Plite point. (2023/11/01)
   if (
+    isDOMText(focusNode) &&
     isGeckoDOMHost(focusNode) &&
     focusNode.textContent?.endsWith('\n\n') &&
     focusOffset === focusNode.textContent.length

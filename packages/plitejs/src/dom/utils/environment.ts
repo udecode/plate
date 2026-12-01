@@ -39,10 +39,6 @@ export const supportsDOMBeforeInput = (source: unknown) =>
   resolveDOMSourceFacts(source)?.beforeInput ?? false;
 
 /** @internal */
-export const getDOMHostLanguage = (source: unknown) =>
-  resolveDOMSourceFacts(source)?.language ?? '';
-
-/** @internal */
 export const hasDOMHostQuirk = (source: unknown, quirk: DOMRootQuirk) =>
   resolveDOMSourceFacts(source)?.quirks.has(quirk) ?? false;
 

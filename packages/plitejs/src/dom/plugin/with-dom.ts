@@ -6,6 +6,7 @@ import {
   type Editor as EditorType,
 } from '../..';
 import { readMountedRootViewEditors } from '../../core/root-target';
+import { DEFAULT_CLIPBOARD_FORMAT_KEY } from '../../internal/clipboard-format-key';
 import {
   EDITOR_TO_KEY_TO_ELEMENT,
   EDITOR_TO_USER_MARKS,
@@ -25,7 +26,6 @@ import {
 } from './dom-editor';
 import { destroyEditorDOMPhaseSchedulerFallback } from './dom-phase-scheduler';
 
-const DEFAULT_CLIPBOARD_FORMAT_KEY = 'x-editor-fragment';
 const DOM_ACTIVATION = new WeakMap<EditorType, object>();
 
 const clearUserSelectionRef = (editor: EditorType) => {

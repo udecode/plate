@@ -10,6 +10,7 @@ import {
   above as editorAbove,
   after as editorAfter,
   before as editorBefore,
+  hasPath as editorHasPath,
   isBlock as editorIsBlock,
   isInline as editorIsInline,
   isVoid as editorIsVoid,
@@ -71,7 +72,7 @@ export const resolveBlockFragmentDropRange = <V extends Value>(
     y: number;
   }
 ): Range | null => {
-  if (!path) {
+  if (!path || !editorHasPath(editor, path)) {
     return null;
   }
 

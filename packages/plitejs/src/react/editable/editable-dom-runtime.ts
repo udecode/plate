@@ -42,6 +42,7 @@ import {
   getSelection,
 } from '../../dom';
 import {
+  closestShadowAware,
   DOMRootRuntime,
   type DOMRootRuntimeOptions,
   type DOMRootSelectionExportOptions,
@@ -762,12 +763,18 @@ export class EditableDOMRuntime {
           mutation.target.nodeType === ELEMENT_NODE
             ? (mutation.target as Element)
             : mutation.target.parentElement;
-        const textHost = targetElement?.closest<HTMLElement>(
-          '[data-editor-node="text"]'
-        );
-        const zeroWidth = targetElement?.closest<HTMLElement>(
-          '[data-editor-zero-width]'
-        );
+        const textHost = targetElement
+          ? (closestShadowAware(
+              targetElement,
+              '[data-editor-node="text"]'
+            ) as HTMLElement | null)
+          : null;
+        const zeroWidth = targetElement
+          ? (closestShadowAware(
+              targetElement,
+              '[data-editor-zero-width]'
+            ) as HTMLElement | null)
+          : null;
         const flowEntry = resolveDOMTextFlowEntry(mutation.target, 0);
         const path = flowEntry
           ? ([...flowEntry.path] as Path)
@@ -2328,7 +2335,10 @@ export class EditableDOMRuntime {
         this.pressFence.cancel();
       }
     };
-    const releasePress = () => this.pressFence.release();
+    const releasePress = (event: MouseEvent) => {
+      if (event.button !== 0) return;
+      this.pressFence.release();
+    };
     const cancelPress = () => this.pressFence.cancel();
     const cancelPressOnKey = (event: KeyboardEvent) => {
       if (!MODIFIER_KEYS.has(event.key)) cancelPress();
@@ -2506,6 +2516,7 @@ export class EditableDOMRuntime {
           pendingCompositionEnd?.cancel();
         }
       },
+      () => this.finishAndroidComposition('teardown'),
       () => this.inputController.state.pendingCompositionEnd?.cancel(),
       () => cancelCompositionReceipt(this.inputController),
       () => {

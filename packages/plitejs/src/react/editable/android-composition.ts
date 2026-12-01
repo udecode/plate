@@ -16,7 +16,7 @@ import {
   getEditorCommitValue,
 } from '../../core/commit';
 import { mapSelectionThroughChange } from '../../core/selection-protocol';
-import { getSelection, isDOMElement } from '../../dom';
+import { containsShadowAware, getSelection, isDOMElement } from '../../dom';
 import {
   observeRootBoundaryEvent,
   readEditableDOMSelectionEndpoints,
@@ -439,17 +439,18 @@ const listenForLeave = (
     if (
       anchorNode &&
       focusNode &&
-      lines.some(({ element }) => element.contains(anchorNode)) &&
-      lines.some(({ element }) => element.contains(focusNode))
+      lines.some(({ element }) => containsShadowAware(element, anchorNode)) &&
+      lines.some(({ element }) => containsShadowAware(element, focusNode))
     ) {
       return;
     }
 
     // The word's commit puts the caret after it, so the caret the user moved
     // to is read first and put back.
-    const moved = selection?.rangeCount
-      ? ReactEditor.resolveRange(editor, selection, { exactMatch: false })
-      : null;
+    const moved =
+      selection && (anchorNode || selection.rangeCount > 0)
+        ? ReactEditor.resolveRange(editor, selection, { exactMatch: false })
+        : null;
     const target = moved ? editor.anchor(moved, { deletion: 'nearest' }) : null;
 
     try {

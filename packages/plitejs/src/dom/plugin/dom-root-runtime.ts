@@ -241,16 +241,24 @@ export const subscribeDOMReach = (handle: object, listener: () => void) => {
   listeners.add(reached);
   DOCUMENT_DOM_SCOPE_LISTENERS.set(documentEditor, listeners);
 
+  const cleanupListener = () => {
+    listeners.delete(reached);
+    if (
+      listeners.size === 0 &&
+      DOCUMENT_DOM_SCOPE_LISTENERS.get(documentEditor) === listeners
+    ) {
+      DOCUMENT_DOM_SCOPE_LISTENERS.delete(documentEditor);
+    }
+  };
+
   if (handle !== documentEditor || !hasEditorRuntime(handle)) {
-    return () => {
-      listeners.delete(reached);
-    };
+    return cleanupListener;
   }
 
   const stopTarget = subscribeCaretTarget(handle, reached);
 
   return () => {
-    listeners.delete(reached);
+    cleanupListener();
     stopTarget();
   };
 };

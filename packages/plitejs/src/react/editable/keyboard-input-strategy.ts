@@ -13,6 +13,7 @@ import { isElementNonWritable } from '../../core/non-writable';
 import { getSelection, Hotkeys, isDOMElement, isDOMText } from '../../dom';
 import type { DOMPhaseScheduler } from '../../dom/internal';
 import {
+  DOMRootRuntime,
   hasDOMHostQuirk,
   isBlinkDOMHost,
   isWebKitDOMHost,
@@ -71,14 +72,11 @@ import {
   getMountedEditableDOMRuntime,
 } from './editable-dom-runtime';
 import {
-  isDestructiveEditableCommand,
-  isEditableEditingEpochCommand,
-  markEditableEditingEpochCommandHandled,
-} from './editing-epoch-adapter';
-import {
   dropsNativeEdits,
   type EditableCommand,
   getEditableCommandFromKeyDown,
+  isDestructiveEditableCommand,
+  isEditableEditingEpochCommand,
 } from './editing-kernel';
 import {
   type EditableCompositionStateSetter,
@@ -283,8 +281,18 @@ const isTargetDOMContentEditable = (target: EventTarget | null) => {
   );
 };
 
-const isReadOnlyNativeEditingKey = (nativeEvent: KeyboardEvent) => {
-  if (Hotkeys.isUndo(nativeEvent) || Hotkeys.isRedo(nativeEvent)) {
+const isReadOnlyNativeEditingKey = (
+  nativeEvent: KeyboardEvent,
+  command: EditableCommand | null = null
+) => {
+  if (
+    Hotkeys.isUndo(nativeEvent) ||
+    Hotkeys.isRedo(nativeEvent) ||
+    Hotkeys.isTransposeCharacter(nativeEvent) ||
+    isEditableEditingEpochCommand(command) ||
+    nativeEvent.key === 'Backspace' ||
+    nativeEvent.key === 'Delete'
+  ) {
     return true;
   }
 
@@ -301,12 +309,7 @@ const isReadOnlyNativeEditingKey = (nativeEvent: KeyboardEvent) => {
     return false;
   }
 
-  return (
-    nativeEvent.key.length === 1 ||
-    nativeEvent.key === 'Backspace' ||
-    nativeEvent.key === 'Delete' ||
-    nativeEvent.key === 'Enter'
-  );
+  return nativeEvent.key.length === 1 || nativeEvent.key === 'Enter';
 };
 
 const isPreviewEditingKey = (
@@ -315,9 +318,7 @@ const isPreviewEditingKey = (
 ) =>
   !Hotkeys.isUndo(nativeEvent) &&
   !Hotkeys.isRedo(nativeEvent) &&
-  (isReadOnlyNativeEditingKey(nativeEvent) ||
-    Hotkeys.isTransposeCharacter(nativeEvent) ||
-    isEditableEditingEpochCommand(command));
+  isReadOnlyNativeEditingKey(nativeEvent, command);
 
 const isViewportRuntime = (viewportRuntime: unknown) =>
   typeof viewportRuntime === 'object' &&
@@ -361,7 +362,9 @@ const isCollapsedSelectionBackedByEditableTextDOM = ({
     : isDOMElement(anchorNode)
       ? anchorNode
       : null;
-  const textHost = anchorElement?.closest('[data-editor-node="text"]');
+  const textHost = anchorElement
+    ? closestShadowAware(anchorElement, '[data-editor-node="text"]')
+    : null;
   const textHostPath = textHost?.getAttribute('data-editor-path');
   const domOffset = isDOMText(anchorNode) ? anchorOffset : null;
   const pendingNativeTextInputRepairPathKey =
@@ -629,7 +632,9 @@ export const applyEditableKeyDown = ({
       event.preventDefault();
       event.stopPropagation();
       applyEditableCommand({ command: projectedCommand, editor });
-      markEditableEditingEpochCommandHandled(editor, projectedCommand);
+      DOMRootRuntime.resolveInputRuntime(editor).markCommandEditingEpochHandled(
+        projectedCommand
+      );
 
       return keyDownHandled(
         DEFAULT_MODEL_COMMAND_REPAIR,
@@ -692,10 +697,16 @@ export const applyEditableKeyDown = ({
     return keyDownUnhandled();
   }
 
-  if (readOnly && ReactEditor.hasEditableTarget(editor, event.target)) {
+  if (readOnly && ReactEditor.hasEditableTarget(editor, target)) {
+    const selection = readRuntimeSelection(editor);
+    const readOnlyCommand = getEditableCommandFromKeyDown({
+      event,
+      selection,
+    });
+
     if (
       isTargetDOMContentEditable(target) &&
-      isReadOnlyNativeEditingKey(event.nativeEvent)
+      isReadOnlyNativeEditingKey(event.nativeEvent, readOnlyCommand)
     ) {
       // native-override: block native editing keys while a read-only target still has contentEditable DOM
       event.preventDefault();
@@ -703,10 +714,10 @@ export const applyEditableKeyDown = ({
       return keyDownHandled({ forceRender: true, kind: 'force-render' });
     }
 
-    const selection = getRangeSelection(readRuntimeSelection(editor));
+    const selectionRange = getRangeSelection(selection);
     const element =
-      selection && editorHasPath(editor, selection.focus.path)
-        ? NodeApi.parent(editor, selection.focus.path)
+      selectionRange && editorHasPath(editor, selectionRange.focus.path)
+        ? NodeApi.parent(editor, selectionRange.focus.path)
         : null;
     const result = applyContentRootViewSelection({
       editor,
@@ -718,7 +729,7 @@ export const applyEditableKeyDown = ({
         ? getTextDirection(NodeApi.string(element)) === 'rtl'
         : false,
       preferredX: preferredVerticalX,
-      selection,
+      selection: selectionRange,
     });
     if (result.handled) {
       if (result.overtaken) return keyDownHandled();
@@ -736,7 +747,7 @@ export const applyEditableKeyDown = ({
     return keyDownUnhandled();
   }
 
-  if (!readOnly && ReactEditor.hasEditableTarget(editor, event.target)) {
+  if (!readOnly && ReactEditor.hasEditableTarget(editor, target)) {
     androidInputManagerRef.current?.handleKeyDown(event);
 
     const { nativeEvent } = event;
@@ -1243,7 +1254,9 @@ export const applyEditableKeyDown = ({
       // native-override: model owns non-deferred destructive delete keydowns to prevent raw DOM deletion
       event.preventDefault();
       applyEditableCommand({ command: keyDownCommand, editor });
-      markEditableEditingEpochCommandHandled(editor, keyDownCommand);
+      DOMRootRuntime.resolveInputRuntime(editor).markCommandEditingEpochHandled(
+        keyDownCommand
+      );
 
       return keyDownHandled(
         {
@@ -1289,7 +1302,9 @@ export const applyEditableKeyDown = ({
       // native-override: model owns non-deferred break keydowns to avoid browser DOM block splitting
       event.preventDefault();
       applyEditableCommand({ command: keyDownCommand, editor });
-      markEditableEditingEpochCommandHandled(editor, keyDownCommand);
+      DOMRootRuntime.resolveInputRuntime(editor).markCommandEditingEpochHandled(
+        keyDownCommand
+      );
 
       return keyDownHandled(
         {

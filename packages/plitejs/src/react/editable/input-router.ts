@@ -18,7 +18,6 @@ import {
   NODE_TO_ELEMENT,
   resolveDOMTextFlowEntry,
   resolveDOMTextFlowInsertTarget,
-  resolveDOMTextFlowOffset,
   resolveDOMTextFlowRecordDOMText,
   setEditorDOMEditableElement,
   setEditorDOMRootElement,
@@ -38,6 +37,7 @@ import {
 } from '../hooks/use-plite-node-ref';
 import { ReactEditor, type ReactRuntimeEditor } from '../plugin/react-editor';
 import { profilePliteReactDuration } from '../render-profiler';
+import { applyTextInsert, getTextHostSelectionOffset } from './dom-repair-text';
 import type { EditableDOMRuntime } from './editable-dom-runtime';
 import { dropsNativeEdits } from './editing-kernel';
 import {
@@ -92,14 +92,6 @@ const assignForwardedRef = <T>(
     ref.current = value;
   }
 };
-
-const applyTextInsert = (
-  text: string,
-  insert: {
-    offset: number;
-    text: string;
-  }
-) => text.slice(0, insert.offset) + insert.text + text.slice(insert.offset);
 
 const getCoalescedDeferredTextInputRepairTarget = ({
   data,
@@ -451,47 +443,6 @@ const getReadOnlyDOMStringLengths = ({
   }
 
   return lengths;
-};
-
-const getTextHostSelectionOffset = ({
-  anchorNode,
-  anchorOffset,
-  textHost,
-}: {
-  anchorNode: Node | null;
-  anchorOffset: number | null;
-  textHost: Element;
-}) => {
-  if (anchorOffset == null || !anchorNode) {
-    return null;
-  }
-
-  const textFlowOffset = isDOMHTMLElement(textHost)
-    ? resolveDOMTextFlowOffset(textHost, anchorNode, anchorOffset)
-    : null;
-
-  if (textFlowOffset != null) return textFlowOffset;
-
-  const strings = getPliteTextHostStrings(textHost);
-  let offset = 0;
-
-  for (const string of strings) {
-    const textNode = Array.from(string.childNodes).find(isDOMText);
-    const lengthAttribute = string.getAttribute('data-editor-length');
-    const length =
-      lengthAttribute == null
-        ? (textNode?.textContent?.length ?? string.textContent?.length ?? 0)
-        : Number.parseInt(lengthAttribute, 10);
-    const safeLength = Number.isFinite(length) ? length : 0;
-
-    if (anchorNode === textNode || string.contains(anchorNode)) {
-      return offset + Math.max(0, Math.min(anchorOffset, safeLength));
-    }
-
-    offset += safeLength;
-  }
-
-  return null;
 };
 
 const getDOMInputRepairInsert = ({

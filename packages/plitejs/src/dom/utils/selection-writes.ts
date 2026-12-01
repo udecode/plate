@@ -1,4 +1,4 @@
-import { type DOMPoint, getSelection } from './dom';
+import { containsShadowAware, type DOMPoint, getSelection } from './dom';
 import { hasDOMHostQuirk, isWebKitDOMHost } from './environment';
 
 /** A selection's anchor and focus as DOM points, in selection direction. */
@@ -85,7 +85,8 @@ export const forgetDOMSelectionRecord = (tree: Document | ShadowRoot) => {
 
 const touches = (container: Node, points?: DOMSelectionPoints | null) =>
   !!points &&
-  (container.contains(points.anchor[0]) || container.contains(points.focus[0]));
+  (containsShadowAware(container, points.anchor[0]) ||
+    containsShadowAware(container, points.focus[0]));
 
 export const forgetDOMSelectionRecordWithin = (
   tree: Document | ShadowRoot,
