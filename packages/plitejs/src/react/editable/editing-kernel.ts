@@ -20,6 +20,7 @@ import {
   DOMRootRuntime,
   findDOMRootRuntime,
   getLineBoundaryKeyboardMove,
+  isKernelTraceRetentionEnabled,
 } from '../../dom/internal';
 import { ReactEditor, type ReactRuntimeEditor } from '../plugin/react-editor';
 import { readPliteViewSelection } from '../view-selection';
@@ -591,12 +592,8 @@ export const getEditableKernelTransition = ({
     targetOwner,
   });
 
-const shouldAssertEditableKernelTransitions = () =>
-  (globalThis as { process?: { env?: { NODE_ENV?: string } } }).process?.env
-    ?.NODE_ENV !== 'production';
-
 const assertEditableKernelTransition = (entry: EditableKernelTraceEntry) => {
-  if (entry.transition.allowed || !shouldAssertEditableKernelTransitions()) {
+  if (entry.transition.allowed || !isKernelTraceRetentionEnabled()) {
     return;
   }
 

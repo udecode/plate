@@ -27,12 +27,7 @@ import {
   isSelectableDOMSelection,
   watchFocusSuperseded,
 } from '../../dom/plugin/dom-editor';
-import {
-  closestShadowAware,
-  containsShadowAware,
-  FOREIGN_CONTENTEDITABLE_SELECTOR,
-  isDOMHTMLElement,
-} from '../../dom/utils/dom';
+import { closestShadowAware, isDOMHTMLElement } from '../../dom/utils/dom';
 import { runEditableKeyDownFallback } from '../../internal/editable-key-down-fallback';
 import type { EditableKeyDownHandler } from '../components/editable';
 import type { AndroidInputManager } from '../hooks/android-input-manager/android-input-manager';
@@ -93,6 +88,7 @@ import {
 } from './input-state';
 import {
   classifyEditorEditableTarget,
+  isForeignEditableTarget,
   type NestedEditable,
   resolveEditableEventTarget,
 } from './interaction-owner';
@@ -305,11 +301,14 @@ const isReadOnlyNativeEditingKey = (
     return true;
   }
 
-  if (nativeEvent.metaKey || nativeEvent.ctrlKey || nativeEvent.altKey) {
+  if (nativeEvent.metaKey || nativeEvent.ctrlKey) {
     return false;
   }
 
-  return nativeEvent.key.length === 1 || nativeEvent.key === 'Enter';
+  return (
+    nativeEvent.key.length === 1 ||
+    (!nativeEvent.altKey && nativeEvent.key === 'Enter')
+  );
 };
 
 const isPreviewEditingKey = (
@@ -645,11 +644,15 @@ export const applyEditableKeyDown = ({
       );
     }
 
+    const insideForeignEditable =
+      classified.kind === 'control' &&
+      isForeignEditableTarget(classified.element, root);
     const ownsHistory =
       !readOnly &&
       !event.isDefaultPrevented() &&
       !nativeEvent.defaultPrevented &&
-      !isNativeTextControlTarget(event.target);
+      !isNativeTextControlTarget(target) &&
+      !insideForeignEditable;
     const historyDirection = ownsHistory
       ? Hotkeys.isRedo(nativeEvent)
         ? 'redo'
@@ -669,17 +672,6 @@ export const applyEditableKeyDown = ({
     if (nested?.kind === 'view') {
       return keyDownUnhandled();
     }
-    const foreignEditable =
-      classified.kind === 'control'
-        ? closestShadowAware(
-            classified.element,
-            FOREIGN_CONTENTEDITABLE_SELECTOR
-          )
-        : null;
-    const insideForeignEditable =
-      foreignEditable !== null &&
-      foreignEditable !== root &&
-      containsShadowAware(root, foreignEditable);
     if (
       !readOnly &&
       classified.kind === 'control' &&

@@ -98,6 +98,14 @@ export const isCanonicalDOMTextHostDisplay = (
       return false;
     }
 
+    if (
+      modelText === '' &&
+      targetString.getAttribute('data-editor-zero-width') === 'n' &&
+      targetString.querySelector('br') !== null
+    ) {
+      return targetString.textContent === '';
+    }
+
     const hasTrailingDisplayNewline =
       modelText.endsWith('\n') &&
       targetString.hasAttribute('data-editor-length');

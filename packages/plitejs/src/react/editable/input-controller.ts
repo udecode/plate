@@ -21,6 +21,7 @@ import {
 } from './input-state';
 import {
   getExternalTextHostOwner,
+  isForeignEditableTarget,
   isInteractiveEditableTarget,
   resolveEditableEventTarget,
 } from './interaction-owner';
@@ -232,7 +233,11 @@ export const classifyBeforeInputIntent = ({
     internalTarget ??
     isInteractiveEditableTarget(editor, resolved.target, resolved.root);
 
-  if (resolvedInternalTarget && isNativeTextControlTarget(resolved.target)) {
+  if (
+    resolvedInternalTarget &&
+    (isNativeTextControlTarget(resolved.target) ||
+      isForeignEditableTarget(resolved.target, resolved.root))
+  ) {
     return 'internal-control';
   }
 

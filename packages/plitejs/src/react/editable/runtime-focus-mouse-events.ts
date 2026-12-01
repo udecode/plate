@@ -40,6 +40,7 @@ import {
   classifyEditorEditableTarget,
   findSelectionNestedEditable,
   isInteractiveEditableTarget,
+  resolveEditableEventTarget,
 } from './interaction-owner';
 import type { EditableEventRuntime } from './runtime-event-engine';
 import { readRuntimeSelection } from './runtime-selection-state';
@@ -189,9 +190,11 @@ export const useRuntimeFocusMouseEvents = ({
       });
       publishFocusState();
 
+      const { target: blurTarget } = resolveEditableEventTarget(event);
+
       if (
         !readOnly &&
-        ReactEditor.hasEditableTarget(editor, event.target) &&
+        ReactEditor.hasEditableTarget(editor, blurTarget) &&
         !movingWithinEditor
       ) {
         if (!ReactEditor.isFocused(editor)) {

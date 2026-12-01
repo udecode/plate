@@ -590,11 +590,9 @@ export const containsShadowAware = (
     }
 
     if (current.parentNode) {
-      if (current.parentNode.nodeType === 11 && 'host' in current.parentNode) {
-        current = (current.parentNode as ShadowRoot).host;
-      } else {
-        current = current.parentNode;
-      }
+      current = current.parentNode;
+    } else if (current.nodeType === 11 && 'host' in current) {
+      current = (current as ShadowRoot).host;
     } else {
       return false;
     }

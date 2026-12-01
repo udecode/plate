@@ -1,10 +1,12 @@
 import { isDOMText } from '../../dom';
 import {
+  closestShadowAware,
   getPliteTextHostStrings,
   resolveDOMTextFlowEntry,
+  resolveDOMTextFlowInsertTarget,
   resolveDOMTextFlowOffset,
 } from '../../dom/internal';
-import { isDOMHTMLElement } from '../../dom/utils/dom';
+import { containsShadowAware, isDOMHTMLElement } from '../../dom/utils/dom';
 import { getNativeTextInsertDelta } from './native-text-input-delta';
 
 export const applyTextInsert = (
@@ -96,7 +98,7 @@ export const getTextHostSelectionOffset = ({
         : Number.parseInt(lengthAttribute, 10);
     const safeLength = Number.isFinite(length) ? length : 0;
 
-    if (anchorNode === textNode || string.contains(anchorNode)) {
+    if (anchorNode === textNode || containsShadowAware(string, anchorNode)) {
       return offset + Math.max(0, Math.min(anchorOffset, safeLength));
     }
 
@@ -106,8 +108,89 @@ export const getTextHostSelectionOffset = ({
   return null;
 };
 
+export const resolveTextHostInsertOffset = ({
+  anchorNode,
+  anchorOffset,
+  insertedText,
+  textHost,
+}: {
+  anchorNode: Node | null;
+  anchorOffset: number | null;
+  insertedText: string;
+  textHost: Element;
+}): number | null => {
+  if (anchorOffset == null || !anchorNode) {
+    return null;
+  }
+
+  if (isDOMHTMLElement(textHost)) {
+    const flowInsertTarget = resolveDOMTextFlowInsertTarget(
+      textHost,
+      anchorNode,
+      anchorOffset,
+      insertedText
+    );
+
+    if (flowInsertTarget) {
+      return flowInsertTarget.insertOffset;
+    }
+
+    const preInsertOffset = Math.max(0, anchorOffset - insertedText.length);
+    const flowEntry = resolveDOMTextFlowEntry(anchorNode, preInsertOffset);
+
+    if (flowEntry) {
+      return flowEntry.offset;
+    }
+
+    const textFlowOffset = resolveDOMTextFlowOffset(
+      textHost,
+      anchorNode,
+      preInsertOffset
+    );
+
+    if (textFlowOffset != null) {
+      return textFlowOffset;
+    }
+  }
+
+  const strings = getPliteTextHostStrings(textHost);
+  let offset = 0;
+
+  for (const string of strings) {
+    const textNode = Array.from(string.childNodes).find(isDOMText);
+    const lengthAttribute = string.getAttribute('data-editor-length');
+    const length =
+      lengthAttribute == null
+        ? (textNode?.textContent?.length ?? string.textContent?.length ?? 0)
+        : Number.parseInt(lengthAttribute, 10);
+    const safeLength = Number.isFinite(length) ? length : 0;
+
+    if (anchorNode === textNode || containsShadowAware(string, anchorNode)) {
+      let localOffset = anchorOffset;
+      if (isDOMText(anchorNode) && anchorNode.parentNode === string) {
+        for (const child of string.childNodes) {
+          if (child === anchorNode) break;
+          if (isDOMText(child)) {
+            localOffset += child.nodeValue?.length ?? 0;
+          }
+        }
+      }
+
+      return (
+        offset +
+        Math.max(0, Math.min(localOffset - insertedText.length, safeLength))
+      );
+    }
+
+    offset += safeLength;
+  }
+
+  return null;
+};
+
 export const isInsideVirtualizedDOM = (element: Element) =>
-  !!element.closest(
+  !!closestShadowAware(
+    element,
     [
       '[data-editor-virtualized-row="true"]',
       '[data-editor-virtualized-viewport="true"]',

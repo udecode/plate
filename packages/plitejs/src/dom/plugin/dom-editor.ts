@@ -2705,46 +2705,90 @@ const DOMEditorImpl: DOMEditorInterface = {
           if (textFlowOffset != null) {
             offset = textFlowOffset;
           } else {
-            const range = textNode.ownerDocument.createRange();
-            range.setStart(textNode, 0);
-            range.setEnd(nearestNode, nearestOffset);
+            const ownerDoc = textNode.ownerDocument;
+            const readSegmentTextLength = (
+              container: DOMNode,
+              endNode: DOMNode,
+              endOffset: number
+            ) => {
+              const range = (container.ownerDocument ?? ownerDoc).createRange();
+              range.setStart(container, 0);
+              range.setEnd(endNode, endOffset);
 
-            const contents = range.cloneContents();
-            const removals: Element[] = Array.from(
-              contents.querySelectorAll(
-                '[data-editor-zero-width], [contenteditable=false]'
-              )
-            );
+              const contents = range.cloneContents();
+              const removals: Element[] = Array.from(
+                contents.querySelectorAll(
+                  '[data-editor-zero-width], [contenteditable=false]'
+                )
+              );
 
-            removals.forEach((el) => {
-              // COMPAT: While composing at the start of a text node, some keyboards put
-              // the text content inside the zero width space.
-              const textContent = el.textContent ?? '';
-              if (
-                isAndroidDOMHost(el) &&
-                !exactMatch &&
-                el.hasAttribute('data-editor-zero-width') &&
-                textContent.length > 0 &&
-                textContent !== '\uFEFF'
-              ) {
-                el.textContent = textContent.replaceAll('\uFEFF', '');
+              removals.forEach((el) => {
+                // COMPAT: While composing at the start of a text node, some keyboards put
+                // the text content inside the zero width space.
+                const textContent = el.textContent ?? '';
+                if (
+                  isAndroidDOMHost(el) &&
+                  !exactMatch &&
+                  el.hasAttribute('data-editor-zero-width') &&
+                  textContent.length > 0 &&
+                  textContent !== '\uFEFF'
+                ) {
+                  el.textContent = textContent.replaceAll('\uFEFF', '');
 
-                return;
+                  return;
+                }
+
+                if (!el.parentNode) return;
+
+                el.remove();
+              });
+
+              // COMPAT: Edge has a bug where Range.prototype.toString() will
+              // convert \n into \r\n. The bug causes a loop when plite-dom
+              // attempts to reposition its cursor to match the native position. Use
+              // textContent.length instead.
+              // https://developer.microsoft.com/en-us/microsoft-edge/platform/issues/10291116/
+              return contents.textContent.length;
+            };
+
+            const textRoot = textNode.getRootNode();
+            let measuredOffset = 0;
+            let currentEndNode: DOMNode = nearestNode;
+            let currentEndOffset = nearestOffset;
+
+            while (currentEndNode.getRootNode() !== textRoot) {
+              const currentRoot = currentEndNode.getRootNode();
+              if (currentRoot.nodeType !== 11 || !('host' in currentRoot)) {
+                measuredOffset = -1;
+                break;
               }
+              measuredOffset += readSegmentTextLength(
+                currentRoot,
+                currentEndNode,
+                currentEndOffset
+              );
+              const { host } = currentRoot as ShadowRoot;
+              const hostParent = host.parentNode;
+              if (!hostParent) {
+                measuredOffset = -1;
+                break;
+              }
+              currentEndNode = hostParent;
+              currentEndOffset = Array.prototype.indexOf.call(
+                hostParent.childNodes,
+                host
+              );
+            }
 
-              if (!el.parentNode) return;
-
-              el.remove();
-            });
-
-            // COMPAT: Edge has a bug where Range.prototype.toString() will
-            // convert \n into \r\n. The bug causes a loop when plite-dom
-            // attempts to reposition its cursor to match the native position. Use
-            // textContent.length instead.
-            // https://developer.microsoft.com/en-us/microsoft-edge/platform/issues/10291116/
             offset =
-              contents.textContent.length +
-              getPliteTextHostBounds(textNode).start;
+              (measuredOffset >= 0
+                ? measuredOffset +
+                  readSegmentTextLength(
+                    textNode,
+                    currentEndNode,
+                    currentEndOffset
+                  )
+                : 0) + getPliteTextHostBounds(textNode).start;
           }
           domNode = textNode;
         }

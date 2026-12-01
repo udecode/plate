@@ -73,6 +73,7 @@ import type { EditableRepairRequest } from './input-controller';
 import { isNativeDraggableTarget } from './input-controller';
 import {
   classifyEditorEditableTarget,
+  isEditableEventHandled,
   isInteractiveEditableTarget,
   resolveEditableEventTarget,
 } from './interaction-owner';
@@ -125,28 +126,6 @@ const clipboardResult = ({
   repair,
 });
 
-const isClipboardEventHandled = ({
-  event,
-  handler,
-}: {
-  event: ClipboardEvent<HTMLDivElement>;
-  handler?: EditablePasteHandler;
-}) => {
-  if (!handler) {
-    return false;
-  }
-
-  // The custom event handler may return a boolean to specify whether the event
-  // shall be treated as being handled or not.
-  const shouldTreatEventAsHandled = handler(event);
-
-  if (shouldTreatEventAsHandled != null) {
-    return shouldTreatEventAsHandled;
-  }
-
-  return event.isDefaultPrevented() || event.isPropagationStopped();
-};
-
 const hasClipboardFiles = (data: DataTransfer | null | undefined) =>
   !!data?.files && data.files.length > 0;
 
@@ -156,30 +135,8 @@ const dropInputOf = (event: DragEvent<HTMLDivElement>) => ({
   clientY: event.clientY,
   ctrlKey: event.ctrlKey,
   dataTransfer: event.dataTransfer,
-  target: event.target,
+  target: resolveEditableEventTarget(event).target,
 });
-
-const isDragEventHandled = ({
-  event,
-  handler,
-}: {
-  event: DragEvent<HTMLDivElement>;
-  handler?: EditableDragHandler;
-}) => {
-  if (!handler) {
-    return false;
-  }
-
-  // The custom event handler may return a boolean to specify whether the event
-  // shall be treated as being handled or not.
-  const shouldTreatEventAsHandled = handler(event);
-
-  if (shouldTreatEventAsHandled != null) {
-    return shouldTreatEventAsHandled;
-  }
-
-  return event.isDefaultPrevented() || event.isPropagationStopped();
-};
 
 const NON_DRAG_ARIA_CONTROL_SELECTOR =
   '[role="textbox"], [role="searchbox"], [role="combobox"], [role="spinbutton"], [role="slider"]';
@@ -240,7 +197,7 @@ const shouldHandleEditorDragEvent = ({
   const { root, target } = resolveEditableEventTarget(event);
 
   if (!ReactEditor.hasTarget(editor, target)) return false;
-  if (isDragEventHandled({ event, handler })) return false;
+  if (isEditableEventHandled({ event, handler })) return false;
   // A block drag over a control resolves against the block that holds it.
   if (blockDrag) return true;
   if (!isInteractiveEditableTarget(editor, target, root)) return true;
@@ -301,7 +258,10 @@ const resolveTextDropRangeFromEvent = (
   editor: ReactRuntimeEditor,
   event: DragEvent<HTMLDivElement>
 ) => {
-  const target = resolveDragTarget(editor, event.target);
+  const target = resolveDragTarget(
+    editor,
+    resolveEditableEventTarget(event).target ?? event.target
+  );
 
   if (!target || !TextApi.isText(target.node)) {
     return null;
@@ -360,7 +320,7 @@ const isClipboardEventTargetInput = ({
   event,
 }: {
   event: ClipboardEvent<HTMLDivElement>;
-}) => isDOMInputOrTextArea(event.target);
+}) => isDOMInputOrTextArea(resolveEditableEventTarget(event).target);
 
 const preventReadOnlyClipboardDefault = ({
   editor,
@@ -371,11 +331,13 @@ const preventReadOnlyClipboardDefault = ({
   event: ClipboardEvent<HTMLDivElement>;
   handler?: EditablePasteHandler;
 }) => {
+  const { target } = resolveEditableEventTarget(event);
+
   if (
-    ReactEditor.hasEditableTarget(editor, event.target) &&
+    ReactEditor.hasEditableTarget(editor, target) &&
     !isClipboardEventTargetInput({ event })
   ) {
-    isClipboardEventHandled({ event, handler });
+    isEditableEventHandled({ event, handler });
     // native-override: block native cut/paste DOM mutations in non-writable or preview views
     event.preventDefault();
     event.stopPropagation();
@@ -414,11 +376,12 @@ export const applyEditableCopy = ({
   onCopy?: EditablePasteHandler;
 }) => {
   const clipboardData = event.clipboardData ?? event.nativeEvent.clipboardData;
+  const { target } = resolveEditableEventTarget(event);
 
   if (
     clipboardData &&
-    ReactEditor.hasSelectableTarget(editor, event.target) &&
-    !isClipboardEventHandled({ event, handler: onCopy }) &&
+    ReactEditor.hasSelectableTarget(editor, target) &&
+    !isEditableEventHandled({ event, handler: onCopy }) &&
     !isClipboardEventTargetInput({ event })
   ) {
     // native-override: model owns clipboardData serialization for fragments, coverage boundaries, and node selections
@@ -468,11 +431,13 @@ export const applyEditableCut = ({
     return clipboardResult({ command: null });
   }
 
+  const { target } = resolveEditableEventTarget(event);
+
   if (
     clipboardData &&
     !readOnly &&
-    ReactEditor.hasSelectableTarget(editor, event.target) &&
-    !isClipboardEventHandled({ event, handler: onCut }) &&
+    ReactEditor.hasSelectableTarget(editor, target) &&
+    !isEditableEventHandled({ event, handler: onCut }) &&
     !isClipboardEventTargetInput({ event })
   ) {
     // native-override: model writes clipboardData and deletes through canonical slice commands instead of raw DOM cut
@@ -851,7 +816,10 @@ export const applyEditableDragOver = ({
   // Only when the target is void, call `preventDefault` to signal
   // that drops are allowed. Editable content is droppable by
   // default, and calling `preventDefault` hides the cursor.
-  const target = resolveDragTarget(editor, event.target);
+  const target = resolveDragTarget(
+    editor,
+    resolveEditableEventTarget(event).target ?? event.target
+  );
   const node = target?.node;
 
   if (node && NodeApi.isElement(node) && editorIsVoid(editor, node)) {
@@ -893,7 +861,10 @@ export const applyEditableDragStart = ({
       return;
     }
 
-    const target = resolveDragTarget(editor, event.target);
+    const target = resolveDragTarget(
+      editor,
+      resolveEditableEventTarget(event).target ?? event.target
+    );
 
     if (!target) {
       return;
@@ -1081,9 +1052,12 @@ export const applyEditableDrop = ({
 
   if (
     dropsNativeEdits(editor, readOnly) &&
-    ReactEditor.hasEditableTarget(editor, event.target)
+    ReactEditor.hasEditableTarget(
+      editor,
+      resolveEditableEventTarget(event).target
+    )
   ) {
-    isDragEventHandled({ event, handler: onDrop });
+    isEditableEventHandled({ event, handler: onDrop });
     // native-override: block native DOM drop mutations in non-writable or preview views
     event.preventDefault();
     event.stopPropagation();
@@ -1201,9 +1175,12 @@ export const applyEditablePaste = ({
     return clipboardResult({ command: null });
   }
 
-  const editable = ReactEditor.hasEditableTarget(editor, event.target);
+  const editable = ReactEditor.hasEditableTarget(
+    editor,
+    resolveEditableEventTarget(event).target
+  );
   const canHandlePaste =
-    editable && !isClipboardEventHandled({ event, handler: onPaste });
+    editable && !isEditableEventHandled({ event, handler: onPaste });
 
   if (editable && !canHandlePaste) endCutSession(editor);
 

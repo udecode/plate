@@ -128,6 +128,44 @@ const nodeToElement = (target: EventTarget | null): Element | null => {
     : null;
 };
 
+export const isEditableEventHandled = <
+  TEvent extends { isDefaultPrevented: () => boolean },
+>({
+  event,
+  handler,
+}: {
+  event: TEvent;
+  handler?: (event: TEvent) => boolean | void;
+}): boolean => {
+  if (!handler) {
+    return false;
+  }
+
+  const shouldTreatEventAsHandled = handler(event);
+
+  if (shouldTreatEventAsHandled != null) {
+    return shouldTreatEventAsHandled;
+  }
+
+  return event.isDefaultPrevented();
+};
+
+export const isForeignEditableTarget = (
+  target: EventTarget | null,
+  root: Element | null | undefined
+) => {
+  const element = nodeToElement(target);
+  const foreignEditable = element
+    ? closestShadowAware(element, FOREIGN_CONTENTEDITABLE_SELECTOR)
+    : null;
+
+  return (
+    foreignEditable !== null &&
+    foreignEditable !== root &&
+    (!root || containsShadowAware(root, foreignEditable))
+  );
+};
+
 export const findNestedEditable = (
   editorElement: Element,
   target: EventTarget | null
@@ -319,10 +357,19 @@ export const resolveEditableEventTarget = (
   const nativeEvent =
     event.nativeEvent ??
     (typeof event.composedPath === 'function' ? (event as Event) : undefined);
-  const target =
+  const nativeTarget =
     root && nativeEvent
       ? getEventTargetInRoot(root, nativeEvent)
       : event.target;
+  const target =
+    root &&
+    event.target === root &&
+    nativeEvent &&
+    (!nativeTarget ||
+      !('nodeType' in nativeTarget) ||
+      !containsShadowAware(root, nativeTarget as Node))
+      ? root
+      : nativeTarget;
 
   return { root, target };
 };

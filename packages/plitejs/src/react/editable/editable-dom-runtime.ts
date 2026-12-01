@@ -868,9 +868,12 @@ export class EditableDOMRuntime {
           mutation.target.nodeType === ELEMENT_NODE
             ? (mutation.target as Element)
             : mutation.target.parentElement;
-        const pliteElement = targetElement?.closest<HTMLElement>(
-          '[data-editor-node], [data-editor-path]'
-        );
+        const pliteElement = targetElement
+          ? (closestShadowAware(
+              targetElement,
+              '[data-editor-node], [data-editor-path]'
+            ) as HTMLElement | null)
+          : null;
         const flowEntry = resolveDOMTextFlowEntry(mutation.target, 0);
         const path = flowEntry
           ? ([...flowEntry.path] as Path)

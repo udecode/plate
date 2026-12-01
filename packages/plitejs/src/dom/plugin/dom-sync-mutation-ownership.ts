@@ -190,16 +190,6 @@ export const markDOMSyncMutationTarget = (
   type: MutationRecord['type'],
   attributeName: string | null = null
 ) => {
-  const element = asElement(target);
-
-  if (
-    element &&
-    !element.parentElement &&
-    !('host' in element.getRootNode()) &&
-    !DOM_SYNC_MUTATION_OWNER_BY_ROOT.has(element as HTMLElement)
-  ) {
-    return;
-  }
   findDOMSyncMutationOwner(target)?.mark(target, type, attributeName);
 };
 

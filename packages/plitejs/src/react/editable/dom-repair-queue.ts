@@ -6,12 +6,14 @@ import {
   placedSince,
 } from '../../core/view-carets';
 import {
+  containsShadowAware,
   type DOMRange,
   getSelection,
   isDOMElement,
   isDOMText,
 } from '../../dom';
 import {
+  closestShadowAware,
   type DOMPhaseScheduler,
   ensureDOMStringDisplaySentinel,
   resolveDOMTextFlowEntry,
@@ -291,7 +293,7 @@ export const createDOMRepairQueue = ({
       !restoreFullText &&
       textHost &&
       isDOMText(node) &&
-      textHost.contains(node) &&
+      containsShadowAware(textHost, node) &&
       start >= 0 &&
       node.data.slice(start, end) === insert.text
     ) {
@@ -308,9 +310,12 @@ export const createDOMRepairQueue = ({
 
       if (offset === insert.offset) {
         node.deleteData(start, insert.text.length);
-        const stringElement = node.parentElement?.closest(
-          '[data-editor-string], [data-editor-zero-width]'
-        );
+        const stringElement = node.parentElement
+          ? closestShadowAware(
+              node.parentElement,
+              '[data-editor-string], [data-editor-zero-width]'
+            )
+          : null;
 
         if (stringElement) {
           ensureDOMStringDisplaySentinel(stringElement, node);
@@ -542,9 +547,14 @@ export const createDOMRepairQueue = ({
         ? readEditableDOMSelectionEndpoints(root, domSelection)
         : { anchorNode: null, anchorOffset: null };
       let textHost = isDOMText(anchorNode)
-        ? anchorNode.parentElement?.closest('[data-editor-node="text"]')
+        ? anchorNode.parentElement
+          ? closestShadowAware(
+              anchorNode.parentElement,
+              '[data-editor-node="text"]'
+            )
+          : null
         : isDOMElement(anchorNode)
-          ? anchorNode.closest('[data-editor-node="text"]')
+          ? closestShadowAware(anchorNode, '[data-editor-node="text"]')
           : null;
       let path = textHost ? getPliteNodePathFromDOMElement(textHost) : null;
       let editorNode = path ? readRuntimeText(editor, path) : null;

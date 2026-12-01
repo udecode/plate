@@ -84,7 +84,11 @@ import {
   isEditableSelectionExportActive,
   isSelectionHeldForPendingImport,
 } from './input-state';
-import { isInteractiveEditableTarget } from './interaction-owner';
+import {
+  isEditableEventHandled,
+  isInteractiveEditableTarget,
+  resolveEditableEventTarget,
+} from './interaction-owner';
 import {
   isVoid as editorIsVoid,
   above as editorAbove,
@@ -164,33 +168,6 @@ type EditableMouseHandler = (
   event: MouseEvent<HTMLDivElement>
 ) => boolean | void;
 
-const isReactEventHandled = <
-  EventType extends {
-    isDefaultPrevented: () => boolean;
-    isPropagationStopped: () => boolean;
-  },
->({
-  event,
-  handler,
-}: {
-  event: EventType;
-  handler?: (event: EventType) => boolean | void;
-}) => {
-  if (!handler) {
-    return false;
-  }
-
-  // The custom event handler may return a boolean to specify whether the event
-  // shall be treated as being handled or not.
-  const shouldTreatEventAsHandled = handler(event);
-
-  if (shouldTreatEventAsHandled != null) {
-    return shouldTreatEventAsHandled;
-  }
-
-  return event.isDefaultPrevented() || event.isPropagationStopped();
-};
-
 export const applyEditableBlur = ({
   editor,
   event,
@@ -204,6 +181,8 @@ export const applyEditableBlur = ({
   readOnly: boolean;
   state: EditableSelectionReconcilerState;
 }) => {
+  const { target: blurTarget } = resolveEditableEventTarget(event);
+
   if (
     // activeSelectionExport outlives the DOM selection write on a timer, so a
     // blur in that window is the write's own only while focus stays inside.
@@ -211,8 +190,8 @@ export const applyEditableBlur = ({
       ((isDOMNode(event.relatedTarget) &&
         containsShadowAware(event.currentTarget, event.relatedTarget)) ||
         isFocusInsideElement(event.currentTarget))) ||
-    !ReactEditor.hasSelectableTarget(editor, event.target) ||
-    isReactEventHandled({ event, handler: onBlur })
+    !ReactEditor.hasSelectableTarget(editor, blurTarget) ||
+    isEditableEventHandled({ event, handler: onBlur })
   ) {
     return;
   }
@@ -293,9 +272,11 @@ export const applyEditableFocus = ({
   readOnly: boolean;
   state: EditableSelectionReconcilerState;
 }) => {
+  const { target: focusTarget } = resolveEditableEventTarget(event);
+
   if (
-    !ReactEditor.hasEditableTarget(editor, event.target) ||
-    isReactEventHandled({ event, handler: onFocus }) ||
+    !ReactEditor.hasEditableTarget(editor, focusTarget) ||
+    isEditableEventHandled({ event, handler: onFocus }) ||
     isEditableOutsideFocusBoundarySettling(state)
   ) {
     return false;
@@ -306,7 +287,7 @@ export const applyEditableFocus = ({
 
   if (!el || !root) return false;
 
-  const target = isDOMElement(event.target) ? event.target : el;
+  const target = isDOMElement(focusTarget) ? focusTarget : el;
   const targetFocused =
     isElementFocused(el) || (target !== el && isElementFocused(target));
 
@@ -363,7 +344,7 @@ export const applyEditableClick = ({
   }
 
   if (readOnly) {
-    isReactEventHandled({ event, handler: onClick });
+    isEditableEventHandled({ event, handler: onClick });
     return;
   }
 
@@ -384,12 +365,12 @@ export const applyEditableClick = ({
     preferModelSelectionForSelectableOwnerTarget({
       editor,
       inputController,
-      target: event.target,
+      target: clickTarget,
     }) ||
     preferModelSelectionForVoidTarget({
       editor,
       inputController,
-      target: event.target,
+      target: clickTarget,
     });
 
   if (!modelTargetOwnsSelection) {
@@ -400,11 +381,12 @@ export const applyEditableClick = ({
     });
   }
 
-  if (!isReactEventHandled({ event, handler: onClick })) {
+  if (!isEditableEventHandled({ event, handler: onClick })) {
     const target =
-      (isDOMNode(event.target)
-        ? resolveEditableVoidClickTarget(editor, event.target)
-        : null) ?? resolveEditableClickTarget(editor, event.target);
+      (isDOMNode(clickTarget)
+        ? resolveEditableVoidClickTarget(editor, clickTarget)
+        : null) ??
+      resolveEditableClickTarget(editor, clickTarget ?? event.target);
 
     if (!target) {
       return;
@@ -415,7 +397,7 @@ export const applyEditableClick = ({
     if (
       event.detail === TRIPLE_CLICK &&
       path.length >= 1 &&
-      !isNonSelectableControlOrChrome(event.target, event.currentTarget)
+      !isNonSelectableControlOrChrome(clickTarget, event.currentTarget)
     ) {
       const { block, range } = getTripleClickRange(
         editor,

@@ -354,6 +354,8 @@ export const enableKernelTraceRetention = () => {
   kernelTraceRetention = true;
 };
 
+export const isKernelTraceRetentionEnabled = () => kernelTraceRetention;
+
 const describeDOMInputEditingCommand = (command: unknown) => {
   if (!command || typeof command !== 'object') return null;
 

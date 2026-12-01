@@ -28,7 +28,11 @@ import {
   readEditableDOMSelectionEndpoints,
   readEditableDOMSelectionPoints,
 } from '../../dom/plugin/dom-root-runtime';
-import { containsShadowAware, isDOMHTMLElement } from '../../dom/utils/dom';
+import {
+  closestShadowAware,
+  containsShadowAware,
+  isDOMHTMLElement,
+} from '../../dom/utils/dom';
 import { clearDragSession } from '../../dom/utils/drag-session';
 import { publishDropIndicator } from '../../dom/utils/drop-indicator';
 import {
@@ -623,9 +627,14 @@ export const getDOMInputRepairTarget = (
   const textHost =
     flowEntry?.host ??
     (isDOMText(anchorNode)
-      ? anchorNode.parentElement?.closest('[data-editor-node="text"]')
+      ? anchorNode.parentElement
+        ? closestShadowAware(
+            anchorNode.parentElement,
+            '[data-editor-node="text"]'
+          )
+        : null
       : isDOMElement(anchorNode)
-        ? anchorNode.closest('[data-editor-node="text"]')
+        ? closestShadowAware(anchorNode, '[data-editor-node="text"]')
         : null);
   const path = flowEntry
     ? ([...flowEntry.path] as Path)
@@ -689,7 +698,7 @@ export const getDOMInputRepairTarget = (
     runtimeSelection.anchor.offset === flowInsertTarget.insertOffset &&
     runtimeSelection.anchor.path.length === path.length &&
     runtimeSelection.anchor.path.every((part, index) => part === path[index]) &&
-    rootElement.contains(textHost)
+    containsShadowAware(rootElement, textHost)
   ) {
     const editorText = readRuntimeText(editor, path);
 
@@ -721,7 +730,7 @@ export const getDOMInputRepairTarget = (
     !!textHost &&
     selectionOffset != null &&
     text != null &&
-    rootElement.contains(textHost);
+    containsShadowAware(rootElement, textHost);
 
   if (
     canUseDOMTarget &&

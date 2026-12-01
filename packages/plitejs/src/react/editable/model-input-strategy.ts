@@ -12,7 +12,7 @@ import { getPliteNodePathFromDOMElement } from '../hooks/use-plite-node-ref';
 import { ReactEditor, type ReactRuntimeEditor } from '../plugin/react-editor';
 import { commitInsertFromComposition } from './composition-state';
 import { isDataTransferInput } from './dom-input-event';
-import { getTextHostSelectionOffset } from './dom-repair-text';
+import { resolveTextHostInsertOffset } from './dom-repair-text';
 import type { EditableDOMRuntime } from './editable-dom-runtime';
 import {
   dropsNativeEdits,
@@ -31,6 +31,7 @@ import {
   type RepairDOMInput,
 } from './input-state';
 import { openInputTarget } from './input-target';
+import { isEditableEventHandled } from './interaction-owner';
 import {
   applyEditableCommand,
   applyModelOwnedDataTransferInput,
@@ -64,28 +65,6 @@ export type EditableInputResult = {
 
 const inputResult = (repairs: EditableRepairRequest[] = []) => ({ repairs });
 
-const isInputEventHandled = ({
-  event,
-  handler,
-}: {
-  event: ReactInputEvent<HTMLDivElement>;
-  handler?: EditableInputHandler;
-}) => {
-  if (!handler) {
-    return false;
-  }
-
-  // The custom event handler may return a boolean to specify whether the event
-  // shall be treated as being handled or not.
-  const shouldTreatEventAsHandled = handler(event);
-
-  if (shouldTreatEventAsHandled != null) {
-    return shouldTreatEventAsHandled;
-  }
-
-  return event.isDefaultPrevented();
-};
-
 export const applyEditableInput = ({
   androidInputManagerRef,
   capturedDOMInputRepair,
@@ -115,7 +94,7 @@ export const applyEditableInput = ({
   runtime?: EditableDOMRuntime;
   skipNativeTextInputRepair?: boolean;
 }): EditableInputResult => {
-  if (isInputEventHandled({ event, handler: onInput })) {
+  if (isEditableEventHandled({ event, handler: onInput })) {
     return inputResult();
   }
 
@@ -232,26 +211,28 @@ export const applyEditableInput = ({
       (textHost ? getPliteNodePathFromDOMElement(textHost) : null);
     const editorNode = path ? readRuntimeText(editor, path) : null;
 
-    const hostSelectionOffset =
+    const hostInsertOffset =
       !runtimePoint && textHost
-        ? getTextHostSelectionOffset({
+        ? resolveTextHostInsertOffset({
             anchorNode,
             anchorOffset,
+            insertedText: nativeInput.data,
             textHost,
           })
         : null;
-    const resolvedDOMOffset = hostSelectionOffset ?? anchorOffset;
+    const fallbackInsertOffset =
+      hostInsertOffset ??
+      (anchorOffset != null ? anchorOffset - nativeInput.data.length : null);
 
-    if (editorNode && path && (runtimePoint || resolvedDOMOffset != null)) {
+    if (editorNode && path && (runtimePoint || fallbackInsertOffset != null)) {
       const offset = runtimePoint
         ? runtimePoint.offset
         : Math.max(
             0,
             Math.min(
               editorNode.text.length,
-              (resolvedDOMOffset ??
-                failInvariant('Expected value to be defined')) -
-                nativeInput.data.length
+              fallbackInsertOffset ??
+                failInvariant('Expected value to be defined')
             )
           );
 

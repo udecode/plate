@@ -24,7 +24,11 @@ import {
   readEditableDOMSelectionEndpoints,
   writeEditableDOMSelection,
 } from '../../dom/plugin/dom-root-runtime';
-import { isDOMInputOrTextArea } from '../../dom/utils/dom';
+import {
+  closestShadowAware,
+  containsShadowAware,
+  isDOMInputOrTextArea,
+} from '../../dom/utils/dom';
 import { supersedeEditableFocusRequests } from '../hooks/focus-plite-editable';
 import { ReactEditor, type ReactRuntimeEditor } from '../plugin/react-editor';
 import { samePliteRootPoint } from '../view-boundary-graph';
@@ -63,6 +67,10 @@ import {
   shouldMergeEditableCompositionHistory,
 } from './input-state';
 import { inputTargetLive, openInputTarget } from './input-target';
+import {
+  isEditableEventHandled,
+  resolveEditableEventTarget,
+} from './interaction-owner';
 import { dispatchUserText, getUserTextLanding } from './mutation-controller';
 import {
   type Editor,
@@ -166,16 +174,20 @@ const getNativeCompositionAnchor = (
     isCollapsed,
   } = readEditableDOMSelectionEndpoints(root, domSelection);
   const anchorElement = isDOMElement(anchor) ? anchor : anchor?.parentElement;
-  const textHost = anchorElement?.closest('[data-editor-node="text"]');
-  const voidHost = anchorElement?.closest('[data-editor-void="true"]');
+  const textHost = anchorElement
+    ? closestShadowAware(anchorElement, '[data-editor-node="text"]')
+    : null;
+  const voidHost = anchorElement
+    ? closestShadowAware(anchorElement, '[data-editor-void="true"]')
+    : null;
 
   if (
     !isCollapsed ||
     !ReactEditor.hasEditableTarget(editor, anchor) ||
-    !root.contains(anchor) ||
+    !containsShadowAware(root, anchor) ||
     !textHost ||
-    !root.contains(textHost) ||
-    (voidHost && root.contains(voidHost))
+    !containsShadowAware(root, textHost) ||
+    (voidHost && containsShadowAware(root, voidHost))
   ) {
     return null;
   }
@@ -245,29 +257,7 @@ const isCompositionEventTargetInput = ({
   event,
 }: {
   event: CompositionEvent<HTMLDivElement>;
-}) => isDOMInputOrTextArea(event.target);
-
-const isCompositionEventHandled = ({
-  event,
-  handler,
-}: {
-  event: CompositionEvent<HTMLDivElement>;
-  handler?: EditableCompositionHandler;
-}) => {
-  if (!handler) {
-    return false;
-  }
-
-  // The custom event handler may return a boolean to specify whether the event
-  // shall be treated as being handled or not.
-  const shouldTreatEventAsHandled = handler(event);
-
-  if (shouldTreatEventAsHandled != null) {
-    return shouldTreatEventAsHandled;
-  }
-
-  return event.isDefaultPrevented() || event.isPropagationStopped();
-};
+}) => isDOMInputOrTextArea(resolveEditableEventTarget(event).target);
 
 type CompositionPhase = 'end' | 'start' | 'update';
 
@@ -312,8 +302,10 @@ const preventNoneditableComposition = ({
   const selection = readRuntimeSelection(editor);
   const nonWritable = hasNonWritableAt(editor, selection);
 
+  const { target } = resolveEditableEventTarget(event);
+
   if (
-    !ReactEditor.hasEditableTarget(editor, event.target) ||
+    !ReactEditor.hasEditableTarget(editor, target) ||
     !(
       dropsNativeEdits(editor, readOnly) ||
       sealsComposition(editor, inputController, phase) ||
@@ -971,7 +963,7 @@ export const applyEditableCompositionEnd = ({
     }
 
     const compositionEndIsExternallyOwned =
-      isCompositionEventHandled({ event, handler: onCompositionEnd }) ||
+      isEditableEventHandled({ event, handler: onCompositionEnd }) ||
       isAndroidDOMHost(event);
     const finishComposing = () => {
       try {
@@ -1195,7 +1187,7 @@ export const applyEditableCompositionStart = ({
     clearEditableCompositionRuntimeState(editor);
     inputController?.domInputRuntime.clearOwnerAfterDeletion();
 
-    if (isCompositionEventHandled({ event, handler: onCompositionStart })) {
+    if (isEditableEventHandled({ event, handler: onCompositionStart })) {
       return;
     }
     if (isAndroidDOMHost(event)) {
@@ -1306,7 +1298,7 @@ export const applyEditableCompositionUpdate = ({
   }
 
   if (ReactEditor.hasSelectableTarget(editor, event.target)) {
-    const compositionUpdateIsExternallyOwned = isCompositionEventHandled({
+    const compositionUpdateIsExternallyOwned = isEditableEventHandled({
       event,
       handler: onCompositionUpdate,
     });

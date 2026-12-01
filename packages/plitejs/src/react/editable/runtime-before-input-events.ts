@@ -498,6 +498,18 @@ export const useRuntimeBeforeInputEvents = ({
             target: eventTarget,
           })
         );
+        const el = profilePliteReactDuration('beforeinput-root-node', () =>
+          ReactEditor.editable(editor)
+        );
+        if (
+          !el ||
+          profilePliteReactDuration('beforeinput-nested-editable-target', () =>
+            findNestedEditable(el, eventTarget)
+          )
+        ) {
+          return;
+        }
+
         if (
           decision.intent === 'history' &&
           profilePliteReactDuration('beforeinput-native-history', () =>
@@ -534,18 +546,6 @@ export const useRuntimeBeforeInputEvents = ({
 
         if (decision.internalTarget) {
           event.stopImmediatePropagation();
-          return;
-        }
-
-        const el = profilePliteReactDuration('beforeinput-root-node', () =>
-          ReactEditor.editable(editor)
-        );
-        if (
-          !el ||
-          profilePliteReactDuration('beforeinput-nested-editable-target', () =>
-            findNestedEditable(el, eventTarget)
-          )
-        ) {
           return;
         }
 

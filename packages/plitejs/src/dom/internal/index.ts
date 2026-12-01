@@ -81,6 +81,7 @@ export {
 } from '../plugin/dom-integrity-observer';
 export {
   enableKernelTraceRetention,
+  isKernelTraceRetentionEnabled,
   selectDOMInputDefaultActionPhase,
 } from '../plugin/dom-input-runtime';
 export {
