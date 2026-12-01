@@ -2110,6 +2110,7 @@ export const BaseCommentsPlugin = definePlugin('comments', {
     const visibilityChangedIds = new Set<string>();
     const anchorsChangedIds = new Set<string>();
     const idsToPrune = new Set<string>();
+    let retiredComposer: typeof composer = null;
     const streamCache = new Map<string, CommentRootStream | null>();
     let currentRevision: string | undefined;
     const readCurrentRevision = () => {
@@ -2185,7 +2186,12 @@ export const BaseCommentsPlugin = definePlugin('comments', {
 
       const previousAnchor = anchors.get(id);
       const previousOrphan = orphans.get(id);
+      const matchingComposer = composer?.id === id ? composer : null;
       const hasLiveAnchor = hasAttachedLiveAnchor(previousAnchor);
+      const hasLiveOrphan = hasAttachedLiveAnchor(previousOrphan);
+      const hasLiveComposerAnchor = hasAttachedLiveAnchor(
+        matchingComposer?.anchor
+      );
       const sameVersionOrBody =
         existing !== undefined &&
         (existing.version !== undefined && thread.version === existing.version
@@ -2197,13 +2203,17 @@ export const BaseCommentsPlugin = definePlugin('comments', {
         thread.target.type === 'range'
           ? !hasLiveAnchor &&
             (Boolean(previousOrphan) ||
+              Boolean(matchingComposer) ||
               (Boolean(rawAnchor) &&
                 !isEqual(unresolvedAnchors.get(id), rawAnchor)))
           : Boolean(
-              previousAnchor || previousOrphan || unresolvedAnchors.has(id)
+              previousAnchor ||
+              previousOrphan ||
+              matchingComposer ||
+              unresolvedAnchors.has(id)
             );
 
-      if (sameVersionOrBody && !needsAnchorUpdate) {
+      if (sameVersionOrBody && !needsAnchorUpdate && !matchingComposer) {
         continue;
       }
 
@@ -2223,19 +2233,36 @@ export const BaseCommentsPlugin = definePlugin('comments', {
       let anchorTouched = false;
 
       if (thread.target.type === 'range') {
+        const promotedLiveAnchor = hasLiveOrphan
+          ? previousOrphan
+          : hasLiveComposerAnchor
+            ? matchingComposer?.anchor
+            : undefined;
+        const preservedCollapsedAnchor =
+          previousAnchor ?? previousOrphan ?? matchingComposer?.anchor;
+
         if (hasLiveAnchor) {
           // Keep the live anchor tracking local edits instead of replacing it with a stale wire anchor.
+          orphans.delete(id);
           deleteUnresolvedAnchor(id);
+        } else if (promotedLiveAnchor) {
+          orphans.delete(id);
+          deleteUnresolvedAnchor(id);
+          anchors.set(id, promotedLiveAnchor);
+          if (rawAnchor && !lastEncodedAnchors.has(id)) {
+            lastEncodedAnchors.set(id, rawAnchor);
+          }
+          anchorTouched = true;
         } else if (rawAnchor) {
           const rev = readCurrentRevision();
           const stream = getRootStream(rawAnchor.root, streamCache);
-          // While a collapsed live anchor exists, resolve only Tier 1/2 (never
-          // Tier 3 cross-document teleportation) and keep the collapsed live
-          // anchor intact for local Undo while parking the wire anchor for
-          // cross-peer delete-then-undo recovery.
+          // While a collapsed live anchor (attached, orphan, or pending composer)
+          // exists, resolve only Tier 1/2 (never Tier 3 cross-document teleportation)
+          // and keep the collapsed live anchor intact for local Undo while parking
+          // the wire anchor for cross-peer delete-then-undo recovery.
           const resolved = stream
             ? resolveCommentAnchor(stream, rawAnchor, {
-                allowTier3: !previousAnchor,
+                allowTier3: !preservedCollapsedAnchor,
                 currentRevision: rev,
                 root: rawAnchor.root,
               })
@@ -2255,16 +2282,21 @@ export const BaseCommentsPlugin = definePlugin('comments', {
                 rawAnchor
             );
           } else {
-            if (!previousAnchor) {
+            if (preservedCollapsedAnchor) {
+              anchors.set(id, preservedCollapsedAnchor);
+            } else {
               anchors.delete(id);
             }
             setUnresolvedAnchor(id, rawAnchor);
           }
           anchorTouched = true;
-        } else if (previousOrphan) {
+        } else if (
+          preservedCollapsedAnchor &&
+          preservedCollapsedAnchor !== previousAnchor
+        ) {
           orphans.delete(id);
           deleteUnresolvedAnchor(id);
-          anchors.set(id, previousOrphan);
+          anchors.set(id, preservedCollapsedAnchor);
           anchorTouched = true;
         }
       } else {
@@ -2283,6 +2315,10 @@ export const BaseCommentsPlugin = definePlugin('comments', {
       const threadChanged = !existing || !isEqual(existing, thread);
 
       threads.set(id, thread);
+      if (matchingComposer && composer === matchingComposer) {
+        composer = null;
+        retiredComposer = matchingComposer;
+      }
 
       if (anchorTouched || previousAnchor !== anchors.get(id)) {
         anchorsChangedIds.add(id);
@@ -2291,7 +2327,7 @@ export const BaseCommentsPlugin = definePlugin('comments', {
       if (previousOrphan && previousOrphan !== anchors.get(id)) {
         releaseIfUnheld(id, previousOrphan);
       }
-      if (threadChanged || anchorTouched) {
+      if (threadChanged || anchorTouched || matchingComposer) {
         changedIds.add(id);
       }
       if (!hadThread || prevResolved !== nextResolved) {
@@ -2402,12 +2438,13 @@ export const BaseCommentsPlugin = definePlugin('comments', {
       changedIds.size === 0 &&
       anchorsChangedIds.size === 0 &&
       visibilityChangedIds.size === 0 &&
-      idsToPrune.size === 0
+      idsToPrune.size === 0 &&
+      retiredComposer === null
     ) {
       return true;
     }
 
-    rebuildSnapshot();
+    rebuildSnapshot({ handoff: retiredComposer !== null });
     const changedList = [...changedIds];
     let announce = () => {
       if (visibilityChangedIds.size > 0) refreshIds([...visibilityChangedIds]);
@@ -2419,6 +2456,9 @@ export const BaseCommentsPlugin = definePlugin('comments', {
           ? [...new Set([...anchorsChangedIds, ...visibilityChangedIds])]
           : [...anchorsChangedIds];
       announce = refreshViews(refreshedIds);
+    }
+    if (retiredComposer) {
+      releaseIfUnheld(retiredComposer.id, retiredComposer.anchor);
     }
     for (const id of idsToPrune) {
       const finalThread = threads.get(id);
