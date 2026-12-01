@@ -67,7 +67,9 @@ const unlinted = (file) =>
 export const isProse = (file) =>
   PROSE.test(file) && (!file.includes('/') || unlinted(file));
 const FORMATTER_ONLY = new Set(['skills-lock.json']);
-const formatted = (files) => files.some((file) => !unlinted(file));
+const isPrivateApp = (file) => file.startsWith('private-apps/');
+const formatted = (files) =>
+  files.some((file) => !unlinted(file) && !isPrivateApp(file));
 const CODE = /\.(?:[cm]?[jt]sx?|sh)$/u;
 const RESOLVER_CONFIG = /(?:^|\/)(?:tsconfig[^/]*|package)\.json$/u;
 // Resolution never tries a prose extension, and an import that names one by
@@ -202,6 +204,7 @@ const source = (files) =>
   files.some(
     (file) =>
       !isProse(file) &&
+      !isPrivateApp(file) &&
       !FORMATTER_ONLY.has(file) &&
       (TYPED.test(file) || !existsSync(join(root, file))) &&
       reachesProduct(file)
@@ -1390,6 +1393,26 @@ export const steps = [
     name: 'private',
     land: true,
     run: 'node tooling/scripts/git-private.mjs check',
+  },
+  {
+    name: 'private-potion',
+    land: true,
+    quick: true,
+    private: true,
+    run: 'sh -c "cd private-apps/potion && ([ -d node_modules ] || LEFTHOOK=0 bun install --frozen-lockfile) && bun run check && bun run test"',
+    affected: touches('private-apps/potion/'),
+    key: [],
+    filesOnly: true,
+  },
+  {
+    name: 'private-paper',
+    land: true,
+    quick: true,
+    private: true,
+    run: 'sh -c "cd private-apps/paper && ([ -d node_modules ] || LEFTHOOK=0 bun install --frozen-lockfile) && bun run check && bun run test"',
+    affected: touches('private-apps/paper/'),
+    key: [],
+    filesOnly: true,
   },
   {
     name: 'private-imports',

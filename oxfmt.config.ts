@@ -7,6 +7,7 @@ const projectIgnorePatterns = [
   '.codex/**',
   'AGENTS.md',
   'docs/**',
+  'private-apps/**',
   'skills/**',
   'templates/**',
   '**/.agents/**',

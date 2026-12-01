@@ -53,6 +53,7 @@ const STANDALONE_SKIP = new Set([
   'apps',
   'node_modules',
   'packages',
+  'private-apps',
   'templates',
 ]);
 

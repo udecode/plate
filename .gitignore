@@ -105,12 +105,16 @@ pnpm-error.log*
 # Output of 'npm pack'
 *.tgz
 
-# dotenv environment variables file
+# dotenv and Cloudflare Worker secrets
 .env
 .env.local
 .env.development.local
 .env.test.local
 .env.production.local
+.dev.vars
+.dev.vars.*
+!.dev.vars.example
+**/.wrangler/
 
 # next.js build output
 **/.next*

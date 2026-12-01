@@ -3,7 +3,7 @@
 # core.excludesFile, so its git never sees them. Contributors' clones do not
 # have these files.
 
-# A root entry is private unless it is listed here.
+# A root entry is private unless it is listed here (e.g. api/, private-apps/, docs/, .agents/).
 /*
 !/.changeset/
 !/.github/
@@ -143,6 +143,7 @@ vitest.config.*
 /tooling/scripts/playtest.*
 /tooling/scripts/prompt-ff.*
 /tooling/scripts/proof-worktree.*
+/tooling/scripts/publish-templates.*
 /tooling/scripts/read-budget.*
 /tooling/scripts/red-recurrence.*
 /tooling/scripts/registry-copies.*

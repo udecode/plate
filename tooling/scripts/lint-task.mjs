@@ -124,7 +124,12 @@ function main() {
   }
   // A symlink's tracked content is its target path, so lint skips it like an
   // ignored path; a link into an ignored directory dangles in a worktree.
-  const files = paths.filter((path) => !lstatSync(path).isSymbolicLink());
+  // private-apps/* run their own isolated linters via private-potion/private-paper.
+  const files = paths.filter(
+    (path) =>
+      !lstatSync(path).isSymbolicLink() &&
+      !relative(root, resolve(path)).startsWith('private-apps/')
+  );
 
   // Type-aware rules read every file a linted file imports, so a pass covers
   // only this tree, or one that differs in prose outside these paths.

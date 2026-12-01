@@ -11,6 +11,7 @@ import react from 'ultracite/oxlint/react';
 import { entrypointDags } from './tooling/entrypoints/entrypoint-dag.mjs';
 
 const plateOxlintIgnorePatterns = [
+  'private-apps/**',
   'templates/**',
   '**/.agents/**',
   '**/.claude/**',

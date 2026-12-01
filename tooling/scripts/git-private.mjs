@@ -40,10 +40,41 @@ import {
 
 const REMOTE = 'https://github.com/udecode/plate-private.git';
 const AUTOSAVE = 'refs/git-private/autosave/';
-const HOOKS = ['post-checkout', 'post-merge', 'post-rewrite'];
+const HOOKS = [
+  'post-checkout',
+  'post-merge',
+  'post-rewrite',
+  'pre-commit',
+  'pre-push',
+];
+const BLOCKING_HOOKS = new Set(['pre-commit', 'pre-push']);
 const HOOK_MARK = 'tooling/scripts/git-private.mjs hook';
 const PROBED = 'git-private.unreadable';
 const DAY = 24 * 60 * 60 * 1000;
+const SECRET_FILE_RE =
+  /(?:^|\/)(?:\.env(?:\.[^/]+)?|\.dev\.vars(?:\.[^/]+)?|[^/]+\.(?:pem|key))$/u;
+const ALLOWED_SECRET_TEMPLATE_RE = /\.(?:example|sample|template)$/u;
+
+const isSecretFile = (file) =>
+  SECRET_FILE_RE.test(file) && !ALLOWED_SECRET_TEMPLATE_RE.test(file);
+
+const publicLeakErrors = (root, files, context) => {
+  if (files.length === 0) return [];
+  const hidden = privatePaths(root, files);
+  const errors = [];
+  for (const file of files) {
+    if (hidden.has(file)) {
+      errors.push(
+        `${file} is ${context}, but ${PRIVATE_LIST} makes it private; run git rm --cached -- "${file}" and commit it through ${PRIVATE_DIR} / land.mjs`
+      );
+    } else if (isSecretFile(file)) {
+      errors.push(
+        `${file} is ${context} and matches a secret file pattern; run git rm --cached -- "${file}"`
+      );
+    }
+  }
+  return errors;
+};
 
 const checkoutRoot = (cwd = process.cwd()) =>
   must(cwd, ['rev-parse', '--show-toplevel']).trim();
@@ -292,6 +323,7 @@ export const start = (root, { remote = REMOTE } = {}) => {
     if (note) return note;
   } else if (isTeamClone(main)) {
     pointAtOwnList(main);
+    installHooks(main);
   }
   privateMust(main, [
     'config',
@@ -647,13 +679,20 @@ const unlistedPrivate = (root) => {
 /** What `pnpm check`'s private step refuses; its private-imports step runs crossingImports. */
 export const problems = (root) => {
   if (!existsSync(path.join(root, PRIVATE_LIST))) return [];
-  const found = [];
+  const found = [
+    ...listedPublic(root).map(
+      (file) =>
+        `${file} is tracked by udecode/plate, but ${PRIVATE_LIST} makes it private; run git rm --cached on it`
+    ),
+    ...entries(must(root, ['ls-files', '-z']))
+      .filter(isSecretFile)
+      .map(
+        (file) =>
+          `${file} is tracked by udecode/plate and matches a secret file pattern; run git rm --cached on it`
+      ),
+  ];
   if (isSplit(root)) {
     found.push(
-      ...listedPublic(root).map(
-        (file) =>
-          `${file} is tracked by udecode/plate, but ${PRIVATE_LIST} makes it private; run git rm --cached on it`
-      ),
       ...unlistedPrivate(root).map(
         (file) =>
           `${file} is tracked by udecode/plate-private, but ${PRIVATE_LIST} leaves it to udecode/plate; list it in ${PRIVATE_LIST}, or run node tooling/scripts/git-private.mjs rm --cached on it`
@@ -669,7 +708,55 @@ export const problems = (root) => {
   return found;
 };
 
+const checkPreCommit = (root) => {
+  if (!existsSync(path.join(root, PRIVATE_LIST))) return [];
+  const staged = entries(
+    must(root, ['diff', '--cached', '--name-only', '-z', '--diff-filter=ACMR'])
+  );
+  return publicLeakErrors(root, staged, 'staged for public udecode/plate');
+};
+
+const checkPrePush = (root, stdinText) => {
+  if (!existsSync(path.join(root, PRIVATE_LIST))) return [];
+  const lines = stdinText
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean);
+  if (lines.length === 0) {
+    const tracked = entries(must(root, ['ls-files', '-z']));
+    return publicLeakErrors(root, tracked, 'tracked in public udecode/plate');
+  }
+  const errors = [];
+  const checkedShas = new Set();
+  for (const line of lines) {
+    const [, localSha] = line.split(/\s+/u);
+    if (!localSha || NULL_COMMIT.test(localSha) || checkedShas.has(localSha)) {
+      continue;
+    }
+    checkedShas.add(localSha);
+    if (lacksList(root, localSha)) continue;
+    const files = entries(
+      must(root, ['ls-tree', '-r', '-z', '--name-only', localSha])
+    );
+    errors.push(
+      ...publicLeakErrors(
+        root,
+        files,
+        `in commit ${localSha.slice(0, 10)} pushed to public udecode/plate`
+      )
+    );
+  }
+  return errors;
+};
+
 const hook = (root, name, args) => {
+  if (name === 'pre-commit') {
+    return { blocking: true, errors: checkPreCommit(root) };
+  }
+  if (name === 'pre-push') {
+    const stdinText = readFileSync(0, 'utf-8');
+    return { blocking: true, errors: checkPrePush(root, stdinText) };
+  }
   if (name === 'post-checkout') {
     const [previous] = args;
     if (
@@ -825,9 +912,21 @@ const main = async (argv) => {
       return 0;
     }
     case 'hook': {
+      const hookName = rest[0];
       try {
-        return report(hook(root, rest[0], rest.slice(1)));
+        const result = hook(root, hookName, rest.slice(1));
+        if (result && typeof result === 'object' && result.blocking) {
+          for (const line of result.errors) {
+            console.error(`[git-private] ${line}`);
+          }
+          return result.errors.length > 0 ? 1 : 0;
+        }
+        return report(result);
       } catch (error) {
+        if (BLOCKING_HOOKS.has(hookName)) {
+          console.error(`[git-private] ${error.message}`);
+          return 1;
+        }
         return report(error.message);
       }
     }
