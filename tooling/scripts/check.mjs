@@ -1570,6 +1570,28 @@ export const manualOnly = {
   'typecheck:watch': 'Watch mode.',
 };
 
+export const activeFormalSteps = steps.filter(
+  (step) => Boolean(step.light) && !step.optIn
+);
+export const auditFormalSteps = steps.filter(
+  (step) => Boolean(step.light) && step.optIn === '--audit'
+);
+
+/**
+ * Active Local CI formal checks in `check.mjs` whose script or import closure
+ * reaches any of `files`. Ignores resolver configs and `.gitprivate` so callers
+ * such as `relapse.mjs` test real product coverage rather than global retargets.
+ */
+export const matchingFormalChecks = (files) => {
+  const scoped = files.filter(
+    (file) => !RESOLVER_CONFIG.test(file) && file !== '.gitprivate'
+  );
+  if (scoped.length === 0) return [];
+  return activeFormalSteps
+    .filter((step) => Boolean(step.affected?.(scoped, [])))
+    .map((step) => step.name);
+};
+
 export const selectSteps = (args) => {
   const writing = args.includes('--write');
   const names = args.filter((arg) => !arg.startsWith('--'));
@@ -1860,9 +1882,9 @@ const main = async () => {
   const heavy = names.filter(
     (name) => !steps.find((step) => step.name === name).light
   );
-  if (light && (affected || deep || writing || optIns.length > 0)) {
+  if (light && (deep || writing || optIns.length > 0)) {
     console.error(
-      '[check] --light runs the light bound of the formal checks it names, or of every one; run it without --affected, --deep, --write, --audit, --build, --browser or --reads.'
+      '[check] --light runs the light bound of the formal checks it names, of affected active formal checks with --affected, or of every one; run it without --deep, --write, --audit, --build, --browser or --reads.'
     );
     return 1;
   }
@@ -1890,11 +1912,11 @@ const main = async () => {
   }
 
   let chosen = affected
-    ? steps.filter((step) => !step.optIn)
+    ? steps.filter((step) => !step.optIn && (!light || step.light))
     : deep
       ? deepSteps
       : selectSteps(args);
-  if (affected) {
+  if (affected && !light) {
     const later = chosen.filter((step) => !step.land);
     if (later.length > 0) {
       console.info(
