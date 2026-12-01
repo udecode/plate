@@ -6,6 +6,7 @@ import type { Command } from 'commander';
 import { z } from 'zod';
 
 import {
+  assertContainedRoot,
   assertNoPathCollisions,
   assertNoSymlinkChain,
   assertSafeRelativePath,
@@ -267,7 +268,10 @@ export async function syncSkills(
   options: SyncSkillsOptions
 ): Promise<SyncSkillsResult> {
   const cwd = await fs.realpath(path.resolve(options.cwd ?? process.cwd()));
-  const skillsRoot = path.resolve(cwd, options.dir ?? DEFAULT_SKILLS_DIR);
+  const skillsRoot = await assertContainedRoot(
+    cwd,
+    options.dir ?? DEFAULT_SKILLS_DIR
+  );
   const env = loadProjectEnv(cwd);
   const normalizedSource = normalizeSourceUrl(options.registry);
 
@@ -285,7 +289,9 @@ export async function syncSkills(
 
   validateBundle(bundle);
 
-  const requestedNames = options.skills?.map((s) => s.trim()).filter(Boolean);
+  const requestedNames = options.skills
+    ? [...new Set(options.skills.map((s) => s.trim()).filter(Boolean))]
+    : undefined;
   let selectedSkills = bundle.skills;
   if (requestedNames && requestedNames.length > 0) {
     const byName = new Map(bundle.skills.map((skill) => [skill.name, skill]));
@@ -309,7 +315,10 @@ export async function syncSkills(
   };
 
   const results: SkillSyncResultEntry[] = [];
-  const toWrite: Array<SkillBundleV1['skills'][number]> = [];
+  const toWrite: Array<{
+    expectedFiles: ReadonlyMap<string, string>;
+    skill: SkillBundleV1['skills'][number];
+  }> = [];
 
   for (const skill of selectedSkills) {
     const targetSkillDir = await assertNoSymlinkChain(skillsRoot, skill.name);
@@ -347,32 +356,33 @@ export async function syncSkills(
     });
 
     if (status !== 'unchanged') {
-      toWrite.push(skill);
+      toWrite.push({ expectedFiles, skill });
     }
-
-    nextLock.skills[skill.name] = {
-      files: Object.fromEntries(
-        [...expectedFiles.entries()].sort(([a], [b]) => a.localeCompare(b))
-      ),
-      source: normalizedSource,
-      version: skill.version,
-    };
   }
 
   const changed = toWrite.length > 0;
 
   if (!options.check && !options.dryRun && changed) {
     await fs.mkdir(skillsRoot, { recursive: true });
-    for (const skill of toWrite) {
+    // Persist the lockfile after each skill swap so a partial failure on a
+    // later skill never leaves an already-installed skill unowned on rerun.
+    for (const { expectedFiles, skill } of toWrite) {
       await swapSkillDirectoryAtomically(skillsRoot, skill);
+      nextLock.skills[skill.name] = {
+        files: Object.fromEntries(
+          [...expectedFiles.entries()].sort(([a], [b]) => a.localeCompare(b))
+        ),
+        source: normalizedSource,
+        version: skill.version,
+      };
+      const sortedSkills = Object.fromEntries(
+        Object.entries(nextLock.skills).sort(([a], [b]) => a.localeCompare(b))
+      );
+      await writeFileAtomic(
+        lockPath,
+        `${JSON.stringify({ skills: sortedSkills, version: 1 }, null, 2)}\n`
+      );
     }
-    const sortedSkills = Object.fromEntries(
-      Object.entries(nextLock.skills).sort(([a], [b]) => a.localeCompare(b))
-    );
-    await writeFileAtomic(
-      lockPath,
-      `${JSON.stringify({ skills: sortedSkills, version: 1 }, null, 2)}\n`
-    );
   }
 
   return {

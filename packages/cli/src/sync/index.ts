@@ -5,6 +5,7 @@ import type { Command } from 'commander';
 import { z } from 'zod';
 
 import {
+  assertContainedRoot,
   assertNoPathCollisions,
   assertNoSymlinkChain,
   assertSafeRelativePath,
@@ -24,7 +25,7 @@ const DEFAULT_STATE_FILE = '.plate-ui-sync/last-sync.json';
 const DEFAULT_REVIEW_DIR = '.plate-ui-sync/review';
 
 const ICON_LIBRARY_PACKAGES: Record<string, string> = {
-  hugeicons: '@hugeicons/react',
+  hugeicons: '@hugeicons/core-free-icons',
   lucide: 'lucide-react',
   phosphor: '@phosphor-icons/react',
   remixicon: '@remixicon/react',
@@ -33,7 +34,6 @@ const ICON_LIBRARY_PACKAGES: Record<string, string> = {
 
 const ICON_PLACEHOLDER_IMPORT_REGEX =
   /import\s*\{\s*IconPlaceholder\s*\}\s*from\s*['"]@\/components\/icon-placeholder['"];?\n?/;
-const ICON_PLACEHOLDER_ELEMENT_REGEX = /<IconPlaceholder\b([\s\S]*?)(\/?>)/g;
 const ICON_LIBRARY_ATTR_REGEX =
   /[ \t]*(?:lucide|tabler|hugeicons|phosphor|remixicon)="[^"]*"/g;
 
@@ -82,6 +82,12 @@ const ComponentsJsonSchema = z.object({
   tsx: z.boolean().optional(),
 });
 
+const TrackedItemSourceSchema = z.object({
+  registry: z.string().optional(),
+  registryDir: z.string().optional(),
+  style: z.string().optional(),
+});
+
 const UiSyncStateV1Schema = z.object({
   files: z.record(
     z.string(),
@@ -90,6 +96,7 @@ const UiSyncStateV1Schema = z.object({
       sha256: z.string().regex(/^[0-9a-f]{64}$/),
     })
   ),
+  items: z.record(z.string(), TrackedItemSourceSchema).optional(),
   registry: z.string().min(1),
   style: z.string().optional(),
   version: z.literal(1),
@@ -97,6 +104,7 @@ const UiSyncStateV1Schema = z.object({
 
 type ComponentsJson = z.infer<typeof ComponentsJsonSchema>;
 type ShadcnRegistryItem = z.infer<typeof ShadcnRegistryItemSchema>;
+type TrackedItemSource = z.infer<typeof TrackedItemSourceSchema>;
 type UiSyncStateV1 = z.infer<typeof UiSyncStateV1Schema>;
 
 export type UiSyncFileStatus =
@@ -140,30 +148,250 @@ export type SyncRegistryResult = {
   registryDependencies: string[];
 };
 
-function aliasToDir(alias: string | undefined, fallback: string): string {
-  if (!alias) return fallback;
-  if (alias.startsWith('@/')) {
-    return `src/${alias.slice(2)}`;
+function stripJsonc(raw: string): string {
+  let out = '';
+  let inString = false;
+  let quote = '';
+  let i = 0;
+
+  while (i < raw.length) {
+    const ch = raw[i];
+    const next = raw[i + 1];
+
+    if (inString) {
+      out += ch;
+      if (ch === '\\' && i + 1 < raw.length) {
+        out += next;
+        i += 2;
+        continue;
+      }
+      if (ch === quote) {
+        inString = false;
+      }
+      i += 1;
+      continue;
+    }
+
+    if (ch === '"' || ch === "'") {
+      inString = true;
+      quote = ch;
+      out += ch;
+      i += 1;
+      continue;
+    }
+
+    if (ch === '/' && next === '/') {
+      i += 2;
+      while (i < raw.length && raw[i] !== '\n') i += 1;
+      continue;
+    }
+
+    if (ch === '/' && next === '*') {
+      i += 2;
+      while (i + 1 < raw.length && !(raw[i] === '*' && raw[i + 1] === '/')) {
+        i += 1;
+      }
+      i += 2;
+      continue;
+    }
+
+    out += ch;
+    i += 1;
   }
-  if (alias.startsWith('~/')) {
-    return alias.slice(2);
-  }
-  return alias.replace(/^\/+/, '');
+
+  return out.replaceAll(/,\s*([}\]])/g, '$1');
 }
 
-function resolveAliases(componentsConfig: ComponentsJson | null) {
+async function dirExists(dirPath: string): Promise<boolean> {
+  try {
+    const stats = await fs.stat(dirPath);
+    return stats.isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+async function resolveAtAliasPrefix(cwd: string): Promise<string> {
+  for (const configName of ['tsconfig.json', 'jsconfig.json']) {
+    const configPath = path.join(cwd, configName);
+    try {
+      const raw = await fs.readFile(configPath, 'utf-8');
+      const parsed = JSON.parse(stripJsonc(raw)) as {
+        compilerOptions?: {
+          baseUrl?: string;
+          paths?: Record<string, string[]>;
+        };
+      };
+      const target = parsed.compilerOptions?.paths?.['@/*']?.[0];
+      if (typeof target === 'string' && target.length > 0) {
+        const baseUrl = parsed.compilerOptions?.baseUrl ?? '.';
+        const combined = path.posix
+          .normalize(
+            path.posix.join(
+              baseUrl.replaceAll('\\', '/'),
+              target.replaceAll('\\', '/').replace(/\/?\*$/, '')
+            )
+          )
+          .replace(/^\.\/?/, '')
+          .replace(/\/+$/, '');
+        return combined === '.' ? '' : combined;
+      }
+    } catch {
+      // Ignore missing or unparseable tsconfig/jsconfig and fall back to layout detection.
+    }
+  }
+
+  if (await dirExists(path.join(cwd, 'src'))) {
+    return 'src';
+  }
+  if (
+    (await dirExists(path.join(cwd, 'components'))) ||
+    (await dirExists(path.join(cwd, 'app')))
+  ) {
+    return '';
+  }
+
+  return 'src';
+}
+
+function joinRelPrefix(prefix: string, suffix: string): string {
+  const cleanPrefix = prefix.replace(/^\/+|\/+$/g, '');
+  const cleanSuffix = suffix.replace(/^\/+/, '');
+  return cleanPrefix ? `${cleanPrefix}/${cleanSuffix}` : cleanSuffix;
+}
+
+function aliasToDir(
+  alias: string | undefined,
+  fallbackSuffix: string,
+  atPrefix: string
+): string {
+  if (!alias) return joinRelPrefix(atPrefix, fallbackSuffix);
+  if (alias.startsWith('@/')) {
+    return joinRelPrefix(atPrefix, alias.slice(2));
+  }
+  if (alias.startsWith('~/')) {
+    return alias.slice(2).replace(/^\/+/, '');
+  }
+  return alias.replace(/^\.\//, '').replace(/^\/+/, '');
+}
+
+function resolveAliases(
+  componentsConfig: ComponentsJson | null,
+  atPrefix = 'src'
+) {
   const aliases = componentsConfig?.aliases;
   return {
+    componentsDir: aliasToDir(aliases?.components, 'components', atPrefix),
     componentsImport: aliases?.components ?? '@/components',
+    hooksDir: aliasToDir(aliases?.hooks, 'hooks', atPrefix),
     hooksImport: aliases?.hooks ?? '@/hooks',
+    libDir: aliasToDir(aliases?.lib, 'lib', atPrefix),
     libImport: aliases?.lib ?? '@/lib',
+    uiDir: aliasToDir(aliases?.ui, 'components/ui', atPrefix),
     uiImport: aliases?.ui ?? '@/components/ui',
     utilsImport: aliases?.utils ?? '@/lib/utils',
-    componentsDir: aliasToDir(aliases?.components, 'src/components'),
-    hooksDir: aliasToDir(aliases?.hooks, 'src/hooks'),
-    libDir: aliasToDir(aliases?.lib, 'src/lib'),
-    uiDir: aliasToDir(aliases?.ui, 'src/components/ui'),
   };
+}
+
+/**
+ * Quote- and brace-aware scanner for `<IconPlaceholder ... />` tags so arrow
+ * functions inside JSX props (e.g. `onClick={() => ...}`) never truncate the tag.
+ */
+function replaceIconPlaceholderTags(
+  content: string,
+  replacer: (fullMatch: string, attrsBlock: string, closing: string) => string
+): string {
+  const marker = '<IconPlaceholder';
+  let result = '';
+  let cursor = 0;
+
+  while (cursor < content.length) {
+    const start = content.indexOf(marker, cursor);
+    if (start === -1) {
+      result += content.slice(cursor);
+      break;
+    }
+
+    const afterName = content[start + marker.length];
+    if (afterName && /[A-Za-z0-9_$]/.test(afterName)) {
+      result += content.slice(cursor, start + marker.length);
+      cursor = start + marker.length;
+      continue;
+    }
+
+    result += content.slice(cursor, start);
+
+    let i = start + marker.length;
+    let braceDepth = 0;
+    let inQuote: string | null = null;
+    let tagEnd = -1;
+    let closing = '/>';
+
+    while (i < content.length) {
+      const ch = content[i];
+
+      if (inQuote) {
+        if (ch === '\\' && i + 1 < content.length) {
+          i += 2;
+          continue;
+        }
+        if (ch === inQuote) {
+          inQuote = null;
+        }
+        i += 1;
+        continue;
+      }
+
+      if (ch === '"' || ch === "'" || ch === '`') {
+        inQuote = ch;
+        i += 1;
+        continue;
+      }
+
+      if (ch === '{') {
+        braceDepth += 1;
+        i += 1;
+        continue;
+      }
+
+      if (ch === '}') {
+        braceDepth = Math.max(0, braceDepth - 1);
+        i += 1;
+        continue;
+      }
+
+      if (braceDepth === 0) {
+        if (ch === '/' && content[i + 1] === '>') {
+          tagEnd = i + 2;
+          closing = '/>';
+          break;
+        }
+        if (ch === '>') {
+          tagEnd = i + 1;
+          closing = '>';
+          break;
+        }
+      }
+
+      i += 1;
+    }
+
+    if (tagEnd === -1) {
+      throw new Error(
+        `Unterminated <IconPlaceholder> JSX tag near offset ${start}.`
+      );
+    }
+
+    const fullMatch = content.slice(start, tagEnd);
+    const attrsBlock = content.slice(
+      start + marker.length,
+      tagEnd - closing.length
+    );
+    result += replacer(fullMatch, attrsBlock, closing);
+    cursor = tagEnd;
+  }
+
+  return result;
 }
 
 function transformIcons(content: string, iconLibrary: string): string {
@@ -180,9 +408,9 @@ function transformIcons(content: string, iconLibrary: string): string {
 
   const iconNames = new Set<string>();
   const attrPattern = new RegExp(`\\b${iconLibrary}="([^"]+)"`);
-  let out = content.replace(
-    ICON_PLACEHOLDER_ELEMENT_REGEX,
-    (fullMatch, attrsBlock: string, closing: string) => {
+  let out = replaceIconPlaceholderTags(
+    content,
+    (fullMatch, attrsBlock, closing) => {
       const match = attrPattern.exec(attrsBlock);
       if (!match?.[1]) {
         throw new Error(
@@ -192,16 +420,26 @@ function transformIcons(content: string, iconLibrary: string): string {
       iconNames.add(match[1]);
       const rest = attrsBlock.replace(ICON_LIBRARY_ATTR_REGEX, '');
       const normalizedRest = rest.trim() === '' ? ' ' : rest;
+
+      if (iconLibrary === 'hugeicons') {
+        const hasStrokeWidth = /\bstrokeWidth=/.test(rest);
+        const strokeProp = hasStrokeWidth ? '' : ' strokeWidth={2}';
+        return `<HugeiconsIcon icon={${match[1]}}${strokeProp}${normalizedRest}${closing}`;
+      }
+
       return `<${match[1]}${normalizedRest}${closing}`;
     }
   );
 
   if (ICON_PLACEHOLDER_IMPORT_REGEX.test(out)) {
     const sortedIcons = [...iconNames].sort().join(', ');
-    const replacement =
-      sortedIcons.length > 0
-        ? `import { ${sortedIcons} } from '${pkg}';\n`
-        : '';
+    let replacement = '';
+    if (sortedIcons.length > 0) {
+      replacement =
+        iconLibrary === 'hugeicons'
+          ? `import { HugeiconsIcon } from '@hugeicons/react';\nimport { ${sortedIcons} } from '${pkg}';\n`
+          : `import { ${sortedIcons} } from '${pkg}';\n`;
+    }
     out = out.replace(ICON_PLACEHOLDER_IMPORT_REGEX, replacement);
   }
 
@@ -242,21 +480,42 @@ export function transformRegistryFileContent(
     /(['"])@\/registry\/hooks\//g,
     `$1${aliases.hooksImport}/`
   );
-  out = out.replaceAll(/(['"])cn\1/g, `$1${aliases.utilsImport}$1`);
+  // Anchor `cn` rewrite to import/export specifiers so literals like `locale === 'cn'` stay untouched.
+  out = out.replaceAll(
+    /(\bfrom\s+)(['"])cn\2/g,
+    `$1$2${aliases.utilsImport}$2`
+  );
 
   return transformIcons(out, iconLibrary);
+}
+
+function normalizeOverrideDir(rawDir: string): string {
+  const trimmed = rawDir.trim().replaceAll('\\', '/');
+  if (trimmed === '.' || trimmed === './') {
+    return '';
+  }
+  let normalized = trimmed;
+  while (normalized.startsWith('./')) {
+    normalized = normalized.slice(2);
+  }
+  normalized = normalized.replace(/\/+$/, '');
+  if (!normalized || normalized === '.') {
+    return '';
+  }
+  return assertSafeRelativePath(normalized);
 }
 
 export function resolveRegistryTargetPath(
   file: ShadcnRegistryItem['files'][number],
   componentsConfig: ComponentsJson | null,
-  overrideDir?: string
+  overrideDir?: string,
+  atPrefix = 'src'
 ): string {
-  const aliases = resolveAliases(componentsConfig);
+  const aliases = resolveAliases(componentsConfig, atPrefix);
   const rawTarget = file.target?.trim();
 
-  if (overrideDir) {
-    const base = overrideDir.replace(/\/+$/, '');
+  if (overrideDir !== undefined) {
+    const base = normalizeOverrideDir(overrideDir);
     const stripped = rawTarget
       ? rawTarget
           .replace(/^@(?:components|ui|lib|hooks)\//, '')
@@ -308,11 +567,7 @@ export function resolveRegistryTargetPath(
       return assertSafeRelativePath(`${aliases.libDir}/${baseName}`);
     }
     case 'registry:component': {
-      return assertSafeRelativePath(
-        normalizedSource.startsWith('components/')
-          ? `${aliases.componentsDir}/${normalizedSource.slice('components/'.length)}`
-          : `${aliases.componentsDir}/${baseName}`
-      );
+      return assertSafeRelativePath(`${aliases.componentsDir}/${baseName}`);
     }
     default: {
       return assertSafeRelativePath(normalizedSource);
@@ -496,7 +751,9 @@ async function loadRegistryItem(
         throw error;
       }
     }
-    throw new Error(`Registry item "${bareName}" not found in ${dir}.`);
+    throw new Error(
+      `Registry item "${itemSpecifier}" not found in ${options.registryDir}.`
+    );
   }
 
   const req = buildItemRequest(itemSpecifier, options);
@@ -523,31 +780,87 @@ async function readOptionalText(filePath: string): Promise<string | null> {
   }
 }
 
+function resolveItemSource(
+  specifier: string,
+  options: SyncRegistryOptions,
+  existingState: UiSyncStateV1 | null,
+  defaultStyle: string | undefined
+): TrackedItemSource {
+  if (options.registryDir) {
+    return {
+      registryDir: options.registryDir,
+      ...(defaultStyle ? { style: defaultStyle } : {}),
+    };
+  }
+  if (options.registry) {
+    return {
+      registry: options.registry,
+      ...(defaultStyle ? { style: defaultStyle } : {}),
+    };
+  }
+
+  const saved = existingState?.items?.[specifier];
+  if (saved) {
+    return {
+      ...saved,
+      ...(options.style ? { style: options.style } : {}),
+    };
+  }
+
+  // Legacy state files without per-item `items` map fall back to top-level registry.
+  if (existingState && !specifier.startsWith('@')) {
+    if (existingState.registry.startsWith('local:')) {
+      return {
+        registryDir: existingState.registry.slice('local:'.length),
+        ...(defaultStyle ? { style: defaultStyle } : {}),
+      };
+    }
+    if (existingState.registry !== 'components.json') {
+      return {
+        registry: existingState.registry,
+        ...(defaultStyle ? { style: defaultStyle } : {}),
+      };
+    }
+  }
+
+  return defaultStyle ? { style: defaultStyle } : {};
+}
+
 export async function syncRegistryItems(
   options: SyncRegistryOptions
 ): Promise<SyncRegistryResult> {
   const cwd = await fs.realpath(path.resolve(options.cwd ?? process.cwd()));
   const env = loadProjectEnv(cwd);
-  const [componentsConfig, statePath] = await Promise.all([
-    readOptionalComponentsJson(cwd),
-    assertNoSymlinkChain(cwd, options.stateFile ?? DEFAULT_STATE_FILE),
-  ]);
-  const baseRoot = path.resolve(
+  const stateFileOption = options.stateFile ?? DEFAULT_STATE_FILE;
+  const stateDir = await assertContainedRoot(
     cwd,
-    path.dirname(options.stateFile ?? DEFAULT_STATE_FILE),
-    'base'
+    path.dirname(stateFileOption)
   );
-  const reviewRoot = path.resolve(cwd, options.reviewDir ?? DEFAULT_REVIEW_DIR);
-  const existingState = await readOptionalState(statePath);
+  const statePath = await assertNoSymlinkChain(
+    stateDir,
+    path.basename(stateFileOption)
+  );
+  const [componentsConfig, atPrefix, baseRoot, reviewRoot, existingState] =
+    await Promise.all([
+      readOptionalComponentsJson(cwd),
+      resolveAtAliasPrefix(cwd),
+      assertContainedRoot(
+        cwd,
+        path.join(path.dirname(stateFileOption), 'base')
+      ),
+      assertContainedRoot(cwd, options.reviewDir ?? DEFAULT_REVIEW_DIR),
+      readOptionalState(statePath),
+    ]);
 
   const requestedItems =
     options.items && options.items.length > 0
-      ? [...options.items]
+      ? [...new Set(options.items)]
       : existingState
         ? [
-            ...new Set(
-              Object.values(existingState.files).map((entry) => entry.item)
-            ),
+            ...new Set([
+              ...Object.keys(existingState.items ?? {}),
+              ...Object.values(existingState.files).map((entry) => entry.item),
+            ]),
           ].sort()
         : [];
 
@@ -565,30 +878,32 @@ export async function syncRegistryItems(
   const style =
     options.style ?? componentsConfig?.style ?? existingState?.style;
 
+  const nextItemsState: Record<string, TrackedItemSource> = {
+    ...existingState?.items,
+  };
   const loadedItems: Array<{ item: ShadcnRegistryItem; specifier: string }> =
     [];
   const allRegistryDeps = new Set<string>();
 
   for (const specifier of requestedItems) {
+    const itemSource = resolveItemSource(
+      specifier,
+      options,
+      existingState,
+      style
+    );
     const item = await loadRegistryItem(specifier, {
       componentsConfig,
       cwd,
       env,
       fetchImpl: options.fetchImpl,
-      registry:
-        options.registry ??
-        (existingState &&
-        !specifier.startsWith('@') &&
-        !options.registryDir &&
-        !existingState.registry.startsWith('local:') &&
-        existingState.registry !== 'components.json'
-          ? existingState.registry
-          : undefined),
-      registryDir: options.registryDir,
-      style,
+      registry: itemSource.registry,
+      registryDir: itemSource.registryDir,
+      style: itemSource.style ?? style,
       tokenEnv: options.tokenEnv,
     });
     loadedItems.push({ item, specifier });
+    nextItemsState[specifier] = itemSource;
     for (const dep of item.registryDependencies ?? []) {
       allRegistryDeps.add(dep);
     }
@@ -606,7 +921,8 @@ export async function syncRegistryItems(
       const relPath = resolveRegistryTargetPath(
         file,
         componentsConfig,
-        options.dir
+        options.dir,
+        atPrefix
       );
       const transformed = transformRegistryFileContent(
         file.content,
@@ -624,15 +940,31 @@ export async function syncRegistryItems(
   // Fail closed on duplicate or colliding target paths across items before writing anything.
   assertNoPathCollisions(planned.map((entry) => entry.relPath));
 
+  // Preflight all target, base, and review symlink checks before writing any byte to disk.
+  const preflightPaths = await Promise.all(
+    planned.map(async (entry) => ({
+      baseAbs: await assertNoSymlinkChain(baseRoot, entry.relPath),
+      destAbs: await assertNoSymlinkChain(cwd, entry.relPath),
+      patchAbs: await assertNoSymlinkChain(
+        reviewRoot,
+        `${entry.relPath}.patch`
+      ),
+      upstreamAbs: await assertNoSymlinkChain(
+        reviewRoot,
+        `${entry.relPath}.upstream`
+      ),
+    }))
+  );
+
   const nextFilesState: UiSyncStateV1['files'] = {
     ...existingState?.files,
   };
   const reports: UiSyncFileReport[] = [];
   const dryRun = Boolean(options.check || options.dryRun);
 
-  for (const entry of planned) {
-    const destAbs = await assertNoSymlinkChain(cwd, entry.relPath);
-    const baseAbs = await assertNoSymlinkChain(baseRoot, entry.relPath);
+  for (let i = 0; i < planned.length; i += 1) {
+    const entry = planned[i];
+    const { baseAbs, destAbs, patchAbs, upstreamAbs } = preflightPaths[i];
     const localContent = await readOptionalText(destAbs);
     const localHash = localContent === null ? null : sha256Hex(localContent);
     const recordedBase = existingState?.files[entry.relPath];
@@ -685,38 +1017,47 @@ export async function syncRegistryItems(
         sha256: entry.upstreamHash,
       };
     } else {
-      status = 'review';
-      diffText =
-        baseContent !== null
-          ? createUnifiedDiff(entry.relPath, baseContent, entry.content)
-          : createUnifiedDiff(entry.relPath, localContent ?? '', entry.content);
+      const reviewedUpstream = options.accept
+        ? await readOptionalText(upstreamAbs)
+        : null;
+      const canAcceptReviewed =
+        Boolean(options.accept) &&
+        reviewedUpstream !== null &&
+        sha256Hex(reviewedUpstream) === entry.upstreamHash;
 
-      const upstreamRel = `${entry.relPath}.upstream`;
-      const upstreamAbs = await assertNoSymlinkChain(reviewRoot, upstreamRel);
-      upstreamPath = path.relative(cwd, upstreamAbs).replaceAll('\\', '/');
-
-      if (!dryRun) {
-        await writeFileAtomic(upstreamAbs, entry.content);
-        if (baseContent !== null && diffText) {
-          const patchRel = `${entry.relPath}.patch`;
-          const patchAbs = await assertNoSymlinkChain(reviewRoot, patchRel);
-          patchPath = path.relative(cwd, patchAbs).replaceAll('\\', '/');
-          await writeFileAtomic(patchAbs, diffText);
-        }
-        if (options.accept) {
+      if (canAcceptReviewed) {
+        status = 'synced';
+        if (!dryRun) {
           await writeFileAtomic(baseAbs, entry.content);
-          nextFilesState[entry.relPath] = {
-            item: entry.itemSpecifier,
-            sha256: entry.upstreamHash,
-          };
+          await fs.rm(upstreamAbs, { force: true }).catch(() => undefined);
+          await fs.rm(patchAbs, { force: true }).catch(() => undefined);
         }
-      } else if (baseContent !== null && diffText) {
-        patchPath = path
-          .relative(
-            cwd,
-            await assertNoSymlinkChain(reviewRoot, `${entry.relPath}.patch`)
-          )
-          .replaceAll('\\', '/');
+        nextFilesState[entry.relPath] = {
+          item: entry.itemSpecifier,
+          sha256: entry.upstreamHash,
+        };
+      } else {
+        status = 'review';
+        diffText =
+          baseContent !== null
+            ? createUnifiedDiff(entry.relPath, baseContent, entry.content)
+            : createUnifiedDiff(
+                entry.relPath,
+                localContent ?? '',
+                entry.content
+              );
+
+        upstreamPath = path.relative(cwd, upstreamAbs).replaceAll('\\', '/');
+
+        if (!dryRun) {
+          await writeFileAtomic(upstreamAbs, entry.content);
+          if (baseContent !== null && diffText) {
+            patchPath = path.relative(cwd, patchAbs).replaceAll('\\', '/');
+            await writeFileAtomic(patchAbs, diffText);
+          }
+        } else if (baseContent !== null && diffText) {
+          patchPath = path.relative(cwd, patchAbs).replaceAll('\\', '/');
+        }
       }
     }
 
@@ -740,11 +1081,15 @@ export async function syncRegistryItems(
     const sortedFiles = Object.fromEntries(
       Object.entries(nextFilesState).sort(([a], [b]) => a.localeCompare(b))
     );
+    const sortedItems = Object.fromEntries(
+      Object.entries(nextItemsState).sort(([a], [b]) => a.localeCompare(b))
+    );
     await writeFileAtomic(
       statePath,
       `${JSON.stringify(
         {
           files: sortedFiles,
+          items: sortedItems,
           registry: registrySource,
           ...(style ? { style } : {}),
           version: 1,

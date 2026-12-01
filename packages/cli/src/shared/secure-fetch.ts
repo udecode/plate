@@ -5,6 +5,7 @@ import type { z } from 'zod';
 
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', '::1', '[::1]', 'localhost']);
 const ENV_TEMPLATE_REGEX = /\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g;
+const DEFAULT_FETCH_TIMEOUT_MS = 30_000;
 
 function parseEnvFile(content: string): Record<string, string> {
   const parsed: Record<string, string> = {};
@@ -24,6 +25,11 @@ function parseEnvFile(content: string): Record<string, string> {
       (value.startsWith("'") && value.endsWith("'"))
     ) {
       value = value.slice(1, -1);
+    } else {
+      const commentIdx = value.search(/\s+#/);
+      if (commentIdx !== -1) {
+        value = value.slice(0, commentIdx).trim();
+      }
     }
     parsed[key] = value;
   }
@@ -56,7 +62,7 @@ export function assertSecureUrl(rawUrl: string): URL {
   try {
     url = new URL(rawUrl);
   } catch {
-    throw new Error(`Invalid URL: ${rawUrl}`);
+    throw new Error('Invalid URL configured for registry request.');
   }
 
   if (url.username || url.password) {
@@ -131,6 +137,7 @@ export async function secureFetchJson<T>(
       ...options.headers,
     },
     redirect: 'error',
+    signal: AbortSignal.timeout(DEFAULT_FETCH_TIMEOUT_MS),
   });
 
   if (!response.ok) {

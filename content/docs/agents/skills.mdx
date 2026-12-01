@@ -31,6 +31,16 @@ npx @platejs/cli skills sync --registry <bundle-url> --token-env <ENV_VAR>
 
 `plate skills sync` verifies per-file SHA-256 digests before writing into `.agents/skills/`, records ownership in `.agents/skills/.plate-skills-lock.json`, and supports `--skills <a,b>`, `--check`, and `--dry-run`.
 
+## Sync copied registry UI (`plate sync`)
+
+Update copied shadcn registry components while preserving your local styling edits:
+
+```bash
+npx @platejs/cli sync @plate/callout
+```
+
+`plate sync` resolves aliases from `components.json` and `tsconfig.json`, hashes the exact transformed output in `.plate-ui-sync/last-sync.json`, auto-updates untouched files, and writes upstream-only unified diffs under `.plate-ui-sync/review/` whenever a file has local edits (never overwriting un-baselined files on first run). After merging a reviewed change manually, run `npx @platejs/cli sync --accept` to advance the recorded base and clear accepted review files, or run `npx @platejs/cli sync --check` in CI to detect drift.
+
 ## What the skill covers
 
 `SKILL.md` stays concise and routes agents to the reference guide that matches the task:

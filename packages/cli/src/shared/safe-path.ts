@@ -55,15 +55,24 @@ export function assertNoPathCollisions(relPaths: readonly string[]): void {
     seenLower.set(lower, entry);
   }
 
-  const sorted = [...normalized].sort((a, b) =>
-    a.toLowerCase().localeCompare(b.toLowerCase())
-  );
-  for (let i = 0; i < sorted.length - 1; i += 1) {
-    const current = sorted[i].toLowerCase();
-    const next = sorted[i + 1].toLowerCase();
-    if (next.startsWith(`${current}/`)) {
+  // Check every ancestor directory prefix against all file paths so non-adjacent
+  // entries such as ['a', 'a-x', 'a/b'] or ['a', 'a.x', 'a/b'] always fail closed.
+  const ancestorDirs = new Map<string, string>();
+  for (const entry of normalized) {
+    const parts = entry.split('/');
+    for (let i = 1; i < parts.length; i += 1) {
+      const dirPrefix = parts.slice(0, i).join('/').toLowerCase();
+      if (!ancestorDirs.has(dirPrefix)) {
+        ancestorDirs.set(dirPrefix, entry);
+      }
+    }
+  }
+
+  for (const entry of normalized) {
+    const conflictingDescendant = ancestorDirs.get(entry.toLowerCase());
+    if (conflictingDescendant) {
       throw new Error(
-        `File and directory path conflict: ${JSON.stringify(sorted[i])} vs ${JSON.stringify(sorted[i + 1])}`
+        `File and directory path conflict: ${JSON.stringify(entry)} vs ${JSON.stringify(conflictingDescendant)}`
       );
     }
   }
@@ -100,6 +109,31 @@ async function canonicalizeRoot(rootDir: string): Promise<string> {
       throw error;
     }
   }
+}
+
+/**
+ * Resolves `targetDir` relative to canonical `baseCwd`, walking `lstat` on
+ * every intermediate segment inside `baseCwd` so a symlinked parent directory
+ * (e.g. `<cwd>/.agents -> /outside` when `/outside/skills` exists) fails closed.
+ */
+export async function assertContainedRoot(
+  baseCwd: string,
+  targetDir: string
+): Promise<string> {
+  const canonicalCwd = await fs.realpath(path.resolve(baseCwd));
+  const resolved = path.resolve(canonicalCwd, targetDir);
+  const rel = path.relative(canonicalCwd, resolved);
+
+  if (!rel || rel === '.') {
+    return canonicalCwd;
+  }
+
+  if (rel.startsWith('..') || path.isAbsolute(rel)) {
+    return canonicalizeRoot(resolved);
+  }
+
+  const posixRel = rel.split(path.sep).join('/');
+  return assertNoSymlinkChain(canonicalCwd, posixRel);
 }
 
 export async function assertNoSymlinkChain(
