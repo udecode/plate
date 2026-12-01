@@ -356,23 +356,23 @@ when the stream ends or the user stops it:
 ```ts
 const stream = editor.api.markdown.stream();
 
-// As chunks arrive:
 const snapshot = stream.append(chunk);
 if (snapshot.ok) {
   renderPreview(snapshot.nodes);
 }
 
-// When the stream finishes or the user stops it:
 const final = stream.finish();
-if (final.ok && final.slice) {
+if (final.ok) {
   applyFinalSlice(final.slice);
 }
 ```
 
-Each call returns a `MarkdownStreamSnapshot` with a monotonic `revision`, a
-typed `delta` (`reset`, `splice`, `append-text`, `append-code`,
-`append-table-row`, or `replace-table-row`), and `nodes` on success. `slice` is
-attached only when `done` is `true` and `ok` is `true`.
+`append()` and `set()` return a `MarkdownStreamSnapshot` discriminated union:
+`{ ok: true, nodes, diagnostics }` with warning-only diagnostics on success, or
+`{ ok: false, diagnostics }` with an error-first diagnostic tuple on failure.
+`finish()` returns a `MarkdownSliceParseResult` matching `parseSlice` (or
+`parseInline` in `'inline'` mode), with `final.slice` available whenever
+`final.ok` is `true`.
 
 During streaming, the preview runs under `lossPolicy: 'allow'` so incomplete
 constructs stay visible instead of failing the preview. A single-pass bounded
@@ -384,20 +384,20 @@ unclosed tags at the end of the source. Unfinished links default to placeholder 
 previewing the label with a safe destination until the URL closes; pass
 `incompleteLinks: 'text'` to preview them as plain text instead.
 
-Committed blocks keep their node objects and list ids across chunks while the
-plugins and limits stay unchanged. Plain prose paragraphs, open code fences,
-and fixed-width GFM table rows advance incrementally without reparsing earlier
-committed blocks. When a later chunk introduces a link reference definition,
-footnote definition, wider table row, or state change from a whole-document
-remark plugin, the stream invalidates the affected prefix and reconciles
-automatically.
+Committed blocks and fixed-width GFM table rows keep `===` object identity and
+list ids across snapshots while the plugins and limits stay unchanged. Plain
+prose paragraphs, open code fences, and fixed-width GFM table rows advance
+incrementally without reparsing earlier committed blocks. When a later chunk
+introduces a link reference definition, footnote definition, wider table row,
+or state change from a whole-document remark plugin, the stream invalidates the
+affected prefix and reconciles automatically.
 
 `finish()` parses under the stream's configured `lossPolicy` (strict
 `'reject'` by default). For local remark plugins, committed blocks that
-reported no diagnostics keep their identity when they match the final strict
-result up to list ids; for custom whole-tree remark transformers, `finish()`
-reconciles against a full parse so the final result always matches
-`editor.api.markdown.parseSlice(source)` up to list ids. Pass
+reported no diagnostics keep their identity in `final.slice.content` when they
+match the final strict result up to list ids; for custom whole-tree remark
+transformers, `finish()` reconciles against a full parse so the final result
+always matches `editor.api.markdown.parseSlice(source)` up to list ids. Pass
 `mode: 'inline'` to stream inline content whose `finish()` matches
 `editor.api.markdown.parseInline(source)`.
 
@@ -408,12 +408,11 @@ supplies the plugins and is not edited:
 <EditorStatic editor={editor} document={{ children: snapshot.nodes }} />
 ```
 
-To publish a stream into an editable editor outside undo history, check
-`snapshot.delta.baseRevision` against the last published revision and verify
-each target `NodeKey` still exists before applying incremental edits (`splice`,
-`append-text`, `append-code`, `append-table-row`, `replace-table-row`). If
-user edits moved or removed a streamed anchor, fall back to a full document
-replace or stop applying deltas. An editor with authored changes records every
+To publish a stream into an editable editor outside undo history, compare
+consecutive frozen snapshots by `===` identity and verify each anchored block
+and table-row `NodeKey` still matches before splicing only changed blocks or
+trailing table rows. If user edits moved or removed a streamed anchor, fall
+back to a full document replace. An editor with authored changes records every
 node write as an authored change, so an editable preview with authored changes
 always replaces the value.
 

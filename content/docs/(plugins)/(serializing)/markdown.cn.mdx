@@ -329,19 +329,16 @@ if (snapshot.ok) {
 
 // Stream 结束或用户停止时：
 const final = stream.finish();
-if (final.ok && final.slice) {
+if (final.ok) {
   applyFinalSlice(final.slice);
 }
 ```
 
-每次调用都返回 `MarkdownStreamSnapshot`，包含单调递增的 `revision`、带类型的
-`delta`（`reset`、`splice`、`append-text`、`append-code`、`append-table-row` 或
-`replace-table-row`），成功时附带 `nodes`。`slice` 仅在 `done` 为 `true` 且 `ok` 为
-`true` 时提供。
+`append()` 和 `set()` 返回判别联合类型 `MarkdownStreamSnapshot`：`ok: true` 时带有冻结的 `nodes` 与仅含警告的 `diagnostics`，`ok: false` 时带有错误优先的 `diagnostics`（无 `nodes`）。`finish()` 直接返回 `MarkdownSliceParseResult`，其结构与 `parseSlice()`（或在 `mode: 'inline'` 下与 `parseInline()`）一致。
 
 流式预览始终在 `lossPolicy: 'allow'` 下运行，让未完成的语法保持可见。单遍有界尾部修复器会闭合尚未结束的粗体、斜体、删除线、行内代码、行内与块级数学公式、链接、图片和 GFM 表格分隔行，隐藏末尾最多三个样式标记或单个反斜杠，并裁剪末尾有界长度的半个已注册 tag（例如 `Before <callo`），且不报告源码末尾未闭合的 tag。未完成的链接默认使用占位链接（`incompleteLinks: 'placeholder'`），在 URL 闭合前以安全占位目标预览标签；传入 `incompleteLinks: 'text'` 可改为纯文本预览。
 
-在 plugin 与 limits 未变时，已提交的 block 跨 chunk 保留其 node object 与 `listId`。普通段落、未闭合代码块以及固定列数的 GFM 表格行按增量推进，无需重解析前面已提交的 block。当后续 chunk 引入链接引用定义、脚注定义、更宽的表格行或全树 remark plugin 的状态变化时，stream 会自动使受影响前缀失效并重新对齐。
+在 plugin 与 limits 未变时，已提交的 block 和固定列数的 GFM 表格行跨 chunk 及进入 `finish().slice.content` 时均保持相同的冻结对象引用（`===`）与 `listId`。普通段落、未闭合代码块以及固定列数的 GFM 表格行按增量推进，无需重解析前面已提交的 block。当后续 chunk 引入链接引用定义、脚注定义、更宽的表格行或全树 remark plugin 的状态变化时，stream 会自动使受影响前缀失效并重新对齐。
 
 `finish()` 使用 stream 配置的 `lossPolicy`（默认严格 `'reject'`）。使用本地 remark plugin 时，未报告 diagnostic 的已提交 block 只要在 `listId` 之外与最终严格结果一致就会保留引用；存在全树 remark transformer 时，`finish()` 会对完整源码做一次对齐解析，确保最终结果在 `listId` 之外始终与 `editor.api.markdown.parseSlice(source)` 一致。传入 `mode: 'inline'` 可流式解析行内内容，其 `finish()` 与 `editor.api.markdown.parseInline(source)` 一致。
 
@@ -351,10 +348,7 @@ if (final.ok && final.slice) {
 <EditorStatic editor={editor} document={{ children: snapshot.nodes }} />
 ```
 
-若要在可编辑的 editor 中以不写入 undo history 的方式发布 stream，请先检查
-`snapshot.delta.baseRevision` 是否等于上次发布的 revision，并确认目标 `NodeKey`
-仍然存在，再应用增量更新（`splice`、`append-text`、`append-code`、
-`append-table-row`、`replace-table-row`）。如果用户的并发编辑移动或删除了流式锚点，请回退到整篇替换或停止应用 delta。启用 authored changes 的 editor 会把每次 node 写入记录为 authored change，因此启用 authored changes 的可编辑 preview 总是替换整个 value。
+若要在可编辑的 editor 中以不写入 undo history 的方式发布 stream，请根据已提交 block 与表格行上的冻结 `===` 引用进行差异同步，并在写入前核对锚定 `NodeKey` 仍然存在。这样即使在节流的多行帧中也能就地复用未变化的 block 与表格行；如果用户的并发编辑移动或删除了流式锚点，请回退到整篇替换或停止增量更新。启用 authored changes 的 editor 会把每次 node 写入记录为 authored change，因此启用 authored changes 的可编辑 preview 总是替换整个 value。
 
 Transport、abort signal、stream 生命周期与渲染节奏由调用方负责：
 

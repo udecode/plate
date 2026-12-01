@@ -25,7 +25,6 @@ export type {
   MarkdownSliceParseResult,
   MarkdownSourceLocation,
   MarkdownStream,
-  MarkdownStreamDelta,
   MarkdownStreamOptions,
   MarkdownStreamSnapshot,
   MarkdownSyncPluggable,

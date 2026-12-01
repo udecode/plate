@@ -16,7 +16,11 @@ import {
   ElementApi,
   type NodeKey,
 } from 'platejs';
-import type { MarkdownStream, MarkdownStreamSnapshot } from 'platejs/markdown';
+import type {
+  MarkdownSliceParseResult,
+  MarkdownStream,
+  MarkdownStreamSnapshot,
+} from 'platejs/markdown';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 import {
   type HTMLAttributes,
@@ -342,7 +346,7 @@ type Stream = {
 type LiveAdapterState = {
   keys: NodeKey[];
   nodes: readonly Descendant[];
-  revision: number;
+  rowKeys: NodeKey[];
   stream: MarkdownStream | null;
 };
 
@@ -368,7 +372,7 @@ export default function MarkdownStreamingDemo() {
   const liveAdapter = useRef<LiveAdapterState>({
     keys: [],
     nodes: [],
-    revision: -1,
+    rowKeys: [],
     stream: null,
   });
   const pausedRef = useRef(false);
@@ -424,10 +428,14 @@ export default function MarkdownStreamingDemo() {
   useEffect(() => () => cancelStream(streamRef), []);
 
   const publishSnapshot = (
-    snap: MarkdownStreamSnapshot,
+    snap: MarkdownStreamSnapshot | MarkdownSliceParseResult,
     owner: MarkdownStream
   ) => {
-    const nodes: readonly Descendant[] = snap.ok ? snap.nodes : [];
+    const nodes: readonly Descendant[] = snap.ok
+      ? 'slice' in snap
+        ? snap.slice.content
+        : snap.nodes
+      : [];
 
     if (preview === 'static') {
       const blocks = nodes.filter((node): node is PlateElement =>
@@ -440,7 +448,6 @@ export default function MarkdownStreamingDemo() {
         editor,
         liveAdapter.current,
         owner,
-        snap,
         nodes
       );
     }
@@ -471,7 +478,7 @@ export default function MarkdownStreamingDemo() {
     cancel();
     editor.update({ history: 'skip' }).value.replace({ children: [] });
     setStaticDocument(undefined);
-    liveAdapter.current = { keys: [], nodes: [], revision: -1, stream: null };
+    liveAdapter.current = { keys: [], nodes: [], rowKeys: [], stream: null };
     setPosition(0);
     setStatus('idle');
     setError(null);
@@ -486,7 +493,7 @@ export default function MarkdownStreamingDemo() {
 
     liveAdapter.current = {
       ...liveAdapter.current,
-      revision: -1,
+      rowKeys: [],
       stream: null,
     };
     if (initialDraft) {
@@ -549,12 +556,13 @@ export default function MarkdownStreamingDemo() {
     const oneShot = target.api.markdown.stream();
 
     cancel();
-    liveAdapter.current = { keys: [], nodes: [], revision: -1, stream: null };
+    liveAdapter.current = { keys: [], nodes: [], rowKeys: [], stream: null };
     const snap = complete
       ? (oneShot.set(prefix), oneShot.finish())
       : oneShot.set(prefix);
 
     publishSnapshot(snap, oneShot);
+    oneShot.reset();
     setPosition(index);
     setStatus(complete ? 'finished' : 'idle');
   };
@@ -774,92 +782,37 @@ export default function MarkdownStreamingDemo() {
   );
 }
 
-// Verify stream identity, baseRevision, and anchored block NodeKeys before
-// applying incremental deltas so concurrent edits never mutate the wrong block.
+function sameElementProps(a: PlateElement, b: PlateElement): boolean {
+  const aKeys = Object.keys(a);
+  const bKeys = Object.keys(b);
+
+  if (aKeys.length !== bKeys.length) return false;
+
+  for (const key of aKeys) {
+    if (key === 'children') continue;
+    if (
+      (a as Record<string, unknown>)[key] !==
+      (b as Record<string, unknown>)[key]
+    ) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+// Reconcile from frozen === object identity on committed blocks and table rows,
+// verifying anchored NodeKeys so concurrent edits never mutate the wrong block.
 function applyStreamSnapshot(
   editor: PlateEditor,
   prev: LiveAdapterState,
   owner: MarkdownStream,
-  snap: MarkdownStreamSnapshot,
   nodes: readonly Descendant[]
 ): LiveAdapterState {
-  const { delta } = snap;
   const currentChildren = editor.read.children();
-  const anchorsIntact =
-    prev.stream === owner &&
-    delta.kind !== 'reset' &&
-    delta.baseRevision === prev.revision &&
-    currentChildren.length === prev.keys.length &&
-    prev.keys.every((key, index) => editor.key(currentChildren[index]) === key);
+  let start = 0;
 
-  if (
-    anchorsIntact &&
-    delta.kind === 'splice' &&
-    delta.from > 0 &&
-    delta.from <= currentChildren.length
-  ) {
-    if (delta.from < currentChildren.length || nodes.length > delta.from) {
-      editor.update({ history: 'skip' }, (tx) => {
-        tx.nodes.replaceChildren(nodes.slice(delta.from), {
-          at: [],
-          index: delta.from,
-        });
-      });
-    }
-  } else if (
-    anchorsIntact &&
-    (delta.kind === 'append-table-row' || delta.kind === 'replace-table-row') &&
-    delta.blockIndex < currentChildren.length
-  ) {
-    const currentTable = currentChildren[delta.blockIndex];
-    const targetBlock = nodes[delta.blockIndex];
-    const isReplace = delta.kind === 'replace-table-row';
-    const validRowIndex =
-      ElementApi.isElement(currentTable) &&
-      ElementApi.isElement(targetBlock) &&
-      currentTable.type === targetBlock.type &&
-      (isReplace
-        ? delta.rowIndex >= 0 && delta.rowIndex < currentTable.children.length
-        : delta.rowIndex === currentTable.children.length);
-
-    if (validRowIndex) {
-      // Update only the target row inside the anchored table so untouched
-      // header and body cells preserve their NodeKeys and editor selection.
-      editor.update({ history: 'skip' }, (tx) => {
-        tx.nodes.replaceChildren([delta.row], {
-          at: [delta.blockIndex],
-          count: isReplace ? 1 : 0,
-          index: delta.rowIndex,
-        });
-      });
-    } else if (targetBlock) {
-      editor.update({ history: 'skip' }, (tx) => {
-        tx.nodes.replaceChildren([targetBlock], {
-          at: [],
-          index: delta.blockIndex,
-          count: 1,
-        });
-      });
-    }
-  } else if (
-    anchorsIntact &&
-    (delta.kind === 'append-text' || delta.kind === 'append-code') &&
-    delta.blockIndex < currentChildren.length
-  ) {
-    const targetBlock = nodes[delta.blockIndex];
-
-    if (targetBlock) {
-      editor.update({ history: 'skip' }, (tx) => {
-        tx.nodes.replaceChildren([targetBlock], {
-          at: [],
-          index: delta.blockIndex,
-          count: 1,
-        });
-      });
-    }
-  } else {
-    let start = 0;
-
+  if (prev.stream === owner) {
     while (
       start < nodes.length &&
       start < currentChildren.length &&
@@ -868,6 +821,64 @@ function applyStreamSnapshot(
     ) {
       start += 1;
     }
+  }
+
+  if (start === nodes.length && start === currentChildren.length) {
+    return { keys: prev.keys, nodes, rowKeys: prev.rowKeys, stream: owner };
+  }
+
+  let updatedTableInPlace = false;
+
+  if (
+    prev.stream === owner &&
+    start === nodes.length - 1 &&
+    currentChildren.length === nodes.length &&
+    currentChildren.length === prev.keys.length &&
+    editor.key(currentChildren[start]) === prev.keys[start]
+  ) {
+    const prevBlock = prev.nodes[start];
+    const nextBlock = nodes[start];
+    const currentBlock = currentChildren[start];
+
+    if (
+      ElementApi.isElement(prevBlock) &&
+      ElementApi.isElement(nextBlock) &&
+      ElementApi.isElement(currentBlock) &&
+      sameElementProps(prevBlock, nextBlock) &&
+      currentBlock.type === nextBlock.type &&
+      currentBlock.children.length === prev.rowKeys.length &&
+      prev.rowKeys.every(
+        (key, index) => editor.key(currentBlock.children[index]) === key
+      )
+    ) {
+      let rowStart = 0;
+
+      while (
+        rowStart < nextBlock.children.length &&
+        rowStart < prevBlock.children.length &&
+        prevBlock.children[rowStart] === nextBlock.children[rowStart]
+      ) {
+        rowStart += 1;
+      }
+
+      if (rowStart > 0) {
+        updatedTableInPlace = true;
+        if (
+          rowStart < currentBlock.children.length ||
+          nextBlock.children.length > rowStart
+        ) {
+          editor.update({ history: 'skip' }, (tx) => {
+            tx.nodes.replaceChildren(nextBlock.children.slice(rowStart), {
+              at: [start],
+              index: rowStart,
+            });
+          });
+        }
+      }
+    }
+  }
+
+  if (!updatedTableInPlace) {
     if (start === 0) {
       editor.update({ history: 'skip' }).value.replace({ children: nodes });
     } else {
@@ -878,11 +889,14 @@ function applyStreamSnapshot(
   }
 
   const nextChildren = editor.read.children();
+  const lastChild = nextChildren.at(-1);
 
   return {
     keys: nextChildren.map((child) => editor.key(child)),
     nodes,
-    revision: snap.revision,
+    rowKeys: ElementApi.isElement(lastChild)
+      ? lastChild.children.map((row) => editor.key(row))
+      : [],
     stream: owner,
   };
 }

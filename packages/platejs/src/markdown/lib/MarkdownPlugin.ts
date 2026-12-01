@@ -102,7 +102,7 @@ export type MarkdownApi<V extends Value = Value> = Readonly<{
   ) => MarkdownSerializeResult;
   /**
    * Create a stateful incremental streaming Markdown session for block or
-   * inline content, returning revisioned deltas and a validated final slice.
+   * inline content, returning frozen preview snapshots and a validated final slice.
    */
   stream: (options?: MarkdownStreamOptions) => MarkdownStream<V>;
 }>;

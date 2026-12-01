@@ -683,7 +683,7 @@ export const CopilotPlugin = definePlugin(PLUGINS.copilot, {
 
             if (finished.ok) {
               const normalizedFinished = normalizeCopilotInlineNodes(
-                finished.nodes
+                finished.slice.content
               );
 
               if (

@@ -677,6 +677,13 @@ export const createAIDraftSession = (
 
     const streamSnapshot = activeStream.append(markdownDelta);
 
+    if (!streamSnapshot.ok) {
+      return emit({
+        error: streamSnapshot.diagnostics[0].message,
+        status: 'streaming',
+      });
+    }
+
     return updateStreamPreview(streamSnapshot.nodes);
   };
 
@@ -702,6 +709,13 @@ export const createAIDraftSession = (
     }
 
     const streamSnapshot = activeStream.set(accumulatedMarkdown);
+
+    if (!streamSnapshot.ok) {
+      return emit({
+        error: streamSnapshot.diagnostics[0].message,
+        status: 'streaming',
+      });
+    }
 
     return updateStreamPreview(streamSnapshot.nodes);
   };
@@ -1113,7 +1127,12 @@ export const createAIDraftSession = (
     );
 
     if (mode === 'detached') {
-      const finalNodes = stream ? stream.finish().nodes : snapshot.draftNodes;
+      const finalResult = stream ? stream.finish() : null;
+      const finalNodes = finalResult
+        ? finalResult.ok
+          ? finalResult.slice.content
+          : []
+        : snapshot.draftNodes;
       const sanitized = sanitizeDraftOutput(finalNodes);
       const removedUrls = [
         ...new Set([...rawDisallowedUrls, ...sanitized.removedUrls]),
@@ -1122,6 +1141,9 @@ export const createAIDraftSession = (
       if (sanitized.nodes.length === 0) {
         emit({
           draftNodes: EMPTY_DRAFT_NODES,
+          ...(finalResult && !finalResult.ok
+            ? { error: finalResult.diagnostics[0].message }
+            : {}),
           status: 'idle',
         });
 
@@ -1174,8 +1196,11 @@ export const createAIDraftSession = (
       return Object.freeze({ status: 'stale' });
     }
 
-    const finalStreamNodes = stream
-      ? stream.finish().nodes
+    const finalResult = stream ? stream.finish() : null;
+    const finalStreamNodes = finalResult
+      ? finalResult.ok
+        ? finalResult.slice.content
+        : []
       : snapshot.draftNodes;
     const sanitized = sanitizeDraftOutput(finalStreamNodes);
     const removedUrls = [
@@ -1197,6 +1222,9 @@ export const createAIDraftSession = (
       emit({
         changeId: null,
         draftNodes: EMPTY_DRAFT_NODES,
+        ...(finalResult && !finalResult.ok
+          ? { error: finalResult.diagnostics[0].message }
+          : {}),
         status: 'idle',
       });
 

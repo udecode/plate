@@ -69,7 +69,8 @@
       "2026-11-30-ink-agent-unification",
       "2026-11-30-prompt-editor-codec-and-ergonomics",
       "2026-11-29-ai-agent-and-webmcp",
-      "2026-11-29-ai-agent-webmcp-and-copilot-fixes"
+      "2026-11-29-ai-agent-webmcp-and-copilot-fixes",
+      "2026-11-28-streaming-markdown-engine"
     ],
     "webmcp": [
       "2026-11-30-agent-chat-webmcp-and-ai-menu",

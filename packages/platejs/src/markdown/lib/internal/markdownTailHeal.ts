@@ -26,6 +26,7 @@ export type HealedMarkdownTail = Readonly<{
   healed: string;
   heldSuffix: string;
   modified: boolean;
+  rawHtmlTail: boolean;
 }>;
 
 const TAIL_GRAMMAR_PROBE =
@@ -193,10 +194,10 @@ const CONTAINER_PREFIX_RE =
   /^(?:[ \t]*>[ \t]?|[ \t]*(?:[*+-]|\d{1,9}[.)])[ \t]+)*/;
 const BLOCK_START_RE =
   /^ {0,3}(?:#{1,6}(?:[ \t]|$)|>|(?:[*+-]|\d{1,9}[.)])[ \t])/;
-const INDENTED_CODE_RE = /^(?: {4}|\t)/;
+export const INDENTED_CODE_RE = /^(?: {4}|\t)/;
 const MATH_FENCE_RE = /^ {0,3}\$\$[ \t]*$/;
-const BLANK_RE = /^[ \t]*$/;
-const RAW_HTML_BLOCKS: ReadonlyArray<readonly [RegExp, RegExp]> = [
+export const BLANK_RE = /^[ \t]*$/;
+export const RAW_HTML_BLOCKS: ReadonlyArray<readonly [RegExp, RegExp]> = [
   [
     /^ {0,3}<(?:pre|script|style|textarea)(?=[ \t>]|$)/i,
     /<\/(?:pre|script|style|textarea)>/i,
@@ -206,6 +207,38 @@ const RAW_HTML_BLOCKS: ReadonlyArray<readonly [RegExp, RegExp]> = [
   [/^ {0,3}<!\[CDATA\[/, /\]\]>/],
   [/^ {0,3}<![A-Za-z]/, />/],
 ];
+
+export const matchFenceOpen = (
+  line: string,
+  pattern: RegExp = FENCE_RE
+): Readonly<{ char: string; length: number }> | null => {
+  const match = pattern.exec(line);
+
+  if (
+    !match ||
+    (!match[1].startsWith('~') &&
+      line.slice(match[0].length).includes(match[1][0]))
+  ) {
+    return null;
+  }
+
+  return { char: match[1][0], length: match[1].length };
+};
+
+export const isFenceClose = (
+  line: string,
+  fence: Readonly<{ char: string; length: number }>,
+  pattern: RegExp = FENCE_RE
+): boolean => {
+  const match = pattern.exec(line);
+
+  return (
+    match !== null &&
+    match[1].startsWith(fence.char) &&
+    match[1].length >= fence.length &&
+    BLANK_RE.test(line.slice(match[0].length))
+  );
+};
 const TYPE6_HTML_TAG_RE =
   /^ {0,3}<\/?(address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?=[ \t/>]|$)/i;
 const THEMATIC_BREAK_LINE_RE =
@@ -271,6 +304,7 @@ type BlockScanResult = Readonly<{
   inIndentedCode: boolean;
   inMathBlock: boolean;
   inRawHtml: boolean;
+  inRawHtmlBeforeTrailingNewlines: boolean;
   mathBodyStart: number;
 }>;
 
@@ -312,6 +346,15 @@ export const scanMarkdownTailBlocks = (
   let inIndentedCode = false;
   let activeBlockStart = 0;
   let afterBlank = true;
+  let strippedEnd = source.length;
+
+  while (
+    strippedEnd > 0 &&
+    (source[strippedEnd - 1] === '\n' || source[strippedEnd - 1] === '\r')
+  ) {
+    strippedEnd -= 1;
+  }
+  let inRawHtmlBeforeTrailingNewlines = false;
 
   const stripContainerPrefix = (line: string): string => {
     const match = CONTAINER_PREFIX_RE.exec(line);
@@ -322,19 +365,14 @@ export const scanMarkdownTailBlocks = (
   const enterLineBlock = (line: string, nl: number) => {
     state.singleLineRawHtml = false;
     const inner = stripContainerPrefix(line);
-    const directFence = FENCE_RE.exec(line);
-    const openFence = directFence ?? FENCE_RE.exec(inner);
-    const fenceLine = directFence ? line : inner;
+    const directFence = matchFenceOpen(line);
+    const openFence = directFence ?? matchFenceOpen(inner);
 
-    if (
-      openFence &&
-      (openFence[1].startsWith('~') ||
-        !fenceLine.slice(openFence[0].length).includes(openFence[1][0]))
-    ) {
+    if (openFence) {
       state.fence = {
-        char: openFence[1][0],
+        char: openFence.char,
         inContainer: !directFence,
-        length: openFence[1].length,
+        length: openFence.length,
       };
     } else if (allowMath && MATH_FENCE_RE.test(line)) {
       state.inMathBlock = true;
@@ -357,21 +395,17 @@ export const scanMarkdownTailBlocks = (
   while (offset < source.length) {
     const nl = source.indexOf('\n', offset);
     const lineEnd = nl === -1 ? source.length : nl;
-    const line = source.slice(offset, lineEnd);
+    const contentEnd =
+      lineEnd > offset && source[lineEnd - 1] === '\r' ? lineEnd - 1 : lineEnd;
+    const line = source.slice(offset, contentEnd);
 
     if (state.fence) {
       state.singleLineRawHtml = false;
       const closeTarget = state.fence.inContainer
         ? stripContainerPrefix(line)
         : line;
-      const close = FENCE_RE.exec(closeTarget);
 
-      if (
-        close &&
-        close[1].startsWith(state.fence.char) &&
-        close[1].length >= state.fence.length &&
-        BLANK_RE.test(closeTarget.slice(close[0].length))
-      ) {
+      if (isFenceClose(closeTarget, state.fence)) {
         state.fence = null;
         afterBlank = true;
         activeBlockStart = nl === -1 ? source.length : nl + 1;
@@ -423,6 +457,9 @@ export const scanMarkdownTailBlocks = (
 
         if (INDENTED_CODE_RE.test(line) || INDENTED_CODE_RE.test(inner)) {
           inIndentedCode = true;
+          if (offset < strippedEnd) {
+            inRawHtmlBeforeTrailingNewlines = false;
+          }
           offset = nl === -1 ? source.length : nl + 1;
           continue;
         }
@@ -436,6 +473,11 @@ export const scanMarkdownTailBlocks = (
       enterLineBlock(line, nl);
     }
 
+    if (offset < strippedEnd) {
+      inRawHtmlBeforeTrailingNewlines =
+        state.rawEnd !== null || state.inType6Html || state.singleLineRawHtml;
+    }
+
     offset = nl === -1 ? source.length : nl + 1;
   }
 
@@ -446,6 +488,7 @@ export const scanMarkdownTailBlocks = (
     inMathBlock: state.inMathBlock,
     inRawHtml:
       state.rawEnd !== null || state.inType6Html || state.singleLineRawHtml,
+    inRawHtmlBeforeTrailingNewlines,
     mathBodyStart: state.mathBodyStart,
   };
 };
@@ -1258,16 +1301,24 @@ export const healMarkdownTail = (
   source: string,
   options: MarkdownTailHealOptions
 ): HealedMarkdownTail => {
-  if (!source) return { healed: source, heldSuffix: '', modified: false };
+  if (!source) {
+    return {
+      healed: source,
+      heldSuffix: '',
+      modified: false,
+      rawHtmlTail: false,
+    };
+  }
 
   const blockState = scanMarkdownTailBlocks(
     source,
     options.grammar.math,
     options.tags
   );
+  const rawHtmlTail = blockState.inRawHtmlBeforeTrailingNewlines;
 
   if (blockState.inFence || blockState.inIndentedCode || blockState.inRawHtml) {
-    return { healed: source, heldSuffix: '', modified: false };
+    return { healed: source, heldSuffix: '', modified: false, rawHtmlTail };
   }
 
   if (blockState.inMathBlock && options.grammar.math) {
@@ -1277,10 +1328,15 @@ export const healMarkdownTail = (
       const sep = body.endsWith('\n') ? '' : '\n';
       const healed = `${source.slice(0, blockState.mathBodyStart)}${body}${sep}$$`;
 
-      return { healed, heldSuffix: '', modified: healed !== source };
+      return {
+        healed,
+        heldSuffix: '',
+        modified: healed !== source,
+        rawHtmlTail,
+      };
     }
 
-    return { healed: source, heldSuffix: '', modified: false };
+    return { healed: source, heldSuffix: '', modified: false, rawHtmlTail };
   }
 
   if (options.mode === 'blocks' && options.grammar.table) {
@@ -1310,6 +1366,7 @@ export const healMarkdownTail = (
               healed,
               heldSuffix: healedRow.heldSuffix,
               modified: healed !== source || healedRow.heldSuffix.length > 0,
+              rawHtmlTail,
             };
           }
         }
@@ -1339,6 +1396,7 @@ export const healMarkdownTail = (
       healed,
       heldSuffix,
       modified: healed !== source || heldSuffix.length > 0,
+      rawHtmlTail,
     };
   }
 
@@ -1353,6 +1411,7 @@ export const healMarkdownTail = (
         healed: tableHealed,
         heldSuffix: '',
         modified: tableHealed !== source,
+        rawHtmlTail,
       };
     }
   }
@@ -1371,6 +1430,7 @@ export const healMarkdownTail = (
     healed,
     heldSuffix,
     modified: healed !== source || heldSuffix.length > 0,
+    rawHtmlTail,
   };
 };
 
@@ -1380,7 +1440,14 @@ export const healTableRowTail = (
   line: string,
   options: MarkdownTailHealOptions
 ): HealedMarkdownTail => {
-  if (!line) return { healed: line, heldSuffix: '', modified: false };
+  if (!line) {
+    return {
+      healed: line,
+      heldSuffix: '',
+      modified: false,
+      rawHtmlTail: false,
+    };
+  }
 
   let lastPipe = -1;
 
@@ -1398,7 +1465,12 @@ export const healTableRowTail = (
   const activeCell = lastPipe === -1 ? line : line.slice(lastPipe + 1);
 
   if (!activeCell || BLANK_RE.test(activeCell)) {
-    return { healed: line, heldSuffix: '', modified: false };
+    return {
+      healed: line,
+      heldSuffix: '',
+      modified: false,
+      rawHtmlTail: false,
+    };
   }
   const healedCell = healMarkdownTail(activeCell, {
     ...options,
@@ -1409,5 +1481,6 @@ export const healTableRowTail = (
     healed: `${prefix}${healedCell.healed}`,
     heldSuffix: healedCell.heldSuffix,
     modified: healedCell.modified,
+    rawHtmlTail: healedCell.rawHtmlTail,
   };
 };

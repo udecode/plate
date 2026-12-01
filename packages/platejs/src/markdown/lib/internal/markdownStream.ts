@@ -23,10 +23,11 @@ import { createValidatedContentSlice } from '../../../internal/utils/trustedCont
 import type {
   MarkdownDiagnostic,
   MarkdownParseLimits,
+  MarkdownSliceParseResult,
   MarkdownStream,
-  MarkdownStreamDelta,
   MarkdownStreamOptions,
   MarkdownStreamSnapshot,
+  MarkdownWarningDiagnostic,
 } from '../types';
 import {
   MarkdownDiagnostics,
@@ -53,10 +54,16 @@ import {
 } from './markdownRuntime';
 import { type MarkdownTagRegistry, markdownTextEnd } from './markdownTags';
 import {
+  BLANK_RE,
+  type HealedMarkdownTail,
   healMarkdownTail,
   healTableRowTail,
+  INDENTED_CODE_RE,
+  isFenceClose,
   type MarkdownTailGrammar,
+  matchFenceOpen,
   probeMarkdownTailGrammar,
+  RAW_HTML_BLOCKS,
   scanMarkdownTailBlocks,
   trimIncompleteRegisteredTag,
 } from './markdownTailHeal';
@@ -90,18 +97,8 @@ export const getMarkdownStreamMetrics = (
 
 const LIST_RE = /^ {0,3}(?:[*+-]|\d{1,9}[.)])(?:[ \t]|$)/;
 const LIST_START_RE = /^\d{1,9}$/;
-const INDENTED_RE = /^(?: {4}|\t)/;
 const LEADING_WS_RE = /^[ \t]/;
-const BLANK_RE = /^[ \t]*$/;
-const FENCE_OPEN_RE = /^ {0,3}(`{3,}|~{3,})/;
 const MATH_OR_FENCE_RE = /^ {0,3}(`{3,}|~{3,}|\${2,})/;
-const RAW_HTML_OPEN_CLOSE: ReadonlyArray<readonly [RegExp, RegExp]> = [
-  [
-    /^ {0,3}<(?:pre|script|style|textarea)(?=[ \t>]|$)/i,
-    /<\/(?:pre|script|style|textarea)>/i,
-  ],
-  [/^ {0,3}<!--/, /-->/],
-];
 const COMPLETE_DEFINITION_LINE_RE =
   /^(?:[ \t>]|[*+-][ \t]|\d{1,9}[.)][ \t])*\[(?:[^[\]\\]|\\[\s\S])+\]:[ \t]*\S/;
 const TABLE_SEPARATOR_LINE_RE =
@@ -115,29 +112,25 @@ const PROSE_TRIGGER_RE = /[\0*_~[\]()\\`<>:&|#$!@;\n\r]| {2}|www\.|http/i;
 const PROSE_START_GUARD_RE = /^ {0,3}(?:[-+=]|\d{1,9}(?:[.)]|$))/;
 
 type CommittedSegment = Readonly<{
-  diagnostics: readonly MarkdownDiagnostic[];
+  diagnostics: readonly MarkdownWarningDiagnostic[];
   lastRoot: MdRootContent | null;
 }>;
 
 type IncrementalTableState = {
-  blockIndex: number;
   colCount: number;
   committedRows: Element[];
   committedRowSyntaxNodes: number;
-  diagnostics: MarkdownDiagnostic[];
+  diagnostics: MarkdownWarningDiagnostic[];
   headerLines: string;
   headerSyntaxNodes: number;
-  inProgressRow: Element | null;
   nextRowLine: number;
   nextRowOffset: number;
-  published: boolean;
   tableBase: Element;
   tableStart: number;
   tableType: string;
 };
 
 type IncrementalFenceState = {
-  blockIndex: number;
   char: '`' | '~';
   codeBlock: Element;
   indent: number;
@@ -228,7 +221,7 @@ const isDefaultDecoder = (
 
 const hasDefinitionMatching = (source: string, pattern: RegExp): boolean => {
   let offset = 0;
-  let fence: { char: string; length: number } | null = null;
+  let fence: Readonly<{ char: string; length: number }> | null = null;
   let afterBlank = true;
 
   while (offset < source.length) {
@@ -237,29 +230,19 @@ const hasDefinitionMatching = (source: string, pattern: RegExp): boolean => {
     const line = source.slice(offset, lineEnd);
 
     if (fence) {
-      const close = FENCE_OPEN_RE.exec(line);
-
-      if (
-        close?.[1][0] === fence.char &&
-        close[1].length >= fence.length &&
-        BLANK_RE.test(line.slice(close[0].length))
-      ) {
+      if (isFenceClose(line, fence)) {
         fence = null;
         afterBlank = true;
       }
     } else if (BLANK_RE.test(line)) {
       afterBlank = true;
     } else {
-      const openFence = FENCE_OPEN_RE.exec(line);
+      const openFence = matchFenceOpen(line);
 
-      if (
-        openFence &&
-        (openFence[1].startsWith('~') ||
-          !line.slice(openFence[0].length).includes(openFence[1][0]))
-      ) {
-        fence = { char: openFence[1][0], length: openFence[1].length };
+      if (openFence) {
+        fence = openFence;
       } else {
-        const isIndentedCode = afterBlank && INDENTED_RE.test(line);
+        const isIndentedCode = afterBlank && INDENTED_CODE_RE.test(line);
 
         if (!isIndentedCode && pattern.test(line)) {
           return true;
@@ -346,7 +329,7 @@ const proposeSegmentBoundaries = (
   const blockTags = getBlockTagNames(tags);
   const boundaries: number[] = [];
   const textEnd = markdownTextEnd(source);
-  let fence: { char: string; length: number } | null = null;
+  let fence: Readonly<{ char: string; length: number }> | null = null;
   let rawEnd: RegExp | null = null;
   let openList = false;
   let previousNonBlank: string | null = null;
@@ -373,7 +356,7 @@ const proposeSegmentBoundaries = (
     ) {
       if (
         !openList &&
-        !INDENTED_RE.test(previousNonBlank) &&
+        !INDENTED_CODE_RE.test(previousNonBlank) &&
         !line.startsWith(BYTE_ORDER_MARK) &&
         offset < textEnd
       ) {
@@ -386,29 +369,19 @@ const proposeSegmentBoundaries = (
     if (!blank) {
       previousNonBlank = line;
       if (fence) {
-        const close = MATH_OR_FENCE_RE.exec(line);
-
-        if (
-          close?.[1][0] === fence.char &&
-          close[1].length >= fence.length &&
-          BLANK_RE.test(line.slice(close[0].length))
-        ) {
+        if (isFenceClose(line, fence, MATH_OR_FENCE_RE)) {
           fence = null;
         }
       } else if (rawEnd) {
         if (rawEnd.test(line)) rawEnd = null;
       } else {
         if (LIST_RE.test(line)) openList = true;
-        const openFence = MATH_OR_FENCE_RE.exec(line);
+        const openFence = matchFenceOpen(line, MATH_OR_FENCE_RE);
 
-        if (
-          openFence &&
-          (openFence[1].startsWith('~') ||
-            !line.slice(openFence[0].length).includes(openFence[1][0]))
-        ) {
-          fence = { char: openFence[1][0], length: openFence[1].length };
+        if (openFence) {
+          fence = openFence;
         } else {
-          const raw = RAW_HTML_OPEN_CLOSE.find(([start]) => start.test(line));
+          const raw = RAW_HTML_BLOCKS.find(([start]) => start.test(line));
 
           if (raw) {
             if (!raw[1].test(line)) rawEnd = raw[1];
@@ -511,7 +484,7 @@ const healDefinitionTail = (
   text: string,
   tags: MarkdownTagRegistry,
   allowMath: boolean
-): Readonly<{ healed: string; heldSuffix: string; modified: boolean }> => {
+): HealedMarkdownTail => {
   const blocks = scanMarkdownTailBlocks(text, allowMath, tags);
   const trimmed =
     blocks.inFence ||
@@ -531,6 +504,7 @@ const healDefinitionTail = (
     healed: trimmed,
     heldSuffix,
     modified: trimmed !== text || heldSuffix.length > 0,
+    rawHtmlTail: blocks.inRawHtmlBeforeTrailingNewlines,
   };
 };
 
@@ -571,17 +545,6 @@ const inSourceOrder = (roots: readonly MdRootContent[]): boolean => {
 
   return true;
 };
-
-const makeInitialSnapshot = <V extends Value>(): MarkdownStreamSnapshot<V> =>
-  Object.freeze({
-    delta: Object.freeze({ kind: 'reset', revision: 0 }),
-    diagnostics: Object.freeze([]),
-    done: false,
-    nodes: Object.freeze([]),
-    ok: true,
-    revision: 0,
-    stableCount: 0,
-  });
 
 const stripLeadingIndent = (line: string, maxIndent: number): string => {
   let stripped = 0;
@@ -645,8 +608,8 @@ export const createMarkdownStream = <V extends Value = Value>(
   let pendingHighSurrogate = false;
   let normalizedSource = '';
   let pendingCr = false;
-  let revision = 0;
-  let currentSnapshot: MarkdownStreamSnapshot<V> = makeInitialSnapshot<V>();
+  let lastPreviewSnapshot: MarkdownStreamSnapshot | null = null;
+  let lastFinalResult: MarkdownSliceParseResult<V> | null = null;
 
   let boundFormats: object | null = null;
   let boundRemarkPlugins: readonly unknown[] = [];
@@ -685,18 +648,18 @@ export const createMarkdownStream = <V extends Value = Value>(
     tailHealedLast = false;
     tableState = null;
     fenceState = null;
+    lastPreviewSnapshot = null;
+    lastFinalResult = null;
   };
 
   const exceedsByteLimit = (diagnostics: MarkdownDiagnostics): boolean => {
-    const limits = markdownParseLimits({ limits: policyLimits });
-
-    if (rawByteLength <= limits.maxBytes) return false;
+    if (rawByteLength <= policyLimits.maxBytes) return false;
     diagnostics.report({
       actual: rawByteLength,
       code: 'markdown-limit-exceeded',
       limit: 'maxBytes',
-      maximum: limits.maxBytes,
-      message: `Markdown source exceeds ${limits.maxBytes} UTF-8 bytes.`,
+      maximum: policyLimits.maxBytes,
+      message: `Markdown source exceeds ${policyLimits.maxBytes} UTF-8 bytes.`,
       severity: 'error',
     });
 
@@ -859,36 +822,38 @@ export const createMarkdownStream = <V extends Value = Value>(
     }
   };
 
-  const publish = (
+  const publishPreviewOk = (
     nextNodes: readonly Descendant[],
-    diagnostics: readonly MarkdownDiagnostic[],
-    delta: MarkdownStreamDelta,
-    stableCount: number,
-    done: boolean,
-    ok: boolean,
-    slice?: ContentSlice<V>
-  ): MarkdownStreamSnapshot<V> => {
-    const frozenNodes = deepFreezeNode([...nextNodes]);
-    const frozenDelta =
-      delta.kind === 'splice'
-        ? Object.freeze({ ...delta, nodes: deepFreezeNode([...delta.nodes]) })
-        : Object.freeze(delta);
-    const orderedDiagnostics = ok
-      ? Object.freeze([...diagnostics])
-      : (partitionErrorFirstDiagnostics(diagnostics) ??
-        Object.freeze([...diagnostics]));
-    const snap: MarkdownStreamSnapshot<V> = Object.freeze({
-      delta: frozenDelta,
-      diagnostics: orderedDiagnostics,
-      done,
-      nodes: frozenNodes,
-      ok,
-      revision,
-      ...(slice ? { slice } : {}),
-      stableCount,
+    warnings: readonly MarkdownWarningDiagnostic[]
+  ): MarkdownStreamSnapshot => {
+    const snap: MarkdownStreamSnapshot = Object.freeze({
+      diagnostics: Object.freeze([...warnings]),
+      nodes: deepFreezeNode([...nextNodes]),
+      ok: true,
     });
 
-    currentSnapshot = snap;
+    lastPreviewSnapshot = snap;
+
+    return snap;
+  };
+
+  const publishPreviewError = (
+    diagnostics: readonly MarkdownDiagnostic[]
+  ): MarkdownStreamSnapshot => {
+    const orderedDiagnostics = partitionErrorFirstDiagnostics(diagnostics);
+
+    if (!orderedDiagnostics) {
+      throw new Error(
+        'Failed Markdown stream preview must contain at least one error diagnostic.'
+      );
+    }
+
+    const snap: MarkdownStreamSnapshot = Object.freeze({
+      diagnostics: orderedDiagnostics,
+      ok: false,
+    });
+
+    lastPreviewSnapshot = snap;
 
     return snap;
   };
@@ -896,8 +861,9 @@ export const createMarkdownStream = <V extends Value = Value>(
   const tryParagraphFastPath = (
     runtime: MarkdownRuntime,
     normChunk: string
-  ): MarkdownStreamSnapshot<V> | null => {
+  ): MarkdownStreamSnapshot | null => {
     if (
+      !lastPreviewSnapshot?.ok ||
       !normChunk ||
       /[ \t]$/.test(normChunk) ||
       tailHealedLast ||
@@ -913,7 +879,7 @@ export const createMarkdownStream = <V extends Value = Value>(
     ) {
       return null;
     }
-    const prevNodes = currentSnapshot.nodes;
+    const prevNodes = lastPreviewSnapshot.nodes;
 
     if (prevNodes.length !== committedBlocks.length + 1) return null;
     const tailBlock = prevNodes.at(-1);
@@ -951,40 +917,24 @@ export const createMarkdownStream = <V extends Value = Value>(
       return null;
     }
 
-    const blockIndex = committedBlocks.length;
     const updatedParagraph: Element = deepFreezeNode({
       ...tailBlock,
       children: [{ text: leaf.text + normChunk }],
     });
     const nextNodes = [...committedBlocks, updatedParagraph];
-    const baseRevision = revision;
 
-    revision += 1;
     metrics.appendTextFastPaths += 1;
 
-    return publish(
-      nextNodes,
-      currentSnapshot.diagnostics,
-      {
-        baseRevision,
-        blockIndex,
-        kind: 'append-text',
-        revision,
-        text: normChunk,
-      },
-      committedBlocks.length,
-      false,
-      true
-    );
+    return publishPreviewOk(nextNodes, lastPreviewSnapshot.diagnostics);
   };
 
   const tryOpenFenceFastPath = (
     runtime: MarkdownRuntime,
     normChunk: string
-  ): MarkdownStreamSnapshot<V> | null => {
+  ): MarkdownStreamSnapshot | null => {
     if (
       !fenceState ||
-      !currentSnapshot.ok ||
+      !lastPreviewSnapshot?.ok ||
       !normChunk ||
       normChunk.includes('\0') ||
       hasDefinition ||
@@ -1072,26 +1022,7 @@ export const createMarkdownStream = <V extends Value = Value>(
     fenceState.processedEnd = normalizedSource.length;
 
     if (!appended) {
-      // Deferred trailing newline leaves nodes unchanged; emit a no-op splice
-      // so delta replay never re-applies the previous append-code payload.
-      const baseRevision = revision;
-
-      revision += 1;
-
-      return publish(
-        currentSnapshot.nodes,
-        currentSnapshot.diagnostics,
-        {
-          baseRevision,
-          from: currentSnapshot.nodes.length,
-          kind: 'splice',
-          nodes: Object.freeze([]),
-          revision,
-        },
-        committedBlocks.length,
-        false,
-        true
-      );
+      return lastPreviewSnapshot;
     }
 
     const prevLeaf = fenceState.codeBlock.children[0];
@@ -1103,30 +1034,15 @@ export const createMarkdownStream = <V extends Value = Value>(
 
     fenceState.codeBlock = updatedBlock;
     const nextNodes = [...committedBlocks, updatedBlock];
-    const baseRevision = revision;
 
-    revision += 1;
     metrics.appendCodeFastPaths += 1;
 
-    return publish(
-      nextNodes,
-      currentSnapshot.diagnostics,
-      {
-        baseRevision,
-        blockIndex: fenceState.blockIndex,
-        kind: 'append-code',
-        revision,
-        text: appended,
-      },
-      committedBlocks.length,
-      false,
-      true
-    );
+    return publishPreviewOk(nextNodes, lastPreviewSnapshot.diagnostics);
   };
 
-  const filterTableRowDiagnostics = (
-    diags: readonly MarkdownDiagnostic[]
-  ): MarkdownDiagnostic[] =>
+  const filterTableRowWarnings = (
+    diags: readonly MarkdownWarningDiagnostic[]
+  ): MarkdownWarningDiagnostic[] =>
     diags.filter((diagnostic) => {
       const source = 'source' in diagnostic ? diagnostic.source : undefined;
 
@@ -1164,12 +1080,11 @@ export const createMarkdownStream = <V extends Value = Value>(
 
   const tryIncrementalTable = (
     runtime: MarkdownRuntime,
-    grammar: MarkdownTailGrammar,
-    prevCommittedCount: number
-  ): MarkdownStreamSnapshot<V> | null => {
+    grammar: MarkdownTailGrammar
+  ): MarkdownStreamSnapshot | null => {
     if (
       !grammar.table ||
-      !currentSnapshot.ok ||
+      (lastPreviewSnapshot !== null && !lastPreviewSnapshot.ok) ||
       hasDefinition ||
       tableBailedAt === committedEnd ||
       rawSource.startsWith(BYTE_ORDER_MARK) ||
@@ -1183,7 +1098,6 @@ export const createMarkdownStream = <V extends Value = Value>(
     }
 
     const hasCr = rawSource.includes('\r');
-    const limits = markdownParseLimits({ limits: policyLimits });
     const tableType = runtime.registry.type(PLUGINS.table);
     const tail = normalizedSource.slice(committedEnd);
 
@@ -1204,7 +1118,7 @@ export const createMarkdownStream = <V extends Value = Value>(
       const headerDiag = new MarkdownDiagnostics();
       const remainingNodes = Math.max(
         1,
-        limits.maxNodes - committedSyntaxNodes
+        policyLimits.maxNodes - committedSyntaxNodes
       );
       const parsedHeader = parseFragment(
         runtime,
@@ -1240,29 +1154,21 @@ export const createMarkdownStream = <V extends Value = Value>(
       const headerRow = deepFreezeNode(tableNode.children[0]);
 
       tableState = {
-        blockIndex: committedBlocks.length,
         colCount: headerRow.children.length,
         committedRows: [headerRow],
         committedRowSyntaxNodes: 0,
-        diagnostics: [...headerDiag.all()],
+        diagnostics: [...headerDiag.warnings()],
         headerLines,
         headerSyntaxNodes: parsedHeader.syntaxNodes,
-        inProgressRow: null,
         nextRowLine: committedLines + 2,
         nextRowOffset: committedEnd + nl2 + 1,
-        published: false,
         tableBase: tableNode,
         tableStart: committedEnd,
         tableType,
       };
     }
 
-    const hadInProgress = tableState.inProgressRow !== null;
     const newlyValidatedRows: Element[] = [];
-    let lastAppendedRow: Element | null = null;
-    let lastRowIndex = -1;
-    let lastDeltaKind: 'append-table-row' | 'replace-table-row' | null = null;
-    let rowChanges = 0;
 
     while (tableState.nextRowOffset < normalizedSource.length) {
       const rowOffset = tableState.nextRowOffset;
@@ -1297,7 +1203,7 @@ export const createMarkdownStream = <V extends Value = Value>(
       ) {
         return bailTable();
       }
-      const rowDiagnostics = filterTableRowDiagnostics(rowDiag.all());
+      const rowDiagnostics = filterTableRowWarnings(rowDiag.warnings());
 
       if (hasCr && rowDiagnostics.length > 0) {
         return bailTable();
@@ -1312,7 +1218,7 @@ export const createMarkdownStream = <V extends Value = Value>(
           tableState.headerSyntaxNodes +
           tableState.committedRowSyntaxNodes +
           rowSyntaxDelta >
-        limits.maxNodes
+        policyLimits.maxNodes
       ) {
         return bailTable();
       }
@@ -1338,8 +1244,6 @@ export const createMarkdownStream = <V extends Value = Value>(
         return bailTable();
       }
 
-      const rowIndex = tableState.committedRows.length;
-
       tableState.committedRows.push(bodyRow);
       newlyValidatedRows.push(bodyRow);
       tableState.committedRowSyntaxNodes += rowSyntaxDelta;
@@ -1348,18 +1252,11 @@ export const createMarkdownStream = <V extends Value = Value>(
       }
       tableState.nextRowOffset = nl + 1;
       tableState.nextRowLine += 1;
-      lastAppendedRow = bodyRow;
-      lastRowIndex = rowIndex;
-      lastDeltaKind =
-        rowChanges === 0 && hadInProgress
-          ? 'replace-table-row'
-          : 'append-table-row';
-      rowChanges += 1;
       metrics.tableRowFastPaths += 1;
     }
 
     let nextInProgress: Element | null = null;
-    let partialDiags: MarkdownDiagnostic[] = [];
+    let partialDiags: MarkdownWarningDiagnostic[] = [];
     const partialOffset = tableState.nextRowOffset;
     const partialLine = normalizedSource.slice(partialOffset);
 
@@ -1400,7 +1297,7 @@ export const createMarkdownStream = <V extends Value = Value>(
       ) {
         return bailTable();
       }
-      partialDiags = filterTableRowDiagnostics(rowDiag.all());
+      partialDiags = filterTableRowWarnings(rowDiag.warnings());
       if (hasCr && partialDiags.length > 0) {
         return bailTable();
       }
@@ -1414,7 +1311,7 @@ export const createMarkdownStream = <V extends Value = Value>(
           tableState.headerSyntaxNodes +
           tableState.committedRowSyntaxNodes +
           partialSyntaxDelta >
-        limits.maxNodes
+        policyLimits.maxNodes
       ) {
         return bailTable();
       }
@@ -1443,13 +1340,6 @@ export const createMarkdownStream = <V extends Value = Value>(
         )[0] as Element
       );
       newlyValidatedRows.push(nextInProgress);
-      lastAppendedRow = nextInProgress;
-      lastRowIndex = tableState.committedRows.length;
-      lastDeltaKind =
-        rowChanges === 0 && hadInProgress
-          ? 'replace-table-row'
-          : 'append-table-row';
-      rowChanges += 1;
       metrics.tableRowFastPaths += 1;
     }
 
@@ -1478,47 +1368,13 @@ export const createMarkdownStream = <V extends Value = Value>(
       ...tableState.tableBase,
       children: rows,
     });
-
-    const tableExisted =
-      tableState.published && prevCommittedCount === committedBlocks.length;
-
-    tableState.inProgressRow = nextInProgress;
-    tableState.published = true;
     const nextNodes = [...committedBlocks, tableElement];
-    const baseRevision = revision;
 
-    revision += 1;
-
-    const delta: MarkdownStreamDelta =
-      tableExisted && rowChanges === 1 && lastAppendedRow && lastDeltaKind
-        ? {
-            baseRevision,
-            blockIndex: tableState.blockIndex,
-            kind: lastDeltaKind,
-            revision,
-            row: lastAppendedRow,
-            rowIndex: lastRowIndex,
-          }
-        : {
-            baseRevision,
-            from: prevCommittedCount,
-            kind: 'splice',
-            nodes: nextNodes.slice(prevCommittedCount),
-            revision,
-          };
-
-    return publish(
-      nextNodes,
-      [
-        ...committedSegments.flatMap((s) => s.diagnostics),
-        ...tableState.diagnostics,
-        ...partialDiags,
-      ],
-      delta,
-      committedBlocks.length,
-      false,
-      true
-    );
+    return publishPreviewOk(nextNodes, [
+      ...committedSegments.flatMap((s) => s.diagnostics),
+      ...tableState.diagnostics,
+      ...partialDiags,
+    ]);
   };
 
   const maybeTrackOpenFence = (
@@ -1544,16 +1400,14 @@ export const createMarkdownStream = <V extends Value = Value>(
 
     if (firstNl === -1) return;
     const openLine = tail.slice(0, firstNl);
-    const match = FENCE_OPEN_RE.exec(openLine);
+    const fence = matchFenceOpen(openLine);
 
-    if (!match) return;
-    const fenceChar = match[1][0] as '`' | '~';
-    const fenceLen = match[1].length;
+    if (!fence) return;
+    const fenceChar = fence.char as '`' | '~';
+    const fenceLen = fence.length;
+    let indent = 0;
 
-    if (fenceChar === '`' && openLine.slice(match[0].length).includes('`')) {
-      return;
-    }
-    const indent = match[0].length - fenceLen;
+    while (indent < openLine.length && openLine[indent] === ' ') indent += 1;
     const body = tail.slice(firstNl + 1);
     const bodyLines = body.split('\n');
 
@@ -1571,7 +1425,6 @@ export const createMarkdownStream = <V extends Value = Value>(
     }
 
     fenceState = {
-      blockIndex: committedBlocks.length,
       char: fenceChar,
       codeBlock: deepFreezeNode(block),
       indent,
@@ -1583,47 +1436,27 @@ export const createMarkdownStream = <V extends Value = Value>(
 
   const updateInlinePreview = (
     runtime: MarkdownRuntime,
-    normChunk: string,
-    wasReset: boolean
-  ): MarkdownStreamSnapshot<V> => {
+    normChunk: string
+  ): MarkdownStreamSnapshot => {
     const diagnostics = new MarkdownDiagnostics();
 
     if (exceedsByteLimit(diagnostics)) {
-      revision += 1;
-
-      return publish(
-        [],
-        diagnostics.all(),
-        { kind: 'reset', revision },
-        0,
-        false,
-        false
-      );
+      return publishPreviewError(diagnostics.all());
     }
 
     const trimmed = normalizedSource.trim();
 
     if (!trimmed) {
-      const nodes = parseInlineWhitespace(normalizedSource);
-      const baseRevision = revision;
-
-      revision += 1;
-
-      return publish(
-        nodes,
-        diagnostics.warnings(),
-        wasReset
-          ? { kind: 'reset', revision }
-          : { baseRevision, from: 0, kind: 'splice', nodes, revision },
-        0,
-        false,
-        true
+      return publishPreviewOk(
+        parseInlineWhitespace(normalizedSource),
+        diagnostics.warnings()
       );
     }
 
     if (
-      !wasReset &&
+      lastPreviewSnapshot?.ok &&
       normChunk &&
+      !rawSource.startsWith(BYTE_ORDER_MARK) &&
       !/\s$/.test(normChunk) &&
       !tailHealedLast &&
       !PROSE_TRIGGER_RE.test(normChunk) &&
@@ -1632,39 +1465,24 @@ export const createMarkdownStream = <V extends Value = Value>(
       knowsPluginSyntax(runtime) &&
       hasOnlyKnownLocalRemarkPlugins(runtime) &&
       isDefaultDecoder(runtime, 'paragraph', 'markdown') &&
-      currentSnapshot.nodes.length === 1 &&
-      TextApi.isText(currentSnapshot.nodes[0]) &&
-      Object.keys(currentSnapshot.nodes[0]).length === 1 &&
-      !/\s$/.test(currentSnapshot.nodes[0].text) &&
-      currentSnapshot.nodes[0].text ===
+      lastPreviewSnapshot.nodes.length === 1 &&
+      TextApi.isText(lastPreviewSnapshot.nodes[0]) &&
+      Object.keys(lastPreviewSnapshot.nodes[0]).length === 1 &&
+      !/\s$/.test(lastPreviewSnapshot.nodes[0].text) &&
+      lastPreviewSnapshot.nodes[0].text ===
         normalizedSource.slice(0, normalizedSource.length - normChunk.length)
     ) {
       const updated: Descendant = deepFreezeNode({
-        text: currentSnapshot.nodes[0].text + normChunk,
+        text: lastPreviewSnapshot.nodes[0].text + normChunk,
       });
-      const baseRevision = revision;
 
-      revision += 1;
       metrics.appendTextFastPaths += 1;
 
-      return publish(
-        [updated],
-        currentSnapshot.diagnostics,
-        {
-          baseRevision,
-          blockIndex: 0,
-          kind: 'append-text',
-          revision,
-          text: normChunk,
-        },
-        0,
-        false,
-        true
-      );
+      return publishPreviewOk([updated], lastPreviewSnapshot.diagnostics);
     }
 
     const grammar = probeMarkdownTailGrammar(runtime);
-    const leadingWs = /^[ \t\n\r]*/.exec(normalizedSource)?.[0] ?? '';
+    const leadingWs = /^\s*/.exec(normalizedSource)?.[0] ?? '';
     const contentSource = normalizedSource.slice(leadingWs.length);
     const inlineHasDef = hasCompleteDefinitionOutsideCode(normalizedSource);
     const healed = inlineHasDef
@@ -1677,30 +1495,14 @@ export const createMarkdownStream = <V extends Value = Value>(
         });
 
     tailHealedLast = healed.modified;
-    const rawHtmlTail = scanMarkdownTailBlocks(
-      contentSource.replace(/[\n\r]+$/, ''),
-      grammar.math,
-      runtime.formats.tags
-    ).inRawHtml;
-    const trimmedHealed = rawHtmlTail
+    const trimmedHealed = healed.rawHtmlTail
       ? healed.healed.replace(/^[ \t\n\r]+|[\n\r]+$/g, '')
       : healed.healed.replace(/^[ \t\n\r]+|[ \t\n\r]+$/g, '');
 
     if (!trimmedHealed) {
-      const nodes = parseInlineWhitespace(leadingWs);
-      const baseRevision = revision;
-
-      revision += 1;
-
-      return publish(
-        nodes,
-        diagnostics.warnings(),
-        wasReset
-          ? { kind: 'reset', revision }
-          : { baseRevision, from: 0, kind: 'splice', nodes, revision },
-        0,
-        false,
-        true
+      return publishPreviewOk(
+        parseInlineWhitespace(leadingWs),
+        diagnostics.warnings()
       );
     }
 
@@ -1713,16 +1515,7 @@ export const createMarkdownStream = <V extends Value = Value>(
     );
 
     if (!parsed.nodes) {
-      revision += 1;
-
-      return publish(
-        [],
-        diagnostics.all(),
-        { kind: 'reset', revision },
-        0,
-        false,
-        false
-      );
+      return publishPreviewError(diagnostics.all());
     }
 
     const blocks = snapshotBlocks(runtime, parsed.nodes);
@@ -1743,16 +1536,8 @@ export const createMarkdownStream = <V extends Value = Value>(
             : `Inline Markdown produced a "${ElementApi.isElement(first) ? first.type : 'text'}" block. Use parseSlice for block content.`,
         severity: 'error',
       });
-      revision += 1;
 
-      return publish(
-        [],
-        diagnostics.all(),
-        { kind: 'reset', revision },
-        0,
-        false,
-        false
-      );
+      return publishPreviewError(diagnostics.all());
     }
 
     const rawInlineNodes: Descendant[] = [
@@ -1769,62 +1554,24 @@ export const createMarkdownStream = <V extends Value = Value>(
       runtime.state.schema.assertFragment(inlineNodes);
     } catch (error) {
       reportSchemaInvalid(error, diagnostics);
-      revision += 1;
 
-      return publish(
-        [],
-        diagnostics.all(),
-        { kind: 'reset', revision },
-        0,
-        false,
-        false
-      );
+      return publishPreviewError(diagnostics.all());
     }
 
-    const baseRevision = revision;
-
-    revision += 1;
-
-    return publish(
-      inlineNodes,
-      diagnostics.warnings(),
-      wasReset
-        ? { kind: 'reset', revision }
-        : {
-            baseRevision,
-            from: 0,
-            kind: 'splice',
-            nodes: inlineNodes,
-            revision,
-          },
-      0,
-      false,
-      true
-    );
+    return publishPreviewOk(inlineNodes, diagnostics.warnings());
   };
 
   const updateBlocksPreview = (
     runtime: MarkdownRuntime,
-    normChunk: string,
-    wasReset: boolean
-  ): MarkdownStreamSnapshot<V> => {
+    normChunk: string
+  ): MarkdownStreamSnapshot => {
     const diagnostics = new MarkdownDiagnostics();
 
     if (exceedsByteLimit(diagnostics)) {
-      revision += 1;
-
-      return publish(
-        [],
-        diagnostics.all(),
-        { kind: 'reset', revision },
-        0,
-        false,
-        false
-      );
+      return publishPreviewError(diagnostics.all());
     }
 
     const prevCommittedCount = committedBlocks.length;
-    let resetFromDef = wasReset;
 
     const invalidateForDefinition = () => {
       hasDefinition = true;
@@ -1838,28 +1585,21 @@ export const createMarkdownStream = <V extends Value = Value>(
         tableBailedAt = -1;
         tableState = null;
         fenceState = null;
-        resetFromDef = true;
       }
     };
 
-    if (!resetFromDef) {
-      const textHit = tryParagraphFastPath(runtime, normChunk);
+    const textHit = tryParagraphFastPath(runtime, normChunk);
 
-      if (textHit) return textHit;
+    if (textHit) return textHit;
 
-      const fenceHit = tryOpenFenceFastPath(runtime, normChunk);
+    const fenceHit = tryOpenFenceFastPath(runtime, normChunk);
 
-      if (fenceHit) return fenceHit;
-    }
+    if (fenceHit) return fenceHit;
 
     const grammar = probeMarkdownTailGrammar(runtime);
 
-    if (!resetFromDef && !fenceState) {
-      const tableHit = tryIncrementalTable(
-        runtime,
-        grammar,
-        prevCommittedCount
-      );
+    if (!fenceState) {
+      const tableHit = tryIncrementalTable(runtime, grammar);
 
       if (tableHit) return tableHit;
     }
@@ -1870,8 +1610,6 @@ export const createMarkdownStream = <V extends Value = Value>(
       !rawSource.startsWith(BYTE_ORDER_MARK) &&
       knowsPluginSyntax(runtime) &&
       hasOnlyKnownLocalRemarkPlugins(runtime);
-
-    const limits = markdownParseLimits({ limits: policyLimits });
 
     if (canSegment) {
       const candidates = proposeSegmentBoundaries(
@@ -1886,7 +1624,7 @@ export const createMarkdownStream = <V extends Value = Value>(
         const segDiag = new MarkdownDiagnostics();
         const remainingNodes = Math.max(
           1,
-          limits.maxNodes - committedSyntaxNodes
+          policyLimits.maxNodes - committedSyntaxNodes
         );
         const parsedSeg = parseFragment(
           runtime,
@@ -1906,13 +1644,13 @@ export const createMarkdownStream = <V extends Value = Value>(
           break;
         }
         const lastRoot = parsedSeg.roots.at(-1) ?? null;
-        const segAllDiag = segDiag.all();
+        const segWarnings = segDiag.warnings();
 
         if (
           holdsSegmentOpen(segmentText, lastRoot, committedLines) ||
           !inSourceOrder(parsedSeg.roots) ||
-          hasUnplacedDiagnostic(segAllDiag) ||
-          hasUnclosedTagDiagnostic(segAllDiag)
+          hasUnplacedDiagnostic(segWarnings) ||
+          hasUnclosedTagDiagnostic(segWarnings)
         ) {
           rejectedBoundaries.add(boundary);
           continue;
@@ -1927,7 +1665,7 @@ export const createMarkdownStream = <V extends Value = Value>(
         }
 
         committedSegments.push({
-          diagnostics: segAllDiag,
+          diagnostics: segWarnings,
           lastRoot,
         });
         committedBlocks.push(...validated.nodes);
@@ -1941,22 +1679,17 @@ export const createMarkdownStream = <V extends Value = Value>(
       }
 
       if (
-        !resetFromDef &&
         !hasDefinition &&
         !fenceState &&
         committedBlocks.length > prevCommittedCount
       ) {
-        const tableHit = tryIncrementalTable(
-          runtime,
-          grammar,
-          prevCommittedCount
-        );
+        const tableHit = tryIncrementalTable(runtime, grammar);
 
         if (tableHit) return tableHit;
       }
     }
 
-    const parseTailPass = (): MarkdownStreamSnapshot<V> => {
+    const parseTailPass = (): MarkdownStreamSnapshot => {
       const tail = normalizedSource.slice(committedEnd);
       const healed = hasCompleteDefinitionOutsideCode(tail)
         ? healDefinitionTail(tail, runtime.formats.tags, grammar.math)
@@ -1976,7 +1709,7 @@ export const createMarkdownStream = <V extends Value = Value>(
         metrics.fullTailParses += 1;
         const remainingNodes = Math.max(
           1,
-          limits.maxNodes - committedSyntaxNodes
+          policyLimits.maxNodes - committedSyntaxNodes
         );
         const parsedTail = parseFragment(
           runtime,
@@ -1992,19 +1725,10 @@ export const createMarkdownStream = <V extends Value = Value>(
         );
 
         if (!parsedTail.nodes || tailDiag.failure()) {
-          revision += 1;
-
-          return publish(
-            [],
-            [
-              ...committedSegments.flatMap((s) => s.diagnostics),
-              ...rebaseLimitDiagnostics(tailDiag.all(), limits.maxNodes),
-            ],
-            { kind: 'reset', revision },
-            0,
-            false,
-            false
-          );
+          return publishPreviewError([
+            ...committedSegments.flatMap((s) => s.diagnostics),
+            ...rebaseLimitDiagnostics(tailDiag.all(), policyLimits.maxNodes),
+          ]);
         }
         if (!hasDefinition && parsedTail.hasDefinition) {
           const hadCommitted =
@@ -2019,19 +1743,10 @@ export const createMarkdownStream = <V extends Value = Value>(
         const validated = validatePreviewBlocks(runtime, blocks, tailDiag);
 
         if (!validated) {
-          revision += 1;
-
-          return publish(
-            [],
-            [
-              ...committedSegments.flatMap((s) => s.diagnostics),
-              ...rebaseLimitDiagnostics(tailDiag.all(), limits.maxNodes),
-            ],
-            { kind: 'reset', revision },
-            0,
-            false,
-            false
-          );
+          return publishPreviewError([
+            ...committedSegments.flatMap((s) => s.diagnostics),
+            ...rebaseLimitDiagnostics(tailDiag.all(), policyLimits.maxNodes),
+          ]);
         }
         tailBlocks = stripHeldSuffix(
           validated.nodes,
@@ -2042,137 +1757,100 @@ export const createMarkdownStream = <V extends Value = Value>(
 
       maybeTrackOpenFence(runtime, tail, tailBlocks);
 
-      const allDiagnostics = [
-        ...committedSegments.flatMap((s) => s.diagnostics),
-        ...tailDiag.all(),
-      ];
-      const nextNodes = [...committedBlocks, ...tailBlocks];
-      const baseRevision = revision;
-
-      revision += 1;
-
-      const delta: MarkdownStreamDelta =
-        resetFromDef || !currentSnapshot.ok
-          ? { kind: 'reset', revision }
-          : {
-              baseRevision,
-              from: prevCommittedCount,
-              kind: 'splice',
-              nodes: nextNodes.slice(prevCommittedCount),
-              revision,
-            };
-
-      return publish(
-        nextNodes,
-        allDiagnostics,
-        delta,
-        committedBlocks.length,
-        false,
-        true
+      return publishPreviewOk(
+        [...committedBlocks, ...tailBlocks],
+        [
+          ...committedSegments.flatMap((s) => s.diagnostics),
+          ...tailDiag.warnings(),
+        ]
       );
     };
 
     return parseTailPass();
   };
 
-  const publishNoOp = (): MarkdownStreamSnapshot<V> => {
-    const snap: MarkdownStreamSnapshot<V> = Object.freeze({
-      ...currentSnapshot,
-      delta: Object.freeze({
-        baseRevision: revision,
-        from: currentSnapshot.nodes.length,
-        kind: 'splice',
-        nodes: Object.freeze([]),
-        revision,
-      }),
-    });
+  const appendWithRuntime = (
+    runtime: MarkdownRuntime,
+    chunk: string,
+    runtimeReset: boolean
+  ): MarkdownStreamSnapshot => {
+    if (!chunk) {
+      if (!runtimeReset && lastPreviewSnapshot !== null) {
+        return lastPreviewSnapshot;
+      }
 
-    currentSnapshot = snap;
+      return mode === 'inline'
+        ? updateInlinePreview(runtime, '')
+        : updateBlocksPreview(runtime, '');
+    }
 
-    return snap;
+    if (lastFinalResult !== null) {
+      resetInternalState();
+    }
+    const normChunk = appendNormalized(chunk);
+    const byteUpdate = utf8ByteLength(chunk, pendingHighSurrogate);
+
+    rawSource += chunk;
+    rawByteLength += byteUpdate.bytes;
+    pendingHighSurrogate = byteUpdate.endsHighSurrogate;
+    normalizedSource += normChunk;
+
+    return mode === 'inline'
+      ? updateInlinePreview(runtime, normChunk)
+      : updateBlocksPreview(runtime, normChunk);
   };
 
-  const runAppend = (chunk: string): MarkdownStreamSnapshot<V> =>
-    withMarkdownRuntime(editor, getPluginState(), (runtime) => {
-      let wasReset = ensureRuntimeBound(runtime);
+  const runAppend = (chunk: string): MarkdownStreamSnapshot =>
+    withMarkdownRuntime(editor, getPluginState(), (runtime) =>
+      appendWithRuntime(runtime, chunk, ensureRuntimeBound(runtime))
+    );
 
-      if (currentSnapshot.done) {
-        resetInternalState();
-        wasReset = true;
-      }
-      const normChunk = appendNormalized(chunk);
-      const byteUpdate = utf8ByteLength(chunk, pendingHighSurrogate);
+  const publishFinalResult = (
+    result: MarkdownSliceParseResult<V>
+  ): MarkdownSliceParseResult<V> => {
+    lastFinalResult = result;
 
-      rawSource += chunk;
-      rawByteLength += byteUpdate.bytes;
-      pendingHighSurrogate = byteUpdate.endsHighSurrogate;
-      normalizedSource += normChunk;
+    return result;
+  };
 
-      if (mode === 'inline') {
-        return updateInlinePreview(runtime, normChunk, wasReset);
-      }
-
-      return updateBlocksPreview(runtime, normChunk, wasReset);
-    });
-
-  const runFinish = (): MarkdownStreamSnapshot<V> =>
+  const runFinish = (): MarkdownSliceParseResult<V> =>
     withMarkdownRuntime(editor, getPluginState(), (runtime) => {
       const runtimeReset = ensureRuntimeBound(runtime);
+
       tableState = null;
       fenceState = null;
 
-      if (currentSnapshot.done && !runtimeReset) {
-        return publishNoOp();
+      if (!runtimeReset && lastFinalResult !== null) {
+        return lastFinalResult;
       }
 
       if (mode === 'inline') {
         const result = parseMarkdownInlineWithRuntime(runtime, rawSource, {
           limits: policyLimits,
           lossPolicy: finishLossPolicy,
-        });
-        const baseRevision = revision;
+        }) as MarkdownSliceParseResult<V>;
 
-        revision += 1;
-        if (!result.ok) {
-          return publish(
-            [],
-            result.diagnostics,
-            { kind: 'reset', revision },
-            0,
-            true,
-            false
-          );
-        }
-        const nodes = result.slice.content;
-
-        return publish(
-          nodes,
-          result.diagnostics,
-          { baseRevision, from: 0, kind: 'splice', nodes, revision },
-          nodes.length,
-          true,
-          true,
-          result.slice as ContentSlice<V>
-        );
+        return publishFinalResult(result);
       }
 
       const diagnostics = new MarkdownDiagnostics();
 
       if (exceedsByteLimit(diagnostics)) {
-        revision += 1;
+        const ordered = partitionErrorFirstDiagnostics(diagnostics.all());
 
-        return publish(
-          [],
-          diagnostics.all(),
-          { kind: 'reset', revision },
-          0,
-          true,
-          false
+        if (!ordered) {
+          throw new Error(
+            'Failed Markdown stream finish must contain at least one error diagnostic.'
+          );
+        }
+
+        return publishFinalResult(
+          Object.freeze({ diagnostics: ordered, ok: false })
         );
       }
 
       const canReuseCommitted =
-        currentSnapshot.ok &&
+        lastPreviewSnapshot?.ok === true &&
         committedSegments.length > 0 &&
         !hasDefinition &&
         !rawSource.includes('\r') &&
@@ -2184,10 +1862,9 @@ export const createMarkdownStream = <V extends Value = Value>(
 
       if (canReuseCommitted) {
         const tail = normalizedSource.slice(committedEnd);
-        const limits = markdownParseLimits({ limits: policyLimits });
         const remainingNodes = Math.max(
           1,
-          limits.maxNodes - committedSyntaxNodes
+          policyLimits.maxNodes - committedSyntaxNodes
         );
         const tailDiag = new MarkdownDiagnostics();
         const parsedTail = tail
@@ -2225,7 +1902,7 @@ export const createMarkdownStream = <V extends Value = Value>(
                 runtime.state.schema;
 
               schema.assertFragment(tailBlocks);
-              const allNodes = Object.freeze([
+              const allNodes = deepFreezeNode([
                 ...committedBlocks,
                 ...tailBlocks,
               ]);
@@ -2233,28 +1910,17 @@ export const createMarkdownStream = <V extends Value = Value>(
                 allNodes,
                 runtime.state.schema
               ) as ContentSlice<V>;
-              const allDiags = [
+              const allWarnings = Object.freeze([
                 ...committedSegments.flatMap((s) => s.diagnostics),
-                ...tailDiag.all(),
-              ];
-              const baseRevision = revision;
+                ...tailDiag.warnings(),
+              ]);
 
-              revision += 1;
-
-              return publish(
-                allNodes,
-                allDiags,
-                {
-                  baseRevision,
-                  from: committedBlocks.length,
-                  kind: 'splice',
-                  nodes: tailBlocks,
-                  revision,
-                },
-                allNodes.length,
-                true,
-                true,
-                slice
+              return publishFinalResult(
+                Object.freeze({
+                  diagnostics: allWarnings,
+                  ok: true,
+                  slice,
+                })
               );
             } catch {
               // Fall through to whole-source validation for accurate full-slice diagnostics.
@@ -2268,21 +1934,13 @@ export const createMarkdownStream = <V extends Value = Value>(
         lossPolicy: finishLossPolicy,
       });
 
-      revision += 1;
       if (!fresh.ok) {
-        return publish(
-          [],
-          fresh.diagnostics,
-          { kind: 'reset', revision },
-          0,
-          true,
-          false
-        );
+        return publishFinalResult(fresh);
       }
 
       const freshNodes = fresh.slice.content;
       const keepPrefix =
-        currentSnapshot.ok &&
+        lastPreviewSnapshot?.ok === true &&
         committedBlocks.length > 0 &&
         freshNodes.length >= committedBlocks.length &&
         sameUpToListIds(
@@ -2292,38 +1950,22 @@ export const createMarkdownStream = <V extends Value = Value>(
 
       if (keepPrefix) {
         const tailNodes = freshNodes.slice(committedBlocks.length);
-        const mergedNodes = Object.freeze([...committedBlocks, ...tailNodes]);
+        const mergedNodes = deepFreezeNode([...committedBlocks, ...tailNodes]);
         const slice = createValidatedContentSlice(
           mergedNodes,
           runtime.state.schema
         ) as ContentSlice<V>;
 
-        return publish(
-          mergedNodes,
-          fresh.diagnostics,
-          {
-            baseRevision: revision - 1,
-            from: committedBlocks.length,
-            kind: 'splice',
-            nodes: tailNodes,
-            revision,
-          },
-          mergedNodes.length,
-          true,
-          true,
-          slice
+        return publishFinalResult(
+          Object.freeze({
+            diagnostics: fresh.diagnostics,
+            ok: true,
+            slice,
+          })
         );
       }
 
-      return publish(
-        freshNodes,
-        fresh.diagnostics,
-        { kind: 'reset', revision },
-        freshNodes.length,
-        true,
-        true,
-        fresh.slice as ContentSlice<V>
-      );
+      return publishFinalResult(fresh as MarkdownSliceParseResult<V>);
     });
 
   const runReset = () => {
@@ -2332,36 +1974,36 @@ export const createMarkdownStream = <V extends Value = Value>(
     pendingHighSurrogate = false;
     normalizedSource = '';
     pendingCr = false;
-    revision = 0;
     resetInternalState();
-    currentSnapshot = makeInitialSnapshot<V>();
   };
 
-  const runSet = (source: string): MarkdownStreamSnapshot<V> => {
-    if (source === rawSource && !currentSnapshot.done) {
-      return withMarkdownRuntime(editor, getPluginState(), (runtime) => {
-        if (!ensureRuntimeBound(runtime)) {
-          return publishNoOp();
-        }
-        if (mode === 'inline') {
-          return updateInlinePreview(runtime, '', true);
+  const runSet = (source: string): MarkdownStreamSnapshot =>
+    withMarkdownRuntime(editor, getPluginState(), (runtime) => {
+      const runtimeReset = ensureRuntimeBound(runtime);
+
+      if (source === rawSource) {
+        if (!runtimeReset && lastPreviewSnapshot !== null) {
+          return lastPreviewSnapshot;
         }
 
-        return updateBlocksPreview(runtime, '', true);
-      });
-    }
-    if (source.startsWith(rawSource) && !currentSnapshot.done) {
-      return runAppend(source.slice(rawSource.length));
-    }
-    rawSource = '';
-    rawByteLength = 0;
-    pendingHighSurrogate = false;
-    normalizedSource = '';
-    pendingCr = false;
-    resetInternalState();
+        return mode === 'inline'
+          ? updateInlinePreview(runtime, '')
+          : updateBlocksPreview(runtime, '');
+      }
+      if (source.startsWith(rawSource) && lastFinalResult === null) {
+        return appendWithRuntime(
+          runtime,
+          source.slice(rawSource.length),
+          runtimeReset
+        );
+      }
+      rawSource = '';
+      rawByteLength = 0;
+      pendingHighSurrogate = false;
+      normalizedSource = '';
+      pendingCr = false;
+      resetInternalState();
 
-    return withMarkdownRuntime(editor, getPluginState(), (runtime) => {
-      ensureRuntimeBound(runtime);
       const normChunk = appendNormalized(source);
       const byteUpdate = utf8ByteLength(source);
 
@@ -2370,22 +2012,16 @@ export const createMarkdownStream = <V extends Value = Value>(
       pendingHighSurrogate = byteUpdate.endsHighSurrogate;
       normalizedSource = normChunk;
 
-      if (mode === 'inline') {
-        return updateInlinePreview(runtime, normChunk, true);
-      }
-
-      return updateBlocksPreview(runtime, normChunk, true);
+      return mode === 'inline'
+        ? updateInlinePreview(runtime, normChunk)
+        : updateBlocksPreview(runtime, normChunk);
     });
-  };
 
   const stream: MarkdownStream<V> = Object.freeze({
     append: runAppend,
     finish: runFinish,
     reset: runReset,
     set: runSet,
-    get snapshot() {
-      return currentSnapshot;
-    },
     get source() {
       return rawSource;
     },

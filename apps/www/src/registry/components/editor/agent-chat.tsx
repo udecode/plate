@@ -35,7 +35,7 @@ import {
 } from 'platejs/ai/react';
 import { AuthoredPlugin } from 'platejs/authored';
 import { BaseInkPlugin } from 'platejs/ink';
-import { MarkdownPlugin } from 'platejs/markdown';
+import { type MarkdownStream, MarkdownPlugin } from 'platejs/markdown';
 import { useCreateEditor, useEditor, useEditorSelector } from 'platejs/react';
 import * as React from 'react';
 
@@ -297,19 +297,56 @@ function AgentMarkdown({
     plugins: [...BaseEditorKit, InertRemoteMediaPlugin],
   });
   const deferred = React.useDeferredValue(markdown);
-  const [stream] = React.useState(() =>
-    editor.plugin(MarkdownPlugin).api.stream({ lossPolicy: 'allow' })
+  const [stream, setStream] = React.useState<MarkdownStream | null>(() =>
+    streaming
+      ? editor.plugin(MarkdownPlugin).api.stream({ lossPolicy: 'allow' })
+      : null
   );
-  const document = React.useMemo<EditorDocumentValue | undefined>(() => {
-    const preview = stream.set(deferred);
-    const snapshot = streaming ? preview : stream.finish();
 
-    if (!snapshot.ok || !ElementApi.isElementList(snapshot.nodes)) {
+  if (streaming && !stream) {
+    setStream(
+      editor.plugin(MarkdownPlugin).api.stream({ lossPolicy: 'allow' })
+    );
+  }
+
+  React.useEffect(() => () => stream?.reset(), [stream]);
+
+  const source = streaming ? deferred : markdown;
+  const document = React.useMemo<EditorDocumentValue | undefined>(() => {
+    if (!stream) {
+      if (streaming) {
+        return undefined;
+      }
+
+      const parsed = editor
+        .plugin(MarkdownPlugin)
+        .api.parseSlice(source, { lossPolicy: 'allow' });
+
+      if (!parsed.ok || !ElementApi.isElementList(parsed.slice.content)) {
+        return undefined;
+      }
+
+      return { children: parsed.slice.content };
+    }
+
+    const preview = stream.set(source);
+
+    if (streaming) {
+      if (!preview.ok || !ElementApi.isElementList(preview.nodes)) {
+        return undefined;
+      }
+
+      return { children: preview.nodes };
+    }
+
+    const final = stream.finish();
+
+    if (!final.ok || !ElementApi.isElementList(final.slice.content)) {
       return undefined;
     }
 
-    return { children: snapshot.nodes };
-  }, [deferred, stream, streaming]);
+    return { children: final.slice.content };
+  }, [editor, source, stream, streaming]);
 
   if (!document) {
     return <p className="whitespace-pre-wrap">{markdown}</p>;

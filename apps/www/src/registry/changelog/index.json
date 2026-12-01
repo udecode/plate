@@ -2265,7 +2265,7 @@
       "release": {
         "status": "unresolved"
       },
-      "targets": ["markdown-streaming-demo"],
+      "targets": ["markdown-streaming-demo", "agent-chat"],
       "entries": 1,
       "diagnostics": []
     },
