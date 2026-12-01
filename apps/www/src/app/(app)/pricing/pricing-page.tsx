@@ -11,6 +11,7 @@ import {
   XIcon,
 } from 'lucide-react';
 import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
 import * as React from 'react';
 
 import { Badge } from '@/components/ui/badge';
@@ -33,13 +34,6 @@ import { cn } from '@/lib/utils';
 type BillingInterval = 'month' | 'year';
 type PricingLocale = 'cn' | 'en';
 type CheckoutBannerState = 'canceled' | 'success' | null;
-
-const subscribeNoop = () => () => {};
-
-function getCheckoutQueryStatus(): CheckoutBannerState {
-  const status = new URLSearchParams(window.location.search).get('checkout');
-  return status === 'success' || status === 'canceled' ? status : null;
-}
 
 const COPY = {
   cn: {
@@ -158,6 +152,74 @@ function AvailabilityBadge({
   );
 }
 
+function CheckoutBanner({
+  accountHref,
+  locale,
+}: {
+  accountHref: string;
+  locale: PricingLocale;
+}) {
+  const searchParams = useSearchParams();
+  const rawStatus = searchParams.get('checkout');
+  const checkoutStatus: CheckoutBannerState =
+    rawStatus === 'success' || rawStatus === 'canceled' ? rawStatus : null;
+  const [dismissedStatus, setDismissedStatus] =
+    React.useState<CheckoutBannerState>(null);
+
+  if (!checkoutStatus || dismissedStatus === checkoutStatus) {
+    return null;
+  }
+
+  const t = COPY[locale];
+
+  return (
+    <div
+      className={cn(
+        'mx-auto mb-6 flex max-w-3xl items-start justify-between gap-4 rounded-xl border px-4 py-3 text-sm',
+        checkoutStatus === 'success'
+          ? 'border-foreground/30 bg-muted/50'
+          : 'bg-muted/30'
+      )}
+      data-checkout-banner={checkoutStatus}
+      role="status"
+    >
+      <div>
+        <p className="font-medium text-foreground">
+          {checkoutStatus === 'success'
+            ? t.checkoutSuccessTitle
+            : t.checkoutCanceledTitle}
+        </p>
+        <p className="mt-0.5 text-muted-foreground">
+          {checkoutStatus === 'success'
+            ? t.checkoutSuccessBody
+            : t.checkoutCanceledBody}
+        </p>
+        {checkoutStatus === 'success' && (
+          <Link
+            className="mt-2 inline-flex items-center gap-1 font-medium text-foreground underline underline-offset-4"
+            href={accountHref}
+          >
+            {t.checkoutSuccessAction}
+            <ArrowRightIcon className="size-3.5" />
+          </Link>
+        )}
+      </div>
+      <Button
+        aria-label={t.dismissBanner}
+        className="size-7 shrink-0"
+        size="icon"
+        type="button"
+        variant="ghost"
+        onClick={() => {
+          setDismissedStatus(checkoutStatus);
+        }}
+      >
+        <XIcon className="size-3.5" />
+      </Button>
+    </div>
+  );
+}
+
 export function PricingPageClient({
   locale = 'en',
 }: {
@@ -167,13 +229,6 @@ export function PricingPageClient({
   const accountHref = locale === 'cn' ? '/cn/account' : '/account';
   const [billingInterval, setBillingInterval] =
     React.useState<BillingInterval>('month');
-  const checkoutStatus = React.useSyncExternalStore(
-    subscribeNoop,
-    getCheckoutQueryStatus,
-    () => null
-  );
-  const [dismissedCheckout, setDismissedCheckout] = React.useState(false);
-  const checkoutBanner = dismissedCheckout ? null : checkoutStatus;
   const { copyToClipboard: copyBuyPrompt, isCopied: isBuyPromptCopied } =
     useCopyToClipboard();
   const { copyToClipboard: copyIntakePrompt, isCopied: isIntakePromptCopied } =
@@ -182,52 +237,9 @@ export function PricingPageClient({
   return (
     <div className="container-wrapper flex-1">
       <div className="container mx-auto max-w-6xl px-4 py-12 md:px-6 md:py-16">
-        {checkoutBanner && (
-          <div
-            className={cn(
-              'mx-auto mb-6 flex max-w-3xl items-start justify-between gap-4 rounded-xl border px-4 py-3 text-sm',
-              checkoutBanner === 'success'
-                ? 'border-foreground/30 bg-muted/50'
-                : 'bg-muted/30'
-            )}
-            data-checkout-banner={checkoutBanner}
-            role="status"
-          >
-            <div>
-              <p className="font-medium text-foreground">
-                {checkoutBanner === 'success'
-                  ? t.checkoutSuccessTitle
-                  : t.checkoutCanceledTitle}
-              </p>
-              <p className="mt-0.5 text-muted-foreground">
-                {checkoutBanner === 'success'
-                  ? t.checkoutSuccessBody
-                  : t.checkoutCanceledBody}
-              </p>
-              {checkoutBanner === 'success' && (
-                <Link
-                  className="mt-2 inline-flex items-center gap-1 font-medium text-foreground underline underline-offset-4"
-                  href={accountHref}
-                >
-                  {t.checkoutSuccessAction}
-                  <ArrowRightIcon className="size-3.5" />
-                </Link>
-              )}
-            </div>
-            <Button
-              aria-label={t.dismissBanner}
-              className="size-7 shrink-0"
-              size="icon"
-              type="button"
-              variant="ghost"
-              onClick={() => {
-                setDismissedCheckout(true);
-              }}
-            >
-              <XIcon className="size-3.5" />
-            </Button>
-          </div>
-        )}
+        <React.Suspense fallback={null}>
+          <CheckoutBanner accountHref={accountHref} locale={locale} />
+        </React.Suspense>
 
         <div
           className="mx-auto mb-8 flex max-w-3xl flex-wrap items-center justify-between gap-3 rounded-xl border bg-muted/40 px-4 py-2.5 text-sm"

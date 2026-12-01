@@ -283,19 +283,19 @@ export const PRICING_COMPARISON_ROWS: readonly PricingComparisonRow[] = [
     pro: 'Zero customer PII',
   },
   {
-    business: 'Included',
+    business: 'Included (early access)',
     enterprise: 'Included + OEM rights',
     feature:
       'Living blueprints (Potion v2, Paper v2, and 7 @plate-pro/* slices)',
     free: 'No',
-    pro: 'Included',
+    pro: 'Included (Potion v2 live; slices early access)',
   },
   {
-    business: 'Included',
+    business: 'Included (early access)',
     enterprise: 'Included',
     feature: '1-command Cloudflare DO/Vercel deploy & upgrade skills',
     free: 'No',
-    pro: 'Included',
+    pro: 'Included (early access)',
   },
   {
     business: 'Included (early access)',

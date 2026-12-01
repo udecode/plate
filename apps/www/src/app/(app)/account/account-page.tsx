@@ -199,11 +199,13 @@ const COPY = {
   },
 } as const;
 
-function formatDate(value: string | null): string {
-  if (!value) return 'Never';
+function formatDate(value: string | null, locale: AccountLocale): string {
+  if (!value) return locale === 'cn' ? '从未' : 'Never';
   const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) return 'Unknown';
-  return parsed.toLocaleDateString('en-US', {
+  if (Number.isNaN(parsed.getTime())) {
+    return locale === 'cn' ? '未知' : 'Unknown';
+  }
+  return parsed.toLocaleDateString(locale === 'cn' ? 'zh-CN' : 'en-US', {
     day: 'numeric',
     month: 'short',
     year: 'numeric',
@@ -248,19 +250,31 @@ export function AccountPageClient({
   const [keyName, setKeyName] = React.useState('');
   const [keyError, setKeyError] = React.useState<string | null>(null);
   const [isCreatingKey, setIsCreatingKey] = React.useState(false);
+  const [revokingKeyId, setRevokingKeyId] = React.useState<string | null>(null);
   const [createdToken, setCreatedToken] = React.useState<string | null>(null);
 
   const [inviteUsername, setInviteUsername] = React.useState('');
   const [inviteError, setInviteError] = React.useState<string | null>(null);
   const [isInviting, setIsInviting] = React.useState(false);
+  const [revokingLicenseId, setRevokingLicenseId] = React.useState<
+    string | null
+  >(null);
 
   const [isSigningOut, setIsSigningOut] = React.useState(false);
+  const [signOutError, setSignOutError] = React.useState<string | null>(null);
   const { copyToClipboard: copyToken, isCopied: isTokenCopied } =
     useCopyToClipboard();
 
   const loadAccount = React.useCallback(async () => {
     setState({ status: 'loading' });
     setState(await fetchAccountState());
+  }, []);
+
+  const refreshAccountInPlace = React.useCallback(async () => {
+    const nextState = await fetchAccountState();
+    if (nextState.status === 'signed-in' || nextState.status === 'signed-out') {
+      setState(nextState);
+    }
   }, []);
 
   React.useEffect(() => {
@@ -280,15 +294,30 @@ export function AccountPageClient({
 
   const handleSignOut = async () => {
     setIsSigningOut(true);
+    setSignOutError(null);
     try {
-      await fetch(`${PLATE_API_URL}/sign-out`, {
+      const response = await fetch(`${PLATE_API_URL}/sign-out`, {
         body: '{}',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         method: 'POST',
       });
+      if (!response.ok) {
+        setSignOutError(
+          locale === 'cn'
+            ? '退出登录失败，请重试。'
+            : 'Could not sign out. Please retry.'
+        );
+        return;
+      }
       setCreatedToken(null);
       setState({ status: 'signed-out' });
+    } catch {
+      setSignOutError(
+        locale === 'cn'
+          ? '无法连接 api.platejs.org，请重试。'
+          : 'Could not reach api.platejs.org. Please retry.'
+      );
     } finally {
       setIsSigningOut(false);
     }
@@ -316,7 +345,9 @@ export function AccountPageClient({
       }
       setCreatedToken(payload.token);
       setKeyName('');
-      await loadAccount();
+      await refreshAccountInPlace();
+    } catch {
+      setKeyError('Could not reach api.platejs.org to create API key.');
     } finally {
       setIsCreatingKey(false);
     }
@@ -324,15 +355,25 @@ export function AccountPageClient({
 
   const handleRevokeKey = async (id: string) => {
     setKeyError(null);
-    const response = await fetch(`${PLATE_API_URL}/api-keys/${id}`, {
-      credentials: 'include',
-      method: 'DELETE',
-    });
-    if (!response.ok) {
-      setKeyError('Could not revoke API key.');
-      return;
+    setRevokingKeyId(id);
+    try {
+      const response = await fetch(`${PLATE_API_URL}/api-keys/${id}`, {
+        credentials: 'include',
+        method: 'DELETE',
+      });
+      if (!response.ok) {
+        const payload = (await response.json().catch(() => ({}))) as {
+          error?: string;
+        };
+        setKeyError(payload.error ?? 'Could not revoke API key.');
+        return;
+      }
+      await refreshAccountInPlace();
+    } catch {
+      setKeyError('Could not reach api.platejs.org to revoke API key.');
+    } finally {
+      setRevokingKeyId(null);
     }
-    await loadAccount();
   };
 
   const handleInviteMember = async (
@@ -361,7 +402,9 @@ export function AccountPageClient({
         return;
       }
       setInviteUsername('');
-      await loadAccount();
+      await refreshAccountInPlace();
+    } catch {
+      setInviteError('Could not reach api.platejs.org to send invite.');
     } finally {
       setIsInviting(false);
     }
@@ -369,18 +412,25 @@ export function AccountPageClient({
 
   const handleRevokeLicense = async (id: string) => {
     setInviteError(null);
-    const response = await fetch(`${PLATE_API_URL}/licenses/${id}`, {
-      credentials: 'include',
-      method: 'DELETE',
-    });
-    if (!response.ok) {
-      const payload = (await response.json().catch(() => ({}))) as {
-        error?: string;
-      };
-      setInviteError(payload.error ?? 'Could not revoke org seat.');
-      return;
+    setRevokingLicenseId(id);
+    try {
+      const response = await fetch(`${PLATE_API_URL}/licenses/${id}`, {
+        credentials: 'include',
+        method: 'DELETE',
+      });
+      if (!response.ok) {
+        const payload = (await response.json().catch(() => ({}))) as {
+          error?: string;
+        };
+        setInviteError(payload.error ?? 'Could not revoke org seat.');
+        return;
+      }
+      await refreshAccountInPlace();
+    } catch {
+      setInviteError('Could not reach api.platejs.org to revoke org seat.');
+    } finally {
+      setRevokingLicenseId(null);
     }
-    await loadAccount();
   };
 
   return (
@@ -514,6 +564,9 @@ export function AccountPageClient({
                   </Button>
                 </div>
               </div>
+              {signOutError && (
+                <p className="mt-2 text-xs text-destructive">{signOutError}</p>
+              )}
 
               <div className="mt-5 grid grid-cols-1 gap-3 border-t pt-5 sm:grid-cols-2 lg:grid-cols-4">
                 <div className="rounded-lg border bg-muted/30 p-3.5">
@@ -705,11 +758,14 @@ export function AccountPageClient({
                               </code>
                             </div>
                             <p className="mt-0.5 text-xs text-muted-foreground">
-                              Scopes: {key.scopes} · Created{' '}
-                              {formatDate(key.createdAt)}
+                              {locale === 'cn' ? '权限' : 'Scopes'}:{' '}
+                              {key.scopes} ·{' '}
+                              {locale === 'cn' ? '创建于' : 'Created'}{' '}
+                              {formatDate(key.createdAt, locale)}
                             </p>
                           </div>
                           <Button
+                            disabled={revokingKeyId === key.id}
                             onClick={() => void handleRevokeKey(key.id)}
                             size="sm"
                             type="button"
@@ -786,10 +842,12 @@ export function AccountPageClient({
                               @{lic.githubUsername}
                             </div>
                             <p className="mt-0.5 text-xs text-muted-foreground">
-                              Invited {formatDate(lic.invitationSentAt)}
+                              {locale === 'cn' ? '邀请于' : 'Invited'}{' '}
+                              {formatDate(lic.invitationSentAt, locale)}
                             </p>
                           </div>
                           <Button
+                            disabled={revokingLicenseId === lic.id}
                             onClick={() => void handleRevokeLicense(lic.id)}
                             size="sm"
                             type="button"
