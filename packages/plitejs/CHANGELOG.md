@@ -1,5 +1,44 @@
 # plite
 
+## 54.0.0-beta.13
+
+### Patch Changes
+
+- [`0191834`](https://github.com/udecode/plate/commit/019183459bf9097475e0cf3b8933dd22c6c6a87b) by [@zbeyens](https://github.com/zbeyens) – Preserve builder-recorded V4 steps on plain editing commits when `AuthoredPlugin` is installed so replacing selected text over a concurrent offline deletion keeps every typed letter.
+
+- [`31c2691`](https://github.com/udecode/plate/commit/31c2691aa8ec47e41db888c148a627a220b1968d) by [@zbeyens](https://github.com/zbeyens) – Skip already-prevented and IME-composing keydown events in `useEditorHistory().onKeyDown`
+
+- [`b06aae0`](https://github.com/udecode/plate/commit/b06aae039d1e778998c86d9774bbdd0237b3f0ad) by [@zbeyens](https://github.com/zbeyens) – Allow native browser keys such as Spacebar scrolling in non-editable read-only editors instead of calling `preventDefault()` on keydown.
+
+- [`c4fbf66`](https://github.com/udecode/plate/commit/c4fbf663d08549e346d0b5e168102a6fe37261fc) by [@zbeyens](https://github.com/zbeyens) – Fix Shadow DOM selection, integrity observation, and `textToCaret` resolution across nested shadow roots, stop `onInput` `stopPropagation()` calls from suppressing pending editor input flushes, block modified read-only Delete/Backspace hotkeys on `contentEditable` hosts, fix multi-leaf native text fallback offsets, ignore non-primary `mouseup` events in `onPointerSelectionEnd`, and clean up active Android compositions on root teardown.
+
+- [`33a649e`](https://github.com/udecode/plate/commit/33a649eaecf24b7e49a6afd2a5afcda1a5302228) by [@zbeyens](https://github.com/zbeyens) – Leave auxiliary mouse buttons, secondary clicks on root chrome or blank editable roots, and non-primary mouse drags to the browser
+
+- [`5374e45`](https://github.com/udecode/plate/commit/5374e4536435113fdfced95ebf1a7f98004cee5f) by [@zbeyens](https://github.com/zbeyens) – Leave secondary and auxiliary mouse presses on void and object surfaces to the browser
+
+- [`87d20bd`](https://github.com/udecode/plate/commit/87d20bd7ecd3715e49bc10fa3be9f0b4abfabe26) by [@zbeyens](https://github.com/zbeyens) – Pair shifted merged table cells (`colSpan`/`rowSpan`) in `compare` when covered columns and rows align so edits inside shifted merged cells diff inline instead of replacing the whole cell.
+
+- [`7272c17`](https://github.com/udecode/plate/commit/7272c176b25d44d835c88f3b3c4ae56f59dfa3fe) by [@zbeyens](https://github.com/zbeyens) – Allow draggable button controls inside inline voids to initiate and accept native drag moves, suppress native dragover handling in read-only editors, and measure void drop ranges against the enclosing void host using paragraph direction for RTL.
+
+- [`6ec09da`](https://github.com/udecode/plate/commit/6ec09da6e0dadcc1755f12085bc074641b94d1ff) by [@natamox](https://github.com/natamox) – Fix iOS Safari Enter auto-capitalization on new paragraphs and keep iOS Backspace synchronized with Korean IME composition across all device languages.
+
+- [`e0815bb`](https://github.com/udecode/plate/commit/e0815bb28df33bc7f470c4404512039e4a5c91e7) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Preserve named roots across `state.points.*`, `state.ranges.*`, and character-step reads, and reject mismatched roots in `range()`
+  - Land a collapsed caret in the default block after deleting all blocks in a `min: 1` or `prefix` root via `NodeSelection`
+  - Deep-freeze `SelectionApi.text` insertion marks and `Anchor.resolve()` values, and accept omitted options in `tx.anchor` and `editor.anchor`
+  - Read Shadow DOM selection endpoints consistently across selection import/export and restore partial expanded delete fallback in `beforeinput`
+
+- [`f8d0bdf`](https://github.com/udecode/plate/commit/f8d0bdf2c61ee2fef6943932a76208097147fadd) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Add `'sync-admit'` canonical update tag for `SyncServer` peer candidate admission and surface plugin `EditorRefusalError` refusals as non-abuse `'policy'` receipts with refusal reason codes
+
+- [`a5d6548`](https://github.com/udecode/plate/commit/a5d6548f6aa92e2d6929cab73af970d3600b32ef) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Export `SyncRefusal` and `isSyncRefusal` from `plitejs/sync` to narrow transaction refusals (`'sync-opening'`, `'sync-stopped'`, `'sync-read-only'`, and `'sync-decide-denied'`).
+
+- [`624209c`](https://github.com/udecode/plate/commit/624209cb0b1ce1c3e345c09937db473264724c15) by [@sin6626](https://github.com/sin6626) – Emit `onPointerSelectionEnd` for primary touch and pen taps and touch long-press selections so Format Painter works by touch on Android
+
 ## 54.0.0-beta.12
 
 ### Patch Changes
