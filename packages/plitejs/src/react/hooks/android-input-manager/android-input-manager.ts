@@ -1167,6 +1167,7 @@ export function createAndroidInputManager({
 
         if (isDataTransfer(data)) {
           if (type === 'insertFromPaste' && event.cancelable) {
+            // native-override: model owns Android insertFromPaste DataTransfer insertion so Chrome does not duplicate pasted content or mutate read-only inlines
             event.preventDefault();
           }
           scheduleCommand(
@@ -1199,6 +1200,7 @@ export function createAndroidInputManager({
             { data: pasted, kind: 'insert-data' },
             { at: innerTargetRange2, paste: true }
           );
+          // native-override: cancel multi-line Android insertText clipboard suggestions so model paste owns paragraph splits and read-only refusals
           event.preventDefault();
           flush();
           return;
@@ -1210,6 +1212,7 @@ export function createAndroidInputManager({
         );
 
         if (spansLeaves && event.cancelable) {
+          // native-override: cancel cross-leaf Android text replacement so Chrome does not mutate DOM across leaves or blocks that React owns
           event.preventDefault();
           preventedTextInput = true;
         }
@@ -1255,6 +1258,7 @@ export function createAndroidInputManager({
               typedTextNeedsInsertTextCommand(editor, keyTarget, text)
             );
           if (!canStoreDiff && event.cancelable) {
+            // native-override: cancel single-leaf Android text input when DOM diff sync is unsafe, caret marks differ, or an insertText command transforms the key
             event.preventDefault();
             preventedTextInput = true;
           }
