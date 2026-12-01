@@ -166,14 +166,12 @@ export async function renderStaticHtml<
     ? [options?: RenderStaticHtmlOptions<T>]
     : [options: RenderStaticHtmlDocumentOptions<T>]
 ): Promise<StaticHtmlResult> {
-  const options:
-    | RenderStaticHtmlDocumentOptions<T>
-    | RenderStaticHtmlOptions<T> = args[0] ?? {};
+  const rawOptions = args[0];
   const live = isLiveEditor(target);
 
   if (live) {
-    assertOptionsObject('Static HTML', options, true);
-    const liveOptions = options as Readonly<{
+    assertOptionsObject('Static HTML', rawOptions, true);
+    const liveOptions = (rawOptions ?? {}) as Readonly<{
       plugins?: unknown;
       schema?: unknown;
     }>;
@@ -193,13 +191,19 @@ export async function renderStaticHtml<
         'Static HTML requires a live editor or a document object.'
       );
     }
-    assertDetachedPlugins('Static HTML', options);
-    if ((options as Readonly<{ document?: unknown }>).document !== undefined) {
+    assertDetachedPlugins('Static HTML', rawOptions);
+    if (
+      (rawOptions as Readonly<{ document?: unknown }>).document !== undefined
+    ) {
       throw new TypeError(
         'Static HTML detached render cannot include "document" in options. Pass the document as the first argument to renderStaticHtml.'
       );
     }
   }
+
+  const options:
+    | RenderStaticHtmlDocumentOptions<T>
+    | RenderStaticHtmlOptions<T> = rawOptions ?? {};
 
   const {
     component: Component = EditorStatic as React.ComponentType<T>,
