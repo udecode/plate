@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import {
-  cpSync,
+  constants as fsConstants,
+  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -15,7 +16,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { builtinModules } from 'node:module';
-import { tmpdir } from 'node:os';
+import { availableParallelism, tmpdir } from 'node:os';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -154,11 +155,26 @@ export function assertPackedRuntimeCoverage(packedPackages) {
   }
 }
 
+function readFileImportSpecifiers(filePath, kind, specifierCache) {
+  const cacheKey = `${kind}:${filePath}`;
+  if (specifierCache?.has(cacheKey)) {
+    return specifierCache.get(cacheKey);
+  }
+  const source = readFileSync(filePath, 'utf-8');
+  const specifiers =
+    kind === 'types'
+      ? collectDeclarationImportSpecifiers(source)
+      : collectImportSpecifiers(source);
+  specifierCache?.set(cacheKey, specifiers);
+  return specifiers;
+}
+
 export function collectPublicExportOptionalPeers({
   kinds = ['runtime', 'types'],
   packageExport,
   packedPackage,
   packedPackages,
+  specifierCache,
 }) {
   const packedByName = new Map(
     packedPackages.map((item) => [item.packageJson.name, item])
@@ -191,11 +207,11 @@ export function collectPublicExportOptionalPeers({
     if (seen.has(seenKey)) continue;
     seen.add(seenKey);
 
-    const source = readFileSync(current.filePath, 'utf-8');
-    const specifiers =
-      current.kind === 'types'
-        ? collectDeclarationImportSpecifiers(source)
-        : collectImportSpecifiers(source);
+    const specifiers = readFileImportSpecifiers(
+      current.filePath,
+      current.kind,
+      specifierCache
+    );
 
     for (const specifier of specifiers) {
       if (specifier.startsWith('.')) {
@@ -319,7 +335,10 @@ function collectAllowedProofPackages({
   return allowed;
 }
 
-export function createPackedPublicExportPeerProofs(packedPackages) {
+export function createPackedPublicExportPeerProofs(
+  packedPackages,
+  { specifierCache = new Map() } = {}
+) {
   const allOptionalPeers = new Set(
     packedPackages.flatMap(({ packageJson }) => [
       ...getOptionalPeerNames(packageJson),
@@ -343,6 +362,7 @@ export function createPackedPublicExportPeerProofs(packedPackages) {
         packageExport,
         packedPackage,
         packedPackages,
+        specifierCache,
       });
       const key = `${packedPackage.packageJson.name}:${packageExport.runtime}:${requiredOptionalPackages.join(',')}`;
       const existing = groups.get(key);
@@ -383,7 +403,10 @@ export function createPackedPublicExportPeerProofs(packedPackages) {
   );
 }
 
-export function createPackedHeadlessRuntimeProofs(packedPackages) {
+export function createPackedHeadlessRuntimeProofs(
+  packedPackages,
+  { specifierCache = new Map() } = {}
+) {
   const allOptionalPeers = new Set(
     packedPackages.flatMap(({ packageJson }) => [
       ...getOptionalPeerNames(packageJson),
@@ -408,6 +431,7 @@ export function createPackedHeadlessRuntimeProofs(packedPackages) {
         packageExport,
         packedPackage,
         packedPackages,
+        specifierCache,
       });
       const key = `${packedPackage.packageJson.name}:${requiredOptionalPackages.join(',')}`;
       const existing = groups.get(key);
@@ -723,7 +747,7 @@ export function auditPackedPackage({
   const allowedPlatePackages = new Set(allowedPlateRuntime);
   const usedDependencies = new Set();
 
-  for (const specifier of collectPackedExternalImports(files, packageJson)) {
+  for (const specifier of collectPackedExternalImports(files)) {
     const dependencyName = getDependencyName(specifier);
 
     if (builtins.has(specifier) || builtins.has(dependencyName)) continue;
@@ -749,12 +773,30 @@ export function auditPackedPackage({
     }
   }
 
-  for (const specifier of collectPackedDeclarationExternalImports(files)) {
-    const dependencyName = getDependencyName(specifier);
+  const declarationImportsByFile = files
+    .filter((file) => file.path.endsWith('.d.ts'))
+    .map((file) => ({
+      file,
+      specifiers:
+        file.declarationSpecifiers ??
+        collectDeclarationImportSpecifiers(file.source),
+    }));
 
-    if (builtins.has(specifier) || builtins.has(dependencyName)) continue;
+  for (const { specifiers } of declarationImportsByFile) {
+    for (const specifier of specifiers) {
+      if (
+        specifier.startsWith('.') ||
+        specifier.startsWith('/') ||
+        specifier.includes(':')
+      ) {
+        continue;
+      }
+      const dependencyName = getDependencyName(specifier);
 
-    usedDependencies.add(dependencyName);
+      if (builtins.has(specifier) || builtins.has(dependencyName)) continue;
+
+      usedDependencies.add(dependencyName);
+    }
   }
 
   for (const dependencyName of Object.keys(packageJson.dependencies ?? {}).sort(
@@ -772,7 +814,7 @@ export function auditPackedPackage({
     }
   }
 
-  errors.push(...auditDeclarationImports(files));
+  errors.push(...auditDeclarationImports(files, declarationImportsByFile));
 
   if (docs) errors.push(...auditPackedDocs({ docs, files, packageJson }));
 
@@ -1354,7 +1396,34 @@ function createPlatePortalConsumerSource() {
   ].join('\n');
 }
 
-function packConsumer(workDirectory, packageContracts) {
+function resolveReleaseArtifactConcurrency() {
+  const fromEnv = Number(process.env.CHECK_CORES);
+  if (Number.isInteger(fromEnv) && fromEnv > 0) {
+    return Math.min(fromEnv, 8);
+  }
+  return Math.min(4, Math.max(1, availableParallelism()));
+}
+
+async function runWithConcurrency(items, concurrency, worker) {
+  const results = new Array(items.length);
+  let cursor = 0;
+  const runWorker = async () => {
+    while (cursor < items.length) {
+      const index = cursor;
+      cursor += 1;
+      results[index] = await worker(items[index], index);
+    }
+  };
+  await Promise.all(
+    Array.from(
+      { length: Math.max(1, Math.min(concurrency, items.length)) },
+      runWorker
+    )
+  );
+  return results;
+}
+
+async function packConsumer(workDirectory, packageContracts) {
   const consumerDirectory = join(workDirectory, 'consumer');
   const tarballDirectory = join(workDirectory, 'tarballs');
 
@@ -1367,19 +1436,23 @@ function packConsumer(workDirectory, packageContracts) {
     type: 'module',
   });
 
-  return {
-    consumerDirectory,
-    packedPackages: packageContracts.map((packageContract) =>
-      packAndInstallPackage({
+  const packedPackages = await Promise.all(
+    packageContracts.map((packageContract) =>
+      packAndInstallPackageAsync({
         consumerDirectory,
         packageContract,
         tarballDirectory,
       })
-    ),
+    )
+  );
+
+  return {
+    consumerDirectory,
+    packedPackages,
   };
 }
 
-export function checkPliteReleaseArtifacts({
+export async function checkPliteReleaseArtifacts({
   keep = false,
   packageBoundariesOnly = false,
 } = {}) {
@@ -1391,9 +1464,11 @@ export function checkPliteReleaseArtifacts({
   const isolatedConsumerRoot = mkdtempSync(
     join(tmpdir(), 'plite-release-consumers-')
   );
+  const concurrency = resolveReleaseArtifactConcurrency();
+  const specifierCache = new Map();
 
   try {
-    const { consumerDirectory, packedPackages } = packConsumer(
+    const { consumerDirectory, packedPackages } = await packConsumer(
       workDirectory,
       packageBoundariesOnly
         ? getPlitePackageBoundaryContracts()
@@ -1402,17 +1477,26 @@ export function checkPliteReleaseArtifacts({
     if (!packageBoundariesOnly) {
       assertPackedRuntimeCoverage(packedPackages);
     }
-    const peerProofs = createPackedPublicExportPeerProofs(packedPackages);
+    const peerProofs = createPackedPublicExportPeerProofs(packedPackages, {
+      specifierCache,
+    });
     const provenHeadlessSpecifiers = new Set();
     const headlessRuntimeIsolationSpecifiers = new Set();
     const transitivePeerOverlaps = new Set();
 
+    const peerResults = await runWithConcurrency(
+      peerProofs,
+      concurrency,
+      (proof, index) =>
+        verifyIsolatedPackedConsumerAsync({
+          ...proof,
+          directory: join(isolatedConsumerRoot, `public-export-${index}`),
+          packedPackages,
+        })
+    );
+
     for (const [index, proof] of peerProofs.entries()) {
-      const result = verifyIsolatedPackedConsumer({
-        ...proof,
-        directory: join(isolatedConsumerRoot, `public-export-${index}`),
-        packedPackages,
-      });
+      const result = peerResults[index];
 
       result.transitivePeerOverlaps.forEach((name) =>
         transitivePeerOverlaps.add(name)
@@ -1438,9 +1522,9 @@ export function checkPliteReleaseArtifacts({
       return;
     }
 
-    const headlessProofs = createPackedHeadlessRuntimeProofs(
-      packedPackages
-    ).filter(({ specifiers }) =>
+    const headlessProofs = createPackedHeadlessRuntimeProofs(packedPackages, {
+      specifierCache,
+    }).filter(({ specifiers }) =>
       specifiers.some((specifier) =>
         headlessRuntimeIsolationSpecifiers.has(specifier)
       )
@@ -1448,12 +1532,18 @@ export function checkPliteReleaseArtifacts({
     const expectedHeadlessSpecifiers = getPublicEntrypointRuntimeRows()
       .filter(({ runtime }) => runtime === 'headless')
       .map(({ specifier }) => specifier);
+    const headlessResults = await runWithConcurrency(
+      headlessProofs,
+      concurrency,
+      (proof, index) =>
+        verifyIsolatedPackedConsumerAsync({
+          ...proof,
+          directory: join(isolatedConsumerRoot, `headless-${index}`),
+          packedPackages,
+        })
+    );
     for (const [index, proof] of headlessProofs.entries()) {
-      const result = verifyIsolatedPackedConsumer({
-        ...proof,
-        directory: join(isolatedConsumerRoot, `headless-${index}`),
-        packedPackages,
-      });
+      const result = headlessResults[index];
 
       if (
         ['react', 'react-dom'].some(
@@ -1491,12 +1581,16 @@ export function checkPliteReleaseArtifacts({
           packageContract: packedPackage.packageContract,
           packageDirectory: packedPackage.packageDirectory,
           packageJson: packedPackage.packageJson,
+          specifierCache,
         }).map((error) => `${packedPackage.packageJson.name}: ${error}`)
       );
     }
 
     const sources = createConsumerSources(packedPackages);
-    const bundleExternals = getConsumerBundleExternals(packedPackages);
+    const bundleExternals = getConsumerBundleExternals(
+      packedPackages,
+      specifierCache
+    );
 
     if (sources.namedImportCount === 0) {
       errors.push('No runtime named exports were found in packed artifacts.');
@@ -1510,47 +1604,86 @@ export function checkPliteReleaseArtifacts({
     writeFileSync(join(consumerDirectory, 'ssr.mjs'), sources.ssr);
     writeTypeScriptConfigs(consumerDirectory);
 
-    captureProof(errors, 'NodeNext declaration consumer', () => {
-      runTypeScriptConsumer(consumerDirectory, 'tsconfig.nodenext.json');
-    });
-    captureProof(errors, 'Bundler declaration consumer', () => {
-      runTypeScriptConsumer(consumerDirectory, 'tsconfig.bundler.json');
-    });
-    captureProof(errors, 'TypeScript 5 Bundler declaration consumer', () => {
-      runTypeScriptConsumer(consumerDirectory, 'tsconfig.bundler.json', {
-        command: typescript5Compiler,
-      });
-    });
-    captureProof(errors, 'Node import consumer', () =>
-      runCommand(process.execPath, ['runtime.mjs'], { cwd: consumerDirectory })
-    );
-    captureProof(errors, 'SSR runtime consumer', () =>
-      runCommand(process.execPath, ['ssr.mjs'], { cwd: consumerDirectory })
-    );
-    captureProof(errors, 'bare and named DCE', () => {
-      const baseline = bundleConsumerEntry(
-        consumerDirectory,
-        'baseline.mjs',
-        bundleExternals
-      );
-      const bare = bundleConsumerEntry(
-        consumerDirectory,
-        'bare.mjs',
-        bundleExternals
-      );
-      const named = bundleConsumerEntry(
-        consumerDirectory,
-        'named.mjs',
-        bundleExternals
-      );
+    const bundles = {};
+    const finalTasks = [
+      {
+        label: 'NodeNext declaration consumer',
+        run: () =>
+          runTypeScriptConsumerAsync(
+            consumerDirectory,
+            'tsconfig.nodenext.json'
+          ),
+      },
+      {
+        label: 'Bundler declaration consumer',
+        run: () =>
+          runTypeScriptConsumerAsync(
+            consumerDirectory,
+            'tsconfig.bundler.json'
+          ),
+      },
+      {
+        label: 'TypeScript 5 Bundler declaration consumer',
+        run: () =>
+          runTypeScriptConsumerAsync(
+            consumerDirectory,
+            'tsconfig.bundler.json',
+            {
+              command: typescript5Compiler,
+            }
+          ),
+      },
+      {
+        label: 'Node import consumer',
+        run: () =>
+          runCommandAsync(process.execPath, ['runtime.mjs'], {
+            cwd: consumerDirectory,
+          }),
+      },
+      {
+        label: 'SSR runtime consumer',
+        run: () =>
+          runCommandAsync(process.execPath, ['ssr.mjs'], {
+            cwd: consumerDirectory,
+          }),
+      },
+      ...['baseline', 'bare', 'named'].map((name) => ({
+        label: null,
+        run: async () => {
+          bundles[name] = await bundleConsumerEntryAsync(
+            consumerDirectory,
+            `${name}.mjs`,
+            bundleExternals
+          );
+        },
+      })),
+    ];
 
-      if (normalizeBundle(bare) !== normalizeBundle(baseline)) {
+    let dceError = null;
+    await runWithConcurrency(finalTasks, concurrency, async (task) => {
+      if (task.label) {
+        await captureProofAsync(errors, task.label, task.run);
+        return;
+      }
+      try {
+        await task.run();
+      } catch (error) {
+        dceError ??= error;
+      }
+    });
+
+    captureProof(errors, 'bare and named DCE', () => {
+      if (dceError) throw dceError;
+
+      if (normalizeBundle(bundles.bare) !== normalizeBundle(bundles.baseline)) {
         throw new Error(
           'Unused bare imports did not collapse to the baseline bundle.'
         );
       }
 
-      if (normalizeBundle(named) !== normalizeBundle(baseline)) {
+      if (
+        normalizeBundle(bundles.named) !== normalizeBundle(bundles.baseline)
+      ) {
         throw new Error(
           'Unused named imports did not collapse to the baseline bundle.'
         );
@@ -1586,7 +1719,7 @@ export function checkPliteReleaseArtifacts({
   }
 }
 
-function verifyIsolatedPackedConsumer({
+async function verifyIsolatedPackedConsumerAsync({
   declarationPackageNames,
   directory,
   forbiddenPackages,
@@ -1639,7 +1772,9 @@ function verifyIsolatedPackedConsumer({
       ...packageName.split('/')
     );
     ensureDirectory(dirname(destination));
-    cpSync(packedPackage.packageDirectory, destination, { recursive: true });
+    cloneDirectory(packedPackage.packageDirectory, destination, {
+      skipRelativePaths: new Set([DOCS_DIR, PLATE_SKILL_DIR]),
+    });
     installed.add(packageName);
 
     const optionalPeers = getOptionalPeerNames(packedPackage.packageJson);
@@ -1715,17 +1850,57 @@ function verifyIsolatedPackedConsumer({
   writeFileSync(join(directory, 'consumer.ts'), `${source}\n`);
   writeFileSync(join(directory, 'runtime.mjs'), `${source}\n`);
   writeTypeScriptConfigs(directory);
-  if (typecheck) {
-    runTypeScriptConsumer(directory, 'tsconfig.nodenext.json', {
-      packageNames: declarationPackageNames,
-    });
-    runTypeScriptConsumer(directory, 'tsconfig.bundler.json', {
-      packageNames: declarationPackageNames,
-    });
-  }
-  runCommand(process.execPath, ['runtime.mjs'], { cwd: directory });
+  await Promise.all([
+    ...(typecheck
+      ? [
+          runTypeScriptConsumerAsync(directory, 'tsconfig.nodenext.json', {
+            packageNames: declarationPackageNames,
+          }),
+          runTypeScriptConsumerAsync(directory, 'tsconfig.bundler.json', {
+            packageNames: declarationPackageNames,
+          }),
+        ]
+      : []),
+    runCommandAsync(process.execPath, ['runtime.mjs'], { cwd: directory }),
+  ]);
 
   return dependencyClosure;
+}
+
+function cloneDirectory(
+  source,
+  destination,
+  { prefix = '', skipNodeModules = false, skipRelativePaths } = {}
+) {
+  ensureDirectory(destination);
+
+  for (const entry of readdirSync(source, { withFileTypes: true })) {
+    if (skipNodeModules && entry.name === 'node_modules') continue;
+
+    const relativeEntry = prefix ? `${prefix}/${entry.name}` : entry.name;
+    if (skipRelativePaths?.has(relativeEntry)) continue;
+
+    const srcPath = join(source, entry.name);
+    const dstPath = join(destination, entry.name);
+    const resolvedSrc = entry.isSymbolicLink()
+      ? realpathSync(srcPath)
+      : srcPath;
+    const stat = entry.isSymbolicLink() ? statSync(resolvedSrc) : null;
+
+    if (entry.isDirectory() || stat?.isDirectory()) {
+      cloneDirectory(resolvedSrc, dstPath, {
+        prefix: relativeEntry,
+        skipNodeModules,
+        skipRelativePaths,
+      });
+    } else if (entry.isFile() || stat?.isFile()) {
+      try {
+        copyFileSync(resolvedSrc, dstPath, fsConstants.COPYFILE_FICLONE);
+      } catch {
+        copyFileSync(resolvedSrc, dstPath);
+      }
+    }
+  }
 }
 
 export function materializeResolvedDependencyClosure({
@@ -1741,24 +1916,14 @@ export function materializeResolvedDependencyClosure({
   const packageNodes = new Map();
   const requiredOptional = new Set(requiredOptionalPackages);
   const rootSources = new Map();
+  const transitiveSources = new Map();
   const queue = requests.map((request) => ({
     ...request,
     root: true,
     via: [request.name],
   }));
   const copyResolvedPackage = (source, destination) => {
-    cpSync(source, destination, {
-      dereference: true,
-      filter: (sourcePath) => {
-        const sourceRelativePath = relative(source, sourcePath);
-
-        return (
-          sourceRelativePath === '' ||
-          !sourceRelativePath.split(sep).includes('node_modules')
-        );
-      },
-      recursive: true,
-    });
+    cloneDirectory(source, destination, { skipNodeModules: true });
   };
 
   while (queue.length > 0) {
@@ -1799,6 +1964,8 @@ export function materializeResolvedDependencyClosure({
       }
 
       rootSources.set(request.name, source);
+    } else if (!transitiveSources.has(request.name)) {
+      transitiveSources.set(request.name, source);
     }
 
     if (request.parentSource) {
@@ -1844,7 +2011,18 @@ export function materializeResolvedDependencyClosure({
     }
   }
 
-  for (const [name, source] of rootSources) {
+  const hoistedSources = new Map(rootSources);
+  for (const [name, source] of transitiveSources) {
+    if (
+      !hoistedSources.has(name) &&
+      !forbidden.has(name) &&
+      !existsSync(join(destinationNodeModules, ...name.split('/')))
+    ) {
+      hoistedSources.set(name, source);
+    }
+  }
+
+  for (const [name, source] of hoistedSources) {
     const destination = join(destinationNodeModules, ...name.split('/'));
     ensureDirectory(dirname(destination));
     copyResolvedPackage(source, destination);
@@ -1876,11 +2054,11 @@ export function materializeResolvedDependencyClosure({
     }
   };
 
-  for (const [name, source] of rootSources) {
+  for (const [name, source] of hoistedSources) {
     installNestedOverrides(
       source,
       join(destinationNodeModules, ...name.split('/')),
-      rootSources
+      hoistedSources
     );
   }
 
@@ -1961,13 +2139,13 @@ function assertPhysicalDependencyTree(directory, forbiddenPackages) {
   }
 }
 
-function packAndInstallPackage({
+async function packAndInstallPackageAsync({
   consumerDirectory,
   packageContract,
   tarballDirectory,
 }) {
   const packageSourceDirectory = join(repoRoot, packageContract.directory);
-  const packResult = runCommand(
+  const packResult = await runCommandAsync(
     'pnpm',
     ['pack', '--json', '--pack-destination', tarballDirectory],
     { cwd: packageSourceDirectory }
@@ -1983,7 +2161,7 @@ function packAndInstallPackage({
   );
 
   ensureDirectory(packageDirectory);
-  runCommand(
+  await runCommandAsync(
     'tar',
     [
       '-xzf',
@@ -2048,17 +2226,41 @@ export function auditInstalledPackage({
   packageContract,
   packageDirectory,
   packageJson,
+  specifierCache,
 }) {
-  const files = walkFiles(packageDirectory).map((absolutePath) => ({
-    path: relative(packageDirectory, absolutePath).split(sep).join('/'),
-    source:
-      absolutePath.endsWith('.js') ||
-      absolutePath.endsWith('.d.ts') ||
+  const files = walkFiles(packageDirectory).map((absolutePath) => {
+    const isJs = absolutePath.endsWith('.js');
+    const isDts = absolutePath.endsWith('.d.ts');
+    const isText =
+      isJs ||
+      isDts ||
       absolutePath.endsWith('.txt') ||
-      absolutePath.endsWith('.md')
-        ? readFileSync(absolutePath, 'utf-8')
-        : '',
-  }));
+      absolutePath.endsWith('.md');
+    const source = isText ? readFileSync(absolutePath, 'utf-8') : '';
+    const runtimeSpecifiers = isJs
+      ? readFileSpecifiersWithSource(
+          absolutePath,
+          'runtime',
+          source,
+          specifierCache
+        )
+      : undefined;
+    const declarationSpecifiers = isDts
+      ? readFileSpecifiersWithSource(
+          absolutePath,
+          'types',
+          source,
+          specifierCache
+        )
+      : undefined;
+
+    return {
+      declarationSpecifiers,
+      path: relative(packageDirectory, absolutePath).split(sep).join('/'),
+      runtimeSpecifiers,
+      source,
+    };
+  });
 
   return auditPackedPackage({
     allowedPlateRuntime: packageContract.allowedPlateRuntime,
@@ -2069,27 +2271,28 @@ export function auditInstalledPackage({
   });
 }
 
+function readFileSpecifiersWithSource(filePath, kind, source, specifierCache) {
+  const cacheKey = `${kind}:${filePath}`;
+  if (specifierCache?.has(cacheKey)) {
+    return specifierCache.get(cacheKey);
+  }
+  const specifiers =
+    kind === 'types'
+      ? collectDeclarationImportSpecifiers(source)
+      : collectImportSpecifiers(source);
+  specifierCache?.set(cacheKey, specifiers);
+  return specifiers;
+}
+
 function collectPackedExternalImports(files) {
   const imports = new Set();
 
   for (const file of files) {
     if (!file.path.endsWith('.js')) continue;
 
-    for (const specifier of collectExternalImports(file.source)) {
-      imports.add(specifier);
-    }
-  }
-
-  return [...imports].sort(compareStrings);
-}
-
-function collectPackedDeclarationExternalImports(files) {
-  const imports = new Set();
-
-  for (const file of files) {
-    if (!file.path.endsWith('.d.ts')) continue;
-
-    for (const specifier of collectDeclarationImportSpecifiers(file.source)) {
+    const specifiers =
+      file.runtimeSpecifiers ?? collectImportSpecifiers(file.source);
+    for (const specifier of specifiers) {
       if (
         !specifier.startsWith('.') &&
         !specifier.startsWith('/') &&
@@ -2103,14 +2306,22 @@ function collectPackedDeclarationExternalImports(files) {
   return [...imports].sort(compareStrings);
 }
 
-function auditDeclarationImports(files) {
+function auditDeclarationImports(files, declarationImportsByFile) {
   const packedFiles = new Set(files.map(normalizePackedPath));
   const errors = [];
+  const entries =
+    declarationImportsByFile ??
+    files
+      .filter((file) => file.path.endsWith('.d.ts'))
+      .map((file) => ({
+        file,
+        specifiers:
+          file.declarationSpecifiers ??
+          collectDeclarationImportSpecifiers(file.source),
+      }));
 
-  for (const file of files) {
-    if (!file.path.endsWith('.d.ts')) continue;
-
-    for (const specifier of collectDeclarationImportSpecifiers(file.source)) {
+  for (const { file, specifiers } of entries) {
+    for (const specifier of specifiers) {
       if (!specifier.startsWith('.')) continue;
 
       if (
@@ -2197,7 +2408,7 @@ function linkConsumerDependencies({ consumerDirectory, packedPackages }) {
   }
 }
 
-function getConsumerBundleExternals(packedPackages) {
+function getConsumerBundleExternals(packedPackages, specifierCache) {
   const packedPackageNames = new Set(
     packedPackages.map(({ packageJson }) => packageJson.name)
   );
@@ -2207,10 +2418,17 @@ function getConsumerBundleExternals(packedPackages) {
     for (const file of walkFiles(packedPackage.packageDirectory)) {
       if (!file.endsWith('.js')) continue;
 
-      for (const specifier of collectExternalImports(
-        readFileSync(file, 'utf-8')
+      for (const specifier of readFileImportSpecifiers(
+        file,
+        'runtime',
+        specifierCache
       )) {
-        if (!packedPackageNames.has(getDependencyName(specifier))) {
+        if (
+          !specifier.startsWith('.') &&
+          !specifier.startsWith('/') &&
+          !specifier.includes(':') &&
+          !packedPackageNames.has(getDependencyName(specifier))
+        ) {
           externals.add(specifier);
         }
       }
@@ -2323,22 +2541,13 @@ function writeTypeScriptConfigs(consumerDirectory) {
   });
 }
 
-export function runTypeScriptConsumer(
+function handleTypeScriptConsumerResult({
+  args,
+  command,
   consumerDirectory,
-  configName,
-  { command = typescriptCompiler, packageNames } = {}
-) {
-  const args = ['-p', configName, '--pretty', 'false', '--noErrorTruncation'];
-  const result = spawnSync(command, args, {
-    cwd: consumerDirectory,
-    encoding: 'utf-8',
-    env: {
-      ...process.env,
-      CI: 'true',
-    },
-    stdio: 'pipe',
-  });
-
+  packageNames,
+  result,
+}) {
   if (result.error) throw result.error;
   if (result.status === 0) return;
 
@@ -2365,7 +2574,59 @@ export function runTypeScriptConsumer(
   );
 }
 
-function bundleConsumerEntry(consumerDirectory, entryName, externals) {
+export function runTypeScriptConsumer(
+  consumerDirectory,
+  configName,
+  { command = typescriptCompiler, packageNames } = {}
+) {
+  const args = ['-p', configName, '--pretty', 'false', '--noErrorTruncation'];
+  const result = spawnSync(command, args, {
+    cwd: consumerDirectory,
+    encoding: 'utf-8',
+    env: {
+      ...process.env,
+      CI: 'true',
+    },
+    stdio: 'pipe',
+  });
+
+  handleTypeScriptConsumerResult({
+    args,
+    command,
+    consumerDirectory,
+    packageNames,
+    result,
+  });
+}
+
+async function runTypeScriptConsumerAsync(
+  consumerDirectory,
+  configName,
+  { command = typescriptCompiler, packageNames } = {}
+) {
+  const args = ['-p', configName, '--pretty', 'false', '--noErrorTruncation'];
+  const result = await spawnAsync(command, args, {
+    cwd: consumerDirectory,
+    env: {
+      ...process.env,
+      CI: 'true',
+    },
+  });
+
+  handleTypeScriptConsumerResult({
+    args,
+    command,
+    consumerDirectory,
+    packageNames,
+    result,
+  });
+}
+
+async function bundleConsumerEntryAsync(
+  consumerDirectory,
+  entryName,
+  externals
+) {
   const outputDirectory = join(
     consumerDirectory,
     `bundle-${entryName.replace(/\W+/g, '-')}`
@@ -2376,7 +2637,7 @@ function bundleConsumerEntry(consumerDirectory, entryName, externals) {
     specifier,
   ]);
 
-  runCommand(
+  await runCommandAsync(
     join(repoRoot, 'node_modules', '.bin', 'tsdown'),
     [
       entryName,
@@ -2446,15 +2707,46 @@ function writeJson(filePath, value) {
   writeFileSync(filePath, `${JSON.stringify(value, null, 2)}\n`);
 }
 
-function runCommand(command, args, { cwd }) {
-  const result = spawnSync(command, args, {
+function spawnAsync(command, args, { cwd, env }) {
+  return new Promise((resolveResult) => {
+    const child = spawn(command, args, {
+      cwd,
+      env,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    const stdoutChunks = [];
+    const stderrChunks = [];
+
+    child.stdout?.on('data', (chunk) => stdoutChunks.push(chunk));
+    child.stderr?.on('data', (chunk) => stderrChunks.push(chunk));
+    child.once('error', (error) => {
+      resolveResult({
+        error,
+        signal: null,
+        status: null,
+        stderr: Buffer.concat(stderrChunks).toString('utf-8'),
+        stdout: Buffer.concat(stdoutChunks).toString('utf-8'),
+      });
+    });
+    child.once('close', (status, signal) => {
+      resolveResult({
+        error: null,
+        signal,
+        status,
+        stderr: Buffer.concat(stderrChunks).toString('utf-8'),
+        stdout: Buffer.concat(stdoutChunks).toString('utf-8'),
+      });
+    });
+  });
+}
+
+async function runCommandAsync(command, args, { cwd }) {
+  const result = await spawnAsync(command, args, {
     cwd,
-    encoding: 'utf-8',
     env: {
       ...process.env,
       CI: 'true',
     },
-    stdio: 'pipe',
   });
 
   if (result.error) throw result.error;
@@ -2488,6 +2780,17 @@ function captureProof(errors, label, proof) {
   }
 }
 
+async function captureProofAsync(errors, label, proof) {
+  try {
+    await proof();
+    console.log(`Verified ${label}.`);
+  } catch (error) {
+    errors.push(
+      `${label}:\n${error instanceof Error ? error.message : String(error)}`
+    );
+  }
+}
+
 function truncateOutput(output, maxLength = 6000) {
   if (output.length <= maxLength) return output;
 
@@ -2504,7 +2807,7 @@ function isMainModule() {
 
 if (isMainModule()) {
   try {
-    checkPliteReleaseArtifacts({
+    await checkPliteReleaseArtifacts({
       keep: process.argv.includes('--keep'),
       packageBoundariesOnly: process.argv.includes('--package-boundaries-only'),
     });

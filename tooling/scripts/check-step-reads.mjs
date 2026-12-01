@@ -254,6 +254,7 @@ const main = () => {
   for (const step of steps.filter(
     (entry) =>
       entry.key &&
+      !entry.optIn &&
       (names.length === 0 || names.includes(entry.name)) &&
       (privateHalf || !entry.private)
   )) {

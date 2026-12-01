@@ -41,6 +41,10 @@ import {
   runtimeClosure,
   storedGraph,
 } from './import-graph.mjs';
+import {
+  PLITE_BROWSER_SHARDS,
+  shardAffected,
+} from './plite-browser-shards.mjs';
 import { hasPrivateHalf, trackedFiles } from './private-files.mjs';
 import { workerBudget } from './worker-budget.mjs';
 
@@ -582,14 +586,16 @@ export const steps = [
     key: [],
     affected: reachesTests,
   },
-  {
-    name: 'plite-browser',
+  ...PLITE_BROWSER_SHARDS.map((shard) => ({
+    name: shard.name,
     cores: 4,
-    holds: ['packages/test/dist', 'apps/plite/.next'],
+    holds: ['packages/test/dist', 'apps/plite/.next', 'apps/plite/out'],
     private: true,
-    run: 'pnpm --filter plite test:plite-browser:chromium',
+    run: `pnpm --filter plite test:plite-browser:shard ${shard.name}`,
     optIn: '--browser',
-  },
+    affected: shardAffected(shard),
+    key: [],
+  })),
   {
     name: 'www-tokens-browser',
     cores: 2,
@@ -607,6 +613,7 @@ export const steps = [
       'apps/www/tests/browser/diff-and-cursor-colors.spec.ts',
       'apps/www/tests/browser/dark-mode-chrome-contrast.spec.ts'
     ),
+    key: [],
   },
   {
     name: 'plitejs-test',
@@ -1262,7 +1269,7 @@ export const steps = [
   },
   {
     name: 'release-artifacts',
-    cores: 2,
+    cores: 4,
     holds: [
       'packages/plitejs/dist',
       'packages/platejs/dist',
@@ -1682,7 +1689,7 @@ export const manualOnly = {
   'check:plate-feature':
     'Validates the feature plan passed as its argument; the Build playbook runs it on that plan.',
   'check:plite':
-    'Plans and runs Plite browser proof, which the plite-browser step covers.',
+    'Plans and runs Plite browser proof, which the plite-browser-* shard steps cover.',
   'check:plite:browser-matrix':
     'Runs the full browser matrix across every engine; run it by hand before a release.',
   'check:plite:contracts':
@@ -1711,9 +1718,9 @@ export const manualOnly = {
   'test:plite':
     'Alias for plite:test, which the plitejs-test, platejs-test and test-package-test steps cover.',
   'test:plite:browser':
-    'Runs Plite browser proof, which the plite-browser step covers.',
+    'Runs Plite browser proof, which the plite-browser-* shard steps cover.',
   'test:plite:full':
-    'Runs plite:test and Plite browser proof, which the plitejs-test, platejs-test, test-package-test and plite-browser steps cover.',
+    'Runs plite:test and Plite browser proof, which the plitejs-test, platejs-test, test-package-test and plite-browser-* shard steps cover.',
   'test:profile':
     'Timing report; the owner keeps aggregate timing out of the gate.',
   'test:slowest':
@@ -1863,17 +1870,22 @@ const FRESH_ENV = {
 const runStep = (
   step,
   command,
-  { cores, fresh, log, running, watchMemory, writing }
+  { cores, forceBuild, fresh, log, running, watchMemory, writing }
 ) => {
   const started = Date.now();
   const watch = !writing && step.unchangedFiles;
   const before = watch && step.unchangedFiles();
   const output = openSync(log, 'w');
+  const freshEnv = fresh
+    ? forceBuild
+      ? FRESH_ENV
+      : { PLITE_BROWSER_FORCE_PROOF: '1' }
+    : {};
   const child = spawn('bash', ['-o', 'pipefail', '-c', command], {
     cwd: root,
     env: {
       ...process.env,
-      ...(fresh ? FRESH_ENV : {}),
+      ...freshEnv,
       CHECK_CORES: String(cores),
     },
     stdio: ['ignore', output, output],
@@ -2192,12 +2204,17 @@ const main = async () => {
   const recordsPasses = selected.some(({ scope }) => scope.key);
   if (recordsPasses) cache.watch();
   let firstFailure = null;
+  let forcedPliteBuild = false;
   const start = async ({ command, scope, step }) => {
     console.info(`[check] ${step.name} started`);
     const log = join(logs, `${step.name}.log`);
     cache.begin(step.name);
+    const usesPliteBuild = step.holds?.includes('apps/plite/out');
+    const forceBuild = fresh && (!usesPliteBuild || !forcedPliteBuild);
+    if (usesPliteBuild && forceBuild) forcedPliteBuild = true;
     const result = await runStep(step, command, {
       cores: Math.min(step.cores ?? 1, budget),
+      forceBuild,
       fresh,
       log,
       running,

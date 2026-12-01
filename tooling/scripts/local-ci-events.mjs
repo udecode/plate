@@ -12,6 +12,7 @@ import {
 } from 'node:fs';
 import { dirname, join } from 'node:path';
 
+import { PLITE_BROWSER_SHARDS } from './plite-browser-shards.mjs';
 import { failureFile } from './step-failures.mjs';
 
 export const FULL_RUN_HOUR = 4;
@@ -701,6 +702,9 @@ const STEP_AREAS = {
   'markdown-round-trip': ['packages/platejs'],
   'platejs-test': ['packages/platejs'],
   'plite-browser': ['apps/plite', 'packages/plitejs'],
+  ...Object.fromEntries(
+    PLITE_BROWSER_SHARDS.map((shard) => [shard.name, shard.areas])
+  ),
   'plite-docs': ['docs/plite', 'packages/plitejs'],
   'plite-test': ['packages/plitejs', 'packages/platejs', 'packages/test'],
   'plitejs-test': ['packages/plitejs'],

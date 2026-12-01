@@ -1,0 +1,329 @@
+import { existsSync, readdirSync } from 'node:fs';
+import { join, relative } from 'node:path';
+
+const SPEC_PATTERN = /\.(?:spec|test)\.tsx?$/u;
+const PLITE_BROWSER_ROOT = 'apps/plite/tests/plite-browser';
+const APP_PREFIX = 'apps/plite/';
+
+const SHARED_BROWSER_PREFIXES = [
+  'apps/plite/next.config.ts',
+  'apps/plite/package.json',
+  'apps/plite/playwright.config.ts',
+  'apps/plite/public/',
+  'apps/plite/scripts/',
+  'apps/plite/src/app/examples/',
+  'apps/plite/src/app/layout.tsx',
+  'apps/plite/src/app/page.tsx',
+  'apps/plite/src/components/',
+  'apps/plite/src/lib/',
+  'apps/plite/tsconfig.json',
+  'apps/plite/tests/plite-browser/global-setup.ts',
+  'apps/plite/tests/plite-browser/donor/tsconfig.json',
+  'apps/www/package.json',
+  'apps/www/postcss.config.js',
+  'apps/www/src/app/(app)/examples/plite/plite-example-registry.ts',
+  'apps/www/src/app/(app)/examples/plite/plite-example-shell',
+  'apps/www/src/app/(app)/examples/plite/plite-example-frame',
+  'apps/www/src/app/globals.css',
+  'apps/www/src/components/icons.tsx',
+  'apps/www/src/components/preview-dev-overlay-styles.tsx',
+  'apps/www/src/components/site-registry/',
+  'apps/www/src/components/themed-syntax-highlighter.tsx',
+  'apps/www/src/components/ui/',
+  'apps/www/src/hooks/use-copy-to-clipboard.ts',
+  'apps/www/src/hooks/use-mobile.ts',
+  'apps/www/src/lib/plate-registry-styles.ts',
+  'apps/www/src/lib/utils.ts',
+  'apps/www/src/registry/bases/radix/dropdown-menu.tsx',
+  'apps/www/src/registry/components/editor/',
+  'apps/www/src/registry/hooks/use-mounted.ts',
+  'apps/www/src/registry/lib/inline-suggestion.ts',
+  'apps/www/src/registry/styles/preview-style-classes.css',
+  'apps/www/src/types/',
+  'apps/www/src/utils/cn.ts',
+  'packages/test/package.json',
+  'packages/test/src/',
+  'tooling/entrypoints/',
+  'tooling/scripts/plite-browser-shards.mjs',
+  'tooling/scripts/run-bounded-process.mjs',
+];
+
+const PLITE_SUBPACKAGE_PREFIXES = [
+  'packages/plitejs/src/authored/',
+  'packages/plitejs/src/diff/',
+  'packages/plitejs/src/pagination/',
+  'packages/plitejs/src/sync/',
+  'packages/plitejs/src/testing/',
+];
+
+const PLATE_SHARED_RUNTIME_PREFIXES = [
+  'packages/platejs/package.json',
+  'packages/platejs/src/compiler/',
+  'packages/platejs/src/core/',
+  'packages/platejs/src/index.ts',
+  'packages/platejs/src/lib/',
+  'packages/platejs/src/react/',
+  'packages/platejs/src/testing/',
+];
+
+const matchesPrefix = (file, prefix) =>
+  prefix.endsWith('/') ? file.startsWith(prefix) : file === prefix;
+
+const isTestOrProse = (file) =>
+  /\.(?:test|spec)\.[cm]?[jt]sx?$/u.test(file) ||
+  /\.(?:md|mdc|tsv)$/u.test(file);
+
+const isPliteCoreSource = (file) =>
+  file.startsWith('packages/plitejs/') &&
+  !file.startsWith('packages/plitejs/test/') &&
+  !isTestOrProse(file) &&
+  !PLITE_SUBPACKAGE_PREFIXES.some((prefix) => file.startsWith(prefix)) &&
+  !file.startsWith('packages/plitejs/src/react/virtualized');
+
+const isPlateSource = (file) =>
+  file.startsWith('packages/platejs/') &&
+  !file.startsWith('packages/platejs/test/') &&
+  !file.startsWith('packages/platejs/type-tests/') &&
+  !isTestOrProse(file);
+
+export const PLITE_BROWSER_SHARDS = Object.freeze([
+  Object.freeze({
+    areas: ['apps/plite', 'packages/plitejs'],
+    name: 'plite-browser-editing',
+    owns: [
+      'apps/plite/src/app/focus-blur/',
+      'apps/plite/src/app/mobile-lab/',
+      'apps/www/src/app/(app)/examples/plite/_examples/content-completion',
+      'apps/www/src/app/(app)/examples/plite/_examples/custom-placeholder',
+      'apps/www/src/app/(app)/examples/plite/_examples/document-state',
+      'apps/www/src/app/(app)/examples/plite/_examples/dom-coverage-boundaries',
+      'apps/www/src/app/(app)/examples/plite/_examples/dom-integrity',
+      'apps/www/src/app/(app)/examples/plite/_examples/external-text',
+      'apps/www/src/app/(app)/examples/plite/_examples/focus-render',
+      'apps/www/src/app/(app)/examples/plite/_examples/markdown-preview',
+      'apps/www/src/app/(app)/examples/plite/_examples/markdown-shortcuts',
+      'apps/www/src/app/(app)/examples/plite/_examples/paste-html',
+      'apps/www/src/app/(app)/examples/plite/_examples/plaintext',
+      'apps/www/src/app/(app)/examples/plite/_examples/read-only',
+      'apps/www/src/app/(app)/examples/plite/_examples/render-contract',
+      'apps/www/src/app/(app)/examples/plite/_examples/richtext',
+      'apps/www/src/app/(app)/examples/plite/_examples/schema-reconfiguration',
+      'packages/plitejs/src/testing/',
+      ...PLATE_SHARED_RUNTIME_PREFIXES,
+    ],
+    specs: [
+      'tests/plite-browser/content-completion.spec.ts',
+      'tests/plite-browser/focus-blur.test.ts',
+      'tests/plite-browser/ime-cost.spec.ts',
+      'tests/plite-browser/mobile-lab.test.ts',
+      'tests/plite-browser/plite-examples.spec.ts',
+      'tests/plite-browser/render-contract.spec.ts',
+      'tests/plite-browser/donor/examples/document-state.test.ts',
+      'tests/plite-browser/donor/examples/dom-coverage-boundaries.test.ts',
+      'tests/plite-browser/donor/examples/dom-integrity.test.ts',
+      'tests/plite-browser/donor/examples/example-navigation.test.ts',
+      'tests/plite-browser/donor/examples/external-text.test.ts',
+      'tests/plite-browser/donor/examples/focus-render.test.ts',
+      'tests/plite-browser/donor/examples/markdown-preview.test.ts',
+      'tests/plite-browser/donor/examples/markdown-shortcuts.test.ts',
+      'tests/plite-browser/donor/examples/mobile-input-proxy.test.ts',
+      'tests/plite-browser/donor/examples/navigation-bidi.test.ts',
+      'tests/plite-browser/donor/examples/paste-html.test.ts',
+      'tests/plite-browser/donor/examples/placeholder.test.ts',
+      'tests/plite-browser/donor/examples/plaintext.test.ts',
+      'tests/plite-browser/donor/examples/query-controls.test.ts',
+      'tests/plite-browser/donor/examples/read-only.test.ts',
+      'tests/plite-browser/donor/examples/richtext.test.ts',
+      'tests/plite-browser/donor/examples/schema-reconfiguration.test.ts',
+      'tests/plite-browser/donor/examples/visual-native-selection-smoke.test.ts',
+    ],
+  }),
+  Object.freeze({
+    areas: ['apps/plite', 'packages/plitejs'],
+    name: 'plite-browser-elements',
+    owns: [
+      'apps/www/src/app/(app)/examples/plite/_examples/check-lists',
+      'apps/www/src/app/(app)/examples/plite/_examples/code-highlighting',
+      'apps/www/src/app/(app)/examples/plite/_examples/cross-editor-drag',
+      'apps/www/src/app/(app)/examples/plite/_examples/decorations-async',
+      'apps/www/src/app/(app)/examples/plite/_examples/editable-voids',
+      'apps/www/src/app/(app)/examples/plite/_examples/embeds',
+      'apps/www/src/app/(app)/examples/plite/_examples/hovering-toolbar',
+      'apps/www/src/app/(app)/examples/plite/_examples/iframe',
+      'apps/www/src/app/(app)/examples/plite/_examples/images',
+      'apps/www/src/app/(app)/examples/plite/_examples/inline-void-drag',
+      'apps/www/src/app/(app)/examples/plite/_examples/inlines',
+      'apps/www/src/app/(app)/examples/plite/_examples/linting',
+      'apps/www/src/app/(app)/examples/plite/_examples/mentions',
+      'apps/www/src/app/(app)/examples/plite/_examples/search-highlighting',
+      'apps/www/src/app/(app)/examples/plite/_examples/shadow-dom',
+      'apps/www/src/app/(app)/examples/plite/_examples/styling',
+    ],
+    specs: [
+      'tests/plite-browser/inline-void-drag.spec.ts',
+      'tests/plite-browser/donor/examples/check-lists.test.ts',
+      'tests/plite-browser/donor/examples/code-highlighting.test.ts',
+      'tests/plite-browser/donor/examples/cross-editor-drag.test.ts',
+      'tests/plite-browser/donor/examples/decorations-async.test.ts',
+      'tests/plite-browser/donor/examples/editable-voids-composition.test.ts',
+      'tests/plite-browser/donor/examples/editable-voids.test.ts',
+      'tests/plite-browser/donor/examples/embeds.test.ts',
+      'tests/plite-browser/donor/examples/hovering-toolbar.test.ts',
+      'tests/plite-browser/donor/examples/iframe.test.ts',
+      'tests/plite-browser/donor/examples/images.test.ts',
+      'tests/plite-browser/donor/examples/inlines.test.ts',
+      'tests/plite-browser/donor/examples/linting.test.ts',
+      'tests/plite-browser/donor/examples/mentions.test.ts',
+      'tests/plite-browser/donor/examples/search-highlighting.test.ts',
+      'tests/plite-browser/donor/examples/shadow-dom.test.ts',
+      'tests/plite-browser/donor/examples/styling.test.ts',
+    ],
+  }),
+  Object.freeze({
+    areas: ['apps/plite', 'packages/plitejs'],
+    name: 'plite-browser-authored-sync',
+    owns: [
+      'apps/plite/src/app/dev/root-chrome-copies/',
+      'apps/plite/src/app/dev/set-root-selection/',
+      'apps/plite/src/app/dev/sync-m3/',
+      'apps/plite/src/app/dev/view-focus-chain/',
+      'apps/plite/src/app/suggestion-first-paint/',
+      'apps/plite/tests/plite-browser/sync-m3-hosts.ts',
+      'apps/plite/tests/plite-browser/sync-m3-worker.ts',
+      'apps/www/src/app/(app)/examples/plite/_examples/authored-changes',
+      'apps/www/src/app/(app)/examples/plite/_examples/comment-mode',
+      'apps/www/src/app/(app)/examples/plite/_examples/multi-root-document',
+      'apps/www/src/app/(app)/examples/plite/_examples/persistent-annotation-anchors',
+      'apps/www/src/app/(app)/examples/plite/_examples/sync-collaboration',
+      'apps/www/src/app/(app)/examples/plite/_examples/synced-blocks',
+      'benchmarks/editor/benchmarks/data/native-authored-changes/',
+      'packages/platejs/src/features/authored/',
+      'packages/platejs/src/features/code-block/',
+      'packages/platejs/src/features/sync/',
+      'packages/platejs/src/features/table/',
+      'packages/plitejs/src/authored/',
+      'packages/plitejs/src/diff/',
+      'packages/plitejs/src/sync/',
+      ...PLATE_SHARED_RUNTIME_PREFIXES,
+    ],
+    specs: [
+      'tests/plite-browser/authored-changes.spec.ts',
+      'tests/plite-browser/authored-mounted-performance.spec.ts',
+      'tests/plite-browser/authored-performance.spec.ts',
+      'tests/plite-browser/root-chrome-copies.test.ts',
+      'tests/plite-browser/set-root-selection.spec.ts',
+      'tests/plite-browser/suggestion-first-paint.spec.ts',
+      'tests/plite-browser/sync-m3.spec.ts',
+      'tests/plite-browser/view-focus-chain.test.ts',
+      'tests/plite-browser/donor/examples/comment-mode.test.ts',
+      'tests/plite-browser/donor/examples/multi-root-document.test.ts',
+      'tests/plite-browser/donor/examples/persistent-annotation-anchors.test.ts',
+      'tests/plite-browser/donor/examples/sync-collaboration.test.ts',
+      'tests/plite-browser/donor/examples/synced-blocks.test.ts',
+    ],
+  }),
+  Object.freeze({
+    areas: ['apps/plite', 'packages/plitejs'],
+    name: 'plite-browser-layout-scale',
+    owns: [
+      'apps/plite/src/app/dev/pagination-plate-timing/',
+      'apps/plite/tests/plite-browser/donor/stress/',
+      'apps/www/src/app/(app)/examples/plite/_examples/forced-layout',
+      'apps/www/src/app/(app)/examples/plite/_examples/hidden-content-blocks',
+      'apps/www/src/app/(app)/examples/plite/_examples/huge-document',
+      'apps/www/src/app/(app)/examples/plite/_examples/pagination',
+      'apps/www/src/app/(app)/examples/plite/_examples/tables',
+      'packages/platejs/src/features/pagination/',
+      'packages/platejs/src/features/table/',
+      'packages/plitejs/src/pagination/',
+      'packages/plitejs/src/react/virtualized',
+      ...PLATE_SHARED_RUNTIME_PREFIXES,
+    ],
+    specs: [
+      'tests/plite-browser/donor/examples/forced-layout.test.ts',
+      'tests/plite-browser/donor/examples/hidden-content-blocks.test.ts',
+      'tests/plite-browser/donor/examples/huge-document.test.ts',
+      'tests/plite-browser/donor/examples/pagination.test.ts',
+      'tests/plite-browser/donor/examples/tables.test.ts',
+      'tests/plite-browser/donor/stress/generated-editing.test.ts',
+      'tests/plite-browser/donor/stress/random-walk.test.ts',
+      'tests/plite-browser/donor/stress/replay.test.ts',
+    ],
+  }),
+  Object.freeze({
+    areas: ['apps/plite', 'packages/platejs', 'packages/plitejs'],
+    name: 'plite-browser-board',
+    owns: [
+      'apps/plite/src/app/dev/board/',
+      'apps/plite/src/app/dev/board-scale/',
+      'apps/plite/src/app/runtime-entrypoints/',
+      'apps/plite/src/board-scale/',
+      'apps/plite/src/runtime-entrypoint-proof.generated.ts',
+      'apps/www/src/app/(app)/examples/plite/_examples/collaboration-demo',
+      'apps/www/src/app/(app)/examples/plite/_examples/plate-dnd-cross-editor',
+      'apps/www/src/app/(app)/examples/plite/_examples/plate-schema-descriptors',
+      'apps/www/src/registry/examples/collaboration-demo.tsx',
+      'packages/plitejs/src/authored/',
+      'packages/plitejs/src/sync/',
+    ],
+    plateAllSources: true,
+    specs: [
+      'tests/plite-browser/board-clipboard.spec.ts',
+      'tests/plite-browser/board-page.spec.ts',
+      'tests/plite-browser/board-scale.spec.ts',
+      'tests/plite-browser/runtime-entrypoints.test.ts',
+      'tests/plite-browser/donor/examples/collaboration-demo.test.ts',
+      'tests/plite-browser/donor/examples/plate-dnd-cross-editor.test.ts',
+      'tests/plite-browser/donor/examples/plate-schema-descriptors.test.ts',
+    ],
+  }),
+]);
+
+export const PLITE_BROWSER_SHARD_NAMES = Object.freeze(
+  PLITE_BROWSER_SHARDS.map((shard) => shard.name)
+);
+
+const shardsByName = new Map(
+  PLITE_BROWSER_SHARDS.map((shard) => [shard.name, shard])
+);
+
+export const getPliteBrowserShard = (name) => shardsByName.get(name) ?? null;
+
+export const isPliteBrowserStep = (name) =>
+  name === 'plite-browser' || shardsByName.has(name);
+
+export const shardAffected = (shard) => {
+  const specFiles = new Set(shard.specs.map((spec) => `${APP_PREFIX}${spec}`));
+  return (files) =>
+    files.some((file) => {
+      if (specFiles.has(file)) return true;
+      if (
+        SHARED_BROWSER_PREFIXES.some((prefix) => matchesPrefix(file, prefix))
+      ) {
+        return true;
+      }
+      if (isPliteCoreSource(file)) return true;
+      if (shard.plateAllSources && isPlateSource(file)) return true;
+      return shard.owns.some((prefix) => matchesPrefix(file, prefix));
+    });
+};
+
+export const listPliteBrowserSpecs = (repoRoot) => {
+  const browserRoot = join(repoRoot, PLITE_BROWSER_ROOT);
+  if (!existsSync(browserRoot)) return [];
+  const specs = [];
+  const walk = (dir) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const fullPath = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        walk(fullPath);
+      } else if (entry.isFile() && SPEC_PATTERN.test(entry.name)) {
+        specs.push(
+          relative(join(repoRoot, 'apps/plite'), fullPath).replaceAll('\\', '/')
+        );
+      }
+    }
+  };
+  walk(browserRoot);
+  return specs.sort((a, b) => a.localeCompare(b));
+};
