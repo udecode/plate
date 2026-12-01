@@ -29,6 +29,10 @@ import {
   getPlateRuntime,
 } from '../../../internal/plugin/compilePlateModel';
 import {
+  partitionErrorFirstDiagnostics,
+  resolveLossPolicy,
+} from '../../../internal/plugin/conversionLaws';
+import {
   projectPlateFormatDocument,
   withPlateFormatCompilation,
 } from '../../../lib/editor/withPlite';
@@ -653,9 +657,9 @@ const failedDocxExport = (
   diagnostics: readonly DocxDiagnostic[] = []
 ): DocxExportFailure =>
   Object.freeze({
-    diagnostics: Object.freeze<
-      readonly [DocxErrorDiagnostic, ...DocxDiagnostic[]]
-    >([diagnostic, ...diagnostics]),
+    diagnostics:
+      partitionErrorFirstDiagnostics([diagnostic, ...diagnostics]) ??
+      Object.freeze([diagnostic]),
     ok: false,
   });
 
@@ -674,16 +678,11 @@ const rejectedLoss = (
         }) as DocxDiagnostic)
       : diagnostic
   );
-  const index = policyDiagnostics.findIndex(
-    ({ severity }) => severity === 'error'
-  );
+  const partitioned = partitionErrorFirstDiagnostics(policyDiagnostics);
 
-  if (index === -1) return null;
-
-  return failedDocxExport(policyDiagnostics[index] as DocxErrorDiagnostic, [
-    ...policyDiagnostics.slice(0, index),
-    ...policyDiagnostics.slice(index + 1),
-  ]);
+  return partitioned
+    ? Object.freeze({ diagnostics: partitioned, ok: false })
+    : null;
 };
 
 class DocxGenerationError extends Error {
@@ -727,8 +726,11 @@ const prepareSyncDocxExport = (
 
   if (sourceResolution.kind === 'exact') {
     throwIfDocxAborted(captured.signal);
+    const baselineRoots = new Set(
+      Object.keys(sourceResolution.lease.document.roots ?? {})
+    );
     const exactDiagnostics = [
-      ...namedRootDiagnostics(snapshot.stored, new Set()),
+      ...namedRootDiagnostics(snapshot.stored, baselineRoots),
       ...metadata,
       ...(capture.review?.diagnostics ?? []),
     ];
@@ -796,13 +798,7 @@ export async function exportDocx(
   ) {
     throw new TypeError('DOCX export requires an explicit projection.');
   }
-  if (
-    options.lossPolicy !== undefined &&
-    options.lossPolicy !== 'allow' &&
-    options.lossPolicy !== 'reject'
-  ) {
-    throw new TypeError('lossPolicy must be "allow" or "reject".');
-  }
+  resolveLossPolicy(options.lossPolicy);
   const isEditorSource =
     typeof source === 'object' &&
     source !== null &&

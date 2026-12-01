@@ -1,6 +1,10 @@
 import type { EditorDocumentValue } from '../../../facade';
+import {
+  resolveLossPolicy,
+  resolveTextParseLimits,
+} from '../../../internal/plugin/conversionLaws';
 import { withPlateFormatCompilation } from '../../editor/withPlite';
-import { createBrowserHtmlDocument, resolveHtmlLossPolicy } from './htmlAst';
+import { createBrowserHtmlDocument } from './htmlAst';
 import {
   HtmlPlugin,
   parseHtmlWithEditor,
@@ -18,8 +22,11 @@ export const parseHtmlWithDocument = (
   source: string,
   options: HtmlParseOptions,
   ownerDocument: Document
-): HtmlDocumentParseResult =>
-  withPlateFormatCompilation(
+): HtmlDocumentParseResult => {
+  resolveLossPolicy(options.lossPolicy);
+  resolveTextParseLimits('HTML', options.limits);
+
+  return withPlateFormatCompilation(
     {
       plugins: [HtmlPlugin, ...options.plugins],
       ...(options.schema ? { schema: options.schema } : {}),
@@ -27,6 +34,7 @@ export const parseHtmlWithDocument = (
     ({ editor, readState }) =>
       parseHtmlWithEditor(editor, source, options, ownerDocument, readState)
   );
+};
 
 export const parseHtml = (
   source: string,
@@ -41,8 +49,10 @@ export const parseHtml = (
 export const serializeHtml = (
   document: EditorDocumentValue,
   options: HtmlSerializeOptions
-): HtmlSerializeResult =>
-  withPlateFormatCompilation(
+): HtmlSerializeResult => {
+  const lossPolicy = resolveLossPolicy(options.lossPolicy);
+
+  return withPlateFormatCompilation(
     {
       plugins: [HtmlPlugin, ...options.plugins],
       ...(options.schema ? { schema: options.schema } : {}),
@@ -57,7 +67,8 @@ export const serializeHtml = (
             state,
             ownedDocument,
             diagnostics as readonly HtmlWarningDiagnostic[],
-            resolveHtmlLossPolicy(options.lossPolicy)
+            lossPolicy
           )
       )
   );
+};

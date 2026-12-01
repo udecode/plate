@@ -16,6 +16,7 @@ import {
   type Element,
   ElementApi,
 } from '../../../core';
+import { resolveLossPolicy } from '../../../internal/plugin/conversionLaws';
 import {
   getMarkdownParagraphType,
   landsMarkdownParagraph,
@@ -39,7 +40,6 @@ import {
   createMarkdownSourceLocation,
   MarkdownDiagnostics,
   ReportedMarkdownFailureError,
-  resolveMarkdownLossPolicy,
   resolveMarkdownParseLimits,
 } from './markdownDiagnostics';
 import { groupMarkdownInlineRuns } from './markdownDocument';
@@ -617,7 +617,7 @@ export const parseMarkdownDocumentWithRuntime = (
   source: string,
   options: MarkdownParsePolicy = {}
 ): MarkdownDocumentParseResult => {
-  resolveMarkdownLossPolicy(options.lossPolicy);
+  resolveLossPolicy(options.lossPolicy);
   markdownParseLimits(options);
   const diagnostics = new MarkdownDiagnostics();
   const frontmatter = readMarkdownFrontmatter(source);
@@ -690,7 +690,7 @@ export const parseMarkdownSliceWithRuntime = (
   options: MarkdownParsePolicy = {},
   hooks?: Pick<MarkdownSegmentHooks, 'onRootChildren'>
 ): MarkdownSliceParseResult => {
-  resolveMarkdownLossPolicy(options.lossPolicy);
+  resolveLossPolicy(options.lossPolicy);
   markdownParseLimits(options);
   const diagnostics = new MarkdownDiagnostics();
   const parsed = runParsedNodes(runtime, source, options, diagnostics, hooks);
@@ -988,7 +988,7 @@ export const parseMarkdownPlaceholdersWithRuntime = (
     ...(options.lossPolicy ? { lossPolicy: options.lossPolicy } : {}),
   };
 
-  resolveMarkdownLossPolicy(parseOptions.lossPolicy);
+  resolveLossPolicy(parseOptions.lossPolicy);
   markdownParseLimits(parseOptions);
 
   const diagnostics = new MarkdownDiagnostics();
@@ -1206,7 +1206,7 @@ export const parseMarkdownInlineWithRuntime = (
   source: string,
   options: MarkdownParsePolicy = {}
 ): MarkdownSliceParseResult => {
-  resolveMarkdownLossPolicy(options.lossPolicy);
+  resolveLossPolicy(options.lossPolicy);
   markdownParseLimits(options);
   const diagnostics = new MarkdownDiagnostics();
   const trimmed = source.trim();
@@ -1231,6 +1231,14 @@ export const parseMarkdownInlineWithRuntime = (
       : null;
 
   if (!children || diagnostics.failure()) return sliceParseFailure(diagnostics);
+
+  try {
+    runtime.state.schema.assertFragment(children);
+  } catch (error) {
+    reportSchemaInvalid(error, diagnostics);
+
+    return sliceParseFailure(diagnostics);
+  }
 
   return Object.freeze({
     diagnostics: diagnostics.warnings(),

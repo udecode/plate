@@ -11,6 +11,7 @@ import type {
   CompiledPlateModel,
   CompiledModelBinding,
 } from '../../../internal/plugin/compilePlateModel';
+import { partitionErrorFirstDiagnostics } from '../../../internal/plugin/conversionLaws';
 import type { createPluginFormatOperationContext } from '../../../internal/plugin/pluginFormatOperation';
 import {
   getHtmlMappingSchemaFamilies,
@@ -1002,38 +1003,19 @@ type HtmlSchemaRepair = ReturnType<
   InternalEditorSchemaApi['fitDocumentWithReport']
 >['repairs'][number];
 
-const failedHtml = (
-  diagnostic: HtmlErrorDiagnostic,
-  diagnostics: readonly HtmlDiagnostic[] = []
-) => {
-  const ordered = [diagnostic, ...diagnostics];
-  const partitioned = [
-    ...ordered.filter((item) => item.severity === 'error'),
-    ...ordered.filter((item) => item.severity === 'warning'),
-  ] as [HtmlErrorDiagnostic, ...HtmlDiagnostic[]];
-
-  return Object.freeze({
-    diagnostics: Object.freeze(partitioned),
-    ok: false as const,
-  });
-};
-
 export const failedHtmlDiagnostics = (
   diagnostics: readonly HtmlDiagnostic[]
 ) => {
-  const error = diagnostics.find(
-    (diagnostic): diagnostic is HtmlErrorDiagnostic =>
-      diagnostic.severity === 'error'
-  );
+  const partitioned = partitionErrorFirstDiagnostics(diagnostics);
 
-  if (!error) {
+  if (!partitioned) {
     throw new Error('Failed HTML result requires at least one error.');
   }
 
-  return failedHtml(
-    error,
-    diagnostics.filter((diagnostic) => diagnostic !== error)
-  );
+  return Object.freeze({
+    diagnostics: partitioned,
+    ok: false as const,
+  });
 };
 
 const schemaDiagnostic = (

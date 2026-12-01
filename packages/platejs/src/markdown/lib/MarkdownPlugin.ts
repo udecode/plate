@@ -18,13 +18,17 @@ import {
 import type { RuntimePluginReference } from '../../facade';
 import { getPlateNodeMappingContributions } from '../../internal/plugin/collectPlateNodeMappings';
 import { getCompiledPlateModel } from '../../internal/plugin/compilePlateModel';
+import {
+  resolveLossPolicy,
+  resolveTextParseLimits,
+} from '../../internal/plugin/conversionLaws';
 import { getMarkdownParagraphType } from '../../internal/plugin/markdownParagraph';
 import { getPlateRuntimeOwner } from '../../internal/plugin/plateRuntime';
 import { getPluginStore } from '../../internal/plugin/pluginStore';
 import { readVSCodeLanguage } from '../../internal/utils/vscodeClipboard';
 import {
-  projectPlateFormatDocument,
   withPlateFormatCompilation,
+  withProjectedFormatEditor,
 } from '../../lib/editor/withPlite';
 import { groupMarkdownInlineRuns } from './internal/markdownDocument';
 import { markdownMappingsRegistryKey } from './internal/markdownMappings';
@@ -499,19 +503,20 @@ export const MarkdownPlugin = definePlugin(PLUGINS.markdown, {
         parseMarkdownSliceWithRuntime(runtime, source, options)
       ),
     serialize: (options = {}) => {
-      const projected = projectPlateFormatDocument(
+      resolveLossPolicy(options.lossPolicy);
+
+      return withProjectedFormatEditor(
         editor,
         options.document ?? context.read.value(),
-        options.projection
-      );
-
-      return withMarkdownRuntime(editor, store.get(), (runtime) =>
-        serializeMarkdownWithRuntime(
-          runtime,
-          projected.document,
-          options,
-          projected.diagnostics
-        )
+        options.projection,
+        (view, state, projectedDocument, projectionDiagnostics) =>
+          serializeMarkdownWithRuntime(
+            createMarkdownRuntime(view, store.get(), state),
+            projectedDocument,
+            options,
+            projectionDiagnostics,
+            { skipAssertDocument: true }
+          )
       );
     },
     stream: (options) =>
@@ -554,6 +559,9 @@ export const parseMarkdown = (
 ): MarkdownDocumentParseResult => {
   const { plugins, schema, ...policy } = options;
 
+  resolveLossPolicy(policy.lossPolicy);
+  resolveTextParseLimits('Markdown', policy.limits);
+
   return withDetachedMarkdownRuntime({ plugins, schema }, (runtime) =>
     parseMarkdownDocumentWithRuntime(runtime, source, policy)
   );
@@ -564,6 +572,8 @@ export const serializeMarkdown = (
   options: MarkdownSerializeOptions
 ): MarkdownSerializeResult => {
   const { plugins, schema, ...policy } = options;
+
+  resolveLossPolicy(policy.lossPolicy);
 
   return withPlateFormatCompilation(
     { plugins: [MarkdownPlugin, ...plugins], ...(schema ? { schema } : {}) },
@@ -580,7 +590,8 @@ export const serializeMarkdown = (
             ),
             ownedDocument,
             policy,
-            diagnostics
+            diagnostics,
+            { skipAssertDocument: true }
           )
       )
   );

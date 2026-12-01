@@ -16,6 +16,7 @@ import {
   getCompiledPlateModel,
   type CompiledPlateModel,
 } from '../../../internal/plugin/compilePlateModel';
+import { resolveLossPolicy } from '../../../internal/plugin/conversionLaws';
 import { createPluginFormatOperationContext } from '../../../internal/plugin/pluginFormatOperation';
 import { getPluginDescriptorMetadata } from '../../../internal/utils/mergePlugins';
 import type { Editor } from '../../editor';
@@ -28,7 +29,6 @@ import {
   getHtmlAstPlainText,
   materializeHtmlAst,
   parseHtmlAst,
-  resolveHtmlLossPolicy,
 } from './htmlAst';
 import { decodeCompiledHtml, prepareHtmlDocument } from './htmlDecode.internal';
 import {
@@ -310,7 +310,7 @@ const decodeMaterializedHtmlWithEditor = (
   const artifact = COMPILED_PLATE_HTML.get(model.revision);
 
   if (!artifact) throw new Error('Plate HTML format is not compiled.');
-  const lossPolicy = resolveHtmlLossPolicy(options.lossPolicy);
+  const lossPolicy = resolveLossPolicy(options.lossPolicy);
   const losses: HtmlMappingLoss[] = [];
   const preparedRemovals: HtmlDiagnostic[] = [];
   const { decoded, schema } = readState((state) => {
@@ -440,7 +440,7 @@ const decodeHtmlAstWithEditor = (
   );
 
   if (!artifact) throw new Error('Plate HTML format is not compiled.');
-  resolveHtmlLossPolicy(options.lossPolicy);
+  resolveLossPolicy(options.lossPolicy);
   const parsed = parseHtmlAst(source, kind, {
     limits: options.limits,
     admitsMathml: artifact.matcherIndex.tags.has('math'),
@@ -583,8 +583,10 @@ export const serializeHtmlDocumentWithState = (
 const serializeHtmlWithEditor = <V extends Value = Value>(
   editor: Editor,
   options: HtmlEditorSerializeOptions<V> = {}
-): HtmlSerializeResult =>
-  withProjectedFormatEditor(
+): HtmlSerializeResult => {
+  const lossPolicy = resolveLossPolicy(options.lossPolicy);
+
+  return withProjectedFormatEditor(
     editor,
     options.document ?? editor.read.value(),
     options.projection,
@@ -594,9 +596,10 @@ const serializeHtmlWithEditor = <V extends Value = Value>(
         state,
         outputDocument,
         projectionDiagnostics as readonly HtmlWarningDiagnostic[],
-        resolveHtmlLossPolicy(options.lossPolicy)
+        lossPolicy
       )
   );
+};
 
 export const HtmlPlugin = definePlugin(HTML_PLUGIN_NAME, {
   api: ({ editor }): HtmlApi => ({

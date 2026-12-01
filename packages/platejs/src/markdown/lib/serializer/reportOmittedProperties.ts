@@ -1,3 +1,5 @@
+import { dequal } from 'dequal';
+
 import { type Descendant, ElementApi } from '../../../core';
 import type { SerializeMdContext } from '../types';
 
@@ -33,10 +35,7 @@ export const reportOmittedProperties = (
     if (!property || property.role === 'metadata') continue;
     const descriptor = property.value as Readonly<{ default?: unknown }>;
 
-    if (
-      'default' in descriptor &&
-      JSON.stringify(descriptor.default) === JSON.stringify(value)
-    ) {
+    if ('default' in descriptor && dequal(descriptor.default, value)) {
       continue;
     }
     options.report({

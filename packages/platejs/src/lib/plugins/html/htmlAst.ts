@@ -11,6 +11,10 @@ import {
 } from 'parse5';
 
 import {
+  DEFAULT_TEXT_PARSE_LIMITS,
+  resolveTextParseLimits,
+} from '../../../internal/plugin/conversionLaws';
+import {
   decideHtmlAttribute,
   decideHtmlElement,
   type HtmlMathmlPlace,
@@ -24,72 +28,15 @@ import type {
   HtmlWarningDiagnostic,
 } from './htmlTypes';
 
-const DEFAULT_HTML_PARSE_LIMITS: HtmlParseLimits = Object.freeze({
-  maxBytes: 5 * 1024 * 1024,
-  maxDepth: 256,
-  maxNodes: 100_000,
-});
-
-const HTML_LIMIT_KEYS: ReadonlyArray<keyof HtmlParseLimits> = [
-  'maxBytes',
-  'maxDepth',
-  'maxNodes',
-];
-
-export const resolveHtmlLossPolicy = (
-  lossPolicy?: 'allow' | 'reject'
-): 'allow' | 'reject' => {
-  if (
-    lossPolicy !== undefined &&
-    lossPolicy !== 'allow' &&
-    lossPolicy !== 'reject'
-  ) {
-    throw new TypeError('lossPolicy must be "allow" or "reject".');
-  }
-
-  return lossPolicy ?? 'reject';
-};
-
 const resolveHtmlParseLimits = (
   overrides?: Partial<HtmlParseLimits>
-): HtmlParseLimits => {
-  if (overrides === undefined) return DEFAULT_HTML_PARSE_LIMITS;
-  if (
-    typeof overrides !== 'object' ||
-    overrides === null ||
-    Array.isArray(overrides)
-  ) {
-    throw new TypeError('HTML parse limits must be an object.');
-  }
-
-  const resolved: Record<keyof HtmlParseLimits, number> = {
-    ...DEFAULT_HTML_PARSE_LIMITS,
-  };
-
-  for (const key of HTML_LIMIT_KEYS) {
-    const value = overrides[key];
-
-    if (value === undefined) continue;
-    if (
-      typeof value !== 'number' ||
-      !Number.isSafeInteger(value) ||
-      value < 1
-    ) {
-      throw new TypeError(
-        `HTML parse limit "${key}" must be a positive safe integer.`
-      );
-    }
-    resolved[key] = value;
-  }
-
-  return Object.freeze(resolved);
-};
+): HtmlParseLimits => resolveTextParseLimits('HTML', overrides);
 
 const getByteLength = (source: string) =>
   new TextEncoder().encode(source).byteLength;
 
 export const fitsHtmlByteLimit = (source: string) =>
-  getByteLength(source) <= DEFAULT_HTML_PARSE_LIMITS.maxBytes;
+  getByteLength(source) <= DEFAULT_TEXT_PARSE_LIMITS.maxBytes;
 
 /** MathML elements of which MathML Core draws only the first child. */
 export const MATHML_FIRST_CHILD_DRAWN: ReadonlySet<string> = new Set([

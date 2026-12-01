@@ -839,6 +839,27 @@ export const steps = [
     key: [],
   },
   {
+    name: 'conversion-invariants',
+    cores: 1,
+    private: true,
+    run: 'pnpm check:conversion-invariants',
+    light: 'pnpm check:conversion-invariants --light',
+    affected: runsScript(
+      'packages/platejs/scripts/conversion-invariants.ts',
+      'packages/platejs/src/internal/plugin/conversionLaws.ts',
+      'packages/platejs/src/internal/plugin/pluginFormatOperation.ts',
+      'packages/platejs/src/internal/utils/urlPolicy.ts',
+      'packages/platejs/src/lib/plugins/html/',
+      'packages/platejs/src/html/server/',
+      'packages/platejs/src/markdown/lib/',
+      'packages/platejs/src/docx/',
+      'packages/platejs/src/plain-text.ts',
+      'packages/plitejs/scripts/check-harness',
+      'tooling/scripts/finding-baseline.mjs'
+    ),
+    key: [],
+  },
+  {
     name: 'persistence-invariants',
     cores: 1,
     private: true,

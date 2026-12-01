@@ -1,6 +1,10 @@
 import type { Node as UnistNode, Position } from 'unist';
 
 import { ElementApi, type Descendant } from '../../../core';
+import {
+  partitionErrorFirstDiagnostics,
+  resolveTextParseLimits,
+} from '../../../internal/plugin/conversionLaws';
 import type {
   MarkdownDiagnostic,
   MarkdownErrorDiagnostic,
@@ -10,68 +14,9 @@ import type {
   MarkdownWarningDiagnostic,
 } from '../types';
 
-export const DEFAULT_MARKDOWN_PARSE_LIMITS: MarkdownParseLimits = Object.freeze(
-  {
-    maxBytes: 5 * 1024 * 1024,
-    maxDepth: 256,
-    maxNodes: 100_000,
-  }
-);
-
-const MARKDOWN_LIMIT_KEYS: ReadonlyArray<keyof MarkdownParseLimits> = [
-  'maxBytes',
-  'maxDepth',
-  'maxNodes',
-];
-
-export const resolveMarkdownLossPolicy = (
-  lossPolicy?: 'allow' | 'reject'
-): 'allow' | 'reject' => {
-  if (
-    lossPolicy !== undefined &&
-    lossPolicy !== 'allow' &&
-    lossPolicy !== 'reject'
-  ) {
-    throw new TypeError('lossPolicy must be "allow" or "reject".');
-  }
-
-  return lossPolicy ?? 'reject';
-};
-
 export const resolveMarkdownParseLimits = (
   overrides?: Partial<MarkdownParseLimits>
-): MarkdownParseLimits => {
-  if (overrides === undefined) return DEFAULT_MARKDOWN_PARSE_LIMITS;
-  if (
-    typeof overrides !== 'object' ||
-    overrides === null ||
-    Array.isArray(overrides)
-  ) {
-    throw new TypeError('Markdown parse limits must be an object.');
-  }
-
-  const resolved: Record<keyof MarkdownParseLimits, number> = {
-    ...DEFAULT_MARKDOWN_PARSE_LIMITS,
-  };
-
-  for (const key of MARKDOWN_LIMIT_KEYS) {
-    const value = overrides[key];
-
-    if (value === undefined) continue;
-    if (
-      typeof value !== 'number' ||
-      !Number.isSafeInteger(value) ||
-      value < 1
-    ) {
-      throw new TypeError(
-        `Markdown parse limit "${key}" must be a positive safe integer.`
-      );
-    }
-    resolved[key] = value;
-  }
-
-  return Object.freeze(resolved);
-};
+): MarkdownParseLimits => resolveTextParseLimits('Markdown', overrides);
 
 const freezeSourceLocation = (
   source: MarkdownSourceLocation
@@ -153,23 +98,7 @@ export class MarkdownDiagnostics {
   failure():
     | readonly [MarkdownErrorDiagnostic, ...MarkdownDiagnostic[]]
     | null {
-    const errorIndex = this.#diagnostics.findIndex(
-      (diagnostic) => diagnostic.severity === 'error'
-    );
-
-    if (errorIndex === -1) return null;
-    const ordered = this.#ordered();
-
-    return Object.freeze([
-      ...ordered.filter(
-        (diagnostic): diagnostic is MarkdownErrorDiagnostic =>
-          diagnostic.severity === 'error'
-      ),
-      ...ordered.filter(
-        (diagnostic): diagnostic is MarkdownWarningDiagnostic =>
-          diagnostic.severity === 'warning'
-      ),
-    ]) as readonly [MarkdownErrorDiagnostic, ...MarkdownDiagnostic[]];
+    return partitionErrorFirstDiagnostics(this.#ordered());
   }
 
   warnings(): readonly MarkdownWarningDiagnostic[] {

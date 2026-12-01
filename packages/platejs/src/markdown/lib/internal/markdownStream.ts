@@ -11,6 +11,7 @@ import {
   type Value,
 } from '../../../core';
 import { sameUpToListIds } from '../../../features/list/lib/listIdentity.internal';
+import { resolveLossPolicy } from '../../../internal/plugin/conversionLaws';
 import {
   getMarkdownParagraphType,
   landsMarkdownParagraph,
@@ -27,7 +28,6 @@ import type {
 import {
   MarkdownDiagnostics,
   ReportedMarkdownFailureError,
-  resolveMarkdownLossPolicy,
 } from './markdownDiagnostics';
 import { BYTE_ORDER_MARK } from './markdownFrontmatter';
 import {
@@ -634,7 +634,7 @@ export const createMarkdownStream = <V extends Value = Value>(
 ): MarkdownStream<V> => {
   const mode = options.mode ?? 'blocks';
   const incompleteLinks = options.incompleteLinks ?? 'placeholder';
-  const finishLossPolicy = resolveMarkdownLossPolicy(options.lossPolicy);
+  const finishLossPolicy = resolveLossPolicy(options.lossPolicy);
   const policyLimits = markdownParseLimits({ limits: options.limits });
 
   let rawSource = '';

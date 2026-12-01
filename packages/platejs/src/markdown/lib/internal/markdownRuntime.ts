@@ -14,6 +14,7 @@ import {
   getCompiledPlateModelBinding,
   getCompiledPlatePlugin,
 } from '../../../internal/plugin/compilePlateModel';
+import { resolveLossPolicy } from '../../../internal/plugin/conversionLaws';
 import { createPluginFormatRegistry } from '../../../internal/plugin/pluginFormatOperation';
 import type { NormalizePluginState } from '../../../lib/plugin/PluginDefinition';
 import type { MarkdownPluginState } from '../MarkdownPlugin';
@@ -39,7 +40,6 @@ import {
   createMarkdownModelLocator,
   createMarkdownSourceLocation,
   MarkdownDiagnostics,
-  resolveMarkdownLossPolicy,
   resolveMarkdownParseLimits,
 } from './markdownDiagnostics';
 import type { MarkdownSerializeDocumentValue } from './markdownDocument';
@@ -241,7 +241,7 @@ export const getMergedOptionsDeserialize = (
   return {
     ...createConversionContext(runtime),
     limits: resolveMarkdownParseLimits(options.limits),
-    lossPolicy: resolveMarkdownLossPolicy(options.lossPolicy),
+    lossPolicy: resolveLossPolicy(options.lossPolicy),
     mappings: runtime.formats,
     remarkPlugins: getCachedRemarkPlugins(runtime),
     report: diagnostics.report,
@@ -275,7 +275,7 @@ export const getMergedOptionsSerialize = (
     ...createConversionContext(runtime),
     ...(clipboardUnwrapTypes ? { clipboardUnwrapTypes } : {}),
     document,
-    lossPolicy: resolveMarkdownLossPolicy(options.lossPolicy),
+    lossPolicy: resolveLossPolicy(options.lossPolicy),
     mappings: runtime.formats,
     modelLocation: (node) =>
       (locate ??= createMarkdownModelLocator(document))(node),

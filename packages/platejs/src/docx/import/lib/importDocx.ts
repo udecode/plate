@@ -29,8 +29,15 @@ import {
   getCompiledPlateModel,
   getPlateRuntime,
 } from '../../../internal/plugin/compilePlateModel';
+import {
+  partitionErrorFirstDiagnostics,
+  resolveLossPolicy,
+} from '../../../internal/plugin/conversionLaws';
 import { createPluginFormatOperationContext } from '../../../internal/plugin/pluginFormatOperation';
-import { isScriptCapableUrl } from '../../../internal/utils/urlPolicy';
+import {
+  decideUrl,
+  isScriptCapableUrl,
+} from '../../../internal/utils/urlPolicy';
 import { withPlateFormatCompilation } from '../../../lib/editor/withPlite';
 import type {
   DocxDecodeContext,
@@ -1060,16 +1067,22 @@ const compileDocxImportTarget = <V extends Value>(
                 continue;
               }
               if (inline.kind === 'link') {
-                if (isScriptCapableUrl(inline.url)) {
-                  diagnostics.push(
-                    docxUnsupportedContent({
-                      action: 'unwrapped',
-                      feature: 'link',
-                      impact: 'lossless',
-                      message: `DOCX removed an unsafe link destination (${inline.url}).`,
-                      part,
-                    })
-                  );
+                const urlDecision = decideUrl('navigation', inline.url);
+
+                if (!urlDecision.ok && urlDecision.reason !== 'empty') {
+                  if (isScriptCapableUrl(inline.url)) {
+                    diagnostics.push(
+                      docxUnsupportedContent({
+                        action: 'unwrapped',
+                        feature: 'link',
+                        impact: 'lossless',
+                        message: `DOCX removed an unsafe link destination (${inline.url}).`,
+                        part,
+                      })
+                    );
+                  } else {
+                    recordDroppedProp('href');
+                  }
                   const unwrapped = decodeWordInlines(inline.children);
 
                   out.push(...unwrapped);
@@ -2194,9 +2207,9 @@ const failed = (
   diagnostics: readonly DocxDiagnostic[] = []
 ): DocxImportFailure =>
   Object.freeze({
-    diagnostics: Object.freeze<
-      readonly [DocxErrorDiagnostic, ...DocxDiagnostic[]]
-    >([diagnostic, ...diagnostics]),
+    diagnostics:
+      partitionErrorFirstDiagnostics([diagnostic, ...diagnostics]) ??
+      Object.freeze([diagnostic]),
     ok: false,
   });
 
@@ -2233,17 +2246,11 @@ const applyLossPolicy = (
 const failureFromDiagnostics = (
   diagnostics: readonly DocxDiagnostic[]
 ): DocxImportFailure | null => {
-  const index = diagnostics.findIndex(
-    (diagnostic) => diagnostic.severity === 'error'
-  );
+  const partitioned = partitionErrorFirstDiagnostics(diagnostics);
 
-  if (index === -1) return null;
-  const diagnostic = diagnostics[index] as DocxErrorDiagnostic;
-
-  return failed(diagnostic, [
-    ...diagnostics.slice(0, index),
-    ...diagnostics.slice(index + 1),
-  ]);
+  return partitioned
+    ? Object.freeze({ diagnostics: partitioned, ok: false })
+    : null;
 };
 
 const decodeFailure = (part: string): DocxErrorDiagnostic =>
@@ -2940,13 +2947,7 @@ export function importDocx<const TRetainSource extends boolean = false>(
   if (!options || !Array.isArray(options.plugins)) {
     throw new TypeError('DOCX import requires a plugins array.');
   }
-  if (
-    options.lossPolicy !== undefined &&
-    options.lossPolicy !== 'allow' &&
-    options.lossPolicy !== 'reject'
-  ) {
-    throw new TypeError('lossPolicy must be "allow" or "reject".');
-  }
+  const lossPolicy = resolveLossPolicy(options.lossPolicy);
   if (
     options.retainSource !== undefined &&
     typeof options.retainSource !== 'boolean'
@@ -2954,7 +2955,6 @@ export function importDocx<const TRetainSource extends boolean = false>(
     throw new TypeError('retainSource must be a boolean.');
   }
   const limits = resolveDocxImportLimits(options.limits);
-  const lossPolicy = options.lossPolicy ?? 'reject';
   const retainSource = (options.retainSource ?? false) as TRetainSource;
   const plugins = Object.freeze([...options.plugins]);
   const target = compileDocxImportTarget<Value>(plugins, options.schema);

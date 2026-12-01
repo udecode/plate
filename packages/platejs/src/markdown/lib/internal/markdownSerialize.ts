@@ -328,9 +328,12 @@ export const serializeMarkdownWithRuntime = (
   runtime: MarkdownRuntime,
   document: EditorDocumentValue,
   options: MarkdownSerializePolicy = {},
-  initialDiagnostics: readonly MarkdownDiagnostic[] = []
+  initialDiagnostics: readonly MarkdownDiagnostic[] = [],
+  internalOptions?: Readonly<{ skipAssertDocument?: boolean }>
 ): MarkdownSerializeResult => {
-  runtime.state.schema.assertDocument(document);
+  if (!internalOptions?.skipAssertDocument) {
+    runtime.state.schema.assertDocument(document);
+  }
   const readRoots = new Set<RootKey>();
   const serialized = new MarkdownDiagnostics();
   const frontmatter = writeStoredMarkdownFrontmatter(document);
