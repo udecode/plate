@@ -128,7 +128,7 @@ vitest.config.*
 /tooling/scripts/check-plite-release-artifacts.test.mjs
 /tooling/scripts/check-removed-api-teaching.*
 /tooling/scripts/fix-first-principles.*
-/tooling/scripts/formal-intake-due.*
+/tooling/scripts/fix-red-first.*
 /tooling/scripts/hand-drive.*
 /tooling/scripts/knowledge/
 /tooling/scripts/local-ci.mjs
