@@ -40,6 +40,9 @@ function FieldToolbarButtonInner() {
   );
   const [open, setOpen] = React.useState(false);
   const disabled = readOnly || filling;
+
+  if (open && disabled) setOpen(false);
+
   const menuOpen = open && !disabled;
 
   return (
