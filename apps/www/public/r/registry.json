@@ -2902,6 +2902,45 @@
       "type": "registry:component"
     },
     {
+      "name": "agent-trace-drawer",
+      "title": "Agent Trace Drawer",
+      "description": "Collapsible inline trace drawer subscribing to live synced-room agent-trace broadcasts with actor filters and block jump.",
+      "dependencies": [
+        "cn",
+        "diff-match-patch-ts@^0.6.0",
+        "platejs",
+        "remark-parse@^11.0.0",
+        "remark-stringify@^11.0.0",
+        "unified@^11.0.5"
+      ],
+      "registryDependencies": [
+        "https://platejs.org/r/remote-cursor-overlay.json",
+        "https://platejs.org/r/user-directory.json",
+        "badge",
+        "button"
+      ],
+      "files": [
+        {
+          "path": "src/registry/components/editor/agent-trace-drawer.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/agent-trace-drawer.tsx"
+        }
+      ],
+      "meta": {
+        "docs": [
+          {
+            "route": "/docs/sync",
+            "title": "Sync"
+          }
+        ],
+        "examples": [
+          "collaboration-demo"
+        ],
+        "label": "New"
+      },
+      "type": "registry:component"
+    },
+    {
       "name": "align",
       "dependencies": [
         "diff-match-patch-ts@^0.6.0",
@@ -6083,6 +6122,7 @@
       ],
       "registryDependencies": [
         "https://platejs.org/r/editor-plugins.json",
+        "https://platejs.org/r/agent-trace-drawer.json",
         "https://platejs.org/r/basic-nodes.json",
         "https://platejs.org/r/editor.json",
         "https://platejs.org/r/remote-cursor-overlay.json",

@@ -272,6 +272,24 @@ export const registryFeatures: Registry['items'] = [
   {
     files: [
       {
+        path: 'components/editor/agent-trace-drawer.tsx',
+        type: 'registry:component',
+      },
+    ],
+    name: 'agent-trace-drawer',
+    type: 'registry:component',
+    description:
+      'Collapsible inline trace drawer subscribing to live synced-room agent-trace broadcasts with actor filters and block jump.',
+    title: 'Agent Trace Drawer',
+    meta: {
+      docs: [{ route: '/docs/sync', title: 'Sync' }],
+      examples: ['collaboration-demo'],
+      label: 'New',
+    },
+  },
+  {
+    files: [
+      {
         path: 'components/editor/align.tsx',
         type: 'registry:component',
       },

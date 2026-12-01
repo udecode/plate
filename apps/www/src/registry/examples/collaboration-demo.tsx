@@ -8,7 +8,12 @@ import {
   Undo2Icon,
   UnplugIcon,
 } from 'lucide-react';
-import { createSyncServerAgent, type EditorAgent } from 'platejs/ai';
+import {
+  createSyncServerAgent,
+  type EditorAgent,
+  type EditorAgentTraceEvent,
+} from 'platejs/ai';
+import { AuthoredPlugin } from 'platejs/authored';
 import { MarkdownPlugin } from 'platejs/markdown';
 import {
   createEditor,
@@ -35,6 +40,7 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card';
+import { AgentTraceDrawer } from '@/registry/components/editor/agent-trace-drawer';
 import { BasicNodesKit } from '@/registry/components/editor/basic-nodes';
 import { Editor, EditorContainer } from '@/registry/components/editor/editor';
 import { CollaborationPlugin } from '@/registry/components/editor/remote-cursor-overlay';
@@ -48,6 +54,7 @@ import {
 const ROOM_NAME = 'collaboration-demo';
 const PR_DRAFT_ROOM_NAME = 'collaboration-demo-pr-draft';
 const AI_ACTOR_ID = 'ai-coauthor';
+const AI_REVIEWER_ID = 'ai-reviewer';
 const SCHEMA = {
   id: 'collaboration-demo',
   version: 1,
@@ -64,7 +71,7 @@ const INITIAL_VALUE = [
   },
 ];
 
-const DEMO_PLUGINS = [...BasicNodesKit, MarkdownPlugin];
+const DEMO_PLUGINS = [...BasicNodesKit, MarkdownPlugin, AuthoredPlugin];
 
 type DemoPeer = Readonly<{
   id: 'ada' | 'lin';
@@ -85,6 +92,7 @@ const PEERS = [
 const DEMO_USERS: Readonly<Record<string, UserProfile>> = Object.freeze({
   ada: { id: 'ada', name: 'Ada' },
   [AI_ACTOR_ID]: { id: AI_ACTOR_ID, name: 'AI Co-author' },
+  [AI_REVIEWER_ID]: { id: AI_REVIEWER_ID, name: 'AI Reviewer' },
   lin: { id: 'lin', name: 'Lin' },
 });
 
@@ -96,7 +104,10 @@ const createDemoServer = () =>
       access: 'edit',
       actor: request.token || 'guest',
       decide: false,
-      delegatedActors: [{ access: 'edit', actor: AI_ACTOR_ID }],
+      delegatedActors: [
+        { access: 'edit', actor: AI_ACTOR_ID },
+        { access: 'suggest', actor: AI_REVIEWER_ID },
+      ],
     }),
     editor: () =>
       createEditor({
@@ -122,7 +133,7 @@ const createPeerEditor = (
     plugins: [
       ...DEMO_PLUGINS,
       CollaborationPlugin.create({
-        delegatedActors: [AI_ACTOR_ID],
+        delegatedActors: [AI_ACTOR_ID, AI_REVIEWER_ID],
         room: roomName,
         transport: loopbackTransport(server, {
           room: roomName,
@@ -145,8 +156,24 @@ type DemoRuntime = Readonly<{
   draftEditor: DemoEditor;
   editors: readonly [DemoEditor, DemoEditor];
   mainAgent: EditorAgent;
+  reviewerAgent: EditorAgent;
   server: DemoServer;
 }>;
+
+const broadcastDemoTrace = (
+  server: DemoServer,
+  roomName: string,
+  event: EditorAgentTraceEvent
+) => {
+  void server
+    .broadcast(roomName, {
+      name: 'agent-trace',
+      payload: event,
+    })
+    .catch(() => {
+      // Ephemeral trace broadcasts never block demo edits.
+    });
+};
 
 const createDemoRuntime = (): DemoRuntime => {
   const server = createDemoServer();
@@ -165,6 +192,15 @@ const createDemoRuntime = (): DemoRuntime => {
     authorId: AI_ACTOR_ID,
     editorId: 'main-coauthor',
     filter: 'allow-all',
+    onTrace: (event) => broadcastDemoTrace(server, ROOM_NAME, event),
+    room: ROOM_NAME,
+  });
+  const reviewerAgent = createSyncServerAgent(server, {
+    access: 'suggest',
+    authorId: AI_REVIEWER_ID,
+    editorId: 'main-reviewer',
+    filter: 'allow-all',
+    onTrace: (event) => broadcastDemoTrace(server, ROOM_NAME, event),
     room: ROOM_NAME,
   });
   const draftAgent = createSyncServerAgent(server, {
@@ -172,12 +208,14 @@ const createDemoRuntime = (): DemoRuntime => {
     authorId: AI_ACTOR_ID,
     editorId: 'pr-draft-coauthor',
     filter: 'allow-all',
+    onTrace: (event) => broadcastDemoTrace(server, PR_DRAFT_ROOM_NAME, event),
     room: PR_DRAFT_ROOM_NAME,
   });
 
   return {
     destroy: () => {
       mainAgent.dispose();
+      reviewerAgent.dispose();
       draftAgent.dispose();
       draftEditor.destroy();
       for (const editor of editors) {
@@ -188,6 +226,7 @@ const createDemoRuntime = (): DemoRuntime => {
     draftEditor,
     editors,
     mainAgent,
+    reviewerAgent,
     server,
   };
 };
@@ -200,7 +239,7 @@ const probeSchemaJoin = async (
     id: `collaboration-demo-schema-probe-${version}`,
     initialValue: cloneInitialValue(),
     plugins: [
-      ...BasicNodesKit,
+      ...DEMO_PLUGINS,
       CollaborationPlugin.create({
         room: ROOM_NAME,
         transport: loopbackTransport(server, {
@@ -336,6 +375,85 @@ function CollaborationRoom({ runtime }: { runtime: DemoRuntime }) {
     }
   };
 
+  const runMultiAgentReview = async () => {
+    setAiBusy(true);
+    setAiStatus(null);
+
+    try {
+      runtime.mainAgent.setPresence({
+        label: 'Drafting',
+        selection: null,
+        state: 'thinking',
+      });
+      runtime.reviewerAgent.setPresence({
+        label: 'Reviewing',
+        selection: null,
+        state: 'reading',
+      });
+
+      const readRes = await runtime.mainAgent.execute('editor_read', {});
+
+      if (
+        !readRes.ok ||
+        readRes.kind !== 'read' ||
+        readRes.blocks.length === 0
+      ) {
+        setAiStatus('Multi-agent room could not read the document.');
+
+        return;
+      }
+
+      const [firstBlock] = readRes.blocks;
+      const editRes = await runtime.mainAgent.execute('editor_edit', {
+        blockId: firstBlock.id,
+        expectedRevision: firstBlock.revision,
+        markdown: `${firstBlock.markdown} Drafted by AI Co-author.`,
+        reason: 'Draft concise summary update',
+      });
+
+      if (!editRes.ok) {
+        setAiStatus(editRes.reason);
+
+        return;
+      }
+
+      const reviewerRead = await runtime.reviewerAgent.execute(
+        'editor_read',
+        {}
+      );
+
+      if (
+        !reviewerRead.ok ||
+        reviewerRead.kind !== 'read' ||
+        reviewerRead.blocks.length === 0
+      ) {
+        setAiStatus('AI Reviewer could not inspect the updated room.');
+
+        return;
+      }
+
+      const [updatedBlock] = reviewerRead.blocks;
+      const reviewRes = await runtime.reviewerAgent.execute('editor_edit', {
+        blockId: updatedBlock.id,
+        expectedRevision: updatedBlock.revision,
+        markdown: `${updatedBlock.markdown} Verified by propose-only AI Reviewer.`,
+        reason: 'Propose grammar and tone polish',
+      });
+
+      if (!reviewRes.ok) {
+        setAiStatus(reviewRes.reason);
+
+        return;
+      }
+
+      setAiStatus(
+        'AI Co-author and propose-only AI Reviewer co-edited the room with live carets and trace events.'
+      );
+    } finally {
+      setAiBusy(false);
+    }
+  };
+
   const runIsolatedPrDraft = async () => {
     setDraftOpen(true);
     setDraftBusy(true);
@@ -433,6 +551,18 @@ function CollaborationRoom({ runtime }: { runtime: DemoRuntime }) {
           AI refine main room
         </Button>
         <Button
+          data-ai-collab-action="multi-agent"
+          disabled={aiBusy}
+          onClick={() => {
+            void runMultiAgentReview();
+          }}
+          size="sm"
+          variant="secondary"
+        >
+          <SparklesIcon data-icon="inline-start" />
+          Run 2-agent review
+        </Button>
+        <Button
           data-ai-collab-action="pr-draft"
           disabled={draftBusy}
           onClick={() => {
@@ -473,6 +603,8 @@ function CollaborationRoom({ runtime }: { runtime: DemoRuntime }) {
           <AlertDescription>{aiStatus}</AlertDescription>
         </Alert>
       )}
+
+      <AgentTraceDrawer editor={runtime.editors[0]} />
 
       {draftOpen && (
         <EditorRoot editor={runtime.draftEditor}>

@@ -512,40 +512,134 @@ function AgentMessage({
             );
 
           return (
-            <Marker
+            <AgentChatToolMarker
+              canJump={canJump}
+              done={done}
+              errorMessage={errorMessage}
+              failed={failed}
+              input={
+                typeof part.input === 'object' &&
+                part.input !== null &&
+                !Array.isArray(part.input)
+                  ? (part.input as Readonly<Record<string, unknown>>)
+                  : null
+              }
+              jumpToReceipt={jumpToReceipt}
               key={key}
-              data-state={failed ? 'error' : done ? 'done' : 'running'}
-              data-tool={getToolName(part)}
-            >
-              <MarkerIcon>
-                {failed ? (
-                  <TriangleAlertIcon className="text-destructive" />
-                ) : done ? (
-                  <CheckIcon />
-                ) : (
-                  <Loader2Icon className="animate-spin" />
-                )}
-              </MarkerIcon>
-              <MarkerContent>
-                {canJump && receipt ? (
-                  <button
-                    className="cursor-pointer underline-offset-2 hover:underline"
-                    data-slot="agent-chat-jump"
-                    onClick={() => jumpToReceipt(receipt)}
-                    type="button"
-                  >
-                    {toolLabel(getToolName(part))}
-                  </button>
-                ) : (
-                  toolLabel(getToolName(part))
-                )}
-                {failed && errorMessage ? `: ${errorMessage}` : ''}
-              </MarkerContent>
-            </Marker>
+              receipt={receipt}
+              toolName={getToolName(part)}
+            />
           );
         })}
       </MessageContent>
     </Message>
+  );
+}
+
+function AgentChatToolMarker({
+  canJump,
+  done,
+  errorMessage,
+  failed,
+  input,
+  jumpToReceipt,
+  receipt,
+  toolName,
+}: {
+  readonly canJump: boolean;
+  readonly done: boolean;
+  readonly errorMessage?: string;
+  readonly failed: boolean;
+  readonly input: Readonly<Record<string, unknown>> | null;
+  readonly jumpToReceipt: (receipt: ToolReceipt) => void;
+  readonly receipt: ToolReceipt | null;
+  readonly toolName: string;
+}) {
+  const [expanded, setExpanded] = React.useState(false);
+  const inputKeys = input ? Object.keys(input).toSorted().slice(0, 12) : [];
+  const hasDetails =
+    inputKeys.length > 0 ||
+    Boolean(errorMessage) ||
+    Boolean(receipt?.changeId) ||
+    Boolean(receipt?.threadId) ||
+    (receipt?.affectedBlockIds?.length ?? 0) > 0;
+
+  return (
+    <div className="flex flex-col gap-1">
+      <Marker
+        data-state={failed ? 'error' : done ? 'done' : 'running'}
+        data-tool={toolName}
+      >
+        <MarkerIcon>
+          {failed ? (
+            <TriangleAlertIcon className="text-destructive" />
+          ) : done ? (
+            <CheckIcon />
+          ) : (
+            <Loader2Icon className="animate-spin" />
+          )}
+        </MarkerIcon>
+        <MarkerContent className="flex flex-wrap items-center gap-1.5">
+          {canJump && receipt ? (
+            <button
+              className="cursor-pointer underline-offset-2 hover:underline"
+              data-slot="agent-chat-jump"
+              onClick={() => jumpToReceipt(receipt)}
+              type="button"
+            >
+              {toolLabel(toolName)}
+            </button>
+          ) : (
+            <span>{toolLabel(toolName)}</span>
+          )}
+          {failed && errorMessage ? `: ${errorMessage}` : ''}
+          {hasDetails && (
+            <button
+              aria-expanded={expanded}
+              className="cursor-pointer text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+              data-slot="agent-chat-trace-toggle"
+              onClick={() => setExpanded((current) => !current)}
+              type="button"
+            >
+              {expanded ? 'Hide trace' : 'Trace'}
+            </button>
+          )}
+        </MarkerContent>
+      </Marker>
+      {expanded && hasDetails && (
+        <div
+          className="ml-6 rounded-md border bg-muted/40 px-2.5 py-1.5 text-xs text-muted-foreground"
+          data-slot="agent-chat-trace-details"
+        >
+          {inputKeys.length > 0 && (
+            <div>
+              args: <span className="font-mono">{inputKeys.join(', ')}</span>
+            </div>
+          )}
+          {receipt?.affectedBlockIds && receipt.affectedBlockIds.length > 0 && (
+            <div>
+              blocks:{' '}
+              <span className="font-mono">
+                {receipt.affectedBlockIds.join(', ')}
+              </span>
+            </div>
+          )}
+          {receipt?.changeId && (
+            <div>
+              change: <span className="font-mono">{receipt.changeId}</span>
+            </div>
+          )}
+          {receipt?.threadId && (
+            <div>
+              thread: <span className="font-mono">{receipt.threadId}</span>
+            </div>
+          )}
+          {errorMessage && (
+            <div className="text-destructive">{errorMessage}</div>
+          )}
+        </div>
+      )}
+    </div>
   );
 }
 

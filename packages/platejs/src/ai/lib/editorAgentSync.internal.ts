@@ -14,6 +14,7 @@ import type {
   EditorAgentOptions,
   EditorAgentPresence,
   EditorAgentPresenceState,
+  EditorAgentTraceEvent,
   EditorIdempotencyStore,
   EditorToolDefinition,
   EditorToolErrorCode,
@@ -137,6 +138,7 @@ export type SyncServerAgentOptions = Readonly<{
   grantMeta?: Readonly<Record<string, unknown>>;
   idempotencyStore?: EditorIdempotencyStore;
   ink?: boolean;
+  onTrace?: (event: EditorAgentTraceEvent) => void;
   prefix?: string;
   room: string;
   root?: RootKey;
@@ -407,6 +409,7 @@ export const createSyncServerAgentInternal = (
   const dispatcher = createAgentDispatcher({
     access,
     ...(options.allow ? { allow: options.allow } : {}),
+    authorId,
     buildIdempotencyKey: ({
       effectiveAccess,
       effectiveDelivery,
@@ -665,6 +668,7 @@ export const createSyncServerAgentInternal = (
     idempotencyStore,
     isDisposed: () => disposed,
     makeError: (code, reason) => makeStatelessError(code, reason),
+    ...(options.onTrace ? { onTrace: options.onTrace } : {}),
     prefix,
     tools,
     validateInput: deps.validateToolInput,

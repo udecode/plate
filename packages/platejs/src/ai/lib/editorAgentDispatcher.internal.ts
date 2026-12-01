@@ -2,6 +2,7 @@ import type {
   EditorAgentAccess,
   EditorAgentExecuteOptions,
   EditorAgentOptions,
+  EditorAgentTraceEvent,
   EditorIdempotencyEntry,
   EditorIdempotencyStore,
   EditorToolCall,
@@ -95,6 +96,7 @@ export type AgentDispatchOutcome = Readonly<{
 export type AgentDispatcherHost = Readonly<{
   access: EditorAgentAccess;
   allow?: EditorAgentOptions['allow'];
+  authorId: string;
   buildIdempotencyKey: (
     ctx: AgentDispatchContext & Readonly<{ idempotencyKey: string }>
   ) => Readonly<{ cacheKey: string; payloadHash: string }>;
@@ -111,6 +113,7 @@ export type AgentDispatcherHost = Readonly<{
     reason: string,
     preRevision?: string
   ) => EditorToolErrorResult;
+  onTrace?: (event: EditorAgentTraceEvent) => void;
   prefix: string;
   readRevision?: () => string;
   tools: readonly EditorToolDefinition[];
@@ -120,6 +123,123 @@ export type AgentDispatcherHost = Readonly<{
     editorId?: string
   ) => string | null;
 }>;
+
+const MAX_TRACE_SUMMARY_CHARS = 160;
+const MAX_TRACE_INPUT_KEYS = 24;
+const MAX_TRACE_KEY_CHARS = 64;
+const MAX_TRACE_TOOL_CHARS = 128;
+const MAX_TRACE_REASON_CHARS = 512;
+const MAX_TRACE_AFFECTED_BLOCKS = 32;
+
+const truncateTraceText = (text: string, maxChars: number): string =>
+  text.length > maxChars ? text.slice(0, maxChars) : text;
+
+const extractTraceInputKeys = (input: unknown): readonly string[] => {
+  if (typeof input !== 'object' || input === null || Array.isArray(input)) {
+    return Object.freeze([]);
+  }
+
+  return Object.freeze(
+    Object.keys(input)
+      .toSorted()
+      .slice(0, MAX_TRACE_INPUT_KEYS)
+      .map((key) => truncateTraceText(key, MAX_TRACE_KEY_CHARS))
+  );
+};
+
+const extractTraceSummary = (input: unknown): string | undefined => {
+  if (typeof input !== 'object' || input === null || Array.isArray(input)) {
+    return undefined;
+  }
+
+  const rawReason = (input as Record<string, unknown>).reason;
+
+  if (typeof rawReason !== 'string') return undefined;
+
+  const trimmed = rawReason.trim();
+
+  if (trimmed.length === 0) return undefined;
+
+  return truncateTraceText(trimmed, MAX_TRACE_SUMMARY_CHARS);
+};
+
+const emitTraceSafe = (
+  onTrace: AgentDispatcherHost['onTrace'],
+  event: EditorAgentTraceEvent
+): void => {
+  if (!onTrace) return;
+
+  try {
+    const invoke: (traceEvent: EditorAgentTraceEvent) => unknown = onTrace;
+    const returned = invoke(Object.freeze(event));
+
+    if (
+      returned !== null &&
+      (typeof returned === 'object' || typeof returned === 'function') &&
+      typeof (returned as PromiseLike<unknown>).then === 'function'
+    ) {
+      void Promise.resolve(returned).catch(() => {
+        // Async trace observer rejections must never surface as unhandled rejections.
+      });
+    }
+  } catch {
+    // Trace observers must never interrupt tool execution or presence cleanup.
+  }
+};
+
+const buildTerminalTrace = (
+  actor: string,
+  tool: string,
+  inputKeys: readonly string[],
+  summary: string | undefined,
+  startedAt: number,
+  result: EditorToolResult
+): EditorAgentTraceEvent => {
+  const now = Date.now();
+  const durationMs = Math.max(0, now - startedAt);
+  const safeTool = truncateTraceText(tool, MAX_TRACE_TOOL_CHARS);
+
+  if (result.ok) {
+    const affectedBlockIds =
+      result.kind === 'write' && result.affectedBlockIds.length > 0
+        ? Object.freeze(
+            result.affectedBlockIds
+              .slice(0, MAX_TRACE_AFFECTED_BLOCKS)
+              .map((id) => truncateTraceText(id, MAX_TRACE_KEY_CHARS))
+          )
+        : undefined;
+
+    return {
+      actor,
+      ...(affectedBlockIds ? { affectedBlockIds } : {}),
+      ...(result.kind === 'write' && result.changeId
+        ? { changeId: result.changeId }
+        : {}),
+      durationMs,
+      inputKeys,
+      status: 'done',
+      ...(summary ? { summary } : {}),
+      ...(result.kind === 'write' && result.threadId
+        ? { threadId: result.threadId }
+        : {}),
+      tool: safeTool,
+      ts: now,
+    };
+  }
+
+  return {
+    actor,
+    durationMs,
+    errorCode: result.code,
+    inputKeys,
+    ...(result.policyCode ? { policyCode: result.policyCode } : {}),
+    reason: truncateTraceText(result.reason, MAX_TRACE_REASON_CHARS),
+    status: result.code === 'denied' ? 'denied' : 'error',
+    ...(summary ? { summary } : {}),
+    tool: safeTool,
+    ts: now,
+  };
+};
 
 export const createAgentDispatcher = (host: AgentDispatcherHost) => {
   const shortNameByTool = new Map<string, ShortToolName>();
@@ -147,6 +267,69 @@ export const createAgentDispatcher = (host: AgentDispatcherHost) => {
   };
 
   const executeSerialized = async (
+    name: string,
+    input: Readonly<Record<string, unknown>>,
+    executeOptions?: EditorAgentExecuteOptions,
+    forcedAccess?: EditorAgentAccess
+  ): Promise<EditorToolResult> => {
+    const startedAt = Date.now();
+    const safeTool = truncateTraceText(
+      typeof name === 'string' ? name : String(name),
+      MAX_TRACE_TOOL_CHARS
+    );
+    const inputKeys = host.onTrace ? extractTraceInputKeys(input) : [];
+    const summary = host.onTrace ? extractTraceSummary(input) : undefined;
+
+    emitTraceSafe(host.onTrace, {
+      actor: host.authorId,
+      inputKeys,
+      status: 'running',
+      ...(summary ? { summary } : {}),
+      tool: safeTool,
+      ts: startedAt,
+    });
+
+    try {
+      const result = await executeSerializedInner(
+        name,
+        input,
+        executeOptions,
+        forcedAccess
+      );
+
+      emitTraceSafe(
+        host.onTrace,
+        buildTerminalTrace(
+          host.authorId,
+          safeTool,
+          inputKeys,
+          summary,
+          startedAt,
+          result
+        )
+      );
+
+      return result;
+    } catch (error) {
+      const now = Date.now();
+
+      emitTraceSafe(host.onTrace, {
+        actor: host.authorId,
+        durationMs: Math.max(0, now - startedAt),
+        errorCode: 'invalid',
+        inputKeys,
+        reason: 'Tool execution failed.',
+        status: 'error',
+        ...(summary ? { summary } : {}),
+        tool: safeTool,
+        ts: now,
+      });
+
+      throw error;
+    }
+  };
+
+  const executeSerializedInner = async (
     name: string,
     input: Readonly<Record<string, unknown>>,
     executeOptions?: EditorAgentExecuteOptions,

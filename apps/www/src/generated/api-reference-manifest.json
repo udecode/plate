@@ -9887,7 +9887,7 @@
           "kind": "type",
           "name": "EditorAgentOptions",
           "runtime": false,
-          "signature": "type EditorAgentOptions = Readonly<{\n  access?: EditorAgentAccess;\n  allow?: (call: EditorToolCall, ctx: Readonly<{\n    signal?: AbortSignal;\n  }>) => boolean | Promise<boolean>;\n  allowRemoteMediaUrl?: (url: string) => boolean;\n  authorId: string;\n  comments?: boolean;\n  debug?: boolean;\n  editorId?: string;\n  filter: EditorVisibilityFilter;\n  idempotencyStore?: EditorIdempotencyStore;\n  ink?: boolean;\n  prefix?: string;\n}>;",
+          "signature": "type EditorAgentOptions = Readonly<{\n  access?: EditorAgentAccess;\n  allow?: (call: EditorToolCall, ctx: Readonly<{\n    signal?: AbortSignal;\n  }>) => boolean | Promise<boolean>;\n  allowRemoteMediaUrl?: (url: string) => boolean;\n  authorId: string;\n  comments?: boolean;\n  debug?: boolean;\n  editorId?: string;\n  filter: EditorVisibilityFilter;\n  idempotencyStore?: EditorIdempotencyStore;\n  ink?: boolean;\n  onTrace?: (event: EditorAgentTraceEvent) => void;\n  prefix?: string;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -9910,6 +9910,17 @@
           "name": "EditorAgentPresenceState",
           "runtime": false,
           "signature": "type EditorAgentPresenceState = 'idle' | 'reading' | 'thinking' | 'writing';",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/ai:EditorAgentTraceEvent": {
+          "aliases": [],
+          "documentation": "Structured lifecycle trace emitted before and after an `EditorAgent` tool call.",
+          "entrypoint": "platejs/ai",
+          "kind": "type",
+          "name": "EditorAgentTraceEvent",
+          "runtime": false,
+          "signature": "type EditorAgentTraceEvent = Readonly<{\n  actor: string;\n  affectedBlockIds?: readonly string[];\n  changeId?: string;\n  durationMs?: number;\n  errorCode?: EditorToolErrorCode;\n  inputKeys: readonly string[];\n  policyCode?: string;\n  reason?: string;\n  status: 'denied' | 'done' | 'error' | 'running';\n  summary?: string;\n  threadId?: string;\n  tool: string;\n  ts: number;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -10327,7 +10338,7 @@
           "kind": "type",
           "name": "SyncServerAgentOptions",
           "runtime": false,
-          "signature": "type SyncServerAgentOptions = Readonly<{\n  access?: EditorAgentAccess;\n  allow?: EditorAgentOptions['allow'];\n  allowRemoteMediaUrl?: EditorAgentOptions['allowRemoteMediaUrl'];\n  authorId: string;\n  debug?: boolean;\n  editorId?: string;\n  expiresAt?: number;\n  filter: EditorVisibilityFilter;\n  grantMeta?: Readonly<Record<string, unknown>>;\n  idempotencyStore?: EditorIdempotencyStore;\n  ink?: boolean;\n  prefix?: string;\n  room: string;\n  root?: RootKey;\n}>;",
+          "signature": "type SyncServerAgentOptions = Readonly<{\n  access?: EditorAgentAccess;\n  allow?: EditorAgentOptions['allow'];\n  allowRemoteMediaUrl?: EditorAgentOptions['allowRemoteMediaUrl'];\n  authorId: string;\n  debug?: boolean;\n  editorId?: string;\n  expiresAt?: number;\n  filter: EditorVisibilityFilter;\n  grantMeta?: Readonly<Record<string, unknown>>;\n  idempotencyStore?: EditorIdempotencyStore;\n  ink?: boolean;\n  onTrace?: (event: EditorAgentTraceEvent) => void;\n  prefix?: string;\n  room: string;\n  root?: RootKey;\n}>;",
           "source": null,
           "typeParameters": []
         },

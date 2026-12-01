@@ -648,6 +648,14 @@ const baseHandler = createMcpHandler(
             authorId: `bot:${userId}`,
             filter: ({ block }) => block.type !== 'secretNote',
             idempotencyStore: sharedIdempotencyStore,
+            onTrace: (event) => {
+              void syncServer
+                .broadcast(room, {
+                  name: 'agent-trace',
+                  payload: event,
+                })
+                .catch(() => {});
+            },
             prefix: 'server_editor',
             room,
           });
@@ -670,6 +678,24 @@ const baseHandler = createMcpHandler(
 );
 
 export const handler = withMcpAuth(baseHandler, verifyAuthToken);
+```
+
+### Agent execution traces and drawer
+
+Pass `onTrace?: (event: EditorAgentTraceEvent) => void` to `createEditorAgent`, `useEditorAgent`, or `createSyncServerAgent` to observe each tool call across sidebar chat, WebMCP, and server rooms. The dispatcher emits a `'running'` event before tool execution and a terminal `'done' | 'denied' | 'error'` event after, carrying `actor`, `tool`, `inputKeys`, bounded rationale `summary`, `durationMs`, `affectedBlockIds`, `changeId`, `threadId`, `errorCode`, `policyCode`, `reason`, and `ts`. Errors thrown by `onTrace` are isolated so tracing cannot break tool execution or agent presence.
+
+Add the copied `agent-trace-drawer` component to inspect live `'agent-trace'` broadcasts from `server.broadcast` inside a synced editor, filter across multiple agents, and jump to affected blocks:
+
+```bash
+npx shadcn@latest add @plate/agent-trace-drawer
+```
+
+```tsx
+import { AgentTraceDrawer } from '@/components/editor/agent-trace-drawer';
+
+export function CollaborativeRoom({ editor }: { editor: AppEditor }) {
+  return <AgentTraceDrawer editor={editor} />;
+}
 ```
 
 ## Keyboard shortcuts
@@ -734,7 +760,7 @@ React hook from `platejs/ai/react` that memoizes a `createEditorAgent` instance 
 
 | Name | Type | Description |
 | --- | --- | --- |
-| `options` | `EditorAgentOptions` | Agent `access` (`'suggest'` or `'edit'`), identity `authorId`, visibility `filter`, authorization `allow`, `allowRemoteMediaUrl`, `comments`, `debug`, `editorId`, `idempotencyStore`, `ink`, and `prefix`. |
+| `options` | `EditorAgentOptions` | Agent `access` (`'suggest'` or `'edit'`), identity `authorId`, visibility `filter`, authorization `allow`, `allowRemoteMediaUrl`, `comments`, `debug`, `editorId`, `idempotencyStore`, `ink`, `onTrace`, and `prefix`. |
 
 ### `useWebMCP`
 
@@ -752,8 +778,9 @@ React hook from `platejs/ai/react` that registers an `EditorAgent` with one or m
 Headless exports from `platejs/ai`:
 
 - `getEditorTools(options?: GetEditorToolsOptions): readonly EditorToolDefinition[]` builds the JSON Schema tool list (`access` defaults to `'suggest'`, `prefix` defaults to `'editor'`, and `comments`, `debug`, and `ink` default to `false`).
-- `createEditorAgent(editor, options: EditorAgentOptions): EditorAgent` executes those tools serially against `editor` with required `authorId` and `filter`.
-- `createSyncServerAgent(server, options: SyncServerAgentOptions): EditorAgent` executes those tools against an authoritative sync server room (`server.run`) under a fixed `{ access, actor: authorId, decide: false }` grant (`access` defaults to `'suggest'`; `comments` is always `false`).
+- `createEditorAgent(editor, options: EditorAgentOptions): EditorAgent` executes those tools serially against `editor` with required `authorId` and `filter`, plus optional `onTrace?: (event: EditorAgentTraceEvent) => void`.
+- `createSyncServerAgent(server, options: SyncServerAgentOptions): EditorAgent` executes those tools against an authoritative sync server room (`server.run`) under a fixed `{ access, actor: authorId, decide: false }` grant (`access` defaults to `'suggest'`; `comments` is always `false`) with optional `onTrace?: (event: EditorAgentTraceEvent) => void`.
+- `EditorAgentTraceEvent` is the structured lifecycle trace payload (`'running' | 'done' | 'denied' | 'error'`) emitted by `onTrace`.
 - `registerEditorTools(agent, options: RegisterEditorToolsOptions): () => void` registers the agent on `document.modelContext`, `navigator.modelContext`, or explicit `modelContext` targets (no-op on SSR) and returns an idempotent teardown function.
 
 ### Locked context helpers

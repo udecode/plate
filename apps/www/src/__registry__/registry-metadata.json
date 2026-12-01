@@ -1,5 +1,5 @@
 {
-  "generation": "49354f7625df1b0bbc3925395be749b41e67c5663452301f46639ed2fa8da089",
+  "generation": "7a8a313169c4dc2cfb2ca8554ee1892813910e4f25fcd14c4e932d415544babb",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -2943,6 +2943,46 @@
             "@plate/use-chat",
             "button",
             "input-group"
+          ]
+        },
+        {
+          "files": [
+            {
+              "path": "components/editor/agent-trace-drawer.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/agent-trace-drawer.tsx"
+            }
+          ],
+          "name": "agent-trace-drawer",
+          "type": "registry:component",
+          "description": "Collapsible inline trace drawer subscribing to live synced-room agent-trace broadcasts with actor filters and block jump.",
+          "title": "Agent Trace Drawer",
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/sync",
+                "title": "Sync"
+              }
+            ],
+            "examples": [
+              "collaboration-demo"
+            ],
+            "label": "New"
+          },
+          "dependencies": [
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs",
+            "remark-parse@^11.0.0",
+            "remark-stringify@^11.0.0",
+            "unified@^11.0.5"
+          ],
+          "registryDependencies": [
+            "@plate/remote-cursor-overlay",
+            "@plate/user-directory",
+            "badge",
+            "button"
           ]
         },
         {
@@ -6160,6 +6200,7 @@
           ],
           "registryDependencies": [
             "@plate/editor-plugins",
+            "@plate/agent-trace-drawer",
             "@plate/basic-nodes",
             "@plate/editor",
             "@plate/remote-cursor-overlay",
@@ -11332,6 +11373,46 @@
         {
           "files": [
             {
+              "path": "components/editor/agent-trace-drawer.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/agent-trace-drawer.tsx"
+            }
+          ],
+          "name": "agent-trace-drawer",
+          "type": "registry:component",
+          "description": "Collapsible inline trace drawer subscribing to live synced-room agent-trace broadcasts with actor filters and block jump.",
+          "title": "Agent Trace Drawer",
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/sync",
+                "title": "Sync"
+              }
+            ],
+            "examples": [
+              "collaboration-demo"
+            ],
+            "label": "New"
+          },
+          "dependencies": [
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs",
+            "remark-parse@^11.0.0",
+            "remark-stringify@^11.0.0",
+            "unified@^11.0.5"
+          ],
+          "registryDependencies": [
+            "@plate/remote-cursor-overlay",
+            "@plate/user-directory",
+            "badge",
+            "button"
+          ]
+        },
+        {
+          "files": [
+            {
               "path": "components/editor/align.tsx",
               "type": "registry:component",
               "target": "@components/editor/align.tsx"
@@ -14544,6 +14625,7 @@
           ],
           "registryDependencies": [
             "@plate/editor-plugins",
+            "@plate/agent-trace-drawer",
             "@plate/basic-nodes",
             "@plate/editor",
             "@plate/remote-cursor-overlay",

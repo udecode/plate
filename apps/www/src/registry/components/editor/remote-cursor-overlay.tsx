@@ -77,7 +77,7 @@ const srgbToLinear = (channel: number) => {
   return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
 };
 
-const resolveRemoteCursorStyle = (actor: string) => {
+export const resolveRemoteCursorStyle = (actor: string) => {
   const color = hashActorColor(actor);
   const r = Number.parseInt(color.slice(1, 3), 16);
   const g = Number.parseInt(color.slice(3, 5), 16);

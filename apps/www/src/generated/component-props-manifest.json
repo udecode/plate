@@ -54,6 +54,43 @@
         "description": "A sidebar chat with an agent that reads and edits the document through the editor tools. Defaults to `access = 'suggest'` so edits land as reviewable suggestions unless the caller opts into `access = 'edit'` direct editing. Render it inside the editor's `EditorRoot`."
       }
     ],
+    "agent-trace-drawer": [
+      {
+        "name": "AgentTraceDrawer",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/agent-trace-drawer.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "agent-trace-drawer",
+              "agent-trace-jump",
+              "agent-trace-list",
+              "agent-trace-toggle"
+            ]
+          },
+          {
+            "name": "data-trace-actor"
+          },
+          {
+            "name": "data-trace-actor-filter",
+            "values": [
+              "all"
+            ]
+          },
+          {
+            "name": "data-trace-status"
+          },
+          {
+            "name": "data-trace-tool"
+          }
+        ],
+        "description": "Collapsible inline trace drawer for live synced-room and local editor agents. Subscribes to ephemeral `agent-trace` room broadcasts via `useSyncApi` with zero document schema storage.",
+        "extends": [
+          "Readonly<{ className?: string; defaultOpen?: boolean; editor?: Editor | null; maxEntries?: number; traces?: readonly AgentTraceEntry[]; }>"
+        ]
+      }
+    ],
     "ai-caret": [
       {
         "name": "AiCaret",

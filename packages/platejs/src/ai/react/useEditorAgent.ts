@@ -40,6 +40,7 @@ type AgentHandleConfig = Readonly<{
   debug?: boolean;
   editorId?: string;
   hasIdempotencyStore: boolean;
+  hasOnTrace: boolean;
   ink?: boolean;
   isAllowAllFilter: boolean;
   prefix?: string;
@@ -96,6 +97,13 @@ const createManagedEditorAgent = (
           }
         : {}),
       ...(config.ink !== undefined ? { ink: config.ink } : {}),
+      ...(config.hasOnTrace
+        ? {
+            onTrace: (event) => {
+              latestOptions?.onTrace?.(event);
+            },
+          }
+        : {}),
       ...(config.prefix !== undefined ? { prefix: config.prefix } : {}),
     };
 
@@ -218,6 +226,7 @@ export function useEditorAgent(options: EditorAgentOptions): EditorAgent {
   const editor = useEditor();
   const { access, authorId, comments, debug, editorId, ink, prefix } = options;
   const hasIdempotencyStore = options.idempotencyStore !== undefined;
+  const hasOnTrace = options.onTrace !== undefined;
   const isAllowAllFilter = options.filter === 'allow-all';
 
   const handle = React.useMemo(
@@ -229,6 +238,7 @@ export function useEditorAgent(options: EditorAgentOptions): EditorAgent {
         debug,
         editorId,
         hasIdempotencyStore,
+        hasOnTrace,
         ink,
         isAllowAllFilter,
         prefix,
@@ -241,6 +251,7 @@ export function useEditorAgent(options: EditorAgentOptions): EditorAgent {
       editor,
       editorId,
       hasIdempotencyStore,
+      hasOnTrace,
       ink,
       isAllowAllFilter,
       prefix,

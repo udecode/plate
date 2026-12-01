@@ -411,6 +411,23 @@ export type EditorIdempotencyStore = Readonly<{
   set: (key: string, entry: EditorIdempotencyEntry) => void | Promise<void>;
 }>;
 
+/** Structured lifecycle trace emitted before and after an `EditorAgent` tool call. */
+export type EditorAgentTraceEvent = Readonly<{
+  actor: string;
+  affectedBlockIds?: readonly string[];
+  changeId?: string;
+  durationMs?: number;
+  errorCode?: EditorToolErrorCode;
+  inputKeys: readonly string[];
+  policyCode?: string;
+  reason?: string;
+  status: 'denied' | 'done' | 'error' | 'running';
+  summary?: string;
+  threadId?: string;
+  tool: string;
+  ts: number;
+}>;
+
 /** Configuration for `createEditorAgent`. */
 export type EditorAgentOptions = Readonly<{
   access?: EditorAgentAccess;
@@ -426,6 +443,7 @@ export type EditorAgentOptions = Readonly<{
   filter: EditorVisibilityFilter;
   idempotencyStore?: EditorIdempotencyStore;
   ink?: boolean;
+  onTrace?: (event: EditorAgentTraceEvent) => void;
   prefix?: string;
 }>;
 
@@ -6290,6 +6308,7 @@ const createEditorAgentRuntime = (
   const dispatcher = createAgentDispatcher({
     access,
     ...(options.allow ? { allow: options.allow } : {}),
+    authorId,
     buildIdempotencyKey: ({
       effectiveAccess,
       effectiveDelivery,
@@ -6436,6 +6455,7 @@ const createEditorAgentRuntime = (
     isDisposed: () => disposed,
     makeError: (code, reason, preRevision) =>
       makeError(code, reason, preRevision ?? editor.read.revision()),
+    ...(options.onTrace ? { onTrace: options.onTrace } : {}),
     prefix,
     readRevision: () => editor.read.revision(),
     tools,
