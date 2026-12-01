@@ -9,6 +9,7 @@ import type {
 import {
   createEditorView,
   type EditorUpdateTransaction,
+  getEditorRuntimeOwner,
   type Path,
   PathApi,
   type Point,
@@ -24,6 +25,9 @@ import { plateDOMPlugin } from './plateDOMPlugin.internal';
 const AUTO_SCROLL = new WeakMap<object, boolean>();
 
 const AUTO_SCROLL_FIRST_TARGET = new WeakMap<object, ScrollIntoViewTarget>();
+
+const getAutoScrollOwner = (editor: object) =>
+  getEditorRuntimeOwner(editor as Parameters<typeof getEditorRuntimeOwner>[0]);
 
 export type AutoScrollChangeKind = 'properties' | 'structure' | 'text';
 
@@ -87,7 +91,7 @@ const initialState: DomPluginState = {
  */
 export const DOMPlugin = definePlugin('dom', {
   api: ({ editor }): AutoScrollApi => ({
-    isAutoScrolling: () => AUTO_SCROLL.get(editor) ?? false,
+    isAutoScrolling: () => AUTO_SCROLL.get(getAutoScrollOwner(editor)) ?? false,
   }),
   initialState,
   on: {
@@ -98,7 +102,9 @@ export const DOMPlugin = definePlugin('dom', {
       selectionAfterRoot,
       store,
     }) {
-      if (AUTO_SCROLL.get(editor) !== true) return;
+      const owner = getAutoScrollOwner(editor);
+
+      if (AUTO_SCROLL.get(owner) !== true) return;
 
       const { scrollMode, scrollChanges = {}, scrollOptions } = store.get();
       const propertiesChanged = changed.has('properties', selectionAfterRoot);
@@ -182,11 +188,11 @@ export const DOMPlugin = definePlugin('dom', {
 
       const target =
         scrollMode === 'first'
-          ? (AUTO_SCROLL_FIRST_TARGET.get(editor) ?? changeTarget)
+          ? (AUTO_SCROLL_FIRST_TARGET.get(owner) ?? changeTarget)
           : changeTarget;
 
-      if (scrollMode === 'first' && !AUTO_SCROLL_FIRST_TARGET.has(editor)) {
-        AUTO_SCROLL_FIRST_TARGET.set(editor, target);
+      if (scrollMode === 'first' && !AUTO_SCROLL_FIRST_TARGET.has(owner)) {
+        AUTO_SCROLL_FIRST_TARGET.set(owner, target);
       }
 
       editor.api.dom.scrollIntoView(target, scrollOptions);
@@ -194,9 +200,10 @@ export const DOMPlugin = definePlugin('dom', {
   },
   update: ({ editor, store, tx }): DomPluginUpdate => ({
     autoScroll: txLocate(false, (fn, options) => {
+      const owner = getAutoScrollOwner(editor);
       const previousState = store.get();
-      const prevAutoScroll = AUTO_SCROLL.get(editor) ?? false;
-      const prevFirstTarget = AUTO_SCROLL_FIRST_TARGET.get(editor);
+      const prevAutoScroll = AUTO_SCROLL.get(owner) ?? false;
+      const prevFirstTarget = AUTO_SCROLL_FIRST_TARGET.get(owner);
 
       if (options) {
         const scrollOptions =
@@ -225,16 +232,16 @@ export const DOMPlugin = definePlugin('dom', {
         });
       }
 
-      AUTO_SCROLL.set(editor, true);
+      AUTO_SCROLL.set(owner, true);
 
       try {
         fn(tx);
       } finally {
-        AUTO_SCROLL.set(editor, prevAutoScroll);
+        AUTO_SCROLL.set(owner, prevAutoScroll);
         if (prevFirstTarget) {
-          AUTO_SCROLL_FIRST_TARGET.set(editor, prevFirstTarget);
+          AUTO_SCROLL_FIRST_TARGET.set(owner, prevFirstTarget);
         } else {
-          AUTO_SCROLL_FIRST_TARGET.delete(editor);
+          AUTO_SCROLL_FIRST_TARGET.delete(owner);
         }
         store.set(previousState);
       }

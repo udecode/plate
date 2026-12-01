@@ -329,6 +329,7 @@ export const publishPlatePluginDescriptors = (
               const installed = publishedByName.get(reference.name);
 
               if (installed) return [installed];
+              if (key === 'conflicts') return [reference];
               throw new Error(
                 `Plate plugin "${plugin.name}" lost installed dependency "${reference.name}" during publication.`
               );

@@ -2036,6 +2036,40 @@ export const withUpdateTagContext = <T>(
   }
 };
 
+const EDITOR_PLUGIN_INPUT_VALIDATORS = new WeakMap<
+  Editor,
+  (input: unknown) => void
+>();
+
+/**
+ * Install one host-owned validator checked before staging dynamic plugin installs or compartment reconfigurations.
+ *
+ * @internal
+ */
+export const setEditorPluginInputValidator = (
+  editor: Editor,
+  validator: ((input: unknown) => void) | undefined
+) => {
+  const owner = getEditorRuntimeOwner(editor);
+  const previous = EDITOR_PLUGIN_INPUT_VALIDATORS.get(owner);
+
+  if (validator) {
+    EDITOR_PLUGIN_INPUT_VALIDATORS.set(owner, validator);
+  } else {
+    EDITOR_PLUGIN_INPUT_VALIDATORS.delete(owner);
+  }
+
+  return () => {
+    if (EDITOR_PLUGIN_INPUT_VALIDATORS.get(owner) !== validator) return;
+
+    if (previous) {
+      EDITOR_PLUGIN_INPUT_VALIDATORS.set(owner, previous);
+    } else {
+      EDITOR_PLUGIN_INPUT_VALIDATORS.delete(owner);
+    }
+  };
+};
+
 export const stagePluginCandidate = (
   editor: Editor,
   key: string,
@@ -2048,6 +2082,7 @@ export const stagePluginCandidate = (
   const owner = getEditorRuntimeOwner(editor);
 
   assertCanMutatePlugins(editor, 'reconfigure');
+  EDITOR_PLUGIN_INPUT_VALIDATORS.get(owner)?.(input);
   const snapshot = getTransactionSnapshot(owner);
 
   if (!snapshot) {

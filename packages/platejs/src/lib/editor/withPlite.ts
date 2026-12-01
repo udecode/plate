@@ -28,6 +28,7 @@ import {
   type InitialValue,
   type InternalPluginPublicationEntry,
   isEnvelopeInput,
+  isRuntimePlugin,
   mapSemanticUpdateMethodArguments,
   type NativeAuthoredDocumentCapability,
   type PersistedDocument,
@@ -37,6 +38,7 @@ import {
   readEditorOptions,
   readingCovered,
   readPersistedEnvelope,
+  setEditorPluginInputValidator,
   setEditorStateViewTransform,
   setEditorTransactionViewTransform,
   type SnapshotInput,
@@ -732,6 +734,16 @@ const assertNoPlatePluginInput = (
   if (compartmentInput !== undefined) {
     assertNoPlatePluginInput(compartmentInput, seen);
   }
+  if (
+    isRuntimePlugin(input) &&
+    'dependencies' in input &&
+    Array.isArray((input as { dependencies?: unknown }).dependencies)
+  ) {
+    assertNoPlatePluginInput(
+      (input as { dependencies: readonly unknown[] }).dependencies,
+      seen
+    );
+  }
 };
 
 const partitionPluginInputs = (
@@ -832,29 +844,6 @@ const prepareInitialPlatePlugins = (
             );
           }
         }
-        const txPlugins = transaction.plugins as
-          | (Record<string, unknown> & {
-              reconfigure?: (
-                slot: unknown,
-                input: unknown,
-                reconfigureOptions?: unknown
-              ) => unknown;
-            })
-          | undefined;
-        if (txPlugins && typeof txPlugins.reconfigure === 'function') {
-          const runtimeReconfigure = txPlugins.reconfigure;
-          transaction.plugins = Object.freeze({
-            ...txPlugins,
-            reconfigure: (
-              slot: unknown,
-              input: unknown,
-              reconfigureOptions?: unknown
-            ) => {
-              assertNoPlatePluginInput(input);
-              return runtimeReconfigure(slot, input, reconfigureOptions);
-            },
-          });
-        }
       }
     );
     return {
@@ -920,11 +909,7 @@ export const buildEditor = <TEditor extends Editor = Editor>(
     ? createDormantEditor(runtimeOptions)
     : createPliteEditor(runtimeOptions)) as unknown as Editor;
 
-  const runtimeInstall = editor.install;
-  editor.install = (input, installOptions) => {
-    assertNoPlatePluginInput(input);
-    return runtimeInstall(input, installOptions);
-  };
+  setEditorPluginInputValidator(editor, assertNoPlatePluginInput);
 
   defineEditorUser(editor, editorUserId);
   if (clipboardFormatKey !== undefined) {
@@ -1557,6 +1542,8 @@ export function createEditor<
 export function createEditor(
   options: CreateEditorOptions | undefined
 ): HeadlessEditorResult<readonly [], undefined>;
-export function createEditor(options: CreateEditorOptions = {}): unknown {
-  return buildEditor(readEditorOptions(options, EDITOR_OPTION_KEYS));
+export function createEditor(options: unknown = {}): unknown {
+  return buildEditor(
+    readEditorOptions(options as CreateEditorOptions, EDITOR_OPTION_KEYS)
+  );
 }

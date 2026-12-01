@@ -606,6 +606,7 @@ type PluginStageObject<C extends AnyBasePluginDefinition> = Omit<
   | 'decorate'
   | 'dependencies'
   | 'initialState'
+  | 'initialViewState'
   | 'name'
   | 'read'
   | 'schema'
@@ -615,6 +616,7 @@ type PluginStageObject<C extends AnyBasePluginDefinition> = Omit<
   api?: (context: PluginApiContext<C>) => object;
   decorate?: DecorateInput<C>;
   initialState?: object | ((context: PluginContext<C>) => object);
+  initialViewState?: () => object;
   read?: (
     context: PluginContext<C> & {
       state: PluginReadState<C>;
@@ -657,6 +659,7 @@ type PluginStageInput<
   TEnabled extends boolean,
   TTargetPlugins extends ReadonlyArray<PluginReference | string>,
   TShortcuts extends Shortcuts,
+  TViewState extends object = {},
 > = Readonly<Record<TKeys, unknown>> &
   Pick<PluginStageObject<C>, Exclude<TKeys, PluginStageSpecialKey>> &
   Readonly<{
@@ -667,6 +670,8 @@ type PluginStageInput<
     initialState?:
       | (S & RequiredPluginState<NoInfer<S>>)
       | ((context: PluginContext<C>) => S & RequiredPluginState<NoInfer<S>>);
+    initialViewState?: () => TViewState &
+      RequiredPluginState<NoInfer<TViewState>>;
     read?: (
       context: PluginContext<C> & {
         state: PluginReadState<C>;
@@ -844,6 +849,7 @@ type PluginStageSpecialKey =
   | 'decorate'
   | 'enabled'
   | 'initialState'
+  | 'initialViewState'
   | 'read'
   | 'selectors'
   | 'shortcuts'
@@ -866,11 +872,15 @@ type PluginStageContribution<
   TConflictNames extends readonly string[],
   TEnabled extends boolean,
   TTargetPlugins extends ReadonlyArray<PluginReference | string>,
+  TViewState extends object = {},
 > = Readonly<{
   [TKey in Exclude<TKeys, PluginStageSpecialKey>]: true;
 }> &
   ('initialState' extends TKeys
     ? Readonly<{ initialState: NormalizePluginState<S> }>
+    : Readonly<Record<never, never>>) &
+  ('initialViewState' extends TKeys
+    ? Readonly<{ initialViewState: NormalizePluginState<TViewState> }>
     : Readonly<Record<never, never>>) &
   ('api' extends TKeys
     ? Readonly<{ api: TApi }>
@@ -918,6 +928,7 @@ type PluginStageDefinition<
   TConflictNames extends readonly string[] = readonly [],
   TEnabled extends boolean = boolean,
   TTargetPlugins extends ReadonlyArray<PluginReference | string> = readonly [],
+  TViewState extends object = {},
 > = [Extract<TKeys, PluginStageSpecialKey>] extends [never]
   ? [Exclude<TKeys, keyof C>] extends [never]
     ? C
@@ -946,7 +957,8 @@ type PluginStageDefinition<
         TUpdate,
         TConflictNames,
         TEnabled,
-        TTargetPlugins
+        TTargetPlugins,
+        TViewState
       >
     >;
 
@@ -975,6 +987,7 @@ export type InternalPluginAuthorStageInput<
   TEnabled extends boolean,
   TTargetPlugins extends ReadonlyArray<PluginReference | string>,
   TShortcuts extends Shortcuts,
+  TViewState extends object = {},
 > = PluginStageInput<
   C,
   TKeys,
@@ -986,7 +999,8 @@ export type InternalPluginAuthorStageInput<
   TConflictNames,
   TEnabled,
   TTargetPlugins,
-  TShortcuts
+  TShortcuts,
+  TViewState
 >;
 
 /**
@@ -1022,6 +1036,7 @@ export type InternalPluginAuthorExtension<
   TConflictNames extends readonly string[],
   TEnabled extends boolean,
   TTargetPlugins extends ReadonlyArray<PluginReference | string>,
+  TViewState extends object = {},
 > = Plugin<
   PluginStageDefinition<
     C,
@@ -1033,7 +1048,8 @@ export type InternalPluginAuthorExtension<
     TUpdate,
     TConflictNames,
     TEnabled,
-    TTargetPlugins
+    TTargetPlugins,
+    TViewState
   >
 > &
   RuntimePluginTypeProviderOf<TSource>;
@@ -1107,6 +1123,7 @@ interface PluginMethods<
     const TTargetPlugins extends ReadonlyArray<PluginReference | string> =
       readonly [],
     const TShortcuts extends Shortcuts = {},
+    TViewState extends object = {},
   >(
     stage: (
       context: PluginContext<C>
@@ -1121,7 +1138,8 @@ interface PluginMethods<
       TConflictNames,
       TEnabled,
       TTargetPlugins,
-      TShortcuts
+      TShortcuts,
+      TViewState
     >,
     ...compatibility: PluginCompatibilityArguments<
       PluginStageCompatibility<C, S, TApi, TRead, TSelectors, TUpdate>
@@ -1137,7 +1155,8 @@ interface PluginMethods<
       TUpdate,
       TConflictNames,
       TEnabled,
-      TTargetPlugins
+      TTargetPlugins,
+      TViewState
     >
   > &
     RuntimePluginTypeProviderOf<this>;
@@ -1183,6 +1202,7 @@ interface PluginMethods<
     const TTargetPlugins extends ReadonlyArray<PluginReference | string> =
       readonly [],
     const TShortcuts extends Shortcuts = {},
+    TViewState extends object = {},
   >(
     // Invalid callbacks must not fall through to the object overload.
     stage: Readonly<{ call?: never }> &
@@ -1197,7 +1217,8 @@ interface PluginMethods<
         TConflictNames,
         TEnabled,
         TTargetPlugins,
-        TShortcuts
+        TShortcuts,
+        TViewState
       >,
     ...compatibility: PluginCompatibilityArguments<
       PluginStageCompatibility<C, S, TApi, TRead, TSelectors, TUpdate>
@@ -1213,7 +1234,8 @@ interface PluginMethods<
       TUpdate,
       TConflictNames,
       TEnabled,
-      TTargetPlugins
+      TTargetPlugins,
+      TViewState
     >
   > &
     RuntimePluginTypeProviderOf<this>;

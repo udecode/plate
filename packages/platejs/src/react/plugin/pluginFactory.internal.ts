@@ -36,6 +36,7 @@ interface MappedPluginFactoryType<
   TConflictNames extends readonly string[],
   TEnabled extends boolean,
   TTargetPlugins extends ReadonlyArray<PluginReference | string>,
+  TViewState extends object = {},
 > extends PluginFactoryTypeLambda {
   readonly input: TSource['input'];
   readonly output: InternalPluginAuthorExtension<
@@ -49,7 +50,8 @@ interface MappedPluginFactoryType<
     TUpdate,
     TConflictNames,
     TEnabled,
-    TTargetPlugins
+    TTargetPlugins,
+    TViewState
   >;
 }
 
@@ -65,6 +67,7 @@ type MappedPluginFactory<
   TConflictNames extends readonly string[],
   TEnabled extends boolean,
   TTargetPlugins extends ReadonlyArray<PluginReference | string>,
+  TViewState extends object = {},
 > = PluginFactory<
   MappedPluginFactoryType<
     TSource,
@@ -76,7 +79,8 @@ type MappedPluginFactory<
     TUpdate,
     TConflictNames,
     TEnabled,
-    TTargetPlugins
+    TTargetPlugins,
+    TViewState
   >,
   TAllowedInput
 >;
@@ -104,6 +108,7 @@ export interface PluginFactory<
     const TTargetPlugins extends ReadonlyArray<PluginReference | string> =
       readonly [],
     const TShortcuts extends Shortcuts = {},
+    TViewState extends object = {},
   >(
     stage: (
       context: PluginContext<PluginFactoryDefinition<TType, TAllowedInput>>
@@ -118,7 +123,8 @@ export interface PluginFactory<
       TConflictNames,
       TEnabled,
       TTargetPlugins,
-      TShortcuts
+      TShortcuts,
+      TViewState
     >,
     ...compatibility: InternalPluginAuthorStageCompatibility<
       PluginFactoryDefinition<TType, TAllowedInput>,
@@ -139,7 +145,8 @@ export interface PluginFactory<
     TUpdate,
     TConflictNames,
     TEnabled,
-    TTargetPlugins
+    TTargetPlugins,
+    TViewState
   >;
   map<
     const TKeys extends InternalPluginAuthorStageKeys<
@@ -157,6 +164,7 @@ export interface PluginFactory<
     const TTargetPlugins extends ReadonlyArray<PluginReference | string> =
       readonly [],
     const TShortcuts extends Shortcuts = {},
+    TViewState extends object = {},
   >(
     stage: Readonly<{ call?: never }> &
       InternalPluginAuthorStageInput<
@@ -170,7 +178,8 @@ export interface PluginFactory<
         TConflictNames,
         TEnabled,
         TTargetPlugins,
-        TShortcuts
+        TShortcuts,
+        TViewState
       >,
     ...compatibility: InternalPluginAuthorStageCompatibility<
       PluginFactoryDefinition<TType, TAllowedInput>,
@@ -191,7 +200,8 @@ export interface PluginFactory<
     TUpdate,
     TConflictNames,
     TEnabled,
-    TTargetPlugins
+    TTargetPlugins,
+    TViewState
   >;
   require<const TKey extends keyof TAllowedInput>(
     key: TKey,

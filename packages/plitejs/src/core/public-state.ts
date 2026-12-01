@@ -340,6 +340,7 @@ export {
   setChildren,
   setCurrentMarks,
   setCurrentSelection,
+  setEditorPluginInputValidator,
   setSpeculativeTransactionSelection,
   setTypedMarks,
   snapshotInitialDocumentState,

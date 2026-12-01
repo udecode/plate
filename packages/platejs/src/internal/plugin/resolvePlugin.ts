@@ -144,16 +144,23 @@ const mergeFactory =
   (
     previous: unknown,
     next: (context: object) => object,
-    pluginContext: Readonly<{ plugin: Readonly<{ name: string }> }>
+    pluginContext: Readonly<{
+      editor?: unknown;
+      plugin: Readonly<{ name: string }>;
+    }>
   ) =>
   (context: object) => {
     const prior =
       typeof previous === 'function'
         ? Reflect.apply(previous, undefined, [context])
         : {};
-    const contribution = Reflect.apply(next, undefined, [
-      Object.assign(Object.create(pluginContext), context),
-    ]);
+    const nextContext =
+      'editor' in context &&
+      context.editor !== undefined &&
+      context.editor !== pluginContext.editor
+        ? context
+        : Object.assign(Object.create(pluginContext), context);
+    const contribution = Reflect.apply(next, undefined, [nextContext]);
 
     if (!isObjectRecord(contribution)) {
       throw new Error(

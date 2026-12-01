@@ -2181,6 +2181,23 @@ type RawSchemaCreate = (<const TPlugin extends PluginReference>(
   RawEditorMutationForPlugin<TPlugin>['properties']) &
   EditorStateSchemaApi['create'];
 
+type BroadSchemaCreate = (<const TPlugin extends PluginReference>(
+  plugin: TPlugin & NoInfer<RawElementPluginGuard<TPlugin>>,
+  ...properties: RawEditorMutationForPlugin<TPlugin> extends infer TMutation extends
+    EditorElementMutation
+    ? {} extends TMutation['construction']
+      ? [properties?: NoInfer<TMutation['construction']>]
+      : [properties: NoInfer<TMutation['construction']>]
+    : never
+) => Element) &
+  EditorStateSchemaApi['create'];
+
+type PolicySchemaCreate = (<const TPlugin extends PluginReference>(
+  plugin: TPlugin & NoInfer<RawElementPluginGuard<TPlugin>>,
+  properties?: Readonly<Record<string, unknown>>
+) => Element) &
+  EditorStateSchemaApi['create'];
+
 type RawSchemaElement = (<const TPlugin extends PluginReference>(
   plugin: TPlugin & NoInfer<RawElementPluginGuard<TPlugin>>
 ) => EditorSchemaElement | null) &
@@ -2201,12 +2218,12 @@ type RawSchemaIsElementTypeInGroup = (<const TPlugin extends PluginReference>(
 ) => boolean) &
   EditorStateSchemaApi['isElementTypeInGroup'];
 
-type RawStateSchemaApi<V extends Value> = Omit<
+type RawStateSchemaApi<V extends Value, TSchemaCreate = RawSchemaCreate> = Omit<
   EditorStateSchemaApi<V>,
   'allowsElementType' | 'create' | 'element' | 'isElementTypeInGroup'
 > & {
   allowsElementType: RawSchemaAllowsElementType;
-  create: RawSchemaCreate;
+  create: TSchemaCreate;
   element: RawSchemaElement;
   isElementTypeInGroup: RawSchemaIsElementTypeInGroup;
 };
@@ -2217,7 +2234,16 @@ type SchemaRead = {
 };
 
 type PluginEditorStateSchemaApi<V extends Value, D> = SchemaRead &
-  (IsAny<D> extends true ? EditorStateSchemaApi<V> : RawStateSchemaApi<V>);
+  (IsAny<D> extends true
+    ? EditorStateSchemaApi<V>
+    : RawStateSchemaApi<
+        V,
+        PluginUpdateSchemaPolicy<D> extends 'schema'
+          ? PolicySchemaCreate
+          : true extends IsBroadPluginDefinition<D>
+            ? BroadSchemaCreate
+            : RawSchemaCreate
+      >);
 
 type InstalledPluginApi<D> =
   IsAny<D> extends true

@@ -214,6 +214,7 @@ export {
   scheduleAfterCommitNotification,
   setChildren as setEditorChildren,
   setEditorComposing,
+  setEditorPluginInputValidator,
   setEditorTransactionViewTransform,
   setEditorStateViewTransform,
   setCurrentMarks as setEditorMarks,

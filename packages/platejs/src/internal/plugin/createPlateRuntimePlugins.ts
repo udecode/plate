@@ -226,6 +226,14 @@ export const createPlateRuntimePlugins = (
     >;
     const on = createPluginLifecycleHandlers(editor, plugin);
     const pluginContext = createPluginContext(editor, plugin);
+    const getRuntimePluginContext = (targetEditor: Editor) =>
+      targetEditor === editor
+        ? pluginContext
+        : withPluginViewStore(
+            createPluginContext(targetEditor, plugin),
+            targetEditor,
+            plugin
+          );
     const stateFields = plugin.stateFields ?? [];
     const effectTypes = plugin.effectTypes ?? [];
     const binding = model.byName[plugin.name];
@@ -302,18 +310,24 @@ export const createPlateRuntimePlugins = (
       typeof plugin.read === 'function'
         ? {
             read: (context) => {
+              const activePluginContext = getRuntimePluginContext(
+                context.editor
+              );
               const authoredRead =
                 capabilities.read.length > 0
                   ? resolvePluginCapability(
                       plugin.name,
                       'read',
-                      pluginContext,
+                      activePluginContext,
                       capabilities.read,
                       context
                     )
                   : typeof plugin.read === 'function'
                     ? Reflect.apply(plugin.read, undefined, [
-                        Object.assign(Object.create(pluginContext), context),
+                        Object.assign(
+                          Object.create(activePluginContext),
+                          context
+                        ),
                       ])
                     : {};
 
@@ -357,18 +371,24 @@ export const createPlateRuntimePlugins = (
       typeof plugin.update === 'function'
         ? {
             update: (context) => {
+              const activePluginContext = getRuntimePluginContext(
+                context.editor
+              );
               const authoredSource =
                 capabilities.update.length > 0
                   ? resolvePluginCapability(
                       plugin.name,
                       'update',
-                      pluginContext,
+                      activePluginContext,
                       capabilities.update,
                       context
                     )
                   : typeof plugin.update === 'function'
                     ? Reflect.apply(plugin.update, undefined, [
-                        Object.assign(Object.create(pluginContext), context),
+                        Object.assign(
+                          Object.create(activePluginContext),
+                          context
+                        ),
                       ])
                     : {};
 
