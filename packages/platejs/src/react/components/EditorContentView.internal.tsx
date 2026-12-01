@@ -309,7 +309,6 @@ function EditorContentBranch<TExtra extends object>({
           return pipedHandler?.(event, context);
         }
 
-        event.preventDefault();
         event.stopPropagation();
 
         return true;

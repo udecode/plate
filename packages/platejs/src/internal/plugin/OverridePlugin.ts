@@ -4,6 +4,7 @@ import {
   editorReads,
   ElementApi,
   getEditorUpdateRoot,
+  hasNonWritableAt,
   joinKeepsPrefixOccupant,
   MAIN_ROOT_KEY,
   NodeApi,
@@ -36,6 +37,28 @@ type StructuralRuleValue = {
   'delete.start': 'default' | 'lift' | 'reset';
   'merge.removeEmpty': boolean;
   'normalize.removeEmpty': boolean;
+};
+
+const hasAtomicOrRootContent = (
+  node: Element,
+  schema: StructuralRuleState['schema']
+): boolean => {
+  if (
+    schema.isVoid(node) ||
+    schema.isAtom(node) ||
+    schema.isObject(node) ||
+    Object.keys(schema.getElementContentRoots(node)).length > 0
+  ) {
+    return true;
+  }
+
+  for (const child of node.children) {
+    if (ElementApi.isElement(child) && hasAtomicOrRootContent(child, schema)) {
+      return true;
+    }
+  }
+
+  return false;
 };
 
 /** Override the editor based on resolved Plate plugin node behavior. */
@@ -389,65 +412,6 @@ export const OverridePlugin = definePlugin('override', {}).extend(
               ? [entry[0], entry[1]]
               : undefined;
           };
-          const hasReadOnlyOwnerRoot = (root: string | undefined) => {
-            if (!root || root === MAIN_ROOT_KEY) return false;
-
-            const entries = new Map(
-              state.roots().map((entry) => [entry.root, entry])
-            );
-            const visited = new Set<string>();
-            const stack = [root];
-
-            while (stack.length > 0) {
-              const currentRoot = stack.pop();
-
-              if (!currentRoot || visited.has(currentRoot)) continue;
-              visited.add(currentRoot);
-
-              const entry = entries.get(currentRoot);
-
-              if (!entry) continue;
-
-              for (const owner of entry.owners) {
-                for (let depth = owner.path.length; depth >= 1; depth--) {
-                  const ancestor = state.nodes.get(
-                    owner.root && owner.root !== MAIN_ROOT_KEY
-                      ? {
-                          offset: 0,
-                          path: owner.path.slice(0, depth),
-                          root: owner.root,
-                        }
-                      : owner.path.slice(0, depth)
-                  )?.[0];
-
-                  if (
-                    ancestor &&
-                    ElementApi.isElement(ancestor) &&
-                    state.schema.isReadOnly(ancestor)
-                  ) {
-                    return true;
-                  }
-                }
-
-                if (owner.root && owner.root !== MAIN_ROOT_KEY) {
-                  stack.push(owner.root);
-                }
-              }
-            }
-
-            return false;
-          };
-          const hasReadOnlyAncestor = (path: Path) => {
-            if (hasReadOnlyOwnerRoot(selectionRoot)) return true;
-
-            for (let depth = path.length; depth >= 1; depth--) {
-              const entry = getElementAtPath(path.slice(0, depth));
-
-              if (entry && state.schema.isReadOnly(entry[0])) return true;
-            }
-
-            return false;
-          };
           const selectAdjacentBlockVoid = (
             adjacent: readonly [unknown, Path] | undefined,
             current: readonly [Element, Path]
@@ -458,7 +422,7 @@ export const OverridePlugin = definePlugin('override', {}).extend(
               !state.schema.isBlock(adjacent[0]) ||
               !state.schema.isVoid(adjacent[0]) ||
               !state.nodes.isSelectable(adjacent[0]) ||
-              hasReadOnlyAncestor(current[1])
+              hasNonWritableAt(editor, current[1], { root: selectionRoot })
             ) {
               return null;
             }
@@ -742,9 +706,10 @@ export const OverridePlugin = definePlugin('override', {}).extend(
             const text = NodeApi.string(node);
 
             if (
+              text.length === 0 &&
+              !hasAtomicOrRootContent(node, tx.schema) &&
               resolveStructuralRule('normalize.removeEmpty', node, path, tx) ===
-                true &&
-              text.length === 0
+                true
             ) {
               tx.nodes.remove({ at: path });
             }

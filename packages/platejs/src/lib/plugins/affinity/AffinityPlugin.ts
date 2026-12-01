@@ -218,20 +218,20 @@ export const AffinityPlugin = definePlugin('affinity', {}).extend(
       if (!selection) return undefined;
 
       const currentMarks = state.marks();
-      const boundaryMarks =
-        currentMarks && Object.keys(currentMarks).length > 1
-          ? currentMarks
-          : null;
       const marksMatchLeaf = (leaf: Element | Text) =>
         Boolean(
-          boundaryMarks && isEqual(NodeApi.extractProps(leaf), boundaryMarks)
+          currentMarks &&
+          TextApi.isText(leaf) &&
+          isEqual(NodeApi.extractProps(leaf), currentMarks)
         );
       const [backwardLeafEntry, forwardLeafEntry] = markBoundary;
 
       if (!backwardLeafEntry || !forwardLeafEntry) {
         const leafEntry = backwardLeafEntry || forwardLeafEntry;
         const affinityIsTowardsLeaf =
-          !boundaryMarks || marksMatchLeaf(leafEntry[0]);
+          !currentMarks ||
+          !TextApi.isText(leafEntry[0]) ||
+          marksMatchLeaf(leafEntry[0]);
 
         if (affinityIsTowardsLeaf) {
           return leafEntry === backwardLeafEntry ? 'backward' : 'forward';
@@ -240,7 +240,7 @@ export const AffinityPlugin = definePlugin('affinity', {}).extend(
         return undefined;
       }
 
-      const marksDirection: 'backward' | 'forward' | null = boundaryMarks
+      const marksDirection: 'backward' | 'forward' | null = currentMarks
         ? (() => {
             if (marksMatchLeaf(backwardLeafEntry[0])) return 'backward';
             if (marksMatchLeaf(forwardLeafEntry[0])) return 'forward';

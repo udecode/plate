@@ -1,6 +1,12 @@
 import React from 'react';
 
-import { type Element, NodeApi, type NodeKey, type Path } from '../../facade';
+import {
+  createEditorView,
+  type Element,
+  NodeApi,
+  type NodeKey,
+  type Path,
+} from '../../facade';
 import { getCompiledPlatePlugin } from '../../internal/plugin/compilePlateModel';
 import type { DefinitionOf } from '../../lib/plugin/PluginDefinition';
 import { PLUGINS } from '../../utils';
@@ -49,6 +55,7 @@ const isElementStateEmpty = (editor: Editor, element: Element) =>
 
 const getBlockPlaceholderTarget = (
   editor: Editor,
+  queryEditor: Editor,
   viewEditor: PliteReactEditor,
   state: Readonly<BlockPlaceholderPluginState>,
   view: Readonly<{
@@ -103,7 +110,7 @@ const getBlockPlaceholderTarget = (
 
   if (
     !placeholderPlugin ||
-    !state.query({ editor, node, path, type: node.type })
+    !state.query({ editor: queryEditor, node, path, type: node.type })
   ) {
     return null;
   }
@@ -129,6 +136,14 @@ export const BlockPlaceholderPlugin = definePlugin(PLUGINS.blockPlaceholder, {
   render: {
     useViewElementAttributes({ editor, plugin, view: viewEditor }) {
       const pluginState = usePluginStore(editor, plugin, (state) => state);
+      const viewRoot = viewEditor.read.view.root();
+      const queryEditor = React.useMemo(
+        () =>
+          viewRoot === editor.read.view.root()
+            ? editor
+            : createEditorView(editor, { root: viewRoot }),
+        [editor, viewRoot]
+      );
       const view = {
         composing: useEditorSelector(
           viewEditor,
@@ -140,7 +155,14 @@ export const BlockPlaceholderPlugin = definePlugin(PLUGINS.blockPlaceholder, {
       };
       const target = useEditorSelector(
         viewEditor,
-        () => getBlockPlaceholderTarget(editor, viewEditor, pluginState, view),
+        () =>
+          getBlockPlaceholderTarget(
+            editor,
+            queryEditor,
+            viewEditor,
+            pluginState,
+            view
+          ),
         { dependsOn: ['document', 'selection', 'state'] }
       );
 

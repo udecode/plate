@@ -18,6 +18,7 @@ export const dispatchPlateShortcut = (
     if (!match(event)) continue;
     if (handler({ editor, event }) === false) continue;
 
+    // native-override: Claimed plugin shortcut suppresses the browser default keydown action.
     event.preventDefault();
     event.stopPropagation();
 

@@ -265,9 +265,6 @@
       "event.preventDefault();",
       "event.preventDefault();"
     ],
-    "packages/platejs/src/react/components/EditorContentView.internal.tsx": [
-      "event.preventDefault();"
-    ],
     "packages/platejs/src/react/components/NodeSelection.tsx": [
       "event.preventDefault();",
       "event.preventDefault();",
@@ -341,12 +338,6 @@
     "packages/platejs/src/react/features/upload/UploadPlugin.tsx": [
       "event.preventDefault();",
       "event.preventDefault();"
-    ],
-    "packages/platejs/src/react/utils/dispatchPlateShortcut.internal.ts": [
-      "event.preventDefault();"
-    ],
-    "packages/platejs/src/react/utils/pipeHandler.internal.ts": [
-      "domEvent.preventDefault();"
     ],
     "packages/platejs/src/tabbable/react/TabbableEffects.internal.tsx": [
       "preventDefault: () => event.preventDefault(),",

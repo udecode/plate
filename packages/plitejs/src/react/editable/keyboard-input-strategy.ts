@@ -385,9 +385,7 @@ export const shouldDeferBackspaceToNativeInput = ({
     })) === 'beforeinput';
 
 const isKeyDownEventHandled = (event: ReactKeyboardEvent<HTMLDivElement>) =>
-  event.isDefaultPrevented() ||
-  Boolean(event.nativeEvent?.defaultPrevented) ||
-  event.isPropagationStopped();
+  event.isDefaultPrevented() || Boolean(event.nativeEvent?.defaultPrevented);
 
 export const applyUserKeyDownHandler = ({
   editor,

@@ -67,6 +67,7 @@ const convertDomEventToSyntheticEvent = (
       );
     },
     preventDefault: () => {
+      // native-override: Forward SyntheticEvent.preventDefault() to the wrapped native DOM event.
       domEvent.preventDefault();
     },
     stopPropagation: () => {
