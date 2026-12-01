@@ -23,7 +23,8 @@ export type DocxSourceViolation = Readonly<{
     | 'processing-instruction'
     | 'raster'
     | 'relationship'
-    | 'resource-url';
+    | 'resource-url'
+    | 'zip-metadata';
   part: string;
 }>;
 
@@ -40,6 +41,7 @@ const VIOLATION_PHRASES: Readonly<
   raster: 'does not match its declared image type',
   relationship: 'declares an unrecognized relationship',
   'resource-url': 'names a resource by URL',
+  'zip-metadata': 'contains uninspected ZIP metadata',
 };
 
 /** Describe a violation as "<part> <reason> (<detail>)" for diagnostics. */
@@ -540,6 +542,12 @@ export const findDocxSourceViolations = (
   pkg: BoundedDocxPackage
 ): readonly DocxSourceViolation[] => {
   const violations: DocxSourceViolation[] = [];
+
+  if (pkg.hasUninspectedZipMetadata) {
+    violations.push(
+      violation(pkg.mainDocumentPart, { feature: 'zip-metadata' })
+    );
+  }
   const contentTypesSource = pkg.entries.get('[Content_Types].xml');
   const contentTypes =
     contentTypesSource &&
@@ -547,6 +555,7 @@ export const findDocxSourceViolations = (
 
   if (!contentTypes) {
     return Object.freeze([
+      ...violations,
       violation('[Content_Types].xml', { feature: 'part' }),
     ]);
   }
@@ -555,6 +564,7 @@ export const findDocxSourceViolations = (
     Readonly<{ part: string; vocabulary: RelationshipVocabulary }>
   > = [{ part: '', vocabulary: PACKAGE_VOCABULARY }];
   let mainDocuments = 0;
+  const rootRelationshipCounts = new Map<string, number>();
 
   for (const owner of owners) {
     const relationshipsPart = relationshipPartFor(owner.part);
@@ -610,8 +620,26 @@ export const findDocxSourceViolations = (
         );
         continue;
       }
+      if (
+        relationship.type === `${OFFICE_RELATIONSHIPS}/customXml` &&
+        !isCustomXmlItem(target)
+      ) {
+        violations.push(
+          violation(target, { detail: contentType, feature: 'part' })
+        );
+        continue;
+      }
       if (relationship.type === OFFICE_DOCUMENT) {
         mainDocuments += 1;
+      } else if (owner.part === '') {
+        const count = (rootRelationshipCounts.get(relationship.type) ?? 0) + 1;
+
+        rootRelationshipCounts.set(relationship.type, count);
+        if (count > 1) {
+          violations.push(
+            violation(relationshipsPart, { detail, feature: 'relationship' })
+          );
+        }
       }
       const raster = RASTER_SIGNATURES.get(contentType);
 

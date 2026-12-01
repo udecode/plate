@@ -2,6 +2,24 @@
   "schemaVersion": 1,
   "events": [
     {
+      "id": "2026-12-01-export-warning-priority",
+      "href": "/registry/changelog/2026-12-01-export-warning-priority.json",
+      "status": "draft",
+      "kind": "fix",
+      "summary": "Prioritize content-loss details ahead of source notices in Word export warning toasts",
+      "change": {
+        "type": "source",
+        "date": "2026-12-01",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["export-toolbar-button"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-01-footnote-accessibility-and-popover-state",
       "href": "/registry/changelog/2026-12-01-footnote-accessibility-and-popover-state.json",
       "status": "draft",

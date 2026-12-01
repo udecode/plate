@@ -65,7 +65,7 @@ const editor = createEditor({
 });
 ```
 
-A pasted Word picture lands as an image when its address is `http`, `https`, `blob` or a raster `data` address. In Chrome, a picture copied from Word has a local file address, and its bytes are in the RTF copy, so `WordPastePlugin` rebuilds the picture from the RTF copy as a `data` address. A local picture that the RTF copy lacks lands as its alt text, and the paste reports it. In Safari, a picture copied from Word has a `blob` address, which works only in the tab that pasted it.
+A pasted Word picture lands as an image when its address is `http`, `https`, `blob` or a raster `data` address. In Chrome, a picture copied from Word has a local file address, and its bytes are in the RTF copy, so `WordPastePlugin` rebuilds the picture from the RTF copy as a `data` address up to 5 MiB per image and 20 MiB total per paste. A local picture that the RTF copy lacks or that exceeds the byte limit lands as its alt text (or is omitted when it has none), and the paste reports it. In Safari, a picture copied from Word has a `blob` address, which works only in the tab that pasted it.
 
 Word paste leaves out hidden text, rows hidden in a table copied from Excel, comment markers and the comment list. It accepts tracked changes, so inserted text lands as plain text and deleted text is left out. It reads each Word equation into an equation node as DOCX import does, or into TeX text without the equation plugins, and leaves out an equation it cannot read. Each paste reports hidden text, comments, tracked changes and unread equations once each as a `lossy` diagnostic, which [`onPasteResult`](/docs/clipboard#paste-results) receives. When nothing else remains, the paste inserts nothing, and `onPasteResult` receives `inserted: false` with those reports. When Word left something out and the cleaned HTML has more elements or deeper nesting than the HTML parser allows, the paste also inserts nothing and reports that the content is too large or too deeply nested. A Word or Excel payload over 5 MiB, the HTML byte limit, skips Word paste and pastes as plain text.
 
@@ -116,7 +116,7 @@ An expected file, package, limit, or decode failure returns `{ ok: false, diagno
 
 `importDocx` rejects content loss by default. Import resolves package parts through Open Packaging Conventions relationships (regardless of part filename) and decodes WordprocessingML directly through installed `formats.docx` plugin mappings.
 
-Import omits embedded images, endnotes, headers and footers that hold content, hidden text (`w:vanish` and `w:webHidden`), footnotes when footnote plugins are not installed, and checkboxes or block elements (`heading`, `link`, `table`, `blockquote`, `horizontalRule`) whose plugins are not installed (unwrapping `table`, `blockquote`, and `toc` children into fallback blocks when their plugins are absent). A text box keeps its visible text when DrawingML or VML exposes it and still reports an `unsupported-content` diagnostic. Each of these losses fails strict import (`ok: false`), as do comments without a complete range, unsupported math constructs, or tracked revisions that installed plugins cannot keep. Set `lossPolicy: "allow"` to import the rest of the file and receive the same losses as warnings:
+Import decodes embedded raster body images (`PNG`, `JPEG`, `GIF`, `BMP`, `WebP`, and `AVIF`) through `BaseImagePlugin` within `maxImageBytes` and `maxTotalImageBytes`, and decodes `HTML Preformatted` paragraphs through `BaseCodeBlockPlugin`. External image links, non-raster or spoofed image parts, images inside comments, oversized images, and images without `BaseImagePlugin` report `resource-omitted` (`impact: "lossy"`). Import also omits endnotes, headers and footers that hold content, hidden text (`w:vanish` and `w:webHidden`), footnotes when footnote plugins are not installed or a footnote reference cannot be resolved, and checkboxes or block elements (`heading`, `link`, `table`, `blockquote`, `codeBlock`, `horizontalRule`) whose plugins are not installed (unwrapping `table`, `blockquote`, and `toc` children into fallback blocks when their plugins are absent). A text box keeps its visible text when DrawingML or VML exposes it and still reports an `unsupported-content` diagnostic. Each of these losses fails strict import (`ok: false`), as do comments without a complete range, unsupported math constructs, or tracked revisions that installed plugins cannot keep. Set `lossPolicy: "allow"` to import the rest of the file and receive the same losses as warnings:
 
 ```tsx
 const result = await importDocx(file, {
@@ -178,7 +178,7 @@ Exact export admits a closed set of passive package content:
 - AVIF, BMP, GIF, JPEG, PNG, and WebP images reached through internal relationships;
 - hyperlinks whose destination is absolute and meets the navigation floor.
 
-`PAGE` is the only recognized field instruction. Any other part, relationship, markup namespace, field instruction, or XML processing instruction leaves `source` null. That includes unsafe or relative hyperlinks, other external relationships, macros, ActiveX controls, OLE objects, imported HTML chunks, external templates, custom XML data other than Plate's review part, and SVG or EMF images. A null source does not mean the import lost content; exporting without a source generates the document from editor content.
+`PAGE` is the only recognized field instruction. Any other part, relationship, duplicate root metadata part, markup namespace, field instruction, XML processing instruction, or uninspected ZIP metadata (archive or entry comments, non-standard extra fields, digital signatures, or unreferenced byte gaps) leaves `source` null. That includes unsafe or relative hyperlinks, other external relationships, macros, ActiveX controls, OLE objects, imported HTML chunks, external templates, custom XML data other than Plate's review part, and SVG or EMF images. A null source does not mean the import lost content; exporting without a source generates the document from editor content.
 
 `DocxSource` retains the admitted compressed package plus immutable document, comment, schema, and limit correspondence. It does not retain expanded ZIP entries or an editor reference. `dispose()` is idempotent. An export that already acquired the source can finish after disposal; later exports report `source-unavailable` and generate a fresh DOCX.
 
@@ -217,7 +217,7 @@ Numbered and bulleted Word paragraphs become list items, and each item joins the
 `exportDocx` runs directly against either a live editor or a stored `EditorDocumentValue` with `plugins`. It captures the document and options synchronously before asynchronous serialization. Pass the visible projection explicitly.
 
 ```bash
-npm install platejs jszip
+npm install platejs
 ```
 
 Install `katex@0.16.22` as well when exported documents contain equations. `exportDocx` loads `katex` on demand only when an equation is exported.
@@ -404,7 +404,7 @@ Pass a typed `DocxExportStyles` object through `styles` to control Word typograp
 
 What `styles` adds to a run, such as a heading's size or a header cell's bold, exports as a Word character style named `Plate Look`. Runs that need a different look get `Plate Look 2`, `Plate Look 3` and so on. Each style leaves out what the paragraph's Word style already sets, because Word turns bold off when two style levels both turn it on. Direct run formatting in the file holds only a node's own marks and style. Paragraph alignment, spacing and line height export as direct paragraph formatting.
 
-Each paragraph of a blockquote takes Word's `Quote` paragraph style. Inline code and keyboard text take the `HTML Code`, `HTML Keyboard` and `HTML Code Keyboard` character styles. These styles carry the `blockquote`, `code` and `kbd` settings from `styles`. A code or keyboard run gets a numbered copy of its style, such as `HTML Code 2`, when it also sits in a link, when `styles` gives it a look its style lacks, or when both its style and its paragraph style are bold. Import reads these styles and their numbered copies back as a blockquote and as code and kbd marks. A numbered copy whose name element also declares a namespace prefix named `val` imports as plain text with a warning. A `Plate Look` style adds no mark, so a heading or header cell comes back without a bold mark.
+Each paragraph of a blockquote takes Word's `Quote` paragraph style, and each code block takes Word's `HTML Preformatted` (`HTMLPreformatted`) paragraph style. Inline code and keyboard text take the `HTML Code`, `HTML Keyboard` and `HTML Code Keyboard` character styles. These styles carry the `blockquote`, `codeBlock`, `code` and `kbd` settings from `styles`. A code or keyboard run gets a numbered copy of its style, such as `HTML Code 2`, when it also sits in a link, when `styles` gives it a look its style lacks, or when both its style and its paragraph style are bold. Import reads these styles and their numbered copies back as blockquotes, code blocks (when the paragraph holds plain code text without links or math), and code and kbd marks. A numbered copy whose name element also declares a namespace prefix named `val` imports as plain text with a warning. A `Plate Look` style adds no mark, so a heading or header cell comes back without a bold mark.
 
 Equations export as Word math built from KaTeX's MathML, with `katex` loaded lazily only when an equation is present. An equation that uses notation the converter does not cover, such as a matrix, exports its TeX as text inside a Word equation. A to-do list item exports with a ☑ or ☐ list marker from its `checked` value, and import reads a bullet level drawn as ☐, ☑ or ☒ as a task item with its checked state.
 
@@ -419,7 +419,8 @@ Equations export as Word math built from KaTeX's MathML, with `katex` loaded laz
 | Footnotes                                                          | Export `footnoteReference` and `footnoteDefinition` nodes to `word/footnotes.xml` and import relationship-resolved footnotes back when footnote plugins are installed; report dropped footnotes when absent |
 | Tracked revisions                                                  | Preserve supported insert, delete, move, run-property, and paragraph-property changes when `plugins` include `AuthoredPlugin`; otherwise flatten with a `lossy-content` warning |
 | Main-body comments                                                 | Preserve rich bodies, ranges, author/date metadata, durable IDs, replies, and resolved state when present   |
-| Embedded images during import                                      | Omit the resource and return a `resource-omitted` diagnostic                                                |
+| Embedded images during import                                      | Decode bounded internal raster body images (`PNG`, `JPEG`, `GIF`, `BMP`, `WebP`, `AVIF`) through `BaseImagePlugin` within `maxImageBytes` and `maxTotalImageBytes`; omit external, non-raster, comment, oversized, or unmapped images with `resource-omitted` |
+| Code blocks                                                        | Export with Word's `HTML Preformatted` style and import back into `BaseCodeBlockPlugin` while preserving spaces, line breaks, comments, and tracked revisions |
 | Links and images during export                                     | Write absolute navigation-safe links and PNG, JPEG, GIF, or BMP images; report removed destinations and omitted images |
 | Single-section headers and footers                                 | Keep safe closed source subgraphs during source-aware export; do not map them into the editor document. Import reports one that holds content as dropped |
 | Multiple-section headers and footers, and endnotes                 | Inspect and bound their package parts; omit them from edited source-aware output with diagnostics. Import reports them as dropped content, except a part that draws nothing, such as one that holds only Word's separator notes or an empty styled paragraph |
@@ -462,6 +463,8 @@ does not.
 | `maxEntries`       |   1,024 |
 | `maxEntryBytes`    |  32 MiB |
 | `maxExpandedBytes` | 128 MiB |
+| `maxImageBytes`    |   5 MiB |
+| `maxTotalImageBytes` | 20 MiB |
 | `maxRelationships` |   4,096 |
 | `maxRevisions`     |   2,000 |
 | `maxComments`      |   5,000 |

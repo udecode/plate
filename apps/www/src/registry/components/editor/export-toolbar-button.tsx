@@ -123,6 +123,7 @@ const fileStem = (name: string) =>
 const toastWarnings = (
   diagnostics: ReadonlyArray<
     Readonly<{
+      code?: string;
       feature?: string;
       impact?: string;
       message?: string;
@@ -132,17 +133,29 @@ const toastWarnings = (
   >
 ) => {
   const lost = new Set<string>();
-  const details = new Set<string>();
+  const contentDetails = new Set<string>();
+  const sourceDetails = new Set<string>();
   let other = 0;
 
-  for (const { feature, impact, message, plugin, severity } of diagnostics) {
+  for (const {
+    code,
+    feature,
+    impact,
+    message,
+    plugin,
+    severity,
+  } of diagnostics) {
     if (severity !== 'warning' || impact === 'lossless') continue;
     const label = feature ?? plugin;
 
     if (label) {
       lost.add(label.replaceAll('-', ' '));
     } else if (message?.trim()) {
-      details.add(message.trim());
+      if (code?.startsWith('source-')) {
+        sourceDetails.add(message.trim());
+      } else {
+        contentDetails.add(message.trim());
+      }
     } else {
       other += 1;
     }
@@ -153,7 +166,7 @@ const toastWarnings = (
   if (lost.size > 0) {
     messages.push(`Lost on export: ${[...lost].join(', ')}.`);
   }
-  const detailList = [...details];
+  const detailList = [...contentDetails, ...sourceDetails];
 
   for (const detail of detailList.slice(0, MAX_DETAIL_WARNINGS)) {
     messages.push(detail);

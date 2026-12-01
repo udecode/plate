@@ -216,6 +216,7 @@ export type CompiledBlockImage = CompiledBlockCommon &
     heightPx?: number;
     image: ResolvedDocxImage;
     kind: 'blockImage';
+    reviewRun?: ReviewRun;
     widthPx?: number;
   }>;
 
@@ -429,6 +430,7 @@ type PendingBlock =
       caption?: PendingInline[];
       heightPx?: number;
       kind: 'blockImage';
+      reviewRun?: ReviewRun;
       url: string;
       widthPx?: number;
     })
@@ -2453,6 +2455,23 @@ const compileStorySync = (
       const list = Array.isArray(rawResult) ? rawResult : [rawResult];
       const blocks = lowerBlocks(list as DocxBlock[], rootsUsed, root);
 
+      if (
+        !isVoid &&
+        blocks.length === 1 &&
+        blocks[0].kind === 'blockImage' &&
+        !blocks[0].caption &&
+        review
+      ) {
+        const captionRun = review.runsByTarget.get(
+          reviewTargetKey(root, 'text', [...path, 0])
+        );
+
+        if (captionRun) {
+          coverVoidBlockReviewRuns(element, root, path);
+          blocks[0].reviewRun = captionRun;
+        }
+      }
+
       if (isVoid && blocks.length > 0) {
         const voidAnchors = compileVoidTextAnchors(
           element,
@@ -3496,6 +3515,7 @@ const resolveBlocksAsync = async (
               : {}),
             image: resolution.image,
             kind: 'blockImage',
+            ...(block.reviewRun ? { reviewRun: block.reviewRun } : {}),
             ...(block.widthPx !== undefined ? { widthPx: block.widthPx } : {}),
           });
         } else {

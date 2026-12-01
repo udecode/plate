@@ -58,12 +58,16 @@ import {
 } from './compileAst';
 import {
   buildOoxmlDocx,
+  buildOoxmlEntries,
   toWordLevelRules,
   type Margins,
   type PageSize,
 } from './ooxmlBuilder';
 import { checkDocxOutput } from './outputSafety';
-import { createReviewProjection } from './reviewProjection';
+import {
+  createReviewProjection,
+  findTableReviewDiagnostics,
+} from './reviewProjection';
 import { preserveDocxSource } from './sourcePreservation';
 import type {
   DocxCalloutVariantStyle,
@@ -581,7 +585,7 @@ const sourceUnavailableDiagnostic = (
 
 const resolveSourceExport = (
   schemaIdentity: EditorSchemaIdentity,
-  capture: ExportCapture,
+  stored: EditorDocumentValue,
   options: CapturedOutputOptions,
   hasCommentsOption: boolean,
   comments: readonly DocxComment[]
@@ -611,7 +615,7 @@ const resolveSourceExport = (
   > = [];
 
   if (options.projection !== 'review') reasons.push('projection-changed');
-  if (!DocumentChange.between(lease.document, capture.snapshot.stored).empty) {
+  if (!DocumentChange.between(lease.document, stored).empty) {
     reasons.push('document-changed');
   }
   if (hasCommentsOption && !dequal(comments, lease.comments)) {
@@ -706,9 +710,17 @@ type SyncDocxCaptureResult =
       stored: EditorDocumentValue;
     }>;
 
+type ExportCaptureContext = Readonly<{
+  authored: NativeAuthoredDocumentCapability | undefined;
+  compiledSchema: CompiledEditorSchema;
+  detached: boolean;
+  schema: EditorStateSchemaApi;
+}>;
+
 const prepareSyncDocxExport = (
   editor: Editor,
-  capture: ExportCapture,
+  snapshot: CapturedExportSnapshot,
+  captureContext: ExportCaptureContext,
   schemaIdentity: EditorSchemaIdentity,
   captured: CapturedOutputOptions,
   hasCommentsOption: boolean,
@@ -717,24 +729,33 @@ const prepareSyncDocxExport = (
 ): SyncDocxCaptureResult => {
   const sourceResolution = resolveSourceExport(
     schemaIdentity,
-    capture,
+    snapshot.stored,
     captured,
     hasCommentsOption,
     comments
   );
-  const { snapshot } = capture;
   const metadata = metadataDiagnostics(snapshot.stored);
 
   if (sourceResolution.kind === 'exact') {
     throwIfDocxAborted(captured.signal);
-    const baselineRoots = new Set(
-      Object.keys(sourceResolution.lease.document.roots ?? {})
+    const { authored } = captureContext;
+    const tableReviewDiagnostics = findTableReviewDiagnostics(
+      {
+        ...(authored
+          ? {
+              reviewOf: (node: unknown) =>
+                authored.reviewOf(
+                  snapshot.stored,
+                  node,
+                  captureContext.compiledSchema
+                ),
+            }
+          : {}),
+        schema: captureContext.schema,
+      },
+      snapshot.stored
     );
-    const exactDiagnostics = [
-      ...namedRootDiagnostics(snapshot.stored, baselineRoots),
-      ...metadata,
-      ...(capture.review?.diagnostics ?? []),
-    ];
+    const exactDiagnostics = [...metadata, ...tableReviewDiagnostics];
     const rejected = rejectedLoss(exactDiagnostics, captured.lossPolicy);
 
     return {
@@ -751,6 +772,13 @@ const prepareSyncDocxExport = (
     };
   }
 
+  const capture = captureExportFromSnapshot(
+    editor,
+    snapshot,
+    captured.projection,
+    comments,
+    captureContext
+  );
   const pending = compileDocxAstSync(editor, {
     comments: capture.comments,
     detachedSchema,
@@ -828,22 +856,16 @@ export async function exportDocx(
   const prepared: SyncDocxCaptureResult = isEditorSource
     ? (() => {
         const snapshot = captureExportSnapshot(source, captured.projection);
-        const capture = captureExportFromSnapshot(
+
+        return prepareSyncDocxExport(
           source,
           snapshot,
-          captured.projection,
-          comments,
           {
             authored: getEditorAuthoredDocumentCapability(source),
             compiledSchema: getCompiledEditorSchema(source),
             detached: false,
             schema: source.read.schema,
-          }
-        );
-
-        return prepareSyncDocxExport(
-          source,
-          capture,
+          },
           source.read.schema.identity(),
           captured,
           hasCommentsOption,
@@ -874,22 +896,16 @@ export async function exportDocx(
                 document: validated.document,
                 stored: validated.document,
               });
-              const capture = captureExportFromSnapshot(
+
+              return prepareSyncDocxExport(
                 editor,
                 snapshot,
-                'review',
-                comments,
                 {
                   authored,
                   compiledSchema,
                   detached: true,
                   schema: validated.schema,
-                }
-              );
-
-              return prepareSyncDocxExport(
-                editor,
-                capture,
+                },
                 validated.schema.identity(),
                 captured,
                 hasCommentsOption,
@@ -916,22 +932,16 @@ export async function exportDocx(
                   document: projectedDocument,
                   stored: storedSnapshot,
                 });
-                const capture = captureExportFromSnapshot(
+
+                return prepareSyncDocxExport(
                   editor,
                   snapshot,
-                  captured.projection,
-                  comments,
                   {
                     authored,
                     compiledSchema,
                     detached: true,
                     schema: state.schema,
-                  }
-                );
-
-                return prepareSyncDocxExport(
-                  editor,
-                  capture,
+                  },
                   state.schema.identity(),
                   captured,
                   hasCommentsOption,
@@ -965,7 +975,7 @@ export async function exportDocx(
     let blob: Blob;
 
     try {
-      blob = await buildOoxmlDocx(compiled, {
+      const ooxmlOptions = {
         fontFamily: captured.fontFamily,
         margins: captured.margins,
         orientation: captured.orientation,
@@ -974,21 +984,27 @@ export async function exportDocx(
         signal: captured.signal,
         styles: captured.styles,
         title: captured.title,
-      });
+      };
+
+      if (lease) {
+        const entries = buildOoxmlEntries(compiled, ooxmlOptions);
+
+        throwIfDocxAborted(captured.signal);
+        const { blob: preservedBlob, diagnostics: preservationDiagnostics } =
+          await preserveDocxSource(entries, lease, captured.signal);
+
+        throwIfDocxAborted(captured.signal);
+        blob = preservedBlob;
+        diagnostics.push(...preservationDiagnostics);
+      } else {
+        blob = await buildOoxmlDocx(compiled, ooxmlOptions);
+      }
     } catch (error) {
       throwIfDocxAborted(captured.signal);
       throw new DocxGenerationError(error);
     }
 
     throwIfDocxAborted(captured.signal);
-    if (lease) {
-      const { blob: preservedBlob, diagnostics: preservationDiagnostics } =
-        await preserveDocxSource(blob, lease, captured.signal);
-
-      throwIfDocxAborted(captured.signal);
-      blob = preservedBlob;
-      diagnostics.push(...preservationDiagnostics);
-    }
     const outputFailure = await checkDocxOutput(blob, captured.signal);
 
     throwIfDocxAborted(captured.signal);

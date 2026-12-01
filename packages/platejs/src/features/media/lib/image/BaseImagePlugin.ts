@@ -216,6 +216,18 @@ export const BaseImagePlugin = definePlugin(PLUGINS.image, {
   formats: ({ defineFormats, schema: { type } }) =>
     defineFormats({
       docx: {
+        decode: ({ node }) => ({
+          ...(node.alt ? { alt: node.alt } : {}),
+          children: [{ text: '' }],
+          ...(node.heightPx === undefined
+            ? {}
+            : { naturalHeight: node.heightPx }),
+          ...(node.widthPx === undefined
+            ? {}
+            : { naturalWidth: node.widthPx, width: node.widthPx }),
+          type,
+          url: node.url,
+        }),
         encode: ({ encodeInlines, node }) => {
           const url = typeof node.url === 'string' ? node.url : '';
           const widthPx =
@@ -243,6 +255,7 @@ export const BaseImagePlugin = definePlugin(PLUGINS.image, {
             ...(widthPx === undefined ? {} : { widthPx }),
           };
         },
+        node: 'blockImage',
       },
       plainText: {
         encode: ({ children, node }) => {

@@ -560,7 +560,6 @@
     "commonmark-spec": "0.31.2",
     "diff-match-patch-ts": "^0.6.0",
     "fast-check": "^3.23.2",
-    "jszip": "^3.10.1",
     "katex": "0.16.22",
     "linkedom": "0.18.13",
     "lowlight": "^3.3.0",
@@ -585,7 +584,6 @@
     "@codemirror/view": "^6.41.0",
     "@tanstack/react-virtual": "^3.13.25",
     "diff-match-patch-ts": "^0.6.0",
-    "jszip": "^3.10.1",
     "katex": "0.16.22",
     "linkedom": "^0.18.13",
     "react": ">=19.2.0",
@@ -609,9 +607,6 @@
       "optional": true
     },
     "diff-match-patch-ts": {
-      "optional": true
-    },
-    "jszip": {
       "optional": true
     },
     "katex": {

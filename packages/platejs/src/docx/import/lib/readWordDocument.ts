@@ -14,7 +14,12 @@ import {
   docxResourceOmitted,
   docxUnsupportedContent,
 } from '../../internal/diagnostics';
+import {
+  contentTypeFor,
+  type DocxContentTypeIndex,
+} from '../../internal/packageParts';
 import type { DocxListItem } from '../../internal/readDocxNumbering';
+import { detectRasterType } from '../../internal/sourceEligibility';
 import type { DocxDiagnostic, DocxImportLimits } from '../../internal/types';
 import { ommlElementToTex } from '../../internal/wordMath';
 import {
@@ -24,6 +29,7 @@ import {
   xmlTextContent,
   type XmlElement,
 } from '../../internal/xmlTree';
+import type { PartImageRelationship } from './opcRelationships';
 import {
   isWordElement,
   readWordColor,
@@ -42,14 +48,76 @@ const REL_NS =
 const STRICT_REL_NS = 'http://purl.oclc.org/ooxml/officeDocument/relationships';
 const MC_NS = 'http://schemas.openxmlformats.org/markup-compatibility/2006';
 const VML_NS = 'urn:schemas-microsoft-com:vml';
+const OFFICE_VML_NS = 'urn:schemas-microsoft-com:office:office';
 const WORD2010_NS = 'http://schemas.microsoft.com/office/word/2010/wordml';
 const DRAWING_NS_SET = new Set([
   'http://schemas.openxmlformats.org/drawingml/2006/main',
   'http://purl.oclc.org/ooxml/drawingml/main',
 ]);
+const PIC_NS_SET = new Set([
+  'http://schemas.openxmlformats.org/drawingml/2006/picture',
+  'http://purl.oclc.org/ooxml/drawingml/picture',
+]);
+const WP_NS_SET = new Set([
+  'http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing',
+  'http://purl.oclc.org/ooxml/drawingml/wordprocessingDrawing',
+]);
 const SHAPE_NS =
   'http://schemas.microsoft.com/office/word/2010/wordprocessingShape';
 const FILLS = new Set(['blipFill', 'gradFill', 'pattFill', 'solidFill']);
+
+const BASE64_CHARS =
+  'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+
+const bytesToBase64 = (bytes: Uint8Array): string => {
+  const chunks: string[] = [];
+  const len = bytes.byteLength;
+  let out = '';
+
+  for (let i = 0; i < len; i += 3) {
+    const b0 = bytes[i];
+    const has1 = i + 1 < len;
+    const has2 = i + 2 < len;
+    const b1 = has1 ? bytes[i + 1] : 0;
+    const b2 = has2 ? bytes[i + 2] : 0;
+    const triplet = (b0 << 16) | (b1 << 8) | b2;
+
+    out +=
+      BASE64_CHARS[(triplet >> 18) & 63] +
+      BASE64_CHARS[(triplet >> 12) & 63] +
+      (has1 ? BASE64_CHARS[(triplet >> 6) & 63] : '=') +
+      (has2 ? BASE64_CHARS[triplet & 63] : '=');
+    if (out.length >= 16_384) {
+      chunks.push(out);
+      out = '';
+    }
+  }
+  if (out.length > 0) chunks.push(out);
+
+  return chunks.join('');
+};
+
+const emuToPx = (raw: string | undefined): number | undefined => {
+  if (!raw) return undefined;
+  const emu = Number(raw);
+
+  if (!Number.isFinite(emu) || emu <= 0) return undefined;
+  const px = Math.round(emu / 9525);
+
+  return Number.isSafeInteger(px) && px > 0 ? px : undefined;
+};
+
+export type DocxImportImageBudget = {
+  chargedParts: Set<string>;
+  dataUrls: Map<string, string>;
+  totalBytes: number;
+};
+
+export const createDocxImportImageBudget = (): DocxImportImageBudget => ({
+  chargedParts: new Set(),
+  dataUrls: new Map(),
+  totalBytes: 0,
+});
 
 const isMathEl = (el: XmlElement, local?: string) =>
   (el.uri === MATH_NS || el.uri === STRICT_MATH_NS) &&
@@ -112,6 +180,14 @@ export type WordInlineNode =
       id: string;
       kind: 'commentEnd';
       revisions: readonly ActiveWordRevision[];
+    }>
+  | Readonly<{
+      alt?: string;
+      heightPx?: number;
+      kind: 'inlineImageBlock';
+      revisions: readonly ActiveWordRevision[];
+      url: string;
+      widthPx?: number;
     }>;
 
 export type WordTableCell = Readonly<{
@@ -177,15 +253,44 @@ export type WordBlockNode =
       children: readonly WordBlockNode[];
       kind: 'toc';
       revisions: readonly ActiveWordRevision[];
+    }>
+  | Readonly<{
+      alt?: string;
+      bindingIds?: readonly string[];
+      commentEnds?: readonly string[];
+      commentStarts?: readonly string[];
+      heightPx?: number;
+      kind: 'blockImage';
+      props?: DocxImportBlockProps;
+      revisions: readonly ActiveWordRevision[];
+      url: string;
+      widthPx?: number;
+    }>
+  | Readonly<{
+      bindingIds?: readonly string[];
+      children: readonly WordInlineNode[];
+      kind: 'codeBlock';
+      props?: DocxImportBlockProps;
+      revisions: readonly ActiveWordRevision[];
     }>;
 
 export type ReadWordStoryOptions = Readonly<{
+  /** Whether to decode embedded raster images into `blockImage` nodes (disabled in comments). */
+  allowImages?: boolean;
   /** Verified review-part bookmark names (`_ReviewBlock*`) to bind to blocks. */
   bindingBookmarks?: ReadonlyMap<string, string>;
+  /** Package `[Content_Types].xml` index for raster MIME checks. */
+  contentTypes?: DocxContentTypeIndex;
+  /** Package entries for resolving embedded raster image parts. */
+  entries?: ReadonlyMap<string, Uint8Array>;
   /** Footnote IDs present in the footnotes part that may be emitted as references. */
   footnoteIds?: ReadonlySet<string>;
   /** Hyperlink `r:id -> target` map for this story part. */
   hyperlinks: ReadonlyMap<string, string>;
+  /** Shared import-wide raster image byte budget. */
+  imageBudget?: DocxImportImageBudget;
+  /** Image `r:id -> target` relationship map for this story part. */
+  images?: ReadonlyMap<string, PartImageRelationship>;
   limits: DocxImportLimits;
   /** List items precomputed by `readDocxNumbering` for this story's XML document. */
   numbering: ReadonlyMap<XmlElement, DocxListItem>;
@@ -198,6 +303,8 @@ export type ReadWordStoryOptions = Readonly<{
   /** Whether to inspect `w:document/w:background` on this story's document root. */
   rootDocument?: XmlElement;
   styles: WordStyleIndex;
+  /** Suppress per-reference unresolved footnote diagnostics when the footnotes part was already reported missing-plugin. */
+  suppressMissingFootnoteRefDiagnostic?: boolean;
 }>;
 
 export type ReadWordStoryResult = Readonly<{
@@ -441,14 +548,31 @@ const parseRevisionDate = (raw: string | undefined): number | null => {
   return Number.isNaN(parsed) ? null : parsed;
 };
 
+const isVisibleBorderEdge = (edge: XmlElement | undefined): boolean => {
+  if (!edge) return false;
+  const val = wordAttr(edge, 'val')?.toLowerCase();
+
+  if (val === undefined || val === 'none' || val === 'nil') return false;
+  const sz = wordAttr(edge, 'sz');
+
+  return sz === undefined || Number(sz) > 0;
+};
+
 const hasParagraphBottomRule = (pPr: XmlElement | undefined): boolean => {
   const pBdr = wordChild(pPr, 'pBdr');
   const bottom = wordChild(pBdr, 'bottom');
 
-  if (!bottom) return false;
-  const val = wordAttr(bottom, 'val')?.toLowerCase();
+  if (!isVisibleBorderEdge(bottom)) return false;
+  // A 4-sided paragraph box (such as a shaded code block) is not a horizontal rule.
+  if (
+    isVisibleBorderEdge(wordChild(pBdr, 'top')) &&
+    isVisibleBorderEdge(wordChild(pBdr, 'left')) &&
+    isVisibleBorderEdge(wordChild(pBdr, 'right'))
+  ) {
+    return false;
+  }
 
-  return val !== undefined && val !== 'none' && val !== 'nil';
+  return true;
 };
 
 const isFilledVmlShape = (el: XmlElement): boolean => {
@@ -714,9 +838,14 @@ export const readWordStory = (
   options: ReadWordStoryOptions
 ): ReadWordStoryResult => {
   const {
+    allowImages = false,
     bindingBookmarks,
+    contentTypes,
+    entries,
     footnoteIds,
     hyperlinks,
+    imageBudget: providedImageBudget,
+    images,
     limits,
     numbering,
     part,
@@ -724,10 +853,13 @@ export const readWordStory = (
     preserveToc = false,
     rootDocument,
     styles,
+    suppressMissingFootnoteRefDiagnostic = false,
   } = options;
 
+  const imageBudget = providedImageBudget ?? createDocxImportImageBudget();
   let currentCellBackgroundHex: string | undefined;
   let suppressTocCachedPropertyDrops = 0;
+  let inFormatChangeDeletePass = 0;
 
   const diagnostics: DocxDiagnostic[] = [];
   const droppedProperties = new Map<WordDroppedFeature, number>();
@@ -740,9 +872,186 @@ export const readWordStory = (
   let sawHiddenText = false;
   let sawDroppedSymbol = false;
   let sawImage = false;
+  let sawUnsupportedDrawing = false;
+  let sawLinkedImage = false;
   let sawEquationSimplified = false;
   let sawNameValPrefix = false;
+  let sawUnresolvedFootnote = false;
   let revisionLimitHit = false;
+
+  const resolveEmbeddedImage = (
+    relId: string | undefined,
+    alt: string | undefined,
+    widthPx: number | undefined,
+    heightPx: number | undefined,
+    inHyperlink: boolean
+  ): Extract<WordInlineNode, { kind: 'inlineImageBlock' }> | null => {
+    if (inFormatChangeDeletePass > 0) return null;
+    if (!allowImages || !images || !entries || !relId) {
+      sawImage = true;
+
+      return null;
+    }
+    const rel = images.get(relId);
+
+    if (!rel || rel.external || !rel.targetPart) {
+      sawImage = true;
+
+      return null;
+    }
+    const bytes = entries.get(rel.targetPart);
+
+    if (!bytes || bytes.byteLength === 0) {
+      sawImage = true;
+
+      return null;
+    }
+    const detectedMime = detectRasterType(bytes);
+    const declaredMime = contentTypes
+      ? contentTypeFor(contentTypes, rel.targetPart)
+      : undefined;
+
+    if (
+      !detectedMime ||
+      (declaredMime &&
+        declaredMime !== detectedMime &&
+        !(declaredMime === 'image/jpg' && detectedMime === 'image/jpeg'))
+    ) {
+      sawImage = true;
+
+      return null;
+    }
+    if (bytes.byteLength > limits.maxImageBytes) {
+      sawImage = true;
+
+      return null;
+    }
+    let dataUrl = imageBudget.dataUrls.get(rel.targetPart);
+
+    if (!dataUrl) {
+      if (
+        !imageBudget.chargedParts.has(rel.targetPart) &&
+        imageBudget.totalBytes + bytes.byteLength > limits.maxTotalImageBytes
+      ) {
+        sawImage = true;
+
+        return null;
+      }
+      if (!imageBudget.chargedParts.has(rel.targetPart)) {
+        imageBudget.chargedParts.add(rel.targetPart);
+        imageBudget.totalBytes += bytes.byteLength;
+      }
+      dataUrl = `data:${detectedMime};base64,${bytesToBase64(bytes)}`;
+      imageBudget.dataUrls.set(rel.targetPart, dataUrl);
+    }
+    if (inHyperlink) {
+      sawLinkedImage = true;
+    }
+    const trimmedAlt = alt?.trim() || undefined;
+
+    return {
+      ...(trimmedAlt ? { alt: trimmedAlt } : {}),
+      ...(heightPx === undefined ? {} : { heightPx }),
+      kind: 'inlineImageBlock',
+      revisions: currentRevisions(),
+      url: dataUrl,
+      ...(widthPx === undefined ? {} : { widthPx }),
+    };
+  };
+
+  const readDrawingImage = (
+    drawingEl: XmlElement,
+    inHyperlink: boolean,
+    reportUnsupported = true
+  ): Extract<WordInlineNode, { kind: 'inlineImageBlock' }> | null => {
+    const descendants = xmlElements(drawingEl);
+    const picEl = descendants.find(
+      (el) => PIC_NS_SET.has(el.uri) && el.local === 'pic'
+    );
+
+    if (!picEl) {
+      if (
+        descendants.some(
+          (el) => DRAWING_NS_SET.has(el.uri) && el.local === 'blip'
+        )
+      ) {
+        sawImage = true;
+      } else if (reportUnsupported) {
+        sawUnsupportedDrawing = true;
+      }
+
+      return null;
+    }
+    const picDescendants = xmlElements(picEl);
+    const blip = picDescendants.find(
+      (el) => DRAWING_NS_SET.has(el.uri) && el.local === 'blip'
+    );
+
+    if (!blip) {
+      if (reportUnsupported) sawUnsupportedDrawing = true;
+
+      return null;
+    }
+    const embedId =
+      xmlGetAttribute(blip, 'embed', REL_NS) ??
+      xmlGetAttribute(blip, 'embed', STRICT_REL_NS);
+
+    if (!embedId) {
+      sawImage = true;
+
+      return null;
+    }
+    const extent = descendants.find(
+      (el) => WP_NS_SET.has(el.uri) && el.local === 'extent'
+    );
+    const widthPx = emuToPx(xmlGetAttribute(extent, 'cx'));
+    const heightPx = emuToPx(xmlGetAttribute(extent, 'cy'));
+    const docPr = descendants.find(
+      (el) => WP_NS_SET.has(el.uri) && el.local === 'docPr'
+    );
+    const cNvPr = picDescendants.find(
+      (el) => PIC_NS_SET.has(el.uri) && el.local === 'cNvPr'
+    );
+    const alt =
+      xmlGetAttribute(docPr, 'descr')?.trim() ||
+      xmlGetAttribute(docPr, 'title')?.trim() ||
+      xmlGetAttribute(cNvPr, 'descr')?.trim() ||
+      xmlGetAttribute(cNvPr, 'title')?.trim() ||
+      undefined;
+
+    return resolveEmbeddedImage(embedId, alt, widthPx, heightPx, inHyperlink);
+  };
+
+  const readVmlImage = (
+    pictEl: XmlElement,
+    inHyperlink: boolean,
+    reportUnsupported = true
+  ): Extract<WordInlineNode, { kind: 'inlineImageBlock' }> | null => {
+    const descendants = xmlElements(pictEl);
+    const imageData = descendants.find(
+      (el) => el.uri === VML_NS && el.local === 'imagedata'
+    );
+
+    if (!imageData) {
+      if (reportUnsupported) sawUnsupportedDrawing = true;
+
+      return null;
+    }
+    const relId =
+      relIdAttr(imageData) ??
+      xmlGetAttribute(imageData, 'relid', OFFICE_VML_NS) ??
+      xmlGetAttribute(imageData, 'relid');
+    const shape = descendants.find(
+      (el) => el.uri === VML_NS && el.local === 'shape'
+    );
+    const alt =
+      xmlGetAttribute(shape, 'alt')?.trim() ||
+      xmlGetAttribute(imageData, 'title', OFFICE_VML_NS)?.trim() ||
+      xmlGetAttribute(imageData, 'title')?.trim() ||
+      undefined;
+
+    return resolveEmbeddedImage(relId, alt, undefined, undefined, inHyperlink);
+  };
 
   const dropProperty = (feature: WordDroppedFeature, count = 1) => {
     if (suppressTocCachedPropertyDrops > 0) return;
@@ -977,12 +1286,44 @@ export const readWordStory = (
               revisions: currentRevisions(),
             });
           } else if (popped?.linkUrl && popped.linkChildren) {
-            activeFieldTarget(out, fieldState).push({
-              children: popped.linkChildren,
-              kind: 'link',
-              revisions: currentRevisions(),
-              url: popped.linkUrl,
-            });
+            const target = activeFieldTarget(out, fieldState);
+            const { linkUrl } = popped;
+
+            if (
+              popped.linkChildren.some(
+                (item) => item.kind === 'inlineImageBlock'
+              )
+            ) {
+              const linkRevisions = currentRevisions();
+              let pending: WordInlineNode[] = [];
+              const flushLink = () => {
+                if (pending.length === 0) return;
+                target.push({
+                  children: pending,
+                  kind: 'link',
+                  revisions: linkRevisions,
+                  url: linkUrl,
+                });
+                pending = [];
+              };
+
+              for (const item of popped.linkChildren) {
+                if (item.kind === 'inlineImageBlock') {
+                  flushLink();
+                  target.push(item);
+                } else {
+                  pending.push(item);
+                }
+              }
+              flushLink();
+            } else {
+              target.push({
+                children: popped.linkChildren,
+                kind: 'link',
+                revisions: currentRevisions(),
+                url: popped.linkUrl,
+              });
+            }
           }
         }
         continue;
@@ -1068,6 +1409,8 @@ export const readWordStory = (
             ref: id,
             revisions: currentRevisions(),
           });
+        } else if (!suppressMissingFootnoteRefDiagnostic) {
+          sawUnresolvedFootnote = true;
         }
         continue;
       }
@@ -1085,16 +1428,38 @@ export const readWordStory = (
             dropProperty('background-color');
           }
           collectTextBoxParagraphs(txbx, out, paragraphStyle, inHyperlink);
-        } else if (
-          xmlElements(child).some(
-            (el) => DRAWING_NS_SET.has(el.uri) && el.local === 'blip'
-          )
-        ) {
-          sawImage = true;
+        } else {
+          const img = readDrawingImage(
+            child,
+            inHyperlink || inActiveHyperlinkField(fieldState)
+          );
+
+          if (img) activeFieldTarget(out, fieldState).push(img);
         }
         continue;
       }
-      if (isWordElement(child, 'pict') || isWordElement(child, 'object')) {
+      if (isWordElement(child, 'pict')) {
+        flushRunText();
+        const txbx = xmlElements(child).find((el) =>
+          isWordElement(el, 'txbxContent')
+        );
+
+        if (txbx) {
+          if (xmlElements(child).some(isFilledVmlShape)) {
+            dropProperty('background-color');
+          }
+          collectTextBoxParagraphs(txbx, out, paragraphStyle, inHyperlink);
+        } else {
+          const img = readVmlImage(
+            child,
+            inHyperlink || inActiveHyperlinkField(fieldState)
+          );
+
+          if (img) activeFieldTarget(out, fieldState).push(img);
+        }
+        continue;
+      }
+      if (isWordElement(child, 'object')) {
         flushRunText();
         const txbx = xmlElements(child).find((el) =>
           isWordElement(el, 'txbxContent')
@@ -1116,7 +1481,12 @@ export const readWordStory = (
       }
       if (child.uri === MC_NS && child.local === 'AlternateContent') {
         flushRunText();
-        handleAlternateContentInRun(child, out, paragraphStyle, inHyperlink);
+        handleAlternateContentInRun(
+          child,
+          activeFieldTarget(out, fieldState),
+          paragraphStyle,
+          inHyperlink || inActiveHyperlinkField(fieldState)
+        );
       }
     }
 
@@ -1171,6 +1541,38 @@ export const readWordStory = (
         paragraphStyle,
         inHyperlink
       );
+
+      return;
+    }
+
+    const choiceDrawing = choice
+      ? xmlElements(choice).find((el) => isWordElement(el, 'drawing'))
+      : undefined;
+    const fallbackPict = fallback
+      ? xmlElements(fallback).find((el) => isWordElement(el, 'pict'))
+      : undefined;
+    const fallbackDrawing = fallback
+      ? xmlElements(fallback).find((el) => isWordElement(el, 'drawing'))
+      : undefined;
+
+    if (choiceDrawing || fallbackPict || fallbackDrawing) {
+      const beforeSawImage = sawImage;
+      const img =
+        (choiceDrawing
+          ? readDrawingImage(choiceDrawing, inHyperlink, false)
+          : null) ??
+        (fallbackPict
+          ? readVmlImage(fallbackPict, inHyperlink, false)
+          : null) ??
+        (fallbackDrawing
+          ? readDrawingImage(fallbackDrawing, inHyperlink, false)
+          : null);
+
+      if (img) {
+        out.push(img);
+      } else if (!beforeSawImage && !sawImage) {
+        sawUnsupportedDrawing = true;
+      }
 
       return;
     }
@@ -1295,9 +1697,11 @@ export const readWordStory = (
             const oldRPr = wordChild(rPrChange, 'rPr');
 
             activeRevisions.push({ id: revId, mode: 'delete' });
+            inFormatChangeDeletePass += 1;
             extractRunContent(child, oldRPr, paragraphStyle, inHyperlink, out, {
               stack: fieldState.stack.map((frame) => ({ ...frame })),
             });
+            inFormatChangeDeletePass -= 1;
             activeRevisions.pop();
 
             activeRevisions.push({ id: revId, mode: 'insert' });
@@ -1344,12 +1748,37 @@ export const readWordStory = (
           fieldState
         );
         if (url) {
-          out.push({
-            children: linkChildren,
-            kind: 'link',
-            revisions: currentRevisions(),
-            url,
-          });
+          if (linkChildren.some((item) => item.kind === 'inlineImageBlock')) {
+            const linkRevisions = currentRevisions();
+            let pending: WordInlineNode[] = [];
+            const flushLink = () => {
+              if (pending.length === 0) return;
+              out.push({
+                children: pending,
+                kind: 'link',
+                revisions: linkRevisions,
+                url,
+              });
+              pending = [];
+            };
+
+            for (const item of linkChildren) {
+              if (item.kind === 'inlineImageBlock') {
+                flushLink();
+                out.push(item);
+              } else {
+                pending.push(item);
+              }
+            }
+            flushLink();
+          } else {
+            out.push({
+              children: linkChildren,
+              kind: 'link',
+              revisions: currentRevisions(),
+              url,
+            });
+          }
         } else {
           out.push(...linkChildren);
         }
@@ -1444,7 +1873,7 @@ export const readWordStory = (
     paragraph: XmlElement,
     pPr: XmlElement | undefined,
     listItem: DocxListItem | undefined
-  ): WordBlockNode | null => {
+  ): WordBlockNode[] => {
     const resolved = styles.resolveParagraph(pPr, listItem !== undefined);
     const blockBindings = new Set<string>(activeBookmarks.values());
     const revisions = currentRevisions();
@@ -1508,12 +1937,14 @@ export const readWordStory = (
           const bindings =
             blockBindings.size > 0 ? [...blockBindings] : undefined;
 
-          return {
-            ...(bindings ? { bindingIds: bindings } : {}),
-            kind: 'blockEquation',
-            latex: tex,
-            revisions,
-          };
+          return [
+            {
+              ...(bindings ? { bindingIds: bindings } : {}),
+              kind: 'blockEquation',
+              latex: tex,
+              revisions,
+            },
+          ];
         }
       }
 
@@ -1523,12 +1954,18 @@ export const readWordStory = (
 
       const bindings = blockBindings.size > 0 ? [...blockBindings] : undefined;
 
-      if (inlines.length === 0 && hasParagraphBottomRule(pPr)) {
-        return {
-          ...(bindings ? { bindingIds: bindings } : {}),
-          kind: 'horizontalRule',
-          revisions,
-        };
+      if (
+        inlines.length === 0 &&
+        !resolved.isCodeBlock &&
+        hasParagraphBottomRule(pPr)
+      ) {
+        return [
+          {
+            ...(bindings ? { bindingIds: bindings } : {}),
+            kind: 'horizontalRule',
+            revisions,
+          },
+        ];
       }
 
       if (
@@ -1536,6 +1973,7 @@ export const readWordStory = (
         !listItem &&
         resolved.headingLevel === undefined &&
         !resolved.isBlockquote &&
+        !resolved.isCodeBlock &&
         revisions.length === 0 &&
         (!bindings || bindings.length === 0)
       ) {
@@ -1543,7 +1981,7 @@ export const readWordStory = (
           dropProperty('alignment');
         }
 
-        return null;
+        return [];
       }
 
       const listProps: DocxImportListInfo | undefined = listItem;
@@ -1554,41 +1992,186 @@ export const readWordStory = (
               ...(listProps ? { list: listProps } : {}),
             }
           : undefined;
+      const nonListProps: DocxImportBlockProps | undefined =
+        resolved.align !== undefined ? { align: resolved.align } : undefined;
 
-      if (resolved.headingLevel !== undefined) {
-        return {
-          ...(bindings ? { bindingIds: bindings } : {}),
-          children: inlines,
-          kind: 'heading',
-          level: resolved.headingLevel,
-          ...(props ? { props } : {}),
+      const buildTextBlock = (
+        segmentInlines: readonly WordInlineNode[],
+        segmentProps: DocxImportBlockProps | undefined,
+        segmentBindings: readonly string[] | undefined
+      ): WordBlockNode => {
+        if (resolved.headingLevel !== undefined) {
+          return {
+            ...(segmentBindings ? { bindingIds: segmentBindings } : {}),
+            children: segmentInlines,
+            kind: 'heading',
+            level: resolved.headingLevel,
+            ...(segmentProps ? { props: segmentProps } : {}),
+            revisions,
+          };
+        }
+
+        if (
+          resolved.isCodeBlock &&
+          !resolved.isBlockquote &&
+          segmentInlines.every(
+            (item) =>
+              item.kind === 'text' ||
+              item.kind === 'commentStart' ||
+              item.kind === 'commentEnd'
+          )
+        ) {
+          const codeInlines: WordInlineNode[] = segmentInlines.map((item) =>
+            item.kind === 'text'
+              ? {
+                  ...item,
+                  marks: {},
+                  text: item.text.replaceAll('\u00A0', ' '),
+                }
+              : item
+          );
+
+          return {
+            ...(segmentBindings ? { bindingIds: segmentBindings } : {}),
+            children: codeInlines,
+            kind: 'codeBlock',
+            ...(segmentProps ? { props: segmentProps } : {}),
+            revisions,
+          };
+        }
+
+        const paragraphBlock: WordBlockNode = {
+          ...(segmentBindings ? { bindingIds: segmentBindings } : {}),
+          children: segmentInlines,
+          kind: 'paragraph',
+          ...(segmentProps ? { props: segmentProps } : {}),
           revisions,
         };
-      }
 
-      const paragraphBlock: WordBlockNode = {
-        ...(bindings ? { bindingIds: bindings } : {}),
-        children: inlines,
-        kind: 'paragraph',
-        ...(props ? { props } : {}),
-        revisions,
+        if (resolved.isBlockquote) {
+          const quoteProps: DocxImportBlockProps | undefined =
+            segmentProps?.list ? { list: segmentProps.list } : undefined;
+
+          return {
+            ...(segmentBindings ? { bindingIds: segmentBindings } : {}),
+            children: [paragraphBlock],
+            kind: 'blockquote',
+            ...(quoteProps ? { props: quoteProps } : {}),
+            revisions,
+          };
+        }
+
+        return paragraphBlock;
       };
 
-      if (resolved.isBlockquote) {
-        const quoteProps: DocxImportBlockProps | undefined = props?.list
-          ? { list: props.list }
-          : undefined;
+      const hasInlineImage = inlines.some(
+        (item) => item.kind === 'inlineImageBlock'
+      );
 
-        return {
-          ...(bindings ? { bindingIds: bindings } : {}),
-          children: [paragraphBlock],
-          kind: 'blockquote',
-          ...(quoteProps ? { props: quoteProps } : {}),
-          revisions,
-        };
+      if (!hasInlineImage) {
+        return [buildTextBlock(inlines, props, bindings)];
       }
 
-      return paragraphBlock;
+      // Split mixed text + image paragraphs into ordered blocks, attaching
+      // list membership (`props.list`) only to the first emitted block.
+      const emitted: WordBlockNode[] = [];
+      let currentText: WordInlineNode[] = [];
+      const hasVisibleInlines = (items: readonly WordInlineNode[]) =>
+        items.some(
+          (item) => item.kind !== 'commentStart' && item.kind !== 'commentEnd'
+        );
+
+      const flushTextSegment = () => {
+        if (!hasVisibleInlines(currentText)) return;
+        const isFirst = emitted.length === 0;
+
+        emitted.push(
+          buildTextBlock(
+            currentText,
+            isFirst ? props : nonListProps,
+            isFirst ? bindings : undefined
+          )
+        );
+        currentText = [];
+      };
+
+      const drainCommentMarkers = () => {
+        const starts: string[] = [];
+        const ends: string[] = [];
+
+        for (const marker of currentText) {
+          if (marker.kind === 'commentStart') starts.push(marker.id);
+          else if (marker.kind === 'commentEnd') ends.push(marker.id);
+        }
+        currentText = [];
+
+        return { ends, starts };
+      };
+
+      for (const item of inlines) {
+        if (item.kind === 'inlineImageBlock') {
+          flushTextSegment();
+          const leadingComments = drainCommentMarkers();
+          const isFirst = emitted.length === 0;
+          const imgProps = isFirst ? props : nonListProps;
+          const imgRevisions =
+            item.revisions.length > 0 ? item.revisions : revisions;
+
+          emitted.push({
+            ...(item.alt ? { alt: item.alt } : {}),
+            ...(isFirst && bindings ? { bindingIds: bindings } : {}),
+            ...(leadingComments.ends.length > 0
+              ? { commentEnds: leadingComments.ends }
+              : {}),
+            ...(leadingComments.starts.length > 0
+              ? { commentStarts: leadingComments.starts }
+              : {}),
+            ...(item.heightPx === undefined ? {} : { heightPx: item.heightPx }),
+            kind: 'blockImage',
+            ...(imgProps ? { props: imgProps } : {}),
+            revisions: imgRevisions,
+            url: item.url,
+            ...(item.widthPx === undefined ? {} : { widthPx: item.widthPx }),
+          });
+        } else {
+          currentText.push(item);
+        }
+      }
+      flushTextSegment();
+
+      // Attach trailing comment markers after the last image to that image
+      // block so comment endpoints stay anchored across mixed/image paragraphs.
+      if (currentText.length > 0) {
+        const last = emitted.at(-1);
+
+        if (last?.kind === 'blockImage') {
+          const trailingComments = drainCommentMarkers();
+
+          emitted[emitted.length - 1] = {
+            ...last,
+            ...(trailingComments.ends.length > 0 || last.commentEnds
+              ? {
+                  commentEnds: [
+                    ...(last.commentEnds ?? []),
+                    ...trailingComments.ends,
+                  ],
+                }
+              : {}),
+            ...(trailingComments.starts.length > 0 || last.commentStarts
+              ? {
+                  commentStarts: [
+                    ...(last.commentStarts ?? []),
+                    ...trailingComments.starts,
+                  ],
+                }
+              : {}),
+          };
+        } else if (emitted.length === 0) {
+          emitted.push(buildTextBlock(currentText, props, bindings));
+        }
+      }
+
+      return emitted;
     } finally {
       blockBindingsStack.pop();
     }
@@ -2403,27 +2986,29 @@ export const readWordStory = (
               const beforeEls = pChildren.slice(cursor, tocIdx);
 
               if (beforeEls.length > 0) {
-                const beforeBlock = readSingleParagraph(
+                const beforeBlocks = readSingleParagraph(
                   sliceParagraphElement(child, beforeEls),
                   pPr,
                   cursor === 0 ? listItem : undefined
                 );
 
-                if (isNonEmptyBlock(beforeBlock)) rawBlocks.push(beforeBlock);
+                for (const b of beforeBlocks) {
+                  if (isNonEmptyBlock(b)) rawBlocks.push(b);
+                }
               }
               const tocEl = pChildren[tocIdx];
               const tocBindings = new Set<string>(activeBookmarks.values());
 
               blockBindingsStack.push(tocBindings);
               if (preserveToc) suppressTocCachedPropertyDrops += 1;
-              let fallbackBlock: WordBlockNode | null = null;
+              let fallbackBlocks: WordBlockNode[] = [];
 
               try {
-                fallbackBlock = readSingleParagraph(
+                fallbackBlocks = readSingleParagraph(
                   sliceParagraphElement(child, xmlChildElements(tocEl)),
                   pPr,
                   undefined
-                );
+                ).filter(isNonEmptyBlock);
               } finally {
                 if (preserveToc) suppressTocCachedPropertyDrops -= 1;
                 blockBindingsStack.pop();
@@ -2434,7 +3019,7 @@ export const readWordStory = (
 
               rawBlocks.push({
                 ...(bindings ? { bindingIds: bindings } : {}),
-                children: isNonEmptyBlock(fallbackBlock) ? [fallbackBlock] : [],
+                children: fallbackBlocks,
                 kind: 'toc',
                 revisions: currentRevisions(),
               });
@@ -2443,13 +3028,15 @@ export const readWordStory = (
             const afterEls = pChildren.slice(cursor);
 
             if (afterEls.length > 0) {
-              const afterBlock = readSingleParagraph(
+              const afterBlocks = readSingleParagraph(
                 sliceParagraphElement(child, afterEls),
                 pPr,
                 undefined
               );
 
-              if (isNonEmptyBlock(afterBlock)) rawBlocks.push(afterBlock);
+              for (const b of afterBlocks) {
+                if (isNonEmptyBlock(b)) rawBlocks.push(b);
+              }
             }
             continue;
           }
@@ -2461,13 +3048,15 @@ export const readWordStory = (
               unclosedComplexFieldAfter = true;
             } else if (complexToc.kind === 'toc') {
               if (complexToc.beforeRuns.length > 0) {
-                const beforeBlock = readSingleParagraph(
+                const beforeBlocks = readSingleParagraph(
                   sliceParagraphElement(child, complexToc.beforeRuns),
                   pPr,
                   listItem
                 );
 
-                if (isNonEmptyBlock(beforeBlock)) rawBlocks.push(beforeBlock);
+                for (const b of beforeBlocks) {
+                  if (isNonEmptyBlock(b)) rawBlocks.push(b);
+                }
               }
               const tocBindings = new Set<string>(activeBookmarks.values());
 
@@ -2477,13 +3066,15 @@ export const readWordStory = (
 
               try {
                 for (const tocP of complexToc.tocParagraphs) {
-                  const entry = readSingleParagraph(
+                  const tocBlocks = readSingleParagraph(
                     tocP,
                     wordChild(tocP, 'pPr'),
                     undefined
                   );
 
-                  if (isNonEmptyBlock(entry)) fallbackBlocks.push(entry);
+                  for (const entry of tocBlocks) {
+                    if (isNonEmptyBlock(entry)) fallbackBlocks.push(entry);
+                  }
                 }
               } finally {
                 if (preserveToc) suppressTocCachedPropertyDrops -= 1;
@@ -2506,13 +3097,15 @@ export const readWordStory = (
               });
               if (complexToc.afterRuns.length > 0) {
                 const endP = siblings[complexToc.endIdx];
-                const afterBlock = readSingleParagraph(
+                const afterBlocks = readSingleParagraph(
                   sliceParagraphElement(endP, complexToc.afterRuns),
                   wordChild(endP, 'pPr'),
                   undefined
                 );
 
-                if (isNonEmptyBlock(afterBlock)) rawBlocks.push(afterBlock);
+                for (const b of afterBlocks) {
+                  if (isNonEmptyBlock(b)) rawBlocks.push(b);
+                }
               }
               childIdx = complexToc.endIdx;
               continue;
@@ -2527,23 +3120,19 @@ export const readWordStory = (
             const oldPPr = wordChild(pPrChange, 'pPr');
 
             activeRevisions.push({ id: revId, mode: 'delete' });
-            const deletedBlock = readSingleParagraph(child, oldPPr, listItem);
-
-            if (deletedBlock) rawBlocks.push(deletedBlock);
+            inFormatChangeDeletePass += 1;
+            rawBlocks.push(...readSingleParagraph(child, oldPPr, listItem));
+            inFormatChangeDeletePass -= 1;
             activeRevisions.pop();
 
             activeRevisions.push({ id: revId, mode: 'insert' });
-            const insertedBlock = readSingleParagraph(child, pPr, listItem);
-
-            if (insertedBlock) rawBlocks.push(insertedBlock);
+            rawBlocks.push(...readSingleParagraph(child, pPr, listItem));
             activeRevisions.pop();
             continue;
           }
         }
 
-        const block = readSingleParagraph(child, pPr, listItem);
-
-        if (block) rawBlocks.push(block);
+        rawBlocks.push(...readSingleParagraph(child, pPr, listItem));
         continue;
       }
 
@@ -2715,6 +3304,28 @@ export const readWordStory = (
       })
     );
   }
+  if (sawUnsupportedDrawing) {
+    diagnostics.push(
+      docxUnsupportedContent({
+        action: 'dropped',
+        feature: 'drawing',
+        impact: 'lossy',
+        message: 'DOCX contains a drawing, chart, or shape that was omitted.',
+        part,
+      })
+    );
+  }
+  if (sawLinkedImage) {
+    diagnostics.push(
+      docxUnsupportedContent({
+        action: 'unwrapped',
+        feature: 'link',
+        impact: 'lossy',
+        message: 'A hyperlink wrapping an imported DOCX image was dropped.',
+        part,
+      })
+    );
+  }
   if (sawEquationSimplified) {
     diagnostics.push(
       docxUnsupportedContent({
@@ -2722,6 +3333,18 @@ export const readWordStory = (
         feature: 'equation',
         impact: 'lossy',
         message: 'An equation used Word math that imports as its text only.',
+        part,
+      })
+    );
+  }
+  if (sawUnresolvedFootnote) {
+    diagnostics.push(
+      docxUnsupportedContent({
+        action: 'dropped',
+        feature: 'footnote',
+        impact: 'lossy',
+        message:
+          'DOCX contains an unresolved footnote reference that was omitted.',
         part,
       })
     );
@@ -2835,6 +3458,27 @@ export const projectWordBlocksToImportIr = (
         }
         case 'blockEquation': {
           out.push({ kind: 'blockEquation', latex: block.latex });
+          break;
+        }
+        case 'blockImage': {
+          out.push({
+            ...(block.alt ? { alt: block.alt } : {}),
+            ...(block.heightPx === undefined
+              ? {}
+              : { heightPx: block.heightPx }),
+            kind: 'blockImage',
+            ...(block.props ? { props: block.props } : {}),
+            url: block.url,
+            ...(block.widthPx === undefined ? {} : { widthPx: block.widthPx }),
+          });
+          break;
+        }
+        case 'codeBlock': {
+          out.push({
+            children: projectInlines(block.children),
+            kind: 'codeBlock',
+            ...(block.props ? { props: block.props } : {}),
+          });
           break;
         }
         case 'table': {

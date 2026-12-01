@@ -14,7 +14,11 @@ import {
   traverseHtmlNode,
 } from '../../../lib/plugins/html/htmlDom';
 import { decodeHtmlDataTransfer } from '../../../lib/plugins/html/HtmlPlugin';
-import { cleanWordHtml, isWordHtml } from '../../html/cleanWordHtml.internal';
+import {
+  cleanWordHtmlDocument,
+  isWordHtml,
+  normalizeWordClipboardHtml,
+} from '../../html/cleanWordHtml.internal';
 import { parseDocxHtml } from '../../internal/domParser';
 import { MARKER_END, MARKER_START } from '../../internal/markerCharacters';
 import {
@@ -300,7 +304,8 @@ const prepareWordHtml = (
   rtf: string,
   markers: EquationMarkers
 ) => {
-  const document = parseDocxHtml(input);
+  const normalizedInput = normalizeWordClipboardHtml(input);
+  const document = parseDocxHtml(normalizedInput);
 
   inlineStyleRules(document);
   const { body } = document;
@@ -478,7 +483,19 @@ const prepareWordHtml = (
     }
   });
 
-  return { html: cleanWordHtml(body.innerHTML, rtf), leftOut };
+  let oversizedImage = false;
+  const html = cleanWordHtmlDocument(document, rtf, {
+    forceOffice: true,
+    onOversizedImage: () => {
+      oversizedImage = true;
+    },
+  });
+
+  if (oversizedImage) {
+    leftOut.push('Oversized Word pictures were left out.');
+  }
+
+  return { html, leftOut };
 };
 
 const cleanWordSlice = (

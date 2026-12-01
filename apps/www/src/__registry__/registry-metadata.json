@@ -1,5 +1,5 @@
 {
-  "generation": "e664d8cd9daac913f574e7bf6d780858ee282b7ac5d736d106266aff2ac76c87",
+  "generation": "168504683ad0b49aad9257b111fc6ad2c2122da7d9b86037c6e1a663a4933222",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -377,7 +377,6 @@
             "platejs",
             "sonner",
             "diff-match-patch-ts@^0.6.0",
-            "jszip@^3.10.1",
             "katex@0.16.22",
             "lucide-react",
             "remark-parse@^11.0.0",
@@ -3968,7 +3967,6 @@
           "dependencies": [
             "platejs",
             "diff-match-patch-ts@^0.6.0",
-            "jszip@^3.10.1",
             "katex@0.16.22"
           ],
           "files": [
@@ -3985,7 +3983,6 @@
           "dependencies": [
             "platejs",
             "diff-match-patch-ts@^0.6.0",
-            "jszip@^3.10.1",
             "katex@0.16.22"
           ],
           "files": [
@@ -8914,7 +8911,6 @@
             "platejs",
             "sonner",
             "diff-match-patch-ts@^0.6.0",
-            "jszip@^3.10.1",
             "katex@0.16.22",
             "lucide-react",
             "remark-parse@^11.0.0",
@@ -12503,7 +12499,6 @@
           "dependencies": [
             "platejs",
             "diff-match-patch-ts@^0.6.0",
-            "jszip@^3.10.1",
             "katex@0.16.22"
           ],
           "files": [
@@ -12520,7 +12515,6 @@
           "dependencies": [
             "platejs",
             "diff-match-patch-ts@^0.6.0",
-            "jszip@^3.10.1",
             "katex@0.16.22"
           ],
           "files": [

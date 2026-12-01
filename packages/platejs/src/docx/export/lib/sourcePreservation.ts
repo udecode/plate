@@ -1,9 +1,9 @@
-import JSZip from 'jszip';
-
 import { throwIfDocxAborted } from '../../internal/abort';
 import {
   DocxPackageError,
   readBoundedDocxPackage,
+  readRawZipEntries,
+  writeDocxPackage,
 } from '../../internal/docxPackage';
 import {
   contentTypeFor,
@@ -24,6 +24,8 @@ import type { DocxDiagnostic } from '../../internal/types';
 import {
   parseXmlTree,
   serializeXmlTree,
+  wordAttr,
+  wordElements,
   xmlAppendChild,
   xmlAttr,
   xmlChildElements,
@@ -37,7 +39,7 @@ import {
   type XmlDocument,
   type XmlElement,
 } from '../../internal/xmlTree';
-import { DOCX_MIME, FOOTER_FILE_NAME } from './ooxmlBuilder';
+import { FOOTER_FILE_NAME } from './ooxmlBuilder';
 
 const PACKAGE_RELATIONSHIPS_NAMESPACE =
   'http://schemas.openxmlformats.org/package/2006/relationships';
@@ -256,17 +258,6 @@ const sourceUnavailableDiagnostic = (reason: 'invalid'): DocxDiagnostic => ({
   severity: 'warning',
 });
 
-const wordElements = (target: XmlDocument | XmlElement, local: string) =>
-  xmlElements(target).filter(
-    (element) =>
-      element.local === local &&
-      (element.uri === WORD_NAMESPACE || element.uri === '')
-  );
-
-const wordAttr = (element: XmlElement, local: string) =>
-  xmlGetAttribute(element, local, WORD_NAMESPACE) ??
-  xmlGetAttribute(element, local);
-
 const relAttr = (element: XmlElement, local: string) =>
   xmlGetAttribute(element, local, OFFICE_RELATIONSHIPS_NAMESPACE) ??
   xmlGetAttribute(element, local);
@@ -382,22 +373,27 @@ const sanitizeCustomPropertiesXml = (bytes: Uint8Array): Uint8Array | null => {
   return encodeXml(serializeXmlTree(doc, true));
 };
 
-const collectRegeneratedMainParts = (
+const collectMainPartsByDisposition = (
   sourceEntries: ReadonlyMap<string, Uint8Array>,
-  sourceMainPart: string
+  sourceMainPart: string,
+  disposition: 'drop' | 'regenerate'
 ): Set<string> => {
-  const regenerated = new Set<string>([
-    '[Content_Types].xml',
-    '_rels/.rels',
-    sourceMainPart,
-    relationshipPartFor(sourceMainPart),
-  ]);
+  const collected = new Set<string>(
+    disposition === 'regenerate'
+      ? [
+          '[Content_Types].xml',
+          '_rels/.rels',
+          sourceMainPart,
+          relationshipPartFor(sourceMainPart),
+        ]
+      : []
+  );
 
   const queue: string[] = [];
 
   for (const rel of readRelationships(sourceEntries, sourceMainPart)) {
     if (!rel.targetPart) continue;
-    if (docxMainPartOnEdit(rel.type) === 'regenerate') {
+    if (docxMainPartOnEdit(rel.type) === disposition) {
       queue.push(rel.targetPart);
     }
   }
@@ -405,27 +401,28 @@ const collectRegeneratedMainParts = (
   while (queue.length > 0) {
     const part = queue.shift();
 
-    if (!part || regenerated.has(part)) continue;
-    regenerated.add(part);
+    if (!part || collected.has(part)) continue;
+    collected.add(part);
     const relsPart = relationshipPartFor(part);
 
     if (sourceEntries.has(relsPart)) {
-      regenerated.add(relsPart);
-      for (const childRel of readRelationships(sourceEntries, part)) {
-        if (!childRel.external && childRel.targetPart) {
-          queue.push(childRel.targetPart);
+      collected.add(relsPart);
+      if (disposition === 'regenerate') {
+        for (const childRel of readRelationships(sourceEntries, part)) {
+          if (!childRel.external && childRel.targetPart) {
+            queue.push(childRel.targetPart);
+          }
         }
       }
     }
   }
 
-  return regenerated;
+  return collected;
 };
 
 const yieldFooterNameToSource = (
   sourceEntries: ReadonlyMap<string, Uint8Array>,
-  generatedEntries: Map<string, Uint8Array>,
-  generatedZip: JSZip
+  generatedEntries: Map<string, Uint8Array>
 ) => {
   const from = `${FOOTER_FILE_NAME}.xml`;
   // Package part names match without regard to case.
@@ -460,7 +457,6 @@ const yieldFooterNameToSource = (
     const value = encodeXml(source.replace(find, replace));
 
     generatedEntries.set(part, value);
-    generatedZip.file(part, value);
   };
 
   rename('word/_rels/document.xml.rels', `Target="${from}"`, `Target="${to}"`);
@@ -473,38 +469,28 @@ const yieldFooterNameToSource = (
 
   generatedEntries.delete(`word/${from}`);
   generatedEntries.set(`word/${to}`, value);
-  generatedZip.remove(`word/${from}`);
-  generatedZip.file(`word/${to}`, value);
 };
 
 export const preserveDocxSource = async (
-  generated: Blob,
+  generated: Blob | ReadonlyMap<string, Uint8Array>,
   source: DocxSourceLease,
   signal?: AbortSignal
 ): Promise<
   Readonly<{ blob: Blob; diagnostics: readonly DocxDiagnostic[] }>
 > => {
   throwIfDocxAborted(signal);
-  const [sourcePackage, generatedBytes] = await Promise.all([
+  const fallbackBlob = async () =>
+    generated instanceof Blob
+      ? generated
+      : writeDocxPackage(generated, { signal });
+  const [sourcePackage, generatedEntries] = await Promise.all([
     readBoundedDocxPackage(source.blob, source.limits, signal),
-    generated.arrayBuffer(),
+    generated instanceof Blob
+      ? readRawZipEntries(generated, signal)
+      : Promise.resolve(new Map(generated)),
   ]);
   throwIfDocxAborted(signal);
-  const generatedZip = await JSZip.loadAsync(generatedBytes);
-  throwIfDocxAborted(signal);
-  const generatedEntries = new Map<string, Uint8Array>();
-
-  for (const [name, entry] of Object.entries(generatedZip.files)) {
-    if (!entry.dir) {
-      generatedEntries.set(name, await entry.async('uint8array'));
-      throwIfDocxAborted(signal);
-    }
-  }
-  yieldFooterNameToSource(
-    sourcePackage.entries,
-    generatedEntries,
-    generatedZip
-  );
+  yieldFooterNameToSource(sourcePackage.entries, generatedEntries);
   throwIfDocxAborted(signal);
   const sourceContentTypesSource = sourcePackage.entries.get(
     '[Content_Types].xml'
@@ -522,7 +508,7 @@ export const preserveDocxSource = async (
     )
   ) {
     return Object.freeze({
-      blob: generated,
+      blob: await fallbackBlob(),
       diagnostics: Object.freeze([sourceUnavailableDiagnostic('invalid')]),
     });
   }
@@ -552,7 +538,7 @@ export const preserveDocxSource = async (
       const value = overrides?.get(part) ?? sourcePackage.entries.get(part);
 
       if (!value) throw new Error(`Accepted DOCX part ${part} is missing.`);
-      generatedZip.file(part, value);
+      generatedEntries.set(part, value);
       copiedParts.add(part);
     }
     for (const [part, contentType] of candidate.contentTypes) {
@@ -825,11 +811,17 @@ export const preserveDocxSource = async (
     '[Content_Types].xml',
     encodeXml(serializeXmlTree(generatedContentTypes.document))
   );
-  for (const [part, value] of replacements) generatedZip.file(part, value);
+  for (const [part, value] of replacements) generatedEntries.set(part, value);
 
-  const regeneratedMainParts = collectRegeneratedMainParts(
+  const regeneratedMainParts = collectMainPartsByDisposition(
     sourcePackage.entries,
-    sourceMainPart
+    sourceMainPart,
+    'regenerate'
+  );
+  const droppedMainParts = collectMainPartsByDisposition(
+    sourcePackage.entries,
+    sourceMainPart,
+    'drop'
   );
 
   for (const part of sourcePackage.entries.keys()) {
@@ -842,7 +834,7 @@ export const preserveDocxSource = async (
     }
     diagnose(
       part,
-      droppedRootParts.has(part)
+      droppedRootParts.has(part) || droppedMainParts.has(part)
         ? 'invalidated'
         : activePart(part)
           ? 'active-content'
@@ -851,12 +843,7 @@ export const preserveDocxSource = async (
   }
 
   throwIfDocxAborted(signal);
-  const blob = await generatedZip.generateAsync({
-    compression: 'DEFLATE',
-    compressionOptions: { level: 6 },
-    mimeType: DOCX_MIME,
-    type: 'blob',
-  });
+  const blob = await writeDocxPackage(generatedEntries, { signal });
   throwIfDocxAborted(signal);
 
   try {
@@ -867,7 +854,7 @@ export const preserveDocxSource = async (
     if (!(error instanceof DocxPackageError)) throw error;
 
     return Object.freeze({
-      blob: generated,
+      blob: await fallbackBlob(),
       diagnostics: Object.freeze([sourceUnavailableDiagnostic('invalid')]),
     });
   }

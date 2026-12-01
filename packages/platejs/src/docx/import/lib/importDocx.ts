@@ -55,9 +55,20 @@ import { throwIfDocxAborted } from '../../internal/abort';
 import {
   docxLossyContent,
   docxPropertyDropped,
+  docxResourceOmitted,
   docxUnsupportedContent,
 } from '../../internal/diagnostics';
-import { decodeXml, relationshipPartFor } from '../../internal/packageParts';
+import {
+  DocxPackageError,
+  readBoundedDocxPackage,
+  resolveDocxImportLimits,
+  type BoundedDocxPackage,
+} from '../../internal/docxPackage';
+import {
+  decodeXml,
+  readContentTypes,
+  relationshipPartFor,
+} from '../../internal/packageParts';
 import { readDocxNumbering } from '../../internal/readDocxNumbering';
 import {
   isCustomXmlItem,
@@ -92,16 +103,12 @@ import {
   type XmlElement,
 } from '../../internal/xmlTree';
 import {
-  DocxPackageError,
-  readBoundedDocxPackage,
-  resolveDocxImportLimits,
-  type BoundedDocxPackage,
-} from './docxPackage';
-import {
   readPartHyperlinks,
+  readPartImages,
   resolveDocxPackageParts,
 } from './opcRelationships';
 import {
+  createDocxImportImageBudget,
   readWordStory,
   type ActiveWordRevision,
   type CollectedWordRevision,
@@ -222,6 +229,10 @@ type DocxImportTarget<V extends Value> = Readonly<{
   abortError: () => Error;
   assertDocument: (document: EditorDocumentValue) => void;
   decidesTo: (
+    review: EditorDocumentValue,
+    proposed: EditorDocumentValue
+  ) => boolean;
+  matchesProposedVisibleText: (
     review: EditorDocumentValue,
     proposed: EditorDocumentValue
   ) => boolean;
@@ -1187,7 +1198,9 @@ const compileDocxImportTarget = <V extends Value>(
                 const withProps =
                   block.kind === 'paragraph' ||
                   block.kind === 'heading' ||
-                  block.kind === 'blockquote'
+                  block.kind === 'blockquote' ||
+                  block.kind === 'blockImage' ||
+                  block.kind === 'codeBlock'
                     ? applyBlockProps(item, block.props)
                     : item;
                 const withRev = withAuthored(withProps, block.revisions);
@@ -1473,6 +1486,99 @@ const compileDocxImportTarget = <V extends Value>(
                 continue;
               }
 
+              if (block.kind === 'blockImage') {
+                const decoder = elementDecoders.get('blockImage');
+
+                if (decoder) {
+                  const ctx = readFormatContext(decoder.owner);
+                  const decoded = decoder.decode({
+                    ...ctx,
+                    decodeBlocks: (b) => decodeIrBlocks(b),
+                    decodeInlines: (i) => decodeIrInlines(i),
+                    node: {
+                      ...(block.alt ? { alt: block.alt } : {}),
+                      ...(block.heightPx === undefined
+                        ? {}
+                        : { heightPx: block.heightPx }),
+                      kind: 'blockImage',
+                      ...(block.props ? { props: block.props } : {}),
+                      url: block.url,
+                      ...(block.widthPx === undefined
+                        ? {}
+                        : { widthPx: block.widthPx }),
+                    },
+                    report: makeReport(),
+                  });
+
+                  if (decoded) {
+                    const imageNodes = Array.isArray(decoded)
+                      ? decoded
+                      : [decoded];
+                    const firstLeaf = imageNodes
+                      .map((node) => findFirstTextLeaf(node as Descendant))
+                      .find(Boolean);
+
+                    if (firstLeaf) {
+                      for (const id of block.commentStarts ?? []) {
+                        addAnchor(firstLeaf, { id, kind: 'start', offset: 0 });
+                      }
+                      for (const id of block.commentEnds ?? []) {
+                        addAnchor(firstLeaf, { id, kind: 'end', offset: 0 });
+                      }
+                    }
+                    pushDecoded(decoded, block);
+                    continue;
+                  }
+                }
+                diagnostics.push(
+                  docxResourceOmitted({
+                    feature: 'image',
+                    impact: 'lossy',
+                    message:
+                      'DOCX embedded image was omitted because no image plugin is installed.',
+                    part,
+                  })
+                );
+                continue;
+              }
+
+              if (block.kind === 'codeBlock') {
+                const decoder = elementDecoders.get('codeBlock');
+                const children = decodeWordInlines(block.children);
+
+                if (decoder) {
+                  const ctx = readFormatContext(decoder.owner);
+                  const decoded = decoder.decode({
+                    ...ctx,
+                    decodeBlocks: (b) => decodeIrBlocks(b),
+                    decodeInlines: () => children,
+                    node: {
+                      children: [],
+                      kind: 'codeBlock',
+                      ...(block.props ? { props: block.props } : {}),
+                    },
+                    report: makeReport(),
+                  });
+
+                  if (decoded) {
+                    pushDecoded(decoded, block);
+                    continue;
+                  }
+                }
+                diagnostics.push(
+                  docxUnsupportedContent({
+                    action: 'unwrapped',
+                    feature: 'code-block',
+                    impact: 'lossy',
+                    message:
+                      'DOCX code block was unwrapped because no code block plugin is installed.',
+                    part,
+                  })
+                );
+                pushDecoded({ children, type: defaultBlockType }, block);
+                continue;
+              }
+
               if (block.kind === 'toc') {
                 const decoder = elementDecoders.get('toc');
 
@@ -1600,6 +1706,27 @@ const compileDocxImportTarget = <V extends Value>(
                 comparable(editorSchema.fitDocument(projected.document)),
                 comparable(proposed)
               )
+            );
+          },
+          matchesProposedVisibleText: (review, proposed) => {
+            const projected = authored
+              ? authored.projectDecided(review, 'proposed', compiled)
+              : projectAuthoredDocument(review, { projection: 'proposed' });
+
+            if (!projected.ok) return false;
+            const collectVisibleText = (nodes: readonly Descendant[]): string =>
+              nodes
+                .map((node) =>
+                  TextApi.isText(node)
+                    ? node.text
+                    : collectVisibleText(node.children)
+                )
+                .join('');
+
+            return (
+              collectVisibleText(
+                editorSchema.fitDocument(projected.document).children
+              ) === collectVisibleText(proposed.children)
             );
           },
           decodeFootnoteDefinition: (
@@ -2363,12 +2490,14 @@ const importBoundedDocx = <V extends Value>(
       ? new Set(footnoteNotes.map((n) => n.id))
       : undefined;
 
-  if (
+  const reportedMissingFootnotePart = Boolean(
     parts.footnotesPart &&
     !target.hasFootnotes &&
     (!footnotesDoc ||
       xmlPartHoldsNotes(footnotesDoc, styleIndex.mayParagraphDraw))
-  ) {
+  );
+
+  if (reportedMissingFootnotePart && parts.footnotesPart) {
     diagnostics.push({
       action: 'dropped',
       code: 'unsupported-content',
@@ -2427,11 +2556,28 @@ const importBoundedDocx = <V extends Value>(
     numbering: numberingDoc,
     styles: stylesDoc,
   });
+  const contentTypesRaw = pkg.entries.get('[Content_Types].xml');
+  const contentTypes = contentTypesRaw
+    ? (() => {
+        try {
+          return readContentTypes(contentTypesRaw);
+        } catch {
+          return undefined;
+        }
+      })()
+    : undefined;
+  const imageBudget = createDocxImportImageBudget();
   const mainHyperlinks = readPartHyperlinks(pkg.entries, mainDocumentPart);
+  const mainImages = readPartImages(pkg.entries, mainDocumentPart);
   const mainStory = readWordStory(body, {
+    allowImages: true,
     ...(review ? { bindingBookmarks: review.bindingBookmarks } : {}),
+    ...(contentTypes ? { contentTypes } : {}),
+    entries: pkg.entries,
     ...(footnoteIdSet ? { footnoteIds: footnoteIdSet } : {}),
     hyperlinks: mainHyperlinks,
+    imageBudget,
+    images: mainImages,
     limits,
     numbering: mainNumbering,
     part: mainDocumentPart,
@@ -2439,6 +2585,7 @@ const importBoundedDocx = <V extends Value>(
     preserveToc: target.hasToc,
     rootDocument: mainDoc.root,
     styles: styleIndex,
+    suppressMissingFootnoteRefDiagnostic: reportedMissingFootnotePart,
   });
 
   // Reconcile XML inventory entries by exact startCodeUnit against TOC markup consumed by readWordStory.
@@ -2712,9 +2859,23 @@ const importBoundedDocx = <V extends Value>(
           fitted.commentRanges
         );
 
-        resultDocument = restoredRepaired.document;
-        resultCommentRanges = restoredRepaired.commentRanges;
-        ({ repairs } = fitted);
+        if (
+          !target.matchesProposedVisibleText(
+            restoredRepaired.document,
+            proposed
+          )
+        ) {
+          diagnostics.push(
+            reviewLoss(
+              'The DOCX review part did not match the visible Word document, so tracked revisions were read from Word markup instead.',
+              mainDocumentPart
+            )
+          );
+        } else {
+          resultDocument = restoredRepaired.document;
+          resultCommentRanges = restoredRepaired.commentRanges;
+          ({ repairs } = fitted);
+        }
       }
     } catch {
       diagnostics.push(

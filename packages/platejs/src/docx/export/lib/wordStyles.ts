@@ -553,6 +553,21 @@ export class WordStyles {
       ]
     );
 
+    const preformattedStyle = el(
+      'w:style',
+      { 'w:styleId': 'HTMLPreformatted', 'w:type': 'paragraph' },
+      [
+        el('w:name', { 'w:val': 'HTML Preformatted' }),
+        el('w:basedOn', { 'w:val': 'Normal' }),
+        el('w:rPr', undefined, [
+          el('w:rFonts', {
+            'w:ascii': 'Courier New',
+            'w:hAnsi': 'Courier New',
+          }),
+        ]),
+      ]
+    );
+
     const hyperlinkStyle = el(
       'w:style',
       { 'w:styleId': 'Hyperlink', 'w:type': 'character' },
@@ -665,6 +680,7 @@ export class WordStyles {
         ...footnoteStyles,
         ...headingNodes,
         quoteStyle,
+        preformattedStyle,
         ...semanticNodes,
         ...derivedNodes,
         ...tableLookNodes,

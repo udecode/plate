@@ -12,9 +12,11 @@ export type DocxImportLimits = Readonly<{
   maxEntries: number;
   maxEntryBytes: number;
   maxExpandedBytes: number;
+  maxImageBytes: number;
   maxInputBytes: number;
   maxRelationships: number;
   maxRevisions: number;
+  maxTotalImageBytes: number;
   maxXmlDepth: number;
   maxXmlNodes: number;
 }>;

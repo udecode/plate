@@ -34,6 +34,7 @@ const INLINE_TAG_NAMES = new Set([
   'IMG',
   'INS',
   'MARK',
+  'O:P',
   'OBJECT',
   'Q',
   'S',
@@ -186,12 +187,17 @@ const getVShapeSpid = (document: Document, element: Element): string | null => {
   return spid ? normalize(spid) : null;
 };
 
+const MAX_RTF_IMAGE_BYTES = 5 * 1024 * 1024;
+const MAX_TOTAL_RTF_IMAGE_BYTES = 20 * 1024 * 1024;
+
 const cleanWordHtmlImageElements = (
   document: Document,
   rtf: string,
-  rootNode: Node
+  rootNode: Node,
+  onOversizedImage?: () => void
 ): void => {
   const rtfImagesMap = rtf ? getRtfImagesMap(rtf) : {};
+  let totalRtfBytes = 0;
 
   traverseHtmlElements(rootNode, (element) => {
     if (!['IMG', 'V:IMAGEDATA'].includes(element.tagName)) return true;
@@ -206,6 +212,24 @@ const cleanWordHtmlImageElements = (
       imageElement.setAttribute('src', src);
       if (alt) imageElement.setAttribute('alt', alt);
       shape.replaceWith(imageElement);
+    };
+
+    const removeOversizedTarget = () => {
+      const target =
+        element.tagName === 'IMG' ? element : element.parentElement;
+
+      if (!target) return;
+      const alt =
+        (element.tagName === 'IMG'
+          ? element.getAttribute('alt')
+          : target.getAttribute('alt') || element.getAttribute('o:title')) ??
+        '';
+
+      if (alt.trim()) {
+        target.replaceWith(document.createTextNode(alt));
+      } else {
+        target.remove();
+      }
     };
 
     if (element.tagName === 'IMG') {
@@ -233,7 +257,22 @@ const cleanWordHtmlImageElements = (
       return true;
     }
 
-    const pairs = rtfImage.hex.match(/[0-9a-f]{2}/gi) ?? [];
+    // Check decoded byte size from raw hex length before allocating regex arrays.
+    const compactHex = rtfImage.hex.replaceAll(/\s+/g, '');
+    const decodedBytes = Math.floor(compactHex.length / 2);
+
+    if (
+      decodedBytes > MAX_RTF_IMAGE_BYTES ||
+      totalRtfBytes + decodedBytes > MAX_TOTAL_RTF_IMAGE_BYTES
+    ) {
+      onOversizedImage?.();
+      removeOversizedTarget();
+
+      return true;
+    }
+    totalRtfBytes += decodedBytes;
+
+    const pairs = compactHex.match(/[0-9a-f]{2}/gi) ?? [];
     const binary = pairs.map((pair) =>
       String.fromCodePoint(Number.parseInt(pair, 16))
     );
@@ -373,7 +412,13 @@ const isMarkupWhitespace = (node: Text): boolean => {
   } = node;
 
   if (data.trim().length > 0) return false;
-  if (data.startsWith('\n')) return Boolean(previous || next);
+  if (data.startsWith('\n')) {
+    return Boolean(
+      previous ||
+      next ||
+      (node.parentElement?.tagName === 'BODY' && !node.previousSibling)
+    );
+  }
 
   return (
     !data.includes('\u00A0') &&
@@ -832,27 +877,34 @@ const normalizeWordTableStyles = (body: HTMLElement): void => {
   });
 };
 
-export const cleanWordHtml = (
-  html: string,
-  rtf: string,
-  parseHtml: (source: string) => Document = parseDocxHtml
-): string => {
+export const normalizeWordClipboardHtml = (html: string): string => {
   const endIndex = html.lastIndexOf('</html>');
   const withoutTrailing =
     endIndex === -1 ? html : html.slice(0, endIndex + '</html>'.length);
   const startIndex = withoutTrailing.indexOf('<html');
-  const normalizedHtml = (
+
+  return (
     startIndex === -1 ? withoutTrailing : withoutTrailing.slice(startIndex)
   ).replaceAll(/\r\n|\r/g, '\n');
-  const document = parseHtml(normalizedHtml);
+};
+
+export const cleanWordHtmlDocument = (
+  document: Document,
+  rtf: string,
+  options?: Readonly<{
+    forceOffice?: boolean;
+    onOversizedImage?: () => void;
+    originalHtml?: string;
+  }>
+): string => {
   const { body } = document;
 
-  if (!rtf && !isWordHtml(body)) {
-    return html;
+  if (!options?.forceOffice && !rtf && !isWordHtml(body)) {
+    return options?.originalHtml ?? body.innerHTML;
   }
 
   cleanWordHtmlFootnotes(body);
-  cleanWordHtmlImageElements(document, rtf, body);
+  cleanWordHtmlImageElements(document, rtf, body, options?.onOversizedImage);
 
   {
     const allowedEmptyElements = new Set([
@@ -1034,4 +1086,15 @@ export const cleanWordHtml = (
   preformattedWrapper.innerHTML = body.innerHTML;
 
   return postCleanHtml(preformattedWrapper.outerHTML);
+};
+
+export const cleanWordHtml = (
+  html: string,
+  rtf: string,
+  parseHtml: (source: string) => Document = parseDocxHtml
+): string => {
+  const normalizedHtml = normalizeWordClipboardHtml(html);
+  const document = parseHtml(normalizedHtml);
+
+  return cleanWordHtmlDocument(document, rtf, { originalHtml: html });
 };

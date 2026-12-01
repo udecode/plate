@@ -27,6 +27,7 @@ import { importDocx } from '../src/docx/import/lib/importDocx';
 import {
   DEFAULT_DOCX_IMPORT_LIMITS,
   readBoundedDocxPackage,
+  writeDocxPackage,
 } from '../src/docx/internal/docxPackage';
 import { findDocxSourceViolations } from '../src/docx/internal/sourceEligibility';
 import type { DocxComment } from '../src/docx/internal/types';
@@ -48,6 +49,7 @@ import {
   BaseFontColorPlugin,
   BaseTextAlignPlugin,
 } from '../src/features/basic-styles';
+import { BaseCodeBlockPlugin } from '../src/features/code-block';
 import {
   BaseFootnoteDefinitionPlugin,
   BaseFootnotePlugin,
@@ -55,6 +57,7 @@ import {
 import { BaseIndentPlugin } from '../src/features/indent';
 import { BaseLinkPlugin } from '../src/features/link';
 import { BaseListPlugin } from '../src/features/list';
+import { BaseImagePlugin } from '../src/features/media';
 import { BaseTablePlugin } from '../src/features/table';
 import { BaseTocPlugin } from '../src/features/toc';
 import { BaseParagraphPlugin } from '../src/lib';
@@ -64,7 +67,9 @@ const FULL_PLUGINS = [
   BaseParagraphPlugin,
   BaseHeadingPlugin,
   BaseBlockquotePlugin,
+  BaseCodeBlockPlugin,
   BaseHorizontalRulePlugin,
+  BaseImagePlugin,
   BaseBoldPlugin,
   BaseItalicPlugin,
   BaseUnderlinePlugin,
@@ -425,6 +430,32 @@ const tableBlockArb = fc
         })
   );
 
+const TINY_PNG_DATA_URL =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=';
+
+const codeBlockArb = fc
+  .array(textWordArb, { maxLength: 3, minLength: 1 })
+  .map((lines) => ({
+    children: [{ text: lines.join('\n') }],
+    type: 'codeBlock',
+  }));
+
+const imageBlockArb = fc
+  .tuple(
+    fc.option(textWordArb, { nil: undefined }),
+    fc.constantFrom(64, 120, 240),
+    fc.constantFrom(48, 80, 160)
+  )
+  .map(([alt, width, height]) => ({
+    ...(alt ? { alt } : {}),
+    children: [{ text: '' }],
+    naturalHeight: height,
+    naturalWidth: width,
+    type: 'image',
+    url: TINY_PNG_DATA_URL,
+    width,
+  }));
+
 const blockEquationArb = fc.constantFrom(...LATEX_EXPRESSIONS).map((latex) => ({
   children: [{ text: '' }],
   latex,
@@ -435,6 +466,8 @@ const singleBlockArb: fc.Arbitrary<Descendant[]> = fc.oneof(
   { arbitrary: paragraphBlockArb.map((b): Descendant[] => [b]), weight: 5 },
   { arbitrary: headingBlockArb.map((b): Descendant[] => [b]), weight: 3 },
   { arbitrary: blockquoteBlockArb.map((b): Descendant[] => [b]), weight: 2 },
+  { arbitrary: codeBlockArb.map((b): Descendant[] => [b]), weight: 2 },
+  { arbitrary: imageBlockArb.map((b): Descendant[] => [b]), weight: 2 },
   { arbitrary: listBlockGroupArb, weight: 3 },
   {
     arbitrary: tableBlockArb.map((b): Descendant[] => [
@@ -468,7 +501,17 @@ const documentValueArb: fc.Arbitrary<Value> = fc
     })
   )
   .map(([blockGroups, footnotes]) => {
-    const blocks: Descendant[] = blockGroups.flat();
+    const blocks: Descendant[] = [];
+
+    blockGroups.forEach((group, groupIndex) => {
+      for (const item of group) {
+        if ('listType' in item) {
+          blocks.push({ ...item, listId: `list-${groupIndex}` });
+        } else {
+          blocks.push(item);
+        }
+      }
+    });
 
     if (footnotes.length > 0) {
       const refChildren: Descendant[] = [{ text: 'Claim' }];
@@ -932,12 +975,41 @@ const checkAuthoredReviewRoundTrip = async (
 const checkLossPolicyHonesty = async (): Promise<number> => {
   const cases: ReadonlyArray<
     Readonly<{
+      expectedCode?: 'resource-omitted' | 'unsupported-content';
       expectedFeature: string;
       name: string;
       omittedPlugins: readonly unknown[];
       value: Value;
     }>
   > = [
+    {
+      expectedFeature: 'code-block',
+      name: 'missing codeBlock plugin',
+      omittedPlugins: [BaseParagraphPlugin],
+      value: [
+        {
+          children: [{ text: 'const x = 1;' }],
+          type: 'codeBlock',
+        },
+      ],
+    },
+    {
+      expectedCode: 'resource-omitted',
+      expectedFeature: 'image',
+      name: 'missing image plugin',
+      omittedPlugins: [BaseParagraphPlugin],
+      value: [
+        {
+          alt: 'Sample',
+          children: [{ text: '' }],
+          naturalHeight: 48,
+          naturalWidth: 64,
+          type: 'image',
+          url: TINY_PNG_DATA_URL,
+          width: 64,
+        },
+      ],
+    },
     {
       expectedFeature: 'footnote',
       name: 'missing footnote plugin',
@@ -1072,21 +1144,108 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
         `Expected lossPolicy: 'allow' to succeed for ${item.name}: ${JSON.stringify(allowed.diagnostics)}`
       );
     }
+    const expectedCode = item.expectedCode ?? 'unsupported-content';
     const matching = allowed.diagnostics.some(
       (d) =>
-        d.code === 'unsupported-content' &&
+        d.code === expectedCode &&
         d.feature === item.expectedFeature &&
         d.impact === 'lossy'
     );
 
     if (!matching) {
       throw new Error(
-        `Expected lossy unsupported-content diagnostic for feature '${item.expectedFeature}' (${item.name}), got: ${JSON.stringify(allowed.diagnostics)}`
+        `Expected lossy ${expectedCode} diagnostic for feature '${item.expectedFeature}' (${item.name}), got: ${JSON.stringify(allowed.diagnostics)}`
       );
     }
   }
 
-  return cases.length;
+  // Unresolved footnoteReference must fail reject and report lossy under allow.
+  const unresolvedFootnoteBlob = await writeDocxPackage(
+    new Map([
+      [
+        '[Content_Types].xml',
+        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/></Types>',
+      ],
+      [
+        '_rels/.rels',
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>',
+      ],
+      [
+        'word/document.xml',
+        '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Body</w:t></w:r><w:r><w:footnoteReference w:id="99"/></w:r></w:p></w:body></w:document>',
+      ],
+    ])
+  );
+  const unresolvedStrict = await importDocx(unresolvedFootnoteBlob, {
+    lossPolicy: 'reject',
+    plugins: [...FULL_PLUGINS],
+  });
+
+  if (unresolvedStrict.ok) {
+    throw new Error(
+      'Expected unresolved footnoteReference to fail lossPolicy: reject.'
+    );
+  }
+  const unresolvedAllowed = await importDocx(unresolvedFootnoteBlob, {
+    lossPolicy: 'allow',
+    plugins: [...FULL_PLUGINS],
+  });
+
+  if (
+    !unresolvedAllowed.ok ||
+    !unresolvedAllowed.diagnostics.some(
+      (d) =>
+        d.code === 'unsupported-content' &&
+        d.feature === 'footnote' &&
+        d.impact === 'lossy'
+    )
+  ) {
+    throw new Error(
+      `Expected lossy footnote diagnostic for unresolved footnoteReference, got: ${JSON.stringify(unresolvedAllowed.diagnostics)}`
+    );
+  }
+
+  // Duplicate ROOT_PARTS singleton must fail source eligibility.
+  const duplicateRootBlob = await writeDocxPackage(
+    new Map([
+      [
+        '[Content_Types].xml',
+        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/><Override PartName="/docProps/core2.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/></Types>',
+      ],
+      [
+        '_rels/.rels',
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/><Relationship Id="rId3" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core2.xml"/></Relationships>',
+      ],
+      [
+        'word/document.xml',
+        '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Body</w:t></w:r></w:p></w:body></w:document>',
+      ],
+      [
+        'docProps/core.xml',
+        '<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties"/>',
+      ],
+      [
+        'docProps/core2.xml',
+        '<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties"/>',
+      ],
+    ])
+  );
+  const duplicateRootPkg = await readBoundedDocxPackage(
+    duplicateRootBlob,
+    DEFAULT_DOCX_IMPORT_LIMITS
+  );
+
+  if (
+    !findDocxSourceViolations(duplicateRootPkg).some(
+      (v) => v.feature === 'relationship' && v.part === '_rels/.rels'
+    )
+  ) {
+    throw new Error(
+      'Expected duplicate ROOT_PARTS core-properties to fail source eligibility.'
+    );
+  }
+
+  return cases.length + 2;
 };
 
 const main = async () => {

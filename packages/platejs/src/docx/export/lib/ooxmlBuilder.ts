@@ -1,4 +1,3 @@
-import JSZip from 'jszip';
 import { nanoid } from 'nanoid';
 
 import type {
@@ -6,6 +5,7 @@ import type {
   DocxRunMarks,
 } from '../../../lib/plugin/DocxNodeMapping';
 import { throwIfDocxAborted } from '../../internal/abort';
+import { writeDocxPackage } from '../../internal/docxPackage';
 import {
   REVIEW_PART_NAMESPACE,
   reviewBindingBookmarks,
@@ -824,14 +824,16 @@ const buildFooterPageNumberXml = (): string =>
     )
   );
 
+const xmlTextEncoder = new TextEncoder();
+
 /**
- * Emit a complete OOXML `.docx` Blob directly from a `CompiledDocxDocument`
- * using `xmlWriter.ts` and a single `DEFLATE`-compressed `JSZip` write.
+ * Emit a complete map of OOXML package entries directly from a
+ * `CompiledDocxDocument` using `xmlWriter.ts`.
  */
-export const buildOoxmlDocx = async (
+export const buildOoxmlEntries = (
   compiled: CompiledDocxDocument,
   options: BuildOoxmlOptions
-): Promise<Blob> => {
+): Map<string, Uint8Array> => {
   const { signal, styles } = options;
 
   throwIfDocxAborted(signal);
@@ -1033,7 +1035,11 @@ export const buildOoxmlDocx = async (
       el('wp:inline', { distB: '0', distL: '0', distR: '0', distT: '0' }, [
         el('wp:extent', { cx, cy }),
         el('wp:effectExtent', { b: '0', l: '0', r: '0', t: '0' }),
-        el('wp:docPr', { id, name: fileName }),
+        el('wp:docPr', {
+          ...(alt ? { descr: alt } : {}),
+          id,
+          name: fileName,
+        }),
         el('a:graphic', undefined, [
           el('a:graphicData', { uri: NS.pic }, [
             el('pic:pic', undefined, [
@@ -1071,8 +1077,7 @@ export const buildOoxmlDocx = async (
     lookStyle: DocxRunStyle | undefined,
     hyperlink: boolean,
     paragraphStyle: string | undefined,
-    reviewRun: ReviewRun | undefined,
-    isCodeBlock: boolean
+    reviewRun: ReviewRun | undefined
   ): XmlRaw => {
     const look = runStyleToStyleRun(lookStyle, registerFont);
     const semantic = marks?.code
@@ -1097,9 +1102,7 @@ export const buildOoxmlDocx = async (
 
     const authorFont = marks?.fontFamily
       ? registerFont(marks.fontFamily)
-      : isCodeBlock && !look.font && !styleId
-        ? 'Courier New'
-        : undefined;
+      : undefined;
 
     if (authorFont) {
       slots.push({
@@ -1273,7 +1276,6 @@ export const buildOoxmlDocx = async (
     inlines: readonly CompiledInline[],
     scope: ScopeContext,
     paragraphStyle: string | undefined,
-    isCodeBlock: boolean,
     preserveWhitespace: boolean,
     hyperlink: boolean
   ): XmlRaw[] => {
@@ -1301,8 +1303,7 @@ export const buildOoxmlDocx = async (
               look,
               hyperlink,
               paragraphStyle,
-              inline.reviewRun,
-              isCodeBlock
+              inline.reviewRun
             )
           );
           break;
@@ -1315,8 +1316,7 @@ export const buildOoxmlDocx = async (
               scope.runLook,
               hyperlink,
               paragraphStyle,
-              inline.reviewRun,
-              isCodeBlock
+              inline.reviewRun
             )
           );
           break;
@@ -1344,8 +1344,7 @@ export const buildOoxmlDocx = async (
               undefined,
               hyperlink,
               paragraphStyle,
-              inline.reviewRun,
-              false
+              inline.reviewRun
             )
           );
           break;
@@ -1355,7 +1354,6 @@ export const buildOoxmlDocx = async (
             inline.children,
             scope,
             paragraphStyle,
-            isCodeBlock,
             preserveWhitespace,
             true
           );
@@ -1455,7 +1453,9 @@ export const buildOoxmlDocx = async (
       block.isCheckedTaskContinuation === true ||
       (block.listItem?.marker.kind === 'task' && block.listItem.marker.checked);
     const preset = paragraphStylePresetOf(block, isTaskChecked);
-    const effectiveStyle = block.style ?? scope.paragraphStyle;
+    const effectiveStyle =
+      block.style ??
+      (block.isCodeBlock ? 'HTMLPreformatted' : scope.paragraphStyle);
     const effectiveAlign = block.align ?? scope.align ?? preset?.align;
     const effectiveLineHeight =
       block.lineHeight ??
@@ -1653,7 +1653,6 @@ export const buildOoxmlDocx = async (
         block.children,
         runScope,
         effectiveStyle,
-        block.isCodeBlock === true,
         block.preserveWhitespace === true,
         false
       ),
@@ -2458,7 +2457,7 @@ export const buildOoxmlDocx = async (
                     'w:name': name,
                   })
                 ),
-                el('w:r', undefined, [drawing]),
+                wrapReviewRun(el('w:r', undefined, [drawing]), block.reviewRun),
                 ...(!hasCaption ? (block.reviewBlockEnd ?? []) : []).map(
                   (name) =>
                     el('w:bookmarkEnd', { 'w:id': getReviewBookmarkId(name) })
@@ -3303,65 +3302,73 @@ export const buildOoxmlDocx = async (
     ])
   );
 
-  const zip = new JSZip();
+  const entries = new Map<string, Uint8Array>();
+  const addXml = (path: string, xml: string) => {
+    entries.set(path, xmlTextEncoder.encode(xml));
+  };
 
-  zip.file('[Content_Types].xml', contentTypesXml);
-  zip.file('_rels/.rels', rootRelsXml);
-  zip.file('docProps/core.xml', coreXml);
-  zip.file('word/document.xml', documentXml);
-  zip.file('word/_rels/document.xml.rels', documentRelsXml);
-  zip.file('word/styles.xml', stylesXml);
-  zip.file('word/numbering.xml', numberingXml);
-  zip.file('word/settings.xml', settingsXml);
-  zip.file('word/webSettings.xml', webSettingsXml);
-  zip.file('word/fontTable.xml', fontTableXml);
-  zip.file('word/theme/theme1.xml', themeXml);
+  addXml('[Content_Types].xml', contentTypesXml);
+  addXml('_rels/.rels', rootRelsXml);
+  addXml('docProps/core.xml', coreXml);
+  addXml('word/document.xml', documentXml);
+  addXml('word/_rels/document.xml.rels', documentRelsXml);
+  addXml('word/styles.xml', stylesXml);
+  addXml('word/numbering.xml', numberingXml);
+  addXml('word/settings.xml', settingsXml);
+  addXml('word/webSettings.xml', webSettingsXml);
+  addXml('word/fontTable.xml', fontTableXml);
+  addXml('word/theme/theme1.xml', themeXml);
 
   if (footerXml) {
-    zip.file(`word/${FOOTER_FILE_NAME}.xml`, footerXml);
+    addXml(`word/${FOOTER_FILE_NAME}.xml`, footerXml);
   }
   if (footnotesXml) {
-    zip.file('word/footnotes.xml', footnotesXml);
+    addXml('word/footnotes.xml', footnotesXml);
     if (footnoteRels.length > 0) {
-      zip.file(
+      addXml(
         'word/_rels/footnotes.xml.rels',
         buildRelationshipsXml(footnoteRels)
       );
     }
   }
   if (commentsXml) {
-    zip.file('word/comments.xml', commentsXml);
+    addXml('word/comments.xml', commentsXml);
     if (commentRels.length > 0) {
-      zip.file(
+      addXml(
         'word/_rels/comments.xml.rels',
         buildRelationshipsXml(commentRels)
       );
     }
   }
   if (commentsExtendedXml) {
-    zip.file('word/commentsExtended.xml', commentsExtendedXml);
+    addXml('word/commentsExtended.xml', commentsExtendedXml);
   }
   if (commentsIdsXml) {
-    zip.file('word/commentsIds.xml', commentsIdsXml);
+    addXml('word/commentsIds.xml', commentsIdsXml);
   }
   if (reviewItemXml && reviewItemPropsXml && reviewItemRelsXml) {
-    zip.file('customXml/item1.xml', reviewItemXml);
-    zip.file('customXml/itemProps1.xml', reviewItemPropsXml);
-    zip.file('customXml/_rels/item1.xml.rels', reviewItemRelsXml);
+    addXml('customXml/item1.xml', reviewItemXml);
+    addXml('customXml/itemProps1.xml', reviewItemPropsXml);
+    addXml('customXml/_rels/item1.xml.rels', reviewItemRelsXml);
   }
   for (const [path, bytes] of mediaFiles) {
-    zip.file(path, bytes);
+    entries.set(path, bytes);
   }
 
   throwIfDocxAborted(signal);
-  const blob = await zip.generateAsync({
-    compression: 'DEFLATE',
-    compressionOptions: { level: 6 },
-    mimeType: DOCX_MIME,
-    type: 'blob',
-  });
 
-  throwIfDocxAborted(signal);
+  return entries;
+};
 
-  return blob;
+/**
+ * Emit a complete OOXML `.docx` Blob directly from a `CompiledDocxDocument`
+ * using `xmlWriter.ts` and a single `DEFLATE`-compressed `@zip.js/zip.js` write.
+ */
+export const buildOoxmlDocx = async (
+  compiled: CompiledDocxDocument,
+  options: BuildOoxmlOptions
+): Promise<Blob> => {
+  const entries = buildOoxmlEntries(compiled, options);
+
+  return writeDocxPackage(entries, { signal: options.signal });
 };

@@ -326,7 +326,7 @@ export const entrypointDags = {
           ],
           [],
           {
-            peerDependencies: ['jszip', 'katex'],
+            peerDependencies: ['katex'],
           }
         )
       ),

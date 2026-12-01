@@ -93,31 +93,10 @@ const DEFAULT_TABLE_WIDTH_STATE: TableWidthState = {
   minColumnWidth: 48,
 };
 
-/**
- * Read the review marks of a stored document as Word revisions. Paths are the
- * stored document's, so ranges into it need no mapping.
- */
-export const createReviewProjection = (
-  {
-    readColumnWidths,
-    reviewOf: readReview,
-    schema,
-    tableType,
-    tableWidthState = DEFAULT_TABLE_WIDTH_STATE,
-  }: ReviewProjectionContext,
-  stored: EditorDocumentValue
-): ReviewProjection => {
-  const reviewOf = (node: Descendant) => {
-    if (!readReview) {
-      throw new TypeError(
-        'Exporting a document with suggestions requires AuthoredPlugin.'
-      );
-    }
-
-    return readReview(node);
-  };
-  const isInlineVoid = (node: Descendant) =>
-    schema.isVoid(node) && schema.isInline(node);
+const createGridReviewChecker = (
+  schema: EditorStateSchemaApi,
+  reviewOf: (node: Descendant) => AuthoredDocumentReview
+) => {
   const gridRoleOf = (node: EditorElement) => {
     const structure = schema.element(node.type)?.structure;
 
@@ -152,6 +131,96 @@ export const createReviewProjection = (
       )
     );
   };
+
+  return {
+    diagnosticForTable(
+      node: EditorElement,
+      path: Path,
+      root: string
+    ): DocxDiagnostic | null {
+      if (root !== 'main' || gridRoleOf(node) !== 'grid') return null;
+      if (!holdsGridChange(node)) return null;
+
+      return {
+        code: 'lossy-content',
+        feature: 'authored-review',
+        impact: 'lossy',
+        message: `The table at ${path.join('.')} holds a pending row, column or table format change that Word's revisions cannot carry, so deciding it in Word gives a different table.`,
+        path,
+        root,
+        severity: 'warning',
+      };
+    },
+  };
+};
+
+/**
+ * Inspect main-root tables for pending row, column, or table format changes
+ * without running a full review projection (shared by `createReviewProjection`
+ * and `exportDocx`'s exact-reuse fast path).
+ */
+export const findTableReviewDiagnostics = (
+  {
+    reviewOf: readReview,
+    schema,
+  }: Pick<ReviewProjectionContext, 'reviewOf' | 'schema'>,
+  stored: EditorDocumentValue
+): readonly DocxDiagnostic[] => {
+  const reviewOf = (node: Descendant) => {
+    if (!readReview) {
+      throw new TypeError(
+        'Exporting a document with suggestions requires AuthoredPlugin.'
+      );
+    }
+
+    return readReview(node);
+  };
+  const checker = createGridReviewChecker(schema, reviewOf);
+  const diagnostics: DocxDiagnostic[] = [];
+  const walk = (nodes: readonly Descendant[], parentPath: Path) => {
+    for (let index = 0; index < nodes.length; index += 1) {
+      const node = nodes[index];
+
+      if (!ElementApi.isElement(node)) continue;
+      const path = [...parentPath, index];
+      const diagnostic = checker.diagnosticForTable(node, path, 'main');
+
+      if (diagnostic) diagnostics.push(diagnostic);
+      walk(node.children, path);
+    }
+  };
+
+  walk(stored.children, []);
+
+  return diagnostics;
+};
+
+/**
+ * Read the review marks of a stored document as Word revisions. Paths are the
+ * stored document's, so ranges into it need no mapping.
+ */
+export const createReviewProjection = (
+  {
+    readColumnWidths,
+    reviewOf: readReview,
+    schema,
+    tableType,
+    tableWidthState = DEFAULT_TABLE_WIDTH_STATE,
+  }: ReviewProjectionContext,
+  stored: EditorDocumentValue
+): ReviewProjection => {
+  const reviewOf = (node: Descendant) => {
+    if (!readReview) {
+      throw new TypeError(
+        'Exporting a document with suggestions requires AuthoredPlugin.'
+      );
+    }
+
+    return readReview(node);
+  };
+  const isInlineVoid = (node: Descendant) =>
+    schema.isVoid(node) && schema.isInline(node);
+  const gridChecker = createGridReviewChecker(schema, reviewOf);
   const diagnostics: DocxDiagnostic[] = [];
   const revisionIds = new Map<string, number>();
   const runs: ReviewRunEntry[] = [];
@@ -209,20 +278,10 @@ export const createReviewProjection = (
         }
       }
       if (!ElementApi.isElement(node)) return plain;
-      if (
-        root === 'main' &&
-        gridRoleOf(node) === 'grid' &&
-        holdsGridChange(node)
-      ) {
-        diagnostics.push({
-          code: 'lossy-content',
-          feature: 'authored-review',
-          impact: 'lossy',
-          message: `The table at ${path.join('.')} holds a pending row, column or table format change that Word's revisions cannot carry, so deciding it in Word gives a different table.`,
-          path,
-          root,
-          severity: 'warning',
-        });
+      const gridDiagnostic = gridChecker.diagnosticForTable(node, path, root);
+
+      if (gridDiagnostic) {
+        diagnostics.push(gridDiagnostic);
       }
       const structure = marks.find(
         (mark) =>

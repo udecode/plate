@@ -373,7 +373,6 @@
         "platejs",
         "sonner",
         "diff-match-patch-ts@^0.6.0",
-        "jszip@^3.10.1",
         "katex@0.16.22",
         "remark-parse@^11.0.0",
         "remark-stringify@^11.0.0",
@@ -3915,7 +3914,6 @@
       "dependencies": [
         "platejs",
         "diff-match-patch-ts@^0.6.0",
-        "jszip@^3.10.1",
         "katex@0.16.22"
       ],
       "files": [
@@ -3932,7 +3930,6 @@
       "dependencies": [
         "platejs",
         "diff-match-patch-ts@^0.6.0",
-        "jszip@^3.10.1",
         "katex@0.16.22"
       ],
       "files": [

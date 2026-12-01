@@ -383,6 +383,26 @@ export type DocxImportBlock =
       /** Fallback blocks decoded from the Word TOC entries when no TOC plugin claims this node. */
       children: readonly DocxImportBlock[];
       kind: 'toc';
+    }>
+  | Readonly<{
+      /** Accessible image description read from `wp:docPr` / `pic:cNvPr` / VML `alt`. */
+      alt?: string;
+      /** Rendered image height in CSS pixels (`px`). */
+      heightPx?: number;
+      kind: 'blockImage';
+      /** Paragraph-level properties carried on the image block (such as list membership or alignment). */
+      props?: DocxImportBlockProps;
+      /** Verified raster data URL (`data:image/...;base64,...`). */
+      url: string;
+      /** Rendered image width in CSS pixels (`px`). */
+      widthPx?: number;
+    }>
+  | Readonly<{
+      /** Plain-text inline children of an `HTMLPreformatted` code block paragraph. */
+      children: readonly DocxImportInline[];
+      kind: 'codeBlock';
+      /** Paragraph-level properties carried on the code block. */
+      props?: DocxImportBlockProps;
     }>;
 
 /** Any block or inline node in the DOCX import intermediate representation. */

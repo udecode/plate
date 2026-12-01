@@ -1,37 +1,24 @@
 import type { DocxBlockProps, DocxRunMarks } from '../../../lib/plugin';
 import {
+  STRICT_WORD_MAIN_NAMESPACE,
+  WORD_MAIN_NAMESPACE,
+  wordAttr,
   xmlChildElements,
   xmlElements,
-  xmlGetAttribute,
   type XmlDocument,
   type XmlElement,
 } from '../../internal/xmlTree';
 
-export const WORD_NS =
-  'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
-export const STRICT_WORD_NS =
-  'http://purl.oclc.org/ooxml/wordprocessingml/main';
+export { wordAttr };
 
 export const isWordElement = (
   element: XmlElement | undefined,
   local?: string
 ): boolean =>
   element !== undefined &&
-  (element.uri === WORD_NS || element.uri === STRICT_WORD_NS) &&
+  (element.uri === WORD_MAIN_NAMESPACE ||
+    element.uri === STRICT_WORD_MAIN_NAMESPACE) &&
   (local === undefined || element.local === local);
-
-export const wordAttr = (
-  element: XmlElement | undefined,
-  local: string
-): string | undefined => {
-  if (!element) return undefined;
-
-  return (
-    xmlGetAttribute(element, local, WORD_NS) ??
-    xmlGetAttribute(element, local, STRICT_WORD_NS) ??
-    xmlGetAttribute(element, local)
-  );
-};
 
 export const wordChild = (
   element: XmlElement | undefined,
@@ -224,6 +211,8 @@ const HEADING_STYLE_NAME_RE = /^heading\s*([1-6])$/i;
 const HEADING_STYLE_ID_RE = /^Heading([1-6])$/i;
 const QUOTE_STYLE_NAMES = new Set(['block text', 'intense quote', 'quote']);
 const QUOTE_STYLE_IDS = new Set(['BlockText', 'IntenseQuote', 'Quote']);
+const PREFORMATTED_STYLE_NAMES = new Set(['html preformatted']);
+const PREFORMATTED_STYLE_IDS = new Set(['HTMLPreformatted']);
 const PLATE_LOOK_RE = /^Plate Look(?: \d+)?$/i;
 const PLATE_LOOK_TABLE_RE = /^Plate Look Table(?: \d+)?$/i;
 const HTML_CODE_RE = /^HTML Code(?: \d+)?$/i;
@@ -242,6 +231,7 @@ export type WordStyleSemantic =
   | { kind: 'blockquote' }
   | { kind: 'code' }
   | { kind: 'code-kbd' }
+  | { kind: 'codeBlock' }
   | { kind: 'heading'; level: 1 | 2 | 3 | 4 | 5 | 6 }
   | { kind: 'hyperlink' }
   | { kind: 'kbd' }
@@ -319,6 +309,13 @@ const classifyStyle = (
       : QUOTE_STYLE_IDS.has(id)
   ) {
     return { kind: 'blockquote' };
+  }
+  if (
+    normalizedName
+      ? PREFORMATTED_STYLE_NAMES.has(normalizedName.toLowerCase())
+      : PREFORMATTED_STYLE_IDS.has(id)
+  ) {
+    return { kind: 'codeBlock' };
   }
   if (
     (normalizedName && NORMAL_NAMES.has(normalizedName.toLowerCase())) ||
@@ -523,6 +520,7 @@ export type ResolvedParagraphStyle = Readonly<{
   dropped: readonly WordDroppedFeature[];
   headingLevel?: 1 | 2 | 3 | 4 | 5 | 6;
   isBlockquote: boolean;
+  isCodeBlock: boolean;
   paragraphStyleId?: string;
   styleRunFormat: PartialRunFormat;
 }>;
@@ -710,6 +708,7 @@ export const createWordStyleIndex = (
 
     let headingLevel: 1 | 2 | 3 | 4 | 5 | 6 | undefined;
     let isBlockquote = false;
+    let isCodeBlock = false;
     const mergedP: PartialParagraphFormat = {};
     let mergedStyleRun: PartialRunFormat = docDefaultHidden
       ? { hidden: true }
@@ -720,6 +719,8 @@ export const createWordStyleIndex = (
         headingLevel = style.semantic.level;
       } else if (style.semantic?.kind === 'blockquote') {
         isBlockquote = true;
+      } else if (style.semantic?.kind === 'codeBlock') {
+        isCodeBlock = true;
       }
 
       // Built-in structural styles carry presentation look, not direct user
@@ -764,6 +765,8 @@ export const createWordStyleIndex = (
         headingLevel = fallbackSemantic.level;
       } else if (fallbackSemantic?.kind === 'blockquote') {
         isBlockquote = true;
+      } else if (fallbackSemantic?.kind === 'codeBlock') {
+        isCodeBlock = true;
       }
     }
 
@@ -788,9 +791,9 @@ export const createWordStyleIndex = (
     };
     const dropped: WordDroppedFeature[] = [];
 
-    if (finalP.hasBackground) dropped.push('background-color');
+    if (finalP.hasBackground && !isCodeBlock) dropped.push('background-color');
     if (finalP.indent) dropped.push('indent');
-    if (finalP.lineHeight) dropped.push('line-height');
+    if (finalP.lineHeight && !isCodeBlock) dropped.push('line-height');
 
     return {
       ...(finalP.align && finalP.align !== 'unset'
@@ -799,6 +802,7 @@ export const createWordStyleIndex = (
       dropped,
       ...(headingLevel === undefined ? {} : { headingLevel }),
       isBlockquote,
+      isCodeBlock,
       ...(styleId ? { paragraphStyleId: styleId } : {}),
       styleRunFormat: mergedStyleRun,
     };

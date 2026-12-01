@@ -92,6 +92,7 @@ export default createPlatePackageConfig({
         'fastest-levenshtein',
       ],
     },
+    { entry: 'dist/docx/export/index.js', forbiddenPackages: ['jszip'] },
     { entry: 'dist/docx/import/index.js', forbiddenPackages: ['jszip'] },
     { entry: 'dist/math/index.js', forbiddenPackages: ['katex'] },
     { entry: 'dist/math/react/index.js', forbiddenPackages: ['katex'] },

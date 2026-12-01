@@ -1,6 +1,7 @@
 import type { EditorDocumentRecords, Value } from '../../core';
 import { readDocxNumbering } from './readDocxNumbering';
 import {
+  wordAttr,
   xmlChildElements,
   xmlElements,
   xmlGetAttribute,
@@ -88,10 +89,7 @@ export const parseReviewPart = (source: string): ReviewPart | null => {
 export const wordAttribute = (
   element: XmlElement,
   name: string
-): string | null =>
-  xmlGetAttribute(element, name, WORD) ??
-  xmlGetAttribute(element, name, '') ??
-  null;
+): string | null => wordAttr(element, name) ?? null;
 
 const isWord = (element: XmlElement, ...names: string[]) =>
   element.uri === WORD && names.includes(element.local);

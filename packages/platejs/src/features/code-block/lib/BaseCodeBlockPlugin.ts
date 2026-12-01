@@ -222,6 +222,14 @@ export const BaseCodeBlockPlugin = definePlugin(PLUGINS.codeBlock, {
   formats: ({ defineFormats, schema: { type } }) =>
     defineFormats({
       docx: {
+        decode: ({ decodeInlines, node }) => {
+          const children = decodeInlines(node.children);
+
+          return {
+            children: children.length > 0 ? children : [{ text: '' }],
+            type,
+          };
+        },
         encode: ({ encodeInlines, node }) => ({
           children: encodeInlines(),
           ...(node.language ? { codeLanguage: node.language } : {}),
@@ -229,6 +237,7 @@ export const BaseCodeBlockPlugin = definePlugin(PLUGINS.codeBlock, {
           kind: 'paragraph',
           preserveWhitespace: true,
         }),
+        node: 'codeBlock',
       },
       html: {
         decode: ({ element, preserve, report }) => {

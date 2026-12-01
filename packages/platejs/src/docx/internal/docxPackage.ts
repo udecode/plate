@@ -1,7 +1,11 @@
 import {
   BlobReader,
+  BlobWriter,
+  TextReader,
+  Uint8ArrayReader,
   Uint8ArrayWriter,
   ZipReader,
+  ZipWriter,
   type Entry,
 } from '@zip.js/zip.js';
 import { SaxesParser } from 'saxes';
@@ -18,14 +22,292 @@ import type {
   DocxSourceLocation,
 } from './types';
 
+const DOCX_MIME =
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+
+// Standard ZIP extra-field IDs safe to pass through untouched:
+// ZIP64 (0x0001), NTFS (0x000a), Extended Timestamp (0x5455),
+// Unicode Path (0x7075), Unix UID/GID (0x7875), and MS OOXML Growth Hint (0xa220).
+const ALLOWED_ZIP_EXTRA_FIELD_IDS = new Set([
+  0x00_01, 0x00_0a, 0x54_55, 0x70_75, 0x78_75, 0xa2_20,
+]);
+
+const hasDisallowedExtraFields = (
+  bytes: Uint8Array,
+  start: number,
+  length: number
+): boolean => {
+  const end = start + length;
+
+  if (end > bytes.byteLength) return true;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let offset = start;
+
+  while (offset < end) {
+    if (offset + 4 > end) return true;
+    const headerId = view.getUint16(offset, true);
+    const dataSize = view.getUint16(offset + 2, true);
+
+    offset += 4;
+    if (offset + dataSize > end) return true;
+    if (!ALLOWED_ZIP_EXTRA_FIELD_IDS.has(headerId)) return true;
+    offset += dataSize;
+  }
+
+  return false;
+};
+
+const inspectRawZipMetadata = (bytes: Uint8Array): boolean => {
+  const len = bytes.byteLength;
+
+  if (len < 22) return true;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, len);
+
+  // Locate EOCD (0x06054b50) scanning backward from end (max comment 65535).
+  const minEocd = Math.max(0, len - 22 - 65_535);
+  let eocdOffset = -1;
+
+  for (let pos = len - 22; pos >= minEocd; pos -= 1) {
+    if (view.getUint32(pos, true) === 0x06_05_4b_50) {
+      const commentLen = view.getUint16(pos + 20, true);
+
+      if (pos + 22 + commentLen === len) {
+        eocdOffset = pos;
+        break;
+      }
+    }
+  }
+  if (eocdOffset < 0) return true;
+  if (view.getUint16(eocdOffset + 20, true) !== 0) return true;
+
+  let cdSize = view.getUint32(eocdOffset + 12, true);
+  let cdOffset = view.getUint32(eocdOffset + 16, true);
+  let cdEndExpected = eocdOffset;
+
+  // Handle ZIP64 EOCD Locator (20 bytes right before EOCD) + ZIP64 EOCD.
+  if (
+    eocdOffset >= 20 &&
+    view.getUint32(eocdOffset - 20, true) === 0x07_06_4b_50
+  ) {
+    const zip64Offset = Number(view.getBigUint64(eocdOffset - 12, true));
+
+    if (
+      !Number.isSafeInteger(zip64Offset) ||
+      zip64Offset < 0 ||
+      zip64Offset + 56 > eocdOffset - 20 ||
+      view.getUint32(zip64Offset, true) !== 0x06_06_4b_50
+    ) {
+      return true;
+    }
+    const zip64RecordSize = Number(view.getBigUint64(zip64Offset + 4, true));
+
+    if (zip64Offset + 12 + zip64RecordSize !== eocdOffset - 20) return true;
+    cdSize = Number(view.getBigUint64(zip64Offset + 40, true));
+    cdOffset = Number(view.getBigUint64(zip64Offset + 48, true));
+    cdEndExpected = zip64Offset;
+  }
+
+  if (
+    !Number.isSafeInteger(cdOffset) ||
+    !Number.isSafeInteger(cdSize) ||
+    cdOffset < 0 ||
+    cdSize < 0 ||
+    cdOffset + cdSize !== cdEndExpected
+  ) {
+    return true;
+  }
+
+  // Walk central directory records and collect local header offsets & compressed sizes.
+  const cdEntries: Array<{
+    compressedSize: number;
+    flags: number;
+    localOffset: number;
+  }> = [];
+  let cdPos = cdOffset;
+
+  while (cdPos < cdEndExpected) {
+    if (cdPos + 46 > cdEndExpected) return true;
+    if (view.getUint32(cdPos, true) !== 0x02_01_4b_50) return true;
+    const flags = view.getUint16(cdPos + 8, true);
+    let compressedSize = view.getUint32(cdPos + 20, true);
+    const nameLen = view.getUint16(cdPos + 28, true);
+    const extraLen = view.getUint16(cdPos + 30, true);
+    const commentLen = view.getUint16(cdPos + 32, true);
+    let localOffset = view.getUint32(cdPos + 42, true);
+
+    if (commentLen !== 0) return true;
+    const extraStart = cdPos + 46 + nameLen;
+
+    if (extraStart + extraLen > cdEndExpected) return true;
+    if (hasDisallowedExtraFields(bytes, extraStart, extraLen)) return true;
+
+    // Resolve ZIP64 sizes/offset if sentinel 0xffffffff is used.
+    if (
+      compressedSize === 0xff_ff_ff_ff ||
+      localOffset === 0xff_ff_ff_ff ||
+      view.getUint32(cdPos + 24, true) === 0xff_ff_ff_ff
+    ) {
+      let ex = extraStart;
+      const exEnd = extraStart + extraLen;
+
+      while (ex + 4 <= exEnd) {
+        const id = view.getUint16(ex, true);
+        const sz = view.getUint16(ex + 2, true);
+
+        ex += 4;
+        if (id === 0x00_01) {
+          let z = ex;
+
+          if (view.getUint32(cdPos + 24, true) === 0xff_ff_ff_ff) {
+            if (z + 8 > ex + sz) return true;
+            z += 8;
+          }
+          if (compressedSize === 0xff_ff_ff_ff) {
+            if (z + 8 > ex + sz) return true;
+            compressedSize = Number(view.getBigUint64(z, true));
+            z += 8;
+          }
+          if (localOffset === 0xff_ff_ff_ff) {
+            if (z + 8 > ex + sz) return true;
+            localOffset = Number(view.getBigUint64(z, true));
+          }
+          break;
+        }
+        ex += sz;
+      }
+    }
+
+    cdEntries.push({ compressedSize, flags, localOffset });
+    cdPos = extraStart + extraLen + commentLen;
+  }
+
+  if (cdPos !== cdEndExpected) return true;
+
+  // Verify contiguous local file records from offset 0 to cdOffset with zero gaps.
+  cdEntries.sort((a, b) => a.localOffset - b.localOffset);
+  let expectedOffset = 0;
+
+  for (const entry of cdEntries) {
+    if (entry.localOffset !== expectedOffset) return true;
+    if (expectedOffset + 30 > cdOffset) return true;
+    if (view.getUint32(expectedOffset, true) !== 0x04_03_4b_50) return true;
+    const nameLen = view.getUint16(expectedOffset + 26, true);
+    const extraLen = view.getUint16(expectedOffset + 28, true);
+    const extraStart = expectedOffset + 30 + nameLen;
+
+    if (extraStart + extraLen > cdOffset) return true;
+    if (hasDisallowedExtraFields(bytes, extraStart, extraLen)) return true;
+
+    let nextOffset = extraStart + extraLen + entry.compressedSize;
+
+    // Optional data descriptor when bit 3 (0x0008) is set.
+    if ((entry.flags & 0x00_08) !== 0) {
+      const hasZip64 = entry.compressedSize >= 0xff_ff_ff_ff;
+      const descriptorBodySize = hasZip64 ? 20 : 12;
+
+      if (
+        nextOffset + 4 <= cdOffset &&
+        view.getUint32(nextOffset, true) === 0x08_07_4b_50
+      ) {
+        nextOffset += 4 + descriptorBodySize;
+      } else {
+        nextOffset += descriptorBodySize;
+      }
+    }
+
+    if (nextOffset > cdOffset) return true;
+    expectedOffset = nextOffset;
+  }
+
+  return expectedOffset !== cdOffset;
+};
+
+export const writeDocxPackage = async (
+  entries: ReadonlyMap<string, Uint8Array | string>,
+  options?: Readonly<{ lastModDate?: Date; signal?: AbortSignal }>
+): Promise<Blob> => {
+  const signal = options?.signal;
+  const lastModDate = options?.lastModDate ?? new Date();
+
+  throwIfDocxAborted(signal);
+  const writer = new ZipWriter(new BlobWriter(DOCX_MIME), {
+    bufferedWrite: true,
+    dataDescriptor: false,
+    extendedTimestamp: false,
+    lastModDate,
+    level: 6,
+    signal,
+    useWebWorkers: false,
+  });
+
+  for (const [name, value] of entries) {
+    throwIfDocxAborted(signal);
+    const reader =
+      typeof value === 'string'
+        ? new TextReader(value)
+        : new Uint8ArrayReader(value);
+
+    await writer.add(name, reader, {
+      bufferedWrite: true,
+      dataDescriptor: false,
+      extendedTimestamp: false,
+      lastModDate,
+      level: 6,
+      signal,
+      useWebWorkers: false,
+    });
+  }
+
+  throwIfDocxAborted(signal);
+  const blob = await writer.close();
+
+  throwIfDocxAborted(signal);
+
+  return blob;
+};
+
+export const readRawZipEntries = async (
+  source: Blob,
+  signal?: AbortSignal
+): Promise<Map<string, Uint8Array>> => {
+  throwIfDocxAborted(signal);
+  const reader = new ZipReader(new BlobReader(source), {
+    signal,
+    useWebWorkers: false,
+  });
+
+  try {
+    const entries = await reader.getEntries();
+    const map = new Map<string, Uint8Array>();
+
+    for (const entry of entries) {
+      if (entry.directory) continue;
+      throwIfDocxAborted(signal);
+      map.set(
+        entry.filename,
+        await entry.getData(new Uint8ArrayWriter(), {
+          signal,
+          useWebWorkers: false,
+        })
+      );
+    }
+
+    return map;
+  } finally {
+    await reader.close().catch(() => undefined);
+  }
+};
+
 export const DEFAULT_DOCX_IMPORT_LIMITS: DocxImportLimits = Object.freeze({
   maxComments: 5000,
   maxEntries: 1024,
   maxEntryBytes: 32 * 1024 * 1024,
   maxExpandedBytes: 128 * 1024 * 1024,
+  maxImageBytes: 5 * 1024 * 1024,
   maxInputBytes: 32 * 1024 * 1024,
   maxRelationships: 4096,
   maxRevisions: 2000,
+  maxTotalImageBytes: 20 * 1024 * 1024,
   maxXmlDepth: 128,
   maxXmlNodes: 500_000,
 });
@@ -386,6 +668,8 @@ const inspectXml = (
 
 export type BoundedDocxPackage = Readonly<{
   entries: ReadonlyMap<string, Uint8Array>;
+  /** True when the ZIP container has archive/entry comments, non-standard extra fields, warnings, digital signatures, or unreferenced byte gaps. */
+  hasUninspectedZipMetadata: boolean;
   /** Package-relative path of the main document resolved from `_rels/.rels`. */
   mainDocumentPart: string;
   source: Blob;
@@ -407,7 +691,10 @@ export const readBoundedDocxPackage = async (
     throw limitError('maxInputBytes', limits.maxInputBytes, blob.size);
   }
   throwIfDocxAborted(signal, abortError);
-  const reader = new ZipReader(new BlobReader(blob), {
+  const rawBytes = new Uint8Array(await blob.arrayBuffer());
+
+  throwIfDocxAborted(signal, abortError);
+  const reader = new ZipReader(new Uint8ArrayReader(rawBytes), {
     checkCrc32: true,
     checkLocalDirectory: true,
     checkLocalFilename: true,
@@ -429,11 +716,24 @@ export const readBoundedDocxPackage = async (
     if (sourceEntries.length > limits.maxEntries) {
       throw limitError('maxEntries', limits.maxEntries, sourceEntries.length);
     }
+    let hasUninspectedZipMetadata =
+      reader.comment.byteLength > 0 ||
+      Boolean(reader.warnings && reader.warnings.length > 0) ||
+      Boolean(
+        (reader as Readonly<{ digitalSignature?: unknown }>).digitalSignature
+      ) ||
+      inspectRawZipMetadata(rawBytes);
     let declaredExpandedBytes = 0;
 
     for (const entry of sourceEntries) {
       throwIfDocxAborted(signal, abortError);
       assertSafePartName(entry);
+      if (
+        entry.comment.length > 0 ||
+        (entry.warnings && entry.warnings.length > 0)
+      ) {
+        hasUninspectedZipMetadata = true;
+      }
       if (entry.directory) continue;
       if (entry.encrypted || entry.symlink) {
         throw invalidPackage(
@@ -544,6 +844,7 @@ export const readBoundedDocxPackage = async (
 
     return Object.freeze({
       entries,
+      hasUninspectedZipMetadata,
       mainDocumentPart,
       source: blob.slice(
         0,

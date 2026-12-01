@@ -4,6 +4,10 @@ import { escapeXml, XML_DECLARATION } from './xmlWriter';
 
 export const XMLNS_NAMESPACE = 'http://www.w3.org/2000/xmlns/';
 export const XML_NAMESPACE = 'http://www.w3.org/XML/1998/namespace';
+export const WORD_MAIN_NAMESPACE =
+  'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+export const STRICT_WORD_MAIN_NAMESPACE =
+  'http://purl.oclc.org/ooxml/wordprocessingml/main';
 
 export type XmlAttribute = {
   local: string;
@@ -265,6 +269,33 @@ export const xmlGetAttribute = (
 
   return fallback;
 };
+
+/** Read a WordprocessingML attribute (transitional, strict, or unprefixed). */
+export const wordAttr = (
+  element: XmlElement | undefined,
+  local: string
+): string | undefined => {
+  if (!element) return undefined;
+
+  return (
+    xmlGetAttribute(element, local, WORD_MAIN_NAMESPACE) ??
+    xmlGetAttribute(element, local, STRICT_WORD_MAIN_NAMESPACE) ??
+    xmlGetAttribute(element, local, '')
+  );
+};
+
+/** Pre-order WordprocessingML elements matching `local`. */
+export const wordElements = (
+  target: XmlDocument | XmlElement,
+  local: string
+): XmlElement[] =>
+  xmlElements(target).filter(
+    (element) =>
+      element.local === local &&
+      (element.uri === WORD_MAIN_NAMESPACE ||
+        element.uri === STRICT_WORD_MAIN_NAMESPACE ||
+        element.uri === '')
+  );
 
 /** Concatenate all descendant text nodes in document order. */
 export const xmlTextContent = (element: XmlElement): string => {

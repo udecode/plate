@@ -9,7 +9,7 @@ import { spawn } from 'node:child_process';
 import { availableParallelism } from 'node:os';
 import { fileURLToPath } from 'node:url';
 
-import JSZip from 'jszip';
+import { writeDocxPackage } from '../src/docx/internal/docxPackage';
 
 const SHARD = 'DOCX_IMPORT_REPORT_SHARD';
 
@@ -182,13 +182,13 @@ const cases: Case[] = PLUGIN_SETS.flatMap((plugins) =>
 );
 
 const docx = async (story: Story) => {
-  const zip = new JSZip();
+  const entries = new Map<string, string>();
   const parts = (['header', 'footer'] as const).filter(
     (part) => story[part] !== undefined
   );
   const root = { footer: 'ftr', header: 'hdr' } as const;
 
-  zip.file(
+  entries.set(
     '[Content_Types].xml',
     `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>${parts
       .map(
@@ -197,11 +197,11 @@ const docx = async (story: Story) => {
       )
       .join('')}</Types>`
   );
-  zip.file(
+  entries.set(
     '_rels/.rels',
     '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>'
   );
-  zip.file(
+  entries.set(
     'word/_rels/document.xml.rels',
     `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${parts
       .map(
@@ -211,19 +211,21 @@ const docx = async (story: Story) => {
       .join('')}</Relationships>`
   );
   for (const part of parts) {
-    zip.file(
+    entries.set(
       `word/${part}1.xml`,
       `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:${root[part]} ${NAMESPACES}>${story[part]}</w:${root[part]}>`
     );
   }
-  zip.file(
+  entries.set(
     'word/document.xml',
     `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document ${NAMESPACES}><w:body>${story.body}<w:sectPr>${parts
       .map((part) => `<w:${part}Reference w:type="default" r:id="rId${part}"/>`)
       .join('')}</w:sectPr></w:body></w:document>`
   );
 
-  return zip.generateAsync({ type: 'arraybuffer' });
+  const blob = await writeDocxPackage(entries);
+
+  return blob.arrayBuffer();
 };
 
 type Shard = Readonly<{

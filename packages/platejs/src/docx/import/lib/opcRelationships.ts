@@ -20,6 +20,7 @@ const ENDNOTES_TYPES = relSet('endnotes');
 const HEADER_TYPES = relSet('header');
 const FOOTER_TYPES = relSet('footer');
 const HYPERLINK_TYPES = relSet('hyperlink');
+const IMAGE_TYPES = relSet('image');
 const CUSTOM_XML_TYPES = relSet('customXml');
 
 const COMMENTS_EXTENDED_TYPES = new Set([
@@ -205,6 +206,33 @@ export const readPartHyperlinks = (
   for (const rel of safeReadRelationships(entries, ownerPart)) {
     if (HYPERLINK_TYPES.has(rel.type) && rel.id && rel.target) {
       map.set(rel.id, rel.target);
+    }
+  }
+
+  return map;
+};
+
+export type PartImageRelationship = Readonly<{
+  external: boolean;
+  targetPart?: string;
+}>;
+
+/** Read image `r:id -> target` map for a story part (internal and external). */
+export const readPartImages = (
+  entries: ReadonlyMap<string, Uint8Array>,
+  ownerPart: string
+): ReadonlyMap<string, PartImageRelationship> => {
+  const map = new Map<string, PartImageRelationship>();
+
+  for (const rel of safeReadRelationships(entries, ownerPart)) {
+    if (IMAGE_TYPES.has(rel.type) && rel.id) {
+      map.set(
+        rel.id,
+        Object.freeze({
+          external: rel.external,
+          ...(rel.targetPart ? { targetPart: rel.targetPart } : {}),
+        })
+      );
     }
   }
 
