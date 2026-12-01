@@ -297,16 +297,13 @@ function AgentMarkdown({
     plugins: [...BaseEditorKit, InertRemoteMediaPlugin],
   });
   const deferred = React.useDeferredValue(markdown);
+  const [markdownApi] = React.useState(() => editor.plugin(MarkdownPlugin).api);
   const [stream, setStream] = React.useState<MarkdownStream | null>(() =>
-    streaming
-      ? editor.plugin(MarkdownPlugin).api.stream({ lossPolicy: 'allow' })
-      : null
+    streaming ? markdownApi.stream({ lossPolicy: 'allow' }) : null
   );
 
   if (streaming && !stream) {
-    setStream(
-      editor.plugin(MarkdownPlugin).api.stream({ lossPolicy: 'allow' })
-    );
+    setStream(markdownApi.stream({ lossPolicy: 'allow' }));
   }
 
   React.useEffect(() => () => stream?.reset(), [stream]);
@@ -318,9 +315,7 @@ function AgentMarkdown({
         return undefined;
       }
 
-      const parsed = editor
-        .plugin(MarkdownPlugin)
-        .api.parseSlice(source, { lossPolicy: 'allow' });
+      const parsed = markdownApi.parseSlice(source, { lossPolicy: 'allow' });
 
       if (!parsed.ok || !ElementApi.isElementList(parsed.slice.content)) {
         return undefined;
@@ -346,7 +341,7 @@ function AgentMarkdown({
     }
 
     return { children: final.slice.content };
-  }, [editor, source, stream, streaming]);
+  }, [markdownApi, source, stream, streaming]);
 
   if (!document) {
     return <p className="whitespace-pre-wrap">{markdown}</p>;
