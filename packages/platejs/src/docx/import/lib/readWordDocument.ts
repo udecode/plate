@@ -1899,6 +1899,7 @@ export const readWordStory = (
         !listItem &&
         resolved.headingLevel === undefined &&
         !resolved.isBlockquote &&
+        resolved.indentPx === undefined &&
         !resolved.dropped.includes('indent') &&
         revisions.length === 0 &&
         !xmlElements(directChildren[0]).some(
@@ -1980,20 +1981,38 @@ export const readWordStory = (
         if (resolved.align !== undefined) {
           dropProperty('alignment');
         }
+        if (resolved.indentPx !== undefined) {
+          dropProperty('indent');
+        }
+        if (resolved.lineHeight !== undefined) {
+          dropProperty('line-height');
+        }
 
         return [];
       }
 
       const listProps: DocxImportListInfo | undefined = listItem;
-      const props: DocxImportBlockProps | undefined =
-        resolved.align !== undefined || listProps !== undefined
+      const nonListProps: DocxImportBlockProps | undefined =
+        resolved.align !== undefined ||
+        resolved.indentPx !== undefined ||
+        resolved.lineHeight !== undefined
           ? {
               ...(resolved.align ? { align: resolved.align } : {}),
+              ...(resolved.indentPx !== undefined
+                ? { indentPx: resolved.indentPx }
+                : {}),
+              ...(resolved.lineHeight !== undefined
+                ? { lineHeight: resolved.lineHeight }
+                : {}),
+            }
+          : undefined;
+      const props: DocxImportBlockProps | undefined =
+        nonListProps !== undefined || listProps !== undefined
+          ? {
+              ...nonListProps,
               ...(listProps ? { list: listProps } : {}),
             }
           : undefined;
-      const nonListProps: DocxImportBlockProps | undefined =
-        resolved.align !== undefined ? { align: resolved.align } : undefined;
 
       const buildTextBlock = (
         segmentInlines: readonly WordInlineNode[],

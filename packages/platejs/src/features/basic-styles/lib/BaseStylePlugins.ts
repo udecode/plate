@@ -371,6 +371,8 @@ export const BaseLineHeightPlugin = definePlugin(PLUGINS.lineHeight, {
   formats: ({ defineFormats }) =>
     defineFormats({
       docx: {
+        decode: ({ props }) =>
+          isLineHeight(props.lineHeight) ? props.lineHeight : undefined,
         encode: ({ value }) =>
           isLineHeight(value) ? { lineHeight: value } : null,
       },

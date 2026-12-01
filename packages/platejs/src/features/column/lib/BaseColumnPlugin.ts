@@ -273,23 +273,42 @@ export type ColumnTargetOptions = {
 /** Schema, selection, HTML/Markdown codecs, and transfer veto for individual columns. */
 export const BaseColumnItemPlugin = definePlugin(PLUGINS.column, {
   dependencies: [BaseParagraphPlugin],
-  schema: ({ plugins }) => ({
-    element: {
-      content: plugins.blockContent({
-        default: BaseParagraphPlugin,
-        min: 1,
-      }),
-      properties: {
-        width: property.number({
-          default: 1,
-          omitDefault: true,
-          validate: isPositiveFiniteNumber,
-          validationVersion: 1,
-        }),
+  targetPlugins: [PLUGINS.columnGroup],
+  schema: ({ plugins }) => {
+    const blockContent = plugins.blockContent({
+      default: BaseParagraphPlugin,
+    });
+    const groupType = plugins.targetType(PLUGINS.columnGroup);
+
+    return {
+      element: {
+        content: groupType
+          ? schema.content.all(
+              [
+                blockContent.allowed,
+                schema.content.not(schema.content.type(groupType)),
+              ],
+              {
+                default: blockContent.default,
+                min: 1,
+              }
+            )
+          : plugins.blockContent({
+              default: BaseParagraphPlugin,
+              min: 1,
+            }),
+        properties: {
+          width: property.number({
+            default: 1,
+            omitDefault: true,
+            validate: isPositiveFiniteNumber,
+            validationVersion: 1,
+          }),
+        },
+        blockContent: false,
       },
-      blockContent: false,
-    },
-  }),
+    };
+  },
   formats: ({ defineFormats, schema: { type } }) =>
     defineFormats({
       html: {

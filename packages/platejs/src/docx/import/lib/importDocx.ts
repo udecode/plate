@@ -802,6 +802,8 @@ const compileDocxImportTarget = <V extends Value>(
             const next: Record<string, unknown> = { ...node };
             const report = makeReport();
             let claimedAlign = false;
+            let claimedIndent = false;
+            let claimedLineHeight = false;
             let claimedList = false;
 
             for (const decoder of propertyDecoders) {
@@ -830,6 +832,15 @@ const compileDocxImportTarget = <V extends Value>(
                 if (props.align !== undefined && decoded === props.align) {
                   claimedAlign = true;
                 }
+                if (props.indentPx !== undefined && decoder.key === 'indent') {
+                  claimedIndent = true;
+                }
+                if (
+                  props.lineHeight !== undefined &&
+                  decoder.key === 'lineHeight'
+                ) {
+                  claimedLineHeight = true;
+                }
                 if (
                   props.list !== undefined &&
                   (decoder.key === 'listType' ||
@@ -846,6 +857,12 @@ const compileDocxImportTarget = <V extends Value>(
 
             if (props.align !== undefined && !claimedAlign) {
               recordDroppedProp('alignment');
+            }
+            if (props.indentPx !== undefined && !claimedIndent) {
+              recordDroppedProp('indent');
+            }
+            if (props.lineHeight !== undefined && !claimedLineHeight) {
+              recordDroppedProp('line-height');
             }
             if (props.list !== undefined && !claimedList) {
               recordDroppedProp('listType');

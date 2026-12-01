@@ -58,18 +58,16 @@ const DRAWN_ALIGNMENTS = new Map<string, DocxBlockProps['align']>([
 ]);
 const UNSET_ALIGNMENTS = new Set(['left', 'start']);
 
-const INDENT_ATTRIBUTES = [
+const UNSUPPORTED_INDENT_ATTRIBUTES = [
   'end',
   'endChars',
   'firstLine',
   'firstLineChars',
   'hanging',
   'hangingChars',
-  'left',
   'leftChars',
   'right',
   'rightChars',
-  'start',
   'startChars',
 ] as const;
 
@@ -187,24 +185,73 @@ const toggleState = (element: XmlElement | undefined): boolean | undefined => {
   return val === undefined ? true : !OFF_VALUES.has(val);
 };
 
-const hasExplicitIndent = (ind: XmlElement | undefined): boolean => {
-  if (!ind) return false;
+const isNonZeroXmlAttr = (val: string | undefined): boolean => {
+  if (val === undefined) return false;
+  const numeric = Number(val);
 
-  return INDENT_ATTRIBUTES.some((attr) => {
-    const val = wordAttr(ind, attr);
-
-    if (val === undefined) return false;
-    const numeric = Number(val);
-
-    return Number.isFinite(numeric) ? numeric !== 0 : val.trim() !== '';
-  });
+  return Number.isFinite(numeric) ? numeric !== 0 : val.trim() !== '';
 };
 
-const hasExplicitLineSpacing = (spacing: XmlElement | undefined): boolean => {
-  if (!spacing) return false;
-  const line = wordAttr(spacing, 'line');
+const readParagraphIndent = (
+  ind: XmlElement | undefined
+): Readonly<{
+  indentPx?: number | 'unset';
+  indentUnsupported?: boolean;
+}> => {
+  if (!ind) return {};
 
-  return line !== undefined && line.trim() !== '';
+  let indentPx: number | 'unset' | undefined;
+  let indentUnsupported = UNSUPPORTED_INDENT_ATTRIBUTES.some((attr) =>
+    isNonZeroXmlAttr(wordAttr(ind, attr))
+  );
+
+  const rawStart = wordAttr(ind, 'start') ?? wordAttr(ind, 'left');
+
+  if (rawStart !== undefined && rawStart.trim() !== '') {
+    const twips = Number(rawStart);
+
+    if (!Number.isFinite(twips) || twips < 0) {
+      indentUnsupported = true;
+    } else if (twips === 0) {
+      indentPx = 'unset';
+    } else {
+      indentPx = twips / 15;
+    }
+  }
+
+  return {
+    ...(indentPx !== undefined ? { indentPx } : {}),
+    ...(indentUnsupported ? { indentUnsupported: true } : {}),
+  };
+};
+
+const readParagraphLineSpacing = (
+  spacing: XmlElement | undefined
+): Readonly<{
+  lineHeight?: number;
+  lineHeightUnsupported?: boolean;
+}> => {
+  if (!spacing) return {};
+  const rawLine = wordAttr(spacing, 'line');
+
+  if (rawLine === undefined || rawLine.trim() === '') return {};
+
+  const lineRule = (wordAttr(spacing, 'lineRule') ?? 'auto')
+    .trim()
+    .toLowerCase();
+  const numeric = Number(rawLine);
+
+  if (lineRule === 'auto' && Number.isFinite(numeric) && numeric > 0) {
+    return {
+      lineHeight: numeric / 240,
+      lineHeightUnsupported: false,
+    };
+  }
+
+  return {
+    lineHeight: undefined,
+    lineHeightUnsupported: true,
+  };
 };
 
 const HEADING_STYLE_NAME_RE = /^heading\s*([1-6])$/i;
@@ -353,8 +400,10 @@ type PartialRunFormat = {
 type PartialParagraphFormat = {
   align?: DocxBlockProps['align'] | 'unset';
   hasBackground?: boolean;
-  indent?: boolean;
-  lineHeight?: boolean;
+  indentPx?: number | 'unset';
+  indentUnsupported?: boolean;
+  lineHeight?: number;
+  lineHeightUnsupported?: boolean;
 };
 
 const readRunPr = (
@@ -505,11 +554,21 @@ const readParagraphPr = (
   if (readWordShading(wordChild(pPr, 'shd')).kind !== 'unset') {
     result.hasBackground = true;
   }
-  if (!isListItem && hasExplicitIndent(wordChild(pPr, 'ind'))) {
-    result.indent = true;
+  if (!isListItem) {
+    const indent = readParagraphIndent(wordChild(pPr, 'ind'));
+
+    if (indent.indentPx !== undefined) result.indentPx = indent.indentPx;
+    if (indent.indentUnsupported) result.indentUnsupported = true;
   }
-  if (hasExplicitLineSpacing(wordChild(pPr, 'spacing'))) {
-    result.lineHeight = true;
+
+  const spacing = readParagraphLineSpacing(wordChild(pPr, 'spacing'));
+
+  if (spacing.lineHeight !== undefined) {
+    result.lineHeight = spacing.lineHeight;
+    result.lineHeightUnsupported = false;
+  } else if (spacing.lineHeightUnsupported) {
+    result.lineHeight = undefined;
+    result.lineHeightUnsupported = true;
   }
 
   return result;
@@ -519,8 +578,10 @@ export type ResolvedParagraphStyle = Readonly<{
   align?: DocxBlockProps['align'];
   dropped: readonly WordDroppedFeature[];
   headingLevel?: 1 | 2 | 3 | 4 | 5 | 6;
+  indentPx?: number;
   isBlockquote: boolean;
   isCodeBlock: boolean;
+  lineHeight?: number;
   paragraphStyleId?: string;
   styleRunFormat: PartialRunFormat;
 }>;
@@ -788,12 +849,17 @@ export const createWordStyleIndex = (
       ...mergedP,
       ...directP,
       hasBackground: Boolean(mergedP.hasBackground || directP.hasBackground),
+      indentUnsupported: Boolean(
+        mergedP.indentUnsupported || directP.indentUnsupported
+      ),
     };
     const dropped: WordDroppedFeature[] = [];
 
     if (finalP.hasBackground && !isCodeBlock) dropped.push('background-color');
-    if (finalP.indent) dropped.push('indent');
-    if (finalP.lineHeight && !isCodeBlock) dropped.push('line-height');
+    if (finalP.indentUnsupported) dropped.push('indent');
+    if (finalP.lineHeightUnsupported && !isCodeBlock) {
+      dropped.push('line-height');
+    }
 
     return {
       ...(finalP.align && finalP.align !== 'unset'
@@ -801,8 +867,14 @@ export const createWordStyleIndex = (
         : {}),
       dropped,
       ...(headingLevel === undefined ? {} : { headingLevel }),
+      ...(finalP.indentPx !== undefined && finalP.indentPx !== 'unset'
+        ? { indentPx: finalP.indentPx }
+        : {}),
       isBlockquote,
       isCodeBlock,
+      ...(finalP.lineHeight !== undefined && !isCodeBlock
+        ? { lineHeight: finalP.lineHeight }
+        : {}),
       ...(styleId ? { paragraphStyleId: styleId } : {}),
       styleRunFormat: mergedStyleRun,
     };

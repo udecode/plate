@@ -47,6 +47,7 @@ import {
 import {
   BaseFontBackgroundColorPlugin,
   BaseFontColorPlugin,
+  BaseLineHeightPlugin,
   BaseTextAlignPlugin,
 } from '../src/features/basic-styles';
 import { BaseCodeBlockPlugin } from '../src/features/code-block';
@@ -80,6 +81,7 @@ const FULL_PLUGINS = [
   BaseHighlightPlugin,
   BaseFontColorPlugin,
   BaseFontBackgroundColorPlugin,
+  BaseLineHeightPlugin,
   BaseTextAlignPlugin,
   BaseIndentPlugin,
   BaseListPlugin,
@@ -256,9 +258,19 @@ const alignArb = fc.option(fc.constantFrom('center', 'justify', 'right'), {
   nil: undefined,
 });
 
+const lineHeightArb = fc.option(fc.constantFrom(1, 1.25, 1.5, 2), {
+  nil: undefined,
+});
+
+const indentArb = fc.option(fc.constantFrom(1, 2, 3), {
+  nil: undefined,
+});
+
 const paragraphBlockArb = fc
-  .tuple(paragraphChildrenArb(true), alignArb)
-  .map(([children, textAlign]) => ({
+  .tuple(paragraphChildrenArb(true), alignArb, lineHeightArb, indentArb)
+  .map(([children, textAlign, lineHeight, indent]) => ({
+    ...(indent ? { indent } : {}),
+    ...(lineHeight ? { lineHeight } : {}),
     ...(textAlign ? { textAlign } : {}),
     children,
     type: 'paragraph',
@@ -975,7 +987,10 @@ const checkAuthoredReviewRoundTrip = async (
 const checkLossPolicyHonesty = async (): Promise<number> => {
   const cases: ReadonlyArray<
     Readonly<{
-      expectedCode?: 'resource-omitted' | 'unsupported-content';
+      expectedCode?:
+        | 'property-dropped'
+        | 'resource-omitted'
+        | 'unsupported-content';
       expectedFeature: string;
       name: string;
       omittedPlugins: readonly unknown[];
@@ -1105,6 +1120,24 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
         { children: [{ text: 'Section' }], level: 1, type: 'heading' },
       ],
     },
+    {
+      expectedCode: 'property-dropped',
+      expectedFeature: 'line-height',
+      name: 'missing lineHeight plugin',
+      omittedPlugins: [BaseParagraphPlugin],
+      value: [
+        { children: [{ text: 'Spaced' }], lineHeight: 1.5, type: 'paragraph' },
+      ],
+    },
+    {
+      expectedCode: 'property-dropped',
+      expectedFeature: 'indent',
+      name: 'missing indent plugin',
+      omittedPlugins: [BaseParagraphPlugin],
+      value: [
+        { children: [{ text: 'Indented' }], indent: 2, type: 'paragraph' },
+      ],
+    },
   ];
 
   for (const item of cases) {
@@ -1123,15 +1156,19 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
       );
     }
 
-    const rejected = await importDocx(exported.blob, {
-      lossPolicy: 'reject',
-      plugins: item.omittedPlugins as typeof FULL_PLUGINS,
-    });
+    const expectedCode = item.expectedCode ?? 'unsupported-content';
 
-    if (rejected.ok) {
-      throw new Error(
-        `Expected lossPolicy: 'reject' to refuse ${item.name}, but import succeeded`
-      );
+    if (expectedCode !== 'property-dropped') {
+      const rejected = await importDocx(exported.blob, {
+        lossPolicy: 'reject',
+        plugins: item.omittedPlugins as typeof FULL_PLUGINS,
+      });
+
+      if (rejected.ok) {
+        throw new Error(
+          `Expected lossPolicy: 'reject' to refuse ${item.name}, but import succeeded`
+        );
+      }
     }
 
     const allowed = await importDocx(exported.blob, {
@@ -1144,7 +1181,6 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
         `Expected lossPolicy: 'allow' to succeed for ${item.name}: ${JSON.stringify(allowed.diagnostics)}`
       );
     }
-    const expectedCode = item.expectedCode ?? 'unsupported-content';
     const matching = allowed.diagnostics.some(
       (d) =>
         d.code === expectedCode &&

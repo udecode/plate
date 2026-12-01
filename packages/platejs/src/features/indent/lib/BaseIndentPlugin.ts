@@ -33,7 +33,7 @@ import {
 import { isHtmlContainerBoundary } from '../../../lib/plugins/html/htmlMatcher.internal';
 import { BaseBlockquotePlugin } from '../../basic-nodes';
 import { formatting } from '../../basic-styles';
-import { readHtmlMarginIndent } from './indentHtml.internal';
+import { cssUnitToPx, readHtmlMarginIndent } from './indentHtml.internal';
 import { isPositiveSafeInteger, toIndentLevel } from './indentLevel.internal';
 
 /** Options for increasing, decreasing, setting, or clearing block indentation. */
@@ -124,29 +124,8 @@ const clampToIndentMax = (
   return Math.min(level, max);
 };
 
-const unitToPx = (amount: number, unit: string): number => {
-  switch (unit.trim().toLowerCase()) {
-    case 'pt': {
-      return amount * (4 / 3);
-    }
-    case 'em':
-    case 'rem': {
-      return amount * 16;
-    }
-    case 'in': {
-      return amount * 96;
-    }
-    case 'cm': {
-      return (amount * 96) / 2.54;
-    }
-    case 'mm': {
-      return (amount * 96) / 25.4;
-    }
-    default: {
-      return amount;
-    }
-  }
-};
+const resolveOffsetPx = (offset = 24, unit = 'px'): number =>
+  cssUnitToPx(offset, unit) ?? offset;
 
 /** Schema, commands, shortcuts, and HTML codec for block margin indentation. */
 export const BaseIndentPlugin = definePlugin(PLUGINS.indent, {
@@ -417,16 +396,39 @@ export const BaseIndentPlugin = definePlugin(PLUGINS.indent, {
   formats: ({ defineFormats }) =>
     defineFormats({
       docx: {
-        decode: ({ pluginState, props }) =>
-          props.list
-            ? (clampToIndentMax(props.list.indent, pluginState.indentMax) ??
-              undefined)
-            : undefined,
+        decode: ({ pluginState, props }) => {
+          if (props.list) {
+            return (
+              clampToIndentMax(props.list.indent, pluginState.indentMax) ??
+              undefined
+            );
+          }
+          if (
+            typeof props.indentPx !== 'number' ||
+            !Number.isFinite(props.indentPx) ||
+            props.indentPx <= 0
+          ) {
+            return undefined;
+          }
+
+          const offsetPx = resolveOffsetPx(
+            pluginState.offset,
+            pluginState.unit
+          );
+
+          if (offsetPx <= 0) return undefined;
+
+          const level = toIndentLevel(Math.round(props.indentPx / offsetPx));
+
+          return level === undefined
+            ? undefined
+            : (clampToIndentMax(level, pluginState.indentMax) ?? undefined);
+        },
         encode: ({ pluginState, value }) => {
           if (!isPositiveSafeInteger(value)) return null;
-          const offsetPx = unitToPx(
-            pluginState.offset ?? 24,
-            pluginState.unit ?? 'px'
+          const offsetPx = resolveOffsetPx(
+            pluginState.offset,
+            pluginState.unit
           );
 
           return offsetPx > 0 ? { indentPx: value * offsetPx } : null;
