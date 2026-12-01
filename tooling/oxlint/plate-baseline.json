@@ -311,7 +311,6 @@
     ],
     "packages/platejs/src/react/features/ink/inkCapture.internal.ts": [
       "event.preventDefault();",
-      "event.preventDefault();",
       "if (fingerDraws() || hasStylusTouch(event)) event.preventDefault();"
     ],
     "packages/platejs/src/react/features/ink/inkPick.internal.ts": [
