@@ -233,6 +233,7 @@ export type AuthoredRecordResult = Readonly<{
     assoc: -1 | 1,
     caret?: boolean
   ) => number;
+  exactPlain: boolean;
   textStrike?: RecordedTextStrike | null;
   writtenPlain: boolean;
 }>;
@@ -1965,6 +1966,7 @@ const recordSteps = (
   const markOf: MarkOf = <K extends NonFormatMarkKind>(kind: K) =>
     ({ ...base, kind }) as MarkForKind<K>;
   const folds = new Map<string, RootFold>();
+  let exactPlain = !input.projection;
   let writtenPlain = true;
   const ownedRootsOf = (props: Props) => input.ownedRoots?.(props) ?? [];
   const doubled = new Map<string, Set<string>>();
@@ -2475,6 +2477,7 @@ const recordSteps = (
         if (fold.created || step.origin === 'migration') {
           recorded = groupsChange(groups);
           recordedStrike = 'invalid';
+          exactPlain = false;
         } else {
           const result = new RootRecorder(fold.index, {
             joinAside: (mark) => isJoinAside(facts, mark),
@@ -2525,6 +2528,13 @@ const recordSteps = (
           moveFacts = result.facts;
           fold.leftward = result.leftward;
           writtenPlain &&= result.writtenPlain;
+          exactPlain &&=
+            result.exactPlain &&
+            landing === null &&
+            stepToRebase === sub.change &&
+            !properties &&
+            copies.length === 0 &&
+            retypedStarts.size === 0;
           if (
             recordedStrike === null &&
             result.textStrike &&
@@ -2731,6 +2741,7 @@ const recordSteps = (
     indexedAfter,
     mapPosition: (root, position, assoc, caret = true) =>
       folds.get(root)?.map(position, assoc, caret) ?? position,
+    exactPlain: exactPlain && told.length === 0,
     textStrike: recordedStrike === 'invalid' ? null : recordedStrike,
     writtenPlain,
   };
@@ -3159,14 +3170,26 @@ class RootRecorder {
   }
 
   record(groups: readonly Group[]) {
-    const plain = new Map(
-      groups.flatMap((group) => {
-        const removals =
-          group.kind === 'replace' ? this.plainRemovals(group) : null;
+    let exactPlain = !this.options.frameIndex;
+    const settledPlain = new Set<Group>();
+    const plain = new Map<Group, ReadonlyArray<readonly [number, number]>>();
 
-        return removals ? [[group, removals] as const] : [];
-      })
-    );
+    for (const group of groups) {
+      if (group.kind !== 'replace') continue;
+      if (this.settlesPlain(group)) {
+        settledPlain.add(group);
+        plain.set(
+          group,
+          group.removed > 0
+            ? [[group.before, group.before + group.removed]]
+            : []
+        );
+        continue;
+      }
+      const removals = this.removalKeepingStruck(group);
+
+      if (removals) plain.set(group, removals);
+    }
 
     if (
       !isEditingChange(this.options.changeId) &&
@@ -3187,18 +3210,22 @@ class RootRecorder {
       }
     }
 
-    if (this.options.origin !== 'move' || !this.recordNodeMove(groups)) {
+    if (this.options.origin === 'move' && this.recordNodeMove(groups)) {
+      exactPlain = false;
+    } else {
       for (const group of groups) {
         if (group.kind === 'replace') {
           const start = this.ops.length;
           const removals = plain.get(group);
 
+          if (!settledPlain.has(group)) exactPlain = false;
           if (removals) this.writePlain(group, removals);
           else this.recordGroup(group);
-          this.followJoin(group, start);
+          if (this.followJoin(group, start)) exactPlain = false;
           continue;
         }
         if (group.data) {
+          exactPlain = false;
           this.recordProperties(group.before, group.data, group.plainAt);
         }
         this.pieces.push({
@@ -3211,11 +3238,19 @@ class RootRecorder {
     }
 
     const opsBeforeWrappers = this.ops.length;
+    const opsBeforePost = exactPlain ? this.ops.slice() : null;
 
     this.strikeEmptiedWrappers();
     if (this.ops.length > opsBeforeWrappers) this.textStrike = null;
     this.freshCopyKeys();
     this.reconcileSplitEnds();
+    if (
+      opsBeforePost &&
+      (this.ops.length !== opsBeforePost.length ||
+        this.ops.some((op, index) => op !== opsBeforePost[index]))
+    ) {
+      exactPlain = false;
+    }
     const recorded = RootChange.create(this.index, this.sections());
     const carries: Carry[] = [];
     const copies = this.copies.map(
@@ -3231,6 +3266,7 @@ class RootRecorder {
     return {
       change: recorded,
       copies,
+      exactPlain,
       facts:
         carries.length > 0
           ? sortedRootFacts({ carries, heirs: [], merges: [] })
@@ -3251,22 +3287,6 @@ class RootRecorder {
         group.kind === 'replace' ? plain.has(group) : !group.data
       ),
     };
-  }
-
-  /**
-   * The ranges an Editing write removes outright when accepting the claims it
-   * would record for this group gives, under every outcome of the pending
-   * changes, the plain group or the plain group with the blocks other changes
-   * strike left in place. Null when it gives neither.
-   */
-  private plainRemovals(group: Extract<Group, { kind: 'replace' }>) {
-    if (this.settlesPlain(group)) {
-      return group.removed > 0
-        ? [[group.before, group.before + group.removed] as const]
-        : [];
-    }
-
-    return this.removalKeepingStruck(group);
   }
 
   /**
@@ -4029,12 +4049,13 @@ class RootRecorder {
   private followJoin(
     group: Extract<Group, { kind: 'replace' }>,
     start: number
-  ) {
-    if (group.removed > 0) return;
+  ): boolean {
+    if (group.removed > 0) return false;
 
     const mark = this.options.markOf('insert');
     const own = incarnationOf(mark);
     let previous: Props | undefined;
+    let mutated = false;
 
     for (let index = start; index < this.ops.length; index += 1) {
       const op = getDefined(this.ops[index]);
@@ -4045,6 +4066,7 @@ class RootRecorder {
       const copied = isEditingMoveCopy(op, mark.change)
         ? { links: NO_COPIES, tokens: op.tokens }
         : this.withCopyMarks(op.tokens);
+      if (copied.tokens !== op.tokens) mutated = true;
       const tokens = copied.tokens.map((token, at) => {
         if (token.kind === 'text') return token;
         if (token.kind === 'close') {
@@ -4085,13 +4107,18 @@ class RootRecorder {
         // The next block links as if this one kept its own link.
         previous = moved === undefined ? props : linkedTo(alone);
 
-        return props === token.props ? token : openToken('element', props);
+        if (props === token.props) return token;
+        mutated = true;
+
+        return openToken('element', props);
       });
       const linked = { ...op, tokens };
 
       this.ops[index] = linked;
       this.freshened.add(linked);
     }
+
+    return mutated;
   }
 
   private struckThroughout(

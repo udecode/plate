@@ -4178,12 +4178,60 @@ export const createAuthoredPlugin = (
                   )
                 : baseFinalChange;
 
+            const inputSteps = editing ? getV4Steps(input.change) : null;
+            const pureTextInput =
+              inputSteps !== null &&
+              inputSteps.some(
+                (step) => step.op === 'delete_text' || step.op === 'insert_text'
+              ) &&
+              inputSteps.every(
+                (step) =>
+                  step.op === 'delete_text' ||
+                  step.op === 'insert_text' ||
+                  step.op === 'format_text' ||
+                  step.op === 'set_props' ||
+                  step.op === 'set_register'
+              );
+
             if (
+              !covered &&
+              editing &&
+              writtenPlain &&
+              recorded.exactPlain &&
+              !projection &&
+              !relink &&
+              !filled &&
+              !owned &&
+              !spares &&
+              !shown &&
+              unborn.length === 0 &&
+              deleted.length === 0 &&
+              createdThenDeleted.size === 0 &&
+              pureTextInput &&
+              getV4Steps(finalChange) === null
+            ) {
+              // Plain text editing on an unprojected document writes the exact
+              // same tree change as input.change; preserve its builder-recorded
+              // V4 steps so sync does not fall back to minimal text diffing.
+              const registerSteps = [
+                ...(finalRecords.size > 0
+                  ? extractRegisterSteps(
+                      before,
+                      deriveValue(before, {}, finalRecords)
+                    )
+                  : []),
+                ...ownRegisterSteps,
+              ];
+              const contentStepsV4 = inputSteps.filter(
+                (step) => step.op !== 'set_register'
+              );
+
+              attachV4Steps(finalChange, [...contentStepsV4, ...registerSteps]);
+            } else if (
               editing &&
               later.createRoots.size === 0 &&
               later.deleteRoots.size === 0
             ) {
-              const inputSteps = getV4Steps(input.change);
               const pureJoinInput =
                 inputSteps !== null &&
                 inputSteps.some((step) => step.op === 'join_nodes') &&
