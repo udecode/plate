@@ -11,9 +11,9 @@ import {
   Trash2Icon,
   TriangleAlertIcon,
 } from 'lucide-react';
-import { DocumentChange, type EditorDocumentValue } from 'platejs';
+import { DocumentChange } from 'platejs';
 import { AuthoredPlugin } from 'platejs/authored';
-import { useOptionalEditor } from 'platejs/react';
+import { useEditorSelector, useOptionalEditor } from 'platejs/react';
 import type {
   KeptReason,
   SyncKeptAction,
@@ -103,23 +103,18 @@ function KeptDiffPreview({
   editor: NonNullable<ReturnType<typeof useOptionalEditor>>;
   item: SyncKeptItem;
 }>) {
-  const pair = React.useMemo((): Readonly<{
-    after: EditorDocumentValue;
-    before: EditorDocumentValue;
-  }> | null => {
+  const before = useEditorSelector(editor, (current) => current.read.value(), {
+    dependsOn: 'document',
+  });
+  const after = React.useMemo(() => {
     try {
-      const before = editor.read.value();
-      const after = DocumentChange.fromJSON(item.exportChange()).apply(
-        before
-      ) as EditorDocumentValue;
-
-      return { after, before };
+      return DocumentChange.fromJSON(item.exportChange()).apply(before);
     } catch {
       return null;
     }
-  }, [editor, item]);
+  }, [before, item]);
 
-  if (!pair) return null;
+  if (!after) return null;
 
   return (
     <div
@@ -127,9 +122,9 @@ function KeptDiffPreview({
       data-sync-kept-diff=""
     >
       <DocumentDiff
-        after={pair.after}
+        after={after}
         afterLabel="Kept edit"
-        before={pair.before}
+        before={before}
         beforeLabel="Current room"
         plugins={DIFF_PREVIEW_PLUGINS}
         showInspector={false}
