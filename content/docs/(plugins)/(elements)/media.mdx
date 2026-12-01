@@ -491,7 +491,7 @@ installed `ImagePlugin`'s `isUrl` and `transformUrl` state before inserting.
 | `editor.plugin(UploadPlugin).update.submit(files, options)` | Validates and inserts one complete batch, then starts its upload requests after commit. |
 | `editor.plugin(UploadPlugin).update.retry(key)` | Retries a failed live task on `key` in place without re-running batch admission; reuses the uploaded URL on `completion-error`. |
 | `editor.plugin(UploadPlugin).api.cancel(key)` | Aborts the task owned by that live draft key. |
-| `editor.plugin(UploadPlugin).api.accept(kind)` | Returns effective HTML `accept` tokens for `kind`, or `null` when `rules` omits that kind. |
+| `editor.plugin(UploadPlugin).store.get('accept', kind)` | Returns effective HTML `accept` tokens for `kind`, or `null` when `rules` omits that kind. |
 | `editor.plugin(UploadPlugin).store.get('task', key)` | Returns `UploadTask` or `undefined`; its `file`, `getSnapshot`, and `subscribe` support progress and retry UI. |
 
 A task remains authoritative while its `NodeKey`, draft type, and `kind`

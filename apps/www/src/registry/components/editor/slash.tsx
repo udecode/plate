@@ -112,7 +112,7 @@ const columnsItem = (columns: 2 | 3): Item => ({
 const acceptsUpload = (editor: Editor, kind: UploadKind) => {
   const upload = editor.plugin(BaseUploadPlugin);
 
-  return upload.installed && upload.api.accept(kind) !== null;
+  return upload.installed && upload.store.get('accept', kind) !== null;
 };
 
 const mediaUrlBlock = (

@@ -861,6 +861,23 @@ export const steps = [
     key: [],
   },
   {
+    name: 'upload-invariants',
+    cores: 1,
+    private: true,
+    run: 'pnpm check:upload-invariants',
+    light: 'pnpm check:upload-invariants --light',
+    affected: runsScript(
+      'packages/platejs/scripts/upload-invariants.ts',
+      'packages/platejs/src/features/upload/',
+      'packages/platejs/src/react/features/upload/',
+      'packages/plitejs/src/authored/facts/grant.ts',
+      'packages/plitejs/src/authored/facts/writes.ts',
+      'packages/plitejs/scripts/check-harness',
+      'tooling/scripts/finding-baseline.mjs'
+    ),
+    key: [],
+  },
+  {
     name: 'persistence-invariants',
     cores: 1,
     private: true,

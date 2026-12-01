@@ -2,6 +2,24 @@
   "schemaVersion": 1,
   "events": [
     {
+      "id": "2026-12-01-upload-locked-draft-and-image-aspect",
+      "href": "/registry/changelog/2026-12-01-upload-locked-draft-and-image-aspect.json",
+      "status": "draft",
+      "kind": "fix",
+      "summary": "Respect lock state on upload drafts, keep failed image progress cards visible, read slash accept rules from the upload store, and preserve image natural aspect ratios",
+      "change": {
+        "type": "source",
+        "date": "2026-12-01",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["upload", "media-image", "media-image-static", "slash"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-11-30-agent-chat-webmcp-and-ai-menu",
       "href": "/registry/changelog/2026-11-30-agent-chat-webmcp-and-ai-menu.json",
       "status": "draft",

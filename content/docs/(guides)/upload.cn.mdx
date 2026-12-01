@@ -124,7 +124,7 @@ export function createDocumentEditor(documentId: string, appOrigin: string) {
 可选的 `accept`（标准 HTML accept 令牌，例如 `'image/png'`、`'image/*'`、`'.pdf'`
 或 `'*/*'`）、`maxBytes` 和 `maxFiles`。省略某种类型即禁用该类型的上传：复制的
 `MediaToolbarButton` 会禁用上传操作（保留"Insert via URL"可用），`SlashCombobox`
-会隐藏对应菜单项。自动推断类型（未显式传入 `kind`）时，属于已配置媒体族（`image`、`video`、`audio`）但未通过该规则的文件不会落入 `file` 的 `*/*` 通配规则，除非 `file.accept` 显式匹配它。
+在安装 `MediaUrlPlugin` 时回退到"Insert via URL"（否则隐藏对应菜单项）。自动推断类型（未显式传入 `kind`）时，属于已配置媒体族（`image`、`video`、`audio`）但未通过该规则的文件不会落入 `file` 的 `*/*` 通配规则，除非 `file.accept` 显式匹配它。
 
 使用 Files SDK 网关时，网关会为每次下载检查权限，然后重定向到短时有效的存储 URL，或代理可信的内联媒体。在 `upload` 中返回持久网关 URL，不要持久化签名存储 URL。浏览器媒体请求和代理上传请求不会
 继承 `FilesClient.headers`；请为它们使用同源 Cookie。要内联显示私有媒体，
@@ -132,10 +132,6 @@ export function createDocumentEditor(documentId: string, appOrigin: string) {
 未配置该策略时，文件作为附件下载。
 
 如果使用复制的 `UploadKit`，请按上面的配置修改 `upload` 中的 endpoint，加入当前 `documentId`。
-
-### 页面刷新后清理未完成草稿
-
-在 `initialState` 中传入可选的 `orphanCleanup: { documentKey, whenReady? }`，可在页面刷新后自动清理当前标签页遗留的未完成上传草稿。`documentKey` 将浏览器 `sessionStorage` 记录限定到单个文档，每条记录由独立的 Web Lock 隔离复制标签页；在协作房间中可传入 `whenReady` 等待房间完成水合后再清理（例如 `whenReady: () => editor.api.sync.whenSynced()`），且需在共享该文档的所有协作客户端上统一启用 `orphanCleanup`，以防止未启用的客户端在不修改草稿节点的情况下认领持久化草稿位。当所有客户端均启用 `orphanCleanup` 时，`submit({ slot })` 与 `fill()` 只会认领当前会话创建的草稿，刷新清理不会误删其他协作者或其他标签页的活跃上传。直接关闭标签页而不刷新不会触发此清理，因为 `sessionStorage` 不会跨标签页关闭保留。
 
 ## 提交、重试和查看任务
 
@@ -145,7 +141,7 @@ editor.plugin(UploadPlugin).update.submit(files, { kind: 'image' });
 editor.plugin(UploadPlugin).update.submit(files, { slot: draftKey });
 editor.plugin(UploadPlugin).update.retry(draftKey);
 editor.plugin(UploadPlugin).api.cancel(draftKey);
-editor.plugin(UploadPlugin).api.accept('image');
+editor.plugin(UploadPlugin).store.get('accept', 'image');
 editor.plugin(UploadPlugin).api.fitsAfter(draftKey);
 ```
 
@@ -273,12 +269,12 @@ export const MyFileDropPlugin = definePlugin('myFileDrop', {
 | --- | --- |
 | `platejs/upload` 的 `BaseUploadPlugin` | 无 React 的草稿 schema、接收、任务和完成逻辑。 |
 | `platejs/upload/react` 的 `UploadPlugin` | React 适配器，把拖入的文件放在指针所在区块的边缘。 |
-| `UploadPlugin.configure({ initialState })` | 配置 `upload: UploadHandler \| null`、`rules`、`maxFiles`、`onError` 以及可选的 `orphanCleanup: { documentKey, whenReady? }`。 |
+| `UploadPlugin.configure({ initialState })` | 配置 `upload: UploadHandler \| null`、`rules`、`maxFiles` 和 `onError`。 |
 | `editor.plugin(UploadPlugin).update.submit(files, options)` | 插入已验证批次或填充草稿；`slot` 与块位置选项不能混用，非 `slot` 选项支持可选 `kind`。 |
 | `editor.plugin(UploadPlugin).update.retry(key)` | 原地重试 `key` 处失败的实时任务，跳过批次校验；`completion-error` 时复用 `url`。 |
 | `tx.plugin(BaseUploadPlugin).admit(files, { kind? })` | 为调用方自行插入的草稿检查批次。不写入任何内容，返回 `undefined`、`UploadRefusal` 或 `UploadAdmission`。 |
 | `UploadAdmission` 的 `fill(keys)` | 按文件顺序把每个文件交给其节点 key 指向的草稿；有 key 未通过检查时抛出错误。 |
-| `editor.plugin(UploadPlugin).api.accept(kind)` | 返回 `kind` 的有效 HTML `accept` 列表；`rules` 省略该类型时返回 `null`。 |
+| `editor.plugin(UploadPlugin).store.get('accept', kind)` | 返回 `kind` 的有效 HTML `accept` 列表；`rules` 省略该类型时返回 `null`。 |
 | `editor.plugin(UploadPlugin).api.cancel(key)` | 中止一个草稿的实时任务。 |
 | `editor.plugin(UploadPlugin).api.fitsAfter(key)` | 返回同类的第二个草稿能否放在 `key` 处的草稿之后。不写入任何内容。 |
 

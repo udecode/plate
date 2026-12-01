@@ -68,7 +68,7 @@ const FALLBACK_MIME_BY_EXT = new Map<string, string>([
   ['mpeg', 'video/mpeg'],
   ['mpg', 'video/mpeg'],
   ['ods', 'application/vnd.oasis.opendocument.spreadsheet'],
-  ['odt', 'application/vnd.oasis.opendocument.wordprocessingml.document'],
+  ['odt', 'application/vnd.oasis.opendocument.text'],
   ['oga', 'audio/ogg'],
   ['ogg', 'audio/ogg'],
   ['ogv', 'video/ogg'],
@@ -140,24 +140,6 @@ export const validateUploadConfiguration = (
 ) => {
   if (state.maxFiles !== Number.POSITIVE_INFINITY) {
     assertPositiveInteger(state.maxFiles, 'Upload maxFiles');
-  }
-  if (state.orphanCleanup !== null) {
-    if (
-      !state.orphanCleanup ||
-      typeof state.orphanCleanup !== 'object' ||
-      typeof state.orphanCleanup.documentKey !== 'string' ||
-      state.orphanCleanup.documentKey.trim().length === 0
-    ) {
-      throw new Error(
-        'Upload orphanCleanup.documentKey must be a non-empty string.'
-      );
-    }
-    if (
-      state.orphanCleanup.whenReady !== undefined &&
-      typeof state.orphanCleanup.whenReady !== 'function'
-    ) {
-      throw new Error('Upload orphanCleanup.whenReady must be a function.');
-    }
   }
 
   for (const [kind, rule] of Object.entries(state.rules)) {

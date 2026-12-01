@@ -141,8 +141,10 @@ export type AuthoredWrite =
   | Readonly<{
       added: readonly Claim[];
       carrier: Carrier;
+      headOwnInserts: readonly Claim[];
       keys: readonly SetKey[];
       kind: 'set';
+      ownInserts: readonly Claim[];
       under: readonly Claim[];
       was: readonly HeadClaim[];
     }>
@@ -282,6 +284,9 @@ const governingOf = (side: Side, path: readonly number[]) => {
 
   return claims;
 };
+
+const ownInsertsOf = (node: unknown, facts: ReviewFacts): readonly Claim[] =>
+  ownClaimsOf(node, facts).filter((claim) => claim.kind === 'insert');
 
 const minus = (whole: Interval, holes: readonly Interval[]) => {
   const left: Interval[] = [];
@@ -983,20 +988,28 @@ export const authoredWritesOf = ({
     carrier: Carrier,
     keys: readonly SetKey[],
     was: ReadonlyMap<string, Claim>,
-    now: ReadonlyMap<string, Claim>
+    now: ReadonlyMap<string, Claim>,
+    headNode: unknown,
+    resultNode: unknown
   ) => {
     if (keys.length === 0) return;
+
+    const headOwnInserts = ownInsertsOf(headNode, headFacts);
+    const ownInserts = ownInsertsOf(resultNode, resultFacts);
+
     once(
       `set ${carrier.node} ${canonicalJsonKey(keys)} ${underKey(
         was
-      )} ${underKey(now)}`,
+      )} ${underKey(now)} ${headOwnInserts.map(claimKeyOf).sort().join('|')} ${ownInserts.map(claimKeyOf).sort().join('|')}`,
       {
         added: [...now].flatMap(([key, claim]) =>
           was.has(key) ? [] : [claim]
         ),
         carrier,
+        headOwnInserts,
         keys,
         kind: 'set',
+        ownInserts,
         under: [...now.values()],
         was: headClaimsOf(was, now),
       }
@@ -1571,7 +1584,14 @@ export const authoredWritesOf = ({
             { claims, node: was },
             { claims: now, node }
           );
-          setKeys(carrierAt(entry.from), changedKeys(was, node), claims, now);
+          setKeys(
+            carrierAt(entry.from),
+            changedKeys(was, node),
+            claims,
+            now,
+            was,
+            node
+          );
           reserveWrites(
             'put',
             reservesOf(node),
@@ -1638,7 +1658,14 @@ export const authoredWritesOf = ({
             { claims, node: was },
             { claims: now, node }
           );
-          setKeys(carrierAt(run.from), changedKeys(was, node), claims, now);
+          setKeys(
+            carrierAt(run.from),
+            changedKeys(was, node),
+            claims,
+            now,
+            was,
+            node
+          );
 
           const home = resultHomeOf(entry.path);
           const left = headHomeOf(headPath);

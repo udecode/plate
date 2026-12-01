@@ -12,7 +12,14 @@ import {
 export function ImageElementStatic(
   props: EditorElementProps<typeof BaseImagePlugin>
 ) {
-  const { alt, url, width } = props.element;
+  const { alt, naturalHeight, naturalWidth, url, width } = props.element;
+  const hasNaturalSize =
+    typeof naturalWidth === 'number' &&
+    Number.isFinite(naturalWidth) &&
+    naturalWidth > 0 &&
+    typeof naturalHeight === 'number' &&
+    Number.isFinite(naturalHeight) &&
+    naturalHeight > 0;
   const textAlign = getMediaTextAlign(props.element);
 
   return (
@@ -27,11 +34,13 @@ export function ImageElementStatic(
                 // oxlint-disable-next-line nextjs/no-img-element -- [P1 local-invariant] Static editor output preserves the document-owned runtime URL and width without Next loader ownership.
                 <img
                   className={cn(
-                    'w-full max-w-full cursor-default object-cover px-0',
+                    'h-auto w-full max-w-full cursor-default object-cover px-0',
                     'rounded-sm'
                   )}
                   alt={alt}
+                  height={hasNaturalSize ? naturalHeight : undefined}
                   src={url}
+                  width={hasNaturalSize ? naturalWidth : undefined}
                 />
               )}
             </div>

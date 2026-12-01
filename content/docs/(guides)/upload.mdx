@@ -131,8 +131,9 @@ export function createDocumentEditor(documentId: string, appOrigin: string) {
 Each rule takes optional `accept` (standard HTML accept tokens such as
 `'image/png'`, `'image/*'`, `'.pdf'`, or `'*/*'`), `maxBytes`, and `maxFiles`.
 Omitting a kind disables uploading it: the copied `MediaToolbarButton` disables
-its upload action (leaving "Insert via URL" active), and `SlashCombobox` hides
-that kind's item. During automatic kind classification (when no explicit `kind`
+its upload action (leaving "Insert via URL" active), and `SlashCombobox` falls
+back to "Insert via URL" when `MediaUrlPlugin` is installed (or hides that
+kind's item otherwise). During automatic kind classification (when no explicit `kind`
 is passed), files in a configured media family (`image`, `video`, `audio`) that
 fail its rule do not fall through into `file`'s `*/*` wildcard unless
 `file.accept` explicitly matches them.
@@ -148,10 +149,6 @@ trusted ingestion record. Without that policy, files download as attachments.
 If you use the copied `UploadKit`, edit its endpoint inside `upload` to include
 the active `documentId`, as in the configuration above.
 
-### Clean up abandoned drafts after a reload
-
-Pass optional `orphanCleanup: { documentKey, whenReady? }` in `initialState` to remove this tab's unfinished upload drafts after a page reload. `documentKey` scopes the browser `sessionStorage` journal to one document while a per-journal Web Lock isolates duplicate tabs; in a collaborative room, pass `whenReady` so cleanup waits until the room has hydrated (for example, `whenReady: () => editor.api.sync.whenSynced()`), and enable `orphanCleanup` on every collaborative client sharing the document so no peer can claim a persisted draft slot without mutating the draft node. When every client enables `orphanCleanup`, `submit({ slot })` and `fill()` only claim drafts created in the current session, so reload cleanup never deletes another peer's or another tab's active upload. Closing a tab without reloading does not run reload cleanup because `sessionStorage` does not survive tab close.
-
 ## Submit, retry, and observe files
 
 ```tsx
@@ -160,7 +157,7 @@ editor.plugin(UploadPlugin).update.submit(files, { kind: 'image' });
 editor.plugin(UploadPlugin).update.submit(files, { slot: draftKey });
 editor.plugin(UploadPlugin).update.retry(draftKey);
 editor.plugin(UploadPlugin).api.cancel(draftKey);
-editor.plugin(UploadPlugin).api.accept('image');
+editor.plugin(UploadPlugin).store.get('accept', 'image');
 editor.plugin(UploadPlugin).api.fitsAfter(draftKey);
 ```
 
@@ -367,12 +364,12 @@ a drop that carries files uploads those files instead, as
 | --- | --- |
 | `BaseUploadPlugin` from `platejs/upload` | Headless draft schema, admission, task, and completion owner. |
 | `UploadPlugin` from `platejs/upload/react` | React adapter that lands dropped files at the block edge under the pointer. |
-| `UploadPlugin.configure({ initialState })` | Set `upload: UploadHandler \| null`, `rules`, `maxFiles`, `onError`, and optional `orphanCleanup: { documentKey, whenReady? }`. |
+| `UploadPlugin.configure({ initialState })` | Set `upload: UploadHandler \| null`, `rules`, `maxFiles`, and `onError`. |
 | `editor.plugin(UploadPlugin).update.submit(files, options)` | Insert a validated batch or fill a draft slot. Slot and block placement options are mutually exclusive; non-slot options accept an optional `kind`. |
 | `editor.plugin(UploadPlugin).update.retry(key)` | Retry a failed live task at `key` in place without re-running batch admission; reuses `url` on `completion-error`. |
 | `tx.plugin(BaseUploadPlugin).admit(files, { kind? })` | Check a batch for drafts the caller inserts itself. It writes nothing and returns `undefined`, an `UploadRefusal` or an `UploadAdmission`. |
 | `fill(keys)` of an `UploadAdmission` | Give each file the draft its node key names, in file order. It throws when a key fails a check. |
-| `editor.plugin(UploadPlugin).api.accept(kind)` | Return effective HTML `accept` tokens for `kind`, or `null` when `rules` omits that kind. |
+| `editor.plugin(UploadPlugin).store.get('accept', kind)` | Return effective HTML `accept` tokens for `kind`, or `null` when `rules` omits that kind. |
 | `editor.plugin(UploadPlugin).api.cancel(key)` | Abort the live task for one draft. |
 | `editor.plugin(UploadPlugin).api.fitsAfter(key)` | Say whether a second draft of the same kind fits after the draft at `key`. It writes nothing. |
 

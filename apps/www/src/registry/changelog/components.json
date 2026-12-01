@@ -1,6 +1,67 @@
 {
   "schemaVersion": 1,
   "components": {
+    "upload": [
+      "2026-12-01-upload-locked-draft-and-image-aspect",
+      "2026-11-29-upload-retry-accept-sync",
+      "2026-11-20-upload-pick-one-file",
+      "2026-11-19-rtl-editor-ui",
+      "2026-11-18-registry-icon-library",
+      "2026-11-17-cn-package",
+      "2026-11-17-files-sdk-3",
+      "2026-11-06-upload-completion-error",
+      "2026-10-15-upload-refusal-toast",
+      "2026-10-14-block-void-selection",
+      "2026-10-01-native-block-drag",
+      "2026-09-21-upload-provider-items",
+      "2026-09-19-files-sdk-upload-kit"
+    ],
+    "media-image": [
+      "2026-12-01-upload-locked-draft-and-image-aspect",
+      "2026-11-30-lock-dnd-media-hooks",
+      "2026-11-30-media-embeds-url-dialog-alt-text",
+      "2026-11-28-dnd-unified-handle-ui",
+      "2026-11-27-ink-always-visible",
+      "2026-11-17-cn-package",
+      "2026-10-18-layout-style-values",
+      "2026-10-14-block-void-selection",
+      "2026-10-13-media-caption-preview",
+      "2026-10-01-native-block-drag",
+      "2026-08-17-flat-editor-registry"
+    ],
+    "media-image-static": [
+      "2026-12-01-upload-locked-draft-and-image-aspect",
+      "2026-11-19-rtl-media-align",
+      "2026-11-17-cn-package",
+      "2026-08-17-flat-editor-registry"
+    ],
+    "slash": [
+      "2026-12-01-upload-locked-draft-and-image-aspect",
+      "2026-11-30-media-embeds-url-dialog-alt-text",
+      "2026-11-30-replace-excalidraw-with-board",
+      "2026-11-30-slash-divider-code-veto-shortcuts",
+      "2026-11-29-editor-can-menus-and-shortcut-labels",
+      "2026-11-29-table-ux-controls",
+      "2026-11-29-upload-retry-accept-sync",
+      "2026-11-28-column-resize-unwrap-and-entrypoint",
+      "2026-11-28-inline-combobox-trigger-props",
+      "2026-11-28-slash-media-items",
+      "2026-11-19-rtl-editor-ui",
+      "2026-11-18-registry-icon-library",
+      "2026-11-18-slash-app-items",
+      "2026-11-13-rank-menu-matches",
+      "2026-10-19-slash-local-plugin",
+      "2026-10-18-layout-style-values",
+      "2026-10-18-math-katex-import",
+      "2026-10-16-code-block-diagrams",
+      "2026-10-15-slash-keeps-query-on-refusal",
+      "2026-10-13-details-heading-titles",
+      "2026-10-01-ordinary-text-combobox",
+      "2026-09-18-item-focus-block-upsert",
+      "2026-09-18-ui-commands-and-installation",
+      "2026-09-08-inline-combobox-input",
+      "2026-08-17-flat-editor-registry"
+    ],
     "agent-chat": [
       "2026-11-30-agent-chat-webmcp-and-ai-menu",
       "2026-11-30-ai-first-class-author",
@@ -933,18 +994,6 @@
       "2026-08-04-infer-node-props-from-plugins",
       "2025-11-20-biome-ultracite"
     ],
-    "media-image": [
-      "2026-11-30-lock-dnd-media-hooks",
-      "2026-11-30-media-embeds-url-dialog-alt-text",
-      "2026-11-28-dnd-unified-handle-ui",
-      "2026-11-27-ink-always-visible",
-      "2026-11-17-cn-package",
-      "2026-10-18-layout-style-values",
-      "2026-10-14-block-void-selection",
-      "2026-10-13-media-caption-preview",
-      "2026-10-01-native-block-drag",
-      "2026-08-17-flat-editor-registry"
-    ],
     "media-video": [
       "2026-11-30-lock-dnd-media-hooks",
       "2026-11-30-media-embeds-url-dialog-alt-text",
@@ -1000,32 +1049,6 @@
       "2026-07-24-feature-toolbar-plugin-portals",
       "2026-07-23-rich-media-caption-children",
       "2025-11-20-biome-ultracite"
-    ],
-    "slash": [
-      "2026-11-30-media-embeds-url-dialog-alt-text",
-      "2026-11-30-replace-excalidraw-with-board",
-      "2026-11-30-slash-divider-code-veto-shortcuts",
-      "2026-11-29-editor-can-menus-and-shortcut-labels",
-      "2026-11-29-table-ux-controls",
-      "2026-11-29-upload-retry-accept-sync",
-      "2026-11-28-column-resize-unwrap-and-entrypoint",
-      "2026-11-28-inline-combobox-trigger-props",
-      "2026-11-28-slash-media-items",
-      "2026-11-19-rtl-editor-ui",
-      "2026-11-18-registry-icon-library",
-      "2026-11-18-slash-app-items",
-      "2026-11-13-rank-menu-matches",
-      "2026-10-19-slash-local-plugin",
-      "2026-10-18-layout-style-values",
-      "2026-10-18-math-katex-import",
-      "2026-10-16-code-block-diagrams",
-      "2026-10-15-slash-keeps-query-on-refusal",
-      "2026-10-13-details-heading-titles",
-      "2026-10-01-ordinary-text-combobox",
-      "2026-09-18-item-focus-block-upsert",
-      "2026-09-18-ui-commands-and-installation",
-      "2026-09-08-inline-combobox-input",
-      "2026-08-17-flat-editor-registry"
     ],
     "media-embed-static": [
       "2026-11-30-media-embeds-url-dialog-alt-text",
@@ -1717,20 +1740,6 @@
       "2026-11-29-table-ux-controls",
       "2026-03-31-resolve-merged-border-neighbors"
     ],
-    "upload": [
-      "2026-11-29-upload-retry-accept-sync",
-      "2026-11-20-upload-pick-one-file",
-      "2026-11-19-rtl-editor-ui",
-      "2026-11-18-registry-icon-library",
-      "2026-11-17-cn-package",
-      "2026-11-17-files-sdk-3",
-      "2026-11-06-upload-completion-error",
-      "2026-10-15-upload-refusal-toast",
-      "2026-10-14-block-void-selection",
-      "2026-10-01-native-block-drag",
-      "2026-09-21-upload-provider-items",
-      "2026-09-19-files-sdk-upload-kit"
-    ],
     "upload-browser": [
       "2026-11-29-upload-retry-accept-sync",
       "2026-11-17-files-sdk-3",
@@ -2058,11 +2067,6 @@
       "2026-11-19-rtl-media-align",
       "2026-11-17-cn-package",
       "2026-10-18-layout-style-values",
-      "2026-08-17-flat-editor-registry"
-    ],
-    "media-image-static": [
-      "2026-11-19-rtl-media-align",
-      "2026-11-17-cn-package",
       "2026-08-17-flat-editor-registry"
     ],
     "emoji-toolbar-button": [

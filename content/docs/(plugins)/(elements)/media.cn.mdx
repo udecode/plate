@@ -477,7 +477,7 @@ YouTube 播放列表、Vimeo 的 `showcase`、`channels`、`album` 或 `groups` 
 | `editor.plugin(UploadPlugin).update.submit(files, options)` | 验证并插入整个批次，提交后启动上传请求。 |
 | `editor.plugin(UploadPlugin).update.retry(key)` | 原地重试 `key` 处失败的实时任务，不重新执行批次校验；`completion-error` 时复用已上传 URL。 |
 | `editor.plugin(UploadPlugin).api.cancel(key)` | 中止该实时草稿 key 拥有的任务。 |
-| `editor.plugin(UploadPlugin).api.accept(kind)` | 返回 `kind` 的有效 HTML `accept` 列表；`rules` 省略该类型时返回 `null`。 |
+| `editor.plugin(UploadPlugin).store.get('accept', kind)` | 返回 `kind` 的有效 HTML `accept` 列表；`rules` 省略该类型时返回 `null`。 |
 | `editor.plugin(UploadPlugin).store.get('task', key)` | 返回 `UploadTask` 或 `undefined`；通过 `file`、`getSnapshot` 和 `subscribe` 构建进度与重试 UI。 |
 
 只要 `NodeKey`、草稿类型和 `kind` 仍然有效，任务就保留权限。移动草稿不会取消任务；

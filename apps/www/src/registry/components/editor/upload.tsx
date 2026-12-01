@@ -3,6 +3,7 @@
 import { cn } from 'cn';
 import { createFilesClient } from 'files-sdk/client';
 import { AudioLines, FileUp, Film, ImageIcon, Loader2Icon } from 'lucide-react';
+import { useIsLocked } from 'platejs/lock/react';
 import {
   EditorElement,
   useEditor,
@@ -128,6 +129,8 @@ export function UploadElement(props: EditorElementProps<typeof UploadPlugin>) {
   if (!nodeKey) {
     throw new Error('File upload element requires a live node key.');
   }
+  const locked = useIsLocked(nodeKey);
+  const disabled = readOnly || locked;
   const { api, update } = editor.plugin(UploadPlugin);
   const accept = usePluginStore(UploadPlugin, 'accept', element.kind);
   const task = usePluginStore(UploadPlugin, 'task', nodeKey);
@@ -157,7 +160,7 @@ export function UploadElement(props: EditorElementProps<typeof UploadPlugin>) {
       input.multiple = api.fitsAfter(nodeKey);
     },
     onFilesSelected: ({ plainFiles }) => {
-      if (readOnly || !canPick) return;
+      if (disabled || !canPick) return;
 
       update.submit(plainFiles, { slot: nodeKey });
     },
@@ -187,7 +190,7 @@ export function UploadElement(props: EditorElementProps<typeof UploadPlugin>) {
             <div className="flex shrink-0 items-center gap-1.5">
               <button
                 className="cursor-pointer rounded-sm bg-primary px-2 py-1 text-xs font-medium text-primary-foreground hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50"
-                disabled={readOnly}
+                disabled={disabled}
                 onClick={() => update.retry(nodeKey)}
                 type="button"
               >
@@ -195,7 +198,7 @@ export function UploadElement(props: EditorElementProps<typeof UploadPlugin>) {
               </button>
               <button
                 className="cursor-pointer rounded-sm bg-background px-2 py-1 text-xs font-medium text-foreground ring-1 ring-border hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50"
-                disabled={readOnly || !canPick}
+                disabled={disabled || !canPick}
                 onClick={() => openFilePicker()}
                 type="button"
               >
@@ -211,7 +214,7 @@ export function UploadElement(props: EditorElementProps<typeof UploadPlugin>) {
               'flex w-full cursor-pointer select-none items-center rounded-sm bg-muted p-3 pe-9 text-start hover:bg-primary/10 disabled:cursor-not-allowed disabled:opacity-60 data-[selected=true]:bg-primary/10'
             )}
             data-selected={selected}
-            disabled={loading || readOnly || !canPick}
+            disabled={loading || disabled || !canPick}
             onClick={() => openFilePicker()}
             type="button"
           >
@@ -259,7 +262,7 @@ export function UploadElement(props: EditorElementProps<typeof UploadPlugin>) {
           <div className="absolute end-2 top-2 flex items-center gap-1.5">
             <button
               className="cursor-pointer rounded-sm bg-primary px-2 py-1 text-xs font-medium text-primary-foreground shadow-xs hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50"
-              disabled={readOnly}
+              disabled={disabled}
               onClick={() => update.retry(nodeKey)}
               type="button"
             >
@@ -267,7 +270,7 @@ export function UploadElement(props: EditorElementProps<typeof UploadPlugin>) {
             </button>
             <button
               className="cursor-pointer rounded-sm bg-background/90 px-2 py-1 text-xs font-medium text-foreground shadow-xs ring-1 ring-border hover:bg-background disabled:cursor-not-allowed disabled:opacity-50"
-              disabled={readOnly || !canPick}
+              disabled={disabled || !canPick}
               onClick={() => openFilePicker()}
               type="button"
             >
@@ -297,13 +300,11 @@ function ImageProgress({
 }) {
   const previewUrl = useObjectUrl(file);
 
-  if (!previewUrl && !failed) return null;
-
   return (
     <div
       className={cn(
         'relative',
-        failed && 'min-h-16 rounded-sm bg-muted',
+        (!previewUrl || failed) && 'min-h-16 rounded-sm bg-muted',
         className
       )}
       contentEditable={false}

@@ -64,6 +64,14 @@ function ImageElementView({
     props.attributes,
     editor.userId
   );
+  const { naturalHeight, naturalWidth } = props.element;
+  const hasNaturalSize =
+    typeof naturalWidth === 'number' &&
+    Number.isFinite(naturalWidth) &&
+    naturalWidth > 0 &&
+    typeof naturalHeight === 'number' &&
+    Number.isFinite(naturalHeight) &&
+    naturalHeight > 0;
   const preview = editor.plugin(MediaPreviewPlugin);
   const openPreview =
     inert || !preview.installed
@@ -105,14 +113,16 @@ function ImageElementView({
                   // oxlint-disable-next-line nextjs/no-img-element, jsx-a11y/no-noninteractive-element-interactions -- [P1 local-invariant] The editor node owns a user URL, native draggable image that starts its block drag, composed ref, and resizable width.
                   <img
                     className={cn(
-                      'block w-full max-w-full cursor-pointer object-cover px-0',
+                      'block h-auto w-full max-w-full cursor-pointer object-cover px-0',
                       'rounded-sm',
                       focused && selected && 'ring-2 ring-ring ring-offset-2',
                       '[[data-editor-dragging]_&]:opacity-50'
                     )}
                     alt={props.element.alt}
                     draggable
+                    height={hasNaturalSize ? naturalHeight : undefined}
                     src={props.element.url}
+                    width={hasNaturalSize ? naturalWidth : undefined}
                     onDragStart={(event) => {
                       if (
                         !editor.api.dom.drag.start(event.nativeEvent, {

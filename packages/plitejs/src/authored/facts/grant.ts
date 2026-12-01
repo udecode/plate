@@ -266,6 +266,35 @@ const asValuesOf = (value: unknown): Readonly<Record<string, LayerValue>> =>
     ? (value as { values: Record<string, LayerValue> }).values
     : {};
 
+const isUniqueElementProp = (prop: string, judge: Judge) =>
+  prop === 'id' ||
+  [...judge.schema.properties.byId.values()].some(
+    (compiled) =>
+      compiled.placement === 'element' &&
+      compiled.key === prop &&
+      compiled.lifecycle.unique
+  );
+
+const isOwnPendingInsertionSet = (
+  { key }: SetKey,
+  write: WriteOf<'set'>,
+  judge: Judge
+) =>
+  key !== AS_KEY &&
+  key !== 'childRoots' &&
+  !(write.carrier.node === 'element' && isUniqueElementProp(key, judge)) &&
+  write.ownInserts.length > 0 &&
+  write.headOwnInserts.length > 0 &&
+  write.ownInserts.every((claim) => isOwnPending(claim, judge)) &&
+  write.headOwnInserts.every((claim) => isOwnPending(claim, judge)) &&
+  underNoForeignDeletion(write.under, judge) &&
+  !write.under.some(
+    (claim) =>
+      claim.kind === 'format' &&
+      claim.key === key &&
+      !judge.head.hasVerdict(incarnationOf(claim))
+  );
+
 const isUniqueAsRelocation = (
   key: SetKey,
   write: WriteOf<'set'>,
@@ -280,14 +309,7 @@ const isUniqueAsRelocation = (
 
   const beforeAs = asValuesOf(asWrite.before);
   const afterAs = asValuesOf(asWrite.after);
-  const isUniqueProp = (prop: string) =>
-    prop === 'id' ||
-    [...judge.schema.properties.byId.values()].some(
-      (compiled) =>
-        compiled.placement === 'element' &&
-        compiled.key === prop &&
-        compiled.lifecycle.unique
-    );
+  const isUniqueProp = (prop: string) => isUniqueElementProp(prop, judge);
 
   if (key.key === AS_KEY) {
     const props = new Set([...Object.keys(beforeAs), ...Object.keys(afterAs)]);
@@ -758,7 +780,8 @@ const RULES: { [K in OrdinaryKind]: Rule<K> } = {
       write.keys.every(
         (key) =>
           endsAtOwnTopWrite(key, write.under, judge) ||
-          isUniqueAsRelocation(key, write, judge)
+          isUniqueAsRelocation(key, write, judge) ||
+          isOwnPendingInsertionSet(key, write, judge)
       ),
   },
 };
