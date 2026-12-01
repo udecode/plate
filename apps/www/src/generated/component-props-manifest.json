@@ -1748,13 +1748,30 @@
             ]
           },
           {
+            "name": "data-slot",
+            "values": [
+              "sync-review"
+            ]
+          },
+          {
+            "name": "data-sync-action",
+            "values": [
+              "recover"
+            ]
+          },
+          {
             "name": "data-sync-kept-action",
             "values": [
               "apply",
               "copy",
+              "diff",
               "discard",
-              "export"
+              "export",
+              "suggest"
             ]
+          },
+          {
+            "name": "data-sync-kept-code"
           },
           {
             "name": "data-sync-kept-id"
@@ -1770,11 +1787,54 @@
           },
           {
             "name": "data-sync-review"
+          },
+          {
+            "name": "data-sync-stopped"
           }
         ],
-        "description": "Displays kept local edits that could not automatically rebase onto the shared room, with Apply, Copy, Export JSON, and Discard actions.",
+        "description": "Displays kept local edits that could not automatically merge onto the shared room, with Apply, Suggest, Diff preview, Copy, Export JSON, Discard, and stopped-session Recover actions.",
         "extends": [
           "Readonly<{ className?: string; editor?: SyncReviewEditor; }>"
+        ]
+      }
+    ],
+    "sync-status-indicator": [
+      {
+        "name": "SyncStatusIndicator",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/sync-status-indicator.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-icon",
+            "values": [
+              "inline-start"
+            ]
+          },
+          {
+            "name": "data-peer-status"
+          },
+          {
+            "name": "data-slot",
+            "values": [
+              "sync-status-indicator"
+            ]
+          },
+          {
+            "name": "data-state"
+          },
+          {
+            "name": "data-sync-access"
+          },
+          {
+            "name": "data-sync-action",
+            "values": [
+              "recover"
+            ]
+          }
+        ],
+        "description": "Compact status indicator for a synced Plate editor showing connection state, unsent queue depth, active grant restrictions, and inline recovery when stopped.",
+        "extends": [
+          "Readonly<{ className?: string; editor?: SyncStatusEditor; showRecover?: boolean; }>"
         ]
       }
     ],
