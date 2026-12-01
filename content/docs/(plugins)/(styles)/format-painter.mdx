@@ -171,9 +171,9 @@ export const CalloutPlugin = definePlugin("callout", {
 });
 ```
 
-## Mouse selection end
+## Pointer selection end
 
-The painter paints when a mouse selection ends. A Plate plugin hears the same moment through `on.pointerSelectionEnd`, which runs once per mouse selection made in the editor's text, after the browser and the editor finish writing it. It receives the final range. It is not a DOM handler, so it has no event and cannot cancel anything.
+The painter paints when a pointer selection (mouse, touch, or pen) ends. A Plate plugin hears the same moment through `on.pointerSelectionEnd`, which runs once per pointer selection made in the editor's text, after the browser and the editor finish writing it. It receives the final range. It is not a DOM handler, so it has no event and cannot cancel anything.
 
 ```tsx
 import { definePlugin } from "platejs/react";
@@ -209,7 +209,7 @@ export const SelectionLogPlugin = definePlugin("selectionLog", {
 | `editor.read.formatting.capture(options?)` | `platejs` | Returns the look at the start of the selection or `options.at`. |
 | `editor.update.formatting.apply(format, options?)` | `platejs` | Clears the selection or `options.at` and applies `format` in one undo step. |
 | `tx.formatting.apply(format, options?)` | `platejs` | Transaction form for a larger atomic update. |
-| `on.pointerSelectionEnd` | `platejs/react` | Plugin handler that runs once per finished mouse selection. |
+| `on.pointerSelectionEnd` | `platejs/react` | Plugin handler that runs once per finished pointer selection. |
 
 ## Options
 

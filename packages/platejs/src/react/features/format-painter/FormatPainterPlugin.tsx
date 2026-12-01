@@ -36,10 +36,10 @@ export type FormatPainterViewState =
 
 /**
  * Copy the look of one piece of text onto another. Arm the brush on a
- * selection, then make a mouse selection: the brush paints it, or the word
- * under a click, and a once brush goes down. Mod+Alt+C copies the look and
- * Mod+Alt+V pastes it without arming; in an editable view, Escape puts an
- * armed brush down.
+ * selection, then make a pointer selection (mouse, touch, or pen): the brush
+ * paints it, or the word under a click or tap, and a once brush goes down.
+ * Mod+Alt+C copies the look and Mod+Alt+V pastes it without arming; in an
+ * editable view, Escape puts an armed brush down.
  */
 export const FormatPainterPlugin = definePlugin(PLUGINS.formatPainter, {
   dependencies: [BaseFormattingPlugin],

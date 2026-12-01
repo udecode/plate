@@ -280,7 +280,11 @@ export type EditableDropResult =
 
 type CancelableCallback = {
   cancel: () => void;
+  flush?: () => void;
 };
+
+const isPrimaryPointer = (event: { isPrimary?: boolean }) =>
+  event.isPrimary !== false;
 
 const ELEMENT_NODE = 1;
 
@@ -646,6 +650,7 @@ export class EditableDOMRuntime {
   private cancelPressTask: (() => void) | null = null;
   private inEditableMouseUp = false;
   private nonMousePressHeld = false;
+  private nonMouseLongPressClaimed = false;
   private nonMousePressStartSelection: DOMSelectionPoints | null = null;
 
   private readonly nativeInputHandlers: {
@@ -2274,10 +2279,16 @@ export class EditableDOMRuntime {
         }
         this.beginMousePress();
       }
+      const isPrimaryPointerPress =
+        event.button === 0 &&
+        isPrimaryPointer(event) &&
+        (event.pointerType === 'mouse' ||
+          event.pointerType === 'touch' ||
+          event.pointerType === 'pen');
+
       if (
         this.pointerSelectionEndHandler &&
-        event.pointerType === 'mouse' &&
-        event.button === 0 &&
+        isPrimaryPointerPress &&
         kind === 'editor'
       ) {
         this.pressFence.open();
@@ -2285,7 +2296,11 @@ export class EditableDOMRuntime {
         this.pressFence.cancel();
       }
       this.nonMousePressHeld =
-        event.pointerType !== 'mouse' && inRoot && !isInteractiveTarget;
+        event.pointerType !== 'mouse' &&
+        isPrimaryPointer(event) &&
+        inRoot &&
+        !isInteractiveTarget;
+      this.nonMouseLongPressClaimed = false;
       this.nonMousePressStartSelection = this.nonMousePressHeld
         ? readEditableDOMSelectionPoints(
             node,
@@ -2293,13 +2308,24 @@ export class EditableDOMRuntime {
           )
         : null;
     };
-    const endPress = () => {
-      const claimed = this.claimNonMouseLongPressSelection();
+    const endPress = (event: PointerEvent) => {
+      if (!isPrimaryPointer(event)) return;
+
+      const claimedNow = this.claimNonMouseLongPressSelection();
+      const wasLongPress = claimedNow || this.nonMouseLongPressClaimed;
 
       this.nonMousePressHeld = false;
+      this.nonMouseLongPressClaimed = false;
       this.nonMousePressStartSelection = null;
-      if (claimed) {
+      if (claimedNow) {
         this.scheduleOnDOMSelectionChange?.();
+      }
+      if (wasLongPress) {
+        this.scheduleOnDOMSelectionChange?.flush?.();
+        this.onDOMSelectionChange?.flush?.();
+        this.pressFence.release();
+      } else if (event.type === 'pointercancel') {
+        this.pressFence.cancel();
       }
     };
     const releasePress = () => this.pressFence.release();
@@ -2349,7 +2375,9 @@ export class EditableDOMRuntime {
         editor: this.editorValue,
         root: node,
         scheduleOnDOMSelectionChange: () => {
-          this.claimNonMouseLongPressSelection();
+          if (this.claimNonMouseLongPressSelection()) {
+            this.nonMouseLongPressClaimed = true;
+          }
           claims.observeSelection();
           this.scheduleOnDOMSelectionChange?.();
         },
@@ -2372,7 +2400,6 @@ export class EditableDOMRuntime {
     node.addEventListener('blur', cancelPress);
     ownerWindow?.addEventListener('pointerup', endPress, true);
     ownerWindow?.addEventListener('pointercancel', endPress, true);
-    ownerWindow?.addEventListener('pointercancel', cancelPress, true);
     ownerWindow?.addEventListener('mouseup', releasePress, true);
     ownerWindow?.addEventListener('blur', cancelPress);
     this.nativeInputListenersCleanup = () => {
@@ -2393,13 +2420,13 @@ export class EditableDOMRuntime {
       node.removeEventListener('input', handleInput);
       ownerWindow?.removeEventListener('pointerup', endPress, true);
       ownerWindow?.removeEventListener('pointercancel', endPress, true);
-      ownerWindow?.removeEventListener('pointercancel', cancelPress, true);
       ownerWindow?.removeEventListener('mouseup', releasePress, true);
       ownerWindow?.removeEventListener('blur', cancelPress);
       this.unreadPress.reset();
       endSelectionImport(this.inputController);
       this.pressFence.cancel();
       this.nonMousePressHeld = false;
+      this.nonMouseLongPressClaimed = false;
       this.nonMousePressStartSelection = null;
     };
   }

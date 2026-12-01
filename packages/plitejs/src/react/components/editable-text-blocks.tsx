@@ -977,13 +977,14 @@ export type EditorContentProps<
    */
   onPasteResult?: (result: EditablePasteResult) => void;
   /**
-   * Called once after a primary mouse press that began on this editable's own
-   * text has its final text range: after the mouseup's import and every later
-   * write of that press, such as a drag released outside the editable or a
-   * click inside selected text that collapses it. Not called for a press on a
-   * control, an external text host or a nested editor, for touch or pen, when
-   * the press ends in a node selection, or when a key other than a modifier,
-   * a composition, a native drag, a blur, another press or an unmount comes
+   * Called once after a primary pointer press (mouse, touch, or pen) that began
+   * on this editable's own text has its final text range: after the release's
+   * import and every later write of that press, such as a drag released outside
+   * the editable, a click inside selected text that collapses it, or a touch
+   * long-press word selection. Not called for a press on a control, an external
+   * text host or a nested editor, for a cancelled scroll or pinch, when the
+   * press ends in a node selection, or when a key other than a modifier, a
+   * composition, a native drag, a blur, another press or an unmount comes
    * first.
    */
   onPointerSelectionEnd?: EditablePointerSelectionEndHandler;

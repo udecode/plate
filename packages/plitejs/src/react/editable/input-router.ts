@@ -65,6 +65,7 @@ import { armModelOwnedTextInputGuard } from './selection-controller';
 
 type CancelableCallback = {
   cancel: () => void;
+  flush?: () => void;
 };
 
 type DeferredTextInputRepair = {
