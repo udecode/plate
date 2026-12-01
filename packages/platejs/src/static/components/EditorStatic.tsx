@@ -673,6 +673,128 @@ const hasStaticReuseKeyWithin = (editor: Editor, element: Element): boolean => {
   return hasKey;
 };
 
+const sameStaticElementProps = (left: Element, right: Element): boolean => {
+  const leftKeys = Object.keys(left);
+  const rightKeys = Object.keys(right);
+
+  if (leftKeys.length !== rightKeys.length) return false;
+  for (const key of leftKeys) {
+    if (key === 'children') continue;
+    if (!(key in right)) return false;
+    const a = (left as Record<string, unknown>)[key];
+    const b = (right as Record<string, unknown>)[key];
+
+    if (a === b) continue;
+    if (
+      Array.isArray(a) &&
+      Array.isArray(b) &&
+      a.length === b.length &&
+      a.every((item, index) => item === b[index])
+    ) {
+      continue;
+    }
+
+    return false;
+  }
+
+  return true;
+};
+
+const gridWidths = new WeakMap<Element, number>();
+
+const getGridWidth = (container: Element): number => {
+  let width = gridWidths.get(container);
+
+  if (width === undefined) {
+    width = 0;
+    for (const row of container.children) {
+      if (!ElementApi.isElement(row)) continue;
+      let rowWidth = 0;
+
+      for (const cell of row.children) {
+        if (!ElementApi.isElement(cell)) continue;
+        const { colSpan } = cell as { colSpan?: unknown };
+
+        rowWidth +=
+          typeof colSpan === 'number' && Number.isFinite(colSpan) && colSpan > 1
+            ? colSpan
+            : 1;
+      }
+      if (rowWidth > width) width = rowWidth;
+    }
+    gridWidths.set(container, width);
+  }
+
+  return width;
+};
+
+const hasRowSpanPast = (
+  row: Descendant,
+  rowIndex: number,
+  unchangedRows: number
+): boolean => {
+  if (!ElementApi.isElement(row)) return false;
+
+  for (const cell of row.children) {
+    if (!ElementApi.isElement(cell)) continue;
+    const { rowSpan } = cell as { rowSpan?: unknown };
+
+    if (
+      typeof rowSpan === 'number' &&
+      Number.isFinite(rowSpan) &&
+      rowSpan > 1 &&
+      rowIndex + rowSpan > unchangedRows
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+};
+
+const isUnchangedAtPath = (
+  prevRootNodes: readonly Descendant[],
+  nextRootNodes: readonly Descendant[],
+  path: Path
+): boolean => {
+  const unchangedBlocks = countUnchangedBlocks(prevRootNodes, nextRootNodes);
+
+  if (unchangedBlocks > path[0]) return true;
+  if (path.length < 2 || path[0] !== unchangedBlocks) return false;
+
+  const prevBlock = prevRootNodes[unchangedBlocks];
+  const nextBlock = nextRootNodes[unchangedBlocks];
+
+  if (
+    !prevBlock ||
+    !nextBlock ||
+    !ElementApi.isElement(prevBlock) ||
+    !ElementApi.isElement(nextBlock) ||
+    !sameStaticElementProps(prevBlock, nextBlock)
+  ) {
+    return false;
+  }
+
+  const unchangedChildren = countUnchangedBlocks(
+    prevBlock.children,
+    nextBlock.children
+  );
+
+  if (path[1] >= unchangedChildren) return false;
+
+  const row = nextBlock.children[path[1]];
+
+  if (
+    ElementApi.isElement(row) &&
+    row.children.some((child) => ElementApi.isElement(child))
+  ) {
+    if (getGridWidth(prevBlock) !== getGridWidth(nextBlock)) return false;
+    if (hasRowSpanPast(row, path[1], unchangedChildren)) return false;
+  }
+
+  return true;
+};
+
 const isSameStaticViewSettings = (left: Editor, right: Editor) =>
   getStaticPresentationPeers(left) === getStaticPresentationPeers(right) &&
   isStaticInertRemoteMedia(left) === isStaticInertRemoteMedia(right);
@@ -689,7 +811,7 @@ const isSameRenderedDocument = (
         getInternalEditorRuntimeOwner(next.editor) &&
       isSameStaticViewSettings(prev.editor, next.editor) &&
       !next.block.readsDocument &&
-      countUnchangedBlocks(prev.rootNodes, next.rootNodes) > next.path[0];
+      isUnchangedAtPath(prev.rootNodes, next.rootNodes, next.path);
 
 const ElementStatic = React.memo(
   BaseElementStatic,

@@ -33,6 +33,7 @@ type StaticProjectionEntry = Readonly<{
 type StaticViewBucket = Readonly<{
   byDocument: WeakMap<EditorDocumentValue, Editor>;
   byFirstBlock: WeakMap<object, StaticProjectionEntry[]>;
+  byFirstChild: WeakMap<object, StaticProjectionEntry[]>;
   byFragment: WeakMap<Value, Editor>;
   byRoot: Map<string, Editor>;
 }>;
@@ -81,6 +82,7 @@ const getStaticViewBucket = (
     bucket = {
       byDocument: new WeakMap(),
       byFirstBlock: new WeakMap(),
+      byFirstChild: new WeakMap(),
       byFragment: new WeakMap(),
       byRoot: new Map(),
     };
@@ -98,6 +100,56 @@ const prefixLen = (a: readonly unknown[], b: readonly unknown[]) => {
   return i;
 };
 
+type StaticElementRecord = Record<string, unknown> & {
+  children: readonly unknown[];
+  id?: unknown;
+};
+
+const isElementRecord = (value: unknown): value is StaticElementRecord =>
+  Boolean(
+    value &&
+    typeof value === 'object' &&
+    !('text' in value) &&
+    Array.isArray((value as { children?: unknown }).children)
+  );
+
+const sameElementNonChildProps = (
+  left: StaticElementRecord,
+  right: StaticElementRecord
+): boolean => {
+  const leftKeys = Object.keys(left);
+  const rightKeys = Object.keys(right);
+
+  if (leftKeys.length !== rightKeys.length) return false;
+  for (const key of leftKeys) {
+    if (key === 'children') continue;
+    if (!(key in right)) return false;
+    const a = left[key];
+    const b = right[key];
+
+    if (a === b) continue;
+    if (
+      Array.isArray(a) &&
+      Array.isArray(b) &&
+      a.length === b.length &&
+      a.every((item, index) => item === b[index])
+    ) {
+      continue;
+    }
+
+    return false;
+  }
+
+  return true;
+};
+
+const containerChildPrefixLen = (left: unknown, right: unknown): number => {
+  if (!isElementRecord(left) || !isElementRecord(right)) return 0;
+  if (!sameElementNonChildProps(left, right)) return 0;
+
+  return prefixLen(left.children, right.children);
+};
+
 const findBestPreviousProjection = (
   bucket: StaticViewBucket,
   document: EditorDocumentValue
@@ -108,14 +160,39 @@ const findBestPreviousProjection = (
 
   const candidates = bucket.byFirstBlock.get(firstBlock);
 
-  if (!candidates || candidates.length === 0) return undefined;
+  if (candidates && candidates.length > 0) {
+    let best = candidates[0];
+    let bestPrefix = prefixLen(best.input.children, document.children);
 
-  let best = candidates[0];
-  let bestPrefix = prefixLen(best.input.children, document.children);
+    for (let index = 1; index < candidates.length; index += 1) {
+      const candidate = candidates[index];
+      const length = prefixLen(candidate.input.children, document.children);
 
-  for (let index = 1; index < candidates.length; index += 1) {
-    const candidate = candidates[index];
-    const length = prefixLen(candidate.input.children, document.children);
+      if (length > bestPrefix) {
+        best = candidate;
+        bestPrefix = length;
+      }
+    }
+
+    return best;
+  }
+
+  if (!isElementRecord(firstBlock)) return undefined;
+  const firstChild = firstBlock.children[0];
+
+  if (!firstChild || typeof firstChild !== 'object') return undefined;
+  const childCandidates = bucket.byFirstChild.get(firstChild);
+
+  if (!childCandidates || childCandidates.length === 0) return undefined;
+
+  let best: StaticProjectionEntry | undefined;
+  let bestPrefix = 0;
+
+  for (const candidate of childCandidates) {
+    const length = containerChildPrefixLen(
+      candidate.input.children[0],
+      firstBlock
+    );
 
     if (length > bestPrefix) {
       best = candidate;
@@ -126,6 +203,20 @@ const findBestPreviousProjection = (
   return best;
 };
 
+const pushCandidate = (
+  map: WeakMap<object, StaticProjectionEntry[]>,
+  key: object,
+  entry: StaticProjectionEntry
+): void => {
+  const existing = map.get(key) ?? [];
+  const next = [
+    entry,
+    ...existing.filter((item) => item.input !== entry.input),
+  ].slice(0, MAX_RECENT_PER_FIRST_BLOCK);
+
+  map.set(key, next);
+};
+
 const recordProjection = (
   bucket: StaticViewBucket,
   entry: StaticProjectionEntry
@@ -134,13 +225,14 @@ const recordProjection = (
 
   if (!firstBlock || typeof firstBlock !== 'object') return;
 
-  const existing = bucket.byFirstBlock.get(firstBlock) ?? [];
-  const next = [
-    entry,
-    ...existing.filter((item) => item.input !== entry.input),
-  ].slice(0, MAX_RECENT_PER_FIRST_BLOCK);
+  pushCandidate(bucket.byFirstBlock, firstBlock, entry);
+  if (isElementRecord(firstBlock)) {
+    const firstChild = firstBlock.children[0];
 
-  bucket.byFirstBlock.set(firstBlock, next);
+    if (firstChild && typeof firstChild === 'object') {
+      pushCandidate(bucket.byFirstChild, firstChild, entry);
+    }
+  }
 };
 
 const collectIds = (
@@ -207,8 +299,25 @@ const withReusedStaticBlocks = (
 
   const usedIds = new Set<string>();
   const mainPrefix = prefixLen(previous.input.children, document.children);
+  const prevInBoundary = previous.input.children[mainPrefix];
+  const prevProjBoundary = previous.projected.children[mainPrefix];
+  const nextInBoundary = document.children[mainPrefix];
+  const boundaryChildPrefix =
+    isElementRecord(prevProjBoundary) &&
+    containerChildPrefixLen(prevInBoundary, nextInBoundary);
 
-  collectIds(document.children.slice(mainPrefix), usedIds);
+  if (
+    boundaryChildPrefix &&
+    isElementRecord(nextInBoundary) &&
+    isElementRecord(prevProjBoundary)
+  ) {
+    if (typeof nextInBoundary.id === 'string') usedIds.add(nextInBoundary.id);
+    collectIds(nextInBoundary.children.slice(boundaryChildPrefix), usedIds);
+    collectIds(document.children.slice(mainPrefix + 1), usedIds);
+  } else {
+    collectIds(document.children.slice(mainPrefix), usedIds);
+  }
+
   const nextRoots = document.roots ?? {};
 
   for (const [root, nodes] of Object.entries(nextRoots)) {
@@ -218,12 +327,46 @@ const withReusedStaticBlocks = (
     collectIds(nodes.slice(pLen), usedIds);
   }
 
-  const children = reuseUnchangedPrefix(
+  let children = reuseUnchangedPrefix(
     previous.input.children,
     previous.projected.children,
     document.children,
     usedIds
   );
+
+  if (
+    boundaryChildPrefix &&
+    isElementRecord(prevInBoundary) &&
+    isElementRecord(prevProjBoundary) &&
+    isElementRecord(nextInBoundary)
+  ) {
+    const reusedBoundaryChildren = reuseUnchangedPrefix(
+      prevInBoundary.children,
+      prevProjBoundary.children,
+      nextInBoundary.children,
+      usedIds
+    );
+
+    if (reusedBoundaryChildren !== nextInBoundary.children) {
+      const reusedId =
+        nextInBoundary.id === undefined &&
+        typeof prevProjBoundary.id === 'string' &&
+        !usedIds.has(prevProjBoundary.id)
+          ? prevProjBoundary.id
+          : undefined;
+
+      if (reusedId) usedIds.add(reusedId);
+
+      const nextChildren = [...children];
+
+      nextChildren[mainPrefix] = {
+        ...nextInBoundary,
+        ...(reusedId ? { id: reusedId } : {}),
+        children: reusedBoundaryChildren,
+      };
+      children = nextChildren;
+    }
+  }
   let rootsChanged = false;
   const roots = document.roots
     ? Object.fromEntries(

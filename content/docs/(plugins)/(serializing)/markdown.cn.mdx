@@ -347,10 +347,10 @@ if (final.ok) {
 
 `finish()` 使用 stream 配置的 `lossPolicy`（默认严格 `'reject'`）。使用本地 remark plugin 时，未报告 diagnostic 的已提交 block 只要在 `listId` 之外与最终严格结果一致就会保留引用；存在全树 remark transformer 时，`finish()` 会对完整源码做一次对齐解析，确保最终结果在 `listId` 之外始终与 `editor.api.markdown.parseSlice(source)` 一致。传入 `mode: 'inline'` 可流式解析行内内容，其 `finish()` 与 `editor.api.markdown.parseInline(source)` 一致。
 
-只读 preview 以 `snapshot.nodes` 组成的文档来渲染；editor 提供插件，本身不会被编辑：
+只读 preview 以 `snapshot.nodes` 作为 fragment 来渲染（可安全渲染未完成 tag 或注释等空预览）；editor 提供插件，本身不会被编辑：
 
 ```tsx
-<EditorStatic editor={editor} document={{ children: snapshot.nodes }} />
+<EditorStatic editor={editor} fragment={snapshot.nodes} />
 ```
 
 若要在可编辑的 editor 中以不写入 undo history 的方式发布 stream，请根据已提交 block 与表格行上的冻结 `===` 引用进行差异同步，并在写入前核对锚定 `NodeKey` 仍然存在。这样即使在节流的多行帧中也能就地复用未变化的 block 与表格行；如果用户的并发编辑移动或删除了流式锚点，请回退到整篇替换或停止增量更新。启用 authored changes 的 editor 会把每次 node 写入记录为 authored change，因此启用 authored changes 的可编辑 preview 总是替换整个 value。

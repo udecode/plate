@@ -401,11 +401,12 @@ always matches `editor.api.markdown.parseSlice(source)` up to list ids. Pass
 `mode: 'inline'` to stream inline content whose `finish()` matches
 `editor.api.markdown.parseInline(source)`.
 
-Render a read-only preview as a document of `snapshot.nodes`; the editor
+Render a read-only preview as a fragment of `snapshot.nodes` (which safely
+renders empty previews such as an incomplete tag or comment); the editor
 supplies the plugins and is not edited:
 
 ```tsx
-<EditorStatic editor={editor} document={{ children: snapshot.nodes }} />
+<EditorStatic editor={editor} fragment={snapshot.nodes} />
 ```
 
 To publish a stream into an editable editor outside undo history, compare

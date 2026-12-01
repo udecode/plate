@@ -23,8 +23,8 @@ import {
   XIcon,
 } from 'lucide-react';
 import {
-  type EditorDocumentValue,
   type Range,
+  type Value,
   ElementApi,
   NodeApi,
   RangeApi,
@@ -263,17 +263,19 @@ const readToolReceipt = (output: unknown): ToolReceipt | null => {
  * Its editor is inert for remote media, so a URL in a reply never loads.
  */
 function AgentMarkdown({
+  editor,
   markdown,
   streaming = false,
 }: {
+  editor: ReturnType<typeof useCreateEditor>;
   markdown: string;
   streaming?: boolean;
 }) {
-  const editor = useCreateEditor({
-    plugins: [...BaseEditorKit, InertRemoteMediaPlugin],
-  });
   const deferred = React.useDeferredValue(markdown);
-  const [markdownApi] = React.useState(() => editor.plugin(MarkdownPlugin).api);
+  const markdownApi = React.useMemo(
+    () => editor.plugin(MarkdownPlugin).api,
+    [editor]
+  );
   const [stream, setStream] = React.useState<MarkdownStream | null>(() =>
     streaming ? markdownApi.stream({ lossPolicy: 'allow' }) : null
   );
@@ -285,7 +287,7 @@ function AgentMarkdown({
   React.useEffect(() => () => stream?.reset(), [stream]);
 
   const source = streaming ? deferred : markdown;
-  const document = React.useMemo<EditorDocumentValue | undefined>(() => {
+  const fragment = React.useMemo<Value | undefined>(() => {
     if (!stream) {
       if (streaming) {
         return undefined;
@@ -297,7 +299,7 @@ function AgentMarkdown({
         return undefined;
       }
 
-      return { children: parsed.slice.content };
+      return parsed.slice.content;
     }
 
     const preview = stream.set(source);
@@ -307,7 +309,7 @@ function AgentMarkdown({
         return undefined;
       }
 
-      return { children: preview.nodes };
+      return preview.nodes;
     }
 
     const final = stream.finish();
@@ -316,18 +318,18 @@ function AgentMarkdown({
       return undefined;
     }
 
-    return { children: final.slice.content };
+    return final.slice.content;
   }, [markdownApi, source, stream, streaming]);
 
-  if (!document) {
+  if (!fragment) {
     return <p className="whitespace-pre-wrap">{markdown}</p>;
   }
 
   return (
     <EditorStatic
       className="text-sm [&_[data-slot=editor-content]]:p-0"
-      document={document}
       editor={editor}
+      fragment={fragment}
       variant="none"
     />
   );
@@ -367,9 +369,11 @@ function UserText({ text }: { text: string }) {
 }
 
 function AgentMessage({
+  markdownEditor,
   message,
   streaming = false,
 }: {
+  markdownEditor: ReturnType<typeof useCreateEditor>;
   message: UIMessage;
   streaming?: boolean;
 }) {
@@ -480,7 +484,11 @@ function AgentMessage({
             return part.text.trim() ? (
               <Bubble key={key} variant="ghost">
                 <BubbleContent>
-                  <AgentMarkdown markdown={part.text} streaming={streaming} />
+                  <AgentMarkdown
+                    editor={markdownEditor}
+                    markdown={part.text}
+                    streaming={streaming}
+                  />
                 </BubbleContent>
               </Bubble>
             ) : null;
@@ -620,6 +628,9 @@ function AgentChatSession({
   });
 
   const editor = useEditor();
+  const markdownEditor = useCreateEditor({
+    plugins: [...BaseEditorKit, InertRemoteMediaPlugin],
+  });
   const [input, setInput] = React.useState('');
   const [inkNotice, setInkNotice] = React.useState<string | null>(null);
   const handledInkRequestIdRef = React.useRef<number | null>(null);
@@ -1292,6 +1303,7 @@ function AgentChatSession({
                   scrollAnchor={message.role === 'user'}
                 >
                   <AgentMessage
+                    markdownEditor={markdownEditor}
                     message={message}
                     streaming={
                       chat.status === 'streaming' &&

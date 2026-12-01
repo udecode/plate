@@ -34,7 +34,7 @@
     {
       "id": "2026-11-28-streaming-markdown-engine",
       "kind": "update",
-      "summary": "Use stateful `editor.api.markdown.stream()` with single-pass bounded tail healing, incremental GFM table and code-fence updates, structural-sharing (`===`) anchored live updates, and lazy stream allocation while streaming.",
+      "summary": "Use stateful `editor.api.markdown.stream()` with single-pass bounded tail healing, incremental GFM table and code-fence updates, structural-sharing (`===`) anchored live updates, lazy stream allocation, fragment-based static rendering, and a shared static editor per chat session.",
       "details": [],
       "migrationNotes": [
         "Upgrade `platejs` to the release that adds `editor.api.markdown.stream()` and removes `partial` and `previous` from `parse`, `parseSlice`, and `parseInline`.",

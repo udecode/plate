@@ -581,7 +581,20 @@ const isCjkOrCjkPunct = (ch: string | undefined) => !!ch && CJK_CHAR.test(ch);
 const STREAMING_URL_SCHEMES = ['https://', 'http://'] as const;
 
 const isStreamingUrlPrefix = (dest: string): boolean => {
-  if (!dest || /[\s<>()]/.test(dest)) return false;
+  if (!dest || /[\s<>]/.test(dest)) return false;
+
+  let parenDepth = 0;
+
+  for (const ch of dest) {
+    if (ch === '(') {
+      parenDepth += 1;
+      if (parenDepth > 4) return false;
+    } else if (ch === ')') {
+      parenDepth -= 1;
+      if (parenDepth < 0) return false;
+    }
+  }
+
   if (
     dest.startsWith('/') ||
     dest.startsWith('./') ||
@@ -598,27 +611,6 @@ const isStreamingUrlPrefix = (dest: string): boolean => {
   return STREAMING_URL_SCHEMES.some(
     (scheme) => lower.startsWith(scheme) || scheme.startsWith(lower)
   );
-};
-
-const safeStreamingDestination = (dest: string): string => {
-  const lower = dest.toLowerCase();
-
-  if (lower.startsWith('https://') && dest.length > 'https://'.length) {
-    return dest;
-  }
-  if (lower.startsWith('http://') && dest.length > 'http://'.length) {
-    return dest;
-  }
-  if (
-    dest.startsWith('/') ||
-    dest.startsWith('./') ||
-    dest.startsWith('../') ||
-    dest.startsWith('#')
-  ) {
-    return dest;
-  }
-
-  return '#';
 };
 
 type DelimiterEntry = {
@@ -681,6 +673,7 @@ const healInlineRegion = (
     destStart: number;
     isImage: boolean;
     labelEnd: number;
+    parenDepth: number;
   } | null = null;
   let openBracket: { index: number; isImage: boolean } | null = null;
   let inUnclosedHtml = false;
@@ -716,11 +709,17 @@ const healInlineRegion = (
     }
 
     if (linkOpen) {
-      if (ch === ')') {
-        for (const d of delimiters) {
-          if (d.index > linkOpen.bracket) d.count = 0;
+      if (ch === '(') {
+        linkOpen.parenDepth += 1;
+      } else if (ch === ')') {
+        if (linkOpen.parenDepth > 0) {
+          linkOpen.parenDepth -= 1;
+        } else {
+          for (const d of delimiters) {
+            if (d.index > linkOpen.bracket) d.count = 0;
+          }
+          linkOpen = null;
         }
-        linkOpen = null;
       } else if (ch === '\n') {
         linkOpen = null;
       }
@@ -858,6 +857,7 @@ const healInlineRegion = (
           destStart: i + 2,
           isImage: openBracket.isImage,
           labelEnd: i,
+          parenDepth: 0,
         };
         openBracket = null;
         i += 1;
@@ -1019,13 +1019,15 @@ const healInlineRegion = (
       for (const d of delimiters) {
         if (d.index > linkOpen.bracket) d.count = 0;
       }
-      if (!linkOpen.isImage && incompleteLinks === 'text') {
+      if (linkOpen.isImage) {
+        // Hold unclosed streaming images until `)` closes so renderers never
+        // issue live HTTP fetches for truncated URLs.
+        working = working.slice(0, linkOpen.bracket);
+      } else if (incompleteLinks === 'text') {
         linkLabelHasMarkers = /[*_~]/.test(label);
         working = `${working.slice(0, linkOpen.bracket)}${label}`;
       } else {
-        const safeDest = safeStreamingDestination(dest);
-
-        working = `${working.slice(0, linkOpen.destStart)}${safeDest})`;
+        working = `${working.slice(0, linkOpen.destStart)}#)`;
       }
       linkHealed = true;
     }
@@ -1380,14 +1382,43 @@ export const healMarkdownTail = (
     blockState.activeBlockStart
   );
 
+  // Suppress 1-2 char setext underline flashes (`Hello\n-`, `Hello\n=`) before
+  // `- item` or `---` completes, without injecting zero-width characters.
+  // Run for both block and inline modes so `markdown-stream-parse` parity holds.
+  let blockSource = trimmed;
+  const lastNlIdx = blockSource.lastIndexOf('\n');
+
+  if (lastNlIdx >= blockState.activeBlockStart) {
+    const trailingLine = blockSource.slice(lastNlIdx + 1);
+
+    if (/^ {0,3}(?:-{1,2}|={1,2})$/.test(trailingLine)) {
+      const prevNlIdx = blockSource.lastIndexOf('\n', lastNlIdx - 1);
+      const prevLine = blockSource.slice(
+        Math.max(blockState.activeBlockStart, prevNlIdx + 1),
+        lastNlIdx
+      );
+
+      if (
+        prevLine.trim().length > 0 &&
+        !prevLine.endsWith('\\') &&
+        !/^ {0,3}(?:>|#{1,6}(?:[ \t]|$)|(?:[-+*]|\d{1,9}[.)])(?: +|\t))/.test(
+          prevLine
+        ) &&
+        !THEMATIC_BREAK_LINE_RE.test(prevLine)
+      ) {
+        blockSource = blockSource.slice(0, lastNlIdx);
+      }
+    }
+  }
+
   if (options.mode === 'inline') {
     const windowStart = Math.max(
       blockState.activeBlockStart,
-      trimmed.length - MAX_INLINE_HEAL_WINDOW
+      blockSource.length - MAX_INLINE_HEAL_WINDOW
     );
-    const prefix = trimmed.slice(0, windowStart);
+    const prefix = blockSource.slice(0, windowStart);
     const { healed: healedRegion, heldSuffix } = healInlineRegion(
-      trimmed.slice(windowStart),
+      blockSource.slice(windowStart),
       options
     );
     const healed = `${prefix}${healedRegion}`;
@@ -1418,13 +1449,13 @@ export const healMarkdownTail = (
 
   const tailStart = Math.max(
     blockState.activeBlockStart,
-    trimmed.length - MAX_INLINE_HEAL_WINDOW
+    blockSource.length - MAX_INLINE_HEAL_WINDOW
   );
   const { healed: healedTail, heldSuffix } = healInlineRegion(
-    trimmed.slice(tailStart),
+    blockSource.slice(tailStart),
     options
   );
-  const healed = `${trimmed.slice(0, tailStart)}${healedTail}`;
+  const healed = `${blockSource.slice(0, tailStart)}${healedTail}`;
 
   return {
     healed,

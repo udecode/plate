@@ -1261,7 +1261,7 @@ export const createMarkdownStream = <V extends Value = Value>(
     const partialOffset = tableState.nextRowOffset;
     const partialLine = normalizedSource.slice(partialOffset);
 
-    if (partialLine.length > 0) {
+    if (partialLine.length > 0 && !/^ {1,3}$/.test(partialLine)) {
       if (
         BLANK_RE.test(partialLine) ||
         NON_TABLE_LINE_START_RE.test(partialLine)
