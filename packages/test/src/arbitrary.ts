@@ -282,8 +282,16 @@ export const createEditorArbitrary = (
     state: GenerationState
   ) => {
     const usedExclusiveGroups = new Set<string>();
+    const orderedProperties = [...properties].sort((left, right) => {
+      const leftMandatory =
+        left.descriptor.required || materializedIds.has(left.id) ? 0 : 1;
+      const rightMandatory =
+        right.descriptor.required || materializedIds.has(right.id) ? 0 : 1;
 
-    for (const property of properties) {
+      return leftMandatory - rightMandatory;
+    });
+
+    for (const property of orderedProperties) {
       if (
         placement === 'text' &&
         !allowContentMarks &&

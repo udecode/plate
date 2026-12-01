@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { accessSync, constants as fsConstants } from 'node:fs';
+import { accessSync, constants as fsConstants, statSync } from 'node:fs';
 import { constants as osConstants } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
 
@@ -22,6 +22,7 @@ const isExecutableFile = (
   platform: NodeJS.Platform
 ): boolean => {
   try {
+    if (!statSync(filePath).isFile()) return false;
     accessSync(
       filePath,
       platform === 'win32' ? fsConstants.F_OK : fsConstants.X_OK
@@ -110,6 +111,9 @@ export const runVerifyPassthrough = (
   const result = spawnSync(executable, [...args], {
     cwd,
     env,
+    ...(platform === 'win32' && executable.toLowerCase().endsWith('.cmd')
+      ? { shell: true }
+      : {}),
     stdio: 'inherit',
   });
 
