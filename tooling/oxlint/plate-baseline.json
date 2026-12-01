@@ -339,30 +339,6 @@
       "event.preventDefault();",
       "event.preventDefault();"
     ],
-    "packages/platejs/src/tabbable/react/TabbableEffects.internal.tsx": [
-      "preventDefault: () => event.preventDefault(),",
-      "preventDefault: () => event.preventDefault(),"
-    ],
-    "packages/plitejs/src/react/editable/caret-engine.ts": [
-      "event.preventDefault();",
-      "event.preventDefault();",
-      "event.preventDefault();",
-      "event.preventDefault();",
-      "event.preventDefault();",
-      "event.preventDefault();",
-      "event.preventDefault();",
-      "event.preventDefault();",
-      "event.preventDefault();",
-      "event.preventDefault();",
-      "event.preventDefault();"
-    ],
-    "packages/plitejs/src/react/editable/content-root-navigation.ts": [
-      "event.preventDefault();",
-      "event.preventDefault();"
-    ],
-    "packages/plitejs/src/react/editable/rendered-line-motion.ts": [
-      "event.preventDefault();"
-    ],
     "packages/plitejs/src/react/editable/root-interaction-controller.ts": [
       "event.preventDefault();",
       "event.preventDefault();",
@@ -372,11 +348,7 @@
       "event.preventDefault();",
       "event.preventDefault();"
     ],
-    "packages/plitejs/src/react/editable/runtime-focus-mouse-events.ts": [
-      "event.preventDefault();"
-    ],
     "packages/plitejs/src/react/editable/selection-reconciler.ts": [
-      "event.preventDefault();",
       "event.preventDefault();"
     ],
     "packages/plitejs/src/react/hooks/android-input-manager/android-input-manager.ts": [

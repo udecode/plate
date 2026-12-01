@@ -546,7 +546,10 @@ export const applyEditableMouseDown = ({
     return null;
   }
 
-  if (isNativeDraggableTarget(editor, event.target)) {
+  if (
+    (event.button ?? 0) !== 0 ||
+    isNativeDraggableTarget(editor, event.target)
+  ) {
     onMouseDown?.(event);
     return false;
   }
@@ -564,6 +567,7 @@ export const applyEditableMouseDown = ({
     });
 
   if (modelTargetOwnsSelection) {
+    // native-override: primary press on a non-draggable void or object surface is owned by model selection so the browser must not place a DOM caret
     event.preventDefault();
   } else {
     preferNativePressSelection(inputController);

@@ -194,6 +194,7 @@ export const moveByRenderedLines = ({
   });
 
   if (!landing) return null;
+  // native-override: Firefox jumps to the end when ArrowUp or ArrowDown enters a scroll container so Plite commits the measured line landing
   event.preventDefault();
   endSelectionImport(inputController);
   const target = {

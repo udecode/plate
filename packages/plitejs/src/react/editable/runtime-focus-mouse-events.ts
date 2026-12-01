@@ -442,7 +442,7 @@ export const useRuntimeFocusMouseEvents = ({
         recordEditableUserGesture(inputController, editor);
       }
 
-      if (readOnly || interactiveTarget) {
+      if (readOnly || interactiveTarget || (event.button ?? 0) !== 0) {
         return;
       }
 
@@ -460,6 +460,7 @@ export const useRuntimeFocusMouseEvents = ({
         });
 
       if (selectedPath && !nativeDraggable) {
+        // native-override: primary press selected a non-draggable void or object owner in the model so the browser must not place a DOM caret
         event.preventDefault();
       }
     },

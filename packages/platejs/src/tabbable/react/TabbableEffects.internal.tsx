@@ -237,13 +237,21 @@ export function TabbableEffects() {
       event: KeyboardEvent,
       {
         externalOnly,
-        preventDefault,
+        preventTarget,
       }: {
         externalOnly: boolean;
-        preventDefault: () => void;
+        preventTarget: { preventDefault: () => void };
       }
     ): boolean => {
-      if (event.key !== 'Tab' || event.defaultPrevented) return false;
+      if (
+        event.key !== 'Tab' ||
+        event.altKey ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.defaultPrevented
+      ) {
+        return false;
+      }
 
       const { insertTabbableEntries, isTabbable, query } = editor
         .plugin(TabbablePlugin)
@@ -394,7 +402,8 @@ export function TabbableEffects() {
       );
 
       if (tabDestination) {
-        preventDefault();
+        // native-override: Tab or Shift+Tab resolved an explicit editor or void stop so native browser tab order must not also advance focus
+        preventTarget.preventDefault();
 
         switch (tabDestination.type) {
           case 'dom-node': {
@@ -428,7 +437,7 @@ export function TabbableEffects() {
       (event) =>
         handleTab(event.nativeEvent, {
           externalOnly: false,
-          preventDefault: () => event.preventDefault(),
+          preventTarget: event,
         })
     );
 
@@ -436,7 +445,7 @@ export function TabbableEffects() {
     const externalHandler = (event: KeyboardEvent) => {
       handleTab(event, {
         externalOnly: true,
-        preventDefault: () => event.preventDefault(),
+        preventTarget: event,
       });
     };
 

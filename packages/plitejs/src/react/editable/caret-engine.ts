@@ -1060,6 +1060,7 @@ const moveEditableCaret = ({
       : ownerNavigationTarget;
 
   if (selectableOwnerTarget) {
+    // native-override: model-owned navigation onto, off, or across a selectable void, object, or boundary owner must not run native arrow motion
     event.preventDefault();
     const target = getVisibleOwnerTarget(
       coverage,
@@ -1133,6 +1134,7 @@ const moveEditableCaret = ({
       selection,
     })
   ) {
+    // native-override: collapsed vertical arrow at the document start or end must stay at the boundary instead of letting the browser drift or scroll
     event.preventDefault();
     return caretMovementHandled();
   }
@@ -1167,6 +1169,7 @@ const moveEditableCaret = ({
   );
 
   if (plainVerticalLargeDocumentPlugin) {
+    // native-override: virtualized large-document vertical Shift+Arrow extension crosses unmounted blocks so Plite computes and paints the model selection
     event.preventDefault();
     const nextSelection = {
       anchor:
@@ -1211,6 +1214,7 @@ const moveEditableCaret = ({
   );
 
   if (plainVerticalDOMCoveragePlugin) {
+    // native-override: vertical arrow crosses an unrendered DOMCoverage materialize boundary so Plite updates selection in the model
     event.preventDefault();
     moveSelectionAndRespectBoundaries({
       coverage,
@@ -1235,6 +1239,7 @@ const moveEditableCaret = ({
   const documentBoundaryMove = getDocumentBoundaryKeyboardMove(nativeEvent);
 
   if (documentBoundaryMove) {
+    // native-override: Ctrl+Home/End and Cmd+ArrowUp/Down jump to document bounds in the model so virtualized, void, and skipped boundaries stay valid
     event.preventDefault();
     moveSelectionAndRespectBoundaries({
       coverage,
@@ -1267,6 +1272,7 @@ const moveEditableCaret = ({
   const lineBoundaryMove = getLineBoundaryKeyboardMove(nativeEvent);
 
   if (lineBoundaryMove) {
+    // native-override: Home/End and macOS Ctrl+A/E line-boundary moves use Plite visual line geometry and respect DOMCoverage skip boundaries
     event.preventDefault();
     moveSelectionAndRespectBoundaries({
       coverage,
@@ -1284,32 +1290,18 @@ const moveEditableCaret = ({
     return caretMovementHandled();
   }
 
-  // COMPAT: Certain browsers don't handle the selection updates properly.
-  // In Chrome, the selection isn't properly extended. In Firefox, the
-  // selection isn't properly collapsed. (2017/10/17)
-  if (Hotkeys.isMoveLineBackward(nativeEvent)) {
-    event.preventDefault();
-    moveSelectionAndRespectBoundaries({
-      coverage,
-      domPhaseScheduler,
-      editor,
-      move: () => {
-        dispatchCommand(editor, editorCommands.move, {
-          options: { reverse: true, unit: 'line' },
-        });
-      },
-      reverse: true,
-      selection,
-      updatePolicy: plainVerticalLargeDocumentSelection
-        ? largeDocumentVerticalSelectionUpdatePolicy
-        : undefined,
-      writeViewSelection: plainVerticalLargeDocumentSelection,
-      viewSelectionRootElement: event.currentTarget,
-    });
-    return caretMovementHandled();
-  }
+  const lineMove = Hotkeys.isMoveLineBackward(nativeEvent)
+    ? { extend: false, reverse: true }
+    : Hotkeys.isMoveLineForward(nativeEvent)
+      ? { extend: false, reverse: false }
+      : Hotkeys.isExtendLineBackward(nativeEvent)
+        ? { extend: true, reverse: true }
+        : Hotkeys.isExtendLineForward(nativeEvent)
+          ? { extend: true, reverse: false }
+          : null;
 
-  if (Hotkeys.isMoveLineForward(nativeEvent)) {
+  if (lineMove) {
+    // native-override: line-unit move and extend hotkeys diverge across browsers and must respect DOMCoverage boundaries in the model
     event.preventDefault();
     moveSelectionAndRespectBoundaries({
       coverage,
@@ -1317,58 +1309,17 @@ const moveEditableCaret = ({
       editor,
       move: () => {
         dispatchCommand(editor, editorCommands.move, {
-          options: { unit: 'line' },
+          options: {
+            ...(lineMove.extend ? { edge: 'focus' } : {}),
+            ...(lineMove.reverse ? { reverse: true } : {}),
+            unit: 'line',
+          },
         });
       },
-      reverse: false,
-      selection,
-      updatePolicy: plainVerticalLargeDocumentSelection
-        ? largeDocumentVerticalSelectionUpdatePolicy
-        : undefined,
-      writeViewSelection: plainVerticalLargeDocumentSelection,
-      viewSelectionRootElement: event.currentTarget,
-    });
-    return caretMovementHandled();
-  }
-
-  if (Hotkeys.isExtendLineBackward(nativeEvent)) {
-    event.preventDefault();
-    moveSelectionAndRespectBoundaries({
-      coverage,
-      domPhaseScheduler,
-      editor,
-      move: () => {
-        dispatchCommand(editor, editorCommands.move, {
-          options: { edge: 'focus', reverse: true, unit: 'line' },
-        });
-      },
-      boundarySkipUnit: 'line',
-      preserveAnchorOnBoundarySkip: true,
-      reverse: true,
-      selection,
-      updatePolicy: plainVerticalLargeDocumentSelection
-        ? largeDocumentVerticalSelectionUpdatePolicy
-        : undefined,
-      writeViewSelection: plainVerticalLargeDocumentSelection,
-      viewSelectionRootElement: event.currentTarget,
-    });
-    return caretMovementHandled();
-  }
-
-  if (Hotkeys.isExtendLineForward(nativeEvent)) {
-    event.preventDefault();
-    moveSelectionAndRespectBoundaries({
-      coverage,
-      domPhaseScheduler,
-      editor,
-      move: () => {
-        dispatchCommand(editor, editorCommands.move, {
-          options: { edge: 'focus', unit: 'line' },
-        });
-      },
-      boundarySkipUnit: 'line',
-      preserveAnchorOnBoundarySkip: true,
-      reverse: false,
+      ...(lineMove.extend
+        ? { boundarySkipUnit: 'line', preserveAnchorOnBoundarySkip: true }
+        : {}),
+      reverse: lineMove.reverse,
       selection,
       updatePolicy: plainVerticalLargeDocumentSelection
         ? largeDocumentVerticalSelectionUpdatePolicy
@@ -1418,6 +1369,7 @@ const moveEditableCaret = ({
                   : null;
 
   if (horizontal) {
+    // native-override: horizontal character and word moves enforce visual bidi order, inline voids, non-selectable elements, and DOMCoverage boundaries
     event.preventDefault();
     const reverse = horizontal.direction === 'left';
     const modelReverse = getHorizontalModelReverse(editor, event, selection);

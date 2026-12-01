@@ -1553,7 +1553,6 @@ const applyContentRootViewSelectionAction = ({
   getActiveContentRootOwner,
   getContentRootOwnerViewEditor,
   getMountedViewEditor,
-  preventDefault,
   preferredX,
   selection,
 }: {
@@ -1562,7 +1561,6 @@ const applyContentRootViewSelectionAction = ({
   sourceElement?: HTMLElement | null;
   action: ContentRootViewSelectionAction | null;
   extend?: boolean;
-  preventDefault?: () => void;
   preferredX?: number;
   selection: Range | null;
 } & ContentRootViewEditorLookup): ContentRootNavigationResult => {
@@ -1717,7 +1715,6 @@ const applyContentRootViewSelectionAction = ({
           sourceElement,
           selectionSourceEditor
         );
-        preventDefault?.();
 
         return { handled: true, overtaken: !shown };
       }
@@ -1732,7 +1729,6 @@ const applyContentRootViewSelectionAction = ({
         sourceElement,
         selectionSourceEditor
       );
-      preventDefault?.();
 
       return { handled: true, overtaken: !shown };
     }
@@ -1812,8 +1808,6 @@ const applyContentRootViewSelectionAction = ({
     selectionSourceEditor
   );
 
-  preventDefault?.();
-
   return {
     handled: true,
     overtaken: !shown,
@@ -1879,13 +1873,14 @@ export const applyContentRootViewSelection = ({
       getContentRootOwnerViewEditor,
       getMountedViewEditor,
       preferredX,
-      preventDefault: () => {
-        event.preventDefault();
-      },
       selection,
     });
 
-    if (result.handled) ANSWERED_KEYS.add(event.nativeEvent);
+    if (result.handled) {
+      // native-override: cross-root selection extension painted a projected view selection so native arrow motion must not move the DOM caret
+      event.preventDefault();
+      ANSWERED_KEYS.add(event.nativeEvent);
+    }
 
     return result;
   });
@@ -2013,6 +2008,7 @@ const selectContentRootTarget = ({
     root: target.root,
   });
 
+  // native-override: cross-root navigation or projected-selection collapse moved the caret across roots so native source-root handling must not run
   event.preventDefault();
   writePliteViewSelection(editor, null, {
     place: () => {
