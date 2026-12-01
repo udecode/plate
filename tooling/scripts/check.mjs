@@ -29,6 +29,7 @@ import { packageTestFiles } from '../entrypoints/entrypoint-turbo.mjs';
 import { freshRun, openCache } from './check-cache.mjs';
 import {
   commonDir,
+  ensureStandaloneLockfiles,
   installLockfile,
   INTERRUPTED,
   lockfileInstalled,
@@ -1802,6 +1803,20 @@ const main = async () => {
       scope: ran,
       step,
     });
+  }
+  if (selected.length > 0) {
+    const standalone = ensureStandaloneLockfiles(root, {
+      onInstall: (dir) =>
+        console.info(
+          `[check] ${relative(root, dir)}/${LOCKFILE} is missing or out of date in node_modules; installing it.`
+        ),
+    });
+    if (standalone !== null) {
+      console.error(
+        `[check] pnpm install in ${relative(root, standalone.dir)} failed, so the steps would run against missing or stale node_modules:\n${standalone.output}`
+      );
+      return 1;
+    }
   }
   const group = Boolean(process.env.GITHUB_ACTIONS);
   const results = new Map();

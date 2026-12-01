@@ -29,12 +29,17 @@ export const lockfileInstalled = (root) => {
  * Installs `root`'s pnpm-lock.yaml, from the store first and then from the
  * network, and returns null, or pnpm's output when both installs fail.
  */
-export const installLockfile = (root) => {
+export const installLockfile = (root, { ignoreWorkspace = false } = {}) => {
   let output = '';
   for (const offline of [true, false]) {
     const result = spawnSync(
       'pnpm',
-      ['install', '--frozen-lockfile', ...(offline ? ['--offline'] : [])],
+      [
+        'install',
+        '--frozen-lockfile',
+        ...(ignoreWorkspace ? ['--ignore-workspace'] : []),
+        ...(offline ? ['--offline'] : []),
+      ],
       { cwd: root, encoding: 'utf-8', maxBuffer: 64 << 20 }
     );
     if (result.status === 0) return null;
@@ -42,6 +47,47 @@ export const installLockfile = (root) => {
     if (output.includes('ERR_PNPM_OUTDATED_LOCKFILE')) break;
   }
   return output;
+};
+
+const STANDALONE_SKIP = new Set([
+  'apps',
+  'node_modules',
+  'packages',
+  'templates',
+]);
+
+/**
+ * Top-level package directories outside the root workspace that carry their own
+ * pnpm-lock.yaml and need an isolated `--ignore-workspace` install.
+ */
+export const standaloneLockfileDirs = (root) =>
+  readdirSync(root, { withFileTypes: true })
+    .filter(
+      (entry) =>
+        entry.isDirectory() &&
+        !entry.name.startsWith('.') &&
+        !STANDALONE_SKIP.has(entry.name) &&
+        existsSync(join(root, entry.name, 'package.json')) &&
+        existsSync(join(root, entry.name, 'pnpm-lock.yaml'))
+    )
+    .map((entry) => join(root, entry.name))
+    .sort((a, b) => a.localeCompare(b));
+
+/**
+ * Installs any missing or stale standalone lockfiles under `root`.
+ * Returns `{ dir, output }` on the first failure, or null when all succeed.
+ */
+export const ensureStandaloneLockfiles = (
+  root,
+  { dirs = standaloneLockfileDirs(root), onInstall } = {}
+) => {
+  for (const dir of dirs) {
+    if (lockfileInstalled(dir) === true) continue;
+    onInstall?.(dir);
+    const output = installLockfile(dir, { ignoreWorkspace: true });
+    if (output !== null) return { dir, output };
+  }
+  return null;
 };
 
 export const commonDir = (root) => {

@@ -10,6 +10,10 @@ import { delimiter, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { freshRun, openCache } from './check-cache.mjs';
+import {
+  ensureStandaloneLockfiles,
+  standaloneLockfileDirs,
+} from './check-steps.mjs';
 import { isProse } from './check.mjs';
 
 const CODE_FILE_RE = /\.[cm]?[jt]sx?$/u;
@@ -142,6 +146,25 @@ function main() {
   if (cover) {
     console.info(`Lint ${cover.label}, so it did not run again.`);
     process.exit(0);
+  }
+  if (files.length > 0) {
+    const neededStandalone = standaloneLockfileDirs(root).filter((dir) => {
+      const rel = relative(root, dir);
+      return own.some((path) => path === rel || path.startsWith(`${rel}/`));
+    });
+    const standalone = ensureStandaloneLockfiles(root, {
+      dirs: neededStandalone,
+      onInstall: (dir) =>
+        console.info(
+          `[lint:task] ${relative(root, dir)}/pnpm-lock.yaml is missing or out of date in node_modules; installing it.`
+        ),
+    });
+    if (standalone !== null) {
+      console.error(
+        `[lint:task] pnpm install in ${relative(root, standalone.dir)} failed:\n${standalone.output}`
+      );
+      process.exit(1);
+    }
   }
   cache.watch();
   cache.begin(scope.name);
