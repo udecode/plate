@@ -17,6 +17,7 @@ import {
   type CompiledPlateModel,
 } from '../../../internal/plugin/compilePlateModel';
 import {
+  assertOptionsObject,
   resolveFormatProjection,
   resolveLossPolicy,
   resolveTextParseLimits,
@@ -323,14 +324,17 @@ const decodeMaterializedHtmlWithEditor = (
     );
     // Preparation runs after the source pass, so its writes are checked here.
     if (artifact.prepareDocument.length > 0) {
-      sanitizeHtmlDom(root, (element, removal) =>
-        preparedRemovals.push(
-          unsafeContentDiagnostic(
-            removal,
-            { source: htmlTreeLocation(root, element) },
-            lossPolicy
-          )
-        )
+      sanitizeHtmlDom(
+        root,
+        (element, removal) =>
+          preparedRemovals.push(
+            unsafeContentDiagnostic(
+              removal,
+              { source: htmlTreeLocation(root, element) },
+              lossPolicy
+            )
+          ),
+        { admitsMathml: artifact.matcherIndex.tags.has('math') }
       );
     }
     const normalized =
@@ -439,6 +443,7 @@ const decodeHtmlAstWithEditor = (
   options: HtmlEditorParseOptions,
   readState: HtmlStateReader
 ): HtmlDocumentParseResult | HtmlSliceParseResult => {
+  assertOptionsObject('HTML parse', options, true);
   resolveLossPolicy(options.lossPolicy);
   const limits = resolveTextParseLimits('HTML', options.limits);
   const targetDocument = ownerDocument ?? createBrowserHtmlDocument();
@@ -590,6 +595,7 @@ const serializeHtmlWithEditor = <V extends Value = Value>(
   editor: Editor,
   options: HtmlEditorSerializeOptions<V> = {}
 ): HtmlSerializeResult => {
+  assertOptionsObject('HTML serialization', options, true);
   const lossPolicy = resolveLossPolicy(options.lossPolicy);
   const projection = resolveFormatProjection(options.projection);
 

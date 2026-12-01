@@ -160,7 +160,12 @@ const compileWrites = (
 
         return;
       }
-      setWrite(attributeWrites, name, normalized, 'attribute');
+      setWrite(
+        attributeWrites,
+        name,
+        decision && 'value' in decision ? decision.value : normalized,
+        'attribute'
+      );
     });
   }
   if (value.style !== undefined) {

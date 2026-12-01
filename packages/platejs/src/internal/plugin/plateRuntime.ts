@@ -87,8 +87,11 @@ export const markInnerWrapNodeChildren = <T extends object>(wrapper: T): T => {
 export const isInnerWrapNodeChildren = (wrapper: unknown) =>
   typeof wrapper === 'function' && INNER_WRAP_NODE_CHILDREN.has(wrapper);
 
-export const getPlateRuntimeOwner = (editor: object): RuntimeEditor =>
-  getInternalEditorRuntimeOwner(editor as RuntimeEditor);
+export function getPlateRuntimeOwner<E extends RuntimeEditor>(editor: E): E;
+export function getPlateRuntimeOwner(editor: object): RuntimeEditor;
+export function getPlateRuntimeOwner(editor: object): RuntimeEditor {
+  return getInternalEditorRuntimeOwner(editor as RuntimeEditor);
+}
 
 export const clearPlateRuntimeCandidate = (editor: object) => {
   CANDIDATE_PLATE_RUNTIMES.delete(getPlateRuntimeOwner(editor));

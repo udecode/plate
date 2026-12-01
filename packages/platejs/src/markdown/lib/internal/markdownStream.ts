@@ -12,6 +12,7 @@ import {
 } from '../../../core';
 import { sameUpToListIds } from '../../../features/list/lib/listIdentity.internal';
 import {
+  assertOptionsObject,
   partitionErrorFirstDiagnostics,
   resolveLossPolicy,
   resolveTextParseLimits,
@@ -599,6 +600,7 @@ export const createMarkdownStream = <V extends Value = Value>(
   getOwnerStates: () => readonly unknown[],
   options: MarkdownStreamOptions = {}
 ): MarkdownStream<V> => {
+  assertOptionsObject('Markdown stream', options, true);
   const mode = options.mode ?? 'blocks';
 
   if (mode !== 'blocks' && mode !== 'inline') {

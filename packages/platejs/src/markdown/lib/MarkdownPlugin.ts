@@ -19,6 +19,8 @@ import type { RuntimePluginReference } from '../../facade';
 import { getPlateNodeMappingContributions } from '../../internal/plugin/collectPlateNodeMappings';
 import { getCompiledPlateModel } from '../../internal/plugin/compilePlateModel';
 import {
+  assertDetachedPlugins,
+  assertOptionsObject,
   resolveFormatProjection,
   resolveLossPolicy,
   resolveTextParseLimits,
@@ -515,6 +517,7 @@ export const MarkdownPlugin = definePlugin(PLUGINS.markdown, {
         parseMarkdownSliceWithRuntime(runtime, source, options)
       ),
     serialize: (options = {}) => {
+      assertOptionsObject('Markdown serialization', options, true);
       resolveLossPolicy(options.lossPolicy);
       const projection = resolveFormatProjection(options.projection);
 
@@ -570,6 +573,7 @@ export const parseMarkdown = (
   source: string,
   options: MarkdownParseOptions
 ): MarkdownDocumentParseResult => {
+  assertDetachedPlugins('Markdown parse', options);
   const { plugins, schema, ...policy } = options;
 
   resolveLossPolicy(policy.lossPolicy);
@@ -584,6 +588,7 @@ export const serializeMarkdown = (
   document: EditorDocumentValue,
   options: MarkdownSerializeOptions
 ): MarkdownSerializeResult => {
+  assertDetachedPlugins('Markdown serialization', options);
   const { plugins, schema, ...policy } = options;
 
   resolveLossPolicy(policy.lossPolicy);

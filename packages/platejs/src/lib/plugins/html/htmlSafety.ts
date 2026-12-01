@@ -207,8 +207,24 @@ const isAriaHidden = (element: Element) => {
  */
 export const sanitizeHtmlDom = (
   root: Element,
-  report: (element: Element, removal: HtmlUnsafeRemoval) => void
+  report: (element: Element, removal: HtmlUnsafeRemoval) => void,
+  options?: Readonly<{ admitsMathml?: boolean }>
 ) => {
+  const admitsMathml = options?.admitsMathml ?? false;
+  const mathmlPlace = (
+    element: Element,
+    tag: string
+  ): HtmlMathmlPlace | undefined => {
+    if (!admitsMathml) return undefined;
+    if (tag === 'math' && element.parentElement?.closest('math') === null) {
+      return 'outside';
+    }
+    if (element.closest('math') !== null) {
+      return isAriaHidden(element) ? 'hidden' : 'inside';
+    }
+
+    return undefined;
+  };
   const sanitizeAttributes = (element: Element, tag: string) => {
     let removedSource = false;
 
@@ -238,8 +254,11 @@ export const sanitizeHtmlDom = (
     for (const element of Array.from(parent.childNodes)) {
       if (!isHtmlElement(element)) continue;
       const tag = element.tagName.toLowerCase();
-      const removal = decideHtmlElement(element.namespaceURI, tag, () =>
-        isAriaHidden(element)
+      const removal = decideHtmlElement(
+        element.namespaceURI,
+        tag,
+        () => isAriaHidden(element),
+        mathmlPlace(element, tag)
       );
 
       if (removal) {
@@ -264,8 +283,11 @@ export const sanitizeHtmlDom = (
     }
   };
   const tag = root.tagName.toLowerCase();
-  const removal = decideHtmlElement(root.namespaceURI, tag, () =>
-    isAriaHidden(root)
+  const removal = decideHtmlElement(
+    root.namespaceURI,
+    tag,
+    () => isAriaHidden(root),
+    mathmlPlace(root, tag)
   );
 
   // The caller holds the root, so an unsafe root is emptied instead of removed.

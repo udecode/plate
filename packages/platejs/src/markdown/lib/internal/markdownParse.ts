@@ -19,6 +19,7 @@ import {
 } from '../../../core';
 import {
   assertErrorFirstDiagnostics,
+  assertOptionsObject,
   repairLocation,
   resolveLossPolicy,
   resolveTextParseLimits,
@@ -605,6 +606,7 @@ export const parseMarkdownDocumentWithRuntime = (
   source: string,
   options: MarkdownParsePolicy = {}
 ): MarkdownDocumentParseResult => {
+  assertOptionsObject('Markdown parse', options, true);
   resolveLossPolicy(options.lossPolicy);
   resolveTextParseLimits('Markdown', options.limits);
   const diagnostics = new MarkdownDiagnostics();
@@ -678,6 +680,7 @@ export const parseMarkdownSliceWithRuntime = (
   options: MarkdownParsePolicy = {},
   hooks?: Pick<MarkdownSegmentHooks, 'onRootChildren'>
 ): MarkdownSliceParseResult => {
+  assertOptionsObject('Markdown slice parse', options, true);
   resolveLossPolicy(options.lossPolicy);
   resolveTextParseLimits('Markdown', options.limits);
   const diagnostics = new MarkdownDiagnostics();
@@ -956,6 +959,7 @@ export const parseMarkdownPlaceholdersWithRuntime = (
   source: string,
   options: MarkdownPlaceholderParseOptions
 ): MarkdownPlaceholderParseResult => {
+  assertOptionsObject('Markdown placeholder parse', options);
   const lossPolicy = resolveLossPolicy(options.lossPolicy);
   const limits = resolveTextParseLimits('Markdown', options.limits);
   const parseOptions: MarkdownParsePolicy = {
@@ -965,6 +969,10 @@ export const parseMarkdownPlaceholdersWithRuntime = (
 
   const diagnostics = new MarkdownDiagnostics();
   const { tag } = options;
+
+  if (typeof tag !== 'string') {
+    throw new TypeError('Markdown placeholder tag must be a string.');
+  }
 
   if (!MARKDOWN_TAG_NAME.test(tag)) {
     reportPlaceholderTagError(
@@ -1178,6 +1186,7 @@ export const parseMarkdownInlineWithRuntime = (
   source: string,
   options: MarkdownParsePolicy = {}
 ): MarkdownSliceParseResult => {
+  assertOptionsObject('Markdown inline parse', options, true);
   resolveLossPolicy(options.lossPolicy);
   resolveTextParseLimits('Markdown', options.limits);
   const diagnostics = new MarkdownDiagnostics();

@@ -20,6 +20,33 @@ export const DEFAULT_TEXT_PARSE_LIMITS: TextParseLimits = Object.freeze({
   maxNodes: 100_000,
 });
 
+/** Validate that a format options bag is a plain object (or omitted when optional). */
+export const assertOptionsObject = (
+  formatLabel: string,
+  options: unknown,
+  optional = false
+): void => {
+  if (optional && options === undefined) return;
+  if (
+    typeof options !== 'object' ||
+    options === null ||
+    Array.isArray(options)
+  ) {
+    throw new TypeError(`${formatLabel} options must be an object.`);
+  }
+};
+
+/** Validate a detached format options bag and its required `plugins` array upfront. */
+export const assertDetachedPlugins = (
+  formatLabel: string,
+  options: unknown
+): void => {
+  assertOptionsObject(formatLabel, options);
+  if (!Array.isArray((options as Readonly<{ plugins?: unknown }>).plugins)) {
+    throw new TypeError(`${formatLabel} requires a plugins array.`);
+  }
+};
+
 /** Validate and default a format `lossPolicy` option upfront. */
 export const resolveLossPolicy = (
   lossPolicy?: FormatLossPolicy

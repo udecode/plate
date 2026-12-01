@@ -30,6 +30,7 @@ import {
   getPlateRuntime,
 } from '../../../internal/plugin/compilePlateModel';
 import {
+  assertDetachedPlugins,
   partitionErrorFirstDiagnostics,
   repairLocation,
   resolveLossPolicy,
@@ -3217,9 +3218,10 @@ export function importDocx<const TRetainSource extends boolean = false>(
   source: ArrayBuffer | Blob,
   options: DocxImportOptions<TRetainSource>
 ): Promise<DocxImportResult<TRetainSource>> {
-  if (!options || !Array.isArray(options.plugins)) {
-    throw new TypeError('DOCX import requires a plugins array.');
+  if (!(source instanceof ArrayBuffer) && !(source instanceof Blob)) {
+    throw new TypeError('DOCX import requires an ArrayBuffer or Blob source.');
   }
+  assertDetachedPlugins('DOCX import', options);
   const lossPolicy = resolveLossPolicy(options.lossPolicy);
   if (
     options.retainSource !== undefined &&

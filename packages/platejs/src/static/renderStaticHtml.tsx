@@ -2,6 +2,11 @@ import React from 'react';
 
 import type { AuthoredProjectionDiagnostic } from '../authored';
 import { type EditorDocumentValue, projectEditorView } from '../facade';
+import {
+  assertOptionsObject,
+  resolveFormatProjection,
+} from '../internal/plugin/conversionLaws';
+import { getPlateRuntimeOwner } from '../internal/plugin/plateRuntime';
 import type { BasePluginInput, Editor, EditorReference } from '../lib';
 import { projectPlateFormatDocument } from '../lib/editor/withPlite';
 import {
@@ -96,16 +101,17 @@ export const renderStaticHtml = async <
   T extends EditorStaticProps = EditorStaticProps,
 >(
   editor: EditorReference,
-  {
+  options: RenderStaticHtmlOptions<T> = {}
+): Promise<StaticHtmlResult> => {
+  assertOptionsObject('Static HTML', options, true);
+  const {
     component: Component = EditorStatic as React.ComponentType<T>,
     document: documentOption,
     presentation,
-    projection,
+    projection: rawProjection,
     props = {},
-  }: RenderStaticHtmlOptions<T> = {}
-): Promise<StaticHtmlResult> => {
-  const plateEditor = editor as unknown as Editor;
-  const document = documentOption ?? plateEditor.read.value();
+  } = options;
+  const projection = resolveFormatProjection(rawProjection);
   const appearance = { ...props } as Record<string, unknown>;
 
   for (const key of [
@@ -125,12 +131,14 @@ export const renderStaticHtml = async <
       );
     }
   }
+  const plateEditor = editor as unknown as Editor;
+  const document = documentOption ?? plateEditor.read.value();
   const projected = projectPlateFormatDocument(
     plateEditor,
     document,
     projection
   );
-  const renderEditor = projectEditorView(plateEditor, {
+  const renderEditor = projectEditorView(getPlateRuntimeOwner(plateEditor), {
     document: projected.document,
   });
 

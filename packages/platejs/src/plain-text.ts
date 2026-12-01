@@ -5,6 +5,7 @@ import type {
 } from './facade';
 import { serializePlatePlainText } from './internal/plugin/compilePlainTextMappings';
 import {
+  assertOptionsObject,
   isLiveEditor,
   resolveFormatProjection,
 } from './internal/plugin/conversionLaws';
@@ -86,6 +87,7 @@ export function serializePlainText(
   source: Editor | EditorDocumentValue,
   options: PlainTextDocumentOptions | PlainTextEditorOptions = {}
 ): PlainTextSerializeResult {
+  assertOptionsObject('Plain-text serialization', options, true);
   const projection = resolveFormatProjection(options.projection);
 
   if (isLiveEditor(source)) {

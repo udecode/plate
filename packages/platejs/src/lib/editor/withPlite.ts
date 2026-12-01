@@ -71,7 +71,10 @@ import {
   FORMAT_PROJECTION_REQUIRED_MESSAGE,
   resolveFormatProjection,
 } from '../../internal/plugin/conversionLaws';
-import { clearPlateRuntimeCandidate } from '../../internal/plugin/plateRuntime';
+import {
+  clearPlateRuntimeCandidate,
+  getPlateRuntimeOwner,
+} from '../../internal/plugin/plateRuntime';
 import { clearPluginStores } from '../../internal/plugin/pluginStore';
 import {
   collectPlatePluginSourceCandidates,
@@ -1165,7 +1168,7 @@ export const withProjectedFormatEditor = <T>(
   ) => T
 ): T => {
   const projected = projectPlateFormatDocument(editor, document, projection);
-  const view = projectEditorView(editor, {
+  const view = projectEditorView(getPlateRuntimeOwner(editor), {
     document: projected.document,
   });
 

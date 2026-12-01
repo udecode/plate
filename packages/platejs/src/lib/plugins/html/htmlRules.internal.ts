@@ -20,7 +20,6 @@ import {
   getHtmlMappingSchemaFamilies,
   getPluginSchemaFamily,
 } from '../../../internal/utils/mergePlugins';
-import { decideUrl } from '../../../internal/utils/urlPolicy';
 import type { Editor } from '../../editor';
 import type {
   AnyBasePlugin,
@@ -34,7 +33,7 @@ import {
   matches,
   normalizeStyleName,
 } from './htmlMatcher.internal';
-import type { HtmlUnsafeRemoval } from './htmlSafety';
+import { isResourceBearingCss, type HtmlUnsafeRemoval } from './htmlSafety';
 import type {
   HtmlDiagnostic,
   HtmlErrorDiagnostic,
@@ -189,10 +188,6 @@ export const HTML_STYLE_NAME_RE =
 const HTML_UNSAFE_STYLE_VALUE_RE =
   /[;{}\\]|\/\*|\*\/|\bimage-set\s*\(|\bsrc\s*\(/i;
 
-const HTML_STYLE_URL_RE = /\burl *\(/gi;
-
-const HTML_UNQUOTED_STYLE_URL_RE = /["'()\s]/;
-
 // Unmapped embedded content is lost even when its fallback children survive.
 // A <picture> is only a container: its <img> reports for itself. Mappings that
 // decline one instance report their own loss.
@@ -233,47 +228,11 @@ const hasControlCharacter = (value: string) => {
   return false;
 };
 
-// A CSS resource loads automatically, so each `url()` meets the image role.
-export const isSafeStyleValue = (value: string) => {
-  if (hasControlCharacter(value) || HTML_UNSAFE_STYLE_VALUE_RE.test(value)) {
-    return false;
-  }
-  HTML_STYLE_URL_RE.lastIndex = 0;
-  let match = HTML_STYLE_URL_RE.exec(value);
-
-  while (match) {
-    let offset = HTML_STYLE_URL_RE.lastIndex;
-
-    while (value[offset] === ' ') offset += 1;
-    const quote =
-      value[offset] === '"' || value[offset] === "'" ? value[offset] : null;
-    let url: string;
-
-    if (quote) {
-      const end = value.indexOf(quote, offset + 1);
-
-      if (end === -1) return false;
-      url = value.slice(offset + 1, end);
-      offset = end + 1;
-      while (value[offset] === ' ') offset += 1;
-      if (value[offset] !== ')') return false;
-    } else {
-      const end = value.indexOf(')', offset);
-
-      if (end === -1) return false;
-      url = value.slice(offset, end).trim();
-      if (HTML_UNQUOTED_STYLE_URL_RE.test(url)) return false;
-      offset = end;
-    }
-    const decision = decideUrl('image', url);
-
-    if (!decision.ok && decision.reason !== 'empty') return false;
-    HTML_STYLE_URL_RE.lastIndex = offset + 1;
-    match = HTML_STYLE_URL_RE.exec(value);
-  }
-
-  return true;
-};
+// Resource-bearing CSS (`url()`, `image-set()`, `src()`, `@import`) never survives HTML safety.
+export const isSafeStyleValue = (value: string) =>
+  !hasControlCharacter(value) &&
+  !HTML_UNSAFE_STYLE_VALUE_RE.test(value) &&
+  !isResourceBearingCss(value);
 
 export const normalizeAttributeName = (name: string) => name.toLowerCase();
 

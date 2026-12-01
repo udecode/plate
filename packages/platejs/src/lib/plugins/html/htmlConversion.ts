@@ -1,5 +1,6 @@
 import type { EditorDocumentValue } from '../../../facade';
 import {
+  assertDetachedPlugins,
   resolveFormatProjection,
   resolveLossPolicy,
   resolveTextParseLimits,
@@ -24,6 +25,7 @@ export const parseHtmlWithDocument = (
   options: HtmlParseOptions,
   getOwnerDocument: () => Document
 ): HtmlDocumentParseResult => {
+  assertDetachedPlugins('HTML parse', options);
   resolveLossPolicy(options.lossPolicy);
   resolveTextParseLimits('HTML', options.limits);
   const ownerDocument = getOwnerDocument();
@@ -52,6 +54,7 @@ export const serializeHtml = (
   document: EditorDocumentValue,
   options: HtmlSerializeOptions
 ): HtmlSerializeResult => {
+  assertDetachedPlugins('HTML serialization', options);
   const lossPolicy = resolveLossPolicy(options.lossPolicy);
   const projection = resolveFormatProjection(options.projection);
 

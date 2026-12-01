@@ -1178,7 +1178,9 @@ const compileStorySync = (
       };
     }
 
-    const baseView = projectEditorView(editor, { document: storyDocument });
+    const baseView = projectEditorView(getPlateRuntimeOwner(editor), {
+      document: storyDocument,
+    });
     const rootViews = new Map<string, Editor>([[MAIN_ROOT_KEY, baseView]]);
     const getRootView = (root: string): Editor => {
       let view = rootViews.get(root);
