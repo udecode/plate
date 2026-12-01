@@ -324,6 +324,7 @@ export const attachInkPick = ({
       if (contact?.pointerType === 'touch') end();
       onPenDown?.();
     }
+    if (event.defaultPrevented) return;
 
     const current = tool();
 
@@ -340,6 +341,7 @@ export const attachInkPick = ({
     if (!stylusEraser && dispatchInkPassthrough(event, layer)) {
       return;
     }
+    // native-override: keep active erase, lasso, and stylus-eraser drags from starting browser text selection or drags in the editable
     event.preventDefault();
     try {
       layer.setPointerCapture(event.pointerId);

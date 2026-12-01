@@ -259,13 +259,6 @@
       "event.preventDefault();",
       "event.preventDefault();"
     ],
-    "packages/platejs/src/react/features/ink/inkCapture.internal.ts": [
-      "event.preventDefault();",
-      "if (fingerDraws() || hasStylusTouch(event)) event.preventDefault();"
-    ],
-    "packages/platejs/src/react/features/ink/inkPick.internal.ts": [
-      "event.preventDefault();"
-    ],
     "packages/plitejs/src/sync/client/lifecycle.ts": ["e?.preventDefault?.();"]
   },
   "plate/no-wall-clock-bound": {}

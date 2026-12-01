@@ -640,8 +640,11 @@ export const attachInkCapture = ({
   };
 
   const onTouch = (event: TouchEvent) => {
-    if (!tool()) return;
-    if (fingerDraws() || hasStylusTouch(event)) event.preventDefault();
+    if (event.defaultPrevented || !event.cancelable || !tool()) return;
+    if (fingerDraws() || hasStylusTouch(event)) {
+      // native-override: block touch scroll and selection callouts during active stylus or finger-draw ink input
+      event.preventDefault();
+    }
   };
 
   const onPointerDown = (event: PointerEvent) => {
@@ -649,6 +652,7 @@ export const attachInkCapture = ({
       if (contact?.pointerType === 'touch') cancel();
       onPenDown?.();
     }
+    if (event.defaultPrevented) return;
 
     const current = tool();
 
@@ -675,6 +679,7 @@ export const attachInkCapture = ({
 
     if (voidHit?.kind === 'outside-void-box') return;
 
+    // native-override: keep active draw strokes from starting browser text selection, drags, or caret focus in the editable
     event.preventDefault();
     contact = {
       brush: current.brush,
