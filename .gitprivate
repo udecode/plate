@@ -123,7 +123,6 @@ vitest.config.*
 /tooling/config/load-trace-preload.ts
 /tooling/config/vitest-load-trace.mjs
 /tooling/scripts/bench-targets.*
-/tooling/scripts/benchmark-shared-plugin-identity.*
 /tooling/scripts/check-agent-contracts.*
 /tooling/scripts/check-declaration-consumer.*
 /tooling/scripts/check-plite.*
