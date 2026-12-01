@@ -25,11 +25,13 @@ export type {
 } from './client/recovery';
 export type { WebSocketTransportOptions } from './client/websocket';
 export {
+  isSyncRefusal,
   sync,
   type SyncApi,
   type SyncConnectionState,
   type SyncPlugin,
   type SyncPluginOptions,
+  type SyncRefusal,
   type SyncStatus,
   type SyncStoppedReason,
 } from './plugin';

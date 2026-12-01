@@ -22,6 +22,67 @@ import type { CompiledEditorSchema } from './schema-compiler';
 /** Access level granted by a sync room for a connection or server turn. */
 export type SyncAccess = 'read' | 'suggest' | 'edit';
 
+const SYNC_STOPPED_REASON_VALUES = [
+  'ahead',
+  'auth',
+  'epoch',
+  'invalid',
+  'open-failed',
+  'protocol',
+  'room',
+  'schema',
+  'size',
+] as const;
+
+/** Terminal stop reason reported when `SyncStatus.connection === 'stopped'`. */
+export type SyncStoppedReason = (typeof SYNC_STOPPED_REASON_VALUES)[number];
+
+const SYNC_STOPPED_REASONS: ReadonlySet<string> = new Set(
+  SYNC_STOPPED_REASON_VALUES
+);
+
+/**
+ * Transaction write refusal payload surfaced on `editor.update.result()` when a
+ * sync session blocks a write or authored decision. Distinct from
+ * `SyncKeptRefusal`, which reports kept-conflict recovery refusals.
+ * `'sync-read-only'` covers both a read-only room grant and a revoked or
+ * unauthorized delegated actor.
+ */
+export type SyncRefusal =
+  | Readonly<{ reason: 'sync-decide-denied' }>
+  | Readonly<{ reason: 'sync-opening' }>
+  | Readonly<{ reason: 'sync-read-only' }>
+  | Readonly<{ reason: 'sync-stopped'; stoppedReason: SyncStoppedReason }>;
+
+/** Create a frozen `SyncRefusal` payload for `EditorRefusalError`. */
+export const createSyncRefusal = <TRefusal extends SyncRefusal>(
+  refusal: TRefusal
+): TRefusal => Object.freeze(refusal);
+
+/**
+ * Narrow an unknown `editor.update.result()` refusal payload to a typed
+ * `SyncRefusal`. Validates `'sync-stopped'` against the closed
+ * `SyncStoppedReason` set so malformed objects fail closed.
+ */
+export const isSyncRefusal = (value: unknown): value is SyncRefusal => {
+  if (typeof value !== 'object' || value === null) return false;
+  const candidate = value as { reason?: unknown; stoppedReason?: unknown };
+
+  if (
+    candidate.reason === 'sync-opening' ||
+    candidate.reason === 'sync-read-only' ||
+    candidate.reason === 'sync-decide-denied'
+  ) {
+    return true;
+  }
+
+  return (
+    candidate.reason === 'sync-stopped' &&
+    typeof candidate.stoppedReason === 'string' &&
+    SYNC_STOPPED_REASONS.has(candidate.stoppedReason)
+  );
+};
+
 /**
  * Delegated actor authorization inside a parent `SyncGrant`. Plain strings
  * default fail-closed to `'suggest'`; `'edit'` requires a parent `'edit'` grant.

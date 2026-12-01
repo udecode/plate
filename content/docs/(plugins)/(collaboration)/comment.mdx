@@ -425,7 +425,7 @@ comments.applyRemote({
 
 | Owner | Responsibility |
 | --- | --- |
-| `platejs/comments` | Own records, quote-verified anchors, `encodeCommentAnchor`, versioned `applyRemote`, actions, subscriptions, change-target attachment resolution, and private native range handles |
+| `platejs/comments` | Own records, quote-verified anchors, `encodeCommentAnchor`, `fitCommentBody`, versioned `applyRemote`, actions, subscriptions, change-target attachment resolution, and private native range handles |
 | `platejs/comments/react` | Add selection commands, shortcuts, highlight clicks, and `useCommentThreadIndex` |
 | Copied `comment`, `comment-toolbar-button`, `user-directory`, and `discussion` items | Style highlights; supply author profiles; render forms, cards, live block triggers, Floating Discussion, and document-level discovery |
 | Your application | Store thread rows, save `anchors()` with each document revision, broadcast incremental remote updates, supply author profiles to `UserDirectoryProvider`, and authorize mutations |
@@ -489,8 +489,8 @@ Review every report row, then save `migrated.output` together with the non-null 
 
 ### Plugins
 
-- `BaseCommentsPlugin` and `encodeCommentAnchor` from `platejs/comments` own headless data, quote-verified anchors, versioned remote reconciliation, and unified range and change attachment resolution.
-- `CommentsPlugin` and `useCommentThreadIndex` from `platejs/comments/react` add React view interactions and an area-scoped thread index.
+- `BaseCommentsPlugin`, `encodeCommentAnchor`, and `fitCommentBody` from `platejs/comments` own headless data, quote-verified anchors, comment-body schema fitting, versioned remote reconciliation, and unified range and change attachment resolution.
+- `CommentsPlugin` and `useCommentThreadIndex` from `platejs/comments/react` add React view interactions and an area-scoped thread index (`blockThreads`, `groupThreads`, and `threadBlocks`).
 
 ### Data and anchors
 
@@ -500,6 +500,7 @@ Review every report row, then save `migrated.output` together with the non-null 
 | `api.getThread(id)` | Read one stable record, or `undefined` |
 | `api.anchors()` | Read `CommentAnchors` to save with this document revision; throws once the editor is destroyed |
 | `encodeCommentAnchor(editor, range)` | Stateless helper from `platejs/comments` that encodes a live view range into a durable `CommentAnchor`, or `null` when destroyed, cross-root, invalid, or empty |
+| `fitCommentBody(body, { to, from? })` | Stateless helper from `platejs/comments` that adapts any `Value` to a target comment editor schema `to`, preserving valid marks and blocks while projecting foreign void elements through `from`'s plain-text formats when provided |
 | `api.applyRemote(update)` | Apply incremental versioned remote `{ upserts, deletes }` with `mutationId` echo reconciliation |
 | `api.getSnapshot()` | Read stable thread IDs, visible IDs, pending input, and `issues` |
 | `api.discardOrphan(id)` | Remove a saved anchor (live or unresolved) with no loaded thread; return `'discarded'` or `'not-orphan'` |

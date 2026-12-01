@@ -56,6 +56,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-01-comments-schema-fit-and-sync-permissions",
+      "href": "/registry/changelog/2026-12-01-comments-schema-fit-and-sync-permissions.json",
+      "status": "draft",
+      "kind": "fix",
+      "summary": "Adapt rich comment bodies via fitCommentBody, fix multi-block suggestion thread counts, and tighten sync suggestion permissions",
+      "change": {
+        "type": "source",
+        "date": "2026-12-01",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["comment", "discussion", "comment-toolbar-button"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-01-export-button-disabled",
       "href": "/registry/changelog/2026-12-01-export-button-disabled.json",
       "status": "draft",

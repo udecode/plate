@@ -312,6 +312,17 @@ Import `SyncPlugin` from `platejs/sync` for headless editors or `SyncReactPlugin
 | `subscribeEvent(listener)`         | Subscribes to one-way `SyncRoomEvent` pushes from `server.broadcast()`. Returns an unsubscribe function.          |
 | `subscribeRemoteCursors(listener)` | Subscribes to remote cursor updates. Returns an unsubscribe function.                                             |
 
+### Sync refusals (`platejs/sync`)
+
+Use `isSyncRefusal(value)` to narrow `editor.update.result(...)` refusals emitted by `SyncPlugin` or `AuthoredPlugin` under a sync grant:
+
+| `reason` | Extra fields | Meaning |
+| --- | --- | --- |
+| `'sync-opening'` | None | The sync session is still opening its local outbox and store. |
+| `'sync-stopped'` | `stoppedReason` | The sync session entered a terminal stop state (`'ahead'`, `'auth'`, `'epoch'`, `'invalid'`, `'open-failed'`, `'protocol'`, `'room'`, `'schema'`, or `'size'`). |
+| `'sync-read-only'` | None | The current room grant has `access: 'read'`, or a delegated view actor is not authorized by the active grant. |
+| `'sync-decide-denied'` | None | The current room grant has `decide: false`, blocking `AuthoredPlugin.decide(...)` while keeping own-suggestion `withdraw(...)` available. |
+
 ### React hooks (`platejs/sync/react`)
 
 | Hook                                                     | Returns                     |

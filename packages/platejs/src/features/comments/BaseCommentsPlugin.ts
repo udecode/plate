@@ -1365,6 +1365,46 @@ export const BaseCommentsPlugin = definePlugin('comments', {
             });
           }
 
+          const MAX_NEIGHBOR_SCAN = 4;
+
+          const nodeHasVisibleContent = (node: Descendant): boolean => {
+            if (TextApi.isText(node)) return node.text.trim().length > 0;
+            if (!ElementApi.isElement(node)) return false;
+            if (editor.read.schema.isVoid(node)) return true;
+            for (const child of node.children) {
+              if (nodeHasVisibleContent(child)) return true;
+            }
+            return false;
+          };
+
+          const expandNeighborBounds = (
+            siblings: readonly Descendant[],
+            minIdx: number,
+            maxIdx: number
+          ): readonly [number, number] => {
+            let start = minIdx;
+            for (
+              let step = 1;
+              step <= MAX_NEIGHBOR_SCAN && minIdx - step >= 0;
+              step += 1
+            ) {
+              start = minIdx - step;
+              const sibling = siblings[start];
+              if (sibling && nodeHasVisibleContent(sibling)) break;
+            }
+            let end = maxIdx;
+            for (
+              let step = 1;
+              step <= MAX_NEIGHBOR_SCAN && maxIdx + step < siblings.length;
+              step += 1
+            ) {
+              end = maxIdx + step;
+              const sibling = siblings[end];
+              if (sibling && nodeHasVisibleContent(sibling)) break;
+            }
+            return [start, end];
+          };
+
           const candidates = new Set<string>();
           if (touchedRootKeys.size > 0) {
             if (isHydration) {
@@ -1374,7 +1414,7 @@ export const BaseCommentsPlugin = definePlugin('comments', {
                 });
               });
             } else {
-              // Drive ordinary retries strictly from the elements changed by this commit.
+              // Drive ordinary retries from changed elements, their context neighbors, and surviving unresolved elements after deletions.
               withStoredAuthoredRead(editor, () => {
                 const collectElementIds = (
                   node: Descendant,
@@ -1442,6 +1482,7 @@ export const BaseCommentsPlugin = definePlugin('comments', {
                   if (!children) return;
 
                   const visitedBlocks = new Set<number>();
+                  const changedTopBlocks = new Set<number>();
                   const changedPaths: Path[] = [];
                   let hasDeletedPresence = false;
                   for (const key of changedKeys) {
@@ -1453,6 +1494,7 @@ export const BaseCommentsPlugin = definePlugin('comments', {
                     const [node, path] = entry;
                     if (multiIds && multiIds.size > 0) changedPaths.push(path);
                     if (byElement) {
+                      if (path.length > 0) changedTopBlocks.add(path[0]);
                       if (ElementApi.isElement(node)) {
                         collectElementIds(node, byElement, hasStructure);
                       }
@@ -1470,15 +1512,42 @@ export const BaseCommentsPlugin = definePlugin('comments', {
                           collectElementIds(ancestor, byElement, false);
                         }
                       }
-                      if (
-                        hasStructure &&
-                        path.length > 0 &&
-                        !visitedBlocks.has(path[0])
-                      ) {
-                        visitedBlocks.add(path[0]);
-                        const top = children[path[0]];
+                    }
+                  }
+
+                  if (byElement && byElement.size > 0) {
+                    changedTopBlocks.forEach((blockIndex) => {
+                      const [startIdx, endIdx] = expandNeighborBounds(
+                        children,
+                        blockIndex,
+                        blockIndex
+                      );
+                      for (let idx = startIdx; idx <= endIdx; idx += 1) {
+                        if (visitedBlocks.has(idx)) continue;
+                        visitedBlocks.add(idx);
+                        const top = children[idx];
                         if (top) collectElementIds(top, byElement, true);
                       }
+                    });
+
+                    if (hasDeletedPresence) {
+                      byElement.forEach((ids, elementId) => {
+                        let needsCheck = false;
+                        ids.forEach((id) => {
+                          if (
+                            initialUnresolvedIds.has(id) &&
+                            !candidates.has(id)
+                          ) {
+                            needsCheck = true;
+                          }
+                        });
+                        if (!needsCheck) return;
+                        const found = editor.read.nodes.byId(elementId);
+                        if (!found || rootKeyOf(found.root) !== rootKey) return;
+                        ids.forEach((id) => {
+                          if (initialUnresolvedIds.has(id)) candidates.add(id);
+                        });
+                      });
                     }
                   }
 
@@ -1533,46 +1602,6 @@ export const BaseCommentsPlugin = definePlugin('comments', {
           }
 
           if (candidates.size > 0) {
-            const MAX_NEIGHBOR_SCAN = 4;
-
-            const nodeHasVisibleContent = (node: Descendant): boolean => {
-              if (TextApi.isText(node)) return node.text.trim().length > 0;
-              if (!ElementApi.isElement(node)) return false;
-              if (editor.read.schema.isVoid(node)) return true;
-              for (const child of node.children) {
-                if (nodeHasVisibleContent(child)) return true;
-              }
-              return false;
-            };
-
-            const expandNeighborBounds = (
-              siblings: readonly Descendant[],
-              minIdx: number,
-              maxIdx: number
-            ): readonly [number, number] => {
-              let start = minIdx;
-              for (
-                let step = 1;
-                step <= MAX_NEIGHBOR_SCAN && minIdx - step >= 0;
-                step += 1
-              ) {
-                start = minIdx - step;
-                const sibling = siblings[start];
-                if (sibling && nodeHasVisibleContent(sibling)) break;
-              }
-              let end = maxIdx;
-              for (
-                let step = 1;
-                step <= MAX_NEIGHBOR_SCAN && maxIdx + step < siblings.length;
-                step += 1
-              ) {
-                end = maxIdx + step;
-                const sibling = siblings[end];
-                if (sibling && nodeHasVisibleContent(sibling)) break;
-              }
-              return [start, end];
-            };
-
             const getCandidateStream = (
               raw: CommentAnchor
             ): CommentRootStream | null => {

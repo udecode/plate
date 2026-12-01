@@ -1,6 +1,7 @@
 import { authoredDocumentCapabilityPoint } from '../core/authored-document-capability';
 import {
   authoredDirectProperties,
+  createSyncRefusal,
   getAuthoredUpdateView,
   readEditorSyncPolicy,
   registerAuthoredRuntime,
@@ -2443,7 +2444,7 @@ export const createAuthoredPlugin = (
                 ?.decide === false
             ) {
               throw new EditorRefusalError(
-                { reason: 'sync-decide-denied' },
+                createSyncRefusal({ reason: 'sync-decide-denied' }),
                 'Sync grant does not allow deciding authored changes.'
               );
             }

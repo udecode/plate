@@ -50,6 +50,7 @@ import {
   useModelEditor,
   usePath,
 } from 'platejs/react';
+import { isSyncRefusal } from 'platejs/sync';
 import { useSyncApi, useSyncStatus } from 'platejs/sync/react';
 import {
   BaseTableCellPlugin,
@@ -354,43 +355,15 @@ const sameCommentAnchor = (
   RangeApi.equals(left?.range ?? null, right?.range ?? null);
 
 const suggestionItemOf = (
-  editor: RuntimeEditor,
   threads: ReadonlyMap<string, readonly string[]>,
   group: AuthoredChangeGroup
-): SuggestionItem => {
-  const { read } = editor.plugin(AuthoredPlugin);
-
-  return {
-    createdAt: new Date(group.createdAt),
-    group,
-    id: group.id,
-    kind: 'suggestion',
-    threadIds: [...threads].flatMap(([changeId, ids]) =>
-      read.groupOf(changeId)?.id === group.id ? ids : []
-    ),
-  };
-};
-
-const blockThreadCount = (
-  editor: RuntimeEditor,
-  threads: ReadonlyMap<string, readonly string[]>,
-  blockKey: NodeKey
-) => {
-  const { read } = editor.plugin(AuthoredPlugin);
-  let count = 0;
-
-  for (let cursor: string | undefined; threads.size > 0;) {
-    const page = read.changes({ at: blockKey, cursor, limit: 200 });
-
-    for (const change of page.items) {
-      count += threads.get(change.id)?.length ?? 0;
-    }
-    if (!page.cursor) break;
-    ({ cursor } = page);
-  }
-
-  return count;
-};
+): SuggestionItem => ({
+  createdAt: new Date(group.createdAt),
+  group,
+  id: group.id,
+  kind: 'suggestion',
+  threadIds: threads.get(group.id) ?? NO_IDS,
+});
 
 const sameBlockSnapshot = (
   left: DiscussionBlockSnapshot | undefined,
@@ -570,7 +543,7 @@ const createDiscussionStore = () => {
       });
       commentsById = nextById;
       commentBlocks = nextBlocks;
-      suggestionThreads = index.changeThreads;
+      suggestionThreads = index.groupThreads;
       threadListeners.forEach((listener) => {
         listener();
       });
@@ -867,11 +840,13 @@ function SuggestionDiscussionCard({
   );
   const syncApi = useSyncApi(editor);
   const syncStatus = useSyncStatus(syncApi ? editor : null);
+  const syncOpening = syncApi !== null && syncStatus.connection === 'opening';
   const syncDecideDenied = syncApi !== null && syncStatus.decide === false;
   const isOwnGroup =
     editor.userId !== undefined && group.authorId === editor.userId;
-  const canAccept = !readOnly && !syncDecideDenied;
-  const canReject = !readOnly && (!syncDecideDenied || isOwnGroup);
+  const canAccept = !readOnly && !syncOpening && !syncDecideDenied;
+  const canReject =
+    !readOnly && !syncOpening && (!syncDecideDenied || isOwnGroup);
   const user = useUser(group.authorId);
   const groupKey = `${group.id}:${group.revision}`;
   const [outcomeState, setOutcomeState] = React.useState<{
@@ -957,13 +932,10 @@ function SuggestionDiscussionCard({
     );
 
     if (outcomeResult.status === 'refused') {
-      const refusalReason =
-        typeof outcomeResult.refusal === 'object' &&
-        outcomeResult.refusal !== null
-          ? (outcomeResult.refusal as { reason?: unknown }).reason
-          : undefined;
-
-      if (refusalReason === 'sync-decide-denied') {
+      if (
+        isSyncRefusal(outcomeResult.refusal) &&
+        outcomeResult.refusal.reason === 'sync-decide-denied'
+      ) {
         setOutcome({ status: 'sync-decide-denied' });
       } else if (isLockRefusal(outcomeResult.refusal)) {
         setOutcome({ status: 'locked' });
@@ -984,6 +956,14 @@ function SuggestionDiscussionCard({
     setOutcome(result);
   };
   const relatedIds = outcome?.status === 'blocked' ? outcome.with : [];
+  const canRejectRelated =
+    canReject &&
+    (!syncDecideDenied ||
+      relatedIds.every((id) => {
+        const change = authored.read.change(id);
+
+        return change !== null && change.authorId === editor.userId;
+      }));
   const outcomeMessage = (() => {
     if (!outcome) return null;
     const { status } = outcome;
@@ -996,9 +976,13 @@ function SuggestionDiscussionCard({
         return null;
       }
       case 'blocked': {
-        return `This decision also affects ${
+        const base = `This decision also affects ${
           relatedIds.length
         } related suggestion${relatedIds.length === 1 ? '' : 's'}.`;
+
+        return syncDecideDenied && relatedIds.length > 0 && !canRejectRelated
+          ? `${base} Your room permission does not allow rejecting related suggestions by other authors.`
+          : base;
       }
       case 'invalid': {
         return 'This decision would leave the document invalid.';
@@ -1115,7 +1099,7 @@ function SuggestionDiscussionCard({
                 </Button>
                 <Button
                   data-ink-passthrough=""
-                  disabled={!canReject}
+                  disabled={!canRejectRelated}
                   onClick={() => decide('reject', relatedIds)}
                   size="sm"
                   variant="outline"
@@ -1193,7 +1177,9 @@ function NewComment({
       onSubmit={async (body) => {
         const result = await comments.create(body);
 
-        if (result.status === 'applied') comments.setActive([result.value]);
+        if (result.status === 'applied') {
+          editor.plugin(CommentsPlugin).api.setActive([result.value]);
+        }
         return result;
       }}
       placeholder="Add a comment"
@@ -1226,7 +1212,6 @@ function SuggestionDiscussionBlock({
   blockKey,
   children,
 }: React.PropsWithChildren<{ blockKey: NodeKey }>) {
-  const editor = useEditor();
   const store = useDiscussionStore();
   const cards = useAuthoredGroups({ at: blockKey });
   const threads = React.useSyncExternalStore(
@@ -1235,13 +1220,25 @@ function SuggestionDiscussionBlock({
     store.getThreads
   );
 
+  let threadCount = 0;
+
+  if (cards.length > 0 && threads.size > 0) {
+    const seen = new Set<string>();
+
+    for (const card of cards) {
+      for (const id of threads.get(card.id) ?? NO_IDS) {
+        seen.add(id);
+      }
+    }
+
+    threadCount = seen.size;
+  }
+
   return (
     <DiscussionBlockContent
       blockKey={blockKey}
       cards={cards.length}
-      threads={
-        cards.length > 0 ? blockThreadCount(editor, threads, blockKey) : 0
-      }
+      threads={threadCount}
     >
       {children}
     </DiscussionBlockContent>
@@ -1514,31 +1511,22 @@ function DiscussionPopover({
 
         return item ? [item] : [];
       }),
-      ...activeGroups.map((group) => suggestionItemOf(editor, threads, group)),
+      ...activeGroups.map((group) => suggestionItemOf(threads, group)),
     ].toSorted(
       (left, right) =>
         (activeOrder.get(left.id) ?? activeCommentIds.length) -
         (activeOrder.get(right.id) ?? activeCommentIds.length)
     );
-  }, [
-    activeCommentIds,
-    activeGroups,
-    editor,
-    snapshot.revision,
-    store,
-    threads,
-  ]);
+  }, [activeCommentIds, activeGroups, snapshot.revision, store, threads]);
   const targetItems = React.useMemo(() => {
     void snapshot.revision;
     return targetKey
       ? sortDiscussionItems([
           ...store.getComments(targetKey),
-          ...targetGroups.map((group) =>
-            suggestionItemOf(editor, threads, group)
-          ),
+          ...targetGroups.map((group) => suggestionItemOf(threads, group)),
         ])
       : [];
-  }, [editor, snapshot.revision, store, targetGroups, targetKey, threads]);
+  }, [snapshot.revision, store, targetGroups, targetKey, threads]);
   const pendingRange = useEditorSelector(
     () => {
       if (!rawPending || !isPrimaryForRoot) return null;

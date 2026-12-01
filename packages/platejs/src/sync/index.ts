@@ -1,5 +1,6 @@
 export {
   type DocumentChangeJson,
+  isSyncRefusal,
   type KeptReason,
   type SyncAccess,
   type SyncApi,
@@ -11,6 +12,7 @@ export {
   type SyncKeptResult,
   SYNC_MAX_PRESENCE_META_BYTES,
   type SyncPresenceMeta,
+  type SyncRefusal,
   type SyncRemoteCursor,
   type SyncRoomEvent,
   type SyncStatus,

@@ -1,6 +1,8 @@
 import {
+  createSyncRefusal,
   getAuthoredUpdateView,
   isAuthoredPreview,
+  isSyncRefusal,
   notifySyncPolicySubscribers,
   registerSyncAccessReader,
   registerSyncPolicyReader,
@@ -8,6 +10,8 @@ import {
   type SyncAccess,
   type SyncDelegatedActor,
   type SyncEffectivePolicy,
+  type SyncRefusal,
+  type SyncStoppedReason,
 } from '../core/authored-runtime';
 import { isDocumentView } from '../core/document-view-read';
 import { getEditorRuntimeOwner } from '../core/editor-runtime';
@@ -79,17 +83,7 @@ export type SyncConnectionState =
   | 'opening'
   | 'stopped';
 
-/** Terminal stop reason reported when `SyncStatus.connection === 'stopped'`. */
-export type SyncStoppedReason =
-  | 'ahead'
-  | 'auth'
-  | 'epoch'
-  | 'invalid'
-  | 'open-failed'
-  | 'protocol'
-  | 'room'
-  | 'schema'
-  | 'size';
+export { isSyncRefusal, type SyncRefusal, type SyncStoppedReason };
 
 /** Point-in-time connection, access, and local reconnect-buffer state. */
 export type SyncStatus = Readonly<{
@@ -781,25 +775,25 @@ export const sync = (options: SyncPluginOptions) => {
 
           if (block === 'opening') {
             throw new EditorRefusalError(
-              { reason: 'sync-opening' },
+              createSyncRefusal({ reason: 'sync-opening' }),
               'Sync session is still opening; wait for initialization before editing.'
             );
           }
           if (block === 'stopped') {
             throw new EditorRefusalError(
-              {
+              createSyncRefusal({
                 reason: 'sync-stopped',
                 stoppedReason:
                   cachedStatus.connection === 'stopped'
                     ? cachedStatus.stoppedReason
                     : 'invalid',
-              },
+              }),
               'Sync session is stopped; resolve or reset before editing.'
             );
           }
           if (block === 'read') {
             throw new EditorRefusalError(
-              { reason: 'sync-read-only' },
+              createSyncRefusal({ reason: 'sync-read-only' }),
               'Sync session has read-only access.'
             );
           }
@@ -817,7 +811,7 @@ export const sync = (options: SyncPluginOptions) => {
             ) === null
           ) {
             throw new EditorRefusalError(
-              { reason: 'sync-read-only' },
+              createSyncRefusal({ reason: 'sync-read-only' }),
               `Delegated actor "${activeAuthor}" is not authorized by the current sync grant.`
             );
           }

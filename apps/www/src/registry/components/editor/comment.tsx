@@ -19,14 +19,14 @@ import {
 import {
   createEditor,
   type DecorationAttributes,
-  type Descendant,
-  ElementApi,
   NodeApi,
-  type Text,
-  TextApi,
   type Value,
 } from 'platejs';
-import type { CommentMessage, CommentMutationResult } from 'platejs/comments';
+import {
+  type CommentMessage,
+  type CommentMutationResult,
+  fitCommentBody,
+} from 'platejs/comments';
 import { CommentsPlugin } from 'platejs/comments/react';
 import { EditorRoot, useCreateEditor, useEditor } from 'platejs/react';
 import * as React from 'react';
@@ -155,6 +155,7 @@ function CommentInput({
   onSubmit,
   placeholder,
   showAvatar,
+  skipUnchangedSubmit = false,
 }: {
   ariaLabel: string;
   onSubmit: (body: Value) => Promise<CommentMutationResult<string | undefined>>;
@@ -165,30 +166,38 @@ function CommentInput({
   initialBody?: Value;
   onCancel?: () => void;
   onInteractionChange?: (blocked: boolean) => void;
+  skipUnchangedSubmit?: boolean;
 }) {
-  const currentUser = useUser(useEditor().userId);
-  const [initialValue] = React.useState(() =>
-    fitCommentValue(initialBody ?? createCommentValue())
-  );
+  const hostEditor = useEditor();
+  const currentUser = useUser(hostEditor.userId);
   const commentEditor = useCreateEditor(
     {
       plugins: BasicMarksKit,
-      initialValue,
+      initialValue: ({ editor: target }) =>
+        fitCommentBody(initialBody ?? createCommentValue(), {
+          from: hostEditor,
+          to: target,
+        }),
     },
     []
   );
-  const [canSubmit, setCanSubmit] = React.useState(
-    Boolean(normalizeBody(initialValue))
+  const [canSubmit, setCanSubmit] = React.useState(() =>
+    Boolean(normalizeBody(commentEditor.read.value().children))
   );
   const [saving, setSaving] = React.useState(false);
   const [failed, setFailed] = React.useState(false);
   const submitting = React.useRef(false);
+  const dirtyRef = React.useRef(false);
   const cancel = () => {
     onInteractionChange?.(false);
     onCancel?.();
   };
   const submit = async () => {
     if (submitting.current) return;
+    if (skipUnchangedSubmit && !dirtyRef.current) {
+      cancel();
+      return;
+    }
     const nextBody = normalizeBody(commentEditor.read.value().children);
     if (!nextBody) return;
     submitting.current = true;
@@ -207,6 +216,7 @@ function CommentInput({
         selection: null,
       });
       applied = true;
+      dirtyRef.current = false;
       setCanSubmit(false);
     } catch {
       setFailed(true);
@@ -241,6 +251,7 @@ function CommentInput({
           editor={commentEditor}
           readOnly={saving}
           onValueChange={({ value }) => {
+            dirtyRef.current = true;
             const nextCanSubmit = Boolean(normalizeBody(value.children));
             setCanSubmit(nextCanSubmit);
             onInteractionChange?.(nextCanSubmit || saving);
@@ -356,116 +367,16 @@ const getCommentBodyEditor = () => {
   return sharedCommentBodyEditor;
 };
 
-const fitCommentValue = (body: Value): Value => {
-  const { schema } = getCommentBodyEditor().read;
-  const sanitizeLeaf = (leaf: Text): Text => {
-    const next: Record<string, unknown> = { text: leaf.text };
-
-    for (const [key, value] of Object.entries(leaf)) {
-      if (key === 'text' || value === undefined) continue;
-      if (
-        schema.property({ key, placement: 'text', type: 'paragraph' }) !== null
-      ) {
-        next[key] = value;
-      }
-    }
-
-    return next as Text;
-  };
-  const collectLeaves = (nodes: readonly Descendant[]): Text[] => {
-    const leaves: Text[] = [];
-
-    for (const node of nodes) {
-      if (TextApi.isText(node)) {
-        leaves.push(sanitizeLeaf(node));
-      } else if (ElementApi.isElement(node)) {
-        const inner = collectLeaves(node.children);
-
-        if (inner.some((leaf) => leaf.text.length > 0)) {
-          leaves.push(...inner);
-        } else if (
-          typeof (node as Record<string, unknown>).latex === 'string'
-        ) {
-          leaves.push({
-            text: (node as Record<string, unknown>).latex as string,
-          });
-        } else if (
-          typeof (node as Record<string, unknown>).value === 'string'
-        ) {
-          leaves.push({
-            text: (node as Record<string, unknown>).value as string,
-          });
-        } else {
-          leaves.push(...inner);
-        }
-      }
-    }
-
-    return leaves;
-  };
-  const isContainerBlock = (node: {
-    children: readonly Descendant[];
-    type: string;
-  }) =>
-    node.type !== 'paragraph' &&
-    !node.children.some((child) => TextApi.isText(child)) &&
-    node.children.some(
-      (child) =>
-        ElementApi.isElement(child) &&
-        (child.type === 'paragraph' ||
-          child.type === 'heading' ||
-          child.type === 'blockquote' ||
-          child.type === 'codeBlock' ||
-          child.type === 'tableRow' ||
-          child.type === 'tableCell' ||
-          child.type === 'li' ||
-          child.children.some((grandchild) => ElementApi.isElement(grandchild)))
-    );
-  const paragraphs: Array<{ children: Text[]; type: 'paragraph' }> = [];
-  const collectBlocks = (nodes: readonly Descendant[]) => {
-    let inlineRun: Text[] = [];
-    const flushRun = () => {
-      if (inlineRun.length === 0) return;
-      paragraphs.push({ children: inlineRun, type: 'paragraph' });
-      inlineRun = [];
-    };
-
-    for (const node of nodes) {
-      if (TextApi.isText(node)) {
-        inlineRun.push(sanitizeLeaf(node));
-        continue;
-      }
-      if (!ElementApi.isElement(node)) continue;
-      if (isContainerBlock(node)) {
-        flushRun();
-        collectBlocks(node.children);
-        continue;
-      }
-      flushRun();
-      const leaves = collectLeaves(node.children);
-      paragraphs.push({
-        children: leaves.length > 0 ? leaves : [{ text: '' }],
-        type: 'paragraph',
-      });
-    }
-    flushRun();
-  };
-
-  collectBlocks(body);
-
-  const candidate = paragraphs.length > 0 ? paragraphs : createCommentValue();
-
-  try {
-    return schema.fitDocument({ children: candidate }).children;
-  } catch {
-    return createCommentValue(getCommentText(body));
-  }
-};
-
 function CommentBody({ body }: { body: Value }) {
+  const hostEditor = useEditor();
   const document = React.useMemo(
-    () => ({ children: fitCommentValue(body) }),
-    [body]
+    () => ({
+      children: fitCommentBody(body, {
+        from: hostEditor,
+        to: getCommentBodyEditor(),
+      }),
+    }),
+    [body, hostEditor]
   );
 
   return (
@@ -808,6 +719,7 @@ function CommentMessageRow({
             }}
             placeholder="Edit comment"
             showAvatar={false}
+            skipUnchangedSubmit
           />
         ) : (
           <CommentBody body={message.body} />

@@ -287,9 +287,9 @@ function AllCommentsDialog({
   const [blockedIds, setBlockedIds] = React.useState<ReadonlySet<string>>(
     () => new Set()
   );
-  // Joined into one string so an unchanged list keeps its snapshot.
-  const readEligibleIds = () =>
-    comments
+  const eligibleIdsRef = React.useRef<readonly string[]>([]);
+  const readEligibleIds = () => {
+    const next = comments
       .getSnapshot()
       .threadIds.toReversed()
       .filter((id) => {
@@ -298,14 +298,24 @@ function AllCommentsDialog({
         if (filter === 'open') return thread.resolution === null;
         if (filter === 'resolved') return thread.resolution !== null;
         return true;
-      })
-      .join('\n');
-  const eligible = React.useSyncExternalStore(
+      });
+    const { current } = eligibleIdsRef;
+
+    if (
+      next.length === current.length &&
+      next.every((id, index) => id === current[index])
+    ) {
+      return current;
+    }
+
+    eligibleIdsRef.current = next;
+    return next;
+  };
+  const eligibleIds = React.useSyncExternalStore(
     comments.subscribeThreads,
     readEligibleIds,
     readEligibleIds
   );
-  const eligibleIds = eligible ? eligible.split('\n') : [];
   const pageCount = Math.max(1, Math.ceil(eligibleIds.length / PAGE_SIZE));
   const currentPage = Math.min(page, pageCount - 1);
   const pageIds = eligibleIds.slice(

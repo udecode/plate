@@ -1287,6 +1287,10 @@ export const resolveElementTargetRange = (
 
   const [only] = hits;
 
+  if (only && haystack.includes(quote, only.start - spanStart + 1)) {
+    return { ok: false, reason: 'ambiguous-quote' };
+  }
+
   return only
     ? decodeElementTargetSpan(subtreeStream, only.start, only.end, root)
     : { ok: false, reason: 'quote-not-found' };

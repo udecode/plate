@@ -12339,6 +12339,28 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/comments:fitCommentBody": {
+          "aliases": [],
+          "documentation": "Adapt an arbitrary comment `Value` (such as a rich Word or remote comment) so\nit validates under `options.to`'s schema without throwing.\n\nPreserves elements and text marks accepted by `options.to`, drops only\ninvalid property values so sibling marks and paragraph breaks survive, and\nuses `options.from` (when supplied) to classify foreign inline/void elements\nand project void plain text through installed `formats.plainText` encoders.",
+          "entrypoint": "platejs/comments",
+          "kind": "const",
+          "name": "fitCommentBody",
+          "runtime": true,
+          "signature": "fitCommentBody: (body: Value, options: FitCommentBodyOptions) => Value",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/comments:FitCommentBodyOptions": {
+          "aliases": [],
+          "documentation": "Options for fitting an arbitrary comment body `Value` to a target editor schema.",
+          "entrypoint": "platejs/comments",
+          "kind": "type",
+          "name": "FitCommentBodyOptions",
+          "runtime": false,
+          "signature": "type FitCommentBodyOptions = Readonly<{\n  /**\n   * Optional host document editor used to classify foreign inline and void\n   * elements and project void plain text via installed `formats.plainText`\n   * encoders.\n   */\n  from?: Editor;\n  /** Target comment editor whose schema the returned value must satisfy. */\n  to: Editor;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/comments:PendingComment": {
           "aliases": [],
           "documentation": "",
@@ -12379,7 +12401,7 @@
           "kind": "type",
           "name": "CommentThreadIndex",
           "runtime": false,
-          "signature": "type CommentThreadIndex = Readonly<{\n  /** Top-level block index in this area that contains `point`, or `undefined` when outside or owned by a standalone root. */\n  areaBlockIndexOf: (point: Point) => number | undefined;\n  /** Unresolved range-attached thread IDs grouped by top-level block key in this area. */\n  blockThreads: ReadonlyMap<NodeKey, readonly string[]>;\n  /** Unresolved change-attached thread IDs grouped by authored change or card ID. */\n  changeThreads: ReadonlyMap<string, readonly string[]>;\n  /** Top-level block keys in this area where each unresolved range thread appears. */\n  threadBlocks: ReadonlyMap<string, readonly NodeKey[]>;\n}>;",
+          "signature": "type CommentThreadIndex = Readonly<{\n  /** Top-level block index in this area that contains `point`, or `undefined` when outside or owned by a standalone root. */\n  areaBlockIndexOf: (point: Point) => number | undefined;\n  /** Unresolved range-attached thread IDs grouped by top-level block key in this area. */\n  blockThreads: ReadonlyMap<NodeKey, readonly string[]>;\n  /** Unresolved change-attached thread IDs grouped by pending authored group ID (or target ID when AuthoredPlugin is absent). */\n  groupThreads: ReadonlyMap<string, readonly string[]>;\n  /** Top-level block keys in this area where each unresolved range thread appears. */\n  threadBlocks: ReadonlyMap<string, readonly NodeKey[]>;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -28710,6 +28732,17 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/sync:isSyncRefusal": {
+          "aliases": [],
+          "documentation": "Narrow an unknown `editor.update.result()` refusal payload to a typed\n`SyncRefusal`. Validates `'sync-stopped'` against the closed\n`SyncStoppedReason` set so malformed objects fail closed.",
+          "entrypoint": "platejs/sync",
+          "kind": "const",
+          "name": "isSyncRefusal",
+          "runtime": true,
+          "signature": "isSyncRefusal: (value: unknown) => value is SyncRefusal",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/sync:KeptReason": {
           "aliases": [],
           "documentation": "Why a local batch was kept for manual review instead of merging automatically.",
@@ -28853,6 +28886,17 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/sync:SyncRefusal": {
+          "aliases": [],
+          "documentation": "Transaction write refusal payload surfaced on `editor.update.result()` when a\nsync session blocks a write or authored decision. Distinct from\n`SyncKeptRefusal`, which reports kept-conflict recovery refusals.\n`'sync-read-only'` covers both a read-only room grant and a revoked or\nunauthorized delegated actor.",
+          "entrypoint": "platejs/sync",
+          "kind": "type",
+          "name": "SyncRefusal",
+          "runtime": false,
+          "signature": "type SyncRefusal = Readonly<{\n  reason: 'sync-decide-denied';\n}> | Readonly<{\n  reason: 'sync-opening';\n}> | Readonly<{\n  reason: 'sync-read-only';\n}> | Readonly<{\n  reason: 'sync-stopped';\n  stoppedReason: SyncStoppedReason;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/sync:SyncRemoteCursor": {
           "aliases": [],
           "documentation": "Remote collaborator presence projected onto the local editor's live document.",
@@ -28893,7 +28937,7 @@
           "kind": "type",
           "name": "SyncStoppedReason",
           "runtime": false,
-          "signature": "type SyncStoppedReason = 'ahead' | 'auth' | 'epoch' | 'invalid' | 'open-failed' | 'protocol' | 'room' | 'schema' | 'size';",
+          "signature": "type SyncStoppedReason = (typeof SYNC_STOPPED_REASON_VALUES)[number];",
           "source": null,
           "typeParameters": []
         },

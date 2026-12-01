@@ -102,8 +102,8 @@ export type CommentThreadIndex = Readonly<{
   areaBlockIndexOf: (point: Point) => number | undefined;
   /** Unresolved range-attached thread IDs grouped by top-level block key in this area. */
   blockThreads: ReadonlyMap<NodeKey, readonly string[]>;
-  /** Unresolved change-attached thread IDs grouped by authored change or card ID. */
-  changeThreads: ReadonlyMap<string, readonly string[]>;
+  /** Unresolved change-attached thread IDs grouped by pending authored group ID (or target ID when AuthoredPlugin is absent). */
+  groupThreads: ReadonlyMap<string, readonly string[]>;
   /** Top-level block keys in this area where each unresolved range thread appears. */
   threadBlocks: ReadonlyMap<string, readonly NodeKey[]>;
 }>;
@@ -175,12 +175,12 @@ const sameThreadIndex = (
   sameOwners(left.places.owners, right.places.owners) &&
   sameStringMap(left.index.blockThreads, right.index.blockThreads) &&
   sameStringMap(left.index.threadBlocks, right.index.threadBlocks) &&
-  sameStringMap(left.index.changeThreads, right.index.changeThreads);
+  sameStringMap(left.index.groupThreads, right.index.groupThreads);
 
 const EMPTY_INDEX: CommentThreadIndex = Object.freeze({
   areaBlockIndexOf: () => undefined,
   blockThreads: new Map<NodeKey, readonly string[]>(),
-  changeThreads: new Map<string, readonly string[]>(),
+  groupThreads: new Map<string, readonly string[]>(),
   threadBlocks: new Map<string, readonly NodeKey[]>(),
 });
 
@@ -216,14 +216,14 @@ export const useCommentThreadIndex = (): CommentThreadIndex => {
     const visible = new Set(comments.getSnapshot().visibleThreadIds);
     const blockThreads = new Map<NodeKey, string[]>();
     const threadBlocks = new Map<string, readonly NodeKey[]>();
-    const changeThreads = new Map<string, string[]>();
+    const groupThreads = new Map<string, string[]>();
 
-    const addChangeThread = (key: string, threadId: string) => {
-      const list = changeThreads.get(key);
+    const addGroupThread = (key: string, threadId: string) => {
+      const list = groupThreads.get(key);
       if (list) {
         if (!list.includes(threadId)) list.push(threadId);
       } else {
-        changeThreads.set(key, [threadId]);
+        groupThreads.set(key, [threadId]);
       }
     };
 
@@ -234,15 +234,44 @@ export const useCommentThreadIndex = (): CommentThreadIndex => {
 
       if (thread.target.type === 'change') {
         if (!bridge) {
-          addChangeThread(thread.target.id, thread.id);
+          addGroupThread(thread.target.id, thread.id);
           continue;
         }
         const attachment = comments.attachment(thread.id);
-        if (
-          attachment?.type === 'change' &&
-          attachment.activeChangeId !== null
-        ) {
-          addChangeThread(attachment.activeChangeId, thread.id);
+        if (attachment?.type === 'change' && attachment.status === 'pending') {
+          if (attachment.groupId !== null) {
+            addGroupThread(attachment.groupId, thread.id);
+          }
+          for (const location of attachment.locations) {
+            const groupId = bridge.groupOf(location.changeId)?.id;
+            if (groupId) addGroupThread(groupId, thread.id);
+          }
+          const members =
+            thread.target.members && thread.target.members.length > 0
+              ? thread.target.members
+              : [
+                  {
+                    id: thread.target.id,
+                    ...(thread.target.incarnation !== undefined
+                      ? { incarnations: [thread.target.incarnation] }
+                      : {}),
+                  },
+                ];
+          for (const member of members) {
+            const incarnations =
+              member.incarnations && member.incarnations.length > 0
+                ? member.incarnations
+                : [undefined];
+            if (
+              incarnations.some(
+                (incarnation) =>
+                  bridge.outcome(member.id, incarnation) === 'pending'
+              )
+            ) {
+              const groupId = bridge.groupOf(member.id)?.id;
+              if (groupId) addGroupThread(groupId, thread.id);
+            }
+          }
         }
         continue;
       }
@@ -272,7 +301,7 @@ export const useCommentThreadIndex = (): CommentThreadIndex => {
       index: Object.freeze({
         areaBlockIndexOf: (point: Point) => areaIndicesOf(places, point)[0],
         blockThreads,
-        changeThreads,
+        groupThreads,
         threadBlocks,
       }),
       places,

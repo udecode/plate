@@ -1,0 +1,14 @@
+---
+id: 2026-12-01-comments-schema-fit-and-sync-permissions
+date: 2026-12-01
+status: draft
+kind: fix
+summary: 'Adapt rich comment bodies via fitCommentBody, fix multi-block suggestion thread counts, and tighten sync suggestion permissions'
+change: { 'type': 'source', 'date': '2026-12-01', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2026-12-01-comment-fitcommentbody-ui-groupthreads-discussion-e4a32a0c","kind":"fix","migrationNotes":[]} -->
+
+- **`comment`**, **`discussion`**, **`comment-toolbar-button`**: Fit rich comment bodies through `fitCommentBody`, preserve unmodified rich bodies on edit save, count suggestion threads via `groupThreads`, disable suggestion controls while sync is opening or rejecting foreign related suggestions under `decide: false`, and handle newline thread IDs in `AllCommentsButton`.
