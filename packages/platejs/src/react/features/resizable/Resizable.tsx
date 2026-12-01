@@ -262,6 +262,7 @@ export function ResizeHandle({
         }
       },
     });
+    // native-override: active resize drag owns primary pointerdown so the browser does not start text selection or native drag
     event.preventDefault();
     event.stopPropagation();
     setIsResizing(true);
@@ -300,7 +301,15 @@ export function ResizeHandle({
       tabIndex={0}
       onKeyDown={(event) => {
         onKeyDown?.(event);
-        if (event.defaultPrevented || event.nativeEvent.isComposing) return;
+        if (
+          event.defaultPrevented ||
+          event.nativeEvent.isComposing ||
+          event.altKey ||
+          event.ctrlKey ||
+          event.metaKey
+        ) {
+          return;
+        }
         const rtl =
           event.currentTarget.ownerDocument.defaultView?.getComputedStyle(
             event.currentTarget
@@ -322,6 +331,7 @@ export function ResizeHandle({
                   : 0;
 
         if (delta !== 0) {
+          // native-override: focused resize slider owns unmodified and Shift+Arrow stepping so the page does not scroll
           event.preventDefault();
           context.nudgeWidth(delta * step);
         }

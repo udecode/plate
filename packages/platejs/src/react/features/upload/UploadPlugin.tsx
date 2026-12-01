@@ -21,20 +21,25 @@ export const UploadPlugin = toReactPlugin(BaseUploadPlugin).extend(
     return {
       on: {
         dragOver: ({ editor, event }) => {
-          if (!carriesFiles(event.dataTransfer)) return undefined;
+          if (event.defaultPrevented || !carriesFiles(event.dataTransfer)) {
+            return undefined;
+          }
 
           const target = editor.api.dom.drag.resolveTarget(event, {
             files: fileDropBlock,
           });
 
           editor.api.dom.drag.indicate(target);
+          // native-override: HTML5 file dragover requires preventDefault to control dropEffect and suppress the native text drop caret
           event.preventDefault();
           event.dataTransfer.dropEffect = target ? 'copy' : 'none';
 
           return true;
         },
         drop: ({ editor, event }) => {
-          if (!carriesFiles(event.dataTransfer)) return undefined;
+          if (event.defaultPrevented || !carriesFiles(event.dataTransfer)) {
+            return undefined;
+          }
 
           const droppedFiles = Array.from(event.dataTransfer.files);
           const rules = store.get('rules');
@@ -50,6 +55,7 @@ export const UploadPlugin = toReactPlugin(BaseUploadPlugin).extend(
           });
 
           editor.api.dom.drag.indicate(null);
+          // native-override: HTML5 file drop requires preventDefault so the browser does not navigate to the dropped file
           event.preventDefault();
           event.stopPropagation();
           if (!target || !('edge' in target)) return true;

@@ -230,6 +230,8 @@ export function useEditorHistory<const TRoot extends RootKey = RootKey>({
   }, [applyHistory]);
   const onKeyDown = useCallback(
     (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.nativeEvent.isComposing) return;
+
       const direction = getHistoryDirectionFromNativeEvent(event.nativeEvent);
 
       if (!direction || readOnly || composing) return;
@@ -238,6 +240,7 @@ export function useEditorHistory<const TRoot extends RootKey = RootKey>({
       }
       if (!applyHistory(direction)) return;
 
+      // native-override: model history handled the undo or redo shortcut so the browser must not also run native undo
       event.preventDefault();
       event.stopPropagation();
     },

@@ -271,21 +271,10 @@
     "packages/platejs/src/react/features/ink/inkPick.internal.ts": [
       "event.preventDefault();"
     ],
-    "packages/platejs/src/react/features/resizable/Resizable.tsx": [
-      "event.preventDefault();",
-      "event.preventDefault();"
-    ],
-    "packages/platejs/src/react/features/upload/UploadPlugin.tsx": [
-      "event.preventDefault();",
-      "event.preventDefault();"
-    ],
     "packages/plitejs/src/react/hooks/android-input-manager/android-input-manager.ts": [
       "event.preventDefault();",
       "event.preventDefault();",
       "event.preventDefault();",
-      "event.preventDefault();"
-    ],
-    "packages/plitejs/src/react/hooks/use-plite-history.ts": [
       "event.preventDefault();"
     ],
     "packages/plitejs/src/sync/client/lifecycle.ts": ["e?.preventDefault?.();"]
