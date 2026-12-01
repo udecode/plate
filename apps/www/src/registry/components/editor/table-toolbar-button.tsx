@@ -13,6 +13,7 @@ import {
   Ungroup,
   XIcon,
 } from 'lucide-react';
+import { AuthoredPlugin } from 'platejs/authored';
 import { useEditor, useEditorReadOnly, useEditorSelector } from 'platejs/react';
 import { TablePlugin } from 'platejs/table/react';
 import * as React from 'react';
@@ -34,12 +35,33 @@ import { getOwnerWindow } from '@/registry/components/editor/toolbar-overlay';
 export function TableToolbarButton() {
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
+  const authoredPreview = useEditorSelector(
+    (current) => {
+      const authored = current.plugin(AuthoredPlugin);
+      const view = authored.installed ? authored.read.view() : null;
+
+      return view !== null && 'preview' in view;
+    },
+    { dependsOn: 'authored' }
+  );
   const { installed } = editor.plugin(TablePlugin);
   const tableSelected = useEditorSelector((current) => {
     const table = current.plugin(TablePlugin);
 
     return table.installed && table.read.selection() !== null;
   });
+  const tableGridLocked = useEditorSelector(
+    (current) => {
+      const table = current.plugin(TablePlugin);
+      const authored = current.plugin(AuthoredPlugin);
+
+      if (!table.installed || !authored.installed) return false;
+      const selectedTable = table.read.selection()?.table[0];
+
+      return Boolean(selectedTable && authored.read.gridLocked(selectedTable));
+    },
+    { dependsOn: ['document', 'selection', 'authored'] }
+  );
   const canMergeSelection = useEditorSelector((current) => {
     const table = current.plugin(TablePlugin);
 
@@ -53,8 +75,10 @@ export function TableToolbarButton() {
 
   const [open, setOpen] = React.useState(false);
   const [tableRtl, setTableRtl] = React.useState(false);
-  const canMerge = canMergeSelection;
-  const canSplit = canSplitSelection;
+  const isDisabled = readOnly || authoredPreview;
+  const canMutateTable = tableSelected && !tableGridLocked && !isDisabled;
+  const canMerge = canMutateTable && canMergeSelection;
+  const canSplit = canMutateTable && canSplitSelection;
 
   if (!installed) return null;
 
@@ -76,10 +100,10 @@ export function TableToolbarButton() {
       }}
       modal={false}
     >
-      <DropdownMenuTrigger disabled={readOnly}>
+      <DropdownMenuTrigger disabled={isDisabled}>
         <ToolbarButton
           className="data-[state=open]:bg-accent data-[state=open]:text-accent-foreground"
-          disabled={readOnly}
+          disabled={isDisabled}
           tooltip="Table"
           isDropdown
         >
@@ -113,7 +137,7 @@ export function TableToolbarButton() {
           <DropdownMenuSub>
             <DropdownMenuSubTrigger
               className="gap-2 data-[disabled]:pointer-events-none data-[disabled]:opacity-50"
-              disabled={!tableSelected}
+              disabled={!canMutateTable}
             >
               <div className="size-4" />
               <span>Cell</span>
@@ -145,7 +169,7 @@ export function TableToolbarButton() {
           <DropdownMenuSub>
             <DropdownMenuSubTrigger
               className="gap-2 data-[disabled]:pointer-events-none data-[disabled]:opacity-50"
-              disabled={!tableSelected}
+              disabled={!canMutateTable}
             >
               <div className="size-4" />
               <span>Row</span>
@@ -153,7 +177,7 @@ export function TableToolbarButton() {
             <DropdownMenuSubContent>
               <DropdownMenuItem
                 className="min-w-[180px]"
-                disabled={!tableSelected}
+                disabled={!canMutateTable}
                 onSelect={() => {
                   editor.plugin(TablePlugin).update.insertRow({
                     before: true,
@@ -165,7 +189,7 @@ export function TableToolbarButton() {
               </DropdownMenuItem>
               <DropdownMenuItem
                 className="min-w-[180px]"
-                disabled={!tableSelected}
+                disabled={!canMutateTable}
                 onSelect={() => {
                   editor.plugin(TablePlugin).update.insertRow();
                 }}
@@ -175,7 +199,7 @@ export function TableToolbarButton() {
               </DropdownMenuItem>
               <DropdownMenuItem
                 className="min-w-[180px]"
-                disabled={!tableSelected}
+                disabled={!canMutateTable}
                 onSelect={() => {
                   editor.plugin(TablePlugin).update.removeRow();
                 }}
@@ -189,7 +213,7 @@ export function TableToolbarButton() {
           <DropdownMenuSub>
             <DropdownMenuSubTrigger
               className="gap-2 data-[disabled]:pointer-events-none data-[disabled]:opacity-50"
-              disabled={!tableSelected}
+              disabled={!canMutateTable}
             >
               <div className="size-4" />
               <span>Column</span>
@@ -197,7 +221,7 @@ export function TableToolbarButton() {
             <DropdownMenuSubContent>
               <DropdownMenuItem
                 className="min-w-[180px]"
-                disabled={!tableSelected}
+                disabled={!canMutateTable}
                 onSelect={() => {
                   editor.plugin(TablePlugin).update.insertColumn({
                     before: true,
@@ -209,7 +233,7 @@ export function TableToolbarButton() {
               </DropdownMenuItem>
               <DropdownMenuItem
                 className="min-w-[180px]"
-                disabled={!tableSelected}
+                disabled={!canMutateTable}
                 onSelect={() => {
                   editor.plugin(TablePlugin).update.insertColumn();
                 }}
@@ -219,7 +243,7 @@ export function TableToolbarButton() {
               </DropdownMenuItem>
               <DropdownMenuItem
                 className="min-w-[180px]"
-                disabled={!tableSelected}
+                disabled={!canMutateTable}
                 onSelect={() => {
                   editor.plugin(TablePlugin).update.removeColumn();
                 }}
@@ -232,7 +256,7 @@ export function TableToolbarButton() {
 
           <DropdownMenuItem
             className="min-w-[180px]"
-            disabled={!tableSelected}
+            disabled={!canMutateTable}
             onSelect={() => {
               editor.plugin(TablePlugin).update.remove();
             }}

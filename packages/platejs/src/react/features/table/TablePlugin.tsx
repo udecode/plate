@@ -566,6 +566,12 @@ export const TablePlugin = toReactPlugin(BaseTablePlugin, {
       return true;
     },
     cut: ({ editor, event }) => {
+      if (
+        editor.read.view.isReadOnly() ||
+        readShownPreview(editor) !== undefined
+      ) {
+        return undefined;
+      }
       const result = writeTableSelection(editor, event.clipboardData);
 
       if (result === 'unhandled') return undefined;
@@ -780,12 +786,10 @@ export const TablePlugin = toReactPlugin(BaseTablePlugin, {
         return false;
       }
 
+      if (event.nativeEvent?.isComposing) return undefined;
+
       const isPlainKey =
-        !event.shiftKey &&
-        !event.metaKey &&
-        !event.ctrlKey &&
-        !event.altKey &&
-        !event.nativeEvent?.isComposing;
+        !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey;
 
       if (hasSelectedCells && isPlainKey && event.key === 'Escape') {
         const view = readInternalSelection(editor);

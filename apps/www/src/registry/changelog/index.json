@@ -20,6 +20,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-01-table-toolbar-and-static-guards",
+      "href": "/registry/changelog/2026-12-01-table-toolbar-and-static-guards.json",
+      "status": "draft",
+      "kind": "fix",
+      "summary": "Hide table chrome and disable table toolbar actions in authored preview, disable refused color/border and toolbar actions on grid-locked tables, restore focus on toolbar actions, read RTL from owner window, and align static colgroup/min-height rendering",
+      "change": {
+        "type": "source",
+        "date": "2026-12-01",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["table", "table-static", "table-toolbar-button"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-01-upload-locked-draft-and-image-aspect",
       "href": "/registry/changelog/2026-12-01-upload-locked-draft-and-image-aspect.json",
       "status": "draft",

@@ -80,3 +80,25 @@ export const measureTableColumnWidths = (
 
   return widths.every((width) => width !== undefined) ? widths : undefined;
 };
+
+export const resolveMeasuredTableColumnWidths = ({
+  columnCount,
+  defaultTableWidth,
+  domTable,
+  storedWidths,
+}: Readonly<{
+  columnCount: number;
+  defaultTableWidth: number | null;
+  domTable: HTMLTableElement | null;
+  storedWidths: ReadonlyArray<number | null> | undefined;
+}>): number[] | undefined => {
+  if (!domTable || defaultTableWidth !== null) return undefined;
+  const needsMeasured =
+    !storedWidths ||
+    storedWidths.length < columnCount ||
+    storedWidths.some((size) => size === null);
+
+  return needsMeasured
+    ? measureTableColumnWidths(domTable, columnCount)
+    : undefined;
+};

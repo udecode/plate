@@ -244,6 +244,8 @@ const hasCroppedSourceAnchor = (
       hasNonEmptyNodeContent(anchor.cell.children, isVoid)
   );
 
+const MAX_PASTED_TABLE_COLUMNS = 1000;
+
 const trimTableToBounds = (
   context: TableContext,
   {
@@ -259,17 +261,16 @@ const trimTableToBounds = (
   const hasHeightLimit = maxHeight !== undefined && maxHeight > 0;
   const hasWidthLimit = maxWidth !== undefined && maxWidth > 0;
   const heightLimit = hasHeightLimit ? maxHeight : context.grid.height;
-  const widthLimit = hasWidthLimit ? maxWidth : context.grid.width;
-  const hasRawSpanOverflow =
-    (hasHeightLimit || hasWidthLimit) &&
-    context.grid.anchors.some(
-      (anchor) =>
-        anchor.row < heightLimit &&
-        anchor.col < widthLimit &&
-        ((hasHeightLimit &&
-          getRowSpan(anchor.cell) > heightLimit - anchor.row) ||
-          (hasWidthLimit && getColSpan(anchor.cell) > widthLimit - anchor.col))
-    );
+  const widthLimit = hasWidthLimit
+    ? Math.min(maxWidth, MAX_PASTED_TABLE_COLUMNS)
+    : MAX_PASTED_TABLE_COLUMNS;
+  const hasRawSpanOverflow = context.grid.anchors.some(
+    (anchor) =>
+      anchor.row < heightLimit &&
+      anchor.col < widthLimit &&
+      ((hasHeightLimit && getRowSpan(anchor.cell) > heightLimit - anchor.row) ||
+        getColSpan(anchor.cell) > widthLimit - anchor.col)
+  );
 
   if (
     context.grid.height <= heightLimit &&
@@ -300,9 +301,7 @@ const trimTableToBounds = (
       const rowSpan = hasHeightLimit
         ? Math.min(rawRowSpan, heightLimit - anchor.row)
         : rawRowSpan;
-      const colSpan = hasWidthLimit
-        ? Math.min(rawColSpan, widthLimit - anchor.col)
-        : rawColSpan;
+      const colSpan = Math.min(rawColSpan, widthLimit - anchor.col);
 
       if (rowSpan === rawRowSpan && colSpan === rawColSpan) {
         trimmedCells.push(anchor.cell);

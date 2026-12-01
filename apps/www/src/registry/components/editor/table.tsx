@@ -140,8 +140,17 @@ export function TableElement(props: EditorElementProps<typeof TablePlugin>) {
   const editor = useEditor();
   const { api } = editor.plugin(TablePlugin);
   const readOnly = useEditorReadOnly();
+  const authoredPreview = useEditorSelector(
+    (innerEditor) => {
+      const authored = innerEditor.plugin(AuthoredPlugin);
+      const view = authored.installed ? authored.read.view() : null;
+
+      return view !== null && 'preview' in view;
+    },
+    { dependsOn: 'authored' }
+  );
   const blockSelected = useElementSelected({ mode: 'node' });
-  const hasControls = !readOnly;
+  const hasControls = !readOnly && !authoredPreview;
   const controlColumnWidth = hasControls ? TABLE_CONTROL_COLUMN_WIDTH : 0;
   const tableRef = React.useRef<HTMLTableElement>(null);
   const wrapperRef = React.useRef<HTMLDivElement>(null);
@@ -382,7 +391,7 @@ export function TableElement(props: EditorElementProps<typeof TablePlugin>) {
     </EditorElement>
   );
 
-  if (readOnly) {
+  if (readOnly || authoredPreview) {
     return content;
   }
 
@@ -424,6 +433,7 @@ function TableControls({
   const [columnMenu, setColumnMenu] = React.useState<{
     anchor: TableControlsAxisAnchor | null;
     canClear: boolean;
+    canColor: boolean;
     canDelete: boolean;
     canDistribute: boolean;
     canDuplicate: boolean;
@@ -515,6 +525,7 @@ function TableControls({
       setColumnMenu({
         anchor: event.anchor,
         canClear: !locked && !authoredPreview && event.cellPaths.length > 0,
+        canColor: canMutateColumn && event.cellPaths.length > 0,
         canDelete: canMutateColumn && event.deleteTarget !== null,
         canDistribute: canMutateColumn && !suggesting && hasStoredColumnWidths,
         canDuplicate:
@@ -859,7 +870,7 @@ function TableControls({
                 Header column
               </DropdownMenuCheckboxItem>
               <DropdownMenuSub>
-                <DropdownMenuSubTrigger disabled={!columnMenu?.canClear}>
+                <DropdownMenuSubTrigger disabled={!columnMenu?.canColor}>
                   <PaintBucketIcon />
                   Background color
                 </DropdownMenuSubTrigger>
@@ -977,6 +988,13 @@ function TableControls({
   );
 }
 
+function isElementRtl(node: HTMLElement | null | undefined) {
+  if (!node) return false;
+  const view = node.ownerDocument.defaultView ?? globalThis;
+
+  return view.getComputedStyle(node).direction === 'rtl';
+}
+
 function TableFloatingToolbar({
   children,
   tableNodeKey,
@@ -989,11 +1007,21 @@ function TableFloatingToolbar({
 
     return view?.tableKey === tableNodeKey ? view.cells.length : 0;
   });
+  const authoredPreview = useEditorSelector(
+    (editor) => {
+      const authored = editor.plugin(AuthoredPlugin);
+      const view = authored.installed ? authored.read.view() : null;
+
+      return view !== null && 'preview' in view;
+    },
+    { dependsOn: 'authored' }
+  );
   const selected = useElementSelected();
   const isFocusedLast = useFocusedLast();
   const isSingleCellToolbarOpen =
-    isFocusedLast && selected && selectedCellCount === 1;
-  const isExpandedSelectionPending = isFocusedLast && selectedCellCount > 1;
+    !authoredPreview && isFocusedLast && selected && selectedCellCount === 1;
+  const isExpandedSelectionPending =
+    !authoredPreview && isFocusedLast && selectedCellCount > 1;
   const isToolbarOpen = isSingleCellToolbarOpen || isExpandedSelectionPending;
 
   return (
@@ -1015,12 +1043,12 @@ function DelayedExpandedSelectionTableFloatingToolbarContent(
   const [isReady, setIsReady] = React.useState(false);
 
   React.useEffect(() => {
-    const timeoutId = window.setTimeout(() => {
+    const timeoutId = globalThis.setTimeout(() => {
       setIsReady(true);
     }, TABLE_MULTI_SELECTION_TOOLBAR_DELAY_MS);
 
     return () => {
-      window.clearTimeout(timeoutId);
+      globalThis.clearTimeout(timeoutId);
     };
   }, []);
 
@@ -1162,6 +1190,20 @@ function TableFloatingToolbarContent({
 }) {
   const editor = useEditor();
   const element = useElement(TablePlugin);
+  const tableNodeKey = editor.key(element);
+  const gridLocked = useEditorSelector(
+    (innerEditor) => {
+      const authored = innerEditor.plugin(AuthoredPlugin);
+
+      if (!authored.installed) return false;
+      const table = tableNodeKey
+        ? innerEditor.read.nodes.get(tableNodeKey)?.[0]
+        : undefined;
+
+      return Boolean(table && authored.read.gridLocked(table));
+    },
+    { dependsOn: ['document', 'authored'] }
+  );
   const canMergeSelection = useEditorSelector((innerEditor) =>
     innerEditor.plugin(TablePlugin).read.canMerge()
   );
@@ -1170,11 +1212,7 @@ function TableFloatingToolbarContent({
   );
   const canMerge = !singleCell && canMergeSelection;
   const canSplit = canSplitSelection;
-  const [tableRtl] = React.useState(() => {
-    const table = editor.api.dom.resolveDOMNode(element);
-
-    return !!table && getComputedStyle(table).direction === 'rtl';
-  });
+  const tableRtl = isElementRtl(editor.api.dom.resolveDOMNode(element));
 
   return (
     <FloatingPopoverContent
@@ -1191,13 +1229,16 @@ function TableFloatingToolbarContent({
       >
         {!singleCell && <TableMultiCellFormattingGroup />}
         <ToolbarGroup>
-          <ColorDropdownMenu tooltip="Background color">
-            <PaintBucketIcon />
-          </ColorDropdownMenu>
+          {!gridLocked && (
+            <ColorDropdownMenu tooltip="Background color">
+              <PaintBucketIcon />
+            </ColorDropdownMenu>
+          )}
           {canMerge && (
             <ToolbarButton
               onClick={() => {
                 editor.plugin(TablePlugin).update.merge();
+                editor.api.dom.focus();
               }}
               tooltip="Merge cells"
             >
@@ -1208,6 +1249,7 @@ function TableFloatingToolbarContent({
             <ToolbarButton
               onClick={() => {
                 editor.plugin(TablePlugin).update.split();
+                editor.api.dom.focus();
               }}
               tooltip="Split cell"
             >
@@ -1215,22 +1257,25 @@ function TableFloatingToolbarContent({
             </ToolbarButton>
           )}
 
-          <DropdownMenu modal={false}>
-            <DropdownMenuTrigger>
-              <ToolbarButton tooltip="Cell borders">
-                <Grid2X2Icon />
-              </ToolbarButton>
-            </DropdownMenuTrigger>
+          {!gridLocked && (
+            <DropdownMenu modal={false}>
+              <DropdownMenuTrigger>
+                <ToolbarButton tooltip="Cell borders">
+                  <Grid2X2Icon />
+                </ToolbarButton>
+              </DropdownMenuTrigger>
 
-            <DropdownMenuPortal>
-              <TableBordersDropdownMenuContent rtl={tableRtl} />
-            </DropdownMenuPortal>
-          </DropdownMenu>
+              <DropdownMenuPortal>
+                <TableBordersDropdownMenuContent rtl={tableRtl} />
+              </DropdownMenuPortal>
+            </DropdownMenu>
+          )}
 
           {!singleCell && (
             <ToolbarButton
               onClick={() => {
                 editor.plugin(TablePlugin).update.clearCells();
+                editor.api.dom.focus();
               }}
               tooltip="Clear cells"
             >
@@ -1258,6 +1303,7 @@ function TableFloatingToolbarContent({
             <ToolbarButton
               onClick={() => {
                 editor.plugin(TablePlugin).update.insertRow({ before: true });
+                editor.api.dom.focus();
               }}
               tooltip="Insert row before"
             >
@@ -1266,6 +1312,7 @@ function TableFloatingToolbarContent({
             <ToolbarButton
               onClick={() => {
                 editor.plugin(TablePlugin).update.insertRow();
+                editor.api.dom.focus();
               }}
               tooltip="Insert row after"
             >
@@ -1274,6 +1321,7 @@ function TableFloatingToolbarContent({
             <ToolbarButton
               onClick={() => {
                 editor.plugin(TablePlugin).update.removeRow();
+                editor.api.dom.focus();
               }}
               tooltip="Delete row"
             >
@@ -1289,6 +1337,7 @@ function TableFloatingToolbarContent({
                 editor
                   .plugin(TablePlugin)
                   .update.insertColumn({ before: true });
+                editor.api.dom.focus();
               }}
               tooltip="Insert column before"
             >
@@ -1297,6 +1346,7 @@ function TableFloatingToolbarContent({
             <ToolbarButton
               onClick={() => {
                 editor.plugin(TablePlugin).update.insertColumn();
+                editor.api.dom.focus();
               }}
               tooltip="Insert column after"
             >
@@ -1305,6 +1355,7 @@ function TableFloatingToolbarContent({
             <ToolbarButton
               onClick={() => {
                 editor.plugin(TablePlugin).update.removeColumn();
+                editor.api.dom.focus();
               }}
               tooltip="Delete column"
             >
@@ -1469,6 +1520,15 @@ export function TableRowElement({
   ...props
 }: EditorElementProps<typeof TableRowPlugin>) {
   const readOnly = useEditorReadOnly();
+  const authoredPreview = useEditorSelector(
+    (innerEditor) => {
+      const authored = innerEditor.plugin(AuthoredPlugin);
+      const view = authored.installed ? authored.read.view() : null;
+
+      return view !== null && 'preview' in view;
+    },
+    { dependsOn: 'authored' }
+  );
   const rowIndex = usePath((path) => path.at(-1));
 
   if (rowIndex === undefined) {
@@ -1478,7 +1538,7 @@ export function TableRowElement({
   const { hasMultiRowSelection, rowSizeOverrides } = useTableResizeContext();
   const rowMinHeight = rowSizeOverrides.get(rowIndex) ?? rowSize;
   const pageBreakHeight = useTableRowPageBreak(props.element);
-  const hasControls = !readOnly;
+  const hasControls = !readOnly && !authoredPreview;
 
   return (
     <>
@@ -1548,6 +1608,7 @@ function RowDragHandle() {
   const [rtl, setRtl] = React.useState(false);
   const [menuState, setMenuState] = React.useState({
     canClear: false,
+    canColor: false,
     canDelete: false,
     canDuplicate: false,
     canHeader: false,
@@ -1603,9 +1664,10 @@ function RowDragHandle() {
     }
     const headerState = tableRead.header({ at: element, scope: 'row' });
 
-    setRtl(getComputedStyle(target).direction === 'rtl');
+    setRtl(isElementRtl(target));
     setMenuState({
       canClear: !locked && !authoredPreview,
+      canColor: canMutateRow,
       canDelete: canMutateRow,
       canDuplicate:
         canMutateRow && !hasCrossingRowSpan && !(suggesting && hasSpans),
@@ -1645,7 +1707,16 @@ function RowDragHandle() {
         onClick={(event) => {
           openMenu(event.currentTarget);
         }}
-        onDragStart={(event) => startBlockDrag(editor, event, element)}
+        onDragStart={(event) => {
+          const authored = editor.plugin(AuthoredPlugin);
+          const authoredView = authored.installed ? authored.read.view() : null;
+
+          if (authoredView !== null && 'preview' in authoredView) {
+            event.preventDefault();
+            return;
+          }
+          startBlockDrag(editor, event, element);
+        }}
       >
         <GripVertical className="text-muted-foreground" />
       </Button>
@@ -1738,7 +1809,7 @@ function RowDragHandle() {
             Header row
           </DropdownMenuCheckboxItem>
           <DropdownMenuSub>
-            <DropdownMenuSubTrigger disabled={!menuState.canClear}>
+            <DropdownMenuSubTrigger disabled={!menuState.canColor}>
               <PaintBucketIcon />
               Background color
             </DropdownMenuSubTrigger>

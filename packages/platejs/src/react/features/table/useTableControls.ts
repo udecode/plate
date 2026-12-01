@@ -24,6 +24,7 @@ import {
 import {
   getContentTableRows,
   measureTableColumnWidths,
+  resolveMeasuredTableColumnWidths,
 } from './measureTableColumnWidths.internal';
 import { TablePlugin } from './TablePlugin';
 import { type TableResizeHandle, useTableResize } from './useTableResize';
@@ -235,13 +236,16 @@ export const useTableControls = ({
     authoredView !== null &&
     'intent' in authoredView &&
     authoredView.intent === 'propose';
-  const gridLocked = useEditorSelector((innerEditor) => {
-    const table = tableNodeKey
-      ? innerEditor.read.nodes.get(tableNodeKey)?.[0]
-      : undefined;
+  const gridLocked = useEditorSelector(
+    (innerEditor) => {
+      const table = tableNodeKey
+        ? innerEditor.read.nodes.get(tableNodeKey)?.[0]
+        : undefined;
 
-    return Boolean(table && authored?.gridLocked(table));
-  });
+      return Boolean(table && authored?.gridLocked(table));
+    },
+    { dependsOn: ['document', 'authored'] }
+  );
   const selectedCellKey = useEditorSelector((innerEditor) => {
     const view = innerEditor.plugin(TablePlugin).read.selection();
 
@@ -326,7 +330,27 @@ export const useTableControls = ({
   const pointerInsideRef = React.useRef(false);
   const resizingRef = React.useRef(false);
   const suppressClickRef = React.useRef(false);
+  const suppressClickTimerRef = React.useRef<ReturnType<
+    typeof setTimeout
+  > | null>(null);
   const suppressExtendClickRef = React.useRef(false);
+  const suppressExtendClickTimerRef = React.useRef<ReturnType<
+    typeof setTimeout
+  > | null>(null);
+
+  React.useEffect(
+    () => () => {
+      if (suppressClickTimerRef.current !== null) {
+        clearTimeout(suppressClickTimerRef.current);
+        suppressClickTimerRef.current = null;
+      }
+      if (suppressExtendClickTimerRef.current !== null) {
+        clearTimeout(suppressExtendClickTimerRef.current);
+        suppressExtendClickTimerRef.current = null;
+      }
+    },
+    []
+  );
   const callbacksRef = React.useRef({
     isAxisLocked,
     onColumnHandleClick,
@@ -805,18 +829,12 @@ export const useTableControls = ({
     let resolvedTarget = target;
 
     if (!isRow) {
-      const domTable = tableRef.current;
-      const count = tablePlugin.api.columnWidths(table).length;
-      const storedWidths = table.columnWidths;
-      const needsMeasured =
-        tablePlugin.store.get().defaultTableWidth === null &&
-        (!storedWidths ||
-          storedWidths.length < count ||
-          storedWidths.some((size) => size === null));
-      const measured =
-        needsMeasured && domTable
-          ? measureTableColumnWidths(domTable, count)
-          : undefined;
+      const measured = resolveMeasuredTableColumnWidths({
+        columnCount: tablePlugin.api.columnWidths(table).length,
+        defaultTableWidth: tablePlugin.store.get().defaultTableWidth,
+        domTable: tableRef.current,
+        storedWidths: table.columnWidths,
+      });
 
       if (measured) {
         resolvedTarget = { colIndex: target.colIndex, widths: measured };
@@ -1161,7 +1179,11 @@ export const useTableControls = ({
     if (!drag.dragging) return;
     if (commit) {
       suppressClickRef.current = true;
-      setTimeout(() => {
+      if (suppressClickTimerRef.current !== null) {
+        clearTimeout(suppressClickTimerRef.current);
+      }
+      suppressClickTimerRef.current = setTimeout(() => {
+        suppressClickTimerRef.current = null;
         suppressClickRef.current = false;
       }, 0);
     }
@@ -1203,7 +1225,11 @@ export const useTableControls = ({
     if (!drag.dragging) return;
     if (commit) {
       suppressExtendClickRef.current = true;
-      setTimeout(() => {
+      if (suppressExtendClickTimerRef.current !== null) {
+        clearTimeout(suppressExtendClickTimerRef.current);
+      }
+      suppressExtendClickTimerRef.current = setTimeout(() => {
+        suppressExtendClickTimerRef.current = null;
         suppressExtendClickRef.current = false;
       }, 0);
       if (drag.delta !== 0) {
@@ -1365,7 +1391,14 @@ export const useTableControls = ({
         const from = placedRef.current?.gripCol;
 
         suppressClickRef.current = false;
-        if (event.button !== 0 || !event.isPrimary || from === undefined) {
+        if (
+          event.button !== 0 ||
+          !event.isPrimary ||
+          from === undefined ||
+          readOnly ||
+          authoredPreview ||
+          gridLocked
+        ) {
           return;
         }
         event.currentTarget.setPointerCapture?.(event.pointerId);

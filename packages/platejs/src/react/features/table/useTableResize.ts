@@ -10,7 +10,7 @@ import { useEditor, useEditorReadOnly, useEditorSelector } from '../../core';
 import { bindPointerSession } from '../../utils/bindPointerSession.internal';
 import {
   getContentTableRows,
-  measureTableColumnWidths,
+  resolveMeasuredTableColumnWidths,
 } from './measureTableColumnWidths.internal';
 import { TablePlugin } from './TablePlugin';
 
@@ -41,13 +41,15 @@ export const useTableResize = ({
 }) => {
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
-  const intent = useEditorSelector(
+  const authoredViewKey = useEditorSelector(
     editor,
     (current) => {
       const authored = current.plugin(AuthoredPlugin);
       const view = authored.installed ? authored.read.view() : null;
 
-      return view?.intent ?? null;
+      if (!view) return null;
+
+      return 'preview' in view ? `preview:${view.preview}` : view.intent;
     },
     { dependsOn: 'authored' }
   );
@@ -62,7 +64,7 @@ export const useTableResize = ({
     () => () => {
       cancelRef.current?.();
     },
-    [editor, element, intent, readOnly, tableRef]
+    [authoredViewKey, editor, element, readOnly, tableRef]
   );
 
   return React.useCallback(
@@ -74,10 +76,18 @@ export const useTableResize = ({
       const currentElement = key
         ? editor.read.nodes.get(key, { type: TablePlugin })?.[0]
         : undefined;
+      const authored = editor.plugin(AuthoredPlugin);
+      const authoredView = authored.installed ? authored.read.view() : null;
+      const isBlockedByAuthored = Boolean(
+        authored.installed &&
+        ((authoredView !== null && 'preview' in authoredView) ||
+          (currentElement && authored.read.gridLocked(currentElement)))
+      );
 
       if (
         readOnly ||
         editor.read.view.isReadOnly() ||
+        isBlockedByAuthored ||
         event.button !== 0 ||
         !event.isPrimary ||
         !table?.isConnected ||
@@ -103,16 +113,12 @@ export const useTableResize = ({
         target = { height, rowIndex: handle.rowIndex };
       } else {
         const tablePlugin = editor.plugin(TablePlugin);
-        const columnCount = tablePlugin.api.columnWidths(currentElement).length;
-        const storedWidths = currentElement.columnWidths;
-        const needsMeasuredWidths =
-          tablePlugin.store.get().defaultTableWidth === null &&
-          (!storedWidths ||
-            storedWidths.length < columnCount ||
-            storedWidths.some((size) => size === null));
-        const measured = needsMeasuredWidths
-          ? measureTableColumnWidths(table, columnCount)
-          : undefined;
+        const measured = resolveMeasuredTableColumnWidths({
+          columnCount: tablePlugin.api.columnWidths(currentElement).length,
+          defaultTableWidth: tablePlugin.store.get().defaultTableWidth,
+          domTable: table,
+          storedWidths: currentElement.columnWidths,
+        });
 
         target = measured
           ? { colIndex: handle.colIndex, widths: measured }
@@ -134,12 +140,27 @@ export const useTableResize = ({
         return isRtl ? -raw : raw;
       };
       const initialPosition = position(event);
-      const isCurrent = () =>
-        !editor.read.view.isReadOnly() &&
-        tableRef.current === table &&
-        table.isConnected &&
-        editor.read.nodes.get(key, { type: TablePlugin })?.[0] ===
-          currentElement;
+      const isCurrent = () => {
+        if (
+          editor.read.view.isReadOnly() ||
+          tableRef.current !== table ||
+          !table.isConnected
+        ) {
+          return false;
+        }
+        const liveElement = editor.read.nodes.get(key, {
+          type: TablePlugin,
+        })?.[0];
+
+        if (liveElement !== currentElement) return false;
+        if (!authored.installed) return true;
+        const liveView = authored.read.view();
+
+        return (
+          !(liveView !== null && 'preview' in liveView) &&
+          !authored.read.gridLocked(liveElement)
+        );
+      };
 
       cancelRef.current = bindPointerSession({
         ownerWindow,

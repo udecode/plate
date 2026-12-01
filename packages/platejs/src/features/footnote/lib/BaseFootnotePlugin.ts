@@ -32,6 +32,7 @@ import {
   withStoredAuthoredRead,
 } from '../../../facade';
 import { getCompiledPlatePlugin } from '../../../internal/plugin/compilePlateModel';
+import { endMatterPartition } from '../../../internal/plugin/endMatterPartition';
 import { selectAfterInline } from '../../../internal/plugin/inlineInsertion';
 import { getMarkdownParagraphType } from '../../../internal/plugin/markdownParagraph';
 import {
@@ -929,6 +930,60 @@ export const BaseFootnotePlugin = withStaticReuseKey(
       },
     },
   }).extend(({ editor, plugin, schema: { type } }) => ({
+    contributions: [
+      endMatterPartition.of(({ endMatter, groups }) => {
+        const definitionType = editor.plugin(BaseFootnoteDefinitionPlugin)
+          .schema.type;
+        const definitions = endMatter.filter(
+          (node): node is FootnoteNode =>
+            ElementApi.isElement(node) &&
+            node.type === definitionType &&
+            isNonBlankRef(node.ref)
+        );
+
+        if (definitions.length === 0) return undefined;
+
+        const expandTransitiveRefs = (refs: Set<string>) => {
+          let grew = true;
+
+          while (grew) {
+            grew = false;
+            for (const definition of definitions) {
+              if (!refs.has(definition.ref)) continue;
+              const before = refs.size;
+
+              collectSliceFootnoteRefs(
+                definition.children,
+                type,
+                definitionType,
+                refs,
+                new Set()
+              );
+              if (refs.size > before) grew = true;
+            }
+          }
+        };
+
+        const groupRefs = groups.map((nodes) => {
+          const refs = new Set<string>();
+
+          collectSliceFootnoteRefs(
+            nodes,
+            type,
+            definitionType,
+            refs,
+            new Set()
+          );
+          expandTransitiveRefs(refs);
+
+          return refs;
+        });
+
+        return groupRefs.map((refs) =>
+          definitions.filter((definition) => refs.has(definition.ref))
+        );
+      }),
+    ],
     readMiddleware: ({ around }) => [
       around(editorReads.slice.landing, ({ input, next, state }) => {
         const landed = next();

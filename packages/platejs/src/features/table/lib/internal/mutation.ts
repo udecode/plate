@@ -908,6 +908,15 @@ type PreparedTableRepair = Readonly<{
   table: Element;
 }>;
 
+const MAX_EXTENDED_ROW_SPAN_OVERFLOW = 32;
+
+const canExtendRowSpanOverflow = (
+  problem: Extract<TableGridProblem, { kind: 'row-span-overflow' }>,
+  currentHeight: number
+) =>
+  problem.cellPath[0] + problem.requested - currentHeight <=
+  MAX_EXTENDED_ROW_SPAN_OVERFLOW;
+
 const isRepairableGridProblem = (problem: TableGridProblem) =>
   problem.kind === 'collision' ||
   problem.kind === 'invalid-col-span' ||
@@ -946,7 +955,8 @@ const prepareTableRepair = (
     if (intent.extendRowSpans) {
       const requiredHeight = repairableProblems.reduce(
         (height, problem) =>
-          problem.kind === 'row-span-overflow'
+          problem.kind === 'row-span-overflow' &&
+          canExtendRowSpanOverflow(problem, initialContext.grid.height)
             ? Math.max(height, problem.cellPath[0] + problem.requested)
             : height,
         context.grid.height
@@ -1019,7 +1029,10 @@ const prepareTableRepair = (
             break;
           }
           case 'row-span-overflow': {
-            if (!intent.extendRowSpans) {
+            if (
+              !intent.extendRowSpans ||
+              !canExtendRowSpanOverflow(problem, initialContext.grid.height)
+            ) {
               updateSpan(problem, 'rowSpan', problem.actual);
             }
             break;

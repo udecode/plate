@@ -54,18 +54,22 @@ export function TableElementStatic({
             width: totalWidth ? `${totalWidth}px` : '100%',
           }}
         >
-          {hasAnyExplicitWidths && columnWidths && (
+          {hasAnyExplicitWidths && columnWidths && columnCount > 0 && (
             <colgroup>
-              {columnWidths.map((width, index) => (
-                <col
-                  key={index}
-                  style={
-                    typeof width === 'number' && width > 0
-                      ? { width: `${width}px` }
-                      : undefined
-                  }
-                />
-              ))}
+              {Array.from({ length: columnCount }, (_, index) => {
+                const width = columnWidths[index];
+
+                return (
+                  <col
+                    key={index}
+                    style={
+                      typeof width === 'number' && width > 0
+                        ? { width: `${width}px` }
+                        : undefined
+                    }
+                  />
+                );
+              })}
             </colgroup>
           )}
           <tbody className="min-w-full">{children}</tbody>
@@ -130,7 +134,9 @@ export function TableCellElementStatic(
     >
       <div
         className="relative z-20 box-border h-full px-3 py-2"
-        style={{ minHeight: size.minHeight }}
+        style={{
+          minHeight: (info?.rowSpan ?? 1) === 1 ? size.minHeight : undefined,
+        }}
       >
         {props.children}
       </div>
