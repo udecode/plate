@@ -6512,6 +6512,7 @@
         "source-hash:partition:docx-export",
         "source-hash:partition:docx-import",
         "source-hash:partition:docx-internal",
+        "source-hash:partition:lock",
         "source-hash:partition:math",
         "source-hash:partition:media",
         "source-hash:partition:standard-basic-nodes",
@@ -6636,6 +6637,7 @@
         "source-hash:partition:react-core",
         "source-hash:partition:standard-basic-nodes",
         "source-hash:partition:standard-basic-styles",
+        "source-hash:partition:standard-code-block",
         "source-hash:partition:standard-indent",
         "source-hash:partition:standard-list",
         "source-hash:partition:table"

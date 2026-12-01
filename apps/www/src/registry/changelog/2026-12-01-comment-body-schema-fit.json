@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-01-comment-body-schema-fit",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-01-comment-body-schema-fit.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-01",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Fit CommentBody and CommentInput values to BasicMarksKit schema so rich Word comments never crash React",
+  "targets": [
+    {
+      "name": "comment",
+      "files": ["apps/www/src/registry/components/editor/comment.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-01-comment-body-fit-commentbody-commentinput-values-basicmarkskit-3f91a2c4",
+      "kind": "fix",
+      "summary": "Fit CommentBody and CommentInput values to BasicMarksKit schema so rich Word comments with links, colors, headings, or blockquotes never crash React",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["comment"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-01",
+          "entry": "2026-12-01-comment-body-schema-fit",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

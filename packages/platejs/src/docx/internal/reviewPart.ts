@@ -19,6 +19,32 @@ const RELATIONSHIPS =
 /** Root namespace of the custom XML data item that holds the part. */
 export const REVIEW_PART_NAMESPACE = 'urn:platejs:docx:review:1';
 
+/** Document record sets owned by authored review that a DOCX review part may carry. */
+export const AUTHORED_REVIEW_RECORD_SETS: ReadonlySet<string> = new Set([
+  'authored-contexts',
+  'authored-events',
+  'authored-landed',
+  'authored-meta',
+  'authored-reserves',
+  'authored-verdicts',
+]);
+
+export const filterAuthoredReviewRecords = (
+  records: EditorDocumentRecords | undefined
+): EditorDocumentRecords | undefined => {
+  if (!records) return undefined;
+  const filtered: Record<string, EditorDocumentRecords[string]> = {};
+  let hasEntries = false;
+
+  for (const [key, value] of Object.entries(records)) {
+    if (!AUTHORED_REVIEW_RECORD_SETS.has(key)) continue;
+    filtered[key] = value;
+    hasEntries = true;
+  }
+
+  return hasEntries ? filtered : undefined;
+};
+
 export const isCustomXmlItem = (part: string) =>
   /^customXml\/item\d+\.xml$/.test(part);
 
@@ -47,8 +73,11 @@ const isElementList = (value: unknown): value is Value =>
 
 const isRecords = (value: unknown): value is EditorDocumentRecords =>
   isRecord(value) &&
-  Object.values(value).every(
-    (set) => isRecord(set) && Object.values(set).every(isRecord)
+  Object.entries(value).every(
+    ([key, set]) =>
+      AUTHORED_REVIEW_RECORD_SETS.has(key) &&
+      isRecord(set) &&
+      Object.values(set).every(isRecord)
   );
 
 const isBinding = (value: unknown): value is ReviewPartBinding =>

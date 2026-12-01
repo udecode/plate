@@ -1,8 +1,10 @@
 import {
   ContentSlice,
   definePlugin,
-  HtmlPlugin,
   type Descendant,
+  type Element as EditorElement,
+  type EditorStateSchemaApi,
+  HtmlPlugin,
   PLUGINS,
 } from '../../../core';
 import { fitsHtmlByteLimit } from '../../../lib/plugins/html/htmlAst';
@@ -504,7 +506,14 @@ const prepareWordHtml = (
 const cleanWordSlice = (
   slice: ContentSlice,
   markers: EquationMarkers,
-  equationKinds: Readonly<{ block: boolean; inline: boolean }>
+  equationKinds: Readonly<{
+    allowsBlockReplacement: (node: EditorElement) => boolean;
+    allowsChild: (parentType: string | undefined, childType: string) => boolean;
+    block: boolean;
+    blockType?: string;
+    inline: boolean;
+    inlineType?: string;
+  }>
 ) => {
   const clean = (nodes: readonly Descendant[]) =>
     materializeEquations(nodes, markers, equationKinds);
@@ -534,7 +543,7 @@ export const WordPastePlugin = definePlugin(PLUGINS.wordPaste, {
     {
       accept: ({ data }) => fitsHtmlByteLimit(data) && isOfficePayload(data),
       decode: (context) => {
-        const { data, registry, report, snapshot } = context;
+        const { data, registry, report, snapshot, state } = context;
         const markers = createEquationMarkers(data);
         const prepared = prepareWordHtml(
           data,
@@ -561,9 +570,47 @@ export const WordPastePlugin = definePlugin(PLUGINS.wordPaste, {
           return ContentSlice.empty;
         }
 
+        const blockType = registry.has(PLUGINS.equation)
+          ? registry.type(PLUGINS.equation)
+          : undefined;
+        const inlineType = registry.has(PLUGINS.inlineEquation)
+          ? registry.type(PLUGINS.inlineEquation)
+          : undefined;
+        const editorSchema: EditorStateSchemaApi = state.schema;
+        const rootAdmission = new Map<string, boolean>();
+        const allowsChild = (
+          parentType: string | undefined,
+          childType: string
+        ) => {
+          if (parentType !== undefined) {
+            return editorSchema.allowsElementType(parentType, childType);
+          }
+          const cached = rootAdmission.get(childType);
+
+          if (cached !== undefined) return cached;
+          let allowed = false;
+
+          try {
+            editorSchema.assertFragment([
+              { children: [{ text: '' }], latex: '', type: childType },
+            ]);
+            allowed = true;
+          } catch {
+            allowed = false;
+          }
+          rootAdmission.set(childType, allowed);
+
+          return allowed;
+        };
+
         return cleanWordSlice(slice, markers, {
-          block: registry.has(PLUGINS.equation),
-          inline: registry.has(PLUGINS.inlineEquation),
+          allowsBlockReplacement: (node) =>
+            editorSchema.getElementBehavior(node).contentMarks,
+          allowsChild,
+          block: blockType !== undefined,
+          ...(blockType ? { blockType } : {}),
+          inline: inlineType !== undefined,
+          ...(inlineType ? { inlineType } : {}),
         });
       },
       mimeType: 'text/html',

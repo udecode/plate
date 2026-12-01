@@ -233,9 +233,10 @@ type DocxImportTarget<V extends Value> = Readonly<{
     review: EditorDocumentValue,
     proposed: EditorDocumentValue
   ) => boolean;
-  matchesProposedVisibleText: (
+  verifyRestoredReview: (
     review: EditorDocumentValue,
-    proposed: EditorDocumentValue
+    proposed: EditorDocumentValue,
+    nativeReview: EditorDocumentValue
   ) => boolean;
   decodeStory: (
     blocks: readonly WordBlockNode[],
@@ -533,6 +534,7 @@ const compileDocxImportTarget = <V extends Value>(
         >();
         const markDecoders = new Map<keyof DocxRunMarks, MarkDecoderEntry[]>();
         const propertyDecoders: PropertyDecoderEntry[] = [];
+        const droppedDocxPropertyKeys = new Set<string>();
 
         for (const contribution of getPlateNodeMappingContributions(
           editor,
@@ -545,6 +547,21 @@ const compileDocxImportTarget = <V extends Value>(
             targetKey,
             targetType,
           } = contribution;
+
+          if (typeof declaration.dropped === 'string') {
+            const droppedKey =
+              typeof declaration.property === 'string'
+                ? declaration.property
+                : targetKey;
+
+            if (droppedKey) {
+              droppedDocxPropertyKeys.add(droppedKey);
+            } else {
+              for (const key of ownedPropertyKeys) {
+                droppedDocxPropertyKeys.add(key);
+              }
+            }
+          }
 
           if (typeof declaration.decode !== 'function') continue;
 
@@ -1715,12 +1732,85 @@ const compileDocxImportTarget = <V extends Value>(
               )
             );
           },
-          matchesProposedVisibleText: (review, proposed) => {
-            const projected = authored
-              ? authored.projectDecided(review, 'proposed', compiled)
-              : projectAuthoredDocument(review, { projection: 'proposed' });
+          verifyRestoredReview: (review, proposed, nativeReview) => {
+            const linkDecoder = elementDecoders.get('link');
+            const imageDecoder = elementDecoders.get('blockImage');
+            const collectUrls = (
+              nodes: readonly Descendant[],
+              targetType: string,
+              urls = new Set<string>()
+            ): Set<string> => {
+              for (const node of nodes) {
+                if (!ElementApi.isElement(node)) continue;
+                if (node.type === targetType && typeof node.url === 'string') {
+                  urls.add(node.url);
+                }
+                collectUrls(node.children, targetType, urls);
+              }
 
-            if (!projected.ok) return false;
+              return urls;
+            };
+            const nativeImageUrls = imageDecoder
+              ? collectUrls(nativeReview.children, imageDecoder.targetType)
+              : null;
+            const admitsReviewNodes = (
+              nodes: readonly Descendant[]
+            ): boolean => {
+              for (const node of nodes) {
+                const record = node as Record<string, unknown>;
+
+                for (const key of droppedDocxPropertyKeys) {
+                  if (record[key] !== undefined) return false;
+                }
+                if (!ElementApi.isElement(node)) continue;
+                if (
+                  linkDecoder &&
+                  node.type === linkDecoder.targetType &&
+                  typeof node.url === 'string'
+                ) {
+                  const ctx = readFormatContext(linkDecoder.owner);
+                  const decoded = linkDecoder.decode({
+                    ...ctx,
+                    decodeBlocks: () => [],
+                    decodeInlines: () => [{ text: '' }],
+                    node: { children: [], kind: 'link', url: node.url },
+                    report: () => {},
+                  });
+
+                  if (
+                    !decoded ||
+                    Array.isArray(decoded) ||
+                    !ElementApi.isElement(decoded) ||
+                    decoded.type !== linkDecoder.targetType ||
+                    typeof decoded.url !== 'string'
+                  ) {
+                    return false;
+                  }
+                }
+                if (
+                  imageDecoder &&
+                  node.type === imageDecoder.targetType &&
+                  typeof node.url === 'string' &&
+                  (!decideUrl('image', node.url).ok ||
+                    !nativeImageUrls?.has(node.url))
+                ) {
+                  return false;
+                }
+                if (!admitsReviewNodes(node.children)) return false;
+              }
+
+              return true;
+            };
+
+            if (!admitsReviewNodes(review.children)) return false;
+
+            const project = (
+              doc: EditorDocumentValue,
+              projection: 'accepted' | 'proposed'
+            ) =>
+              authored
+                ? authored.projectDecided(doc, projection, compiled)
+                : projectAuthoredDocument(doc, { projection });
             const collectVisibleText = (nodes: readonly Descendant[]): string =>
               nodes
                 .map((node) =>
@@ -1730,10 +1820,29 @@ const compileDocxImportTarget = <V extends Value>(
                 )
                 .join('');
 
+            const projectedProposed = project(review, 'proposed');
+
+            if (!projectedProposed.ok) return false;
+            if (
+              collectVisibleText(
+                editorSchema.fitDocument(projectedProposed.document).children
+              ) !== collectVisibleText(proposed.children)
+            ) {
+              return false;
+            }
+
+            const projectedAccepted = project(review, 'accepted');
+            const nativeAccepted = project(nativeReview, 'accepted');
+
+            if (!projectedAccepted.ok || !nativeAccepted.ok) return false;
+
             return (
               collectVisibleText(
-                editorSchema.fitDocument(projected.document).children
-              ) === collectVisibleText(proposed.children)
+                editorSchema.fitDocument(projectedAccepted.document).children
+              ) ===
+              collectVisibleText(
+                editorSchema.fitDocument(nativeAccepted.document).children
+              )
             );
           },
           decodeFootnoteDefinition: (
@@ -2863,9 +2972,10 @@ const importBoundedDocx = <V extends Value>(
         );
 
         if (
-          !target.matchesProposedVisibleText(
+          !target.verifyRestoredReview(
             restoredRepaired.document,
-            proposed
+            proposed,
+            nativeRepaired.document
           )
         ) {
           diagnostics.push(

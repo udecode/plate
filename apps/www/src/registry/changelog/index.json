@@ -38,6 +38,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-01-comment-body-schema-fit",
+      "href": "/registry/changelog/2026-12-01-comment-body-schema-fit.json",
+      "status": "draft",
+      "kind": "fix",
+      "summary": "Fit CommentBody and CommentInput values to BasicMarksKit schema so rich Word comments never crash React",
+      "change": {
+        "type": "source",
+        "date": "2026-12-01",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["comment"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-01-export-warning-priority",
       "href": "/registry/changelog/2026-12-01-export-warning-priority.json",
       "status": "draft",

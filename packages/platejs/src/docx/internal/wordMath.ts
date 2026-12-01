@@ -1,4 +1,4 @@
-import { type Descendant, TextApi } from '../../core';
+import { type Descendant, type Element, TextApi } from '../../core';
 import { WORD_MATH_ACCENTS, WORD_MATH_VARIANTS } from './wordMathVocabulary';
 import {
   parseXmlTree,
@@ -507,17 +507,36 @@ const splitEquations = (text: string, markers: EquationMarkers) => {
   return pieces;
 };
 
+export type MaterializeEquationOptions = Readonly<{
+  allowsBlockReplacement?: (node: Element) => boolean;
+  allowsChild?: (parentType: string | undefined, childType: string) => boolean;
+  block: boolean;
+  blockType?: string;
+  inline: boolean;
+  inlineType?: string;
+}>;
+
 export const materializeEquations = (
   nodes: readonly Descendant[],
   markers: EquationMarkers,
-  kinds: Readonly<{ block: boolean; inline: boolean }>
-): Descendant[] =>
-  nodes.flatMap((node): Descendant[] => {
+  kinds: MaterializeEquationOptions,
+  parentType?: string
+): Descendant[] => {
+  const blockType = kinds.blockType ?? 'equation';
+  const inlineType = kinds.inlineType ?? 'inlineEquation';
+  const canInline =
+    kinds.inline &&
+    (!kinds.allowsChild || kinds.allowsChild(parentType, inlineType));
+  const canBlock =
+    kinds.block &&
+    (!kinds.allowsChild || kinds.allowsChild(parentType, blockType));
+
+  return nodes.flatMap((node): Descendant[] => {
     if (TextApi.isText(node)) {
       const pieces = splitEquations(node.text, markers);
 
       // TeX kept as text stays in this leaf, so comment markers beside it keep their offsets.
-      if (!kinds.inline) {
+      if (!canInline) {
         return [
           {
             ...node,
@@ -534,7 +553,7 @@ export const materializeEquations = (
           : {
               children: [{ text: '' }],
               latex: piece.tex,
-              type: 'inlineEquation',
+              type: inlineType,
             }
       );
     }
@@ -545,8 +564,9 @@ export const materializeEquations = (
     const keepsLayout = 'listType' in node || 'indent' in node;
 
     if (
-      kinds.block &&
+      canBlock &&
       !keepsLayout &&
+      (!kinds.allowsBlockReplacement || kinds.allowsBlockReplacement(node)) &&
       rest.length === 0 &&
       before === '' &&
       after === '' &&
@@ -554,14 +574,20 @@ export const materializeEquations = (
       equation.block
     ) {
       return [
-        { children: [{ text: '' }], latex: equation.tex, type: 'equation' },
+        { children: [{ text: '' }], latex: equation.tex, type: blockType },
       ] as Descendant[];
     }
 
     return [
       {
         ...node,
-        children: materializeEquations(node.children, markers, kinds),
+        children: materializeEquations(
+          node.children,
+          markers,
+          kinds,
+          node.type
+        ),
       },
     ];
   });
+};

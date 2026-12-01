@@ -57,6 +57,7 @@ import {
   docxResourceOmitted,
   docxUnsupportedContent,
 } from '../../internal/diagnostics';
+import { filterAuthoredReviewRecords } from '../../internal/reviewPart';
 import type { DocxComment, DocxDiagnostic } from '../../internal/types';
 import { renderLatexToOmml } from './mathOmml';
 import {
@@ -4003,7 +4004,7 @@ export const compileDocxAstSync = (
     pendingCommentStories,
     quoteDiagnostics,
     reviewBindings,
-    reviewRecords: review?.stored.records,
+    reviewRecords: filterAuthoredReviewRecords(review?.stored.records),
   });
 };
 

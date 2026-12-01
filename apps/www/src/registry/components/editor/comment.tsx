@@ -19,7 +19,11 @@ import {
 import {
   createEditor,
   type DecorationAttributes,
+  type Descendant,
+  ElementApi,
   NodeApi,
+  type Text,
+  TextApi,
   type Value,
 } from 'platejs';
 import type { CommentMessage, CommentMutationResult } from 'platejs/comments';
@@ -164,7 +168,7 @@ function CommentInput({
 }) {
   const currentUser = useUser(useEditor().userId);
   const [initialValue] = React.useState(() =>
-    cloneCommentValue(initialBody ?? createCommentValue())
+    fitCommentValue(initialBody ?? createCommentValue())
   );
   const commentEditor = useCreateEditor(
     {
@@ -352,9 +356,115 @@ const getCommentBodyEditor = () => {
   return sharedCommentBodyEditor;
 };
 
+const fitCommentValue = (body: Value): Value => {
+  const { schema } = getCommentBodyEditor().read;
+  const sanitizeLeaf = (leaf: Text): Text => {
+    const next: Record<string, unknown> = { text: leaf.text };
+
+    for (const [key, value] of Object.entries(leaf)) {
+      if (key === 'text' || value === undefined) continue;
+      if (
+        schema.property({ key, placement: 'text', type: 'paragraph' }) !== null
+      ) {
+        next[key] = value;
+      }
+    }
+
+    return next as Text;
+  };
+  const collectLeaves = (nodes: readonly Descendant[]): Text[] => {
+    const leaves: Text[] = [];
+
+    for (const node of nodes) {
+      if (TextApi.isText(node)) {
+        leaves.push(sanitizeLeaf(node));
+      } else if (ElementApi.isElement(node)) {
+        const inner = collectLeaves(node.children);
+
+        if (inner.some((leaf) => leaf.text.length > 0)) {
+          leaves.push(...inner);
+        } else if (
+          typeof (node as Record<string, unknown>).latex === 'string'
+        ) {
+          leaves.push({
+            text: (node as Record<string, unknown>).latex as string,
+          });
+        } else if (
+          typeof (node as Record<string, unknown>).value === 'string'
+        ) {
+          leaves.push({
+            text: (node as Record<string, unknown>).value as string,
+          });
+        } else {
+          leaves.push(...inner);
+        }
+      }
+    }
+
+    return leaves;
+  };
+  const isContainerBlock = (node: {
+    children: readonly Descendant[];
+    type: string;
+  }) =>
+    node.type !== 'paragraph' &&
+    !node.children.some(TextApi.isText) &&
+    node.children.some(
+      (child) =>
+        ElementApi.isElement(child) &&
+        (child.type === 'paragraph' ||
+          child.type === 'heading' ||
+          child.type === 'blockquote' ||
+          child.type === 'codeBlock' ||
+          child.type === 'tableRow' ||
+          child.type === 'tableCell' ||
+          child.type === 'li' ||
+          child.children.some(ElementApi.isElement))
+    );
+  const paragraphs: Value = [];
+  const collectBlocks = (nodes: readonly Descendant[]) => {
+    let inlineRun: Text[] = [];
+    const flushRun = () => {
+      if (inlineRun.length === 0) return;
+      paragraphs.push({ children: inlineRun, type: 'paragraph' });
+      inlineRun = [];
+    };
+
+    for (const node of nodes) {
+      if (TextApi.isText(node)) {
+        inlineRun.push(sanitizeLeaf(node));
+        continue;
+      }
+      if (!ElementApi.isElement(node)) continue;
+      if (isContainerBlock(node)) {
+        flushRun();
+        collectBlocks(node.children);
+        continue;
+      }
+      flushRun();
+      const leaves = collectLeaves(node.children);
+      paragraphs.push({
+        children: leaves.length > 0 ? leaves : [{ text: '' }],
+        type: 'paragraph',
+      });
+    }
+    flushRun();
+  };
+
+  collectBlocks(body);
+
+  const candidate = paragraphs.length > 0 ? paragraphs : createCommentValue();
+
+  try {
+    return schema.fitDocument({ children: candidate }).children;
+  } catch {
+    return createCommentValue(getCommentText(body));
+  }
+};
+
 function CommentBody({ body }: { body: Value }) {
   const document = React.useMemo(
-    () => ({ children: cloneCommentValue(body) }),
+    () => ({ children: fitCommentValue(body) }),
     [body]
   );
 
