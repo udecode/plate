@@ -1,5 +1,11 @@
 # @udecode/slate
 
+## 53.5.7
+
+### Patch Changes
+
+- [#5382](https://github.com/udecode/plate/pull/5382) by [@dylans](https://github.com/dylans) – Upgrade to slate 0.147.7 and slate-dom 0.147.3.
+
 ## 53.3.18
 
 ### Patch Changes
