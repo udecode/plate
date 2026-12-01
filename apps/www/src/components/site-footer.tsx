@@ -7,7 +7,10 @@ import { siteConfig } from '@/config/site';
 import { cn } from '@/lib/utils';
 
 export function SiteFooter() {
-  const pathname = usePathname()?.replace(/^\/cn(?=\/|$)/, '') || '/';
+  const rawPathname = usePathname();
+  const isCn =
+    rawPathname === '/cn' || Boolean(rawPathname?.startsWith('/cn/'));
+  const pathname = rawPathname?.replace(/^\/cn(?=\/|$)/, '') || '/';
 
   if (
     pathname === '/docs' ||
@@ -58,16 +61,16 @@ export function SiteFooter() {
             <span> · </span>
             <Link
               className="font-medium underline underline-offset-4"
-              href="/pricing"
+              href={isCn ? '/cn/pricing' : '/pricing'}
             >
-              Pricing
+              {isCn ? '定价' : 'Pricing'}
             </Link>
             <span> · </span>
             <Link
               className="font-medium underline underline-offset-4"
-              href="/account"
+              href={isCn ? '/cn/account' : '/account'}
             >
-              Account
+              {isCn ? '账户' : 'Account'}
             </Link>
             <span> · </span>
             <Link

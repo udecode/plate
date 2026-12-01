@@ -2,8 +2,10 @@
 
 import {
   ArrowRightIcon,
+  ArrowUpRightIcon,
   CheckIcon,
   CopyIcon,
+  CreditCardIcon,
   KeyRoundIcon,
   LogOutIcon,
   RefreshCwIcon,
@@ -28,6 +30,8 @@ type PlanTier =
   | 'founding_plus_team'
   | 'free'
   | 'pro';
+
+type AccountLocale = 'cn' | 'en';
 
 type AccountResponse = {
   apiKeys: Array<{
@@ -88,6 +92,113 @@ const PLAN_LABELS: Record<PlanTier, string> = {
   pro: 'Pro',
 };
 
+const COPY = {
+  cn: {
+    active: '已启用',
+    apiKeysHeading: '组织 API 密钥',
+    apiKeysHint:
+      '用于认证私有 Pro / Business 技能注册表与 plate verify CI。密钥以 SHA-256 哈希存储，仅显示一次。',
+    apiKeysRequired:
+      '需要 Pro、Business 或 Founding Plus 权限以签发 API 密钥。',
+    badge: 'Plate 账户',
+    billingCardLabel: '账单与结账',
+    billingDisabled: '尚未开启在线支付',
+    billingEnabled: '已启用 Stripe 账单',
+    businessCardLabel: 'Business 安全模块与 CI',
+    businessSetupTitle: 'Business 安全模块与 plate verify CI',
+    checkingSession: '正在检查 api.platejs.org 会话...',
+    configureTitle: '配置项目',
+    continueGitHub: '使用 GitHub 登录',
+    copiedKey: '已复制',
+    copyKey: '复制密钥',
+    copyOnceNotice: '请立即复制此 API 密钥，关闭后不会再次显示。',
+    createKey: '创建 API 密钥',
+    creatingKey: '创建中...',
+    freeTier: '免费方案',
+    heading: '账户与组织权限',
+    inviteButton: '发送邀请',
+    invitePlaceholder: 'GitHub 用户名（例如 octocat）',
+    inviting: '发送中...',
+    keyPlaceholder: '密钥名称（例如 CI 或本地开发）',
+    manageBilling: '管理账单',
+    noKeys: '暂无有效 API 密钥。',
+    noLicenses: '暂未邀请团队成员。',
+    notActive: '未启用',
+    orgSeatsCardLabel: '组织 GitHub 席位',
+    orgSeatsHeading: '组织 GitHub 席位 (plate-plus)',
+    orgSeatsHint:
+      '邀请组织成员加入私有 GitHub 组织，按组织统一计费且不限开发者人数。',
+    orgSeatsRequired:
+      '需要 Pro、Business 或 Founding Plus 权限以邀请组织成员。',
+    perpetualNote:
+      '即使订阅结束，已安装的 MIT 与复制式代码仍会在你的仓库中永久可用。',
+    proCardLabel: 'Pro 蓝图与技能',
+    retry: '重试',
+    revoke: '撤销',
+    signInHeading: '使用 GitHub 登录',
+    signInLead:
+      '已有 Plate Plus 终身买家将自动保留 Founding Plus 永久权限与不限人数团队席位。Plate v53 Plus 资源同时继续保留在',
+    signOut: '退出登录',
+    signingOut: '正在退出...',
+    subtitle:
+      '使用 GitHub 登录查看你的 Founding Plus、Pro 或 Business 方案、管理团队席位、访问账单门户并签发 API 密钥。公开文档与定价页保持 100% 静态零认证开销。',
+    unlimitedDevs: '不限组织开发者',
+    viewPricing: '查看定价',
+  },
+  en: {
+    active: 'Active',
+    apiKeysHeading: 'Org API keys',
+    apiKeysHint:
+      'Used to authenticate private Pro and Business skill registries and plate verify CI runners. Keys are SHA-256 hashed at rest and shown once.',
+    apiKeysRequired:
+      'Pro, Business, or Founding Plus access is required to issue org API keys.',
+    badge: 'Plate Account',
+    billingCardLabel: 'Billing & checkout',
+    billingDisabled: 'Paid checkout not enabled yet',
+    billingEnabled: 'Stripe billing enabled',
+    businessCardLabel: 'Business security & verify CI',
+    businessSetupTitle: 'Business security modules & plate verify CI',
+    checkingSession: 'Checking your session on api.platejs.org...',
+    configureTitle: 'Configure your project',
+    continueGitHub: 'Continue with GitHub',
+    copiedKey: 'Copied',
+    copyKey: 'Copy key',
+    copyOnceNotice: 'Copy this API key now. It will not be shown again.',
+    createKey: 'Create API key',
+    creatingKey: 'Creating...',
+    freeTier: 'Free tier',
+    heading: 'Account & org access',
+    inviteButton: 'Send invite',
+    invitePlaceholder: 'GitHub username (e.g. octocat)',
+    inviting: 'Inviting...',
+    keyPlaceholder: 'Key name (e.g. CI or local dev)',
+    manageBilling: 'Manage billing',
+    noKeys: 'No active API keys yet.',
+    noLicenses: 'No teammates invited yet.',
+    notActive: 'Not active',
+    orgSeatsCardLabel: 'Org GitHub seats',
+    orgSeatsHeading: 'Org GitHub seats (plate-plus)',
+    orgSeatsHint:
+      'Invite teammates in your organization to the private GitHub org. Flat per-org pricing includes unlimited developers.',
+    orgSeatsRequired:
+      'Pro, Business, or Founding Plus access is required to invite org teammates.',
+    perpetualNote:
+      'Installed MIT and copied code keeps running in your repo forever even if a subscription ends.',
+    proCardLabel: 'Pro blueprints & skills',
+    retry: 'Retry',
+    revoke: 'Revoke',
+    signInHeading: 'Sign in with GitHub',
+    signInLead:
+      'Existing Plate Plus buyers automatically retain lifetime Founding Plus access with unlimited org developer seats. Plate v53 Plus resources also remain live at',
+    signOut: 'Sign out',
+    signingOut: 'Signing out...',
+    subtitle:
+      'Sign in with GitHub to inspect your Founding Plus or org plan, manage team GitHub seats, open billing, and create API keys. Public docs and pricing stay 100% static with zero auth overhead.',
+    unlimitedDevs: 'Unlimited org devs',
+    viewPricing: 'View pricing',
+  },
+} as const;
+
 function formatDate(value: string | null): string {
   if (!value) return 'Never';
   const parsed = new Date(value);
@@ -124,7 +235,15 @@ async function fetchAccountState(): Promise<AccountState> {
   }
 }
 
-export function AccountPageClient() {
+export function AccountPageClient({
+  locale = 'en',
+}: {
+  locale?: AccountLocale;
+}) {
+  const t = COPY[locale];
+  const accountPath = locale === 'cn' ? '/cn/account' : '/account';
+  const pricingPath = locale === 'cn' ? '/cn/pricing' : '/pricing';
+
   const [state, setState] = React.useState<AccountState>({ status: 'loading' });
   const [keyName, setKeyName] = React.useState('');
   const [keyError, setKeyError] = React.useState<string | null>(null);
@@ -156,7 +275,8 @@ export function AccountPageClient() {
     };
   }, []);
 
-  const signInHref = `${PLATE_API_URL}/sign-in?returnTo=/account`;
+  const signInHref = `${PLATE_API_URL}/sign-in?returnTo=${encodeURIComponent(accountPath)}`;
+  const portalHref = `${PLATE_API_URL}/portal`;
 
   const handleSignOut = async () => {
     setIsSigningOut(true);
@@ -254,7 +374,10 @@ export function AccountPageClient() {
       method: 'DELETE',
     });
     if (!response.ok) {
-      setInviteError('Could not revoke org seat.');
+      const payload = (await response.json().catch(() => ({}))) as {
+        error?: string;
+      };
+      setInviteError(payload.error ?? 'Could not revoke org seat.');
       return;
     }
     await loadAccount();
@@ -266,20 +389,18 @@ export function AccountPageClient() {
         <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
           <div>
             <Badge className="mb-3" variant="outline">
-              Plate Account
+              {t.badge}
             </Badge>
             <h1 className="text-3xl font-bold tracking-tight md:text-4xl">
-              Account & org access
+              {t.heading}
             </h1>
             <p className="mt-2 max-w-2xl text-sm text-muted-foreground">
-              Sign in with GitHub to inspect your Founding Plus or org plan,
-              manage team GitHub seats, and create API keys. Public docs and
-              pricing stay 100% static with zero auth overhead.
+              {t.subtitle}
             </p>
           </div>
           <Button asChild size="sm" variant="outline">
-            <Link href="/pricing">
-              View pricing
+            <Link href={pricingPath}>
+              {t.viewPricing}
               <ArrowRightIcon className="size-3.5" />
             </Link>
           </Button>
@@ -287,7 +408,7 @@ export function AccountPageClient() {
 
         {state.status === 'loading' && (
           <div className="mt-8 rounded-xl border bg-card p-6 text-sm text-muted-foreground">
-            Checking your session on api.platejs.org...
+            {t.checkingSession}
           </div>
         )}
 
@@ -296,12 +417,10 @@ export function AccountPageClient() {
             <div className="flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
               <div className="max-w-xl">
                 <h2 className="text-lg font-semibold tracking-tight">
-                  Sign in with GitHub
+                  {t.signInHeading}
                 </h2>
                 <p className="mt-1.5 text-sm text-muted-foreground">
-                  Existing Plate Plus buyers automatically retain lifetime
-                  Founding Plus access with unlimited org developer seats. Plate
-                  v53 Plus resources also remain live at{' '}
+                  {t.signInLead}{' '}
                   <a
                     className="font-medium text-foreground underline underline-offset-4"
                     href="https://pro.platejs.org"
@@ -316,7 +435,7 @@ export function AccountPageClient() {
               <Button asChild className="shrink-0" size="default">
                 <a href={signInHref}>
                   <Icons.gitHub className="size-4" />
-                  Continue with GitHub
+                  {t.continueGitHub}
                 </a>
               </Button>
             </div>
@@ -334,12 +453,12 @@ export function AccountPageClient() {
                 variant="outline"
               >
                 <RefreshCwIcon className="size-3.5" />
-                Retry
+                {t.retry}
               </Button>
               <Button asChild size="sm">
                 <a href={signInHref}>
                   <Icons.gitHub className="size-3.5" />
-                  Sign in with GitHub
+                  {t.signInHeading}
                 </a>
               </Button>
             </div>
@@ -373,47 +492,69 @@ export function AccountPageClient() {
                   </p>
                 </div>
 
-                <Button
-                  disabled={isSigningOut}
-                  onClick={() => void handleSignOut()}
-                  size="sm"
-                  type="button"
-                  variant="outline"
-                >
-                  <LogOutIcon className="size-3.5" />
-                  {isSigningOut ? 'Signing out...' : 'Sign out'}
-                </Button>
+                <div className="flex flex-wrap items-center gap-2">
+                  {state.data.hasStripeCustomer && state.data.stripeEnabled && (
+                    <Button asChild size="sm" variant="outline">
+                      <a href={portalHref}>
+                        <CreditCardIcon className="size-3.5" />
+                        {t.manageBilling}
+                        <ArrowUpRightIcon className="size-3.5" />
+                      </a>
+                    </Button>
+                  )}
+                  <Button
+                    disabled={isSigningOut}
+                    onClick={() => void handleSignOut()}
+                    size="sm"
+                    type="button"
+                    variant="outline"
+                  >
+                    <LogOutIcon className="size-3.5" />
+                    {isSigningOut ? t.signingOut : t.signOut}
+                  </Button>
+                </div>
               </div>
 
-              <div className="mt-5 grid grid-cols-1 gap-3 border-t pt-5 sm:grid-cols-3">
+              <div className="mt-5 grid grid-cols-1 gap-3 border-t pt-5 sm:grid-cols-2 lg:grid-cols-4">
                 <div className="rounded-lg border bg-muted/30 p-3.5">
                   <div className="text-xs text-muted-foreground">
-                    Pro blueprints & skills
+                    {t.proCardLabel}
                   </div>
                   <div className="mt-1 text-sm font-medium">
                     {state.data.entitlement.hasProBlueprints
-                      ? 'Active'
-                      : 'Not active'}
+                      ? t.active
+                      : t.notActive}
                   </div>
                 </div>
                 <div className="rounded-lg border bg-muted/30 p-3.5">
                   <div className="text-xs text-muted-foreground">
-                    Org GitHub seats
+                    {t.businessCardLabel}
+                  </div>
+                  <div className="mt-1 text-sm font-medium">
+                    {state.data.entitlement.hasBusinessModules ||
+                    state.data.entitlement.hasPlateVerifyCi
+                      ? t.active
+                      : t.notActive}
+                  </div>
+                </div>
+                <div className="rounded-lg border bg-muted/30 p-3.5">
+                  <div className="text-xs text-muted-foreground">
+                    {t.orgSeatsCardLabel}
                   </div>
                   <div className="mt-1 text-sm font-medium">
                     {state.data.entitlement.unlimitedOrgDevs
-                      ? 'Unlimited org devs'
-                      : 'Free tier'}
+                      ? t.unlimitedDevs
+                      : t.freeTier}
                   </div>
                 </div>
                 <div className="rounded-lg border bg-muted/30 p-3.5">
                   <div className="text-xs text-muted-foreground">
-                    Billing & checkout
+                    {t.billingCardLabel}
                   </div>
                   <div className="mt-1 text-sm font-medium">
                     {state.data.stripeEnabled
-                      ? 'Stripe billing enabled'
-                      : 'Paid checkout not enabled yet'}
+                      ? t.billingEnabled
+                      : t.billingDisabled}
                   </div>
                 </div>
               </div>
@@ -423,12 +564,11 @@ export function AccountPageClient() {
               <div className="flex items-center gap-2">
                 <KeyRoundIcon className="size-4 text-muted-foreground" />
                 <h2 className="text-base font-semibold tracking-tight">
-                  Org API keys
+                  {t.apiKeysHeading}
                 </h2>
               </div>
               <p className="mt-1 text-sm text-muted-foreground">
-                Used to authenticate private Pro and Business skill registries
-                and CI runners. Keys are SHA-256 hashed at rest and shown once.
+                {t.apiKeysHint}
               </p>
 
               {createdToken && (
@@ -436,7 +576,7 @@ export function AccountPageClient() {
                   <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                     <div>
                       <p className="text-xs font-medium text-foreground">
-                        Copy this API key now. It will not be shown again.
+                        {t.copyOnceNotice}
                       </p>
                       <code className="mt-1 block font-mono text-xs break-all text-foreground">
                         {createdToken}
@@ -454,7 +594,7 @@ export function AccountPageClient() {
                       ) : (
                         <CopyIcon className="size-3.5" />
                       )}
-                      {isTokenCopied ? 'Copied' : 'Copy key'}
+                      {isTokenCopied ? t.copiedKey : t.copyKey}
                     </Button>
                   </div>
                 </div>
@@ -462,21 +602,62 @@ export function AccountPageClient() {
 
               {state.data.entitlement.hasProBlueprints ? (
                 <>
-                  <div className="mt-4 rounded-lg border bg-muted/30 p-3.5 text-xs">
-                    <p className="font-medium text-foreground">
-                      Configure your project
-                    </p>
-                    <p className="mt-1 text-muted-foreground">
-                      Set <code>PLATE_API_KEY</code> in <code>.env.local</code>,
-                      add <code>@plate-pro</code> to{' '}
-                      <code>components.json</code> (
-                      <code>{`${PLATE_API_URL}/r/{name}.json`}</code> with{' '}
-                      <code>Authorization: Bearer ${'{PLATE_API_KEY}'}</code>
-                      ), and sync Pro skills:
-                    </p>
-                    <code className="mt-2 block overflow-x-auto rounded bg-background px-2.5 py-1.5 font-mono text-[11px] text-foreground">
-                      {`npx @platejs/cli skills sync --registry ${PLATE_API_URL}/skills/pro --token-env PLATE_API_KEY`}
-                    </code>
+                  <div className="mt-4 space-y-3 rounded-lg border bg-muted/30 p-3.5 text-xs">
+                    <div>
+                      <p className="font-medium text-foreground">
+                        {t.configureTitle}
+                      </p>
+                      <p className="mt-1 text-muted-foreground">
+                        Set <code>PLATE_API_KEY</code> in{' '}
+                        <code>.env.local</code>, add <code>@plate-pro</code> to{' '}
+                        <code>components.json</code> (
+                        <code>{`${PLATE_API_URL}/r/{name}.json`}</code> with{' '}
+                        <code>Authorization: Bearer ${'{PLATE_API_KEY}'}</code>
+                        ), and sync Pro skills:
+                      </p>
+                      <code className="mt-2 block overflow-x-auto rounded bg-background px-2.5 py-1.5 font-mono text-[11px] text-foreground">
+                        {`npx @platejs/cli skills sync --registry ${PLATE_API_URL}/skills/pro --token-env PLATE_API_KEY`}
+                      </code>
+                    </div>
+
+                    {(state.data.entitlement.hasBusinessModules ||
+                      state.data.entitlement.hasPlateVerifyCi) && (
+                      <div className="border-t pt-3">
+                        <p className="font-medium text-foreground">
+                          {t.businessSetupTitle}
+                        </p>
+                        {state.data.entitlement.hasBusinessModules && (
+                          <>
+                            <p className="mt-1 text-muted-foreground">
+                              Add <code>@plate-business</code> to{' '}
+                              <code>components.json</code> (
+                              <code>{`${PLATE_API_URL}/r/business/{name}.json`}</code>{' '}
+                              with{' '}
+                              <code>
+                                Authorization: Bearer ${'{PLATE_API_KEY}'}
+                              </code>
+                              ) and sync Business hardening skills:
+                            </p>
+                            <code className="mt-2 block overflow-x-auto rounded bg-background px-2.5 py-1.5 font-mono text-[11px] text-foreground">
+                              {`npx @platejs/cli skills sync --registry ${PLATE_API_URL}/skills/business --token-env PLATE_API_KEY`}
+                            </code>
+                          </>
+                        )}
+                        {state.data.entitlement.hasPlateVerifyCi && (
+                          <>
+                            <p className="mt-2 text-muted-foreground">
+                              Pass a Business key with <code>verify:run</code>{' '}
+                              scope as <code>PLATE_VERIFY_KEY</code> in CI (zero
+                              customer PII leaves your runner):
+                            </p>
+                            <code className="mt-1.5 block overflow-x-auto rounded bg-background px-2.5 py-1.5 font-mono text-[11px] text-foreground">
+                              PLATE_VERIFY_KEY=$PLATE_API_KEY npx @platejs/cli
+                              verify --suite editor,sync-security,ai-sandbox
+                            </code>
+                          </>
+                        )}
+                      </div>
+                    )}
                   </div>
 
                   <form
@@ -487,7 +668,7 @@ export function AccountPageClient() {
                       aria-label="API key name"
                       maxLength={64}
                       onChange={(event) => setKeyName(event.target.value)}
-                      placeholder="Key name (e.g. CI or local dev)"
+                      placeholder={t.keyPlaceholder}
                       value={keyName}
                     />
                     <Button
@@ -496,7 +677,7 @@ export function AccountPageClient() {
                       size="sm"
                       type="submit"
                     >
-                      {isCreatingKey ? 'Creating...' : 'Create API key'}
+                      {isCreatingKey ? t.creatingKey : t.createKey}
                     </Button>
                   </form>
                   {keyError && (
@@ -506,7 +687,7 @@ export function AccountPageClient() {
                   <div className="mt-4 divide-y rounded-lg border">
                     {state.data.apiKeys.length === 0 ? (
                       <p className="p-4 text-sm text-muted-foreground">
-                        No active API keys yet.
+                        {t.noKeys}
                       </p>
                     ) : (
                       state.data.apiKeys.map((key) => (
@@ -535,7 +716,7 @@ export function AccountPageClient() {
                             variant="ghost"
                           >
                             <Trash2Icon className="size-3.5" />
-                            Revoke
+                            {t.revoke}
                           </Button>
                         </div>
                       ))
@@ -544,8 +725,7 @@ export function AccountPageClient() {
                 </>
               ) : (
                 <div className="mt-4 rounded-lg border bg-muted/30 p-4 text-sm text-muted-foreground">
-                  Pro, Business, or Founding Plus access is required to issue
-                  org API keys.
+                  {t.apiKeysRequired}
                 </div>
               )}
             </section>
@@ -554,12 +734,11 @@ export function AccountPageClient() {
               <div className="flex items-center gap-2">
                 <UserPlusIcon className="size-4 text-muted-foreground" />
                 <h2 className="text-base font-semibold tracking-tight">
-                  Org GitHub seats (plate-plus)
+                  {t.orgSeatsHeading}
                 </h2>
               </div>
               <p className="mt-1 text-sm text-muted-foreground">
-                Invite teammates in your organization to the private GitHub org.
-                Flat per-org pricing includes unlimited developers.
+                {t.orgSeatsHint}
               </p>
 
               {state.data.entitlement.unlimitedOrgDevs ? (
@@ -573,7 +752,7 @@ export function AccountPageClient() {
                       onChange={(event) =>
                         setInviteUsername(event.target.value)
                       }
-                      placeholder="GitHub username (e.g. octocat)"
+                      placeholder={t.invitePlaceholder}
                       value={inviteUsername}
                     />
                     <Button
@@ -582,7 +761,7 @@ export function AccountPageClient() {
                       size="sm"
                       type="submit"
                     >
-                      {isInviting ? 'Inviting...' : 'Send invite'}
+                      {isInviting ? t.inviting : t.inviteButton}
                     </Button>
                   </form>
                   {inviteError && (
@@ -594,7 +773,7 @@ export function AccountPageClient() {
                   <div className="mt-4 divide-y rounded-lg border">
                     {state.data.licenses.length === 0 ? (
                       <p className="p-4 text-sm text-muted-foreground">
-                        No teammates invited yet.
+                        {t.noLicenses}
                       </p>
                     ) : (
                       state.data.licenses.map((lic) => (
@@ -617,7 +796,7 @@ export function AccountPageClient() {
                             variant="ghost"
                           >
                             <Trash2Icon className="size-3.5" />
-                            Revoke
+                            {t.revoke}
                           </Button>
                         </div>
                       ))
@@ -626,18 +805,14 @@ export function AccountPageClient() {
                 </>
               ) : (
                 <div className="mt-4 rounded-lg border bg-muted/30 p-4 text-sm text-muted-foreground">
-                  Pro, Business, or Founding Plus access is required to invite
-                  org teammates.
+                  {t.orgSeatsRequired}
                 </div>
               )}
             </section>
 
             <div className="flex items-center gap-2 text-xs text-muted-foreground">
               <ShieldCheckIcon className="size-3.5 shrink-0" />
-              <span>
-                Installed MIT and copied code keeps running in your repo forever
-                even if a subscription ends.
-              </span>
+              <span>{t.perpetualNote}</span>
             </div>
           </div>
         )}

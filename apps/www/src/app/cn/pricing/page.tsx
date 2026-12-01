@@ -19,5 +19,5 @@ export const metadata: Metadata = {
 };
 
 export default function CNPricingPage() {
-  return <PricingPageClient />;
+  return <PricingPageClient locale="cn" />;
 }
