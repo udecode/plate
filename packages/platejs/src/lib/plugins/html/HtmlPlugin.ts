@@ -16,7 +16,10 @@ import {
   getCompiledPlateModel,
   type CompiledPlateModel,
 } from '../../../internal/plugin/compilePlateModel';
-import { resolveLossPolicy } from '../../../internal/plugin/conversionLaws';
+import {
+  resolveLossPolicy,
+  resolveTextParseLimits,
+} from '../../../internal/plugin/conversionLaws';
 import { createPluginFormatOperationContext } from '../../../internal/plugin/pluginFormatOperation';
 import { getPluginDescriptorMetadata } from '../../../internal/utils/mergePlugins';
 import type { Editor } from '../../editor';
@@ -431,23 +434,25 @@ const decodeHtmlAstWithEditor = (
   editor: Editor,
   source: string,
   kind: 'document' | 'slice',
-  ownerDocument: Document,
+  ownerDocument: Document | undefined,
   options: HtmlEditorParseOptions,
   readState: HtmlStateReader
 ): HtmlDocumentParseResult | HtmlSliceParseResult => {
+  resolveLossPolicy(options.lossPolicy);
+  const limits = resolveTextParseLimits('HTML', options.limits);
+  const targetDocument = ownerDocument ?? createBrowserHtmlDocument();
   const artifact = COMPILED_PLATE_HTML.get(
     getCompiledPlateModel(editor).revision
   );
 
   if (!artifact) throw new Error('Plate HTML format is not compiled.');
-  resolveLossPolicy(options.lossPolicy);
   const parsed = parseHtmlAst(source, kind, {
-    limits: options.limits,
+    limits,
     admitsMathml: artifact.matcherIndex.tags.has('math'),
   });
 
   if (!parsed.ok) return parsed;
-  const root = materializeHtmlAst(parsed.ast, ownerDocument);
+  const root = materializeHtmlAst(parsed.ast, targetDocument);
 
   return decodeMaterializedHtmlWithEditor(
     editor,
@@ -463,7 +468,7 @@ export const parseHtmlWithEditor = (
   editor: Editor,
   source: string,
   options: HtmlEditorParseOptions = {},
-  ownerDocument = createBrowserHtmlDocument(),
+  ownerDocument?: Document,
   readState: HtmlStateReader = (read) => editor.read(read)
 ): HtmlDocumentParseResult =>
   decodeHtmlAstWithEditor(
@@ -479,7 +484,7 @@ const parseHtmlSliceWithEditor = (
   editor: Editor,
   source: string,
   options: HtmlEditorParseOptions = {},
-  ownerDocument = createBrowserHtmlDocument(),
+  ownerDocument?: Document,
   readState: HtmlStateReader = (read) => editor.read(read)
 ): HtmlSliceParseResult =>
   decodeHtmlAstWithEditor(

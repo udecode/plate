@@ -11,7 +11,10 @@ import {
   type Value,
 } from '../../../core';
 import { sameUpToListIds } from '../../../features/list/lib/listIdentity.internal';
-import { resolveLossPolicy } from '../../../internal/plugin/conversionLaws';
+import {
+  partitionErrorFirstDiagnostics,
+  resolveLossPolicy,
+} from '../../../internal/plugin/conversionLaws';
 import {
   getMarkdownParagraphType,
   landsMarkdownParagraph,
@@ -871,18 +874,12 @@ export const createMarkdownStream = <V extends Value = Value>(
         ? Object.freeze({ ...delta, nodes: deepFreezeNode([...delta.nodes]) })
         : Object.freeze(delta);
     const orderedDiagnostics = ok
-      ? [...diagnostics]
-      : [
-          ...diagnostics.filter(
-            (diagnostic) => diagnostic.severity === 'error'
-          ),
-          ...diagnostics.filter(
-            (diagnostic) => diagnostic.severity !== 'error'
-          ),
-        ];
+      ? Object.freeze([...diagnostics])
+      : (partitionErrorFirstDiagnostics(diagnostics) ??
+        Object.freeze([...diagnostics]));
     const snap: MarkdownStreamSnapshot<V> = Object.freeze({
       delta: frozenDelta,
-      diagnostics: Object.freeze(orderedDiagnostics),
+      diagnostics: orderedDiagnostics,
       done,
       nodes: frozenNodes,
       ok,
@@ -1767,6 +1764,22 @@ export const createMarkdownStream = <V extends Value = Value>(
       healed.heldSuffix,
       runtime
     );
+
+    try {
+      runtime.state.schema.assertFragment(inlineNodes);
+    } catch (error) {
+      reportSchemaInvalid(error, diagnostics);
+      revision += 1;
+
+      return publish(
+        [],
+        diagnostics.all(),
+        { kind: 'reset', revision },
+        0,
+        false,
+        false
+      );
+    }
 
     const baseRevision = revision;
 

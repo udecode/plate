@@ -1,3 +1,5 @@
+import type { Editor } from '../../lib/editor';
+
 export type FormatLossPolicy = 'allow' | 'reject';
 
 export type TextParseLimits = Readonly<{
@@ -69,6 +71,12 @@ export const resolveTextParseLimits = (
 
   return Object.freeze(resolved);
 };
+
+/** Whether a detached-or-editor conversion input is a live `Editor` or `EditorView`. */
+export const isLiveEditor = (source: unknown): source is Editor =>
+  typeof source === 'object' &&
+  source !== null &&
+  typeof (source as Readonly<{ read?: unknown }>).read === 'function';
 
 /**
  * Partition diagnostics with every `'error'` before every `'warning'`,

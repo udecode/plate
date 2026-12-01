@@ -1106,7 +1106,7 @@ const compileDocxImportTarget = <V extends Value>(
                     node: {
                       children: [],
                       kind: 'link',
-                      url: inline.url,
+                      url: urlDecision.ok ? urlDecision.url : '',
                     },
                     report: makeReport(),
                   });

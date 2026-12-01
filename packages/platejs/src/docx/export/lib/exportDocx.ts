@@ -29,6 +29,7 @@ import {
   getPlateRuntime,
 } from '../../../internal/plugin/compilePlateModel';
 import {
+  isLiveEditor,
   partitionErrorFirstDiagnostics,
   resolveLossPolicy,
 } from '../../../internal/plugin/conversionLaws';
@@ -799,11 +800,7 @@ export async function exportDocx(
     throw new TypeError('DOCX export requires an explicit projection.');
   }
   resolveLossPolicy(options.lossPolicy);
-  const isEditorSource =
-    typeof source === 'object' &&
-    source !== null &&
-    'read' in source &&
-    !('children' in source);
+  const isEditorSource = isLiveEditor(source);
 
   if (isEditorSource) {
     const extra = options as Partial<DocxDocumentExportOptions>;

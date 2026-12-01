@@ -4,6 +4,7 @@ import type {
   StructuralPlainTextDiagnostic,
 } from './facade';
 import { serializePlatePlainText } from './internal/plugin/compilePlainTextMappings';
+import { isLiveEditor } from './internal/plugin/conversionLaws';
 import type { Editor } from './lib/editor';
 import type { EditorApplicationSchema } from './lib/editor/editorApplicationSchema';
 import type { BasePluginInput } from './lib/editor/pluginRuntimeTypes';
@@ -82,7 +83,7 @@ export function serializePlainText(
   source: Editor | EditorDocumentValue,
   options: PlainTextDocumentOptions | PlainTextEditorOptions = {}
 ): PlainTextSerializeResult {
-  if ('read' in source) {
+  if (isLiveEditor(source)) {
     return serializeEditorPlainText(source, source.read.value(), options);
   }
   if (!('plugins' in options)) {

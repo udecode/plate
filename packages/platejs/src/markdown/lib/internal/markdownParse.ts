@@ -983,13 +983,12 @@ export const parseMarkdownPlaceholdersWithRuntime = (
   source: string,
   options: MarkdownPlaceholderParseOptions
 ): MarkdownPlaceholderParseResult => {
+  const lossPolicy = resolveLossPolicy(options.lossPolicy);
+  const limits = markdownParseLimits(options);
   const parseOptions: MarkdownParsePolicy = {
-    ...(options.limits ? { limits: options.limits } : {}),
-    ...(options.lossPolicy ? { lossPolicy: options.lossPolicy } : {}),
+    limits,
+    lossPolicy,
   };
-
-  resolveLossPolicy(parseOptions.lossPolicy);
-  markdownParseLimits(parseOptions);
 
   const diagnostics = new MarkdownDiagnostics();
   const { tag } = options;
@@ -1209,13 +1208,13 @@ export const parseMarkdownInlineWithRuntime = (
   resolveLossPolicy(options.lossPolicy);
   markdownParseLimits(options);
   const diagnostics = new MarkdownDiagnostics();
+
+  if (reportByteLimit(source, options, diagnostics)) {
+    return sliceParseFailure(diagnostics);
+  }
   const trimmed = source.trim();
 
   if (!trimmed) {
-    if (reportByteLimit(source, options, diagnostics)) {
-      return sliceParseFailure(diagnostics);
-    }
-
     return Object.freeze({
       diagnostics: diagnostics.warnings(),
       ok: true,
