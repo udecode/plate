@@ -28,6 +28,14 @@ export const testModuleEffects = {
     { reads: ['apps/www/src/__tests__/package-integration/docx/*.docx'] },
   'packages/platejs/src/html/server/index.ts':
     'loads linkedom from node_modules through createRequire',
+  'packages/platejs/src/markdown/lib/markdownStream.spec.ts': {
+    runs: [
+      'packages/platejs/src/features/table/index.ts',
+      'packages/platejs/src/index.ts',
+      'packages/platejs/src/markdown/index.ts',
+      'packages/platejs/src/markdown/lib/internal/markdownStream.ts',
+    ],
+  },
   'packages/platejs/src/math/lib/BaseEquationPlugin.spec.tsx': {
     reads: [
       'packages/platejs/src/math/lib/__fixtures__/katex-docs-chrome-copy.html',

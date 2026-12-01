@@ -51,9 +51,12 @@ root。这些 native transfer 属性由 `DataTransferFormat` 拥有。
 ### Detached 转换
 
 ```ts
+import { BaseBoldPlugin, BaseHeadingPlugin } from 'platejs';
 import { parseMarkdown } from 'platejs/markdown';
 
-const result = parseMarkdown(source, { plugins: EditorKit });
+const plugins = [BaseHeadingPlugin, BaseBoldPlugin] as const;
+
+const result = parseMarkdown(source, { plugins });
 ```
 
 Standalone function 为一次 operation 编译传入的 plugin declaration。它不会激活
@@ -86,10 +89,12 @@ const result = editor.api.markdown.serialize({
 import { serializeMarkdown } from 'platejs/markdown';
 
 const result = serializeMarkdown(document, {
-  plugins: EditorKit,
+  plugins,
   projection: 'accepted',
 });
 ```
+
+在纯 Node 环境中，请传入基础 plugin，不要传入 `BaseEditorKit` 这类静态 kit。它的 `math-static` 组件会导入 KaTeX 样式表，Node 在导入 CSS 时会抛出错误。
 
 序列化会 assert document 与选中的 authored projection。无效 model data 与
 mapping bug 会抛出。预期内的格式表达损失通过带诊断的 result 返回。
@@ -359,7 +364,7 @@ Transport、abort signal、stream 生命周期与渲染节奏由调用方负责�
 
 AI chat preview 遵循相同规则；参阅 [AI 流式传输](/docs/ai#streaming)。
 
-<ComponentPreview name="markdown-streaming-demo" />
+<ComponentPreview name="markdown-streaming-demo" caption="点击 Stream 观察增量 Markdown token 实时解析并渲染为 Plate 文档。" />
 
 ## 列表标识
 
@@ -700,3 +705,7 @@ node/depth admission 在 parser 返回后执行。
 Standalone function 还必须包含 `plugins`，并可包含 `schema`。editor method 从
 editor 捕获 plugins 与 schema，因此不接受这两个选项。`MarkdownPlugin` state 包含
 `remarkPlugins`、`remarkStringifyOptions` 与 `plainMarks`。
+
+## Exports
+
+<ApiReference entrypoint="platejs/markdown" runtimeOnly />

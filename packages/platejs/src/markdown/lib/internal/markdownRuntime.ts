@@ -28,8 +28,7 @@ import type {
 import {
   materializeMarkdownSettings,
   materializeRemarkPlugins,
-  unwrapRemarkPlugin,
-  unwrapRemarkTransformer,
+  withRemarkTransformerObserver,
 } from '../utils/remarkPlugins';
 import {
   detectsBareAutolinks,
@@ -293,53 +292,129 @@ export const getMergedOptionsSerialize = (
   };
 };
 
-type UnifiedFreezeInternals = {
-  attachers?: ReadonlyArray<readonly [unknown, ...unknown[]]>;
-  freezeIndex?: number;
-  transformers?: { use: (fn: unknown) => unknown };
-};
-
 const readMathSafelyPlugin: UnifiedPlugin<[], Root> = () => readMathSafely;
 
-const BUILTIN_PARSER_ATTACHERS = new Set<unknown>([
-  readMathSafelyPlugin,
-  remarkJoinEscapedTexts,
-  remarkMarkdownTags,
-  remarkParse,
-  remarkResolveMarkdownReferences,
-  remarkSeparateEscapes,
-]);
+const NEUTRAL_PROBE_MARKDOWN =
+  '# Heading\n\nAlpha.\n\nBeta.\n\n- item\n\n> quote\n\n[label](https://example.com) and `code`\n';
 
-const isRemarkEmojiAttacher = (
+const createNeutralProbeTree = (): Root => ({
+  children: [
+    {
+      children: [{ type: 'text', value: 'Heading' }],
+      depth: 1,
+      type: 'heading',
+    },
+    { children: [{ type: 'text', value: 'Alpha.' }], type: 'paragraph' },
+    { children: [{ type: 'text', value: 'Beta.' }], type: 'paragraph' },
+    {
+      children: [
+        {
+          children: [
+            { children: [{ type: 'text', value: 'item' }], type: 'paragraph' },
+          ],
+          spread: false,
+          type: 'listItem',
+        },
+      ],
+      ordered: false,
+      spread: false,
+      type: 'list',
+    },
+    {
+      children: [
+        { children: [{ type: 'text', value: 'quote' }], type: 'paragraph' },
+      ],
+      type: 'blockquote',
+    },
+    {
+      children: [
+        {
+          children: [{ type: 'text', value: 'label' }],
+          title: null,
+          type: 'link',
+          url: 'https://example.com',
+        },
+        { type: 'text', value: ' and ' },
+        { type: 'inlineCode', value: 'code' },
+      ],
+      type: 'paragraph',
+    },
+  ],
+  type: 'root',
+});
+
+const isKnownLocalEmojiTransformer = (
   attacher: unknown,
-  options: readonly unknown[],
-  transformer: unknown
+  parameters: readonly unknown[]
 ): boolean => {
-  if (
-    typeof attacher !== 'function' ||
-    typeof transformer !== 'function' ||
-    transformer.length !== 1
-  ) {
-    return false;
-  }
-  const firstOption = options[0];
+  if (typeof attacher !== 'function') return false;
 
-  if (
-    typeof firstOption === 'object' &&
-    firstOption !== null &&
-    'emoticon' in firstOption &&
-    Boolean((firstOption as { emoticon?: unknown }).emoticon)
-  ) {
-    return false;
-  }
+  // Prefilter on unmangleable object-property keys (`remark-emoji`'s option
+  // and hast keys) so stateful or arbitrary user transformers are never
+  // invoked during parser setup.
   const source = Function.prototype.toString.call(attacher);
 
-  return (
-    source.includes('padSpaceAfter') &&
-    source.includes('emoticon') &&
-    source.includes('accessible') &&
-    source.includes('ariaLabel')
-  );
+  if (
+    !(
+      source.includes('padSpaceAfter') &&
+      source.includes('emoticon') &&
+      source.includes('accessible') &&
+      source.includes('ariaLabel')
+    )
+  ) {
+    return false;
+  }
+
+  try {
+    const processor = unified()
+      .use(remarkParse)
+      .use(attacher as UnifiedPlugin<unknown[], Root, Root>, ...parameters)
+      .freeze();
+
+    if (
+      (processor.data('toMarkdownExtensions') as unknown[] | undefined)?.length
+    ) {
+      return false;
+    }
+
+    const run = (input: string): Root =>
+      processor.runSync(processor.parse(input), input);
+
+    const emojiRoot = run(EMOJI_PROBE);
+    const emojiParagraph = emojiRoot.children[0];
+    const emojiText =
+      emojiParagraph?.type === 'paragraph'
+        ? emojiParagraph.children[0]
+        : undefined;
+
+    if (!(emojiText?.type === 'text' && emojiText.value.startsWith('👍'))) {
+      return false;
+    }
+
+    // Reject emoticon mode (`:)`) because it transforms ASCII punctuation
+    // sequences that streaming fast paths and shortcode escaping do not guard.
+    const emoticonRoot = run(':)');
+    const emoticonParagraph = emoticonRoot.children[0];
+    const emoticonText =
+      emoticonParagraph?.type === 'paragraph'
+        ? emoticonParagraph.children[0]
+        : undefined;
+
+    if (!(emoticonText?.type === 'text' && emoticonText.value === ':)')) {
+      return false;
+    }
+
+    const neutralParsed = processor.parse(NEUTRAL_PROBE_MARKDOWN);
+    const neutralRun = run(NEUTRAL_PROBE_MARKDOWN);
+
+    if (!dequal(neutralRun, neutralParsed)) return false;
+
+    const multiBlockEmoji = run(`${EMOJI_PROBE}\n\nBeta.\n`);
+
+    return dequal(multiBlockEmoji.children[0], emojiParagraph);
+  } catch {
+    return false;
+  }
 };
 
 const collectFromMarkdownTransforms = (extensions: unknown): unknown[] => {
@@ -357,12 +432,58 @@ const collectFromMarkdownTransforms = (extensions: unknown): unknown[] => {
 };
 
 const isKnownLocalFromMarkdownTransform = (fn: unknown): boolean => {
-  if (typeof fn !== 'function' || fn.name !== 'transformGfmAutolinkLiterals') {
+  if (typeof fn !== 'function') return false;
+
+  try {
+    const transform = fn as (tree: Root) => Root | void;
+    const autolinkTree: Root = {
+      children: [
+        {
+          children: [{ type: 'text', value: 'https://a.b www.a.b a@b.c' }],
+          type: 'paragraph',
+        },
+      ],
+      type: 'root',
+    };
+    const autolinkResult = transform(autolinkTree) ?? autolinkTree;
+    const autolinkParagraph = autolinkResult.children[0];
+
+    if (autolinkParagraph?.type !== 'paragraph') return false;
+    const linkUrls = autolinkParagraph.children
+      .filter((child) => child.type === 'link')
+      .map((child) => child.url);
+
+    if (
+      linkUrls.length !== 3 ||
+      linkUrls[0] !== 'https://a.b' ||
+      linkUrls[1] !== 'http://www.a.b' ||
+      linkUrls[2] !== 'mailto:a@b.c'
+    ) {
+      return false;
+    }
+
+    const neutralBaseline = createNeutralProbeTree();
+    const neutralInput = createNeutralProbeTree();
+    const neutralResult = transform(neutralInput) ?? neutralInput;
+
+    if (!dequal(neutralResult, neutralBaseline)) return false;
+
+    const multiBlockTree: Root = {
+      children: [
+        {
+          children: [{ type: 'text', value: 'https://a.b www.a.b a@b.c' }],
+          type: 'paragraph',
+        },
+        { children: [{ type: 'text', value: 'Beta.' }], type: 'paragraph' },
+      ],
+      type: 'root',
+    };
+    const multiBlockResult = transform(multiBlockTree) ?? multiBlockTree;
+
+    return dequal(multiBlockResult.children[0], autolinkParagraph);
+  } catch {
     return false;
   }
-  const source = Function.prototype.toString.call(fn);
-
-  return source.includes('findUrl') && source.includes('findEmail');
 };
 
 const buildMarkdownParser = (
@@ -414,43 +535,14 @@ const buildMarkdownParser = (
     .use(remarkJoinEscapedTexts)
     .use(readMathSafelyPlugin);
 
-  const internals = processor as unknown as UnifiedFreezeInternals;
-  const origUse = internals.transformers?.use;
-
-  if (internals.transformers && origUse && Array.isArray(internals.attachers)) {
-    internals.transformers.use = (fn: unknown) => {
-      const idx = internals.freezeIndex ?? -1;
-      const entry = idx >= 0 ? internals.attachers?.[idx] : undefined;
-      const attacher = entry?.[0];
-
-      if (!attacher) {
+  const parser = withRemarkTransformerObserver(
+    (attacher, parameters) => {
+      if (localOnly && !isKnownLocalEmojiTransformer(attacher, parameters)) {
         localOnly = false;
-      } else if (!BUILTIN_PARSER_ATTACHERS.has(attacher)) {
-        const rawAttacher = unwrapRemarkPlugin(attacher) ?? attacher;
-        const rawFn = unwrapRemarkTransformer(fn) ?? fn;
-        const opts = entry ? entry.slice(1) : [];
-
-        if (!isRemarkEmojiAttacher(rawAttacher, opts, rawFn)) {
-          localOnly = false;
-        }
       }
-
-      return origUse.call(internals.transformers, fn);
-    };
-  } else if (hasUserPlugins) {
-    // Fail closed if unified internals are unavailable for user plugins.
-    localOnly = false;
-  }
-
-  let parser: ReturnType<typeof processor.freeze>;
-
-  try {
-    parser = processor.freeze();
-  } finally {
-    if (internals.transformers && origUse) {
-      internals.transformers.use = origUse;
-    }
-  }
+    },
+    () => processor.freeze()
+  );
 
   if (hasUserPlugins && (!checkpointRan || !verifyRan)) {
     localOnly = false;

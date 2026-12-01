@@ -381,23 +381,34 @@ const parseMarkdownDataTransferSlice = (
   if (!preservePlainTextSpaces) return result.slice;
 
   const { content } = result.slice;
-  const leading = LEADING_PARAGRAPH_SPACE_RE.exec(data)?.[1] ?? '';
-  const trailing = TRAILING_PARAGRAPH_SPACE_RE.exec(data)?.[1] ?? '';
+  const lines = data.split(LINE_SPLIT_RE);
   const firstMdast = rootChildren[0];
   const lastMdast = rootChildren.at(-1);
   const firstBlock = content[0];
   const lastBlock = content.at(-1);
+  const firstLine = firstMdast?.position?.start.line;
+  const lastLine = lastMdast?.position?.end.line;
+  const leading =
+    firstLine !== undefined &&
+    firstLine >= 1 &&
+    lines.slice(0, firstLine - 1).every((line) => line.trim() === '')
+      ? (LEADING_PARAGRAPH_SPACE_RE.exec(lines[firstLine - 1] ?? '')?.[1] ?? '')
+      : '';
+  const trailing =
+    lastLine !== undefined &&
+    lastLine >= 1 &&
+    lines.slice(lastLine).every((line) => line.trim() === '')
+      ? (TRAILING_PARAGRAPH_SPACE_RE.exec(lines[lastLine - 1] ?? '')?.[1] ?? '')
+      : '';
   const leadingBlock =
     leading.length > 0 &&
     isNonEmptyMdastParagraph(firstMdast) &&
-    firstMdast?.position?.start.line === 1 &&
     isPlainParagraph(firstBlock, paragraphType)
       ? firstBlock
       : null;
   const trailingBlock =
     trailing.length > 0 &&
     isNonEmptyMdastParagraph(lastMdast) &&
-    lastMdast?.position?.end.line === data.split(LINE_SPLIT_RE).length &&
     isPlainParagraph(lastBlock, paragraphType)
       ? lastBlock
       : null;

@@ -514,7 +514,7 @@ const toMdxAttributes = (
     value,
   }));
 
-const createFromMarkdown = () => {
+const createFromMarkdown = (tags: MarkdownTagRegistry) => {
   type CompileContext = {
     enter: (node: unknown, token: Token) => void;
     exit: (token: Token) => void;
@@ -549,19 +549,126 @@ const createFromMarkdown = () => {
     }
   };
 
+  const isSpaceOnlyText = (node: AnyNode) =>
+    node.type === 'text' && (node.value ?? '').trim() === '';
+
+  const isOpeningBlockMarker = (node: AnyNode): node is AnyNode => {
+    if (node.type !== 'markdownTagMarker') return false;
+    const { tag } = node as unknown as Marker;
+
+    return (
+      !tag.closing &&
+      !tag.selfClosing &&
+      !HTML_VOID_TAGS.has(tag.name.toLowerCase()) &&
+      tags.get(tag.name) === 'block'
+    );
+  };
+
+  const isUnclosedInParagraph = (
+    kids: readonly AnyNode[],
+    startIndex: number,
+    name: string
+  ): boolean => {
+    let depth = 0;
+
+    for (let i = startIndex; i < kids.length; i += 1) {
+      const child = kids[i];
+
+      if (child?.type !== 'markdownTagMarker') continue;
+      const { tag } = child as unknown as Marker;
+
+      if (tag.name !== name || tag.selfClosing) continue;
+      depth += tag.closing ? -1 : 1;
+      if (depth <= 0) return false;
+    }
+
+    return depth > 0;
+  };
+
+  const hasLaterFlowCloser = (
+    siblings: readonly AnyNode[],
+    afterIndex: number,
+    name: string
+  ): boolean => {
+    for (let i = afterIndex + 1; i < siblings.length; i += 1) {
+      const sibling = siblings[i];
+
+      if (sibling?.type !== 'markdownTagMarker') continue;
+      const { tag } = sibling as unknown as Marker;
+
+      if (tag.closing && tag.name === name) return true;
+    }
+
+    return false;
+  };
+
+  const peelParagraphOpeners = (
+    paragraph: AnyNode,
+    siblings: readonly AnyNode[],
+    siblingIndex: number
+  ): AnyNode[] => {
+    const kids = [...(paragraph.children ?? [])];
+    const leadingOpeners: AnyNode[] = [];
+
+    while (kids.length > 0) {
+      let firstIdx = 0;
+
+      while (firstIdx < kids.length && isSpaceOnlyText(kids[firstIdx])) {
+        firstIdx += 1;
+      }
+      const candidate = kids[firstIdx];
+
+      if (!candidate || !isOpeningBlockMarker(candidate)) break;
+      const { tag } = candidate as unknown as Marker;
+
+      if (
+        !isUnclosedInParagraph(kids, firstIdx, tag.name) ||
+        !hasLaterFlowCloser(siblings, siblingIndex, tag.name)
+      ) {
+        break;
+      }
+      leadingOpeners.push({ ...candidate, flow: true } as AnyNode);
+      kids.splice(0, firstIdx + 1);
+      while (kids.length > 0 && isSpaceOnlyText(kids[0])) {
+        kids.shift();
+      }
+    }
+
+    if (leadingOpeners.length === 0) {
+      return [paragraph];
+    }
+
+    const middle: AnyNode[] = [];
+
+    if (kids.length > 0) {
+      const start = kids[0]?.position?.start;
+      const end = kids.at(-1)?.position?.end;
+
+      middle.push({
+        ...paragraph,
+        children: kids,
+        position: start && end ? { end, start } : paragraph.position,
+      });
+    }
+
+    return [...leadingOpeners, ...middle];
+  };
+
   // Tags pair among siblings of one container, so an unbalanced tag can never
-  // escape its paragraph, list item or block quote.
+  // escape its paragraph, list item or block quote. Leading unclosed block
+  // openers on a paragraph peel into the enclosing flow container when a
+  // matching flow closing tag follows there (e.g.
+  // `<details><summary>Title</summary>\n\nBody\n\n</details>`).
   const pair = (parent: AnyNode) => {
     if (!parent.children) return;
     const out: AnyNode[] = [];
     const stack: AnyNode[] = [];
     const current = () => stack.at(-1)?.children ?? out;
-
-    for (const child of parent.children) {
+    const processChild = (child: AnyNode) => {
       if (child.type !== 'markdownTagMarker') {
         pair(child);
         current().push(child);
-        continue;
+        return;
       }
       const { flow, position, raw, tag } = child as unknown as Marker;
 
@@ -578,7 +685,7 @@ const createFromMarkdown = () => {
             type: 'html',
             value: raw,
           });
-          continue;
+          return;
         }
         for (const inner of stack.splice(index + 1).reverse()) {
           closeUnclosed(inner);
@@ -594,7 +701,7 @@ const createFromMarkdown = () => {
             start: element.position.start,
           };
         }
-        continue;
+        return;
       }
 
       const element = {
@@ -609,6 +716,20 @@ const createFromMarkdown = () => {
       current().push(element);
       if (!tag.selfClosing && !HTML_VOID_TAGS.has(tag.name.toLowerCase())) {
         stack.push(element);
+      }
+    };
+
+    const siblings = parent.children;
+
+    for (let i = 0; i < siblings.length; i += 1) {
+      const child = siblings[i];
+
+      if (parent.type !== 'paragraph' && child.type === 'paragraph') {
+        for (const piece of peelParagraphOpeners(child, siblings, i)) {
+          processChild(piece);
+        }
+      } else {
+        processChild(child);
       }
     }
     for (const open of stack.reverse()) closeUnclosed(open);
@@ -1175,7 +1296,7 @@ export const remarkMarkdownTags: UnifiedPlugin<
 
   tagSyntaxes.add(syntax);
   (data.micromarkExtensions ??= []).push(syntax);
-  (data.fromMarkdownExtensions ??= []).push(createFromMarkdown());
+  (data.fromMarkdownExtensions ??= []).push(createFromMarkdown(tags));
   (data.toMarkdownExtensions ??= []).push(toMarkdown);
 
   return (tree, file) => {

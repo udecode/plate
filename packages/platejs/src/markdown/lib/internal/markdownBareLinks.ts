@@ -66,7 +66,13 @@ const captureDefaultLinkHandler = (): LinkHandle => {
   return captured;
 };
 
-const defaultLinkHandler = captureDefaultLinkHandler();
+let cachedDefaultLinkHandler: LinkHandle | null = null;
+
+const getDefaultLinkHandler = (): LinkHandle => {
+  cachedDefaultLinkHandler ??= captureDefaultLinkHandler();
+
+  return cachedDefaultLinkHandler;
+};
 
 let activeBareLinks: ReadonlySet<Link> | null = null;
 
@@ -99,7 +105,7 @@ const writeResourceLink = (
 
   state.options.resourceLink = true;
   try {
-    return defaultLinkHandler(node, parent, state, info);
+    return getDefaultLinkHandler()(node, parent, state, info);
   } finally {
     state.options.resourceLink = previous;
   }
@@ -113,7 +119,7 @@ const plateLinkHandler: LinkHandle = (node, parent, state, info) => {
     return node.url;
   }
 
-  return defaultLinkHandler(node, parent, state, info);
+  return getDefaultLinkHandler()(node, parent, state, info);
 };
 
 plateLinkHandler.peek = (node, parent, state, info) => {
@@ -124,9 +130,11 @@ plateLinkHandler.peek = (node, parent, state, info) => {
     return node.url[0] ?? '';
   }
 
-  return defaultLinkHandler.peek
-    ? defaultLinkHandler.peek(node, parent, state, info)
-    : defaultLinkHandler(node, parent, state, info);
+  const handler = getDefaultLinkHandler();
+
+  return handler.peek
+    ? handler.peek(node, parent, state, info)
+    : handler(node, parent, state, info);
 };
 
 const bareLinkWriterExtension = Object.freeze({

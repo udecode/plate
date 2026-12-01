@@ -865,7 +865,6 @@ export const createMarkdownStream = <V extends Value = Value>(
     if (
       !lastPreviewSnapshot?.ok ||
       !normChunk ||
-      /[ \t]$/.test(normChunk) ||
       tailHealedLast ||
       tableState ||
       fenceState ||
@@ -908,22 +907,24 @@ export const createMarkdownStream = <V extends Value = Value>(
       0,
       tailSource.length - normChunk.length
     );
+    const prevDisplay = prevTailSource.replace(/[ \t]+$/, '');
+    const nextDisplay = tailSource.replace(/[ \t]+$/, '');
 
-    if (
-      !prevTailSource ||
-      /[ \t]$/.test(prevTailSource) ||
-      leaf.text !== prevTailSource
-    ) {
+    if (!prevDisplay || !nextDisplay || leaf.text !== prevDisplay) {
       return null;
+    }
+
+    metrics.appendTextFastPaths += 1;
+
+    if (nextDisplay === leaf.text) {
+      return lastPreviewSnapshot;
     }
 
     const updatedParagraph: Element = deepFreezeNode({
       ...tailBlock,
-      children: [{ text: leaf.text + normChunk }],
+      children: [{ text: nextDisplay }],
     });
     const nextNodes = [...committedBlocks, updatedParagraph];
-
-    metrics.appendTextFastPaths += 1;
 
     return publishPreviewOk(nextNodes, lastPreviewSnapshot.diagnostics);
   };
@@ -1444,11 +1445,14 @@ export const createMarkdownStream = <V extends Value = Value>(
       return publishPreviewError(diagnostics.all());
     }
 
-    const trimmed = normalizedSource.trim();
+    const inlineBody = normalizedSource.startsWith(BYTE_ORDER_MARK)
+      ? normalizedSource.slice(1)
+      : normalizedSource;
+    const trimmed = inlineBody.trim();
 
     if (!trimmed) {
       return publishPreviewOk(
-        parseInlineWhitespace(normalizedSource),
+        parseInlineWhitespace(inlineBody),
         diagnostics.warnings()
       );
     }
@@ -1482,9 +1486,9 @@ export const createMarkdownStream = <V extends Value = Value>(
     }
 
     const grammar = probeMarkdownTailGrammar(runtime);
-    const leadingWs = /^\s*/.exec(normalizedSource)?.[0] ?? '';
-    const contentSource = normalizedSource.slice(leadingWs.length);
-    const inlineHasDef = hasCompleteDefinitionOutsideCode(normalizedSource);
+    const leadingWs = /^\s*/.exec(inlineBody)?.[0] ?? '';
+    const contentSource = inlineBody.slice(leadingWs.length);
+    const inlineHasDef = hasCompleteDefinitionOutsideCode(inlineBody);
     const healed = inlineHasDef
       ? healDefinitionTail(contentSource, runtime.formats.tags, grammar.math)
       : healMarkdownTail(contentSource, {

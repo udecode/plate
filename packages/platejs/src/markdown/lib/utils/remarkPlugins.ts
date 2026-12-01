@@ -65,25 +65,27 @@ type MarkdownTransformerBoundary = (
   file: Parameters<MarkdownSyncTransformer>[1]
 ) => ReturnType<MarkdownSyncTransformer>;
 
-const wrappedToOriginalPlugin = new WeakMap<Plugin, MarkdownSyncPlugin>();
-const wrappedToOriginalTransformer = new WeakMap<
-  object,
-  MarkdownSyncTransformer
->();
+type RemarkTransformerObserver = (
+  plugin: MarkdownSyncPlugin,
+  parameters: readonly unknown[],
+  transformer: MarkdownSyncTransformer
+) => void;
 
-export const unwrapRemarkPlugin = (
-  plugin: unknown
-): MarkdownSyncPlugin | undefined =>
-  typeof plugin === 'function'
-    ? wrappedToOriginalPlugin.get(plugin as Plugin)
-    : undefined;
+let activeTransformerObserver: RemarkTransformerObserver | null = null;
 
-export const unwrapRemarkTransformer = (
-  transformer: unknown
-): MarkdownSyncTransformer | undefined =>
-  typeof transformer === 'function'
-    ? wrappedToOriginalTransformer.get(transformer)
-    : undefined;
+export const withRemarkTransformerObserver = <T>(
+  observer: RemarkTransformerObserver,
+  run: () => T
+): T => {
+  const previous = activeTransformerObserver;
+
+  activeTransformerObserver = observer;
+  try {
+    return run();
+  } finally {
+    activeTransformerObserver = previous;
+  }
+};
 
 const wrapSyncPlugin = (plugin: MarkdownSyncPlugin, index: number): Plugin => {
   const syncPlugin: Plugin = function syncPlugin(...parameters: unknown[]) {
@@ -109,6 +111,8 @@ const wrapSyncPlugin = (plugin: MarkdownSyncPlugin, index: number): Plugin => {
       );
     }
 
+    activeTransformerObserver?.(plugin, parameters, transformer);
+
     const wrappedTransformer = (tree: unknown, file: unknown) => {
       const result = (transformer as MarkdownTransformerBoundary)(
         tree as Parameters<MarkdownSyncTransformer>[0],
@@ -124,12 +128,8 @@ const wrapSyncPlugin = (plugin: MarkdownSyncPlugin, index: number): Plugin => {
       return result;
     };
 
-    wrappedToOriginalTransformer.set(wrappedTransformer, transformer);
-
     return wrappedTransformer;
   };
-
-  wrappedToOriginalPlugin.set(syncPlugin, plugin);
 
   return syncPlugin;
 };

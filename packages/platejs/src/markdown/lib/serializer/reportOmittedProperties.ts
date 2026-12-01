@@ -1,6 +1,7 @@
 import { dequal } from 'dequal';
 
 import { type Descendant, ElementApi } from '../../../core';
+import { isMarkdownPropertyPreserved } from '../../../internal/plugin/markdownPreservedProperties';
 import type { SerializeMdContext } from '../types';
 
 /**
@@ -22,6 +23,7 @@ export const reportOmittedProperties = (
       key === 'type' ||
       key === 'children' ||
       claimed.has(key) ||
+      isMarkdownPropertyPreserved(node, key) ||
       value === undefined
     ) {
       continue;

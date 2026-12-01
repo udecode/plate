@@ -75,6 +75,7 @@ const DEFINITION_SYNTAX = [
 ];
 
 type MarkdownPositionShift = Readonly<{
+  firstLineColumn?: number;
   lines: number;
   minLine?: number;
   offset: number;
@@ -163,23 +164,49 @@ export const knowsPluginSyntax = (runtime: MarkdownRuntime) => {
   return scanned;
 };
 
+const shiftSinglePosition = (
+  position: NonNullable<Nodes['position']>,
+  shift: MarkdownPositionShift
+): void => {
+  const minLine = shift.minLine ?? 1;
+  const firstLineColumn = shift.firstLineColumn ?? 0;
+  const { end, start } = position;
+
+  if (start.line >= minLine) {
+    if (firstLineColumn !== 0 && start.line === 1) {
+      start.column += firstLineColumn;
+    }
+    start.line += shift.lines;
+    if (start.offset !== undefined) start.offset += shift.offset;
+    if (end.line >= minLine) {
+      if (firstLineColumn !== 0 && end.line === 1) {
+        end.column += firstLineColumn;
+      }
+      end.line += shift.lines;
+      if (end.offset !== undefined) end.offset += shift.offset;
+    }
+  }
+};
+
 const shiftMdastPositions = (
   node: Nodes,
   shift: MarkdownPositionShift
 ): void => {
-  const minLine = shift.minLine ?? 1;
-
-  if (node.position) {
-    const { end, start } = node.position;
-
-    if (start.line >= minLine) {
-      start.line += shift.lines;
-      if (start.offset !== undefined) start.offset += shift.offset;
-      if (end.line >= minLine) {
-        end.line += shift.lines;
-        if (end.offset !== undefined) end.offset += shift.offset;
-      }
+  if (node.position) shiftSinglePosition(node.position, shift);
+  const tagData = (
+    node as {
+      data?: {
+        markdownTag?: {
+          close?: NonNullable<Nodes['position']>;
+          open: NonNullable<Nodes['position']>;
+        };
+      };
     }
+  ).data?.markdownTag;
+
+  if (tagData) {
+    shiftSinglePosition(tagData.open, shift);
+    if (tagData.close) shiftSinglePosition(tagData.close, shift);
   }
   if ('children' in node) {
     for (const child of node.children) {
@@ -251,7 +278,7 @@ export const markdownToSlateNodesWithRuntime = (
       diagnostics,
       positionsReferToSource: true,
       source,
-      sourceOffset: positionShift ? positionShift.offset : 0,
+      sourceOffset: source === text && positionShift ? positionShift.offset : 0,
       suppressEndTagRepair,
     }),
     ...hooks,
@@ -262,7 +289,9 @@ export const markdownToSlateNodesWithRuntime = (
   onHasDefinition?.(hasMarkdownDefinitions(tree));
   if (
     positionShift &&
-    (positionShift.lines !== 0 || positionShift.offset !== 0)
+    (positionShift.lines !== 0 ||
+      positionShift.offset !== 0 ||
+      (positionShift.firstLineColumn ?? 0) !== 0)
   ) {
     shiftMdastPositions(tree, positionShift);
   }
@@ -1212,21 +1241,44 @@ export const parseMarkdownInlineWithRuntime = (
   if (reportByteLimit(source, options, diagnostics)) {
     return sliceParseFailure(diagnostics);
   }
-  const trimmed = source.trim();
+  const bomLength = source.startsWith(BYTE_ORDER_MARK) ? 1 : 0;
+  const body = bomLength > 0 ? source.slice(1) : source;
+  const trimmed = body.trim();
 
   if (!trimmed) {
     return Object.freeze({
       diagnostics: diagnostics.warnings(),
       ok: true,
-      slice: ContentSlice.closed(whitespace(source)),
+      slice: ContentSlice.closed(whitespace(body)),
     });
   }
-  const parsed = runParsedNodes(runtime, trimmed, options, diagnostics, {
-    inline: true,
-  });
+  const leadingWs = LEADING_WHITESPACE.exec(body)?.[0] ?? '';
+  const lineBreaks = leadingWs.match(/\r\n|\r|\n/g)?.length ?? 0;
+  const lastBreak = Math.max(
+    leadingWs.lastIndexOf('\n'),
+    leadingWs.lastIndexOf('\r')
+  );
+  const firstLineColumn =
+    lineBreaks === 0
+      ? bomLength + leadingWs.length
+      : leadingWs.length - lastBreak - 1;
+  const offset = bomLength + leadingWs.length;
+  const parsed = runParsedNodes(
+    runtime,
+    source,
+    options,
+    diagnostics,
+    {
+      inline: true,
+      ...(offset > 0 || lineBreaks > 0
+        ? { positionShift: { firstLineColumn, lines: lineBreaks, offset } }
+        : {}),
+    },
+    trimmed
+  );
   const children =
     parsed && !diagnostics.failure()
-      ? deliverMarkdownInline(runtime, source, parsed, diagnostics)
+      ? deliverMarkdownInline(runtime, body, parsed, diagnostics)
       : null;
 
   if (!children || diagnostics.failure()) return sliceParseFailure(diagnostics);

@@ -9,6 +9,7 @@ import {
   editorReads,
   type EditorCoreStateView,
   type EditorUpdateTransaction,
+  type Element as EditorElement,
   ElementApi,
   type ElementOf,
   type Location,
@@ -75,12 +76,29 @@ const getDetailsOfTitle = (
   return title && state.nodes.isContent(title) ? container : undefined;
 };
 
+const readSummaryVoidFallback = (element: EditorElement): string => {
+  for (const key of ['alt', 'name', 'latex'] as const) {
+    const value = Reflect.get(element, key);
+
+    if (typeof value === 'string' && value.length > 0) return value;
+  }
+
+  return '';
+};
+
 const flattenSummaryChildren = (
   nodes: readonly Descendant[],
-  isInline: (node: Descendant) => boolean
-): Descendant[] => {
+  isInline: (node: Descendant) => boolean,
+  isVoid: (node: EditorElement) => boolean
+): Readonly<{
+  children: Descendant[];
+  droppedVoid: boolean;
+  keptFallback: boolean;
+}> => {
   const lines: Descendant[][] = [];
   let current: Descendant[] = [];
+  let droppedVoid = false;
+  let keptFallback = false;
   const flush = () => {
     if (current.length === 0) return;
     lines.push(current);
@@ -91,6 +109,25 @@ const flattenSummaryChildren = (
       if (TextApi.isText(item) || isInline(item)) {
         current.push(item);
       } else if (ElementApi.isElement(item)) {
+        if (isVoid(item)) {
+          droppedVoid = true;
+          const captionText = item.children.some(
+            (child) => !TextApi.isText(child) || child.text.length > 0
+          );
+
+          if (captionText) {
+            walk(item.children);
+            keptFallback = true;
+          } else {
+            const fallback = readSummaryVoidFallback(item);
+
+            if (fallback) {
+              current.push({ text: fallback });
+              keptFallback = true;
+            }
+          }
+          continue;
+        }
         flush();
         walk(item.children);
         flush();
@@ -101,11 +138,14 @@ const flattenSummaryChildren = (
   walk(nodes);
   flush();
 
-  if (lines.length === 0) return [{ text: '' }];
+  const children =
+    lines.length === 0
+      ? [{ text: '' }]
+      : lines.flatMap((line, index) =>
+          index === 0 ? line : [{ text: '\n' }, ...line]
+        );
 
-  return lines.flatMap((line, index) =>
-    index === 0 ? line : [{ text: '\n' }, ...line]
-  );
+  return { children, droppedVoid, keptFallback };
 };
 
 const opensTagOrBreaks = (text: string) =>
@@ -356,6 +396,7 @@ export const BaseDetailsSummaryPlugin = definePlugin(PLUGINS.detailsSummary, {
           node,
           readTagAttributes,
           report,
+          schema: formatSchema,
         }) => {
           const [paragraph, ...rest] = node.children;
           const phrasing =
@@ -381,13 +422,32 @@ export const BaseDetailsSummaryPlugin = definePlugin(PLUGINS.detailsSummary, {
           let children = caption(decoded);
 
           if (!children) {
-            report({
-              action: 'unwrapped',
-              kind: 'property',
-              message: `<${type}> block boundaries were flattened into line breaks.`,
-              nodeType: type,
+            const {
+              children: flattenedChildren,
+              droppedVoid,
+              keptFallback,
+            } = flattenSummaryChildren(decoded, isInline, (element) => {
+              const behavior = formatSchema.getElementBehavior(element);
+
+              return Boolean(behavior?.void || behavior?.object);
             });
-            children = flattenSummaryChildren(decoded, isInline);
+
+            if (droppedVoid) {
+              report({
+                action: keptFallback ? 'replaced' : 'dropped',
+                kind: 'element',
+                message: `<${type}> cannot contain block media or void elements.`,
+                nodeType: type,
+              });
+            } else {
+              report({
+                action: 'unwrapped',
+                kind: 'property',
+                message: `<${type}> block boundaries were flattened into line breaks.`,
+                nodeType: type,
+              });
+            }
+            children = flattenedChildren;
           }
 
           const titleLevel = heading ? level : properties.level;

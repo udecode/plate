@@ -46,6 +46,7 @@ import {
 } from '../../../facade';
 import { applyBlockInsertion } from '../../../internal/plugin/blockInsertion';
 import { getCompiledPlatePlugin } from '../../../internal/plugin/compilePlateModel';
+import { withPreservedMarkdownProperties } from '../../../internal/plugin/markdownPreservedProperties';
 import { isPlainTextPasteTarget } from '../../../lib/plugins/dom/isPlainTextPasteTarget.internal';
 import {
   collectLiveTables,
@@ -1036,7 +1037,14 @@ const BaseTableSchemaPlugin = definePlugin(PLUGINS.table, {
         match: [{ tag: 'table' }],
       },
       markdown: {
-        decode: ({ decodeLine, marks, node, registry }) => {
+        decode: ({
+          decodeLine,
+          marks,
+          node,
+          registry,
+          report,
+          schema: formatSchema,
+        }) => {
           const cellType = registry.type(BaseTableCellPlugin);
           const paragraphType = registry.type(BaseParagraphPlugin);
           const rowType = registry.type(BaseTableRowPlugin);
@@ -1046,35 +1054,77 @@ const BaseTableSchemaPlugin = definePlugin(PLUGINS.table, {
               'Table Markdown decoding requires table cells, table rows, and paragraphs.'
             );
           }
+          const columnAligns = node.align ?? [];
+          let omittedAlign = false;
+          const applyColumnAlign = (
+            blocks: readonly Descendant[],
+            colIndex: number
+          ): Descendant[] => {
+            const align = columnAligns[colIndex];
+
+            if (align !== 'left' && align !== 'center' && align !== 'right') {
+              return [...blocks];
+            }
+
+            return blocks.map((block) => {
+              if (!ElementApi.isElement(block)) return block;
+              const prop = formatSchema.property({
+                key: 'textAlign',
+                placement: 'element',
+                type: block.type,
+              });
+
+              if (!prop) {
+                omittedAlign = true;
+                return block;
+              }
+
+              return Reflect.get(block, 'textAlign') === undefined
+                ? { ...block, textAlign: align }
+                : block;
+            });
+          };
           // GFM gives a short row empty cells; padding every row to the widest
           // one here is the repair a committed table gets anyway.
           const width = Math.max(
             ...node.children.map((row) => row.children.length)
           );
-          const emptyCell = (rowIndex: number) => ({
-            children: [{ children: [{ text: '' }], type: paragraphType }],
+          const emptyCell = (rowIndex: number, colIndex: number) => ({
+            children: applyColumnAlign(
+              [{ children: [{ text: '' }], type: paragraphType }],
+              colIndex
+            ),
             ...(rowIndex === 0 ? { header: true } : {}),
             type: cellType,
           });
           const rows = node.children.map((row, rowIndex) => ({
             children: [
-              ...row.children.map((cell) => {
+              ...row.children.map((cell, colIndex) => {
                 const children = decodeLine(cell.children, marks);
 
                 return children.length > 0
                   ? {
-                      children,
+                      children: applyColumnAlign(children, colIndex),
                       ...(rowIndex === 0 ? { header: true } : {}),
                       type: cellType,
                     }
-                  : emptyCell(rowIndex);
+                  : emptyCell(rowIndex, colIndex);
               }),
-              ...Array.from({ length: width - row.children.length }, () =>
-                emptyCell(rowIndex)
+              ...Array.from(
+                { length: width - row.children.length },
+                (_, offset) => emptyCell(rowIndex, row.children.length + offset)
               ),
             ],
             type: rowType,
           }));
+
+          if (omittedAlign) {
+            report({
+              key: 'align',
+              message:
+                'Markdown table column alignment was omitted because the installed schema does not support textAlign on all column blocks.',
+            });
+          }
 
           return { children: rows, type };
         },
@@ -1087,7 +1137,82 @@ const BaseTableSchemaPlugin = definePlugin(PLUGINS.table, {
             );
           }
 
-          const children = encode(node.children);
+          const rows = node.children.filter((child): child is Element =>
+            ElementApi.isElement(child)
+          );
+          const colCount =
+            layout.kind === 'merged'
+              ? layout.grid.width
+              : Math.max(0, ...rows.map((row) => row.children.length));
+          const columnAlign: Array<'center' | 'left' | 'right' | null> =
+            Array.from({ length: colCount }, () => null);
+          const preservedAlignBlocks: Element[] = [];
+
+          for (let col = 0; col < colCount; col += 1) {
+            let uniform: 'center' | 'left' | 'right' | null | undefined;
+            const blocksToPreserve: Element[] = [];
+            let eligible = true;
+
+            for (let rowIndex = 0; rowIndex < rows.length; rowIndex += 1) {
+              const row = rows[rowIndex];
+              let candidate: Descendant | undefined;
+
+              if (layout.kind === 'merged') {
+                const anchor = layout.grid.slots[rowIndex]?.[col];
+
+                if (!anchor) continue;
+                candidate = row.children[anchor.cellIndex];
+
+                if (
+                  anchor.row !== rowIndex ||
+                  anchor.col !== col ||
+                  !ElementApi.isElement(candidate) ||
+                  getColSpan(candidate as TableCellElement) > 1
+                ) {
+                  eligible = false;
+                  break;
+                }
+              } else {
+                candidate = row.children[col];
+
+                if (!ElementApi.isElement(candidate)) continue;
+              }
+              const cell = candidate;
+
+              for (const child of cell.children) {
+                if (!ElementApi.isElement(child)) continue;
+                const align = Reflect.get(child, 'textAlign');
+
+                if (
+                  align !== 'left' &&
+                  align !== 'center' &&
+                  align !== 'right'
+                ) {
+                  eligible = false;
+                  break;
+                }
+                if (uniform === undefined) {
+                  uniform = align;
+                } else if (uniform !== align) {
+                  eligible = false;
+                  break;
+                }
+                blocksToPreserve.push(child);
+              }
+              if (!eligible) break;
+            }
+
+            if (eligible && uniform && blocksToPreserve.length > 0) {
+              columnAlign[col] = uniform;
+              preservedAlignBlocks.push(...blocksToPreserve);
+            }
+          }
+
+          const children = withPreservedMarkdownProperties(
+            preservedAlignBlocks,
+            'textAlign',
+            () => encode(node.children)
+          );
 
           if (!children.every((child) => child.type === 'tableRow')) {
             throw new Error('Markdown tables can only contain table rows.');
@@ -1097,6 +1222,7 @@ const BaseTableSchemaPlugin = definePlugin(PLUGINS.table, {
           }
 
           return {
+            ...(columnAlign.some(Boolean) ? { align: columnAlign } : {}),
             children:
               layout.kind === 'merged'
                 ? children.map((row, rowIndex) => ({
