@@ -402,10 +402,7 @@ export const registryFeatures: Registry['items'] = [
     ],
     meta: { docs: [{ route: '/docs/ink' }], examples: ['ink-demo'] },
     name: 'ink',
-    registryDependencies: [
-      '@plate/draw-toolbar-button',
-      '@plate/ink-switch-toolbar-button',
-    ],
+    registryDependencies: ['@plate/ink-switch-toolbar-button'],
     title: 'Ink',
     type: 'registry:component',
   },
@@ -793,7 +790,6 @@ export const registryFeatures: Registry['items'] = [
       },
     ],
     name: 'editor-plugins',
-    registryDependencies: ['@plate/editor', '@plate/comment'],
     title: 'Editor Plugins',
     type: 'registry:component',
   },
@@ -1048,7 +1044,6 @@ export const registryFeatures: Registry['items'] = [
       },
     ],
     name: 'media',
-    registryDependencies: ['@plate/media-toolbar'],
     type: 'registry:component',
     title: 'Media',
     meta: {

@@ -335,7 +335,7 @@ export function RemoteCursorOverlay({
   return (
     <div
       aria-hidden="true"
-      className="pointer-events-none fixed inset-0"
+      className="pointer-events-none fixed inset-0 print:hidden"
       data-remote-cursor-overlay=""
     >
       {peerIds.map((peer) => (

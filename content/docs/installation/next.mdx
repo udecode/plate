@@ -331,9 +331,7 @@ function MyEditor({ value }: { value: Value }) {
           <ToolbarButton
             className="px-2"
             onClick={() => {
-              editor.update((tx) => {
-                tx.value.replace({ children: initialValue });
-              });
+              editor.update.value.replace({ children: initialValue });
             }}
           >
             Reset

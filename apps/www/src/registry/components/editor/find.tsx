@@ -614,7 +614,7 @@ function FindButton({ onOpen }: { onOpen: () => void }) {
         <TooltipTrigger asChild>
           <Button
             aria-label="Find"
-            className="absolute end-2 top-2 z-[60]"
+            className="absolute end-2 top-2 z-[60] print:hidden"
             data-slot="find-button"
             onClick={onOpen}
             onMouseDown={(event) => event.preventDefault()}
@@ -836,7 +836,7 @@ function FindBar({
 
   return (
     <div
-      className="sticky top-0 z-[60] sm:top-2 sm:h-0 sm:overflow-visible"
+      className="sticky top-0 z-[60] sm:top-2 sm:h-0 sm:overflow-visible print:hidden"
       data-slot="find-bar-anchor"
     >
       {/* oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- Find shortcuts work from every control inside the bar. */}

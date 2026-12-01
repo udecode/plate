@@ -95,6 +95,8 @@ export function AlignToolbarButton() {
         <DropdownMenuRadioGroup
           value={value === 'default' ? value : (explicit ?? '')}
           onValueChange={(newValue) => {
+            if (editor.read.view.isReadOnly()) return;
+
             const textAlign = editor.plugin(TextAlignPlugin);
 
             if (newValue === 'default') {

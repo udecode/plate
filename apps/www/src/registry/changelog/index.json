@@ -269,6 +269,51 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-01-ui-menu-parity-print-and-deps",
+      "href": "/registry/changelog/2026-12-01-ui-menu-parity-print-and-deps.json",
+      "status": "draft",
+      "kind": "fix",
+      "summary": "Fix Base/Radix menu parity, handle menu Escape focus, live read-only toolbar guards, and browser print chrome",
+      "change": {
+        "type": "source",
+        "date": "2026-12-01",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": [
+        "menu-close-focus",
+        "editor-dropdown-menu",
+        "editor-context-menu",
+        "toolbar",
+        "dnd",
+        "column",
+        "floating-toolbar",
+        "block-menu",
+        "mode-toolbar-button",
+        "align-toolbar-button",
+        "line-height-toolbar-button",
+        "details-toolbar-button",
+        "field-toolbar-button",
+        "format-painter-toolbar-button",
+        "list-toolbar-button",
+        "more-toolbar-button",
+        "table-toolbar-button",
+        "find",
+        "suggestion-review-bar",
+        "remote-cursor-overlay",
+        "code-block-container",
+        "ai-menu",
+        "media-toolbar",
+        "resize-handle",
+        "media-audio",
+        "media-file"
+      ],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-01-upload-locked-draft-and-image-aspect",
       "href": "/registry/changelog/2026-12-01-upload-locked-draft-and-image-aspect.json",
       "status": "draft",

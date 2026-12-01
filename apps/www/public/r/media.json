@@ -8,7 +8,6 @@
     "platejs"
   ],
   "registryDependencies": [
-    "https://platejs.org/r/media-toolbar.json",
     "https://platejs.org/r/media-audio.json",
     "https://platejs.org/r/media-embed.json",
     "https://platejs.org/r/media-file.json",

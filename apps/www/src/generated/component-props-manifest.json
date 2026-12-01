@@ -641,6 +641,11 @@
             "name": "style",
             "required": false,
             "type": "React.CSSProperties"
+          },
+          {
+            "name": "triggerRef",
+            "required": false,
+            "type": "React.RefObject<HTMLElement | null>"
           }
         ],
         "source": "apps/www/src/registry/components/editor/dnd.tsx",
@@ -750,7 +755,7 @@
           {
             "name": "onSelect",
             "required": false,
-            "type": "SelectEventHandler"
+            "type": "MenuSelectEventHandler"
           }
         ],
         "source": "apps/www/src/registry/bases/base/context-menu.tsx",
@@ -804,7 +809,7 @@
           {
             "name": "onSelect",
             "required": false,
-            "type": "SelectEventHandler"
+            "type": "MenuSelectEventHandler"
           }
         ],
         "source": "apps/www/src/registry/bases/base/context-menu.tsx",
@@ -824,7 +829,7 @@
           {
             "name": "onSelect",
             "required": false,
-            "type": "SelectEventHandler"
+            "type": "MenuSelectEventHandler"
           }
         ],
         "source": "apps/www/src/registry/bases/base/context-menu.tsx",
@@ -836,6 +841,20 @@
     ],
     "editor-dropdown-menu": [
       {
+        "name": "DropdownMenu",
+        "props": [
+          {
+            "name": "triggerRef",
+            "required": false,
+            "type": "React.RefObject<HTMLElement | null>"
+          }
+        ],
+        "source": "apps/www/src/registry/bases/base/dropdown-menu.tsx",
+        "extends": [
+          "BaseMenuPrimitive.Root.Props"
+        ]
+      },
+      {
         "name": "DropdownMenuCheckboxItem",
         "props": [
           {
@@ -846,7 +865,7 @@
           {
             "name": "onSelect",
             "required": false,
-            "type": "SelectEventHandler"
+            "type": "MenuSelectEventHandler"
           }
         ],
         "source": "apps/www/src/registry/bases/base/dropdown-menu.tsx",
@@ -900,7 +919,7 @@
           {
             "name": "onSelect",
             "required": false,
-            "type": "SelectEventHandler"
+            "type": "MenuSelectEventHandler"
           }
         ],
         "source": "apps/www/src/registry/bases/base/dropdown-menu.tsx",
@@ -920,7 +939,7 @@
           {
             "name": "onSelect",
             "required": false,
-            "type": "SelectEventHandler"
+            "type": "MenuSelectEventHandler"
           }
         ],
         "source": "apps/www/src/registry/bases/base/dropdown-menu.tsx",

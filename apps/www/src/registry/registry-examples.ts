@@ -118,7 +118,6 @@ export const examples: Registry['items'] = [
         },
       ],
     },
-    registryDependencies: ['@plate/suggestion'],
   },
   {
     name: 'comment-overlap-demo',
@@ -144,7 +143,6 @@ export const examples: Registry['items'] = [
         },
       ],
     },
-    registryDependencies: ['@plate/suggestion'],
   },
   {
     name: 'comment-persistence-demo',
@@ -170,7 +168,6 @@ export const examples: Registry['items'] = [
         },
       ],
     },
-    registryDependencies: ['@plate/suggestion'],
   },
   {
     name: 'comment-review-demo',
@@ -196,7 +193,6 @@ export const examples: Registry['items'] = [
         },
       ],
     },
-    registryDependencies: ['@plate/suggestion'],
   },
   {
     description: 'Renders AI ghost text suggestions at the cursor position.',
@@ -216,7 +212,6 @@ export const examples: Registry['items'] = [
       ],
     },
     name: 'copilot-demo',
-    registryDependencies: ['@plate/ai', '@plate/dnd'],
     type: 'registry:example',
   },
   {
@@ -263,7 +258,6 @@ export const examples: Registry['items'] = [
       },
     ],
     name: 'controlled-demo',
-    registryDependencies: ['@plate/editor-plugins'],
     type: 'registry:example',
   },
   {
@@ -292,7 +286,6 @@ export const examples: Registry['items'] = [
       },
     ],
     name: 'hundreds-editors-demo',
-    registryDependencies: ['@plate/editor-plugins'],
     type: 'registry:example',
   },
   {
@@ -315,7 +308,6 @@ export const examples: Registry['items'] = [
       },
     ],
     name: 'multiple-editors-demo',
-    registryDependencies: ['@plate/editor-plugins'],
     type: 'registry:example',
   },
   {
@@ -350,7 +342,6 @@ export const examples: Registry['items'] = [
       },
     ],
     name: 'preview-markdown-demo',
-    registryDependencies: ['@plate/editor-plugins'],
     type: 'registry:example',
   },
   {
@@ -368,7 +359,6 @@ export const examples: Registry['items'] = [
       },
     ],
     name: 'markdown-to-editor-demo',
-    registryDependencies: ['@plate/ai', '@plate/dnd'],
     type: 'registry:example',
   },
   {
@@ -379,7 +369,6 @@ export const examples: Registry['items'] = [
       },
     ],
     name: 'markdown-streaming-demo',
-    registryDependencies: ['@plate/editor-static'],
     type: 'registry:example',
   },
   {
@@ -392,7 +381,6 @@ export const examples: Registry['items'] = [
       },
     ],
     name: 'collaboration-demo',
-    registryDependencies: ['@plate/editor-plugins'],
     type: 'registry:example',
   },
   {
@@ -403,7 +391,6 @@ export const examples: Registry['items'] = [
       },
     ],
     name: 'installation-next-demo',
-    registryDependencies: ['@plate/editor-plugins'],
     type: 'registry:example',
   },
   {
@@ -415,7 +402,6 @@ export const examples: Registry['items'] = [
       },
     ],
     name: 'tabbable-demo',
-    registryDependencies: ['@plate/ai', '@plate/dnd'],
     type: 'registry:example',
   },
 ];
@@ -423,7 +409,6 @@ export const examples: Registry['items'] = [
 export const demoExamples: Registry['items'] = (
   [
     {
-      dependencies: ['platejs', '@platejs/test'],
       files: [
         {
           path: 'examples/table-nomerge-demo.tsx',
@@ -435,7 +420,6 @@ export const demoExamples: Registry['items'] = (
         },
       ],
       name: 'table-nomerge-demo',
-      registryDependencies: ['@plate/editor', '@plate/ai', '@plate/dnd'],
       type: 'registry:example',
     },
     {
@@ -460,14 +444,6 @@ export const demoExamples: Registry['items'] = (
         ],
       },
       name: 'board-demo',
-      registryDependencies: [
-        '@plate/board',
-        '@plate/editor',
-        '@plate/ai',
-        '@plate/discussion',
-        '@plate/dnd',
-        '@plate/find',
-      ],
       title: 'Board',
       type: 'registry:example',
     },
@@ -494,15 +470,6 @@ export const demoExamples: Registry['items'] = (
         ],
       },
       name: 'board-page-demo',
-      registryDependencies: [
-        '@plate/board',
-        '@plate/editor',
-        '@plate/autoformat',
-        '@plate/basic-blocks',
-        '@plate/basic-marks',
-        '@plate/link',
-        '@plate/list',
-      ],
       title: 'Board page',
       type: 'registry:example',
     },
@@ -525,7 +492,6 @@ export const demoExamples: Registry['items'] = (
         ],
       },
       name: 'ink-demo',
-      registryDependencies: ['@plate/agent-chat'],
       title: 'Ink',
       type: 'registry:example',
     },
@@ -538,17 +504,10 @@ export const demoExamples: Registry['items'] = (
         },
       ],
       name: 'single-block-demo',
-      registryDependencies: [
-        'checkbox',
-        'label',
-        '@plate/basic-blocks',
-        '@plate/editor',
-      ],
       title: 'Single Block',
       type: 'registry:example',
     },
     {
-      dependencies: ['@platejs/test'],
       files: [
         {
           path: 'examples/editable-voids-demo.tsx',
@@ -560,18 +519,9 @@ export const demoExamples: Registry['items'] = (
         },
       ],
       name: 'editable-voids-demo',
-      registryDependencies: [
-        '@plate/editor',
-        'input',
-        'label',
-        'radio-group',
-        '@plate/ai',
-        '@plate/dnd',
-      ],
       type: 'registry:example',
     },
     {
-      dependencies: ['platejs', '@platejs/test'],
       description:
         'Find text with keyboard navigation and transient highlights.',
       files: [
@@ -585,18 +535,9 @@ export const demoExamples: Registry['items'] = (
         },
       ],
       name: 'find-demo',
-      registryDependencies: [
-        'button',
-        '@plate/editor',
-        '@plate/editor-plugins',
-        '@plate/find',
-        '@plate/ai',
-        '@plate/dnd',
-      ],
       type: 'registry:example',
     },
     {
-      dependencies: ['platejs', '@platejs/test'],
       description:
         'Lint rules with a findings panel, caret fixes, F8 navigation and a delayed server rule.',
       files: [
@@ -611,18 +552,9 @@ export const demoExamples: Registry['items'] = (
       ],
       meta: { iframeHeight: 900 },
       name: 'lint-demo',
-      registryDependencies: [
-        'button',
-        '@plate/editor',
-        '@plate/editor-plugins',
-        '@plate/lint',
-        '@plate/ai',
-        '@plate/dnd',
-      ],
       type: 'registry:example',
     },
     {
-      dependencies: ['platejs'],
       description:
         'Shows the live editor selection while an owned control has focus.',
       files: [
@@ -632,11 +564,9 @@ export const demoExamples: Registry['items'] = (
         },
       ],
       name: 'inactive-selection-demo',
-      registryDependencies: ['@plate/basic-nodes', '@plate/editor', 'button'],
       type: 'registry:example',
     },
     {
-      dependencies: ['@platejs/test'],
       description:
         'AI menu with commands, streaming responses in a preview or directly into the editor.',
       files: [
@@ -655,18 +585,10 @@ export const demoExamples: Registry['items'] = (
         ],
       },
       name: 'ai-demo',
-      registryDependencies: [
-        '@plate/agent-chat',
-        '@plate/ai',
-        '@plate/discussion',
-        '@plate/editor',
-        '@plate/dnd',
-      ],
       title: 'AI',
       type: 'registry:example',
     },
     {
-      dependencies: ['@platejs/test'],
       description: 'Text alignment controls for blocks.',
       files: [
         { path: 'examples/align-demo.tsx', type: 'registry:example' },
@@ -683,18 +605,9 @@ export const demoExamples: Registry['items'] = (
         docs: [{ route: '/docs/text-align', title: 'Text Align' }],
       },
       name: 'align-demo',
-      registryDependencies: [
-        '@plate/align',
-        '@plate/align-toolbar-button',
-        '@plate/basic-blocks',
-        '@plate/basic-marks',
-        '@plate/editor',
-        '@plate/toolbar',
-      ],
       type: 'registry:example',
     },
     {
-      dependencies: ['@platejs/test'],
       description: 'Apply formatting automatically using shortcodes.',
       files: [
         { path: 'examples/demo.tsx', type: 'registry:example' },
@@ -704,17 +617,10 @@ export const demoExamples: Registry['items'] = (
         },
       ],
       name: 'autoformat-demo',
-      registryDependencies: [
-        '@plate/autoformat',
-        '@plate/editor',
-        '@plate/ai',
-        '@plate/dnd',
-      ],
       title: 'Autoformat',
       type: 'registry:example',
     },
     {
-      dependencies: ['@platejs/test'],
       description:
         'Basic block elements like headings, quotes, and code blocks.',
       files: [
@@ -733,19 +639,9 @@ export const demoExamples: Registry['items'] = (
         ],
       },
       name: 'basic-blocks-demo',
-      registryDependencies: [
-        '@plate/basic-blocks',
-        '@plate/blockquote',
-        '@plate/heading',
-        '@plate/paragraph',
-        '@plate/editor',
-        '@plate/ai',
-        '@plate/dnd',
-      ],
       type: 'registry:example',
     },
     {
-      dependencies: ['@platejs/test'],
       description:
         'Basic text formatting marks like bold, italic, and underline.',
       files: [
@@ -764,16 +660,9 @@ export const demoExamples: Registry['items'] = (
         ],
       },
       name: 'basic-marks-demo',
-      registryDependencies: [
-        '@plate/code',
-        '@plate/editor',
-        '@plate/ai',
-        '@plate/dnd',
-      ],
       type: 'registry:example',
     },
     {
-      dependencies: ['@platejs/test'],
       description: 'Basic block elements and text marks.',
       files: [
         { path: 'examples/demo.tsx', type: 'registry:example' },
@@ -800,16 +689,9 @@ export const demoExamples: Registry['items'] = (
         keywords: ['element', 'leaf'],
       },
       name: 'basic-nodes-demo',
-      registryDependencies: [
-        '@plate/basic-nodes',
-        '@plate/editor',
-        '@plate/ai',
-        '@plate/dnd',
-      ],
       type: 'registry:example',
     },
     {
-      dependencies: ['@platejs/test'],
       description: 'Block-level context menu with formatting options.',
       files: [
         { path: 'examples/demo.tsx', type: 'registry:example' },
@@ -827,16 +709,9 @@ export const demoExamples: Registry['items'] = (
         ],
       },
       name: 'block-menu-demo',
-      registryDependencies: [
-        '@plate/block-menu',
-        '@plate/editor',
-        '@plate/ai',
-        '@plate/dnd',
-      ],
       type: 'registry:example',
     },
     {
-      dependencies: ['@platejs/test'],
       description: 'Visual node selection backed by editor selection.',
       files: [
         { path: 'examples/demo.tsx', type: 'registry:example' },
@@ -846,11 +721,9 @@ export const demoExamples: Registry['items'] = (
         },
       ],
       name: 'node-selection-demo',
-      registryDependencies: ['@plate/editor', '@plate/ai', '@plate/dnd'],
       type: 'registry:example',
     },
     {
-      dependencies: ['@platejs/test'],
       description: 'Column layout.',
       files: [
         { path: 'examples/column-demo.tsx', type: 'registry:example' },
@@ -872,17 +745,9 @@ export const demoExamples: Registry['items'] = (
         ],
       },
       name: 'column-demo',
-      registryDependencies: [
-        '@plate/basic-blocks',
-        '@plate/basic-marks',
-        '@plate/column',
-        '@plate/dnd',
-        '@plate/editor',
-      ],
       type: 'registry:example',
     },
     {
-      dependencies: ['@platejs/test'],
       description: 'Display code with syntax highlighting.',
       files: [
         { path: 'examples/code-block-demo.tsx', type: 'registry:example' },
@@ -900,16 +765,9 @@ export const demoExamples: Registry['items'] = (
         ],
       },
       name: 'code-block-demo',
-      registryDependencies: [
-        '@plate/code-block',
-        '@plate/editor',
-        '@plate/ai',
-        '@plate/dnd',
-      ],
       type: 'registry:example',
     },
     {
-      dependencies: ['@platejs/test'],
       description: 'Render a 10,000-line code block with native Plate DOM.',
       files: [
         {
@@ -930,16 +788,9 @@ export const demoExamples: Registry['items'] = (
         ],
       },
       name: 'code-block-huge-demo',
-      registryDependencies: [
-        '@plate/code-block',
-        '@plate/editor',
-        '@plate/ai',
-        '@plate/dnd',
-      ],
       type: 'registry:example',
     },
     {
-      dependencies: ['@platejs/test'],
       description: 'Render a 10,000-line code block with CodeMirror.',
       files: [
         {
@@ -960,18 +811,9 @@ export const demoExamples: Registry['items'] = (
         ],
       },
       name: 'code-block-codemirror-demo',
-      registryDependencies: [
-        '@plate/basic-blocks',
-        '@plate/basic-marks',
-        '@plate/code-block-codemirror',
-        '@plate/code-block-container',
-        '@plate/exit-break',
-        '@plate/editor',
-      ],
       type: 'registry:example',
     },
     {
-      dependencies: ['@platejs/test'],
       description:
         'Draw Mermaid, Graphviz and Flowchart code blocks below their source.',
       files: [
@@ -993,15 +835,6 @@ export const demoExamples: Registry['items'] = (
         ],
       },
       name: 'code-block-diagram-demo',
-      registryDependencies: [
-        '@plate/code-block-diagram',
-        '@plate/code-block-diagram-mermaid',
-        '@plate/code-block-diagram-graphviz',
-        '@plate/code-block-diagram-flowchart',
-        '@plate/editor',
-        '@plate/ai',
-        '@plate/dnd',
-      ],
       title: 'Code Block Diagram',
       type: 'registry:example',
     },
@@ -1015,11 +848,9 @@ export const demoExamples: Registry['items'] = (
         },
       ],
       name: 'code-block-views-demo',
-      registryDependencies: ['@plate/code-block-codemirror', '@plate/editor'],
       type: 'registry:example',
     },
     {
-      dependencies: ['@platejs/test'],
       description: 'Display callouts with different variants and icons.',
       files: [
         { path: 'examples/demo.tsx', type: 'registry:example' },
@@ -1037,12 +868,6 @@ export const demoExamples: Registry['items'] = (
         ],
       },
       name: 'callout-demo',
-      registryDependencies: [
-        '@plate/callout',
-        '@plate/editor',
-        '@plate/ai',
-        '@plate/dnd',
-      ],
       title: 'Callout',
       type: 'registry:example',
     },
@@ -1069,14 +894,6 @@ export const demoExamples: Registry['items'] = (
         ],
       },
       name: 'discussion-demo',
-      registryDependencies: [
-        '@plate/comment',
-        '@plate/discussion',
-        '@plate/editor',
-        '@plate/editor-plugins',
-        '@plate/ai',
-        '@plate/dnd',
-      ],
       title: 'Discussion',
       type: 'registry:example',
     },
@@ -1090,22 +907,10 @@ export const demoExamples: Registry['items'] = (
         docs: [{ route: '/docs/pagination', title: 'Pagination' }],
       },
       name: 'pagination-demo',
-      registryDependencies: [
-        '@plate/basic-blocks',
-        '@plate/basic-marks',
-        '@plate/callout',
-        '@plate/comment',
-        '@plate/discussion',
-        '@plate/dnd',
-        '@plate/link',
-        '@plate/list',
-        '@plate/table',
-      ],
       title: 'Pagination',
       type: 'registry:example',
     },
     {
-      dependencies: ['@platejs/test'],
       description: 'Inline date elements with calendar selection interface.',
       files: [
         { path: 'examples/demo.tsx', type: 'registry:example' },
@@ -1123,12 +928,6 @@ export const demoExamples: Registry['items'] = (
         ],
       },
       name: 'date-demo',
-      registryDependencies: [
-        '@plate/date',
-        '@plate/editor',
-        '@plate/ai',
-        '@plate/dnd',
-      ],
       type: 'registry:example',
     },
     {
@@ -1149,24 +948,6 @@ export const demoExamples: Registry['items'] = (
         docs: [{ route: '/docs/field', title: 'Field' }],
       },
       name: 'field-demo',
-      registryDependencies: [
-        '@plate/basic-blocks',
-        '@plate/basic-blocks-static',
-        '@plate/basic-marks',
-        '@plate/basic-marks-static',
-        '@plate/date',
-        '@plate/date-static',
-        '@plate/editor',
-        '@plate/field',
-        '@plate/field-static',
-        '@plate/field-toolbar-button',
-        '@plate/markdown',
-        '@plate/mention',
-        '@plate/mention-static',
-        '@plate/table',
-        '@plate/table-static',
-        '@plate/toolbar',
-      ],
       type: 'registry:example',
     },
     {
@@ -1179,15 +960,6 @@ export const demoExamples: Registry['items'] = (
         docs: [{ route: '/docs/field', title: 'Field' }],
       },
       name: 'field-authoring-demo',
-      registryDependencies: [
-        '@plate/basic-blocks',
-        '@plate/basic-marks',
-        '@plate/editor',
-        '@plate/field',
-        '@plate/field-toolbar-button',
-        '@plate/table',
-        '@plate/toolbar',
-      ],
       type: 'registry:example',
     },
     {
@@ -1200,14 +972,6 @@ export const demoExamples: Registry['items'] = (
         docs: [{ route: '/docs/field', title: 'Field' }],
       },
       name: 'field-fill-demo',
-      registryDependencies: [
-        '@plate/basic-blocks',
-        '@plate/basic-marks',
-        '@plate/editor',
-        '@plate/field',
-        '@plate/history-toolbar-button',
-        '@plate/toolbar',
-      ],
       type: 'registry:example',
     },
     {
@@ -1220,15 +984,6 @@ export const demoExamples: Registry['items'] = (
         docs: [{ route: '/docs/field', title: 'Field' }],
       },
       name: 'field-submit-demo',
-      registryDependencies: [
-        '@plate/basic-blocks',
-        '@plate/basic-blocks-static',
-        '@plate/basic-marks',
-        '@plate/basic-marks-static',
-        '@plate/editor',
-        '@plate/field',
-        '@plate/field-static',
-      ],
       type: 'registry:example',
     },
     {
@@ -1244,24 +999,9 @@ export const demoExamples: Registry['items'] = (
         docs: [{ route: '/docs/field', title: 'Field' }],
       },
       name: 'field-serialization-demo',
-      registryDependencies: [
-        '@plate/basic-blocks',
-        '@plate/basic-blocks-static',
-        '@plate/basic-marks',
-        '@plate/basic-marks-static',
-        '@plate/date',
-        '@plate/date-static',
-        '@plate/editor',
-        '@plate/field',
-        '@plate/field-static',
-        '@plate/markdown',
-        '@plate/mention',
-        '@plate/mention-static',
-      ],
       type: 'registry:example',
     },
     {
-      dependencies: ['@platejs/test'],
       description:
         'GFM footnote references and definitions as dedicated editor nodes.',
       files: [
@@ -1280,17 +1020,10 @@ export const demoExamples: Registry['items'] = (
         ],
       },
       name: 'footnote-demo',
-      registryDependencies: [
-        '@plate/editor',
-        '@plate/highlight-style',
-        '@plate/ai',
-        '@plate/dnd',
-      ],
       title: 'Footnote',
       type: 'registry:example',
     },
     {
-      dependencies: ['@platejs/test'],
       description:
         'Implements draggable functionality for editor blocks, including drag handles and drop indicators.',
       files: [
@@ -1309,7 +1042,6 @@ export const demoExamples: Registry['items'] = (
         ],
       },
       name: 'dnd-demo',
-      registryDependencies: ['@plate/dnd', '@plate/editor', '@plate/ai'],
       title: 'Drag & Drop',
       type: 'registry:example',
     },
@@ -1335,20 +1067,10 @@ export const demoExamples: Registry['items'] = (
         ],
       },
       name: 'lock-demo',
-      registryDependencies: [
-        '@plate/basic-nodes',
-        '@plate/block-menu',
-        '@plate/dnd',
-        '@plate/editor',
-        '@plate/field',
-        '@plate/lock',
-        '@plate/toolbar',
-      ],
       title: 'Block Lock',
       type: 'registry:example',
     },
     {
-      dependencies: ['@platejs/test'],
       description:
         'Drags blocks between two views of one document, where they move, and into another editor, where they copy.',
       files: [
@@ -1370,16 +1092,10 @@ export const demoExamples: Registry['items'] = (
         ],
       },
       name: 'dnd-multi-editor-demo',
-      registryDependencies: [
-        '@plate/basic-nodes',
-        '@plate/dnd',
-        '@plate/editor',
-      ],
       title: 'Drag & Drop Between Editors',
       type: 'registry:example',
     },
     {
-      dependencies: ['@platejs/test'],
       description: 'Drags table rows, columns and the blocks inside columns.',
       files: [
         {
@@ -1400,18 +1116,10 @@ export const demoExamples: Registry['items'] = (
         ],
       },
       name: 'dnd-table-demo',
-      registryDependencies: [
-        '@plate/basic-nodes',
-        '@plate/column',
-        '@plate/dnd',
-        '@plate/editor',
-        '@plate/table',
-      ],
       title: 'Drag & Drop in Tables and Columns',
       type: 'registry:example',
     },
     {
-      dependencies: ['@platejs/test'],
       description: 'Emoji insertion via toolbar or colon-triggered combobox.',
       files: [
         { path: 'examples/demo.tsx', type: 'registry:example' },
@@ -1429,16 +1137,9 @@ export const demoExamples: Registry['items'] = (
         ],
       },
       name: 'emoji-demo',
-      registryDependencies: [
-        '@plate/emoji',
-        '@plate/editor',
-        '@plate/ai',
-        '@plate/dnd',
-      ],
       type: 'registry:example',
     },
     {
-      dependencies: ['@platejs/test'],
       description: 'LaTeX equations with inline and block formats.',
       files: [
         { path: 'examples/demo.tsx', type: 'registry:example' },
@@ -1456,16 +1157,9 @@ export const demoExamples: Registry['items'] = (
         ],
       },
       name: 'equation-demo',
-      registryDependencies: [
-        '@plate/math',
-        '@plate/editor',
-        '@plate/ai',
-        '@plate/dnd',
-      ],
       type: 'registry:example',
     },
     {
-      dependencies: ['@platejs/test'],
       description: 'Exit a large block using a shortcut.',
       files: [
         { path: 'examples/demo.tsx', type: 'registry:example' },
@@ -1475,13 +1169,6 @@ export const demoExamples: Registry['items'] = (
         },
       ],
       name: 'exit-break-demo',
-      registryDependencies: [
-        '@plate/exit-break',
-        '@plate/editor',
-        '@plate/table-demo',
-        '@plate/ai',
-        '@plate/dnd',
-      ],
       title: 'Exit Break',
       type: 'registry:example',
     },
@@ -1501,11 +1188,9 @@ export const demoExamples: Registry['items'] = (
     // {type: 'registry:example',path:  //     'examples/values/equation-value.tsx',}
     //   ],
     //   name: 'equation-demo',
-    //   registryDependencies: [],
     //   type: 'registry:example',
     // },
     {
-      dependencies: ['@platejs/test'],
       description:
         'Floating toolbar with text formatting and AI assistance options.',
       files: [
@@ -1527,16 +1212,9 @@ export const demoExamples: Registry['items'] = (
         ],
       },
       name: 'floating-toolbar-demo',
-      registryDependencies: [
-        '@plate/discussion',
-        '@plate/editor',
-        '@plate/ai',
-        '@plate/dnd',
-      ],
       type: 'registry:example',
     },
     {
-      dependencies: ['@platejs/test'],
       description: 'Color picker for text and background colors.',
       files: [
         { path: 'examples/demo.tsx', type: 'registry:example' },
@@ -1546,11 +1224,9 @@ export const demoExamples: Registry['items'] = (
         },
       ],
       name: 'font-demo',
-      registryDependencies: ['@plate/editor', '@plate/ai', '@plate/dnd'],
       type: 'registry:example',
     },
     {
-      dependencies: ['@platejs/test'],
       description: 'Indent and outdent blocks.',
       files: [
         { path: 'examples/indent-demo.tsx', type: 'registry:example' },
@@ -1567,18 +1243,9 @@ export const demoExamples: Registry['items'] = (
         docs: [{ route: '/docs/indent', title: 'Indent' }],
       },
       name: 'indent-demo',
-      registryDependencies: [
-        '@plate/basic-blocks',
-        '@plate/basic-marks',
-        '@plate/editor',
-        '@plate/indent',
-        '@plate/indent-toolbar-button',
-        '@plate/toolbar',
-      ],
       type: 'registry:example',
     },
     {
-      dependencies: ['@platejs/test'],
       description: 'Turn any block into a list item.',
       files: [
         { path: 'examples/demo.tsx', type: 'registry:example' },
@@ -1600,16 +1267,9 @@ export const demoExamples: Registry['items'] = (
         ],
       },
       name: 'list-demo',
-      registryDependencies: [
-        '@plate/list',
-        '@plate/editor',
-        '@plate/ai',
-        '@plate/dnd',
-      ],
       type: 'registry:example',
     },
     {
-      dependencies: ['@platejs/test'],
       description: 'Line height adjustment controls.',
       files: [
         { path: 'examples/line-height-demo.tsx', type: 'registry:example' },
@@ -1626,18 +1286,9 @@ export const demoExamples: Registry['items'] = (
         docs: [{ route: '/docs/line-height', title: 'Line Height' }],
       },
       name: 'line-height-demo',
-      registryDependencies: [
-        '@plate/basic-blocks',
-        '@plate/basic-marks',
-        '@plate/editor',
-        '@plate/line-height',
-        '@plate/line-height-toolbar-button',
-        '@plate/toolbar',
-      ],
       type: 'registry:example',
     },
     {
-      dependencies: ['@platejs/test'],
       description: 'Clear text and block styles from a selection.',
       files: [
         { path: 'examples/demo.tsx', type: 'registry:example' },
@@ -1647,16 +1298,9 @@ export const demoExamples: Registry['items'] = (
         },
       ],
       name: 'clear-formatting-demo',
-      registryDependencies: [
-        '@plate/formatting',
-        '@plate/editor',
-        '@plate/ai',
-        '@plate/dnd',
-      ],
       type: 'registry:example',
     },
     {
-      dependencies: ['@platejs/test'],
       description: 'Copy the look of one piece of text onto another.',
       files: [
         { path: 'examples/demo.tsx', type: 'registry:example' },
@@ -1666,16 +1310,9 @@ export const demoExamples: Registry['items'] = (
         },
       ],
       name: 'format-painter-demo',
-      registryDependencies: [
-        '@plate/format-painter',
-        '@plate/editor',
-        '@plate/ai',
-        '@plate/dnd',
-      ],
       type: 'registry:example',
     },
     {
-      dependencies: ['@platejs/test'],
       description:
         'Hyperlinks with toolbar insertion, floating actions, and URL autolink.',
       files: [
@@ -1694,18 +1331,9 @@ export const demoExamples: Registry['items'] = (
         ],
       },
       name: 'link-demo',
-      registryDependencies: [
-        '@plate/basic-blocks',
-        '@plate/basic-marks',
-        '@plate/editor',
-        '@plate/link',
-        '@plate/link-toolbar-button',
-        '@plate/toolbar',
-      ],
       type: 'registry:example',
     },
     {
-      dependencies: ['@platejs/test'],
       description: 'Media embedding and management.',
       files: [
         { path: 'examples/demo.tsx', type: 'registry:example' },
@@ -1715,22 +1343,9 @@ export const demoExamples: Registry['items'] = (
         },
       ],
       name: 'media-demo',
-      registryDependencies: [
-        '@plate/media',
-        '@plate/upload',
-        '@plate/media-audio',
-        '@plate/media-embed',
-        '@plate/media-file',
-        '@plate/media-image',
-        '@plate/media-video',
-        '@plate/editor',
-        '@plate/ai',
-        '@plate/dnd',
-      ],
       type: 'registry:example',
     },
     {
-      dependencies: ['@platejs/test'],
       description: 'Mention functionality for referencing users or entities.',
       files: [
         { path: 'examples/demo.tsx', type: 'registry:example' },
@@ -1748,50 +1363,22 @@ export const demoExamples: Registry['items'] = (
         ],
       },
       name: 'mention-demo',
-      registryDependencies: [
-        '@plate/mention',
-        '@plate/editor',
-        '@plate/ai',
-        '@plate/dnd',
-      ],
       type: 'registry:example',
     },
     {
       files: [{ path: 'examples/demo.tsx', type: 'registry:example' }],
       name: 'block-placeholder-demo',
-      registryDependencies: [
-        '@plate/block-placeholder',
-        '@plate/editor',
-        '@plate/ai',
-        '@plate/dnd',
-      ],
       type: 'registry:example',
     },
     {
-      dependencies: ['platejs'],
       description:
         'Export a document as HTML, Markdown, or Word, copy it as Markdown, or print it as a PDF.',
       files: [{ path: 'examples/export-demo.tsx', type: 'registry:example' }],
       name: 'export-demo',
-      registryDependencies: [
-        '@plate/docx',
-        '@plate/docx-source',
-        '@plate/editor',
-        '@plate/editor-plugins',
-        '@plate/export-toolbar-button',
-        '@plate/fixed-toolbar',
-        '@plate/fixed-toolbar-buttons',
-        '@plate/import-toolbar-button',
-        '@plate/toolbar',
-        '@plate/user-directory',
-        '@plate/ai',
-        '@plate/dnd',
-      ],
       title: 'Export',
       type: 'registry:example',
     },
     {
-      dependencies: ['@platejs/test'],
       description: 'Copy paste from DOCX to Plate.',
       files: [
         { path: 'examples/docx-demo.tsx', type: 'registry:example' },
@@ -1801,24 +1388,10 @@ export const demoExamples: Registry['items'] = (
         },
       ],
       name: 'docx-demo',
-      registryDependencies: [
-        '@plate/docx',
-        '@plate/docx-source',
-        '@plate/editor',
-        '@plate/editor-plugins',
-        '@plate/export-toolbar-button',
-        '@plate/fixed-toolbar',
-        '@plate/fixed-toolbar-buttons',
-        '@plate/import-toolbar-button',
-        '@plate/toolbar',
-        '@plate/ai',
-        '@plate/dnd',
-      ],
       title: 'Serializing Docx',
       type: 'registry:example',
     },
     {
-      dependencies: ['@platejs/test'],
       description: 'Copy paste from HTML to Plate.',
       files: [
         { path: 'examples/demo.tsx', type: 'registry:example' },
@@ -1828,12 +1401,10 @@ export const demoExamples: Registry['items'] = (
         },
       ],
       name: 'html-demo',
-      registryDependencies: ['@plate/editor', '@plate/ai', '@plate/dnd'],
       title: 'Serializing HTML',
       type: 'registry:example',
     },
     {
-      dependencies: ['@platejs/test'],
       description: 'Copy paste from Markdown to Plate.',
       files: [
         { path: 'examples/demo.tsx', type: 'registry:example' },
@@ -1843,17 +1414,10 @@ export const demoExamples: Registry['items'] = (
         },
       ],
       name: 'markdown-demo',
-      registryDependencies: [
-        '@plate/markdown',
-        '@plate/editor',
-        '@plate/ai',
-        '@plate/dnd',
-      ],
       title: 'Serializing Markdown',
       type: 'registry:example',
     },
     {
-      dependencies: ['@platejs/test'],
       description:
         'Slash command menu for quick insertion of various content types.',
       files: [
@@ -1872,12 +1436,6 @@ export const demoExamples: Registry['items'] = (
         ],
       },
       name: 'slash-command-demo',
-      registryDependencies: [
-        '@plate/slash',
-        '@plate/editor',
-        '@plate/ai',
-        '@plate/dnd',
-      ],
       type: 'registry:example',
     },
     {
@@ -1897,15 +1455,9 @@ export const demoExamples: Registry['items'] = (
         ],
       },
       name: 'slash-command-items-demo',
-      registryDependencies: [
-        '@plate/slash',
-        '@plate/basic-blocks',
-        '@plate/editor',
-      ],
       type: 'registry:example',
     },
     {
-      dependencies: ['@platejs/test'],
       description:
         'Use plugin rules to customize the common editing behaviors.',
       files: [
@@ -1916,12 +1468,10 @@ export const demoExamples: Registry['items'] = (
         },
       ],
       name: 'plugin-rules-demo',
-      registryDependencies: ['@plate/editor', '@plate/ai', '@plate/dnd'],
       title: 'Plugin Rules',
       type: 'registry:example',
     },
     {
-      dependencies: ['@platejs/test'],
       description:
         'Customizable tables with resizable columns and row merging options.',
       files: [
@@ -1940,16 +1490,9 @@ export const demoExamples: Registry['items'] = (
         ],
       },
       name: 'table-demo',
-      registryDependencies: [
-        '@plate/table',
-        '@plate/editor',
-        '@plate/ai',
-        '@plate/dnd',
-      ],
       type: 'registry:example',
     },
     {
-      dependencies: ['@platejs/test'],
       description: 'Dynamic TOC with in-document element for easy navigation.',
       files: [
         { path: 'examples/demo.tsx', type: 'registry:example' },
@@ -1967,12 +1510,6 @@ export const demoExamples: Registry['items'] = (
         ],
       },
       name: 'toc-demo',
-      registryDependencies: [
-        '@plate/toc',
-        '@plate/editor',
-        '@plate/ai',
-        '@plate/dnd',
-      ],
       title: 'Table of Contents',
       type: 'registry:example',
     },
@@ -1980,12 +1517,6 @@ export const demoExamples: Registry['items'] = (
       description: 'Collapsible content blocks.',
       files: [{ path: 'examples/demo.tsx', type: 'registry:example' }],
       name: 'details-demo',
-      registryDependencies: [
-        '@plate/details',
-        '@plate/editor',
-        '@plate/ai',
-        '@plate/dnd',
-      ],
       type: 'registry:example',
     },
   ] as Registry['items']
@@ -2007,12 +1538,6 @@ export const internalExamples: Registry['items'] = (
         },
       ],
       name: 'document-migration-demo',
-      registryDependencies: [
-        '@plate/editor',
-        '@plate/editor-plugins',
-        '@plate/ai',
-        '@plate/dnd',
-      ],
       type: 'registry:example',
     },
     {
@@ -2020,20 +1545,6 @@ export const internalExamples: Registry['items'] = (
         { path: 'examples/playground-demo.tsx', type: 'registry:example' },
       ],
       name: 'playground-demo',
-      registryDependencies: [
-        '@plate/board',
-        '@plate/code-block-diagram',
-        '@plate/code-block-diagram-mermaid',
-        '@plate/code-block-diagram-graphviz',
-        '@plate/code-block-diagram-flowchart',
-        '@plate/comment',
-        '@plate/discussion',
-        '@plate/editor',
-        '@plate/editor-plugins',
-        '@plate/upload-browser',
-        '@plate/ai',
-        '@plate/dnd',
-      ],
       type: 'registry:example',
     },
     {
@@ -2041,20 +1552,6 @@ export const internalExamples: Registry['items'] = (
         { path: 'examples/playground-demo.tsx', type: 'registry:example' },
       ],
       name: 'demo',
-      registryDependencies: [
-        '@plate/board',
-        '@plate/code-block-diagram',
-        '@plate/code-block-diagram-mermaid',
-        '@plate/code-block-diagram-graphviz',
-        '@plate/code-block-diagram-flowchart',
-        '@plate/comment',
-        '@plate/discussion',
-        '@plate/editor',
-        '@plate/editor-plugins',
-        '@plate/upload-browser',
-        '@plate/ai',
-        '@plate/dnd',
-      ],
       type: 'registry:example',
     },
     {
@@ -2072,11 +1569,9 @@ export const internalExamples: Registry['items'] = (
         },
       ],
       name: 'installation-next-01-editor-demo',
-      registryDependencies: ['@plate/editor'],
       type: 'registry:example',
     },
     {
-      dependencies: ['platejs'],
       files: [
         {
           path: 'examples/installation-next-02-marks-demo.tsx',
@@ -2084,15 +1579,9 @@ export const internalExamples: Registry['items'] = (
         },
       ],
       name: 'installation-next-02-marks-demo',
-      registryDependencies: [
-        '@plate/editor',
-        '@plate/fixed-toolbar',
-        '@plate/mark-toolbar-button',
-      ],
       type: 'registry:example',
     },
     {
-      dependencies: ['platejs'],
       files: [
         {
           path: 'examples/installation-next-03-elements-demo.tsx',
@@ -2100,17 +1589,9 @@ export const internalExamples: Registry['items'] = (
         },
       ],
       name: 'installation-next-03-elements-demo',
-      registryDependencies: [
-        '@plate/editor',
-        '@plate/fixed-toolbar',
-        '@plate/mark-toolbar-button',
-        '@plate/heading',
-        '@plate/blockquote',
-      ],
       type: 'registry:example',
     },
     {
-      dependencies: ['@platejs/test'],
       description:
         'Edit an Arabic, English or Hebrew document, each in its own direction.',
       files: [
@@ -2124,14 +1605,6 @@ export const internalExamples: Registry['items'] = (
         docs: [{ route: '/docs/rtl', title: 'Right-to-left' }],
       },
       name: 'rtl-demo',
-      registryDependencies: [
-        '@plate/editor',
-        '@plate/editor-plugins',
-        '@plate/ai',
-        '@plate/dnd',
-        'direction',
-        'native-select',
-      ],
       type: 'registry:example',
     },
     // Editor (not used?)
@@ -2143,12 +1616,6 @@ export const internalExamples: Registry['items'] = (
         },
       ],
       name: 'editor-default',
-      registryDependencies: [
-        '@plate/editor',
-        '@plate/editor-plugins',
-        '@plate/ai',
-        '@plate/dnd',
-      ],
       type: 'registry:example',
     },
     {
@@ -2159,7 +1626,6 @@ export const internalExamples: Registry['items'] = (
         },
       ],
       name: 'editor-disabled',
-      registryDependencies: ['@plate/editor'],
       type: 'registry:example',
     },
     {
@@ -2170,7 +1636,6 @@ export const internalExamples: Registry['items'] = (
         },
       ],
       name: 'editor-full-width',
-      registryDependencies: ['@plate/editor', '@plate/ai', '@plate/dnd'],
       type: 'registry:example',
     },
   ] as Registry['items']

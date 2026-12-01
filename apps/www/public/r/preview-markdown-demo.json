@@ -9,7 +9,6 @@
     "prismjs"
   ],
   "registryDependencies": [
-    "https://platejs.org/r/editor-plugins.json",
     "https://platejs.org/r/basic-nodes.json",
     "https://platejs.org/r/editor.json"
   ],

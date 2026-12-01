@@ -67,9 +67,14 @@ export function isInteractiveMenuTarget(
 
 export type FinalFocus = false | (() => void);
 export type FinalFocusRef = React.RefObject<FinalFocus | undefined>;
+export type MenuSelectEventHandler = (event: Event) => void;
+export type BaseMenuClickEvent = React.MouseEvent<HTMLElement> & {
+  preventBaseUIHandler?: () => void;
+};
 export type MenuRoot = {
   decideKeepEditorFocus: () => void;
   finalFocusRef: FinalFocusRef;
+  focusTriggerRef: React.RefObject<HTMLElement | null>;
   keepEditorFocus: boolean;
   modal: boolean;
   open: boolean;
@@ -82,6 +87,151 @@ export const FinalFocusContext = React.createContext<FinalFocusRef | null>(
   null
 );
 export const MenuRootContext = React.createContext<MenuRoot | null>(null);
+
+export function getChildDisabled(
+  children: React.ReactElement
+): boolean | undefined {
+  const props = children.props as { disabled?: boolean } | null | undefined;
+
+  return props?.disabled;
+}
+
+export function armMenuItemFinalFocus(
+  event: Event,
+  finalFocus: FinalFocus | undefined,
+  finalFocusRef: FinalFocusRef | null
+) {
+  if (!event.defaultPrevented && finalFocusRef) {
+    finalFocusRef.current = finalFocus;
+  }
+}
+
+export function handleBaseMenuItemClick(
+  event: BaseMenuClickEvent,
+  {
+    closeOnClick,
+    finalFocus,
+    onClick,
+    onSelect,
+  }: {
+    closeOnClick: boolean;
+    finalFocus: FinalFocus | undefined;
+    onClick: ((event: never) => void) | undefined;
+    onSelect: MenuSelectEventHandler | undefined;
+  },
+  finalFocusRef: FinalFocusRef | null
+) {
+  let baseHandlerPrevented = false;
+  const { preventBaseUIHandler } = event;
+
+  if (preventBaseUIHandler) {
+    event.preventBaseUIHandler = () => {
+      baseHandlerPrevented = true;
+      preventBaseUIHandler();
+    };
+  }
+
+  let selectAllowed = true;
+
+  if (onSelect) {
+    const selectEvent = new Event('select', { cancelable: true });
+    onSelect(selectEvent);
+
+    if (selectEvent.defaultPrevented) {
+      event.preventBaseUIHandler?.();
+      selectAllowed = false;
+    }
+  }
+
+  onClick?.(event as never);
+
+  if (
+    closeOnClick &&
+    selectAllowed &&
+    !baseHandlerPrevented &&
+    !event.defaultPrevented &&
+    finalFocusRef
+  ) {
+    finalFocusRef.current = finalFocus;
+  }
+}
+
+export function handleMenuKeepEditorFocusCapture(
+  root: MenuRoot | null,
+  event: React.FocusEvent<HTMLElement>,
+  onFocusCapture?: React.FocusEventHandler<HTMLDivElement>,
+  onFocusInside?: () => void
+) {
+  if (
+    root?.keepEditorFocus &&
+    isOwnMenuEvent(event.currentTarget, event.target) &&
+    !isInteractiveMenuTarget(event.currentTarget, event.target) &&
+    handBackFocus(event)
+  ) {
+    return;
+  }
+
+  onFocusInside?.();
+  onFocusCapture?.(event as React.FocusEvent<HTMLDivElement>);
+}
+
+export function handleMenuKeepEditorFocusMouseDown(
+  root: MenuRoot | null,
+  event: React.MouseEvent<HTMLElement>,
+  onMouseDown?: React.MouseEventHandler<HTMLDivElement>
+) {
+  if (
+    root?.keepEditorFocus &&
+    isOwnMenuEvent(event.currentTarget, event.target) &&
+    !isInteractiveMenuTarget(event.currentTarget, event.target, {
+      includeLabel: true,
+    })
+  ) {
+    event.preventDefault();
+  }
+
+  onMouseDown?.(event as React.MouseEvent<HTMLDivElement>);
+}
+
+export function resolveBaseMenuFinalFocus({
+  doc,
+  finalFocusRef,
+  focusInsideRef,
+  onFinalFocus,
+  shouldCheckClaimed,
+  trigger,
+}: {
+  doc?: Document;
+  finalFocusRef: FinalFocusRef;
+  focusInsideRef: React.RefObject<boolean>;
+  onFinalFocus?: (event: Event) => void;
+  shouldCheckClaimed: boolean;
+  trigger: HTMLElement | null;
+}) {
+  const finalFocus = takeFinalFocus(finalFocusRef);
+  const inside = focusInsideRef.current;
+
+  focusInsideRef.current = false;
+  if (finalFocus) {
+    finalFocus();
+
+    return false;
+  }
+  // Base UI skips its moved-focus check when finalFocus is a function, so the adapter makes that check itself.
+  if (
+    finalFocus === false ||
+    (shouldCheckClaimed && !inside && focusClaimed(trigger, doc))
+  ) {
+    return false;
+  }
+  if (onFinalFocus) {
+    const event = new Event('closeAutoFocus', { cancelable: true });
+    onFinalFocus(event);
+
+    return !event.defaultPrevented;
+  }
+  return true;
+}
 
 export function secondaryPress(event: Event) {
   const view = getOwnerWindow(resolveEventElement(event.target));
@@ -186,11 +336,17 @@ export function handBackFocus(event: React.FocusEvent<HTMLElement>) {
   return true;
 }
 
-export function useMenuRoot(modal: boolean, open: boolean, close: () => void) {
+export function useMenuRoot(
+  modal: boolean,
+  open: boolean,
+  close: () => void,
+  externalTriggerRef?: React.RefObject<HTMLElement | null>
+) {
   const editor = useOptionalEditor();
   const finalFocusRef = React.useRef<FinalFocus | undefined>(undefined);
   const touchPressRef = React.useRef(false);
   const triggerRef = React.useRef<HTMLButtonElement | null>(null);
+  const focusTriggerRef = externalTriggerRef ?? triggerRef;
   const [focusRule, setFocusRule] = React.useState({
     keepEditorFocus: false,
     open,
@@ -231,6 +387,7 @@ export function useMenuRoot(modal: boolean, open: boolean, close: () => void) {
         touchPressRef.current = false;
       },
       finalFocusRef,
+      focusTriggerRef,
       keepEditorFocus,
       // A modal Radix menu hides the rest of the page, the editor that keeps focus included, from screen readers.
       modal: modal && !keepEditorFocus,
@@ -241,7 +398,7 @@ export function useMenuRoot(modal: boolean, open: boolean, close: () => void) {
       toolbar,
       triggerRef,
     }),
-    [editor, keepEditorFocus, modal, open, toolbar]
+    [editor, focusTriggerRef, keepEditorFocus, modal, open, toolbar]
   );
 }
 

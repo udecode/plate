@@ -582,7 +582,7 @@ function resolveEventElement(target: EventTarget | null): Element | null {
 export function BlockContextMenu({ children }: WrapContentProps) {
   const editor = useEditor();
   const nativeContextMenuRef = React.useRef<boolean | null>(null);
-  const isTouch = useCoarsePointer();
+  const isTouch = useCoarsePointer(editor.api.dom.resolveWindow()?.document);
   const readOnly = useEditorReadOnly();
 
   const shouldKeepNativeContextMenu = (target: Element) => {

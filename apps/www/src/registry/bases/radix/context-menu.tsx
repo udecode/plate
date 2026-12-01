@@ -14,6 +14,7 @@ import {
   ContextMenuTrigger as ShadcnContextMenuTrigger,
 } from '@/components/ui/context-menu';
 import {
+  armMenuItemFinalFocus,
   type FinalFocus,
   FinalFocusContext,
   type FinalFocusRef,
@@ -74,16 +75,6 @@ const ContextMenuRootContext = React.createContext<{
   modal: boolean;
 } | null>(null);
 
-function armFinalFocus(
-  event: Event,
-  finalFocus: FinalFocus | undefined,
-  finalFocusRef: FinalFocusRef | null
-) {
-  if (!event.defaultPrevented && finalFocusRef) {
-    finalFocusRef.current = finalFocus;
-  }
-}
-
 export function ContextMenu({
   disabled = false,
   modal = true,
@@ -130,7 +121,7 @@ export function ContextMenuItem({
       {...props}
       onSelect={(event) => {
         onSelect?.(event);
-        armFinalFocus(event, finalFocus, finalFocusRef);
+        armMenuItemFinalFocus(event, finalFocus, finalFocusRef);
       }}
     />
   );
@@ -150,7 +141,7 @@ export function ContextMenuCheckboxItem({
       {...props}
       onSelect={(event) => {
         onSelect?.(event);
-        armFinalFocus(event, finalFocus, finalFocusRef);
+        armMenuItemFinalFocus(event, finalFocus, finalFocusRef);
       }}
     />
   );
@@ -170,7 +161,7 @@ export function ContextMenuRadioItem({
       {...props}
       onSelect={(event) => {
         onSelect?.(event);
-        armFinalFocus(event, finalFocus, finalFocusRef);
+        armMenuItemFinalFocus(event, finalFocus, finalFocusRef);
       }}
     />
   );

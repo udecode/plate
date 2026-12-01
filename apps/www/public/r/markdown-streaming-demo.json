@@ -10,7 +10,6 @@
     "unified@^11.0.5"
   ],
   "registryDependencies": [
-    "https://platejs.org/r/editor-static.json",
     "https://platejs.org/r/align.json",
     "https://platejs.org/r/basic-blocks.json",
     "https://platejs.org/r/basic-marks.json",

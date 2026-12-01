@@ -72,6 +72,8 @@ export function BulletedListToolbarButton() {
         className="data-[state=on]:bg-accent data-[state=on]:text-accent-foreground"
         disabled={readOnly}
         onClick={() => {
+          if (editor.read.view.isReadOnly()) return;
+
           editor.plugin(ListPlugin).update.toggle({
             type: 'bulleted',
           });
@@ -84,7 +86,10 @@ export function BulletedListToolbarButton() {
 
       <DropdownMenu open={open} onOpenChange={setOpen} modal={false}>
         <DropdownMenuTrigger disabled={readOnly}>
-          <ToolbarSplitButtonSecondary aria-label="Bulleted list styles" />
+          <ToolbarSplitButtonSecondary
+            aria-label="Bulleted list styles"
+            disabled={readOnly}
+          />
         </DropdownMenuTrigger>
 
         <DropdownMenuContent
@@ -98,6 +103,8 @@ export function BulletedListToolbarButton() {
           <DropdownMenuRadioGroup
             value={activeStyle}
             onValueChange={(value) => {
+              if (editor.read.view.isReadOnly()) return;
+
               editor.plugin(ListPlugin).update.set({
                 style: value,
                 type: 'bulleted',
@@ -158,6 +165,8 @@ export function NumberedListToolbarButton() {
         className="data-[state=on]:bg-accent data-[state=on]:text-accent-foreground"
         disabled={readOnly}
         onClick={() => {
+          if (editor.read.view.isReadOnly()) return;
+
           editor.plugin(ListPlugin).update.toggle({
             type: 'numbered',
           });
@@ -177,7 +186,10 @@ export function NumberedListToolbarButton() {
         modal={false}
       >
         <DropdownMenuTrigger disabled={readOnly}>
-          <ToolbarSplitButtonSecondary aria-label="Numbered list styles" />
+          <ToolbarSplitButtonSecondary
+            aria-label="Numbered list styles"
+            disabled={readOnly}
+          />
         </DropdownMenuTrigger>
 
         <DropdownMenuContent
@@ -191,6 +203,8 @@ export function NumberedListToolbarButton() {
           <DropdownMenuRadioGroup
             value={activeStyle}
             onValueChange={(value) => {
+              if (editor.read.view.isReadOnly()) return;
+
               editor.plugin(ListPlugin).update.set({
                 style: value,
                 type: 'numbered',

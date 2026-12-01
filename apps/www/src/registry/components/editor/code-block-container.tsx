@@ -101,7 +101,7 @@ export function CodeBlockContainer({
         {addon?.wrapSource ? addon.wrapSource(children) : children}
 
         <div
-          className="absolute end-1 top-1 z-10 flex gap-0.5 select-none"
+          className="absolute end-1 top-1 z-10 flex gap-0.5 select-none print:hidden"
           contentEditable={false}
         >
           {addon?.toolbar}

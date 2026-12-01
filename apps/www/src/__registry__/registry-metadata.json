@@ -1,5 +1,5 @@
 {
-  "generation": "76ddafc704e383879efe5e3fd4767a7817563bae1772784142aefeffd8754500",
+  "generation": "0dc39e9f08aaa89111720b47d247a4db997b912cd50f6cd190654c22d6d8a0b7",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -174,8 +174,6 @@
             "unified@^11.0.5"
           ],
           "registryDependencies": [
-            "@plate/comment",
-            "@plate/editor",
             "@plate/editor-plugins-static",
             "@plate/editor-static",
             "@plate/floating-popover",
@@ -2142,7 +2140,6 @@
             "platejs"
           ],
           "registryDependencies": [
-            "@plate/resize-handle",
             "@plate/caption",
             "@plate/inert-remote-media",
             "@plate/media-toolbar"
@@ -2256,7 +2253,6 @@
             "platejs"
           ],
           "registryDependencies": [
-            "@plate/resize-handle",
             "@plate/caption",
             "@plate/media-toolbar"
           ]
@@ -3207,7 +3203,6 @@
             "platejs"
           ],
           "registryDependencies": [
-            "@plate/draw-toolbar-button",
             "@plate/ink-switch-toolbar-button",
             "@plate/ink-dock"
           ]
@@ -3930,8 +3925,6 @@
             "platejs"
           ],
           "registryDependencies": [
-            "@plate/editor",
-            "@plate/comment",
             "@plate/ai",
             "@plate/align",
             "@plate/autoformat",
@@ -4448,7 +4441,6 @@
             "platejs"
           ],
           "registryDependencies": [
-            "@plate/media-toolbar",
             "@plate/media-audio",
             "@plate/media-embed",
             "@plate/media-file",
@@ -5027,11 +5019,6 @@
             "sonner"
           ],
           "registryDependencies": [
-            "@plate/plate-ui",
-            "@plate/comment",
-            "@plate/suggestion",
-            "@plate/ai",
-            "@plate/dnd",
             "@plate/discussion",
             "@plate/editor",
             "@plate/editor-plugins",
@@ -5060,7 +5047,6 @@
           "name": "editor-select",
           "type": "registry:block",
           "registryDependencies": [
-            "@plate/plate-ui",
             "@plate/select-editor-demo"
           ]
         },
@@ -5088,7 +5074,6 @@
           "name": "editor-basic",
           "type": "registry:block",
           "registryDependencies": [
-            "@plate/plate-ui",
             "@plate/basic-nodes",
             "@plate/editor"
           ]
@@ -5187,9 +5172,6 @@
             "platejs"
           ],
           "registryDependencies": [
-            "@plate/plate-ui",
-            "@plate/ai",
-            "@plate/dnd",
             "@plate/editor",
             "@plate/editor-plugins",
             "@plate/editor-plugins-static",
@@ -5710,7 +5692,6 @@
             "platejs"
           ],
           "registryDependencies": [
-            "@plate/suggestion",
             "@plate/basic-blocks",
             "@plate/comment",
             "@plate/comment-toolbar-button",
@@ -5749,7 +5730,6 @@
             "platejs"
           ],
           "registryDependencies": [
-            "@plate/suggestion",
             "@plate/basic-blocks",
             "@plate/comment",
             "@plate/comment-toolbar-button",
@@ -5788,7 +5768,6 @@
             "platejs"
           ],
           "registryDependencies": [
-            "@plate/suggestion",
             "@plate/basic-blocks",
             "@plate/comment",
             "@plate/comment-toolbar-button",
@@ -5828,7 +5807,6 @@
             "platejs"
           ],
           "registryDependencies": [
-            "@plate/suggestion",
             "@plate/basic-blocks",
             "@plate/basic-blocks-static",
             "@plate/comment",
@@ -5871,8 +5849,6 @@
             "platejs"
           ],
           "registryDependencies": [
-            "@plate/ai",
-            "@plate/dnd",
             "@plate/copilot",
             "@plate/editor",
             "@plate/editor-plugins"
@@ -5949,7 +5925,6 @@
             "platejs"
           ],
           "registryDependencies": [
-            "@plate/editor-plugins",
             "@plate/editor",
             "button"
           ]
@@ -6000,7 +5975,6 @@
             "platejs"
           ],
           "registryDependencies": [
-            "@plate/editor-plugins",
             "@plate/basic-blocks",
             "@plate/editor"
           ]
@@ -6032,7 +6006,6 @@
             "platejs"
           ],
           "registryDependencies": [
-            "@plate/editor-plugins",
             "@plate/align",
             "@plate/basic-nodes",
             "@plate/dnd",
@@ -6104,7 +6077,6 @@
             "prismjs"
           ],
           "registryDependencies": [
-            "@plate/editor-plugins",
             "@plate/basic-nodes",
             "@plate/editor"
           ]
@@ -6128,8 +6100,6 @@
           "name": "markdown-to-editor-demo",
           "type": "registry:example",
           "registryDependencies": [
-            "@plate/ai",
-            "@plate/dnd",
             "@plate/editor",
             "@plate/editor-plugins",
             "@plate/use-debounce"
@@ -6154,7 +6124,6 @@
             "unified@^11.0.5"
           ],
           "registryDependencies": [
-            "@plate/editor-static",
             "@plate/align",
             "@plate/basic-blocks",
             "@plate/basic-marks",
@@ -6199,7 +6168,6 @@
             "unified@^11.0.5"
           ],
           "registryDependencies": [
-            "@plate/editor-plugins",
             "@plate/agent-trace-drawer",
             "@plate/basic-nodes",
             "@plate/editor",
@@ -6227,7 +6195,6 @@
             "platejs"
           ],
           "registryDependencies": [
-            "@plate/editor-plugins",
             "@plate/blockquote",
             "@plate/editor",
             "@plate/fixed-toolbar",
@@ -6256,18 +6223,12 @@
             "platejs"
           ],
           "registryDependencies": [
-            "@plate/ai",
-            "@plate/dnd",
             "@plate/editor",
             "@plate/editor-plugins",
             "@plate/tabbable"
           ]
         },
         {
-          "dependencies": [
-            "platejs",
-            "@platejs/test"
-          ],
           "files": [
             {
               "path": "examples/table-nomerge-demo.tsx",
@@ -6279,15 +6240,19 @@
             }
           ],
           "name": "table-nomerge-demo",
-          "registryDependencies": [
-            "@plate/editor",
-            "@plate/ai",
-            "@plate/dnd"
-          ],
           "type": "registry:example",
           "meta": {
             "registry": false
-          }
+          },
+          "dependencies": [
+            "@platejs/test",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/editor",
+            "@plate/editor-plugins"
+          ]
         },
         {
           "description": "A whiteboard with a note, a shape, an arrow, a frame and a pen line, and a second board to paste into.",
@@ -6311,16 +6276,22 @@
             "registry": false
           },
           "name": "board-demo",
+          "title": "Board",
+          "type": "registry:example",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
           "registryDependencies": [
             "@plate/board",
-            "@plate/editor",
-            "@plate/ai",
             "@plate/discussion",
-            "@plate/dnd",
-            "@plate/find"
-          ],
-          "title": "Board",
-          "type": "registry:example"
+            "@plate/editor",
+            "@plate/editor-plugins",
+            "@plate/find",
+            "@plate/upload-browser",
+            "@plate/use-chat",
+            "@plate/user-directory"
+          ]
         },
         {
           "description": "A page whose only block is a board that fills the window, like a whiteboard app.",
@@ -6345,17 +6316,21 @@
             "registry": false
           },
           "name": "board-page-demo",
+          "title": "Board page",
+          "type": "registry:example",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
           "registryDependencies": [
-            "@plate/board",
-            "@plate/editor",
             "@plate/autoformat",
             "@plate/basic-blocks",
             "@plate/basic-marks",
+            "@plate/board",
+            "@plate/editor",
             "@plate/link",
             "@plate/list"
-          ],
-          "title": "Board page",
-          "type": "registry:example"
+          ]
         },
         {
           "description": "Pen markup over editable text and media with 1-tap Send to the document agent, saved with comments to local storage.",
@@ -6376,11 +6351,32 @@
             "registry": false
           },
           "name": "ink-demo",
-          "registryDependencies": [
-            "@plate/agent-chat"
-          ],
           "title": "Ink",
-          "type": "registry:example"
+          "type": "registry:example",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/agent-chat",
+            "@plate/comment-toolbar-button",
+            "@plate/discussion",
+            "@plate/draw-toolbar-button",
+            "@plate/editor",
+            "@plate/editor-plugins",
+            "@plate/fixed-toolbar",
+            "@plate/fixed-toolbar-buttons",
+            "@plate/ink",
+            "@plate/ink-dock",
+            "@plate/ink-switch-toolbar-button",
+            "@plate/mode-toolbar-button",
+            "@plate/settings-dialog",
+            "@plate/toolbar",
+            "@plate/use-chat",
+            "@plate/user-directory",
+            "button"
+          ]
         },
         {
           "description": "Restrict the editor to a single block.",
@@ -6391,22 +6387,23 @@
             }
           ],
           "name": "single-block-demo",
-          "registryDependencies": [
-            "checkbox",
-            "label",
-            "@plate/basic-blocks",
-            "@plate/editor"
-          ],
           "title": "Single Block",
           "type": "registry:example",
           "meta": {
             "registry": false
-          }
+          },
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/basic-blocks",
+            "@plate/editor",
+            "checkbox",
+            "label"
+          ]
         },
         {
-          "dependencies": [
-            "@platejs/test"
-          ],
           "files": [
             {
               "path": "examples/editable-voids-demo.tsx",
@@ -6418,24 +6415,24 @@
             }
           ],
           "name": "editable-voids-demo",
-          "registryDependencies": [
-            "@plate/editor",
-            "input",
-            "label",
-            "radio-group",
-            "@plate/ai",
-            "@plate/dnd"
-          ],
           "type": "registry:example",
           "meta": {
             "registry": false
-          }
+          },
+          "dependencies": [
+            "@platejs/test",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/editor",
+            "@plate/editor-plugins",
+            "input",
+            "label",
+            "radio-group"
+          ]
         },
         {
-          "dependencies": [
-            "platejs",
-            "@platejs/test"
-          ],
           "description": "Find text with keyboard navigation and transient highlights.",
           "files": [
             {
@@ -6448,24 +6445,23 @@
             }
           ],
           "name": "find-demo",
-          "registryDependencies": [
-            "button",
-            "@plate/editor",
-            "@plate/editor-plugins",
-            "@plate/find",
-            "@plate/ai",
-            "@plate/dnd"
-          ],
           "type": "registry:example",
           "meta": {
             "registry": false
-          }
+          },
+          "dependencies": [
+            "@platejs/test",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/editor",
+            "@plate/editor-plugins",
+            "@plate/find",
+            "button"
+          ]
         },
         {
-          "dependencies": [
-            "platejs",
-            "@platejs/test"
-          ],
           "description": "Lint rules with a findings panel, caret fixes, F8 navigation and a delayed server rule.",
           "files": [
             {
@@ -6482,20 +6478,20 @@
             "registry": false
           },
           "name": "lint-demo",
+          "type": "registry:example",
+          "dependencies": [
+            "@platejs/test",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
           "registryDependencies": [
-            "button",
             "@plate/editor",
             "@plate/editor-plugins",
             "@plate/lint",
-            "@plate/ai",
-            "@plate/dnd"
-          ],
-          "type": "registry:example"
+            "button"
+          ]
         },
         {
-          "dependencies": [
-            "platejs"
-          ],
           "description": "Shows the live editor selection while an owned control has focus.",
           "files": [
             {
@@ -6504,20 +6500,21 @@
             }
           ],
           "name": "inactive-selection-demo",
+          "type": "registry:example",
+          "meta": {
+            "registry": false
+          },
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
           "registryDependencies": [
             "@plate/basic-nodes",
             "@plate/editor",
             "button"
-          ],
-          "type": "registry:example",
-          "meta": {
-            "registry": false
-          }
+          ]
         },
         {
-          "dependencies": [
-            "@platejs/test"
-          ],
           "description": "AI menu with commands, streaming responses in a preview or directly into the editor.",
           "files": [
             {
@@ -6539,20 +6536,30 @@
             "registry": false
           },
           "name": "ai-demo",
+          "title": "AI",
+          "type": "registry:example",
+          "dependencies": [
+            "@platejs/test",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs",
+            "remark-parse@^11.0.0",
+            "remark-stringify@^11.0.0",
+            "unified@^11.0.5"
+          ],
           "registryDependencies": [
             "@plate/agent-chat",
-            "@plate/ai",
+            "@plate/ai-caret",
+            "@plate/ai-config",
             "@plate/discussion",
             "@plate/editor",
-            "@plate/dnd"
-          ],
-          "title": "AI",
-          "type": "registry:example"
+            "@plate/editor-plugins",
+            "@plate/use-chat",
+            "@plate/user-directory",
+            "button"
+          ]
         },
         {
-          "dependencies": [
-            "@platejs/test"
-          ],
           "description": "Text alignment controls for blocks.",
           "files": [
             {
@@ -6578,6 +6585,12 @@
             "registry": false
           },
           "name": "align-demo",
+          "type": "registry:example",
+          "dependencies": [
+            "@platejs/test",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
           "registryDependencies": [
             "@plate/align",
             "@plate/align-toolbar-button",
@@ -6585,13 +6598,9 @@
             "@plate/basic-marks",
             "@plate/editor",
             "@plate/toolbar"
-          ],
-          "type": "registry:example"
+          ]
         },
         {
-          "dependencies": [
-            "@platejs/test"
-          ],
           "description": "Apply formatting automatically using shortcodes.",
           "files": [
             {
@@ -6604,22 +6613,22 @@
             }
           ],
           "name": "autoformat-demo",
-          "registryDependencies": [
-            "@plate/autoformat",
-            "@plate/editor",
-            "@plate/ai",
-            "@plate/dnd"
-          ],
           "title": "Autoformat",
           "type": "registry:example",
           "meta": {
             "registry": false
-          }
+          },
+          "dependencies": [
+            "@platejs/test",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/editor",
+            "@plate/editor-plugins"
+          ]
         },
         {
-          "dependencies": [
-            "@platejs/test"
-          ],
           "description": "Basic block elements like headings, quotes, and code blocks.",
           "files": [
             {
@@ -6641,21 +6650,18 @@
             "registry": false
           },
           "name": "basic-blocks-demo",
-          "registryDependencies": [
-            "@plate/basic-blocks",
-            "@plate/blockquote",
-            "@plate/heading",
-            "@plate/paragraph",
-            "@plate/editor",
-            "@plate/ai",
-            "@plate/dnd"
+          "type": "registry:example",
+          "dependencies": [
+            "@platejs/test",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
           ],
-          "type": "registry:example"
+          "registryDependencies": [
+            "@plate/editor",
+            "@plate/editor-plugins"
+          ]
         },
         {
-          "dependencies": [
-            "@platejs/test"
-          ],
           "description": "Basic text formatting marks like bold, italic, and underline.",
           "files": [
             {
@@ -6677,18 +6683,18 @@
             "registry": false
           },
           "name": "basic-marks-demo",
-          "registryDependencies": [
-            "@plate/code",
-            "@plate/editor",
-            "@plate/ai",
-            "@plate/dnd"
+          "type": "registry:example",
+          "dependencies": [
+            "@platejs/test",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
           ],
-          "type": "registry:example"
+          "registryDependencies": [
+            "@plate/editor",
+            "@plate/editor-plugins"
+          ]
         },
         {
-          "dependencies": [
-            "@platejs/test"
-          ],
           "description": "Basic block elements and text marks.",
           "files": [
             {
@@ -6722,18 +6728,18 @@
             "registry": false
           },
           "name": "basic-nodes-demo",
-          "registryDependencies": [
-            "@plate/basic-nodes",
-            "@plate/editor",
-            "@plate/ai",
-            "@plate/dnd"
+          "type": "registry:example",
+          "dependencies": [
+            "@platejs/test",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
           ],
-          "type": "registry:example"
+          "registryDependencies": [
+            "@plate/editor",
+            "@plate/editor-plugins"
+          ]
         },
         {
-          "dependencies": [
-            "@platejs/test"
-          ],
           "description": "Block-level context menu with formatting options.",
           "files": [
             {
@@ -6755,18 +6761,18 @@
             "registry": false
           },
           "name": "block-menu-demo",
-          "registryDependencies": [
-            "@plate/block-menu",
-            "@plate/editor",
-            "@plate/ai",
-            "@plate/dnd"
+          "type": "registry:example",
+          "dependencies": [
+            "@platejs/test",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
           ],
-          "type": "registry:example"
+          "registryDependencies": [
+            "@plate/editor",
+            "@plate/editor-plugins"
+          ]
         },
         {
-          "dependencies": [
-            "@platejs/test"
-          ],
           "description": "Visual node selection backed by editor selection.",
           "files": [
             {
@@ -6779,20 +6785,21 @@
             }
           ],
           "name": "node-selection-demo",
-          "registryDependencies": [
-            "@plate/editor",
-            "@plate/ai",
-            "@plate/dnd"
-          ],
           "type": "registry:example",
           "meta": {
             "registry": false
-          }
+          },
+          "dependencies": [
+            "@platejs/test",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/editor",
+            "@plate/editor-plugins"
+          ]
         },
         {
-          "dependencies": [
-            "@platejs/test"
-          ],
           "description": "Column layout.",
           "files": [
             {
@@ -6818,19 +6825,21 @@
             "registry": false
           },
           "name": "column-demo",
+          "type": "registry:example",
+          "dependencies": [
+            "@platejs/test",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
           "registryDependencies": [
             "@plate/basic-blocks",
             "@plate/basic-marks",
             "@plate/column",
             "@plate/dnd",
             "@plate/editor"
-          ],
-          "type": "registry:example"
+          ]
         },
         {
-          "dependencies": [
-            "@platejs/test"
-          ],
           "description": "Display code with syntax highlighting.",
           "files": [
             {
@@ -6852,18 +6861,18 @@
             "registry": false
           },
           "name": "code-block-demo",
-          "registryDependencies": [
-            "@plate/code-block",
-            "@plate/editor",
-            "@plate/ai",
-            "@plate/dnd"
+          "type": "registry:example",
+          "dependencies": [
+            "@platejs/test",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
           ],
-          "type": "registry:example"
+          "registryDependencies": [
+            "@plate/editor",
+            "@plate/editor-plugins"
+          ]
         },
         {
-          "dependencies": [
-            "@platejs/test"
-          ],
           "description": "Render a 10,000-line code block with native Plate DOM.",
           "files": [
             {
@@ -6885,18 +6894,18 @@
             "registry": false
           },
           "name": "code-block-huge-demo",
-          "registryDependencies": [
-            "@plate/code-block",
-            "@plate/editor",
-            "@plate/ai",
-            "@plate/dnd"
+          "type": "registry:example",
+          "dependencies": [
+            "@platejs/test",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
           ],
-          "type": "registry:example"
+          "registryDependencies": [
+            "@plate/editor",
+            "@plate/editor-plugins"
+          ]
         },
         {
-          "dependencies": [
-            "@platejs/test"
-          ],
           "description": "Render a 10,000-line code block with CodeMirror.",
           "files": [
             {
@@ -6918,20 +6927,22 @@
             "registry": false
           },
           "name": "code-block-codemirror-demo",
+          "type": "registry:example",
+          "dependencies": [
+            "@platejs/test",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
           "registryDependencies": [
             "@plate/basic-blocks",
             "@plate/basic-marks",
             "@plate/code-block-codemirror",
             "@plate/code-block-container",
-            "@plate/exit-break",
-            "@plate/editor"
-          ],
-          "type": "registry:example"
+            "@plate/editor",
+            "@plate/exit-break"
+          ]
         },
         {
-          "dependencies": [
-            "@platejs/test"
-          ],
           "description": "Draw Mermaid, Graphviz and Flowchart code blocks below their source.",
           "files": [
             {
@@ -6953,17 +6964,23 @@
             "registry": false
           },
           "name": "code-block-diagram-demo",
-          "registryDependencies": [
-            "@plate/code-block-diagram",
-            "@plate/code-block-diagram-mermaid",
-            "@plate/code-block-diagram-graphviz",
-            "@plate/code-block-diagram-flowchart",
-            "@plate/editor",
-            "@plate/ai",
-            "@plate/dnd"
-          ],
           "title": "Code Block Diagram",
-          "type": "registry:example"
+          "type": "registry:example",
+          "dependencies": [
+            "@platejs/test",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/code-block",
+            "@plate/code-block-container",
+            "@plate/code-block-diagram",
+            "@plate/code-block-diagram-flowchart",
+            "@plate/code-block-diagram-graphviz",
+            "@plate/code-block-diagram-mermaid",
+            "@plate/editor",
+            "@plate/editor-plugins"
+          ]
         },
         {
           "description": "Edit shared code through native Plate and CodeMirror views.",
@@ -6974,19 +6991,22 @@
             }
           ],
           "name": "code-block-views-demo",
-          "registryDependencies": [
-            "@plate/code-block-codemirror",
-            "@plate/editor"
-          ],
           "type": "registry:example",
           "meta": {
             "registry": false
-          }
+          },
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/code-block",
+            "@plate/code-block-codemirror",
+            "@plate/code-block-container",
+            "@plate/editor"
+          ]
         },
         {
-          "dependencies": [
-            "@platejs/test"
-          ],
           "description": "Display callouts with different variants and icons.",
           "files": [
             {
@@ -7008,14 +7028,17 @@
             "registry": false
           },
           "name": "callout-demo",
-          "registryDependencies": [
-            "@plate/callout",
-            "@plate/editor",
-            "@plate/ai",
-            "@plate/dnd"
-          ],
           "title": "Callout",
-          "type": "registry:example"
+          "type": "registry:example",
+          "dependencies": [
+            "@platejs/test",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/editor",
+            "@plate/editor-plugins"
+          ]
         },
         {
           "description": "Review each block's comments and suggestions in Floating Discussion.",
@@ -7043,16 +7066,20 @@
             "registry": false
           },
           "name": "discussion-demo",
+          "title": "Discussion",
+          "type": "registry:example",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
           "registryDependencies": [
             "@plate/comment",
             "@plate/discussion",
             "@plate/editor",
             "@plate/editor-plugins",
-            "@plate/ai",
-            "@plate/dnd"
-          ],
-          "title": "Discussion",
-          "type": "registry:example"
+            "@plate/use-chat",
+            "@plate/user-directory"
+          ]
         },
         {
           "description": "Plate content on measured pages, with plugin elements, marks, comments and drag handles.",
@@ -7072,6 +7099,12 @@
             "registry": false
           },
           "name": "pagination-demo",
+          "title": "Pagination",
+          "type": "registry:example",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
           "registryDependencies": [
             "@plate/basic-blocks",
             "@plate/basic-marks",
@@ -7079,17 +7112,14 @@
             "@plate/comment",
             "@plate/discussion",
             "@plate/dnd",
+            "@plate/editor",
             "@plate/link",
             "@plate/list",
-            "@plate/table"
-          ],
-          "title": "Pagination",
-          "type": "registry:example"
+            "@plate/table",
+            "@plate/user-directory"
+          ]
         },
         {
-          "dependencies": [
-            "@platejs/test"
-          ],
           "description": "Inline date elements with calendar selection interface.",
           "files": [
             {
@@ -7111,13 +7141,16 @@
             "registry": false
           },
           "name": "date-demo",
-          "registryDependencies": [
-            "@plate/date",
-            "@plate/editor",
-            "@plate/ai",
-            "@plate/dnd"
+          "type": "registry:example",
+          "dependencies": [
+            "@platejs/test",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
           ],
-          "type": "registry:example"
+          "registryDependencies": [
+            "@plate/editor",
+            "@plate/editor-plugins"
+          ]
         },
         {
           "description": "A lease template whose landlord, tenant and app fill their own fields, with a fill from sample data, answers read back by name, a date, a mention, a fee table, and its HTML, Markdown and Word export.",
@@ -7145,6 +7178,16 @@
             "registry": false
           },
           "name": "field-demo",
+          "type": "registry:example",
+          "dependencies": [
+            "@platejs/test",
+            "diff-match-patch-ts@^0.6.0",
+            "katex@0.16.22",
+            "platejs",
+            "remark-parse@^11.0.0",
+            "remark-stringify@^11.0.0",
+            "unified@^11.0.5"
+          ],
           "registryDependencies": [
             "@plate/basic-blocks",
             "@plate/basic-blocks-static",
@@ -7161,9 +7204,10 @@
             "@plate/mention-static",
             "@plate/table",
             "@plate/table-static",
-            "@plate/toolbar"
-          ],
-          "type": "registry:example"
+            "@plate/toolbar",
+            "button",
+            "toggle-group"
+          ]
         },
         {
           "description": "Author a lease template: insert fields from the toolbar and click a chip to change its kind, role, name or condition.",
@@ -7183,6 +7227,11 @@
             "registry": false
           },
           "name": "field-authoring-demo",
+          "type": "registry:example",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
           "registryDependencies": [
             "@plate/basic-blocks",
             "@plate/basic-marks",
@@ -7191,8 +7240,7 @@
             "@plate/field-toolbar-button",
             "@plate/table",
             "@plate/toolbar"
-          ],
-          "type": "registry:example"
+          ]
         },
         {
           "description": "Fill a lease as one role: only the fields of that role open, the rest of the document stays locked and undo takes back only its answers.",
@@ -7212,15 +7260,20 @@
             "registry": false
           },
           "name": "field-fill-demo",
+          "type": "registry:example",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
           "registryDependencies": [
             "@plate/basic-blocks",
             "@plate/basic-marks",
             "@plate/editor",
             "@plate/field",
             "@plate/history-toolbar-button",
-            "@plate/toolbar"
-          ],
-          "type": "registry:example"
+            "@plate/toolbar",
+            "toggle-group"
+          ]
         },
         {
           "description": "Prefill app data, submit the answers of each role for validation, print the filled lease and read the answers back by name.",
@@ -7240,6 +7293,11 @@
             "registry": false
           },
           "name": "field-submit-demo",
+          "type": "registry:example",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
           "registryDependencies": [
             "@plate/basic-blocks",
             "@plate/basic-blocks-static",
@@ -7247,9 +7305,10 @@
             "@plate/basic-marks-static",
             "@plate/editor",
             "@plate/field",
-            "@plate/field-static"
-          ],
-          "type": "registry:example"
+            "@plate/field-static",
+            "button",
+            "toggle-group"
+          ]
         },
         {
           "description": "Export fields with a mention and a date to HTML, Markdown and Word, and the diagnostics of each format.",
@@ -7269,26 +7328,27 @@
             "registry": false
           },
           "name": "field-serialization-demo",
+          "type": "registry:example",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "katex@0.16.22",
+            "platejs",
+            "remark-parse@^11.0.0",
+            "remark-stringify@^11.0.0",
+            "unified@^11.0.5"
+          ],
           "registryDependencies": [
             "@plate/basic-blocks",
-            "@plate/basic-blocks-static",
             "@plate/basic-marks",
-            "@plate/basic-marks-static",
             "@plate/date",
-            "@plate/date-static",
             "@plate/editor",
             "@plate/field",
-            "@plate/field-static",
             "@plate/markdown",
             "@plate/mention",
-            "@plate/mention-static"
-          ],
-          "type": "registry:example"
+            "tabs"
+          ]
         },
         {
-          "dependencies": [
-            "@platejs/test"
-          ],
           "description": "GFM footnote references and definitions as dedicated editor nodes.",
           "files": [
             {
@@ -7310,19 +7370,19 @@
             "registry": false
           },
           "name": "footnote-demo",
+          "title": "Footnote",
+          "type": "registry:example",
+          "dependencies": [
+            "@platejs/test",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
           "registryDependencies": [
             "@plate/editor",
-            "@plate/highlight-style",
-            "@plate/ai",
-            "@plate/dnd"
-          ],
-          "title": "Footnote",
-          "type": "registry:example"
+            "@plate/editor-plugins"
+          ]
         },
         {
-          "dependencies": [
-            "@platejs/test"
-          ],
           "description": "Implements draggable functionality for editor blocks, including drag handles and drop indicators.",
           "files": [
             {
@@ -7344,13 +7404,17 @@
             "registry": false
           },
           "name": "dnd-demo",
-          "registryDependencies": [
-            "@plate/dnd",
-            "@plate/editor",
-            "@plate/ai"
-          ],
           "title": "Drag & Drop",
-          "type": "registry:example"
+          "type": "registry:example",
+          "dependencies": [
+            "@platejs/test",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/editor",
+            "@plate/editor-plugins"
+          ]
         },
         {
           "description": "Lock chosen clauses and table cells against edits, deletion, drag, and AI rewrites while keeping text selectable and inline fields fillable.",
@@ -7374,22 +7438,30 @@
             "registry": false
           },
           "name": "lock-demo",
+          "title": "Block Lock",
+          "type": "registry:example",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
           "registryDependencies": [
+            "@plate/ai",
+            "@plate/ai-toolbar-button",
             "@plate/basic-nodes",
             "@plate/block-menu",
             "@plate/dnd",
             "@plate/editor",
             "@plate/field",
+            "@plate/list",
             "@plate/lock",
+            "@plate/markdown",
+            "@plate/suggestion",
+            "@plate/table",
             "@plate/toolbar"
-          ],
-          "title": "Block Lock",
-          "type": "registry:example"
+          ]
         },
         {
-          "dependencies": [
-            "@platejs/test"
-          ],
           "description": "Drags blocks between two views of one document, where they move, and into another editor, where they copy.",
           "files": [
             {
@@ -7411,18 +7483,20 @@
             "registry": false
           },
           "name": "dnd-multi-editor-demo",
+          "title": "Drag & Drop Between Editors",
+          "type": "registry:example",
+          "dependencies": [
+            "@platejs/test",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
           "registryDependencies": [
             "@plate/basic-nodes",
             "@plate/dnd",
             "@plate/editor"
-          ],
-          "title": "Drag & Drop Between Editors",
-          "type": "registry:example"
+          ]
         },
         {
-          "dependencies": [
-            "@platejs/test"
-          ],
           "description": "Drags table rows, columns and the blocks inside columns.",
           "files": [
             {
@@ -7444,20 +7518,22 @@
             "registry": false
           },
           "name": "dnd-table-demo",
+          "title": "Drag & Drop in Tables and Columns",
+          "type": "registry:example",
+          "dependencies": [
+            "@platejs/test",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
           "registryDependencies": [
             "@plate/basic-nodes",
             "@plate/column",
             "@plate/dnd",
             "@plate/editor",
             "@plate/table"
-          ],
-          "title": "Drag & Drop in Tables and Columns",
-          "type": "registry:example"
+          ]
         },
         {
-          "dependencies": [
-            "@platejs/test"
-          ],
           "description": "Emoji insertion via toolbar or colon-triggered combobox.",
           "files": [
             {
@@ -7479,18 +7555,18 @@
             "registry": false
           },
           "name": "emoji-demo",
-          "registryDependencies": [
-            "@plate/emoji",
-            "@plate/editor",
-            "@plate/ai",
-            "@plate/dnd"
+          "type": "registry:example",
+          "dependencies": [
+            "@platejs/test",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
           ],
-          "type": "registry:example"
+          "registryDependencies": [
+            "@plate/editor",
+            "@plate/editor-plugins"
+          ]
         },
         {
-          "dependencies": [
-            "@platejs/test"
-          ],
           "description": "LaTeX equations with inline and block formats.",
           "files": [
             {
@@ -7512,18 +7588,18 @@
             "registry": false
           },
           "name": "equation-demo",
-          "registryDependencies": [
-            "@plate/math",
-            "@plate/editor",
-            "@plate/ai",
-            "@plate/dnd"
+          "type": "registry:example",
+          "dependencies": [
+            "@platejs/test",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
           ],
-          "type": "registry:example"
+          "registryDependencies": [
+            "@plate/editor",
+            "@plate/editor-plugins"
+          ]
         },
         {
-          "dependencies": [
-            "@platejs/test"
-          ],
           "description": "Exit a large block using a shortcut.",
           "files": [
             {
@@ -7536,23 +7612,23 @@
             }
           ],
           "name": "exit-break-demo",
-          "registryDependencies": [
-            "@plate/exit-break",
-            "@plate/editor",
-            "@plate/table-demo",
-            "@plate/ai",
-            "@plate/dnd"
-          ],
           "title": "Exit Break",
           "type": "registry:example",
           "meta": {
             "registry": false
-          }
+          },
+          "dependencies": [
+            "@platejs/test",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/editor",
+            "@plate/editor-plugins",
+            "@plate/html-export"
+          ]
         },
         {
-          "dependencies": [
-            "@platejs/test"
-          ],
           "description": "Floating toolbar with text formatting and AI assistance options.",
           "files": [
             {
@@ -7574,18 +7650,20 @@
             "registry": false
           },
           "name": "floating-toolbar-demo",
+          "type": "registry:example",
+          "dependencies": [
+            "@platejs/test",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
           "registryDependencies": [
             "@plate/discussion",
             "@plate/editor",
-            "@plate/ai",
-            "@plate/dnd"
-          ],
-          "type": "registry:example"
+            "@plate/editor-plugins",
+            "@plate/user-directory"
+          ]
         },
         {
-          "dependencies": [
-            "@platejs/test"
-          ],
           "description": "Color picker for text and background colors.",
           "files": [
             {
@@ -7598,20 +7676,21 @@
             }
           ],
           "name": "font-demo",
-          "registryDependencies": [
-            "@plate/editor",
-            "@plate/ai",
-            "@plate/dnd"
-          ],
           "type": "registry:example",
           "meta": {
             "registry": false
-          }
+          },
+          "dependencies": [
+            "@platejs/test",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/editor",
+            "@plate/editor-plugins"
+          ]
         },
         {
-          "dependencies": [
-            "@platejs/test"
-          ],
           "description": "Indent and outdent blocks.",
           "files": [
             {
@@ -7637,6 +7716,12 @@
             "registry": false
           },
           "name": "indent-demo",
+          "type": "registry:example",
+          "dependencies": [
+            "@platejs/test",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
           "registryDependencies": [
             "@plate/basic-blocks",
             "@plate/basic-marks",
@@ -7644,13 +7729,9 @@
             "@plate/indent",
             "@plate/indent-toolbar-button",
             "@plate/toolbar"
-          ],
-          "type": "registry:example"
+          ]
         },
         {
-          "dependencies": [
-            "@platejs/test"
-          ],
           "description": "Turn any block into a list item.",
           "files": [
             {
@@ -7676,18 +7757,18 @@
             "registry": false
           },
           "name": "list-demo",
-          "registryDependencies": [
-            "@plate/list",
-            "@plate/editor",
-            "@plate/ai",
-            "@plate/dnd"
+          "type": "registry:example",
+          "dependencies": [
+            "@platejs/test",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
           ],
-          "type": "registry:example"
+          "registryDependencies": [
+            "@plate/editor",
+            "@plate/editor-plugins"
+          ]
         },
         {
-          "dependencies": [
-            "@platejs/test"
-          ],
           "description": "Line height adjustment controls.",
           "files": [
             {
@@ -7713,6 +7794,12 @@
             "registry": false
           },
           "name": "line-height-demo",
+          "type": "registry:example",
+          "dependencies": [
+            "@platejs/test",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
           "registryDependencies": [
             "@plate/basic-blocks",
             "@plate/basic-marks",
@@ -7720,13 +7807,9 @@
             "@plate/line-height",
             "@plate/line-height-toolbar-button",
             "@plate/toolbar"
-          ],
-          "type": "registry:example"
+          ]
         },
         {
-          "dependencies": [
-            "@platejs/test"
-          ],
           "description": "Clear text and block styles from a selection.",
           "files": [
             {
@@ -7739,21 +7822,21 @@
             }
           ],
           "name": "clear-formatting-demo",
-          "registryDependencies": [
-            "@plate/formatting",
-            "@plate/editor",
-            "@plate/ai",
-            "@plate/dnd"
-          ],
           "type": "registry:example",
           "meta": {
             "registry": false
-          }
+          },
+          "dependencies": [
+            "@platejs/test",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/editor",
+            "@plate/editor-plugins"
+          ]
         },
         {
-          "dependencies": [
-            "@platejs/test"
-          ],
           "description": "Copy the look of one piece of text onto another.",
           "files": [
             {
@@ -7766,21 +7849,21 @@
             }
           ],
           "name": "format-painter-demo",
-          "registryDependencies": [
-            "@plate/format-painter",
-            "@plate/editor",
-            "@plate/ai",
-            "@plate/dnd"
-          ],
           "type": "registry:example",
           "meta": {
             "registry": false
-          }
+          },
+          "dependencies": [
+            "@platejs/test",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/editor",
+            "@plate/editor-plugins"
+          ]
         },
         {
-          "dependencies": [
-            "@platejs/test"
-          ],
           "description": "Hyperlinks with toolbar insertion, floating actions, and URL autolink.",
           "files": [
             {
@@ -7802,6 +7885,12 @@
             "registry": false
           },
           "name": "link-demo",
+          "type": "registry:example",
+          "dependencies": [
+            "@platejs/test",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
           "registryDependencies": [
             "@plate/basic-blocks",
             "@plate/basic-marks",
@@ -7809,13 +7898,9 @@
             "@plate/link",
             "@plate/link-toolbar-button",
             "@plate/toolbar"
-          ],
-          "type": "registry:example"
+          ]
         },
         {
-          "dependencies": [
-            "@platejs/test"
-          ],
           "description": "Media embedding and management.",
           "files": [
             {
@@ -7828,27 +7913,21 @@
             }
           ],
           "name": "media-demo",
-          "registryDependencies": [
-            "@plate/media",
-            "@plate/upload",
-            "@plate/media-audio",
-            "@plate/media-embed",
-            "@plate/media-file",
-            "@plate/media-image",
-            "@plate/media-video",
-            "@plate/editor",
-            "@plate/ai",
-            "@plate/dnd"
-          ],
           "type": "registry:example",
           "meta": {
             "registry": false
-          }
+          },
+          "dependencies": [
+            "@platejs/test",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/editor",
+            "@plate/editor-plugins"
+          ]
         },
         {
-          "dependencies": [
-            "@platejs/test"
-          ],
           "description": "Mention functionality for referencing users or entities.",
           "files": [
             {
@@ -7870,13 +7949,16 @@
             "registry": false
           },
           "name": "mention-demo",
-          "registryDependencies": [
-            "@plate/mention",
-            "@plate/editor",
-            "@plate/ai",
-            "@plate/dnd"
+          "type": "registry:example",
+          "dependencies": [
+            "@platejs/test",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
           ],
-          "type": "registry:example"
+          "registryDependencies": [
+            "@plate/editor",
+            "@plate/editor-plugins"
+          ]
         },
         {
           "files": [
@@ -7886,21 +7968,20 @@
             }
           ],
           "name": "block-placeholder-demo",
-          "registryDependencies": [
-            "@plate/block-placeholder",
-            "@plate/editor",
-            "@plate/ai",
-            "@plate/dnd"
-          ],
           "type": "registry:example",
           "meta": {
             "registry": false
-          }
-        },
-        {
+          },
           "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
             "platejs"
           ],
+          "registryDependencies": [
+            "@plate/editor",
+            "@plate/editor-plugins"
+          ]
+        },
+        {
           "description": "Export a document as HTML, Markdown, or Word, copy it as Markdown, or print it as a PDF.",
           "files": [
             {
@@ -7909,6 +7990,15 @@
             }
           ],
           "name": "export-demo",
+          "title": "Export",
+          "type": "registry:example",
+          "meta": {
+            "registry": false
+          },
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
           "registryDependencies": [
             "@plate/docx",
             "@plate/docx-source",
@@ -7919,20 +8009,10 @@
             "@plate/fixed-toolbar-buttons",
             "@plate/import-toolbar-button",
             "@plate/toolbar",
-            "@plate/user-directory",
-            "@plate/ai",
-            "@plate/dnd"
-          ],
-          "title": "Export",
-          "type": "registry:example",
-          "meta": {
-            "registry": false
-          }
+            "@plate/user-directory"
+          ]
         },
         {
-          "dependencies": [
-            "@platejs/test"
-          ],
           "description": "Copy paste from DOCX to Plate.",
           "files": [
             {
@@ -7945,6 +8025,16 @@
             }
           ],
           "name": "docx-demo",
+          "title": "Serializing Docx",
+          "type": "registry:example",
+          "meta": {
+            "registry": false
+          },
+          "dependencies": [
+            "@platejs/test",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
           "registryDependencies": [
             "@plate/docx",
             "@plate/docx-source",
@@ -7955,19 +8045,10 @@
             "@plate/fixed-toolbar-buttons",
             "@plate/import-toolbar-button",
             "@plate/toolbar",
-            "@plate/ai",
-            "@plate/dnd"
-          ],
-          "title": "Serializing Docx",
-          "type": "registry:example",
-          "meta": {
-            "registry": false
-          }
+            "@plate/user-directory"
+          ]
         },
         {
-          "dependencies": [
-            "@platejs/test"
-          ],
           "description": "Copy paste from HTML to Plate.",
           "files": [
             {
@@ -7980,21 +8061,22 @@
             }
           ],
           "name": "html-demo",
-          "registryDependencies": [
-            "@plate/editor",
-            "@plate/ai",
-            "@plate/dnd"
-          ],
           "title": "Serializing HTML",
           "type": "registry:example",
           "meta": {
             "registry": false
-          }
+          },
+          "dependencies": [
+            "@platejs/test",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/editor",
+            "@plate/editor-plugins"
+          ]
         },
         {
-          "dependencies": [
-            "@platejs/test"
-          ],
           "description": "Copy paste from Markdown to Plate.",
           "files": [
             {
@@ -8007,22 +8089,22 @@
             }
           ],
           "name": "markdown-demo",
-          "registryDependencies": [
-            "@plate/markdown",
-            "@plate/editor",
-            "@plate/ai",
-            "@plate/dnd"
-          ],
           "title": "Serializing Markdown",
           "type": "registry:example",
           "meta": {
             "registry": false
-          }
+          },
+          "dependencies": [
+            "@platejs/test",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/editor",
+            "@plate/editor-plugins"
+          ]
         },
         {
-          "dependencies": [
-            "@platejs/test"
-          ],
           "description": "Slash command menu for quick insertion of various content types.",
           "files": [
             {
@@ -8044,13 +8126,16 @@
             "registry": false
           },
           "name": "slash-command-demo",
-          "registryDependencies": [
-            "@plate/slash",
-            "@plate/editor",
-            "@plate/ai",
-            "@plate/dnd"
+          "type": "registry:example",
+          "dependencies": [
+            "@platejs/test",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
           ],
-          "type": "registry:example"
+          "registryDependencies": [
+            "@plate/editor",
+            "@plate/editor-plugins"
+          ]
         },
         {
           "description": "Slash menu items that the app adds through SlashPlugin.",
@@ -8070,17 +8155,19 @@
             "registry": false
           },
           "name": "slash-command-items-demo",
-          "registryDependencies": [
-            "@plate/slash",
-            "@plate/basic-blocks",
-            "@plate/editor"
+          "type": "registry:example",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
           ],
-          "type": "registry:example"
+          "registryDependencies": [
+            "@plate/basic-blocks",
+            "@plate/editor",
+            "@plate/slash"
+          ]
         },
         {
-          "dependencies": [
-            "@platejs/test"
-          ],
           "description": "Use plugin rules to customize the common editing behaviors.",
           "files": [
             {
@@ -8093,21 +8180,22 @@
             }
           ],
           "name": "plugin-rules-demo",
-          "registryDependencies": [
-            "@plate/editor",
-            "@plate/ai",
-            "@plate/dnd"
-          ],
           "title": "Plugin Rules",
           "type": "registry:example",
           "meta": {
             "registry": false
-          }
+          },
+          "dependencies": [
+            "@platejs/test",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/editor",
+            "@plate/editor-plugins"
+          ]
         },
         {
-          "dependencies": [
-            "@platejs/test"
-          ],
           "description": "Customizable tables with resizable columns and row merging options.",
           "files": [
             {
@@ -8129,18 +8217,18 @@
             "registry": false
           },
           "name": "table-demo",
-          "registryDependencies": [
-            "@plate/table",
-            "@plate/editor",
-            "@plate/ai",
-            "@plate/dnd"
+          "type": "registry:example",
+          "dependencies": [
+            "@platejs/test",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
           ],
-          "type": "registry:example"
+          "registryDependencies": [
+            "@plate/editor",
+            "@plate/editor-plugins"
+          ]
         },
         {
-          "dependencies": [
-            "@platejs/test"
-          ],
           "description": "Dynamic TOC with in-document element for easy navigation.",
           "files": [
             {
@@ -8162,14 +8250,17 @@
             "registry": false
           },
           "name": "toc-demo",
-          "registryDependencies": [
-            "@plate/toc",
-            "@plate/editor",
-            "@plate/ai",
-            "@plate/dnd"
-          ],
           "title": "Table of Contents",
-          "type": "registry:example"
+          "type": "registry:example",
+          "dependencies": [
+            "@platejs/test",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/editor",
+            "@plate/editor-plugins"
+          ]
         },
         {
           "description": "Collapsible content blocks.",
@@ -8180,16 +8271,18 @@
             }
           ],
           "name": "details-demo",
-          "registryDependencies": [
-            "@plate/details",
-            "@plate/editor",
-            "@plate/ai",
-            "@plate/dnd"
-          ],
           "type": "registry:example",
           "meta": {
             "registry": false
-          }
+          },
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/editor",
+            "@plate/editor-plugins"
+          ]
         },
         {
           "files": [
@@ -8199,16 +8292,25 @@
             }
           ],
           "name": "document-migration-demo",
-          "registryDependencies": [
-            "@plate/editor",
-            "@plate/editor-plugins",
-            "@plate/ai",
-            "@plate/dnd"
-          ],
           "type": "registry:example",
           "meta": {
             "registry": false
-          }
+          },
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/align",
+            "@plate/basic-blocks",
+            "@plate/basic-marks",
+            "@plate/code-block",
+            "@plate/editor",
+            "@plate/list",
+            "@plate/media",
+            "@plate/table",
+            "button"
+          ]
         },
         {
           "files": [
@@ -8218,24 +8320,30 @@
             }
           ],
           "name": "playground-demo",
+          "type": "registry:example",
+          "meta": {
+            "registry": false
+          },
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
           "registryDependencies": [
             "@plate/board",
+            "@plate/code-block",
+            "@plate/code-block-container",
             "@plate/code-block-diagram",
-            "@plate/code-block-diagram-mermaid",
-            "@plate/code-block-diagram-graphviz",
             "@plate/code-block-diagram-flowchart",
+            "@plate/code-block-diagram-graphviz",
+            "@plate/code-block-diagram-mermaid",
             "@plate/comment",
             "@plate/discussion",
             "@plate/editor",
             "@plate/editor-plugins",
             "@plate/upload-browser",
-            "@plate/ai",
-            "@plate/dnd"
-          ],
-          "type": "registry:example",
-          "meta": {
-            "registry": false
-          }
+            "@plate/use-chat",
+            "@plate/user-directory"
+          ]
         },
         {
           "files": [
@@ -8245,24 +8353,30 @@
             }
           ],
           "name": "demo",
+          "type": "registry:example",
+          "meta": {
+            "registry": false
+          },
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
           "registryDependencies": [
             "@plate/board",
+            "@plate/code-block",
+            "@plate/code-block-container",
             "@plate/code-block-diagram",
-            "@plate/code-block-diagram-mermaid",
-            "@plate/code-block-diagram-graphviz",
             "@plate/code-block-diagram-flowchart",
+            "@plate/code-block-diagram-graphviz",
+            "@plate/code-block-diagram-mermaid",
             "@plate/comment",
             "@plate/discussion",
             "@plate/editor",
             "@plate/editor-plugins",
             "@plate/upload-browser",
-            "@plate/ai",
-            "@plate/dnd"
-          ],
-          "type": "registry:example",
-          "meta": {
-            "registry": false
-          }
+            "@plate/use-chat",
+            "@plate/user-directory"
+          ]
         },
         {
           "files": [
@@ -8285,18 +8399,19 @@
             }
           ],
           "name": "installation-next-01-editor-demo",
-          "registryDependencies": [
-            "@plate/editor"
-          ],
           "type": "registry:example",
           "meta": {
             "registry": false
-          }
-        },
-        {
+          },
           "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
             "platejs"
           ],
+          "registryDependencies": [
+            "@plate/editor"
+          ]
+        },
+        {
           "files": [
             {
               "path": "examples/installation-next-02-marks-demo.tsx",
@@ -8304,20 +8419,21 @@
             }
           ],
           "name": "installation-next-02-marks-demo",
+          "type": "registry:example",
+          "meta": {
+            "registry": false
+          },
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
           "registryDependencies": [
             "@plate/editor",
             "@plate/fixed-toolbar",
             "@plate/mark-toolbar-button"
-          ],
-          "type": "registry:example",
-          "meta": {
-            "registry": false
-          }
+          ]
         },
         {
-          "dependencies": [
-            "platejs"
-          ],
           "files": [
             {
               "path": "examples/installation-next-03-elements-demo.tsx",
@@ -8325,22 +8441,24 @@
             }
           ],
           "name": "installation-next-03-elements-demo",
-          "registryDependencies": [
-            "@plate/editor",
-            "@plate/fixed-toolbar",
-            "@plate/mark-toolbar-button",
-            "@plate/heading",
-            "@plate/blockquote"
-          ],
           "type": "registry:example",
           "meta": {
             "registry": false
-          }
+          },
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/blockquote",
+            "@plate/editor",
+            "@plate/fixed-toolbar",
+            "@plate/heading",
+            "@plate/mark-toolbar-button",
+            "@plate/toolbar"
+          ]
         },
         {
-          "dependencies": [
-            "@platejs/test"
-          ],
           "description": "Edit an Arabic, English or Hebrew document, each in its own direction.",
           "files": [
             {
@@ -8362,15 +8480,18 @@
             "registry": false
           },
           "name": "rtl-demo",
+          "type": "registry:example",
+          "dependencies": [
+            "@platejs/test",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
           "registryDependencies": [
             "@plate/editor",
             "@plate/editor-plugins",
-            "@plate/ai",
-            "@plate/dnd",
             "direction",
             "native-select"
-          ],
-          "type": "registry:example"
+          ]
         },
         {
           "files": [
@@ -8380,16 +8501,18 @@
             }
           ],
           "name": "editor-default",
-          "registryDependencies": [
-            "@plate/editor",
-            "@plate/editor-plugins",
-            "@plate/ai",
-            "@plate/dnd"
-          ],
           "type": "registry:example",
           "meta": {
             "registry": false
-          }
+          },
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/editor",
+            "@plate/editor-plugins"
+          ]
         },
         {
           "files": [
@@ -8399,13 +8522,17 @@
             }
           ],
           "name": "editor-disabled",
-          "registryDependencies": [
-            "@plate/editor"
-          ],
           "type": "registry:example",
           "meta": {
             "registry": false
-          }
+          },
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/editor"
+          ]
         },
         {
           "files": [
@@ -8415,15 +8542,18 @@
             }
           ],
           "name": "editor-full-width",
-          "registryDependencies": [
-            "@plate/editor",
-            "@plate/ai",
-            "@plate/dnd"
-          ],
           "type": "registry:example",
           "meta": {
             "registry": false
-          }
+          },
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/editor",
+            "@plate/editor-plugins"
+          ]
         }
       ],
       "name": "plate"
@@ -8601,8 +8731,6 @@
             "unified@^11.0.5"
           ],
           "registryDependencies": [
-            "@plate/comment",
-            "@plate/editor",
             "@plate/editor-plugins-static",
             "@plate/editor-static",
             "@plate/floating-popover",
@@ -10567,7 +10695,6 @@
             "platejs"
           ],
           "registryDependencies": [
-            "@plate/resize-handle",
             "@plate/caption",
             "@plate/inert-remote-media",
             "@plate/media-toolbar"
@@ -10681,7 +10808,6 @@
             "platejs"
           ],
           "registryDependencies": [
-            "@plate/resize-handle",
             "@plate/caption",
             "@plate/media-toolbar"
           ]
@@ -11632,7 +11758,6 @@
             "platejs"
           ],
           "registryDependencies": [
-            "@plate/draw-toolbar-button",
             "@plate/ink-switch-toolbar-button",
             "@plate/ink-dock"
           ]
@@ -12355,8 +12480,6 @@
             "platejs"
           ],
           "registryDependencies": [
-            "@plate/editor",
-            "@plate/comment",
             "@plate/ai",
             "@plate/align",
             "@plate/autoformat",
@@ -12873,7 +12996,6 @@
             "platejs"
           ],
           "registryDependencies": [
-            "@plate/media-toolbar",
             "@plate/media-audio",
             "@plate/media-embed",
             "@plate/media-file",
@@ -13452,11 +13574,6 @@
             "sonner"
           ],
           "registryDependencies": [
-            "@plate/plate-ui",
-            "@plate/comment",
-            "@plate/suggestion",
-            "@plate/ai",
-            "@plate/dnd",
             "@plate/discussion",
             "@plate/editor",
             "@plate/editor-plugins",
@@ -13485,7 +13602,6 @@
           "name": "editor-select",
           "type": "registry:block",
           "registryDependencies": [
-            "@plate/plate-ui",
             "@plate/select-editor-demo"
           ]
         },
@@ -13513,7 +13629,6 @@
           "name": "editor-basic",
           "type": "registry:block",
           "registryDependencies": [
-            "@plate/plate-ui",
             "@plate/basic-nodes",
             "@plate/editor"
           ]
@@ -13612,9 +13727,6 @@
             "platejs"
           ],
           "registryDependencies": [
-            "@plate/plate-ui",
-            "@plate/ai",
-            "@plate/dnd",
             "@plate/editor",
             "@plate/editor-plugins",
             "@plate/editor-plugins-static",
@@ -14135,7 +14247,6 @@
             "platejs"
           ],
           "registryDependencies": [
-            "@plate/suggestion",
             "@plate/basic-blocks",
             "@plate/comment",
             "@plate/comment-toolbar-button",
@@ -14174,7 +14285,6 @@
             "platejs"
           ],
           "registryDependencies": [
-            "@plate/suggestion",
             "@plate/basic-blocks",
             "@plate/comment",
             "@plate/comment-toolbar-button",
@@ -14213,7 +14323,6 @@
             "platejs"
           ],
           "registryDependencies": [
-            "@plate/suggestion",
             "@plate/basic-blocks",
             "@plate/comment",
             "@plate/comment-toolbar-button",
@@ -14253,7 +14362,6 @@
             "platejs"
           ],
           "registryDependencies": [
-            "@plate/suggestion",
             "@plate/basic-blocks",
             "@plate/basic-blocks-static",
             "@plate/comment",
@@ -14296,8 +14404,6 @@
             "platejs"
           ],
           "registryDependencies": [
-            "@plate/ai",
-            "@plate/dnd",
             "@plate/copilot",
             "@plate/editor",
             "@plate/editor-plugins"
@@ -14374,7 +14480,6 @@
             "platejs"
           ],
           "registryDependencies": [
-            "@plate/editor-plugins",
             "@plate/editor",
             "button"
           ]
@@ -14425,7 +14530,6 @@
             "platejs"
           ],
           "registryDependencies": [
-            "@plate/editor-plugins",
             "@plate/basic-blocks",
             "@plate/editor"
           ]
@@ -14457,7 +14561,6 @@
             "platejs"
           ],
           "registryDependencies": [
-            "@plate/editor-plugins",
             "@plate/align",
             "@plate/basic-nodes",
             "@plate/dnd",
@@ -14529,7 +14632,6 @@
             "prismjs"
           ],
           "registryDependencies": [
-            "@plate/editor-plugins",
             "@plate/basic-nodes",
             "@plate/editor"
           ]
@@ -14553,8 +14655,6 @@
           "name": "markdown-to-editor-demo",
           "type": "registry:example",
           "registryDependencies": [
-            "@plate/ai",
-            "@plate/dnd",
             "@plate/editor",
             "@plate/editor-plugins",
             "@plate/use-debounce"
@@ -14579,7 +14679,6 @@
             "unified@^11.0.5"
           ],
           "registryDependencies": [
-            "@plate/editor-static",
             "@plate/align",
             "@plate/basic-blocks",
             "@plate/basic-marks",
@@ -14624,7 +14723,6 @@
             "unified@^11.0.5"
           ],
           "registryDependencies": [
-            "@plate/editor-plugins",
             "@plate/agent-trace-drawer",
             "@plate/basic-nodes",
             "@plate/editor",
@@ -14652,7 +14750,6 @@
             "platejs"
           ],
           "registryDependencies": [
-            "@plate/editor-plugins",
             "@plate/blockquote",
             "@plate/editor",
             "@plate/fixed-toolbar",
@@ -14681,18 +14778,12 @@
             "platejs"
           ],
           "registryDependencies": [
-            "@plate/ai",
-            "@plate/dnd",
             "@plate/editor",
             "@plate/editor-plugins",
             "@plate/tabbable"
           ]
         },
         {
-          "dependencies": [
-            "platejs",
-            "@platejs/test"
-          ],
           "files": [
             {
               "path": "examples/table-nomerge-demo.tsx",
@@ -14704,15 +14795,19 @@
             }
           ],
           "name": "table-nomerge-demo",
-          "registryDependencies": [
-            "@plate/editor",
-            "@plate/ai",
-            "@plate/dnd"
-          ],
           "type": "registry:example",
           "meta": {
             "registry": false
-          }
+          },
+          "dependencies": [
+            "@platejs/test",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/editor",
+            "@plate/editor-plugins"
+          ]
         },
         {
           "description": "A whiteboard with a note, a shape, an arrow, a frame and a pen line, and a second board to paste into.",
@@ -14736,16 +14831,22 @@
             "registry": false
           },
           "name": "board-demo",
+          "title": "Board",
+          "type": "registry:example",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
           "registryDependencies": [
             "@plate/board",
-            "@plate/editor",
-            "@plate/ai",
             "@plate/discussion",
-            "@plate/dnd",
-            "@plate/find"
-          ],
-          "title": "Board",
-          "type": "registry:example"
+            "@plate/editor",
+            "@plate/editor-plugins",
+            "@plate/find",
+            "@plate/upload-browser",
+            "@plate/use-chat",
+            "@plate/user-directory"
+          ]
         },
         {
           "description": "A page whose only block is a board that fills the window, like a whiteboard app.",
@@ -14770,17 +14871,21 @@
             "registry": false
           },
           "name": "board-page-demo",
+          "title": "Board page",
+          "type": "registry:example",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
           "registryDependencies": [
-            "@plate/board",
-            "@plate/editor",
             "@plate/autoformat",
             "@plate/basic-blocks",
             "@plate/basic-marks",
+            "@plate/board",
+            "@plate/editor",
             "@plate/link",
             "@plate/list"
-          ],
-          "title": "Board page",
-          "type": "registry:example"
+          ]
         },
         {
           "description": "Pen markup over editable text and media with 1-tap Send to the document agent, saved with comments to local storage.",
@@ -14801,11 +14906,32 @@
             "registry": false
           },
           "name": "ink-demo",
-          "registryDependencies": [
-            "@plate/agent-chat"
-          ],
           "title": "Ink",
-          "type": "registry:example"
+          "type": "registry:example",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/agent-chat",
+            "@plate/comment-toolbar-button",
+            "@plate/discussion",
+            "@plate/draw-toolbar-button",
+            "@plate/editor",
+            "@plate/editor-plugins",
+            "@plate/fixed-toolbar",
+            "@plate/fixed-toolbar-buttons",
+            "@plate/ink",
+            "@plate/ink-dock",
+            "@plate/ink-switch-toolbar-button",
+            "@plate/mode-toolbar-button",
+            "@plate/settings-dialog",
+            "@plate/toolbar",
+            "@plate/use-chat",
+            "@plate/user-directory",
+            "button"
+          ]
         },
         {
           "description": "Restrict the editor to a single block.",
@@ -14816,22 +14942,23 @@
             }
           ],
           "name": "single-block-demo",
-          "registryDependencies": [
-            "checkbox",
-            "label",
-            "@plate/basic-blocks",
-            "@plate/editor"
-          ],
           "title": "Single Block",
           "type": "registry:example",
           "meta": {
             "registry": false
-          }
+          },
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/basic-blocks",
+            "@plate/editor",
+            "checkbox",
+            "label"
+          ]
         },
         {
-          "dependencies": [
-            "@platejs/test"
-          ],
           "files": [
             {
               "path": "examples/editable-voids-demo.tsx",
@@ -14843,24 +14970,24 @@
             }
           ],
           "name": "editable-voids-demo",
-          "registryDependencies": [
-            "@plate/editor",
-            "input",
-            "label",
-            "radio-group",
-            "@plate/ai",
-            "@plate/dnd"
-          ],
           "type": "registry:example",
           "meta": {
             "registry": false
-          }
+          },
+          "dependencies": [
+            "@platejs/test",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/editor",
+            "@plate/editor-plugins",
+            "input",
+            "label",
+            "radio-group"
+          ]
         },
         {
-          "dependencies": [
-            "platejs",
-            "@platejs/test"
-          ],
           "description": "Find text with keyboard navigation and transient highlights.",
           "files": [
             {
@@ -14873,24 +15000,23 @@
             }
           ],
           "name": "find-demo",
-          "registryDependencies": [
-            "button",
-            "@plate/editor",
-            "@plate/editor-plugins",
-            "@plate/find",
-            "@plate/ai",
-            "@plate/dnd"
-          ],
           "type": "registry:example",
           "meta": {
             "registry": false
-          }
+          },
+          "dependencies": [
+            "@platejs/test",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/editor",
+            "@plate/editor-plugins",
+            "@plate/find",
+            "button"
+          ]
         },
         {
-          "dependencies": [
-            "platejs",
-            "@platejs/test"
-          ],
           "description": "Lint rules with a findings panel, caret fixes, F8 navigation and a delayed server rule.",
           "files": [
             {
@@ -14907,20 +15033,20 @@
             "registry": false
           },
           "name": "lint-demo",
+          "type": "registry:example",
+          "dependencies": [
+            "@platejs/test",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
           "registryDependencies": [
-            "button",
             "@plate/editor",
             "@plate/editor-plugins",
             "@plate/lint",
-            "@plate/ai",
-            "@plate/dnd"
-          ],
-          "type": "registry:example"
+            "button"
+          ]
         },
         {
-          "dependencies": [
-            "platejs"
-          ],
           "description": "Shows the live editor selection while an owned control has focus.",
           "files": [
             {
@@ -14929,20 +15055,21 @@
             }
           ],
           "name": "inactive-selection-demo",
+          "type": "registry:example",
+          "meta": {
+            "registry": false
+          },
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
           "registryDependencies": [
             "@plate/basic-nodes",
             "@plate/editor",
             "button"
-          ],
-          "type": "registry:example",
-          "meta": {
-            "registry": false
-          }
+          ]
         },
         {
-          "dependencies": [
-            "@platejs/test"
-          ],
           "description": "AI menu with commands, streaming responses in a preview or directly into the editor.",
           "files": [
             {
@@ -14964,20 +15091,30 @@
             "registry": false
           },
           "name": "ai-demo",
+          "title": "AI",
+          "type": "registry:example",
+          "dependencies": [
+            "@platejs/test",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs",
+            "remark-parse@^11.0.0",
+            "remark-stringify@^11.0.0",
+            "unified@^11.0.5"
+          ],
           "registryDependencies": [
             "@plate/agent-chat",
-            "@plate/ai",
+            "@plate/ai-caret",
+            "@plate/ai-config",
             "@plate/discussion",
             "@plate/editor",
-            "@plate/dnd"
-          ],
-          "title": "AI",
-          "type": "registry:example"
+            "@plate/editor-plugins",
+            "@plate/use-chat",
+            "@plate/user-directory",
+            "button"
+          ]
         },
         {
-          "dependencies": [
-            "@platejs/test"
-          ],
           "description": "Text alignment controls for blocks.",
           "files": [
             {
@@ -15003,6 +15140,12 @@
             "registry": false
           },
           "name": "align-demo",
+          "type": "registry:example",
+          "dependencies": [
+            "@platejs/test",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
           "registryDependencies": [
             "@plate/align",
             "@plate/align-toolbar-button",
@@ -15010,13 +15153,9 @@
             "@plate/basic-marks",
             "@plate/editor",
             "@plate/toolbar"
-          ],
-          "type": "registry:example"
+          ]
         },
         {
-          "dependencies": [
-            "@platejs/test"
-          ],
           "description": "Apply formatting automatically using shortcodes.",
           "files": [
             {
@@ -15029,22 +15168,22 @@
             }
           ],
           "name": "autoformat-demo",
-          "registryDependencies": [
-            "@plate/autoformat",
-            "@plate/editor",
-            "@plate/ai",
-            "@plate/dnd"
-          ],
           "title": "Autoformat",
           "type": "registry:example",
           "meta": {
             "registry": false
-          }
+          },
+          "dependencies": [
+            "@platejs/test",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/editor",
+            "@plate/editor-plugins"
+          ]
         },
         {
-          "dependencies": [
-            "@platejs/test"
-          ],
           "description": "Basic block elements like headings, quotes, and code blocks.",
           "files": [
             {
@@ -15066,21 +15205,18 @@
             "registry": false
           },
           "name": "basic-blocks-demo",
-          "registryDependencies": [
-            "@plate/basic-blocks",
-            "@plate/blockquote",
-            "@plate/heading",
-            "@plate/paragraph",
-            "@plate/editor",
-            "@plate/ai",
-            "@plate/dnd"
+          "type": "registry:example",
+          "dependencies": [
+            "@platejs/test",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
           ],
-          "type": "registry:example"
+          "registryDependencies": [
+            "@plate/editor",
+            "@plate/editor-plugins"
+          ]
         },
         {
-          "dependencies": [
-            "@platejs/test"
-          ],
           "description": "Basic text formatting marks like bold, italic, and underline.",
           "files": [
             {
@@ -15102,18 +15238,18 @@
             "registry": false
           },
           "name": "basic-marks-demo",
-          "registryDependencies": [
-            "@plate/code",
-            "@plate/editor",
-            "@plate/ai",
-            "@plate/dnd"
+          "type": "registry:example",
+          "dependencies": [
+            "@platejs/test",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
           ],
-          "type": "registry:example"
+          "registryDependencies": [
+            "@plate/editor",
+            "@plate/editor-plugins"
+          ]
         },
         {
-          "dependencies": [
-            "@platejs/test"
-          ],
           "description": "Basic block elements and text marks.",
           "files": [
             {
@@ -15147,18 +15283,18 @@
             "registry": false
           },
           "name": "basic-nodes-demo",
-          "registryDependencies": [
-            "@plate/basic-nodes",
-            "@plate/editor",
-            "@plate/ai",
-            "@plate/dnd"
+          "type": "registry:example",
+          "dependencies": [
+            "@platejs/test",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
           ],
-          "type": "registry:example"
+          "registryDependencies": [
+            "@plate/editor",
+            "@plate/editor-plugins"
+          ]
         },
         {
-          "dependencies": [
-            "@platejs/test"
-          ],
           "description": "Block-level context menu with formatting options.",
           "files": [
             {
@@ -15180,18 +15316,18 @@
             "registry": false
           },
           "name": "block-menu-demo",
-          "registryDependencies": [
-            "@plate/block-menu",
-            "@plate/editor",
-            "@plate/ai",
-            "@plate/dnd"
+          "type": "registry:example",
+          "dependencies": [
+            "@platejs/test",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
           ],
-          "type": "registry:example"
+          "registryDependencies": [
+            "@plate/editor",
+            "@plate/editor-plugins"
+          ]
         },
         {
-          "dependencies": [
-            "@platejs/test"
-          ],
           "description": "Visual node selection backed by editor selection.",
           "files": [
             {
@@ -15204,20 +15340,21 @@
             }
           ],
           "name": "node-selection-demo",
-          "registryDependencies": [
-            "@plate/editor",
-            "@plate/ai",
-            "@plate/dnd"
-          ],
           "type": "registry:example",
           "meta": {
             "registry": false
-          }
+          },
+          "dependencies": [
+            "@platejs/test",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/editor",
+            "@plate/editor-plugins"
+          ]
         },
         {
-          "dependencies": [
-            "@platejs/test"
-          ],
           "description": "Column layout.",
           "files": [
             {
@@ -15243,19 +15380,21 @@
             "registry": false
           },
           "name": "column-demo",
+          "type": "registry:example",
+          "dependencies": [
+            "@platejs/test",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
           "registryDependencies": [
             "@plate/basic-blocks",
             "@plate/basic-marks",
             "@plate/column",
             "@plate/dnd",
             "@plate/editor"
-          ],
-          "type": "registry:example"
+          ]
         },
         {
-          "dependencies": [
-            "@platejs/test"
-          ],
           "description": "Display code with syntax highlighting.",
           "files": [
             {
@@ -15277,18 +15416,18 @@
             "registry": false
           },
           "name": "code-block-demo",
-          "registryDependencies": [
-            "@plate/code-block",
-            "@plate/editor",
-            "@plate/ai",
-            "@plate/dnd"
+          "type": "registry:example",
+          "dependencies": [
+            "@platejs/test",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
           ],
-          "type": "registry:example"
+          "registryDependencies": [
+            "@plate/editor",
+            "@plate/editor-plugins"
+          ]
         },
         {
-          "dependencies": [
-            "@platejs/test"
-          ],
           "description": "Render a 10,000-line code block with native Plate DOM.",
           "files": [
             {
@@ -15310,18 +15449,18 @@
             "registry": false
           },
           "name": "code-block-huge-demo",
-          "registryDependencies": [
-            "@plate/code-block",
-            "@plate/editor",
-            "@plate/ai",
-            "@plate/dnd"
+          "type": "registry:example",
+          "dependencies": [
+            "@platejs/test",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
           ],
-          "type": "registry:example"
+          "registryDependencies": [
+            "@plate/editor",
+            "@plate/editor-plugins"
+          ]
         },
         {
-          "dependencies": [
-            "@platejs/test"
-          ],
           "description": "Render a 10,000-line code block with CodeMirror.",
           "files": [
             {
@@ -15343,20 +15482,22 @@
             "registry": false
           },
           "name": "code-block-codemirror-demo",
+          "type": "registry:example",
+          "dependencies": [
+            "@platejs/test",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
           "registryDependencies": [
             "@plate/basic-blocks",
             "@plate/basic-marks",
             "@plate/code-block-codemirror",
             "@plate/code-block-container",
-            "@plate/exit-break",
-            "@plate/editor"
-          ],
-          "type": "registry:example"
+            "@plate/editor",
+            "@plate/exit-break"
+          ]
         },
         {
-          "dependencies": [
-            "@platejs/test"
-          ],
           "description": "Draw Mermaid, Graphviz and Flowchart code blocks below their source.",
           "files": [
             {
@@ -15378,17 +15519,23 @@
             "registry": false
           },
           "name": "code-block-diagram-demo",
-          "registryDependencies": [
-            "@plate/code-block-diagram",
-            "@plate/code-block-diagram-mermaid",
-            "@plate/code-block-diagram-graphviz",
-            "@plate/code-block-diagram-flowchart",
-            "@plate/editor",
-            "@plate/ai",
-            "@plate/dnd"
-          ],
           "title": "Code Block Diagram",
-          "type": "registry:example"
+          "type": "registry:example",
+          "dependencies": [
+            "@platejs/test",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/code-block",
+            "@plate/code-block-container",
+            "@plate/code-block-diagram",
+            "@plate/code-block-diagram-flowchart",
+            "@plate/code-block-diagram-graphviz",
+            "@plate/code-block-diagram-mermaid",
+            "@plate/editor",
+            "@plate/editor-plugins"
+          ]
         },
         {
           "description": "Edit shared code through native Plate and CodeMirror views.",
@@ -15399,19 +15546,22 @@
             }
           ],
           "name": "code-block-views-demo",
-          "registryDependencies": [
-            "@plate/code-block-codemirror",
-            "@plate/editor"
-          ],
           "type": "registry:example",
           "meta": {
             "registry": false
-          }
+          },
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/code-block",
+            "@plate/code-block-codemirror",
+            "@plate/code-block-container",
+            "@plate/editor"
+          ]
         },
         {
-          "dependencies": [
-            "@platejs/test"
-          ],
           "description": "Display callouts with different variants and icons.",
           "files": [
             {
@@ -15433,14 +15583,17 @@
             "registry": false
           },
           "name": "callout-demo",
-          "registryDependencies": [
-            "@plate/callout",
-            "@plate/editor",
-            "@plate/ai",
-            "@plate/dnd"
-          ],
           "title": "Callout",
-          "type": "registry:example"
+          "type": "registry:example",
+          "dependencies": [
+            "@platejs/test",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/editor",
+            "@plate/editor-plugins"
+          ]
         },
         {
           "description": "Review each block's comments and suggestions in Floating Discussion.",
@@ -15468,16 +15621,20 @@
             "registry": false
           },
           "name": "discussion-demo",
+          "title": "Discussion",
+          "type": "registry:example",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
           "registryDependencies": [
             "@plate/comment",
             "@plate/discussion",
             "@plate/editor",
             "@plate/editor-plugins",
-            "@plate/ai",
-            "@plate/dnd"
-          ],
-          "title": "Discussion",
-          "type": "registry:example"
+            "@plate/use-chat",
+            "@plate/user-directory"
+          ]
         },
         {
           "description": "Plate content on measured pages, with plugin elements, marks, comments and drag handles.",
@@ -15497,6 +15654,12 @@
             "registry": false
           },
           "name": "pagination-demo",
+          "title": "Pagination",
+          "type": "registry:example",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
           "registryDependencies": [
             "@plate/basic-blocks",
             "@plate/basic-marks",
@@ -15504,17 +15667,14 @@
             "@plate/comment",
             "@plate/discussion",
             "@plate/dnd",
+            "@plate/editor",
             "@plate/link",
             "@plate/list",
-            "@plate/table"
-          ],
-          "title": "Pagination",
-          "type": "registry:example"
+            "@plate/table",
+            "@plate/user-directory"
+          ]
         },
         {
-          "dependencies": [
-            "@platejs/test"
-          ],
           "description": "Inline date elements with calendar selection interface.",
           "files": [
             {
@@ -15536,13 +15696,16 @@
             "registry": false
           },
           "name": "date-demo",
-          "registryDependencies": [
-            "@plate/date",
-            "@plate/editor",
-            "@plate/ai",
-            "@plate/dnd"
+          "type": "registry:example",
+          "dependencies": [
+            "@platejs/test",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
           ],
-          "type": "registry:example"
+          "registryDependencies": [
+            "@plate/editor",
+            "@plate/editor-plugins"
+          ]
         },
         {
           "description": "A lease template whose landlord, tenant and app fill their own fields, with a fill from sample data, answers read back by name, a date, a mention, a fee table, and its HTML, Markdown and Word export.",
@@ -15570,6 +15733,16 @@
             "registry": false
           },
           "name": "field-demo",
+          "type": "registry:example",
+          "dependencies": [
+            "@platejs/test",
+            "diff-match-patch-ts@^0.6.0",
+            "katex@0.16.22",
+            "platejs",
+            "remark-parse@^11.0.0",
+            "remark-stringify@^11.0.0",
+            "unified@^11.0.5"
+          ],
           "registryDependencies": [
             "@plate/basic-blocks",
             "@plate/basic-blocks-static",
@@ -15586,9 +15759,10 @@
             "@plate/mention-static",
             "@plate/table",
             "@plate/table-static",
-            "@plate/toolbar"
-          ],
-          "type": "registry:example"
+            "@plate/toolbar",
+            "button",
+            "toggle-group"
+          ]
         },
         {
           "description": "Author a lease template: insert fields from the toolbar and click a chip to change its kind, role, name or condition.",
@@ -15608,6 +15782,11 @@
             "registry": false
           },
           "name": "field-authoring-demo",
+          "type": "registry:example",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
           "registryDependencies": [
             "@plate/basic-blocks",
             "@plate/basic-marks",
@@ -15616,8 +15795,7 @@
             "@plate/field-toolbar-button",
             "@plate/table",
             "@plate/toolbar"
-          ],
-          "type": "registry:example"
+          ]
         },
         {
           "description": "Fill a lease as one role: only the fields of that role open, the rest of the document stays locked and undo takes back only its answers.",
@@ -15637,15 +15815,20 @@
             "registry": false
           },
           "name": "field-fill-demo",
+          "type": "registry:example",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
           "registryDependencies": [
             "@plate/basic-blocks",
             "@plate/basic-marks",
             "@plate/editor",
             "@plate/field",
             "@plate/history-toolbar-button",
-            "@plate/toolbar"
-          ],
-          "type": "registry:example"
+            "@plate/toolbar",
+            "toggle-group"
+          ]
         },
         {
           "description": "Prefill app data, submit the answers of each role for validation, print the filled lease and read the answers back by name.",
@@ -15665,6 +15848,11 @@
             "registry": false
           },
           "name": "field-submit-demo",
+          "type": "registry:example",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
           "registryDependencies": [
             "@plate/basic-blocks",
             "@plate/basic-blocks-static",
@@ -15672,9 +15860,10 @@
             "@plate/basic-marks-static",
             "@plate/editor",
             "@plate/field",
-            "@plate/field-static"
-          ],
-          "type": "registry:example"
+            "@plate/field-static",
+            "button",
+            "toggle-group"
+          ]
         },
         {
           "description": "Export fields with a mention and a date to HTML, Markdown and Word, and the diagnostics of each format.",
@@ -15694,26 +15883,27 @@
             "registry": false
           },
           "name": "field-serialization-demo",
+          "type": "registry:example",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "katex@0.16.22",
+            "platejs",
+            "remark-parse@^11.0.0",
+            "remark-stringify@^11.0.0",
+            "unified@^11.0.5"
+          ],
           "registryDependencies": [
             "@plate/basic-blocks",
-            "@plate/basic-blocks-static",
             "@plate/basic-marks",
-            "@plate/basic-marks-static",
             "@plate/date",
-            "@plate/date-static",
             "@plate/editor",
             "@plate/field",
-            "@plate/field-static",
             "@plate/markdown",
             "@plate/mention",
-            "@plate/mention-static"
-          ],
-          "type": "registry:example"
+            "tabs"
+          ]
         },
         {
-          "dependencies": [
-            "@platejs/test"
-          ],
           "description": "GFM footnote references and definitions as dedicated editor nodes.",
           "files": [
             {
@@ -15735,19 +15925,19 @@
             "registry": false
           },
           "name": "footnote-demo",
+          "title": "Footnote",
+          "type": "registry:example",
+          "dependencies": [
+            "@platejs/test",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
           "registryDependencies": [
             "@plate/editor",
-            "@plate/highlight-style",
-            "@plate/ai",
-            "@plate/dnd"
-          ],
-          "title": "Footnote",
-          "type": "registry:example"
+            "@plate/editor-plugins"
+          ]
         },
         {
-          "dependencies": [
-            "@platejs/test"
-          ],
           "description": "Implements draggable functionality for editor blocks, including drag handles and drop indicators.",
           "files": [
             {
@@ -15769,13 +15959,17 @@
             "registry": false
           },
           "name": "dnd-demo",
-          "registryDependencies": [
-            "@plate/dnd",
-            "@plate/editor",
-            "@plate/ai"
-          ],
           "title": "Drag & Drop",
-          "type": "registry:example"
+          "type": "registry:example",
+          "dependencies": [
+            "@platejs/test",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/editor",
+            "@plate/editor-plugins"
+          ]
         },
         {
           "description": "Lock chosen clauses and table cells against edits, deletion, drag, and AI rewrites while keeping text selectable and inline fields fillable.",
@@ -15799,22 +15993,30 @@
             "registry": false
           },
           "name": "lock-demo",
+          "title": "Block Lock",
+          "type": "registry:example",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
           "registryDependencies": [
+            "@plate/ai",
+            "@plate/ai-toolbar-button",
             "@plate/basic-nodes",
             "@plate/block-menu",
             "@plate/dnd",
             "@plate/editor",
             "@plate/field",
+            "@plate/list",
             "@plate/lock",
+            "@plate/markdown",
+            "@plate/suggestion",
+            "@plate/table",
             "@plate/toolbar"
-          ],
-          "title": "Block Lock",
-          "type": "registry:example"
+          ]
         },
         {
-          "dependencies": [
-            "@platejs/test"
-          ],
           "description": "Drags blocks between two views of one document, where they move, and into another editor, where they copy.",
           "files": [
             {
@@ -15836,18 +16038,20 @@
             "registry": false
           },
           "name": "dnd-multi-editor-demo",
+          "title": "Drag & Drop Between Editors",
+          "type": "registry:example",
+          "dependencies": [
+            "@platejs/test",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
           "registryDependencies": [
             "@plate/basic-nodes",
             "@plate/dnd",
             "@plate/editor"
-          ],
-          "title": "Drag & Drop Between Editors",
-          "type": "registry:example"
+          ]
         },
         {
-          "dependencies": [
-            "@platejs/test"
-          ],
           "description": "Drags table rows, columns and the blocks inside columns.",
           "files": [
             {
@@ -15869,20 +16073,22 @@
             "registry": false
           },
           "name": "dnd-table-demo",
+          "title": "Drag & Drop in Tables and Columns",
+          "type": "registry:example",
+          "dependencies": [
+            "@platejs/test",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
           "registryDependencies": [
             "@plate/basic-nodes",
             "@plate/column",
             "@plate/dnd",
             "@plate/editor",
             "@plate/table"
-          ],
-          "title": "Drag & Drop in Tables and Columns",
-          "type": "registry:example"
+          ]
         },
         {
-          "dependencies": [
-            "@platejs/test"
-          ],
           "description": "Emoji insertion via toolbar or colon-triggered combobox.",
           "files": [
             {
@@ -15904,18 +16110,18 @@
             "registry": false
           },
           "name": "emoji-demo",
-          "registryDependencies": [
-            "@plate/emoji",
-            "@plate/editor",
-            "@plate/ai",
-            "@plate/dnd"
+          "type": "registry:example",
+          "dependencies": [
+            "@platejs/test",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
           ],
-          "type": "registry:example"
+          "registryDependencies": [
+            "@plate/editor",
+            "@plate/editor-plugins"
+          ]
         },
         {
-          "dependencies": [
-            "@platejs/test"
-          ],
           "description": "LaTeX equations with inline and block formats.",
           "files": [
             {
@@ -15937,18 +16143,18 @@
             "registry": false
           },
           "name": "equation-demo",
-          "registryDependencies": [
-            "@plate/math",
-            "@plate/editor",
-            "@plate/ai",
-            "@plate/dnd"
+          "type": "registry:example",
+          "dependencies": [
+            "@platejs/test",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
           ],
-          "type": "registry:example"
+          "registryDependencies": [
+            "@plate/editor",
+            "@plate/editor-plugins"
+          ]
         },
         {
-          "dependencies": [
-            "@platejs/test"
-          ],
           "description": "Exit a large block using a shortcut.",
           "files": [
             {
@@ -15961,23 +16167,23 @@
             }
           ],
           "name": "exit-break-demo",
-          "registryDependencies": [
-            "@plate/exit-break",
-            "@plate/editor",
-            "@plate/table-demo",
-            "@plate/ai",
-            "@plate/dnd"
-          ],
           "title": "Exit Break",
           "type": "registry:example",
           "meta": {
             "registry": false
-          }
+          },
+          "dependencies": [
+            "@platejs/test",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/editor",
+            "@plate/editor-plugins",
+            "@plate/html-export"
+          ]
         },
         {
-          "dependencies": [
-            "@platejs/test"
-          ],
           "description": "Floating toolbar with text formatting and AI assistance options.",
           "files": [
             {
@@ -15999,18 +16205,20 @@
             "registry": false
           },
           "name": "floating-toolbar-demo",
+          "type": "registry:example",
+          "dependencies": [
+            "@platejs/test",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
           "registryDependencies": [
             "@plate/discussion",
             "@plate/editor",
-            "@plate/ai",
-            "@plate/dnd"
-          ],
-          "type": "registry:example"
+            "@plate/editor-plugins",
+            "@plate/user-directory"
+          ]
         },
         {
-          "dependencies": [
-            "@platejs/test"
-          ],
           "description": "Color picker for text and background colors.",
           "files": [
             {
@@ -16023,20 +16231,21 @@
             }
           ],
           "name": "font-demo",
-          "registryDependencies": [
-            "@plate/editor",
-            "@plate/ai",
-            "@plate/dnd"
-          ],
           "type": "registry:example",
           "meta": {
             "registry": false
-          }
+          },
+          "dependencies": [
+            "@platejs/test",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/editor",
+            "@plate/editor-plugins"
+          ]
         },
         {
-          "dependencies": [
-            "@platejs/test"
-          ],
           "description": "Indent and outdent blocks.",
           "files": [
             {
@@ -16062,6 +16271,12 @@
             "registry": false
           },
           "name": "indent-demo",
+          "type": "registry:example",
+          "dependencies": [
+            "@platejs/test",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
           "registryDependencies": [
             "@plate/basic-blocks",
             "@plate/basic-marks",
@@ -16069,13 +16284,9 @@
             "@plate/indent",
             "@plate/indent-toolbar-button",
             "@plate/toolbar"
-          ],
-          "type": "registry:example"
+          ]
         },
         {
-          "dependencies": [
-            "@platejs/test"
-          ],
           "description": "Turn any block into a list item.",
           "files": [
             {
@@ -16101,18 +16312,18 @@
             "registry": false
           },
           "name": "list-demo",
-          "registryDependencies": [
-            "@plate/list",
-            "@plate/editor",
-            "@plate/ai",
-            "@plate/dnd"
+          "type": "registry:example",
+          "dependencies": [
+            "@platejs/test",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
           ],
-          "type": "registry:example"
+          "registryDependencies": [
+            "@plate/editor",
+            "@plate/editor-plugins"
+          ]
         },
         {
-          "dependencies": [
-            "@platejs/test"
-          ],
           "description": "Line height adjustment controls.",
           "files": [
             {
@@ -16138,6 +16349,12 @@
             "registry": false
           },
           "name": "line-height-demo",
+          "type": "registry:example",
+          "dependencies": [
+            "@platejs/test",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
           "registryDependencies": [
             "@plate/basic-blocks",
             "@plate/basic-marks",
@@ -16145,13 +16362,9 @@
             "@plate/line-height",
             "@plate/line-height-toolbar-button",
             "@plate/toolbar"
-          ],
-          "type": "registry:example"
+          ]
         },
         {
-          "dependencies": [
-            "@platejs/test"
-          ],
           "description": "Clear text and block styles from a selection.",
           "files": [
             {
@@ -16164,21 +16377,21 @@
             }
           ],
           "name": "clear-formatting-demo",
-          "registryDependencies": [
-            "@plate/formatting",
-            "@plate/editor",
-            "@plate/ai",
-            "@plate/dnd"
-          ],
           "type": "registry:example",
           "meta": {
             "registry": false
-          }
+          },
+          "dependencies": [
+            "@platejs/test",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/editor",
+            "@plate/editor-plugins"
+          ]
         },
         {
-          "dependencies": [
-            "@platejs/test"
-          ],
           "description": "Copy the look of one piece of text onto another.",
           "files": [
             {
@@ -16191,21 +16404,21 @@
             }
           ],
           "name": "format-painter-demo",
-          "registryDependencies": [
-            "@plate/format-painter",
-            "@plate/editor",
-            "@plate/ai",
-            "@plate/dnd"
-          ],
           "type": "registry:example",
           "meta": {
             "registry": false
-          }
+          },
+          "dependencies": [
+            "@platejs/test",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/editor",
+            "@plate/editor-plugins"
+          ]
         },
         {
-          "dependencies": [
-            "@platejs/test"
-          ],
           "description": "Hyperlinks with toolbar insertion, floating actions, and URL autolink.",
           "files": [
             {
@@ -16227,6 +16440,12 @@
             "registry": false
           },
           "name": "link-demo",
+          "type": "registry:example",
+          "dependencies": [
+            "@platejs/test",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
           "registryDependencies": [
             "@plate/basic-blocks",
             "@plate/basic-marks",
@@ -16234,13 +16453,9 @@
             "@plate/link",
             "@plate/link-toolbar-button",
             "@plate/toolbar"
-          ],
-          "type": "registry:example"
+          ]
         },
         {
-          "dependencies": [
-            "@platejs/test"
-          ],
           "description": "Media embedding and management.",
           "files": [
             {
@@ -16253,27 +16468,21 @@
             }
           ],
           "name": "media-demo",
-          "registryDependencies": [
-            "@plate/media",
-            "@plate/upload",
-            "@plate/media-audio",
-            "@plate/media-embed",
-            "@plate/media-file",
-            "@plate/media-image",
-            "@plate/media-video",
-            "@plate/editor",
-            "@plate/ai",
-            "@plate/dnd"
-          ],
           "type": "registry:example",
           "meta": {
             "registry": false
-          }
+          },
+          "dependencies": [
+            "@platejs/test",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/editor",
+            "@plate/editor-plugins"
+          ]
         },
         {
-          "dependencies": [
-            "@platejs/test"
-          ],
           "description": "Mention functionality for referencing users or entities.",
           "files": [
             {
@@ -16295,13 +16504,16 @@
             "registry": false
           },
           "name": "mention-demo",
-          "registryDependencies": [
-            "@plate/mention",
-            "@plate/editor",
-            "@plate/ai",
-            "@plate/dnd"
+          "type": "registry:example",
+          "dependencies": [
+            "@platejs/test",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
           ],
-          "type": "registry:example"
+          "registryDependencies": [
+            "@plate/editor",
+            "@plate/editor-plugins"
+          ]
         },
         {
           "files": [
@@ -16311,21 +16523,20 @@
             }
           ],
           "name": "block-placeholder-demo",
-          "registryDependencies": [
-            "@plate/block-placeholder",
-            "@plate/editor",
-            "@plate/ai",
-            "@plate/dnd"
-          ],
           "type": "registry:example",
           "meta": {
             "registry": false
-          }
-        },
-        {
+          },
           "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
             "platejs"
           ],
+          "registryDependencies": [
+            "@plate/editor",
+            "@plate/editor-plugins"
+          ]
+        },
+        {
           "description": "Export a document as HTML, Markdown, or Word, copy it as Markdown, or print it as a PDF.",
           "files": [
             {
@@ -16334,6 +16545,15 @@
             }
           ],
           "name": "export-demo",
+          "title": "Export",
+          "type": "registry:example",
+          "meta": {
+            "registry": false
+          },
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
           "registryDependencies": [
             "@plate/docx",
             "@plate/docx-source",
@@ -16344,20 +16564,10 @@
             "@plate/fixed-toolbar-buttons",
             "@plate/import-toolbar-button",
             "@plate/toolbar",
-            "@plate/user-directory",
-            "@plate/ai",
-            "@plate/dnd"
-          ],
-          "title": "Export",
-          "type": "registry:example",
-          "meta": {
-            "registry": false
-          }
+            "@plate/user-directory"
+          ]
         },
         {
-          "dependencies": [
-            "@platejs/test"
-          ],
           "description": "Copy paste from DOCX to Plate.",
           "files": [
             {
@@ -16370,6 +16580,16 @@
             }
           ],
           "name": "docx-demo",
+          "title": "Serializing Docx",
+          "type": "registry:example",
+          "meta": {
+            "registry": false
+          },
+          "dependencies": [
+            "@platejs/test",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
           "registryDependencies": [
             "@plate/docx",
             "@plate/docx-source",
@@ -16380,19 +16600,10 @@
             "@plate/fixed-toolbar-buttons",
             "@plate/import-toolbar-button",
             "@plate/toolbar",
-            "@plate/ai",
-            "@plate/dnd"
-          ],
-          "title": "Serializing Docx",
-          "type": "registry:example",
-          "meta": {
-            "registry": false
-          }
+            "@plate/user-directory"
+          ]
         },
         {
-          "dependencies": [
-            "@platejs/test"
-          ],
           "description": "Copy paste from HTML to Plate.",
           "files": [
             {
@@ -16405,21 +16616,22 @@
             }
           ],
           "name": "html-demo",
-          "registryDependencies": [
-            "@plate/editor",
-            "@plate/ai",
-            "@plate/dnd"
-          ],
           "title": "Serializing HTML",
           "type": "registry:example",
           "meta": {
             "registry": false
-          }
+          },
+          "dependencies": [
+            "@platejs/test",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/editor",
+            "@plate/editor-plugins"
+          ]
         },
         {
-          "dependencies": [
-            "@platejs/test"
-          ],
           "description": "Copy paste from Markdown to Plate.",
           "files": [
             {
@@ -16432,22 +16644,22 @@
             }
           ],
           "name": "markdown-demo",
-          "registryDependencies": [
-            "@plate/markdown",
-            "@plate/editor",
-            "@plate/ai",
-            "@plate/dnd"
-          ],
           "title": "Serializing Markdown",
           "type": "registry:example",
           "meta": {
             "registry": false
-          }
+          },
+          "dependencies": [
+            "@platejs/test",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/editor",
+            "@plate/editor-plugins"
+          ]
         },
         {
-          "dependencies": [
-            "@platejs/test"
-          ],
           "description": "Slash command menu for quick insertion of various content types.",
           "files": [
             {
@@ -16469,13 +16681,16 @@
             "registry": false
           },
           "name": "slash-command-demo",
-          "registryDependencies": [
-            "@plate/slash",
-            "@plate/editor",
-            "@plate/ai",
-            "@plate/dnd"
+          "type": "registry:example",
+          "dependencies": [
+            "@platejs/test",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
           ],
-          "type": "registry:example"
+          "registryDependencies": [
+            "@plate/editor",
+            "@plate/editor-plugins"
+          ]
         },
         {
           "description": "Slash menu items that the app adds through SlashPlugin.",
@@ -16495,17 +16710,19 @@
             "registry": false
           },
           "name": "slash-command-items-demo",
-          "registryDependencies": [
-            "@plate/slash",
-            "@plate/basic-blocks",
-            "@plate/editor"
+          "type": "registry:example",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
           ],
-          "type": "registry:example"
+          "registryDependencies": [
+            "@plate/basic-blocks",
+            "@plate/editor",
+            "@plate/slash"
+          ]
         },
         {
-          "dependencies": [
-            "@platejs/test"
-          ],
           "description": "Use plugin rules to customize the common editing behaviors.",
           "files": [
             {
@@ -16518,21 +16735,22 @@
             }
           ],
           "name": "plugin-rules-demo",
-          "registryDependencies": [
-            "@plate/editor",
-            "@plate/ai",
-            "@plate/dnd"
-          ],
           "title": "Plugin Rules",
           "type": "registry:example",
           "meta": {
             "registry": false
-          }
+          },
+          "dependencies": [
+            "@platejs/test",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/editor",
+            "@plate/editor-plugins"
+          ]
         },
         {
-          "dependencies": [
-            "@platejs/test"
-          ],
           "description": "Customizable tables with resizable columns and row merging options.",
           "files": [
             {
@@ -16554,18 +16772,18 @@
             "registry": false
           },
           "name": "table-demo",
-          "registryDependencies": [
-            "@plate/table",
-            "@plate/editor",
-            "@plate/ai",
-            "@plate/dnd"
+          "type": "registry:example",
+          "dependencies": [
+            "@platejs/test",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
           ],
-          "type": "registry:example"
+          "registryDependencies": [
+            "@plate/editor",
+            "@plate/editor-plugins"
+          ]
         },
         {
-          "dependencies": [
-            "@platejs/test"
-          ],
           "description": "Dynamic TOC with in-document element for easy navigation.",
           "files": [
             {
@@ -16587,14 +16805,17 @@
             "registry": false
           },
           "name": "toc-demo",
-          "registryDependencies": [
-            "@plate/toc",
-            "@plate/editor",
-            "@plate/ai",
-            "@plate/dnd"
-          ],
           "title": "Table of Contents",
-          "type": "registry:example"
+          "type": "registry:example",
+          "dependencies": [
+            "@platejs/test",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/editor",
+            "@plate/editor-plugins"
+          ]
         },
         {
           "description": "Collapsible content blocks.",
@@ -16605,16 +16826,18 @@
             }
           ],
           "name": "details-demo",
-          "registryDependencies": [
-            "@plate/details",
-            "@plate/editor",
-            "@plate/ai",
-            "@plate/dnd"
-          ],
           "type": "registry:example",
           "meta": {
             "registry": false
-          }
+          },
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/editor",
+            "@plate/editor-plugins"
+          ]
         },
         {
           "files": [
@@ -16624,16 +16847,25 @@
             }
           ],
           "name": "document-migration-demo",
-          "registryDependencies": [
-            "@plate/editor",
-            "@plate/editor-plugins",
-            "@plate/ai",
-            "@plate/dnd"
-          ],
           "type": "registry:example",
           "meta": {
             "registry": false
-          }
+          },
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/align",
+            "@plate/basic-blocks",
+            "@plate/basic-marks",
+            "@plate/code-block",
+            "@plate/editor",
+            "@plate/list",
+            "@plate/media",
+            "@plate/table",
+            "button"
+          ]
         },
         {
           "files": [
@@ -16643,24 +16875,30 @@
             }
           ],
           "name": "playground-demo",
+          "type": "registry:example",
+          "meta": {
+            "registry": false
+          },
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
           "registryDependencies": [
             "@plate/board",
+            "@plate/code-block",
+            "@plate/code-block-container",
             "@plate/code-block-diagram",
-            "@plate/code-block-diagram-mermaid",
-            "@plate/code-block-diagram-graphviz",
             "@plate/code-block-diagram-flowchart",
+            "@plate/code-block-diagram-graphviz",
+            "@plate/code-block-diagram-mermaid",
             "@plate/comment",
             "@plate/discussion",
             "@plate/editor",
             "@plate/editor-plugins",
             "@plate/upload-browser",
-            "@plate/ai",
-            "@plate/dnd"
-          ],
-          "type": "registry:example",
-          "meta": {
-            "registry": false
-          }
+            "@plate/use-chat",
+            "@plate/user-directory"
+          ]
         },
         {
           "files": [
@@ -16670,24 +16908,30 @@
             }
           ],
           "name": "demo",
+          "type": "registry:example",
+          "meta": {
+            "registry": false
+          },
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
           "registryDependencies": [
             "@plate/board",
+            "@plate/code-block",
+            "@plate/code-block-container",
             "@plate/code-block-diagram",
-            "@plate/code-block-diagram-mermaid",
-            "@plate/code-block-diagram-graphviz",
             "@plate/code-block-diagram-flowchart",
+            "@plate/code-block-diagram-graphviz",
+            "@plate/code-block-diagram-mermaid",
             "@plate/comment",
             "@plate/discussion",
             "@plate/editor",
             "@plate/editor-plugins",
             "@plate/upload-browser",
-            "@plate/ai",
-            "@plate/dnd"
-          ],
-          "type": "registry:example",
-          "meta": {
-            "registry": false
-          }
+            "@plate/use-chat",
+            "@plate/user-directory"
+          ]
         },
         {
           "files": [
@@ -16710,18 +16954,19 @@
             }
           ],
           "name": "installation-next-01-editor-demo",
-          "registryDependencies": [
-            "@plate/editor"
-          ],
           "type": "registry:example",
           "meta": {
             "registry": false
-          }
-        },
-        {
+          },
           "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
             "platejs"
           ],
+          "registryDependencies": [
+            "@plate/editor"
+          ]
+        },
+        {
           "files": [
             {
               "path": "examples/installation-next-02-marks-demo.tsx",
@@ -16729,20 +16974,21 @@
             }
           ],
           "name": "installation-next-02-marks-demo",
+          "type": "registry:example",
+          "meta": {
+            "registry": false
+          },
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
           "registryDependencies": [
             "@plate/editor",
             "@plate/fixed-toolbar",
             "@plate/mark-toolbar-button"
-          ],
-          "type": "registry:example",
-          "meta": {
-            "registry": false
-          }
+          ]
         },
         {
-          "dependencies": [
-            "platejs"
-          ],
           "files": [
             {
               "path": "examples/installation-next-03-elements-demo.tsx",
@@ -16750,22 +16996,24 @@
             }
           ],
           "name": "installation-next-03-elements-demo",
-          "registryDependencies": [
-            "@plate/editor",
-            "@plate/fixed-toolbar",
-            "@plate/mark-toolbar-button",
-            "@plate/heading",
-            "@plate/blockquote"
-          ],
           "type": "registry:example",
           "meta": {
             "registry": false
-          }
+          },
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/blockquote",
+            "@plate/editor",
+            "@plate/fixed-toolbar",
+            "@plate/heading",
+            "@plate/mark-toolbar-button",
+            "@plate/toolbar"
+          ]
         },
         {
-          "dependencies": [
-            "@platejs/test"
-          ],
           "description": "Edit an Arabic, English or Hebrew document, each in its own direction.",
           "files": [
             {
@@ -16787,15 +17035,18 @@
             "registry": false
           },
           "name": "rtl-demo",
+          "type": "registry:example",
+          "dependencies": [
+            "@platejs/test",
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
           "registryDependencies": [
             "@plate/editor",
             "@plate/editor-plugins",
-            "@plate/ai",
-            "@plate/dnd",
             "direction",
             "native-select"
-          ],
-          "type": "registry:example"
+          ]
         },
         {
           "files": [
@@ -16805,16 +17056,18 @@
             }
           ],
           "name": "editor-default",
-          "registryDependencies": [
-            "@plate/editor",
-            "@plate/editor-plugins",
-            "@plate/ai",
-            "@plate/dnd"
-          ],
           "type": "registry:example",
           "meta": {
             "registry": false
-          }
+          },
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/editor",
+            "@plate/editor-plugins"
+          ]
         },
         {
           "files": [
@@ -16824,13 +17077,17 @@
             }
           ],
           "name": "editor-disabled",
-          "registryDependencies": [
-            "@plate/editor"
-          ],
           "type": "registry:example",
           "meta": {
             "registry": false
-          }
+          },
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/editor"
+          ]
         },
         {
           "files": [
@@ -16840,15 +17097,18 @@
             }
           ],
           "name": "editor-full-width",
-          "registryDependencies": [
-            "@plate/editor",
-            "@plate/ai",
-            "@plate/dnd"
-          ],
           "type": "registry:example",
           "meta": {
             "registry": false
-          }
+          },
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/editor",
+            "@plate/editor-plugins"
+          ]
         }
       ],
       "name": "plate"

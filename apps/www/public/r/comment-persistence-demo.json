@@ -8,7 +8,6 @@
     "platejs"
   ],
   "registryDependencies": [
-    "https://platejs.org/r/suggestion.json",
     "https://platejs.org/r/basic-blocks.json",
     "https://platejs.org/r/comment.json",
     "https://platejs.org/r/comment-toolbar-button.json",

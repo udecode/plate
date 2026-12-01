@@ -371,8 +371,7 @@ export function deriveRegistryDependencies(
   return {
     ...registry,
     items: registry.items.map((item) => {
-      if (item.meta?.registry === false) return { ...item };
-
+      const isDocsOnly = item.meta?.registry === false;
       const requirements = new Map<string, DependencyRequirement>();
       const authoredEdges = item.registryDependencies ?? [];
       const directPlateDependencies = getPlateDependencyNames(authoredEdges);
@@ -504,6 +503,8 @@ export function deriveRegistryDependencies(
             const owners = targetResolver.resolveCopiedOwners(file, specifier);
 
             if (!owners) {
+              if (isDocsOnly) continue;
+
               throw new Error(`${context}: no installed registry target.`);
             }
 
@@ -514,6 +515,8 @@ export function deriveRegistryDependencies(
             );
 
             if (publishedOwners.length === 0) {
+              if (isDocsOnly) continue;
+
               throw new Error(
                 `${context}: no published registry item installs this target.`
               );

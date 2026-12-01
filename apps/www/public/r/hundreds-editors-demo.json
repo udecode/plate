@@ -7,7 +7,6 @@
     "platejs"
   ],
   "registryDependencies": [
-    "https://platejs.org/r/editor-plugins.json",
     "https://platejs.org/r/basic-blocks.json",
     "https://platejs.org/r/editor.json"
   ],

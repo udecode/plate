@@ -151,8 +151,6 @@
         "unified@^11.0.5"
       ],
       "registryDependencies": [
-        "https://platejs.org/r/comment.json",
-        "https://platejs.org/r/editor.json",
         "https://platejs.org/r/editor-plugins-static.json",
         "https://platejs.org/r/editor-static.json",
         "https://platejs.org/r/floating-popover.json",
@@ -2085,7 +2083,6 @@
         "platejs"
       ],
       "registryDependencies": [
-        "https://platejs.org/r/resize-handle.json",
         "https://platejs.org/r/caption.json",
         "https://platejs.org/r/inert-remote-media.json",
         "https://platejs.org/r/media-toolbar.json"
@@ -2197,7 +2194,6 @@
         "platejs"
       ],
       "registryDependencies": [
-        "https://platejs.org/r/resize-handle.json",
         "https://platejs.org/r/caption.json",
         "https://platejs.org/r/media-toolbar.json"
       ],
@@ -3143,7 +3139,6 @@
         "platejs"
       ],
       "registryDependencies": [
-        "https://platejs.org/r/draw-toolbar-button.json",
         "https://platejs.org/r/ink-switch-toolbar-button.json",
         "https://platejs.org/r/ink-dock.json"
       ],
@@ -3867,8 +3862,6 @@
         "platejs"
       ],
       "registryDependencies": [
-        "https://platejs.org/r/editor.json",
-        "https://platejs.org/r/comment.json",
         "https://platejs.org/r/ai.json",
         "https://platejs.org/r/align.json",
         "https://platejs.org/r/autoformat.json",
@@ -4370,7 +4363,6 @@
         "platejs"
       ],
       "registryDependencies": [
-        "https://platejs.org/r/media-toolbar.json",
         "https://platejs.org/r/media-audio.json",
         "https://platejs.org/r/media-embed.json",
         "https://platejs.org/r/media-file.json",
@@ -4939,11 +4931,6 @@
         "sonner"
       ],
       "registryDependencies": [
-        "https://platejs.org/r/plate-ui.json",
-        "https://platejs.org/r/comment.json",
-        "https://platejs.org/r/suggestion.json",
-        "https://platejs.org/r/ai.json",
-        "https://platejs.org/r/dnd.json",
         "https://platejs.org/r/discussion.json",
         "https://platejs.org/r/editor.json",
         "https://platejs.org/r/editor-plugins.json",
@@ -4979,7 +4966,6 @@
       "description": "A multi-select editor",
       "dependencies": [],
       "registryDependencies": [
-        "https://platejs.org/r/plate-ui.json",
         "https://platejs.org/r/select-editor-demo.json"
       ],
       "files": [
@@ -5005,7 +4991,6 @@
         "platejs"
       ],
       "registryDependencies": [
-        "https://platejs.org/r/plate-ui.json",
         "https://platejs.org/r/basic-nodes.json",
         "https://platejs.org/r/editor.json"
       ],
@@ -5037,9 +5022,6 @@
         "platejs"
       ],
       "registryDependencies": [
-        "https://platejs.org/r/plate-ui.json",
-        "https://platejs.org/r/ai.json",
-        "https://platejs.org/r/dnd.json",
         "https://platejs.org/r/editor.json",
         "https://platejs.org/r/editor-plugins.json",
         "https://platejs.org/r/editor-plugins-static.json",
@@ -5624,7 +5606,6 @@
         "platejs"
       ],
       "registryDependencies": [
-        "https://platejs.org/r/suggestion.json",
         "https://platejs.org/r/basic-blocks.json",
         "https://platejs.org/r/comment.json",
         "https://platejs.org/r/comment-toolbar-button.json",
@@ -5663,7 +5644,6 @@
         "platejs"
       ],
       "registryDependencies": [
-        "https://platejs.org/r/suggestion.json",
         "https://platejs.org/r/basic-blocks.json",
         "https://platejs.org/r/comment.json",
         "https://platejs.org/r/comment-toolbar-button.json",
@@ -5702,7 +5682,6 @@
         "platejs"
       ],
       "registryDependencies": [
-        "https://platejs.org/r/suggestion.json",
         "https://platejs.org/r/basic-blocks.json",
         "https://platejs.org/r/comment.json",
         "https://platejs.org/r/comment-toolbar-button.json",
@@ -5742,7 +5721,6 @@
         "platejs"
       ],
       "registryDependencies": [
-        "https://platejs.org/r/suggestion.json",
         "https://platejs.org/r/basic-blocks.json",
         "https://platejs.org/r/basic-blocks-static.json",
         "https://platejs.org/r/comment.json",
@@ -5785,8 +5763,6 @@
         "platejs"
       ],
       "registryDependencies": [
-        "https://platejs.org/r/ai.json",
-        "https://platejs.org/r/dnd.json",
         "https://platejs.org/r/copilot.json",
         "https://platejs.org/r/editor.json",
         "https://platejs.org/r/editor-plugins.json"
@@ -5873,7 +5849,6 @@
         "platejs"
       ],
       "registryDependencies": [
-        "https://platejs.org/r/editor-plugins.json",
         "https://platejs.org/r/editor.json",
         "button"
       ],
@@ -5920,7 +5895,6 @@
         "platejs"
       ],
       "registryDependencies": [
-        "https://platejs.org/r/editor-plugins.json",
         "https://platejs.org/r/basic-blocks.json",
         "https://platejs.org/r/editor.json"
       ],
@@ -5944,7 +5918,6 @@
         "platejs"
       ],
       "registryDependencies": [
-        "https://platejs.org/r/editor-plugins.json",
         "https://platejs.org/r/align.json",
         "https://platejs.org/r/basic-nodes.json",
         "https://platejs.org/r/dnd.json",
@@ -6024,7 +5997,6 @@
         "prismjs"
       ],
       "registryDependencies": [
-        "https://platejs.org/r/editor-plugins.json",
         "https://platejs.org/r/basic-nodes.json",
         "https://platejs.org/r/editor.json"
       ],
@@ -6052,8 +6024,6 @@
         "platejs"
       ],
       "registryDependencies": [
-        "https://platejs.org/r/ai.json",
-        "https://platejs.org/r/dnd.json",
         "https://platejs.org/r/editor.json",
         "https://platejs.org/r/editor-plugins.json",
         "https://platejs.org/r/use-debounce.json"
@@ -6077,7 +6047,6 @@
         "unified@^11.0.5"
       ],
       "registryDependencies": [
-        "https://platejs.org/r/editor-static.json",
         "https://platejs.org/r/align.json",
         "https://platejs.org/r/basic-blocks.json",
         "https://platejs.org/r/basic-marks.json",
@@ -6121,7 +6090,6 @@
         "unified@^11.0.5"
       ],
       "registryDependencies": [
-        "https://platejs.org/r/editor-plugins.json",
         "https://platejs.org/r/agent-trace-drawer.json",
         "https://platejs.org/r/basic-nodes.json",
         "https://platejs.org/r/editor.json",
@@ -6149,7 +6117,6 @@
         "platejs"
       ],
       "registryDependencies": [
-        "https://platejs.org/r/editor-plugins.json",
         "https://platejs.org/r/blockquote.json",
         "https://platejs.org/r/editor.json",
         "https://platejs.org/r/fixed-toolbar.json",
@@ -6174,8 +6141,6 @@
         "platejs"
       ],
       "registryDependencies": [
-        "https://platejs.org/r/ai.json",
-        "https://platejs.org/r/dnd.json",
         "https://platejs.org/r/editor.json",
         "https://platejs.org/r/editor-plugins.json",
         "https://platejs.org/r/tabbable.json"

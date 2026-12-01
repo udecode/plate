@@ -151,6 +151,7 @@ function ModeToolbarButtonContent({
 
               return;
             }
+            if (syncReadOnly) return;
             if (newValue === 'suggestion') {
               const authored = editor.plugin(AuthoredPlugin);
 
@@ -168,6 +169,16 @@ function ModeToolbarButtonContent({
           }}
           value={value}
         >
+          {value === 'preview' && (
+            <DropdownMenuRadioItem
+              className="*:[svg]:text-muted-foreground"
+              disabled
+              value="preview"
+            >
+              {MODE_ITEMS.preview.icon}
+              {MODE_ITEMS.preview.label}
+            </DropdownMenuRadioItem>
+          )}
           <DropdownMenuRadioItem
             className="*:[svg]:text-muted-foreground"
             disabled={editingDisabled}

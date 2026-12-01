@@ -25,7 +25,7 @@ export const mediaResizeHandleVariants = cva(
   }
 );
 
-const resizeHandleVariants = cva('absolute z-40', {
+const resizeHandleVariants = cva('absolute z-40 print:hidden', {
   variants: {
     direction: {
       bottom: 'w-full cursor-row-resize',

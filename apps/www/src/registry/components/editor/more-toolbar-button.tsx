@@ -97,6 +97,8 @@ function MountedMoreToolbarButton() {
           <DropdownMenuItem
             disabled={!kbdEnabled}
             onSelect={() => {
+              if (editor.read.view.isReadOnly()) return;
+
               editor.update((tx) => {
                 tx.plugin(KbdPlugin).toggle();
                 tx.selection.collapse({ edge: 'end' });
@@ -112,6 +114,8 @@ function MountedMoreToolbarButton() {
             aria-keyshortcuts={superscript?.ariaKeyShortcuts}
             disabled={!scriptEnabled}
             onSelect={() => {
+              if (editor.read.view.isReadOnly()) return;
+
               editor.plugin(ScriptPlugin).update.toggle('sup');
             }}
           >
@@ -130,6 +134,8 @@ function MountedMoreToolbarButton() {
             aria-keyshortcuts={subscript?.ariaKeyShortcuts}
             disabled={!scriptEnabled}
             onSelect={() => {
+              if (editor.read.view.isReadOnly()) return;
+
               editor.plugin(ScriptPlugin).update.toggle('sub');
             }}
           >

@@ -57,6 +57,8 @@ export function DetailsToolbarButton(
       pressed={pressed}
       tooltip="Details"
       onClick={() => {
+        if (editor.read.view.isReadOnly()) return;
+
         editor.plugin(BaseDetailsPlugin).update.toggle();
         editor.api.dom.focus();
       }}

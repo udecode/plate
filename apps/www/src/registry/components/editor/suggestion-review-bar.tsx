@@ -777,7 +777,7 @@ function SuggestionReviewBarContent({
       ref={barRef}
       aria-label="Suggestion review queue"
       className={cn(
-        'flex flex-wrap items-center gap-2 border-b bg-muted/40 px-3 py-1.5 text-xs',
+        'flex flex-wrap items-center gap-2 border-b bg-muted/40 px-3 py-1.5 text-xs print:hidden',
         className
       )}
       data-editor-keep-selection-visible=""

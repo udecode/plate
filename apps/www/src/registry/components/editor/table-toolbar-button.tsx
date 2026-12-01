@@ -147,6 +147,8 @@ export function TableToolbarButton() {
                 className="min-w-[180px]"
                 disabled={!canMerge}
                 onSelect={() => {
+                  if (editor.read.view.isReadOnly()) return;
+
                   editor.plugin(TablePlugin).update.merge();
                 }}
               >
@@ -157,6 +159,8 @@ export function TableToolbarButton() {
                 className="min-w-[180px]"
                 disabled={!canSplit}
                 onSelect={() => {
+                  if (editor.read.view.isReadOnly()) return;
+
                   editor.plugin(TablePlugin).update.split();
                 }}
               >
@@ -179,6 +183,8 @@ export function TableToolbarButton() {
                 className="min-w-[180px]"
                 disabled={!canMutateTable}
                 onSelect={() => {
+                  if (editor.read.view.isReadOnly()) return;
+
                   editor.plugin(TablePlugin).update.insertRow({
                     before: true,
                   });
@@ -191,6 +197,8 @@ export function TableToolbarButton() {
                 className="min-w-[180px]"
                 disabled={!canMutateTable}
                 onSelect={() => {
+                  if (editor.read.view.isReadOnly()) return;
+
                   editor.plugin(TablePlugin).update.insertRow();
                 }}
               >
@@ -201,6 +209,8 @@ export function TableToolbarButton() {
                 className="min-w-[180px]"
                 disabled={!canMutateTable}
                 onSelect={() => {
+                  if (editor.read.view.isReadOnly()) return;
+
                   editor.plugin(TablePlugin).update.removeRow();
                 }}
               >
@@ -223,6 +233,8 @@ export function TableToolbarButton() {
                 className="min-w-[180px]"
                 disabled={!canMutateTable}
                 onSelect={() => {
+                  if (editor.read.view.isReadOnly()) return;
+
                   editor.plugin(TablePlugin).update.insertColumn({
                     before: true,
                   });
@@ -235,6 +247,8 @@ export function TableToolbarButton() {
                 className="min-w-[180px]"
                 disabled={!canMutateTable}
                 onSelect={() => {
+                  if (editor.read.view.isReadOnly()) return;
+
                   editor.plugin(TablePlugin).update.insertColumn();
                 }}
               >
@@ -245,6 +259,8 @@ export function TableToolbarButton() {
                 className="min-w-[180px]"
                 disabled={!canMutateTable}
                 onSelect={() => {
+                  if (editor.read.view.isReadOnly()) return;
+
                   editor.plugin(TablePlugin).update.removeColumn();
                 }}
               >
@@ -258,6 +274,8 @@ export function TableToolbarButton() {
             className="min-w-[180px]"
             disabled={!canMutateTable}
             onSelect={() => {
+              if (editor.read.view.isReadOnly()) return;
+
               editor.plugin(TablePlugin).update.remove();
             }}
           >
@@ -286,6 +304,8 @@ function TablePicker({ onInsert }: { onInsert: () => void }) {
   };
 
   const insertTable = (rowIndex: number, colIndex: number) => {
+    if (editor.read.view.isReadOnly()) return;
+
     editor.plugin(TablePlugin).update.insert(
       {
         columns: colIndex + 1,

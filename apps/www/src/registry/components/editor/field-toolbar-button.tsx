@@ -39,13 +39,18 @@ function FieldToolbarButtonInner() {
     (state) => state.fillRole != null
   );
   const [open, setOpen] = React.useState(false);
-
-  if (open && (readOnly || filling)) setOpen(false);
+  const disabled = readOnly || filling;
+  const menuOpen = open && !disabled;
 
   return (
-    <DropdownMenu open={open} onOpenChange={setOpen} modal={false}>
-      <DropdownMenuTrigger disabled={readOnly || filling}>
-        <ToolbarButton pressed={open} tooltip="Insert field" isDropdown>
+    <DropdownMenu open={menuOpen} onOpenChange={setOpen} modal={false}>
+      <DropdownMenuTrigger disabled={disabled}>
+        <ToolbarButton
+          disabled={disabled}
+          pressed={menuOpen}
+          tooltip="Insert field"
+          isDropdown
+        >
           <BracesIcon />
         </ToolbarButton>
       </DropdownMenuTrigger>
@@ -63,6 +68,8 @@ function FieldToolbarButtonInner() {
             key={kind}
             className="min-w-[180px]"
             onSelect={() => {
+              if (editor.read.view.isReadOnly()) return;
+
               const fields = editor.plugin(BaseFieldPlugin);
               const role = fields.read.fields()[0]?.node.role ?? 'signer';
 

@@ -62,6 +62,8 @@ export function LineHeightToolbarButton() {
               : ''
           }
           onValueChange={(newValue) => {
+            if (editor.read.view.isReadOnly()) return;
+
             const lineHeight = editor.plugin(LineHeightPlugin);
 
             if (newValue === 'default') lineHeight.update.clear();

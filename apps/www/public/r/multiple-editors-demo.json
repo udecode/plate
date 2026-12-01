@@ -7,7 +7,6 @@
     "platejs"
   ],
   "registryDependencies": [
-    "https://platejs.org/r/editor-plugins.json",
     "https://platejs.org/r/align.json",
     "https://platejs.org/r/basic-nodes.json",
     "https://platejs.org/r/dnd.json",

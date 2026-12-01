@@ -378,6 +378,7 @@ function ColumnDivider({
 
 function ColumnDragHandle({ element }: { element: Element }) {
   const editor = useEditor();
+  const handleRef = React.useRef<HTMLButtonElement>(null);
   const [open, setOpen] = React.useState(false);
   const [rtl, setRtl] = React.useState(false);
   const [actions, setActions] = React.useState({
@@ -400,6 +401,7 @@ function ColumnDragHandle({ element }: { element: Element }) {
       <Tooltip>
         <TooltipTrigger asChild>
           <Button
+            ref={handleRef}
             aria-expanded={open}
             aria-haspopup="menu"
             aria-label="Drag column or open column actions"
@@ -493,6 +495,7 @@ function ColumnDragHandle({ element }: { element: Element }) {
         className="inset-0"
         open={open}
         rtl={rtl}
+        triggerRef={handleRef}
         onOpenChange={setOpen}
       />
     </TooltipProvider>

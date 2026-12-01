@@ -6,7 +6,6 @@
     "platejs"
   ],
   "registryDependencies": [
-    "https://platejs.org/r/editor-plugins.json",
     "https://platejs.org/r/editor.json",
     "button"
   ],

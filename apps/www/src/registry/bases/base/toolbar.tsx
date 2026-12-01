@@ -215,7 +215,9 @@ export function ToolbarButton({
   return (
     <Tooltip {...tooltipProps}>
       <TooltipTrigger render={button} {...tooltipTriggerProps} />
-      <TooltipContent {...tooltipContentProps}>{tooltip}</TooltipContent>
+      <TooltipContent sideOffset={4} {...tooltipContentProps}>
+        {tooltip}
+      </TooltipContent>
     </Tooltip>
   );
 }

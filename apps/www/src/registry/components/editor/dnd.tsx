@@ -117,6 +117,7 @@ export function HandleActionsMenu({
   open,
   rtl,
   style,
+  triggerRef,
 }: {
   actions: readonly HandleAction[];
   children?: React.ReactNode;
@@ -125,11 +126,17 @@ export function HandleActionsMenu({
   open: boolean;
   rtl: boolean;
   style?: React.CSSProperties;
+  triggerRef?: React.RefObject<HTMLElement | null>;
 }) {
   const editor = useEditor();
 
   return (
-    <DropdownMenu modal={false} open={open} onOpenChange={onOpenChange}>
+    <DropdownMenu
+      modal={false}
+      open={open}
+      triggerRef={triggerRef}
+      onOpenChange={onOpenChange}
+    >
       <DropdownMenuTrigger tabIndex={-1}>
         <span
           aria-hidden
@@ -219,12 +226,12 @@ const readGutterTop = (
     if (middle !== null) return local(middle) - HANDLE_HEIGHT / 2;
   }
 
-  const style = getComputedStyle(block);
+  const style = block.ownerDocument.defaultView?.getComputedStyle(block);
 
   return (
     local(block.getBoundingClientRect().top) +
-    (Number.parseFloat(style.borderTopWidth) || 0) +
-    (Number.parseFloat(style.paddingTop) || 0)
+    (Number.parseFloat(style?.borderTopWidth ?? '') || 0) +
+    (Number.parseFloat(style?.paddingTop ?? '') || 0)
   );
 };
 
@@ -258,11 +265,13 @@ const queueGutterTop = (draggable: HTMLElement, read: () => number | null) => {
 // beforeinput once the editor holds focus.
 const typeSlash = (editor: Editor) => {
   const editorRoot = editor.api.dom.root();
-  const active = editor.api.dom.resolveWindow()?.document.activeElement;
+  const win = editor.api.dom.resolveWindow();
+  const active = win?.document.activeElement;
 
   if (
     !editorRoot ||
-    !(active instanceof HTMLElement) ||
+    !win ||
+    !(active instanceof win.HTMLElement) ||
     !active.isContentEditable ||
     active.closest('[data-editor-root]') !== editorRoot
   ) {
@@ -270,7 +279,7 @@ const typeSlash = (editor: Editor) => {
   }
 
   active.dispatchEvent(
-    new InputEvent('beforeinput', {
+    new win.InputEvent('beforeinput', {
       bubbles: true,
       cancelable: true,
       data: '/',
@@ -309,6 +318,7 @@ type HandleMenu = {
   canDuplicate: boolean;
   canMoveDown: boolean;
   canMoveUp: boolean;
+  canRemove: boolean;
   lockState: 'inherited' | 'none' | 'own';
   locked: boolean;
   rtl: boolean;
@@ -319,7 +329,9 @@ const hiddenWhenClosed = 'data-closed:hidden data-[state=closed]:hidden';
 function Draggable(props: RenderNodeWrapperProps) {
   const { children, editor, element, renderPath } = props;
   const draggableRef = React.useRef<HTMLDivElement>(null);
+  const handleRef = React.useRef<HTMLButtonElement>(null);
   const [menu, setMenu] = React.useState<HandleMenu | null>(null);
+  const [actionsOpen, setActionsOpen] = React.useState(false);
   const [tooltipOpen, setTooltipOpen] = React.useState(false);
   const menuExtension = React.useContext(BlockHandleMenuContext);
   const ownLocked = element.locked === true;
@@ -332,7 +344,6 @@ function Draggable(props: RenderNodeWrapperProps) {
   const hasTableCellSelection = React.useContext(TableCellSelectionContext);
   const table = editor.plugin(BaseTablePlugin);
   const isTable = table.installed && element.type === table.schema.type;
-  const actionsOpen = menu !== null;
   const nodes = () => editor.read.transfer.nodes({ node: element });
   const blockSelection = () => {
     const [first, ...rest] = nodes().flatMap((key) => {
@@ -430,6 +441,12 @@ function Draggable(props: RenderNodeWrapperProps) {
         }),
       canMoveDown: admits('next'),
       canMoveUp: admits('previous'),
+      canRemove:
+        !locked &&
+        Boolean(at) &&
+        editor.can((tx) => {
+          if (at) tx.nodes.remove({ at });
+        }),
       lockState:
         !lock.installed || keys.length === 0
           ? 'none'
@@ -439,8 +456,12 @@ function Draggable(props: RenderNodeWrapperProps) {
               : 'inherited'
             : 'none',
       locked,
-      rtl: getComputedStyle(event.currentTarget).direction === 'rtl',
+      rtl:
+        event.currentTarget.ownerDocument.defaultView?.getComputedStyle(
+          event.currentTarget
+        ).direction === 'rtl',
     });
+    setActionsOpen(true);
   };
   const setLocked = (locked: boolean) => {
     const keys = nodes();
@@ -571,6 +592,7 @@ function Draggable(props: RenderNodeWrapperProps) {
           <Tooltip open={tooltipOpen} onOpenChange={setTooltipOpen}>
             <TooltipTrigger asChild>
               <button
+                ref={handleRef}
                 aria-expanded={actionsOpen}
                 aria-haspopup="menu"
                 aria-label={ownLocked ? 'Locked block actions' : 'Drag block'}
@@ -612,7 +634,7 @@ function Draggable(props: RenderNodeWrapperProps) {
                 },
                 ...menu.beside,
                 {
-                  disabled: menu.locked,
+                  disabled: !menu.canRemove,
                   icon: <ScissorsIcon />,
                   label: 'Cut',
                   run: () => {
@@ -634,7 +656,7 @@ function Draggable(props: RenderNodeWrapperProps) {
                   },
                 },
                 {
-                  disabled: menu.locked,
+                  disabled: !menu.canRemove,
                   icon: <Trash2Icon />,
                   label: 'Delete',
                   run: () => {
@@ -646,11 +668,10 @@ function Draggable(props: RenderNodeWrapperProps) {
                 ...lockAction,
               ]}
               className="start-0 top-(--editor-gutter-top) h-6 w-4.5"
-              open
+              open={actionsOpen}
               rtl={menu.rtl}
-              onOpenChange={(open) => {
-                if (!open) setMenu(null);
-              }}
+              triggerRef={handleRef}
+              onOpenChange={setActionsOpen}
             >
               {menuExtension}
             </HandleActionsMenu>
@@ -673,7 +694,7 @@ function Gutter({
       {...props}
       className={cn(
         'editor-gutterLeft',
-        'absolute end-full top-0 z-50 flex h-full w-[22px] cursor-text select-none opacity-0 hover:opacity-100 [:is(td,th)_&]:w-3',
+        'absolute end-full top-0 z-50 flex h-full w-[22px] cursor-text select-none opacity-0 hover:opacity-100 [:is(td,th)_&]:w-3 print:hidden',
         'focus-within:opacity-100',
         className
       )}
@@ -700,7 +721,7 @@ function DropIndicator() {
   return createPortal(
     <div
       aria-hidden
-      className="pointer-events-none fixed top-0 [left:0] z-50 rounded-full bg-editor-primary/50"
+      className="pointer-events-none fixed top-0 [left:0] z-50 rounded-full bg-editor-primary/50 print:hidden"
       data-drop-indicator={axis}
       style={
         axis === 'y'

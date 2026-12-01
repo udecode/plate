@@ -36,20 +36,36 @@ export function FloatingToolbar({
   children: React.ReactNode;
   showInReadOnly?: boolean;
 }) {
+  const editableRef = useEditableRef();
+  const [editableElement, setEditableElement] =
+    React.useState<HTMLElement | null>(null);
   const hasNodeSelection = useEditorSelector(
     (editor) => editor.read.selection.nodes().length > 0,
     { dependsOn: 'selection' }
   );
-  const touch = useCoarsePointer();
+
+  useIsomorphicLayoutEffect(() => {
+    const { current } = editableRef;
+
+    if (current !== editableElement) setEditableElement(current);
+  });
+
+  const touch = useCoarsePointer(editableElement?.ownerDocument);
 
   if (hasNodeSelection) return null;
 
   return touch ? (
-    <KeyboardToolbar showInReadOnly={showInReadOnly}>
+    <KeyboardToolbar
+      editableElement={editableElement}
+      showInReadOnly={showInReadOnly}
+    >
       {children}
     </KeyboardToolbar>
   ) : (
-    <TextFloatingToolbar showInReadOnly={showInReadOnly}>
+    <TextFloatingToolbar
+      editableElement={editableElement}
+      showInReadOnly={showInReadOnly}
+    >
       {children}
     </TextFloatingToolbar>
   );
@@ -81,9 +97,11 @@ function readViewportBottom(view: Window | null) {
 // A page cannot move the phone's own selection menu, which opens above the selection, and iOS gives it no way to hide it, so touch screens dock the toolbar above the keyboard.
 function KeyboardToolbar({
   children,
+  editableElement,
   showInReadOnly,
 }: {
   children: React.ReactNode;
+  editableElement: HTMLElement | null;
   showInReadOnly: boolean;
 }) {
   const editor = useEditor();
@@ -98,12 +116,9 @@ function KeyboardToolbar({
     !yielded &&
     (!readOnly || showInReadOnly) &&
     (editorFocused || barFocused || ownedOverlayOpen);
-  const [ownerDoc, setOwnerDoc] = React.useState<Document | null>(() =>
-    typeof document === 'undefined' ? null : document
-  );
-  useIsomorphicLayoutEffect(() => {
-    setOwnerDoc(editableRef.current?.ownerDocument ?? document);
-  }, [editableRef, open]);
+  const ownerDoc =
+    editableElement?.ownerDocument ??
+    (typeof document === 'undefined' ? null : document);
   const ownerView = ownerDoc?.defaultView ?? null;
   const viewportBottom = React.useSyncExternalStore(
     React.useCallback(
@@ -115,7 +130,10 @@ function KeyboardToolbar({
   );
 
   React.useEffect(() => {
-    const doc = editableRef.current?.ownerDocument ?? document;
+    const doc = ownerDoc;
+
+    if (!doc) return undefined;
+
     const NodeCtor = doc.defaultView?.Node ?? Node;
     // When the browser itself moves focus, React renders the editor's blur before the button's focus arrives. That blur names the button as its relatedTarget, and the document hears it before React does.
     const trackFocus = (event: FocusEvent) => {
@@ -134,7 +152,7 @@ function KeyboardToolbar({
       doc.removeEventListener('focusin', trackFocus, true);
       doc.removeEventListener('focusout', trackFocus, true);
     };
-  }, [editableRef]);
+  }, [ownerDoc]);
 
   React.useEffect(() => {
     const bar = barRef.current;
@@ -301,9 +319,11 @@ function sameRange(a: Range | null, b: Range | null): boolean {
 
 function TextFloatingToolbar({
   children,
+  editableElement,
   showInReadOnly,
 }: {
   children: React.ReactNode;
+  editableElement: HTMLElement | null;
   showInReadOnly: boolean;
 }) {
   const editor = useEditor();
@@ -317,12 +337,8 @@ function TextFloatingToolbar({
   const latestSelectionRef = React.useRef<Range | null>(null);
   const [dismissedSelection, setDismissedSelection] =
     React.useState<Range | null>(null);
-  const [yieldSelection, setYieldSelection] = React.useState<Range | null>(
-    null
-  );
-  const [lastDismissSeq, setLastDismissSeq] = React.useState(
-    yieldState.dismissSeq
-  );
+  const yieldSelectionRef = React.useRef<Range | null>(null);
+  const lastDismissSeqRef = React.useRef(yieldState.dismissSeq);
   const [mouseDownOpen, setMouseDownOpen] = React.useState<boolean | null>(
     null
   );
@@ -330,18 +346,22 @@ function TextFloatingToolbar({
   const [barFocused, setBarFocused] = React.useState(false);
   const barRef = React.useRef<HTMLDivElement>(null);
 
-  if (yieldState.dismissActive && yieldSelection !== selectionRange) {
-    setYieldSelection(selectionRange);
-  }
-  if (yieldState.dismissSeq !== lastDismissSeq) {
-    setLastDismissSeq(yieldState.dismissSeq);
-    if (yieldSelection) {
-      setDismissedSelection(yieldSelection);
+  useIsomorphicLayoutEffect(() => {
+    if (yieldState.dismissActive) {
+      yieldSelectionRef.current = selectionRange;
     }
-    if (yieldSelection !== null) {
-      setYieldSelection(null);
+    if (yieldState.dismissSeq !== lastDismissSeqRef.current) {
+      lastDismissSeqRef.current = yieldState.dismissSeq;
+      if (yieldSelectionRef.current) {
+        setDismissedSelection(yieldSelectionRef.current);
+      }
+      yieldSelectionRef.current = null;
     }
-  }
+  }, [selectionRange, yieldState.dismissActive, yieldState.dismissSeq]);
+
+  const ownerDoc =
+    editableElement?.ownerDocument ??
+    (typeof document === 'undefined' ? null : document);
 
   // WebKit clears the DOM selection when an owned overlay takes focus, so the overlay or focused bar holds the toolbar.
   const open =
@@ -360,7 +380,10 @@ function TextFloatingToolbar({
   }, [open]);
 
   React.useEffect(() => {
-    const doc = editableRef.current?.ownerDocument ?? document;
+    const doc = ownerDoc;
+
+    if (!doc) return undefined;
+
     const NodeCtor = doc.defaultView?.Node ?? Node;
     const trackFocus = (event: FocusEvent) => {
       const next =
@@ -378,10 +401,10 @@ function TextFloatingToolbar({
       doc.removeEventListener('focusin', trackFocus, true);
       doc.removeEventListener('focusout', trackFocus, true);
     };
-  }, [editableRef]);
+  }, [ownerDoc]);
 
   React.useEffect(() => {
-    const editable = editableRef.current;
+    const editable = editableElement ?? editableRef.current;
     const doc = editable?.ownerDocument;
 
     if (!editable || !doc) return undefined;
@@ -430,7 +453,7 @@ function TextFloatingToolbar({
       doc.removeEventListener('mousedown', onMouseDown);
       doc.removeEventListener('selectionchange', readSelection);
     };
-  }, [editableRef]);
+  }, [editableElement, editableRef]);
 
   if (!open) return null;
 

@@ -336,9 +336,7 @@ export default function App() {
       <div style={{ padding: '8px 0' }}>
         <button
           onClick={() => {
-            editor.update((tx) => {
-              tx.value.replace({ children: initialValue });
-            });
+            editor.update.value.replace({ children: initialValue });
           }}
           style={{
             padding: '4px 8px',

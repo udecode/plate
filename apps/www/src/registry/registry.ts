@@ -109,20 +109,12 @@ export function createPlateRegistryItems({
 }: {
   base?: PlateRegistryBase;
 } = {}): Registry['items'] {
-  const registryBlockItems = registryBlocks.map((block) => ({
-    ...block,
-    registryDependencies: [
-      '@plate/plate-ui',
-      ...(block.registryDependencies ?? []),
-    ],
-  }));
-
   return withEditorBase(
     withEditorComponentTargets([
       ...registryInit,
       ...registryEditor,
       ...registryComponents,
-      ...registryBlockItems,
+      ...registryBlocks,
       ...registryLib,
       ...registryStyles,
       ...registryHooks,

@@ -17,10 +17,10 @@ import {
 import {
   type FinalFocus,
   FinalFocusContext,
-  type FinalFocusRef,
-  focusClaimed,
+  handleBaseMenuItemClick,
+  type MenuSelectEventHandler,
   outsideFinalFocus,
-  takeFinalFocus,
+  resolveBaseMenuFinalFocus,
 } from '@/registry/components/editor/menu-close-focus';
 
 type BaseContextMenuContentProps = BaseContextMenuPrimitive.Popup.Props &
@@ -67,64 +67,6 @@ export {
   ContextMenuSubTrigger,
 } from '@/components/ui/context-menu';
 
-type SelectEventHandler = (event: Event) => void;
-type BaseUIEvent = React.MouseEvent<HTMLElement> & {
-  preventBaseUIHandler?: () => void;
-};
-
-function dispatchSelect(
-  onSelect: SelectEventHandler | undefined,
-  event: BaseUIEvent
-) {
-  if (!onSelect) return true;
-
-  const selectEvent = new Event('select', { cancelable: true });
-  onSelect(selectEvent);
-
-  if (selectEvent.defaultPrevented) event.preventBaseUIHandler?.();
-
-  return !selectEvent.defaultPrevented;
-}
-
-function handleItemClick(
-  event: BaseUIEvent,
-  {
-    closeOnClick,
-    finalFocus,
-    onClick,
-    onSelect,
-  }: {
-    closeOnClick: boolean;
-    finalFocus: FinalFocus | undefined;
-    onClick: BaseContextMenuPrimitive.Item.Props['onClick'];
-    onSelect: SelectEventHandler | undefined;
-  },
-  finalFocusRef: FinalFocusRef | null
-) {
-  let baseHandlerPrevented = false;
-  const { preventBaseUIHandler } = event;
-
-  if (preventBaseUIHandler) {
-    event.preventBaseUIHandler = () => {
-      baseHandlerPrevented = true;
-      preventBaseUIHandler();
-    };
-  }
-
-  const selectAllowed = dispatchSelect(onSelect, event);
-  onClick?.(event as never);
-
-  if (
-    closeOnClick &&
-    selectAllowed &&
-    !baseHandlerPrevented &&
-    !event.defaultPrevented &&
-    finalFocusRef
-  ) {
-    finalFocusRef.current = finalFocus;
-  }
-}
-
 export function ContextMenuItem({
   closeOnClick = true,
   finalFocus,
@@ -137,7 +79,7 @@ export function ContextMenuItem({
 > &
   Pick<BaseContextMenuPrimitive.Item.Props, 'closeOnClick' | 'onClick'> & {
     finalFocus?: FinalFocus;
-    onSelect?: SelectEventHandler;
+    onSelect?: MenuSelectEventHandler;
   }) {
   const finalFocusRef = React.useContext(FinalFocusContext);
 
@@ -146,7 +88,7 @@ export function ContextMenuItem({
       {...props}
       closeOnClick={closeOnClick}
       onClick={(event) => {
-        handleItemClick(
+        handleBaseMenuItemClick(
           event,
           { closeOnClick, finalFocus, onClick, onSelect },
           finalFocusRef
@@ -171,7 +113,7 @@ export function ContextMenuCheckboxItem({
     'checked' | 'closeOnClick' | 'onClick'
   > & {
     finalFocus?: FinalFocus;
-    onSelect?: SelectEventHandler;
+    onSelect?: MenuSelectEventHandler;
   }) {
   const finalFocusRef = React.useContext(FinalFocusContext);
 
@@ -180,7 +122,7 @@ export function ContextMenuCheckboxItem({
       {...props}
       closeOnClick={closeOnClick}
       onClick={(event) => {
-        handleItemClick(
+        handleBaseMenuItemClick(
           event,
           { closeOnClick, finalFocus, onClick, onSelect },
           finalFocusRef
@@ -202,7 +144,7 @@ export function ContextMenuRadioItem({
 > &
   Pick<BaseContextMenuPrimitive.RadioItem.Props, 'closeOnClick' | 'onClick'> & {
     finalFocus?: FinalFocus;
-    onSelect?: SelectEventHandler;
+    onSelect?: MenuSelectEventHandler;
   }) {
   const finalFocusRef = React.useContext(FinalFocusContext);
 
@@ -211,7 +153,7 @@ export function ContextMenuRadioItem({
       {...props}
       closeOnClick={closeOnClick}
       onClick={(event) => {
-        handleItemClick(
+        handleBaseMenuItemClick(
           event,
           { closeOnClick, finalFocus, onClick, onSelect },
           finalFocusRef
@@ -294,30 +236,16 @@ export function ContextMenuContent({
           focusInside.current = true;
           onFocusCapture?.(event);
         }}
-        finalFocus={() => {
-          const finalFocus = takeFinalFocus(finalFocusRef);
-          const inside = focusInside.current;
-
-          focusInside.current = false;
-          if (finalFocus) {
-            finalFocus();
-
-            return false;
-          }
-          if (
-            finalFocus === false ||
-            (!inside && focusClaimed(null, contentRef.current?.ownerDocument))
-          ) {
-            return false;
-          }
-          if (onFinalFocus) {
-            const event = new Event('closeAutoFocus', { cancelable: true });
-            onFinalFocus(event);
-
-            return !event.defaultPrevented;
-          }
-          return true;
-        }}
+        finalFocus={() =>
+          resolveBaseMenuFinalFocus({
+            doc: contentRef.current?.ownerDocument,
+            finalFocusRef,
+            focusInsideRef: focusInside,
+            onFinalFocus,
+            shouldCheckClaimed: true,
+            trigger: null,
+          })
+        }
       />
     </FinalFocusContext.Provider>
   );

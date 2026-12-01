@@ -20,12 +20,6 @@ export const registryBlocks: Registry['items'] = [
       },
     ],
     name: 'editor-ai',
-    registryDependencies: [
-      '@plate/comment',
-      '@plate/suggestion',
-      '@plate/ai',
-      '@plate/dnd',
-    ],
     type: 'registry:block',
   },
   {
@@ -144,7 +138,6 @@ export const registryBlocks: Registry['items'] = [
       rsc: true,
     },
     name: 'html-export',
-    registryDependencies: ['@plate/ai', '@plate/dnd'],
     type: 'registry:block',
   },
 ];

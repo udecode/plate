@@ -14,15 +14,15 @@ import {
   DropdownMenuTrigger as ShadcnDropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import {
+  armMenuItemFinalFocus,
   type FinalFocus,
   FinalFocusContext,
-  MenuPopupHold,
-  type FinalFocusRef,
   focusClaimed,
-  handBackFocus,
+  getChildDisabled,
+  handleMenuKeepEditorFocusCapture,
+  handleMenuKeepEditorFocusMouseDown,
   isFocusEvent,
-  isInteractiveMenuTarget,
-  isOwnMenuEvent,
+  MenuPopupHold,
   MenuRootContext,
   outsideFinalFocus,
   takeFinalFocus,
@@ -62,9 +62,11 @@ const SetOpenContext = React.createContext<((open: boolean) => void) | null>(
 export function DropdownMenu({
   modal = true,
   onOpenChange,
+  triggerRef,
   ...props
 }: Omit<React.ComponentProps<typeof ShadcnDropdownMenu>, 'onOpenChange'> & {
   onOpenChange?: (open: boolean) => void;
+  triggerRef?: React.RefObject<HTMLElement | null>;
 }) {
   const [uncontrolledOpen, setUncontrolledOpen] = React.useState(
     props.defaultOpen ?? false
@@ -80,7 +82,7 @@ export function DropdownMenu({
     },
     [controlled, onOpenChange, open]
   );
-  const root = useMenuRoot(modal, open, () => setOpen(false));
+  const root = useMenuRoot(modal, open, () => setOpen(false), triggerRef);
 
   return (
     <MenuRootContext.Provider value={root}>
@@ -94,16 +96,6 @@ export function DropdownMenu({
       </SetOpenContext.Provider>
     </MenuRootContext.Provider>
   );
-}
-
-function armFinalFocus(
-  event: Event,
-  finalFocus: FinalFocus | undefined,
-  finalFocusRef: FinalFocusRef | null
-) {
-  if (!event.defaultPrevented && finalFocusRef) {
-    finalFocusRef.current = finalFocus;
-  }
 }
 
 export function DropdownMenuItem({
@@ -120,7 +112,7 @@ export function DropdownMenuItem({
       {...props}
       onSelect={(event) => {
         onSelect?.(event);
-        armFinalFocus(event, finalFocus, finalFocusRef);
+        armMenuItemFinalFocus(event, finalFocus, finalFocusRef);
       }}
     />
   );
@@ -140,7 +132,7 @@ export function DropdownMenuCheckboxItem({
       {...props}
       onSelect={(event) => {
         onSelect?.(event);
-        armFinalFocus(event, finalFocus, finalFocusRef);
+        armMenuItemFinalFocus(event, finalFocus, finalFocusRef);
       }}
     />
   );
@@ -160,7 +152,7 @@ export function DropdownMenuRadioItem({
       {...props}
       onSelect={(event) => {
         onSelect?.(event);
-        armFinalFocus(event, finalFocus, finalFocusRef);
+        armMenuItemFinalFocus(event, finalFocus, finalFocusRef);
       }}
     />
   );
@@ -210,29 +202,10 @@ export function DropdownMenuContent({
         }}
         onFocusCapture={(event) => {
           // Radix focuses a submenu trigger on its click.
-          if (
-            root?.keepEditorFocus &&
-            isOwnMenuEvent(event.currentTarget, event.target) &&
-            !isInteractiveMenuTarget(event.currentTarget, event.target) &&
-            handBackFocus(event)
-          ) {
-            return;
-          }
-
-          onFocusCapture?.(event);
+          handleMenuKeepEditorFocusCapture(root, event, onFocusCapture);
         }}
         onMouseDown={(event) => {
-          if (
-            root?.keepEditorFocus &&
-            isOwnMenuEvent(event.currentTarget, event.target) &&
-            !isInteractiveMenuTarget(event.currentTarget, event.target, {
-              includeLabel: true,
-            })
-          ) {
-            event.preventDefault();
-          }
-
-          onMouseDown?.(event);
+          handleMenuKeepEditorFocusMouseDown(root, event, onMouseDown);
         }}
         onOpenAutoFocus={(event) => {
           if (root?.keepEditorFocus) event.preventDefault();
@@ -274,7 +247,7 @@ export function DropdownMenuContent({
           // FocusScope calls this from a timer after the content unmounts, so focus is never still inside the menu here.
           if (
             finalFocus === false ||
-            (root && focusClaimed(root.triggerRef.current))
+            (root && focusClaimed(root.focusTriggerRef.current))
           ) {
             event.preventDefault();
 
@@ -291,6 +264,7 @@ export function DropdownMenuContent({
 }
 
 export function DropdownMenuSubContent({
+  children,
   className,
   onFocusCapture,
   onInteractOutside,
@@ -305,16 +279,7 @@ export function DropdownMenuSubContent({
       {...props}
       className={cn('data-[state=closed]:animate-none!', className)}
       onFocusCapture={(event) => {
-        if (
-          root?.keepEditorFocus &&
-          isOwnMenuEvent(event.currentTarget, event.target) &&
-          !isInteractiveMenuTarget(event.currentTarget, event.target) &&
-          handBackFocus(event)
-        ) {
-          return;
-        }
-
-        onFocusCapture?.(event);
+        handleMenuKeepEditorFocusCapture(root, event, onFocusCapture);
       }}
       onInteractOutside={(event) => {
         if (root?.keepEditorFocus && isFocusEvent(event.detail.originalEvent)) {
@@ -325,23 +290,16 @@ export function DropdownMenuSubContent({
         onInteractOutside?.(event);
       }}
       onMouseDown={(event) => {
-        if (
-          root?.keepEditorFocus &&
-          isOwnMenuEvent(event.currentTarget, event.target) &&
-          !isInteractiveMenuTarget(event.currentTarget, event.target, {
-            includeLabel: true,
-          })
-        ) {
-          event.preventDefault();
-        }
-
-        onMouseDown?.(event);
+        handleMenuKeepEditorFocusMouseDown(root, event, onMouseDown);
       }}
       onOpenAutoFocus={(event) => {
         if (root?.keepEditorFocus) event.preventDefault();
         onOpenAutoFocus?.(event);
       }}
-    />
+    >
+      {root && <MenuPopupHold root={root} />}
+      {children}
+    </RadixDropdownMenuSubContent>
   );
 }
 
@@ -361,12 +319,13 @@ export function DropdownMenuTrigger({
   const setOpen = React.useContext(SetOpenContext);
   const triggerRef = useComposedRef(ref, root?.triggerRef);
   const pendingTapOpenRef = React.useRef<boolean | null>(null);
+  const resolvedDisabled = disabled ?? getChildDisabled(children);
 
   return (
     <ShadcnDropdownMenuTrigger
       {...props}
       ref={triggerRef}
-      disabled={disabled}
+      disabled={resolvedDisabled}
       onClick={(event) => {
         const pendingTapOpen = pendingTapOpenRef.current;
         pendingTapOpenRef.current = null;
@@ -390,13 +349,15 @@ export function DropdownMenuTrigger({
         root?.pressed(event.pointerType === 'touch');
         onPointerDown?.(event);
 
-        if (!root || !setOpen || event.pointerType === 'mouse') return;
         if (
-          !event.defaultPrevented &&
-          !disabled &&
-          event.button === 0 &&
-          !event.ctrlKey
+          !root ||
+          !setOpen ||
+          resolvedDisabled ||
+          event.pointerType === 'mouse'
         ) {
+          return;
+        }
+        if (!event.defaultPrevented && event.button === 0 && !event.ctrlKey) {
           pendingTapOpenRef.current = !root.open;
         }
 

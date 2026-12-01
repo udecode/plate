@@ -303,7 +303,7 @@ export function AIMenu() {
       <FloatingPopoverAnchor element={anchorElement} />
 
       <FloatingPopoverContent
-        className="w-(--floating-popover-anchor-width) max-w-[calc(100vw-16px)] border-none bg-transparent p-0 shadow-none ring-0"
+        className="w-(--floating-popover-anchor-width) max-w-[calc(100vw-16px)] border-none bg-transparent p-0 shadow-none ring-0 print:hidden"
         onEscapeKeyDown={(event) => {
           event.preventDefault();
 

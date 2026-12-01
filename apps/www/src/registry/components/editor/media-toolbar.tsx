@@ -204,7 +204,7 @@ export function MediaToolbar({
 
       <FloatingPopoverContent
         align={placement === 'bottom' ? 'center' : 'end'}
-        className="w-auto p-1"
+        className="w-auto p-1 print:hidden"
         side={placement}
         onInitialFocus={(e) => {
           e.preventDefault();
