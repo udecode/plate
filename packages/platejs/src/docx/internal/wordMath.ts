@@ -1,7 +1,11 @@
 import { type Descendant, type Element, TextApi } from '../../core';
 import { WORD_MATH_ACCENTS, WORD_MATH_VARIANTS } from './wordMathVocabulary';
 import {
+  isMathNamespace,
+  isWordNamespace,
   parseXmlTree,
+  STRICT_WORD_MATH_NAMESPACE,
+  WORD_MATH_NAMESPACE,
   xmlAppendChild,
   xmlChildElements,
   xmlCloneElement,
@@ -14,19 +18,6 @@ import {
   xmlTextContent,
   type XmlElement,
 } from './xmlTree';
-
-const MATH_NAMESPACE =
-  'http://schemas.openxmlformats.org/officeDocument/2006/math';
-const STRICT_MATH_NAMESPACE = 'http://purl.oclc.org/ooxml/officeDocument/math';
-const WORD_NAMESPACE =
-  'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
-const STRICT_WORD_NAMESPACE =
-  'http://purl.oclc.org/ooxml/wordprocessingml/main';
-
-const isMathNamespace = (uri: string) =>
-  uri === MATH_NAMESPACE || uri === STRICT_MATH_NAMESPACE;
-const isWordNamespace = (uri: string) =>
-  uri === WORD_NAMESPACE || uri === STRICT_WORD_NAMESPACE;
 
 export type EquationMarkers = Readonly<{
   block: string;
@@ -155,8 +146,8 @@ const xmlMathValue = (element: XmlElement | undefined) => {
   if (!element) return undefined;
 
   return (
-    xmlGetAttribute(element, 'val', MATH_NAMESPACE) ??
-    xmlGetAttribute(element, 'val', STRICT_MATH_NAMESPACE) ??
+    xmlGetAttribute(element, 'val', WORD_MATH_NAMESPACE) ??
+    xmlGetAttribute(element, 'val', STRICT_WORD_MATH_NAMESPACE) ??
     xmlGetAttribute(element, 'val')
   );
 };
@@ -347,7 +338,7 @@ const xmlToTex = (
     case 'acc': {
       const char = xmlPropertyValue(element, 'chr') ?? '\u0302';
       const accent = WORD_MATH_ACCENTS.find(
-        (entry) => entry.combining === char
+        (entry) => entry.combining === char || entry.chars.includes(char)
       );
 
       if (!accent) onUnknown('acc');
@@ -417,6 +408,16 @@ const xmlVerbatimTex = (math: XmlElement) => {
     : null;
 };
 
+const isConnectedTo = (node: XmlElement, root: XmlElement): boolean => {
+  let current = node.parent;
+
+  while (current && current !== root) {
+    current = current.parent;
+  }
+
+  return current === root;
+};
+
 /**
  * Flatten tracked revisions inside a cloned OMML `XmlElement` tree and convert
  * the equation to TeX without requiring `DOMParser`.
@@ -429,7 +430,7 @@ export const ommlElementToTex = (
   let flattenedRevisions = 0;
 
   for (const node of xmlElements(clone)) {
-    if (!isWordNamespace(node.uri) || !node.parent) continue;
+    if (!isWordNamespace(node.uri) || !isConnectedTo(node, clone)) continue;
     if (['del', 'moveFrom', 'rPrChange'].includes(node.local)) {
       xmlRemoveNode(node);
       flattenedRevisions += 1;
@@ -450,7 +451,7 @@ export const parseClipboardEquation = (markup: string) => {
 
   try {
     ({ root } = parseXmlTree(
-      `<root xmlns:m="${MATH_NAMESPACE}" xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:w="urn:schemas-microsoft-com:office:word">${markup.replaceAll('&nbsp;', '&#160;')}</root>`
+      `<root xmlns:m="${WORD_MATH_NAMESPACE}" xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:w="urn:schemas-microsoft-com:office:word">${markup.replaceAll('&nbsp;', '&#160;')}</root>`
     ));
   } catch {
     return null;
@@ -467,7 +468,7 @@ export const parseClipboardEquation = (markup: string) => {
   }
   for (const run of xmlElements(math)) {
     if (!isXmlMath(run, 'r') || xmlFindChild(run, 't')) continue;
-    const text = xmlCreateElement('m:t', MATH_NAMESPACE);
+    const text = xmlCreateElement('m:t', WORD_MATH_NAMESPACE);
 
     for (const child of [...run.children]) {
       if (child.kind === 'text') xmlAppendChild(text, child);

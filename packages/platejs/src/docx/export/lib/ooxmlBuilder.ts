@@ -510,18 +510,6 @@ const LTR_ALIGNMENTS: ReadonlyMap<string, string> = new Map([
   ['start', 'left'],
 ]);
 
-const RUN_PROPERTY_OF_REVIEW_MARK: ReadonlyMap<
-  string,
-  Readonly<{ name: string; val?: string }>
-> = new Map([
-  ['bold', { name: 'b' }],
-  ['italic', { name: 'i' }],
-  ['strikethrough', { name: 'strike' }],
-  ['subscript', { name: 'vertAlign', val: 'subscript' }],
-  ['superscript', { name: 'vertAlign', val: 'superscript' }],
-  ['underline', { name: 'u', val: 'single' }],
-]);
-
 type RunPropSlot = Readonly<{
   key: string;
   xml: XmlRaw;
@@ -1070,21 +1058,17 @@ export const buildOoxmlEntries = (
     ]);
   };
 
-  // Build w:rPr + wrap w:ins / w:del for a run
-  const buildRunXml = (
-    content: XmlRaw,
-    marks: DocxRunMarks | undefined,
-    lookStyle: DocxRunStyle | undefined,
+  const buildRunPropSlots = (
+    runMarks: DocxRunMarks | undefined,
+    look: ReturnType<typeof runStyleToStyleRun>,
     hyperlink: boolean,
-    paragraphStyle: string | undefined,
-    reviewRun: ReviewRun | undefined
-  ): XmlRaw => {
-    const look = runStyleToStyleRun(lookStyle, registerFont);
-    const semantic = marks?.code
-      ? marks.kbd
+    paragraphStyle: string | undefined
+  ): RunPropSlot[] => {
+    const semantic = runMarks?.code
+      ? runMarks.kbd
         ? 'codeKeyboard'
         : 'code'
-      : marks?.kbd
+      : runMarks?.kbd
         ? 'keyboard'
         : undefined;
     const styleId = wordStyles.runStyle({
@@ -1093,15 +1077,14 @@ export const buildOoxmlEntries = (
       paragraphStyle,
       semantic,
     });
-
     const slots: RunPropSlot[] = [];
 
     if (styleId) {
       slots.push({ key: 'rStyle', xml: el('w:rStyle', { 'w:val': styleId }) });
     }
 
-    const authorFont = marks?.fontFamily
-      ? registerFont(marks.fontFamily)
+    const authorFont = runMarks?.fontFamily
+      ? registerFont(runMarks.fontFamily)
       : undefined;
 
     if (authorFont) {
@@ -1110,16 +1093,16 @@ export const buildOoxmlEntries = (
         xml: el('w:rFonts', { 'w:ascii': authorFont, 'w:hAnsi': authorFont }),
       });
     }
-    if (marks?.bold) {
+    if (runMarks?.bold) {
       slots.push({ key: 'b', xml: el('w:b') });
     }
-    if (marks?.italic) {
+    if (runMarks?.italic) {
       slots.push({ key: 'i', xml: el('w:i') });
     }
-    if (marks?.strikethrough) {
+    if (runMarks?.strikethrough) {
       slots.push({ key: 'strike', xml: el('w:strike', { 'w:val': 'true' }) });
     }
-    const authorColor = parseCssColorToHex(marks?.color);
+    const authorColor = parseCssColorToHex(runMarks?.color);
 
     if (authorColor) {
       slots.push({
@@ -1128,11 +1111,11 @@ export const buildOoxmlEntries = (
       });
     }
     const authorSizeHalfPt =
-      typeof marks?.fontSizePt === 'number' &&
-      Number.isFinite(marks.fontSizePt) &&
-      marks.fontSizePt > 0
-        ? pointToHalfPt(marks.fontSizePt)
-        : marks?.script && styles?.script?.fontSizePt
+      typeof runMarks?.fontSizePt === 'number' &&
+      Number.isFinite(runMarks.fontSizePt) &&
+      runMarks.fontSizePt > 0
+        ? pointToHalfPt(runMarks.fontSizePt)
+        : runMarks?.script && styles?.script?.fontSizePt
           ? pointToHalfPt(styles.script.fontSizePt)
           : undefined;
 
@@ -1142,24 +1125,24 @@ export const buildOoxmlEntries = (
         xml: el('w:sz', { 'w:val': authorSizeHalfPt }),
       });
     }
-    const authorBg = parseCssColorToHex(marks?.backgroundColor);
+    const authorBg = parseCssColorToHex(runMarks?.backgroundColor);
 
-    if (marks?.highlight) {
+    if (runMarks?.highlight && !authorBg) {
       const customBg = parseCssColorToHex(styles?.highlight?.backgroundColor);
 
-      if (customBg && !authorBg) {
+      if (customBg) {
         slots.push({
           key: 'shd',
           xml: el('w:shd', { 'w:fill': customBg, 'w:val': 'clear' }),
         });
-      } else if (!customBg) {
+      } else {
         slots.push({
           key: 'highlight',
           xml: el('w:highlight', { 'w:val': 'yellow' }),
         });
       }
     }
-    if (marks?.underline) {
+    if (runMarks?.underline) {
       slots.push({ key: 'u', xml: el('w:u', { 'w:val': 'single' }) });
     }
     if (authorBg) {
@@ -1168,44 +1151,40 @@ export const buildOoxmlEntries = (
         xml: el('w:shd', { 'w:fill': authorBg, 'w:val': 'clear' }),
       });
     }
-    if (marks?.script === 'sub' || marks?.script === 'sup') {
+    if (runMarks?.script === 'sub' || runMarks?.script === 'sup') {
       slots.push({
         key: 'vertAlign',
         xml: el('w:vertAlign', {
-          'w:val': marks.script === 'sub' ? 'subscript' : 'superscript',
+          'w:val': runMarks.script === 'sub' ? 'subscript' : 'superscript',
         }),
       });
     }
 
+    return slots;
+  };
+
+  // Build w:rPr + wrap w:ins / w:del for a run
+  const buildRunXml = (
+    content: XmlRaw,
+    marks: DocxRunMarks | undefined,
+    lookStyle: DocxRunStyle | undefined,
+    hyperlink: boolean,
+    paragraphStyle: string | undefined,
+    reviewRun: ReviewRun | undefined,
+    previousMarks?: DocxRunMarks
+  ): XmlRaw => {
+    const look = runStyleToStyleRun(lookStyle, registerFont);
+    const slots = buildRunPropSlots(marks, look, hyperlink, paragraphStyle);
     const rPrChildren: XmlChild[] = [...sortRunProps(slots)];
 
     if (reviewRun?.format) {
-      const { format } = reviewRun;
-      const prevSlots: RunPropSlot[] = slots.filter((slot) => {
-        for (const [markKey, mapping] of RUN_PROPERTY_OF_REVIEW_MARK) {
-          if (
-            Object.hasOwn(format.previous, markKey) &&
-            slot.key === mapping.name
-          ) {
-            return false;
-          }
-        }
+      const prevSlots = buildRunPropSlots(
+        previousMarks,
+        look,
+        hyperlink,
+        paragraphStyle
+      );
 
-        return true;
-      });
-
-      for (const [markKey, prevValue] of Object.entries(format.previous)) {
-        if (prevValue !== true) continue;
-        const mapping = RUN_PROPERTY_OF_REVIEW_MARK.get(markKey);
-
-        if (!mapping) continue;
-        prevSlots.push({
-          key: mapping.name,
-          xml: mapping.val
-            ? el(`w:${mapping.name}`, { 'w:val': mapping.val })
-            : el(`w:${mapping.name}`),
-        });
-      }
       rPrChildren.push(
         el('w:rPrChange', revisionAttrs(reviewRun.format), [
           el('w:rPr', undefined, sortRunProps(prevSlots)),
@@ -1303,7 +1282,8 @@ export const buildOoxmlEntries = (
               look,
               hyperlink,
               paragraphStyle,
-              inline.reviewRun
+              inline.reviewRun,
+              inline.previousMarks
             )
           );
           break;
@@ -1430,8 +1410,17 @@ export const buildOoxmlEntries = (
     if (block.style === 'Quote') return styles?.blockquote;
     if (block.style?.startsWith('Heading')) {
       const level = Number(block.style.slice(7)) as 1 | 2 | 3 | 4 | 5 | 6;
+      const headingPreset = styles?.headings?.[level];
 
-      return styles?.headings?.[level];
+      if (isTaskChecked && styles?.taskChecked) {
+        return {
+          ...headingPreset,
+          ...styles.taskChecked,
+          run: { ...headingPreset?.run, ...styles.taskChecked.run },
+        };
+      }
+
+      return headingPreset;
     }
     if (isTaskChecked && styles?.taskChecked) {
       return { ...styles.body, ...styles.taskChecked };
@@ -1823,6 +1812,7 @@ export const buildOoxmlEntries = (
     numCols = Math.max(1, numCols);
 
     let colWidthsTwips: number[];
+    let widthScale = 1;
 
     if (
       table.columnWidthsPx &&
@@ -1832,10 +1822,15 @@ export const buildOoxmlEntries = (
       const rawTwips = table.columnWidthsPx.map(pixelToTwip);
       const totalRaw = rawTwips.reduce((sum, w) => sum + w, 0);
 
-      colWidthsTwips =
-        totalRaw > scope.maximumWidth || table.isCallout
-          ? scaleColumnWidthsTwips(rawTwips, scope.maximumWidth)
-          : rawTwips;
+      if (totalRaw > scope.maximumWidth || table.isCallout) {
+        colWidthsTwips = scaleColumnWidthsTwips(rawTwips, scope.maximumWidth);
+        widthScale =
+          totalRaw > 0
+            ? colWidthsTwips.reduce((sum, w) => sum + w, 0) / totalRaw
+            : 1;
+      } else {
+        colWidthsTwips = rawTwips;
+      }
     } else {
       const equal = Math.max(1, Math.floor(scope.maximumWidth / numCols));
 
@@ -2040,13 +2035,21 @@ export const buildOoxmlEntries = (
             }
           }
 
+          const spannedGridTwips = colWidthsTwips
+            .slice(startCol, startCol + colSpan)
+            .reduce((sum, w) => sum + w, 0);
           const cellWidthTwips =
             cell.widthPx !== undefined
-              ? pixelToTwip(cell.widthPx)
-              : colWidthsTwips
-                  .slice(startCol, startCol + colSpan)
-                  .reduce((sum, w) => sum + w, 0) ||
-                Math.round(scope.maximumWidth / numCols);
+              ? widthScale < 1 && spannedGridTwips > 0
+                ? Math.min(
+                    spannedGridTwips,
+                    Math.max(
+                      1,
+                      Math.round(pixelToTwip(cell.widthPx) * widthScale)
+                    )
+                  )
+                : pixelToTwip(cell.widthPx)
+              : spannedGridTwips || Math.round(scope.maximumWidth / numCols);
 
           const bgHex =
             parseCssColorToHex(cell.backgroundColor) ??
@@ -2260,6 +2263,57 @@ export const buildOoxmlEntries = (
     ]);
   };
 
+  const buildHorizontalRuleXml = (
+    paraId: string | undefined,
+    listPlacement: Readonly<{ level: number; numberingId: number }> | undefined,
+    reviewBlockStart: readonly string[] | undefined,
+    reviewBlockEnd: readonly string[] | undefined
+  ): XmlRaw => {
+    const hrColor = parseCssColorToHex(styles?.hr?.borderColor) ?? 'auto';
+    const hrBefore =
+      styles?.hr?.marginTopPt !== undefined && styles.hr.marginTopPt >= 0
+        ? pointToTwip(styles.hr.marginTopPt)
+        : undefined;
+    const hrAfter =
+      styles?.hr?.marginBottomPt !== undefined && styles.hr.marginBottomPt >= 0
+        ? pointToTwip(styles.hr.marginBottomPt)
+        : undefined;
+
+    return el('w:p', paraId ? { 'w14:paraId': paraId } : undefined, [
+      el('w:pPr', undefined, [
+        listPlacement
+          ? el('w:numPr', undefined, [
+              el('w:ilvl', { 'w:val': listPlacement.level }),
+              el('w:numId', { 'w:val': listPlacement.numberingId }),
+            ])
+          : null,
+        el('w:pBdr', undefined, [
+          el('w:bottom', {
+            'w:color': hrColor,
+            'w:space': '1',
+            'w:sz': '6',
+            'w:val': 'single',
+          }),
+        ]),
+        hrBefore !== undefined || hrAfter !== undefined
+          ? el('w:spacing', {
+              ...(hrAfter !== undefined ? { 'w:after': hrAfter } : {}),
+              ...(hrBefore !== undefined ? { 'w:before': hrBefore } : {}),
+            })
+          : null,
+      ]),
+      ...(reviewBlockStart ?? []).map((name) =>
+        el('w:bookmarkStart', {
+          'w:id': getReviewBookmarkId(name),
+          'w:name': name,
+        })
+      ),
+      ...(reviewBlockEnd ?? []).map((name) =>
+        el('w:bookmarkEnd', { 'w:id': getReviewBookmarkId(name) })
+      ),
+    ]);
+  };
+
   const buildBlocksXml = (
     blocks: readonly CompiledBlock[],
     scope: ScopeContext,
@@ -2305,60 +2359,12 @@ export const buildOoxmlEntries = (
           break;
         }
         case 'horizontalRule': {
-          const hrColor = parseCssColorToHex(styles?.hr?.borderColor) ?? 'auto';
-          const hrBefore =
-            styles?.hr?.marginTopPt !== undefined && styles.hr.marginTopPt >= 0
-              ? pointToTwip(styles.hr.marginTopPt)
-              : undefined;
-          const hrAfter =
-            styles?.hr?.marginBottomPt !== undefined &&
-            styles.hr.marginBottomPt >= 0
-              ? pointToTwip(styles.hr.marginBottomPt)
-              : undefined;
-
           out.push(
-            el(
-              'w:p',
-              takeCommentParaId()
-                ? { 'w14:paraId': firstCommentParaId }
-                : undefined,
-              [
-                el('w:pPr', undefined, [
-                  listPlacement
-                    ? el('w:numPr', undefined, [
-                        el('w:ilvl', { 'w:val': listPlacement.level }),
-                        el('w:numId', { 'w:val': listPlacement.numberingId }),
-                      ])
-                    : null,
-                  el('w:pBdr', undefined, [
-                    el('w:bottom', {
-                      'w:color': hrColor,
-                      'w:space': '1',
-                      'w:sz': '6',
-                      'w:val': 'single',
-                    }),
-                  ]),
-                  hrBefore !== undefined || hrAfter !== undefined
-                    ? el('w:spacing', {
-                        ...(hrAfter !== undefined
-                          ? { 'w:after': hrAfter }
-                          : {}),
-                        ...(hrBefore !== undefined
-                          ? { 'w:before': hrBefore }
-                          : {}),
-                      })
-                    : null,
-                ]),
-                ...(block.reviewBlockStart ?? []).map((name) =>
-                  el('w:bookmarkStart', {
-                    'w:id': getReviewBookmarkId(name),
-                    'w:name': name,
-                  })
-                ),
-                ...(block.reviewBlockEnd ?? []).map((name) =>
-                  el('w:bookmarkEnd', { 'w:id': getReviewBookmarkId(name) })
-                ),
-              ]
+            buildHorizontalRuleXml(
+              takeCommentParaId(),
+              listPlacement,
+              block.reviewBlockStart,
+              block.reviewBlockEnd
             )
           );
           break;
@@ -2466,12 +2472,20 @@ export const buildOoxmlEntries = (
             )
           );
           if (hasCaption && block.caption) {
+            const isCheckedImageTask =
+              block.isCheckedTaskContinuation === true ||
+              (block.listItem?.marker.kind === 'task' &&
+                block.listItem.marker.checked);
+
             out.push(
               buildParagraphXml(
                 {
                   children: block.caption,
                   ...(listPlacement
                     ? { indentPx: (listPlacement.level + 1) * 24 }
+                    : {}),
+                  ...(isCheckedImageTask
+                    ? { isCheckedTaskContinuation: true }
                     : {}),
                   kind: 'paragraph',
                   ...(block.reviewBlockEnd
@@ -2580,63 +2594,12 @@ export const buildOoxmlEntries = (
               child.kind === 'horizontalRule' &&
               !child.listItem
             ) {
-              const hrColor =
-                parseCssColorToHex(styles?.hr?.borderColor) ?? 'auto';
-              const hrBefore =
-                styles?.hr?.marginTopPt !== undefined &&
-                styles.hr.marginTopPt >= 0
-                  ? pointToTwip(styles.hr.marginTopPt)
-                  : undefined;
-              const hrAfter =
-                styles?.hr?.marginBottomPt !== undefined &&
-                styles.hr.marginBottomPt >= 0
-                  ? pointToTwip(styles.hr.marginBottomPt)
-                  : undefined;
-
               out.push(
-                el(
-                  'w:p',
-                  takeCommentParaId()
-                    ? { 'w14:paraId': firstCommentParaId }
-                    : undefined,
-                  [
-                    el('w:pPr', undefined, [
-                      el('w:numPr', undefined, [
-                        el('w:ilvl', { 'w:val': listPlacement.level }),
-                        el('w:numId', { 'w:val': listPlacement.numberingId }),
-                      ]),
-                      el('w:pBdr', undefined, [
-                        el('w:bottom', {
-                          'w:color': hrColor,
-                          'w:space': '1',
-                          'w:sz': '6',
-                          'w:val': 'single',
-                        }),
-                      ]),
-                      hrBefore !== undefined || hrAfter !== undefined
-                        ? el('w:spacing', {
-                            ...(hrBefore !== undefined
-                              ? { 'w:before': hrBefore }
-                              : {}),
-                            ...(hrAfter !== undefined
-                              ? { 'w:after': hrAfter }
-                              : {}),
-                          })
-                        : null,
-                    ]),
-                    ...(block.reviewBlockStart ?? []).map((name) =>
-                      el('w:bookmarkStart', {
-                        'w:id': getReviewBookmarkId(name),
-                        'w:name': name,
-                      })
-                    ),
-                    ...(isLast ? (block.reviewBlockEnd ?? []) : []).map(
-                      (name) =>
-                        el('w:bookmarkEnd', {
-                          'w:id': getReviewBookmarkId(name),
-                        })
-                    ),
-                  ]
+                buildHorizontalRuleXml(
+                  takeCommentParaId(),
+                  listPlacement,
+                  block.reviewBlockStart,
+                  isLast ? block.reviewBlockEnd : undefined
                 )
               );
             } else {

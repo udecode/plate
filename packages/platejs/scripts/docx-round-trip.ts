@@ -11,18 +11,23 @@
  *   5. Loss-policy honesty (omitting a used plugin fails `reject` and warns `allow`).
  *   6. Retained-source safety (exported packages pass passive source eligibility).
  */
+import { BlobWriter, TextReader, ZipWriter } from '@zip.js/zip.js';
 import fc from 'fast-check';
 
 import { AuthoredPlugin, projectAuthoredDocument } from '../src/authored';
 import {
   createEditor,
   createEditorView,
+  definePlugin,
   type Descendant,
   ElementApi,
   TextApi,
   type Value,
 } from '../src/core';
+import { toDocxComments } from '../src/docx/export/lib/docxComments';
 import { exportDocx } from '../src/docx/export/lib/exportDocx';
+import { renderLatexToOmml } from '../src/docx/export/lib/mathOmml';
+import { fromDocxComments } from '../src/docx/import/lib/docxComments';
 import { importDocx } from '../src/docx/import/lib/importDocx';
 import {
   DEFAULT_DOCX_IMPORT_LIMITS,
@@ -31,6 +36,8 @@ import {
 } from '../src/docx/internal/docxPackage';
 import { findDocxSourceViolations } from '../src/docx/internal/sourceEligibility';
 import type { DocxComment } from '../src/docx/internal/types';
+import { ommlElementToTex } from '../src/docx/internal/wordMath';
+import { parseXmlTree, xmlTextContent } from '../src/docx/internal/xmlTree';
 import {
   BaseBlockquotePlugin,
   BaseBoldPlugin,
@@ -51,6 +58,7 @@ import {
   BaseTextAlignPlugin,
 } from '../src/features/basic-styles';
 import { BaseCodeBlockPlugin } from '../src/features/code-block';
+import { BaseCommentsPlugin } from '../src/features/comments';
 import {
   BaseFootnoteDefinitionPlugin,
   BaseFootnotePlugin,
@@ -1281,7 +1289,612 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     );
   }
 
-  return cases.length + 2;
+  // 1. Duplicate ZIP part names (case-insensitive OPC collision) must fail closed.
+  const dupZipWriter = new ZipWriter(new BlobWriter('application/zip'), {
+    useWebWorkers: false,
+  });
+  const baseCt =
+    '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/></Types>';
+  const baseRels =
+    '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>';
+  const baseDoc =
+    '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>First</w:t></w:r></w:p></w:body></w:document>';
+
+  await dupZipWriter.add('[Content_Types].xml', new TextReader(baseCt));
+  await dupZipWriter.add('_rels/.rels', new TextReader(baseRels));
+  await dupZipWriter.add('word/document.xml', new TextReader(baseDoc));
+  await dupZipWriter.add(
+    'word/Document.xml',
+    new TextReader(baseDoc.replace('First', 'Second'))
+  );
+  const dupZipBlob = await dupZipWriter.close();
+  const dupZipImport = await importDocx(dupZipBlob, {
+    lossPolicy: 'allow',
+    plugins: [...FULL_PLUGINS],
+  });
+
+  if (
+    dupZipImport.ok ||
+    !dupZipImport.diagnostics.some((d) => d.code === 'invalid-package')
+  ) {
+    throw new Error(
+      `Expected duplicate ZIP part names to fail with invalid-package, got: ${JSON.stringify(dupZipImport)}`
+    );
+  }
+
+  // 2. Unresolved <w:hyperlink> must fail lossPolicy: reject and warn under allow.
+  const brokenLinkBlob = await writeDocxPackage(
+    new Map([
+      ['[Content_Types].xml', baseCt],
+      ['_rels/.rels', baseRels],
+      [
+        'word/document.xml',
+        '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:body><w:p><w:hyperlink r:id="rIdMissing"><w:r><w:t>Broken</w:t></w:r></w:hyperlink></w:p></w:body></w:document>',
+      ],
+    ])
+  );
+  const brokenLinkStrict = await importDocx(brokenLinkBlob, {
+    lossPolicy: 'reject',
+    plugins: [...FULL_PLUGINS],
+  });
+
+  if (brokenLinkStrict.ok) {
+    throw new Error(
+      'Expected unresolved w:hyperlink to fail lossPolicy: reject.'
+    );
+  }
+  const brokenLinkAllowed = await importDocx(brokenLinkBlob, {
+    lossPolicy: 'allow',
+    plugins: [...FULL_PLUGINS],
+  });
+
+  if (
+    !brokenLinkAllowed.ok ||
+    !brokenLinkAllowed.diagnostics.some(
+      (d) =>
+        d.code === 'unsupported-content' &&
+        d.feature === 'link' &&
+        d.impact === 'lossy'
+    )
+  ) {
+    throw new Error(
+      `Expected lossy link diagnostic for unresolved w:hyperlink, got: ${JSON.stringify(brokenLinkAllowed.diagnostics)}`
+    );
+  }
+
+  // 3. Tampered customXml review part (block split, void injection, multi-part) must be rejected.
+  const reviewPlugins = [...FULL_PLUGINS, AuthoredPlugin] as const;
+  const reviewEditor = createEditor({
+    initialValue: {
+      children: [{ children: [{ text: 'ab' }], type: 'paragraph' }],
+    },
+    plugins: [...reviewPlugins],
+    userId: 'alice',
+  });
+  const reviewView = createEditorView(reviewEditor, {
+    authored: { intent: 'propose' },
+  });
+
+  reviewView.update.nodes.set(
+    { backgroundColor: '#ddeeff', code: true, color: '#ff0000' },
+    {
+      at: {
+        anchor: { offset: 0, path: [0, 0] },
+        focus: { offset: 2, path: [0, 0] },
+      },
+      match: TextApi.isText,
+      split: true,
+    }
+  );
+
+  const richReviewExport = await exportDocx(reviewEditor, {
+    projection: 'review',
+  });
+
+  if (!richReviewExport.ok) {
+    throw new Error(
+      `Rich review export failed: ${JSON.stringify(richReviewExport.diagnostics)}`
+    );
+  }
+  const richReviewPkg = await readBoundedDocxPackage(
+    richReviewExport.blob,
+    DEFAULT_DOCX_IMPORT_LIMITS
+  );
+  const richDocXml = new TextDecoder().decode(
+    richReviewPkg.entries.get('word/document.xml')
+  );
+
+  // 4. Unified w:rPrChange must carry accepted formatting (no proposed color/bg/code).
+  const rPrChangeMatch = /<w:rPrChange[^>]*>([\s\S]*?)<\/w:rPrChange>/.exec(
+    richDocXml
+  );
+
+  if (!rPrChangeMatch) {
+    throw new Error(
+      'Expected rich format suggestion to emit w:rPrChange in word/document.xml.'
+    );
+  }
+  if (
+    rPrChangeMatch[1].includes('FF0000') ||
+    rPrChangeMatch[1].includes('DDEEFF') ||
+    rPrChangeMatch[1].includes('HTMLCode')
+  ) {
+    throw new Error(
+      `Expected w:rPrChange/w:rPr to carry accepted marks, not proposed marks: ${rPrChangeMatch[1]}`
+    );
+  }
+
+  const reviewItemKey = [...richReviewPkg.entries.keys()].find((k) =>
+    /^customXml\/item\d+\.xml$/i.test(k)
+  );
+
+  if (!reviewItemKey) {
+    throw new Error('Expected customXml review part on review export.');
+  }
+  const originalReviewXml = new TextDecoder().decode(
+    richReviewPkg.entries.get(reviewItemKey)
+  );
+  const reviewDoc = parseXmlTree(originalReviewXml);
+  const wrapReviewXml = (json: string) =>
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><${reviewDoc.root.name} xmlns="${reviewDoc.root.uri}">${json.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')}</${reviewDoc.root.name}>`;
+  const parsedReviewPayload = JSON.parse(xmlTextContent(reviewDoc.root)) as {
+    bindings: Array<{ name: string; nodes: Value }>;
+    records?: Record<string, unknown>;
+    version: number;
+  };
+
+  // 3a. Block split ("ab" -> ["a", "b"]) must not restore tampered blocks.
+  const splitPayload = structuredClone(parsedReviewPayload);
+
+  splitPayload.bindings[0].nodes = [
+    { children: [{ text: 'a' }], type: 'paragraph' },
+    { children: [{ text: 'b' }], type: 'paragraph' },
+  ];
+  const splitEntries = new Map(richReviewPkg.entries);
+
+  splitEntries.set(
+    reviewItemKey,
+    new TextEncoder().encode(wrapReviewXml(JSON.stringify(splitPayload)))
+  );
+  const splitImport = await importDocx(await writeDocxPackage(splitEntries), {
+    lossPolicy: 'allow',
+    plugins: [...reviewPlugins],
+  });
+
+  if (!splitImport.ok || splitImport.document.children.length !== 1) {
+    throw new Error(
+      `Expected block-split tampered review part to be rejected, got ${splitImport.ok ? splitImport.document.children.length : 'error'} blocks.`
+    );
+  }
+
+  // 3b. Void element injection (horizontalRule) must not restore tampered blocks.
+  const voidPayload = structuredClone(parsedReviewPayload);
+
+  voidPayload.bindings[0].nodes = [
+    ...voidPayload.bindings[0].nodes,
+    { children: [{ text: '' }], type: 'horizontalRule' },
+  ];
+  const voidEntries = new Map(richReviewPkg.entries);
+
+  voidEntries.set(
+    reviewItemKey,
+    new TextEncoder().encode(wrapReviewXml(JSON.stringify(voidPayload)))
+  );
+  const voidImport = await importDocx(await writeDocxPackage(voidEntries), {
+    lossPolicy: 'allow',
+    plugins: [...reviewPlugins],
+  });
+
+  if (
+    !voidImport.ok ||
+    voidImport.document.children.some(
+      (node) => ElementApi.isElement(node) && node.type === 'horizontalRule'
+    )
+  ) {
+    throw new Error(
+      'Expected void-injected tampered review part to be rejected.'
+    );
+  }
+
+  // 3c. Multiple REVIEW_PART_NAMESPACE customXml parts must fail closed.
+  const multiEntries = new Map(richReviewPkg.entries);
+
+  multiEntries.set(
+    'customXml/item2.xml',
+    new TextEncoder().encode(originalReviewXml)
+  );
+  const multiImport = await importDocx(await writeDocxPackage(multiEntries), {
+    lossPolicy: 'allow',
+    plugins: [...reviewPlugins],
+  });
+
+  if (
+    !multiImport.ok ||
+    !multiImport.diagnostics.some((d) => d.feature === 'authored-review')
+  ) {
+    throw new Error(
+      `Expected duplicate review parts to report authored-review fallback diagnostic, got: ${JSON.stringify(multiImport.ok ? multiImport.diagnostics : multiImport)}`
+    );
+  }
+
+  // 5. Wide table w:tcW scaling and highlight + backgroundColor non-conflict.
+  const layoutEditor = createEditor({
+    initialValue: {
+      children: [
+        {
+          children: [
+            {
+              backgroundColor: '#ddeeff',
+              highlight: true,
+              text: 'Both fills',
+            },
+          ],
+          type: 'paragraph',
+        },
+        {
+          children: [
+            {
+              children: [
+                {
+                  children: [{ children: [{ text: 'L' }], type: 'paragraph' }],
+                  type: 'tableCell',
+                },
+                {
+                  children: [{ children: [{ text: 'R' }], type: 'paragraph' }],
+                  type: 'tableCell',
+                },
+              ],
+              type: 'tableRow',
+            },
+          ],
+          columnWidths: [600, 600],
+          type: 'table',
+        },
+      ],
+    },
+    plugins: [...FULL_PLUGINS],
+  });
+  const layoutExport = await exportDocx(layoutEditor, {
+    projection: 'proposed',
+  });
+
+  if (!layoutExport.ok) {
+    throw new Error(
+      `Layout export failed: ${JSON.stringify(layoutExport.diagnostics)}`
+    );
+  }
+  const layoutPkg = await readBoundedDocxPackage(
+    layoutExport.blob,
+    DEFAULT_DOCX_IMPORT_LIMITS
+  );
+  const layoutXml = new TextDecoder().decode(
+    layoutPkg.entries.get('word/document.xml')
+  );
+
+  if (layoutXml.includes('<w:highlight')) {
+    throw new Error(
+      'Expected highlight + backgroundColor run to omit conflicting w:highlight.'
+    );
+  }
+  const gridCols = [...layoutXml.matchAll(/<w:gridCol w:w="(\d+)"/g)].map((m) =>
+    Number(m[1])
+  );
+  const tcWidths = [...layoutXml.matchAll(/<w:tcW w:w="(\d+)"/g)].map((m) =>
+    Number(m[1])
+  );
+
+  if (
+    gridCols.length !== 2 ||
+    tcWidths.length !== 2 ||
+    tcWidths[0] > gridCols[0] ||
+    tcWidths[1] > gridCols[1]
+  ) {
+    throw new Error(
+      `Expected scaled w:tcW <= w:gridCol, got gridCols=${JSON.stringify(gridCols)} tcWidths=${JSON.stringify(tcWidths)}`
+    );
+  }
+
+  // 6. Edited source-preservation round-trip.
+  const sourceBaseBlob = await writeDocxPackage(
+    new Map([
+      [
+        '[Content_Types].xml',
+        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/header1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/></Types>',
+      ],
+      ['_rels/.rels', baseRels],
+      [
+        'word/_rels/document.xml.rels',
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdH1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header1.xml"/></Relationships>',
+      ],
+      [
+        'word/header1.xml',
+        '<w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:p><w:r><w:t>Header</w:t></w:r></w:p></w:hdr>',
+      ],
+      [
+        'word/document.xml',
+        '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:body><w:p><w:r><w:t>Original</w:t></w:r></w:p><w:sectPr><w:headerReference w:type="default" r:id="rIdH1"/></w:sectPr></w:body></w:document>',
+      ],
+    ])
+  );
+  const retainedImport = await importDocx(sourceBaseBlob, {
+    lossPolicy: 'allow',
+    plugins: [...FULL_PLUGINS],
+    retainSource: true,
+  });
+
+  if (!retainedImport.ok || !retainedImport.source) {
+    throw new Error(
+      `Expected retained source import to succeed with non-null source: ${JSON.stringify(retainedImport)}`
+    );
+  }
+  const editedEditor = createEditor({
+    initialValue: {
+      children: [{ children: [{ text: 'Edited' }], type: 'paragraph' }],
+    },
+    plugins: [...FULL_PLUGINS],
+  });
+  const overlaidExport = await exportDocx(editedEditor, {
+    lossPolicy: 'allow',
+    projection: 'review',
+    source: retainedImport.source,
+  });
+
+  retainedImport.source.dispose();
+  retainedImport.source.dispose();
+  if (!overlaidExport.ok) {
+    throw new Error(
+      `Edited source-preservation export failed: ${JSON.stringify(overlaidExport.diagnostics)}`
+    );
+  }
+  const overlaidPkg = await readBoundedDocxPackage(
+    overlaidExport.blob,
+    DEFAULT_DOCX_IMPORT_LIMITS
+  );
+
+  if (
+    !overlaidPkg.entries.has('word/header1.xml') ||
+    !new TextDecoder()
+      .decode(overlaidPkg.entries.get('word/document.xml'))
+      .includes('Edited')
+  ) {
+    throw new Error(
+      'Expected edited source-preservation export to preserve header1.xml and emit edited body.'
+    );
+  }
+
+  // 7. Detached exportDocx(document, { plugins }) + export lossPolicy honesty.
+  const UnmappedWidgetPlugin = definePlugin('unmappedWidget', {
+    schema: { element: { void: 'block' } },
+  });
+  const detachedDoc = {
+    children: [{ children: [{ text: 'Detached body' }], type: 'paragraph' }],
+  };
+  const detachedExport = await exportDocx(detachedDoc, {
+    plugins: [...FULL_PLUGINS],
+    projection: 'proposed',
+  });
+
+  if (!detachedExport.ok) {
+    throw new Error(
+      `Detached export failed: ${JSON.stringify(detachedExport.diagnostics)}`
+    );
+  }
+  const detachedReimport = await importDocx(detachedExport.blob, {
+    plugins: [...FULL_PLUGINS],
+  });
+
+  if (
+    !detachedReimport.ok ||
+    collectVisibleText(detachedReimport.document.children) !== 'Detached body'
+  ) {
+    throw new Error('Detached export round-trip failed to preserve text.');
+  }
+  const unmappedReject = await exportDocx(
+    { children: [{ children: [{ text: '' }], type: 'unmappedWidget' }] },
+    {
+      lossPolicy: 'reject',
+      plugins: [...FULL_PLUGINS, UnmappedWidgetPlugin],
+      projection: 'proposed',
+    }
+  );
+
+  if (unmappedReject.ok) {
+    throw new Error(
+      'Expected exportDocx lossPolicy: reject to fail on unmapped plugin.'
+    );
+  }
+  const unmappedAllow = await exportDocx(
+    { children: [{ children: [{ text: '' }], type: 'unmappedWidget' }] },
+    {
+      lossPolicy: 'allow',
+      plugins: [...FULL_PLUGINS, UnmappedWidgetPlugin],
+      projection: 'proposed',
+    }
+  );
+
+  if (!unmappedAllow.ok) {
+    throw new Error(
+      `Expected exportDocx lossPolicy: allow to succeed on unmapped plugin: ${JSON.stringify(unmappedAllow.diagnostics)}`
+    );
+  }
+
+  // 8. Full toDocxComments -> exportDocx -> importDocx -> fromDocxComments + empty-message omittedCount.
+  const commentEditor = createEditor({
+    initialValue: {
+      children: [{ children: [{ text: 'Annotated line' }], type: 'paragraph' }],
+    },
+    plugins: [...FULL_PLUGINS, BaseCommentsPlugin],
+  });
+  const commentsApi = commentEditor.plugin(BaseCommentsPlugin).api;
+
+  const seededComments = fromDocxComments(commentEditor, [
+    {
+      author: { name: 'Alice' },
+      body: [{ children: [{ text: 'Looks good' }], type: 'paragraph' }],
+      createdAt: '2026-12-01T00:00:00.000Z',
+      durableId: null,
+      id: 'c1',
+      parentId: null,
+      resolved: false,
+      target: {
+        range: {
+          anchor: { offset: 0, path: [0, 0] },
+          focus: { offset: 9, path: [0, 0] },
+        },
+      },
+    },
+  ]);
+
+  commentsApi.applyRemote({
+    upserts: seededComments.upserts,
+  });
+  const adapterOut = toDocxComments(commentEditor, {
+    getAuthor: (id) => ({ name: id }),
+    originals: seededComments.originals,
+    projection: 'proposed',
+  });
+
+  if (adapterOut.comments.length !== 1 || adapterOut.omittedCount !== 0) {
+    throw new Error(
+      `Expected 1 emitted comment and 0 omitted, got comments=${adapterOut.comments.length} omitted=${adapterOut.omittedCount}`
+    );
+  }
+  const commentExport = await exportDocx(commentEditor, {
+    comments: adapterOut.comments,
+    projection: 'proposed',
+  });
+
+  if (!commentExport.ok) {
+    throw new Error(
+      `Comment adapter export failed: ${JSON.stringify(commentExport.diagnostics)}`
+    );
+  }
+  const commentReimport = await importDocx(commentExport.blob, {
+    plugins: [...FULL_PLUGINS, BaseCommentsPlugin],
+  });
+
+  if (!commentReimport.ok || commentReimport.comments.length !== 1) {
+    throw new Error('Comment adapter round-trip failed.');
+  }
+  const commentTargetEditor = createEditor({
+    initialValue: commentReimport.document,
+    plugins: [...FULL_PLUGINS, BaseCommentsPlugin],
+  });
+  const adaptedBack = fromDocxComments(
+    commentTargetEditor,
+    commentReimport.comments
+  );
+
+  if (adaptedBack.upserts.length !== 1) {
+    throw new Error(
+      `Expected fromDocxComments to produce 1 upsert, got ${adaptedBack.upserts.length}`
+    );
+  }
+
+  // 9. Math, bidiVisual="0", numStyleLink basedOn, and codeBlock indent fixes.
+  const accDoc = parseXmlTree(
+    '<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><m:acc><m:accPr><m:chr m:val="^"/></m:accPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc></m:oMath>'
+  );
+  const accUnknown: string[] = [];
+  const accResult = ommlElementToTex(accDoc.root, (name) =>
+    accUnknown.push(name)
+  );
+
+  if (accResult.tex !== '\\hat{x}' || accUnknown.length > 0) {
+    throw new Error(
+      `Expected non-combining ^ accent to decode as \\hat{x}, got ${JSON.stringify(accResult)} unknown=${JSON.stringify(accUnknown)}`
+    );
+  }
+  const nestedRevDoc = parseXmlTree(
+    '<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:del><w:ins><m:r><m:t>x</m:t></m:r></w:ins></w:del><m:r><m:t>y</m:t></m:r></m:oMath>'
+  );
+  const nestedRevResult = ommlElementToTex(nestedRevDoc.root, () => {});
+
+  if (nestedRevResult.flattenedRevisions !== 1) {
+    throw new Error(
+      `Expected nested revision inside w:del to count as 1, got ${nestedRevResult.flattenedRevisions}`
+    );
+  }
+  const matrixOmml = await renderLatexToOmml(
+    '\\begin{matrix}1&2\\\\3&4\\end{matrix}',
+    'block'
+  );
+
+  if (!matrixOmml.fallback) {
+    throw new Error(
+      'Expected unsupported matrix OMML conversion to return fallback: true.'
+    );
+  }
+  const edgeBlob = await writeDocxPackage(
+    new Map([
+      ['[Content_Types].xml', baseCt],
+      ['_rels/.rels', baseRels],
+      [
+        'word/_rels/document.xml.rels',
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdS" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/><Relationship Id="rIdN" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering" Target="numbering.xml"/></Relationships>',
+      ],
+      [
+        'word/styles.xml',
+        '<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:style w:type="paragraph" w:styleId="BaseList"><w:pPr><w:numPr><w:numId w:val="1"/></w:numPr></w:pPr></w:style><w:style w:type="paragraph" w:styleId="ChildList"><w:basedOn w:val="BaseList"/></w:style><w:style w:type="paragraph" w:styleId="HTMLPreformatted"><w:name w:val="HTML Preformatted"/></w:style></w:styles>',
+      ],
+      [
+        'word/numbering.xml',
+        '<w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:numFmt w:val="bullet"/><w:lvlText w:val="•"/></w:lvl></w:abstractNum><w:abstractNum w:abstractNumId="1"><w:numStyleLink w:val="ChildList"/></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num><w:num w:numId="2"><w:abstractNumId w:val="1"/></w:num></w:numbering>',
+      ],
+      [
+        'word/document.xml',
+        '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="2"/></w:numPr></w:pPr><w:r><w:t>Bullet</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val="HTMLPreformatted"/><w:ind w:firstLine="360"/></w:pPr><w:r><w:t>code()</w:t></w:r></w:p><w:tbl><w:tblPr><w:bidiVisual w:val="0"/></w:tblPr><w:tr><w:tc><w:tcPr><w:tcBorders><w:start w:val="single" w:sz="4" w:color="000000"/></w:tcBorders></w:tcPr><w:p><w:r><w:t>Cell</w:t></w:r></w:p></w:tc></w:tr></w:tbl></w:body></w:document>',
+      ],
+    ])
+  );
+  const edgeImport = await importDocx(edgeBlob, {
+    lossPolicy: 'reject',
+    plugins: [...FULL_PLUGINS],
+  });
+
+  if (!edgeImport.ok) {
+    throw new Error(
+      `Expected edge fixture import to succeed: ${JSON.stringify(edgeImport.diagnostics)}`
+    );
+  }
+  const [bulletNode, codeNode, tableNode] = edgeImport.document.children;
+
+  if (
+    !ElementApi.isElement(bulletNode) ||
+    (bulletNode as Record<string, unknown>).listType !== 'bulleted'
+  ) {
+    throw new Error(
+      `Expected numStyleLink basedOn to decode as bulleted list, got: ${JSON.stringify(bulletNode)}`
+    );
+  }
+  if (
+    !ElementApi.isElement(codeNode) ||
+    codeNode.type !== 'codeBlock' ||
+    edgeImport.diagnostics.some(
+      (d) => d.code === 'property-dropped' && d.feature === 'indent'
+    )
+  ) {
+    throw new Error(
+      `Expected HTMLPreformatted with w:ind to emit zero indent warning, got: ${JSON.stringify(edgeImport.diagnostics)}`
+    );
+  }
+  const cellNode =
+    ElementApi.isElement(tableNode) &&
+    ElementApi.isElement(tableNode.children[0]) &&
+    ElementApi.isElement(tableNode.children[0].children[0])
+      ? (tableNode.children[0].children[0] as Record<string, unknown>)
+      : null;
+  const borders = cellNode?.borders as
+    | Readonly<{ left?: unknown; right?: unknown }>
+    | undefined;
+
+  if (!borders?.left || borders.right) {
+    throw new Error(
+      `Expected w:bidiVisual w:val="0" to keep w:start as left border, got: ${JSON.stringify(borders)}`
+    );
+  }
+
+  return cases.length + 11;
 };
 
 const main = async () => {

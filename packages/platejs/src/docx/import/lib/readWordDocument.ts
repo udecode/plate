@@ -1,11 +1,7 @@
 import type {
   DocxBorder,
-  DocxImportBlock,
   DocxImportBlockProps,
-  DocxImportInline,
   DocxImportListInfo,
-  DocxImportTableCell,
-  DocxImportTableRow,
   DocxRunMarks,
   DocxTableCell,
 } from '../../../lib/plugin';
@@ -1780,6 +1776,16 @@ export const readWordStory = (
             });
           }
         } else {
+          diagnostics.push(
+            docxUnsupportedContent({
+              action: 'dropped',
+              feature: 'link',
+              impact: 'lossy',
+              message:
+                'DOCX hyperlink had no resolvable destination, so only its label text was imported.',
+              part,
+            })
+          );
           out.push(...linkChildren);
         }
         continue;
@@ -2305,7 +2311,15 @@ export const readWordStory = (
     blockBindingsStack.push(tableBindings);
     try {
       const tblPr = wordChild(tbl, 'tblPr');
-      const isRtlTable = wordChild(tblPr, 'bidiVisual') !== undefined;
+      const bidiVisualEl = wordChild(tblPr, 'bidiVisual');
+      const bidiVisualVal = bidiVisualEl
+        ? wordAttr(bidiVisualEl, 'val')?.trim().toLowerCase()
+        : undefined;
+      const isRtlTable =
+        bidiVisualEl !== undefined &&
+        bidiVisualVal !== '0' &&
+        bidiVisualVal !== 'false' &&
+        bidiVisualVal !== 'off';
       const tblShd = readWordShading(wordChild(tblPr, 'shd'));
       const tblStyleId = wordAttr(wordChild(tblPr, 'tblStyle'), 'val');
 
@@ -3390,158 +3404,4 @@ export const readWordStory = (
     referencedFootnotes,
     revisions: Object.freeze([...revisionsById.values()]),
   });
-};
-
-/**
- * Strip internal revision/comment markers to convert a `WordBlockNode` tree
- * into plain `DocxImportBlock[]` for decoders (keeping only runs visible under
- * `selectedRevisionIds`).
- */
-export const projectWordBlocksToImportIr = (
-  blocks: readonly WordBlockNode[],
-  selectedRevisionIds: ReadonlySet<string>
-): readonly DocxImportBlock[] => {
-  const isVisible = (revisions: readonly ActiveWordRevision[]) =>
-    revisions.every(({ id, mode }) =>
-      mode === 'insert'
-        ? selectedRevisionIds.has(id)
-        : !selectedRevisionIds.has(id)
-    );
-
-  const projectInlines = (
-    inlines: readonly WordInlineNode[]
-  ): DocxImportInline[] => {
-    const out: DocxImportInline[] = [];
-
-    for (const inline of inlines) {
-      if (!isVisible(inline.revisions)) continue;
-      if (inline.kind === 'commentStart' || inline.kind === 'commentEnd') {
-        continue;
-      }
-      if (inline.kind === 'link') {
-        out.push({
-          children: projectInlines(inline.children),
-          kind: 'link',
-          url: inline.url,
-        });
-      } else if (inline.kind === 'text') {
-        out.push({ kind: 'text', marks: inline.marks, text: inline.text });
-      } else if (inline.kind === 'inlineEquation') {
-        out.push({ kind: 'inlineEquation', latex: inline.latex });
-      } else if (inline.kind === 'footnoteReference') {
-        out.push({ kind: 'footnoteReference', ref: inline.ref });
-      } else if (inline.kind === 'checkbox') {
-        out.push({ checked: inline.checked, kind: 'checkbox' });
-      }
-    }
-
-    return out;
-  };
-
-  const projectBlocks = (
-    items: readonly WordBlockNode[]
-  ): DocxImportBlock[] => {
-    const out: DocxImportBlock[] = [];
-
-    for (const block of items) {
-      if (!isVisible(block.revisions)) continue;
-      switch (block.kind) {
-        case 'paragraph': {
-          out.push({
-            children: projectInlines(block.children),
-            kind: 'paragraph',
-            ...(block.props ? { props: block.props } : {}),
-          });
-          break;
-        }
-        case 'heading': {
-          out.push({
-            children: projectInlines(block.children),
-            kind: 'heading',
-            level: block.level,
-            ...(block.props ? { props: block.props } : {}),
-          });
-          break;
-        }
-        case 'blockquote': {
-          out.push({
-            children: projectBlocks(block.children),
-            kind: 'blockquote',
-            ...(block.props ? { props: block.props } : {}),
-          });
-          break;
-        }
-        case 'horizontalRule': {
-          out.push({ kind: 'horizontalRule' });
-          break;
-        }
-        case 'blockEquation': {
-          out.push({ kind: 'blockEquation', latex: block.latex });
-          break;
-        }
-        case 'blockImage': {
-          out.push({
-            ...(block.alt ? { alt: block.alt } : {}),
-            ...(block.heightPx === undefined
-              ? {}
-              : { heightPx: block.heightPx }),
-            kind: 'blockImage',
-            ...(block.props ? { props: block.props } : {}),
-            url: block.url,
-            ...(block.widthPx === undefined ? {} : { widthPx: block.widthPx }),
-          });
-          break;
-        }
-        case 'codeBlock': {
-          out.push({
-            children: projectInlines(block.children),
-            kind: 'codeBlock',
-            ...(block.props ? { props: block.props } : {}),
-          });
-          break;
-        }
-        case 'table': {
-          const rows: DocxImportTableRow[] = block.rows.map((row) => ({
-            cells: row.cells.map((cell): DocxImportTableCell => ({
-              ...(cell.backgroundColor
-                ? { backgroundColor: cell.backgroundColor }
-                : {}),
-              ...(cell.borders ? { borders: cell.borders } : {}),
-              children: projectBlocks(cell.children),
-              ...(cell.colSpan ? { colSpan: cell.colSpan } : {}),
-              ...(cell.header ? { header: true } : {}),
-              ...(cell.rowSpan ? { rowSpan: cell.rowSpan } : {}),
-            })),
-            ...(row.header ? { header: true } : {}),
-            ...(row.minHeightPx === undefined
-              ? {}
-              : { minHeightPx: row.minHeightPx }),
-          }));
-
-          out.push({
-            ...(block.columnWidthsPx
-              ? { columnWidthsPx: block.columnWidthsPx }
-              : {}),
-            kind: 'table',
-            ...(block.marginLeftPx === undefined
-              ? {}
-              : { marginLeftPx: block.marginLeftPx }),
-            rows,
-          });
-          break;
-        }
-        case 'toc': {
-          out.push({
-            children: projectBlocks(block.children),
-            kind: 'toc',
-          });
-          break;
-        }
-      }
-    }
-
-    return out;
-  };
-
-  return projectBlocks(blocks);
 };

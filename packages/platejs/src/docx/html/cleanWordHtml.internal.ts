@@ -161,7 +161,10 @@ const getVShapes = (document: Document): Record<string, string> =>
     {}
   );
 
-const getVShapeSpid = (document: Document, element: Element): string | null => {
+const getVShapeSpid = (
+  getCachedVShapes: () => Record<string, string>,
+  element: Element
+): string | null => {
   const normalize = (spid: string) => spid.split('_')[2];
 
   if (element.tagName === 'IMG') {
@@ -169,7 +172,7 @@ const getVShapeSpid = (document: Document, element: Element): string | null => {
 
     if (!vShapeId) return null;
 
-    const vShapeSpid = getVShapes(document)[vShapeId];
+    const vShapeSpid = getCachedVShapes()[vShapeId];
 
     if (vShapeSpid) return normalize(vShapeSpid);
     if (
@@ -197,6 +200,12 @@ const cleanWordHtmlImageElements = (
   onOversizedImage?: () => void
 ): void => {
   const rtfImagesMap = rtf ? getRtfImagesMap(rtf) : {};
+  let cachedVShapes: Record<string, string> | undefined;
+  const getCachedVShapes = () => {
+    cachedVShapes ??= getVShapes(document);
+
+    return cachedVShapes;
+  };
   let totalRtfBytes = 0;
 
   traverseHtmlElements(rootNode, (element) => {
@@ -238,7 +247,7 @@ const cleanWordHtmlImageElements = (
       if (!rtf || !src?.startsWith('file://')) return true;
     }
 
-    const vShapeSpid = getVShapeSpid(document, element);
+    const vShapeSpid = getVShapeSpid(getCachedVShapes, element);
     const rtfImage = vShapeSpid ? rtfImagesMap[vShapeSpid] : undefined;
 
     if (!rtfImage) {

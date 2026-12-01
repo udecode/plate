@@ -10,7 +10,7 @@ import {
 } from '../../facade';
 import type { DocxComment } from './types';
 
-export const WORD_COMMENT_USER_PREFIX = 'word:';
+const WORD_COMMENT_USER_PREFIX = 'word:';
 
 export const isWordCommentUserId = (userId: string) =>
   userId.startsWith(WORD_COMMENT_USER_PREFIX);

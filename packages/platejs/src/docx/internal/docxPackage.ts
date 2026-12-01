@@ -22,6 +22,7 @@ import type {
   DocxImportLimits,
   DocxSourceLocation,
 } from './types';
+import { isWordNamespace, WORD_MAIN_NAMESPACE } from './xmlTree';
 
 const DOCX_MIME =
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
@@ -385,16 +386,10 @@ type DocxXmlDisposition = Readonly<{
 export type DocxXmlInventoryEntry = DocxXmlDisposition &
   Readonly<{ location: DocxSourceLocation }>;
 
-const WORD_NAMESPACE =
-  'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
-const STRICT_WORD_NAMESPACE =
-  'http://purl.oclc.org/ooxml/wordprocessingml/main';
 const OFFICE_DOCUMENT_RELATIONSHIPS = new Set([
   'http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument',
   'http://purl.oclc.org/ooxml/officeDocument/relationships/officeDocument',
 ]);
-const isWordNamespace = (uri: string) =>
-  uri === WORD_NAMESPACE || uri === STRICT_WORD_NAMESPACE;
 const MAIN_DOCUMENT_DISPOSITIONS = new Map<string, DocxXmlDisposition>([
   [
     'altChunk',
@@ -462,7 +457,9 @@ const isFrame = (
 ): frame is DocxXmlFrame =>
   frame !== undefined &&
   frame.local === local &&
-  (uri === WORD_NAMESPACE ? isWordNamespace(frame.uri) : frame.uri === uri);
+  (uri === WORD_MAIN_NAMESPACE
+    ? isWordNamespace(frame.uri)
+    : frame.uri === uri);
 
 // mc:Choice and mc:Fallback are alternatives for the same content, so a Word
 // text box and its VML fallback are one box.
@@ -701,6 +698,7 @@ export const readBoundedDocxPackage = async (
       ) ||
       inspectRawZipMetadata(rawBytes);
     let declaredExpandedBytes = 0;
+    const seenPartNames = new Set<string>();
 
     for (const entry of sourceEntries) {
       throwIfDocxAborted(signal, abortError);
@@ -712,6 +710,12 @@ export const readBoundedDocxPackage = async (
         hasUninspectedZipMetadata = true;
       }
       if (entry.directory) continue;
+      const normalizedPartKey = entry.filename.toLowerCase();
+
+      if (seenPartNames.has(normalizedPartKey)) {
+        throw invalidPackage('DOCX contains duplicate package part names.');
+      }
+      seenPartNames.add(normalizedPartKey);
       if (entry.encrypted || entry.symlink) {
         throw invalidPackage(
           'DOCX contains an encrypted or linked package part.'

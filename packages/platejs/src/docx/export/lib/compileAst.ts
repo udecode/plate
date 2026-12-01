@@ -95,6 +95,7 @@ export type CompiledInline =
       lookMarks?: DocxRunStyle;
       marks?: DocxRunMarks;
       placeholder?: 'equation' | 'toc' | true;
+      previousMarks?: DocxRunMarks;
       reviewRun?: ReviewRun;
       text: string;
     }>
@@ -298,6 +299,7 @@ type PendingInline =
       lookMarks?: DocxRunStyle;
       marks?: DocxRunMarks;
       placeholder?: 'equation' | 'toc' | true;
+      previousMarks?: DocxRunMarks;
       provenance?: TextProvenance;
       reviewRun?: ReviewRun;
       sliceEnd?: number;
@@ -1367,7 +1369,8 @@ const compileStorySync = (
   const resolveTextLeafMarks = (
     textNode: Text,
     root: string,
-    path: Path
+    path: Path,
+    silent = false
   ): DocxRunMarks | undefined => {
     const marks: Record<string, unknown> = {};
 
@@ -1382,14 +1385,18 @@ const compileStorySync = (
         const encoded = markEncoder.encode({
           ...formatContext,
           node: textNode,
-          report: (input: DocxFormatDiagnosticInput) =>
-            pushFormatDiagnostic(input, root, path),
+          report: silent
+            ? () => {}
+            : (input: DocxFormatDiagnosticInput) =>
+                pushFormatDiagnostic(input, root, path),
           value,
         } as unknown as DocxMarkEncodeContext);
 
         if (encoded) Object.assign(marks, encoded);
         continue;
       }
+
+      if (silent) continue;
 
       const droppedMark = formats.markDropped.get(key);
 
@@ -1451,6 +1458,14 @@ const compileStorySync = (
     const reviewRun = review?.runsByTarget.get(
       reviewTargetKey(root, 'text', path)
     );
+    const previousMarks = reviewRun?.format
+      ? resolveTextLeafMarks(
+          { ...textNode, ...reviewRun.format.previous },
+          root,
+          path,
+          true
+        )
+      : undefined;
     const leafDecorations = decorations.filter((d) => d.pathKey === pathKey);
 
     if (leafDecorations.length === 0 || textNode.text.length === 0) {
@@ -1458,6 +1473,7 @@ const compileStorySync = (
         {
           kind: 'text',
           ...(resolvedMarks ? { marks: resolvedMarks } : {}),
+          ...(previousMarks ? { previousMarks } : {}),
           provenance,
           ...(reviewRun ? { reviewRun } : {}),
           sliceEnd: textNode.text.length,
@@ -1504,6 +1520,7 @@ const compileStorySync = (
         kind: 'text',
         ...(lookMarks ? { lookMarks } : {}),
         ...(resolvedMarks ? { marks: resolvedMarks } : {}),
+        ...(previousMarks ? { previousMarks } : {}),
         provenance,
         ...(reviewRun ? { reviewRun } : {}),
         sliceEnd: end,
@@ -3209,7 +3226,8 @@ const attachReviewBindings = (
 const splitNewlinesInText = (
   inline: Extract<PendingInline, { kind: 'text' }>
 ): CompiledInline[] => {
-  const { lookMarks, marks, placeholder, reviewRun, text } = inline;
+  const { lookMarks, marks, placeholder, previousMarks, reviewRun, text } =
+    inline;
 
   if (!text.includes('\n')) {
     return [
@@ -3218,6 +3236,7 @@ const splitNewlinesInText = (
         ...(lookMarks ? { lookMarks } : {}),
         ...(marks ? { marks } : {}),
         ...(placeholder !== undefined ? { placeholder } : {}),
+        ...(previousMarks ? { previousMarks } : {}),
         ...(reviewRun ? { reviewRun } : {}),
         text,
       },
@@ -3233,6 +3252,7 @@ const splitNewlinesInText = (
         ...(lookMarks ? { lookMarks } : {}),
         ...(marks ? { marks } : {}),
         ...(placeholder !== undefined ? { placeholder } : {}),
+        ...(previousMarks ? { previousMarks } : {}),
         ...(reviewRun ? { reviewRun } : {}),
         text: part,
       });

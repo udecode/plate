@@ -283,19 +283,13 @@ const wrapOmml = (body: string, display: 'block' | 'inline'): string => {
     : omath;
 };
 
-/**
- * Convert a MathML string (bare `<math>` or KaTeX `<span class="katex">...</span>`)
- * into an OOXML `<m:oMath>` or `<m:oMathPara>` XML string.
- * Anything Word math cannot express becomes a normal-text run holding the TeX
- * so import can read it back cleanly.
- */
-export const mathmlToOmml = (
+const convertMathmlToOmml = (
   mathml: string,
   options?: Readonly<{
     display?: 'block' | 'inline';
     fallbackLatex?: string;
   }>
-): string => {
+): Readonly<{ fallback: boolean; omml: string }> => {
   const parsed = parseXmlTree(stripIllegalXmlChars(mathml));
   const math = xmlElements(parsed).find((element) => element.local === 'math');
   const display =
@@ -303,10 +297,17 @@ export const mathmlToOmml = (
     (math && xmlGetAttribute(math, 'display') === 'block' ? 'block' : 'inline');
 
   if (!math) {
-    return wrapOmml(mathRun(options?.fallbackLatex ?? '', '<m:nor/>'), display);
+    return {
+      fallback: true,
+      omml: wrapOmml(
+        mathRun(options?.fallbackLatex ?? '', '<m:nor/>'),
+        display
+      ),
+    };
   }
 
   let body: string;
+  let fallback = false;
 
   try {
     checkAttributes(math);
@@ -319,11 +320,29 @@ export const mathmlToOmml = (
     }
   } catch (error) {
     if (!(error instanceof UnsupportedMathError)) throw error;
+    fallback = true;
     body = mathRun(texOf(math) || (options?.fallbackLatex ?? ''), '<m:nor/>');
   }
 
-  return wrapOmml(body, display);
+  return {
+    fallback,
+    omml: wrapOmml(body, display),
+  };
 };
+
+/**
+ * Convert a MathML string (bare `<math>` or KaTeX `<span class="katex">...</span>`)
+ * into an OOXML `<m:oMath>` or `<m:oMathPara>` XML string.
+ * Anything Word math cannot express becomes a normal-text run holding the TeX
+ * so import can read it back cleanly.
+ */
+export const mathmlToOmml = (
+  mathml: string,
+  options?: Readonly<{
+    display?: 'block' | 'inline';
+    fallbackLatex?: string;
+  }>
+): string => convertMathmlToOmml(mathml, options).omml;
 
 type KatexModule = Readonly<{
   default?: Readonly<{
@@ -382,10 +401,7 @@ export const renderLatexToOmml = async (
       throwOnError: true,
     });
 
-    return {
-      fallback: false,
-      omml: mathmlToOmml(mathml, { display, fallbackLatex: latex }),
-    };
+    return convertMathmlToOmml(mathml, { display, fallbackLatex: latex });
   } catch {
     return {
       fallback: true,

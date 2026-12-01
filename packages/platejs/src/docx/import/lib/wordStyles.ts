@@ -888,7 +888,7 @@ export const createWordStyleIndex = (
 
     if (finalP.alignUnsupported && !isCodeBlock) dropped.push('alignment');
     if (finalP.hasBackground && !isCodeBlock) dropped.push('background-color');
-    if (hasUnsupportedIndent) dropped.push('indent');
+    if (hasUnsupportedIndent && !isCodeBlock) dropped.push('indent');
     if (finalP.lineHeightUnsupported && !isCodeBlock) {
       dropped.push('line-height');
     }
@@ -899,7 +899,9 @@ export const createWordStyleIndex = (
         : {}),
       dropped,
       ...(headingLevel === undefined ? {} : { headingLevel }),
-      ...(finalP.indentPx !== undefined && finalP.indentPx !== 'unset'
+      ...(finalP.indentPx !== undefined &&
+      finalP.indentPx !== 'unset' &&
+      !isCodeBlock
         ? { indentPx: finalP.indentPx }
         : {}),
       isBlockquote,

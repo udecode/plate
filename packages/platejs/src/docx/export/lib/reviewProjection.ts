@@ -138,7 +138,7 @@ const createGridReviewChecker = (
       path: Path,
       root: string
     ): DocxDiagnostic | null {
-      if (root !== 'main' || gridRoleOf(node) !== 'grid') return null;
+      if (gridRoleOf(node) !== 'grid') return null;
       if (!holdsGridChange(node)) return null;
 
       return {
@@ -155,7 +155,7 @@ const createGridReviewChecker = (
 };
 
 /**
- * Inspect main-root tables for pending row, column, or table format changes
+ * Inspect document tables for pending row, column, or table format changes
  * without running a full review projection (shared by `createReviewProjection`
  * and `exportDocx`'s exact-reuse fast path).
  */
@@ -177,20 +177,27 @@ export const findTableReviewDiagnostics = (
   };
   const checker = createGridReviewChecker(schema, reviewOf);
   const diagnostics: DocxDiagnostic[] = [];
-  const walk = (nodes: readonly Descendant[], parentPath: Path) => {
+  const walk = (
+    nodes: readonly Descendant[],
+    root: string,
+    parentPath: Path
+  ) => {
     for (let index = 0; index < nodes.length; index += 1) {
       const node = nodes[index];
 
       if (!ElementApi.isElement(node)) continue;
       const path = [...parentPath, index];
-      const diagnostic = checker.diagnosticForTable(node, path, 'main');
+      const diagnostic = checker.diagnosticForTable(node, path, root);
 
       if (diagnostic) diagnostics.push(diagnostic);
-      walk(node.children, path);
+      walk(node.children, root, path);
     }
   };
 
-  walk(stored.children, []);
+  walk(stored.children, 'main', []);
+  for (const [root, nodes] of Object.entries(stored.roots ?? {})) {
+    walk(nodes, root, []);
+  }
 
   return diagnostics;
 };

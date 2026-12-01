@@ -121,6 +121,12 @@ export const toDocxComments = (
       return;
     }
 
+    if (thread.messages.length === 0) {
+      omittedCount += 1;
+
+      return;
+    }
+
     const rootMessage = thread.messages[0];
     const rootOriginal = rootMessage
       ? originals?.get(`${thread.id}:${rootMessage.id}`)

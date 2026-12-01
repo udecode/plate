@@ -114,11 +114,8 @@ export const parseReviewPart = (source: string): ReviewPart | null => {
   });
 };
 
-/** A WordprocessingML attribute read by namespace URI or unprefixed local name. */
-export const wordAttribute = (
-  element: XmlElement,
-  name: string
-): string | null => wordAttr(element, name) ?? null;
+const wordAttribute = (element: XmlElement, name: string): string | null =>
+  wordAttr(element, name) ?? null;
 
 const isWord = (element: XmlElement, ...names: string[]) =>
   element.uri === WORD && names.includes(element.local);
@@ -133,7 +130,7 @@ const revisionKey = (element: XmlElement) => {
   return `${element.local} ${wordAttribute(element, 'author') ?? ''} ${date}`;
 };
 
-export const CONTENT_REVISIONS = ['del', 'ins', 'moveFrom', 'moveTo'];
+const CONTENT_REVISIONS = ['del', 'ins', 'moveFrom', 'moveTo'];
 
 const childOf = (element: XmlElement | null | undefined, name: string) =>
   element

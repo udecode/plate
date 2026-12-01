@@ -117,7 +117,7 @@ export type DocxExportOptions = Readonly<{
    * @default 'reject'
    */
   lossPolicy?: 'allow' | 'reject';
-  /** Page margins in twentieths of a point. */
+  /** Page margins in twips (twentieths of a point) or CSS unit strings (`px`, `pt`, `in`, `cm`, `mm`). */
   margins?: Margins;
   /** Page orientation. @default 'portrait' */
   orientation?: 'landscape' | 'portrait';
@@ -130,7 +130,7 @@ export type DocxExportOptions = Readonly<{
    * @default false
    */
   pageNumber?: boolean;
-  /** Page size in twentieths of a point. */
+  /** Page dimensions in twips (twentieths of a point) or CSS unit strings (`px`, `pt`, `in`, `cm`, `mm`). */
   pageSize?: PageSize;
   /** Visible document projection to export. */
   projection: 'accepted' | 'proposed' | 'review';

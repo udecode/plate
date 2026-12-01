@@ -176,6 +176,24 @@ const readNums = (
     }
   }
 
+  const resolveStyleNumId = (
+    styleId: string | undefined
+  ): string | undefined => {
+    const visited = new Set<string>();
+    let current = styleId;
+
+    while (current && !visited.has(current)) {
+      visited.add(current);
+      const style = styles.get(current);
+
+      if (!style) return undefined;
+      if (style.numbering?.numId) return style.numbering.numId;
+      current = style.basedOn;
+    }
+
+    return undefined;
+  };
+
   // A list style's abstract definition holds no levels; it links to a style
   // whose numbering names the definition that does.
   const resolveAbstract = (
@@ -188,7 +206,7 @@ const readNums = (
     seen.add(id);
 
     const link = xmlGetAttribute(xmlFindChild(element, 'numStyleLink'), 'val');
-    const linkedNum = link ? styles.get(link)?.numbering?.numId : undefined;
+    const linkedNum = resolveStyleNumId(link);
     const linkedAbstract = linkedNum
       ? xmlGetAttribute(
           xmlFindChild(numElements.get(linkedNum), 'abstractNumId'),

@@ -8,6 +8,18 @@ export const WORD_MAIN_NAMESPACE =
   'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
 export const STRICT_WORD_MAIN_NAMESPACE =
   'http://purl.oclc.org/ooxml/wordprocessingml/main';
+export const WORD_MATH_NAMESPACE =
+  'http://schemas.openxmlformats.org/officeDocument/2006/math';
+export const STRICT_WORD_MATH_NAMESPACE =
+  'http://purl.oclc.org/ooxml/officeDocument/math';
+
+/** Whether `uri` is a Transitional or Strict WordprocessingML namespace. */
+export const isWordNamespace = (uri: string | null | undefined): boolean =>
+  uri === WORD_MAIN_NAMESPACE || uri === STRICT_WORD_MAIN_NAMESPACE;
+
+/** Whether `uri` is a Transitional or Strict Office Math namespace. */
+export const isMathNamespace = (uri: string | null | undefined): boolean =>
+  uri === WORD_MATH_NAMESPACE || uri === STRICT_WORD_MATH_NAMESPACE;
 
 export type XmlAttribute = {
   local: string;

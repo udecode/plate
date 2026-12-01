@@ -1751,9 +1751,37 @@ const compileDocxImportTarget = <V extends Value>(
 
               return urls;
             };
+            const collectOtherElementUrls = (
+              nodes: readonly Descendant[],
+              urls = new Set<string>()
+            ): Set<string> => {
+              for (const node of nodes) {
+                if (!ElementApi.isElement(node)) continue;
+                const record = node as Record<string, unknown>;
+
+                if (
+                  node.type !== linkDecoder?.targetType &&
+                  node.type !== imageDecoder?.targetType
+                ) {
+                  for (const prop of ['url', 'href', 'src'] as const) {
+                    const value = record[prop];
+
+                    if (typeof value === 'string') {
+                      urls.add(`${node.type}\0${prop}\0${value}`);
+                    }
+                  }
+                }
+                collectOtherElementUrls(node.children, urls);
+              }
+
+              return urls;
+            };
             const nativeImageUrls = imageDecoder
               ? collectUrls(nativeReview.children, imageDecoder.targetType)
               : null;
+            const nativeOtherUrls = collectOtherElementUrls(
+              nativeReview.children
+            );
             const admitsReviewNodes = (
               nodes: readonly Descendant[]
             ): boolean => {
@@ -1787,15 +1815,30 @@ const compileDocxImportTarget = <V extends Value>(
                   ) {
                     return false;
                   }
-                }
-                if (
+                } else if (
                   imageDecoder &&
                   node.type === imageDecoder.targetType &&
-                  typeof node.url === 'string' &&
-                  (!decideUrl('image', node.url).ok ||
-                    !nativeImageUrls?.has(node.url))
+                  typeof node.url === 'string'
                 ) {
-                  return false;
+                  if (
+                    !decideUrl('image', node.url).ok ||
+                    !nativeImageUrls?.has(node.url)
+                  ) {
+                    return false;
+                  }
+                } else {
+                  for (const prop of ['url', 'href', 'src'] as const) {
+                    const value = record[prop];
+
+                    if (typeof value !== 'string') continue;
+                    if (
+                      (!decideUrl('navigation', value).ok &&
+                        !decideUrl('image', value).ok) ||
+                      !nativeOtherUrls.has(`${node.type}\0${prop}\0${value}`)
+                    ) {
+                      return false;
+                    }
+                  }
                 }
                 if (!admitsReviewNodes(node.children)) return false;
               }
@@ -1820,14 +1863,76 @@ const compileDocxImportTarget = <V extends Value>(
                     : collectVisibleText(node.children)
                 )
                 .join('');
+            const collectNonEmptyBlockTexts = (
+              nodes: readonly Descendant[],
+              out: string[] = []
+            ): string[] => {
+              let inlineBuf = '';
+              const flush = () => {
+                if (inlineBuf.length > 0) {
+                  out.push(inlineBuf);
+                  inlineBuf = '';
+                }
+              };
+
+              for (const node of nodes) {
+                if (TextApi.isText(node)) {
+                  inlineBuf += node.text;
+                  continue;
+                }
+                if (editorSchema.isInline(node)) {
+                  inlineBuf += collectVisibleText(node.children);
+                  continue;
+                }
+                flush();
+                collectNonEmptyBlockTexts(node.children, out);
+              }
+              flush();
+
+              return out;
+            };
+            const collectVoidSignature = (
+              nodes: readonly Descendant[],
+              out: string[] = []
+            ): string[] => {
+              for (const node of nodes) {
+                if (!ElementApi.isElement(node)) continue;
+                if (editorSchema.isVoid(node)) {
+                  const record = node as Record<string, unknown>;
+                  const detail =
+                    typeof record.url === 'string'
+                      ? record.url
+                      : typeof record.texExpression === 'string'
+                        ? record.texExpression
+                        : typeof record.ref === 'string'
+                          ? record.ref
+                          : '';
+
+                  out.push(`${node.type}\0${detail}`);
+                } else {
+                  collectVoidSignature(node.children, out);
+                }
+              }
+
+              return out;
+            };
 
             const projectedProposed = project(review, 'proposed');
 
             if (!projectedProposed.ok) return false;
+            const fittedProposed = editorSchema.fitDocument(
+              projectedProposed.document
+            ).children;
+
             if (
-              collectVisibleText(
-                editorSchema.fitDocument(projectedProposed.document).children
-              ) !== collectVisibleText(proposed.children)
+              !dequal(
+                collectNonEmptyBlockTexts(fittedProposed),
+                collectNonEmptyBlockTexts(proposed.children)
+              ) ||
+              !dequal(
+                collectVoidSignature(fittedProposed),
+                collectVoidSignature(proposed.children)
+              )
             ) {
               return false;
             }
@@ -1836,13 +1941,32 @@ const compileDocxImportTarget = <V extends Value>(
             const nativeAccepted = project(nativeReview, 'accepted');
 
             if (!projectedAccepted.ok || !nativeAccepted.ok) return false;
+            const fittedAccepted = editorSchema.fitDocument(
+              projectedAccepted.document
+            ).children;
+            const fittedNativeAccepted = editorSchema.fitDocument(
+              nativeAccepted.document
+            ).children;
+
+            const isSubsequence = (
+              needle: readonly string[],
+              haystack: readonly string[]
+            ): boolean => {
+              let i = 0;
+
+              for (const item of haystack) {
+                if (i < needle.length && needle[i] === item) i += 1;
+              }
+
+              return i === needle.length;
+            };
 
             return (
-              collectVisibleText(
-                editorSchema.fitDocument(projectedAccepted.document).children
-              ) ===
-              collectVisibleText(
-                editorSchema.fitDocument(nativeAccepted.document).children
+              collectVisibleText(fittedAccepted) ===
+                collectVisibleText(fittedNativeAccepted) &&
+              isSubsequence(
+                collectVoidSignature(fittedAccepted),
+                collectVoidSignature(fittedNativeAccepted)
               )
             );
           },
@@ -2018,15 +2142,20 @@ const readReviewPart = (
     if (isCustomXmlItem(name)) candidates.add(name);
   }
 
+  let matched: ReviewPart | null | undefined;
+  let matchCount = 0;
+
   for (const part of candidates) {
     const doc = parseOptionalXml(entries, part);
 
     if (!doc || doc.root.uri !== REVIEW_PART_NAMESPACE) continue;
 
-    return parseReviewPart(xmlTextContent(doc.root));
+    matchCount += 1;
+    if (matchCount > 1) return null;
+    matched = parseReviewPart(xmlTextContent(doc.root));
   }
 
-  return undefined;
+  return matched;
 };
 
 type VerifiedReviewBindings = Readonly<{
