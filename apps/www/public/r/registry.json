@@ -2949,7 +2949,7 @@
     {
       "name": "agent-chat",
       "title": "Agent Chat",
-      "description": "Sidebar agent chat with decoupled suggest/direct editing, per-turn rollback, conflict diff handoff, and opt-in suggest-only WebMCP.",
+      "description": "Sidebar agent chat with suggest/direct editing, active selection and comment chips, handwritten ink review, and opt-in suggest-only WebMCP.",
       "dependencies": [
         "@ai-sdk/react@4",
         "ai@7",
@@ -4815,8 +4815,13 @@
       "dependencies": [
         "@ai-sdk/gateway@4",
         "ai@7",
+        "platejs",
         "zod",
-        "next"
+        "diff-match-patch-ts@^0.6.0",
+        "next",
+        "remark-parse@^11.0.0",
+        "remark-stringify@^11.0.0",
+        "unified@^11.0.5"
       ],
       "registryDependencies": [
         "https://platejs.org/r/copilot-api.json"
@@ -5005,26 +5010,6 @@
           "path": "src/registry/components/editor/inert-remote-media.tsx",
           "type": "registry:component",
           "target": "@components/editor/inert-remote-media.tsx"
-        }
-      ],
-      "type": "registry:component"
-    },
-    {
-      "name": "webmcp",
-      "description": "Registers editor agent tools on the browser WebMCP context and an in-memory one for in-app agents.",
-      "dependencies": [
-        "@ai-sdk/mcp@2",
-        "platejs",
-        "diff-match-patch-ts@^0.6.0",
-        "remark-parse@^11.0.0",
-        "remark-stringify@^11.0.0",
-        "unified@^11.0.5"
-      ],
-      "files": [
-        {
-          "path": "src/registry/components/editor/webmcp.ts",
-          "type": "registry:component",
-          "target": "@components/editor/webmcp.ts"
         }
       ],
       "type": "registry:component"

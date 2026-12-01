@@ -23,18 +23,25 @@ const AI_STATE_LABELS: Readonly<Record<string, string>> = {
   writing: 'Writing',
 };
 
+const AI_TOOL_LABELS: Readonly<Record<string, string>> = {
+  read_ink: 'Reviewing ink',
+};
+
 const resolveAIStatus = (
   meta: Readonly<Record<string, unknown>> | undefined
 ): Readonly<{ isAI: boolean; state?: string; statusLabel?: string }> => {
   if (!meta || meta.ai !== true) return { isAI: false };
 
   const rawState = typeof meta.state === 'string' ? meta.state : undefined;
+  const rawTool = typeof meta.tool === 'string' ? meta.tool : undefined;
   const customLabel =
     typeof meta.label === 'string' && meta.label.trim().length > 0
       ? meta.label.trim()
       : undefined;
   const statusLabel =
-    customLabel ?? (rawState ? AI_STATE_LABELS[rawState] : undefined);
+    customLabel ??
+    (rawTool ? AI_TOOL_LABELS[rawTool] : undefined) ??
+    (rawState ? AI_STATE_LABELS[rawState] : undefined);
 
   return {
     isAI: true,

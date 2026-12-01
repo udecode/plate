@@ -658,6 +658,7 @@ const FOUNDATIONAL_BLOCKERS = {
 };
 
 const STEP_AREAS = {
+  'agent-invariants': ['packages/platejs'],
   'authored-order': ['packages/plitejs'],
   'authored-recording': ['packages/plitejs'],
   'autoformat-rules': ['apps/www', 'packages/platejs'],

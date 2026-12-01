@@ -280,7 +280,7 @@ export const registryFeatures: Registry['items'] = [
     registryDependencies: ['@plate/ai-api'],
     type: 'registry:component',
     description:
-      'Sidebar agent chat with decoupled suggest/direct editing, per-turn rollback, conflict diff handoff, and opt-in suggest-only WebMCP.',
+      'Sidebar agent chat with suggest/direct editing, active selection and comment chips, handwritten ink review, and opt-in suggest-only WebMCP.',
     title: 'Agent Chat',
     meta: {
       docs: [{ route: '/docs/ai', title: 'AI' }],

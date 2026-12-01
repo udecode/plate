@@ -134,7 +134,7 @@ export function InkEditor() {
 
 ### What the agent receives
 
-When you click **Send** on `InkDock` (or select marks with Lasso and click **Send**), `AgentChat` executes its own confined `<prefix>_read_ink` tool against the active editor.
+When you click **Send** on `InkDock` (or select marks with Lasso and click **Send**), `AgentChat` executes its own confined `<prefix>_read_ink` tool against the active editor, publishing presence metadata with `tool: 'read_ink'` so `AiCaret` and `RemoteCursorOverlay` show `Reviewing ink` while the round is read and answered.
 
 - **Policy confinement:** Every block a mark touches is checked against the agent's `filter` (including hidden descendants) and pinned root before any passage or PNG is captured. Marks drawn on non-text media blocks are skipped from text passages and reported in `skippedVoidMarks`.
 - **Two PNG views plus structured context:** For each visible live passage (up to 6 passages per read, default `maxSide: 1600`), `InkPlugin.api.images` renders `inkOnText` (strokes over rendered text) and `inkAlone` (strokes only) in Canvas 2D alongside `blockId`, block `revision`, `text`, numbered `words`, `marks`, pixel `boxes`, and inline-void visible labels.

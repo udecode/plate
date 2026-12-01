@@ -438,6 +438,8 @@ export const registerEditorTools = (
         rawInput: Readonly<Record<string, unknown>>,
         ctx?: Readonly<{ signal?: AbortSignal }>
       ): Promise<unknown> => {
+        let targetEntry: RegisteredAgentEntry | undefined;
+
         try {
           const input =
             rawInput && typeof rawInput === 'object' && !Array.isArray(rawInput)
@@ -452,7 +454,6 @@ export const registerEditorTools = (
             );
           }
 
-          let targetEntry: RegisteredAgentEntry | undefined;
           let requestedEditorId: string | undefined;
 
           if (input.editorId !== undefined) {
@@ -571,6 +572,17 @@ export const registerEditorTools = (
             );
           }
 
+          if (
+            tool.name === `${dispatcher.prefix}_comment` &&
+            targetEntry.agent.access === 'edit' &&
+            (input.action === 'resolve' || input.action === 'reopen')
+          ) {
+            return makeReceiptError(
+              'denied',
+              'Resolving or reopening comments on edit-access custom agents is not permitted over WebMCP.'
+            );
+          }
+
           const output = await targetEntry.agent.execute(
             tool.name,
             effectiveInput,
@@ -579,12 +591,16 @@ export const registerEditorTools = (
 
           return isReadInk ? stripReadInkPngs(output) : output;
         } catch (error) {
-          const message =
-            error instanceof Error
-              ? error.message
-              : 'Tool execution failed unexpectedly.';
+          try {
+            (targetEntry?.onError ?? options.onError)?.(error);
+          } catch {
+            // Ignore observer errors so raw exceptions never escape to the tool host.
+          }
 
-          return makeReceiptError('invalid', message);
+          return makeReceiptError(
+            'invalid',
+            'Tool execution failed unexpectedly.'
+          );
         }
       };
 

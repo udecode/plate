@@ -2,6 +2,24 @@
   "schemaVersion": 1,
   "events": [
     {
+      "id": "2026-12-01-agent-bridge-confinement-and-comments",
+      "href": "/registry/changelog/2026-12-01-agent-bridge-confinement-and-comments.json",
+      "status": "draft",
+      "kind": "behavior",
+      "summary": "Server-owned /api/ai/command agent tools, active comment chip and thread jump in AgentChat, Reviewing ink status in AiCaret and RemoteCursorOverlay, and removal of unused webmcp helper",
+      "change": {
+        "type": "source",
+        "date": "2026-12-01",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["agent-chat", "ai-api", "ai-caret", "collaboration"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-01-column-lock-and-neutral-divider",
       "href": "/registry/changelog/2026-12-01-column-lock-and-neutral-divider.json",
       "status": "draft",

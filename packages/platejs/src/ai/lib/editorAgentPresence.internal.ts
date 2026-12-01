@@ -12,12 +12,14 @@ const LEASE_ID_DISALLOWED_RE = /[^A-Za-z0-9._-]+/g;
 
 export const buildPresenceMeta = (
   state: EditorAgentPresenceState,
-  label?: string
+  label?: string,
+  tool?: string
 ): Readonly<Record<string, unknown>> =>
   Object.freeze({
     ai: true,
     ...(label !== undefined && label.length > 0 ? { label } : {}),
     state,
+    ...(tool !== undefined && tool.length > 0 ? { tool } : {}),
   });
 
 export const sanitizeLeaseId = (raw?: string): string => {

@@ -157,9 +157,17 @@ const buildAgentDemoConfig = (
         (part.state === 'output-available' || part.state === 'output-error')
     )
   );
-  const readTool = body.tools?.find((item) => item.name.endsWith('_read'));
+  const rawPrefix = body.agent?.prefix;
+  const prefix =
+    typeof rawPrefix === 'string' &&
+    rawPrefix.length > 0 &&
+    rawPrefix.length <= 40 &&
+    /^[A-Za-z0-9_-]+$/.test(rawPrefix)
+      ? rawPrefix
+      : 'editor';
+  const readToolName = `${prefix}_read`;
 
-  if (!hasToolResult && readTool) {
+  if (!hasToolResult) {
     return {
       rules: [
         {
@@ -168,7 +176,7 @@ const buildAgentDemoConfig = (
           reply: [
             {
               arguments: { limit: 10 },
-              name: readTool.name,
+              name: readToolName,
               type: 'tool_call',
             },
           ],

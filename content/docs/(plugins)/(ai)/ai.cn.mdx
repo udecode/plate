@@ -107,10 +107,10 @@ export function AIEditor() {
 npm install platejs remark-parse remark-stringify unified
 ```
 
-`platejs/ai` 与 `platejs/ai/react` 不依赖任何 AI SDK。使用复制的 `use-chat`、`agent-chat`、`webmcp` 和 `ai-api` 文件时，在应用中安装 AI SDK v7 依赖：
+`platejs/ai` 与 `platejs/ai/react` 不依赖任何 AI SDK。使用复制的 `use-chat`、`agent-chat` 和 `ai-api` 文件时，在应用中安装 AI SDK v7 依赖：
 
 ```bash
-npm install ai @ai-sdk/react @ai-sdk/mcp @ai-sdk/gateway zod
+npm install ai @ai-sdk/react @ai-sdk/gateway zod
 ```
 
 ### 配置 `AIPlugin` 与共享设置
@@ -260,15 +260,12 @@ export async function POST(req: NextRequest) {
 - `ai-menu.tsx`：提供 `AIMenu`、`AIChatEditor`（通过宿主编辑器配合 `<EditorStatic fragment={draftNodes} presentation={...} inertRemoteMedia />` 渲染）和 `AILoadingBar`。
 - `agent-chat.tsx`：直接调用 `agent.execute(...)`（与浏览器 WebMCP 解耦），支持 `access?: 'suggest' | 'edit'`（默认 `'suggest'`），实时发布 Agent 状态（`Thinking`/`Reading`/`Writing`）。传入 `browserWebMCP={{ allow }}` 可显式向外部浏览器 `modelContext` 暴露工具，且 WebMCP 通道始终锁定在 `'suggest'` 上限。
 - `ai-caret.tsx`：为单人（非同步）编辑器渲染独立的 AI 光标与状态胶囊，并在已连接同步叠加层已渲染该 AI 参与者时自动隐藏。
-- `webmcp.ts`：提供 `createMemoryModelContext`，供需要私有内存 `modelContext` 的应用使用。
 
 <ComponentSource name="use-chat" />
 
 <ComponentSource name="ai-menu" />
 
 <ComponentSource name="ai-caret" />
-
-<ComponentSource name="webmcp" />
 
 </Steps>
 

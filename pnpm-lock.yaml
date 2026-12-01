@@ -233,9 +233,6 @@ importers:
       '@ai-sdk/google':
         specifier: ^4.0.128
         version: 4.0.128(zod@4.6.6)
-      '@ai-sdk/mcp':
-        specifier: ^2.0.106
-        version: 2.0.106(zod@4.6.6)
       '@ai-sdk/openai':
         specifier: ^4.0.125
         version: 4.0.125(zod@4.6.6)

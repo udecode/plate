@@ -107,10 +107,10 @@ Install the core package and Markdown peers for `platejs/ai` and `platejs/ai/rea
 npm install platejs remark-parse remark-stringify unified
 ```
 
-`platejs/ai` and `platejs/ai/react` have no AI SDK dependency. When using the copied `use-chat`, `agent-chat`, `webmcp`, and `ai-api` files, install the AI SDK v7 packages in your application:
+`platejs/ai` and `platejs/ai/react` have no AI SDK dependency. When using the copied `use-chat`, `agent-chat`, and `ai-api` files, install the AI SDK v7 packages in your application:
 
 ```bash
-npm install ai @ai-sdk/react @ai-sdk/mcp @ai-sdk/gateway zod
+npm install ai @ai-sdk/react @ai-sdk/gateway zod
 ```
 
 ### Configure `AIPlugin` and shared settings
@@ -171,7 +171,7 @@ CommentsPlugin.configure({
 
 ### Build API route
 
-The copied `/api/ai/command/route.ts` reads client-serialized Markdown context for `mode: 'inline'` and client-declared tool schemas for `mode: 'agent'`, forwarding `abortSignal: req.signal` to `streamText`. It never instantiates an editor on the server.
+The copied `/api/ai/command/route.ts` reads client-serialized Markdown context for `mode: 'inline'` and builds the `platejs/ai` tool catalog and system instructions server-side from validated `body.agent` flags for `mode: 'agent'`, stripping client `role: 'system'` messages and forwarding `abortSignal: req.signal` to `streamText`. It never instantiates an editor on the server.
 
 ```ts title="app/api/ai/command/route.ts"
 import { createGateway } from '@ai-sdk/gateway';
@@ -189,6 +189,16 @@ import {
 } from 'ai';
 import type { NextRequest } from 'next/server';
 import { NextResponse } from 'next/server';
+import { getEditorTools } from 'platejs/ai';
+import { z } from 'zod';
+
+const agentConfigSchema = z.strictObject({
+  access: z.enum(['edit', 'suggest']).optional(),
+  comments: z.boolean().optional(),
+  debug: z.boolean().optional(),
+  ink: z.boolean().optional(),
+  prefix: z.string().min(1).max(40).regex(/^[A-Za-z0-9_-]+$/).optional(),
+});
 
 export async function POST(req: NextRequest) {
   const body = await req.json();
@@ -210,20 +220,27 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: validated.error.message }, { status: 400 });
     }
 
+    const parsedAgent = agentConfigSchema.safeParse(body.agent ?? {});
+
+    if (!parsedAgent.success) {
+      return NextResponse.json({ error: 'Invalid agent configuration.' }, { status: 400 });
+    }
+
     const tools: ToolSet = Object.fromEntries(
-      (body.tools ?? []).map((def: { description: string; inputSchema: JSONSchema7; name: string }) => [
+      getEditorTools(parsedAgent.data).map((def) => [
         def.name,
         tool({
           description: def.description,
-          inputSchema: jsonSchema(def.inputSchema),
+          inputSchema: jsonSchema(def.inputSchema as JSONSchema7),
         }),
       ])
     );
 
+    const messages = validated.data.filter((msg) => msg.role !== 'system');
     const result = streamText({
       abortSignal: req.signal,
-      instructions: body.system,
-      messages: await convertToModelMessages(validated.data, { tools }),
+      instructions: 'Use the declared editor tools to inspect and edit blocks.',
+      messages: await convertToModelMessages(messages, { tools }),
       model,
       tools,
     });
@@ -258,17 +275,14 @@ Customize the copied client modules directly when changing prompts, transports, 
 
 - `use-chat.ts` serializes the visible selection on the client, starts `AIPlugin.api.start(...)`, drives AI SDK v7 `useChat`, and commits text deltas, framed table cells (`data-table`), and comments (`data-comment`).
 - `ai-menu.tsx` owns `AIMenu`, `AIChatEditor` (rendered through the host editor via `<EditorStatic fragment={draftNodes} presentation={...} inertRemoteMedia />`), and `AILoadingBar`.
-- `agent-chat.tsx` calls `agent.execute(...)` directly (decoupled from browser WebMCP), supports `access?: 'suggest' | 'edit'` (default `'suggest'`), and publishes live agent presence (`Thinking`/`Reading`/`Writing`). Pass `browserWebMCP={{ allow }}` to opt into external browser `modelContext` registration, which stays confined to `'suggest'`.
-- `ai-caret.tsx` renders a standalone AI caret and status pill in solo (non-sync) editors and suppresses itself automatically whenever a connected sync overlay already displays that AI actor.
-- `webmcp.ts` exposes `createMemoryModelContext` for apps that want a private in-memory `modelContext`.
+- `agent-chat.tsx` calls `agent.execute(...)` directly, sends validated capability flags to `/api/ai/command`, renders active selection and comment chips, jumps to comment threads or suggestions from tool markers, and publishes live agent presence (`Thinking`/`Reviewing ink`/`Reading`/`Writing`). Pass `browserWebMCP={{ allow }}` to opt into external browser `modelContext` registration, which stays confined to `'suggest'`.
+- `ai-caret.tsx` renders a standalone AI caret and status pill in solo (non-sync) editors (mapping neutral `meta.tool === 'read_ink'` to `'Reviewing ink'`) and suppresses itself automatically whenever a connected sync overlay already displays that AI actor.
 
 <ComponentSource name="use-chat" />
 
 <ComponentSource name="ai-menu" />
 
 <ComponentSource name="ai-caret" />
-
-<ComponentSource name="webmcp" />
 
 </Steps>
 
@@ -282,13 +296,13 @@ Customize the copied client modules directly when changing prompts, transports, 
 
 | Tool name | Writes | Included when | Purpose |
 | --- | --- | --- | --- |
-| `editor_read` | No | Always | Paginate visible blocks as Markdown with block IDs and revisions, scan headings with `outline: true`, or read the filtered selection with `includeSelection: true`. |
+| `editor_read` | No | Always | Paginate visible blocks as Markdown with block IDs, revisions, and optional `openComments` counts (when `comments: true`), scan headings with `outline: true`, or read the filtered selection with `includeSelection: true`. |
 | `editor_find` | No | Always | Search visible text and return matching `blockId`, `revision`, and excerpt. |
 | `editor_edit` | Yes | Always | Edit one or more blocks/table cells (`edits`) atomically after checking `expectedRevision`; blocks support `mode` (`'replace'`, `'insert_before'`, `'insert_after'`, `'delete'`), while table cells are replace-only. Lands as a suggestion under `access: 'suggest'`, or directly by default under `access: 'edit'` (optional `delivery: 'direct' \| 'suggest'`). |
 | `editor_list_suggestions` | No | Always | Paginate pending suggestions with `changeId`, `authorId`, `revision`, `nextCursor`, and summary. |
 | `editor_withdraw_suggestion` | Yes | Always | Withdraw the agent's own pending suggestion checked against `expectedRevision`. |
-| `editor_list_comments` | No | `comments: true` | Paginate visible comment threads with bounded plain-text `messages`, authors, `changeId`, `nextCursor`, and resolution state. |
-| `editor_comment` | Yes | `comments: true` | Create an anchored comment thread on a visible `blockId` or `changeId`, or reply to an unresolved `threadId`. |
+| `editor_list_comments` | No | `comments: true` | Paginate and filter (`status`, `blockId`, `changeId`, `authorId`, `kind`, `threadId`) visible comment threads with bounded plain-text `messages`, attachment state, and resolution metadata. |
+| `editor_comment` | Yes | `comments: true` | Manage comments via `action` (`'create'`, `'reply'`, `'edit'`, `'delete'`, `'resolve'`, `'reopen'`). `edit` and `delete` require `messageId` and apply only to the agent's own messages (`delete` removes only that message, preserving other replies). Under `access: 'suggest'` and WebMCP, `resolve` and `reopen` apply only to threads authored by the agent. |
 | `editor_read_ink` | No | `ink: true` | Read handwritten ink passages and rendered `inkAlone` / `inkOnText` PNG images when `InkPlugin` is mounted. |
 | `editor_set_ink_digitized` | Yes | `ink: true` | Mark addressed ink strokes as digitized after proposing text edits or comments. |
 | `editor_debug_inspect` | No | `debug: true` | Inspect filtered editor structure, revision, and selection. |
@@ -380,11 +394,17 @@ export function EditorWebMCPBridge({ editorId }: { editorId: string }) {
     exposedTo: ['https://app.example.com'],
   });
 
-  return presence ? <span>{presence.label ?? presence.state}</span> : null;
+  return presence ? (
+    <span>
+      {typeof presence.meta?.label === 'string'
+        ? presence.meta.label
+        : presence.state}
+    </span>
+  ) : null;
 }
 ```
 
-When multiple editors register against the same `(modelContext, prefix)` pair, `registerEditorTools` multiplexes them behind one dispatcher and routes calls by `editorId`. Multiplexed editors under one prefix must share matching `exposedTo`, `comments`, and `debug` options, or use distinct `prefix` values.
+When multiple editors register against the same `(modelContext, prefix)` pair, `registerEditorTools` multiplexes them behind one dispatcher and routes calls by `editorId`. Multiplexed editors under one prefix must share matching `exposedTo`, `comments`, `debug`, and `ink` options, or use distinct `prefix` values.
 
 ## Framework recipes
 
@@ -407,7 +427,14 @@ export function DurableAgentChat() {
     () =>
       new WorkflowChatTransport({
         api: '/api/ai/workflow',
-        body: () => ({ tools: agent.tools }),
+        body: () => ({
+          agent: {
+            access: agent.access,
+            comments: agent.comments,
+            ink: agent.ink,
+            prefix: agent.prefix,
+          },
+        }),
       })
   );
 
@@ -714,7 +741,7 @@ React hook from `platejs/ai/react` that memoizes a `createEditorAgent` instance 
 
 | Name | Type | Description |
 | --- | --- | --- |
-| `options` | `EditorAgentOptions` | Agent identity, visibility `filter`, authorization `allow`, `allowRemoteMediaUrl`, `comments`, `debug`, `editorId`, `idempotencyStore`, `ink`, and `prefix`. |
+| `options` | `EditorAgentOptions` | Agent `access` (`'suggest'` or `'edit'`), identity `authorId`, visibility `filter`, authorization `allow`, `allowRemoteMediaUrl`, `comments`, `debug`, `editorId`, `idempotencyStore`, `ink`, and `prefix`. |
 
 ### `useWebMCP`
 
@@ -731,9 +758,9 @@ React hook from `platejs/ai/react` that registers an `EditorAgent` with one or m
 
 Headless exports from `platejs/ai`:
 
-- `getEditorTools(options?: GetEditorToolsOptions): readonly EditorToolDefinition[]` builds the JSON Schema tool list (`prefix` defaults to `'editor'`, `comments`, `debug`, and `ink` default to `false`).
+- `getEditorTools(options?: GetEditorToolsOptions): readonly EditorToolDefinition[]` builds the JSON Schema tool list (`access` defaults to `'suggest'`, `prefix` defaults to `'editor'`, and `comments`, `debug`, and `ink` default to `false`).
 - `createEditorAgent(editor, options: EditorAgentOptions): EditorAgent` executes those tools serially against `editor` with required `authorId` and `filter`.
-- `createSyncServerAgent(server, options: SyncServerAgentOptions): EditorAgent` executes those tools against an authoritative sync server room (`server.run`) under a fixed `{ access: 'suggest', actor: authorId, decide: false }` grant (`comments` is always `false`).
+- `createSyncServerAgent(server, options: SyncServerAgentOptions): EditorAgent` executes those tools against an authoritative sync server room (`server.run`) under a fixed `{ access, actor: authorId, decide: false }` grant (`access` defaults to `'suggest'`; `comments` is always `false`).
 - `registerEditorTools(agent, options: RegisterEditorToolsOptions): () => void` registers the agent on `document.modelContext`, `navigator.modelContext`, or explicit `modelContext` targets (no-op on SSR) and returns an idempotent teardown function.
 
 ### Locked context helpers

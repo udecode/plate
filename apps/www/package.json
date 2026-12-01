@@ -48,7 +48,6 @@
   "dependencies": {
     "@ai-sdk/gateway": "^4.0.157",
     "@ai-sdk/google": "^4.0.128",
-    "@ai-sdk/mcp": "^2.0.106",
     "@ai-sdk/openai": "^4.0.125",
     "@ai-sdk/react": "^4.0.189",
     "@aws-sdk/client-s3": "^3.1079.0",

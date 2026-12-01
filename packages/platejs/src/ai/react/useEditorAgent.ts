@@ -270,9 +270,14 @@ export function useEditorAgent(options: EditorAgentOptions): EditorAgent {
 export function useEditorAgentPresence(
   agent: EditorAgent | null | undefined
 ): EditorAgentPresence | null {
-  return React.useSyncExternalStore(
-    (onStoreChange) =>
+  const subscribe = React.useCallback(
+    (onStoreChange: () => void) =>
       agent ? agent.subscribePresence(onStoreChange) : () => {},
+    [agent]
+  );
+
+  return React.useSyncExternalStore(
+    subscribe,
     () => (agent ? agent.presence() : null),
     () => null
   );
@@ -376,6 +381,54 @@ export function useEditorAgentCaretGeometry(
       return undefined;
     }
 
+    const ownerWindow = editable.ownerDocument.defaultView ?? window;
+    let rafId: number | null = null;
+
+    const resolveClipRect = (): ViewportRect | null => {
+      const rawEditable = editable.getBoundingClientRect();
+
+      if (rawEditable.width <= 0 || rawEditable.height <= 0) return null;
+
+      let clip = toViewportRect(rawEditable);
+      let ancestor = editable.parentElement;
+
+      while (ancestor) {
+        const style = ownerWindow.getComputedStyle(ancestor);
+        const clipsX =
+          style.overflowX === 'auto' ||
+          style.overflowX === 'scroll' ||
+          style.overflowX === 'hidden' ||
+          style.overflowX === 'clip';
+        const clipsY =
+          style.overflowY === 'auto' ||
+          style.overflowY === 'scroll' ||
+          style.overflowY === 'hidden' ||
+          style.overflowY === 'clip';
+
+        if (clipsX || clipsY) {
+          const ancestorRect = ancestor.getBoundingClientRect();
+          const next = clipViewportRect(
+            clip,
+            toViewportRect({
+              bottom: clipsY ? ancestorRect.bottom : clip.bottom,
+              height: clipsY ? ancestorRect.height : clip.height,
+              left: clipsX ? ancestorRect.left : clip.left,
+              right: clipsX ? ancestorRect.right : clip.right,
+              top: clipsY ? ancestorRect.top : clip.top,
+              width: clipsX ? ancestorRect.width : clip.width,
+            })
+          );
+
+          if (!next) return null;
+          clip = next;
+        }
+
+        ancestor = ancestor.parentElement;
+      }
+
+      return clip;
+    };
+
     const measure = () => {
       const domApi = (
         editor.api as Readonly<{
@@ -391,9 +444,9 @@ export function useEditorAgentCaretGeometry(
         return;
       }
 
-      const rawEditable = editable.getBoundingClientRect();
+      const clipRect = resolveClipRect();
 
-      if (rawEditable.width <= 0 || rawEditable.height <= 0) {
+      if (!clipRect) {
         setGeometry(null);
 
         return;
@@ -409,7 +462,6 @@ export function useEditorAgentCaretGeometry(
         return;
       }
 
-      const clipRect = toViewportRect(rawEditable);
       const boundingRect = toViewportRect(rawBounding);
       const focusRect = rawFocus ? toViewportRect(rawFocus) : boundingRect;
       const clippedFocus = clipViewportRect(focusRect, clipRect);
@@ -436,20 +488,40 @@ export function useEditorAgentCaretGeometry(
       );
     };
 
+    const schedulePostPaintMeasure = () => {
+      if (typeof ownerWindow.requestAnimationFrame !== 'function') {
+        measure();
+
+        return;
+      }
+      if (rafId !== null) return;
+      rafId = ownerWindow.requestAnimationFrame(() => {
+        rafId = null;
+        measure();
+      });
+    };
+
     measure();
-    const stopCommit = editor.subscribeCommit(measure);
+    const stopCommit = editor.subscribeCommit(schedulePostPaintMeasure);
     const resizeObserver =
       typeof ResizeObserver === 'function' ? new ResizeObserver(measure) : null;
 
     resizeObserver?.observe(editable);
-    window.addEventListener('resize', measure);
-    window.addEventListener('scroll', measure, true);
+    ownerWindow.addEventListener('resize', measure);
+    ownerWindow.addEventListener('scroll', measure, true);
 
     return () => {
       stopCommit();
+      if (
+        rafId !== null &&
+        typeof ownerWindow.cancelAnimationFrame === 'function'
+      ) {
+        ownerWindow.cancelAnimationFrame(rafId);
+        rafId = null;
+      }
       resizeObserver?.disconnect();
-      window.removeEventListener('resize', measure);
-      window.removeEventListener('scroll', measure, true);
+      ownerWindow.removeEventListener('resize', measure);
+      ownerWindow.removeEventListener('scroll', measure, true);
     };
   }, [editableRef, editor, presence]);
 

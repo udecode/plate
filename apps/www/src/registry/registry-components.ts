@@ -4,7 +4,7 @@ import { registryFeatures } from './registry-features';
 
 const registryApi: Registry['items'] = [
   {
-    dependencies: ['@ai-sdk/gateway@4', 'ai@7', 'zod'],
+    dependencies: ['@ai-sdk/gateway@4', 'ai@7', 'platejs', 'zod'],
     files: [
       {
         path: 'app/api/ai/command/route.ts',
@@ -133,19 +133,6 @@ export const registryComponents: Registry['items'] = [
       },
     ],
     name: 'inert-remote-media',
-    type: 'registry:component',
-  },
-  {
-    dependencies: ['@ai-sdk/mcp@2', 'platejs'],
-    description:
-      'Registers editor agent tools on the browser WebMCP context and an in-memory one for in-app agents.',
-    files: [
-      {
-        path: 'components/editor/webmcp.ts',
-        type: 'registry:component',
-      },
-    ],
-    name: 'webmcp',
     type: 'registry:component',
   },
 ];

@@ -936,6 +936,18 @@ export const steps = [
     key: [],
   },
   {
+    name: 'agent-invariants',
+    cores: 1,
+    private: true,
+    run: 'pnpm check:agent-invariants',
+    light: 'pnpm check:agent-invariants --light',
+    affected: runsScript(
+      'packages/platejs/scripts/agent-invariants.ts',
+      'packages/platejs/src/ai/'
+    ),
+    key: [],
+  },
+  {
     name: 'ink-invariants',
     cores: 1,
     private: true,

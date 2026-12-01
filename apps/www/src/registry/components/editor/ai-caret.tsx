@@ -19,6 +19,10 @@ const AI_STATE_LABELS: Readonly<Record<string, string>> = {
   writing: 'Writing',
 };
 
+const AI_TOOL_LABELS: Readonly<Record<string, string>> = {
+  read_ink: 'Reviewing ink',
+};
+
 const LABEL_INSET = 4;
 
 type OptionalSyncApi = Readonly<{
@@ -106,8 +110,12 @@ export function AiCaret({
     presence.meta.label.trim().length > 0
       ? presence.meta.label.trim()
       : undefined;
+  const rawTool =
+    typeof presence?.meta?.tool === 'string' ? presence.meta.tool : undefined;
   const statusLabel =
-    rawLabel ?? (presence ? AI_STATE_LABELS[presence.state] : undefined);
+    rawLabel ??
+    (rawTool ? AI_TOOL_LABELS[rawTool] : undefined) ??
+    (presence ? AI_STATE_LABELS[presence.state] : undefined);
 
   const clipRect =
     presence?.selection && geometry?.visible?.focusRect
@@ -161,18 +169,20 @@ export function AiCaret({
       );
     };
 
+    const ownerWindow = element.ownerDocument.defaultView ?? window;
+
     measure();
     const resizeObserver =
       typeof ResizeObserver === 'function' ? new ResizeObserver(measure) : null;
 
     resizeObserver?.observe(element);
-    window.addEventListener('resize', measure);
-    window.addEventListener('scroll', measure, true);
+    ownerWindow.addEventListener('resize', measure);
+    ownerWindow.addEventListener('scroll', measure, true);
 
     return () => {
       resizeObserver?.disconnect();
-      window.removeEventListener('resize', measure);
-      window.removeEventListener('scroll', measure, true);
+      ownerWindow.removeEventListener('resize', measure);
+      ownerWindow.removeEventListener('scroll', measure, true);
     };
   }, [editableRef, presence, syncedCursorActive]);
 

@@ -1,5 +1,5 @@
 {
-  "generation": "31deaa1f6aec5f93c5714922f2faecdc4717b22ef40fcaa771886942381dafb0",
+  "generation": "e4883aeffd8614136600c2474007ce9489748445d257e8d664b55e1795ce6997",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -3010,7 +3010,7 @@
           ],
           "name": "agent-chat",
           "type": "registry:component",
-          "description": "Sidebar agent chat with decoupled suggest/direct editing, per-turn rollback, conflict diff handoff, and opt-in suggest-only WebMCP.",
+          "description": "Sidebar agent chat with suggest/direct editing, active selection and comment chips, handwritten ink review, and opt-in suggest-only WebMCP.",
           "title": "Agent Chat",
           "meta": {
             "docs": [
@@ -4877,8 +4877,13 @@
           "dependencies": [
             "@ai-sdk/gateway@4",
             "ai@7",
+            "platejs",
             "zod",
-            "next"
+            "diff-match-patch-ts@^0.6.0",
+            "next",
+            "remark-parse@^11.0.0",
+            "remark-stringify@^11.0.0",
+            "unified@^11.0.5"
           ],
           "files": [
             {
@@ -5072,26 +5077,6 @@
             }
           ],
           "name": "inert-remote-media",
-          "type": "registry:component"
-        },
-        {
-          "dependencies": [
-            "@ai-sdk/mcp@2",
-            "platejs",
-            "diff-match-patch-ts@^0.6.0",
-            "remark-parse@^11.0.0",
-            "remark-stringify@^11.0.0",
-            "unified@^11.0.5"
-          ],
-          "description": "Registers editor agent tools on the browser WebMCP context and an in-memory one for in-app agents.",
-          "files": [
-            {
-              "path": "components/editor/webmcp.ts",
-              "type": "registry:component",
-              "target": "@components/editor/webmcp.ts"
-            }
-          ],
-          "name": "webmcp",
           "type": "registry:component"
         },
         {
@@ -11543,7 +11528,7 @@
           ],
           "name": "agent-chat",
           "type": "registry:component",
-          "description": "Sidebar agent chat with decoupled suggest/direct editing, per-turn rollback, conflict diff handoff, and opt-in suggest-only WebMCP.",
+          "description": "Sidebar agent chat with suggest/direct editing, active selection and comment chips, handwritten ink review, and opt-in suggest-only WebMCP.",
           "title": "Agent Chat",
           "meta": {
             "docs": [
@@ -13410,8 +13395,13 @@
           "dependencies": [
             "@ai-sdk/gateway@4",
             "ai@7",
+            "platejs",
             "zod",
-            "next"
+            "diff-match-patch-ts@^0.6.0",
+            "next",
+            "remark-parse@^11.0.0",
+            "remark-stringify@^11.0.0",
+            "unified@^11.0.5"
           ],
           "files": [
             {
@@ -13605,26 +13595,6 @@
             }
           ],
           "name": "inert-remote-media",
-          "type": "registry:component"
-        },
-        {
-          "dependencies": [
-            "@ai-sdk/mcp@2",
-            "platejs",
-            "diff-match-patch-ts@^0.6.0",
-            "remark-parse@^11.0.0",
-            "remark-stringify@^11.0.0",
-            "unified@^11.0.5"
-          ],
-          "description": "Registers editor agent tools on the browser WebMCP context and an in-memory one for in-app agents.",
-          "files": [
-            {
-              "path": "components/editor/webmcp.ts",
-              "type": "registry:component",
-              "target": "@components/editor/webmcp.ts"
-            }
-          ],
-          "name": "webmcp",
           "type": "registry:component"
         },
         {

@@ -9913,6 +9913,17 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/ai:EditorCommentAction": {
+          "aliases": [],
+          "documentation": "Lifecycle action accepted by the unified comment tool.",
+          "entrypoint": "platejs/ai",
+          "kind": "type",
+          "name": "EditorCommentAction",
+          "runtime": false,
+          "signature": "type EditorCommentAction = 'create' | 'delete' | 'edit' | 'reopen' | 'reply' | 'resolve';",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/ai:EditorCommentEntry": {
           "aliases": [],
           "documentation": "Plain-text comment message entry returned by the comment-threads listing tool.",
@@ -9931,7 +9942,18 @@
           "kind": "type",
           "name": "EditorCommentsListResult",
           "runtime": false,
-          "signature": "type EditorCommentsListResult = EditorToolErrorResult | Readonly<{\n  code: 'ok';\n  comments: ReadonlyArray<Readonly<{\n    changeId?: string;\n    elementId?: string;\n    messages: readonly EditorCommentEntry[];\n    question?: string;\n    quote?: string;\n    resolved: boolean;\n    threadId: string;\n  }>>;\n  kind: 'comments';\n  more: number;\n  nextCursor: string | null;\n  ok: true;\n  postRevision: string;\n  preRevision: string;\n  truncated: boolean;\n}>;",
+          "signature": "type EditorCommentsListResult = EditorToolErrorResult | Readonly<{\n  code: 'ok';\n  comments: readonly EditorCommentThreadItem[];\n  kind: 'comments';\n  more: number;\n  nextCursor: string | null;\n  ok: true;\n  postRevision: string;\n  preRevision: string;\n  truncated: boolean;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
+        "platejs/ai:EditorCommentThreadItem": {
+          "aliases": [],
+          "documentation": "Lean serialized thread entry returned by the comment-threads listing tool.",
+          "entrypoint": "platejs/ai",
+          "kind": "type",
+          "name": "EditorCommentThreadItem",
+          "runtime": false,
+          "signature": "type EditorCommentThreadItem = Readonly<{\n  attached: boolean;\n  changeId?: string;\n  changeStatus?: CommentChangeTargetStatus;\n  elementId?: string;\n  kind?: 'answer' | 'note' | 'question';\n  messages: readonly EditorCommentEntry[];\n  question?: string;\n  quote?: string;\n  resolved: boolean;\n  resolvedAt?: string;\n  threadId: string;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -10008,7 +10030,7 @@
           "kind": "type",
           "name": "EditorReadBlock",
           "runtime": false,
-          "signature": "type EditorReadBlock = Readonly<{\n  id: string;\n  level?: number;\n  locked: boolean;\n  markdown: string;\n  revision: string;\n  type: string;\n}>;",
+          "signature": "type EditorReadBlock = Readonly<{\n  id: string;\n  level?: number;\n  locked: boolean;\n  markdown: string;\n  openComments?: number;\n  revision: string;\n  type: string;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -10140,7 +10162,7 @@
           "kind": "type",
           "name": "EditorWriteReceipt",
           "runtime": false,
-          "signature": "type EditorWriteReceipt = EditorToolErrorResult | Readonly<{\n  affectedBlockIds: readonly string[];\n  blockRevisions?: Readonly<Record<string, string>>;\n  changeId?: string;\n  code: 'applied';\n  commentId?: string;\n  delivery?: 'direct' | 'suggest';\n  digitized?: boolean;\n  kind: 'write';\n  markIds?: readonly string[];\n  ok: true;\n  postRevision: string;\n  preRevision: string;\n  threadId?: string;\n}>;",
+          "signature": "type EditorWriteReceipt = EditorToolErrorResult | Readonly<{\n  affectedBlockIds: readonly string[];\n  blockRevisions?: Readonly<Record<string, string>>;\n  changeId?: string;\n  code: 'applied';\n  commentId?: string;\n  delivery?: 'direct' | 'suggest';\n  digitized?: boolean;\n  kind: 'write';\n  markIds?: readonly string[];\n  ok: true;\n  postRevision: string;\n  preRevision: string;\n  resolved?: boolean;\n  threadId?: string;\n}>;",
           "source": null,
           "typeParameters": []
         },
