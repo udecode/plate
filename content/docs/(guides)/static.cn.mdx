@@ -330,33 +330,31 @@ export default async function Page() {
 
 `EditorStatic` 会渲染已配置的 node component 和 render attribute，但会忽略 `slots.wrapContent` 等编辑界面 slot。导出文档需要外层 shell 时，请在应用层包装 `result.data`。
 
+### 渲染独立文档
+
+直接传入持久化的 `EditorDocumentValue` 与 `plugins`（以及可选的 `schema`），无需创建或管理 live editor。每次独立调用都会在休眠的按次所有权上下文上运行，不会触发插件的 `activate` 钩子，并在渲染结束后自动销毁，确保跨请求隔离：
+
 ```ts title="lib/html-serializer.ts"
-import { createEditor } from 'platejs';
+import type { EditorDocumentValue } from 'platejs';
 import { renderStaticHtml } from 'platejs/static';
 import { BaseBasicBlocksKit } from '@/components/editor/basic-blocks-static';
 
-async function getDocumentAsHtml(value: any[]) {
-  const editor = createEditor({
-    plugins: [...BaseBasicBlocksKit],
-    initialValue: value,
-  });
-
-  const result = await renderStaticHtml(editor, {
-    // component: EditorStatic, // Optional: Defaults to EditorStatic
-    props: { className: 'prose max-w-none' }, // Example: Pass props to the root div
+async function getDocumentAsHtml(document: EditorDocumentValue) {
+  const result = await renderStaticHtml(document, {
+    plugins: BaseBasicBlocksKit,
+    projection: 'accepted',
+    props: { className: 'prose max-w-none' },
   });
 
   return result.data;
 }
-
-// Example Usage:
-// const mySlateValue = [ { type: 'heading', level: 1, children: [{ text: 'My Document' }] } ];
-// getDocumentAsHtml(mySlateValue).then(console.log);
 ```
+
+在独立文档模式下传入 `options.document` 会抛出 `TypeError`。在 live editor 模式下传入 `plugins` 或 `schema` 也会抛出 `TypeError`。
 
 `props` 接收根元素的外观 props，例如 `className` 或 `style`。传入 `editor`、
 `document`、`fragment`、`inertRemoteMedia` 或 `presentation` 会抛出
-`TypeError`。editor 作为第一个参数传入，`document` 与 `presentation` 通过顶层选项传入。
+`TypeError`。editor 或独立文档作为第一个参数传入，`document`（仅限 live 模式）与 `presentation` 通过顶层选项传入。
 
 ### 导出 live editor
 
@@ -454,17 +452,19 @@ interface EditorStaticProps<E = Editor>
 -   **`inertRemoteMedia`**：在主根和子根渲染元素属性上附加 `data-editor-inert-media`，供静态媒体渲染器保持远程 URL 惰性。
 -   **`presentation`**：静态插件数组，为 live editor 提供元素、标记与函数 wrapper 绘制，同时保留 live editor 的文档、schema 与插件设置。
 
-### `renderStaticHtml(editor, options?)`
+### `renderStaticHtml(editor, options?)` 与 `renderStaticHtml(document, options)`
 
-将文档快照渲染为 HTML 字符串并返回 `{ data, diagnostics }`。
+将文档快照渲染为 HTML 字符串并返回 `{ data, diagnostics }`。既可传入 live editor（`RenderStaticHtmlOptions`），也可传入独立 `EditorDocumentValue` 与 `plugins`（`RenderStaticHtmlDocumentOptions`）。
 
 | 选项 | 类型 | 说明 |
 | --- | --- | --- |
 | `component` | `React.ComponentType<T>` | 静态根组件，默认为 `EditorStatic`。 |
-| `document` | `EditorDocumentValue` | 要渲染的文档快照，默认为 `editor.read.value()`。 |
-| `presentation` | `readonly BasePluginInput[]` | 提供元素、标记与 wrapper 静态绘制的插件数组，live editor 保留文档与插件设置。 |
+| `document` | `EditorDocumentValue` | 仅限 live editor 模式。要渲染的文档快照，默认为 `editor.read.value()`。独立文档模式下传入会抛出 `TypeError`。 |
+| `plugins` | `readonly (BasePluginInput \| PluginReference)[]` | 仅限独立文档模式（必传）。用于在休眠按次所有权上下文中校验并渲染文档的插件。live editor 模式下传入会抛出 `TypeError`。 |
+| `presentation` | `readonly BasePluginInput[]` | 提供元素、标记与 wrapper 静态绘制的插件数组，所有权上下文保留文档与插件设置。 |
 | `projection` | `'accepted' \| 'proposed'` | 存在待处理 authored changes 时必传；`'accepted'` 丢弃待处理变更，`'proposed'` 将其作为纯内容应用。 |
 | `props` | `Partial<Omit<T, 'document' \| 'editor' \| 'fragment' \| 'inertRemoteMedia' \| 'presentation'>>` | 透传给 `component` 的外观属性（传入 `editor`、`document`、`fragment`、`inertRemoteMedia` 或 `presentation` 会抛出 `TypeError`）。 |
+| `schema` | `EditorApplicationSchema` | 仅限独立文档模式。与 `plugins` 一起校验的可选应用 schema。live editor 模式下传入会抛出 `TypeError`。 |
 
 `diagnostics` 包含投影待处理变更时的 `authored-lossy-projection` 警告，以及指出 `presentation` 缺失插件名的 `missing-static-presentation` 警告。
 

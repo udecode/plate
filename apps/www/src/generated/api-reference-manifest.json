@@ -28646,14 +28646,30 @@
         },
         "platejs/static:renderStaticHtml": {
           "aliases": [],
-          "documentation": "Render one captured document through the editor's components, or through\n`presentation` when given.",
+          "documentation": "Render one captured document through the editor's components, or through\n`presentation` when given. Accepts either a live editor or a detached\n`EditorDocumentValue` paired with `{ plugins, schema? }`.",
           "entrypoint": "platejs/static",
-          "kind": "const",
+          "kind": "function",
           "name": "renderStaticHtml",
           "runtime": true,
-          "signature": "renderStaticHtml: <T extends EditorStaticProps = EditorStaticProps>(editor: EditorReference, options?: RenderStaticHtmlOptions<T>) => Promise<StaticHtmlResult>",
+          "signature": "declare function renderStaticHtml<TTarget extends EditorDocumentValue | EditorReference, T extends EditorStaticProps = EditorStaticProps>(target: TTarget, ...args: TTarget extends EditorReference ? [options?: RenderStaticHtmlOptions<T>] : [options: RenderStaticHtmlDocumentOptions<T>]): Promise<StaticHtmlResult>;",
           "source": null,
-          "typeParameters": []
+          "typeParameters": [
+            "TTarget extends EditorDocumentValue | EditorReference",
+            "T extends EditorStaticProps = EditorStaticProps"
+          ]
+        },
+        "platejs/static:RenderStaticHtmlDocumentOptions": {
+          "aliases": [],
+          "documentation": "Options for detached `renderStaticHtml(document, options)` without a live editor.",
+          "entrypoint": "platejs/static",
+          "kind": "type",
+          "name": "RenderStaticHtmlDocumentOptions",
+          "runtime": false,
+          "signature": "type RenderStaticHtmlDocumentOptions<T extends EditorStaticProps = EditorStaticProps> = Omit<RenderStaticHtmlOptions<T>, 'document' | 'plugins' | 'schema'> & Readonly<{\n  document?: undefined;\n  /** Plugins whose schema, components and slots compile this static render. */\n  plugins: readonly PluginReference[];\n  /** Optional application schema override matching the stored document. */\n  schema?: EditorApplicationSchema;\n}>;",
+          "source": null,
+          "typeParameters": [
+            "T extends EditorStaticProps = EditorStaticProps"
+          ]
         },
         "platejs/static:RenderStaticHtmlOptions": {
           "aliases": [],
@@ -28662,7 +28678,7 @@
           "kind": "type",
           "name": "RenderStaticHtmlOptions",
           "runtime": false,
-          "signature": "type RenderStaticHtmlOptions<T extends EditorStaticProps = EditorStaticProps> = {\n  /** Component used to render the captured document. */\n  component?: React$1.ComponentType<T>;\n  /** Complete document to render. Defaults to the editor's current document. */\n  document?: EditorDocumentValue;\n  /**\n   * Static plugins that draw the render, such as the app's static kit. Each\n   * element component, mark component and `wrapNode`, `wrapNodeChildren` or\n   * `afterNodeChildren` function an installed plugin declares is drawn by the\n   * plugin of the same name here, unless the installed plugin's `editOnly`\n   * leaves it out. Decoration sources with `decorate.static !== false` are\n   * also filtered by plugin name to peers present here while running the\n   * editor's activated `read`. The editor keeps the document and every other plugin\n   * setting. A drawing this list lacks is left out, so the content renders\n   * plainly, and adds a `missing-static-presentation` diagnostic; an installed\n   * tag name, such as `component: 'p'`, stays instead. `afterNodeChildren`\n   * draws from this list on an element no installed plugin renders too, and an\n   * installed `afterNodeChildren` component, `React.memo` included, with no\n   * function here is reported missing. A drawing reads plugin state through its\n   * `editor` prop. This list compiles without activating its plugins, so a\n   * drawing created in a `configure((ctx) => ...)` callback is unsupported:\n   * calling a context getter, or a kept `store`, `read` or `update`, while\n   * drawing throws; a plain value the callback copied out, such as a\n   * destructured `plugin` or `name`, keeps this list's own configuration; and\n   * `ctx.editor` reads return an empty document or throw. Pass a stable array:\n   * each new array is compiled again.\n   */\n  presentation?: readonly BasePluginInput[];\n  /**\n   * Version of an authored document to export. `accepted` drops pending changes\n   * and `proposed` applies them as plain content. Either choice adds an\n   * `authored-lossy-projection` warning while changes are pending. Required\n   * when pending changes exist; omitting it then throws a `TypeError`. A\n   * document with no pending changes renders as-is when `projection` is\n   * omitted. Any other value throws a `TypeError`.\n   */\n  projection?: 'accepted' | 'proposed';\n  /**\n   * Appearance props passed to the static editor component, such as `style`.\n   * Pass the editor as the first argument and `document` or `presentation` as\n   * top-level options.\n   */\n  props?: Partial<Omit<T, 'document' | 'editor' | 'fragment' | 'inertRemoteMedia' | 'presentation'>> & {\n    document?: never;\n    editor?: never;\n    fragment?: never;\n    inertRemoteMedia?: never;\n    presentation?: never;\n  };\n};",
+          "signature": "type RenderStaticHtmlOptions<T extends EditorStaticProps = EditorStaticProps> = {\n  /** Component used to render the captured document. */\n  component?: React$1.ComponentType<T>;\n  /** Complete document to render. Defaults to the editor's current document. */\n  document?: EditorDocumentValue;\n  /** Rejected when rendering from a live editor. Pass a detached document first instead. */\n  plugins?: never;\n  /**\n   * Static plugins that draw the render, such as the app's static kit. Each\n   * element component, mark component and `wrapNode`, `wrapNodeChildren` or\n   * `afterNodeChildren` function an installed plugin declares is drawn by the\n   * plugin of the same name here, unless the installed plugin's `editOnly`\n   * leaves it out. Decoration sources with `decorate.static !== false` are\n   * also filtered by plugin name to peers present here while running the\n   * editor's activated `read`. The editor keeps the document and every other plugin\n   * setting. A drawing this list lacks is left out, so the content renders\n   * plainly, and adds a `missing-static-presentation` diagnostic; an installed\n   * tag name, such as `component: 'p'`, stays instead. `afterNodeChildren`\n   * draws from this list on an element no installed plugin renders too, and an\n   * installed `afterNodeChildren` component, `React.memo` included, with no\n   * function here is reported missing. A drawing reads plugin state through its\n   * `editor` prop. This list compiles without activating its plugins, so a\n   * drawing created in a `configure((ctx) => ...)` callback is unsupported:\n   * calling a context getter, or a kept `store`, `read` or `update`, while\n   * drawing throws; a plain value the callback copied out, such as a\n   * destructured `plugin` or `name`, keeps this list's own configuration; and\n   * `ctx.editor` reads return an empty document or throw. Pass a stable array:\n   * each new array is compiled again.\n   */\n  presentation?: readonly BasePluginInput[];\n  /**\n   * Version of an authored document to export. `accepted` drops pending changes\n   * and `proposed` applies them as plain content. Either choice adds an\n   * `authored-lossy-projection` warning while changes are pending. Required\n   * when pending changes exist; omitting it then throws a `TypeError`. A\n   * document with no pending changes renders as-is when `projection` is\n   * omitted. Any other value throws a `TypeError`.\n   */\n  projection?: 'accepted' | 'proposed';\n  /**\n   * Appearance props passed to the static editor component, such as `style`.\n   * Pass the editor as the first argument and `document` or `presentation` as\n   * top-level options.\n   */\n  props?: Partial<Omit<T, 'document' | 'editor' | 'fragment' | 'inertRemoteMedia' | 'presentation'>> & {\n    document?: never;\n    editor?: never;\n    fragment?: never;\n    inertRemoteMedia?: never;\n    presentation?: never;\n  };\n  /** Rejected when rendering from a live editor. Pass a detached document first instead. */\n  schema?: never;\n};",
           "source": null,
           "typeParameters": [
             "T extends EditorStaticProps = EditorStaticProps"

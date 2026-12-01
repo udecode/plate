@@ -1,14 +1,29 @@
 import React from 'react';
 
 import type { AuthoredProjectionDiagnostic } from '../authored';
-import { type EditorDocumentValue, projectEditorView } from '../facade';
 import {
+  type EditorDocumentValue,
+  projectEditorView,
+  type RuntimePluginReference,
+} from '../facade';
+import {
+  assertDetachedPlugins,
   assertOptionsObject,
+  isLiveEditor,
   resolveFormatProjection,
 } from '../internal/plugin/conversionLaws';
 import { getPlateRuntimeOwner } from '../internal/plugin/plateRuntime';
-import type { BasePluginInput, Editor, EditorReference } from '../lib';
-import { projectPlateFormatDocument } from '../lib/editor/withPlite';
+import type {
+  BasePluginInput,
+  Editor,
+  EditorApplicationSchema,
+  EditorReference,
+} from '../lib';
+import {
+  buildEditor,
+  projectPlateFormatDocument,
+  withPlateFormatCompilation,
+} from '../lib/editor/withPlite';
 import {
   EditorStatic,
   type EditorStaticProps,
@@ -42,6 +57,8 @@ export type RenderStaticHtmlOptions<
   component?: React.ComponentType<T>;
   /** Complete document to render. Defaults to the editor's current document. */
   document?: EditorDocumentValue;
+  /** Rejected when rendering from a live editor. Pass a detached document first instead. */
+  plugins?: never;
   /**
    * Static plugins that draw the render, such as the app's static kit. Each
    * element component, mark component and `wrapNode`, `wrapNodeChildren` or
@@ -91,84 +108,185 @@ export type RenderStaticHtmlOptions<
     inertRemoteMedia?: never;
     presentation?: never;
   };
+  /** Rejected when rendering from a live editor. Pass a detached document first instead. */
+  schema?: never;
+};
+
+/** Options for detached `renderStaticHtml(document, options)` without a live editor. */
+export type RenderStaticHtmlDocumentOptions<
+  T extends EditorStaticProps = EditorStaticProps,
+> = Omit<RenderStaticHtmlOptions<T>, 'document' | 'plugins' | 'schema'> &
+  Readonly<{
+    document?: undefined;
+    /** Plugins whose schema, components and slots compile this static render. */
+    plugins: readonly RuntimePluginReference[];
+    /** Optional application schema override matching the stored document. */
+    schema?: EditorApplicationSchema;
+  }>;
+
+const FORBIDDEN_APPEARANCE_KEYS = [
+  'document',
+  'editor',
+  'fragment',
+  'inertRemoteMedia',
+  'presentation',
+] as const;
+
+const createDetachedStaticOwner = (
+  document: EditorDocumentValue,
+  plugins: readonly RuntimePluginReference[],
+  schema: EditorApplicationSchema | undefined
+): Readonly<{ document: EditorDocumentValue; editor: Editor }> => {
+  const schemaOption = schema === undefined ? {} : { schema };
+  const ownedDocument = withPlateFormatCompilation(
+    { plugins, ...schemaOption },
+    ({ assertDocument }) => assertDocument(document).document
+  );
+
+  return {
+    document: ownedDocument,
+    editor: buildEditor(
+      { initialValue: ownedDocument, plugins, ...schemaOption },
+      true
+    ),
+  };
 };
 
 /**
  * Render one captured document through the editor's components, or through
- * `presentation` when given.
+ * `presentation` when given. Accepts either a live editor or a detached
+ * `EditorDocumentValue` paired with `{ plugins, schema? }`.
  */
-export const renderStaticHtml = async <
+export async function renderStaticHtml<
+  TTarget extends EditorDocumentValue | EditorReference,
   T extends EditorStaticProps = EditorStaticProps,
 >(
-  editor: EditorReference,
-  options: RenderStaticHtmlOptions<T> = {}
-): Promise<StaticHtmlResult> => {
-  assertOptionsObject('Static HTML', options, true);
+  target: TTarget,
+  ...args: TTarget extends EditorReference
+    ? [options?: RenderStaticHtmlOptions<T>]
+    : [options: RenderStaticHtmlDocumentOptions<T>]
+): Promise<StaticHtmlResult> {
+  const options:
+    | RenderStaticHtmlDocumentOptions<T>
+    | RenderStaticHtmlOptions<T> = args[0] ?? {};
+  const live = isLiveEditor(target);
+
+  if (live) {
+    assertOptionsObject('Static HTML', options, true);
+    const liveOptions = options as Readonly<{
+      plugins?: unknown;
+      schema?: unknown;
+    }>;
+
+    if (liveOptions.plugins !== undefined || liveOptions.schema !== undefined) {
+      throw new TypeError(
+        'Static HTML with a live editor cannot include "plugins" or "schema". Pass a detached document as the first argument instead.'
+      );
+    }
+  } else {
+    if (
+      typeof target !== 'object' ||
+      target === null ||
+      Array.isArray(target)
+    ) {
+      throw new TypeError(
+        'Static HTML requires a live editor or a document object.'
+      );
+    }
+    assertDetachedPlugins('Static HTML', options);
+    if ((options as Readonly<{ document?: unknown }>).document !== undefined) {
+      throw new TypeError(
+        'Static HTML detached render cannot include "document" in options. Pass the document as the first argument to renderStaticHtml.'
+      );
+    }
+  }
+
   const {
     component: Component = EditorStatic as React.ComponentType<T>,
     document: documentOption,
     presentation,
     projection: rawProjection,
     props = {},
-  } = options;
+  } = options as RenderStaticHtmlOptions<T>;
   const projection = resolveFormatProjection(rawProjection);
   const appearance = { ...props } as Record<string, unknown>;
 
-  for (const key of [
-    'document',
-    'editor',
-    'fragment',
-    'inertRemoteMedia',
-    'presentation',
-  ] as const) {
+  for (const key of FORBIDDEN_APPEARANCE_KEYS) {
     if (appearance[key] !== undefined) {
       throw new TypeError(
         key === 'editor'
           ? 'Static HTML props cannot include "editor". Pass the editor as the first argument to renderStaticHtml.'
-          : key === 'document' || key === 'presentation'
-            ? `Static HTML props cannot include "${key}". Pass "${key}" as a top-level renderStaticHtml option.`
-            : `Static HTML props cannot include "${key}". "${key}" is an EditorStatic preview prop, not a renderStaticHtml option.`
+          : key === 'document'
+            ? live
+              ? 'Static HTML props cannot include "document". Pass "document" as a top-level renderStaticHtml option.'
+              : 'Static HTML props cannot include "document". Pass the document as the first argument to renderStaticHtml.'
+            : key === 'presentation'
+              ? 'Static HTML props cannot include "presentation". Pass "presentation" as a top-level renderStaticHtml option.'
+              : `Static HTML props cannot include "${key}". "${key}" is an EditorStatic preview prop, not a renderStaticHtml option.`
       );
     }
   }
-  const plateEditor = editor as unknown as Editor;
-  const document = documentOption ?? plateEditor.read.value();
-  const projected = projectPlateFormatDocument(
-    plateEditor,
-    document,
-    projection
-  );
-  const renderEditor = projectEditorView(getPlateRuntimeOwner(plateEditor), {
-    document: projected.document,
-  });
 
-  if (projection === 'proposed') {
-    recordStaticPendingMedia(plateEditor, document, renderEditor);
+  let detachedEditor: Editor | undefined;
+  let plateEditor: Editor;
+  let sourceDocument: EditorDocumentValue;
+
+  if (live) {
+    plateEditor = target;
+    sourceDocument = documentOption ?? target.read.value();
+  } else {
+    const detachedOptions = options as RenderStaticHtmlDocumentOptions<T>;
+    const detached = createDetachedStaticOwner(
+      target as EditorDocumentValue,
+      [...detachedOptions.plugins],
+      detachedOptions.schema
+    );
+
+    detachedEditor = detached.editor;
+    plateEditor = detached.editor;
+    sourceDocument = detached.document;
   }
 
-  const missing = bindStaticPresentation(renderEditor, {
-    plugins: presentation,
-  });
-  const { renderToStaticMarkup } = await loadStaticRenderer();
-  const html = renderToStaticMarkup(
-    React.createElement(Component as React.ComponentType<EditorStaticProps>, {
-      ...appearance,
-      editor: renderEditor,
-    })
-  );
+  try {
+    const projected = projectPlateFormatDocument(
+      plateEditor,
+      sourceDocument,
+      projection
+    );
+    const renderEditor = projectEditorView(getPlateRuntimeOwner(plateEditor), {
+      document: projected.document,
+    });
 
-  return Object.freeze({
-    data: html,
-    diagnostics: Object.freeze([
-      ...projected.diagnostics,
-      ...Array.from(missing.keys(), (plugin) =>
-        Object.freeze({
-          code: 'missing-static-presentation' as const,
-          message: `Plugin "${plugin}" has no drawing in the presentation, so its content was drawn without it.`,
-          plugin,
-          severity: 'warning' as const,
-        })
-      ),
-    ]),
-  });
-};
+    if (projection === 'proposed') {
+      recordStaticPendingMedia(plateEditor, sourceDocument, renderEditor);
+    }
+
+    const missing = bindStaticPresentation(renderEditor, {
+      plugins: presentation,
+    });
+    const { renderToStaticMarkup } = await loadStaticRenderer();
+    const html = renderToStaticMarkup(
+      React.createElement(Component as React.ComponentType<EditorStaticProps>, {
+        ...appearance,
+        editor: renderEditor,
+      })
+    );
+
+    return Object.freeze({
+      data: html,
+      diagnostics: Object.freeze([
+        ...projected.diagnostics,
+        ...Array.from(missing.keys(), (plugin) =>
+          Object.freeze({
+            code: 'missing-static-presentation' as const,
+            message: `Plugin "${plugin}" has no drawing in the presentation, so its content was drawn without it.`,
+            plugin,
+            severity: 'warning' as const,
+          })
+        ),
+      ]),
+    });
+  } finally {
+    detachedEditor?.destroy();
+  }
+}

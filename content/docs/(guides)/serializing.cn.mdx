@@ -160,6 +160,22 @@ Plate editor 需要恢复命名根或 metadata 时，把 Plate JSON 与文件一
 
 Cancellation、package limit、comment 与 retained source 参阅 [DOCX](/docs/docx)。
 
+## 渲染静态 HTML
+
+`renderStaticHtml` 可从独立 `EditorDocumentValue`（搭配 `plugins` 与可选 `schema`）或 live editor 渲染带组件样式的 HTML：
+
+```ts
+import { renderStaticHtml } from 'platejs/static';
+import { BaseEditorKit } from '@/components/editor/plugins-static';
+
+const detached = await renderStaticHtml(document, {
+  plugins: BaseEditorKit,
+  projection: 'accepted',
+});
+```
+
+独立文档调用会在休眠的按次所有权上下文中运行，不会激活插件，并在渲染后自动销毁。live editor 的 `presentation` 覆盖与 diagnostics 请参阅 [Static Rendering](/docs/static)。
+
 ## 处理 result
 
 HTML、Markdown 与 DOCX 使用格式自己的 diagnosed result。Success 包含 warning

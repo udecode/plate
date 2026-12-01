@@ -6,6 +6,7 @@ import { type Editor, NodeApi } from 'platejs';
 import { AuthoredPlugin, projectAuthoredDocument } from 'platejs/authored';
 import { CommentsPlugin } from 'platejs/comments/react';
 import { MarkdownPlugin } from 'platejs/markdown';
+import { type PageSettings, pageSettingsCodec } from 'platejs/pagination';
 import { useEditor, useEditorSelector, useModelEditor } from 'platejs/react';
 import { renderStaticHtml } from 'platejs/static';
 import * as React from 'react';
@@ -93,6 +94,62 @@ const readAppStyles = () =>
 
 const plural = (count: number, noun: string) =>
   `${count} ${noun}${count === 1 ? '' : 's'}`;
+
+const decodeStoredPageSettings = (value: unknown): PageSettings | null => {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return null;
+  }
+
+  const doc = value as {
+    meta?: Record<string, unknown>;
+    records?: Record<string, Record<string, unknown>>;
+  };
+  const sharedEntry = doc.records?.['shared-state']?.['layout.page'];
+
+  if (
+    typeof sharedEntry === 'object' &&
+    sharedEntry !== null &&
+    typeof (sharedEntry as { encoded?: unknown }).encoded === 'string'
+  ) {
+    try {
+      const parsed: unknown = JSON.parse(
+        (sharedEntry as { encoded: string }).encoded
+      );
+      const raw =
+        typeof parsed === 'object' && parsed !== null && 'value' in parsed
+          ? parsed.value
+          : parsed;
+
+      if (raw != null) return pageSettingsCodec.decode(raw);
+    } catch {
+      // Ignore invalid persisted register entries and fall back to default print margins.
+    }
+  }
+
+  const metaEntry = doc.meta?.['layout.page'];
+
+  if (metaEntry != null) {
+    try {
+      return pageSettingsCodec.decode(metaEntry);
+    } catch {
+      return null;
+    }
+  }
+
+  return null;
+};
+
+const formatPrintPageRule = (settings: PageSettings | null): string => {
+  if (!settings) return '@page { margin: 16mm; }';
+
+  const size = settings.preset === 'a4' ? 'A4' : 'letter';
+  const margins =
+    typeof settings.margins === 'number'
+      ? `${settings.margins}px`
+      : `${settings.margins.top}px ${settings.margins.right}px ${settings.margins.bottom}px ${settings.margins.left}px`;
+
+  return `@page { size: ${size}; margin: ${margins}; }`;
+};
 
 // Name the file after the heading of the document being exported, so a
 // pending suggested heading never names a file that excludes it and a review
@@ -610,6 +667,9 @@ export function ExportToolbarButton({ filename }: { filename?: string } = {}) {
     runExclusive(async () => {
       try {
         const { title } = naming(projection);
+        const pageRule = formatPrintPageRule(
+          decodeStoredPageSettings(model.read.value())
+        );
         const result = await renderHtml('0');
         if (!mountedRef.current) return;
 
@@ -621,7 +681,7 @@ export function ExportToolbarButton({ filename }: { filename?: string } = {}) {
     <title>${escapeHtml(title)}</title>
     ${readAppStyles()}
     <style>
-      @page { margin: 16mm; }
+      ${pageRule}
       html, body { background: #fff; color: #000; color-scheme: light; margin: 0; }
     </style>
   </head>

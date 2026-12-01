@@ -354,34 +354,37 @@ not a semantic HTML interchange serializer.
 omits editing-surface slots such as `slots.wrapContent`; wrap `result.data` in
 application presentation when the exported document needs an outer shell.
 
+### Render a detached document
+
+Pass a stored `EditorDocumentValue` with `plugins` (and optional `schema`) to
+render without creating or managing a live editor. Each detached call builds a
+dormant owner without running plugin `activate` hooks and disposes it when
+rendering finishes, keeping renders isolated across requests:
+
 ```ts title="lib/html-serializer.ts"
-import { createEditor } from 'platejs';
+import type { EditorDocumentValue } from 'platejs';
 import { renderStaticHtml } from 'platejs/static';
 import { BaseBasicBlocksKit } from '@/components/editor/basic-blocks-static';
 
-async function getDocumentAsHtml(value: any[]) {
-  const editor = createEditor({
-    plugins: [...BaseBasicBlocksKit],
-    initialValue: value,
-  });
-
-  const result = await renderStaticHtml(editor, {
-    // component: EditorStatic, // Optional: Defaults to EditorStatic
-    props: { className: 'prose max-w-none' }, // Example: Pass props to the root div
+async function getDocumentAsHtml(document: EditorDocumentValue) {
+  const result = await renderStaticHtml(document, {
+    plugins: BaseBasicBlocksKit,
+    projection: 'accepted',
+    props: { className: 'prose max-w-none' },
   });
 
   return result.data;
 }
-
-// Example Usage:
-// const value = [ { type: 'heading', level: 1, children: [{ text: 'My Document' }] } ];
-// getDocumentAsHtml(value).then(console.log);
 ```
+
+Passing `document` in options on a detached call throws a `TypeError`. Passing
+`plugins` or `schema` on a live-editor call throws a `TypeError`.
 
 `props` takes appearance props for the root element, such as `className` or
 `style`. It throws a `TypeError` for `editor`, `document`, `fragment`,
-`inertRemoteMedia`, or `presentation`. Pass the editor as the first argument
-and `document` or `presentation` as top-level options.
+`inertRemoteMedia`, or `presentation`. Pass the editor or detached document as
+the first argument and `document` (live mode only) or `presentation` as
+top-level options.
 
 ### Export a live editor
 
@@ -485,17 +488,19 @@ interface EditorStaticProps<E = Editor>
 - **`inertRemoteMedia`**: Marks rendered main and child-root element attributes with `data-editor-inert-media` for inert static media previews.
 - **`presentation`**: Static plugin array supplying element, mark, and function wrapper drawings while the live editor keeps the document, schema, and plugin settings.
 
-### `renderStaticHtml(editor, options?)`
+### `renderStaticHtml(editor, options?)` and `renderStaticHtml(document, options)`
 
-Renders one document snapshot to an HTML string and returns `{ data, diagnostics }`.
+Renders one document snapshot to an HTML string and returns `{ data, diagnostics }`. Pass either a live editor (`RenderStaticHtmlOptions`) or a detached `EditorDocumentValue` with `plugins` (`RenderStaticHtmlDocumentOptions`).
 
 | Option | Type | Description |
 | --- | --- | --- |
 | `component` | `React.ComponentType<T>` | Static root component. Defaults to `EditorStatic`. |
-| `document` | `EditorDocumentValue` | Document snapshot to render. Defaults to `editor.read.value()`. |
-| `presentation` | `readonly BasePluginInput[]` | Static plugins supplying element, mark, and wrapper drawings while the live editor keeps the document and plugin settings. |
+| `document` | `EditorDocumentValue` | Live-editor mode only. Document snapshot to render instead of `editor.read.value()`. Throws `TypeError` in detached mode. |
+| `plugins` | `readonly (BasePluginInput \| PluginReference)[]` | Detached mode only (required). Plugins used to validate and render the document on a dormant per-call owner. Throws `TypeError` in live-editor mode. |
+| `presentation` | `readonly BasePluginInput[]` | Static plugins supplying element, mark, and wrapper drawings while the owner keeps the document and plugin settings. |
 | `projection` | `'accepted' \| 'proposed'` | Required when pending authored changes exist; `'accepted'` drops pending changes and `'proposed'` applies them as plain content. |
 | `props` | `Partial<Omit<T, 'document' \| 'editor' \| 'fragment' \| 'inertRemoteMedia' \| 'presentation'>>` | Appearance props forwarded to `component` (`editor`, `document`, `fragment`, `inertRemoteMedia`, and `presentation` throw a `TypeError`). |
+| `schema` | `EditorApplicationSchema` | Detached mode only. Optional application schema validated alongside `plugins`. Throws `TypeError` in live-editor mode. |
 
 `diagnostics` contains `authored-lossy-projection` warnings (when projecting pending changes) and `missing-static-presentation` warnings naming any `plugin` omitted from `presentation`.
 

@@ -169,6 +169,25 @@ when another Plate editor must recover named roots or metadata.
 See [DOCX](/docs/docx) for cancellation, package limits, comments, and retained
 source.
 
+## Render static HTML
+
+`renderStaticHtml` renders component-styled HTML from either a detached
+`EditorDocumentValue` (with `plugins` and optional `schema`) or a live editor:
+
+```ts
+import { renderStaticHtml } from 'platejs/static';
+import { BaseEditorKit } from '@/components/editor/plugins-static';
+
+const detached = await renderStaticHtml(document, {
+  plugins: BaseEditorKit,
+  projection: 'accepted',
+});
+```
+
+Detached calls run on a dormant per-call owner without activating plugins and
+dispose it after rendering. See [Static Rendering](/docs/static) for live
+editor `presentation` overrides and diagnostics.
+
 ## Handle results
 
 HTML, Markdown, and DOCX use format-specific diagnosed results. Success carries
