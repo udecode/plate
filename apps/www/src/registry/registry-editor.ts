@@ -162,7 +162,7 @@ export const editorComponents: Registry['items'] = [
   },
   {
     description:
-      'A toolbar button that exports HTML, Markdown, or Word named after the document heading, copies Markdown, and prints or saves a PDF.',
+      'An anchored export popover for Word, PDF/Print, Markdown, and HTML with clean-copy, suggestion, and Word page controls.',
     files: [
       {
         path: 'components/editor/export-toolbar-button.tsx',

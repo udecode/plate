@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-01-export-popover",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-01-export-popover.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-01",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Replace ExportToolbarButton dropdown menu with a Notion-style export popover",
+  "targets": [
+    {
+      "name": "export-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/export-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-01-export-popover-7c3d9a12",
+      "kind": "behavior",
+      "summary": "Replace the flat dropdown menu with an anchored `FloatingPopover` featuring an export format selector (`Word (.docx)`, `PDF / Print`, `Markdown (.md)`, `HTML (.html)`), a Word `Clean copy` switch, conditional `Suggestions` selector (`Track changes`, `Include changes`, `Exclude changes`), Word `Page size` and `Page numbers` controls, a live filename and payload summary, and one-click `Copy MD` action",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["export-toolbar-button"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-01",
+          "entry": "2026-12-01-export-popover",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

@@ -110,6 +110,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-01-export-popover",
+      "href": "/registry/changelog/2026-12-01-export-popover.json",
+      "status": "draft",
+      "kind": "behavior",
+      "summary": "Replace ExportToolbarButton dropdown menu with a Notion-style export popover",
+      "change": {
+        "type": "source",
+        "date": "2026-12-01",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["export-toolbar-button"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-01-export-warning-priority",
       "href": "/registry/changelog/2026-12-01-export-warning-priority.json",
       "status": "draft",

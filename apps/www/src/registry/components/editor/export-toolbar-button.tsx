@@ -1,6 +1,7 @@
 'use client';
 
-import { ArrowDownToLineIcon, Loader2Icon } from 'lucide-react';
+import { cn } from 'cn';
+import { ArrowDownToLineIcon, CopyIcon, Loader2Icon } from 'lucide-react';
 import { type Editor, NodeApi } from 'platejs';
 import { AuthoredPlugin, projectAuthoredDocument } from 'platejs/authored';
 import { CommentsPlugin } from 'platejs/comments/react';
@@ -10,19 +11,19 @@ import { renderStaticHtml } from 'platejs/static';
 import * as React from 'react';
 import { toast } from 'sonner';
 
+import { Button } from '@/components/ui/button';
+import { Label } from '@/components/ui/label';
+import {
+  NativeSelect,
+  NativeSelectOption,
+} from '@/components/ui/native-select';
 import { DOCX_EXPORT_STYLES } from '@/registry/components/editor/docx-export';
 import { useDocxSource } from '@/registry/components/editor/docx-source';
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuGroup,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '@/registry/components/editor/dropdown-menu';
+  FloatingPopover,
+  FloatingPopoverContent,
+  FloatingPopoverTrigger,
+} from '@/registry/components/editor/floating-popover';
 import { BaseEditorKit } from '@/registry/components/editor/plugins-static';
 import { ToolbarButton } from '@/registry/components/editor/toolbar';
 import { useUserDirectory } from '@/registry/components/editor/user-directory';
@@ -30,7 +31,12 @@ import { useUserDirectory } from '@/registry/components/editor/user-directory';
 import { EditorStatic } from './editor-static';
 
 type CleanProjection = 'accepted' | 'proposed';
+type ExportFormat = 'docx' | 'html' | 'markdown' | 'pdf';
+type PageSizePreset = 'a4' | 'default' | 'letter';
+type WordProjection = CleanProjection | 'review';
 
+const A4_PAGE_SIZE = { height: '297mm', width: '210mm' } as const;
+const LETTER_PAGE_SIZE = { height: '11in', width: '8.5in' } as const;
 const PRINT_READY_TIMEOUT = 2000;
 // Safari returns from print() before the dialog closes, so the frame must
 // outlive the dialog; afterprint normally removes it much sooner.
@@ -91,10 +97,7 @@ const plural = (count: number, noun: string) =>
 // Name the file after the heading of the document being exported, so a
 // pending suggested heading never names a file that excludes it and a review
 // export never mixes inserted and deleted heading text.
-const exportedHeading = (
-  model: Editor,
-  projection: CleanProjection | 'review'
-) => {
+const exportedHeading = (model: Editor, projection: WordProjection) => {
   const value = model.read.value();
   const headingProjection: CleanProjection =
     projection === 'review' ? 'proposed' : projection;
@@ -198,7 +201,146 @@ const waitAtMost = (ms: number, ...tasks: Array<Promise<unknown>>) =>
     }),
   ]);
 
+const isExportFormat = (value: string): value is ExportFormat =>
+  value === 'docx' ||
+  value === 'html' ||
+  value === 'markdown' ||
+  value === 'pdf';
+
+const isPageSizePreset = (value: string): value is PageSizePreset =>
+  value === 'a4' || value === 'default' || value === 'letter';
+
+const isWordProjection = (value: string): value is WordProjection =>
+  value === 'accepted' || value === 'proposed' || value === 'review';
+
+function ExportSwitch({
+  checked,
+  disabled,
+  id,
+  labelId,
+  onCheckedChange,
+}: Readonly<{
+  checked: boolean;
+  disabled?: boolean;
+  id: string;
+  labelId: string;
+  onCheckedChange: (checked: boolean) => void;
+}>) {
+  return (
+    <button
+      id={id}
+      aria-checked={checked}
+      aria-labelledby={labelId}
+      className={cn(
+        'peer inline-flex h-[18px] w-8 shrink-0 cursor-pointer items-center rounded-full border border-transparent shadow-xs transition-colors outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50',
+        checked ? 'bg-primary' : 'bg-input dark:bg-input/80'
+      )}
+      disabled={disabled}
+      role="switch"
+      type="button"
+      onClick={() => onCheckedChange(!checked)}
+    >
+      <span
+        className={cn(
+          'pointer-events-none block size-3.5 rounded-full bg-background ring-0 transition-transform dark:bg-foreground',
+          checked
+            ? 'translate-x-3.5 dark:bg-primary-foreground'
+            : 'translate-x-0.5'
+        )}
+      />
+    </button>
+  );
+}
+
+const buildPreflightSummary = ({
+  cleanCopy,
+  commentCount,
+  format,
+  hasRetainedSource,
+  pageNumber,
+  pageSize,
+  projection,
+  stem,
+  unresolved,
+  wordProjection,
+}: Readonly<{
+  cleanCopy: boolean;
+  commentCount: number;
+  format: ExportFormat;
+  hasRetainedSource: boolean;
+  pageNumber: boolean;
+  pageSize: PageSizePreset;
+  projection: CleanProjection;
+  stem: string;
+  unresolved: boolean;
+  wordProjection: WordProjection;
+}>) => {
+  if (format === 'pdf') {
+    if (!unresolved) return 'White-paper print layout for Save as PDF';
+
+    return `White-paper print layout · ${
+      projection === 'accepted'
+        ? 'Excludes pending suggestions'
+        : 'Includes pending suggestions'
+    }`;
+  }
+
+  if (format === 'html') {
+    const note = unresolved
+      ? projection === 'accepted'
+        ? 'Excludes pending suggestions'
+        : 'Includes pending suggestions'
+      : 'Inlines current theme styles';
+
+    return `${stem}.html · ${note}`;
+  }
+
+  if (format === 'markdown') {
+    if (!unresolved) return `${stem}.md`;
+
+    return `${stem}.md · ${
+      projection === 'accepted'
+        ? 'Excludes pending suggestions'
+        : 'Includes pending suggestions'
+    }`;
+  }
+
+  if (cleanCopy) {
+    return `${stem}.docx · Accepted text only; drops comments and source metadata`;
+  }
+
+  const notes: string[] = [];
+
+  if (unresolved) {
+    notes.push(
+      wordProjection === 'review'
+        ? 'tracked changes'
+        : wordProjection === 'proposed'
+          ? 'suggested changes'
+          : 'accepted text only'
+    );
+  }
+  if (commentCount > 0) {
+    notes.push(plural(commentCount, 'comment'));
+  }
+
+  const keepsOriginalSource =
+    hasRetainedSource &&
+    !pageNumber &&
+    pageSize === 'default' &&
+    (!unresolved || wordProjection === 'review');
+
+  if (notes.length === 0) {
+    return keepsOriginalSource
+      ? `${stem}.docx · Keeps original Word layout`
+      : `${stem}.docx`;
+  }
+
+  return `${stem}.docx · Includes ${notes.join(' and ')}`;
+};
+
 export function ExportToolbarButton({ filename }: { filename?: string } = {}) {
+  const fieldId = React.useId();
   const editor = useEditor();
   const model = useModelEditor();
   const commentsInstalled = editor.plugin(CommentsPlugin).installed;
@@ -212,11 +354,18 @@ export function ExportToolbarButton({ filename }: { filename?: string } = {}) {
   const userDirectory = useUserDirectory();
   const mountedRef = React.useRef(true);
   const exportingRef = React.useRef(false);
+  const suppressFinalFocusRef = React.useRef(false);
   const removePrintFrameRef = React.useRef<(() => void) | null>(null);
   const [isExporting, setIsExporting] = React.useState(false);
   const [open, setOpen] = React.useState(false);
+  const [format, setFormat] = React.useState<ExportFormat>('docx');
+  const [cleanCopy, setCleanCopy] = React.useState(false);
+  const [pageNumber, setPageNumber] = React.useState(false);
+  const [pageSize, setPageSize] = React.useState<PageSizePreset>('default');
   const [projectionChoice, setProjectionChoice] =
     React.useState<CleanProjection>();
+  const [wordProjectionChoice, setWordProjectionChoice] =
+    React.useState<WordProjection>();
 
   React.useEffect(() => {
     mountedRef.current = true;
@@ -227,25 +376,42 @@ export function ExportToolbarButton({ filename }: { filename?: string } = {}) {
     };
   }, []);
 
-  const authoredState = useEditorSelector((current) => {
+  const exportMeta = useEditorSelector((current) => {
     const authored = current.plugin(AuthoredPlugin);
+    const unresolvedNow =
+      authored.installed &&
+      authored.read.changes({ limit: 1 }).items.length > 0;
+    const mountedPreview = authored.installed
+      ? (authored.read.view().preview ?? 'proposed')
+      : 'proposed';
+    const comments = current.plugin(CommentsPlugin);
+    const commentsCount = comments.installed
+      ? comments.api.getThreads().length
+      : 0;
 
-    if (!authored.installed) return 'clean:proposed';
-
-    const unresolved = authored.read.changes({ limit: 1 }).items.length > 0;
-    const view = authored.read.view();
-
-    return `${unresolved ? 'unresolved' : 'clean'}:${
-      view.preview ?? 'proposed'
-    }`;
+    return `${unresolvedNow ? '1' : '0'}:${mountedPreview}:${commentsCount}`;
   });
-  const [authoredStatus, mountedProjection] = authoredState.split(':');
-  const unresolved = authoredStatus === 'unresolved';
-  const projection =
+  const [unresolvedFlag, mountedProjection, commentCountRaw] =
+    exportMeta.split(':');
+  const unresolved = unresolvedFlag === '1';
+  const commentCount = Number(commentCountRaw) || 0;
+  const activeFormat: ExportFormat =
+    format === 'markdown' && !markdownInstalled ? 'docx' : format;
+  const hasRetainedSource = Boolean(docxSource?.source);
+  const projection: CleanProjection =
     projectionChoice ??
     (mountedProjection === 'accepted' ? 'accepted' : 'proposed');
+  const wordProjection: WordProjection = cleanCopy
+    ? 'accepted'
+    : unresolved
+      ? (wordProjectionChoice ?? 'review')
+      : 'review';
+  const effectivePageSizeChoice: PageSizePreset =
+    pageSize === 'letter' && (!hasRetainedSource || cleanCopy)
+      ? 'default'
+      : pageSize;
 
-  const naming = (exportedProjection: CleanProjection | 'review') => {
+  const naming = (exportedProjection: WordProjection) => {
     const name = filename?.trim() || exportedHeading(model, exportedProjection);
 
     return {
@@ -363,10 +529,7 @@ export function ExportToolbarButton({ filename }: { filename?: string } = {}) {
       }
     });
 
-  const exportToWord = (
-    requestedProjection?: CleanProjection | 'review',
-    options?: Readonly<{ cleanCopy?: boolean }>
-  ) =>
+  const exportToWord = () =>
     runExclusive(async () => {
       try {
         // Load the exporter before reading comments or pending state, so edits
@@ -375,17 +538,15 @@ export function ExportToolbarButton({ filename }: { filename?: string } = {}) {
           await import('platejs/docx/export');
         if (!mountedRef.current) return;
 
-        const cleanCopy = options?.cleanCopy === true;
         const authored = model.plugin(AuthoredPlugin);
         const unresolvedNow =
           authored.installed &&
           authored.read.changes({ limit: 1 }).items.length > 0;
-        const wordProjection = cleanCopy
-          ? ('accepted' as const)
-          : (requestedProjection ??
-            (unresolvedNow
-              ? (projectionChoice ?? (unresolved ? projection : 'accepted'))
-              : ('review' as const)));
+        const resolvedWordProjection: WordProjection = cleanCopy
+          ? 'accepted'
+          : unresolvedNow
+            ? (wordProjectionChoice ?? 'review')
+            : 'review';
         const hasComments =
           !cleanCopy &&
           commentsInstalled &&
@@ -395,18 +556,26 @@ export function ExportToolbarButton({ filename }: { filename?: string } = {}) {
           ? toDocxComments(model, {
               getAuthor: (userId) => users?.[userId],
               originals: docxSourceRef.current?.importedComments,
-              projection: wordProjection,
+              projection: resolvedWordProjection,
             })
           : null;
         const omittedCommentCount = exportedComments?.omittedCount ?? 0;
-        const { stem } = naming(wordProjection);
+        const { stem } = naming(resolvedWordProjection);
         const source = cleanCopy ? undefined : docxSourceRef.current?.source;
+        const resolvedPageSize =
+          pageSize === 'a4'
+            ? A4_PAGE_SIZE
+            : pageSize === 'letter' && Boolean(source)
+              ? LETTER_PAGE_SIZE
+              : undefined;
         const result = await exportDocx(model, {
           ...(exportedComments ? { comments: exportedComments.comments } : {}),
           lossPolicy: 'allow',
-          projection: wordProjection,
+          ...(pageNumber ? { pageNumber: true } : {}),
+          ...(resolvedPageSize ? { pageSize: resolvedPageSize } : {}),
+          projection: resolvedWordProjection,
           ...(source ? { source } : {}),
-          ...(source && wordProjection === 'review'
+          ...(source && resolvedWordProjection === 'review'
             ? {}
             : { styles: DOCX_EXPORT_STYLES }),
         });
@@ -532,16 +701,70 @@ export function ExportToolbarButton({ filename }: { filename?: string } = {}) {
       }
     });
 
+  const handleOpenChange = (nextOpen: boolean) => {
+    if (nextOpen && exportingRef.current) return;
+    if (nextOpen) {
+      suppressFinalFocusRef.current = false;
+      setProjectionChoice(undefined);
+      setWordProjectionChoice(undefined);
+    }
+    setOpen(nextOpen);
+  };
+
+  const handleExport = () => {
+    if (exportingRef.current) return;
+    if (activeFormat === 'pdf') {
+      suppressFinalFocusRef.current = true;
+      setOpen(false);
+      void printDocument();
+
+      return;
+    }
+
+    suppressFinalFocusRef.current = false;
+    setOpen(false);
+
+    if (activeFormat === 'html') {
+      void exportToHtml();
+    } else if (activeFormat === 'markdown') {
+      exportToMarkdown();
+    } else {
+      void exportToWord();
+    }
+  };
+
+  const handleCopyMarkdown = () => {
+    if (exportingRef.current) return;
+    suppressFinalFocusRef.current = false;
+    setOpen(false);
+    void copyAsMarkdown();
+  };
+
+  const showSuggestions = unresolved && !(activeFormat === 'docx' && cleanCopy);
+  const preflightSummary = open
+    ? buildPreflightSummary({
+        cleanCopy,
+        commentCount,
+        format: activeFormat,
+        hasRetainedSource,
+        pageNumber,
+        pageSize: effectivePageSizeChoice,
+        projection,
+        stem: naming(activeFormat === 'docx' ? wordProjection : projection)
+          .stem,
+        unresolved,
+        wordProjection,
+      })
+    : '';
+
   return (
-    <DropdownMenu
+    <FloatingPopover
       open={open}
-      onOpenChange={(nextOpen) => {
-        if (nextOpen) setProjectionChoice(undefined);
-        setOpen(nextOpen);
-      }}
+      onOpenChange={handleOpenChange}
       modal={false}
+      toolbar
     >
-      <DropdownMenuTrigger>
+      <FloatingPopoverTrigger>
         <ToolbarButton
           aria-busy={isExporting || undefined}
           disabled={isExporting}
@@ -555,91 +778,207 @@ export function ExportToolbarButton({ filename }: { filename?: string } = {}) {
             <ArrowDownToLineIcon className="size-4" />
           )}
         </ToolbarButton>
-      </DropdownMenuTrigger>
+      </FloatingPopoverTrigger>
 
-      <DropdownMenuContent
+      <FloatingPopoverContent
         align="start"
+        aria-label="Export options"
+        className="w-80 rounded-lg border bg-popover p-0 text-popover-foreground shadow-md"
         onFinalFocus={(event) => {
           event.preventDefault();
+          if (suppressFinalFocusRef.current) {
+            suppressFinalFocusRef.current = false;
+
+            return;
+          }
           editor.api.dom.focus();
         }}
       >
-        {unresolved && (
-          <>
-            <DropdownMenuLabel>Unresolved suggestions</DropdownMenuLabel>
-            <DropdownMenuRadioGroup
-              value={projection}
-              onValueChange={(value) =>
-                setProjectionChoice(
-                  value === 'accepted' ? 'accepted' : 'proposed'
-                )
-              }
+        <div className="flex flex-col gap-3 p-3.5">
+          <div className="grid grid-cols-[1fr_auto] items-center gap-3">
+            <Label
+              className="text-sm font-normal text-foreground"
+              htmlFor={`${fieldId}-format`}
             >
-              <DropdownMenuRadioItem
-                value="proposed"
-                onSelect={(event) => event.preventDefault()}
-              >
-                Include suggested changes
-              </DropdownMenuRadioItem>
-              <DropdownMenuRadioItem
-                value="accepted"
-                onSelect={(event) => event.preventDefault()}
-              >
-                Exclude suggested changes
-              </DropdownMenuRadioItem>
-            </DropdownMenuRadioGroup>
-            <DropdownMenuSeparator />
-          </>
-        )}
-        <DropdownMenuGroup>
-          <DropdownMenuItem disabled={isExporting} onSelect={exportToHtml}>
-            Export as HTML
-          </DropdownMenuItem>
-          {markdownInstalled && (
-            <DropdownMenuItem
+              Export format
+            </Label>
+            <NativeSelect
+              id={`${fieldId}-format`}
+              className="w-40"
               disabled={isExporting}
-              onSelect={exportToMarkdown}
+              size="sm"
+              value={activeFormat}
+              onChange={(event) => {
+                if (isExportFormat(event.target.value)) {
+                  setFormat(event.target.value);
+                }
+              }}
             >
-              Export as Markdown
-            </DropdownMenuItem>
+              <NativeSelectOption value="docx">Word (.docx)</NativeSelectOption>
+              <NativeSelectOption value="pdf">PDF / Print</NativeSelectOption>
+              {markdownInstalled && (
+                <NativeSelectOption value="markdown">
+                  Markdown (.md)
+                </NativeSelectOption>
+              )}
+              <NativeSelectOption value="html">HTML (.html)</NativeSelectOption>
+            </NativeSelect>
+          </div>
+
+          {activeFormat === 'docx' && (
+            <div className="flex items-center justify-between gap-3">
+              <Label
+                id={`${fieldId}-clean-copy-label`}
+                className="cursor-pointer text-sm font-normal text-foreground"
+                htmlFor={`${fieldId}-clean-copy`}
+              >
+                Clean copy
+              </Label>
+              <ExportSwitch
+                id={`${fieldId}-clean-copy`}
+                checked={cleanCopy}
+                disabled={isExporting}
+                labelId={`${fieldId}-clean-copy-label`}
+                onCheckedChange={setCleanCopy}
+              />
+            </div>
           )}
-          <DropdownMenuItem
-            disabled={isExporting}
-            onSelect={() => exportToWord()}
-          >
-            Export as Word
-          </DropdownMenuItem>
-          <DropdownMenuItem
-            disabled={isExporting}
-            onSelect={() => exportToWord('accepted', { cleanCopy: true })}
-          >
-            Export clean Word copy
-          </DropdownMenuItem>
-          {unresolved && (
-            <DropdownMenuItem
-              disabled={isExporting}
-              onSelect={() => exportToWord('review')}
-            >
-              Export as Word with tracked changes
-            </DropdownMenuItem>
+
+          {showSuggestions && (
+            <div className="grid grid-cols-[1fr_auto] items-center gap-3">
+              <Label
+                className="text-sm font-normal text-foreground"
+                htmlFor={`${fieldId}-suggestions`}
+              >
+                Suggestions
+              </Label>
+              <NativeSelect
+                id={`${fieldId}-suggestions`}
+                className="w-40"
+                disabled={isExporting}
+                size="sm"
+                value={activeFormat === 'docx' ? wordProjection : projection}
+                onChange={(event) => {
+                  const next = event.target.value;
+
+                  if (!isWordProjection(next)) return;
+                  if (activeFormat === 'docx') {
+                    setWordProjectionChoice(next);
+                    if (next !== 'review') setProjectionChoice(next);
+                  } else if (next !== 'review') {
+                    setProjectionChoice(next);
+                    setWordProjectionChoice(next);
+                  }
+                }}
+              >
+                {activeFormat === 'docx' && (
+                  <NativeSelectOption value="review">
+                    Track changes
+                  </NativeSelectOption>
+                )}
+                <NativeSelectOption value="proposed">
+                  Include changes
+                </NativeSelectOption>
+                <NativeSelectOption value="accepted">
+                  Exclude changes
+                </NativeSelectOption>
+              </NativeSelect>
+            </div>
           )}
-        </DropdownMenuGroup>
-        <DropdownMenuSeparator />
-        <DropdownMenuGroup>
+
+          {activeFormat === 'docx' && (
+            <>
+              <div className="grid grid-cols-[1fr_auto] items-center gap-3">
+                <Label
+                  className="text-sm font-normal text-foreground"
+                  htmlFor={`${fieldId}-page-size`}
+                >
+                  Page size
+                </Label>
+                <NativeSelect
+                  id={`${fieldId}-page-size`}
+                  className="w-40"
+                  disabled={isExporting}
+                  size="sm"
+                  value={effectivePageSizeChoice}
+                  onChange={(event) => {
+                    if (isPageSizePreset(event.target.value)) {
+                      setPageSize(event.target.value);
+                    }
+                  }}
+                >
+                  {hasRetainedSource && !cleanCopy ? (
+                    <>
+                      <NativeSelectOption value="default">
+                        Original
+                      </NativeSelectOption>
+                      <NativeSelectOption value="letter">
+                        Letter
+                      </NativeSelectOption>
+                    </>
+                  ) : (
+                    <NativeSelectOption value="default">
+                      Letter
+                    </NativeSelectOption>
+                  )}
+                  <NativeSelectOption value="a4">A4</NativeSelectOption>
+                </NativeSelect>
+              </div>
+
+              <div className="flex items-center justify-between gap-3">
+                <Label
+                  id={`${fieldId}-page-numbers-label`}
+                  className="cursor-pointer text-sm font-normal text-foreground"
+                  htmlFor={`${fieldId}-page-numbers`}
+                >
+                  Page numbers
+                </Label>
+                <ExportSwitch
+                  id={`${fieldId}-page-numbers`}
+                  checked={pageNumber}
+                  disabled={isExporting}
+                  labelId={`${fieldId}-page-numbers-label`}
+                  onCheckedChange={setPageNumber}
+                />
+              </div>
+            </>
+          )}
+
+          <p
+            className="truncate text-xs text-muted-foreground"
+            data-slot="export-summary"
+            title={preflightSummary}
+          >
+            {preflightSummary}
+          </p>
+        </div>
+
+        <div className="flex items-center gap-2 border-t px-3.5 py-2.5">
+          <Button
+            className="flex-1"
+            disabled={isExporting}
+            size="sm"
+            type="button"
+            onClick={handleExport}
+          >
+            {activeFormat === 'pdf' ? 'Print / Save as PDF' : 'Export'}
+          </Button>
           {markdownInstalled && (
-            <DropdownMenuItem disabled={isExporting} onSelect={copyAsMarkdown}>
-              Copy as Markdown
-            </DropdownMenuItem>
+            <Button
+              aria-label="Copy as Markdown"
+              className="shrink-0"
+              disabled={isExporting}
+              size="sm"
+              type="button"
+              variant="outline"
+              onClick={handleCopyMarkdown}
+            >
+              <CopyIcon className="size-3.5" />
+              Copy MD
+            </Button>
           )}
-          <DropdownMenuItem
-            disabled={isExporting}
-            finalFocus={false}
-            onSelect={printDocument}
-          >
-            Print / Save as PDF
-          </DropdownMenuItem>
-        </DropdownMenuGroup>
-      </DropdownMenuContent>
-    </DropdownMenu>
+        </div>
+      </FloatingPopoverContent>
+    </FloatingPopover>
   );
 }

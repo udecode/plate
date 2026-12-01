@@ -1000,7 +1000,15 @@
             "type": "string"
           }
         ],
-        "source": "apps/www/src/registry/components/editor/export-toolbar-button.tsx"
+        "source": "apps/www/src/registry/components/editor/export-toolbar-button.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "export-summary"
+            ]
+          }
+        ]
       }
     ],
     "field": [

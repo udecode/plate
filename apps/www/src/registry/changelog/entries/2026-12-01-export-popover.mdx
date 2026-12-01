@@ -1,0 +1,14 @@
+---
+id: 2026-12-01-export-popover
+date: 2026-12-01
+status: draft
+kind: behavior
+summary: 'Replace ExportToolbarButton dropdown menu with a Notion-style export popover'
+change: { 'type': 'source', 'date': '2026-12-01', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2026-12-01-export-popover-7c3d9a12","kind":"behavior","migrationNotes":[]} -->
+
+- **`export-toolbar-button`**: Replace the flat dropdown menu with an anchored `FloatingPopover` featuring an export format selector (`Word (.docx)`, `PDF / Print`, `Markdown (.md)`, `HTML (.html)`), a Word `Clean copy` switch, conditional `Suggestions` selector (`Track changes`, `Include changes`, `Exclude changes`), Word `Page size` and `Page numbers` controls, a live filename and payload summary, and one-click `Copy MD` action

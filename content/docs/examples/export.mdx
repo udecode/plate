@@ -3,35 +3,43 @@ title: Export
 description: Export a Plate document to HTML, Markdown, Word, clipboard Markdown, or print.
 ---
 
-The registry `export-toolbar-button` downloads the current document as HTML,
-Markdown, or Word, copies Markdown to the clipboard, or prints through the
-browser's print and Save as PDF dialog. The demo mounts it in the fixed toolbar.
+The registry `export-toolbar-button` opens an anchored export popover to
+download the current document as Word, HTML, or Markdown, copy Markdown to the
+clipboard, or print through the browser's print and Save as PDF dialog. The
+demo mounts it in the fixed toolbar.
 
 ## Demo
 
-<ComponentPreview name="export-demo" caption="Click Export to serialize the current document to HTML, Markdown, or printable output." />
+<ComponentPreview name="export-demo" caption="Open Export to pick a format, toggle Clean copy or Word layout options, and download or copy Markdown." />
 
 ## Toolbar source
 
 Install the [Export Toolbar Button](/docs/components/export-toolbar-button)
-component to add the menu to an editor toolbar.
+component to add the export popover to an editor toolbar.
 
 <ComponentSource name="export-toolbar-button" />
 
 Pass an optional `filename` prop to override the download stem and HTML title.
-Without `filename`, the button names downloads after the first heading in the
+Without `filename`, the popover names downloads after the first heading in the
 exported projection (using `proposed` for `review` exports) and falls back to
-`document`.
+`document`. A live summary line above the footer previews the filename and
+included metadata before export.
 
 ## Export formats
 
-| Action               | Implementation | Output |
-| -------------------- | -------------- | ------ |
-| Export as HTML       | `renderStaticHtml(model, { component: EditorStatic, presentation: BaseEditorKit, projection })` from `platejs/static` | `<stem>.html` |
-| Export as Markdown   | `model.plugin(MarkdownPlugin).api.serialize({ projection })` (shown when `MarkdownPlugin` is installed) | `<stem>.md` |
-| Export as Word       | `exportDocx(model, { projection, source, styles })` from `platejs/docx/export` (omits `styles` when `source` is retained for `review`) | `<stem>.docx` |
-| Copy as Markdown     | `model.plugin(MarkdownPlugin).api.serialize({ projection })` written via `navigator.clipboard.writeText` (shown when `MarkdownPlugin` is installed) | Clipboard text |
-| Print / Save as PDF  | `renderStaticHtml(...)` rendered in a light-mode hidden iframe with `@page` margins and `window.print()` | Browser print dialog |
+| Format / Action     | Implementation | Output |
+| ------------------- | -------------- | ------ |
+| Word (`.docx`)      | `exportDocx(model, { comments, pageNumber, pageSize, projection, source, styles })` from `platejs/docx/export` (omits `styles` when `source` is retained for `review`) | `<stem>.docx` |
+| PDF / Print         | `renderStaticHtml(...)` rendered in a light-mode hidden iframe with `@page` margins and `window.print()` | Browser print dialog |
+| Markdown (`.md`)    | `model.plugin(MarkdownPlugin).api.serialize({ projection })` (shown when `MarkdownPlugin` is installed) | `<stem>.md` |
+| HTML (`.html`)      | `renderStaticHtml(model, { component: EditorStatic, presentation: BaseEditorKit, projection })` from `platejs/static` | `<stem>.html` |
+| Copy MD             | `model.plugin(MarkdownPlugin).api.serialize({ projection })` written via `navigator.clipboard.writeText` (footer button when `MarkdownPlugin` is installed) | Clipboard text |
+
+When **Word (.docx)** is selected, the popover shows Word-specific controls:
+
+- **Clean copy**: forces `projection: 'accepted'`, skips `toDocxComments`, and omits retained Word source packages so external copies contain accepted text only.
+- **Page size**: defaults to **Original** when a retained Word source is present (keeping exact byte-for-byte reuse on unchanged documents) or **Letter** otherwise, with **Letter** and **A4** presets.
+- **Page numbers**: enables `pageNumber: true` to add a page-number footer.
 
 Every format captures the same complete document and explicit authored
 projection from `useModelEditor()`. Export reads model content rather than the
@@ -52,23 +60,23 @@ prints on white paper regardless of the app's dark mode setting.
 
 ## Suggestions
 
-When the document has unresolved [suggestions](/docs/suggestion), the menu shows
-an **Unresolved suggestions** choice:
+When the document has unresolved [suggestions](/docs/suggestion) and **Clean
+copy** is off, the popover shows a **Suggestions** selector:
 
-| Choice                    | Projection | Result                                      |
-| ------------------------- | ---------- | ------------------------------------------- |
-| Include suggested changes | `proposed` | The document with pending suggestions applied |
-| Exclude suggested changes | `accepted` | The document without pending suggestions    |
+| Choice          | Projection | Formats             | Result                                             |
+| --------------- | ---------- | ------------------- | -------------------------------------------------- |
+| Track changes   | `review`   | Word                | Writes pending suggestions as Word tracked changes |
+| Include changes | `proposed` | All formats         | The document with pending suggestions applied      |
+| Exclude changes | `accepted` | All formats         | The document without pending suggestions           |
 
-The initial choice follows the mounted view. HTML, Markdown, Word, Copy as
-Markdown, and Print / Save as PDF use the same choice. **Export as Word with
-tracked changes** uses `review`, which writes pending suggestions as Word
-revisions. A conflict has no faithful Word revision, so review export returns an
-error until the conflict is resolved.
+Word defaults to **Track changes** (`review`), while HTML, Markdown, and PDF /
+Print follow the mounted view. A conflict has no faithful Word revision, so
+review export returns an error until the conflict is resolved.
 
-Without unresolved suggestions, Word export uses `review`. A retained,
-unchanged imported DOCX can then be returned byte for byte. Each exporter
-returns diagnostics, which the menu presents as warning or error toasts.
+Without unresolved suggestions, Word export uses `review` when **Clean copy**
+is off. A retained, unchanged imported DOCX with default **Original** page size
+and **Page numbers** off returns byte for byte. Each exporter returns
+diagnostics, which the popover presents as warning or error toasts.
 
 ## DOCX presentation
 

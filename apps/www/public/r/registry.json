@@ -354,8 +354,9 @@
     {
       "name": "export-toolbar-button",
       "title": "Export Toolbar Button",
-      "description": "A toolbar button that exports HTML, Markdown, or Word named after the document heading, copies Markdown, and prints or saves a PDF.",
+      "description": "An anchored export popover for Word, PDF/Print, Markdown, and HTML with clean-copy, suggestion, and Word page controls.",
       "dependencies": [
+        "cn",
         "diff-match-patch-ts@^0.6.0",
         "katex@0.16.22",
         "platejs",
@@ -368,11 +369,14 @@
         "https://platejs.org/r/editor.json",
         "https://platejs.org/r/docx-export.json",
         "https://platejs.org/r/docx-source.json",
-        "https://platejs.org/r/editor-dropdown-menu.json",
         "https://platejs.org/r/editor-plugins-static.json",
         "https://platejs.org/r/editor-static.json",
+        "https://platejs.org/r/floating-popover.json",
         "https://platejs.org/r/toolbar.json",
-        "https://platejs.org/r/user-directory.json"
+        "https://platejs.org/r/user-directory.json",
+        "button",
+        "label",
+        "native-select"
       ],
       "files": [
         {

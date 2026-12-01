@@ -1,5 +1,5 @@
 {
-  "generation": "3910138c0268278f2804c6ef6650bbd3d83b56ab149c7347aa7230dee13e3434",
+  "generation": "90f281b484174868311c7fc1869f29a28646eec89e408301ad73a294a70728cb",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -359,7 +359,7 @@
           ]
         },
         {
-          "description": "A toolbar button that exports HTML, Markdown, or Word named after the document heading, copies Markdown, and prints or saves a PDF.",
+          "description": "An anchored export popover for Word, PDF/Print, Markdown, and HTML with clean-copy, suggestion, and Word page controls.",
           "files": [
             {
               "path": "components/editor/export-toolbar-button.tsx",
@@ -384,6 +384,7 @@
           "title": "Export Toolbar Button",
           "type": "registry:component",
           "dependencies": [
+            "cn",
             "diff-match-patch-ts@^0.6.0",
             "katex@0.16.22",
             "lucide-react",
@@ -397,11 +398,14 @@
             "@plate/editor",
             "@plate/docx-export",
             "@plate/docx-source",
-            "@plate/editor-dropdown-menu",
             "@plate/editor-plugins-static",
             "@plate/editor-static",
+            "@plate/floating-popover",
             "@plate/toolbar",
-            "@plate/user-directory"
+            "@plate/user-directory",
+            "button",
+            "label",
+            "native-select"
           ]
         },
         {
@@ -8916,7 +8920,7 @@
           ]
         },
         {
-          "description": "A toolbar button that exports HTML, Markdown, or Word named after the document heading, copies Markdown, and prints or saves a PDF.",
+          "description": "An anchored export popover for Word, PDF/Print, Markdown, and HTML with clean-copy, suggestion, and Word page controls.",
           "files": [
             {
               "path": "components/editor/export-toolbar-button.tsx",
@@ -8941,6 +8945,7 @@
           "title": "Export Toolbar Button",
           "type": "registry:component",
           "dependencies": [
+            "cn",
             "diff-match-patch-ts@^0.6.0",
             "katex@0.16.22",
             "lucide-react",
@@ -8954,11 +8959,14 @@
             "@plate/editor",
             "@plate/docx-export",
             "@plate/docx-source",
-            "@plate/editor-dropdown-menu",
             "@plate/editor-plugins-static",
             "@plate/editor-static",
+            "@plate/floating-popover",
             "@plate/toolbar",
-            "@plate/user-directory"
+            "@plate/user-directory",
+            "button",
+            "label",
+            "native-select"
           ]
         },
         {
