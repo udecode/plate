@@ -2557,11 +2557,6 @@ export const useRootInteractionController = ({
         return;
       }
 
-      if (event.defaultPrevented) {
-        stopDragAutoScroll(pendingDragAutoScrollRef);
-        return;
-      }
-
       if (
         ((projectedDrag && !projectedDrag.browserOwned) ||
           canApplyCoordinateDragSelection(pendingInteraction, root)) &&
@@ -2684,10 +2679,6 @@ export const useRootInteractionController = ({
         ownedProjectedDragRef.current = null;
       }
       projectedDrag?.releaseCleanup();
-      if (event.defaultPrevented) {
-        projectedDrag?.finish();
-        return;
-      }
       const { currentTarget } = event;
       const pointerMoved = hasPointerMoved(pendingInteraction, event);
 
