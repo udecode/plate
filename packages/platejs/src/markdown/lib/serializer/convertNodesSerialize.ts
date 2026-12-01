@@ -1,4 +1,4 @@
-import { type Descendant, type Element, TextApi, PLUGINS } from '../../../core';
+import { type Descendant, type Element, PLUGINS, TextApi } from '../../../core';
 import type { ListElement } from '../../../features/list';
 import { listItemDepth } from '../../../features/list/lib/listIndex.internal';
 import {
@@ -199,7 +199,9 @@ const isListContinuation = (
   );
 };
 
-// List items are the block types Markdown list decoding rebuilds.
+// Any schema-valid block carrying `listType` when BaseListPlugin is installed
+// is an admitted list item (including configured targetPlugins such as headings,
+// blockquotes, code blocks, details, and images).
 const isListElement = (
   node: Descendant | undefined,
   options: Pick<SerializeMdContext, 'registry'>
@@ -207,5 +209,4 @@ const isListElement = (
   !!node &&
   !TextApi.isText(node) &&
   typeof node.listType === 'string' &&
-  (node.type === getMarkdownParagraphType(options.registry) ||
-    node.type === options.registry.type(PLUGINS.image));
+  options.registry.has(PLUGINS.list);

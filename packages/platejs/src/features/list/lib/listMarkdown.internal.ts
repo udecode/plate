@@ -1,11 +1,11 @@
 import {
   BaseParagraphPlugin,
-  TextApi,
   type Descendant,
   type EditorDocumentValue,
   type Element,
   type RootKey,
 } from '../../../core';
+import { groupMarkdownInlineRuns } from '../../../internal/plugin/markdownParagraph';
 import { isTextBlockElement } from '../../../internal/plugin/pluginFormatOperation';
 import type {
   MarkdownMappingDiagnosticInput,
@@ -102,26 +102,11 @@ export const decodeListMarkdown = <TChild extends MdastListChild>({
       placement: 'element',
       type: blockType,
     }) !== null;
-  const toBlocks = (nodes: readonly Descendant[]) => {
-    const blocks: Element[] = [];
-    let run: Descendant[] = [];
-    const flushRun = () => {
-      if (run.length > 0) blocks.push({ children: run, type });
-      run = [];
-    };
-
-    nodes.forEach((child) => {
-      if (TextApi.isText(child) || isInline(child)) {
-        run.push(child);
-        return;
-      }
-      flushRun();
-      blocks.push(child);
+  const toBlocks = (nodes: readonly Descendant[]) =>
+    groupMarkdownInlineRuns(nodes, {
+      isBlock: (child) => !isInline(child),
+      paragraphType: type,
     });
-    flushRun();
-
-    return blocks;
-  };
   const withAllowedProperties = (
     block: Element,
     properties: Readonly<Record<string, unknown>>

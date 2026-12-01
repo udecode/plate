@@ -6,7 +6,6 @@ import {
   PathApi,
   PointApi,
   RangeApi,
-  TextApi,
   definePlugin,
   editorReads,
   property,
@@ -34,7 +33,10 @@ import {
 import { getCompiledPlatePlugin } from '../../../internal/plugin/compilePlateModel';
 import { endMatterPartition } from '../../../internal/plugin/endMatterPartition';
 import { selectAfterInline } from '../../../internal/plugin/inlineInsertion';
-import { getMarkdownParagraphType } from '../../../internal/plugin/markdownParagraph';
+import {
+  getMarkdownParagraphType,
+  groupMarkdownInlineRuns,
+} from '../../../internal/plugin/markdownParagraph';
 import {
   type StaticReuseKeyReader,
   withStaticReuseKey,
@@ -554,31 +556,17 @@ export const BaseFootnoteDefinitionPlugin = withStaticReuseKey(
             if (!isNonBlankRef(ref)) return undefined;
 
             const paragraphType = getMarkdownParagraphType(registry);
-            const blocks: Descendant[] = [];
-            let inline: Descendant[] = [];
-            const flush = () => {
-              if (inline.length === 0) return;
-              blocks.push({ children: inline, type: paragraphType });
-              inline = [];
-            };
-
-            for (const child of node.children.length === 0
-              ? []
-              : decode(node.children, marks)) {
-              if (TextApi.isText(child) || isInline(child)) {
-                inline.push(child);
-              } else {
-                flush();
-                blocks.push(child);
+            const blocks = groupMarkdownInlineRuns(
+              node.children.length === 0 ? [] : decode(node.children, marks),
+              {
+                defaultEmpty: true,
+                isBlock: (child) => !isInline(child),
+                paragraphType,
               }
-            }
-            flush();
+            );
 
             return {
-              children:
-                blocks.length > 0
-                  ? blocks
-                  : [{ children: [{ text: '' }], type: paragraphType }],
+              children: blocks,
               ref,
               type,
             };

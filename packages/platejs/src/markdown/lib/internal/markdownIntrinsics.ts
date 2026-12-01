@@ -14,7 +14,6 @@ import {
   type EditorCoreStateView,
   type Element,
   ElementApi,
-  PLUGINS,
 } from '../../../core';
 import {
   copyEscapedTextSpans,
@@ -151,7 +150,6 @@ export const markdownIntrinsicDecoders = {
     options: DeserializeMdContext
   ) => {
     const paragraphType = getMarkdownParagraphType(options.registry);
-    const imageType = options.registry.type(PLUGINS.image);
     const children = convertChildrenDeserialize(
       stripEmptyParagraphMarkers(
         withoutTrailingBreakMarkup(withoutLoneBreakSeparators(node.children))
@@ -170,8 +168,9 @@ export const markdownIntrinsicDecoders = {
 
     children.forEach((child) => {
       if (
-        imageType !== undefined &&
-        (child as { type?: string }).type === imageType
+        ElementApi.isElement(child) &&
+        options.isBlock(child) &&
+        !options.isInline(child)
       ) {
         flushInlineNodes();
         elements.push(child);

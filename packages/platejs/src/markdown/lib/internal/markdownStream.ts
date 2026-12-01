@@ -1067,7 +1067,7 @@ export const createMarkdownStream = <V extends Value = Value>(
               ...diagnostic,
               actual: diagnostic.actual + committedSyntaxNodes,
               maximum: maxNodes,
-              message: `Markdown syntax tree exceeds ${maxNodes} nodes.`,
+              message: `Markdown contains more than ${maxNodes} syntax nodes.`,
             });
           }
 

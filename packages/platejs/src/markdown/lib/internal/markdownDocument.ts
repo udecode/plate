@@ -18,7 +18,10 @@ import {
   groupMarkdownInlineRuns,
 } from '../../../internal/plugin/markdownParagraph';
 import type { MarkdownConversionContext } from '../types';
-import { getMarkdownTagRepair } from './markdownTags';
+import {
+  escapeMarkdownTagAttribute,
+  getMarkdownTagRepair,
+} from './markdownTags';
 
 export { groupMarkdownInlineRuns };
 
@@ -74,7 +77,7 @@ const serializeUnknownMdxAttributes = (
     }
 
     return typeof attribute.value === 'string'
-      ? `${name}="${attribute.value}"`
+      ? `${name}="${escapeMarkdownTagAttribute(attribute.value)}"`
       : name;
   });
 

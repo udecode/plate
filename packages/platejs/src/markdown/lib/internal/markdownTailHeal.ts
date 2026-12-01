@@ -767,13 +767,23 @@ const healInlineRegion = (
         continue;
       }
       if (/^<(?:https?:\/\/|mailto:)/i.test(working.slice(i))) {
-        const closeIdx = working.indexOf('>', i + 1);
+        let end = i + 1;
 
-        if (closeIdx === -1 || working.slice(i, closeIdx).includes('\n')) {
-          inUnclosedAutolink = true;
+        while (end < working.length) {
+          const code = working.charCodeAt(end);
+
+          if (code <= 0x20 || code === 0x7f || code === 0x3c || code === 0x3e) {
+            break;
+          }
+          end += 1;
+        }
+        if (end < working.length && working[end] === '>') {
+          i = end;
           continue;
         }
-        i = closeIdx;
+        if (end === working.length) {
+          inUnclosedAutolink = true;
+        }
         continue;
       }
       if (/^<\/?[A-Za-z!]/.test(working.slice(i))) {

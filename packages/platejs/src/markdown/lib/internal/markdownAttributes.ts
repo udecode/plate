@@ -1,3 +1,4 @@
+import { dequal } from 'dequal';
 import type {
   MdxJsxAttribute,
   MdxJsxExpressionAttribute,
@@ -208,9 +209,7 @@ export const readMarkdownStyleValue = (
 const isElidedDefault = (
   descriptor: PropertyDescriptor | undefined,
   value: unknown
-) =>
-  descriptor?.omitDefault === true &&
-  JSON.stringify(descriptor.default) === JSON.stringify(value);
+) => descriptor?.omitDefault === true && dequal(descriptor.default, value);
 
 /**
  * Encode property values as tag attributes; defaults follow `omitDefault`.

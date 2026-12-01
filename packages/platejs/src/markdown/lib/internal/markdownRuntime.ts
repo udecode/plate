@@ -345,27 +345,27 @@ const createNeutralProbeTree = (): Root => ({
   type: 'root',
 });
 
-const isKnownLocalEmojiTransformer = (
-  attacher: unknown,
-  parameters: readonly unknown[]
-): boolean => {
+const isRemarkEmojiAttacher = (attacher: unknown): boolean => {
   if (typeof attacher !== 'function') return false;
 
   // Prefilter on unmangleable object-property keys (`remark-emoji`'s option
   // and hast keys) so stateful or arbitrary user transformers are never
-  // invoked during parser setup.
+  // invoked during parser or stringifier setup.
   const source = Function.prototype.toString.call(attacher);
 
-  if (
-    !(
-      source.includes('padSpaceAfter') &&
-      source.includes('emoticon') &&
-      source.includes('accessible') &&
-      source.includes('ariaLabel')
-    )
-  ) {
-    return false;
-  }
+  return (
+    source.includes('padSpaceAfter') &&
+    source.includes('emoticon') &&
+    source.includes('accessible') &&
+    source.includes('ariaLabel')
+  );
+};
+
+const isKnownLocalEmojiTransformer = (
+  attacher: unknown,
+  parameters: readonly unknown[]
+): boolean => {
+  if (!isRemarkEmojiAttacher(attacher)) return false;
 
   try {
     const processor = unified()
@@ -710,8 +710,13 @@ const remarkEscapeWwwAutolinks: UnifiedPlugin<
 const EMOJI_PROBE = ':+1:';
 
 const isParseOnlyEmojiPlugin = (
-  plugin: DeserializeMdContext['remarkPlugins'][number]
+  plugin: DeserializeMdContext['remarkPlugins'][number],
+  rawPlugin: unknown
 ) => {
+  const attacher = Array.isArray(rawPlugin) ? rawPlugin[0] : rawPlugin;
+
+  if (!isRemarkEmojiAttacher(attacher)) return false;
+
   try {
     const processor = unified().use(remarkParse).use([plugin]).freeze();
 
@@ -868,8 +873,8 @@ export const getMarkdownStringifier = (
   if (!bucket || !samePlugins(bucket, remarkPlugins)) {
     let escapes = false;
     const serializePlugins = getCachedRemarkPlugins(runtime).filter(
-      (plugin) => {
-        if (isParseOnlyEmojiPlugin(plugin)) {
+      (plugin, index) => {
+        if (isParseOnlyEmojiPlugin(plugin, remarkPlugins[index])) {
           escapes = true;
 
           return false;

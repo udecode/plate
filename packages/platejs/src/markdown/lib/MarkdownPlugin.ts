@@ -391,11 +391,17 @@ const parseMarkdownDataTransferSlice = (
   const lastBlock = content.at(-1);
   const firstLine = firstMdast?.position?.start.line;
   const lastLine = lastMdast?.position?.end.line;
+  const firstRawLine =
+    firstLine !== undefined ? (lines[firstLine - 1] ?? '') : '';
+  const firstLineText =
+    firstLine === 1 && firstRawLine.startsWith('\uFEFF')
+      ? firstRawLine.slice(1)
+      : firstRawLine;
   const leading =
     firstLine !== undefined &&
     firstLine >= 1 &&
     lines.slice(0, firstLine - 1).every((line) => line.trim() === '')
-      ? (LEADING_PARAGRAPH_SPACE_RE.exec(lines[firstLine - 1] ?? '')?.[1] ?? '')
+      ? (LEADING_PARAGRAPH_SPACE_RE.exec(firstLineText)?.[1] ?? '')
       : '';
   const trailing =
     lastLine !== undefined &&
