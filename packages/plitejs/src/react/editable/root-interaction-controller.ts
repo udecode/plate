@@ -231,6 +231,7 @@ type PendingRootInteraction = {
   nativeSelectedTextClick: boolean;
   placementDOMPoint: PliteStringPlacementDOMPoint | null;
   preventNativeSelection: boolean;
+  primaryButton: boolean;
   startRange: Range | null;
 };
 
@@ -429,6 +430,7 @@ const ignoreInteraction = (): PendingRootInteraction => ({
   nativeSelectedTextClick: false,
   placementDOMPoint: null,
   preventNativeSelection: false,
+  primaryButton: false,
   startRange: null,
 });
 
@@ -1130,6 +1132,7 @@ const canApplyCoordinateDragSelection = (
   pendingInteraction: PendingRootInteraction,
   root: RootKey
 ) =>
+  pendingInteraction.primaryButton &&
   isRootLocalRange(pendingInteraction.startRange, root) &&
   (pendingInteraction.action.type === 'place-native-editable' ||
     pendingInteraction.coordinateDragSelection);
@@ -1293,6 +1296,7 @@ const applyProjectedDragSelectionFromEvent = ({
         nativeSelectedTextClick: false,
         placementDOMPoint: null,
         preventNativeSelection: false,
+        primaryButton: true,
         startRange: null,
       },
       event
@@ -1359,6 +1363,7 @@ const applyProjectedDragSelectionFromEvent = ({
     projectedDrag.ownsSettledSelection = true;
   }
 
+  // native-override: prevent native drag selection and runtime mouseup resync once Plite owns a cross-root, boundary, or settled projected drag
   event.preventDefault();
   const viewSelection = readPliteViewSelection(projectedDrag.editor);
   if (
@@ -1889,19 +1894,32 @@ export const useRootInteractionController = ({
   const onMouseDownCapture = useCallback<MouseEventHandler<HTMLElement>>(
     (event) => {
       profilePliteReactDuration('root-mousedown.capture', () => {
-        if (disabled || event.defaultPrevented) {
+        const button = event.button ?? 0;
+
+        if (
+          disabled ||
+          event.defaultPrevented ||
+          (button !== 0 && button !== 2)
+        ) {
           return;
         }
-
-        interactionEpochRef.current += 1;
-
-        stopDragAutoScroll(pendingDragAutoScrollRef);
 
         const target = resolveRootInteractionTarget({
           control: editor,
           currentTarget: event.currentTarget,
           target: event.target,
         });
+
+        if (
+          button === 2 &&
+          (target.kind === 'root-chrome' || target.kind === 'editable-root')
+        ) {
+          return;
+        }
+
+        interactionEpochRef.current += 1;
+
+        stopDragAutoScroll(pendingDragAutoScrollRef);
         const editableRoot =
           target.kind === 'editable-root' || target.kind === 'native-editable'
             ? target.editableRoot
@@ -2375,14 +2393,19 @@ export const useRootInteractionController = ({
           nativeSelectedTextClick: nativeEditableSelectedTextTarget,
           placementDOMPoint,
           preventNativeSelection,
+          primaryButton: button === 0,
           startRange: clickRange,
         };
 
-        if (action.type === 'ignore') {
-          if (preventNativeSelection) {
-            event.preventDefault();
-          }
+        if (
+          preventNativeSelection ||
+          ('preventDefault' in action && action.preventDefault)
+        ) {
+          // native-override: prevent browser caret fallback or focus blur when Plite owns root activation, coordinate placement, Shift-click, or blank-click suppression
+          event.preventDefault();
+        }
 
+        if (action.type === 'ignore') {
           return;
         }
 
@@ -2395,13 +2418,6 @@ export const useRootInteractionController = ({
             pendingInteractionRef.current = ignoreInteraction();
           }
         });
-
-        if (
-          ('preventDefault' in action && action.preventDefault) ||
-          preventNativeSelection
-        ) {
-          event.preventDefault();
-        }
 
         if (
           action.type === 'place-editable-root' &&
@@ -2532,11 +2548,16 @@ export const useRootInteractionController = ({
       const pendingInteraction = pendingInteractionRef.current;
       const projectedDrag = pendingProjectedDrag;
 
-      if (event.buttons === 0) {
+      if ((event.buttons & 1) === 0) {
         setNativeSelectionDragActive(rootRuntime, false);
         if (projectedDrag) {
           finishPendingProjectedDrag(projectedDrag);
         }
+        stopDragAutoScroll(pendingDragAutoScrollRef);
+        return;
+      }
+
+      if (event.defaultPrevented) {
         stopDragAutoScroll(pendingDragAutoScrollRef);
         return;
       }
@@ -2546,6 +2567,7 @@ export const useRootInteractionController = ({
           canApplyCoordinateDragSelection(pendingInteraction, root)) &&
         shouldIgnoreDragTarget(event)
       ) {
+        // native-override: prevent native text selection from leaking into external or interactive targets during an active Plite-owned drag
         event.preventDefault();
         stopDragAutoScroll(pendingDragAutoScrollRef);
         return;
@@ -2583,6 +2605,7 @@ export const useRootInteractionController = ({
         pendingInteraction.startRange &&
         hasPointerMoved(pendingInteraction, event)
       ) {
+        // native-override: prevent native browser drag selection while Plite owns coordinate drag selection and autoscroll
         event.preventDefault();
 
         if (eventRange) {
@@ -2644,6 +2667,12 @@ export const useRootInteractionController = ({
 
   const onMouseUpCapture = useCallback<MouseEventHandler<HTMLElement>>(
     (event) => {
+      const button = event.button ?? 0;
+
+      if (button !== 0 && button !== 2) {
+        return;
+      }
+
       const pendingInteraction = pendingInteractionRef.current;
       pendingInteractionRef.current = ignoreInteraction();
       stopDragAutoScroll(pendingDragAutoScrollRef);
@@ -2655,6 +2684,10 @@ export const useRootInteractionController = ({
         ownedProjectedDragRef.current = null;
       }
       projectedDrag?.releaseCleanup();
+      if (event.defaultPrevented) {
+        projectedDrag?.finish();
+        return;
+      }
       const { currentTarget } = event;
       const pointerMoved = hasPointerMoved(pendingInteraction, event);
 
@@ -2704,6 +2737,7 @@ export const useRootInteractionController = ({
           canApplyCoordinateDragSelection(pendingInteraction, root)) &&
         shouldIgnoreDragTarget(event)
       ) {
+        // native-override: mark drag release over external or interactive targets handled so runtime mouseup sync does not overwrite Plite selection
         event.preventDefault();
         projectedDrag?.finish();
         return;
@@ -2853,6 +2887,7 @@ export const useRootInteractionController = ({
         ('preventDefault' in pendingAction && pendingAction.preventDefault) ||
         pendingInteraction.preventNativeSelection
       ) {
+        // native-override: mark owned mouseup handled so runtime mouseup sync does not overwrite Plite focus or placement
         event.preventDefault();
       }
 

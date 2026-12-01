@@ -279,15 +279,6 @@
       "event.preventDefault();",
       "event.preventDefault();"
     ],
-    "packages/plitejs/src/react/editable/root-interaction-controller.ts": [
-      "event.preventDefault();",
-      "event.preventDefault();",
-      "event.preventDefault();",
-      "event.preventDefault();",
-      "event.preventDefault();",
-      "event.preventDefault();",
-      "event.preventDefault();"
-    ],
     "packages/plitejs/src/react/hooks/android-input-manager/android-input-manager.ts": [
       "event.preventDefault();",
       "event.preventDefault();",
