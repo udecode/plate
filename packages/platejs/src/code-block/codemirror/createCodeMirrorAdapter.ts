@@ -773,6 +773,7 @@ export function createCodeMirrorAdapter({
 
         if (event.key === 'Backspace' || event.key === 'Delete') {
           if (!selection.empty || current.readOnly) return false;
+          // native-override: canonical editor owns boundary Backspace and Delete via deleteOut instead of CodeMirror or browser deletion
           event.preventDefault();
           syncSelection();
           actions.deleteOut({
@@ -784,6 +785,7 @@ export function createCodeMirrorAdapter({
         }
         if (!selection.empty && !event.shiftKey) return false;
         const vertical = event.key === 'ArrowUp' || event.key === 'ArrowDown';
+        // native-override: canonical editor owns boundary arrow exit and selection extension via navigateOut instead of CodeMirror or browser caret movement
         event.preventDefault();
         syncSelection();
         actions.navigateOut({
@@ -868,6 +870,7 @@ export function createCodeMirrorAdapter({
               ) {
                 return false;
               }
+              // native-override: canonical editor owns historyUndo and historyRedo beforeinput so the browser does not mutate CodeMirror DOM out of band
               event.preventDefault();
               actions.history(
                 event.inputType === 'historyUndo' ? 'undo' : 'redo'
