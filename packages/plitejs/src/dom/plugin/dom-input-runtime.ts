@@ -306,23 +306,30 @@ export type DOMInputDefaultActionPhaseInput = Readonly<{
   action: 'delete-backward' | 'insert-break';
   host: Readonly<{
     isIOS: boolean;
-    language: string;
   }>;
 }>;
 
 /**
  * Choose the event phase that owns a default editing action.
  *
- * The narrow Korean iOS Backspace exception preserves current behavior.
- * Broader mobile routing requires raw-device evidence.
+ * On iOS Safari, preventing `keydown` for Enter or Backspace blocks UIKit from
+ * updating sentence-start capitalization and IME/predictive buffers (including
+ * Korean keyboards enabled on non-`ko-KR` devices), so both defer to
+ * `beforeinput`.
  */
 export const selectDOMInputDefaultActionPhase = ({
   action,
   host,
-}: DOMInputDefaultActionPhaseInput): DOMInputDefaultActionPhase =>
-  action === 'delete-backward' && host.isIOS && host.language === 'ko-KR'
-    ? 'beforeinput'
-    : 'keydown';
+}: DOMInputDefaultActionPhaseInput): DOMInputDefaultActionPhase => {
+  if (
+    host.isIOS &&
+    (action === 'insert-break' || action === 'delete-backward')
+  ) {
+    return 'beforeinput';
+  }
+
+  return 'keydown';
+};
 
 type PendingNativeDOMInput = {
   data: string | null;
@@ -902,6 +909,15 @@ export class DOMInputRuntime {
   beginFrame<TIntent, TSelection>(
     input: DOMInputEventFrameInput<TIntent, TSelection>
   ): DOMInputEventFrame<TIntent, TSelection> {
+    if (
+      input.eventFamily !== 'beforeinput' &&
+      input.eventFamily !== 'input' &&
+      input.eventFamily !== 'repair' &&
+      input.eventFamily !== 'selectionchange'
+    ) {
+      this.endEditingEpoch();
+    }
+
     const id = this.nextFrameId;
 
     this.nextFrameId += 1;
@@ -1141,6 +1157,16 @@ export class DOMInputRuntime {
         trace.selectionChangeOrigin === 'programmatic-export')
     ) {
       this.endEditingEpoch();
+      return;
+    }
+
+    if (
+      trace.epochId === null &&
+      (trace.eventFamily === 'beforeinput' ||
+        trace.eventFamily === 'keydown' ||
+        trace.eventFamily === 'selectionchange')
+    ) {
+      this.endEditingEpoch();
     }
   }
 
@@ -1286,7 +1312,12 @@ export class DOMInputRuntime {
     trace: DOMInputEditingEpochTrace
   ) {
     if (!epoch.active) return false;
-    if (trace.eventFamily === epoch.rootEventFamily) return true;
+    if (
+      trace.eventFamily === epoch.rootEventFamily &&
+      trace.commandKey === epoch.commandKey
+    ) {
+      return true;
+    }
     if (
       trace.eventFamily === 'beforeinput' &&
       trace.commandKey === epoch.commandKey

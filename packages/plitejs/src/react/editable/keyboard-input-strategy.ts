@@ -13,7 +13,6 @@ import { isElementNonWritable } from '../../core/non-writable';
 import { getSelection, Hotkeys, isDOMElement, isDOMText } from '../../dom';
 import type { DOMPhaseScheduler } from '../../dom/internal';
 import {
-  getDOMHostLanguage,
   hasDOMHostQuirk,
   isBlinkDOMHost,
   isWebKitDOMHost,
@@ -358,31 +357,44 @@ const isCollapsedSelectionBackedByEditableTextDOM = ({
   );
 };
 
-export const shouldDeferBackspaceToNativeInput = ({
-  nativeEvent,
-  runtime,
-  isIOS = usesAppleDOMHotkeys(nativeEvent) &&
-    hasDOMHostQuirk(nativeEvent, 'compositionend-precedes-final-input'),
-  language = getDOMHostLanguage(nativeEvent),
-}: {
+type DefaultActionPhaseInput = {
   isIOS?: boolean;
-  language?: string;
   nativeEvent: KeyboardEvent;
   runtime?: Readonly<{
     selectDefaultActionPhase: (
       input: Parameters<typeof selectDOMInputDefaultActionPhase>[0]
     ) => ReturnType<typeof selectDOMInputDefaultActionPhase>;
   }>;
-}) =>
-  Hotkeys.isDeleteBackward(nativeEvent) &&
+};
+
+const defersDefaultActionToBeforeInput = (
+  action: Parameters<typeof selectDOMInputDefaultActionPhase>[0]['action'],
+  {
+    nativeEvent,
+    runtime,
+    isIOS = usesAppleDOMHotkeys(nativeEvent) &&
+      hasDOMHostQuirk(nativeEvent, 'compositionend-precedes-final-input'),
+  }: DefaultActionPhaseInput
+) =>
   (runtime?.selectDefaultActionPhase({
-    action: 'delete-backward',
-    host: { isIOS, language },
+    action,
+    host: { isIOS },
   }) ??
     selectDOMInputDefaultActionPhase({
-      action: 'delete-backward',
-      host: { isIOS, language },
+      action,
+      host: { isIOS },
     })) === 'beforeinput';
+
+export const shouldDeferBackspaceToNativeInput = (
+  input: DefaultActionPhaseInput
+) =>
+  supportsDOMBeforeInput(input.nativeEvent) &&
+  Hotkeys.isDeleteBackward(input.nativeEvent) &&
+  defersDefaultActionToBeforeInput('delete-backward', input);
+
+const shouldDeferInsertBreakToNativeInput = (input: DefaultActionPhaseInput) =>
+  supportsDOMBeforeInput(input.nativeEvent) &&
+  defersDefaultActionToBeforeInput('insert-break', input);
 
 const isKeyDownEventHandled = (event: ReactKeyboardEvent<HTMLDivElement>) =>
   event.isDefaultPrevented() || Boolean(event.nativeEvent?.defaultPrevented);
@@ -1139,18 +1151,6 @@ export const applyEditableKeyDown = ({
 
     if (
       !hasExpandedProjectedSelection &&
-      keyDownCommand?.kind === 'delete' &&
-      keyDownCommand.direction === 'backward' &&
-      shouldDeferBackspaceToNativeInput({
-        nativeEvent,
-        runtime: inputController.domInputRuntime,
-      })
-    ) {
-      return keyDownUnhandled();
-    }
-
-    if (
-      !hasExpandedProjectedSelection &&
       supportsDOMBeforeInput(nativeEvent) &&
       (isBlinkDOMHost(nativeEvent) || isWebKitDOMHost(nativeEvent))
     ) {
@@ -1193,6 +1193,19 @@ export const applyEditableKeyDown = ({
       }
     }
 
+    if (
+      !hasExpandedProjectedSelection &&
+      selectionRange !== null &&
+      keyDownCommand?.kind === 'delete' &&
+      keyDownCommand.direction === 'backward' &&
+      shouldDeferBackspaceToNativeInput({
+        nativeEvent,
+        runtime: inputController.domInputRuntime,
+      })
+    ) {
+      return keyDownUnhandled();
+    }
+
     if (isDestructiveEditableCommand(keyDownCommand)) {
       event.preventDefault();
       applyEditableCommand({ command: keyDownCommand, editor });
@@ -1216,6 +1229,29 @@ export const applyEditableKeyDown = ({
     }
 
     if (keyDownCommand?.kind === 'insert-break') {
+      const currentNode =
+        selectionRange && RangeApi.isCollapsed(selectionRange)
+          ? NodeApi.parent(editor, selectionRange.anchor.path)
+          : null;
+      const isInVoid = Boolean(
+        currentNode &&
+        NodeApi.isElement(currentNode) &&
+        editorIsVoid(editor, currentNode)
+      );
+
+      if (
+        !hasExpandedProjectedSelection &&
+        selectionRange !== null &&
+        !isInVoid &&
+        keyDownCommand.variant !== 'open-line' &&
+        shouldDeferInsertBreakToNativeInput({
+          nativeEvent,
+          runtime: inputController.domInputRuntime,
+        })
+      ) {
+        return keyDownUnhandled();
+      }
+
       event.preventDefault();
       applyEditableCommand({ command: keyDownCommand, editor });
       markEditableEditingEpochCommandHandled(editor, keyDownCommand);
