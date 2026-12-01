@@ -45,3 +45,68 @@ export const inkPressure = (
     ? simulatedPressure(previous.pressure, previous.distance, size)
     : PRESS_PRESSURE;
 };
+
+const isDisabledControl = (element: HTMLElement) =>
+  ('disabled' in element && Boolean((element as HTMLButtonElement).disabled)) ||
+  element.getAttribute('aria-disabled') === 'true';
+
+export const passthroughControlAt = (
+  event: PointerEvent,
+  layer: HTMLElement
+): HTMLElement | null => {
+  const stack =
+    layer.ownerDocument.elementsFromPoint?.(event.clientX, event.clientY) ?? [];
+  const topBehind = stack.find((el) => !layer.contains(el));
+  const control =
+    topBehind?.closest<HTMLElement>('[data-ink-passthrough]') ?? null;
+
+  if (!control || layer.contains(control) || isDisabledControl(control)) {
+    return null;
+  }
+
+  return control;
+};
+
+/**
+ * Route a primary pointerdown on `[data-ink-layer]` through to an underlying
+ * `[data-ink-passthrough]` review control. Dispatches a bubbling `pointerdown`
+ * first so Radix/Base-UI triggers (such as `DropdownMenuTrigger`) open natively,
+ * and falls back to `.click()` only when `pointerdown` was not already handled.
+ */
+export const dispatchInkPassthrough = (
+  event: PointerEvent,
+  layer: HTMLElement
+): boolean => {
+  const control = passthroughControlAt(event, layer);
+
+  if (!control) return false;
+
+  // native-override: prevent overlay focus or selection while forwarding primary press to passthrough control
+  event.preventDefault();
+
+  const PointerEventCtor =
+    layer.ownerDocument.defaultView?.PointerEvent ?? globalThis.PointerEvent;
+  let pointerDownHandled = false;
+
+  if (typeof PointerEventCtor === 'function') {
+    const forwarded = new PointerEventCtor('pointerdown', {
+      bubbles: true,
+      button: event.button,
+      buttons: event.buttons,
+      cancelable: true,
+      clientX: event.clientX,
+      clientY: event.clientY,
+      ctrlKey: event.ctrlKey,
+      isPrimary: event.isPrimary,
+      pointerId: event.pointerId,
+      pointerType: event.pointerType,
+    });
+
+    pointerDownHandled = !control.dispatchEvent(forwarded);
+  }
+  if (!pointerDownHandled) {
+    control.click();
+  }
+
+  return true;
+};

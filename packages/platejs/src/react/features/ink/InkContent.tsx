@@ -170,11 +170,15 @@ function InkLayer({
         ? null
         : tools.get('tool');
     const readsFingerDraws = () => tools.get('fingerDraws');
+    let cancelPickTouch: (() => void) | undefined;
     const attached = attachInkCapture({
       editor,
       fingerDraws: readsFingerDraws,
       highlightPreview: highlightPreview.current ?? undefined,
       layer,
+      onPenDown: () => {
+        cancelPickTouch?.();
+      },
       preview: path,
       tool: live,
       view,
@@ -203,11 +207,15 @@ function InkLayer({
           : isShownMark(mark),
       layer,
       onErasingChange: surface.setErasing,
+      onPenDown: () => {
+        attached.cancelTouch();
+      },
       painted: surface.painted,
       preview: path,
       tool: live,
       view,
     });
+    cancelPickTouch = picker.cancelTouch;
     const placer = createInkPlacer({ editable, layer, view });
     const page = layer.ownerDocument;
     const win = page.defaultView;

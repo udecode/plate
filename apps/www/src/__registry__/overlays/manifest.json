@@ -165,7 +165,7 @@
       "style": "radix-rhea"
     }
   ],
-  "generation": "b7c246f6a48619f1fb4e37862be246f02db71da45087f80ca6ff978297e2ea48",
+  "generation": "d5e3019036c4b9209a89cbd832c185907fab337f986866a756882505517b7d05",
   "itemCount": 223,
   "payloads": {
     "overlays/base-luma/block-list-static.json": "18bf18594c0142896af03b3ec713098fecb3e1f051817fdce7b0711fc9d665c5",
@@ -257,7 +257,7 @@
     "overlays/radix-vega/registry.json": "bf0cb42a526c847408a50e2e7284d7445206d28499ca8cfefd68825b428ade4d",
     "overlays/radix-vega/toolbar.json": "e0dfd228b0618d6915713b8b97d2c5dd92121b15a94df4614209965b891ad6c0",
     "r/agent-chat.json": "dbe31069e9160f59fc9128f8c792b66373157a8e969a76cdb2d840340643c2ce",
-    "r/ai-api.json": "299a7a13539bb84fd5c5fc56d585677a3284295f4bc5c3753ff6007f6e1dfecd",
+    "r/ai-api.json": "5eb707774fc452cf127ce70ea7dd6c7801171eae7caf81634645ffdccee72d91",
     "r/ai-caret.json": "64f228dcc2d65ffe6da84047392accb8ebb1770137bd184276d6e910588e10c2",
     "r/ai-config.json": "8f8481db29629a2859c0fb332ab027479d5ad3c1f4c26240ec6d1332604fe566",
     "r/ai-menu.json": "540a4eb9dd175020803d484021d9e53b7bd2a42530005f53811e44d95fb28288",
@@ -481,7 +481,7 @@
     "r/version-history-demo.json": "e9a6575695c7f7b83d77bab51b3be77eec4e98f6992ea80a58c65719942db74b",
     "r/webmcp.json": "ea2b3b72ee99abbdd6f5b436dfc958bad501f6e7b91ec9f51749605de121f3fa",
     "rd/agent-chat.json": "60466dfffab63a14ab832939c3a471f69000d3fbf0c82a53b36d94cc2bda2942",
-    "rd/ai-api.json": "b2bcc138b5cdd495f1fcb141a23931fbbbf57173254e79ec2b94d76f6a5df497",
+    "rd/ai-api.json": "aa0a24ca2b9cbc3be7128bd9380de2d264eb271924128de77077fee71a6fcff3",
     "rd/ai-caret.json": "beba848920236a1de3a9599bf5ea462ebc102cb0ffd862e34eb43a31f0081b03",
     "rd/ai-config.json": "8f8481db29629a2859c0fb332ab027479d5ad3c1f4c26240ec6d1332604fe566",
     "rd/ai-menu.json": "b836fa3ab7386aafea55f47011eda556a6ebbe416a80511591f718212d12db41",

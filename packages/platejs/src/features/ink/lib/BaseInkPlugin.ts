@@ -5,7 +5,9 @@ import {
   defineRuntimePlugin,
   getActiveEditorUpdateId,
   getDocumentValueNode,
+  getInternalEditorRuntimeOwner,
   getRecordSetVersion,
+  getSnapshotVersion,
   getValueRecords,
   isEditorDraftView,
   isProposeOnlyView,
@@ -13,8 +15,10 @@ import {
   type NodeKey,
   PathApi,
   type RecordSetVersion,
+  readAuthoredChangeBridge,
   readEditorSyncAccess,
   readRecord,
+  readShownDocument,
   readShownElementById,
   readShownRecords,
   recordSetIds,
@@ -324,6 +328,13 @@ const copiesOf = ({ copies }: Readonly<Record<string, unknown>>) => {
 const inkRecords = defineRuntimePlugin('inkRecords', {
   activate: ({ afterPublish, editor }) => {
     afterPublish(() => {
+      if (
+        isEditorDraftView(editor) ||
+        isProposeOnlyView(editor) ||
+        readEditorSyncAccess(editor) === 'read'
+      ) {
+        return;
+      }
       const store = readShownRecords(editor);
       const digitized = getRecordSetVersion(store, DIGITIZED);
       if (!digitized) return;
@@ -332,7 +343,7 @@ const inkRecords = defineRuntimePlugin('inkRecords', {
         (id) => !readRecord(marks, id)
       );
       if (orphans.length === 0) return;
-      editor.update((tx) => {
+      editor.update.result((tx) => {
         tx.tags.add('history-skip');
         const currentMarks = getRecordSetVersion(
           getValueRecords(tx.value()),
@@ -897,10 +908,82 @@ const decodeDigitizedMeta = (
   });
 };
 
+const changeLinkedDigitizedCache = new WeakMap<
+  NonNullable<RecordSetVersion>,
+  boolean
+>();
+const derivedShownMarksCache = new WeakMap<
+  object,
+  Readonly<{
+    copies: object;
+    digitized: RecordSetVersion;
+    list: readonly InkMark[];
+    saved: object;
+    version: number;
+  }>
+>();
+
+const hasChangeLinkedDigitized = (digitized: RecordSetVersion): boolean => {
+  if (!digitized) return false;
+
+  const cachedFlag = changeLinkedDigitizedCache.get(digitized);
+
+  if (cachedFlag !== undefined) return cachedFlag;
+
+  let linked = false;
+
+  for (const id of recordSetIds(digitized)) {
+    const meta = decodeDigitizedMeta(readRecord(digitized, id));
+
+    if (
+      meta?.changeIds &&
+      meta.changeIds.length > 0 &&
+      !(meta.threadIds && meta.threadIds.length > 0)
+    ) {
+      linked = true;
+      break;
+    }
+  }
+
+  changeLinkedDigitizedCache.set(digitized, linked);
+
+  return linked;
+};
+
+const readEffectiveDigitized = (
+  editor: Parameters<typeof readAuthoredChangeBridge>[0],
+  digitized: RecordSetVersion | undefined,
+  id: string
+): InkDigitizedMeta | undefined => {
+  if (!digitized) return undefined;
+
+  const meta = decodeDigitizedMeta(readRecord(digitized, id));
+
+  if (!meta) return undefined;
+  if (
+    meta.changeIds &&
+    meta.changeIds.length > 0 &&
+    !(meta.threadIds && meta.threadIds.length > 0)
+  ) {
+    const bridge = readAuthoredChangeBridge(editor);
+
+    if (
+      bridge &&
+      meta.changeIds.every(
+        (changeId) => bridge.outcome(changeId) === 'rejected'
+      )
+    ) {
+      return undefined;
+    }
+  }
+
+  return meta;
+};
+
 const decodeRoundRecord = (
   id: string,
   record: Readonly<Record<string, unknown>> | undefined,
-  digitized: RecordSetVersion | undefined,
+  isDigitized: (markId: string) => boolean,
   marks: RecordSetVersion | undefined
 ): InkRoundRecord | undefined => {
   if (!record) return undefined;
@@ -927,7 +1010,7 @@ const decodeRoundRecord = (
     markIds.every(
       (markId) =>
         (marks !== undefined && readRecord(marks, markId) === undefined) ||
-        (digitized !== undefined && readRecord(digitized, markId) !== undefined)
+        isDigitized(markId)
     )
       ? 'answered'
       : storedStatus;
@@ -1286,9 +1369,9 @@ export const BaseInkPlugin = definePlugin('ink', {
       },
       /** The copy saved under `id`, or `undefined`. */
       copy,
-      /** The decoded digitized metadata saved for mark `id`, or `undefined` if not digitized. */
+      /** The decoded digitized metadata saved for mark `id`, or `undefined` if not digitized (including marks auto-restored after all linked suggestions were rejected). */
       digitized: (id: string) =>
-        decodeDigitizedMeta(readRecord(version(DIGITIZED), id)),
+        readEffectiveDigitized(editor, version(DIGITIZED), id),
       /**
        * Every shown (non-digitized) mark currently attached to live document
        * text, oldest first, frozen.
@@ -1495,8 +1578,10 @@ export const BaseInkPlugin = definePlugin('ink', {
                 mark,
                 words: markWords,
               }): InkPassageMark => {
-                const meta = decodeDigitizedMeta(
-                  readRecord(digitizedSet, mark.id)
+                const meta = readEffectiveDigitized(
+                  editor,
+                  digitizedSet,
+                  mark.id
                 );
 
                 return {
@@ -1761,12 +1846,61 @@ export const BaseInkPlugin = definePlugin('ink', {
        */
       place: (copyId: string): InkCopyPlace | undefined =>
         readInkPlace({ copy, editor, state }, copyId),
-      /** Every saved mark with no digitized record, oldest first, frozen. */
+      /** Every saved mark with no effective digitized record, oldest first, frozen. */
       shownMarks: () => {
         const digitized = version(DIGITIZED);
         if (!digitized) return read.marks();
         const saved = version(MARKS);
         const copies = version(COPIES);
+
+        if (hasChangeLinkedDigitized(digitized)) {
+          const savedKey = saved ?? EMPTY_SET_VERSION;
+          const copiesKey = copies ?? EMPTY_SET_VERSION;
+          const build = () =>
+            Object.freeze(
+              recordSetIds(saved)
+                .flatMap((id) => {
+                  const record =
+                    readEffectiveDigitized(editor, digitized, id) === undefined
+                      ? readRecord(saved, id)
+                      : undefined;
+
+                  return (record && markIn(id, record, copies)) ?? [];
+                })
+                .sort(byMark)
+            );
+
+          if (readShownDocument(editor) || getActiveEditorUpdateId(editor)) {
+            return build();
+          }
+
+          const owner = getInternalEditorRuntimeOwner(editor);
+          const snapshotVersion = getSnapshotVersion(owner);
+          const hit = derivedShownMarksCache.get(owner);
+
+          if (
+            hit &&
+            hit.version === snapshotVersion &&
+            hit.saved === savedKey &&
+            hit.copies === copiesKey &&
+            hit.digitized === digitized
+          ) {
+            return hit.list;
+          }
+
+          const list = build();
+
+          derivedShownMarksCache.set(owner, {
+            copies: copiesKey,
+            digitized,
+            list,
+            saved: savedKey,
+            version: snapshotVersion,
+          });
+
+          return list;
+        }
+
         const byCopies = cached(
           shownMarkLists,
           saved ?? EMPTY_SET_VERSION,
@@ -1791,25 +1925,31 @@ export const BaseInkPlugin = definePlugin('ink', {
         );
       },
       /** One saved ink review round by id, with `'answered'` derived once all its surviving marks are digitized. */
-      round: (id: string) =>
-        decodeRoundRecord(
+      round: (id: string) => {
+        const digitized = version(DIGITIZED);
+
+        return decodeRoundRecord(
           id,
           readRecord(version(ROUNDS), id),
-          version(DIGITIZED),
+          (markId) =>
+            readEffectiveDigitized(editor, digitized, markId) !== undefined,
           version(MARKS)
-        ),
+        );
+      },
       /** All saved ink review rounds ordered chronologically by `(submittedAt, id)`, frozen. */
       rounds: () => {
         const rounds = version(ROUNDS);
         const digitized = version(DIGITIZED);
         const marks = version(MARKS);
+        const isDigitized = (markId: string) =>
+          readEffectiveDigitized(editor, digitized, markId) !== undefined;
         const list: InkRoundRecord[] = [];
 
         for (const id of recordSetIds(rounds)) {
           const decoded = decodeRoundRecord(
             id,
             readRecord(rounds, id),
-            digitized,
+            isDigitized,
             marks
           );
 
@@ -1881,7 +2021,7 @@ export const BaseInkPlugin = definePlugin('ink', {
 
         return (
           record !== undefined &&
-          readRecord(digitized, id) !== undefined &&
+          readEffectiveDigitized(editor, digitized, id) !== undefined &&
           canRemoveMarkAuthor(editor, record.author)
         );
       });
@@ -1916,12 +2056,36 @@ export const BaseInkPlugin = definePlugin('ink', {
         }
       }
 
+      const rounds = getRecordSetVersion(store, ROUNDS);
+      const staleRounds: string[] = [];
+
+      for (const roundId of recordSetIds(rounds)) {
+        const record = readRecord(rounds, roundId);
+
+        if (!record || !canRemoveMarkAuthor(editor, record.author)) continue;
+
+        const roundMarkIds = stringListOf(record.markIds);
+
+        if (
+          roundMarkIds &&
+          roundMarkIds.length > 0 &&
+          roundMarkIds.every(
+            (markId) => dropSet.has(markId) || !readRecord(marks, markId)
+          )
+        ) {
+          staleRounds.push(roundId);
+        }
+      }
+
       for (const id of toDrop) {
         tx.records.drop(MARKS, id);
         tx.records.drop(DIGITIZED, id);
       }
       for (const copyId of staleCopies) {
         tx.records.drop(COPIES, copyId);
+      }
+      for (const roundId of staleRounds) {
+        tx.records.drop(ROUNDS, roundId);
       }
 
       return toDrop;
@@ -1962,8 +2126,15 @@ export const BaseInkPlugin = definePlugin('ink', {
           if (metaPayload !== null) {
             if (has) tx.records.drop(DIGITIZED, id);
             tx.records.put(DIGITIZED, id, metaPayload);
-          } else if (value === true && !has) {
-            tx.records.put(DIGITIZED, id, {});
+          } else if (value === true) {
+            if (!has) {
+              tx.records.put(DIGITIZED, id, {});
+            } else if (
+              readEffectiveDigitized(editor, digitized, id) === undefined
+            ) {
+              tx.records.drop(DIGITIZED, id);
+              tx.records.put(DIGITIZED, id, {});
+            }
           } else if (value === false && has) {
             tx.records.drop(DIGITIZED, id);
           }

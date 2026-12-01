@@ -858,6 +858,20 @@ export const steps = [
     key: [],
   },
   {
+    name: 'ink-invariants',
+    cores: 1,
+    private: true,
+    run: 'pnpm check:ink-invariants',
+    light: 'pnpm check:ink-invariants --light',
+    affected: runsScript(
+      'packages/platejs/scripts/ink-invariants.ts',
+      'packages/platejs/src/features/ink/',
+      'packages/platejs/src/ai/lib/editorAgent.ts',
+      'packages/plitejs/src/core/record-policy.ts'
+    ),
+    key: [],
+  },
+  {
     name: 'bench-targets',
     land: true,
     private: true,

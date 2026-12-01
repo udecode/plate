@@ -73,7 +73,7 @@ export type InkPassageSvg = Readonly<{
   inkAlone: string;
   /** Standalone SVG containing the passage text, void pills, optional suggestion highlights, and ink marks. */
   inkOnText: string;
-  /** Passage word index -> inline void label. */
+  /** Block character offset -> inline void label. */
   voids: Readonly<Record<number, string>>;
 }>;
 

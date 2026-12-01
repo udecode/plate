@@ -2,7 +2,6 @@
 
 import { MessageSquareTextIcon, SettingsIcon } from 'lucide-react';
 import type { InitialValue, Value } from 'platejs';
-import { useEditorAgent } from 'platejs/ai/react';
 import type { SavedComments } from 'platejs/comments';
 import { CommentsPlugin } from 'platejs/comments/react';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
@@ -250,68 +249,34 @@ function InkDemoEditor({ initialState }: { initialState: SavedInkDemoState }) {
               </EditorContainer>
             </EditorFrame>
             {chatOpen ? (
-              <InkDemoAgentChat
+              <AgentChat
+                access="suggest"
+                authorId={aiUser.id}
+                className="w-80 shrink-0 border-s max-md:absolute max-md:inset-y-0 max-md:end-0 max-md:z-20 max-md:shadow-lg"
+                comments
+                debug={process.env.NODE_ENV === 'development'}
+                filter={aiVisibilityFilter}
+                ink
                 onClose={handleCloseChat}
                 onInkRequestHandled={handleInkRequestHandled}
                 pendingInkRequest={pendingInkRequests[0] ?? null}
               />
             ) : (
-              <>
-                <InkDemoAgentHost />
-                <Button
-                  aria-label="Open agent chat"
-                  className="absolute end-4 top-3 z-30 bg-background shadow-sm"
-                  data-slot="agent-chat-toggle"
-                  onClick={() => setChatOpen(true)}
-                  size="sm"
-                  variant="outline"
-                >
-                  <MessageSquareTextIcon />
-                  Agent
-                </Button>
-              </>
+              <Button
+                aria-label="Open agent chat"
+                className="absolute end-4 top-3 z-30 bg-background shadow-sm"
+                data-slot="agent-chat-toggle"
+                onClick={() => setChatOpen(true)}
+                size="sm"
+                variant="outline"
+              >
+                <MessageSquareTextIcon />
+                Agent
+              </Button>
             )}
           </div>
         </EditorRoot>
       </UserDirectoryProvider>
     </div>
-  );
-}
-
-const useInkDemoAgent = () =>
-  useEditorAgent({
-    access: 'suggest',
-    authorId: aiUser.id,
-    comments: true,
-    debug: process.env.NODE_ENV === 'development',
-    filter: aiVisibilityFilter,
-    ink: true,
-  });
-
-function InkDemoAgentHost() {
-  useInkDemoAgent();
-
-  return null;
-}
-
-function InkDemoAgentChat({
-  onClose,
-  onInkRequestHandled,
-  pendingInkRequest,
-}: {
-  onClose: () => void;
-  onInkRequestHandled: (id: number) => void;
-  pendingInkRequest: AgentChatInkRequest | null;
-}) {
-  const agent = useInkDemoAgent();
-
-  return (
-    <AgentChat
-      agent={agent}
-      className="w-80 shrink-0 border-s max-md:absolute max-md:inset-y-0 max-md:end-0 max-md:z-20 max-md:shadow-lg"
-      onClose={onClose}
-      onInkRequestHandled={onInkRequestHandled}
-      pendingInkRequest={pendingInkRequest}
-    />
   );
 }

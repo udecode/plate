@@ -26,11 +26,8 @@ import {
   createAuthoredEditorView,
   getCompiledEditorSchema,
   getEditorAuthoredDocumentCapability,
-  getRecordSetVersion,
   isEditorDraftView,
   readShownPreview,
-  readShownRecords,
-  recordSetIds,
   snapshotEditorJsonValue,
 } from '../../facade';
 import {
@@ -2501,156 +2498,10 @@ const createEditorAgentRuntime = (
     }
   };
 
-  let syncingRejectedInk = false;
-  let lastVerdictsVersion = inkEnabled
-    ? getRecordSetVersion(readShownRecords(editor), 'authored-verdicts')
-    : undefined;
-  const sessionRestoredMeta = new Map<string, InkDigitizedMeta>();
-
-  const syncRejectedInkOnCommit = (commit: { tags: readonly string[] }) => {
-    if (disposed || syncingRejectedInk || !inkEnabled) return;
-
-    const currentRecords = readShownRecords(editor);
-    const nextVerdictsVersion = getRecordSetVersion(
-      currentRecords,
-      'authored-verdicts'
-    );
-
-    if (nextVerdictsVersion === lastVerdictsVersion) return;
-    lastVerdictsVersion = nextVerdictsVersion;
-
-    if (commit.tags.includes('collaboration')) return;
-
-    const ink = editor.plugin(BaseInkPlugin);
-    const authored = editor.plugin(AuthoredPlugin);
-
-    if (!ink.installed || !authored.installed) return;
-    if (
-      editor.read.view.isReadOnly() ||
-      isEditorDraftView(editor) ||
-      readShownPreview(editor) !== undefined
-    ) {
-      return;
-    }
-
-    const isHistoric =
-      commit.tags.includes('historic') ||
-      commit.tags.includes('history-restore');
-
-    if (isHistoric) {
-      if (sessionRestoredMeta.size === 0) return;
-
-      const toRedigitize: Array<{ id: string; meta: InkDigitizedMeta }> = [];
-      const toRedrop: string[] = [];
-
-      for (const [markId, meta] of sessionRestoredMeta) {
-        if (!ink.read.mark(markId)) {
-          sessionRestoredMeta.delete(markId);
-          continue;
-        }
-
-        const current = ink.read.digitized(markId);
-        const changeIds = meta.changeIds ?? [];
-
-        if (
-          !current &&
-          changeIds.some((cid) => authored.read.outcome(cid) === 'pending')
-        ) {
-          toRedigitize.push({ id: markId, meta });
-        } else if (
-          current &&
-          changeIds.length > 0 &&
-          changeIds.every((cid) => authored.read.outcome(cid) === 'rejected')
-        ) {
-          toRedrop.push(markId);
-        }
-      }
-
-      if (toRedigitize.length === 0 && toRedrop.length === 0) return;
-
-      syncingRejectedInk = true;
-      try {
-        editor.update.result((tx) => {
-          tx.history.skip();
-          for (const item of toRedigitize) {
-            tx.plugin(BaseInkPlugin).setDigitized([item.id], item.meta);
-          }
-          if (toRedrop.length > 0) {
-            tx.plugin(BaseInkPlugin).setDigitized(toRedrop, false);
-          }
-        });
-      } finally {
-        syncingRejectedInk = false;
-      }
-
-      return;
-    }
-
-    const digitizedSet = getRecordSetVersion(currentRecords, 'ink-digitized');
-
-    if (!digitizedSet) return;
-
-    const toRestore: Array<{ id: string; meta: InkDigitizedMeta }> = [];
-    let existingThreadIds: Set<string> | null = null;
-    let commentsInstalled: boolean | null = null;
-
-    for (const markId of recordSetIds(digitizedSet)) {
-      const meta = ink.read.digitized(markId);
-
-      if (!meta?.changeIds || meta.changeIds.length === 0) continue;
-
-      if (meta.threadIds && meta.threadIds.length > 0) {
-        if (commentsInstalled === null) {
-          const comments = editor.plugin(BaseCommentsPlugin);
-
-          commentsInstalled = comments.installed;
-          if (commentsInstalled) {
-            existingThreadIds = new Set(
-              comments.api.getThreads().map((thread) => thread.id)
-            );
-          }
-        }
-        if (
-          !commentsInstalled ||
-          meta.threadIds.some((tid) => existingThreadIds?.has(tid))
-        ) {
-          continue;
-        }
-      }
-
-      if (
-        meta.changeIds.every(
-          (changeId) => authored.read.outcome(changeId) === 'rejected'
-        )
-      ) {
-        toRestore.push({ id: markId, meta });
-      }
-    }
-
-    if (toRestore.length === 0) return;
-
-    for (const item of toRestore) {
-      sessionRestoredMeta.set(item.id, item.meta);
-    }
-
-    syncingRejectedInk = true;
-    try {
-      editor.update.result((tx) => {
-        tx.history.skip();
-        tx.plugin(BaseInkPlugin).setDigitized(
-          toRestore.map((item) => item.id),
-          false
-        );
-      });
-    } finally {
-      syncingRejectedInk = false;
-    }
-  };
-
   const ensureCommitSubscription = () => {
     if (ephemeral || disposed || stopCommitSubscription !== null) return;
 
-    stopCommitSubscription = editor.subscribeCommit((commit) => {
+    stopCommitSubscription = editor.subscribeCommit(() => {
       if (disposed) return;
 
       if (presenceState !== null && presenceAnchor !== null) {
@@ -2665,14 +2516,8 @@ const createEditorAgentRuntime = (
           notifyPresenceListeners();
         }
       }
-
-      syncRejectedInkOnCommit(commit);
     });
   };
-
-  if (inkEnabled && !ephemeral) {
-    ensureCommitSubscription();
-  }
 
   const setPresence = (
     next: Readonly<{
@@ -5309,7 +5154,6 @@ const createEditorAgentRuntime = (
             priorMarkIds: readonly string[];
             revision: string;
             suggestions: readonly InkPassageSvgSuggestion[];
-            svg: InkPassageSvg | null;
           }>
         >;
         includeImages: boolean;
@@ -5465,25 +5309,13 @@ const createEditorAgentRuntime = (
         ? Math.min(MAX_INK_MAX_SIDE, Math.max(MIN_INK_MAX_SIDE, input.maxSide))
         : DEFAULT_INK_MAX_SIDE;
 
-    const capped = cappedRaw.map((item) => {
-      const suggestions = extractPassageSuggestions(item.node, item.passage);
-      const svg = renderInkPassageSvg(editor, item.passage, {
-        maxSide,
-        ...(item.passagePriorMarkIds.length > 0
-          ? { priorMarkIds: item.passagePriorMarkIds }
-          : {}),
-        ...(suggestions.length > 0 ? { suggestions } : {}),
-      });
-
-      return {
-        node: item.node,
-        passage: item.passage,
-        priorMarkIds: item.passagePriorMarkIds,
-        revision: item.revision,
-        suggestions,
-        svg,
-      };
-    });
+    const capped = cappedRaw.map((item) => ({
+      node: item.node,
+      passage: item.passage,
+      priorMarkIds: item.passagePriorMarkIds,
+      revision: item.revision,
+      suggestions: extractPassageSuggestions(item.node, item.passage),
+    }));
 
     return {
       capped,
@@ -5509,6 +5341,18 @@ const createEditorAgentRuntime = (
       const image = renderedImages
         ? (renderedImages[index] ?? null)
         : undefined;
+      const svg =
+        image === null || image === undefined
+          ? renderInkPassageSvg(editor, item.passage, {
+              maxSide: prepared.maxSide,
+              ...(item.priorMarkIds.length > 0
+                ? { priorMarkIds: item.priorMarkIds }
+                : {}),
+              ...(item.suggestions.length > 0
+                ? { suggestions: item.suggestions }
+                : {}),
+            })
+          : undefined;
 
       return Object.freeze({
         blockId: item.passage.block,
@@ -5524,7 +5368,7 @@ const createEditorAgentRuntime = (
         ...(item.suggestions.length > 0
           ? { suggestions: item.suggestions }
           : {}),
-        svg: item.svg,
+        ...(svg !== undefined ? { svg } : {}),
         text: item.passage.text,
         words: item.passage.words,
       });
@@ -6269,7 +6113,6 @@ const createEditorAgentRuntime = (
       disposed = true;
       stopCommitSubscription?.();
       stopCommitSubscription = null;
-      sessionRestoredMeta.clear();
       clearPresenceInternal();
       presenceListeners.clear();
       cachedProposeView = null;

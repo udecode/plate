@@ -780,7 +780,7 @@ const endWritesOf = ({
   return writes;
 };
 
-const AUTHORED_SETS: ReadonlySet<string> = new Set([
+export const AUTHORED_SETS: ReadonlySet<string> = new Set([
   CONTEXTS,
   EVENTS,
   LANDED,

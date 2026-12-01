@@ -25,6 +25,7 @@ import {
 } from '../../../features/ink/lib/inkMatch.internal';
 import { type Editor, HistoryPlugin } from '../../core';
 import {
+  dispatchInkPassthrough,
   inkDraws,
   inkPressure,
   inkSamplesOf,
@@ -237,32 +238,12 @@ const hasStylusTouch = (event: TouchEvent) =>
   Array.from(event.changedTouches).some(isStylusTouch) ||
   Array.from(event.touches).some(isStylusTouch);
 
-const isDisabledControl = (element: HTMLElement) =>
-  ('disabled' in element && Boolean((element as HTMLButtonElement).disabled)) ||
-  element.getAttribute('aria-disabled') === 'true';
-
-const passthroughControlAt = (
-  event: PointerEvent,
-  layer: HTMLElement
-): HTMLElement | null => {
-  const stack =
-    layer.ownerDocument.elementsFromPoint?.(event.clientX, event.clientY) ?? [];
-  const topBehind = stack.find((el) => !layer.contains(el));
-  const control =
-    topBehind?.closest<HTMLElement>('[data-ink-passthrough]') ?? null;
-
-  if (!control || layer.contains(control) || isDisabledControl(control)) {
-    return null;
-  }
-
-  return control;
-};
-
 export const attachInkCapture = ({
   editor,
   fingerDraws = () => false,
   highlightPreview,
   layer,
+  onPenDown,
   preview,
   tool,
   view,
@@ -271,6 +252,7 @@ export const attachInkCapture = ({
   fingerDraws?: () => boolean;
   highlightPreview?: SVGPathElement;
   layer: HTMLElement;
+  onPenDown?: () => void;
   preview: SVGPathElement;
   tool: () => InkTool | null;
   view: Editor;
@@ -663,31 +645,24 @@ export const attachInkCapture = ({
   };
 
   const onPointerDown = (event: PointerEvent) => {
+    if (event.pointerType === 'pen') {
+      if (contact?.pointerType === 'touch') cancel();
+      onPenDown?.();
+    }
+
     const current = tool();
 
     if (current?.type !== 'draw') return;
 
-    if (
-      contact !== null &&
-      contact.pointerType === 'touch' &&
-      event.pointerType === 'pen' &&
-      event.button === 0 &&
-      !isStylusEraser(event)
-    ) {
-      cancel();
-    }
-
     if (!inkDraws(event, contact !== null, fingerDraws())) return;
 
-    if (contact === null && event.button === 0 && !isStylusEraser(event)) {
-      const passthrough = passthroughControlAt(event, layer);
-
-      if (passthrough) {
-        event.preventDefault();
-        passthrough.click();
-
-        return;
-      }
+    if (
+      contact === null &&
+      event.button === 0 &&
+      !isStylusEraser(event) &&
+      dispatchInkPassthrough(event, layer)
+    ) {
+      return;
     }
 
     const origin = originOf();
@@ -815,6 +790,9 @@ export const attachInkCapture = ({
 
   return {
     cancel,
+    cancelTouch: () => {
+      if (contact?.pointerType === 'touch') cancel();
+    },
     detach: () => {
       cancel();
       unsubscribe();

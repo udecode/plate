@@ -6,7 +6,12 @@ import {
 } from '../../../features/ink/lib';
 import { segmentGap, windsAround } from '../../../internal/penStroke.internal';
 import type { Editor } from '../../core';
-import { inkDraws, inkSamplesOf, isStylusEraser } from './inkInput.internal';
+import {
+  dispatchInkPassthrough,
+  inkDraws,
+  inkSamplesOf,
+  isStylusEraser,
+} from './inkInput.internal';
 import { inkOutlinePoints, inkStrokeOutlinesPoints } from './inkPaint.internal';
 import type { InkPlaced } from './inkPlacement.internal';
 import { InkPlugin } from './InkPlugin';
@@ -21,6 +26,7 @@ type Erasing = {
   last: Point;
   readonly pendingIds: Set<string>;
   readonly pointerId: number;
+  readonly pointerType: string;
   readonly radius: number;
   readonly tool: InkTool;
 };
@@ -29,6 +35,7 @@ type Lassoing = {
   readonly loop: Point[];
   path: string;
   readonly pointerId: number;
+  readonly pointerType: string;
   readonly tool: InkTool;
 };
 
@@ -138,6 +145,7 @@ export const attachInkPick = ({
   holds,
   layer,
   onErasingChange,
+  onPenDown,
   painted,
   preview,
   tool,
@@ -150,6 +158,7 @@ export const attachInkPick = ({
   holds: (mark: InkMark) => boolean;
   layer: HTMLElement;
   onErasingChange?: (ids: ReadonlySet<string>) => void;
+  onPenDown?: () => void;
   painted: () => InkPlaced['ink'];
   preview: SVGPathElement;
   tool: () => InkTool | null;
@@ -311,6 +320,11 @@ export const attachInkPick = ({
   };
 
   const onPointerDown = (event: PointerEvent) => {
+    if (event.pointerType === 'pen') {
+      if (contact?.pointerType === 'touch') end();
+      onPenDown?.();
+    }
+
     const current = tool();
 
     if (!current || contact !== null) return;
@@ -323,6 +337,9 @@ export const attachInkPick = ({
     ) {
       return;
     }
+    if (!stylusEraser && dispatchInkPassthrough(event, layer)) {
+      return;
+    }
     event.preventDefault();
     try {
       layer.setPointerCapture(event.pointerId);
@@ -331,10 +348,10 @@ export const attachInkPick = ({
     }
 
     const point = pointOf(event);
-    const { pointerId } = event;
+    const { pointerId, pointerType } = event;
 
     if (!stylusEraser && current.type === 'lasso') {
-      contact = { loop: [], path: '', pointerId, tool: current };
+      contact = { loop: [], path: '', pointerId, pointerType, tool: current };
       for (const [name, value] of Object.entries(LOOP)) {
         preview.setAttribute(name, value);
       }
@@ -360,6 +377,7 @@ export const attachInkPick = ({
       last: point,
       pendingIds: new Set(),
       pointerId,
+      pointerType,
       radius,
       tool: current,
     };
@@ -476,6 +494,9 @@ export const attachInkPick = ({
 
   return {
     cancel: end,
+    cancelTouch: () => {
+      if (contact?.pointerType === 'touch') end();
+    },
     detach: () => {
       end();
       for (const [type, listener] of listeners) {

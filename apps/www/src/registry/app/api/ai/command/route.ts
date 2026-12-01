@@ -338,8 +338,12 @@ export async function POST(req: NextRequest) {
               inkOnText: _onText,
               ...imageMeta
             } = imageRecord;
+            const { svg: _svg, ...passageWithoutSvg } = passage;
 
-            sanitizedPassages.push({ ...passage, image: imageMeta });
+            sanitizedPassages.push({
+              ...(inkOnText || inkAlone ? passageWithoutSvg : passage),
+              image: imageMeta,
+            });
 
             if (inkOnText) {
               imageParts.push(

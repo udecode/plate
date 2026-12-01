@@ -288,6 +288,7 @@ import {
 } from './plugin-registry';
 import { profileCoreDuration } from './profiling';
 import { MAIN_ROOT_KEY, toInternalRoot, toPublicRoot } from './public-root';
+import { assertProposeOnlyRecordChanges } from './record-policy';
 import {
   canonicalRecordJson,
   collectValueRecords,
@@ -5550,6 +5551,17 @@ export const runEditorTransaction = <R>(
 
       if (keepBeforeCommit) store.draft.inDocumentReplacement = true;
       try {
+        const confined = activeProposeOnly(editor);
+
+        if (confined) {
+          assertProposeOnlyRecordChanges(
+            snapshot.builder.change,
+            snapshot.records,
+            getValueRecords(snapshot.builder.value),
+            confined.authorId,
+            getCompiledEditorSchema(editor)
+          );
+        }
         runEditorDocumentRecorder(editor);
         admitTransactionDraft(editor);
         reconcileStagedSharedFields(editor, snapshot, {
@@ -6733,6 +6745,17 @@ export const runEditorCan = <
                           store.draft.inDocumentReplacement = true;
                         }
                         try {
+                          const confined = activeProposeOnly(owner);
+
+                          if (confined) {
+                            assertProposeOnlyRecordChanges(
+                              snapshot.builder.change,
+                              snapshot.records,
+                              getValueRecords(snapshot.builder.value),
+                              confined.authorId,
+                              getCompiledEditorSchema(owner)
+                            );
+                          }
                           runEditorDocumentRecorder(owner);
                           admitTransactionDraft(owner);
                           reconcileStagedSharedFields(owner, snapshot, {

@@ -604,6 +604,11 @@ export const assertV4Step = (step: unknown): V4Step => {
         step.op
       );
       assertSafeV4Key(step.set, 'register set');
+      if (step.set !== V4_REGISTER_SET) {
+        throw new Error(
+          `Invalid v4 set_register: set must be "${V4_REGISTER_SET}".`
+        );
+      }
       assertSafeV4Key(step.id, 'register id');
       if (step.after !== null && typeof step.after !== 'string') {
         throw new Error(

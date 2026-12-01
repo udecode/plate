@@ -143,7 +143,7 @@ export function InkEditor() {
 ### 淡化显示、恢复与拒绝建议
 
 - **淡化保留上下文**：点击 **Send** 会将已数字化墨迹可见性设为 `'dim'`（`digitizedMode: 'dim'`），使已处理笔迹以 30% 不透明度保留在建议与评论旁。随时可通过 `InkDock` 上的 **Dim** 循环按钮（或在 `InkSwitchToolbarButton` 中选择 `Hide`、`Dim` 或 `Show`）隐藏、淡化或全不透明度显示已处理墨迹。
-- **恢复笔迹**：用套索选中已淡化笔迹后点击 **Bring back**，可在一步撤销中将其恢复为未处理状态。审阅者拒绝代理建议时，文字恢复原状，墨迹保持淡化直到手动恢复或永久清除。
+- **恢复笔迹**：用套索选中已淡化笔迹后点击 **Bring back**，可在一步撤销中将其恢复为未处理状态。当某条笔迹通过 `changeIds` 关联的所有建议（且无关联评论 `threadIds`）都被拒绝时，`BaseInkPlugin` 会自动将该手写笔迹恢复为实时显示状态，并在聊天侧栏开关、刷新与远程同步代理间保持单步撤销/重做一致。
 
 ## 持久化与兼容性
 
@@ -272,5 +272,5 @@ export function HeadlessInkEditor() {
 | `InkContent` | `platejs/ink/react` | `wrapContent` 插槽组件，在 Editable 之后渲染并列的荧光笔混合层（`--ink-highlight-blend`）与笔迹 SVG 层（`data-ink-tool`、`data-ink-eraser-ring`、`var(--ink-cursor, crosshair)`、可选 `className` 与 `style`）。 |
 | `InkImagesOptions`、`InkPassageImages` | `platejs/ink/react` | `api.images` 输入输出类型。 |
 | `registerInkSendHandler(editor, handler)`、`registerInkApproveHandler(editor, handler)` | `ink-dock.tsx` | 响应式宿主钩子，用于开启工具栏的 **Send** 与可选 **Approve** 操作，而无需将 `InkDock` 耦合到具体聊天或工作流组件。 |
-| `createEditorAgent` / `useEditorAgent({ ink: true })` | `platejs/ai`、`platejs/ai/react` | 启用 `<prefix>_read_ink`（支持 `author?`、`roundId?`、`includePrior?`，返回 `clusters`、`suggestions` 与 `svg`；未安装 `BaseInkPlugin` 时返回 `code: 'denied'`）、`<prefix>_set_ink_digitized`（支持 `roundId?`、`changeIds?`、`threadIds?`）、`<prefix>_comment`（支持 `kind?: 'answer' \| 'note' \| 'question'` 与 `CommentInvalidReason` 报错），以及挂载的墨迹代理监听到所有关联 `changeIds` 被拒绝且无残留 `threadIds` 时的自动恢复；在 React 中自动桥接 `InkPlugin.api.images`，并在 WebMCP 工具输出中剥离原始 PNG 数据 URL。 |
-| `createSyncServerAgent(server, { ink: true, ... })` | `platejs/ai` | 在权威同步房间上启用单修订同步 `<prefix>_read_ink`（返回纯 JS `svg`、`clusters`、`suggestions` 与 `blockRevisions`）及 `<prefix>_set_ink_digitized`，兼容 `access: 'suggest'` 与 `'edit'`。 |
+| `createEditorAgent` / `useEditorAgent({ ink: true })` | `platejs/ai`、`platejs/ai/react` | 启用 `<prefix>_read_ink`（支持 `author?`、`roundId?`、`includePrior?`，返回 `clusters`、`suggestions`，并在无 Canvas 2D PNG 时返回纯 JS `svg`；未安装 `BaseInkPlugin` 时返回 `code: 'denied'`）、`<prefix>_set_ink_digitized`（支持 `roundId?`、`changeIds?`、`threadIds?`）与 `<prefix>_comment`（支持 `kind?: 'answer' \| 'note' \| 'question'` 与 `CommentInvalidReason` 报错）；在 React 中自动桥接 `InkPlugin.api.images`，并在 WebMCP 工具输出中剥离原始 PNG 数据 URL。 |
+| `createSyncServerAgent(server, { ink: true, ... })` | `platejs/ai` | 在权威同步房间上启用单修订同步 `<prefix>_read_ink`（返回纯 JS `svg`、`clusters`、`suggestions` 与 `blockRevisions`）及 `<prefix>_set_ink_digitized`，兼容 `access: 'suggest'` 与 `'edit'`（仅支持文本建议与墨迹标记；锚定评论在同步评论记录落地前保持客户端侧）。 |

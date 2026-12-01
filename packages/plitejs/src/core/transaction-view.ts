@@ -167,7 +167,8 @@ import {
   toInternalRoot,
   toPublicRoot,
 } from './public-root';
-import { recordDrop, recordPut } from './record-store';
+import { readRecordOwner } from './record-policy';
+import { getRecordText, recordDrop, recordPut } from './record-store';
 import { readRootEntries } from './root-entries';
 import { hasSlotCarryHosts, querySlotCarryHosts } from './root-target';
 import { assertSelectionSupported } from './selection-protocol';
@@ -2065,13 +2066,28 @@ export const getUpdateView = <
     records: Object.freeze({
       drop: (set: string, id: string) => {
         runActive(() => {
-          if (
-            activeProposeOnly(editor) &&
-            getCompiledEditorSchemaFromApi(
+          const confined = activeProposeOnly(editor);
+
+          if (confined) {
+            const spec = getCompiledEditorSchemaFromApi(
               getEditorSchema(editor)
-            )?.recordSets.get(set)?.suggestWritable !== true
-          ) {
-            refuseWritePolicy('records.drop');
+            )?.recordSets.get(set);
+
+            if (!spec || spec.suggestWritable !== true) {
+              refuseWritePolicy('records.drop');
+              return;
+            }
+            if (spec.ownerField !== undefined) {
+              const before =
+                getRecordText(getEditorDocumentRecords(editor), set, id) ??
+                null;
+
+              if (
+                readRecordOwner(before, spec.ownerField) !== confined.authorId
+              ) {
+                refuseWritePolicy('records.drop');
+              }
+            }
           }
           if (set === V4_REGISTER_SET) {
             throw new Error(
@@ -2092,28 +2108,51 @@ export const getUpdateView = <
         record: Readonly<Record<string, unknown>>
       ) => {
         runActive(() => {
-          if (
-            activeProposeOnly(editor) &&
-            getCompiledEditorSchemaFromApi(
-              getEditorSchema(editor)
-            )?.recordSets.get(set)?.suggestWritable !== true
-          ) {
-            refuseWritePolicy('records.put');
-          }
+          const confined = activeProposeOnly(editor);
+          const recordsStore = getEditorDocumentRecords(editor);
+
           if (set === V4_REGISTER_SET) {
             throw new Error(
               `Record set "${V4_REGISTER_SET}" is reserved for shared state fields.`
             );
           }
+
+          const ops = recordPut(recordsStore, set, id, record);
+
+          if (confined) {
+            const spec = getCompiledEditorSchemaFromApi(
+              getEditorSchema(editor)
+            )?.recordSets.get(set);
+
+            if (!spec || spec.suggestWritable !== true) {
+              refuseWritePolicy('records.put');
+              return;
+            }
+
+            const before = getRecordText(recordsStore, set, id) ?? null;
+            const after = ops.get(set)?.get(id) ?? null;
+
+            if (
+              spec.ownerField !== undefined &&
+              (readRecordOwner(after, spec.ownerField) !== confined.authorId ||
+                (before !== null &&
+                  readRecordOwner(before, spec.ownerField) !==
+                    confined.authorId))
+            ) {
+              refuseWritePolicy('records.put');
+            }
+            if (
+              spec.namedBy !== undefined &&
+              before !== null &&
+              before !== after
+            ) {
+              refuseWritePolicy('records.put');
+            }
+          }
           applyRecordChange(
             editor,
             createInternalDocumentChange(new Map(), {
-              records: recordPut(
-                getEditorDocumentRecords(editor),
-                set,
-                id,
-                record
-              ),
+              records: ops,
             })
           );
         });
