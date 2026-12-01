@@ -3,10 +3,14 @@ import * as React from 'react';
 import {
   type AuthoredChangeGroup,
   type AuthoredChangesDelta,
+  type AuthoredGroupQuery,
   AuthoredPlugin,
 } from '../../authored';
-import type { NodeKey } from '../../core';
-import { isDocumentView } from '../../facade';
+import {
+  isDocumentView,
+  subscribeEditorViewState,
+  subscribePublishedCommits,
+} from '../../facade';
 import { useEditor, useViewStore } from '../stores';
 import {
   AuthoredReactPlugin,
@@ -20,7 +24,10 @@ const sameGroups = (
   left.length === right.length &&
   left.every(
     (group, index) =>
-      group.id === right[index]?.id && group.revision === right[index]?.revision
+      group.id === right[index]?.id &&
+      group.revision === right[index]?.revision &&
+      group.authorId === right[index]?.authorId &&
+      group.changeCount === right[index]?.changeCount
   );
 
 /** Read and update the active authored review card owned by the mounted editor view. */
@@ -50,31 +57,81 @@ export const useActiveAuthored = () => {
 };
 
 /**
- * Read the review cards of the block with this key. A review delta that names
- * the block rereads them. A delta names top-level blocks only, so a nested
- * block's cards reread only when the component that calls this hook renders.
+ * Read pending review cards in document order, optionally scoped to a place
+ * (`at`) and/or author (`authorId`). Omitting `query` reads all pending cards
+ * across the document and refreshes on review deltas and document commits (such
+ * as block reorders). Passing `{ at: blockKey }` keeps per-block subscription
+ * locality and rereads when a review delta names that block or one of its
+ * current cards, or when the authored view changes.
  */
-export const useAuthoredGroups = (blockKey: NodeKey) => {
+export const useAuthoredGroups = (query?: AuthoredGroupQuery) => {
   const editor = useEditor();
+
+  if (!editor.plugin(AuthoredPlugin).installed) {
+    throw new Error('Authored hooks require a mounted AuthoredPlugin.');
+  }
+
+  const at = query?.at;
+  const authorId = query?.authorId;
+  const hasAt = at !== undefined;
+  const nodeKey = typeof at === 'string' ? at : null;
   const last = React.useRef<{ value: readonly AuthoredChangeGroup[] } | null>(
     null
   );
   const subscribe = React.useCallback(
-    (wake: () => void) =>
-      editor
+    (wake: () => void) => {
+      const stopView = hasAt
+        ? subscribeEditorViewState(editor, (change) => {
+            if (change === 'authored') wake();
+          })
+        : null;
+
+      if (nodeKey !== null) {
+        const stopChanges = editor
+          .plugin(AuthoredPlugin)
+          .api.subscribeChanges((delta: AuthoredChangesDelta) => {
+            if (
+              delta.blocks.includes(nodeKey) ||
+              last.current?.value.some((group) =>
+                delta.groups.includes(group.id)
+              )
+            ) {
+              wake();
+            }
+          });
+
+        return () => {
+          stopChanges();
+          stopView?.();
+        };
+      }
+
+      const stopChanges = editor
         .plugin(AuthoredPlugin)
-        .api.subscribeChanges((delta: AuthoredChangesDelta) => {
-          if (
-            delta.blocks.includes(blockKey) ||
-            last.current?.value.some((group) => delta.groups.includes(group.id))
-          ) {
-            wake();
-          }
-        }),
-    [blockKey, editor]
+        .api.subscribeChanges(() => {
+          wake();
+        });
+      const stopCommits = subscribePublishedCommits(editor, (commit) => {
+        if (commit.changed.hasAny('document')) wake();
+      });
+
+      return () => {
+        stopCommits();
+        stopChanges();
+        stopView?.();
+      };
+    },
+    [editor, hasAt, nodeKey]
   );
   const snapshot = () => {
-    const next = editor.plugin(AuthoredPlugin).read.groups({ at: blockKey });
+    const resolvedQuery: AuthoredGroupQuery | undefined =
+      at !== undefined || authorId !== undefined
+        ? {
+            ...(at !== undefined ? { at } : {}),
+            ...(authorId !== undefined ? { authorId } : {}),
+          }
+        : undefined;
+    const next = editor.plugin(AuthoredPlugin).read.groups(resolvedQuery);
 
     if (!last.current || !sameGroups(last.current.value, next)) {
       last.current = { value: next };

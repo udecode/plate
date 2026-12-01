@@ -4520,7 +4520,42 @@
           }
         ],
         "examples": [
-          "discussion-demo"
+          "discussion-demo",
+          "suggestion-demo"
+        ]
+      },
+      "type": "registry:component"
+    },
+    {
+      "name": "suggestion-review-bar",
+      "title": "Suggestion Review Bar",
+      "description": "Keyboard multi-hunk review bar over pending authored suggestions with Prev/Next stepping, Accept/Reject and advance, author filter, and bulk actions.",
+      "dependencies": [
+        "lucide-react",
+        "platejs",
+        "cn",
+        "diff-match-patch-ts@^0.6.0"
+      ],
+      "registryDependencies": [
+        "https://platejs.org/r/user-directory.json",
+        "button",
+        "native-select"
+      ],
+      "files": [
+        {
+          "path": "src/registry/components/editor/suggestion-review-bar.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/suggestion-review-bar.tsx"
+        }
+      ],
+      "meta": {
+        "docs": [
+          {
+            "route": "/docs/suggestion"
+          }
+        ],
+        "examples": [
+          "suggestion-demo"
         ]
       },
       "type": "registry:component"
@@ -5492,6 +5527,7 @@
         "https://platejs.org/r/history-toolbar-button.json",
         "https://platejs.org/r/mode-toolbar-button.json",
         "https://platejs.org/r/suggestion.json",
+        "https://platejs.org/r/suggestion-review-bar.json",
         "https://platejs.org/r/toolbar.json",
         "https://platejs.org/r/user-directory.json"
       ],

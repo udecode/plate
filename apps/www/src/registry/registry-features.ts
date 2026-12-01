@@ -1193,7 +1193,25 @@ export const registryFeatures: Registry['items'] = [
     title: 'Suggestions',
     meta: {
       docs: [{ route: '/docs/suggestion' }],
-      examples: ['discussion-demo'],
+      examples: ['discussion-demo', 'suggestion-demo'],
+    },
+  },
+  {
+    dependencies: ['lucide-react', 'platejs'],
+    files: [
+      {
+        path: 'components/editor/suggestion-review-bar.tsx',
+        type: 'registry:component',
+      },
+    ],
+    name: 'suggestion-review-bar',
+    type: 'registry:component',
+    description:
+      'Keyboard multi-hunk review bar over pending authored suggestions with Prev/Next stepping, Accept/Reject and advance, author filter, and bulk actions.',
+    title: 'Suggestion Review Bar',
+    meta: {
+      docs: [{ route: '/docs/suggestion' }],
+      examples: ['suggestion-demo'],
     },
   },
   {

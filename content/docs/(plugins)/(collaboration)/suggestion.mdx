@@ -150,7 +150,7 @@ authored.api.setView({ preview: 'proposed' });
 
 A preview throws on a plain edit, but some other writes still change the document, such as an update that makes a decision, undo and redo, and remote collaboration changes. `read.view()` returns the preview, such as `{ preview: 'proposed' }`, which has no intent. Switching to a preview does not accept or reject changes. Coordinates can differ between views, so read selections and apply edits through the view that produced them. Set an intent with `setView` to leave the preview.
 
-Under a preview, each block reads the cards and changes of the stored content it shows, with what the preview hides inside it, and those of an element around it that the preview takes away, such as a quote whose pending unwrap the preview applies. A preview reads them by a node's key or path only, as `useAuthoredGroups` does; a point or a range throws `AuthoredPlaceError`, which `platejs/authored` exports. The cards of a top-level block the preview hides show on no block, so switch to Editing to see and decide them. The exception is a joined line, which shows the cards of a hidden block between its two halves. A top-level block the preview adds to complete the document, such as the empty paragraph it shows when a suggestion deletes the only block, shows no cards. One it adds inside a container, as when a suggestion deletes the only paragraph of a quote, can show the cards of the hidden paragraph it replaces. Under a preview, the copied discussion anchors the popover of a suggestion or a change thread on the paragraph whose trigger was pressed last, and opens it only when that paragraph shows the thread.
+Under a preview, each block reads the cards and changes of the stored content it shows, with what the preview hides inside it, and those of an element around it that the preview takes away, such as a quote whose pending unwrap the preview applies. A preview reads them by a node's key or path only, as `useAuthoredGroups({ at: blockKey })` does; a point or a range throws `AuthoredPlaceError`, which `platejs/authored` exports. The cards of a top-level block the preview hides show on no block, so switch to Editing to see and decide them. The exception is a joined line, which shows the cards of a hidden block between its two halves. A top-level block the preview adds to complete the document, such as the empty paragraph it shows when a suggestion deletes the only block, shows no cards. One it adds inside a container, as when a suggestion deletes the only paragraph of a quote, can show the cards of the hidden paragraph it replaces. Under a preview, the copied discussion anchors the popover of a suggestion or a change thread on the paragraph whose trigger was pressed last, and opens it only when that paragraph shows the thread.
 
 ## Read view state
 
@@ -162,11 +162,15 @@ import {
   useAuthoredGroups,
 } from 'platejs/authored/react';
 
-const cards = useAuthoredGroups(blockKey);
+const allCards = useAuthoredGroups();
+const blockCards = useAuthoredGroups({ at: blockKey });
+const authorCards = useAuthoredGroups({ authorId: 'alice' });
 const { activeId, setActiveId } = useActiveAuthored();
 ```
 
-`useAuthoredGroups(blockKey)` returns the review cards of the block with that key, as `read.groups` summaries. A nested block's key reads that block's own cards. It rereads when the component that calls it renders and when the review delta names the block or one of its current cards. A delta names top-level blocks only, so for a nested block's key it rereads when that component renders or when one of its current cards changes. Read `editor.plugin(AuthoredPlugin).read.groupOf(card.id)` when a control needs the latest summary for a card ID. Read a card's changes a page at a time with `read.changes({ group: card.id })`, or the changes and parts a review card shows with `read.groupDetails(card.id, { limit })`.
+`useAuthoredGroups(query?)` returns pending review cards in document order as `read.groups` summaries. Omit `query` for the whole document, pass `{ authorId }` to filter by author, or pass `{ at }` for a block key or location. For a top-level block key (`{ at: blockKey }`), it rereads when the calling component renders, when the view changes, or when a review delta names that block or one of its current cards. A delta names top-level blocks only, so for a nested block key it rereads when that component renders or when one of its current cards changes. Document-wide and location queries also reread after document commits so block reorders and path shifts stay current. Read `editor.plugin(AuthoredPlugin).read.groupOf(card.id)` when a control needs the latest summary for a card ID. Read a card's changes a page at a time with `read.changes({ group: card.id })`, or the changes and parts a review card shows with `read.groupDetails(card.id, { limit })`.
+
+For a keyboard-driven multi-hunk review bar (`F7` / `Shift+F7` to step through pending suggestions, `Mod+Shift+Y` to accept and advance, `Mod+Shift+U` to reject and advance, plus an author filter and bulk accept/reject), install `@plate/suggestion-review-bar` and mount `<SuggestionReviewBar />` inside `<EditorRoot>`.
 
 In the current view, clicking a marked element activates the first card its `data-editor-authored-groups` attribute names. Clicking unmarked editor content clears it. In Safari with an input method such as WeType, a tap gets no click of its own, so its press activates or clears instead. A drag clears the active card when the card under the pointer changes from the one where the drag started, or when the pointer leaves the editor. Unmounting the view, switching it to another intent or preview, or deciding the card also clears stale active state. Use `setActiveId` when a custom card or control needs to activate a card directly.
 
@@ -347,7 +351,7 @@ Import from `platejs/authored/react`. It extends `AuthoredPlugin` with exact-vie
 
 | Hook | Result |
 | --- | --- |
-| `useAuthoredGroups(blockKey)` | Summaries of the review cards of the block with that key. |
+| `useAuthoredGroups(query?)` | Summaries of pending review cards in document order, optionally filtered by `{ at?, authorId? }`. |
 | `useActiveAuthored()` | The view-local active card's `activeId` and the `setActiveId` function. |
 
 ### `SuggestionKit`

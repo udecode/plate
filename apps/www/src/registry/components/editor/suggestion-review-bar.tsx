@@ -1,0 +1,944 @@
+'use client';
+
+import { cn } from 'cn';
+import {
+  CheckCheckIcon,
+  CheckIcon,
+  ChevronDownIcon,
+  ChevronUpIcon,
+  XIcon,
+} from 'lucide-react';
+import { createEditorView, type Range, SelectionApi } from 'platejs';
+import {
+  type AuthoredChange,
+  type AuthoredChangeGroup,
+  type AuthoredGroupQuery,
+  AuthoredPlugin,
+  type AuthoredResult,
+} from 'platejs/authored';
+import {
+  AuthoredReactPlugin,
+  useActiveAuthored,
+  useAuthoredGroups,
+} from 'platejs/authored/react';
+import { CommentsPlugin } from 'platejs/comments/react';
+import { BaseDetailsPlugin } from 'platejs/details';
+import { isHotkey } from 'platejs/dom';
+import { isLockRefusal } from 'platejs/lock';
+import {
+  type Editor,
+  type EditorRootAreas,
+  useEditor,
+  useEditorRootAreas,
+  useEditorSelector,
+} from 'platejs/react';
+import { useSyncApi, useSyncStatus } from 'platejs/sync/react';
+import * as React from 'react';
+
+import { Button } from '@/components/ui/button';
+import {
+  NativeSelect,
+  NativeSelectOption,
+} from '@/components/ui/native-select';
+import { useUser } from '@/registry/components/editor/user-directory';
+
+const PREV_HUNK_KEYS = [
+  'shift+f7',
+  'mod+alt+bracketleft',
+  'mod+alt+[',
+] as const;
+const NEXT_HUNK_KEYS = ['f7', 'mod+alt+bracketright', 'mod+alt+]'] as const;
+const ACCEPT_HUNK_KEYS = ['mod+shift+y', 'mod+alt+y'] as const;
+const REJECT_HUNK_KEYS = ['mod+shift+u', 'mod+alt+n'] as const;
+const MAX_SUMMARY_MEMBERS = 16;
+
+const FORM_CONTROL_TAGS = new Set(['INPUT', 'OPTION', 'SELECT', 'TEXTAREA']);
+
+type ReviewOutcome =
+  | AuthoredResult
+  | Readonly<{ status: 'locked' }>
+  | Readonly<{ status: 'refused' }>
+  | Readonly<{ status: 'sync-decide-denied' }>;
+
+type ReviewSummary = Readonly<{
+  label: string;
+  reason: string | null;
+}>;
+
+const sameSummary = (left: ReviewSummary, right: ReviewSummary) =>
+  left.label === right.label && left.reason === right.reason;
+
+const getParentShadowAware = (node: Node): Node | null =>
+  node.parentNode ?? (node instanceof ShadowRoot ? node.host : null);
+
+const containsShadowAware = (container: Node, target: Node): boolean => {
+  let current: Node | null = target;
+
+  while (current) {
+    if (current === container) return true;
+    current = getParentShadowAware(current);
+  }
+
+  return false;
+};
+
+const isIgnoredKeyTarget = (target: Node, boundary: Element): boolean => {
+  let current: Node | null = target;
+
+  while (current && current !== boundary) {
+    if (current instanceof Element) {
+      if (FORM_CONTROL_TAGS.has(current.tagName)) return true;
+      if (current.hasAttribute('data-editor-root')) return false;
+      const contentEditable = current
+        .getAttribute('contenteditable')
+        ?.toLowerCase();
+
+      if (
+        contentEditable === '' ||
+        contentEditable === 'true' ||
+        contentEditable === 'plaintext-only'
+      ) {
+        return true;
+      }
+    }
+    current = getParentShadowAware(current);
+  }
+
+  return false;
+};
+
+const isInsideDocumentDiff = (target: Node): boolean => {
+  let current: Node | null = target;
+
+  while (current) {
+    if (
+      current instanceof Element &&
+      current.getAttribute('data-slot') === 'document-diff'
+    ) {
+      return true;
+    }
+    current = getParentShadowAware(current);
+  }
+
+  return false;
+};
+
+const isComposingKey = (event: KeyboardEvent) =>
+  event.isComposing ||
+  // oxlint-disable-next-line typescript/no-deprecated -- Safari can clear isComposing before the final IME key event.
+  event.keyCode === 229;
+
+const watchSuggestionThreads = (editor: Editor) => {
+  const comments = editor.plugin(CommentsPlugin);
+  const pending = comments.installed
+    ? comments.api.getThreads().flatMap(({ id, resolution, target }) => {
+        if (resolution !== null || target.type !== 'change') return [];
+        const attachment = comments.api.attachment(id);
+
+        return attachment?.type === 'change' && attachment.status === 'pending'
+          ? [id]
+          : [];
+      })
+    : [];
+
+  return () => {
+    for (const id of pending) {
+      const attachment = comments.api.attachment(id);
+
+      if (attachment?.type === 'change' && attachment.status !== 'pending') {
+        void Promise.resolve()
+          .then(() => comments.api.resolve(id))
+          .catch(() => undefined);
+      }
+    }
+  };
+};
+
+const matchingEditorHost = (
+  editor: Editor,
+  areas: EditorRootAreas<Editor>,
+  target: Node
+): HTMLElement | null => {
+  const mainHost = editor.api.dom.editable();
+
+  if (mainHost && containsShadowAware(mainHost, target)) return mainHost;
+
+  for (const root of areas.standaloneRoots) {
+    const standaloneHost = createEditorView(editor, {
+      readOnly: true,
+      root,
+    }).api.dom.editable();
+
+    if (standaloneHost && containsShadowAware(standaloneHost, target)) {
+      return standaloneHost;
+    }
+  }
+
+  return null;
+};
+
+const summarizeGroup = (editor: Editor, groupId: string): ReviewSummary => {
+  const authored = editor.plugin(AuthoredPlugin);
+  const changes = authored.read.changes({
+    group: groupId,
+    limit: MAX_SUMMARY_MEMBERS,
+  }).items;
+
+  let kind: AuthoredChange['kind'] | null = null;
+  let reason: string | null = null;
+
+  for (const { data, kind: changeKind } of changes) {
+    if (kind === null) {
+      kind = changeKind;
+    } else if (kind !== changeKind) {
+      kind = 'mixed';
+    }
+    if (reason === null && typeof data?.reason === 'string') {
+      const trimmed = data.reason.trim();
+
+      if (trimmed) reason = trimmed;
+    }
+  }
+
+  const label = {
+    delete: 'Deletion',
+    format: 'Formatting',
+    insert: 'Insertion',
+    mixed: 'Edit',
+    structure: 'Structure',
+  }[kind ?? 'mixed'];
+
+  return { label, reason };
+};
+
+const firstGroupRange = (editor: Editor, groupId: string): Range | null => {
+  const authored = editor.plugin(AuthoredPlugin);
+  const members = authored.read.groupMembers(groupId);
+
+  if (members) {
+    for (const member of members) {
+      const range = authored.read.change(member.id)?.ranges[0];
+
+      if (range) return range;
+    }
+  }
+
+  return authored.read.change(groupId)?.ranges[0] ?? null;
+};
+
+const revealInDetails = (view: Editor | null | undefined, range: Range) => {
+  if (!view) return false;
+  const details = view.plugin(BaseDetailsPlugin);
+
+  return details.installed && details.api.reveal(range);
+};
+
+const scrollGroupRangeIntoView = ({
+  areas,
+  editor,
+  range,
+  scrollMargin,
+}: {
+  areas: EditorRootAreas<Editor>;
+  editor: Editor;
+  range: Range;
+  scrollMargin: number;
+}) => {
+  const viewRoot = editor.read.view.root();
+  const matchRoot = SelectionApi.root(range);
+  const mountedNested =
+    matchRoot && matchRoot !== viewRoot ? areas.nestedView(matchRoot) : null;
+  const revealed =
+    revealInDetails(editor, range) || revealInDetails(mountedNested, range);
+  const target =
+    matchRoot === viewRoot || !matchRoot
+      ? editor
+      : (mountedNested ??
+        createEditorView(editor, { readOnly: true, root: matchRoot }));
+  const run = () =>
+    target.api.dom.scrollIntoView(range, {
+      block: 'nearest',
+      scrollMargin,
+      scrollMode: 'if-needed',
+    });
+
+  if (!revealed || typeof requestAnimationFrame !== 'function') {
+    return run();
+  }
+
+  let cancelScroll: (() => void) | undefined;
+  const frame = requestAnimationFrame(() => {
+    cancelScroll = run();
+  });
+
+  return () => {
+    cancelAnimationFrame(frame);
+    cancelScroll?.();
+  };
+};
+
+const outcomeMessageOf = (
+  outcome: ReviewOutcome | null,
+  relatedCount: number
+): string | null => {
+  if (!outcome) return null;
+
+  switch (outcome.status) {
+    case 'applied':
+    case 'unchanged': {
+      return null;
+    }
+    case 'blocked': {
+      return `Affects ${relatedCount} related suggestion${relatedCount === 1 ? '' : 's'}.`;
+    }
+    case 'invalid': {
+      return 'This decision would leave the document invalid.';
+    }
+    case 'locked': {
+      return 'Unlock this block before accepting or rejecting.';
+    }
+    case 'refused': {
+      return 'This suggestion could not be decided right now.';
+    }
+    case 'sync-decide-denied': {
+      return "Room permission blocks deciding other authors' suggestions.";
+    }
+    case 'stale': {
+      return 'This suggestion changed; review it again.';
+    }
+    default: {
+      return null;
+    }
+  }
+};
+
+function AuthorOption({ authorId }: { authorId: string }) {
+  const user = useUser(authorId);
+
+  return (
+    <NativeSelectOption value={authorId}>
+      {user?.name ?? authorId}
+    </NativeSelectOption>
+  );
+}
+
+function ActiveAuthorLabel({ authorId }: { authorId: string }) {
+  const user = useUser(authorId);
+
+  return (
+    <span className="font-medium text-foreground">
+      {user?.name ?? authorId}
+    </span>
+  );
+}
+
+/**
+ * Keyboard multi-hunk review bar over pending `AuthoredPlugin` suggestion
+ * groups. Supports Prev/Next stepping (`Shift+F7` / `F7` and `Mod+Alt+[/]`),
+ * Accept/Reject and advance (`Mod+Shift+Y` / `Mod+Shift+U` and `Mod+Alt+Y/N`),
+ * author filtering, related-change resolution, and bulk decisions.
+ */
+export function SuggestionReviewBar({
+  className,
+  scrollMargin = 72,
+}: {
+  className?: string;
+  scrollMargin?: number;
+}) {
+  const editor = useEditor();
+
+  if (
+    !editor.plugin(AuthoredPlugin).installed ||
+    !editor.plugin(AuthoredReactPlugin).installed
+  ) {
+    return null;
+  }
+
+  return (
+    <SuggestionReviewBarContent
+      className={className}
+      editor={editor}
+      scrollMargin={scrollMargin}
+    />
+  );
+}
+
+function SuggestionReviewBarContent({
+  className,
+  editor,
+  scrollMargin,
+}: {
+  className?: string;
+  editor: Editor;
+  scrollMargin: number;
+}) {
+  const areas = useEditorRootAreas(editor);
+  const barRef = React.useRef<HTMLDivElement | null>(null);
+  const cancelScrollRef = React.useRef<(() => void) | null>(null);
+
+  const readOnly = useEditorSelector(
+    (current) => current.read.view.isReadOnly(),
+    { dependsOn: 'readOnly' }
+  );
+  const view = useEditorSelector(
+    (current) => current.plugin(AuthoredPlugin).read.view(),
+    { dependsOn: 'authored' }
+  );
+  const isPreview = 'preview' in view;
+
+  const allGroups = useAuthoredGroups();
+  const authors = React.useMemo(
+    () => [...new Set(allGroups.map((group) => group.authorId))],
+    [allGroups]
+  );
+  const [selectedAuthor, setSelectedAuthor] = React.useState<string | null>(
+    null
+  );
+
+  if (selectedAuthor !== null && !authors.includes(selectedAuthor)) {
+    setSelectedAuthor(null);
+  }
+
+  const authorFilter =
+    selectedAuthor && authors.includes(selectedAuthor) ? selectedAuthor : null;
+
+  const groups = React.useMemo(
+    () =>
+      authorFilter
+        ? allGroups.filter((group) => group.authorId === authorFilter)
+        : allGroups,
+    [allGroups, authorFilter]
+  );
+
+  const { activeId, setActiveId } = useActiveAuthored();
+  const activeIndex = activeId
+    ? groups.findIndex((group) => group.id === activeId)
+    : -1;
+  const [lastIndex, setLastIndex] = React.useState(0);
+
+  if (activeIndex >= 0 && lastIndex !== activeIndex) {
+    setLastIndex(activeIndex);
+  }
+
+  const effectiveIndex =
+    activeIndex >= 0
+      ? activeIndex
+      : groups.length > 0
+        ? Math.min(lastIndex, groups.length - 1)
+        : -1;
+  const activeGroup: AuthoredChangeGroup | null =
+    effectiveIndex >= 0 ? (groups[effectiveIndex] ?? null) : null;
+  const activeGroupKey = activeGroup
+    ? `${activeGroup.id}:${activeGroup.revision}`
+    : null;
+
+  const [outcomeState, setOutcomeState] = React.useState<{
+    action: 'accept' | 'reject';
+    authorFilter: string | null;
+    groupKey: string | null;
+    result: ReviewOutcome;
+    scope: 'all' | 'group';
+  } | null>(null);
+  const outcome =
+    outcomeState &&
+    outcomeState.authorFilter === authorFilter &&
+    (outcomeState.groupKey === null || outcomeState.groupKey === activeGroupKey)
+      ? outcomeState
+      : null;
+
+  const syncApi = useSyncApi(editor);
+  const syncStatus = useSyncStatus(syncApi ? editor : null);
+  const syncDecideDenied = syncApi !== null && syncStatus.decide === false;
+  const isOwnActive =
+    activeGroup !== null &&
+    editor.userId !== undefined &&
+    activeGroup.authorId === editor.userId;
+  const canAccept =
+    !readOnly && !isPreview && !syncDecideDenied && activeGroup !== null;
+  const canReject =
+    !readOnly &&
+    !isPreview &&
+    (!syncDecideDenied || isOwnActive) &&
+    activeGroup !== null;
+  const canDecideAll = !readOnly && !isPreview && !syncDecideDenied;
+
+  const activeGroupId = activeGroup?.id ?? null;
+  const summary = useEditorSelector(
+    (current) =>
+      activeGroupId
+        ? summarizeGroup(current, activeGroupId)
+        : { label: 'Edit', reason: null },
+    {
+      dependsOn: 'document',
+      equalityFn: sameSummary,
+    }
+  );
+
+  React.useEffect(
+    () => () => {
+      cancelScrollRef.current?.();
+      cancelScrollRef.current = null;
+    },
+    []
+  );
+
+  const scrollToGroup = React.useCallback(
+    (groupId: string) => {
+      if (isPreview) return;
+      const range = firstGroupRange(editor, groupId);
+
+      if (!range) return;
+      cancelScrollRef.current?.();
+      cancelScrollRef.current = scrollGroupRangeIntoView({
+        areas,
+        editor,
+        range,
+        scrollMargin,
+      });
+    },
+    [areas, editor, isPreview, scrollMargin]
+  );
+
+  const step = React.useCallback(
+    (direction: -1 | 1) => {
+      if (groups.length === 0) return;
+      const nextIndex =
+        activeIndex < 0
+          ? direction > 0
+            ? Math.max(0, effectiveIndex)
+            : effectiveIndex > 0
+              ? effectiveIndex - 1
+              : groups.length - 1
+          : (activeIndex + direction + groups.length) % groups.length;
+      const next = groups[nextIndex];
+
+      if (!next) return;
+      setOutcomeState(null);
+      setLastIndex(nextIndex);
+      setActiveId(next.id);
+      scrollToGroup(next.id);
+    },
+    [activeIndex, effectiveIndex, groups, scrollToGroup, setActiveId]
+  );
+
+  const decideGroup = React.useCallback(
+    (action: 'accept' | 'reject', related: readonly string[] = []) => {
+      if (!activeGroup || readOnly || isPreview) return;
+      if (action === 'accept' && !canAccept) return;
+      if (action === 'reject' && !canReject) return;
+
+      const authored = editor.plugin(AuthoredPlugin);
+      const previousIndex = Math.max(0, effectiveIndex);
+      const relatedChanges: AuthoredChange[] = related.flatMap((id) => {
+        const change = authored.read.change(id);
+
+        return change ? [change] : [];
+      });
+      const resolveSettledThreads = watchSuggestionThreads(editor);
+      const groupChanges =
+        action === 'reject' && syncDecideDenied && isOwnActive
+          ? (authored.read.groupMembers(activeGroup.id)?.flatMap((member) => {
+              const change = authored.read.change(member.id);
+
+              return change ? [change] : [];
+            }) ?? [])
+          : [];
+      const withdrawChanges = [...groupChanges, ...relatedChanges];
+      const shouldWithdrawOwn =
+        action === 'reject' &&
+        syncDecideDenied &&
+        isOwnActive &&
+        groupChanges.length > 0 &&
+        withdrawChanges.every((change) => change.authorId === editor.userId);
+
+      const outcomeResult = editor.update.result((tx) =>
+        shouldWithdrawOwn
+          ? tx.plugin(AuthoredPlugin).withdraw(withdrawChanges)
+          : tx
+              .plugin(AuthoredPlugin)
+              .decide([
+                { action, groups: [activeGroup] },
+                ...(relatedChanges.length > 0
+                  ? [{ action, changes: relatedChanges }]
+                  : []),
+              ])
+      );
+
+      if (outcomeResult.status === 'refused') {
+        const refusalReason =
+          typeof outcomeResult.refusal === 'object' &&
+          outcomeResult.refusal !== null
+            ? (outcomeResult.refusal as { reason?: unknown }).reason
+            : undefined;
+        const result: ReviewOutcome =
+          refusalReason === 'sync-decide-denied'
+            ? { status: 'sync-decide-denied' }
+            : isLockRefusal(outcomeResult.refusal)
+              ? { status: 'locked' }
+              : { status: 'refused' };
+
+        setOutcomeState({
+          action,
+          authorFilter,
+          groupKey: activeGroupKey,
+          result,
+          scope: 'group',
+        });
+        return;
+      }
+
+      const result = outcomeResult.value;
+
+      if (result.status === 'applied' || result.status === 'unchanged') {
+        resolveSettledThreads();
+        setOutcomeState(null);
+        const query: AuthoredGroupQuery | undefined = authorFilter
+          ? { authorId: authorFilter }
+          : undefined;
+        const remaining = authored.read.groups(query);
+        const nextIndex = Math.min(previousIndex, remaining.length - 1);
+        const next = remaining[nextIndex] ?? null;
+
+        setLastIndex(Math.max(0, nextIndex));
+        setActiveId(next?.id ?? null);
+        if (next) {
+          scrollToGroup(next.id);
+        }
+        return;
+      }
+
+      setOutcomeState({
+        action,
+        authorFilter,
+        groupKey: activeGroupKey,
+        result,
+        scope: 'group',
+      });
+    },
+    [
+      activeGroup,
+      activeGroupKey,
+      authorFilter,
+      canAccept,
+      canReject,
+      editor,
+      effectiveIndex,
+      isOwnActive,
+      isPreview,
+      readOnly,
+      scrollToGroup,
+      setActiveId,
+      syncDecideDenied,
+    ]
+  );
+
+  const decideAll = React.useCallback(
+    (action: 'accept' | 'reject', related: readonly string[] = []) => {
+      if (!canDecideAll || groups.length === 0) return;
+
+      const authored = editor.plugin(AuthoredPlugin);
+      const relatedChanges: AuthoredChange[] = related.flatMap((id) => {
+        const change = authored.read.change(id);
+
+        return change ? [change] : [];
+      });
+      const allDecision = {
+        action,
+        all: true as const,
+        ...(authorFilter ? { authorId: authorFilter } : {}),
+      };
+      const resolveSettledThreads = watchSuggestionThreads(editor);
+      const outcomeResult = editor.update.result((tx) =>
+        tx
+          .plugin(AuthoredPlugin)
+          .decide(
+            relatedChanges.length > 0
+              ? [allDecision, { action, changes: relatedChanges }]
+              : allDecision
+          )
+      );
+
+      if (outcomeResult.status === 'refused') {
+        const refusalReason =
+          typeof outcomeResult.refusal === 'object' &&
+          outcomeResult.refusal !== null
+            ? (outcomeResult.refusal as { reason?: unknown }).reason
+            : undefined;
+        const result: ReviewOutcome =
+          refusalReason === 'sync-decide-denied'
+            ? { status: 'sync-decide-denied' }
+            : isLockRefusal(outcomeResult.refusal)
+              ? { status: 'locked' }
+              : { status: 'refused' };
+
+        setOutcomeState({
+          action,
+          authorFilter,
+          groupKey: null,
+          result,
+          scope: 'all',
+        });
+        return;
+      }
+
+      const result = outcomeResult.value;
+
+      if (result.status === 'applied' || result.status === 'unchanged') {
+        resolveSettledThreads();
+        setOutcomeState(null);
+        setLastIndex(0);
+        setActiveId(null);
+        return;
+      }
+
+      setOutcomeState({
+        action,
+        authorFilter,
+        groupKey: null,
+        result,
+        scope: 'all',
+      });
+    },
+    [authorFilter, canDecideAll, editor, groups.length, setActiveId]
+  );
+
+  React.useEffect(() => {
+    if (groups.length === 0) return undefined;
+
+    const ownerDoc = barRef.current?.ownerDocument ?? document;
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || isComposingKey(event)) return;
+
+      const isPrev = isHotkey(PREV_HUNK_KEYS, event);
+      const isNext = isHotkey(NEXT_HUNK_KEYS, event);
+      const isAccept = isHotkey(ACCEPT_HUNK_KEYS, event);
+      const isReject = isHotkey(REJECT_HUNK_KEYS, event);
+
+      if (!isPrev && !isNext && !isAccept && !isReject) return;
+
+      const rawTarget = event.composedPath?.()[0] ?? event.target;
+      const target = rawTarget instanceof Node ? rawTarget : null;
+
+      if (!target || isInsideDocumentDiff(target)) return;
+
+      const bar = barRef.current;
+      const inBar = bar ? containsShadowAware(bar, target) : false;
+
+      if (!inBar) {
+        const editorHost = matchingEditorHost(editor, areas, target);
+
+        if (!editorHost) return;
+        if (isIgnoredKeyTarget(target, editorHost)) return;
+      }
+
+      if (isPrev) {
+        event.preventDefault();
+        step(-1);
+      } else if (isNext) {
+        event.preventDefault();
+        step(1);
+      } else if (isAccept && canAccept && (inBar || activeIndex >= 0)) {
+        event.preventDefault();
+        decideGroup('accept');
+      } else if (isReject && canReject && (inBar || activeIndex >= 0)) {
+        event.preventDefault();
+        decideGroup('reject');
+      }
+    };
+
+    ownerDoc.addEventListener('keydown', onKeyDown);
+
+    return () => {
+      ownerDoc.removeEventListener('keydown', onKeyDown);
+    };
+  }, [
+    activeIndex,
+    areas,
+    canAccept,
+    canReject,
+    decideGroup,
+    editor,
+    groups.length,
+    step,
+  ]);
+
+  if (allGroups.length === 0) return null;
+
+  const relatedIds =
+    outcome?.result.status === 'blocked' ? outcome.result.with : [];
+  const outcomeMessage = outcomeMessageOf(
+    outcome?.result ?? null,
+    relatedIds.length
+  );
+
+  return (
+    <div
+      ref={barRef}
+      aria-label="Suggestion review queue"
+      className={cn(
+        'flex flex-wrap items-center gap-2 border-b bg-muted/40 px-3 py-1.5 text-xs',
+        className
+      )}
+      data-editor-keep-selection-visible=""
+      data-slot="suggestion-review-bar"
+      role="region"
+    >
+      <div className="flex items-center gap-1">
+        <Button
+          aria-label="Previous suggestion (Shift+F7)"
+          disabled={groups.length === 0}
+          onClick={() => step(-1)}
+          size="xs"
+          title="Previous suggestion (Shift+F7 / Mod+Alt+[)"
+          type="button"
+          variant="outline"
+        >
+          <ChevronUpIcon className="size-3.5" />
+        </Button>
+        <span
+          aria-live="polite"
+          className="min-w-12 text-center font-medium text-muted-foreground tabular-nums"
+          data-slot="suggestion-review-counter"
+        >
+          {effectiveIndex >= 0
+            ? `${effectiveIndex + 1} / ${groups.length}`
+            : `0 / ${groups.length}`}
+        </span>
+        <Button
+          aria-label="Next suggestion (F7)"
+          disabled={groups.length === 0}
+          onClick={() => step(1)}
+          size="xs"
+          title="Next suggestion (F7 / Mod+Alt+])"
+          type="button"
+          variant="outline"
+        >
+          <ChevronDownIcon className="size-3.5" />
+        </Button>
+      </div>
+
+      {activeGroup && (
+        <div className="flex min-w-0 flex-1 items-center gap-1.5 truncate text-muted-foreground">
+          <ActiveAuthorLabel authorId={activeGroup.authorId} />
+          <span className="shrink-0">· {summary.label}</span>
+          {summary.reason && (
+            <span
+              className="truncate text-foreground/80"
+              data-slot="suggestion-review-reason"
+              title={summary.reason}
+            >
+              · {summary.reason}
+            </span>
+          )}
+          {isPreview && (
+            <span className="shrink-0 text-amber-600 dark:text-amber-400">
+              · Preview mode
+            </span>
+          )}
+        </div>
+      )}
+
+      {authors.length > 1 && (
+        <NativeSelect
+          aria-label="Filter suggestions by author"
+          className="h-7 text-xs"
+          onChange={(event) => {
+            const next = event.target.value || null;
+
+            setSelectedAuthor(next);
+            setLastIndex(0);
+            setOutcomeState(null);
+            setActiveId(null);
+          }}
+          value={authorFilter ?? ''}
+        >
+          <NativeSelectOption value="">
+            All authors ({allGroups.length})
+          </NativeSelectOption>
+          {authors.map((authorId) => (
+            <AuthorOption key={authorId} authorId={authorId} />
+          ))}
+        </NativeSelect>
+      )}
+
+      <div className="flex items-center gap-1">
+        <Button
+          aria-label="Accept suggestion (Mod+Shift+Y)"
+          disabled={!canAccept}
+          onClick={() => decideGroup('accept')}
+          size="xs"
+          title="Accept suggestion and move to next (Mod+Shift+Y)"
+          type="button"
+          variant="outline"
+        >
+          <CheckIcon className="size-3.5" />
+          Accept
+        </Button>
+        <Button
+          aria-label="Reject suggestion (Mod+Shift+U)"
+          disabled={!canReject}
+          onClick={() => decideGroup('reject')}
+          size="xs"
+          title="Reject suggestion and move to next (Mod+Shift+U)"
+          type="button"
+          variant="outline"
+        >
+          <XIcon className="size-3.5" />
+          Reject
+        </Button>
+        {groups.length > 1 && (
+          <>
+            <Button
+              aria-label="Accept all suggestions"
+              disabled={!canDecideAll}
+              onClick={() => decideAll('accept')}
+              size="xs"
+              type="button"
+              variant="ghost"
+            >
+              <CheckCheckIcon className="size-3.5" />
+              Accept all
+            </Button>
+            <Button
+              aria-label="Reject all suggestions"
+              disabled={!canDecideAll}
+              onClick={() => decideAll('reject')}
+              size="xs"
+              type="button"
+              variant="ghost"
+            >
+              Reject all
+            </Button>
+          </>
+        )}
+      </div>
+
+      {outcomeMessage && (
+        <div
+          className="flex w-full items-center gap-2 rounded-sm bg-destructive/10 px-2 py-1 text-destructive"
+          data-slot="suggestion-review-outcome"
+          role="status"
+        >
+          <span>{outcomeMessage}</span>
+          {outcome?.result.status === 'blocked' && relatedIds.length > 0 && (
+            <Button
+              onClick={() =>
+                outcome.scope === 'all'
+                  ? decideAll(outcome.action, relatedIds)
+                  : decideGroup(outcome.action, relatedIds)
+              }
+              size="xs"
+              type="button"
+              variant="outline"
+            >
+              {outcome.action === 'accept'
+                ? 'Accept related'
+                : 'Reject related'}
+            </Button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

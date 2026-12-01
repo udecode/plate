@@ -13,6 +13,7 @@ import {
 } from '@/registry/components/editor/history-toolbar-button';
 import { ModeToolbarButton } from '@/registry/components/editor/mode-toolbar-button';
 import { SuggestionKit } from '@/registry/components/editor/suggestion';
+import { SuggestionReviewBar } from '@/registry/components/editor/suggestion-review-bar';
 import { Toolbar } from '@/registry/components/editor/toolbar';
 import { UserDirectoryProvider } from '@/registry/components/editor/user-directory';
 
@@ -87,9 +88,10 @@ function SuggestionDemoContent() {
           <ModeToolbarButton />
         </div>
       </Toolbar>
+      <SuggestionReviewBar />
       <Editor
         aria-label="Suggestions document"
-        className="h-auto min-h-[280px] ps-[clamp(24px,8%,48px)] pe-13 pb-16"
+        className="h-auto min-h-[240px] ps-[clamp(24px,8%,48px)] pe-13 pb-16"
         variant="demo"
       />
     </EditorContainer>

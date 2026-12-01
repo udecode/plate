@@ -1228,7 +1228,7 @@ function SuggestionDiscussionBlock({
 }: React.PropsWithChildren<{ blockKey: NodeKey }>) {
   const editor = useEditor();
   const store = useDiscussionStore();
-  const cards = useAuthoredGroups(blockKey);
+  const cards = useAuthoredGroups({ at: blockKey });
   const threads = React.useSyncExternalStore(
     store.subscribeThreads,
     store.getThreads,

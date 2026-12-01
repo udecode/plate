@@ -172,6 +172,29 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-01-suggestion-review-bar",
+      "href": "/registry/changelog/2026-12-01-suggestion-review-bar.json",
+      "status": "draft",
+      "kind": "new",
+      "summary": "Add SuggestionReviewBar multi-hunk keyboard review and DocumentDiff keyboard stepping",
+      "change": {
+        "type": "source",
+        "date": "2026-12-01",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": [
+        "suggestion-review-bar",
+        "diff",
+        "discussion",
+        "suggestion-demo"
+      ],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-01-table-toolbar-and-static-guards",
       "href": "/registry/changelog/2026-12-01-table-toolbar-and-static-guards.json",
       "status": "draft",

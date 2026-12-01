@@ -2025,6 +2025,13 @@ export const matchComparison = async (
           }
         }
 
+        const beforeRowPos = new Map(
+          beforeGrid.rows.map((rowIndex, pos) => [rowIndex, pos])
+        );
+        const afterRowPos = new Map(
+          afterGrid.rows.map((rowIndex, pos) => [rowIndex, pos])
+        );
+
         for (const [bRowIndex, aRowIndex] of matchedRowPairs) {
           const bRowSlots = beforeGrid.slotsByRow.get(bRowIndex);
           const aRowSlots = afterGrid.slotsByRow.get(aRowIndex);
@@ -2034,7 +2041,46 @@ export const matchComparison = async (
             const bSlot = bRowSlots.get(bc);
             const aSlot = aRowSlots.get(ac);
 
-            if (!bSlot || !aSlot || bSlot.spanning || aSlot.spanning) continue;
+            if (!bSlot || !aSlot) continue;
+            if (bSlot.spanning || aSlot.spanning) {
+              if (
+                bSlot.colSpan !== aSlot.colSpan ||
+                bSlot.rowSpan !== aSlot.rowSpan
+              ) {
+                continue;
+              }
+              let colsAligned = true;
+
+              for (let dc = 1; dc < bSlot.colSpan; dc += 1) {
+                if (alignedCol.get(bc + dc) !== ac + dc) {
+                  colsAligned = false;
+                  break;
+                }
+              }
+              if (!colsAligned) continue;
+              if (bSlot.rowSpan > 1) {
+                const bPos = beforeRowPos.get(bRowIndex);
+                const aPos = afterRowPos.get(aRowIndex);
+
+                if (bPos === undefined || aPos === undefined) continue;
+                let rowsAligned = true;
+
+                for (let dr = 1; dr < bSlot.rowSpan; dr += 1) {
+                  const bCovered = beforeGrid.rows[bPos + dr];
+                  const aCovered = afterGrid.rows[aPos + dr];
+
+                  if (
+                    bCovered === undefined ||
+                    aCovered === undefined ||
+                    pairByBeforeNow.get(bCovered)?.after !== aCovered
+                  ) {
+                    rowsAligned = false;
+                    break;
+                  }
+                }
+                if (!rowsAligned) continue;
+              }
+            }
             if (
               matchedBefore.has(bSlot.cellIndex) ||
               matchedAfter.has(aSlot.cellIndex)

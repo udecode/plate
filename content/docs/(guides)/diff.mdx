@@ -75,7 +75,7 @@ if (prepared.kind === "ready") {
 - `applyDiff` checks write policy, solo room state, and exact baseline (`schema`, `document`, `envelope`), remints newly introduced element IDs through the live editor, preserves live document `meta` and `records`, and commits in one undoable step. It returns `{ kind: "applied" | "unchanged" }`, `{ kind: "stale", reason }`, or `{ kind: "blocked", reason }`.
 - `applyDiff` refuses editors attached to a live sync room (`{ kind: "blocked", reason: "room-unavailable" }`), read-only views, and proposing views (`{ kind: "blocked", reason: "write-policy" }`).
 
-See the interactive [Version History demo](/docs/examples/version-history) for side-by-side `<DocumentDiff>` inspection and selective group restore.
+See the interactive [Version History demo](/docs/examples/version-history) for side-by-side `<DocumentDiff>` inspection, keyboard hunk stepping (`F7` / `Shift+F7`), and selective group restore.
 
 ## Three-way merge
 

@@ -113,13 +113,18 @@ function AuthoredViewObserver({ children }: { children: React.ReactNode }) {
   React.useEffect(() => {
     const authored = editor.plugin(AuthoredPlugin);
 
-    return authored.api.subscribeChanges(({ blocks, removed }) => {
+    return authored.api.subscribeChanges(({ blocks, groups, removed }) => {
       const store = getAuthoredViewStore(editor);
       const activeId = store
         ? (store.public.get('activeId') as string | null)
         : null;
 
-      if (activeId && removed.includes(activeId)) {
+      if (
+        activeId &&
+        (removed.includes(activeId) ||
+          (groups.includes(activeId) &&
+            authored.read.groupOf(activeId)?.id !== activeId))
+      ) {
         store?.public.set({ activeId: null });
       }
       redrawBlocks(editor, blocks);

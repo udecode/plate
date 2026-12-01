@@ -10982,6 +10982,17 @@
           "source": null,
           "typeParameters": []
         },
+        "platejs/authored/react:AuthoredGroupQuery": {
+          "aliases": [],
+          "documentation": "Filter for reading pending suggestion cards in document order.\n\nWhen `at` is omitted, reads every pending card across the document.\nOn a preview view, `at` must be a node key or path (a point or range\nthrows `AuthoredPlaceError`).",
+          "entrypoint": "platejs/authored/react",
+          "kind": "type",
+          "name": "AuthoredGroupQuery",
+          "runtime": false,
+          "signature": "type AuthoredGroupQuery = Readonly<{\n  /**\n   * Only cards touching this place of the document the view shows, following\n   * the same rules as `AuthoredQuery.at`.\n   */\n  at?: Location | NodeKey;\n  /** Only cards authored by this author id. */\n  authorId?: string;\n}>;",
+          "source": null,
+          "typeParameters": []
+        },
         "platejs/authored/react:AuthoredReactPlugin": {
           "aliases": [],
           "documentation": "React interaction for pending authored changes in the mounted editor view.",
@@ -11017,12 +11028,12 @@
         },
         "platejs/authored/react:useAuthoredGroups": {
           "aliases": [],
-          "documentation": "Read the review cards of the block with this key. A review delta that names\nthe block rereads them. A delta names top-level blocks only, so a nested\nblock's cards reread only when the component that calls this hook renders.",
+          "documentation": "Read pending review cards in document order, optionally scoped to a place\n(`at`) and/or author (`authorId`). Omitting `query` reads all pending cards\nacross the document and refreshes on review deltas and document commits (such\nas block reorders). Passing `{ at: blockKey }` keeps per-block subscription\nlocality and rereads when a review delta names that block or one of its\ncurrent cards, or when the authored view changes.",
           "entrypoint": "platejs/authored/react",
           "kind": "const",
           "name": "useAuthoredGroups",
           "runtime": true,
-          "signature": "useAuthoredGroups: (blockKey: NodeKey) => readonly Readonly<{\n  authorId: string;\n  changeCount: number;\n  createdAt: number;\n  id: string;\n  revision: number;\n}>[]",
+          "signature": "useAuthoredGroups: (query?: AuthoredGroupQuery) => readonly Readonly<{\n  authorId: string;\n  changeCount: number;\n  createdAt: number;\n  id: string;\n  revision: number;\n}>[]",
           "source": null,
           "typeParameters": []
         },

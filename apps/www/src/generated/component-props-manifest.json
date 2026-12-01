@@ -1735,6 +1735,26 @@
         ]
       }
     ],
+    "suggestion-review-bar": [
+      {
+        "name": "SuggestionReviewBar",
+        "props": [
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "scrollMargin",
+            "required": false,
+            "type": "number",
+            "default": "72"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/suggestion-review-bar.tsx",
+        "description": "Keyboard multi-hunk review bar over pending `AuthoredPlugin` suggestion groups. Supports Prev/Next stepping (`Shift+F7` / `F7` and `Mod+Alt+[/]`), Accept/Reject and advance (`Mod+Shift+Y` / `Mod+Shift+U` and `Mod+Alt+Y/N`), author filtering, related-change resolution, and bulk decisions."
+      }
+    ],
     "sync-review": [
       {
         "name": "SyncReview",

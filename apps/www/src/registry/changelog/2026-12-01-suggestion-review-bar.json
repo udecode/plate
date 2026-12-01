@@ -1,0 +1,72 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-01-suggestion-review-bar",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-01-suggestion-review-bar.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-01",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "new",
+  "summary": "Add SuggestionReviewBar multi-hunk keyboard review and DocumentDiff keyboard stepping",
+  "targets": [
+    {
+      "name": "suggestion-review-bar",
+      "files": [
+        "apps/www/src/registry/components/editor/suggestion-review-bar.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "diff",
+      "files": ["apps/www/src/registry/components/editor/diff.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "discussion",
+      "files": ["apps/www/src/registry/components/editor/discussion.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "suggestion-demo",
+      "files": ["apps/www/src/registry/examples/suggestion-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-01-suggestion-review-bar-suggestionreviewbar-multi-hunk-keyboard-a6896851",
+      "kind": "new",
+      "summary": "Add `SuggestionReviewBar` keyboard multi-hunk review (`F7`/`Shift+F7`, `Mod+Shift+Y`, `Mod+Shift+U`), focusable `DocumentDiff` hunk stepping, and `useAuthoredGroups({ at: blockKey })` query wiring.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": [
+        "suggestion-review-bar",
+        "diff",
+        "discussion",
+        "suggestion-demo"
+      ],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-01",
+          "entry": "2026-12-01-suggestion-review-bar",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

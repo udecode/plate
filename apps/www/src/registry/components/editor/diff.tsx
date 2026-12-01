@@ -18,6 +18,7 @@ import {
   type ComparisonEffect,
   compare,
 } from 'platejs/diff';
+import { isHotkey } from 'platejs/dom';
 import {
   type CreateEditorOptions,
   createEditor,
@@ -1727,6 +1728,21 @@ type DocumentDiffProps = (
     view?: 'split' | 'unified';
   }>;
 
+function handleDiffPointerDown(event: PointerEvent) {
+  const container = event.currentTarget;
+  if (!(container instanceof HTMLElement)) return;
+  const target = event.target instanceof Element ? event.target : null;
+
+  if (
+    target?.closest(
+      'a, button, input, select, summary, textarea, [tabindex]:not([tabindex="-1"])'
+    )
+  ) {
+    return;
+  }
+  container.focus({ preventScroll: true });
+}
+
 /**
  * Compares two documents (or renders a pre-computed `Comparison`) inline as
  * read-only suggestion marks, falling back to the structured `<Diff>` when the
@@ -2088,6 +2104,43 @@ export function DocumentDiff({
     }
   };
 
+  const containerRef = React.useRef<HTMLDivElement>(null);
+  const keyStateRef = React.useRef({ hunks, navigateHunk });
+
+  React.useEffect(() => {
+    keyStateRef.current = { hunks, navigateHunk };
+  });
+
+  React.useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return undefined;
+
+    const handleDiffKeyDown = (event: KeyboardEvent) => {
+      const { hunks: currentHunks, navigateHunk: step } = keyStateRef.current;
+
+      if (!currentHunks || event.defaultPrevented || event.isComposing) {
+        return;
+      }
+
+      if (isHotkey(['shift+f7', 'mod+alt+bracketleft', 'mod+alt+['], event)) {
+        event.preventDefault();
+        event.stopPropagation();
+        step(-1);
+      } else if (isHotkey(['f7', 'mod+alt+bracketright', 'mod+alt+]'], event)) {
+        event.preventDefault();
+        event.stopPropagation();
+        step(1);
+      }
+    };
+
+    container.addEventListener('keydown', handleDiffKeyDown);
+    container.addEventListener('pointerdown', handleDiffPointerDown);
+    return () => {
+      container.removeEventListener('keydown', handleDiffKeyDown);
+      container.removeEventListener('pointerdown', handleDiffPointerDown);
+    };
+  }, []);
+
   const changeCount = comparison?.changes.length ?? 0;
   const visibleChangeCount =
     committedEditor && hunks ? hunks.count : changeCount;
@@ -2099,8 +2152,10 @@ export function DocumentDiff({
 
   return (
     <div
-      className={cn('min-w-0 space-y-2', className)}
+      className={cn('min-w-0 space-y-2 outline-none', className)}
       data-slot="document-diff"
+      ref={containerRef}
+      tabIndex={-1}
     >
       <div className="flex min-h-8 flex-wrap items-center justify-between gap-2">
         <span aria-live="polite" className="text-xs text-muted-foreground">

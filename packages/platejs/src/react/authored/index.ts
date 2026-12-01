@@ -1,3 +1,4 @@
+export type { AuthoredGroupQuery } from '../../authored';
 export {
   AuthoredReactPlugin,
   type AuthoredReactViewState,
