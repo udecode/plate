@@ -88,6 +88,7 @@ import { useEditorFocused } from '../hooks/use-editor-focused';
 import { useInheritedReadOnly } from '../hooks/use-editor-read-only';
 import { useEditorSelector } from '../hooks/use-editor-selector';
 import { useOptionalEditorViewState } from '../hooks/use-editor-view-state';
+import { usePath } from '../hooks/use-element-path';
 import { useHydrated } from '../hooks/use-hydrated';
 import { useIsomorphicLayoutEffect } from '../hooks/use-isomorphic-layout-effect';
 import { useMountedNodeRenderSelector } from '../hooks/use-node-selector';
@@ -473,7 +474,7 @@ function EditableContentRootSlot({
   element,
   options,
   ownerKey,
-  ownerPath,
+  ownerPath: initialOwnerPath,
   renderers,
   slot,
 }: {
@@ -485,6 +486,7 @@ function EditableContentRootSlot({
   slot: string;
 }) {
   const ownerEditor = useEditorContext();
+  const ownerPath = usePath() ?? initialOwnerPath;
   const runtimeOwner = getEditorRuntimeOwner(ownerEditor);
   const ownerRoot = toInternalRoot(
     ownerEditor.read((state) => state.view.root())
