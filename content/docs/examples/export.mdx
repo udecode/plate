@@ -30,10 +30,10 @@ included metadata before export.
 | Format / Action     | Implementation | Output |
 | ------------------- | -------------- | ------ |
 | Word (`.docx`)      | `exportDocx(model, { comments, pageNumber, pageSize, projection, source, styles })` from `platejs/docx/export` (omits `styles` when `source` is retained for `review`) | `<stem>.docx` |
-| PDF / Print         | `renderStaticHtml(...)` rendered in a light-mode hidden iframe with `@page` margins and `window.print()` | Browser print dialog |
+| PDF / Print         | `renderStaticHtml(...)` rendered in a light-mode hidden iframe with `@page` size and margins decoded from persisted `PaginationPlugin` `layout.page` settings (falling back to `@page { margin: 16mm; }` when unset) and `window.print()` | Browser print dialog |
 | Markdown (`.md`)    | `model.plugin(MarkdownPlugin).api.serialize({ projection })` (shown when `MarkdownPlugin` is installed) | `<stem>.md` |
 | HTML (`.html`)      | `renderStaticHtml(model, { component: EditorStatic, presentation: BaseEditorKit, projection })` from `platejs/static` | `<stem>.html` |
-| Copy MD             | `model.plugin(MarkdownPlugin).api.serialize({ projection })` written via `navigator.clipboard.writeText` (footer button when `MarkdownPlugin` is installed) | Clipboard text |
+| Copy MD             | `model.plugin(MarkdownPlugin).api.serialize({ projection })` written via `navigator.clipboard.writeText` (footer button when `MarkdownPlugin` is installed; forces `projection: 'accepted'` while Word **Clean copy** is enabled) | Clipboard text |
 
 When **Word (.docx)** is selected, the popover shows Word-specific controls:
 

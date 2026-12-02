@@ -25,7 +25,7 @@ Plate ships AI capabilities for end users inside your editor as a layered stack:
 | Workflow | Entrypoint or kit | Page |
 | --- | --- | --- |
 | Inline Ask AI menu, draft preview, and suggestion diffs | `AIKit`, `AIPlugin`, `AIMenu`, `AILoadingBar` | [AI](/docs/ai) |
-| Multi-turn sidebar chat with `@` block mentions and tool markers | `AgentChat`, `PromptEditor` | [AI](/docs/ai), [Prompt Editor](/docs/prompt-editor) |
+| Multi-turn sidebar chat with `@` context chips, parameterized commands, and tool markers | `AgentChat`, `PromptEditor`, `CommandBar` | [AI](/docs/ai), [Prompt Editor](/docs/prompt-editor), [Command Bar](/docs/components/command-bar) |
 | Headless document tools, traces, and server-side sync agents | `getEditorTools`, `createEditorAgent`, `createSyncServerAgent`, `onTrace` (`platejs/ai`), `@plate/agent-trace-drawer` | [AI](/docs/ai) |
 | Expose editor tools to browser agents and in-app MCP clients | `registerEditorTools`, `useWebMCP` (`platejs/ai`) | [AI](/docs/ai) |
 | Pen markup over text and media with 1-tap Send to `AgentChat` | `InkKit`, `useEditorAgent({ ink: true })` | [Ink](/docs/ink) |
@@ -78,9 +78,9 @@ Add the backing `/api/ai/command` route and model credentials from [AI](/docs/ai
 
 ## Pair AI with collaboration and pen markup
 
-- **Run multiple agents inside real-time sync rooms.** Use `createSyncServerAgent` from `platejs/ai` alongside [Sync](/docs/sync) with a `'suggest'` grant so server agents show live presence carets and propose reviewable edits under their own author identity without direct-edit privileges. Forward `onTrace` events through `server.broadcast(room, { name: 'agent-trace', payload: event })` and render `AgentTraceDrawer` (`@plate/agent-trace-drawer`) to inspect each agent's tool calls and jump to affected blocks.
+- **Run multiple agents inside real-time sync rooms.** Use `createSyncServerAgent` from `platejs/ai` alongside [Sync](/docs/sync) with a `'suggest'` grant so server agents show live presence carets and propose reviewable edits under their own author identity without direct-edit privileges. Forward `onTrace` events through `server.broadcast(room, { name: 'agent-trace', payload: event })` and render [Agent Trace Drawer](/docs/components/agent-trace-drawer) (`@plate/agent-trace-drawer`) to inspect each agent's tool calls and jump to affected blocks.
 - **Send handwritten markup straight to the agent.** Pair [Ink](/docs/ink) with `AgentChat` and `useEditorAgent({ ink: true })` to capture visible passages plus Canvas 2D snapshots and receive inline suggestions or anchored comments without locking typing.
-- **Build custom `@`-mention prompt inputs.** Use [Prompt Editor](/docs/prompt-editor) to serialize `@` context chips into `<mention>` tags for any chat form or command bar.
+- **Build multi-source `@` prompt inputs and command palettes.** Use [Prompt Editor](/docs/prompt-editor) with `sources` and parameterized `commands` to serialize `@` context chips into `<mention>` tags, or pair it with [Command Bar](/docs/components/command-bar) (`@plate/command-bar`) for a `Cmd+K` command palette.
 
 ## Next steps
 

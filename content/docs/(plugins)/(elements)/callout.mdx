@@ -4,6 +4,8 @@ description: Highlight important information or notes inside styled callout bloc
 docs:
   - route: /docs/components/callout
     title: Callout Element
+  - route: /docs/components/procedure-runner
+    title: Procedure Runner
   - route: /pricing
     title: Pro & Business
 ---
@@ -86,7 +88,7 @@ import { CalloutActionProvider } from '@/components/editor/callout';
 </CalloutActionProvider>
 ```
 
-For repeatable checklists, diagnostic branches, and runbooks whose runs stay separate from the authored template, install `procedure-runner` (`ProcedureRunView`) alongside `CalloutKit`, `ListKit`, `DetailsKit`, and `FieldKit`.
+For repeatable checklists, diagnostic branches, and runbooks whose runs stay separate from the authored template, install [Procedure Runner](/docs/components/procedure-runner) (`@plate/procedure-runner`, exporting `ProcedureRunView` and pure runner helpers) alongside `CalloutKit`, `ListKit`, `DetailsKit`, and `FieldKit`.
 
 <ComponentPreview name="procedure-demo" caption="Switch between Template and Run View, complete the Stop Step, answer the diagnostic field to reveal a branch, and trigger the confirmed workflow callout button without mutating the template." />
 

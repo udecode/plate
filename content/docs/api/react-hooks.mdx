@@ -14,6 +14,7 @@ hooks for rendered nodes, and geometry hooks for anchored floating UI.
 - [Element And Node Hooks](/docs/api/react-hooks#element-and-node-hooks)
 - [Geometry Hooks](/docs/api/react-hooks#geometry-hooks)
 - [Selector Results](/docs/api/react-hooks#selector-results)
+- [Feature Subpath Hooks](/docs/api/react-hooks#feature-subpath-hooks)
 
 ## Editor hooks
 
@@ -69,8 +70,22 @@ room cleanly without holding a duplicate lock.
 Get the active editor from the nearest `EditorRoot` provider. Inside an
 `EditorContent`, `useEditor()` returns that editing area's editor. Outside every
 `EditorContent`, such as in a toolbar, it returns the editor of the root holding
-the caret, or the `EditorRoot`'s own root editor while nothing is selected. Use
-`useOptionalEditor()` when a component may render outside a provider.
+the caret, or the `EditorRoot`'s own root editor while nothing is selected.
+
+#### `useOptionalEditor(): Editor | null`
+
+Get the active editor from the nearest `EditorRoot`, `EditorController`, or
+`EditorProvider`, or return `null` when rendered outside every provider.
+
+#### `useEditableRef(): React.RefObject<HTMLElement | null>`
+
+Get the ref object attached to the selected view's `EditorContent` host element.
+Its `current` value is `null` before mount or outside a mounted view.
+
+#### `useEditorContainerRef(): React.RefObject<HTMLDivElement | null>`
+
+Get the ref object attached to the selected editor's container element. Its
+`current` value is `null` before mount or outside a provider.
 
 #### `useEditorComposing(): boolean`
 
@@ -691,3 +706,18 @@ const version = useEditorSelector(
   (editor) => editor.read.runtime.snapshot().version
 );
 ```
+
+## Feature subpath hooks
+
+Domain-specific hooks ship from their feature React subpaths rather than `platejs/react`:
+
+| Hooks | Subpath | Guide |
+| --- | --- | --- |
+| `useEditorAgent`, `useWebMCP` | `platejs/ai/react` | [AI](/docs/ai) |
+| `useAuthoredGroups`, `useActiveAuthored` | `platejs/authored/react` | [Authored Changes](/docs/authored-changes), [Suggestions](/docs/suggestion) |
+| `useSyncApi`, `useSyncStatus`, `useSyncKept` | `platejs/sync/react` | [Sync](/docs/sync) |
+| `useCommentThreadIndex` | `platejs/comments/react` | [Comments](/docs/comment) |
+| `useFieldRead` | `platejs/field/react` | [Field](/docs/field) |
+| `useIsLocked`, `useIsOwnLocked` | `platejs/lock/react` | [Block Lock](/docs/lock) |
+| `useCombobox` | `platejs/combobox/react` | [Combobox](/docs/combobox) |
+| `usePageLayout`, `useTableRowPageBreak` | `platejs/pagination/react` | [Pagination](/docs/pagination) |
