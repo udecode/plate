@@ -830,6 +830,8 @@ const buildThemeXml = (font: string): string =>
         el('a:fmtScheme', { name: 'Office' }, [
           el('a:fillStyleLst', undefined, [
             el('a:solidFill', undefined, [el('a:schemeClr', { val: 'phClr' })]),
+            el('a:solidFill', undefined, [el('a:schemeClr', { val: 'phClr' })]),
+            el('a:solidFill', undefined, [el('a:schemeClr', { val: 'phClr' })]),
           ]),
           el('a:lnStyleLst', undefined, [
             el('a:ln', { algn: 'ctr', cap: 'flat', cmpd: 'sng', w: '6350' }, [
@@ -837,11 +839,25 @@ const buildThemeXml = (font: string): string =>
                 el('a:schemeClr', { val: 'phClr' }),
               ]),
             ]),
+            el('a:ln', { algn: 'ctr', cap: 'flat', cmpd: 'sng', w: '12700' }, [
+              el('a:solidFill', undefined, [
+                el('a:schemeClr', { val: 'phClr' }),
+              ]),
+            ]),
+            el('a:ln', { algn: 'ctr', cap: 'flat', cmpd: 'sng', w: '19050' }, [
+              el('a:solidFill', undefined, [
+                el('a:schemeClr', { val: 'phClr' }),
+              ]),
+            ]),
           ]),
           el('a:effectStyleLst', undefined, [
             el('a:effectStyle', undefined, [el('a:effectLst')]),
+            el('a:effectStyle', undefined, [el('a:effectLst')]),
+            el('a:effectStyle', undefined, [el('a:effectLst')]),
           ]),
           el('a:bgFillStyleLst', undefined, [
+            el('a:solidFill', undefined, [el('a:schemeClr', { val: 'phClr' })]),
+            el('a:solidFill', undefined, [el('a:schemeClr', { val: 'phClr' })]),
             el('a:solidFill', undefined, [el('a:schemeClr', { val: 'phClr' })]),
           ]),
         ]),
@@ -864,7 +880,14 @@ const buildSettingsXml = (): string =>
       [
         el('w:zoom', { 'w:percent': '100' }),
         el('w:defaultTabStop', { 'w:val': '720' }),
-        el('w:compat', undefined, [el('w:doNotExpandShiftReturn')]),
+        el('w:compat', undefined, [
+          el('w:doNotExpandShiftReturn'),
+          el('w:compatSetting', {
+            'w:name': 'compatibilityMode',
+            'w:uri': 'http://schemas.microsoft.com/office/word',
+            'w:val': '15',
+          }),
+        ]),
         el('w:decimalSymbol', { 'w:val': '.' }),
         el('w:listSeparator', { 'w:val': ',' }),
       ]

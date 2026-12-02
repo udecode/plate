@@ -7198,9 +7198,74 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
         );
       }
     }
+
+    // 46. Word Desktop compatibility: theme1.xml CT_StyleMatrix requires >= 3 items per list and settings.xml sets compatibilityMode=15.
+    {
+      const themeEditor = createEditor({
+        initialValue: [
+          { children: [{ text: 'Word check' }], type: 'paragraph' },
+        ],
+        plugins: [...REVIEW_PLUGINS],
+        userId: 'alice',
+      });
+      const themeExport = await exportDocx(themeEditor, {
+        projection: 'accepted',
+      });
+
+      if (!themeExport.ok) {
+        throw new Error('Expected simple Word Desktop export to succeed');
+      }
+      const themePkg = await readBoundedDocxPackage(
+        themeExport.blob,
+        DEFAULT_DOCX_IMPORT_LIMITS
+      );
+      const themeXml = new TextDecoder().decode(
+        themePkg.entries.get('word/theme/theme1.xml')
+      );
+      const settingsXml = new TextDecoder().decode(
+        themePkg.entries.get('word/settings.xml')
+      );
+      const listCounts = [
+        [
+          'fillStyleLst',
+          /<a:fillStyleLst>([\s\S]*?)<\/a:fillStyleLst>/,
+          /<a:solidFill>/g,
+        ],
+        ['lnStyleLst', /<a:lnStyleLst>([\s\S]*?)<\/a:lnStyleLst>/, /<a:ln\b/g],
+        [
+          'effectStyleLst',
+          /<a:effectStyleLst>([\s\S]*?)<\/a:effectStyleLst>/,
+          /<a:effectStyle>/g,
+        ],
+        [
+          'bgFillStyleLst',
+          /<a:bgFillStyleLst>([\s\S]*?)<\/a:bgFillStyleLst>/,
+          /<a:solidFill>/g,
+        ],
+      ] as const;
+
+      for (const [listName, listRe, itemRe] of listCounts) {
+        const inner = listRe.exec(themeXml)?.[1] ?? '';
+        const count = (inner.match(itemRe) ?? []).length;
+
+        if (count < 3) {
+          throw new Error(
+            `Expected word/theme/theme1.xml ${listName} to contain >= 3 entries per ECMA-376 CT_StyleMatrix, got ${count}`
+          );
+        }
+      }
+      if (
+        !settingsXml.includes('w:name="compatibilityMode"') ||
+        !settingsXml.includes('w:val="15"')
+      ) {
+        throw new Error(
+          `Expected word/settings.xml to set compatibilityMode=15, got: ${settingsXml}`
+        );
+      }
+    }
   }
 
-  return cases.length + 45;
+  return cases.length + 46;
 };
 
 const main = async () => {
