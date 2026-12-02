@@ -127,7 +127,9 @@ export function withDiagrams(
                 <div
                   className={cn(
                     'px-4 pb-4',
-                    hideSource ? 'pt-9' : 'border-t border-border/60 pt-4'
+                    hideSource
+                      ? 'pt-9 group-data-[code-block-header]/code-block:pt-4'
+                      : 'border-t border-border/60 pt-4'
                   )}
                   contentEditable={false}
                   hidden={!showPreview}

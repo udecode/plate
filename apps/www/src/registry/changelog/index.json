@@ -97,6 +97,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-02-code-block-authored-copy-preview",
+      "href": "/registry/changelog/2026-12-02-code-block-authored-copy-preview.json",
+      "status": "draft",
+      "kind": "fix",
+      "summary": "Fix code block copy during suggestions, Authored Preview controls, and diagram header padding",
+      "change": {
+        "type": "source",
+        "date": "2026-12-02",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["code-block-container", "code-block-diagram"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-02-code-block-wrap-header-spellcheck",
       "href": "/registry/changelog/2026-12-02-code-block-wrap-header-spellcheck.json",
       "status": "draft",

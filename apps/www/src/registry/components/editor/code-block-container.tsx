@@ -16,7 +16,7 @@ import {
   EditorElement,
   type EditorElementProps,
   useEditor,
-  useEditorReadOnly,
+  useEditorSelector,
   useElement,
 } from 'platejs/react';
 import * as React from 'react';
@@ -85,7 +85,11 @@ export function CodeBlockContainer({
   showLanguageLabel?: boolean;
 }) {
   const { editor, element, attributes, plugin, ref, slots } = elementProps;
-  const readOnly = useEditorReadOnly();
+  const nodeKey = editor.key(element);
+  const canEdit = useEditorSelector(
+    (current) => canEditCodeBlock(current, element),
+    { dependsOn: ['readOnly', 'authored', { nodeKey }] }
+  );
   const addedOptions = addon?.languageOptions;
   const options = React.useMemo(
     () =>
@@ -105,17 +109,19 @@ export function CodeBlockContainer({
     <>
       {addon?.toolbar}
 
-      {!readOnly && element.language === 'json' && (
-        <Button
-          size="icon"
-          variant="ghost"
-          className="size-6 text-xs"
-          onClick={() => formatJsonCodeBlock(editor, element)}
-          title="Format code"
-        >
-          <BracesIcon className="!size-3.5 text-muted-foreground" />
-        </Button>
-      )}
+      {canEdit &&
+        element.language === 'json' &&
+        element.children.length === 1 && (
+          <Button
+            size="icon"
+            variant="ghost"
+            className="size-6 text-xs"
+            onClick={() => formatJsonCodeBlock(editor, element)}
+            title="Format code"
+          >
+            <BracesIcon className="!size-3.5 text-muted-foreground" />
+          </Button>
+        )}
 
       {onLineWrapChange && (
         <CodeBlockWrapButton
@@ -125,6 +131,7 @@ export function CodeBlockContainer({
       )}
 
       <CodeBlockCombobox
+        canEdit={canEdit}
         languageOptions={options}
         showLanguageLabel={showLanguageLabel}
       />
@@ -176,12 +183,25 @@ export function CodeBlockContainer({
   );
 }
 
-export function formatJsonCodeBlock(editor: Editor, element: Element) {
-  if (editor.read.view.isReadOnly()) return;
+const canEditCodeBlock = (
+  editor: Editor,
+  element: Element,
+  path = editor.read.nodes.path(element)
+) => {
+  if (!path || editor.read.view.isReadOnly()) return false;
 
+  const probeLanguage =
+    element.language === 'plaintext' ? 'javascript' : 'plaintext';
+
+  return editor.can((tx) => {
+    tx.nodes.set({ language: probeLanguage }, { at: path });
+  });
+};
+
+export function formatJsonCodeBlock(editor: Editor, element: Element) {
   const blockPath = editor.read.nodes.path(element);
 
-  if (!blockPath) return;
+  if (!blockPath || !canEditCodeBlock(editor, element, blockPath)) return;
 
   const block = editor.read.nodes.get(blockPath)?.[0];
 
@@ -292,21 +312,22 @@ function CodeBlockCopyButton() {
       value={() => {
         const path = editor.read.nodes.path(element);
 
-        return path ? editor.read.text.string(path) : '';
+        return path ? editor.read.text.string(path, { content: true }) : '';
       }}
     />
   );
 }
 
 function CodeBlockCombobox({
+  canEdit,
   languageOptions,
   showLanguageLabel,
 }: {
+  canEdit: boolean;
   languageOptions: readonly CodeBlockLanguageOption[];
   showLanguageLabel: boolean;
 }) {
   const [open, setOpen] = React.useState(false);
-  const readOnly = useEditorReadOnly();
   const editor = useEditor();
   const element = useElement(CodeBlockPlugin);
   const listId = React.useId();
@@ -322,7 +343,7 @@ function CodeBlockCombobox({
     [searchValue, languageOptions]
   );
 
-  if (readOnly) {
+  if (!canEdit) {
     if (!showLanguageLabel) return null;
 
     return (

@@ -1,0 +1,57 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-02-code-block-authored-copy-preview",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-02-code-block-authored-copy-preview.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-02",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Fix code block copy during suggestions, Authored Preview controls, and diagram header padding",
+  "targets": [
+    {
+      "name": "code-block-container",
+      "files": [
+        "apps/www/src/registry/components/editor/code-block-container.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "code-block-diagram",
+      "files": [
+        "apps/www/src/registry/components/editor/code-block-diagram.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-02-code-block-container-fix-copy-during-suggestions-2bae8d28",
+      "kind": "fix",
+      "summary": "Fix code block copy during suggestions, Authored Preview controls, and diagram header padding",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["code-block-container", "code-block-diagram"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-02",
+          "entry": "2026-12-02-code-block-authored-copy-preview",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
