@@ -1,17 +1,10 @@
 'use client';
 
-import {
-  BaseBoldPlugin,
-  BaseHeadingPlugin,
-  BaseItalicPlugin,
-  BaseParagraphPlugin,
-  type EditorDocumentValue,
-  type Value,
-} from 'platejs';
+import type { EditorDocumentValue, Value } from 'platejs';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 import * as React from 'react';
 
-import { Button } from '@/components/ui/button';
+import { BasicNodesKit } from '@/registry/components/editor/basic-nodes';
 import {
   Editor,
   EditorContainer,
@@ -23,564 +16,271 @@ import {
   SyncedBlockToolbarButton,
   type SyncedBlockWorkspaceEntry,
   SyncedBlockWorkspaceProvider,
+  useSyncedBlockWorkspace,
 } from '@/registry/components/editor/synced-block';
 import {
-  applyStatusTrackerMutation,
-  applyVoteMutation,
   buildComponentStateRoot,
   createStatusTrackerData,
   createVotingTableData,
-  extractComponentStateFromRoot,
+  parseSyncedRootKey,
   SYNCED_BLOCK_TYPE,
   toSyncedRootKey,
 } from '@/registry/components/editor/synced-block-engine';
-import { unsyncSyncedBlockPortal } from '@/registry/components/editor/synced-block-plugin';
+import {
+  extractSyncedBlockIdsFromSlice,
+  unsyncSyncedBlockPortal,
+} from '@/registry/components/editor/synced-block-plugin';
 import { Toolbar } from '@/registry/components/editor/toolbar';
 
-const PORTAL_ID = 'launch-brief';
-const VOTE_ID = 'launch-date-vote';
-const TRACKER_ID = 'launch-tracker';
+// The engine types component-state roots as plain records; editor roots take Value.
+const SHARED_CONTENT = {
+  'launch-gate': [
+    {
+      children: [
+        { bold: true, text: 'Launch Readiness Gate:' },
+        { text: ' freeze the public API, publish pricing, pass security.' },
+      ],
+      type: 'paragraph',
+    },
+  ],
+  'launch-vote': buildComponentStateRoot(
+    'voting_table',
+    createVotingTableData({
+      options: [
+        {
+          id: 'dec10',
+          label: 'Ship Dec 10 (Fast Track)',
+          owner: 'alice',
+          votes: { alice: 1 },
+        },
+        {
+          id: 'dec17',
+          label: 'Ship Dec 17 (Full Hardening)',
+          owner: 'bob',
+          votes: { bob: 1 },
+        },
+      ],
+      quorum: 3,
+      title: 'Q4 Release Window Vote',
+    })
+  ) as unknown as Value,
+  'launch-tracker': buildComponentStateRoot(
+    'status_tracker',
+    createStatusTrackerData({
+      items: (
+        [
+          ['notes', 'Release notes', 'alice', 'completed', 'Dec 4'],
+          ['guide', 'Migration guide', 'bob', 'in_progress', 'Dec 6'],
+          ['audit', 'Security audit', 'carol', 'blocked', 'Dec 8'],
+        ] as const
+      ).map(([id, title, owner, status, dueDate]) => ({
+        dueDate,
+        id,
+        owner,
+        status,
+        title,
+      })),
+      title: 'Launch Milestone Tracker',
+    })
+  ) as unknown as Value,
+};
 
-const INITIAL_PORTAL_CONTENT: Value = [
+const HOSTS = [
+  { documentId: 'doc-a', isOriginal: true, title: 'Q4 Launch Plan' },
+  { documentId: 'doc-b', title: 'Executive Brief' },
+];
+
+const INITIAL_ENTRIES = new Map<string, SyncedBlockWorkspaceEntry>(
+  Object.entries(SHARED_CONTENT).map(([syncedId, content]) => [
+    syncedId,
+    { content, hosts: HOSTS, revision: 1, syncedId },
+  ])
+);
+
+const createDocument = (lead: string, note: string): EditorDocumentValue => ({
+  children: [
+    {
+      children: [
+        { bold: true, text: lead },
+        { italic: true, text: note },
+      ],
+      type: 'paragraph',
+    },
+    ...Object.keys(SHARED_CONTENT).map((syncedId) => ({
+      childRoots: { body: toSyncedRootKey(syncedId) },
+      children: [{ text: '' }],
+      type: SYNCED_BLOCK_TYPE,
+    })),
+  ],
+  roots: Object.fromEntries(
+    Object.entries(SHARED_CONTENT).map(([id, root]) => [
+      toSyncedRootKey(id),
+      root,
+    ])
+  ),
+});
+
+const DOCUMENTS = [
   {
-    children: [
-      {
-        text: 'Launch Readiness Gate: freeze public APIs, publish updated pricing, and complete final security sign-off.',
-      },
-    ],
-    type: 'paragraph',
+    id: 'doc-a',
+    initialValue: createDocument(
+      'Engineering · v4.0 release. ',
+      'Ships the new sync engine, usage-based pricing, and SSO for every workspace.'
+    ),
+    title: 'Q4 Launch Plan',
+  },
+  {
+    id: 'doc-b',
+    initialValue: createDocument(
+      'Leadership review · Dec 3. ',
+      'Approve the ship window once the readiness gate and milestones are green.'
+    ),
+    title: 'Executive Brief',
   },
 ];
 
-const INITIAL_VOTE_ROOT = buildComponentStateRoot(
-  'voting_table',
-  createVotingTableData({
-    options: [
-      {
-        id: 'opt-dec10',
-        label: 'Ship Dec 10 (Fast Track)',
-        owner: 'alice',
-        votes: { alice: 1 },
-      },
-      {
-        id: 'opt-dec17',
-        label: 'Ship Dec 17 (Full Hardening)',
-        owner: 'bob',
-        votes: { bob: 1 },
-      },
-    ],
-    quorum: 3,
-    title: 'Q4 Release Window Vote',
-    voteMode: 'single',
-  })
-) as unknown as Value;
-
-const INITIAL_TRACKER_ROOT = buildComponentStateRoot(
-  'status_tracker',
-  createStatusTrackerData({
-    items: [
-      {
-        dueDate: 'Dec 4',
-        id: 'trk-1',
-        owner: 'alice',
-        status: 'completed',
-        title: 'Finalize release notes',
-      },
-      {
-        dueDate: 'Dec 6',
-        id: 'trk-2',
-        owner: 'bob',
-        status: 'in_progress',
-        title: 'Publish deployment guide',
-      },
-      {
-        dueDate: 'Dec 8',
-        id: 'trk-3',
-        owner: 'carol',
-        status: 'blocked',
-        title: 'External security sign-off',
-      },
-    ],
-    title: 'Launch Milestone Tracker',
-  })
-) as unknown as Value;
-
-const ACTORS = [
-  { id: 'alice', label: 'Alice (Owner)', canManageQuorum: true },
-  { id: 'bob', label: 'Bob (Editor)', canManageQuorum: false },
-  { id: 'carol', label: 'Carol (Reviewer)', canManageQuorum: false },
-  { id: 'guest', label: 'External Guest (Restricted)', canManageQuorum: false },
-] as const;
-
-const createInitialEntries = (): Map<string, SyncedBlockWorkspaceEntry> =>
-  new Map([
-    [
-      PORTAL_ID,
-      {
-        allowedActors: ['alice', 'bob', 'carol'],
-        content: INITIAL_PORTAL_CONTENT,
-        hosts: [
-          { documentId: 'doc-a', isOriginal: true, title: 'Q4 Launch Plan' },
-          { documentId: 'doc-b', title: 'Executive Brief' },
-        ],
-        revision: 1,
-        syncedId: PORTAL_ID,
-      },
-    ],
-    [
-      VOTE_ID,
-      {
-        allowedActors: ['alice', 'bob', 'carol'],
-        content: INITIAL_VOTE_ROOT,
-        hosts: [
-          { documentId: 'doc-a', isOriginal: true, title: 'Q4 Launch Plan' },
-          { documentId: 'doc-b', title: 'Executive Brief' },
-        ],
-        revision: 1,
-        syncedId: VOTE_ID,
-      },
-    ],
-    [
-      TRACKER_ID,
-      {
-        allowedActors: ['alice', 'bob', 'carol'],
-        content: INITIAL_TRACKER_ROOT,
-        hosts: [
-          { documentId: 'doc-a', isOriginal: true, title: 'Q4 Launch Plan' },
-          { documentId: 'doc-b', title: 'Executive Brief' },
-        ],
-        revision: 1,
-        syncedId: TRACKER_ID,
-      },
-    ],
-  ]);
-
-const DOC_A_INITIAL: EditorDocumentValue = {
-  children: [
-    {
-      children: [{ text: 'Q4 Launch Plan' }],
-      level: 2,
-      type: 'heading',
-    },
-    {
-      children: [
-        {
-          text: 'Shared release gate, vote, and milestone tracker live-synced with Executive Brief.',
-        },
-      ],
-      type: 'paragraph',
-    },
-    {
-      childRoots: { body: toSyncedRootKey(PORTAL_ID) },
-      children: [{ text: '' }],
-      type: SYNCED_BLOCK_TYPE,
-    },
-    {
-      childRoots: { body: toSyncedRootKey(VOTE_ID) },
-      children: [{ text: '' }],
-      type: SYNCED_BLOCK_TYPE,
-    },
-    {
-      childRoots: { body: toSyncedRootKey(TRACKER_ID) },
-      children: [{ text: '' }],
-      type: SYNCED_BLOCK_TYPE,
-    },
-  ],
-  roots: {
-    [toSyncedRootKey(PORTAL_ID)]: INITIAL_PORTAL_CONTENT,
-    [toSyncedRootKey(TRACKER_ID)]: INITIAL_TRACKER_ROOT,
-    [toSyncedRootKey(VOTE_ID)]: INITIAL_VOTE_ROOT,
-  },
-};
-
-const DOC_B_INITIAL: EditorDocumentValue = {
-  children: [
-    {
-      children: [{ text: 'Executive Brief' }],
-      level: 2,
-      type: 'heading',
-    },
-    {
-      children: [
-        {
-          text: 'Live summary for leadership. Any edit, vote, or status update syncs both ways.',
-        },
-      ],
-      type: 'paragraph',
-    },
-    {
-      childRoots: { body: toSyncedRootKey(PORTAL_ID) },
-      children: [{ text: '' }],
-      type: SYNCED_BLOCK_TYPE,
-    },
-    {
-      childRoots: { body: toSyncedRootKey(VOTE_ID) },
-      children: [{ text: '' }],
-      type: SYNCED_BLOCK_TYPE,
-    },
-    {
-      childRoots: { body: toSyncedRootKey(TRACKER_ID) },
-      children: [{ text: '' }],
-      type: SYNCED_BLOCK_TYPE,
-    },
-  ],
-  roots: {
-    [toSyncedRootKey(PORTAL_ID)]: INITIAL_PORTAL_CONTENT,
-    [toSyncedRootKey(TRACKER_ID)]: INITIAL_TRACKER_ROOT,
-    [toSyncedRootKey(VOTE_ID)]: INITIAL_VOTE_ROOT,
-  },
-};
-
-const DEMO_PLUGINS = [
-  BaseParagraphPlugin,
-  BaseHeadingPlugin,
-  BaseBoldPlugin,
-  BaseItalicPlugin,
-  ...SyncedBlockKit,
-];
-
-const REDACTED_PLACEHOLDER_ROOT: Value = [
-  { children: [{ text: '' }], type: 'paragraph' },
-];
+const DEMO_PLUGINS = [...BasicNodesKit, ...SyncedBlockKit];
 
 function SyncedDocumentPane({
-  activeActorId,
-  documentId,
-  entries,
-  highlighted,
+  id: documentId,
   initialValue,
-  onPublishRoot,
   title,
 }: Readonly<{
-  activeActorId: string;
-  documentId: string;
-  entries: ReadonlyMap<string, SyncedBlockWorkspaceEntry>;
-  highlighted: boolean;
+  id: string;
   initialValue: EditorDocumentValue;
-  onPublishRoot: (
-    syncedId: string,
-    content: Value,
-    sourceDocId: string
-  ) => void;
   title: string;
 }>) {
+  const workspace = useSyncedBlockWorkspace();
+  const entries = workspace?.entries;
   const applyingRemoteRef = React.useRef(false);
   const lastRootsRef = React.useRef<Record<string, Value>>({});
-
-  const editor = useCreateEditor({
-    initialValue,
-    plugins: DEMO_PLUGINS,
-  });
+  const editor = useCreateEditor({ initialValue, plugins: DEMO_PLUGINS });
 
   React.useEffect(() => {
     editor.plugin(SyncedBlockPlugin).store.set({
       readSyncedBlock: (id) => {
-        const entry = entries.get(id);
-        if (!entry || entry.detached) return Promise.resolve(null);
-        return Promise.resolve({
-          content: entry.content,
-          detached: entry.detached,
-          id: entry.syncedId,
-          revision: entry.revision,
-        });
+        const entry = entries?.get(id);
+        return Promise.resolve(
+          entry && !entry.detached
+            ? { content: entry.content, id, revision: entry.revision }
+            : null
+        );
       },
     });
   }, [editor, entries]);
 
-  // Push local synced:* root edits to the shared workspace store
-  const handleEditorChange = React.useCallback(() => {
+  const handleValueChange = () => {
     if (applyingRemoteRef.current) return;
-    const { roots } = editor.read.value();
-    if (!roots) return;
-    for (const [key, rootVal] of Object.entries(roots)) {
-      if (!key.startsWith('synced:')) continue;
-      const id = key.slice('synced:'.length);
-      const entry = entries.get(id);
-      if (
-        entry?.allowedActors &&
-        !entry.allowedActors.includes(activeActorId)
-      ) {
-        continue;
-      }
-      if (lastRootsRef.current[key] !== rootVal) {
-        lastRootsRef.current[key] = rootVal;
-        onPublishRoot(id, rootVal, documentId);
-      }
+    for (const [key, root] of Object.entries(editor.read.value().roots ?? {})) {
+      const syncedId = parseSyncedRootKey(key);
+      if (!syncedId || lastRootsRef.current[key] === root) continue;
+      lastRootsRef.current[key] = root;
+      workspace?.onPublishRoot(syncedId, root, documentId);
     }
-  }, [activeActorId, documentId, editor, entries, onPublishRoot]);
+  };
 
-  // Apply remote updates from sibling documents or Loop mutations, stripping denied roots
-  // and unwrapping sibling portals when a component is detached via Unsync all.
+  // Mirror remote edits in, and unwrap local portals once "Unsync all" detaches them.
   React.useEffect(() => {
-    const doc = editor.read.value();
-    const detachedRootKeys = new Set<string>();
-    for (const [id, entry] of entries) {
-      if (entry.detached) {
-        detachedRootKeys.add(toSyncedRootKey(id));
-      }
-    }
-
-    if (detachedRootKeys.size > 0) {
-      const pathsToUnwrap: number[][] = [];
-      for (let i = 0; i < doc.children.length; i += 1) {
-        const node = doc.children[i] as Record<string, unknown>;
-        const childRoots = node?.childRoots as
-          | Record<string, unknown>
-          | undefined;
-        const bodyKey =
-          typeof childRoots?.body === 'string' ? childRoots.body : null;
-        if (
-          node?.type === SYNCED_BLOCK_TYPE &&
-          bodyKey !== null &&
-          detachedRootKeys.has(bodyKey)
-        ) {
-          pathsToUnwrap.push([i]);
-        }
-      }
-      if (pathsToUnwrap.length > 0) {
-        applyingRemoteRef.current = true;
-        try {
-          for (let i = pathsToUnwrap.length - 1; i >= 0; i -= 1) {
-            unsyncSyncedBlockPortal(editor, pathsToUnwrap[i]);
-          }
-        } finally {
-          applyingRemoteRef.current = false;
-        }
-      }
-    }
-
-    const currentRoots = editor.read.value().roots ?? {};
-    const updates: Array<[string, Value]> = [];
-    for (const [id, entry] of entries) {
-      if (entry.detached) continue;
-      const rootKey = toSyncedRootKey(id);
-      if (currentRoots[rootKey] === undefined) continue;
-      const allowed =
-        !entry.allowedActors || entry.allowedActors.includes(activeActorId);
-      const targetContent = allowed ? entry.content : REDACTED_PLACEHOLDER_ROOT;
-      if (
-        currentRoots[rootKey] !== targetContent &&
-        lastRootsRef.current[rootKey] !== targetContent
-      ) {
-        updates.push([rootKey, targetContent]);
-      }
-    }
-    if (updates.length === 0) return;
-
+    if (!entries) return;
     applyingRemoteRef.current = true;
     try {
-      editor.update((tx) => {
-        for (const [rootKey, content] of updates) {
-          lastRootsRef.current[rootKey] = content;
-          tx.roots.replace(rootKey, content);
-        }
-      });
+      const blocks = [...editor.read.value().children.entries()].reverse();
+      for (const [index, node] of blocks) {
+        const slice = { content: [node], openEnd: 0, openStart: 0 };
+        const ids = extractSyncedBlockIdsFromSlice(slice);
+        const detached = ids.some((id) => entries.get(id)?.detached);
+        if (detached) unsyncSyncedBlockPortal(editor, [index]);
+      }
+      const roots = editor.read.value().roots ?? {};
+      const updates: Array<[string, Value]> = [];
+      for (const { content, detached, syncedId } of entries.values()) {
+        const key = toSyncedRootKey(syncedId);
+        const current = roots[key];
+        if (detached || !current || current === content) continue;
+        if (lastRootsRef.current[key] === content) continue;
+        updates.push([key, content]);
+      }
+      if (updates.length > 0) {
+        editor.update((tx) => {
+          for (const [key, content] of updates) {
+            lastRootsRef.current[key] = content;
+            tx.roots.replace(key, content);
+          }
+        });
+      }
     } finally {
       applyingRemoteRef.current = false;
     }
-  }, [activeActorId, editor, entries]);
+  }, [editor, entries]);
 
   return (
-    <div
-      className={`flex flex-col overflow-hidden rounded-lg border bg-background transition-shadow ${
-        highlighted ? 'border-primary ring-2 ring-primary/25' : 'border-border'
-      }`}
+    <section
+      className="flex min-w-0 flex-col overflow-hidden rounded-xl border border-border bg-background shadow-xs transition-shadow data-active:border-primary/60 data-active:ring-2 data-active:ring-primary/15"
+      data-active={workspace?.activeDocumentId === documentId || undefined}
       data-slot={`synced-doc-pane-${documentId}`}
+      onFocusCapture={() => workspace?.onNavigateHost?.(documentId)}
     >
-      <EditorRoot editor={editor} onValueChange={handleEditorChange}>
-        <Toolbar className="justify-between border-b border-border px-3 py-1.5">
-          <span className="text-xs font-semibold text-foreground">{title}</span>
+      <EditorRoot editor={editor} onValueChange={handleValueChange}>
+        <Toolbar className="justify-between gap-2 border-b border-border bg-muted/30 px-3 py-1.5">
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="truncate text-sm font-semibold">{title}</span>
+            <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-500/10 px-2 py-0.5 text-xs font-medium text-emerald-700 dark:text-emerald-400">
+              <span className="size-1.5 rounded-full bg-emerald-500 motion-safe:animate-pulse" />
+              Live
+            </span>
+          </div>
           <SyncedBlockToolbarButton />
         </Toolbar>
-        <EditorContainer className="min-h-[420px]">
+        <EditorContainer>
           <EditorFrame>
-            <Editor
-              className="px-5 py-4 text-sm"
-              placeholder="Write document content..."
-              variant="none"
-            />
+            <Editor className="px-6 pt-4 pb-6" variant="none" />
           </EditorFrame>
         </EditorContainer>
       </EditorRoot>
-    </div>
+    </section>
   );
 }
 
 export default function SyncedBlockDemo() {
-  const [activeActorId, setActiveActorId] =
-    React.useState<(typeof ACTORS)[number]['id']>('alice');
-  const [focusedDoc, setFocusedDoc] = React.useState<string>('doc-a');
-  const [resetVersion, setResetVersion] = React.useState(0);
-  const [entries, setEntries] = React.useState<
-    Map<string, SyncedBlockWorkspaceEntry>
-  >(() => createInitialEntries());
+  const [focusedDoc, setFocusedDoc] = React.useState('doc-a');
+  const [entries, setEntries] = React.useState(INITIAL_ENTRIES);
 
-  const actorInfo = ACTORS.find((a) => a.id === activeActorId) ?? ACTORS[0];
-
-  const handlePublishRoot = React.useCallback(
-    (syncedId: string, content: Value) => {
-      setEntries((prev) => {
-        const current = prev.get(syncedId);
-        if (current && current.content === content) return prev;
-        const next = new Map(prev);
-        next.set(syncedId, {
-          allowedActors: current?.allowedActors ?? ['alice', 'bob', 'carol'],
-          content,
-          detached: current?.detached ?? false,
-          hosts: current?.hosts ?? [
-            { documentId: 'doc-a', isOriginal: true, title: 'Q4 Launch Plan' },
-          ],
-          revision: (current?.revision ?? 0) + 1,
-          syncedId,
-        });
-        return next;
-      });
-    },
-    []
-  );
-
-  const handleVoteMutate = React.useCallback(
-    (syncedId: string, mutation: Parameters<typeof applyVoteMutation>[1]) => {
-      setEntries((prev) => {
-        const current = prev.get(syncedId);
-        if (!current) return prev;
-        const state = extractComponentStateFromRoot(current.content);
-        if (state?.componentKind !== 'voting_table') return prev;
-        const result = applyVoteMutation(state.componentData, mutation);
-        if (!result.ok) return prev;
-        const nextRoot = buildComponentStateRoot(
-          'voting_table',
-          result.data
-        ) as unknown as Value;
-        const next = new Map(prev);
-        next.set(syncedId, {
-          ...current,
-          content: nextRoot,
-          revision: current.revision + 1,
-        });
-        return next;
-      });
-    },
-    []
-  );
-
-  const handleTrackerMutate = React.useCallback(
-    (
-      syncedId: string,
-      mutation: Parameters<typeof applyStatusTrackerMutation>[1]
-    ) => {
-      setEntries((prev) => {
-        const current = prev.get(syncedId);
-        if (!current) return prev;
-        const state = extractComponentStateFromRoot(current.content);
-        if (state?.componentKind !== 'status_tracker') return prev;
-        const result = applyStatusTrackerMutation(
-          state.componentData,
-          mutation
-        );
-        if (!result.ok) return prev;
-        const nextRoot = buildComponentStateRoot(
-          'status_tracker',
-          result.data
-        ) as unknown as Value;
-        const next = new Map(prev);
-        next.set(syncedId, {
-          ...current,
-          content: nextRoot,
-          revision: current.revision + 1,
-        });
-        return next;
-      });
-    },
-    []
-  );
-
-  const handleUnsyncAll = React.useCallback((syncedId: string) => {
+  const patchEntry = (
+    syncedId: string,
+    patch: Partial<SyncedBlockWorkspaceEntry>,
+    sourceDocId?: string
+  ) =>
     setEntries((prev) => {
       const current = prev.get(syncedId);
-      if (!current) return prev;
-      const next = new Map(prev);
-      next.set(syncedId, {
+      const content = patch.content ?? current?.content;
+      if (!content || current?.content === patch.content) return prev;
+      return new Map(prev).set(syncedId, {
+        hosts: HOSTS.filter((host) => host.documentId === sourceDocId),
+        syncedId,
         ...current,
-        detached: true,
-        revision: current.revision + 1,
+        ...patch,
+        content,
+        revision: (current?.revision ?? 0) + 1,
       });
-      return next;
     });
-  }, []);
-
-  const handleReset = () => {
-    setEntries(createInitialEntries());
-    setActiveActorId('alice');
-    setFocusedDoc('doc-a');
-    setResetVersion((prev) => prev + 1);
-  };
 
   return (
-    <div className="mx-auto flex w-full max-w-6xl flex-col gap-4 p-4">
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-muted/30 px-4 py-2.5">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-xs font-medium text-muted-foreground">
-            Active actor:
-          </span>
-          {ACTORS.map((actor) => (
-            <Button
-              className="h-7 px-2.5 text-xs"
-              key={actor.id}
-              onClick={() => setActiveActorId(actor.id)}
-              size="xs"
-              type="button"
-              variant={activeActorId === actor.id ? 'default' : 'outline'}
-            >
-              {actor.label}
-            </Button>
-          ))}
-        </div>
-        <Button
-          className="h-7 px-2.5 text-xs"
-          onClick={handleReset}
-          size="xs"
-          type="button"
-          variant="ghost"
-        >
-          Reset demo
-        </Button>
+    <SyncedBlockWorkspaceProvider
+      activeActor="carol"
+      activeDocumentId={focusedDoc}
+      canManageQuorum={false}
+      entries={entries}
+      onNavigateHost={setFocusedDoc}
+      onPublishRoot={(syncedId, content, sourceDocId) =>
+        patchEntry(syncedId, { content }, sourceDocId)
+      }
+      onUnsyncAll={(syncedId) => patchEntry(syncedId, { detached: true })}
+    >
+      <div className="grid w-full grid-cols-1 gap-3 p-3 md:grid-cols-2 md:p-4">
+        {DOCUMENTS.map((doc) => (
+          <SyncedDocumentPane key={doc.id} {...doc} />
+        ))}
       </div>
-
-      <SyncedBlockWorkspaceProvider
-        activeActor={actorInfo.id}
-        activeDocumentId={focusedDoc}
-        canManageQuorum={actorInfo.canManageQuorum}
-        entries={entries}
-        onNavigateHost={(docId) => setFocusedDoc(docId)}
-        onPublishRoot={handlePublishRoot}
-        onStatusTrackerMutate={handleTrackerMutate}
-        onUnsyncAll={handleUnsyncAll}
-        onVoteMutate={handleVoteMutate}
-      >
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-          <SyncedDocumentPane
-            activeActorId={activeActorId}
-            documentId="doc-a"
-            entries={entries}
-            highlighted={focusedDoc === 'doc-a'}
-            initialValue={DOC_A_INITIAL}
-            key={`doc-a-${resetVersion}`}
-            onPublishRoot={handlePublishRoot}
-            title="Document A · Q4 Launch Plan"
-          />
-          <SyncedDocumentPane
-            activeActorId={activeActorId}
-            documentId="doc-b"
-            entries={entries}
-            highlighted={focusedDoc === 'doc-b'}
-            initialValue={DOC_B_INITIAL}
-            key={`doc-b-${resetVersion}`}
-            onPublishRoot={handlePublishRoot}
-            title="Document B · Executive Brief"
-          />
-        </div>
-      </SyncedBlockWorkspaceProvider>
-    </div>
+    </SyncedBlockWorkspaceProvider>
   );
 }

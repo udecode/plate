@@ -241,6 +241,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-02-polish-synced-block-demo",
+      "href": "/registry/changelog/2026-12-02-polish-synced-block-demo.json",
+      "status": "draft",
+      "kind": "behavior",
+      "summary": "Redesign the synced block demo into a two-document launch workspace without QA harness controls",
+      "change": {
+        "type": "source",
+        "date": "2026-12-02",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["synced-block-demo"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-02-rank-options-and-menu-ranking",
       "href": "/registry/changelog/2026-12-02-rank-options-and-menu-ranking.json",
       "status": "draft",

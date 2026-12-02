@@ -1,10 +1,5 @@
 {
-  "demo-harness-control": {
-    "apps/www/src/registry/examples/synced-block-demo.tsx": [
-      "Active actor:",
-      "Reset demo"
-    ]
-  },
+  "demo-harness-control": {},
   "demo-size": {
     "apps/www/src/registry/examples/citations-demo.tsx": ["loc>300"],
     "apps/www/src/registry/examples/collaboration-demo.tsx": ["loc>300"],
@@ -25,7 +20,6 @@
     "apps/www/src/registry/examples/records-demo.tsx": ["loc>300"],
     "apps/www/src/registry/examples/reference-demo.tsx": ["loc>300"],
     "apps/www/src/registry/examples/smart-chip-demo.tsx": ["loc>300"],
-    "apps/www/src/registry/examples/synced-block-demo.tsx": ["loc>300"],
     "apps/www/src/registry/examples/template-demo.tsx": ["loc>300"],
     "apps/www/src/registry/examples/version-history-demo.tsx": ["loc>300"]
   },
@@ -38,10 +32,6 @@
       "children: [{ text: 'Single AST, Two Targets' }],",
       "text: 'Bento column rows compile into responsive CSS flex on the web and fluid-hybrid MSO ghost tables in Outlook and Gmail.',",
       "text: 'Server-side AST pruning strips paid blocks before HTML, text, or RSS output.',"
-    ],
-    "apps/www/src/registry/examples/synced-block-demo.tsx": [
-      "title=\"Document A · Q4 Launch Plan\"",
-      "title=\"Document B · Executive Brief\""
     ]
   },
   "demo-visible-json": {

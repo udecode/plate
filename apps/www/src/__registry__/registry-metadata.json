@@ -1,5 +1,5 @@
 {
-  "generation": "2c239382cf341b0e335cffbcb27c8d05293fd4b00f68b3deef662fb470aced8e",
+  "generation": "8d6e5f1e730e957e3c5d7c90d940e3a1a4dc0a6f65e16bbe4c6b34451761fb3a",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -9142,7 +9142,7 @@
           ]
         },
         {
-          "description": "Embed live two-way synced:<id> portals, Loop voting tables with quorum progress, and status trackers across split documents with real-time mirroring and ACL preview.",
+          "description": "Share one launch gate, release vote, and milestone tracker between two documents, so every edit, vote, and status change shows up in both at once.",
           "files": [
             {
               "path": "examples/synced-block-demo.tsx",
@@ -9166,10 +9166,10 @@
             "platejs"
           ],
           "registryDependencies": [
+            "@plate/basic-nodes",
             "@plate/editor",
             "@plate/synced-block",
-            "@plate/toolbar",
-            "button"
+            "@plate/toolbar"
           ]
         },
         {
@@ -19766,7 +19766,7 @@
           ]
         },
         {
-          "description": "Embed live two-way synced:<id> portals, Loop voting tables with quorum progress, and status trackers across split documents with real-time mirroring and ACL preview.",
+          "description": "Share one launch gate, release vote, and milestone tracker between two documents, so every edit, vote, and status change shows up in both at once.",
           "files": [
             {
               "path": "examples/synced-block-demo.tsx",
@@ -19790,10 +19790,10 @@
             "platejs"
           ],
           "registryDependencies": [
+            "@plate/basic-nodes",
             "@plate/editor",
             "@plate/synced-block",
-            "@plate/toolbar",
-            "button"
+            "@plate/toolbar"
           ]
         },
         {

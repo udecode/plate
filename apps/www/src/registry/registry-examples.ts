@@ -1318,7 +1318,7 @@ export const demoExamples: Registry['items'] = (
     },
     {
       description:
-        'Embed live two-way synced:<id> portals, Loop voting tables with quorum progress, and status trackers across split documents with real-time mirroring and ACL preview.',
+        'Share one launch gate, release vote, and milestone tracker between two documents, so every edit, vote, and status change shows up in both at once.',
       files: [
         { path: 'examples/synced-block-demo.tsx', type: 'registry:example' },
       ],

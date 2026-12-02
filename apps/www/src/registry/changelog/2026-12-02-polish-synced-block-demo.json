@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-02-polish-synced-block-demo",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-02-polish-synced-block-demo.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-02",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Redesign the synced block demo into a two-document launch workspace without QA harness controls",
+  "targets": [
+    {
+      "name": "synced-block-demo",
+      "files": ["apps/www/src/registry/examples/synced-block-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-02-synced-block-redesign-demo-into-two-efdc3b4d",
+      "kind": "behavior",
+      "summary": "Redesign the synced block demo into a two-document launch workspace without QA harness controls",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["synced-block-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-02",
+          "entry": "2026-12-02-polish-synced-block-demo",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
