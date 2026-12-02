@@ -4,6 +4,8 @@ description: Highlight important information or notes inside styled callout bloc
 docs:
   - route: /docs/components/callout
     title: Callout Element
+  - route: /pricing
+    title: Pro & Business
 ---
 
 <ComponentPreview name="callout-demo" caption="Edit inside the callout block and pick a variant or emoji icon from its header controls." />
@@ -232,3 +234,7 @@ import type { CalloutAction, CalloutElement } from 'platejs/callout';
 | `kind` | `string` *(optional)* | Optional action category token such as `'webhook'`, `'approve'`, `'notify'`, or `'run'` (up to 64 characters). |
 | `confirm` | `string` *(optional)* | Optional confirmation prompt text shown before running the action (up to 500 characters). |
 | `payload` | `Readonly<Record<string, EditorJsonValue>>` *(optional)* | Optional plain-JSON metadata object (depth up to 6, up to 64 keys, no prototype-polluting keys). |
+
+## Pro and Business
+
+Plate Pro ships `@plate-pro/procedures` with canonical template and rules SHA-256 revision pinning, Stop-Step DAG enforcement, `platejs/field` branch gating, workflow callout builders, and human and agent run tools. Plate Business adds `@plate-business/security-kernel` for server-owned `ProcedureRunStore` persistence (Memory, DO SQLite, Postgres), WORM audit recovery, separation-of-duties sign-offs, and SSRF-safe signed webhooks, verified by `plate verify --suite ai-sandbox`. See [Pricing](/pricing).

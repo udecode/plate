@@ -2,6 +2,9 @@
 title: Sync
 description: Connect Plate editors to server-authoritative collaborative sync rooms with reconnect buffering, remote cursors, and status indicators.
 toc: true
+docs:
+  - route: /pricing
+    title: Pro & Business
 ---
 
 <ComponentPreview name="collaboration-demo" caption="Type in either editor to see live changes, remote cursors, and shared sync room convergence." />
@@ -360,3 +363,7 @@ Use `isSyncRefusal(value)` to narrow `editor.update.result(...)` refusals emitte
 - [Authored Changes](/docs/authored-changes)
 - [History](/docs/history)
 - [Editor](/docs/editor)
+
+## Pro and Business
+
+Plate Pro ships `@plate-pro/collab-do` for hibernatable Cloudflare Durable Object rooms with debounced D1 projection, HMAC-SHA256 room tokens, and a Streamable HTTP MCP agent endpoint, paired with `plate-deploy-cloudflare` and `plate-deploy-vercel`. Plate Business adds `@plate-business/security-kernel` for wire-level `projectRead` redaction and hash-chained WORM audit logs, plus `plate verify --suite sync-security` CI. See [Pricing](/pricing).

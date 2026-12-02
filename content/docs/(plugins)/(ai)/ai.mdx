@@ -1,6 +1,9 @@
 ---
 title: AI
 description: Inline AI writing assistance, sidebar agent chat, and WebMCP editor tools.
+docs:
+  - route: /pricing
+    title: Pro & Business
 ---
 
 <ComponentPreview name="ai-demo" caption="Press Cmd+J or space in an empty block to open the AI menu, or open Agent chat to edit the document." />
@@ -833,3 +836,7 @@ Review states switch automatically inside `AIMenuItems`:
 - `hasSuggestion` (`mode === 'suggestion' && changeId !== null`): shows Accept, Discard, and Try again.
 - `hasDraft` (`draftNodes.length > 0`): shows Accept (or Replace selection and Insert below for edit drafts without `AuthoredPlugin`), Discard, and Try again.
 - Idle: shows `SELECTION_COMMANDS` when text or blocks are selected, or `CURSOR_COMMANDS` at a collapsed caret.
+
+## Pro and Business
+
+Plate Pro ships `@plate-pro/collab-do` with a Streamable HTTP MCP agent room endpoint, `@plate-pro/context-chips` for multi-source `@` context expansion, and the `Potion v2` and `Paper v2` flagship templates. Plate Business adds `@plate-business/security-kernel` for server-enforced propose-only agent sandboxes, mutation budgets, and agent trace redaction, plus `plate verify --suite ai-sandbox` CI. See [Pricing](/pricing).

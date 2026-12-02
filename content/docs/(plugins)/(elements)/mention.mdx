@@ -202,3 +202,7 @@ Exports with a fixed `@` prefix (`@${label ?? ref}`). DOCX export carries instal
 | `editor.plugin(MentionPlugin).update.insert({ ref, label? }, options?)` | `BaseMentionPlugin` update | Inserts the mention node at the current selection (or `options.at`), optionally adding a trailing space at block end when `options.trailingSpace` is `true`. |
 | `useCombobox` | `platejs/combobox/react` | Opens the popup on a typed `@` and completes the query. |
 | `inline-combobox` | Copied registry UI | Handles the listbox and keyboard navigation for the mention popup, and exports the `rankOptions` that orders its items. |
+
+## Pro and Business
+
+Plate Pro ships `@plate-pro/context-chips` for multi-source `@` context registries and server-side `<mention>` XML context expansion. Plate Business adds `@plate-business/security-kernel` for fail-closed context-chip ACLs and redaction before model calls. See [Pricing](/pricing).

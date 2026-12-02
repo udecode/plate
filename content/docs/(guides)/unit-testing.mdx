@@ -1,6 +1,9 @@
 ---
 title: Unit Testing Plate
 description: Unit test Plate editors, transforms, and plugins with headless fixtures.
+docs:
+  - route: /pricing
+    title: Pro & Business
 ---
 
 `@platejs/test` keeps Plate fixtures and test harnesses in one package without
@@ -366,3 +369,7 @@ Pass `propertyValues` in options when a custom plugin declares a required
 property with a runtime `validate` function that cannot be inferred from the
 JSON contract alone. Compose with `fast-check` using
 `fc.integer().map(arbitrary.generate)`.
+
+## Pro and Business
+
+Plate Pro ships `@plate-pro/playwright-suite`, a customer-runnable Playwright browser proof suite covering typing, IME composition, slash commands, table navigation, two-tab sync, Ink draw-and-send, and mobile viewports. Plate Business adds `@plate-business/security-proof` adversarial canaries and `plate verify` CI for schema-derived fuzzing, shrunk counterexamples, and zero-PII PR verification. See [Pricing](/pricing).

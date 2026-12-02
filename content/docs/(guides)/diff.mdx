@@ -1,6 +1,9 @@
 ---
 title: Diff & Merge
 description: Compare immutable Plate documents, resolve three-way merge conflicts, and apply checked diffs in one undoable step.
+docs:
+  - route: /pricing
+    title: Plate Pro
 ---
 
 `platejs/diff` compares immutable, schema-valid Plate documents without mutating editor state and applies checked diffs directly to a live solo editor. Pair it with `<DocumentDiff>` and `<MergeView>` from the Plate UI registry when users review revisions or merge diverged drafts.
@@ -105,3 +108,7 @@ See the interactive [Merge demo](/docs/examples/merge) for `<MergeView>` conflic
 
 - Use `platejs/diff` when the user compares saved snapshots or merges diverged drafts and applies the chosen result directly in one undoable step.
 - Use [Authored Changes](/docs/authored-changes) (`AuthoredPlugin.api.proposeComparison(...)`) and [Suggestions](/docs/suggestion) when edits must stay inside the document as attributed review marks for collaborative accept/reject workflows.
+
+## Pro and Business
+
+Plate Pro ships `@plate-pro/change-requests` for Word `.docx` tracked-change intake (propose-over-current and direct redline modes with `lossy-content` diagnostics) and headless multi-author change-request review helpers built on `platejs/diff` and `AuthoredPlugin`. See [Pricing](/pricing).

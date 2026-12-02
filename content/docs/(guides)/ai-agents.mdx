@@ -12,6 +12,8 @@ docs:
     title: Ink
   - route: /docs/agents
     title: For Coding Agents
+  - route: /pricing
+    title: Pro & Business
 ---
 
 Plate ships AI capabilities for end users inside your editor as a layered stack: inline generation and editing, multi-turn sidebar agents, headless document tools for server workers, browser WebMCP registration, pen-markup review, and ghost-text completions.
@@ -86,3 +88,7 @@ Add the backing `/api/ai/command` route and model credentials from [AI](/docs/ai
 - Add ghost-text autocomplete in [Copilot](/docs/copilot).
 - Add pen markup and 1-tap Send to the document agent in [Ink](/docs/ink).
 - Combine AI suggestions with real-time rooms and permissions in [Collaboration](/docs/collaboration).
+
+## Pro and Business
+
+Plate Pro ships `@plate-pro/collab-do` with a Streamable HTTP MCP agent room endpoint, `@plate-pro/context-chips` for multi-source `@` context expansion and parameterized commands, and `@plate-pro/ink-loop` for server-side handwriting review. Plate Business adds `@plate-business/security-kernel` for server-enforced propose-only agent grants, mutation budgets, and trace redaction, paired with `plate verify --suite ai-sandbox` CI. See [Pricing](/pricing).

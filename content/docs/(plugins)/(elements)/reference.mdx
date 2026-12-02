@@ -10,6 +10,8 @@ docs:
     title: Footnote
   - route: /docs/link
     title: Link
+  - route: /pricing
+    title: Pro & Business
 ---
 
 Typing `[[` opens an inline popup that searches workspace documents and blocks. Selecting an item inserts a markable void `reference` node storing a stable document `ref` and optional `blockId`, `root`, `label`, `alias`, `revision`, and `quote`. The package owns node schema validation, insertion, lossless Markdown and HTML serialization, detached reference extraction, and citation drift evaluation. The copied registry UI owns the `[[` combobox trigger, reactive workspace title lookup, async hover transclusion cards, and the Backlinks panel.
@@ -206,3 +208,7 @@ Exports the resolved display text (`alias ?? label ?? ref`) without a prefix. DO
 | `ExtractedDocumentReference`, `ExtractDocumentReferencesOptions`, `ReferenceDriftTarget`, `ReferenceDriftResult` | `platejs/reference` | Type contracts for detached extraction and citation drift evaluation. |
 | `ReferenceWorkspaceProvider`, `createReferenceWorkspaceStore`, `ReferenceElement`, `ReferenceCombobox`, `BacklinksPanel`, `ReferenceKit` | Copied registry UI (`reference`) | Workspace title store, rename-safe inline chip with async hover transclusion card, `[[` combobox, and Backlinks panel. |
 | `ReferenceElementStatic`, `BaseReferenceKit` | Copied registry UI (`reference-static`) | Server-safe static reference renderer and kit. |
+
+## Pro and Business
+
+Plate Pro ships `@plate-pro/sources` for a location-only D1 and in-memory backlink index with rename safety, a cycle- and node-budgeted transclusion resolver, and a workspace citation drift scanner. Plate Business adds `@plate-business/security-kernel` for complete-atom reference redaction, authorized backlinks and transclusion, and hash-chained WORM citation audit logs, verified by `plate verify --suite sync-security`. See [Pricing](/pricing).
