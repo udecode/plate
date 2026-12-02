@@ -1122,27 +1122,87 @@ function isTableSeparator(line: string): boolean {
   );
 }
 
+function stripCommonMarkCodeSpans(text: string): string {
+  const out: string[] = [];
+  let i = 0;
+  while (i < text.length) {
+    const ch = text[i];
+    if (ch === '\\' && i + 1 < text.length) {
+      out.push(ch, text[i + 1]);
+      i += 2;
+      continue;
+    }
+    if (ch === '`') {
+      let tickLen = 1;
+      while (i + tickLen < text.length && text[i + tickLen] === '`') {
+        tickLen += 1;
+      }
+      let j = i + tickLen;
+      let closeStart = -1;
+      while (j < text.length) {
+        if (text[j] === '`') {
+          let run = 1;
+          while (j + run < text.length && text[j + run] === '`') {
+            run += 1;
+          }
+          if (run === tickLen) {
+            closeStart = j;
+            break;
+          }
+          j += run;
+          continue;
+        }
+        j += 1;
+      }
+      if (closeStart !== -1) {
+        const spanEnd = closeStart + tickLen;
+        for (let k = i; k < spanEnd; k += 1) {
+          out.push(text[k] === '\n' ? '\n' : ' ');
+        }
+        i = spanEnd;
+        continue;
+      }
+      out.push(text.slice(i, i + tickLen));
+      i += tickLen;
+      continue;
+    }
+    out.push(ch);
+    i += 1;
+  }
+  return out.join('');
+}
+
 function hasInlineUnsafeSyntax(
   raw: string,
   dialect: GitDialect
 ): string | undefined {
-  // Strip fenced code blocks and inline code spans before inspecting prose for inline HTML/comments/MDX expressions.
+  // Strip fenced code blocks and CommonMark inline code spans before inspecting prose for inline HTML/comments/MDX expressions.
   const lines = raw.split(/\r?\n/);
   let fence: { char: '`' | '~'; length: number } | null = null;
-  let mdxBraceDepth = 0;
+  const proseLines: string[] = [];
   for (const line of lines) {
     if (fence) {
       if (matchFenceClose(line, fence)) fence = null;
+      proseLines.push('');
       continue;
     }
     const opened = matchFenceOpen(line);
     if (opened) {
       fence = opened;
+      proseLines.push('');
       continue;
     }
-    if (/^(?: {4}|\t)/.test(line)) continue;
-    // Strip inline code spans (`...`)
-    const stripped = line.replace(/(`+)[^`]*\1/g, '');
+    if (/^(?: {4}|\t)/.test(line)) {
+      proseLines.push('');
+      continue;
+    }
+    proseLines.push(line);
+  }
+
+  const strippedWhole = stripCommonMarkCodeSpans(proseLines.join('\n'));
+  const strippedLines = strippedWhole.split('\n');
+  let mdxBraceDepth = 0;
+  for (const stripped of strippedLines) {
     if (stripped.includes('<!--') || stripped.includes('-->')) {
       return 'inline-html-comment';
     }
@@ -2293,12 +2353,169 @@ export function patchFrontmatterRaw(
  * any case/quoted/duplicate/multiline/tagged visibility key is detected, and `resolvedPublic`
  * is `true` ONLY when a single unambiguous plain scalar equals `public`.
  */
+function stripYamlCommentOutsideQuotes(line: string): string {
+  let quote: '"' | "'" | null = null;
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i];
+    if (quote === '"') {
+      if (ch === '\\') {
+        i += 1;
+        continue;
+      }
+      if (ch === '"') quote = null;
+      continue;
+    }
+    if (quote === "'") {
+      if (ch === "'" && line[i + 1] === "'") {
+        i += 1;
+        continue;
+      }
+      if (ch === "'") quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === '#' && (i === 0 || /\s/.test(line[i - 1]))) {
+      return line.slice(0, i);
+    }
+  }
+  return line;
+}
+
+function stripQuotedYamlSegments(line: string): string {
+  let out = '';
+  let quote: '"' | "'" | null = null;
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i];
+    if (quote === '"') {
+      if (ch === '\\') {
+        i += 1;
+        continue;
+      }
+      if (ch === '"') {
+        quote = null;
+        out += '""';
+      }
+      continue;
+    }
+    if (quote === "'") {
+      if (ch === "'" && line[i + 1] === "'") {
+        i += 1;
+        continue;
+      }
+      if (ch === "'") {
+        quote = null;
+        out += "''";
+      }
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else {
+      out += ch;
+    }
+  }
+  return out;
+}
+
+function extractHiddenLeadingFrontmatter(source: string): string | null {
+  const withoutBom = source.startsWith('\uFEFF') ? source.slice(1) : source;
+  const lines = withoutBom.split(/\r?\n/);
+  let idx = 0;
+  let skippedPrefix = false;
+  while (idx < lines.length) {
+    const trimmed = lines[idx].trim();
+    if (trimmed === '' || /^%(?:YAML|TAG)\b/i.test(trimmed)) {
+      skippedPrefix = true;
+      idx += 1;
+      continue;
+    }
+    break;
+  }
+  if (!skippedPrefix || idx >= lines.length) return null;
+  const open = lines[idx].trimEnd();
+  if (open !== '---' && open !== '+++') return null;
+  const closeFn =
+    open === '---'
+      ? (s: string) => s === '---' || s === '...'
+      : (s: string) => s === '+++';
+  for (let j = idx + 1; j < lines.length; j += 1) {
+    if (closeFn(lines[j].trimEnd())) {
+      return lines.slice(idx + 1, j).join('\n');
+    }
+  }
+  return null;
+}
+
+function countRawVisibilitySignals(rawFrontmatterValue: string): {
+  count: number;
+  hasExplicitMultilineKey: boolean;
+} {
+  const rawLines = rawFrontmatterValue.split('\n');
+  let count = 0;
+  let hasExplicitMultilineKey = false;
+  let pendingExplicitKey = false;
+  for (const rawLine of rawLines) {
+    const uncommented = stripYamlCommentOutsideQuotes(rawLine);
+    const trimmed = uncommented.trim();
+    if (!trimmed) continue;
+
+    if (pendingExplicitKey) {
+      if (
+        /^(?:"visibility"|'visibility'|visibility)(?:\s|:|$)/i.test(trimmed)
+      ) {
+        count += 1;
+        hasExplicitMultilineKey = true;
+      }
+      pendingExplicitKey = false;
+      continue;
+    }
+
+    if (/^\?$/.test(trimmed)) {
+      pendingExplicitKey = true;
+      continue;
+    }
+
+    if (
+      /^\s*(?:"visibility"|'visibility'|visibility)\s*[:=]/i.test(
+        uncommented
+      ) ||
+      /^\s*\?\s*(?:"visibility"|'visibility'|visibility)(?:\s|$)/i.test(
+        uncommented
+      )
+    ) {
+      count += 1;
+      continue;
+    }
+
+    // Flow-mapping visibility key inside `{ ... }` (ignoring quoted scalar values on other keys)
+    const unquoted = stripQuotedYamlSegments(uncommented);
+    if (/[{,]\s*(?:"visibility"|'visibility'|visibility)\s*:/i.test(unquoted)) {
+      count += 1;
+    }
+  }
+  return { count, hasExplicitMultilineKey };
+}
+
 export function inspectFrontmatterVisibility(
   source: string,
   options?: ParseGitSourceOptions
 ): FrontmatterVisibilityInspection {
   const parsed = parseGitSourceDocument(source, options);
   if (!parsed.frontmatter) {
+    const hidden = extractHiddenLeadingFrontmatter(source);
+    if (hidden !== null) {
+      const hiddenSignals = countRawVisibilitySignals(hidden);
+      if (hiddenSignals.count > 0) {
+        return {
+          hasVisibilityKey: true,
+          isAmbiguous: true,
+          rawValues: [],
+          resolvedPublic: false,
+          resolvedValue: null,
+        };
+      }
+    }
     return {
       hasVisibilityKey: false,
       isAmbiguous: false,
@@ -2311,18 +2528,9 @@ export function inspectFrontmatterVisibility(
   const fields = parseFrontmatterFields(parsed.frontmatter);
   const matching = fields.filter((f) => f.key.toLowerCase() === 'visibility');
 
-  // Also check raw lines for flow-mapping, explicit `?`, or malformed/tagged visibility-like keys the parser skipped
-  const rawLines = parsed.frontmatter.value.split('\n');
-  let rawVisibilityLineCount = 0;
-  for (const line of rawLines) {
-    if (
-      /^\s*(?:"visibility"|'visibility'|visibility)\s*[:=]/i.test(line) ||
-      /(?:^|[{,\s])(?:"visibility"|'visibility'|visibility)\s*:/i.test(line) ||
-      /^\s*\?\s*(?:"visibility"|'visibility'|visibility)(?:\s|$)/i.test(line)
-    ) {
-      rawVisibilityLineCount += 1;
-    }
-  }
+  // Also check uncommented raw lines for flow-mapping, explicit `?`, or malformed/tagged visibility-like keys the parser skipped
+  const rawSignals = countRawVisibilitySignals(parsed.frontmatter.value);
+  const rawVisibilityLineCount = rawSignals.count;
 
   if (matching.length === 0 && rawVisibilityLineCount === 0) {
     return {
@@ -2335,7 +2543,11 @@ export function inspectFrontmatterVisibility(
   }
 
   const rawValues = matching.map((m) => m.value);
-  if (matching.length !== 1 || rawVisibilityLineCount > 1) {
+  if (
+    matching.length !== 1 ||
+    rawVisibilityLineCount > 1 ||
+    rawSignals.hasExplicitMultilineKey
+  ) {
     return {
       hasVisibilityKey: true,
       isAmbiguous: true,
@@ -3340,6 +3552,7 @@ export function extractMarkdownLinksAndHeadings(
     }
 
     const joined = nonFencedLines.join('\n');
+    const codeStripped = stripCommonMarkCodeSpans(joined);
     const lineAtOffset = (offset: number): number => {
       let count = 0;
       for (let k = 0; k < offset && k < joined.length; k += 1) {
@@ -3348,52 +3561,46 @@ export function extractMarkdownLinksAndHeadings(
       return unit.startLine + count;
     };
 
-    // Extract single-line and multiline balanced Markdown links `[label](\n./target\n)`
+    // Extract single-line and multiline balanced Markdown links `[label](\n./target\n)` after CommonMark code-span stripping
     {
       let i = 0;
-      let inCode = false;
-      while (i < joined.length) {
-        const ch = joined[i];
-        if (ch === '`') {
-          inCode = !inCode;
-          i += 1;
+      while (i < codeStripped.length) {
+        const ch = codeStripped[i];
+        if (ch === '\\' && i + 1 < codeStripped.length) {
+          i += 2;
           continue;
         }
-        if (inCode) {
-          i += 1;
-          continue;
-        }
-        const isImage = ch === '!' && joined[i + 1] === '[';
+        const isImage = ch === '!' && codeStripped[i + 1] === '[';
         if (ch === '[' || isImage) {
           const start = i;
           const bracketStart = isImage ? i + 1 : i;
           let j = bracketStart + 1;
           let depth = 1;
-          while (j < joined.length && depth > 0) {
-            if (joined[j] === '\\') {
+          while (j < codeStripped.length && depth > 0) {
+            if (codeStripped[j] === '\\') {
               j += 2;
               continue;
             }
-            if (joined[j] === '[') depth += 1;
-            else if (joined[j] === ']') depth -= 1;
+            if (codeStripped[j] === '[') depth += 1;
+            else if (codeStripped[j] === ']') depth -= 1;
             j += 1;
           }
-          if (depth === 0 && joined[j] === '(') {
+          if (depth === 0 && codeStripped[j] === '(') {
             let k = j + 1;
             while (
-              k < joined.length &&
-              (joined[k] === ' ' ||
-                joined[k] === '\t' ||
-                joined[k] === '\n' ||
-                joined[k] === '\r')
+              k < codeStripped.length &&
+              (codeStripped[k] === ' ' ||
+                codeStripped[k] === '\t' ||
+                codeStripped[k] === '\n' ||
+                codeStripped[k] === '\r')
             ) {
               k += 1;
             }
-            if (joined[k] === '<') {
-              const closeAngle = joined.indexOf('>', k + 1);
+            if (codeStripped[k] === '<') {
+              const closeAngle = codeStripped.indexOf('>', k + 1);
               if (closeAngle !== -1) {
                 const destination = joined.slice(k + 1, closeAngle).trim();
-                const closeParen = joined.indexOf(')', closeAngle + 1);
+                const closeParen = codeStripped.indexOf(')', closeAngle + 1);
                 if (closeParen !== -1 && destination.length > 0) {
                   links.push({
                     destination,
@@ -3409,8 +3616,8 @@ export function extractMarkdownLinksAndHeadings(
               let parenDepth = 1;
               const destStart = k;
               let destEnd = -1;
-              while (k < joined.length && parenDepth > 0) {
-                const c = joined[k];
+              while (k < codeStripped.length && parenDepth > 0) {
+                const c = codeStripped[k];
                 if (c === '\\') {
                   k += 2;
                   continue;
@@ -3451,10 +3658,8 @@ export function extractMarkdownLinksAndHeadings(
       }
     }
 
-    // Extract single-line and multiline HTML / MDX href & src attributes strictly inside each opening tag (never crossing `>`)
-    const withoutInlineCode = joined.replace(/(`+)[^`]*\1/g, (m) =>
-      m.replace(/[^\n]/g, ' ')
-    );
+    // Extract single-line and multiline HTML / MDX href & src attributes (including JSX string expressions) strictly inside each opening tag
+    const withoutInlineCode = codeStripped;
     {
       let pos = 0;
       while (pos < withoutInlineCode.length) {
@@ -3499,10 +3704,17 @@ export function extractMarkdownLinksAndHeadings(
         }
         const tagText = withoutInlineCode.slice(openIdx, closeIdx + 1);
         for (const attrMatch of tagText.matchAll(
-          /\b(href|src)\s*=\s*(?:"([^"]+)"|'([^']+)')/g
+          /\b(href|src)\s*=\s*(?:"([^"]+)"|'([^']+)'|\{\s*(?:"([^"]+)"|'([^']+)'|`([^`$\r\n]+)`)\s*\})/g
         )) {
           const attr = attrMatch[1];
-          const dest = (attrMatch[2] ?? attrMatch[3] ?? '').trim();
+          const dest = (
+            attrMatch[2] ??
+            attrMatch[3] ??
+            attrMatch[4] ??
+            attrMatch[5] ??
+            attrMatch[6] ??
+            ''
+          ).trim();
           if (!dest) continue;
           const kind: ExtractedLink['kind'] =
             tag === 'a' && attr === 'href'
@@ -3950,15 +4162,21 @@ export function scanGitContentSecrets(
       }
     }
 
-    // 2. Base64 tokens (>= 20 chars; allow '=' before token for key=<base64> and avoid trailing \b after '=' padding)
+    // 2. Base64 & Base64URL tokens (padded or unpadded, >= 20 chars up to 4096 chars for encoded PEM blocks)
     for (const m of text.matchAll(
-      /(?:^|[^A-Za-z0-9+/])([A-Za-z0-9+/]{20,256}={0,2})(?=$|[^A-Za-z0-9+/=])/g
+      /(?:^|[^A-Za-z0-9+/_-])([A-Za-z0-9+/_-]{20,4096}={0,2})(?=$|[^A-Za-z0-9+/_=-])/g
     )) {
-      const token = m[1];
-      if (token.length % 4 !== 0 || PURE_HEX_OR_UUID.test(token)) continue;
-      if (token.length > decodedBudget) continue;
+      const rawToken = m[1];
+      if (PURE_HEX_OR_UUID.test(rawToken)) continue;
+      const unpadded = rawToken.replace(/=+$/, '');
+      const rem = unpadded.length % 4;
+      if (rem === 1) continue;
+      const standardB64 =
+        unpadded.replace(/-/g, '+').replace(/_/g, '/') +
+        (rem === 2 ? '==' : rem === 3 ? '=' : '');
+      if (standardB64.length > decodedBudget) continue;
       try {
-        const bytes = decodeBase64ToBytes(token);
+        const bytes = decodeBase64ToBytes(standardB64);
         const decoded = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
         if (/^[\t\n\r\u0020-\u007E]+$/.test(decoded)) {
           decodedBudget -= decoded.length;
@@ -4053,9 +4271,17 @@ const DEFAULT_RESTRICTED_HEADINGS: readonly RegExp[] = [
 ];
 
 const INTERNAL_MARKERS: readonly RegExp[] = [
-  /<!--\s*plate:internal\b/i,
-  /<InternalOnly\b/,
+  /<!--[\s\S]*?\bplate:internal\b[\s\S]*?-->/gi,
+  /<InternalOnly\b/g,
 ];
+
+function lineNumberAtIndex(source: string, index: number): number {
+  let line = 1;
+  for (let i = 0; i < index && i < source.length; i += 1) {
+    if (source[i] === '\n') line += 1;
+  }
+  return line;
+}
 
 /**
  * Evaluates source-space redaction & public-visibility rules directly on `.md`/`.mdx` bytes.
@@ -4094,25 +4320,26 @@ export function detectSourceRedactionViolations(
         line: 1,
       });
     }
-  }
 
-  // Raw internal markers
-  const lines = source.split(/\r?\n/);
-  for (let i = 0; i < lines.length; i += 1) {
+    // Raw internal markers (whole-document scan so multiline `<!--\nplate:internal\n-->` cannot evade)
     for (const marker of INTERNAL_MARKERS) {
-      if (marker.test(lines[i])) {
+      marker.lastIndex = 0;
+      let match = marker.exec(source);
+      while (match) {
         violations.push({
           code: 'internal-marker',
           detail: 'Internal-only marker cannot appear in public Git export',
-          line: i + 1,
+          line: lineNumberAtIndex(source, match.index),
         });
+        match = marker.exec(source);
       }
     }
   }
 
-  // Heading-based section predicates & restricted heading patterns
+  // Heading-based section predicates & restricted heading patterns (default restricted patterns apply to public targets; explicit patterns/predicates always apply)
   const headingPatterns =
-    policy.restrictedHeadingPatterns ?? DEFAULT_RESTRICTED_HEADINGS;
+    policy.restrictedHeadingPatterns ??
+    (policy.publicTarget ? DEFAULT_RESTRICTED_HEADINGS : []);
   const sections = extractMarkdownSections(parsed);
   for (const section of sections) {
     const patternBlocked = headingPatterns.some((re) =>
@@ -4554,13 +4781,18 @@ export function detectGitSyncConflicts(
   }
 
   // Trim orphaned trailing blank-line separator when tail units were deleted cleanly
-  if (conflicts.length === 0 && mergedChunks.length >= 2) {
-    const lastSep = mergedChunks.at(-1) ?? '';
+  if (conflicts.length === 0 && mergedChunks.length >= 1) {
+    const lastIdx = mergedChunks.length - 1;
+    const lastChunk = mergedChunks[lastIdx] ?? '';
     const doubleEol = `${base.eol}${base.eol}`;
-    if (lastSep.startsWith(doubleEol)) {
-      mergedChunks[mergedChunks.length - 1] = base.trailingNewline
-        ? base.eol
-        : '';
+    if (lastChunk.endsWith(doubleEol)) {
+      let trimmed = lastChunk;
+      while (trimmed.endsWith(base.eol)) {
+        trimmed = trimmed.slice(0, -base.eol.length);
+      }
+      mergedChunks[lastIdx] = base.trailingNewline
+        ? `${trimmed}${base.eol}`
+        : trimmed;
     }
   }
 

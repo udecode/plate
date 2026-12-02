@@ -2098,6 +2098,7 @@
           {
             "name": "data-slot",
             "values": [
+              "gitsync-check-diagnostics",
               "gitsync-checklist-panel",
               "gitsync-checks-panel",
               "gitsync-diff-view",
@@ -2112,9 +2113,8 @@
             "name": "data-unit-kind"
           }
         ],
-        "description": "Visual Git/MDX docs and living engineering RFC workbench. Preserves untouched Markdown, YAML/TOML comments, reference links, and MDX islands byte-for-byte while showing a live minimal unified PR diff, RFC checklist readiness, and pre-merge checks.",
         "extends": [
-          "Readonly<{ branch?: string; defaultBranch?: string; filePath?: string; initialSource: string; onSourceChange?: (nextSource: string) => void; repoFiles?: Readonly<Record<string, string>>; repoName?: string; }>"
+          "Readonly<{ branch?: string; defaultBranch?: string; filePath?: string; initialSource: string; onSourceChange?: (nextSource: string) => void; onSubmitPr?: (payload: GitSyncSubmitPrPayload) => void; repoFiles?: Readonly<Record<string, string>>; repoName?: string; }>"
         ]
       }
     ],

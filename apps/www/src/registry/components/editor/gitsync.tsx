@@ -30,6 +30,7 @@ import {
   extractRfcChecklists,
   type GitSourceDocument,
   type GitSourceUnit,
+  type GitUnifiedDiff,
   parseFrontmatterFields,
   parseGitSourceDocument,
   patchChecklistItem,
@@ -50,12 +51,21 @@ const GITSYNC_UNIT_PLUGINS = EditorKit.filter(
 
 export type GitSyncViewMode = 'diff' | 'source' | 'visual';
 
+export type GitSyncSubmitPrPayload = Readonly<{
+  branch: string;
+  content: string;
+  diff: GitUnifiedDiff;
+  filePath: string;
+  repoName: string;
+}>;
+
 export type GitSyncWorkbenchProps = Readonly<{
   branch?: string;
   defaultBranch?: string;
   filePath?: string;
   initialSource: string;
   onSourceChange?: (nextSource: string) => void;
+  onSubmitPr?: (payload: GitSyncSubmitPrPayload) => void;
   repoFiles?: Readonly<Record<string, string>>;
   repoName?: string;
 }>;
@@ -113,11 +123,23 @@ export function escapeMdxCurlyBraces(markdown: string): string {
         if (line[i] === '$') {
           const isDouble = line[i + 1] === '$';
           const delim = isDouble ? '$$' : '$';
-          const closeIdx = line.indexOf(delim, i + delim.length);
-          if (closeIdx !== -1) {
-            out += line.slice(i, closeIdx + delim.length);
-            i = closeIdx + delim.length;
-            continue;
+          const nextCh = line[i + delim.length] ?? '';
+          // Single-$ inline math must not open with whitespace; skip currency amounts like "$5 ... $10"
+          const validOpen = isDouble || (nextCh !== '' && !/\s/.test(nextCh));
+          if (validOpen) {
+            const closeIdx = line.indexOf(delim, i + delim.length);
+            const prevCloseCh = closeIdx > 0 ? line[closeIdx - 1] : '';
+            const afterCloseCh =
+              closeIdx !== -1 ? (line[closeIdx + delim.length] ?? '') : '';
+            const validClose =
+              closeIdx !== -1 &&
+              (isDouble ||
+                (!/\s/.test(prevCloseCh) && !/\d/.test(afterCloseCh)));
+            if (validClose) {
+              out += line.slice(i, closeIdx + delim.length);
+              i = closeIdx + delim.length;
+              continue;
+            }
           }
         }
         if (line[i] === '\\' && i + 1 < line.length) {
@@ -146,16 +168,70 @@ function buildReferenceDefSuffix(parsed: GitSourceDocument): string {
   return defs.length > 0 ? `\n\n${defs}` : '';
 }
 
+type ReferenceDefEntry = Readonly<{
+  label: string;
+  url: string;
+}>;
+
+function extractReferenceDefMap(
+  parsed: GitSourceDocument
+): readonly ReferenceDefEntry[] {
+  const entries: ReferenceDefEntry[] = [];
+  for (const unit of parsed.units) {
+    if (unit.kind !== 'reference-defs') continue;
+    for (const line of unit.raw.split(/\r?\n/)) {
+      const m =
+        /^ {0,3}\[([^\]]+)\]:\s*<?([^\s>]+)>?(?:\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\s*$/.exec(
+          line
+        );
+      if (m) {
+        entries.push({ label: m[1], url: m[2] });
+      }
+    }
+  }
+  return entries;
+}
+
+function restoreReferenceLinks(
+  serialized: string,
+  originalUnitRaw: string,
+  refDefs: readonly ReferenceDefEntry[]
+): string {
+  if (refDefs.length === 0) return serialized;
+  const usedByUrl = new Map<string, string>();
+  for (const entry of refDefs) {
+    const refPattern = new RegExp(
+      `\\]\\[${entry.label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\]`,
+      'i'
+    );
+    if (refPattern.test(originalUnitRaw)) {
+      usedByUrl.set(entry.url, entry.label);
+    }
+  }
+  if (usedByUrl.size === 0) return serialized;
+  return serialized.replace(
+    /\[([^\]]+)\]\(([^\s)]+)(?:\s+(?:"[^"]*"|'[^']*'))?\)/g,
+    (full, text: string, dest: string) => {
+      const refLabel = usedByUrl.get(dest);
+      return refLabel ? `[${text}][${refLabel}]` : full;
+    }
+  );
+}
+
 function EditableMarkdownUnitEditor({
+  currentValue,
   dialect,
   onUnitChange,
   referenceDefSuffix,
+  referenceDefs,
   remarkStringifyOptions,
   unit,
 }: Readonly<{
+  currentValue: string;
   dialect: 'md' | 'mdx';
   onUnitChange: (unitId: string, nextRaw: string) => void;
   referenceDefSuffix: string;
+  referenceDefs: readonly ReferenceDefEntry[];
   remarkStringifyOptions: Readonly<{
     bullet: '*' | '+' | '-';
     emphasis: '*' | '_';
@@ -170,6 +246,17 @@ function EditableMarkdownUnitEditor({
   const lastEmittedRef = React.useRef<string | null>(null);
   const hydratingRef = React.useRef(false);
 
+  const unitStringifyOptions = React.useMemo(() => {
+    const localBullet = /^ {0,3}([-*+])[ \t]+/m.exec(unit.raw)?.[1] as
+      | '*'
+      | '+'
+      | '-'
+      | undefined;
+    return localBullet && localBullet !== remarkStringifyOptions.bullet
+      ? { ...remarkStringifyOptions, bullet: localBullet }
+      : remarkStringifyOptions;
+  }, [remarkStringifyOptions, unit.raw]);
+
   const editor = useCreateEditor(
     {
       plugins: GITSYNC_UNIT_PLUGINS,
@@ -182,13 +269,13 @@ function EditableMarkdownUnitEditor({
     // Skip re-parsing when this unit change originated from our own visual edit so focus, caret, and undo stay intact.
     if (
       lastEmittedRef.current !== null &&
-      normalizeEol(lastEmittedRef.current) === normalizeEol(unit.raw)
+      normalizeEol(lastEmittedRef.current) === normalizeEol(currentValue)
     ) {
       return;
     }
     const parseInput = referenceDefSuffix
-      ? `${unit.raw}${referenceDefSuffix}`
-      : unit.raw;
+      ? `${currentValue}${referenceDefSuffix}`
+      : currentValue;
     const parsed = editor.api.markdown.parse(parseInput, {
       lossPolicy: 'allow',
     });
@@ -204,26 +291,41 @@ function EditableMarkdownUnitEditor({
       const serialized = editor.api.markdown.serialize({
         lossPolicy: 'allow',
         projection: 'accepted',
-        remarkStringifyOptions,
+        remarkStringifyOptions: unitStringifyOptions,
       });
       if (serialized.ok) {
-        baselineRef.current = serialized.data.trimEnd();
+        baselineRef.current = restoreReferenceLinks(
+          serialized.data.trimEnd(),
+          unit.raw,
+          referenceDefs
+        );
       }
     }
     originalRawRef.current = unit.raw;
-    lastEmittedRef.current = unit.raw;
-  }, [editor, referenceDefSuffix, remarkStringifyOptions, unit.raw]);
+    lastEmittedRef.current = currentValue;
+  }, [
+    currentValue,
+    editor,
+    referenceDefSuffix,
+    referenceDefs,
+    unit.raw,
+    unitStringifyOptions,
+  ]);
 
   const handleChange = React.useCallback(() => {
     if (hydratingRef.current) return;
     const serialized = editor.api.markdown.serialize({
       lossPolicy: 'allow',
       projection: 'accepted',
-      remarkStringifyOptions,
+      remarkStringifyOptions: unitStringifyOptions,
     });
     if (!serialized.ok) return;
-    const trimmed = serialized.data.trimEnd();
-    if (baselineRef.current !== null && trimmed === baselineRef.current) {
+    const restored = restoreReferenceLinks(
+      serialized.data.trimEnd(),
+      originalRawRef.current,
+      referenceDefs
+    );
+    if (baselineRef.current !== null && restored === baselineRef.current) {
       if (lastEmittedRef.current !== originalRawRef.current) {
         lastEmittedRef.current = originalRawRef.current;
         onUnitChange(unit.id, originalRawRef.current);
@@ -231,12 +333,19 @@ function EditableMarkdownUnitEditor({
       return;
     }
     const finalText =
-      dialect === 'mdx' ? escapeMdxCurlyBraces(trimmed) : trimmed;
+      dialect === 'mdx' ? escapeMdxCurlyBraces(restored) : restored;
     if (finalText !== lastEmittedRef.current) {
       lastEmittedRef.current = finalText;
       onUnitChange(unit.id, finalText);
     }
-  }, [dialect, editor, onUnitChange, remarkStringifyOptions, unit.id]);
+  }, [
+    dialect,
+    editor,
+    onUnitChange,
+    referenceDefs,
+    unit.id,
+    unitStringifyOptions,
+  ]);
 
   return (
     <div
@@ -264,50 +373,164 @@ function EditableMarkdownUnitEditor({
  * Preserves untouched Markdown, YAML/TOML comments, reference links, and MDX islands byte-for-byte
  * while showing a live minimal unified PR diff, RFC checklist readiness, and pre-merge checks.
  */
+type GitSyncEditSession = Readonly<{
+  checklistEdits: Readonly<Record<string, boolean>>;
+  frontmatterEdits: Readonly<Record<string, string>>;
+  rawSourceOverride: string | null;
+  sourceKey: string;
+  submittedForSource: string | null;
+  unitEdits: Readonly<Record<string, string>>;
+  visualBaseSource: string;
+}>;
+
+function createEmptySession(initialSource: string): GitSyncEditSession {
+  return {
+    checklistEdits: {},
+    frontmatterEdits: {},
+    rawSourceOverride: null,
+    sourceKey: initialSource,
+    submittedForSource: null,
+    unitEdits: {},
+    visualBaseSource: initialSource,
+  };
+}
+
 export function GitSyncWorkbench({
   branch = 'gitsync/rfc-042-sync',
   defaultBranch = 'main',
   filePath = 'docs/rfcs/rfc-042-sync.mdx',
   initialSource,
   onSourceChange,
+  onSubmitPr,
   repoFiles = EMPTY_REPO_FILES,
   repoName = 'acme/engineering-rfcs',
 }: GitSyncWorkbenchProps) {
-  const [baseSource] = React.useState(initialSource);
-  const [currentSource, setCurrentSource] = React.useState(initialSource);
+  const baseSource = initialSource;
+  // Visual edits stay anchored to visualBaseSource so pressing Enter inside a paragraph never splits or unmounts the focused editor.
+  const [sessionState, setSessionState] = React.useState<GitSyncEditSession>(
+    () => createEmptySession(initialSource)
+  );
   const [viewMode, setViewMode] = React.useState<GitSyncViewMode>('visual');
   const [showFrontmatter, setShowFrontmatter] = React.useState(true);
-  const [prSubmitted, setPrSubmitted] = React.useState(false);
 
-  const commitSource = React.useCallback(
-    (next: string) => {
-      setCurrentSource(next);
-      setPrSubmitted(false);
-      onSourceChange?.(next);
+  const session =
+    sessionState.sourceKey === initialSource
+      ? sessionState
+      : createEmptySession(initialSource);
+  const {
+    checklistEdits,
+    frontmatterEdits,
+    rawSourceOverride,
+    submittedForSource,
+    unitEdits,
+    visualBaseSource,
+  } = session;
+
+  const updateSession = React.useCallback(
+    (updater: (prev: GitSyncEditSession) => GitSyncEditSession) => {
+      setSessionState((prev) => {
+        const current =
+          prev.sourceKey === initialSource
+            ? prev
+            : createEmptySession(initialSource);
+        return updater(current);
+      });
     },
-    [onSourceChange]
+    [initialSource]
   );
-
-  // Cmd/Ctrl+Shift+S toggles Visual <-> Source mode (Mintlify shortcut)
-  React.useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (
-        (event.metaKey || event.ctrlKey) &&
-        event.shiftKey &&
-        event.key.toLowerCase() === 's'
-      ) {
-        event.preventDefault();
-        setViewMode((prev) => (prev === 'source' ? 'visual' : 'source'));
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
 
   const baseParsed = React.useMemo(
     () => parseGitSourceDocument(baseSource, { filePath }),
     [baseSource, filePath]
   );
+
+  const visualParsed = React.useMemo(
+    () => parseGitSourceDocument(visualBaseSource, { filePath }),
+    [filePath, visualBaseSource]
+  );
+
+  const currentSource = React.useMemo(() => {
+    if (rawSourceOverride !== null) return rawSourceOverride;
+    const editedEntries = Object.entries(unitEdits);
+    const fmEntries = Object.entries(frontmatterEdits);
+    const checklistEntries = Object.entries(checklistEdits);
+    if (
+      editedEntries.length === 0 &&
+      fmEntries.length === 0 &&
+      checklistEntries.length === 0
+    ) {
+      return visualBaseSource;
+    }
+    const operations = editedEntries.map(([unitId, content]) => ({
+      content,
+      op: 'replace' as const,
+      unitId,
+    }));
+    const checklistToggles = checklistEntries.map(([id, checked]) => ({
+      checked,
+      id,
+    }));
+    const res = patchGitSourceDocument(visualParsed, {
+      ...(checklistToggles.length > 0 ? { checklistToggles } : {}),
+      expectedBaseSha256: visualParsed.baseSourceSha256,
+      filePath,
+      ...(fmEntries.length > 0
+        ? { frontmatterPatch: { set: frontmatterEdits } }
+        : {}),
+      ...(operations.length > 0 ? { operations } : {}),
+    });
+    return res.ok ? res.content : visualBaseSource;
+  }, [
+    checklistEdits,
+    filePath,
+    frontmatterEdits,
+    rawSourceOverride,
+    unitEdits,
+    visualBaseSource,
+    visualParsed,
+  ]);
+
+  const prSubmitted = submittedForSource === currentSource;
+
+  const prevEmittedSourceRef = React.useRef(initialSource);
+  React.useEffect(() => {
+    if (currentSource !== prevEmittedSourceRef.current) {
+      prevEmittedSourceRef.current = currentSource;
+      onSourceChange?.(currentSource);
+    }
+  }, [currentSource, onSourceChange]);
+
+  const switchViewMode = React.useCallback(
+    (nextMode: GitSyncViewMode) => {
+      if (nextMode !== 'source' && rawSourceOverride !== null) {
+        updateSession((prev) => ({
+          ...createEmptySession(prev.sourceKey),
+          submittedForSource: prev.submittedForSource,
+          visualBaseSource: rawSourceOverride,
+        }));
+      }
+      setViewMode(nextMode);
+    },
+    [rawSourceOverride, updateSession]
+  );
+
+  const handleShortcutToggle = React.useEffectEvent((event: KeyboardEvent) => {
+    if (
+      (event.metaKey || event.ctrlKey) &&
+      event.shiftKey &&
+      event.key.toLowerCase() === 's'
+    ) {
+      event.preventDefault();
+      switchViewMode(viewMode === 'source' ? 'visual' : 'source');
+    }
+  });
+
+  // Cmd/Ctrl+Shift+S toggles Visual <-> Source mode (Mintlify shortcut)
+  React.useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => handleShortcutToggle(event);
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   const parsed = React.useMemo(
     () => parseGitSourceDocument(currentSource, { filePath }),
@@ -315,12 +538,17 @@ export function GitSyncWorkbench({
   );
 
   const referenceDefSuffix = React.useMemo(
-    () => buildReferenceDefSuffix(parsed),
-    [parsed]
+    () => buildReferenceDefSuffix(visualParsed),
+    [visualParsed]
+  );
+
+  const referenceDefs = React.useMemo(
+    () => extractReferenceDefMap(visualParsed),
+    [visualParsed]
   );
 
   const { bulletChar, emphasisChar, fenceChar, ruleChar, strongChar } =
-    parsed.conventions;
+    visualParsed.conventions;
 
   const remarkStringifyOptions = React.useMemo(
     () => ({
@@ -333,23 +561,10 @@ export function GitSyncWorkbench({
     [bulletChar, emphasisChar, fenceChar, ruleChar, strongChar]
   );
 
-  const keyedVisibleUnits = React.useMemo(() => {
-    const out: Array<{ slotKey: string; unit: GitSourceUnit }> = [];
-    let editableSlot = 0;
-    const opaqueCounts = new Map<string, number>();
-    for (const unit of parsed.units) {
-      if (unit.kind === 'frontmatter') continue;
-      if (unit.editable) {
-        out.push({ slotKey: `editable-md-${editableSlot}`, unit });
-        editableSlot += 1;
-      } else {
-        const count = opaqueCounts.get(unit.kind) ?? 0;
-        opaqueCounts.set(unit.kind, count + 1);
-        out.push({ slotKey: `opaque-${unit.kind}-${count}`, unit });
-      }
-    }
-    return out;
-  }, [parsed.units]);
+  const visibleUnits = React.useMemo(
+    () => visualParsed.units.filter((unit) => unit.kind !== 'frontmatter'),
+    [visualParsed.units]
+  );
 
   const frontmatterFields = React.useMemo(
     () =>
@@ -426,49 +641,178 @@ export function GitSyncWorkbench({
   const preMergeClear =
     secretScan.ok && linkValidation.ok && redactionViolations.length === 0;
 
+  const diagnosticItems = React.useMemo(() => {
+    const out: Array<{ detail: string; key: string; line: number }> = [];
+    for (const f of secretScan.findings) {
+      out.push({
+        detail: `Secret (${f.ruleId}): ${f.maskedPreview}`,
+        key: `sec:${f.line}:${f.digestSha256}`,
+        line: f.line,
+      });
+    }
+    for (const v of redactionViolations) {
+      out.push({
+        detail: v.detail,
+        key: `red:${v.line}:${v.code}:${v.detail}`,
+        line: v.line,
+      });
+    }
+    for (const issue of linkValidation.issues) {
+      out.push({
+        detail: `Link (${issue.code}): ${issue.destination}`,
+        key: `lnk:${issue.line}:${issue.code}:${issue.destination}`,
+        line: issue.line,
+      });
+    }
+    return out.slice(0, 5);
+  }, [linkValidation.issues, redactionViolations, secretScan.findings]);
+
   const handleFrontmatterUpdate = React.useCallback(
     (key: string, nextValue: string) => {
-      const res = patchGitSourceDocument(parsed, {
-        expectedBaseSha256: parsed.baseSourceSha256,
-        filePath,
-        frontmatterPatch: {
-          set: { [key]: nextValue },
-        },
-      });
-      if (res.ok) {
-        commitSource(res.content);
+      if (rawSourceOverride !== null) {
+        const res = patchGitSourceDocument(parsed, {
+          expectedBaseSha256: parsed.baseSourceSha256,
+          filePath,
+          frontmatterPatch: { set: { [key]: nextValue } },
+        });
+        if (res.ok) {
+          updateSession((prev) => ({
+            ...prev,
+            rawSourceOverride: res.content,
+          }));
+        }
+        return;
       }
+      updateSession((prev) => ({
+        ...prev,
+        frontmatterEdits: { ...prev.frontmatterEdits, [key]: nextValue },
+      }));
     },
-    [commitSource, filePath, parsed]
+    [filePath, parsed, rawSourceOverride, updateSession]
   );
 
   const handleUnitChange = React.useCallback(
     (unitId: string, nextRaw: string) => {
-      const res = patchGitSourceDocument(parsed, {
-        expectedBaseSha256: parsed.baseSourceSha256,
-        filePath,
-        operations: [{ content: nextRaw, op: 'replace', unitId }],
+      const baseUnit = visualParsed.units.find((u) => u.id === unitId);
+      const unitChecklistIds = baseUnit
+        ? new Set(
+            extractRfcChecklists(baseUnit.raw, { filePath }).map((c) => c.id)
+          )
+        : null;
+      updateSession((prev) => {
+        let nextUnitEdits = prev.unitEdits;
+        if (baseUnit && nextRaw === baseUnit.raw) {
+          if (unitId in prev.unitEdits) {
+            const copy = { ...prev.unitEdits };
+            delete copy[unitId];
+            nextUnitEdits = copy;
+          }
+        } else if (prev.unitEdits[unitId] !== nextRaw) {
+          nextUnitEdits = { ...prev.unitEdits, [unitId]: nextRaw };
+        }
+
+        let nextChecklistEdits = prev.checklistEdits;
+        if (unitChecklistIds && unitChecklistIds.size > 0) {
+          let changed = false;
+          const copy = { ...prev.checklistEdits };
+          for (const id of Object.keys(copy)) {
+            if (unitChecklistIds.has(id)) {
+              delete copy[id];
+              changed = true;
+            }
+          }
+          if (changed) nextChecklistEdits = copy;
+        }
+
+        if (
+          nextUnitEdits === prev.unitEdits &&
+          nextChecklistEdits === prev.checklistEdits
+        ) {
+          return prev;
+        }
+        return {
+          ...prev,
+          checklistEdits: nextChecklistEdits,
+          unitEdits: nextUnitEdits,
+        };
       });
-      if (res.ok) {
-        commitSource(res.content);
-      }
     },
-    [commitSource, filePath, parsed]
+    [filePath, updateSession, visualParsed.units]
   );
 
   const handleChecklistToggle = React.useCallback(
     (itemId: string, nextChecked: boolean) => {
-      const res = patchChecklistItem(
-        currentSource,
-        { checked: nextChecked, id: itemId },
-        { filePath }
-      );
-      if (res.ok) {
-        commitSource(res.content);
+      if (rawSourceOverride !== null) {
+        const res = patchChecklistItem(
+          rawSourceOverride,
+          { checked: nextChecked, id: itemId },
+          { filePath }
+        );
+        if (res.ok) {
+          updateSession((prev) => ({
+            ...prev,
+            rawSourceOverride: res.content,
+          }));
+        }
+        return;
       }
+      const targetItem = checklistItems.find((c) => c.id === itemId);
+      for (const [editedUnitId, editedRaw] of Object.entries(unitEdits)) {
+        const subItems = extractRfcChecklists(editedRaw, { filePath });
+        const matchedSub =
+          subItems.find((s) => s.id === itemId) ??
+          (targetItem
+            ? subItems.find((s) => s.text === targetItem.text)
+            : undefined);
+        if (matchedSub) {
+          const patchedUnit = patchChecklistItem(
+            editedRaw,
+            { checked: nextChecked, id: matchedSub.id },
+            { filePath }
+          );
+          if (patchedUnit.ok) {
+            updateSession((prev) => ({
+              ...prev,
+              unitEdits: {
+                ...prev.unitEdits,
+                [editedUnitId]: patchedUnit.content,
+              },
+            }));
+          }
+          return;
+        }
+      }
+      updateSession((prev) => ({
+        ...prev,
+        checklistEdits: { ...prev.checklistEdits, [itemId]: nextChecked },
+      }));
     },
-    [commitSource, currentSource, filePath]
+    [checklistItems, filePath, rawSourceOverride, unitEdits, updateSession]
   );
+
+  const handlePreviewPr = React.useCallback(() => {
+    updateSession((prev) => ({
+      ...prev,
+      submittedForSource: currentSource,
+    }));
+    switchViewMode('diff');
+    onSubmitPr?.({
+      branch,
+      content: currentSource,
+      diff: liveDiff,
+      filePath,
+      repoName,
+    });
+  }, [
+    branch,
+    currentSource,
+    filePath,
+    liveDiff,
+    onSubmitPr,
+    repoName,
+    switchViewMode,
+    updateSession,
+  ]);
 
   const hasChanges = currentSource !== baseSource;
 
@@ -502,7 +846,7 @@ export function GitSyncWorkbench({
             <Button
               aria-selected={viewMode === 'visual'}
               className="h-7 gap-1.5 px-2.5 text-xs"
-              onClick={() => setViewMode('visual')}
+              onClick={() => switchViewMode('visual')}
               role="tab"
               size="sm"
               type="button"
@@ -514,7 +858,7 @@ export function GitSyncWorkbench({
             <Button
               aria-selected={viewMode === 'diff'}
               className="h-7 gap-1.5 px-2.5 text-xs"
-              onClick={() => setViewMode('diff')}
+              onClick={() => switchViewMode('diff')}
               role="tab"
               size="sm"
               type="button"
@@ -531,7 +875,7 @@ export function GitSyncWorkbench({
             <Button
               aria-selected={viewMode === 'source'}
               className="h-7 gap-1.5 px-2.5 text-xs"
-              onClick={() => setViewMode('source')}
+              onClick={() => switchViewMode('source')}
               role="tab"
               size="sm"
               type="button"
@@ -545,7 +889,7 @@ export function GitSyncWorkbench({
           <Button
             className="h-8 gap-1.5 text-xs"
             disabled={!hasChanges || !preMergeClear}
-            onClick={() => setPrSubmitted(true)}
+            onClick={handlePreviewPr}
             size="sm"
             type="button"
           >
@@ -606,13 +950,16 @@ export function GitSyncWorkbench({
               )}
 
               <div className="flex flex-col gap-2" data-slot="gitsync-units">
-                {keyedVisibleUnits.map(({ slotKey, unit }) => {
+                {visibleUnits.map((unit) => {
                   if (unit.editable) {
+                    const effectiveValue = unitEdits[unit.id] ?? unit.raw;
                     return (
                       <EditableMarkdownUnitEditor
-                        dialect={parsed.dialect}
-                        key={slotKey}
+                        currentValue={effectiveValue}
+                        dialect={visualParsed.dialect}
+                        key={unit.id}
                         onUnitChange={handleUnitChange}
+                        referenceDefs={referenceDefs}
                         referenceDefSuffix={referenceDefSuffix}
                         remarkStringifyOptions={remarkStringifyOptions}
                         unit={unit}
@@ -703,7 +1050,13 @@ export function GitSyncWorkbench({
               <textarea
                 aria-label="Raw MDX source"
                 className="min-h-[420px] w-full rounded-lg border bg-background p-3 font-mono text-xs leading-5 focus:ring-2 focus:ring-ring focus:outline-none"
-                onChange={(e) => commitSource(e.target.value)}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  updateSession((prev) => ({
+                    ...prev,
+                    rawSourceOverride: val,
+                  }));
+                }}
                 spellCheck={false}
                 value={currentSource}
               />
@@ -825,6 +1178,20 @@ export function GitSyncWorkbench({
                 </span>
               </li>
             </ul>
+
+            {diagnosticItems.length > 0 && (
+              <ul
+                className="mt-2.5 flex flex-col gap-1 border-t pt-2 text-xs text-destructive"
+                data-slot="gitsync-check-diagnostics"
+              >
+                {diagnosticItems.map((item) => (
+                  <li className="break-words" key={item.key}>
+                    <span className="font-mono">L{item.line}:</span>{' '}
+                    {item.detail}
+                  </li>
+                ))}
+              </ul>
+            )}
 
             {prSubmitted && preMergeClear && (
               <div className="mt-3 flex items-center gap-1.5 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-2 text-xs text-emerald-700 dark:text-emerald-300">
