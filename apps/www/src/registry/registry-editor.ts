@@ -612,6 +612,37 @@ export const editorComponents: Registry['items'] = [
     type: 'registry:component',
   },
   {
+    description:
+      'Voice-to-suggestions recorder, synced word-by-word transcript player, and spoken command applier pinned to any document block or board frame.',
+    files: [
+      {
+        path: 'components/editor/voice-suggestions-engine.ts',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/voice-suggestions.tsx',
+        type: 'registry:component',
+      },
+    ],
+    meta: {
+      docs: [
+        { route: '/docs/suggestion', title: 'Suggestions' },
+        { route: '/docs/comment', title: 'Comments' },
+        { route: '/docs/board', title: 'Board' },
+      ],
+      examples: ['voice-suggestions-demo'],
+      label: 'New',
+    },
+    name: 'voice-suggestions',
+    registryDependencies: [
+      '@plate/board',
+      '@plate/discussion',
+      '@plate/suggestion',
+    ],
+    title: 'Voice Suggestions',
+    type: 'registry:component',
+  },
+  {
     description: 'A menu for additional text formatting options.',
     files: [
       {

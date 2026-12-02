@@ -2791,6 +2791,55 @@
         ],
         "source": "apps/www/src/registry/components/editor/user-directory.tsx"
       }
+    ],
+    "voice-suggestions": [
+      {
+        "name": "VoiceSuggestionsWorkspace",
+        "props": [
+          {
+            "name": "demoTakes",
+            "required": false,
+            "type": "readonly VoiceDemoTake[]",
+            "default": "EMPTY_DEMO_TAKES"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/voice-suggestions.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-active"
+          },
+          {
+            "name": "data-slot",
+            "values": [
+              "voice-demo-takes",
+              "voice-live-bar",
+              "voice-live-transcript",
+              "voice-live-waveform",
+              "voice-manual-form",
+              "voice-notes-empty",
+              "voice-notes-rail",
+              "voice-pin-layer",
+              "voice-record-button",
+              "voice-recorder-dock",
+              "voice-status",
+              "voice-stop-button",
+              "voice-suggestions-workspace",
+              "voice-target-pills",
+              "voice-type-toggle"
+            ]
+          },
+          {
+            "name": "data-voice-pin"
+          },
+          {
+            "name": "data-voice-take"
+          },
+          {
+            "name": "data-voice-target"
+          }
+        ],
+        "description": "Interactive Voice-to-Suggestions workspace: pins voice recordings to any document block or embedded board frame, streams live transcripts, lowers spoken instructions into native Plate tracked suggestions, and syncs audio playback word-by-word with inline Accept/Reject controls."
+      }
     ]
   },
   "schemaVersion": 1

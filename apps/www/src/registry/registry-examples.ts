@@ -593,6 +593,36 @@ export const demoExamples: Registry['items'] = (
       type: 'registry:example',
     },
     {
+      description:
+        'Record voice notes pinned to any document block or board frame and convert spoken feedback into anchored tracked suggestions with synced transcripts.',
+      files: [
+        {
+          path: 'examples/voice-suggestions-demo.tsx',
+          type: 'registry:example',
+        },
+      ],
+      meta: {
+        containerClassName: 'h-dvh',
+        docs: [
+          {
+            route: '/docs/suggestion',
+            title: 'Suggestions',
+          },
+          {
+            route: '/docs/comment',
+            title: 'Comments',
+          },
+          {
+            route: '/docs/board',
+            title: 'Board',
+          },
+        ],
+      },
+      name: 'voice-suggestions-demo',
+      title: 'Voice-to-suggestions',
+      type: 'registry:example',
+    },
+    {
       description: 'Restrict the editor to a single block.',
       files: [
         {

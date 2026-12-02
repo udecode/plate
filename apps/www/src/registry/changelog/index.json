@@ -91,6 +91,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-02-voice-suggestions-demo",
+      "href": "/registry/changelog/2026-12-02-voice-suggestions-demo.json",
+      "status": "draft",
+      "kind": "new",
+      "summary": "Add voice-to-suggestions recorder, synced transcript player, and demo",
+      "change": {
+        "type": "source",
+        "date": "2026-12-02",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["voice-suggestions", "voice-suggestions-demo"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-01-agent-bridge-confinement-and-comments",
       "href": "/registry/changelog/2026-12-01-agent-bridge-confinement-and-comments.json",
       "status": "draft",

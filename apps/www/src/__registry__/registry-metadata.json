@@ -1,5 +1,5 @@
 {
-  "generation": "6b319e1c5540c1aefc7d6f37d53044da2b7624fe7e0e5bed82c2b79eb6761935",
+  "generation": "2df67e6522ee2d9fe3c63418ed0873448bd9b40d23cc88b94719a5221914d7d0",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -1247,6 +1247,57 @@
           ],
           "registryDependencies": [
             "@plate/ink",
+            "@plate/suggestion",
+            "button",
+            "input"
+          ]
+        },
+        {
+          "description": "Voice-to-suggestions recorder, synced word-by-word transcript player, and spoken command applier pinned to any document block or board frame.",
+          "files": [
+            {
+              "path": "components/editor/voice-suggestions-engine.ts",
+              "type": "registry:component",
+              "target": "@components/editor/voice-suggestions-engine.ts"
+            },
+            {
+              "path": "components/editor/voice-suggestions.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/voice-suggestions.tsx"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/suggestion",
+                "title": "Suggestions"
+              },
+              {
+                "route": "/docs/comment",
+                "title": "Comments"
+              },
+              {
+                "route": "/docs/board",
+                "title": "Board"
+              }
+            ],
+            "examples": [
+              "voice-suggestions-demo"
+            ],
+            "label": "New"
+          },
+          "name": "voice-suggestions",
+          "title": "Voice Suggestions",
+          "type": "registry:component",
+          "dependencies": [
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/board",
+            "@plate/discussion",
             "@plate/suggestion",
             "button",
             "input"
@@ -4916,7 +4967,8 @@
             ],
             "examples": [
               "discussion-demo",
-              "suggestion-demo"
+              "suggestion-demo",
+              "voice-suggestions-demo"
             ]
           },
           "dependencies": [
@@ -6977,6 +7029,56 @@
             "@plate/use-chat",
             "@plate/user-directory",
             "button"
+          ]
+        },
+        {
+          "description": "Record voice notes pinned to any document block or board frame and convert spoken feedback into anchored tracked suggestions with synced transcripts.",
+          "files": [
+            {
+              "path": "examples/voice-suggestions-demo.tsx",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "containerClassName": "h-dvh",
+            "docs": [
+              {
+                "route": "/docs/suggestion",
+                "title": "Suggestions"
+              },
+              {
+                "route": "/docs/comment",
+                "title": "Comments"
+              },
+              {
+                "route": "/docs/board",
+                "title": "Board"
+              }
+            ],
+            "registry": false
+          },
+          "name": "voice-suggestions-demo",
+          "title": "Voice-to-suggestions",
+          "type": "registry:example",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/basic-blocks",
+            "@plate/basic-marks",
+            "@plate/board",
+            "@plate/discussion",
+            "@plate/editor",
+            "@plate/fixed-toolbar",
+            "@plate/history-toolbar-button",
+            "@plate/mode-toolbar-button",
+            "@plate/suggestion",
+            "@plate/suggestion-review-bar",
+            "@plate/toolbar",
+            "@plate/user-directory",
+            "@plate/voice-suggestions"
           ]
         },
         {
@@ -10475,6 +10577,57 @@
           ],
           "registryDependencies": [
             "@plate/ink",
+            "@plate/suggestion",
+            "button",
+            "input"
+          ]
+        },
+        {
+          "description": "Voice-to-suggestions recorder, synced word-by-word transcript player, and spoken command applier pinned to any document block or board frame.",
+          "files": [
+            {
+              "path": "components/editor/voice-suggestions-engine.ts",
+              "type": "registry:component",
+              "target": "@components/editor/voice-suggestions-engine.ts"
+            },
+            {
+              "path": "components/editor/voice-suggestions.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/voice-suggestions.tsx"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/suggestion",
+                "title": "Suggestions"
+              },
+              {
+                "route": "/docs/comment",
+                "title": "Comments"
+              },
+              {
+                "route": "/docs/board",
+                "title": "Board"
+              }
+            ],
+            "examples": [
+              "voice-suggestions-demo"
+            ],
+            "label": "New"
+          },
+          "name": "voice-suggestions",
+          "title": "Voice Suggestions",
+          "type": "registry:component",
+          "dependencies": [
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/board",
+            "@plate/discussion",
             "@plate/suggestion",
             "button",
             "input"
@@ -14142,7 +14295,8 @@
             ],
             "examples": [
               "discussion-demo",
-              "suggestion-demo"
+              "suggestion-demo",
+              "voice-suggestions-demo"
             ]
           },
           "dependencies": [
@@ -16203,6 +16357,56 @@
             "@plate/use-chat",
             "@plate/user-directory",
             "button"
+          ]
+        },
+        {
+          "description": "Record voice notes pinned to any document block or board frame and convert spoken feedback into anchored tracked suggestions with synced transcripts.",
+          "files": [
+            {
+              "path": "examples/voice-suggestions-demo.tsx",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "containerClassName": "h-dvh",
+            "docs": [
+              {
+                "route": "/docs/suggestion",
+                "title": "Suggestions"
+              },
+              {
+                "route": "/docs/comment",
+                "title": "Comments"
+              },
+              {
+                "route": "/docs/board",
+                "title": "Board"
+              }
+            ],
+            "registry": false
+          },
+          "name": "voice-suggestions-demo",
+          "title": "Voice-to-suggestions",
+          "type": "registry:example",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/basic-blocks",
+            "@plate/basic-marks",
+            "@plate/board",
+            "@plate/discussion",
+            "@plate/editor",
+            "@plate/fixed-toolbar",
+            "@plate/history-toolbar-button",
+            "@plate/mode-toolbar-button",
+            "@plate/suggestion",
+            "@plate/suggestion-review-bar",
+            "@plate/toolbar",
+            "@plate/user-directory",
+            "@plate/voice-suggestions"
           ]
         },
         {

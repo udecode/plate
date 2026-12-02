@@ -1221,7 +1221,11 @@ export const registryFeatures: Registry['items'] = [
     title: 'Suggestions',
     meta: {
       docs: [{ route: '/docs/suggestion' }],
-      examples: ['discussion-demo', 'suggestion-demo'],
+      examples: [
+        'discussion-demo',
+        'suggestion-demo',
+        'voice-suggestions-demo',
+      ],
     },
   },
   {

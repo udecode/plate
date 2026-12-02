@@ -1,0 +1,56 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-02-voice-suggestions-demo",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-02-voice-suggestions-demo.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-02",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "new",
+  "summary": "Add voice-to-suggestions recorder, synced transcript player, and demo",
+  "targets": [
+    {
+      "name": "voice-suggestions",
+      "files": [
+        "apps/www/src/registry/components/editor/voice-suggestions-engine.ts",
+        "apps/www/src/registry/components/editor/voice-suggestions.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "voice-suggestions-demo",
+      "files": ["apps/www/src/registry/examples/voice-suggestions-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-02-voice-suggestions-recorder-synced-transcript-player-7a00318b",
+      "kind": "new",
+      "summary": "Add voice-to-suggestions recorder, synced transcript player, and demo",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["voice-suggestions", "voice-suggestions-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-02",
+          "entry": "2026-12-02-voice-suggestions-demo",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

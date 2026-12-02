@@ -27,7 +27,8 @@
     ],
     "examples": [
       "discussion-demo",
-      "suggestion-demo"
+      "suggestion-demo",
+      "voice-suggestions-demo"
     ]
   },
   "type": "registry:component"

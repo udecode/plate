@@ -1225,6 +1225,56 @@
       "type": "registry:component"
     },
     {
+      "name": "voice-suggestions",
+      "title": "Voice Suggestions",
+      "description": "Voice-to-suggestions recorder, synced word-by-word transcript player, and spoken command applier pinned to any document block or board frame.",
+      "dependencies": [
+        "cn",
+        "diff-match-patch-ts@^0.6.0",
+        "platejs"
+      ],
+      "registryDependencies": [
+        "https://platejs.org/r/board.json",
+        "https://platejs.org/r/discussion.json",
+        "https://platejs.org/r/suggestion.json",
+        "button",
+        "input"
+      ],
+      "files": [
+        {
+          "path": "src/registry/components/editor/voice-suggestions-engine.ts",
+          "type": "registry:component",
+          "target": "@components/editor/voice-suggestions-engine.ts"
+        },
+        {
+          "path": "src/registry/components/editor/voice-suggestions.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/voice-suggestions.tsx"
+        }
+      ],
+      "meta": {
+        "docs": [
+          {
+            "route": "/docs/suggestion",
+            "title": "Suggestions"
+          },
+          {
+            "route": "/docs/comment",
+            "title": "Comments"
+          },
+          {
+            "route": "/docs/board",
+            "title": "Board"
+          }
+        ],
+        "examples": [
+          "voice-suggestions-demo"
+        ],
+        "label": "New"
+      },
+      "type": "registry:component"
+    },
+    {
       "name": "more-toolbar-button",
       "title": "More Toolbar Button",
       "description": "A menu for additional text formatting options.",
@@ -4854,7 +4904,8 @@
         ],
         "examples": [
           "discussion-demo",
-          "suggestion-demo"
+          "suggestion-demo",
+          "voice-suggestions-demo"
         ]
       },
       "type": "registry:component"
