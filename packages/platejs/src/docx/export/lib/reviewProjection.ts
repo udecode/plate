@@ -52,12 +52,18 @@ export type ParagraphBreakRevision = Readonly<{
   revision: DocxRevision;
 }>;
 
+export type RowRevision = Readonly<{
+  kind: 'del' | 'ins';
+  revision: DocxRevision;
+}>;
+
 export type ReviewProjection = Readonly<{
   /** Top-level blocks of the main root that hold review marks. */
   bound: readonly number[];
   diagnostics: readonly DocxDiagnostic[];
   document: EditorDocumentValue;
   paragraphBreakByTarget: ReadonlyMap<string, ParagraphBreakRevision>;
+  rowRevisionsByTarget: ReadonlyMap<string, RowRevision>;
   runs: readonly ReviewRunEntry[];
   runsByTarget: ReadonlyMap<string, ReviewRun>;
   stored: EditorDocumentValue;
@@ -122,27 +128,92 @@ const createGridReviewChecker = (
     kind === 'insert' || kind === 'delete';
   const placementOf = ({ at, change, inc, kind }: AuthoredDocumentReviewMark) =>
     JSON.stringify([kind, change, inc ?? at]);
-  const partsOf = (node: EditorElement): EditorElement[] =>
-    node.children.flatMap((child) => {
-      if (!ElementApi.isElement(child)) return [];
-      const role = gridRoleOf(child);
-
-      if (role === 'cell') return [child];
-      if (role === 'row') return [child, ...partsOf(child)];
-
-      return role === null ? partsOf(child) : [];
-    });
   const holdsGridChange = (table: EditorElement) => {
     const wholeTableChanges = new Set(
       marksOf(table).filter(isPlacement).map(placementOf)
     );
 
-    return [table, ...partsOf(table)].some((element) =>
-      marksOf(element).some((mark) =>
-        isPlacement(mark)
-          ? !wholeTableChanges.has(placementOf(mark))
-          : mark.kind === 'format'
+    if (
+      marksOf(table).some(
+        (mark) => !isPlacement(mark) && mark.kind === 'format'
       )
+    ) {
+      return true;
+    }
+
+    const rowHasSpan = (row: EditorElement): boolean =>
+      row.children.some((cell) => {
+        if (!ElementApi.isElement(cell) || gridRoleOf(cell) !== 'cell') {
+          return false;
+        }
+        const rawRowSpan = (cell as Record<string, unknown>).rowSpan;
+
+        return typeof rawRowSpan === 'number' && rawRowSpan > 1;
+      });
+    const tableHasRowSpan = table.children.some(
+      (child) =>
+        ElementApi.isElement(child) &&
+        gridRoleOf(child) === 'row' &&
+        rowHasSpan(child)
+    );
+
+    const checkElement = (
+      element: EditorElement,
+      rowPlacementKeys: ReadonlySet<string> | null
+    ): boolean => {
+      const role = gridRoleOf(element);
+
+      if (role === 'row') {
+        const ownRowMarks = marksOf(element);
+        const ownRowPlacements = ownRowMarks.filter(
+          (mark) =>
+            isPlacement(mark) && !wholeTableChanges.has(placementOf(mark))
+        );
+
+        if (
+          ownRowMarks.some(
+            (mark) => !isPlacement(mark) && mark.kind === 'format'
+          )
+        ) {
+          return true;
+        }
+        if (ownRowPlacements.length > 1) return true;
+        if (wholeTableChanges.size > 0 && ownRowPlacements.length > 0) {
+          return true;
+        }
+        if (ownRowPlacements.length === 1 && tableHasRowSpan) return true;
+        const nextRowKeys = new Set(ownRowPlacements.map(placementOf));
+
+        return element.children.some(
+          (child) =>
+            ElementApi.isElement(child) && checkElement(child, nextRowKeys)
+        );
+      }
+      if (role === 'cell') {
+        const cellMarks = marksOf(element);
+
+        if (
+          cellMarks.some((mark) => !isPlacement(mark) && mark.kind === 'format')
+        ) {
+          return true;
+        }
+
+        return cellMarks.some((mark) => {
+          if (!isPlacement(mark)) return false;
+          const key = placementOf(mark);
+
+          return !wholeTableChanges.has(key) && !rowPlacementKeys?.has(key);
+        });
+      }
+
+      return element.children.some(
+        (child) =>
+          ElementApi.isElement(child) && checkElement(child, rowPlacementKeys)
+      );
+    };
+
+    return table.children.some(
+      (child) => ElementApi.isElement(child) && checkElement(child, null)
     );
   };
 
@@ -257,6 +328,12 @@ export const createReviewProjection = (
     AuthoredDocumentReview['accepted']
   >();
   const paragraphBreakByTarget = new Map<string, ParagraphBreakRevision>();
+  const rowRevisionsByTarget = new Map<string, RowRevision>();
+  const gridRoleOf = (node: EditorElement) => {
+    const structure = schema.element(node.type)?.structure;
+
+    return structure?.kind === 'grid' ? structure.role : null;
+  };
   const revisionOf = ({
     at,
     author,
@@ -275,7 +352,8 @@ export const createReviewProjection = (
     nodes: readonly Descendant[],
     root: string,
     parentPath: Path,
-    ancestorInsertions: readonly DocxRevision[] = []
+    ancestorInsertions: readonly DocxRevision[] = [],
+    ancestorDeletion: DocxRevision | null = null
   ): Descendant[] =>
     nodes.map((node, index) => {
       const path = [...parentPath, index];
@@ -297,14 +375,17 @@ export const createReviewProjection = (
         seenInsertionIds.add(rev.id);
         insertionsOuterFirst.push(rev);
       }
-      const deletion = marks.find(({ kind }) => kind === 'delete');
+      const ownDeletion = marks.find(({ kind }) => kind === 'delete');
+      const effectiveDeletion = ownDeletion
+        ? revisionOf(ownDeletion)
+        : ancestorDeletion;
 
       if (isText || isInlineVoid(node)) {
         const format = marks.find(({ kind }) => kind === 'format');
 
-        if (insertionsOuterFirst.length > 0 || deletion || format) {
+        if (insertionsOuterFirst.length > 0 || effectiveDeletion || format) {
           const run: ReviewRun = {
-            deletion: deletion ? revisionOf(deletion) : null,
+            deletion: effectiveDeletion,
             format:
               format && review
                 ? { ...revisionOf(format), previous: review.accepted }
@@ -316,9 +397,9 @@ export const createReviewProjection = (
           runs.push({ node: nodeKind, path, root, run });
           runsByTarget.set(reviewTargetKey(root, nodeKind, path), run);
         }
-      } else if (insertionsOuterFirst.length > 0 || deletion) {
+      } else if (insertionsOuterFirst.length > 0 || effectiveDeletion) {
         const run: ReviewRun = {
-          deletion: deletion ? revisionOf(deletion) : null,
+          deletion: effectiveDeletion,
           format: null,
           insertionsOuterFirst,
         };
@@ -326,6 +407,31 @@ export const createReviewProjection = (
         runsByTarget.set(reviewTargetKey(root, 'element', path), run);
       }
       if (!ElementApi.isElement(node)) return plain;
+      const role = gridRoleOf(node);
+      let nextAncestorDeletion = ancestorDeletion;
+
+      if (role === 'row') {
+        const ownRowDel = ownDeletion ? revisionOf(ownDeletion) : null;
+        const ownRowIns = ownInsertions.find(
+          (rev) => !ancestorInsertions.some((anc) => anc.id === rev.id)
+        );
+
+        if (
+          ownRowDel &&
+          (!ancestorDeletion || ancestorDeletion.id !== ownRowDel.id)
+        ) {
+          rowRevisionsByTarget.set(reviewTargetKey(root, 'element', path), {
+            kind: 'del',
+            revision: ownRowDel,
+          });
+          nextAncestorDeletion = ownRowDel;
+        } else if (ownRowIns) {
+          rowRevisionsByTarget.set(reviewTargetKey(root, 'element', path), {
+            kind: 'ins',
+            revision: ownRowIns,
+          });
+        }
+      }
       const gridDiagnostic = gridChecker.diagnosticForTable(node, path, root);
 
       if (gridDiagnostic) {
@@ -396,7 +502,13 @@ export const createReviewProjection = (
       return {
         ...plain,
         ...shownWidths,
-        children: build(node.children, root, path, insertionsOuterFirst),
+        children: build(
+          node.children,
+          root,
+          path,
+          insertionsOuterFirst,
+          nextAncestorDeletion
+        ),
       };
     });
   const rootValue = (nodes: Descendant[]): Value =>
@@ -419,6 +531,7 @@ export const createReviewProjection = (
       ...(Object.keys(roots).length > 0 ? { roots } : {}),
     }),
     paragraphBreakByTarget,
+    rowRevisionsByTarget,
     runs,
     runsByTarget,
     stored,

@@ -602,6 +602,10 @@ export class WordStyles {
               ]),
             ]
           ),
+          el('w:style', { 'w:styleId': 'CommentText', 'w:type': 'paragraph' }, [
+            el('w:name', { 'w:val': 'annotation text' }),
+            el('w:basedOn', { 'w:val': 'Normal' }),
+          ]),
         ]
       : [];
 

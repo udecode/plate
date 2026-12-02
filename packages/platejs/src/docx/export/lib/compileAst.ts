@@ -71,6 +71,7 @@ import {
   type PreparedDocxReviewBinding,
   type ReviewProjection,
   type ReviewRun,
+  type RowRevision,
   reviewTargetKey,
 } from './reviewProjection';
 import type { DocxExportStyles, DocxRunStyle } from './styles';
@@ -183,6 +184,7 @@ export type CompiledTableRow = Readonly<{
   cells: readonly CompiledTableCell[];
   header?: boolean;
   minHeightPx?: number;
+  rowRevision?: RowRevision;
 }>;
 
 export type CompiledCommentMarker = Extract<
@@ -427,6 +429,7 @@ type PendingTableRow = {
   cells: PendingTableCell[];
   header?: boolean;
   minHeightPx?: number;
+  rowRevision?: RowRevision;
 };
 
 type PendingBlockBase = {
@@ -2697,6 +2700,18 @@ const compileStorySync = (
         }
       }
 
+      if (blocks.length === 1 && review && firstBlock?.kind === 'table') {
+        firstBlock.rows.forEach((row, rowIndex) => {
+          const rowRev = review.rowRevisionsByTarget.get(
+            reviewTargetKey(root, 'element', [...path, rowIndex])
+          );
+
+          if (rowRev) {
+            row.rowRevision = rowRev;
+          }
+        });
+      }
+
       if (
         blocks.length === 1 &&
         review &&
@@ -3350,7 +3365,7 @@ const anchorCommentsOnAst = (
     }
 
     const id = prepared.length;
-    const paragraphId = (id + 1).toString(16).padStart(8, '0');
+    const paragraphId = (id + 1).toString(16).toUpperCase().padStart(8, '0');
     const startMarker: PendingInline = { id, kind: 'commentRangeStart' };
     const endMarker: PendingInline = { id, kind: 'commentRangeEnd' };
 
@@ -4304,6 +4319,7 @@ const resolveBlocksAsync = async (
             ...(row.minHeightPx !== undefined
               ? { minHeightPx: row.minHeightPx }
               : {}),
+            ...(row.rowRevision ? { rowRevision: row.rowRevision } : {}),
           });
         }
 

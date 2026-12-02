@@ -232,7 +232,10 @@ type PropertyDecoderEntry = Readonly<{
 
 type DecodedStoryResult = Readonly<{
   bindingIdsByBlock: ReadonlyMap<Descendant, readonly string[]>;
-  endpoints: ReadonlyMap<string, Readonly<{ end?: Point; start?: Point }>>;
+  endpoints: ReadonlyMap<
+    string,
+    Readonly<{ end?: Point; ref?: Point; start?: Point }>
+  >;
   nodes: readonly Descendant[];
 }>;
 
@@ -332,7 +335,7 @@ const textFormatOf = (node: Record<string, unknown>) =>
 const coalesceAdjacentTextWithPoints = (
   nodes: readonly Descendant[],
   endpoints:
-    | ReadonlyMap<string, Readonly<{ end?: Point; start?: Point }>>
+    | ReadonlyMap<string, Readonly<{ end?: Point; ref?: Point; start?: Point }>>
     | undefined
 ) => {
   if (!endpoints || endpoints.size === 0) {
@@ -348,17 +351,20 @@ const coalesceAdjacentTextWithPoints = (
   >();
 
   for (const [id, endpoint] of endpoints) {
-    if (!endpoint.start || !endpoint.end) continue;
-    const startKey = JSON.stringify(endpoint.start.path);
-    const endKey = JSON.stringify(endpoint.end.path);
+    const startPoint = endpoint.start ?? endpoint.ref;
+    const endPoint = endpoint.end ?? endpoint.ref;
+
+    if (!startPoint || !endPoint) continue;
+    const startKey = JSON.stringify(startPoint.path);
+    const endKey = JSON.stringify(endPoint.path);
 
     byPath.set(startKey, [
       ...(byPath.get(startKey) ?? []),
-      { id, kind: 'start', offset: endpoint.start.offset },
+      { id, kind: 'start', offset: startPoint.offset },
     ]);
     byPath.set(endKey, [
       ...(byPath.get(endKey) ?? []),
-      { id, kind: 'end', offset: endpoint.end.offset },
+      { id, kind: 'end', offset: endPoint.offset },
     ]);
   }
 
@@ -719,7 +725,7 @@ const compileDocxImportTarget = <V extends Value>(
           const revisionsById = new Map(revisions.map((r) => [r.id, r]));
           const commentAnchorsByNode = new WeakMap<
             Descendant,
-            Array<{ id: string; kind: 'end' | 'start'; offset: number }>
+            Array<{ id: string; kind: 'end' | 'ref' | 'start'; offset: number }>
           >();
           const bindingIdsByBlock = new Map<Descendant, readonly string[]>();
 
@@ -737,6 +743,33 @@ const compileDocxImportTarget = <V extends Value>(
                 : !selectedRevisionIds.has(id)
             );
 
+          const pairedMoveNames = new Set<string>();
+          const moveFromAuthorByName = new Map<string, string>();
+          const moveToAuthorByName = new Map<string, string>();
+
+          for (const rev of revisions) {
+            if (!rev.moveName) continue;
+            if (rev.kind === 'moveFrom') {
+              moveFromAuthorByName.set(rev.moveName, rev.authorId);
+            } else if (rev.kind === 'moveTo') {
+              moveToAuthorByName.set(rev.moveName, rev.authorId);
+            }
+          }
+          for (const [moveName, fromAuthor] of moveFromAuthorByName) {
+            if (moveToAuthorByName.get(moveName) === fromAuthor) {
+              pairedMoveNames.add(moveName);
+            }
+          }
+
+          const changeIdFor = (rev: CollectedWordRevision) =>
+            rev.moveName && pairedMoveNames.has(rev.moveName)
+              ? `docx-move-${rev.moveName}`
+              : `docx-${rev.id}`;
+
+          type FormatMarkValue = NonNullable<
+            Extract<AuthoredMark, { kind: 'format' }>['before']
+          >;
+
           const toAuthoredMarks = (
             active: readonly ActiveWordRevision[]
           ): readonly AuthoredMark[] => {
@@ -750,7 +783,7 @@ const compileDocxImportTarget = <V extends Value>(
               marks.push({
                 at: rev.createdAt,
                 author: rev.authorId,
-                change: `docx-${id}`,
+                change: changeIdFor(rev),
                 kind: revMode,
               });
             }
@@ -758,14 +791,86 @@ const compileDocxImportTarget = <V extends Value>(
             return marks.length > 0 ? normalizeSetValues(marks) : [];
           };
 
+          const mergeAuthoredMarks = <T extends Descendant>(
+            node: T,
+            extra: readonly AuthoredMark[]
+          ): T => {
+            if (extra.length === 0) return node;
+            const existing = Array.isArray(
+              (node as Record<string, unknown>).authored
+            )
+              ? ((node as Record<string, unknown>).authored as AuthoredMark[])
+              : [];
+
+            return {
+              ...node,
+              authored: normalizeSetValues([...existing, ...extra]),
+            };
+          };
+
+          const addAuthoredMarksDeep = <T extends Descendant>(
+            node: T,
+            extra: readonly AuthoredMark[]
+          ): T => {
+            if (extra.length === 0) return node;
+            const marked = mergeAuthoredMarks(node, extra);
+
+            if (!ElementApi.isElement(marked)) return marked;
+
+            return {
+              ...marked,
+              children: marked.children.map((child) =>
+                addAuthoredMarksDeep(child, extra)
+              ),
+            };
+          };
+
+          const buildFormatTags = (
+            revId: string,
+            oldProps: Readonly<Record<string, unknown>>,
+            newProps: Readonly<Record<string, unknown>>,
+            skipKeys?: ReadonlySet<string>
+          ): readonly AuthoredMark[] => {
+            const rev = revisionsById.get(revId);
+
+            if (!rev) return [];
+            const keys = new Set([
+              ...Object.keys(oldProps),
+              ...Object.keys(newProps),
+            ]);
+            const tags: AuthoredMark[] = [];
+            const change = changeIdFor(rev);
+
+            for (const key of keys) {
+              if (skipKeys?.has(key)) continue;
+              const oldVal = oldProps[key];
+              const newVal = newProps[key];
+
+              if (dequal(oldVal, newVal)) continue;
+              tags.push({
+                at: rev.createdAt,
+                author: rev.authorId,
+                ...(oldVal !== undefined
+                  ? { before: oldVal as FormatMarkValue }
+                  : {}),
+                change,
+                id: `${change}:${key}`,
+                key,
+                kind: 'format',
+                write:
+                  newVal === undefined
+                    ? { kind: 'remove' }
+                    : { kind: 'set', value: newVal as FormatMarkValue },
+              });
+            }
+
+            return tags;
+          };
+
           const withAuthored = <T extends Descendant>(
             node: T,
             active: readonly ActiveWordRevision[]
-          ): T => {
-            const marks = toAuthoredMarks(active);
-
-            return marks.length > 0 ? { ...node, authored: marks } : node;
-          };
+          ): T => mergeAuthoredMarks(node, toAuthoredMarks(active));
 
           const VISIBLE_ON_WHITESPACE_MARKS = new Set<keyof DocxRunMarks>([
             'backgroundColor',
@@ -776,10 +881,11 @@ const compileDocxImportTarget = <V extends Value>(
 
           const decodeRunMarks = (
             marks: DocxRunMarks,
-            whitespaceOnly = false
+            whitespaceOnly = false,
+            silent = false
           ) => {
             const textProps: Record<string, unknown> = {};
-            const report = makeReport();
+            const report = silent ? () => {} : makeReport();
 
             for (const [rawKey, val] of Object.entries(marks)) {
               if (val === undefined) continue;
@@ -804,6 +910,7 @@ const compileDocxImportTarget = <V extends Value>(
                 }
               }
               if (
+                !silent &&
                 !claimed &&
                 (!whitespaceOnly || VISIBLE_ON_WHITESPACE_MARKS.has(markKey))
               ) {
@@ -893,7 +1000,11 @@ const compileDocxImportTarget = <V extends Value>(
 
           const addAnchor = (
             leaf: Descendant,
-            anchor: { id: string; kind: 'end' | 'start'; offset: number }
+            anchor: {
+              id: string;
+              kind: 'end' | 'ref' | 'start';
+              offset: number;
+            }
           ) => {
             const list = commentAnchorsByNode.get(leaf) ?? [];
 
@@ -1001,16 +1112,62 @@ const compileDocxImportTarget = <V extends Value>(
                 }
                 continue;
               }
+              if (inline.kind === 'commentRef') {
+                if (lastTextLeaf && TextApi.isText(lastTextLeaf)) {
+                  addAnchor(lastTextLeaf, {
+                    id: inline.id,
+                    kind: 'ref',
+                    offset: lastTextLeaf.text.length,
+                  });
+                } else {
+                  const emptyLeaf: Descendant = { text: '' };
+
+                  flushPendingStartsOnto(emptyLeaf);
+                  addAnchor(emptyLeaf, {
+                    id: inline.id,
+                    kind: 'ref',
+                    offset: 0,
+                  });
+                  out.push(emptyLeaf);
+                  lastTextLeaf = emptyLeaf;
+                }
+                continue;
+              }
               if (inline.kind === 'text') {
-                const leaf: Descendant = withAuthored(
-                  {
-                    ...decodeRunMarks(
-                      inline.marks,
-                      inline.text.trim().length === 0
-                    ),
-                    text: inline.text,
-                  },
-                  inline.revisions
+                const wsOnly = inline.text.trim().length === 0;
+                const newProps = decodeRunMarks(inline.marks, wsOnly);
+                let chosenProps = newProps;
+                let formatTags: readonly AuthoredMark[] = [];
+
+                if (inline.formatRevision) {
+                  const oldProps = decodeRunMarks(
+                    inline.formatRevision.previousMarks,
+                    wsOnly,
+                    true
+                  );
+
+                  if (mode === 'review') {
+                    formatTags = buildFormatTags(
+                      inline.formatRevision.id,
+                      oldProps,
+                      newProps
+                    );
+                  } else if (
+                    !selectedRevisionIds.has(inline.formatRevision.id)
+                  ) {
+                    chosenProps = oldProps;
+                  }
+                }
+
+                const leaf: Descendant = mergeAuthoredMarks(
+                  withAuthored(
+                    {
+                      ...chosenProps,
+                      text: inline.text,
+                    },
+                    inline.revisions
+                  ),
+                  formatTags
                 );
 
                 flushPendingStartsOnto(leaf);
@@ -1396,6 +1553,98 @@ const compileDocxImportTarget = <V extends Value>(
               }
             };
 
+            const BLOCK_FORMAT_SKIP_KEYS = new Set([
+              'authored',
+              'children',
+              'id',
+            ]);
+            const applyBlockFormatRevision = (
+              decoded: Descendant | readonly Descendant[],
+              block: Extract<WordBlockNode, { kind: 'heading' | 'paragraph' }>
+            ): Descendant | readonly Descendant[] => {
+              const fmt = block.formatRevision;
+
+              if (
+                !fmt ||
+                Array.isArray(decoded) ||
+                !ElementApi.isElement(decoded)
+              ) {
+                return decoded;
+              }
+              const prevDecoder = elementDecoders.get(fmt.previousKind);
+              const dummyChildren: Descendant[] = [{ text: '' }];
+              let prevNode: Descendant | null = null;
+
+              if (prevDecoder) {
+                const ctx = readFormatContext(prevDecoder.owner);
+                const rawPrev = prevDecoder.decode({
+                  ...ctx,
+                  decodeBlocks: (b) => decodeIrBlocks(b),
+                  decodeInlines: () => dummyChildren,
+                  node:
+                    fmt.previousKind === 'heading'
+                      ? {
+                          children: [],
+                          kind: 'heading',
+                          level: fmt.previousLevel ?? 1,
+                          ...(fmt.previousProps
+                            ? { props: fmt.previousProps }
+                            : {}),
+                        }
+                      : {
+                          children: [],
+                          kind: 'paragraph',
+                          ...(fmt.previousProps
+                            ? { props: fmt.previousProps }
+                            : {}),
+                        },
+                  report: () => {},
+                });
+
+                if (
+                  rawPrev &&
+                  (ElementApi.isElement(rawPrev) || TextApi.isText(rawPrev))
+                ) {
+                  prevNode = rawPrev;
+                }
+              }
+              if (!prevNode) {
+                prevNode = { children: dummyChildren, type: defaultBlockType };
+              }
+              if (fmt.previousProps) {
+                prevNode = applyBlockProps(prevNode, fmt.previousProps);
+              }
+              const newWithProps = block.props
+                ? applyBlockProps(decoded, block.props)
+                : decoded;
+
+              if (
+                !ElementApi.isElement(prevNode) ||
+                !ElementApi.isElement(newWithProps)
+              ) {
+                return decoded;
+              }
+              if (mode === 'review') {
+                const tags = buildFormatTags(
+                  fmt.id,
+                  prevNode,
+                  newWithProps,
+                  BLOCK_FORMAT_SKIP_KEYS
+                );
+
+                return mergeAuthoredMarks(newWithProps, tags);
+              }
+              if (!selectedRevisionIds.has(fmt.id)) {
+                const { children } = newWithProps;
+                const { children: _oldChildren, ...oldRest } =
+                  prevNode as Record<string, unknown>;
+
+                return { ...oldRest, children } as Descendant;
+              }
+
+              return newWithProps;
+            };
+
             for (const block of wordBlocks) {
               if (!isVisible(block.revisions)) continue;
 
@@ -1418,11 +1667,29 @@ const compileDocxImportTarget = <V extends Value>(
                   });
 
                   if (decoded) {
-                    pushDecoded(decoded, block);
+                    if (block.formatRevision) {
+                      const formatted = applyBlockFormatRevision(
+                        decoded,
+                        block
+                      );
+
+                      pushDecoded(formatted, { ...block, props: undefined });
+                    } else {
+                      pushDecoded(decoded, block);
+                    }
                     continue;
                   }
                 }
-                pushDecoded({ children, type: defaultBlockType }, block);
+                if (block.formatRevision) {
+                  const formatted = applyBlockFormatRevision(
+                    { children, type: defaultBlockType },
+                    block
+                  );
+
+                  pushDecoded(formatted, { ...block, props: undefined });
+                } else {
+                  pushDecoded({ children, type: defaultBlockType }, block);
+                }
                 continue;
               }
 
@@ -1446,7 +1713,16 @@ const compileDocxImportTarget = <V extends Value>(
                   });
 
                   if (decoded) {
-                    pushDecoded(decoded, block);
+                    if (block.formatRevision) {
+                      const formatted = applyBlockFormatRevision(
+                        decoded,
+                        block
+                      );
+
+                      pushDecoded(formatted, { ...block, props: undefined });
+                    } else {
+                      pushDecoded(decoded, block);
+                    }
                     continue;
                   }
                 }
@@ -1460,7 +1736,16 @@ const compileDocxImportTarget = <V extends Value>(
                     part,
                   })
                 );
-                pushDecoded({ children, type: defaultBlockType }, block);
+                if (block.formatRevision) {
+                  const formatted = applyBlockFormatRevision(
+                    { children, type: defaultBlockType },
+                    block
+                  );
+
+                  pushDecoded(formatted, { ...block, props: undefined });
+                } else {
+                  pushDecoded({ children, type: defaultBlockType }, block);
+                }
                 continue;
               }
 
@@ -1627,12 +1912,20 @@ const compileDocxImportTarget = <V extends Value>(
                   return decodedCell;
                 };
 
+                const visibleRows = block.rows.filter(
+                  (row) => !row.revision || isVisible([row.revision])
+                );
+
+                if (visibleRows.length === 0) {
+                  continue;
+                }
+
                 if (decoder) {
                   const cellDecoded = new Map<
                     DocxImportBlock[],
                     Descendant[]
                   >();
-                  const irRows = block.rows.map((row) => ({
+                  const irRows = visibleRows.map((row) => ({
                     cells: row.cells.map((cell) => {
                       const marker: DocxImportBlock[] = [];
 
@@ -1677,7 +1970,48 @@ const compileDocxImportTarget = <V extends Value>(
                   });
 
                   if (decoded) {
-                    pushDecoded(decoded, block);
+                    let finalTable: Descendant | readonly Descendant[] =
+                      decoded;
+
+                    if (
+                      mode === 'review' &&
+                      !Array.isArray(decoded) &&
+                      ElementApi.isElement(decoded) &&
+                      decoded.children.length === visibleRows.length
+                    ) {
+                      const firstRowRev = visibleRows[0]?.revision;
+                      const allRowsSameInsert =
+                        firstRowRev?.mode === 'insert' &&
+                        visibleRows.every(
+                          (r) =>
+                            r.revision?.mode === 'insert' &&
+                            r.revision.id === firstRowRev.id
+                        );
+                      const markedChildren = decoded.children.map(
+                        (rowChild, idx) => {
+                          const rowRev = visibleRows[idx]?.revision;
+
+                          return rowRev
+                            ? addAuthoredMarksDeep(
+                                rowChild,
+                                toAuthoredMarks([rowRev])
+                              )
+                            : rowChild;
+                        }
+                      );
+                      const tableWithRows: Descendant = {
+                        ...decoded,
+                        children: markedChildren,
+                      };
+
+                      finalTable = allRowsSameInsert
+                        ? mergeAuthoredMarks(
+                            tableWithRows,
+                            toAuthoredMarks([firstRowRev])
+                          )
+                        : tableWithRows;
+                    }
+                    pushDecoded(finalTable, block);
                     continue;
                   }
                 }
@@ -1691,7 +2025,7 @@ const compileDocxImportTarget = <V extends Value>(
                     part,
                   })
                 );
-                const unwrapped = block.rows.flatMap((row) =>
+                const unwrapped = visibleRows.flatMap((row) =>
                   row.cells.flatMap((cell) => getCellChildren(cell))
                 );
 
@@ -1942,7 +2276,10 @@ const compileDocxImportTarget = <V extends Value>(
           };
 
           const decodedNodes = decodeWordBlocks(blocks, true);
-          const endpoints = new Map<string, { end?: Point; start?: Point }>();
+          const endpoints = new Map<
+            string,
+            { end?: Point; ref?: Point; start?: Point }
+          >();
 
           const collectEndpoints = (
             items: readonly Descendant[],
@@ -3447,7 +3784,6 @@ const compileDocxImportTarget = <V extends Value>(
               }
 
               if (eventEntries.length > 0) {
-                const scopeAuthor = new Map<string, string>();
                 const scopeClocks = new Map<string, Set<number>>();
 
                 for (const entry of eventEntries) {
@@ -3467,15 +3803,6 @@ const compileDocxImportTarget = <V extends Value>(
                   ) {
                     return false;
                   }
-                  const existingAuthor = scopeAuthor.get(entry.scope);
-
-                  if (
-                    existingAuthor !== undefined &&
-                    existingAuthor !== entry.author
-                  ) {
-                    return false;
-                  }
-                  scopeAuthor.set(entry.scope, entry.author);
                   let clocks = scopeClocks.get(entry.scope);
 
                   if (!clocks) {
@@ -4293,6 +4620,8 @@ const readCommentRecords = (
   commentsPart: string | undefined,
   commentsExtendedPart: string | undefined,
   commentsIdsPart: string | undefined,
+  commentsExtensiblePart: string | undefined,
+  peoplePart: string | undefined,
   limits: DocxImportLimits
 ): Readonly<{
   elementsById: ReadonlyMap<string, XmlElement>;
@@ -4321,17 +4650,28 @@ const readCommentRecords = (
   }
 
   const idByParagraph = new Map<string, string>();
+  const paraIdsByCommentId = new Map<string, readonly string[]>();
 
   for (const record of records) {
     const id = wordAttr(record, 'id');
     const paragraphs = xmlElements(record).filter((el) =>
       isWordElement(el, 'p')
     );
-    const lastParagraph = paragraphs.at(-1);
-    const paraId = xmlGetAttribute(lastParagraph, 'paraId');
+    const paraIds: string[] = [];
 
-    if (id) elementsById.set(id, record);
-    if (id && paraId) idByParagraph.set(paraId, id);
+    for (const paragraph of paragraphs) {
+      const paraId = xmlGetAttribute(paragraph, 'paraId');
+
+      if (paraId) {
+        paraIds.push(paraId);
+        if (id) idByParagraph.set(paraId, id);
+      }
+    }
+
+    if (id) {
+      elementsById.set(id, record);
+      paraIdsByCommentId.set(id, paraIds);
+    }
   }
 
   const extendedByParagraph = new Map<
@@ -4368,29 +4708,77 @@ const readCommentRecords = (
     }
   }
 
+  const dateUtcByDurableId = new Map<string, string>();
+  const extensibleDoc = parseOptionalXml(entries, commentsExtensiblePart);
+
+  if (extensibleDoc) {
+    for (const item of xmlElements(extensibleDoc)) {
+      if (item.local !== 'commentExtensible') continue;
+      const durableId = xmlGetAttribute(item, 'durableId');
+      const dateUtc = xmlGetAttribute(item, 'dateUtc');
+
+      if (durableId && dateUtc) {
+        dateUtcByDurableId.set(durableId.toUpperCase(), dateUtc);
+      }
+    }
+  }
+
+  const peopleByUserId = new Map<string, string>();
+  const peopleDoc = parseOptionalXml(entries, peoplePart);
+
+  if (peopleDoc) {
+    for (const person of xmlElements(peopleDoc)) {
+      if (person.local !== 'person') continue;
+      const authorName = xmlGetAttribute(person, 'author');
+
+      if (!authorName) continue;
+      for (const child of xmlChildElements(person)) {
+        if (child.local !== 'presenceInfo') continue;
+        const userId = xmlGetAttribute(child, 'userId');
+
+        if (userId) peopleByUserId.set(userId, authorName);
+      }
+    }
+  }
+
   for (const record of records) {
     const id = wordAttr(record, 'id');
 
     if (!id) continue;
-    const paragraphs = xmlElements(record).filter((el) =>
-      isWordElement(el, 'p')
-    );
-    const lastParagraph = paragraphs.at(-1);
-    const paraId = xmlGetAttribute(lastParagraph, 'paraId');
-    const extension = paraId ? extendedByParagraph.get(paraId) : undefined;
-    const author = wordAttr(record, 'author');
+    const paraIds = paraIdsByCommentId.get(id) ?? [];
+    const reversedParaIds = [...paraIds].reverse();
+    const extension = reversedParaIds
+      .map((pid) => extendedByParagraph.get(pid))
+      .find((item) => item !== undefined);
+    const durableId =
+      reversedParaIds
+        .map((pid) => durableByParagraph.get(pid))
+        .find((item) => item !== undefined) ?? null;
+    const rawAuthor = wordAttr(record, 'author');
+    const author = rawAuthor
+      ? (peopleByUserId.get(rawAuthor) ?? rawAuthor)
+      : undefined;
     const initials = wordAttr(record, 'initials');
+    const extensibleDateUtc = durableId
+      ? dateUtcByDurableId.get(durableId.toUpperCase())
+      : undefined;
+    const parsedUtcDate = extensibleDateUtc
+      ? Date.parse(extensibleDateUtc)
+      : Number.NaN;
     const date = wordAttr(record, 'date');
-    const parsedDate = date ? Date.parse(date) : Number.NaN;
+    const parsedFallbackDate = date ? Date.parse(date) : Number.NaN;
+    const createdAt = Number.isFinite(parsedUtcDate)
+      ? new Date(parsedUtcDate).toISOString()
+      : Number.isFinite(parsedFallbackDate)
+        ? new Date(parsedFallbackDate).toISOString()
+        : null;
 
     metadataById.set(id, {
       author: author
         ? { ...(initials ? { initials } : {}), name: author }
         : null,
-      createdAt: Number.isFinite(parsedDate)
-        ? new Date(parsedDate).toISOString()
-        : null,
-      durableId: paraId ? (durableByParagraph.get(paraId) ?? null) : null,
+      createdAt,
+      durableId,
       id,
       parentId: extension?.parent
         ? (idByParagraph.get(extension.parent) ?? null)
@@ -4460,7 +4848,10 @@ const substituteReviewBindings = (
   mainDocumentPart: string,
   diagnostics: DocxDiagnostic[]
 ): Readonly<{
-  endpoints: ReadonlyMap<string, Readonly<{ end?: Point; start?: Point }>>;
+  endpoints: ReadonlyMap<
+    string,
+    Readonly<{ end?: Point; ref?: Point; start?: Point }>
+  >;
   hasUnbackedPendingMarks: boolean;
   nodes: readonly Descendant[];
 }> => {
@@ -4650,9 +5041,11 @@ const substituteReviewBindings = (
 
     const nextStart = remapPoint(endpoint.start, false);
     const nextEnd = remapPoint(endpoint.end, true);
+    const nextRef = remapPoint(endpoint.ref, false);
 
     remappedEndpoints.set(id, {
       ...(nextEnd ? { end: nextEnd } : {}),
+      ...(nextRef ? { ref: nextRef } : {}),
       ...(nextStart ? { start: nextStart } : {}),
     });
   }
@@ -4893,6 +5286,8 @@ const importBoundedDocx = <V extends Value>(
     parts.commentsPart,
     parts.commentsExtendedPart,
     parts.commentsIdsPart,
+    parts.commentsExtensiblePart,
+    parts.peoplePart,
     limits
   );
 
@@ -5387,13 +5782,95 @@ const importBoundedDocx = <V extends Value>(
     }
   }
 
+  const expandCollapsedCommentPoint = (point: Point): Range | null => {
+    const getNodeAt = (path: readonly number[]): Descendant | undefined => {
+      let current: readonly Descendant[] = resultDocument.children;
+      let node: Descendant | undefined;
+
+      for (const index of path) {
+        node = current[index];
+        if (!node) return undefined;
+        if (ElementApi.isElement(node)) {
+          current = node.children;
+        }
+      }
+
+      return node;
+    };
+    const snapTextLeaf = (path: Path, offset: number): Range | null => {
+      const node = getNodeAt(path);
+
+      if (!node || !TextApi.isText(node) || node.text.length === 0) {
+        return null;
+      }
+      const { text } = node;
+      const clamped = Math.max(0, Math.min(offset, text.length));
+      const probe =
+        clamped < text.length && /\S/.test(text[clamped])
+          ? clamped
+          : clamped > 0 && /\S/.test(text[clamped - 1])
+            ? clamped - 1
+            : -1;
+
+      if (probe >= 0) {
+        let start = probe;
+        let end = probe + 1;
+
+        while (start > 0 && /\S/.test(text[start - 1])) start -= 1;
+        while (end < text.length && /\S/.test(text[end])) end += 1;
+
+        return {
+          anchor: { offset: start, path },
+          focus: { offset: end, path },
+        };
+      }
+      const start = clamped < text.length ? clamped : clamped - 1;
+
+      return {
+        anchor: { offset: start, path },
+        focus: { offset: start + 1, path },
+      };
+    };
+
+    const direct = snapTextLeaf(point.path, point.offset);
+
+    if (direct) return direct;
+    if (point.path.length < 2) return null;
+    const parentPath = point.path.slice(0, -1);
+    const parent = getNodeAt(parentPath);
+
+    if (!parent || !ElementApi.isElement(parent)) return null;
+    const startIdx = point.path.at(-1) ?? 0;
+
+    for (let dist = 1; dist < parent.children.length; dist += 1) {
+      for (const idx of [startIdx - dist, startIdx + dist]) {
+        if (idx < 0 || idx >= parent.children.length) continue;
+        const child = parent.children[idx];
+
+        if (TextApi.isText(child) && child.text.length > 0) {
+          return snapTextLeaf(
+            [...parentPath, idx],
+            idx < startIdx ? child.text.length : 0
+          );
+        }
+      }
+    }
+
+    return null;
+  };
+
   const importedComments = [...comments.metadataById.values()].map(
     (metadata) => {
-      const range = resultCommentRanges.get(metadata.id);
-      const commentTarget: Readonly<{ range: Range }> | null =
-        range && PointApi.compare(range.anchor, range.focus) < 0
-          ? { range }
-          : null;
+      const rawRange = resultCommentRanges.get(metadata.id);
+      const resolvedRange =
+        rawRange && PointApi.compare(rawRange.anchor, rawRange.focus) < 0
+          ? rawRange
+          : rawRange && PointApi.compare(rawRange.anchor, rawRange.focus) === 0
+            ? expandCollapsedCommentPoint(rawRange.anchor)
+            : null;
+      const commentTarget: Readonly<{ range: Range }> | null = resolvedRange
+        ? { range: resolvedRange }
+        : null;
 
       if (!commentTarget) {
         diagnostics.push(

@@ -3245,7 +3245,11 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
       `Expected sub-twip pageSize to fall back to positive dimensions, got: ${tableCommentDocXml}`
     );
   }
-  if (!/<\/w:tbl><w:p w14:paraId="[^"]+"\/>/.test(tableCommentXml)) {
+  if (
+    !/<\/w:tbl><w:p w14:paraId="[^"]+"(?:\s+w14:textId="[^"]+")?\/>/.test(
+      tableCommentXml
+    )
+  ) {
     throw new Error(
       `Expected comment ending with <w:tbl> to append trailing <w:p w14:paraId="..."/>, got: ${tableCommentXml}`
     );
@@ -5790,17 +5794,96 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
       return writeDocxPackage(entries);
     };
 
+    const losslessRowRevFixtures: ReadonlyArray<
+      Readonly<{
+        expectedAcceptedRows: number;
+        expectedProposedRows: number;
+        name: string;
+        xml: string;
+      }>
+    > = [
+      {
+        expectedAcceptedRows: 2,
+        expectedProposedRows: 1,
+        name: 'trPr-del',
+        xml: '<w:tbl><w:tr><w:tc><w:p><w:r><w:t>Keep</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:trPr><w:del w:id="1" w:author="alice" w:date="2026-01-01T00:00:00Z"/></w:trPr><w:tc><w:p><w:r><w:delText>Gone</w:delText></w:r></w:p></w:tc></w:tr></w:tbl>',
+      },
+      {
+        expectedAcceptedRows: 1,
+        expectedProposedRows: 2,
+        name: 'trPr-ins',
+        xml: '<w:tbl><w:tr><w:tc><w:p><w:r><w:t>Keep</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:trPr><w:ins w:id="1" w:author="alice" w:date="2026-01-01T00:00:00Z"/></w:trPr><w:tc><w:p><w:r><w:t>Added</w:t></w:r></w:p></w:tc></w:tr></w:tbl>',
+      },
+    ];
+
+    for (const fixture of losslessRowRevFixtures) {
+      const blob = await makePatchedBodyDocx(fixture.xml);
+      const impStrict = await importDocx(blob, {
+        lossPolicy: 'reject',
+        plugins: [...REVIEW_PLUGINS],
+      });
+
+      if (!impStrict.ok) {
+        throw new Error(
+          `Expected lossless Word table row revision (${fixture.name}) to pass lossPolicy: reject, got: ${JSON.stringify(impStrict.diagnostics)}`
+        );
+      }
+      const proposedProj = projectAuthoredDocument(impStrict.document, {
+        projection: 'proposed',
+      });
+      const acceptedProj = projectAuthoredDocument(impStrict.document, {
+        projection: 'accepted',
+      });
+      const proposedTable = proposedProj.document.children[0] as {
+        children?: unknown[];
+      };
+      const acceptedTable = acceptedProj.document.children[0] as {
+        children?: unknown[];
+      };
+
+      if (
+        (proposedTable.children?.length ?? 0) !==
+          fixture.expectedProposedRows ||
+        (acceptedTable.children?.length ?? 0) !== fixture.expectedAcceptedRows
+      ) {
+        throw new Error(
+          `Row revision (${fixture.name}) projection mismatch: proposed=${proposedTable.children?.length}, accepted=${acceptedTable.children?.length}`
+        );
+      }
+      const reExp = await exportDocx(impStrict.document, {
+        lossPolicy: 'reject',
+        plugins: [...REVIEW_PLUGINS],
+        projection: 'review',
+      });
+
+      if (!reExp.ok) {
+        throw new Error(
+          `Row revision (${fixture.name}) re-export failed: ${JSON.stringify(reExp.diagnostics)}`
+        );
+      }
+      const rePkg = await readBoundedDocxPackage(
+        reExp.blob,
+        DEFAULT_DOCX_IMPORT_LIMITS
+      );
+      const reDocXml = new TextDecoder().decode(
+        rePkg.entries.get('word/document.xml')
+      );
+      const expectedTag = fixture.name === 'trPr-del' ? 'w:del' : 'w:ins';
+
+      if (
+        !new RegExp(
+          `<w:trPr>[^]*?<${expectedTag} [^>]*\\/>[^]*?<\\/w:trPr>`
+        ).test(reDocXml)
+      ) {
+        throw new Error(
+          `Expected re-exported ${fixture.name} to emit <${expectedTag}> inside <w:trPr>.`
+        );
+      }
+    }
+
     const tableRevFixtures: ReadonlyArray<
       Readonly<{ name: string; xml: string }>
     > = [
-      {
-        name: 'trPr-del',
-        xml: '<w:tbl><w:tr><w:tc><w:p><w:r><w:t>Keep</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:trPr><w:del w:id="1" w:author="alice" w:date="2026-01-01T00:00:00Z"/></w:trPr><w:tc><w:p><w:r><w:t>Gone</w:t></w:r></w:p></w:tc></w:tr></w:tbl>',
-      },
-      {
-        name: 'trPr-ins',
-        xml: '<w:tbl><w:tr><w:trPr><w:ins w:id="1" w:author="alice" w:date="2026-01-01T00:00:00Z"/></w:trPr><w:tc><w:p><w:r><w:t>Added</w:t></w:r></w:p></w:tc></w:tr></w:tbl>',
-      },
       {
         name: 'tcPr-cellDel',
         xml: '<w:tbl><w:tr><w:tc><w:tcPr><w:cellDel w:id="1" w:author="alice" w:date="2026-01-01T00:00:00Z"/></w:tcPr><w:p><w:r><w:t>Cell</w:t></w:r></w:p></w:tc></w:tr></w:tbl>',
@@ -5826,25 +5909,6 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
         throw new Error(
           `Expected Word table revision (${fixture.name}) to fail lossPolicy: reject.`
         );
-      }
-      if (fixture.name === 'trPr-del') {
-        const impAllow = await importDocx(blob, {
-          lossPolicy: 'allow',
-          plugins: [...REVIEW_PLUGINS],
-        });
-
-        if (!impAllow.ok) {
-          throw new Error('Expected trPr-del allow import to succeed.');
-        }
-        const delTableNode = impAllow.document.children[0] as {
-          children?: unknown[];
-        };
-
-        if ((delTableNode.children?.length ?? 0) !== 1) {
-          throw new Error(
-            `Expected deleted table row to be omitted in proposed projection, got ${delTableNode.children?.length} rows.`
-          );
-        }
       }
     }
 
@@ -6893,9 +6957,250 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
         );
       }
     }
+
+    // 44. 5-part modern Word comments: spec URIs/ContentTypes, commentsExtensible dateUtc, people.xml.
+    {
+      const cmtEditor = createEditor({
+        initialValue: [
+          {
+            children: [
+              {
+                authored: [
+                  {
+                    at: 1_764_547_200_000,
+                    author: 'Bob Reviewer',
+                    change: 'bob-1',
+                    kind: 'insert',
+                  },
+                ],
+                text: 'Indemnity ',
+              },
+              { text: 'clause text' },
+            ],
+            type: 'paragraph',
+          },
+        ] as Value,
+        plugins: [...REVIEW_PLUGINS],
+        userId: 'Alice Counsel',
+      });
+      const cmtExp = await exportDocx(cmtEditor, {
+        comments: [
+          {
+            author: { initials: 'AC', name: 'Alice Counsel' },
+            body: [
+              {
+                children: [{ text: 'Cap liability at 12 months.' }],
+                type: 'paragraph',
+              },
+            ],
+            createdAt: '2026-12-01T14:30:00.000Z',
+            durableId: null,
+            id: 'c0',
+            parentId: null,
+            resolved: false,
+            target: {
+              range: {
+                anchor: { offset: 0, path: [0, 1] },
+                focus: { offset: 6, path: [0, 1] },
+              },
+            },
+          },
+          {
+            author: { initials: 'BR', name: 'Bob Reviewer' },
+            body: [
+              { children: [{ text: 'Agreed, updated.' }], type: 'paragraph' },
+            ],
+            createdAt: '2026-12-01T15:00:00.000Z',
+            durableId: null,
+            id: 'c1',
+            parentId: 'c0',
+            resolved: null,
+            target: {
+              range: {
+                anchor: { offset: 0, path: [0, 1] },
+                focus: { offset: 6, path: [0, 1] },
+              },
+            },
+          },
+        ],
+        lossPolicy: 'reject',
+        projection: 'review',
+      });
+
+      if (!cmtExp.ok) {
+        throw new Error(
+          `5-part comment export failed: ${JSON.stringify(cmtExp.diagnostics)}`
+        );
+      }
+      const cmtPkg = await readBoundedDocxPackage(
+        cmtExp.blob,
+        DEFAULT_DOCX_IMPORT_LIMITS
+      );
+      const relsXml = new TextDecoder().decode(
+        cmtPkg.entries.get('word/_rels/document.xml.rels')
+      );
+      const ctXml = new TextDecoder().decode(
+        cmtPkg.entries.get('[Content_Types].xml')
+      );
+      const commentsXml = new TextDecoder().decode(
+        cmtPkg.entries.get('word/comments.xml')
+      );
+      const extensibleXml = new TextDecoder().decode(
+        cmtPkg.entries.get('word/commentsExtensible.xml')
+      );
+      const peopleXml = new TextDecoder().decode(
+        cmtPkg.entries.get('word/people.xml')
+      );
+
+      if (
+        !relsXml.includes(
+          'http://schemas.microsoft.com/office/2016/09/relationships/commentsIds'
+        ) ||
+        !relsXml.includes(
+          'http://schemas.microsoft.com/office/2018/08/relationships/commentsExtensible'
+        ) ||
+        !relsXml.includes(
+          'http://schemas.microsoft.com/office/2011/relationships/people'
+        ) ||
+        !ctXml.includes(
+          'application/vnd.openxmlformats-officedocument.wordprocessingml.commentsExtended+xml'
+        ) ||
+        !ctXml.includes(
+          'application/vnd.openxmlformats-officedocument.wordprocessingml.commentsIds+xml'
+        ) ||
+        !ctXml.includes(
+          'application/vnd.openxmlformats-officedocument.wordprocessingml.commentsExtensible+xml'
+        ) ||
+        !ctXml.includes(
+          'application/vnd.openxmlformats-officedocument.wordprocessingml.people+xml'
+        ) ||
+        !commentsXml.includes('<w:annotationRef/>') ||
+        !extensibleXml.includes('w16cex:dateUtc="2026-12-01T14:30:00.000Z"') ||
+        !peopleXml.includes('w15:author="Alice Counsel"') ||
+        !peopleXml.includes('w15:author="Bob Reviewer"')
+      ) {
+        throw new Error('5-part MS-DOCX comment package invariants failed.');
+      }
+
+      // Override w:date in comments.xml with fake-Z local time; import must prefer w16cex:dateUtc.
+      const fakeZEntries = new Map(cmtPkg.entries);
+
+      fakeZEntries.set(
+        'word/comments.xml',
+        new TextEncoder().encode(
+          commentsXml.replace(
+            'w:date="2026-12-01T14:30:00.000Z"',
+            'w:date="2026-12-01T09:30:00.000Z"'
+          )
+        )
+      );
+      const fakeZImp = await importDocx(await writeDocxPackage(fakeZEntries), {
+        lossPolicy: 'reject',
+        plugins: [...REVIEW_PLUGINS],
+      });
+
+      if (
+        !fakeZImp.ok ||
+        fakeZImp.comments[0]?.createdAt !== '2026-12-01T14:30:00.000Z' ||
+        fakeZImp.comments[1]?.parentId !== fakeZImp.comments[0]?.id
+      ) {
+        throw new Error(
+          `Expected w16cex:dateUtc to override fake-Z w:date and preserve reply parentId, got: ${JSON.stringify(fakeZImp.ok ? fakeZImp.comments : fakeZImp.diagnostics)}`
+        );
+      }
+    }
+
+    // 45. Native w:rPrChange & w:pPrChange import as non-duplicated kind:'format' marks + atomic moveFrom/moveTo + point-anchored comment.
+    {
+      const baseDocExp = await exportDocx(
+        createEditor({
+          initialValue: [{ children: [{ text: 'Seed' }], type: 'paragraph' }],
+          plugins: [...REVIEW_PLUGINS],
+        }),
+        { projection: 'proposed' }
+      );
+
+      if (!baseDocExp.ok) throw new Error('Base export failed for case 45.');
+      const baseDocPkg = await readBoundedDocxPackage(
+        baseDocExp.blob,
+        DEFAULT_DOCX_IMPORT_LIMITS
+      );
+      const baseDocXml = new TextDecoder().decode(
+        baseDocPkg.entries.get('word/document.xml')
+      );
+      const bodyStart = baseDocXml.indexOf('<w:body>') + '<w:body>'.length;
+      const sectIdx = baseDocXml.indexOf('<w:sectPr');
+      const richBody = [
+        '<w:p><w:pPr><w:pStyle w:val="Heading2"/><w:pPrChange w:id="1" w:author="Ada" w:date="2026-12-01T10:00:00Z"><w:pPr/></w:pPrChange></w:pPr><w:r><w:rPr><w:b/><w:rPrChange w:id="2" w:author="Ada" w:date="2026-12-01T10:01:00Z"><w:rPr/></w:rPrChange></w:rPr><w:t>Term</w:t></w:r></w:p>',
+        '<w:p><w:moveFromRangeStart w:id="10" w:name="moveAlpha"/><w:moveFrom w:id="3" w:author="Ben" w:date="2026-12-01T10:02:00Z"><w:r><w:delText>Relocated </w:delText></w:r></w:moveFrom><w:moveFromRangeEnd w:id="10"/><w:r><w:t>middle </w:t></w:r><w:moveToRangeStart w:id="11" w:name="moveAlpha"/><w:moveTo w:id="4" w:author="Ben" w:date="2026-12-01T10:02:00Z"><w:r><w:t>Relocated</w:t></w:r></w:moveTo><w:moveToRangeEnd w:id="11"/></w:p>',
+        '<w:p><w:r><w:t>Check </w:t></w:r><w:commentRangeStart w:id="0"/><w:commentRangeEnd w:id="0"/><w:r><w:commentReference w:id="0"/></w:r><w:r><w:t>notice</w:t></w:r></w:p>',
+      ].join('');
+      const patchedEntries = new Map(baseDocPkg.entries);
+
+      patchedEntries.set(
+        'word/document.xml',
+        new TextEncoder().encode(
+          `${baseDocXml.slice(0, bodyStart)}${richBody}${baseDocXml.slice(sectIdx)}`
+        )
+      );
+      patchedEntries.set(
+        'word/comments.xml',
+        new TextEncoder().encode(
+          '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:comments xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:comment w:id="0" w:author="Cara" w:initials="CA" w:date="2026-12-01T10:05:00Z"><w:p><w:r><w:t>Point note</w:t></w:r></w:p></w:comment></w:comments>'
+        )
+      );
+      const richImp = await importDocx(await writeDocxPackage(patchedEntries), {
+        lossPolicy: 'reject',
+        plugins: [...REVIEW_PLUGINS],
+      });
+
+      if (!richImp.ok) {
+        throw new Error(
+          `Native format/move/point-comment import failed: ${JSON.stringify(richImp.diagnostics)}`
+        );
+      }
+      const firstBlock = richImp.document.children[0] as {
+        authored?: Array<{ kind?: string }>;
+        children: Array<{ authored?: Array<{ kind?: string }>; text?: string }>;
+        type: string;
+      };
+
+      if (
+        firstBlock.children.length !== 1 ||
+        firstBlock.children[0]?.text !== 'Term' ||
+        !firstBlock.authored?.some((m) => m.kind === 'format') ||
+        !firstBlock.children[0]?.authored?.some((m) => m.kind === 'format')
+      ) {
+        throw new Error(
+          `Expected w:rPrChange & w:pPrChange to import as single-node kind:'format' marks without duplicating text, got: ${JSON.stringify(firstBlock)}`
+        );
+      }
+      const moveEditor = createEditor({
+        initialValue: richImp.document,
+        plugins: [...REVIEW_PLUGINS],
+        userId: 'reviewer',
+      });
+      const moveChanges = moveEditor.read.authored
+        .changes()
+        .items.filter((c) => c.authorId === 'Ben');
+
+      if (
+        moveChanges.length !== 1 ||
+        moveChanges[0]?.id !== 'docx-move-moveAlpha'
+      ) {
+        throw new Error(
+          `Expected paired w:moveFrom/w:moveTo to form one atomic AuthoredChange, got: ${JSON.stringify(moveChanges)}`
+        );
+      }
+      if (richImp.comments[0]?.target === null) {
+        throw new Error(
+          'Expected point-anchored collapsed Word comment to snap to a non-null target range.'
+        );
+      }
+    }
   }
 
-  return cases.length + 43;
+  return cases.length + 45;
 };
 
 const main = async () => {

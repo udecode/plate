@@ -145,11 +145,16 @@ export type CollectedWordRevision = Readonly<{
   createdAt: number;
   id: string;
   kind: 'del' | 'ins' | 'moveFrom' | 'moveTo' | 'pPrChange' | 'rPrChange';
+  moveName?: string;
 }>;
 
 /** Inline node in the internal Word story tree, carrying revision & comment markers. */
 export type WordInlineNode =
   | Readonly<{
+      formatRevision?: Readonly<{
+        id: string;
+        previousMarks: DocxRunMarks;
+      }>;
       kind: 'text';
       marks: DocxRunMarks;
       revisions: readonly ActiveWordRevision[];
@@ -187,6 +192,11 @@ export type WordInlineNode =
       revisions: readonly ActiveWordRevision[];
     }>
   | Readonly<{
+      id: string;
+      kind: 'commentRef';
+      revisions: readonly ActiveWordRevision[];
+    }>
+  | Readonly<{
       alt?: string;
       heightPx?: number;
       kind: 'inlineImageBlock';
@@ -208,6 +218,14 @@ export type WordTableRow = Readonly<{
   cells: readonly WordTableCell[];
   header?: boolean;
   minHeightPx?: number;
+  revision?: ActiveWordRevision;
+}>;
+
+export type WordBlockFormatRevision = Readonly<{
+  id: string;
+  previousKind: 'heading' | 'paragraph';
+  previousLevel?: 1 | 2 | 3 | 4 | 5 | 6;
+  previousProps?: DocxImportBlockProps;
 }>;
 
 /** Block node in the internal Word story tree, carrying revision & binding metadata. */
@@ -215,6 +233,7 @@ export type WordBlockNode =
   | Readonly<{
       bindingIds?: readonly string[];
       children: readonly WordInlineNode[];
+      formatRevision?: WordBlockFormatRevision;
       kind: 'paragraph';
       paragraphBreak?: Readonly<{
         mode: 'delete' | 'insert';
@@ -226,6 +245,7 @@ export type WordBlockNode =
   | Readonly<{
       bindingIds?: readonly string[];
       children: readonly WordInlineNode[];
+      formatRevision?: WordBlockFormatRevision;
       kind: 'heading';
       level: 1 | 2 | 3 | 4 | 5 | 6;
       paragraphBreak?: Readonly<{
@@ -1251,14 +1271,60 @@ export const readWordStory = (
       );
     }
 
+    const moveName =
+      kind === 'moveFrom'
+        ? [...activeMoveFromRanges.values()].at(-1)
+        : kind === 'moveTo'
+          ? [...activeMoveToRanges.values()].at(-1)
+          : undefined;
+
     revisionsById.set(id, {
       authorId: rawAuthor || 'Unknown',
       createdAt: parsedDate ?? 0,
       id,
       kind,
+      ...(moveName ? { moveName } : {}),
     });
 
     return id;
+  };
+
+  const activeMoveFromRanges = new Map<string, string>();
+  const activeMoveToRanges = new Map<string, string>();
+
+  const handleMoveRangeElement = (el: XmlElement): boolean => {
+    if (isWordElement(el, 'moveFromRangeStart')) {
+      const id = wordAttr(el, 'id');
+      const name = wordAttr(el, 'name');
+
+      if (id && name) activeMoveFromRanges.set(id, name);
+
+      return true;
+    }
+    if (isWordElement(el, 'moveFromRangeEnd')) {
+      const id = wordAttr(el, 'id');
+
+      if (id) activeMoveFromRanges.delete(id);
+
+      return true;
+    }
+    if (isWordElement(el, 'moveToRangeStart')) {
+      const id = wordAttr(el, 'id');
+      const name = wordAttr(el, 'name');
+
+      if (id && name) activeMoveToRanges.set(id, name);
+
+      return true;
+    }
+    if (isWordElement(el, 'moveToRangeEnd')) {
+      const id = wordAttr(el, 'id');
+
+      if (id) activeMoveToRanges.delete(id);
+
+      return true;
+    }
+
+    return false;
   };
 
   const blockBindingsStack: Array<Set<string>> = [];
@@ -1336,7 +1402,8 @@ export const readWordStory = (
     paragraphStyle: ResolvedParagraphStyle,
     inHyperlink: boolean,
     out: WordInlineNode[],
-    fieldState: FieldState
+    fieldState: FieldState,
+    formatRevision?: Readonly<{ id: string; previousMarks: DocxRunMarks }>
   ) => {
     const resolved = styles.resolveRun(
       rPr,
@@ -1361,6 +1428,7 @@ export const readWordStory = (
         sawHiddenText = true;
       } else {
         activeFieldTarget(out, fieldState).push({
+          ...(formatRevision ? { formatRevision } : {}),
           kind: 'text',
           marks: resolved.marks,
           revisions: currentRevisions(),
@@ -1492,7 +1560,18 @@ export const readWordStory = (
       if (isWordElement(child, 'commentReference')) {
         const id = wordAttr(child, 'id');
 
-        if (id) referencedComments.add(id);
+        if (id) {
+          referencedComments.add(id);
+          flushRunText();
+          activeFieldTarget(out, fieldState).push({
+            id,
+            kind: 'commentRef',
+            revisions: currentRevisions(),
+          });
+        }
+        continue;
+      }
+      if (isWordElement(child, 'annotationRef')) {
         continue;
       }
       if (isWordElement(child, 'footnoteRef')) {
@@ -1765,6 +1844,10 @@ export const readWordStory = (
         continue;
       }
 
+      if (handleMoveRangeElement(child)) {
+        continue;
+      }
+
       if (isWordElement(child, 'commentRangeStart')) {
         const id = wordAttr(child, 'id');
 
@@ -1819,6 +1902,33 @@ export const readWordStory = (
             const revId = registerRevision(rPrChange, 'rPrChange');
 
             if (revId) {
+              const hasNonTextRunChild = xmlChildElements(child).some(
+                (rc) =>
+                  isWordElement(rc, 'drawing') ||
+                  isWordElement(rc, 'pict') ||
+                  isWordElement(rc, 'object') ||
+                  isWordElement(rc, 'fldChar') ||
+                  isWordElement(rc, 'instrText') ||
+                  isWordElement(rc, 'footnoteReference') ||
+                  isWordElement(rc, 'endnoteReference')
+              );
+
+              if (
+                oldRunResolved.hidden === newRunResolved.hidden &&
+                !hasNonTextRunChild
+              ) {
+                extractRunContent(
+                  child,
+                  rPr,
+                  paragraphStyle,
+                  inHyperlink,
+                  out,
+                  fieldState,
+                  { id: revId, previousMarks: oldRunResolved.marks }
+                );
+                continue;
+              }
+
               activeRevisions.push({ id: revId, mode: 'delete' });
               inFormatChangeDeletePass += 1;
               extractRunContent(
@@ -1893,6 +2003,10 @@ export const readWordStory = (
           );
           out.push(...linkChildren);
         }
+        continue;
+      }
+
+      if (handleMoveRangeElement(child)) {
         continue;
       }
 
@@ -2189,7 +2303,10 @@ export const readWordStory = (
 
       if (
         inlines.every(
-          (item) => item.kind === 'commentStart' || item.kind === 'commentEnd'
+          (item) =>
+            item.kind === 'commentStart' ||
+            item.kind === 'commentEnd' ||
+            item.kind === 'commentRef'
         ) &&
         !resolved.isCodeBlock &&
         hasParagraphBottomRule(pPr)
@@ -2302,7 +2419,10 @@ export const readWordStory = (
           const mode: 'delete' | 'insert' =
             breakKind === 'ins' || breakKind === 'moveTo' ? 'insert' : 'delete';
           const visibleInlines = inlines.filter(
-            (item) => item.kind !== 'commentStart' && item.kind !== 'commentEnd'
+            (item) =>
+              item.kind !== 'commentStart' &&
+              item.kind !== 'commentEnd' &&
+              item.kind !== 'commentRef'
           );
           const allInlinesHaveSameRev =
             visibleInlines.length > 0 &&
@@ -2356,7 +2476,8 @@ export const readWordStory = (
             (item) =>
               item.kind === 'text' ||
               item.kind === 'commentStart' ||
-              item.kind === 'commentEnd'
+              item.kind === 'commentEnd' ||
+              item.kind === 'commentRef'
           )
         ) {
           const codeInlines: WordInlineNode[] = segmentInlines.map((item) =>
@@ -2434,7 +2555,10 @@ export const readWordStory = (
       let currentText: WordInlineNode[] = [];
       const hasVisibleInlines = (items: readonly WordInlineNode[]) =>
         items.some(
-          (item) => item.kind !== 'commentStart' && item.kind !== 'commentEnd'
+          (item) =>
+            item.kind !== 'commentStart' &&
+            item.kind !== 'commentEnd' &&
+            item.kind !== 'commentRef'
         );
 
       const flushTextSegment = (isTrailing = false) => {
@@ -2720,6 +2844,7 @@ export const readWordStory = (
         cells: MutableCell[];
         header: boolean;
         minHeightPx?: number;
+        revision?: ActiveWordRevision;
       }> = [];
       // Track active vertical merge anchor cells by grid column index.
       const activeVMerge = new Map<number, MutableCell>();
@@ -2760,6 +2885,9 @@ export const readWordStory = (
             handleBookmarkElement(child);
             continue;
           }
+          if (handleMoveRangeElement(child)) {
+            continue;
+          }
           if (isWordElement(child, targetLocal)) {
             onItem(child);
             continue;
@@ -2779,6 +2907,10 @@ export const readWordStory = (
             walkTableChildren(child, targetLocal, onItem);
             continue;
           }
+          if (handleMoveRangeElement(child)) {
+            continue;
+          }
+
           if (isWordElement(child, 'ins') || isWordElement(child, 'moveTo')) {
             recordTableStructuralRevision();
             walkTableChildren(child, targetLocal, onItem);
@@ -2811,13 +2943,34 @@ export const readWordStory = (
         const rowShd = readWordShading(wordChild(tblPrEx, 'shd'));
         const trPr = wordChild(child, 'trPr');
 
-        if (wordChild(trPr, 'del')) {
-          recordTableStructuralRevision();
+        const trDelEl = wordChild(trPr, 'del');
+        const trInsEl = wordChild(trPr, 'ins');
+        const trPrChangeEl = wordChild(trPr, 'trPrChange');
+        let rowRevision: ActiveWordRevision | undefined;
 
-          return;
-        }
-        if (wordChild(trPr, 'ins') || wordChild(trPr, 'trPrChange')) {
+        if (trPrChangeEl || (trDelEl && trInsEl)) {
           recordTableStructuralRevision();
+          if (trDelEl && !trInsEl) {
+            return;
+          }
+        } else if (trDelEl) {
+          const revId = registerRevision(trDelEl, 'del');
+
+          if (revId) {
+            rowRevision = { id: revId, mode: 'delete' };
+          } else {
+            recordTableStructuralRevision();
+
+            return;
+          }
+        } else if (trInsEl) {
+          const revId = registerRevision(trInsEl, 'ins');
+
+          if (revId) {
+            rowRevision = { id: revId, mode: 'insert' };
+          } else {
+            recordTableStructuralRevision();
+          }
         }
         const rowHeader = wordChild(trPr, 'tblHeader') !== undefined;
         const gridBefore = Number(
@@ -2952,8 +3105,43 @@ export const readWordStory = (
           cells,
           header: rowHeader,
           ...(minHeightPx === undefined ? {} : { minHeightPx }),
+          ...(rowRevision ? { revision: rowRevision } : {}),
         });
       });
+
+      const hasAnyRowRevision = rowData.some(
+        (row) => row.revision !== undefined
+      );
+
+      if (hasAnyRowRevision) {
+        const allRowsDeleted =
+          rowData.length > 0 &&
+          rowData.every((row) => row.revision?.mode === 'delete');
+        const spansAcrossRevisedRow = rowData.some((row, rIdx) =>
+          row.cells.some((cell) => {
+            if (cell.rowSpan <= 1) return false;
+            const baseRev = row.revision;
+
+            for (let k = 1; k < cell.rowSpan; k += 1) {
+              const targetRow = rowData[rIdx + k];
+
+              if (
+                !targetRow ||
+                targetRow.revision?.id !== baseRev?.id ||
+                targetRow.revision?.mode !== baseRev?.mode
+              ) {
+                return true;
+              }
+            }
+
+            return false;
+          })
+        );
+
+        if (allRowsDeleted || spansAcrossRevisedRow) {
+          recordTableStructuralRevision();
+        }
+      }
 
       const rowCount = rowData.length;
       const resolvedRows = rowData.map((row) => ({
@@ -3007,6 +3195,7 @@ export const readWordStory = (
         ...(row.minHeightPx === undefined
           ? {}
           : { minHeightPx: row.minHeightPx }),
+        ...(row.revision ? { revision: row.revision } : {}),
       }));
 
       // Suppress identical uniform thin default borders stamped on every cell (Google Docs / LibreOffice).
@@ -3028,6 +3217,7 @@ export const readWordStory = (
         ...(row.minHeightPx === undefined
           ? {}
           : { minHeightPx: row.minHeightPx }),
+        ...(row.revision ? { revision: row.revision } : {}),
       }));
 
       const columnWidthsPx =
@@ -3357,6 +3547,10 @@ export const readWordStory = (
         continue;
       }
 
+      if (handleMoveRangeElement(child)) {
+        continue;
+      }
+
       if (isWordElement(child, 'p')) {
         const pPr = wordChild(child, 'pPr');
         const pPrChange = wordChild(pPr, 'pPrChange');
@@ -3597,6 +3791,60 @@ export const readWordStory = (
                 }
               }
 
+              const isCompatibleParagraphFormatChange =
+                !oldIsHr &&
+                !newIsHr &&
+                !oldResolved.isBlockquote &&
+                !newResolved.isBlockquote &&
+                !oldResolved.isCodeBlock &&
+                !newResolved.isCodeBlock &&
+                !hasDrawing;
+
+              if (isCompatibleParagraphFormatChange) {
+                const emitted = readSingleParagraph(child, pPr, listItem);
+
+                if (
+                  emitted.length === 1 &&
+                  (emitted[0].kind === 'paragraph' ||
+                    emitted[0].kind === 'heading')
+                ) {
+                  const prevProps: DocxImportBlockProps | undefined =
+                    oldResolved.align !== undefined ||
+                    oldResolved.indentPx !== undefined ||
+                    oldResolved.lineHeight !== undefined ||
+                    oldListItem !== undefined
+                      ? {
+                          ...(oldResolved.align
+                            ? { align: oldResolved.align }
+                            : {}),
+                          ...(oldResolved.indentPx !== undefined
+                            ? { indentPx: oldResolved.indentPx }
+                            : {}),
+                          ...(oldResolved.lineHeight !== undefined
+                            ? { lineHeight: oldResolved.lineHeight }
+                            : {}),
+                          ...(oldListItem ? { list: oldListItem } : {}),
+                        }
+                      : undefined;
+
+                  rawBlocks.push({
+                    ...emitted[0],
+                    formatRevision: {
+                      id: revId,
+                      previousKind:
+                        oldResolved.headingLevel !== undefined
+                          ? 'heading'
+                          : 'paragraph',
+                      ...(oldResolved.headingLevel !== undefined
+                        ? { previousLevel: oldResolved.headingLevel }
+                        : {}),
+                      ...(prevProps ? { previousProps: prevProps } : {}),
+                    },
+                  });
+                  continue;
+                }
+              }
+
               activeRevisions.push({ id: revId, mode: 'delete' });
               inFormatChangeDeletePass += 1;
               rawBlocks.push(
@@ -3739,6 +3987,10 @@ export const readWordStory = (
         isWordElement(child, 'smartTag')
       ) {
         rawBlocks.push(...readBlockContainer(child, suppressTocFields));
+        continue;
+      }
+
+      if (handleMoveRangeElement(child)) {
         continue;
       }
 

@@ -33,6 +33,9 @@ const COMMENTS_IDS_TYPES = new Set([
 const COMMENTS_EXTENSIBLE_TYPES = new Set([
   'http://schemas.microsoft.com/office/2018/08/relationships/commentsExtensible',
 ]);
+const PEOPLE_TYPES = new Set([
+  'http://schemas.microsoft.com/office/2011/relationships/people',
+]);
 
 export type ResolvedDocxParts = Readonly<{
   commentsExtendedPart: string | undefined;
@@ -46,6 +49,7 @@ export type ResolvedDocxParts = Readonly<{
   headerParts: readonly string[];
   mainDocumentPart: string;
   numberingPart: string | undefined;
+  peoplePart: string | undefined;
   stylesPart: string | undefined;
 }>;
 
@@ -186,6 +190,12 @@ export const resolveDocxPackageParts = (
       NUMBERING_TYPES,
       entries,
       'word/numbering.xml'
+    ),
+    peoplePart: firstInternalTarget(
+      mainRels,
+      PEOPLE_TYPES,
+      entries,
+      'word/people.xml'
     ),
     stylesPart: firstInternalTarget(
       mainRels,

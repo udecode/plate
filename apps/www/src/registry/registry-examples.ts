@@ -1815,6 +1815,20 @@ export const demoExamples: Registry['items'] = (
       type: 'registry:example',
     },
     {
+      description:
+        'Open a Word redline with tracked changes and comments, review it, and export it back to .docx.',
+      files: [
+        { path: 'examples/docx-review-demo.tsx', type: 'registry:example' },
+        {
+          path: 'examples/values/docx-review-value.tsx',
+          type: 'registry:example',
+        },
+      ],
+      name: 'docx-review-demo',
+      title: 'Word Redline Review',
+      type: 'registry:example',
+    },
+    {
       description: 'Copy paste from HTML to Plate.',
       files: [
         { path: 'examples/demo.tsx', type: 'registry:example' },

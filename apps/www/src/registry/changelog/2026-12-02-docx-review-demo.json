@@ -1,0 +1,58 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-02-docx-review-demo",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-02-docx-review-demo.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-02",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "new",
+  "summary": "Add Word redline review demo and register tracked-change authors on DOCX import",
+  "targets": [
+    {
+      "name": "docx-review-demo",
+      "files": [
+        "apps/www/src/registry/examples/docx-review-demo.tsx",
+        "apps/www/src/registry/examples/values/docx-review-value.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "import-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/import-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-02-docx-review-word-redline-demo-register-c61cc4b5",
+      "kind": "new",
+      "summary": "Add Word redline review demo and register tracked-change authors on DOCX import",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["docx-review-demo", "import-toolbar-button"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-02",
+          "entry": "2026-12-02-docx-review-demo",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

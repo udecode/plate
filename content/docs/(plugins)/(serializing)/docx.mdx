@@ -184,7 +184,7 @@ Exact export admits a closed set of passive package content:
 
 ### Import comments
 
-The importer returns comment format facts without writing app comment storage. Each `DocxComment` can include a rich Plate `body`, an exact `target.range` that addresses the returned document, Word author and date metadata, a durable ID, a parent ID, and resolved state.
+The importer returns comment format facts without writing app comment storage. Each `DocxComment` can include a rich Plate `body`, an exact `target.range` that addresses the returned document, Word author and date metadata, a durable ID, a parent ID, and resolved state. Import reads all five modern Word comment parts (`word/comments.xml`, `word/commentsExtended.xml`, `word/commentsIds.xml`, `word/commentsExtensible.xml`, and `word/people.xml`), prefers real UTC `w16cex:dateUtc` over Word's local-time `w:date`, resolves multi-paragraph `w14:paraId` reply chains, and snaps point-anchored or reference-only comments inside non-empty text blocks to the enclosing word or character span.
 
 Use `fromDocxComments(editor, result.comments)` from `platejs/docx/import` to map imported Word comments onto an editor that installs `BaseCommentsPlugin`, returning `{ imported, originals, skipped, upserts, users }` ready for `applyRemote({ upserts })`, `toDocxComments`, and `UserDirectoryProvider`:
 
@@ -202,7 +202,7 @@ if (imported.ok) {
 
 ### Import tracked revisions
 
-Include `AuthoredPlugin` from `platejs/authored` in `plugins` to keep Word revisions. Supported insertions, deletions, moves, run property changes, and paragraph property changes then become pending authored changes. Each change takes its Word revision's ID, as `docx-<id>`, and its author and date. A missing author or an invalid date reports `lossy-content` (failing under the default `lossPolicy: "reject"`, or warning under `lossPolicy: "allow"`), and an invalid date imports as time 0.
+Include `AuthoredPlugin` from `platejs/authored` in `plugins` to keep Word revisions. Supported insertions, deletions, paired moves (`w:moveFromRangeStart`/`w:moveToRangeStart` grouped under one atomic `docx-move-<name>` change ID), table row insertions and deletions (`w:trPr/w:ins` and `w:trPr/w:del` on unmerged row boundaries), paragraph-mark split/join redlines, and non-hidden `w:rPrChange` or compatible `w:pPrChange` formatting changes become native pending authored changes (`insert`, `delete`, `format`, `split`, `join`). Each standalone change takes its Word revision's ID, as `docx-<id>`, and its author and date. A missing author or an invalid date reports `lossy-content` (failing under the default `lossPolicy: "reject"`, or warning under `lossPolicy: "allow"`), and an invalid date imports as time 0.
 
 Without `AuthoredPlugin`, or when the revisions cannot map to the installed schema, the importer flattens them into the proposed document and reports `lossy-content` (failing under the default `lossPolicy: "reject"`, or warning under `lossPolicy: "allow"`).
 
@@ -336,7 +336,7 @@ const result = await exportDocx(editor, {
 
 Unrendered named roots (stored roots not emitted by any `formats.docx` encoder), document metadata, removed link destinations, and other properties DOCX cannot represent are warnings under both policies. Named roots emitted through `contentRoot(slot)` export without a `named-root` warning. An `accepted` export omits a comment whose annotated content that projection excludes, and reports a warning, as Word does when the annotated suggestion is rejected.
 
-A `review` export whose table holds a pending row, column, or table format change reports a `lossy-content` diagnostic with the table's path, including when `source` would otherwise return the retained file unchanged, because Word revisions cannot represent those table changes. Default `lossPolicy: "reject"` refuses the export (`ok: false`), and `lossPolicy: "allow"` exports with the warning.
+A `review` export writes clean table row insertions and deletions as native `<w:trPr><w:ins/>` and `<w:trPr><w:del/>` revisions when no merged-cell boundary conflicts. A table holding a pending column, single-cell, merged-row, nested table-insertion row, or table/row/cell format change reports a `lossy-content` diagnostic with the table's path, including when `source` would otherwise return the retained file unchanged, because Word revisions cannot represent those table changes losslessly. Default `lossPolicy: "reject"` refuses the export (`ok: false`), and `lossPolicy: "allow"` exports with the warning.
 
 A heading, list, table or other block inside a blockquote exports in its place but outside the quote. A blockquote inside a blockquote merges into the outer quote. Two blockquotes in a row come back from Word as one quote when the first ends and the second starts with a paragraph that is not a list item. Each case reports a `quote-structure` warning under both policies.
 
@@ -394,7 +394,7 @@ const result = await exportDocx(editor, {
 
 `toDocxComments` exports attached range threads and, for the `review` projection, pending suggestion threads (`type: 'change'`). Passing `originals` preserves original Word IDs, authors, timestamps, unresolved `resolved: null` state, and array order so unchanged exports keep exact `source` reuse, while a reopened Word comment exports with `resolved: false`.
 
-The same `formats.docx` compiler handles the main document and rich comment bodies. Comments may target ranges in the main document or in any emitted named root, and multiple comments sharing one text host preserve their exact ranges. Under the default `lossPolicy`, a comment without a complete range in a single emitted occurrence fails the export; with `lossPolicy: "allow"` the export omits it with a warning.
+The same `formats.docx` compiler handles the main document and rich comment bodies. When comments are present, export writes all five modern Word comment parts (`word/comments.xml` with `CommentText`, `CommentReference`, and `<w:annotationRef/>`, `word/commentsExtended.xml`, `word/commentsIds.xml`, `word/commentsExtensible.xml` with UTC `w16cex:dateUtc`, and `word/people.xml` for comment and revision authors) using official MS-DOCX relationship URIs and content types. Comments may target ranges in the main document or in any emitted named root, and multiple comments sharing one text host preserve their exact ranges. Under the default `lossPolicy`, a comment without a complete range in a single emitted occurrence fails the export; with `lossPolicy: "allow"` the export omits it with a warning.
 
 ### Styling
 
@@ -419,8 +419,8 @@ Equations export as Word math built from KaTeX's MathML, with `katex` loaded laz
 | Paragraphs, headings, supported marks and properties               | Decode and export directly to OOXML through installed `formats.docx` mappings                               |
 | Lists, links, bookmarks, rows, cells, and spans                    | Preserve supported semantic structure; omit Word layout details with diagnostics                            |
 | Footnotes                                                          | Export `footnoteReference` and `footnoteDefinition` nodes to `word/footnotes.xml` and import relationship-resolved footnotes back when footnote plugins are installed; report dropped footnotes when absent |
-| Tracked revisions                                                  | Preserve supported insert, delete, move, run-property, and paragraph-property changes when `plugins` include `AuthoredPlugin`; otherwise flatten with a `lossy-content` warning |
-| Main-body comments                                                 | Preserve rich bodies, ranges, author/date metadata, durable IDs, replies, and resolved state when present   |
+| Tracked revisions                                                  | Preserve supported insert, delete, paired move, table row (`w:trPr/w:ins`, `w:trPr/w:del`), native `format` run/paragraph property, and split/join changes when `plugins` include `AuthoredPlugin`; otherwise flatten with a `lossy-content` warning |
+| Main-body comments                                                 | Round-trip all five modern Word comment parts (`comments.xml`, `commentsExtended.xml`, `commentsIds.xml`, `commentsExtensible.xml`, `people.xml`), preserving rich bodies, ranges (including snapped point anchors), UTC timestamps, durable IDs, threaded replies, and resolved state |
 | Embedded images during import                                      | Decode bounded internal raster body images (`PNG`, `JPEG`, `GIF`, `BMP`, `WebP`, `AVIF`) through `BaseImagePlugin` within `maxImageBytes` and `maxTotalImageBytes`; omit external, non-raster, comment, oversized, or unmapped images with `resource-omitted` |
 | Code blocks                                                        | Export with Word's `HTML Preformatted` style and import back into `BaseCodeBlockPlugin` while preserving spaces, line breaks, comments, and tracked revisions |
 | Links and images during export                                     | Write absolute navigation-safe links and PNG, JPEG, GIF, or BMP images; report removed destinations and omitted images |
@@ -521,6 +521,12 @@ exportDocx(
 A successful result (`ok: true`) contains `blob` and `readonly DocxWarningDiagnostic[]` (warnings only). A failed result (`ok: false`) contains a nonempty error-first diagnostic tuple (`readonly [DocxErrorDiagnostic, ...DocxDiagnostic[]]`) and no `blob`. `platejs/docx/export` exports `DocxDiagnostic`, `DocxErrorDiagnostic`, and `DocxWarningDiagnostic`.
 
 See [Authored Changes](/docs/authored-changes) for the editor's accepted, proposed, and review projections.
+
+## Examples
+
+### Tracked changes and comments review
+
+<ComponentPreview name="docx-review-demo" caption="Drop a Word .docx file or review the redlined agreement to accept or reject tracked changes, reply to threaded comments, and export back to Word." />
 
 ## Pro and Business
 

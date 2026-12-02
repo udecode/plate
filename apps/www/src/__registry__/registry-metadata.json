@@ -1,5 +1,5 @@
 {
-  "generation": "f3e1e60cac1e23f876d80aa36ad53326af920c061d166861e06c7101da55630b",
+  "generation": "a06aebe9cfb1fe3b266a148d465afcaed3f08a6ec79373bc102d5a9b7a20e72b",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -10117,6 +10117,48 @@
             "@plate/import-toolbar-button",
             "@plate/toolbar",
             "@plate/user-directory"
+          ]
+        },
+        {
+          "description": "Open a Word redline with tracked changes and comments, review it, and export it back to .docx.",
+          "files": [
+            {
+              "path": "examples/docx-review-demo.tsx",
+              "type": "registry:example"
+            },
+            {
+              "path": "examples/values/docx-review-value.tsx",
+              "type": "registry:example"
+            }
+          ],
+          "name": "docx-review-demo",
+          "title": "Word Redline Review",
+          "type": "registry:example",
+          "meta": {
+            "registry": false
+          },
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "katex@0.16.22",
+            "lucide-react",
+            "platejs",
+            "sonner"
+          ],
+          "registryDependencies": [
+            "@plate/basic-blocks",
+            "@plate/basic-marks",
+            "@plate/comment",
+            "@plate/comment-toolbar-button",
+            "@plate/discussion",
+            "@plate/docx-export",
+            "@plate/docx-source",
+            "@plate/editor",
+            "@plate/suggestion",
+            "@plate/suggestion-review-bar",
+            "@plate/table",
+            "@plate/toolbar",
+            "@plate/user-directory",
+            "popover"
           ]
         },
         {
@@ -20743,6 +20785,48 @@
             "@plate/import-toolbar-button",
             "@plate/toolbar",
             "@plate/user-directory"
+          ]
+        },
+        {
+          "description": "Open a Word redline with tracked changes and comments, review it, and export it back to .docx.",
+          "files": [
+            {
+              "path": "examples/docx-review-demo.tsx",
+              "type": "registry:example"
+            },
+            {
+              "path": "examples/values/docx-review-value.tsx",
+              "type": "registry:example"
+            }
+          ],
+          "name": "docx-review-demo",
+          "title": "Word Redline Review",
+          "type": "registry:example",
+          "meta": {
+            "registry": false
+          },
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "katex@0.16.22",
+            "lucide-react",
+            "platejs",
+            "sonner"
+          ],
+          "registryDependencies": [
+            "@plate/basic-blocks",
+            "@plate/basic-marks",
+            "@plate/comment",
+            "@plate/comment-toolbar-button",
+            "@plate/discussion",
+            "@plate/docx-export",
+            "@plate/docx-source",
+            "@plate/editor",
+            "@plate/suggestion",
+            "@plate/suggestion-review-bar",
+            "@plate/table",
+            "@plate/toolbar",
+            "@plate/user-directory",
+            "popover"
           ]
         },
         {

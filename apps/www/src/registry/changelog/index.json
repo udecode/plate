@@ -217,6 +217,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-02-docx-review-demo",
+      "href": "/registry/changelog/2026-12-02-docx-review-demo.json",
+      "status": "draft",
+      "kind": "new",
+      "summary": "Add Word redline review demo and register tracked-change authors on DOCX import",
+      "change": {
+        "type": "source",
+        "date": "2026-12-02",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["docx-review-demo", "import-toolbar-button"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-02-export-shell-and-popover-craft",
       "href": "/registry/changelog/2026-12-02-export-shell-and-popover-craft.json",
       "status": "draft",

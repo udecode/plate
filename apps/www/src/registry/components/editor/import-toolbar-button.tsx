@@ -9,6 +9,7 @@ import {
   type EditorApplicationSchema,
   type EditorDocumentValue,
 } from 'platejs';
+import { AuthoredPlugin } from 'platejs/authored';
 import { BaseCommentsPlugin } from 'platejs/comments';
 import { CommentsPlugin } from 'platejs/comments/react';
 import type { ImportedDocxComments } from 'platejs/docx/import';
@@ -400,7 +401,24 @@ export function ImportToolbarButton({
               return;
             }
 
-            const adoptedUsers = adopted?.users ?? {};
+            const adoptedUsers: Record<string, { id: string; name: string }> = {
+              ...adopted?.users,
+            };
+            const authoredPortal = importedEditor.plugin(AuthoredPlugin);
+
+            if (authoredPortal.installed) {
+              for (const change of authoredPortal.read.changes().items) {
+                if (
+                  change.authorId &&
+                  !Object.hasOwn(adoptedUsers, change.authorId)
+                ) {
+                  adoptedUsers[change.authorId] = {
+                    id: change.authorId,
+                    name: change.authorId,
+                  };
+                }
+              }
+            }
             const hasAdoptedUsers = Object.keys(adoptedUsers).length > 0;
 
             if (hasAdoptedUsers && latest.userDirectory.writable) {
