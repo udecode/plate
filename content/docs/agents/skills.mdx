@@ -1,6 +1,9 @@
 ---
 title: Skills
 description: Install the Plate coding-agent skill and its workflow reference guides.
+docs:
+  - route: /pricing
+    title: Pro & Business
 ---
 
 The `plate` skill gives coding agents a short router and focused reference guides for building, testing, and upgrading Plate editors.
@@ -66,3 +69,7 @@ Follow the plate skill. Read node_modules/platejs/dist/docs/llms.txt first, chec
 ## Reporting a Plate bug
 
 When an agent hits a failure inside `platejs` rather than your app code, `references/report-a-bug.md` instructs it to write a minimal reproduction outside your app, check open issues in `udecode/plate`, show you the draft report, and wait for your confirmation before filing.
+
+## Pro and Business
+
+Plate Pro ships `plate-deploy-cloudflare`, `plate-deploy-vercel`, and `plate-upgrade` through `plate skills sync` for 1-command self-host deployment and 3-way upgrades across customized Plate UI files. Plate Business adds the `plate-security-hardening` skill alongside `@plate-business/security-kernel`, `@plate-business/compliance-pdf`, `@plate-business/security-proof`, and `plate verify` CI. See [Pricing](/pricing).
