@@ -1743,6 +1743,9 @@
         "source": "apps/www/src/registry/components/editor/guardrails.tsx",
         "dataAttributes": [
           {
+            "name": "data-guardrail-rule"
+          },
+          {
             "name": "data-slot",
             "values": [
               "guardrails-panel"
@@ -1752,9 +1755,9 @@
             "name": "data-state"
           }
         ],
-        "description": "Authoritative live compliance panel reading directly from `evaluateEditorGuardrails` (raw + accepted + proposed views) alongside clickable one-step `BaseLintPlugin` fixes.",
+        "description": "Live compliance panel reading `evaluateEditorGuardrails` (raw + accepted + proposed views), with one human title, one status pill and one fix button per finding.",
         "extends": [
-          "Readonly<{ onSimulateExport?: (report: EditorGuardrailReport) => void; pack: CompiledGuardrailRulepack | GuardrailRulepack; }>"
+          "Readonly<{ className?: string; pack: CompiledGuardrailRulepack | GuardrailRulepack; }>"
         ]
       }
     ],
@@ -2216,13 +2219,6 @@
         ],
         "source": "apps/www/src/registry/components/editor/playbook.tsx",
         "dataAttributes": [
-          {
-            "name": "data-posture",
-            "values": [
-              "accepted",
-              "proposed"
-            ]
-          },
           {
             "name": "data-slot",
             "values": [

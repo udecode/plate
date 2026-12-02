@@ -1,5 +1,6 @@
 'use client';
 
+import { cn } from 'cn';
 import {
   BaseCodeBlockPlugin,
   definePlugin,
@@ -19,7 +20,9 @@ import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
 import {
+  type CompiledGuardrailRule,
   type CompiledGuardrailRulepack,
+  type GuardrailDlpDetector,
   compileGuardrailRulepack,
   evaluateGuardrailDocument,
   evaluateGuardrailNodes,
@@ -36,7 +39,7 @@ import {
 
 export const FINTECH_GUARDRAIL_PACK: GuardrailRulepack = {
   id: 'fintech-finra-2210',
-  name: 'Fintech (FINRA 2210 + DLP)',
+  name: 'Fintech · FINRA',
   rules: [
     {
       category: 'claim',
@@ -45,7 +48,7 @@ export const FINTECH_GUARDRAIL_PACK: GuardrailRulepack = {
       enforcement: 'block-commit',
       id: 'finra/promissory-claim',
       message:
-        'Promissory return claims require risk disclosure or softer language (FINRA Rule 2210).',
+        'Promising returns needs a risk disclosure or softer wording (FINRA Rule 2210).',
       phrases: [
         'guaranteed returns',
         'risk-free',
@@ -53,7 +56,7 @@ export const FINTECH_GUARDRAIL_PACK: GuardrailRulepack = {
         'never lose money',
         'guaranteed profit',
       ],
-      replacement: 'historically strong returns (subject to market risk)',
+      fixes: [{ label: 'Soften claim', text: 'competitive returns' }],
       requireDisclosure: [
         'past performance is not indicative of future results',
         'investing involves risk of loss',
@@ -138,7 +141,7 @@ export const FINTECH_GUARDRAIL_PACK: GuardrailRulepack = {
 
 export const HEALTHCARE_GUARDRAIL_PACK: GuardrailRulepack = {
   id: 'healthcare-hipaa-fda',
-  name: 'Healthcare (HIPAA + FDA Claims)',
+  name: 'Healthcare · HIPAA',
   rules: [
     {
       category: 'claim',
@@ -190,7 +193,7 @@ export const HEALTHCARE_GUARDRAIL_PACK: GuardrailRulepack = {
 
 export const BRAND_DLP_GUARDRAIL_PACK: GuardrailRulepack = {
   id: 'brand-dlp-default',
-  name: 'Brand Style + Secrets DLP',
+  name: 'Brand and secrets',
   rules: [
     {
       category: 'dlp',
@@ -648,8 +651,7 @@ export function GuardrailsDraftBanner({
                 aria-hidden="true"
                 className={`size-1.5 shrink-0 rounded-full ${SEVERITY_DOT[item.severity]}`}
               />
-              <span className="font-mono text-xs">{item.ruleId}</span>
-              <span>: {item.message}</span>
+              <span>{item.message}</span>
             </li>
           ))}
         </ul>
@@ -863,22 +865,43 @@ export function resolveGuardrailLintMatches(
   });
 }
 
+const DETECTOR_TITLE: Record<GuardrailDlpDetector, string> = {
+  'api-token': 'API secret',
+  'aws-key': 'AWS access key',
+  'credit-card': 'Card number',
+  email: 'Personal email',
+  iban: 'Bank account number',
+  'private-key': 'Private key',
+  ssn: 'Social Security number',
+};
+
+const ruleTitle = (rule: CompiledGuardrailRule | undefined) => {
+  if (!rule) return 'Custom rule';
+  if (rule.kind === 'dlp') return DETECTOR_TITLE[rule.detector];
+  if (rule.kind === 'banned-claim') return 'Risky claim';
+  return 'Word choice';
+};
+
 /**
- * Authoritative live compliance panel reading directly from
- * `evaluateEditorGuardrails` (raw + accepted + proposed views) alongside
- * clickable one-step `BaseLintPlugin` fixes.
+ * Live compliance panel reading `evaluateEditorGuardrails` (raw + accepted +
+ * proposed views), with one human title, one status pill and one fix button
+ * per finding.
  */
 export function GuardrailsPanel({
-  onSimulateExport,
+  className,
   pack,
 }: Readonly<{
-  onSimulateExport?: (report: EditorGuardrailReport) => void;
+  className?: string;
   pack: CompiledGuardrailRulepack | GuardrailRulepack;
 }>) {
   const editor = useEditor();
   const lint = editor.plugin(BaseLintPlugin);
   const lintFindings = useLintFindings();
   const compiled = React.useMemo(() => ensureCompiled(pack), [pack]);
+  const rulesById = React.useMemo(
+    () => new Map(compiled.rules.map((rule) => [rule.id, rule])),
+    [compiled]
+  );
 
   const docValue = useEditorSelector((current) => current.read.value(), {
     equalityFn: Object.is,
@@ -889,11 +912,9 @@ export function GuardrailsPanel({
     [compiled, docValue, editor]
   );
 
-  const blockingCount = report.blockingCommitViolations.length;
-  const exportBlockedCount = report.blockingExportViolations.length;
-  const isBlocked = exportBlockedCount > 0 || report.projectionRefused;
-  const advisoryCount = report.advisoryFindings.length;
-  const firstFixable = lintFindings.find((item) => item.fixes.length > 0);
+  const isBlocked =
+    report.blockingExportViolations.length > 0 || report.projectionRefused;
+  const issueCount = report.violations.length;
   const visibleViolations = React.useMemo(
     () => report.violations.slice(0, 25),
     [report.violations]
@@ -910,143 +931,84 @@ export function GuardrailsPanel({
   return (
     <aside
       aria-label="Compliance guardrails"
-      className="flex flex-col gap-3 rounded-md border p-4"
+      className={cn('flex flex-col gap-3 rounded-md border p-3', className)}
       data-slot="guardrails-panel"
       data-state={isBlocked ? 'blocked' : 'clear'}
     >
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <span
-            aria-hidden="true"
-            className={`size-2.5 rounded-full ${isBlocked ? 'bg-destructive' : 'bg-emerald-600'}`}
-          />
-          <h3 className="text-sm font-semibold">
-            {isBlocked ? 'Compliance gate blocked' : 'Ready to commit & export'}
-          </h3>
-        </div>
-        <span className="font-mono text-xs text-muted-foreground">
-          {compiled.id}@{compiled.version}
-        </span>
-      </div>
-
-      <div className="grid grid-cols-3 gap-2 text-center text-xs">
-        <div className="rounded border p-2">
-          <div className="font-semibold text-destructive">
-            {exportBlockedCount}
-          </div>
-          <div className="text-muted-foreground">
-            {exportBlockedCount > blockingCount ? 'Blocking' : 'Commit blocks'}
-          </div>
-          {exportBlockedCount > blockingCount && (
-            <div className="text-xs text-muted-foreground">
-              {blockingCount} commit · {exportBlockedCount - blockingCount}{' '}
-              export
-            </div>
+      <div className="flex items-center gap-2">
+        <span
+          aria-hidden="true"
+          className={cn(
+            'size-2 rounded-full',
+            isBlocked
+              ? 'bg-destructive'
+              : issueCount > 0
+                ? 'bg-amber-500'
+                : 'bg-emerald-600'
           )}
-        </div>
-        <div className="rounded border p-2">
-          <div className="font-semibold">{report.countsByCategory.dlp}</div>
-          <div className="text-muted-foreground">DLP hits</div>
-        </div>
-        <div className="rounded border p-2">
-          <div className="font-semibold text-amber-600 dark:text-amber-400">
-            {advisoryCount}
-          </div>
-          <div className="text-muted-foreground">Style</div>
-        </div>
-      </div>
-
-      <div
-        className="flex flex-wrap gap-1.5"
-        onMouseDown={(event) => event.preventDefault()}
-        role="toolbar"
-        tabIndex={-1}
-      >
-        <Button
-          disabled={!firstFixable}
-          onClick={() => {
-            if (firstFixable) lint.update.fix(firstFixable.id);
-          }}
-          size="sm"
-          variant="secondary"
-        >
-          Fix next
-        </Button>
-        <Button onClick={() => lint.update.move(1)} size="sm" variant="outline">
-          Next (F8)
-        </Button>
-        {onSimulateExport && (
-          <Button
-            onClick={() => onSimulateExport(report)}
-            size="sm"
-            variant={isBlocked ? 'destructive' : 'default'}
-          >
-            Check commit / export gate
-          </Button>
-        )}
+        />
+        <h3 className="text-sm font-semibold">
+          {issueCount === 0
+            ? 'Ready to send'
+            : `${issueCount} ${issueCount === 1 ? 'issue' : 'issues'} to review`}
+        </h3>
       </div>
 
       {report.projectionRefused && (
-        <p className="rounded border border-destructive/40 bg-destructive/5 p-2 text-xs text-destructive">
-          Authored document projection could not be evaluated; compliance gate
-          fails closed until the document structure is valid.
+        <p className="text-xs text-destructive">
+          Tracked changes could not be checked, so sending stays blocked.
         </p>
       )}
 
-      {report.violations.length === 0 ? (
+      {issueCount === 0 ? (
         <p className="text-xs text-muted-foreground">
-          No guardrail violations detected across prose, code blocks, or
-          metadata.
+          No compliance issues in this document.
         </p>
       ) : (
-        <ul className="flex max-h-[340px] flex-col gap-2 overflow-y-auto pr-1">
+        <ul className="flex max-h-[340px] flex-col gap-2 overflow-y-auto">
           {visibleViolations.map((item, idx) => {
             const matchingLint = matchedLintByRow[idx];
+            const blocking = item.enforcement !== 'advisory';
+            const fix = matchingLint?.fixes[0];
+
             return (
               <li
-                className="flex flex-col gap-1.5 rounded border p-2.5 text-xs"
+                className="flex flex-col gap-1.5 rounded-md border p-2.5"
+                data-guardrail-rule={item.ruleId}
                 key={`${item.ruleId}:${item.root}:${item.location}:${item.blockId ?? item.blockPath ?? item.blockIndex ?? ''}:${item.start}:${item.end}:${item.propName ?? ''}:${item.normalizedText}`}
               >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="flex items-start gap-2">
-                    <span
-                      aria-hidden="true"
-                      className={`mt-1 size-2 shrink-0 rounded-full ${SEVERITY_DOT[item.severity]}`}
-                    />
-                    <div className="flex flex-col gap-0.5">
-                      <span className="font-medium">{item.message}</span>
-                      <span className="font-mono text-xs text-muted-foreground">
-                        {item.ruleId} · {item.enforcement} · {item.location}
-                      </span>
-                    </div>
-                  </div>
-                </div>
-                {matchingLint && (
-                  <div
-                    className="flex flex-wrap gap-1"
-                    onMouseDown={(event) => event.preventDefault()}
-                    role="toolbar"
-                    tabIndex={-1}
+                <div className="flex items-center justify-between gap-2">
+                  <span className="truncate text-sm font-medium">
+                    {ruleTitle(rulesById.get(item.ruleId))}
+                  </span>
+                  <span
+                    className={cn(
+                      'shrink-0 rounded-full px-2 py-0.5 text-xs font-medium',
+                      blocking
+                        ? 'bg-destructive/10 text-destructive'
+                        : 'bg-amber-500/15 text-amber-700 dark:text-amber-400'
+                    )}
                   >
-                    <Button
-                      onClick={() => lint.update.select(matchingLint.id)}
-                      size="sm"
-                      variant="ghost"
-                    >
-                      Jump
-                    </Button>
-                    {matchingLint.fixes.map((fix, fixIdx) => (
-                      <Button
-                        className="h-auto max-w-full py-1 text-left whitespace-normal"
-                        key={`${matchingLint.id}:${fix.label ?? ''}:${fix.text}`}
-                        onClick={() => lint.update.fix(matchingLint.id, fixIdx)}
-                        size="sm"
-                        variant="secondary"
-                      >
-                        {fix.label ?? fix.text}
-                      </Button>
-                    ))}
-                  </div>
+                    {blocking ? 'Blocks sending' : 'Suggestion'}
+                  </span>
+                </div>
+                <p className="truncate text-xs text-muted-foreground">
+                  “{item.matchedText}”
+                </p>
+                {matchingLint && (
+                  <Button
+                    className="h-7 self-start text-xs"
+                    onClick={() =>
+                      fix
+                        ? lint.update.fix(matchingLint.id, 0)
+                        : lint.update.select(matchingLint.id)
+                    }
+                    onMouseDown={(event) => event.preventDefault()}
+                    size="sm"
+                    variant={fix ? 'default' : 'outline'}
+                  >
+                    {fix ? (fix.label ?? 'Fix') : 'Show'}
+                  </Button>
                 )}
               </li>
             );
@@ -1055,7 +1017,7 @@ export function GuardrailsPanel({
       )}
       {report.violations.length > visibleViolations.length && (
         <p className="text-xs text-muted-foreground">
-          +{report.violations.length - visibleViolations.length} more findings
+          +{report.violations.length - visibleViolations.length} more
         </p>
       )}
     </aside>

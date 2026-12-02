@@ -1,0 +1,134 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-02-simplify-guardrails-playbook-demos",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-02-simplify-guardrails-playbook-demos.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-02",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Simplify the compliance guardrails and clause playbook panels and demos",
+  "targets": [
+    {
+      "name": "guardrails",
+      "files": [
+        "apps/www/src/registry/components/editor/guardrails-engine.ts",
+        "apps/www/src/registry/components/editor/guardrails.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "lint",
+      "files": ["apps/www/src/registry/components/editor/lint.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "playbook",
+      "files": [
+        "apps/www/src/registry/components/editor/playbook-engine.ts",
+        "apps/www/src/registry/components/editor/playbook-plugin.ts",
+        "apps/www/src/registry/components/editor/playbook.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "guardrails-demo",
+      "files": ["apps/www/src/registry/examples/guardrails-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "playbook-demo",
+      "files": [
+        "apps/www/src/registry/examples/playbook-demo.tsx",
+        "apps/www/src/registry/examples/values/playbook-value.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-02-guardrails-simplify-compliance-clause-playbook-0e3fa5df",
+      "kind": "behavior",
+      "summary": "`GuardrailsPanel` shows one plain title, one status pill and one fix button per finding, and drops the rule pack version, stat grid and gate buttons. Redaction fixes are labeled \"Redact\".",
+      "details": [],
+      "migrationNotes": [
+        "`GuardrailsPanel` no longer takes `onSimulateExport`; read `evaluateEditorGuardrails(editor, pack)` where your app gates sending."
+      ],
+      "targets": ["guardrails"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-02",
+          "entry": "2026-12-02-simplify-guardrails-playbook-demos",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-02-lint-popover-hide-rule-id-5b1d2a90",
+      "kind": "behavior",
+      "summary": "The lint popover no longer prints the raw rule id under each message.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["lint"],
+      "source": {
+        "line": 18,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2026-12-02",
+          "entry": "2026-12-02-simplify-guardrails-playbook-demos",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-02-playbook-simplify-panel-9c4e7f13",
+      "kind": "behavior",
+      "summary": "Clause blocks drop the id and version pills and show a \"Locked\" chip only when locked. `PlaybookPanel` shows one status (On playbook, Red flag, Off playbook or Missing) and one action per clause, with fallback positions in a compact picker.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["playbook"],
+      "source": {
+        "line": 22,
+        "row": 3,
+        "legacyRelease": {
+          "date": "2026-12-02",
+          "entry": "2026-12-02-simplify-guardrails-playbook-demos",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-02-guardrails-playbook-demos-a7d3e612",
+      "kind": "behavior",
+      "summary": "Rewrite both demos around one realistic document, one slim toolbar and an editor that keeps most of the width.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["guardrails-demo", "playbook-demo"],
+      "source": {
+        "line": 26,
+        "row": 4,
+        "legacyRelease": {
+          "date": "2026-12-02",
+          "entry": "2026-12-02-simplify-guardrails-playbook-demos",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

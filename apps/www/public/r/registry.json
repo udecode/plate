@@ -4222,6 +4222,7 @@
       "title": "Compliance Guardrails",
       "description": "Evasion-resistant terminology, banned-claim, and DLP guardrails over BaseLintPlugin with AI draft preview gating and a live compliance panel.",
       "dependencies": [
+        "cn",
         "diff-match-patch-ts@^0.6.0",
         "platejs"
       ],
@@ -5398,7 +5399,8 @@
       "registryDependencies": [
         "https://platejs.org/r/lock.json",
         "https://platejs.org/r/toolbar.json",
-        "button"
+        "button",
+        "native-select"
       ],
       "files": [
         {

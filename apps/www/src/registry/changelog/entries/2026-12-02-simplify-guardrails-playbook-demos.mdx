@@ -1,0 +1,26 @@
+---
+id: 2026-12-02-simplify-guardrails-playbook-demos
+date: 2026-12-02
+status: draft
+kind: behavior
+summary: 'Simplify the compliance guardrails and clause playbook panels and demos'
+change: { 'type': 'source', 'date': '2026-12-02', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2026-12-02-guardrails-simplify-compliance-clause-playbook-0e3fa5df","kind":"behavior","migrationNotes":["`GuardrailsPanel` no longer takes `onSimulateExport`; read `evaluateEditorGuardrails(editor, pack)` where your app gates sending."]} -->
+
+- **`guardrails`**: `GuardrailsPanel` shows one plain title, one status pill and one fix button per finding, and drops the rule pack version, stat grid and gate buttons. Redaction fixes are labeled "Redact".
+
+<!-- entry: {"id":"2026-12-02-lint-popover-hide-rule-id-5b1d2a90","kind":"behavior","migrationNotes":[]} -->
+
+- **`lint`**: The lint popover no longer prints the raw rule id under each message.
+
+<!-- entry: {"id":"2026-12-02-playbook-simplify-panel-9c4e7f13","kind":"behavior","migrationNotes":[]} -->
+
+- **`playbook`**: Clause blocks drop the id and version pills and show a "Locked" chip only when locked. `PlaybookPanel` shows one status (On playbook, Red flag, Off playbook or Missing) and one action per clause, with fallback positions in a compact picker.
+
+<!-- entry: {"id":"2026-12-02-guardrails-playbook-demos-a7d3e612","kind":"behavior","migrationNotes":[]} -->
+
+- **`guardrails-demo`**, **`playbook-demo`**: Rewrite both demos around one realistic document, one slim toolbar and an editor that keeps most of the width.

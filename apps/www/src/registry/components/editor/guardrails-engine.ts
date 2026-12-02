@@ -1774,7 +1774,7 @@ export function evaluateGuardrailText(
 
     if (rule.kind === 'dlp') {
       const fix: readonly GuardrailFix[] = [
-        { label: `Redact (${rule.redactionText})`, text: rule.redactionText },
+        { label: 'Redact', text: rule.redactionText },
       ];
       for (const hit of detectDlpSpans(
         rule.detector,

@@ -1,5 +1,5 @@
 {
-  "generation": "46c92fcca52e533db569f294667ae2ec5157d50d645e78f9a976f493956ca3ec",
+  "generation": "2726fb28a4b800111093cb2ce22693d8e13cee23f65a8ca683e658448ac8120d",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -4309,6 +4309,7 @@
             ]
           },
           "dependencies": [
+            "cn",
             "diff-match-patch-ts@^0.6.0",
             "platejs"
           ],
@@ -5505,7 +5506,8 @@
           "registryDependencies": [
             "@plate/lock",
             "@plate/toolbar",
-            "button"
+            "button",
+            "native-select"
           ]
         },
         {
@@ -7883,7 +7885,7 @@
           ]
         },
         {
-          "description": "Real-time compliance guardrails with evasion-resistant banned-claim and DLP rules, AI draft pre-Apply gating, cross-block disclosures, and a live compliance panel.",
+          "description": "Real-time compliance guardrails: evasion-resistant banned-claim and DLP rules with inline one-click fixes, cross-block disclosures, and a live compliance panel.",
           "files": [
             {
               "path": "examples/guardrails-demo.tsx",
@@ -7904,13 +7906,17 @@
           "type": "registry:example",
           "dependencies": [
             "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
             "platejs"
           ],
           "registryDependencies": [
             "@plate/editor",
             "@plate/editor-plugins",
             "@plate/guardrails",
-            "button"
+            "button",
+            "input",
+            "native-select",
+            "popover"
           ]
         },
         {
@@ -14388,6 +14394,7 @@
             ]
           },
           "dependencies": [
+            "cn",
             "diff-match-patch-ts@^0.6.0",
             "platejs"
           ],
@@ -15584,7 +15591,8 @@
           "registryDependencies": [
             "@plate/lock",
             "@plate/toolbar",
-            "button"
+            "button",
+            "native-select"
           ]
         },
         {
@@ -17962,7 +17970,7 @@
           ]
         },
         {
-          "description": "Real-time compliance guardrails with evasion-resistant banned-claim and DLP rules, AI draft pre-Apply gating, cross-block disclosures, and a live compliance panel.",
+          "description": "Real-time compliance guardrails: evasion-resistant banned-claim and DLP rules with inline one-click fixes, cross-block disclosures, and a live compliance panel.",
           "files": [
             {
               "path": "examples/guardrails-demo.tsx",
@@ -17983,13 +17991,17 @@
           "type": "registry:example",
           "dependencies": [
             "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
             "platejs"
           ],
           "registryDependencies": [
             "@plate/editor",
             "@plate/editor-plugins",
             "@plate/guardrails",
-            "button"
+            "button",
+            "input",
+            "native-select",
+            "popover"
           ]
         },
         {

@@ -836,7 +836,7 @@ export const demoExamples: Registry['items'] = (
     },
     {
       description:
-        'Real-time compliance guardrails with evasion-resistant banned-claim and DLP rules, AI draft pre-Apply gating, cross-block disclosures, and a live compliance panel.',
+        'Real-time compliance guardrails: evasion-resistant banned-claim and DLP rules with inline one-click fixes, cross-block disclosures, and a live compliance panel.',
       files: [
         {
           path: 'examples/guardrails-demo.tsx',

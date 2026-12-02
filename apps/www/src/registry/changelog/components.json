@@ -1,9 +1,15 @@
 {
   "schemaVersion": 1,
   "components": {
-    "playbook": ["2026-12-02-add-clause-playbook"],
+    "playbook": [
+      "2026-12-02-add-clause-playbook",
+      "2026-12-02-simplify-guardrails-playbook-demos"
+    ],
     "playbook-static": ["2026-12-02-add-clause-playbook"],
-    "playbook-demo": ["2026-12-02-add-clause-playbook"],
+    "playbook-demo": [
+      "2026-12-02-add-clause-playbook",
+      "2026-12-02-simplify-guardrails-playbook-demos"
+    ],
     "deck": [
       "2026-12-02-add-deck-presenter",
       "2026-12-02-export-shell-and-popover-craft"
@@ -205,6 +211,17 @@
       "2026-10-12-neutral-stored-names",
       "2026-10-08-emoji-frimousse"
     ],
+    "guardrails": ["2026-12-02-simplify-guardrails-playbook-demos"],
+    "lint": [
+      "2026-12-02-simplify-guardrails-playbook-demos",
+      "2026-11-30-lint-popover-dismiss-overlaps",
+      "2026-11-30-lint-toolbar-coordination",
+      "2026-11-30-toolbar-composition-and-parity",
+      "2026-11-27-dark-mode-editor-chrome",
+      "2026-11-19-popovers-hide-with-text",
+      "2026-10-13-lint"
+    ],
+    "guardrails-demo": ["2026-12-02-simplify-guardrails-playbook-demos"],
     "template": ["2026-12-02-template"],
     "template-demo": ["2026-12-02-template"],
     "editor": [
@@ -1668,14 +1685,6 @@
       "2026-11-27-ink-always-visible",
       "2026-11-27-ink-digitize",
       "2026-11-27-ink-dock"
-    ],
-    "lint": [
-      "2026-11-30-lint-popover-dismiss-overlaps",
-      "2026-11-30-lint-toolbar-coordination",
-      "2026-11-30-toolbar-composition-and-parity",
-      "2026-11-27-dark-mode-editor-chrome",
-      "2026-11-19-popovers-hide-with-text",
-      "2026-10-13-lint"
     ],
     "lint-demo": [
       "2026-11-30-lint-popover-dismiss-overlaps",

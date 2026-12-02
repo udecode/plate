@@ -323,12 +323,7 @@ export function LintPopover({
                 aria-hidden="true"
                 className={`mt-1.5 size-2 shrink-0 rounded-full ${SEVERITY_DOT[finding.severity]}`}
               />
-              <div className="flex flex-col gap-0.5">
-                <p className="text-sm">{finding.message}</p>
-                <p className="text-xs text-muted-foreground">
-                  {finding.ruleId}
-                </p>
-              </div>
+              <p className="text-sm">{finding.message}</p>
             </div>
             <div className="flex flex-wrap gap-1">
               {!locked &&

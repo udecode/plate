@@ -133,7 +133,7 @@ function PlaybookWorkbench({
 
           {panelOpen && (
             <PlaybookPanel
-              className="w-full shrink-0 @5xl:w-96"
+              className="w-full shrink-0 @5xl:w-72"
               playbook={SAAS_COMMERCIAL_PLAYBOOK}
             />
           )}

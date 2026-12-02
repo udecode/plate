@@ -1,13 +1,7 @@
 'use client';
 
 import { cn } from 'cn';
-import {
-  BookOpenCheck,
-  CheckCheck,
-  FileTextIcon,
-  FlagIcon,
-  LockIcon,
-} from 'lucide-react';
+import { BookOpenCheck, FlagIcon, LockIcon } from 'lucide-react';
 import { AuthoredPlugin, projectAuthoredDocument } from 'platejs/authored';
 import { BaseLockPlugin } from 'platejs/lock';
 import { useIsOwnLocked } from 'platejs/lock/react';
@@ -24,16 +18,18 @@ import {
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
+import {
+  NativeSelect,
+  NativeSelectOption,
+} from '@/components/ui/native-select';
 import { ToolbarButton } from '@/registry/components/editor/toolbar';
 
 import { LockKit } from './lock';
 import {
-  type BlacklineToken,
   type ClauseEvaluationResult,
   type ClauseMatch,
   type ClausePlaybook,
   type ClausePosition,
-  type ClauseStatus,
   type FieldTransferRecord,
   type PlaybookClauseRule,
   buildClauseContainer,
@@ -46,35 +42,28 @@ import { BaseClausePlugin, CLAUSE_TYPE } from './playbook-plugin';
 export const ClausePlugin = toReactPlugin(BaseClausePlugin);
 
 export function ClauseElement(props: EditorElementProps<typeof ClausePlugin>) {
-  const { clauseId, clauseVersion } = props.element;
+  const { clauseId } = props.element;
   const path = usePath();
   const ownLocked = useIsOwnLocked(path ?? undefined);
 
   return (
     <EditorElement
       {...props}
-      className="relative my-3 border-s-2 border-primary/30 ps-4 data-[locked=true]:border-primary/60"
+      className="relative my-3 border-s-2 border-border ps-4 data-[locked=true]:border-primary/40"
       data-clause-id={clauseId}
       data-locked={ownLocked || undefined}
       data-slot="clause"
     >
-      <div
-        className="mb-1 flex items-center gap-1.5 text-xs text-muted-foreground select-none"
-        contentEditable={false}
-        data-editor-root-chrome-ignore="true"
-      >
-        <span className="rounded-sm bg-muted px-1.5 py-0.5 font-mono">
-          {clauseId ?? 'clause'}
+      {ownLocked && (
+        <span
+          className="absolute end-0 top-1 inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground select-none"
+          contentEditable={false}
+          data-editor-root-chrome-ignore="true"
+        >
+          <LockIcon aria-hidden="true" className="size-3" />
+          Locked
         </span>
-        {clauseVersion && (
-          <span className="rounded-sm border border-border px-1.5 py-0.5 font-mono">
-            v{clauseVersion}
-          </span>
-        )}
-        {ownLocked && (
-          <LockIcon aria-label="Locked clause" className="size-3" />
-        )}
-      </div>
+      )}
       {props.children}
     </EditorElement>
   );
@@ -454,155 +443,140 @@ function usePlaybookReview(playbook: ClausePlaybook) {
   }, [document, editor, playbook]);
 }
 
-const STATUS_LABEL: Record<ClauseStatus, string> = {
-  deviated: 'Deviated',
-  duplicate: 'Duplicate',
-  fallback: 'Fallback',
-  missing: 'Missing',
-  preferred: 'Preferred',
-  prohibited: 'Prohibited',
+const TONE = {
+  danger: 'bg-destructive/10 text-destructive',
+  ok: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400',
+  warn: 'bg-amber-500/15 text-amber-700 dark:text-amber-400',
+} as const;
+
+const describeClause = (
+  result: ClauseEvaluationResult,
+  rule: PlaybookClauseRule
+): Readonly<{ detail?: string; label: string; tone: keyof typeof TONE }> => {
+  if (result.status === 'preferred') {
+    return { label: 'On playbook', tone: 'ok' };
+  }
+  if (result.status === 'fallback') {
+    const position = rule.fallbacks.find(
+      (item) => item.id === result.matchedPositionId
+    );
+
+    return {
+      detail: position ? `Fallback: ${position.label}` : undefined,
+      label: 'On playbook',
+      tone: 'ok',
+    };
+  }
+  if (result.status === 'missing') {
+    return {
+      detail: 'Required clause not found',
+      label: 'Missing',
+      tone: 'danger',
+    };
+  }
+  if (result.redFlagHits.length > 0 || result.status === 'prohibited') {
+    return {
+      detail:
+        result.redFlagHits.length > 0
+          ? `Mentions ${result.redFlagHits.map((term) => `“${term}”`).join(', ')}`
+          : 'Not allowed in this contract',
+      label: 'Red flag',
+      tone: 'danger',
+    };
+  }
+  if (result.status === 'duplicate') {
+    return {
+      detail: 'Appears more than once',
+      label: 'Duplicate',
+      tone: 'danger',
+    };
+  }
+
+  return {
+    detail:
+      result.missingRequiredTerms.length > 0
+        ? `Missing ${result.missingRequiredTerms.map((term) => `“${term}”`).join(', ')}`
+        : 'Differs from the standard wording',
+    label: 'Off playbook',
+    tone: 'warn',
+  };
 };
 
-const STATUS_TONE: Record<ClauseStatus, string> = {
-  deviated: 'bg-destructive/10 text-destructive',
-  duplicate: 'bg-destructive/10 text-destructive',
-  fallback: 'bg-amber-500/15 text-amber-700 dark:text-amber-400',
-  missing: 'bg-destructive/10 text-destructive',
-  preferred: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400',
-  prohibited: 'bg-destructive/10 text-destructive',
-};
-
-function StatusBadge({
-  label,
-  status,
+function PositionSelect({
+  onChange,
+  positions,
+  rule,
+  value,
 }: {
-  label?: string;
-  status: ClauseStatus;
+  onChange: (id: string) => void;
+  positions: readonly ClausePosition[];
+  rule: PlaybookClauseRule;
+  value: string;
 }) {
   return (
-    <span
-      className={cn(
-        'inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium',
-        STATUS_TONE[status]
-      )}
-      data-status={status}
+    <NativeSelect
+      aria-label={`${rule.title} position`}
+      className="h-7 text-xs"
+      size="sm"
+      value={value}
+      onChange={(event) => onChange(event.target.value)}
     >
-      {label && <span className="opacity-70">{label}</span>}
-      {STATUS_LABEL[status]}
-    </span>
-  );
-}
-
-function Blackline({ tokens }: { tokens: readonly BlacklineToken[] }) {
-  return (
-    <p className="rounded-md bg-muted/50 p-2 text-xs leading-relaxed break-words">
-      {tokens.map((token, index) =>
-        token.kind === 'delete' ? (
-          <del
-            key={index}
-            className="text-destructive decoration-destructive/70"
-          >
-            {token.text}{' '}
-          </del>
-        ) : token.kind === 'insert' ? (
-          <ins
-            key={index}
-            className="text-emerald-700 underline decoration-emerald-600/60 dark:text-emerald-400"
-          >
-            {token.text}{' '}
-          </ins>
-        ) : (
-          <span key={index}>{token.text} </span>
-        )
-      )}
-    </p>
+      {positions.map((position) => (
+        <NativeSelectOption key={position.id} value={position.id}>
+          {position.id === rule.preferred.id
+            ? `Standard: ${position.label}`
+            : position.label}
+        </NativeSelectOption>
+      ))}
+    </NativeSelect>
   );
 }
 
 function ReviewCard({
-  accepted,
   disabled,
   onInsert,
   onSwap,
   result,
   rule,
 }: {
-  accepted?: ClauseEvaluationResult;
   disabled: boolean;
   onInsert: () => void;
   onSwap: (position: ClausePosition) => void;
   result: ClauseEvaluationResult;
   rule: PlaybookClauseRule;
 }) {
-  const swappable =
-    result.status !== 'missing' &&
-    result.status !== 'preferred' &&
-    result.status !== 'prohibited' &&
-    result.status !== 'duplicate';
+  const { detail, label, tone } = describeClause(result, rule);
+  const positions = [rule.preferred, ...rule.fallbacks].filter(
+    (position) => position.id !== result.matchedPositionId
+  );
+  const [positionId, setPositionId] = React.useState<string | null>(null);
+  const selected =
+    positions.find((position) => position.id === positionId) ??
+    positions.find((position) => position.id !== rule.preferred.id) ??
+    positions[0];
+  const swappable = result.status === 'deviated' && selected !== undefined;
 
   return (
     <li
       className="flex flex-col gap-2 rounded-lg border border-border bg-background p-3"
       data-clause-review={result.clauseId}
+      data-status={result.status}
     >
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="min-w-0">
-          <div className="text-sm font-semibold">{result.title}</div>
-          <div className="text-xs text-muted-foreground">
-            {rule.lockMode} · {rule.presence}
-            {result.matchedFallbackRank
-              ? ` · fallback #${result.matchedFallbackRank}`
-              : ''}
-          </div>
-        </div>
-        <div className="flex flex-wrap items-center gap-1">
-          <StatusBadge label="Proposed" status={result.status} />
-          {accepted && accepted.status !== result.status && (
-            <StatusBadge label="Accepted" status={accepted.status} />
+      <div className="flex items-center justify-between gap-2">
+        <span className="truncate text-sm font-medium">{result.title}</span>
+        <span
+          className={cn(
+            'inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium',
+            TONE[tone]
           )}
-        </div>
-      </div>
-
-      <div className="flex flex-wrap gap-1 text-xs">
-        {result.metadataStripped && (
-          <span
-            className="rounded-sm bg-sky-500/10 px-1.5 py-0.5 text-sky-700 dark:text-sky-400"
-            data-reanchored={result.anchorMethod}
-          >
-            Re-anchored by {result.anchorMethod}
-          </span>
-        )}
-        {result.locked && (
-          <span className="inline-flex items-center gap-1 rounded-sm bg-muted px-1.5 py-0.5">
-            <LockIcon className="size-3" />
-            Locked
-          </span>
-        )}
-        {result.versionDrifted && (
-          <span className="rounded-sm bg-muted px-1.5 py-0.5">
-            v{result.clauseVersion} drift
-          </span>
-        )}
-      </div>
-
-      {result.redFlagHits.length > 0 && (
-        <div
-          className="flex items-start gap-1.5 rounded-md bg-destructive/10 px-2 py-1.5 text-xs text-destructive"
-          role="alert"
         >
-          <FlagIcon className="mt-0.5 size-3.5 shrink-0" />
-          Red flag: {result.redFlagHits.join(', ')}
-        </div>
-      )}
-      {result.missingRequiredTerms.length > 0 &&
-        result.status !== 'missing' && (
-          <div className="text-xs text-muted-foreground">
-            Missing required terms: {result.missingRequiredTerms.join(', ')}
-          </div>
-        )}
-      {result.wordDiff.length > 0 && result.status !== 'missing' && (
-        <Blackline tokens={result.wordDiff} />
-      )}
+          {tone === 'danger' && label === 'Red flag' && (
+            <FlagIcon className="size-3" />
+          )}
+          {label}
+        </span>
+      </div>
+      {detail && <p className="text-xs text-muted-foreground">{detail}</p>}
 
       {result.status === 'missing' && (
         <Button
@@ -610,46 +584,33 @@ function ReviewCard({
           disabled={disabled}
           size="sm"
           type="button"
-          variant="outline"
           onClick={onInsert}
         >
-          Insert Missing Clause (Tracked)
+          Insert clause
         </Button>
       )}
       {swappable && (
-        <div className="flex flex-wrap gap-1.5">
+        <div className="flex flex-col gap-1.5">
+          {positions.length > 1 && (
+            <PositionSelect
+              positions={positions}
+              rule={rule}
+              value={selected.id}
+              onChange={setPositionId}
+            />
+          )}
           <Button
-            className="h-7 text-xs"
+            className="h-7 self-start text-xs"
             disabled={disabled}
             size="sm"
             type="button"
-            onClick={() => onSwap(rule.preferred)}
+            onClick={() => onSwap(selected)}
           >
-            Swap to Preferred (Tracked)
+            {selected.id === rule.preferred.id
+              ? 'Apply standard'
+              : 'Apply fallback'}
           </Button>
-          {rule.fallbacks.map((position, index) =>
-            position.id === result.matchedPositionId ? null : (
-              <Button
-                key={position.id}
-                className="h-7 text-xs"
-                disabled={disabled}
-                size="sm"
-                title={position.label}
-                type="button"
-                variant="outline"
-                onClick={() => onSwap(position)}
-              >
-                Swap to Fallback #{index + 1} (Tracked)
-              </Button>
-            )
-          )}
         </div>
-      )}
-      {swappable && result.locked && (
-        <p className="text-xs text-muted-foreground">
-          Swapping unlocks this clause first and relocks it if the proposal
-          fails.
-        </p>
       )}
     </li>
   );
@@ -661,84 +622,57 @@ function LibraryCard({
   rule,
 }: {
   disabled: boolean;
-  onInsert: (position: ClausePosition, locked: boolean) => void;
+  onInsert: (position: ClausePosition) => void;
   rule: PlaybookClauseRule;
 }) {
+  const positions = [rule.preferred, ...rule.fallbacks];
+  const [positionId, setPositionId] = React.useState<string | null>(null);
+  const selected =
+    positions.find((position) => position.id === positionId) ?? rule.preferred;
+
   return (
     <li className="flex flex-col gap-2 rounded-lg border border-border bg-background p-3">
-      <div>
-        <div className="text-sm font-semibold">{rule.title}</div>
-        <div className="text-xs text-muted-foreground">
-          {rule.lockMode} · {rule.presence}
-          {rule.escalationRole ? ` · escalate to ${rule.escalationRole}` : ''}
-        </div>
+      <div className="flex items-center justify-between gap-2">
+        <span className="truncate text-sm font-medium">{rule.title}</span>
+        {rule.lockMode === 'locked' && (
+          <LockIcon
+            aria-label="Inserted locked"
+            className="size-3.5 shrink-0 text-muted-foreground"
+          />
+        )}
       </div>
-      <ul className="flex flex-col gap-2">
-        {[rule.preferred, ...rule.fallbacks].map((position, index) => (
-          <li
-            key={position.id}
-            className="flex flex-col gap-1.5 rounded-md bg-muted/40 p-2"
-          >
-            <div className="flex flex-wrap items-center justify-between gap-1">
-              <span className="text-xs font-medium">
-                {index === 0 ? 'Preferred' : `Fallback #${index}`}:{' '}
-                {position.label}
-              </span>
-              {position.approvalRole && (
-                <span className="text-xs text-muted-foreground">
-                  {position.approvalRole}
-                </span>
-              )}
-            </div>
-            {position.rationale && (
-              <p className="text-xs text-muted-foreground">
-                {position.rationale}
-              </p>
-            )}
-            <div className="flex flex-wrap gap-1.5">
-              <Button
-                className="h-7 text-xs"
-                disabled={disabled}
-                size="sm"
-                type="button"
-                variant="outline"
-                onClick={() => onInsert(position, false)}
-              >
-                Insert
-              </Button>
-              <Button
-                className="h-7 gap-1 text-xs"
-                disabled={disabled}
-                size="sm"
-                type="button"
-                variant="outline"
-                onClick={() => onInsert(position, true)}
-              >
-                <LockIcon className="size-3" />
-                Insert Locked
-              </Button>
-            </div>
-          </li>
-        ))}
-      </ul>
+      {positions.length > 1 && (
+        <PositionSelect
+          positions={positions}
+          rule={rule}
+          value={selected.id}
+          onChange={setPositionId}
+        />
+      )}
+      <Button
+        className="h-7 self-start text-xs"
+        disabled={disabled}
+        size="sm"
+        type="button"
+        variant="outline"
+        onClick={() => onInsert(selected)}
+      >
+        Insert clause
+      </Button>
     </li>
   );
 }
 
-const describeSwap = (result: FallbackSwapResult) => {
-  if (!result.ok) {
-    if (result.reason === 'stale-match') {
-      return 'The clause changed since the review ran. Try again.';
-    }
-    if (result.rolledBackLock === false) {
-      return `Swap refused (${result.reason}); lock could not be restored.`;
-    }
-    return `Swap refused (${result.reason}).`;
+const describeFailure = (
+  result: ClauseInsertionResult | FallbackSwapResult
+): string | null => {
+  if (result.ok) return null;
+  if (result.reason === 'stale-match') {
+    return 'The clause changed since the review ran. Try again.';
   }
+  if (result.reason === 'clause-locked') return 'This clause is locked.';
 
-  const kept = result.fieldsPreserved.map((field) => field.name).join(', ');
-
-  return kept ? `Swap proposed. Kept fields: ${kept}.` : 'Swap proposed.';
+  return 'The change could not be applied.';
 };
 
 export function PlaybookPanel({
@@ -757,17 +691,6 @@ export function PlaybookPanel({
   const rulesById = new Map(
     playbook.clauses.map((rule) => [rule.clauseId, rule])
   );
-  const acceptedById = new Map(
-    review?.accepted.results.map((result) => [result.clauseId, result])
-  );
-  const onPlaybook = review
-    ? review.proposed.summary.preferredCount +
-      review.proposed.summary.fallbackCount
-    : 0;
-  const acceptedOnPlaybook = review
-    ? review.accepted.summary.preferredCount +
-      review.accepted.summary.fallbackCount
-    : 0;
 
   const swap = (result: ClauseEvaluationResult, position: ClausePosition) => {
     const rule = rulesById.get(result.clauseId);
@@ -779,7 +702,7 @@ export function PlaybookPanel({
 
     if (!rule || !match) return;
     setNotice(
-      describeSwap(
+      describeFailure(
         applyFallbackSwap(editor, match, rule, position, playbook, {
           unlockLocked: match.locked,
         })
@@ -792,18 +715,20 @@ export function PlaybookPanel({
     position: ClausePosition,
     options: Readonly<{ locked?: boolean; tracked?: boolean }>
   ) => {
-    const result = applyClauseInsertion(editor, rule, position, {
-      ...options,
-      playbookId: playbook.id,
-      playbookVersion: playbook.version,
-    });
-
     setNotice(
-      result.ok
-        ? `Inserted ${rule.title}${result.locked ? ' (locked)' : ''}.`
-        : `Insert refused (${result.reason}).`
+      describeFailure(
+        applyClauseInsertion(editor, rule, position, {
+          ...options,
+          playbookId: playbook.id,
+          playbookVersion: playbook.version,
+        })
+      )
     );
   };
+
+  const unmatchedRedFlags = review
+    ? [...new Set(review.proposed.unmatchedRedFlagHits.map((hit) => hit.term))]
+    : [];
 
   return (
     <aside
@@ -814,39 +739,28 @@ export function PlaybookPanel({
       )}
       data-slot="playbook-panel"
     >
-      <div className="flex flex-col gap-2 border-b border-border p-3">
-        <div className="flex items-center gap-2 text-sm font-semibold">
-          <BookOpenCheck className="size-4 shrink-0" />
-          <span className="truncate">{playbook.name}</span>
-          <span className="ms-auto shrink-0 font-mono text-xs font-normal text-muted-foreground">
-            v{playbook.version}
-          </span>
-        </div>
-        <div className="flex gap-1" role="tablist" aria-label="Playbook views">
-          <Button
-            aria-selected={tab === 'review'}
-            className="h-7 gap-1.5 px-2.5 text-xs"
-            role="tab"
-            size="sm"
-            type="button"
-            variant={tab === 'review' ? 'secondary' : 'ghost'}
-            onClick={() => setTab('review')}
-          >
-            <CheckCheck className="size-3.5" />
-            Playbook Review
-          </Button>
-          <Button
-            aria-selected={tab === 'library'}
-            className="h-7 gap-1.5 px-2.5 text-xs"
-            role="tab"
-            size="sm"
-            type="button"
-            variant={tab === 'library' ? 'secondary' : 'ghost'}
-            onClick={() => setTab('library')}
-          >
-            <FileTextIcon className="size-3.5" />
-            Clause Library
-          </Button>
+      <div className="flex items-center gap-2 border-b border-border px-3 py-2">
+        <BookOpenCheck className="size-4 shrink-0" />
+        <span className="truncate text-sm font-semibold">{playbook.name}</span>
+        <div
+          aria-label="Playbook views"
+          className="ms-auto flex shrink-0 gap-0.5"
+          role="tablist"
+        >
+          {(['review', 'library'] as const).map((key) => (
+            <Button
+              key={key}
+              aria-selected={tab === key}
+              className="h-6 px-2 text-xs"
+              role="tab"
+              size="sm"
+              type="button"
+              variant={tab === key ? 'secondary' : 'ghost'}
+              onClick={() => setTab(key)}
+            >
+              {key === 'review' ? 'Review' : 'Library'}
+            </Button>
+          ))}
         </div>
       </div>
 
@@ -862,39 +776,7 @@ export function PlaybookPanel({
 
         {tab === 'review' &&
           (review ? (
-            <div className="flex flex-col gap-3">
-              <div className="grid grid-cols-2 gap-2 text-xs">
-                <div className="rounded-md border border-border p-2">
-                  <div className="text-muted-foreground">Proposed</div>
-                  <div
-                    className="text-base font-semibold"
-                    data-posture="proposed"
-                  >
-                    {onPlaybook}/{review.proposed.summary.totalRules} on
-                    playbook
-                  </div>
-                </div>
-                <div className="rounded-md border border-border p-2">
-                  <div className="text-muted-foreground">Accepted</div>
-                  <div
-                    className="text-base font-semibold"
-                    data-posture="accepted"
-                  >
-                    {acceptedOnPlaybook}/{review.accepted.summary.totalRules} on
-                    playbook
-                  </div>
-                </div>
-              </div>
-              {review.proposed.escalations.length > 0 && (
-                <p className="text-xs text-muted-foreground">
-                  Escalate to:{' '}
-                  {[
-                    ...new Set(
-                      review.proposed.escalations.map((item) => item.role)
-                    ),
-                  ].join(', ')}
-                </p>
-              )}
+            <div className="flex flex-col gap-2">
               <ul className="flex flex-col gap-2">
                 {review.proposed.results.map((result) => {
                   const rule = rulesById.get(result.clauseId);
@@ -902,7 +784,6 @@ export function PlaybookPanel({
                   return rule ? (
                     <ReviewCard
                       key={result.clauseId}
-                      accepted={acceptedById.get(result.clauseId)}
                       disabled={readOnly}
                       result={result}
                       rule={rule}
@@ -914,30 +795,20 @@ export function PlaybookPanel({
                   ) : null;
                 })}
               </ul>
-              {review.proposed.unmatchedRedFlagHits.length > 0 && (
-                <div
+              {unmatchedRedFlags.length > 0 && (
+                <p
                   className="flex items-start gap-1.5 rounded-md bg-destructive/10 px-2 py-1.5 text-xs text-destructive"
                   role="alert"
                 >
                   <FlagIcon className="mt-0.5 size-3.5 shrink-0" />
-                  Unmatched red flags:{' '}
-                  {[
-                    ...new Set(
-                      review.proposed.unmatchedRedFlagHits.map((h) => h.term)
-                    ),
-                  ].join(', ')}
-                </div>
-              )}
-              {review.proposed.unrecognizedSections.length > 0 && (
-                <p className="text-xs text-muted-foreground">
-                  {review.proposed.unrecognizedSections.length} section(s) match
-                  no playbook clause.
+                  Also mentions{' '}
+                  {unmatchedRedFlags.map((term) => `“${term}”`).join(', ')}
                 </p>
               )}
             </div>
           ) : (
             <p className="text-xs text-muted-foreground">
-              This document cannot be projected for review.
+              This document cannot be reviewed right now.
             </p>
           ))}
 
@@ -948,8 +819,10 @@ export function PlaybookPanel({
                 key={rule.clauseId}
                 disabled={readOnly}
                 rule={rule}
-                onInsert={(position, locked) =>
-                  insert(rule, position, { locked })
+                onInsert={(position) =>
+                  insert(rule, position, {
+                    locked: rule.lockMode === 'locked',
+                  })
                 }
               />
             ))}
