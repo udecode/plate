@@ -663,7 +663,7 @@ export function TemplateIntakeView({
                   k,
                   Array.isArray(v) ? v.map(patchNode) : v,
                 ])
-              ),
+              ) as EditorDocumentValue['roots'],
             }
           : {}),
       };

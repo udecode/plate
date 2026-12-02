@@ -19,6 +19,34 @@ const HTML_TEMPLATE_RULE_ATTR = 'data-editor-html-template-rule';
  * and `exportDocx`.
  */
 export const BaseTemplateRulePlugin = definePlugin(TEMPLATE_RULE_KEY, {
+  schema: ({ targetElementTypes }) => {
+    const ruleTarget =
+      targetElementTypes.length > 0
+        ? target.and(
+            target.not(target.group('inline')),
+            target.not(target.types(targetElementTypes))
+          )
+        : target.not(target.group('inline'));
+
+    return {
+      properties: {
+        templateRule: schema.elementProperty(
+          property.json({
+            validate: (value): value is TemplateClauseRule =>
+              isTemplateClauseRule(value),
+            validationVersion: 1,
+          }),
+          {
+            copy: 'preserve',
+            split: 'drop',
+            target: ruleTarget,
+            typeChange: 'preserve-if-allowed',
+          }
+        ),
+      },
+    };
+  },
+  targetPlugins: ['detailsSummary', 'tableCell', 'tableHeaderCell'],
   formats: ({ defineFormats }) =>
     defineFormats({
       docx: {
@@ -49,28 +77,4 @@ export const BaseTemplateRulePlugin = definePlugin(TEMPLATE_RULE_KEY, {
         match: [{ attributes: { [HTML_TEMPLATE_RULE_ATTR]: true } }],
       },
     }),
-  schema: ({ targetElementTypes }) => ({
-    properties: {
-      templateRule: schema.elementProperty(
-        property.json({
-          validate: (value): value is TemplateClauseRule =>
-            isTemplateClauseRule(value),
-          validationVersion: 1,
-        }),
-        {
-          copy: 'preserve',
-          split: 'drop',
-          target:
-            targetElementTypes.length > 0
-              ? target.and(
-                  target.not(target.group('inline')),
-                  target.not(target.types(targetElementTypes))
-                )
-              : target.not(target.group('inline')),
-          typeChange: 'preserve-if-allowed',
-        }
-      ),
-    },
-  }),
-  targetPlugins: ['detailsSummary', 'tableCell', 'tableHeaderCell'],
 });
