@@ -3304,6 +3304,51 @@
       "type": "registry:component"
     },
     {
+      "name": "deck",
+      "title": "Deck",
+      "description": "Turn any structured Plate document or whiteboard frames into a live full-screen slide deck with speaker notes, overview grid, BroadcastChannel sync, and 16:9 slide print.",
+      "dependencies": [
+        "cn",
+        "diff-match-patch-ts@^0.6.0",
+        "platejs"
+      ],
+      "registryDependencies": [
+        "https://platejs.org/r/board.json",
+        "https://platejs.org/r/editor-dropdown-menu.json",
+        "https://platejs.org/r/editor-plugins-static.json",
+        "https://platejs.org/r/toolbar.json",
+        "button"
+      ],
+      "files": [
+        {
+          "path": "src/registry/components/editor/deck-projection.ts",
+          "type": "registry:component",
+          "target": "@components/editor/deck-projection.ts"
+        },
+        {
+          "path": "src/registry/components/editor/deck-presenter.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/deck-presenter.tsx"
+        },
+        {
+          "path": "src/registry/components/editor/deck-toolbar-button.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/deck-toolbar-button.tsx"
+        }
+      ],
+      "meta": {
+        "docs": [
+          {
+            "route": "/docs/deck"
+          }
+        ],
+        "examples": [
+          "deck-demo"
+        ]
+      },
+      "type": "registry:component"
+    },
+    {
       "name": "callout",
       "title": "Callout",
       "description": "A callout component for highlighting important information with customizable icons, styles, and clickable workflow action buttons.",

@@ -420,6 +420,28 @@ export const registryFeatures: Registry['items'] = [
     type: 'registry:component',
   },
   {
+    description:
+      'Turn any structured Plate document or whiteboard frames into a live full-screen slide deck with speaker notes, overview grid, BroadcastChannel sync, and 16:9 slide print.',
+    files: [
+      {
+        path: 'components/editor/deck-projection.ts',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/deck-presenter.tsx',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/deck-toolbar-button.tsx',
+        type: 'registry:component',
+      },
+    ],
+    meta: { docs: [{ route: '/docs/deck' }], examples: ['deck-demo'] },
+    name: 'deck',
+    title: 'Deck',
+    type: 'registry:component',
+  },
+  {
     files: [
       {
         path: 'components/editor/callout.tsx',

@@ -1,0 +1,57 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-02-add-deck-presenter",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-02-add-deck-presenter.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-02",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "new",
+  "summary": "Add live slide deck projector, full-screen presenter, toolbar button, and demo",
+  "targets": [
+    {
+      "name": "deck",
+      "files": [
+        "apps/www/src/registry/components/editor/deck-presenter.tsx",
+        "apps/www/src/registry/components/editor/deck-projection.ts",
+        "apps/www/src/registry/components/editor/deck-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "deck-demo",
+      "files": ["apps/www/src/registry/examples/deck-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-02-deck-live-slide-projector-full-87f94850",
+      "kind": "new",
+      "summary": "Add live slide deck projector, full-screen presenter, toolbar button, and demo",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["deck", "deck-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-02",
+          "entry": "2026-12-02-add-deck-presenter",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

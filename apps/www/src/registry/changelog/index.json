@@ -2,6 +2,24 @@
   "schemaVersion": 1,
   "events": [
     {
+      "id": "2026-12-02-add-deck-presenter",
+      "href": "/registry/changelog/2026-12-02-add-deck-presenter.json",
+      "status": "draft",
+      "kind": "new",
+      "summary": "Add live slide deck projector, full-screen presenter, toolbar button, and demo",
+      "change": {
+        "type": "source",
+        "date": "2026-12-02",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["deck", "deck-demo"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-02-ink-gestures-demo",
       "href": "/registry/changelog/2026-12-02-ink-gestures-demo.json",
       "status": "draft",

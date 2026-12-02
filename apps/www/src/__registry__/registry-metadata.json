@@ -1,5 +1,5 @@
 {
-  "generation": "91c2e9be477665bb896ea326ab559c93fafd9893cbd5a4080bfb33e19de7810d",
+  "generation": "30007aac7ae5ea660ce82efd924a5e93e8752634da5e5b7e8fa0b232047d8d0c",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -3350,6 +3350,52 @@
           "registryDependencies": [
             "@plate/ink-switch-toolbar-button",
             "@plate/ink-dock"
+          ]
+        },
+        {
+          "description": "Turn any structured Plate document or whiteboard frames into a live full-screen slide deck with speaker notes, overview grid, BroadcastChannel sync, and 16:9 slide print.",
+          "files": [
+            {
+              "path": "components/editor/deck-projection.ts",
+              "type": "registry:component",
+              "target": "@components/editor/deck-projection.ts"
+            },
+            {
+              "path": "components/editor/deck-presenter.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/deck-presenter.tsx"
+            },
+            {
+              "path": "components/editor/deck-toolbar-button.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/deck-toolbar-button.tsx"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/deck"
+              }
+            ],
+            "examples": [
+              "deck-demo"
+            ]
+          },
+          "name": "deck",
+          "title": "Deck",
+          "type": "registry:component",
+          "dependencies": [
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/board",
+            "@plate/editor-dropdown-menu",
+            "@plate/editor-plugins-static",
+            "@plate/toolbar",
+            "button"
           ]
         },
         {
@@ -6890,6 +6936,46 @@
             "@plate/suggestion-review-bar",
             "@plate/toolbar",
             "@plate/user-directory"
+          ]
+        },
+        {
+          "description": "Live slide deck presenter over structured headings, two-column layouts, collapsible speaker notes, and isolated whiteboard frames.",
+          "files": [
+            {
+              "path": "examples/deck-demo.tsx",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "containerClassName": "h-dvh",
+            "docs": [
+              {
+                "route": "/docs/deck",
+                "title": "Deck"
+              }
+            ],
+            "registry": false
+          },
+          "name": "deck-demo",
+          "title": "Deck",
+          "type": "registry:example",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/board",
+            "@plate/deck",
+            "@plate/discussion",
+            "@plate/editor",
+            "@plate/editor-plugins",
+            "@plate/find",
+            "@plate/fixed-toolbar",
+            "@plate/upload-browser",
+            "@plate/use-chat",
+            "@plate/user-directory",
+            "button"
           ]
         },
         {
@@ -12492,6 +12578,52 @@
           ]
         },
         {
+          "description": "Turn any structured Plate document or whiteboard frames into a live full-screen slide deck with speaker notes, overview grid, BroadcastChannel sync, and 16:9 slide print.",
+          "files": [
+            {
+              "path": "components/editor/deck-projection.ts",
+              "type": "registry:component",
+              "target": "@components/editor/deck-projection.ts"
+            },
+            {
+              "path": "components/editor/deck-presenter.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/deck-presenter.tsx"
+            },
+            {
+              "path": "components/editor/deck-toolbar-button.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/deck-toolbar-button.tsx"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/deck"
+              }
+            ],
+            "examples": [
+              "deck-demo"
+            ]
+          },
+          "name": "deck",
+          "title": "Deck",
+          "type": "registry:component",
+          "dependencies": [
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/board",
+            "@plate/editor-dropdown-menu",
+            "@plate/editor-plugins-static",
+            "@plate/toolbar",
+            "button"
+          ]
+        },
+        {
           "files": [
             {
               "path": "components/editor/callout.tsx",
@@ -16029,6 +16161,46 @@
             "@plate/suggestion-review-bar",
             "@plate/toolbar",
             "@plate/user-directory"
+          ]
+        },
+        {
+          "description": "Live slide deck presenter over structured headings, two-column layouts, collapsible speaker notes, and isolated whiteboard frames.",
+          "files": [
+            {
+              "path": "examples/deck-demo.tsx",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "containerClassName": "h-dvh",
+            "docs": [
+              {
+                "route": "/docs/deck",
+                "title": "Deck"
+              }
+            ],
+            "registry": false
+          },
+          "name": "deck-demo",
+          "title": "Deck",
+          "type": "registry:example",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/board",
+            "@plate/deck",
+            "@plate/discussion",
+            "@plate/editor",
+            "@plate/editor-plugins",
+            "@plate/find",
+            "@plate/fixed-toolbar",
+            "@plate/upload-browser",
+            "@plate/use-chat",
+            "@plate/user-directory",
+            "button"
           ]
         },
         {

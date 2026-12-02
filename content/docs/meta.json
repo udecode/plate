@@ -74,6 +74,7 @@
     "[Block Lock](/docs/lock)",
     "---Visual & Canvas---",
     "[Board](/docs/board)",
+    "[Deck](/docs/deck)",
     "[Ink](/docs/ink)",
     "[Pagination](/docs/pagination)",
     "---Blocks---",
@@ -436,6 +437,18 @@
           "element",
           "whiteboard",
           "canvas"
+        ]
+      },
+      "/docs/deck": {
+        "titleCn": "演示文稿",
+        "description": "Present structured documents and board frames as a live slide deck with speaker notes and 16:9 print export.",
+        "label": "New",
+        "keywords": [
+          "element",
+          "deck",
+          "slides",
+          "presentation",
+          "board"
         ]
       },
       "/docs/ink": {
