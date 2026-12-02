@@ -774,7 +774,7 @@ export function SyncedBlockElement(
   };
 
   const handleUnsyncAll = () => {
-    if (!syncedId || proposing) return;
+    if (!syncedId || proposing || editor.read.view.isReadOnly()) return;
     workspace?.onUnsyncAll(syncedId);
     if (path) {
       unsyncSyncedBlockPortal(editor, path);

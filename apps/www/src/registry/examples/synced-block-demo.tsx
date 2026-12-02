@@ -19,6 +19,7 @@ import {
 } from '@/registry/components/editor/editor';
 import {
   SyncedBlockKit,
+  SyncedBlockPlugin,
   SyncedBlockToolbarButton,
   type SyncedBlockWorkspaceEntry,
   SyncedBlockWorkspaceProvider,
@@ -270,6 +271,19 @@ function SyncedDocumentPane({
     initialValue,
     plugins: DEMO_PLUGINS,
   });
+
+  React.useEffect(() => {
+    editor.plugin(SyncedBlockPlugin).store.set('readSyncedBlock', (id) => {
+      const entry = entries.get(id);
+      if (!entry || entry.detached) return Promise.resolve(null);
+      return Promise.resolve({
+        content: entry.content,
+        detached: entry.detached,
+        id: entry.id,
+        revision: entry.revision,
+      });
+    });
+  }, [editor, entries]);
 
   // Push local synced:* root edits to the shared workspace store
   const handleEditorChange = React.useCallback(() => {

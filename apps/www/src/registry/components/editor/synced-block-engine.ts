@@ -874,6 +874,7 @@ export function applyVoteMutation(
     }
 
     case 'set_quorum': {
+      if (data.closed) return { ok: false, reason: 'voting-closed' };
       if (mutation.canManageQuorum !== true) {
         return { ok: false, reason: 'quorum-management-denied' };
       }
@@ -1433,32 +1434,72 @@ export function isSyncedComponentData(
   return value === undefined || value === null;
 }
 
+export type ComponentStateInspection = Readonly<{
+  count: number;
+  hasMalformed: boolean;
+  hasNested: boolean;
+  hasVotingTable: boolean;
+  primary: SyncedComponentRootState | null;
+}>;
+
+export function inspectComponentStateNodes(
+  rootNodes: readonly unknown[]
+): ComponentStateInspection {
+  let count = 0;
+  let hasMalformed = false;
+  let hasNested = false;
+  let hasVotingTable = false;
+  let primary: SyncedComponentRootState | null = null;
+
+  const visit = (nodes: readonly unknown[], depth: number): void => {
+    for (const node of nodes) {
+      if (!isPlainObject(node)) continue;
+      if (node.type === SYNCED_COMPONENT_STATE_TYPE) {
+        count += 1;
+        if (depth > 0) {
+          hasNested = true;
+        }
+        if (node.componentKind === 'voting_table') {
+          hasVotingTable = true;
+          if (isVotingTableData(node.componentData)) {
+            if (depth === 0 && primary === null) {
+              primary = {
+                componentData: node.componentData,
+                componentKind: 'voting_table',
+              };
+            }
+          } else {
+            hasMalformed = true;
+          }
+        } else if (node.componentKind === 'status_tracker') {
+          if (isStatusTrackerData(node.componentData)) {
+            if (depth === 0 && primary === null) {
+              primary = {
+                componentData: node.componentData,
+                componentKind: 'status_tracker',
+              };
+            }
+          } else {
+            hasMalformed = true;
+          }
+        } else {
+          hasMalformed = true;
+        }
+      }
+      if (Array.isArray(node.children)) {
+        visit(node.children, depth + 1);
+      }
+    }
+  };
+
+  visit(rootNodes, 0);
+  return { count, hasMalformed, hasNested, hasVotingTable, primary };
+}
+
 export function extractComponentStateFromRoot(
   rootNodes: readonly unknown[]
 ): SyncedComponentRootState | null {
-  for (const node of rootNodes) {
-    if (!isPlainObject(node)) continue;
-    if (node.type !== SYNCED_COMPONENT_STATE_TYPE) continue;
-    if (
-      node.componentKind === 'voting_table' &&
-      isVotingTableData(node.componentData)
-    ) {
-      return {
-        componentData: node.componentData,
-        componentKind: 'voting_table',
-      };
-    }
-    if (
-      node.componentKind === 'status_tracker' &&
-      isStatusTrackerData(node.componentData)
-    ) {
-      return {
-        componentData: node.componentData,
-        componentKind: 'status_tracker',
-      };
-    }
-  }
-  return null;
+  return inspectComponentStateNodes(rootNodes).primary;
 }
 
 export function buildComponentStateRoot(
