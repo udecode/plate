@@ -17,6 +17,7 @@ import {
   type Value,
 } from 'platejs';
 import { AuthoredPlugin } from 'platejs/authored';
+import type { CommentThread } from 'platejs/comments';
 import { CommentsPlugin } from 'platejs/comments/react';
 import {
   type Editor,
@@ -304,24 +305,31 @@ function AllCommentsDialog({
   const [blockedIds, setBlockedIds] = React.useState<ReadonlySet<string>>(
     () => new Set()
   );
-  const threadVersionRef = React.useRef(0);
-  const subscribeThreads = React.useCallback(
-    (listener: () => void) =>
-      comments.subscribeThreads(() => {
-        threadVersionRef.current += 1;
-        listener();
-      }),
-    [comments]
-  );
-  const threadVersion = React.useSyncExternalStore(
-    subscribeThreads,
-    () => threadVersionRef.current,
-    () => threadVersionRef.current
+  const threadsRef = React.useRef<readonly CommentThread[]>([]);
+  const readThreads = React.useCallback(() => {
+    const next: CommentThread[] = [];
+    const { threadIds } = comments.getSnapshot();
+    for (let index = threadIds.length - 1; index >= 0; index -= 1) {
+      const thread = comments.getThread(threadIds[index]);
+      if (thread) next.push(thread);
+    }
+    const { current } = threadsRef;
+    if (
+      next.length === current.length &&
+      next.every((thread, index) => thread === current[index])
+    ) {
+      return current;
+    }
+    threadsRef.current = next;
+    return next;
+  }, [comments]);
+  const threads = React.useSyncExternalStore(
+    comments.subscribeThreads,
+    readThreads,
+    readThreads
   );
   const normalizedQuery = query.trim().toLowerCase();
   const { counts, eligibleIds } = React.useMemo(() => {
-    void threadVersion;
-    const allIds = comments.getSnapshot().threadIds.toReversed();
     const nextCounts: Record<CommentFilter, number> = {
       all: 0,
       mine: 0,
@@ -330,10 +338,7 @@ function AllCommentsDialog({
     };
     const nextEligible: string[] = [];
 
-    for (const id of allIds) {
-      const thread = comments.getThread(id);
-      if (!thread) continue;
-
+    for (const thread of threads) {
       const isMine =
         Boolean(editor.userId) &&
         (thread.userId === editor.userId ||
@@ -373,18 +378,11 @@ function AllCommentsDialog({
       if (filter === 'resolved' && isOpen) continue;
       if (filter === 'mine' && !isMine) continue;
 
-      nextEligible.push(id);
+      nextEligible.push(thread.id);
     }
 
     return { counts: nextCounts, eligibleIds: nextEligible };
-  }, [
-    comments,
-    editor.userId,
-    filter,
-    normalizedQuery,
-    threadVersion,
-    userDirectory,
-  ]);
+  }, [editor.userId, filter, normalizedQuery, threads, userDirectory]);
   const pageCount = Math.max(1, Math.ceil(eligibleIds.length / PAGE_SIZE));
   const currentPage = Math.min(page, pageCount - 1);
   const pageIds = eligibleIds.slice(

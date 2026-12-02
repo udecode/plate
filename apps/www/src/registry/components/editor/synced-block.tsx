@@ -21,6 +21,7 @@ import {
   type EditorElementProps,
   toReactPlugin,
   useEditor,
+  useEditorSelector,
   useElementSelected,
   usePath,
   usePluginStore,
@@ -741,11 +742,17 @@ export function SyncedBlockElement(
         : 'ready';
 
   const proposing = isEditorProposing(editor);
-  const rootNodes =
-    typeof bodyKey === 'string' ? editor.read.root(bodyKey) : undefined;
-  const isStructured =
-    Array.isArray(rootNodes) &&
-    extractComponentStateFromRoot(rootNodes) !== null;
+  const isStructured = useEditorSelector(
+    (currentEditor) => {
+      if (typeof bodyKey !== 'string') return false;
+      const rootNodes = currentEditor.read.root(bodyKey);
+      return (
+        Array.isArray(rootNodes) &&
+        extractComponentStateFromRoot(rootNodes) !== null
+      );
+    },
+    { dependsOn: 'document' }
+  );
   const hosts = entry?.hosts ?? [];
   const otherHostCount = Math.max(0, hosts.length - 1);
   const showToolbar = selected || copying || hostsOpen || accessOpen;
