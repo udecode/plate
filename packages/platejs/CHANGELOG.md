@@ -1,5 +1,44 @@
 # platejs
 
+## 54.0.0-beta.14
+
+### Minor Changes
+
+- [`d8a67ef`](https://github.com/udecode/plate/commit/d8a67ef3bdb114d8a02e067cb3ef1bbb7d5392a4) by [@zbeyens](https://github.com/zbeyens) – Add stateless `platejs/reference` entrypoint (`BaseReferencePlugin`, `extractDocumentReferences`, `evaluateReferenceDrift`) unifying rename-safe wikilinks, block references, and version-pinned citations with RFC 3986 Markdown, HTML, DOCX, and plain-text codecs.
+
+### Patch Changes
+
+- [`dbbb189`](https://github.com/udecode/plate/commit/dbbb189c81acdf72978d8e356feefe46432a2f79) by [@zbeyens](https://github.com/zbeyens) – Add optional `actions` (`CalloutAction[]`) schema property and HTML, Markdown, and Word export support to `BaseCalloutPlugin` in `platejs/callout`.
+
+  **Migration:** Editors installing `BaseCalloutPlugin` get an updated compiled schema fingerprint; regenerate schema artifacts with `plate generate` if your app pins fingerprints.
+
+- [`1621244`](https://github.com/udecode/plate/commit/1621244a408833dae66e379cf11f86a4794a7db7) by [@zbeyens](https://github.com/zbeyens) – Harden HTML CSS serialization and server style parsing, fix `<template><math>` namespace handling, and compile detached `renderStaticHtml` plugins once with upfront `document`, `props`, and `presentation` validation.
+
+- [`cd7a514`](https://github.com/udecode/plate/commit/cd7a514c371a4ee6b347e389ef89a44402159e31) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Skip elements and marks declaring `inputRuleVeto` (such as code blocks and inline code) in `useCombobox` across trigger opening, active query refreshes, straddling marks, and completion.
+  - Fix `useCombobox` trigger offset resolution at formatted leaf boundaries and multi-trigger typed chunks.
+  - Skip idle DOM reads in `useCombobox` ARIA sync when no popup is active.
+
+- [`7fe1a53`](https://github.com/udecode/plate/commit/7fe1a53602b1f2bbd6eb735b53016e4aa56a82a2) by [@sin6626](https://github.com/sin6626) – Keep active inline combobox queries open and completing cleanly when toggling marks such as bold splits the query across adjacent text leaves.
+
+- [`e151464`](https://github.com/udecode/plate/commit/e1514645977ba95f1daaf06542c6f22b03d96379) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Refuse mirrored field fills atomically across default, mixed, post-patch, same-transaction, and exclusive child-root `editor.update` commits when a field or same-name sibling holds a pending authored deletion, while keeping `collaboration`-tagged peer commits and standalone or batch authored review decisions unblocked.
+
+- [`a049409`](https://github.com/udecode/plate/commit/a049409362d3910ce249ab6ab678bf51c9ba4bf7) by [@sin6626](https://github.com/sin6626) – Keep list items intact when Backspace deletes a leading inline void or atom such as a mention directly after it.
+
+- [`d8b49a8`](https://github.com/udecode/plate/commit/d8b49a85fb4dea453e3088358952ce7b8adf4910) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Validate stored CSS values on `BaseFontColorPlugin`, `BaseFontBackgroundColorPlugin`, `BaseFontFamilyPlugin`, and `BaseFontSizePlugin` (`validationVersion: 1`, which updates compiled schema fingerprints for editors installing those plugins) and strip unsafe legacy v53 style values in `migrateV54`
+  - Enforce CSS safety across Markdown `<span style="...">` parsing and serialization (`markdown-unsafe-content`) and `inject.nodeProps` inline styles while preserving quoted font names and escaped CJK font families
+  - Confine `BaseFormattingPlugin` (`clear` and `apply`) to writable nodes so locked and `readOnly` elements stay untouched while unlocked siblings still update
+  - Veto input rules inside `BaseKbdPlugin`, guard `BaseStylePlugins` Docs paste detection when `document.body` is null, and release `FormatPainterPlugin` anchors on presentation release while disarming `once` brushes only after commit
+
+- [`d6ba8a6`](https://github.com/udecode/plate/commit/d6ba8a642f908262a4b9fc1c154c31822ec33144) by [@zbeyens](https://github.com/zbeyens) – Extend `EditorVisibilityFilter` in `platejs/ai` with `{ forDocument }` for once-per-revision document-scoped visibility predicates and export `EditorVisibilityPredicate`.
+
+- [`47bfde0`](https://github.com/udecode/plate/commit/47bfde0f9c96ce16be0a8bdd2d152e3a6bac2fb8) by [@zbeyens](https://github.com/zbeyens) – Add detached `renderStaticHtml(document, { plugins, schema? })` overload to `platejs/static` so server and worker callers can render static HTML without constructing an activated editor.
+
 ## 54.0.0-beta.13
 
 ### Patch Changes
