@@ -9,6 +9,7 @@ import {
   BaseStrikethroughPlugin,
   BaseUnderlinePlugin,
   type Editor,
+  type Point,
   type Range,
   setEditorReadOnly,
   type Value,
@@ -137,6 +138,28 @@ export const parseMobileHostMessage = (
   return null;
 };
 
+const parsePoint = (value: unknown): Point | null => {
+  if (
+    !isRecord(value) ||
+    !Array.isArray(value.path) ||
+    !value.path.every((segment) => typeof segment === 'number') ||
+    typeof value.offset !== 'number'
+  ) {
+    return null;
+  }
+
+  return { offset: value.offset, path: value.path };
+};
+
+const parseRange = (value: unknown): Range | null => {
+  if (!isRecord(value)) return null;
+
+  const anchor = parsePoint(value.anchor);
+  const focus = parsePoint(value.focus);
+
+  return anchor && focus ? { anchor, focus } : null;
+};
+
 export const parseMobileEditorMessage = (
   raw: unknown
 ): MobileEditorToHostMessage | null => {
@@ -170,7 +193,7 @@ export const parseMobileEditorMessage = (
       canRedo: data.canRedo,
       canUndo: data.canUndo,
       readOnly: data.readOnly,
-      selection: isRecord(data.selection) ? (data.selection as Range) : null,
+      selection: parseRange(data.selection),
       type: 'state',
     };
   }
