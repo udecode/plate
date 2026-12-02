@@ -35,16 +35,52 @@ async function loadAssets(): Promise<
   ];
 }
 
+function normalizeText(value: string | null): string {
+  return value ? value.trim().replaceAll(/\s+/g, ' ') : '';
+}
+
+function truncateText(text: string, maxChars: number): string {
+  if (text.length <= maxChars) return text;
+
+  const slice = text.slice(0, maxChars - 1);
+  const lastSpace = slice.lastIndexOf(' ');
+  const cutoff =
+    lastSpace >= Math.floor(maxChars * 0.6) ? lastSpace : maxChars - 1;
+
+  return `${slice.slice(0, cutoff).replace(/[\s,.;:-]+$/, '')}…`;
+}
+
+function getTitleTypography(length: number) {
+  if (length <= 22) return { fontSize: 76, lineHeight: 1.1 };
+  if (length <= 42) return { fontSize: 60, lineHeight: 1.12 };
+  if (length <= 72) return { fontSize: 48, lineHeight: 1.15 };
+
+  return { fontSize: 40, lineHeight: 1.18 };
+}
+
+function getDescriptionTypography(length: number) {
+  if (length <= 90) return { fontSize: 36, lineHeight: 1.4 };
+  if (length <= 150) return { fontSize: 32, lineHeight: 1.45 };
+
+  return { fontSize: 28, lineHeight: 1.45 };
+}
+
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
-  const title = searchParams.get('title');
-  const description = searchParams.get('description');
+  const title = truncateText(
+    normalizeText(searchParams.get('title')) || 'Plate',
+    110
+  );
+  const rawDescription = normalizeText(searchParams.get('description'));
+  const description = rawDescription ? truncateText(rawDescription, 215) : '';
 
+  const titleTypography = getTitleTypography(title.length);
+  const descriptionTypography = getDescriptionTypography(description.length);
   const fonts = await loadAssets();
 
   return new ImageResponse(
     <div
-      style={{ fontFamily: 'Geist Sans' }}
+      style={{ fontFamily: 'Geist' }}
       tw="flex h-full w-full bg-black text-white"
     >
       <div tw="flex border absolute border-stone-700 border-dashed inset-y-0 left-16 w-[1px]" />
@@ -53,6 +89,7 @@ export async function GET(request: Request) {
       <div tw="flex border absolute border-stone-700 inset-x-0 h-[1px] bottom-16" />
       <div tw="flex absolute flex-row bottom-24 right-24 text-white">
         <svg
+          aria-hidden="true"
           fill="none"
           height={48}
           stroke="currentColor"
@@ -63,31 +100,51 @@ export async function GET(request: Request) {
           width={48}
           xmlns="http://www.w3.org/2000/svg"
         >
-          <title>Decorative icon</title>
           <path d="M5 12h14" />
         </svg>
       </div>
-      <div tw="flex flex-col absolute w-[896px] justify-center inset-32">
+      <div
+        style={{ gap: 24 }}
+        tw="flex flex-col absolute justify-center overflow-hidden left-32 top-24 bottom-24 w-[896px]"
+      >
         <div
           style={{
-            fontSize: title && title.length > 20 ? 64 : 80,
+            display: 'block',
+            fontSize: titleTypography.fontSize,
             fontWeight: 600,
             letterSpacing: '-0.04em',
-            textWrap: 'balance',
+            lineClamp: 3,
+            lineHeight: titleTypography.lineHeight,
+            maxHeight: Math.ceil(
+              titleTypography.fontSize * titleTypography.lineHeight * 3
+            ),
+            overflow: 'hidden',
+            textWrap: title.length <= 42 ? 'balance' : 'wrap',
           }}
-          tw="tracking-tight flex-grow-1 flex flex-col justify-center leading-[1.1]"
+          tw="tracking-tight text-white"
         >
           {title}
         </div>
-        <div
-          style={{
-            fontWeight: 500,
-            textWrap: 'balance',
-          }}
-          tw="text-[40px] leading-[1.5] flex-grow-1 text-stone-400"
-        >
-          {description}
-        </div>
+        {description ? (
+          <div
+            style={{
+              display: 'block',
+              fontSize: descriptionTypography.fontSize,
+              fontWeight: 400,
+              lineClamp: 4,
+              lineHeight: descriptionTypography.lineHeight,
+              maxHeight: Math.ceil(
+                descriptionTypography.fontSize *
+                  descriptionTypography.lineHeight *
+                  4
+              ),
+              overflow: 'hidden',
+            }}
+            tw="text-stone-400"
+          >
+            {description}
+          </div>
+        ) : null}
       </div>
     </div>,
     {

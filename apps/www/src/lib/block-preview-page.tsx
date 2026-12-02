@@ -12,6 +12,44 @@ const getCachedRegistryItem = React.cache(
   async (name: string) => await getRegistryItem(name, true)
 );
 
+const BLOCK_TITLE_TOKENS: Record<string, string> = {
+  ai: 'AI',
+  api: 'API',
+  codemirror: 'CodeMirror',
+  csv: 'CSV',
+  dnd: 'DnD',
+  docx: 'DOCX',
+  gpt: 'GPT',
+  html: 'HTML',
+  mdx: 'MDX',
+  pdf: 'PDF',
+  pengpt: 'PenGPT',
+  rtl: 'RTL',
+  svg: 'SVG',
+  ui: 'UI',
+  url: 'URL',
+};
+
+function formatBlockTitle(name: string): string {
+  const baseName =
+    name.endsWith('-demo') && name !== 'demo'
+      ? name.slice(0, -'-demo'.length)
+      : name;
+
+  return baseName
+    .split('-')
+    .filter(Boolean)
+    .map((part) => {
+      const lower = part.toLowerCase();
+
+      return (
+        BLOCK_TITLE_TOKENS[lower] ??
+        `${lower[0].toUpperCase()}${lower.slice(1)}`
+      );
+    })
+    .join(' ');
+}
+
 export async function generateBlockPreviewMetadata({
   params,
 }: {
@@ -25,26 +63,32 @@ export async function generateBlockPreviewMetadata({
     return {};
   }
 
-  const title = item.description ? item.description : '';
-  const description = getRegistryInstallCommand(item.name);
+  const title = item.title?.trim() || formatBlockTitle(item.name);
+  const description =
+    item.description?.trim() || getRegistryInstallCommand(item.name);
+  const ogImageUrl = `/og?title=${encodeURIComponent(title)}&description=${encodeURIComponent(description)}`;
 
   return {
     description,
     openGraph: {
+      description,
       images: [
         {
-          url: `/og?title=${encodeURIComponent(title)}&description=${encodeURIComponent(description ?? '')}`,
+          alt: title,
+          height: 628,
+          url: ogImageUrl,
+          width: 1200,
         },
       ],
+      title,
+      type: 'website',
     },
     title,
     twitter: {
       card: 'summary_large_image',
-      images: [
-        {
-          url: `/og?title=${encodeURIComponent(title)}&description=${encodeURIComponent(description ?? '')}`,
-        },
-      ],
+      description,
+      images: [ogImageUrl],
+      title,
     },
   };
 }
