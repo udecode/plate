@@ -6,9 +6,9 @@ import {
 } from '@/lib/registry-changelog';
 
 export function generateStaticParams() {
-  return getRegistryChangelogIndex().events.map((event) => ({
-    event: `${event.id}.json`,
-  }));
+  const latest = getRegistryChangelogIndex().events[0];
+
+  return latest ? [{ event: `${latest.id}.json` }] : [];
 }
 
 export async function GET(
@@ -25,5 +25,9 @@ export async function GET(
     );
   }
 
-  return NextResponse.json(changelogEvent);
+  return NextResponse.json(changelogEvent, {
+    headers: {
+      'Cache-Control': 'public, s-maxage=3600, stale-while-revalidate=86400',
+    },
+  });
 }

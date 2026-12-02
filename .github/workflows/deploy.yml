@@ -74,17 +74,32 @@ jobs:
             exit 1
           fi
 
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-        with:
-          bun-version: 1.4.4
-
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
 
       - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
         with:
-          cache: true
+          cache: false
+
+      - name: Restore node_modules cache
+        id: node-modules-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            node_modules
+            apps/*/node_modules
+            packages/*/node_modules
+          key: deploy-node-modules-${{ runner.os }}-node22-${{ hashFiles('pnpm-lock.yaml') }}
+
+      - name: Restore Turbo package cache
+        id: turbo-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .turbo/cache
+          key: turbo-pkg-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'packages/**/src/**', 'packages/**/package.json', 'packages/**/tsdown*', 'packages/**/tsconfig*.json', 'packages/**/turbo.json', 'tooling/config/**', 'tooling/scripts/check-package-build-artifacts.mjs', 'tooling/scripts/check-package-declaration-brands.mjs', 'tooling/scripts/finalize-plate-declarations.mjs', 'tooling/scripts/fix-declaration-specifiers.mjs') }}
+          restore-keys: |
+            turbo-pkg-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-
 
       - name: Restore build cache
         id: build-cache
@@ -97,8 +112,20 @@ jobs:
           restore-keys: |
             www-${{ github.ref_name }}-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-
 
+      - name: Restore Vercel CLI cache
+        id: vercel-cli-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.vercel-cli
+          key: vercel-cli-${{ runner.os }}-node22-${{ env.VERCEL_CLI_VERSION }}
+
       - name: Install Vercel CLI
-        run: npm install --global "vercel@$VERCEL_CLI_VERSION"
+        run: |
+          if [[ ! -x "$HOME/.vercel-cli/node_modules/.bin/vercel" ]]; then
+            mkdir -p "$HOME/.vercel-cli"
+            npm install --prefix "$HOME/.vercel-cli" --no-audit --no-fund "vercel@$VERCEL_CLI_VERSION"
+          fi
+          echo "$HOME/.vercel-cli/node_modules/.bin" >> "$GITHUB_PATH"
 
       - name: Pull branch deployment settings
         run: |
@@ -133,7 +160,12 @@ jobs:
           if [[ "$GITHUB_REF_NAME" == main ]]; then
             options+=(--prod --skip-domain)
           fi
-          url="$(vercel deploy --prebuilt --archive=tgz "${options[@]}" --meta plateCommitRef="$GITHUB_REF_NAME" --meta githubCommitSha="$GITHUB_SHA")"
+          file_count="$(find .vercel/output \( -type f -o -type l \) | wc -l | tr -d ' ')"
+          echo "Prebuilt output files: $file_count"
+          if (( file_count > 14000 )); then
+            options+=(--archive=tgz)
+          fi
+          url="$(vercel deploy --prebuilt "${options[@]}" --meta plateCommitRef="$GITHUB_REF_NAME" --meta githubCommitSha="$GITHUB_SHA")"
           DEPLOYMENT_URL="$url" node --input-type=module -e '
             const value = process.env.DEPLOYMENT_URL;
             const url = new URL(value);
@@ -144,15 +176,50 @@ jobs:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
 
       - name: Check deployed routes
+        shell: bash
         env:
           DEPLOYMENT_URL: ${{ steps.deploy.outputs.url }}
         run: |
-          curl --fail --silent --show-error --retry 2 --max-time 180 "$DEPLOYMENT_URL/" > /dev/null
-          curl --fail --silent --show-error --retry 2 --max-time 180 "$DEPLOYMENT_URL/docs/installation/react" > /dev/null
-          curl --fail --silent --show-error --retry 2 --max-time 180 "$DEPLOYMENT_URL/api/search?query=controlled&locale=en" | jq --exit-status 'type == "array" and length > 0' > /dev/null
-          curl --fail --silent --show-error --retry 2 --max-time 180 "$DEPLOYMENT_URL/r/editor-basic.json" | jq --exit-status '.files | length > 0' > /dev/null
-          curl --fail --silent --show-error --retry 2 --max-time 180 --json '{"prompt":"Plate is"}' "$DEPLOYMENT_URL/api/ai/copilot" | grep '[^[:space:]]' > /dev/null
-          curl --fail --silent --show-error --retry 2 --max-time 180 --json '{"ctx":{"children":[{"type":"paragraph","children":[{"text":""}]}],"nodeSelection":null,"refs":{"blocks":[{"path":[0],"ref":"b1"}],"tableCells":[]},"selection":null,"toolName":"generate"},"messages":[{"id":"m1","role":"user","parts":[{"type":"text","text":"Continue writing"}]}]}' "$DEPLOYMENT_URL/api/ai/command" | grep --fixed-strings '"type":"text-delta"' > /dev/null
+          set -euo pipefail
+          tmp_dir="$(mktemp -d)"
+          trap 'rm -rf "$tmp_dir"' EXIT
+
+          run_probe() {
+            local name="$1"
+            shift
+            local start_ts
+            start_ts="$(date +%s)"
+            if "$@" > "$tmp_dir/$name.log" 2>&1; then
+              printf 'PASS %s (%ss)\n' "$name" "$(( $(date +%s) - start_ts ))"
+            else
+              local status=$?
+              printf '::error::Probe %s failed (exit %s, %ss)\n' "$name" "$status" "$(( $(date +%s) - start_ts ))"
+              cat "$tmp_dir/$name.log" >&2
+              return "$status"
+            fi
+          }
+
+          pids=()
+          run_probe "home" bash -euo pipefail -c 'curl --fail --silent --show-error --retry 2 --max-time 180 "$DEPLOYMENT_URL/" > /dev/null' &
+          pids+=($!)
+          run_probe "docs-react" bash -euo pipefail -c 'curl --fail --silent --show-error --retry 2 --max-time 180 "$DEPLOYMENT_URL/docs/installation/react" > /dev/null' &
+          pids+=($!)
+          run_probe "api-search" bash -euo pipefail -c 'curl --fail --silent --show-error --retry 2 --max-time 180 "$DEPLOYMENT_URL/api/search?query=controlled&locale=en" | jq --exit-status "type == \"array\" and length > 0" > /dev/null' &
+          pids+=($!)
+          run_probe "registry-basic" bash -euo pipefail -c 'curl --fail --silent --show-error --retry 2 --max-time 180 "$DEPLOYMENT_URL/r/editor-basic.json" | jq --exit-status ".files | length > 0" > /dev/null' &
+          pids+=($!)
+          run_probe "ai-copilot" bash -euo pipefail -c 'curl --fail --silent --show-error --retry 2 --max-time 180 --json "{\"prompt\":\"Plate is\"}" "$DEPLOYMENT_URL/api/ai/copilot" | grep "[^[:space:]]" > /dev/null' &
+          pids+=($!)
+          run_probe "ai-command" bash -euo pipefail -c 'curl --fail --silent --show-error --retry 2 --max-time 180 --json "{\"ctx\":{\"children\":[{\"type\":\"paragraph\",\"children\":[{\"text\":\"\"}]}],\"nodeSelection\":null,\"refs\":{\"blocks\":[{\"path\":[0],\"ref\":\"b1\"}],\"tableCells\":[]},\"selection\":null,\"toolName\":\"generate\"},\"messages\":[{\"id\":\"m1\",\"role\":\"user\",\"parts\":[{\"type\":\"text\",\"text\":\"Continue writing\"}]}]}" "$DEPLOYMENT_URL/api/ai/command" | grep --fixed-strings "\"type\":\"text-delta\"" > /dev/null' &
+          pids+=($!)
+
+          failed=0
+          for pid in "${pids[@]}"; do
+            if ! wait "$pid"; then
+              failed=1
+            fi
+          done
+          exit "$failed"
 
       - name: Publish the current branch deployment
         shell: bash
@@ -210,6 +277,32 @@ jobs:
               | jq --exit-status '.alias == "beta.platejs.org"' > /dev/null
           fi
           echo "Deployed $GITHUB_SHA to https://$domain" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Save node_modules cache
+        if: always() && steps.build.outcome == 'success' && steps.node-modules-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            node_modules
+            apps/*/node_modules
+            packages/*/node_modules
+          key: ${{ steps.node-modules-cache.outputs.cache-primary-key }}
+
+      - name: Prune stale Turbo package cache entries
+        if: always() && steps.build.outcome == 'success' && steps.turbo-cache.outputs.cache-hit != 'true'
+        run: |
+          if [[ -d .turbo/cache ]]; then
+            ls -1t .turbo/cache | tail -n +17 | while IFS= read -r entry; do
+              rm -f ".turbo/cache/$entry"
+            done
+          fi
+
+      - name: Save Turbo package cache
+        if: always() && steps.build.outcome == 'success' && steps.turbo-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .turbo/cache
+          key: ${{ steps.turbo-cache.outputs.cache-primary-key }}
 
       - name: Save build cache
         if: always() && steps.build.outcome == 'success' && steps.build-cache.outputs.cache-hit != 'true'

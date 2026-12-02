@@ -74,6 +74,17 @@ const docsSourceDir =
 
 const withMDX = createMDX({ outDir: docsSourceDir });
 
+const REGISTRY_SOURCE_INCLUDES = [
+  './src/registry/app/**/*',
+  './src/registry/bases/**/*',
+  './src/registry/blocks/**/*',
+  './src/registry/components/**/*',
+  './src/registry/examples/**/*',
+  './src/registry/hooks/**/*',
+  './src/registry/lib/**/*',
+  './src/registry/styles/**/*',
+];
+
 const nextConfig = (_phase: string) => {
   const isDev = _phase === PHASE_DEVELOPMENT_SERVER;
   const baseDistDir = isPliteMode ? '.next-plite' : '.next';
@@ -136,12 +147,25 @@ const nextConfig = (_phase: string) => {
         },
       ],
     },
+    outputFileTracingExcludes: {
+      '/*': [
+        './src/registry/**/*.spec.*',
+        './src/registry/**/*.test.*',
+        './src/registry/changelog/entries/**/*',
+      ],
+    },
     outputFileTracingIncludes: {
-      '/*': ['./src/registry/**/*', './public/r/**/*'],
+      '/api/registry-source/\\[name\\]': REGISTRY_SOURCE_INCLUDES,
       '/api/search': ['../../content/docs/**/*'],
+      '/blocks/\\[name\\]': REGISTRY_SOURCE_INCLUDES,
       // Keys are globs matched against the route, so route brackets are escaped.
       // This matches both /docs/[[...slug]] and /cn/docs/[[...slug]].
-      '/docs/\\[\\[...slug\\]\\]': ['../../content/docs/**/*'],
+      '/docs/\\[\\[...slug\\]\\]': [
+        '../../content/docs/**/*',
+        ...REGISTRY_SOURCE_INCLUDES,
+        './src/registry/changelog/*.json',
+      ],
+      '/docs/releases/\\[major\\]': ['./src/registry/changelog/*.json'],
       '/llm/\\[\\[...slug\\]\\]': ['../../content/docs/**/*'],
       '/llms/\\[section\\]': ['../../content/docs/**/*'],
       '/llms-full.txt': ['../../content/docs/**/*'],
@@ -157,6 +181,8 @@ const nextConfig = (_phase: string) => {
         './src/__registry__/registry-metadata.json',
         './src/__registry__/overlays/**/*.json',
       ],
+      '/registry/changelog/\\[event\\]': ['./src/registry/changelog/*.json'],
+      '/view/\\[name\\]': REGISTRY_SOURCE_INCLUDES,
       '/cn/docs/examples/html-export': ['./public/tailwind.css'],
       '/docs/examples/html-export': ['./public/tailwind.css'],
       '/.well-known/skills/index.json': ['../../skills/plate/**/*'],

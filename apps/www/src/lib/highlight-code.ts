@@ -5,7 +5,7 @@ import type { RegistryItemFile } from 'shadcn/schema';
 import { codeToHtml } from 'shiki';
 
 const highlightCache = new LRUCache<string, string>({
-  max: 500,
+  max: 4000,
   ttl: 1000 * 60 * 60,
 });
 

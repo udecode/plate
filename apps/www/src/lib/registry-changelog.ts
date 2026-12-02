@@ -137,22 +137,34 @@ function readRegistryChangelogJson(fileName: string): unknown {
   );
 }
 
+let cachedIndex: RegistryChangelogIndex | null = null;
+let cachedEventIds: Set<string> | null = null;
+let cachedComponents: RegistryChangelogComponents | null = null;
+
 export function getRegistryChangelogIndex() {
-  return readRegistryChangelogJson('index.json') as RegistryChangelogIndex;
+  cachedIndex ??= readRegistryChangelogJson(
+    'index.json'
+  ) as RegistryChangelogIndex;
+
+  return cachedIndex;
 }
 
 export function getRegistryChangelogComponents() {
-  return readRegistryChangelogJson(
+  cachedComponents ??= readRegistryChangelogJson(
     'components.json'
   ) as RegistryChangelogComponents;
+
+  return cachedComponents;
 }
 
 export function getRegistryChangelogEvent(id: string) {
   const eventId = id.endsWith('.json') ? id.slice(0, -'.json'.length) : id;
 
-  if (
-    !getRegistryChangelogIndex().events.some((event) => event.id === eventId)
-  ) {
+  cachedEventIds ??= new Set(
+    getRegistryChangelogIndex().events.map((event) => event.id)
+  );
+
+  if (!cachedEventIds.has(eventId)) {
     return null;
   }
 

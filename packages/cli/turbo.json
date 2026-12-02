@@ -2,6 +2,21 @@
   "$schema": "https://turbo.build/schema.json",
   "extends": ["//"],
   "tasks": {
+    "build": {
+      "cache": true,
+      "dependsOn": ["^build"],
+      "env": ["CI"],
+      "inputs": [
+        "src/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "$TURBO_ROOT$/tooling/config/tsdown.config.ts",
+        "tsconfig*.json",
+        "tsdown.config.mts"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": ["dist/**"]
+    },
     "typecheck": {
       "cache": false,
       "dependsOn": []

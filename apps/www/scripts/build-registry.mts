@@ -63,8 +63,187 @@ const root = process.cwd();
 const buildRoot = path.join(root, '.registry-build');
 const sourceRoot = path.join(root, 'src/registry');
 
-const sha256 = (value: string) =>
+const sha256 = (value: string | Buffer) =>
   createHash('sha256').update(value).digest('hex');
+
+const REGISTRY_BUILD_SCRIPT_FILES = [
+  'package.json',
+  'scripts/build-registry.mts',
+  'scripts/create-preview-trees.mts',
+  'scripts/icon-names.mts',
+  'scripts/icon-placeholders.mts',
+  'scripts/lucide-icons.mts',
+  'scripts/registry-build-publication.mts',
+  'scripts/registry-build-targets.mts',
+  'scripts/registry-dependencies.mts',
+  'scripts/registry-imports.mts',
+  'scripts/registry-index.mts',
+  'scripts/registry-package-dependencies.mts',
+  'scripts/registry-package-version.mts',
+  'scripts/registry-style-materializer.mts',
+  'scripts/registry-style-transform.mts',
+  'scripts/vendored-shadcn.mts',
+  'src/lib/plate-create.ts',
+  'src/lib/plate-registry-styles.ts',
+  'src/lib/registry-icon-placeholder.ts',
+  'src/lib/registry-payload.ts',
+  'src/lib/registry-response.ts',
+  'src/registry/styles/provenance.json',
+];
+
+async function computeRegistryInputSha256({
+  servedRegistries,
+  sourceIdentity,
+  sourceRegistries,
+}: {
+  servedRegistries: Record<PlateRegistryBase, Registry>;
+  sourceIdentity: string;
+  sourceRegistries: Record<PlateRegistryBase, Registry>;
+}) {
+  const referencedSourceFiles = new Set<string>();
+
+  for (const registry of [
+    ...Object.values(sourceRegistries),
+    ...Object.values(servedRegistries),
+  ]) {
+    for (const item of registry.items) {
+      for (const file of item.files ?? []) {
+        referencedSourceFiles.add(
+          path.join(sourceRoot, file.path.replace(/^src\/registry\//, ''))
+        );
+      }
+    }
+  }
+
+  for (const style of PLATE_REGISTRY_STYLE_NAMES) {
+    referencedSourceFiles.add(
+      path.join(sourceRoot, `styles/style-${style}.css`)
+    );
+  }
+
+  const allInputPaths = [
+    ...new Set([
+      ...REGISTRY_BUILD_SCRIPT_FILES.map((relativePath) =>
+        path.join(root, relativePath)
+      ),
+      ...referencedSourceFiles,
+    ]),
+  ].sort((left, right) => left.localeCompare(right, 'en'));
+
+  const fileHashes = await Promise.all(
+    allInputPaths.map(async (filePath) => [
+      path.relative(root, filePath),
+      sha256(await readFile(filePath)),
+    ])
+  );
+
+  return sha256(JSON.stringify({ fileHashes, sourceIdentity }));
+}
+
+async function isPublishedRegistryFresh({
+  inputSha256,
+  sourceIdentity,
+  sourceRegistries,
+}: {
+  inputSha256: string;
+  sourceIdentity: string;
+  sourceRegistries: Record<PlateRegistryBase, Registry>;
+}) {
+  const markerPath = path.join(root, 'src/__registry__/generation.json');
+  const manifestPath = path.join(
+    root,
+    'src/__registry__/overlays/manifest.json'
+  );
+  const metadataPath = path.join(
+    root,
+    'src/__registry__/registry-metadata.json'
+  );
+  const indexPath = path.join(root, 'src/__registry__/index.tsx');
+  const publicDir = path.join(
+    root,
+    `public/${REGISTRY_PUBLIC_TARGET.directory}`
+  );
+  const overlayDir = path.join(root, 'src/__registry__/overlays');
+
+  const [markerRaw, manifestRaw, metadataRaw, indexRaw] = await Promise.all([
+    readFile(markerPath, 'utf-8').catch(() => null),
+    readFile(manifestPath, 'utf-8').catch(() => null),
+    readFile(metadataPath, 'utf-8').catch(() => null),
+    readFile(indexPath, 'utf-8').catch(() => null),
+  ]);
+
+  if (!markerRaw || !manifestRaw || !metadataRaw || !indexRaw) return false;
+
+  let marker: {
+    generation?: string;
+    inputSha256?: string;
+    manifestSha256?: string;
+  };
+  let manifest: {
+    generation?: string;
+    payloads?: Record<string, string>;
+  };
+  let metadata: {
+    generation?: string;
+  };
+
+  try {
+    marker = JSON.parse(markerRaw);
+    manifest = JSON.parse(manifestRaw);
+    metadata = JSON.parse(metadataRaw);
+  } catch {
+    return false;
+  }
+
+  if (
+    !marker.generation ||
+    marker.inputSha256 !== inputSha256 ||
+    marker.manifestSha256 !== sha256(manifestRaw) ||
+    manifest.generation !== marker.generation ||
+    metadata.generation !== marker.generation ||
+    !manifest.payloads
+  ) {
+    return false;
+  }
+
+  if (
+    indexRaw !==
+    createRegistryIndexSource(sourceRegistries.base, marker.generation)
+  ) {
+    return false;
+  }
+
+  const [publicHashes, overlayHashes] = await Promise.all([
+    fingerprintRegistryDirectory(publicDir).catch(() => null),
+    fingerprintRegistryDirectory(overlayDir).catch(() => null),
+  ]);
+
+  if (!publicHashes || !overlayHashes) return false;
+
+  const entries: Array<[string, string]> = [];
+
+  for (const [fileName, hash] of Object.entries(publicHashes)) {
+    entries.push([`${REGISTRY_PUBLIC_TARGET.directory}/${fileName}`, hash]);
+  }
+  for (const [fileName, hash] of Object.entries(overlayHashes)) {
+    if (fileName === 'manifest.json') continue;
+    entries.push([`overlays/${fileName}`, hash]);
+  }
+
+  const actualPayloads = Object.fromEntries(
+    entries.sort(([left], [right]) => left.localeCompare(right, 'en'))
+  );
+
+  if (
+    JSON.stringify(actualPayloads) !== JSON.stringify(manifest.payloads) ||
+    createRegistryGeneration(actualPayloads, sourceIdentity) !==
+      marker.generation
+  ) {
+    return false;
+  }
+
+  return marker.generation;
+}
 
 async function exists(filePath: string) {
   try {
@@ -347,118 +526,146 @@ const sourceIdentity = sha256(
     shadcnStyleCommit: SHADCN_STYLE_SOURCE_COMMIT,
   })
 );
+const inputSha256 = await computeRegistryInputSha256({
+  servedRegistries,
+  sourceIdentity,
+  sourceRegistries,
+});
 const build = await acquireRegistryBuildLock({ buildRoot, sourceIdentity });
 
 try {
-  // Always refresh the gitignored /create preview trees so `pnpm build:registry --check`
-  // never leaves fresh or persistent worktrees compiling stale preview modules.
-  console.info('Writing the /create preview trees...');
-  await writeCreatePreviewTrees({
-    editors: PLATE_CREATE_EDITORS.map(({ name }) => name),
-    outDir: path.join(root, CREATE_PREVIEW_DIR),
-    registries: sourceRegistries,
-    sourceRoot,
-  });
+  // Always ensure the gitignored /create preview trees match current inputs so
+  // fresh or persistent worktrees never compile stale preview modules.
+  const previewOutDir = path.join(root, CREATE_PREVIEW_DIR);
+  const previewStampPath = path.join(buildRoot, 'create-preview.sha256');
+  const previewStamp = await readFile(previewStampPath, 'utf-8').catch(
+    () => null
+  );
 
-  const buildTargets = getRegistryBuildTargets(build.stageDir);
-  const stage = getRegistryStageTargets(build.stageDir);
-
-  for (const target of buildTargets) {
-    const rawRegistry = createRawRegistry(
-      servedRegistries[target.base],
-      target.kind
-    );
-
-    console.info(`Building neutral ${target.base} registry source...`);
-    await writeJson(target.registryFile, rawRegistry);
-    await buildShadcn(target.registryFile, target.outputDir);
-    await serveIconPlaceholders(target.outputDir);
+  if (
+    previewStamp?.trim() !== inputSha256 ||
+    !(await exists(path.join(previewOutDir, 'index.js')))
+  ) {
+    console.info('Writing the /create preview trees...');
+    await writeCreatePreviewTrees({
+      editors: PLATE_CREATE_EDITORS.map(({ name }) => name),
+      outDir: previewOutDir,
+      registries: sourceRegistries,
+      sourceRoot,
+    });
+    await writeFile(previewStampPath, `${inputSha256}\n`);
   }
 
-  console.info('Materializing neutral provider and style overlays...');
-  const { canonical, combinations } = await materializeRegistryStyles({
-    baseRawDir: buildTargets[0].outputDir,
-    canonicalDir: stage.canonicalDir,
-    overlayDir: stage.overlayDir,
-    providerRawDir: buildTargets[1].outputDir,
-    styleMaps: await loadRegistryStyleMaps(),
+  const freshGeneration = await isPublishedRegistryFresh({
+    inputSha256,
+    sourceIdentity,
+    sourceRegistries,
   });
 
-  await serializeCanonicalDirectory({
-    sourceDir: stage.canonicalDir,
-    targetBaseUrl: REGISTRY_PUBLIC_TARGET.baseUrl,
-    targetDir: stage.publicDir,
-  });
-
-  const payloads = await getPayloadHashes(build.stageDir);
-  const generation = createRegistryGeneration(payloads, sourceIdentity);
-  await writeJson(stage.metadataFile, {
-    generation,
-    registries: sourceRegistries,
-  });
-  await mkdir(path.dirname(stage.previewIndexFile), { recursive: true });
-  await writeFile(
-    stage.previewIndexFile,
-    createRegistryIndexSource(sourceRegistries.base, generation)
-  );
-
-  const manifestPath = path.join(stage.overlayDir, 'manifest.json');
-  await writeJson(manifestPath, {
-    canonical: 'base-nova',
-    combinations,
-    generation,
-    itemCount: canonical.size - 1,
-    payloads,
-    shadcnStyleCommit: SHADCN_STYLE_SOURCE_COMMIT,
-  });
-  const markerFile = path.join(
-    build.stageDir,
-    'src/__registry__/generation.json'
-  );
-  await writeJson(markerFile, {
-    generation,
-    manifestSha256: sha256(await readFile(manifestPath, 'utf-8')),
-  });
-  await validateStagedGeneration(build.stageDir);
-
-  const targets = [
-    {
-      destination: path.join(
-        root,
-        `public/${REGISTRY_PUBLIC_TARGET.directory}`
-      ),
-      staged: stage.publicDir,
-    },
-    {
-      destination: path.join(root, 'src/__registry__/overlays'),
-      staged: stage.overlayDir,
-    },
-    {
-      destination: path.join(root, 'src/__registry__/registry-metadata.json'),
-      staged: stage.metadataFile,
-    },
-    {
-      destination: path.join(root, 'src/__registry__/index.tsx'),
-      staged: stage.previewIndexFile,
-    },
-  ];
-  const marker = {
-    destination: path.join(root, 'src/__registry__/generation.json'),
-    staged: markerFile,
-  };
-
-  if (checkOnly) {
-    await assertFresh([...targets, marker]);
-    console.info(`Registry generation ${generation} is fresh.`);
+  if (freshGeneration) {
+    console.info(`Registry generation ${freshGeneration} is fresh.`);
   } else {
-    await publishRegistryGeneration({
-      marker,
-      targets,
-      token: build.lock.token,
+    const buildTargets = getRegistryBuildTargets(build.stageDir);
+    const stage = getRegistryStageTargets(build.stageDir);
+
+    for (const target of buildTargets) {
+      const rawRegistry = createRawRegistry(
+        servedRegistries[target.base],
+        target.kind
+      );
+
+      console.info(`Building neutral ${target.base} registry source...`);
+      await writeJson(target.registryFile, rawRegistry);
+      await buildShadcn(target.registryFile, target.outputDir);
+      await serveIconPlaceholders(target.outputDir);
+    }
+
+    console.info('Materializing neutral provider and style overlays...');
+    const { canonical, combinations } = await materializeRegistryStyles({
+      baseRawDir: buildTargets[0].outputDir,
+      canonicalDir: stage.canonicalDir,
+      overlayDir: stage.overlayDir,
+      providerRawDir: buildTargets[1].outputDir,
+      styleMaps: await loadRegistryStyleMaps(),
     });
-    console.info(
-      `Published registry generation ${generation} with ${canonical.size} canonical payloads.`
+
+    await serializeCanonicalDirectory({
+      sourceDir: stage.canonicalDir,
+      targetBaseUrl: REGISTRY_PUBLIC_TARGET.baseUrl,
+      targetDir: stage.publicDir,
+    });
+
+    const payloads = await getPayloadHashes(build.stageDir);
+    const generation = createRegistryGeneration(payloads, sourceIdentity);
+    await writeJson(stage.metadataFile, {
+      generation,
+      registries: sourceRegistries,
+    });
+    await mkdir(path.dirname(stage.previewIndexFile), { recursive: true });
+    await writeFile(
+      stage.previewIndexFile,
+      createRegistryIndexSource(sourceRegistries.base, generation)
     );
+
+    const manifestPath = path.join(stage.overlayDir, 'manifest.json');
+    await writeJson(manifestPath, {
+      canonical: 'base-nova',
+      combinations,
+      generation,
+      itemCount: canonical.size - 1,
+      payloads,
+      shadcnStyleCommit: SHADCN_STYLE_SOURCE_COMMIT,
+    });
+    const markerFile = path.join(
+      build.stageDir,
+      'src/__registry__/generation.json'
+    );
+    await writeJson(markerFile, {
+      generation,
+      inputSha256,
+      manifestSha256: sha256(await readFile(manifestPath, 'utf-8')),
+    });
+    await validateStagedGeneration(build.stageDir);
+
+    const targets = [
+      {
+        destination: path.join(
+          root,
+          `public/${REGISTRY_PUBLIC_TARGET.directory}`
+        ),
+        staged: stage.publicDir,
+      },
+      {
+        destination: path.join(root, 'src/__registry__/overlays'),
+        staged: stage.overlayDir,
+      },
+      {
+        destination: path.join(root, 'src/__registry__/registry-metadata.json'),
+        staged: stage.metadataFile,
+      },
+      {
+        destination: path.join(root, 'src/__registry__/index.tsx'),
+        staged: stage.previewIndexFile,
+      },
+    ];
+    const marker = {
+      destination: path.join(root, 'src/__registry__/generation.json'),
+      staged: markerFile,
+    };
+
+    if (checkOnly) {
+      await assertFresh([...targets, marker]);
+      console.info(`Registry generation ${generation} is fresh.`);
+    } else {
+      await publishRegistryGeneration({
+        marker,
+        targets,
+        token: build.lock.token,
+      });
+      console.info(
+        `Published registry generation ${generation} with ${canonical.size} canonical payloads.`
+      );
+    }
   }
 } finally {
   await releaseRegistryBuildLock(build);
