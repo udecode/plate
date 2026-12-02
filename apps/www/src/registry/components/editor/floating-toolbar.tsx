@@ -421,10 +421,18 @@ function TextFloatingToolbar({
       barFocused ||
       (selectionRange !== null && (editorFocused || readOnly) && !dismissed));
   const openStateRef = React.useRef(open);
+  const holdSelectionRef = React.useRef(
+    barFocused || ownedOverlayOpen || yieldState.dismissActive
+  );
 
   React.useEffect(() => {
     openStateRef.current = open;
   }, [open]);
+
+  useIsomorphicLayoutEffect(() => {
+    holdSelectionRef.current =
+      barFocused || ownedOverlayOpen || yieldState.dismissActive;
+  }, [barFocused, ownedOverlayOpen, yieldState.dismissActive]);
 
   React.useEffect(() => {
     const doc = ownerDoc;
@@ -480,6 +488,11 @@ function TextFloatingToolbar({
         latestSelectionRef.current = cloned;
         if (cloned) {
           lastNonNullSelectionRef.current = cloned;
+        } else if (
+          !holdSelectionRef.current &&
+          !suppressDismissResetRef.current
+        ) {
+          lastNonNullSelectionRef.current = null;
         }
         setSelectionRange(cloned);
 
@@ -499,6 +512,10 @@ function TextFloatingToolbar({
     };
     const onMouseDown = () => {
       setMouseDownOpen(openStateRef.current);
+      if (!latestSelectionRef.current && !suppressDismissResetRef.current) {
+        dismissedRangeRef.current = null;
+        setDismissed(false);
+      }
     };
 
     doc.addEventListener('mouseup', onMouseUp);
