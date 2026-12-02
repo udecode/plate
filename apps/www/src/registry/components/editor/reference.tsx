@@ -792,8 +792,9 @@ export function ReferenceElement(
         />
 
         <FloatingPopoverContent
-          className="z-50 w-80 rounded-lg border bg-popover p-3 text-popover-foreground shadow-md"
+          className="z-50 w-80 rounded-lg border bg-popover p-3.5 text-popover-foreground shadow-md"
           data-slot="reference-preview-card"
+          sideOffset={6}
           onFinalFocus={(event) => {
             if (lastOpenedByRef.current === 'hover') {
               event.preventDefault();
@@ -1003,17 +1004,19 @@ function ReferenceComboboxContent() {
     };
 
   return (
-    <InlineComboboxContent className="my-1.5 w-[340px] max-w-[90vw]">
+    <InlineComboboxContent className="my-1.5 w-[360px] max-w-[90vw] p-1">
       <InlineComboboxEmpty>
         No matching documents or clauses
       </InlineComboboxEmpty>
       {docItems.length > 0 && (
-        <InlineComboboxGroup>
-          <InlineComboboxGroupLabel>Documents</InlineComboboxGroupLabel>
+        <InlineComboboxGroup className="space-y-0.5 py-1">
+          <InlineComboboxGroupLabel className="mb-1">
+            Documents
+          </InlineComboboxGroupLabel>
           {docItems.map((item) => (
             <InlineComboboxItem
               key={item.key}
-              className="h-auto min-h-8 py-1.5"
+              className="h-auto min-h-8 px-2.5 py-1.5"
               onSelect={renderSelect(item)}
             >
               <span className="truncate text-sm font-medium">{item.label}</span>
@@ -1022,14 +1025,14 @@ function ReferenceComboboxContent() {
         </InlineComboboxGroup>
       )}
       {blockItems.length > 0 && (
-        <InlineComboboxGroup>
-          <InlineComboboxGroupLabel>
+        <InlineComboboxGroup className="space-y-1 py-1">
+          <InlineComboboxGroupLabel className="mb-1">
             Clauses &amp; blocks
           </InlineComboboxGroupLabel>
           {blockItems.map((item) => (
             <InlineComboboxItem
               key={item.key}
-              className="h-auto min-h-8 items-start py-1.5"
+              className="h-auto min-h-10 items-start px-2.5 py-2"
               onSelect={renderSelect(item)}
             >
               <div className="flex min-w-0 flex-1 flex-col gap-0.5">

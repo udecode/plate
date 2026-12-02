@@ -226,9 +226,13 @@ function DocumentEditorPane({
         onChange(editor.read.value());
       }}
     >
-      <EditorFrame className="h-[340px]">
+      <EditorFrame className="h-[320px] rounded-lg border bg-background">
         <EditorContainer>
-          <Editor placeholder="Type [[ to insert a wikilink or pinned clause..." />
+          <Editor
+            className="px-5 py-4 text-sm"
+            placeholder="Type [[ to insert a wikilink or pinned clause..."
+            variant="none"
+          />
         </EditorContainer>
       </EditorFrame>
     </EditorRoot>
@@ -355,13 +359,19 @@ export default function ReferenceDemo() {
     }
   };
 
+  const policyDoc = docs.find((doc) => doc.id === 'doc-security-policy');
+  const isClauseDrifted = policyDoc?.revision === 'v2';
+
   return (
     <ReferenceWorkspaceProvider
       currentDocumentId={activeDoc.id}
       store={store}
       onNavigate={(ref) => setActiveId(ref)}
     >
-      <div className="space-y-3" data-slot="reference-demo">
+      <div
+        className="flex flex-col gap-4 p-4 sm:p-5"
+        data-slot="reference-demo"
+      >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-1.5">
             {docs.map((doc) => (
@@ -380,11 +390,13 @@ export default function ReferenceDemo() {
             variant="secondary"
             onClick={handleSimulateClauseEdit}
           >
-            Toggle Security Policy Clause 4 edit
+            {isClauseDrifted
+              ? 'Revert Clause 4 edit'
+              : 'Simulate Clause 4 drift'}
           </Button>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2.5">
           <label
             className="shrink-0 text-xs font-medium text-muted-foreground"
             htmlFor="reference-demo-title"
@@ -399,7 +411,7 @@ export default function ReferenceDemo() {
           />
         </div>
 
-        <div className="grid gap-3 md:grid-cols-[1fr_280px]">
+        <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_240px]">
           <DocumentEditorPane
             key={`${activeDoc.id}:${externalVersion}`}
             doc={activeDoc}
