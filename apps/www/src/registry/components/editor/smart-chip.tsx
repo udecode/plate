@@ -20,10 +20,12 @@ import {
   type Editor,
   type Path,
   BaseLinkPlugin,
+  createEditorView,
   getLinkHref,
   IS_APPLE,
   NodeApi,
   PathApi,
+  SelectionApi,
 } from 'platejs';
 import { AuthoredPlugin } from 'platejs/authored';
 import { BaseLockPlugin } from 'platejs/lock';
@@ -475,17 +477,15 @@ export function convertLinkToSmartChip(
   if (!linkPlugin.installed) return false;
 
   const selection = editor.read.selection();
-  const root = explicitRoot ?? (at ? undefined : selection?.root);
+  const root = explicitRoot ?? (at ? undefined : SelectionApi.root(selection));
+  const view = root ? createEditorView(editor, { root }) : editor;
   const lookupAt = at ?? selection?.anchor;
   if (!lookupAt) return false;
 
   const linkEntry =
-    (at
-      ? editor.read.nodes.get(at, { root, type: BaseLinkPlugin })
-      : undefined) ??
-    editor.read.nodes.above({
+    (at ? view.read.nodes.get(at, { type: BaseLinkPlugin }) : undefined) ??
+    view.read.nodes.above({
       at: lookupAt,
-      root,
       type: BaseLinkPlugin,
     });
   if (!linkEntry) return false;
@@ -497,22 +497,19 @@ export function convertLinkToSmartChip(
     typeof linkNode.url === 'string' ? parseSmartChipUrl(linkNode.url) : null;
   if (!parsed) return false;
 
-  editor.update((tx) => {
-    const targetAt = root ? { path: linkPath, root } : linkPath;
-    tx.nodes.remove({ at: targetAt });
+  view.update((tx) => {
+    tx.nodes.remove({ at: linkPath });
     tx.nodes.insert(
       {
         children: [{ text: '' }],
         type: SMART_CHIP_TYPE,
         url: parsed.canonicalUrl,
       },
-      { at: targetAt }
+      { at: linkPath }
     );
-    const afterPoint = tx.points.after(
-      root ? { path: linkPath, root } : linkPath
-    );
+    const afterPoint = tx.points.after(linkPath);
     if (afterPoint) {
-      tx.selection.set(root ? { ...afterPoint, root } : afterPoint);
+      tx.selection.set(afterPoint);
     }
   });
 
@@ -530,13 +527,13 @@ export function convertSmartChipToLink(
   explicitRoot?: string
 ): boolean {
   const selection = editor.read.selection();
-  const root = explicitRoot ?? (at ? undefined : selection?.root);
+  const root = explicitRoot ?? (at ? undefined : SelectionApi.root(selection));
+  const view = root ? createEditorView(editor, { root }) : editor;
   const chipEntry = at
-    ? editor.read.nodes.get(at, { root, type: BaseSmartChipPlugin })
+    ? view.read.nodes.get(at, { type: BaseSmartChipPlugin })
     : selection
-      ? editor.read.nodes.above({
+      ? view.read.nodes.above({
           at: selection.anchor,
-          root,
           type: BaseSmartChipPlugin,
         })
       : undefined;
@@ -561,31 +558,26 @@ export function convertSmartChipToLink(
   }
 
   let converted = false;
-  editor.update((tx) => {
-    const targetAt = root ? { path: chipPath, root } : chipPath;
+  view.update((tx) => {
     if (linkPlugin.installed) {
-      const afterPoint = tx.points.after(
-        root ? { path: chipPath, root } : chipPath
-      );
+      const afterPoint = tx.points.after(chipPath);
       if (!afterPoint) return;
-      const upsertAt = root ? { ...afterPoint, root } : afterPoint;
       const result = tx.plugin(BaseLinkPlugin).upsert({
-        at: upsertAt,
+        at: afterPoint,
         text: label,
         url,
       });
       if (result === undefined) return;
-      tx.nodes.remove({ at: targetAt });
+      tx.nodes.remove({ at: chipPath });
       const candidatePaths = [chipPath, PathApi.next(chipPath)];
       for (const candidatePath of candidatePaths) {
         const insertedLink = tx.nodes.get(candidatePath, {
-          ...(root ? { root } : {}),
           type: BaseLinkPlugin,
         });
         if (insertedLink && insertedLink[0].url === url) {
           const [, insertedLinkPath] = insertedLink;
           tx.nodes.replaceChildren([{ ...preservedMarks, text: label }], {
-            at: root ? { path: insertedLinkPath, root } : insertedLinkPath,
+            at: insertedLinkPath,
           });
           break;
         }
@@ -594,8 +586,8 @@ export function convertSmartChipToLink(
       return;
     }
 
-    tx.nodes.remove({ at: targetAt });
-    tx.nodes.insert({ ...preservedMarks, text: url }, { at: targetAt });
+    tx.nodes.remove({ at: chipPath });
+    tx.nodes.insert({ ...preservedMarks, text: url }, { at: chipPath });
     converted = true;
   });
 
@@ -1055,13 +1047,25 @@ export function SmartChipElement(
             {!readOnly && (
               <Button
                 onClick={() => {
-                  const activeRoot = editor.read.selection()?.root;
-                  const resolvedRoot =
-                    activeRoot &&
-                    editor.read.nodes.get(path, { root: activeRoot })?.[0] ===
-                      element
-                      ? activeRoot
-                      : undefined;
+                  let resolvedRoot = SelectionApi.root(editor.read.selection());
+                  if (
+                    !resolvedRoot ||
+                    createEditorView(editor, {
+                      root: resolvedRoot,
+                    }).read.nodes.get(path)?.[0] !== element
+                  ) {
+                    resolvedRoot = undefined;
+                    for (const entry of editor.read.roots()) {
+                      if (
+                        createEditorView(editor, {
+                          root: entry.root,
+                        }).read.nodes.get(path)?.[0] === element
+                      ) {
+                        resolvedRoot = entry.root;
+                        break;
+                      }
+                    }
+                  }
                   convertSmartChipToLink(editor, path, resolvedRoot);
                   setOpen(false);
                 }}
@@ -1087,22 +1091,26 @@ export function SmartChipElement(
 export function SmartChipToolbarButton() {
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
-  const convertibleUrl = useEditorSelector((currentEditor) => {
-    const linkPlugin = currentEditor.plugin(BaseLinkPlugin);
-    if (!linkPlugin.installed) return null;
-    const selection = currentEditor.read.selection();
-    if (!selection) return null;
-    const entry = currentEditor.read.nodes.above({
-      at: selection.anchor,
-      ...(selection.root ? { root: selection.root } : {}),
-      type: BaseLinkPlugin,
-    });
-    if (!entry) return null;
-    const [linkNode] = entry;
-    const parsed =
-      typeof linkNode.url === 'string' ? parseSmartChipUrl(linkNode.url) : null;
-    return parsed?.canonicalUrl ?? null;
-  }, []);
+  const convertibleUrl = useEditorSelector(
+    (currentEditor) => {
+      const linkPlugin = currentEditor.plugin(BaseLinkPlugin);
+      if (!linkPlugin.installed) return null;
+      const selection = currentEditor.read.selection();
+      if (!selection) return null;
+      const entry = currentEditor.read.nodes.above({
+        at: selection.anchor,
+        type: BaseLinkPlugin,
+      });
+      if (!entry) return null;
+      const [linkNode] = entry;
+      const parsed =
+        typeof linkNode.url === 'string'
+          ? parseSmartChipUrl(linkNode.url)
+          : null;
+      return parsed?.canonicalUrl ?? null;
+    },
+    { dependsOn: ['selection', 'document'] }
+  );
 
   if (readOnly || !convertibleUrl) return null;
 

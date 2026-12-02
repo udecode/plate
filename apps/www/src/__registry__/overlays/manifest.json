@@ -165,7 +165,7 @@
       "style": "radix-rhea"
     }
   ],
-  "generation": "d50f6f340cb68aef59cd6bad677d6b34fd7976095f98d341c554062a154d3b65",
+  "generation": "2c239382cf341b0e335cffbcb27c8d05293fd4b00f68b3deef662fb470aced8e",
   "itemCount": 255,
   "payloads": {
     "overlays/base-luma/block-list-static.json": "093549a0c983485dadd76854d2d15be7c6ba16228aff0c3cd828bfd112aa04b2",
@@ -469,7 +469,7 @@
     "r/select-editor.json": "eece6c2a8f0ff360a578730e3b03a54db67146bbc5fce41ed4ab2f09e32ec757",
     "r/settings-dialog.json": "9719eaffd44d01a8123f07d2c66182528fd5729d5ad09c741a9b162464065d4c",
     "r/slash.json": "d982f5cd5da07bc2725ce11b8f2c1e8c96ee1ded4c1e140dbf516b4b75bc6c1f",
-    "r/smart-chip.json": "b38fa6a9700fe3207cd96df67180a0d5ff3247be3d16ae85dcfe0a20de07d483",
+    "r/smart-chip.json": "a98f3c0f9a9b73de2df5705377742b749b88827ead06c806dd3605004a5ea3cf",
     "r/suggestion-colors.json": "be533c98328b2f7a32bbf306146315423e7a9edc82a2c65036be41dab9505a07",
     "r/suggestion-demo.json": "2afc9bedf35a57d0aef9189ffc8a80d854ca35fd63fbd05d5f9b9c6e4f54e32d",
     "r/suggestion-format-demo.json": "3777f060aa2afeceec6455a7f00c1d64e2f3fbf9e8fb65466768ee7b933bff4a",

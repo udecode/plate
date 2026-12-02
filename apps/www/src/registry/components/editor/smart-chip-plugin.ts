@@ -14,6 +14,7 @@ import {
   PathApi,
   property,
   RangeApi,
+  SelectionApi,
   TextApi,
   txLocate,
 } from 'platejs';
@@ -88,10 +89,11 @@ export const BaseSmartChipPlugin = definePlugin(SMART_CHIP_TYPE, {
           };
         },
         encode: ({ content, node, preserve }) => {
-          const parsed = parseSmartChipUrl(node.url);
+          const url = typeof node.url === 'string' ? node.url : '';
+          const parsed = parseSmartChipUrl(url);
           if (!parsed) {
             return {
-              children: [content, { text: node.url }],
+              children: [content, { text: url }],
               tag: 'span',
             };
           }
@@ -112,7 +114,8 @@ export const BaseSmartChipPlugin = definePlugin(SMART_CHIP_TYPE, {
       markdown: {
         encode: ({ encodePhrasing, node, preserve }) => {
           const parsed = parseSmartChipUrl(node.url);
-          const leaf = node.children[0] ?? { text: '' };
+          const rawLeaf = node.children[0];
+          const leaf = TextApi.isText(rawLeaf) ? rawLeaf : { text: '' };
           if (!parsed) {
             return encodePhrasing([{ ...leaf, text: node.url }]);
           }
@@ -140,8 +143,10 @@ export const BaseSmartChipPlugin = definePlugin(SMART_CHIP_TYPE, {
       properties: {
         url: property.string({
           required: true,
-          validate: (value) =>
-            linkUrlValidation.validate(value) && isCanonicalSmartChipUrl(value),
+          validate: (value): value is string =>
+            typeof value === 'string' &&
+            linkUrlValidation.validate(value) &&
+            isCanonicalSmartChipUrl(value),
           validationVersion: 1,
         }),
       },
@@ -180,39 +185,32 @@ export const BaseSmartChipPlugin = definePlugin(SMART_CHIP_TYPE, {
         const selection = tx.selection();
         if (!selection) return true;
 
-        const { root } = selection;
         const chipEntry = tx.nodes.above({
           at: selection.focus,
-          ...(root ? { root } : {}),
           type,
         });
 
         if (chipEntry) {
-          const [, chipPath] = chipEntry;
-          const afterPoint = tx.points.after(
-            root ? { path: chipPath, root } : chipPath
-          );
+          const [chipNode] = chipEntry;
+          const afterPoint = tx.points.after(chipNode);
           if (afterPoint) {
-            tx.selection.set(root ? { ...afterPoint, root } : afterPoint);
+            tx.selection.set(afterPoint);
           }
         }
 
         if (trailingSpace) {
           const nextSelection = tx.selection();
           if (nextSelection) {
-            const nextRoot = nextSelection.root;
             const blockEntry = tx.nodes.above({
               at: nextSelection.focus,
               match: (node) =>
                 ElementApi.isElement(node) && tx.schema.isBlock(node),
-              ...(nextRoot ? { root: nextRoot } : {}),
             });
             if (blockEntry) {
-              const [, blockPath] = blockEntry;
-              const blockEnd = tx.points.end(
-                nextRoot ? { path: blockPath, root: nextRoot } : blockPath
-              );
+              const [blockNode] = blockEntry;
+              const blockEnd = tx.points.end(blockNode);
               if (
+                blockEnd &&
                 PathApi.equals(nextSelection.focus.path, blockEnd.path) &&
                 nextSelection.focus.offset === blockEnd.offset
               ) {
@@ -240,7 +238,7 @@ export const SmartChipRules = {
       followUp: ({ tx }, match: PasteSmartChipMatch) => {
         const selection = tx.selection();
         if (!selection || !RangeApi.isCollapsed(selection)) return;
-        if (match.root !== selection.root) return;
+        if (match.root !== SelectionApi.root(selection)) return;
 
         const blockEntry = tx.nodes.above({
           at: selection.anchor,
@@ -258,7 +256,7 @@ export const SmartChipRules = {
 
         if (match.hasLockPlugin) {
           const lock = tx.plugin(BaseLockPlugin);
-          if (lock.read.isLocked(selection)) return;
+          if (lock.isLocked(selection)) return;
         }
 
         if (match.hasLinkPlugin) {
@@ -267,7 +265,7 @@ export const SmartChipRules = {
             type: BaseLinkPlugin,
           });
           if (linkEntry) {
-            const [linkNode, linkPath] = linkEntry;
+            const [linkNode] = linkEntry;
             const linkParsed =
               typeof linkNode.url === 'string'
                 ? parseSmartChipUrl(linkNode.url)
@@ -277,38 +275,36 @@ export const SmartChipRules = {
               linkParsed?.canonicalUrl === match.canonicalUrl &&
               (linkText === match.rawText || linkText === match.canonicalUrl)
             ) {
-              const targetAt = selection.root
-                ? { path: linkPath, root: selection.root }
-                : linkPath;
-              tx.nodes.remove({ at: targetAt });
+              const afterLink = tx.points.after(linkNode);
+              if (!afterLink) return;
               tx.nodes.insert(
                 {
                   children: [{ text: '' }],
                   type: SMART_CHIP_TYPE,
                   url: match.canonicalUrl,
                 },
-                { at: targetAt }
+                { at: afterLink, select: true }
               );
-              const afterPoint = tx.points.after(
-                selection.root
-                  ? { path: linkPath, root: selection.root }
-                  : linkPath
-              );
-              if (afterPoint) {
-                tx.selection.set(
-                  selection.root
-                    ? { ...afterPoint, root: selection.root }
-                    : afterPoint
-                );
+              tx.nodes.remove({ at: linkNode });
+              const nextSelection = tx.selection();
+              if (nextSelection) {
+                const chipEntry = tx.nodes.above({
+                  at: nextSelection.focus,
+                  type: SMART_CHIP_TYPE,
+                });
+                if (chipEntry) {
+                  const afterPoint = tx.points.after(chipEntry[0]);
+                  if (afterPoint) {
+                    tx.selection.set(afterPoint);
+                  }
+                }
               }
               return;
             }
           }
         }
 
-        const leafEntry = tx.nodes.get(selection.anchor.path, {
-          root: selection.root,
-        });
+        const leafEntry = tx.nodes.get(selection.anchor);
         if (!leafEntry || !TextApi.isText(leafEntry[0])) return;
 
         const leafText = leafEntry[0].text;
@@ -322,9 +318,8 @@ export const SmartChipRules = {
         }
 
         const deleteRange = {
-          anchor: { offset: startOffset, path: selection.anchor.path },
-          focus: { offset: endOffset, path: selection.anchor.path },
-          ...(selection.root ? { root: selection.root } : {}),
+          anchor: { ...selection.anchor, offset: startOffset },
+          focus: { ...selection.anchor, offset: endOffset },
         };
         tx.text.delete({ at: deleteRange });
         tx.nodes.insert({
@@ -337,21 +332,12 @@ export const SmartChipRules = {
         if (nextSelection) {
           const chipEntry = tx.nodes.above({
             at: nextSelection.focus,
-            root: nextSelection.root,
             type: SMART_CHIP_TYPE,
           });
           if (chipEntry) {
-            const afterPoint = tx.points.after(
-              nextSelection.root
-                ? { path: chipEntry[1], root: nextSelection.root }
-                : chipEntry[1]
-            );
+            const afterPoint = tx.points.after(chipEntry[0]);
             if (afterPoint) {
-              tx.selection.set(
-                nextSelection.root
-                  ? { ...afterPoint, root: nextSelection.root }
-                  : afterPoint
-              );
+              tx.selection.set(afterPoint);
             }
           }
         }
@@ -423,7 +409,7 @@ export const SmartChipRules = {
           hasLinkPlugin: linkPlugin.installed,
           hasLockPlugin: lock.installed,
           rawText,
-          root: selection.root,
+          root: SelectionApi.root(selection),
         };
       },
       target: 'insertData',
