@@ -1,3 +1,10 @@
+import {
+  type EditorComparisonLocale,
+  renderEditorComparisonMatrixMarkdown,
+  renderEditorMythsComparisonMarkdown,
+  renderEditorPricingComparisonMarkdown,
+} from './editor-comparison.ts';
+
 export type MarkdownChunk = {
   prose: boolean;
   text: string;
@@ -54,6 +61,13 @@ const KEY_TABLE_ITEM_REGEX =
 const CODE_BLOCK_COMMAND_REGEX = /<CodeBlockCommand\b([\s\S]*?)\/>/g;
 const RELEASE_INDEX_TAG_REGEX = /<ReleaseIndex\b[^>]*\/>/g;
 const TOOLBAR_BUTTONS_CATALOG_TAG_REGEX = /<ToolbarButtonsCatalog\b[^>]*\/>/g;
+const EDITOR_COMPARISON_TAG_REGEX =
+  /<Editor(ComparisonMatrix|PricingComparison|MythsComparison)\b([^>]*?)\/>/g;
+const EDITOR_COMPARISON_RENDERERS = {
+  ComparisonMatrix: renderEditorComparisonMatrixMarkdown,
+  MythsComparison: renderEditorMythsComparisonMarkdown,
+  PricingComparison: renderEditorPricingComparisonMarkdown,
+};
 const RAW_JSX_TAG_REGEX = /<\/?([A-Z][A-Za-z0-9]*)\b[^>]*>/g;
 const STRING_LITERAL_REGEX = /"([^"]+)"|'([^']+)'/g;
 
@@ -345,6 +359,19 @@ export function replaceMdxPrimitives(
     .replace(
       TOOLBAR_BUTTONS_CATALOG_TAG_REGEX,
       () => renderers?.toolbarButtonsCatalog?.() ?? ''
+    )
+    .replace(
+      EDITOR_COMPARISON_TAG_REGEX,
+      (
+        _match,
+        kind: keyof typeof EDITOR_COMPARISON_RENDERERS,
+        attributes: string
+      ) => {
+        const locale: EditorComparisonLocale =
+          readTagAttribute(attributes, 'locale') === 'cn' ? 'cn' : 'en';
+
+        return EDITOR_COMPARISON_RENDERERS[kind](locale);
+      }
     )
     .replace(/\n{3,}/g, '\n\n');
 

@@ -9,6 +9,11 @@ import { CodeTabs } from '@/components/code-tabs';
 import { ComponentInstallation } from '@/components/component-installation';
 import { File, Files, Folder } from '@/components/docs-files';
 import { TypeTable } from '@/components/docs-type-table';
+import {
+  EditorComparisonMatrix,
+  EditorMythsComparison,
+  EditorPricingComparison,
+} from '@/components/editor-comparison';
 import { SpecList } from '@/components/spec-list';
 import { ToolbarButtonsCatalog } from '@/components/toolbar-buttons-catalog';
 import {
@@ -119,6 +124,9 @@ export const mdxComponents = {
   ComponentProps,
   ComponentSource,
   DevelopmentOnly,
+  EditorComparisonMatrix,
+  EditorMythsComparison,
+  EditorPricingComparison,
   File,
   Files,
   Folder,

@@ -1,0 +1,389 @@
+'use client';
+
+import {
+  ArrowRightIcon,
+  CheckIcon,
+  CircleAlertIcon,
+  LockIcon,
+  MinusIcon,
+  XIcon,
+} from 'lucide-react';
+import Link from 'next/link';
+import * as React from 'react';
+
+import {
+  EDITOR_COMPARISON_FILTERS,
+  EDITOR_COMPARISON_GROUPS,
+  EDITOR_COMPARISON_TONES,
+  EDITOR_MYTHS,
+  EDITOR_PRICING_COLUMNS,
+  EDITOR_PRICING_ROWS,
+  type EditorComparisonCell,
+  type EditorComparisonFilterId,
+  type EditorComparisonLocale,
+  type EditorComparisonTone,
+  getEditorName,
+  localizeDocsHref,
+  localizeEditorComparisonLabel,
+} from '@/lib/editor-comparison';
+import { cn } from '@/lib/utils';
+
+const COPY = {
+  cn: {
+    capability: '能力',
+    editor: '编辑器',
+    filter: '筛选对比编辑器',
+    outdated: '过时说法',
+    read: '阅读',
+  },
+  en: {
+    capability: 'Capability',
+    editor: 'Editor',
+    filter: 'Filter compared editors',
+    outdated: 'Outdated claim',
+    read: 'Read',
+  },
+} as const;
+
+const TONE_PILL: Record<Exclude<EditorComparisonTone, 'no'>, string> = {
+  paid: 'border-rose-500/25 bg-rose-500/10 text-rose-700 dark:text-rose-400',
+  partial:
+    'border-amber-500/25 bg-amber-500/12 text-amber-700 dark:text-amber-400',
+  yes: 'border-emerald-500/25 bg-emerald-500/12 text-emerald-700 dark:text-emerald-400',
+};
+
+const TONE_ICON = {
+  paid: LockIcon,
+  partial: CircleAlertIcon,
+  yes: CheckIcon,
+} as const;
+
+const PLATE_TINT =
+  'bg-card bg-linear-to-r from-emerald-50/90 to-emerald-50/90 dark:from-emerald-950/50 dark:to-emerald-950/50';
+
+function StatusPill({
+  locale,
+  value,
+}: {
+  locale: EditorComparisonLocale;
+  value: EditorComparisonCell;
+}) {
+  const note = value.note?.[locale];
+
+  if (value.tone === 'no') {
+    const label = EDITOR_COMPARISON_TONES.find((item) => item.tone === 'no')
+      ?.label[locale];
+
+    return (
+      <span
+        className="relative inline-flex text-muted-foreground/50"
+        title={label}
+      >
+        <MinusIcon aria-hidden className="size-4" />
+        <span className="sr-only">{label}</span>
+      </span>
+    );
+  }
+
+  const Icon = TONE_ICON[value.tone];
+
+  return (
+    <span
+      className={cn(
+        'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs leading-4 font-medium whitespace-nowrap',
+        TONE_PILL[value.tone],
+        note &&
+          'cursor-help underline decoration-current/40 decoration-dotted underline-offset-2'
+      )}
+      title={note}
+    >
+      <Icon aria-hidden className="size-3 shrink-0" strokeWidth={2.5} />
+      {localizeEditorComparisonLabel(value.label, locale)}
+    </span>
+  );
+}
+
+function ToneLegend({ locale }: { locale: EditorComparisonLocale }) {
+  return (
+    <ul className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-muted-foreground">
+      {EDITOR_COMPARISON_TONES.map((item) => {
+        const Icon = item.tone === 'no' ? MinusIcon : TONE_ICON[item.tone];
+
+        return (
+          <li key={item.tone} className="inline-flex items-center gap-1.5">
+            <span
+              className={cn(
+                'inline-flex size-4 items-center justify-center rounded-full border',
+                item.tone === 'no'
+                  ? 'border-border text-muted-foreground/60'
+                  : TONE_PILL[item.tone]
+              )}
+            >
+              <Icon aria-hidden className="size-2.5" strokeWidth={3} />
+            </span>
+            {item.label[locale]}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+export function EditorComparisonMatrix({
+  locale = 'en',
+}: {
+  locale?: EditorComparisonLocale;
+}) {
+  const t = COPY[locale];
+  const [filterId, setFilterId] =
+    React.useState<EditorComparisonFilterId>('all');
+  const filter =
+    EDITOR_COMPARISON_FILTERS.find((item) => item.id === filterId) ??
+    EDITOR_COMPARISON_FILTERS[0];
+  const columnCount = filter.editors.length + 2;
+
+  return (
+    <div className="mt-6 flex flex-col gap-3" data-editor-comparison="matrix">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div
+          aria-label={t.filter}
+          className="inline-flex items-center rounded-lg border bg-muted/40 p-1"
+          role="group"
+        >
+          {EDITOR_COMPARISON_FILTERS.map((item) => (
+            <button
+              key={item.id}
+              aria-pressed={filterId === item.id}
+              className={cn(
+                'rounded-md px-3 py-1 text-sm font-medium whitespace-nowrap transition-colors',
+                filterId === item.id
+                  ? 'bg-background text-foreground shadow-xs'
+                  : 'text-muted-foreground hover:text-foreground'
+              )}
+              type="button"
+              onClick={() => {
+                setFilterId(item.id);
+              }}
+            >
+              {item.label[locale]}
+            </button>
+          ))}
+        </div>
+        <ToneLegend locale={locale} />
+      </div>
+
+      <div className="relative overflow-x-auto rounded-xl border bg-card [--cap-w:128px] sm:[--cap-w:184px]">
+        <table className="w-full border-separate border-spacing-0 text-left text-sm">
+          <thead>
+            <tr>
+              <th
+                className="sticky left-0 z-20 w-(--cap-w) min-w-(--cap-w) border-b bg-card px-3 py-2.5 text-xs font-medium text-muted-foreground"
+                scope="col"
+              >
+                {t.capability}
+              </th>
+              <th
+                className={cn(
+                  'sticky left-(--cap-w) z-20 min-w-[96px] border-x border-b border-x-emerald-500/30 px-2 py-2.5 text-center shadow-[6px_0_8px_-6px_rgb(0_0_0/0.12)]',
+                  PLATE_TINT
+                )}
+                scope="col"
+              >
+                <span className="inline-flex items-center rounded-md bg-emerald-600 px-2 py-0.5 text-xs font-semibold whitespace-nowrap text-white dark:bg-emerald-500 dark:text-emerald-950">
+                  Plate
+                </span>
+              </th>
+              {filter.editors.map((id) => (
+                <th
+                  key={id}
+                  className="min-w-[88px] border-b px-2 py-2.5 text-center text-xs font-semibold whitespace-nowrap text-foreground"
+                  scope="col"
+                >
+                  {getEditorName(id)}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          {EDITOR_COMPARISON_GROUPS.map((group) => (
+            <tbody key={group.id}>
+              <tr>
+                <th
+                  className="border-b bg-muted/50 p-0 text-left"
+                  colSpan={columnCount}
+                  scope="colgroup"
+                >
+                  <span className="sticky left-0 inline-block px-3 py-1.5 font-mono text-xs font-medium tracking-wider whitespace-nowrap text-muted-foreground uppercase">
+                    {group.label[locale]}
+                  </span>
+                </th>
+              </tr>
+              {group.rows.map((row, index) => {
+                const last = index === group.rows.length - 1;
+
+                return (
+                  <tr key={row.id}>
+                    <th
+                      className={cn(
+                        'sticky left-0 z-10 w-(--cap-w) min-w-(--cap-w) bg-card px-3 py-2 text-[13px] leading-snug font-medium text-foreground',
+                        !last && 'border-b border-border/60'
+                      )}
+                      scope="row"
+                    >
+                      {row.label[locale]}
+                    </th>
+                    <td
+                      className={cn(
+                        'sticky left-(--cap-w) z-10 border-x border-x-emerald-500/30 px-2 py-2 text-center shadow-[6px_0_8px_-6px_rgb(0_0_0/0.12)]',
+                        PLATE_TINT,
+                        !last && 'border-b border-b-emerald-500/15'
+                      )}
+                    >
+                      <StatusPill locale={locale} value={row.cells.plate} />
+                    </td>
+                    {filter.editors.map((id) => (
+                      <td
+                        key={id}
+                        className={cn(
+                          'px-2 py-2 text-center',
+                          !last && 'border-b border-border/60'
+                        )}
+                      >
+                        <StatusPill locale={locale} value={row.cells[id]} />
+                      </td>
+                    ))}
+                  </tr>
+                );
+              })}
+            </tbody>
+          ))}
+        </table>
+      </div>
+    </div>
+  );
+}
+
+export function EditorPricingComparison({
+  locale = 'en',
+}: {
+  locale?: EditorComparisonLocale;
+}) {
+  const t = COPY[locale];
+
+  return (
+    <div
+      className="relative mt-6 overflow-x-auto rounded-xl border bg-card"
+      data-editor-comparison="pricing"
+    >
+      <table className="w-full min-w-[640px] border-separate border-spacing-0 text-left text-sm">
+        <thead>
+          <tr className="bg-muted/40">
+            <th
+              className="border-b px-4 py-2.5 text-xs font-medium text-muted-foreground"
+              scope="col"
+            >
+              {t.editor}
+            </th>
+            {EDITOR_PRICING_COLUMNS.map((column) => (
+              <th
+                key={column.id}
+                className="border-b px-3 py-2.5 text-xs font-medium whitespace-nowrap text-muted-foreground"
+                scope="col"
+              >
+                {column.label[locale]}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {EDITOR_PRICING_ROWS.map((row, index) => {
+            const isPlate = row.editor === 'plate';
+            const last = index === EDITOR_PRICING_ROWS.length - 1;
+
+            return (
+              <tr
+                key={row.editor}
+                className={cn(
+                  isPlate && 'bg-emerald-50/70 dark:bg-emerald-950/35'
+                )}
+              >
+                <th
+                  className={cn(
+                    'px-4 py-2.5 font-semibold whitespace-nowrap text-foreground',
+                    isPlate &&
+                      'border-l-2 border-l-emerald-500 text-emerald-800 dark:text-emerald-300',
+                    !last && 'border-b border-border/60'
+                  )}
+                  scope="row"
+                >
+                  {getEditorName(row.editor)}
+                </th>
+                {EDITOR_PRICING_COLUMNS.map((column) => (
+                  <td
+                    key={column.id}
+                    className={cn(
+                      'px-3 py-2.5',
+                      !last && 'border-b border-border/60'
+                    )}
+                  >
+                    <StatusPill locale={locale} value={row[column.id]} />
+                  </td>
+                ))}
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+export function EditorMythsComparison({
+  locale = 'en',
+}: {
+  locale?: EditorComparisonLocale;
+}) {
+  const t = COPY[locale];
+
+  return (
+    <div
+      className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-2"
+      data-editor-comparison="myths"
+    >
+      {EDITOR_MYTHS.map((myth) => (
+        <div
+          key={myth.href}
+          className="flex flex-col overflow-hidden rounded-xl border bg-card"
+        >
+          <div className="flex items-start gap-2 border-b border-dashed bg-muted/30 px-4 py-3">
+            <XIcon
+              aria-hidden
+              className="mt-0.5 size-3.5 shrink-0 text-rose-500/70"
+              strokeWidth={2.5}
+            />
+            <p className="text-sm text-muted-foreground">
+              <span className="sr-only">{t.outdated}: </span>
+              <s className="decoration-rose-500/50">{myth.claim[locale]}</s>
+            </p>
+          </div>
+          <div className="flex flex-1 flex-col gap-3 px-4 py-3.5">
+            <div className="flex items-start gap-2">
+              <span className="mt-0.5 inline-flex size-4 shrink-0 items-center justify-center rounded-full border border-emerald-500/25 bg-emerald-500/12 text-emerald-700 dark:text-emerald-400">
+                <CheckIcon aria-hidden className="size-2.5" strokeWidth={3} />
+              </span>
+              <p className="text-sm leading-relaxed text-foreground">
+                {myth.fact[locale]}
+              </p>
+            </div>
+            <Link
+              className="mt-auto inline-flex items-center gap-1 self-start text-xs font-medium text-emerald-700 underline-offset-4 hover:underline dark:text-emerald-400"
+              href={{ pathname: localizeDocsHref(myth.href, locale) }}
+            >
+              {t.read} {myth.linkLabel[locale]}
+              <ArrowRightIcon aria-hidden className="size-3" />
+            </Link>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}

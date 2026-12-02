@@ -1,114 +1,55 @@
 ---
 title: 对比
-description: 从架构、开源协议与商业定价维度，客观对比 Plate 与 Tiptap、Lexical、Slate、TinyMCE、CKEditor 5、BlockNote、Quill 和 SuperDoc。
+description: 从能力、开源协议与商业定价维度，对比 Plate 与 Tiptap、Lexical、Slate、TinyMCE、CKEditor 5、BlockNote、Quill 和 SuperDoc。
 docs:
   - route: /pricing
     title: Pricing
 ---
 
-选择富文本编辑器应结合前端框架、文档格式、UI 所有权、协议约束和托管边界。本页基于 2026 年 12 月 2 日核验的 npm 包清单、开源协议与厂商定价页，客观对比 Plate 与八款主流开源及商业富文本编辑器。
+选择富文本编辑器应结合前端框架、文档格式、UI 所有权、开源协议与托管边界。本页基于 2026 年 12 月 2 日核验的 npm 包清单、开源协议与厂商定价页，对比 Plate 与八款主流开源及商业富文本编辑器。
 
 大文档挂载与输入基准见 [性能](/cn/docs/performance)。Plate 的分级方案与机器可读定价见 [Pricing](/pricing) 或 `/pricing.md`。
 
-## 总览对比
+## 能力矩阵
 
-| 编辑器 | 引擎、框架与开源协议 | 协作与商业边界 | 更契合的场景 |
-| --- | --- | --- | --- |
-| **Plate** | Plite (`plitejs`，MIT)；React（含 Node/RSC 编解码器、WebView 桥接）；无头插件 + 可复制归属的 shadcn UI | 内置 MIT 同步服务端 (`platejs/sync`)、修订建议与评论；零托管零客户 PII；Pro `$149/月` (`$1,490/年`)、Business `$499/月` (`$4,990/年`) 按组织一口价（抢先体验） | 需要拥有 UI 源码、MIT 同步/修订/AI/编解码器且零厂商托管的 React + shadcn/Tailwind 应用 |
-| **Tiptap** | ProseMirror（MIT 核心）；Vanilla、React、Vue、Svelte；无头核心 + 可选 React UI 套件 | Yjs/Hocuspocus 开源或 Platform Start `$59/月`（年付 `$49/月`，500 文档、2 开发者）、Team `$179/月`（年付 `$149/月`，5k 文档、5 开发者）、Business `$1,199/月`（年付 `$999/月`，50k 文档、10 开发者）；`+$49/开发者/月`；AI Toolkit 与 Tracked Changes 单独议价 | 跨框架应用（Vue、Svelte、Vanilla + React）、ProseMirror 生态积累或使用托管 Tiptap Cloud |
-| **Lexical** | Lexical (Meta，MIT)；Vanilla 核心 + React 绑定；极简无头底层 API | `@lexical/yjs` 插件；同步与审阅 UI 由应用自建；MIT 免费（无商业版） | 经 Meta 大规模验证的极简核心，适合从底层 API 完全自建定制 UI 与插件 |
-| **Slate** | Slate JSON 树 (MIT)；React (`slate-react`)；无样式 React 组件 | 自行集成（如 `slate-yjs`）；MIT 免费（无商业版） | 既有 Slate 0.x 项目保持原运行时，或规模较小的手工维护 React 编辑器 |
-| **TinyMCE** | TinyMCE HTML 引擎 (GPL-2.0-or-later)；Vanilla、iframe/inline、React/Vue/Angular/CMS | Cloud Free `$0`（1k 加载/月，超额 `$40/1k`）；Essential 年付 `$79/月`（5k 加载）；Professional 年付 `$145/月`（20k 加载、PowerPaste、Suggested Edits）；Enterprise 定制 | 传统或非 React CMS 的 iframe 样式隔离、开箱即用 HTML 编辑与 PowerPaste 合同 |
-| **CKEditor 5** | CKEditor 5 MVC (GPL-2.0-or-later)；Vanilla、React、Vue、Angular、CMS；Classic/Decoupled 构建 | Free `$0`（1k 加载、水印，超额 `$60/1k`）；Essential `$160/月`（年付 `$144/月`，5k）；Professional `$319/月`（年付 `$289/月`，20k）；协作 `$299/月`、AI `$160` 至 `$560/月` 附加包；Enterprise 定制 | 非 React 企业或传统 CMS 的成熟成品构建与厂商 LTS 合同 |
-| **BlockNote** | ProseMirror + Tiptap（核心 MPL-2.0、XL 包 GPL-3.0）；React；Notion 风格块级 UI | 核心内置 Yjs 协作与评论；Business `$195/月`（年付 `$2,340`，标称 `$390/月` 五折）获取 XL 商业授权（AI、多栏、PDF/DOCX/ODT/Email 导出）；Enterprise 定制 | 不介意隐藏底层引擎 API、追求最少配置快速上线 Notion 风格 React 块编辑器 |
-| **Quill** | Parchment + Delta (BSD-3-Clause)；Vanilla JS；Snow/Bubble 经典主题 | 自行集成（基于 Delta 的 OT/Yjs）；BSD-3-Clause 免费（无商业版） | 轻量、无框架依赖的简单格式化输入（评论、工单、邮件表单） |
-| **SuperDoc** | 专有 DOCX Engine + Vue/ProseMirror (AGPL-3.0)；Vanilla、React、Vue、Node、Python；分页 DOCX 视图 | 原生 DOCX 修订、评论、Yjs 协作；Business `$500/月`（`$6,000/年`，不限文档/用户，替代 AGPL-3.0 的商业许可）；Enterprise 定制 | 原生 `.docx` (OOXML) 源文件编辑、Word 分页与高保真无损回写 |
+绿色表示 MIT 或已包含，琥珀色表示部分支持或需自建，玫红色表示付费附加、按量计费或 Copyleft 协议。悬停带虚线下划线的标签可查看说明。
 
-厂商定价与条款可能随时间调整，采购前请核对各厂商官网最新页面。
+<EditorComparisonMatrix locale="cn" />
 
-## 澄清关于 Plate 的过时 Slate 描述
+## 协议与定价
 
-部分早期第三方对比文章（包括 2025 年针对旧版 Slate 封装撰写的对比）仍将 Plate 描述为"单用户 Slate 封装、无内置协作、UI 强耦合、扩展受限"。这与当前的 Plate 架构不符：
+<EditorPricingComparison locale="cn" />
 
-| 常见过时描述 | 当前 Plate 事实 | 参考文档 |
-| --- | --- | --- |
-| "基于上游 Slate 0.x" | Plate 运行在自研 MIT 运行时 **Plite** (`plitejs`) 上，采用不可变 JSON 节点、显式 `editor.read(...)` 与 `editor.update(...)` 事务、多根文档、规范化 `DocumentChange` 以及版本化状态字段。 | [Why Plite](/docs/plite/why-this-fork) |
-| "仅支持单用户，无内置协作" | `platejs/sync` 与 `platejs/sync/server` 在 MIT 协议下提供可自托管的实时同步服务（含 PostgreSQL 与 Cloudflare Durable Objects 适配器）、远端光标以及服务端 `'read' \| 'suggest' \| 'edit'` 权限控制，并配套 MIT 的 `platejs/authored` 修订追踪与 `platejs/comments`。 | [Collaboration](/docs/collaboration) |
-| "UI 与编辑器逻辑强耦合" | 无头插件位于 `platejs/*` 子路径，不依赖任何组件库；工具栏、斜杠菜单与节点组件通过 `npx shadcn@latest add @plate/<name>` 复制到你的项目中，源码与 Tailwind 样式完全归你所有。 | [Plate UI](/docs/installation/plate-ui) |
-| "自定义 Schema 与命令受限" | `definePlugin` 支持声明强类型元素、标记、规则、输入规则、状态字段、命令以及具名读写组，具备完整的 TypeScript 类型推断。 | [Plugin](/docs/plugin) |
+厂商定价与条款可能调整，采购前请核对各厂商官网最新页面。
 
-## 逐项对比
+## 澄清过时的 Slate 描述
 
-### Tiptap
+部分早期第三方对比仍将 Plate 描述为单用户的 Slate 0.x 封装、UI 强耦合。这与当前的 Plate 不符：
 
-- **架构与协议：** 基于 ProseMirror，核心 (`@tiptap/core`) 为 MIT。Platform 付费方案提供 Tiptap Cloud 托管、格式转换、评论、历史记录与分页布局：Start `$59/月`（年付 `$49/月`，每环境 500 云文档、2 开发者）、Team `$179/月`（年付 `$149/月`，5k 文档、5 开发者）、Business `$1,199/月`（年付 `$999/月`，50k 文档、10 开发者），额外开发者席位 `$49/月`。Tracked Changes 与 AI Toolkit 为单独议价的商业附加项。
-- **Tiptap 的优势：** 需要同时支持 Vue、Svelte、Vanilla JS 与 React；依赖成熟的 ProseMirror 生态与社区插件；或希望直接使用厂商托管的同步与文档转换云服务，而非自建房间服务。
-- **Plate 的差异：** Plate 面向 React 客户端，将修订追踪、评论、Markdown/HTML/DOCX 编解码器、BYOK AI 工具与可自托管实时同步全部留在 MIT 包中，不按云文档数量或开发者席位计费。
+<EditorMythsComparison locale="cn" />
 
-### Lexical
+## 各编辑器的优势场景
 
-- **架构与协议：** Meta 自研的 MIT 无头编辑器引擎 (`lexical`)，依赖极少，采用双缓冲状态与 DOM 协调器，提供框架无关的 Extensions 与官方 React 绑定。
-- **Lexical 的优势：** 经过 Meta 大规模产品验证；核心体积与依赖极小；适合需要框架无关底层引擎并计划完全从零自建 UI、工具栏与编解码器的团队。
-- **Plate 的差异：** Plate 在 Plite 引擎之上同时提供完整无头插件体系（表格、多栏、公式、白板、演示文稿、墨迹、DOCX/Markdown/HTML 编解码器、修订审阅、实时同步）与可复制的 shadcn UI 套件，减少从零拼装的维护成本。
+- **Tiptap：** 产品需要运行在 Vue、Svelte 或 Vanilla JS 上，或希望使用托管的 Tiptap Cloud 同步与格式转换时，选 Tiptap。Plate 客户端面向 React，并将修订追踪、评论、AI 与同步留在 MIT 包中，不按文档数或席位计费。
+- **BlockNote：** 想以最少配置上线 Notion 风格 React 块编辑器并使用现成主题时，选 BlockNote。它不开放底层引擎 API，AI、多栏与 DOCX 导出属于付费 XL 授权，而 Plate 三者均为 MIT。
+- **Lexical：** 需要经 Meta 大规模验证的极简 MIT 核心、并计划自建全部 UI、编解码器与协作层时，选 Lexical。Plate 以无头插件加可复制的 shadcn UI 提供这些层。
+- **Slate：** 既有 Slate 0.x 项目希望保持原运行时，选上游 Slate。Plate 保留 JSON 文档形态，并提供 Plite 事务、多根文档、插件、UI 与同步。
+- **TinyMCE：** 传统或非 React CMS 需要即插即用 HTML 编辑、iframe 样式隔离与单一合同下的 PowerPaste 时，选 TinyMCE。Plate 无 Copyleft 协议、不按加载量计费，UI 直接融入你的设计系统而非 iframe。
+- **CKEditor 5：** 需要成熟的框架无关所见即所得套件、厂商 LTS 与企业采购流程时，选 CKEditor 5。Plate 无 GPL-2.0 限制、无水印、无加载计量，也无按功能叠加的协作附加费。
+- **Quill：** 评论框、工单、邮件表单等轻量、无框架依赖的格式化输入，选 Quill。Plate 面向包含块、斜杠菜单、审阅与 AI 的完整产品级编辑器。
+- **SuperDoc：** 当 `.docx` 是唯一事实来源、编辑必须原地修改 OOXML XML 以保留形状、SmartArt 与多节页眉，并由专有 DOCX Engine 绘制 Word 排版时，选 SuperDoc。DOCX 的其余需求 Plate 以 MIT 覆盖：直接 OOXML 导入导出、受支持的 Word 修订与评论、`retainSource` 将未改动的受支持文档逐字节原样导出，以及基于原生 DOM 分页的 `PaginationPlugin`。
 
-### Slate
-
-- **架构与协议：** 独立 MIT JSON 树编辑器框架 (`slate`、`slate-react`)，提供无样式 React 原语。
-- **Slate 的优势：** 已有 Slate 0.x 项目不想迁移运行时，或只需构建一个规模小、手工维护、抽象极薄的 React 编辑器。
-- **Plate 的差异：** 上游 Slate 不提供插件生态、UI、编解码器、多根文档与实时同步。Plate 保留简洁的 JSON 文档形态，并将底层替换为 Plite 的显式读写事务、装饰/锚点分层、多根文档及完整 MIT 插件与 UI 体系。
-
-### TinyMCE
-
-- **架构与协议：** 传统 HTML 所见即所得编辑器 (`tinymce`)，采用 GPL-2.0-or-later 与商业双许可。Cloud Free 每月 1,000 次加载（超额 `$40/1k`）；Essential 年付 `$79/月`（5k 加载、商业授权、AI、Word/PDF）；Professional 年付 `$145/月`（20k 加载、PowerPaste、修订历史、建议编辑）；自托管与多域名需 Enterprise 合同。
-- **TinyMCE 的优势：** 适合传统或非 React CMS（如服务端渲染后台、Angular、jQuery）的即插即用 HTML 编辑，利用 iframe 隔离宿主样式，并可通过单一商业合同获取 PowerPaste 与合规支持。
-- **Plate 的差异：** Plate 采用 MIT 协议，无 Copyleft 传染风险与月度加载量计量；基于 JSON 文档与 React/shadcn 源码组件直接融入现代设计系统，无需 iframe 边界。
-
-### CKEditor 5
-
-- **架构与协议：** 自研 MVC 架构富文本编辑器 (`ckeditor5`)，采用 GPL-2.0-or-later 与商业双许可。Free 含 1,000 次加载并带水印（超额 `$60/1k`）；Essential `$160/月`（年付 `$144/月`，5k 加载）；Professional `$319/月`（年付 `$289/月`，20k 加载、Word 导入）；协作 (`$299/月`，年付 `$249/月`)、AI (`$160` 至 `$560/月`) 与 CKBox (`$99/月`) 单独计费；自托管与 LTS 需 Enterprise。
-- **CKEditor 5 的优势：** 为非 React 企业级 CMS 提供成熟的 Classic、Decoupled 与 Multi-root 成品构建，并支持厂商 LTS 与企业采购流程。
-- **Plate 的差异：** Plate 无 GPL-2.0 限制、无水印、无加载量计量与按功能叠加的云附加费，直接提供 React 原生可复制 UI 与可自托管 MIT 协作、评论和修订追踪。
-
-### BlockNote
-
-- **架构与协议：** 基于 ProseMirror 与 Tiptap 构建的 React Notion 风格块编辑器 (`@blocknote/core`)。核心为 MPL-2.0（可商用，修改 BlockNote 源码需遵循 MPL-2.0 公开）；XL 包（AI、多栏、PDF/DOCX/ODT/Email 导出）采用 GPL-3.0 或 `$195/月`（年付 `$2,340`，标称 `$390/月` 五折）Business 商业许可。
-- **BlockNote 的优势：** 若希望以最少配置快速落地 Notion 风格 React 块编辑器，使用 Opinionated BlockNote JSON 以及现成的 Mantine、Ariakit 或 shadcn 主题，BlockNote 上手极快。
-- **Plate 的差异：** BlockNote 刻意隐藏了底层 ProseMirror/Tiptap API，深度自定义 Schema 与非块级多根布局较受限。Plate 将多栏、BYOK AI 与 Markdown/HTML/DOCX 编解码器保留在 MIT 协议下，开放完整插件与多根能力，并让你直接拥有全部 UI 源码。
-
-### Quill
-
-- **架构与协议：** 轻量级 Vanilla JS 富文本编辑器 (`quill`)，基于 Parchment 与 Delta JSON 格式，采用宽松的 BSD-3-Clause 协议。
-- **Quill 的优势：** 适合评论框、工单、邮件正文和轻量表单等简单格式化输入场景，体积极小且不依赖 React。
-- **Plate 的差异：** Quill 并非面向 Notion 或 Google Docs 类复杂文档工作台设计，缺少原生斜杠菜单、块级拖拽、多根文档、AI 流式改写与修订审阅体系；Plate 面向完整产品级编辑器与协作工作区。
-
-### SuperDoc
-
-- **架构与协议：** 专注 DOCX 编辑的编辑器与 Agent SDK (`superdoc`)，由 AGPL-3.0 开源层与专有依赖 `@superdoc/docx-engine` 组成，并提供 `@superdoc/mcp`。Business 定价 `$500/月`（`$6,000/年`，不限文档与用户，作为 AGPL-3.0 的商业替代授权）；Enterprise 定制。
-- **SuperDoc 的优势：** 当原生 `.docx` (OOXML) 是唯一事实来源、且业务（如法律或企业合同审批）强依赖 Word 分页、页眉页脚、Word 修订与无损回写保真度时，SuperDoc 具备明显专长。
-- **Plate 的差异：** Plate 通过 MIT 的 `platejs/docx/*` 支持 DOCX 导入导出，同时以灵活的 JSON 模型服务 Web 原生块、自定义 React 组件、白板、演示文稿、墨迹与 Markdown 工作流，无 AGPL-3.0 或闭源引擎依赖。
-
-## 选型建议
-
-| 核心诉求 | 更契合的选择 |
-| --- | --- |
-| React + shadcn/Tailwind 应用，拥有 UI 源码、MIT 同步/修订/AI/编解码器且零厂商托管 | **Plate** |
-| 跨框架（Vue、Svelte、Vanilla + React）或希望直接使用托管云服务 | **Tiptap** |
-| 极简 MIT 底层引擎，从原语完全自建定制编辑器 | **Lexical** |
-| 既有 Slate 0.x 项目，希望维持原运行时零迁移 | **Slate** |
-| 传统或非 React CMS 的 iframe 所见即所得、PowerPaste 或厂商 LTS 合同 | **TinyMCE** 或 **CKEditor 5** |
-| 最少配置快速上线 Notion 风格 React 块编辑器 | **BlockNote** |
-| 轻量、无框架依赖的简单富文本输入框（评论、邮件、表单） | **Quill** |
-| 原生 `.docx` (OOXML) 源文件编辑与高保真 Word 排版 | **SuperDoc** |
+DOCX 细节见 [DOCX](/cn/docs/docx) 与 [Pagination](/cn/docs/pagination)。
 
 ## Pro and Business
 
-所有 `platejs` 与 `plitejs` 包、插件、编解码器、同步服务端与可复制的 shadcn UI 套件永久保持 MIT 开源。需要更快交付完整工作区的团队可选 Plate Pro（`$149/月` 或 `$1,490/年`，按组织一口价、不限开发者席位、抢先体验），获得 `Potion v2` 与 `Paper v2` 旗舰蓝图、24 个 `@plate-pro/*` 可复制切片、一键自托管部署技能与持续升级技能，取消订阅后已安装代码仍永久保留。受监管或企业级团队可选 Plate Business（`$499/月` 或 `$4,990/年`，按组织一口价、抢先体验），在自有基础设施中部署 `@plate-business/*` 服务端安全模块（线级脱敏、AI 代理沙箱、版本锁定审批、不可篡改审计日志与合规 PDF）及包含 26 个确定性必败安全金丝雀的 `plate verify` CI，零客户 PII 经由 Plate 服务器。详见 [Pricing](/pricing)。
+所有 Plate 包、插件、编解码器、同步服务端与可复制的 shadcn UI 套件均保持 MIT 开源。Plate Pro（`$149/月` 或 `$1,490/年`，按组织一口价，抢先体验）提供 `Potion v2` 与 `Paper v2` 蓝图、24 个 `@plate-pro/*` 可复制切片，以及部署与升级技能。Plate Business（`$499/月` 或 `$4,990/年`，按组织一口价，抢先体验）提供自托管的 `@plate-business/*` 服务端安全模块，以及包含 26 个必败安全金丝雀的 `plate verify` CI，零客户 PII 经由 Plate。详见 [Pricing](/pricing)。
 
 ## 参考来源
 
 核验日期：2026 年 12 月 2 日
 
-- Plate 定价与能力：[Pricing](/pricing)、`/pricing.md`、[Why Plite](/docs/plite/why-this-fork)、[Collaboration](/docs/collaboration)
+- Plate：[Pricing](/pricing)、`/pricing.md`、[Why Plite](/cn/docs/plite/why-this-fork)、[Collaboration](/cn/docs/collaboration)、[DOCX](/cn/docs/docx)、[Pagination](/cn/docs/pagination)
 - Tiptap：`https://tiptap.dev/pricing.md`、`https://registry.npmjs.org/@tiptap/core/latest`
 - Lexical：`https://registry.npmjs.org/lexical/latest`
 - Slate：`https://registry.npmjs.org/slate/latest`

@@ -1,114 +1,55 @@
 ---
 title: Comparison
-description: Compare Plate against Tiptap, Lexical, Slate, TinyMCE, CKEditor 5, BlockNote, Quill, and SuperDoc by architecture, licensing, and pricing.
+description: Compare Plate against Tiptap, Lexical, Slate, TinyMCE, CKEditor 5, BlockNote, Quill, and SuperDoc by capability, licensing, and pricing.
 docs:
   - route: /pricing
     title: Pricing
 ---
 
-Pick an editor by your framework, document format, UI ownership, licensing constraints, and hosting boundary. This guide compares Plate against eight widely used npm and commercial rich-text editors using live package manifests, open-source licenses, and vendor pricing pages checked on December 2, 2026.
+Pick an editor by framework, document format, UI ownership, license, and hosting boundary. This guide compares Plate against eight npm and commercial rich-text editors, using package manifests, open-source licenses, and vendor pricing pages checked on December 2, 2026.
 
-For large-document mount and typing benchmarks, see [Performance](/docs/performance). For Plate's tier breakdown and machine-readable pricing, see [Pricing](/pricing) or `/pricing.md`.
+For large-document mount and typing benchmarks, see [Performance](/docs/performance). For Plate's tiers and machine-readable pricing, see [Pricing](/pricing) or `/pricing.md`.
 
-## At a glance
+## Feature matrix
 
-| Editor | Engine, stack, and OSS license | Collaboration and commercial wall | Strongest fit |
-| --- | --- | --- | --- |
-| **Plate** | Plite (`plitejs`, MIT); React (+ Node/RSC codecs, WebView bridge); headless plugins + copy-owned shadcn UI | MIT sync server (`platejs/sync`), authored suggestions, comments; zero hosting or PII; Pro `$149/mo` (`$1,490/yr`) and Business `$499/mo` (`$4,990/yr`) flat per org (early access) | React + shadcn/Tailwind apps wanting owned UI, MIT sync/suggestions/AI/codecs, and zero vendor hosting |
-| **Tiptap** | ProseMirror (MIT core); Vanilla, React, Vue, Svelte; headless core + optional React UI kits | Yjs/Hocuspocus OSS or Platform Start `$59/mo` (`$49/mo` annual, 500 docs, 2 devs), Team `$179/mo` (`$149/mo` annual, 5k docs, 5 devs), Business `$1,199/mo` (`$999/mo` annual, 50k docs, 10 devs); `+$49/dev/mo`; AI Toolkit & Tracked Changes custom add-ons | Multi-framework apps (Vue, Svelte, Vanilla + React), ProseMirror ecosystem maturity, or managed Tiptap Cloud |
-| **Lexical** | Lexical by Meta (MIT); Vanilla core + React bindings; minimal headless core APIs | `@lexical/yjs` plugin; app owns sync and review UI; free MIT (no commercial tier) | Meta-scale minimal core with near-zero deps when building custom UI and plugins from low-level APIs |
-| **Slate** | Slate JSON tree (MIT); React (`slate-react`); unstyled React components | Bring your own (e.g. `slate-yjs`); free MIT (no commercial tier) | Existing Slate 0.x codebases staying on their current runtime or small bespoke React editors |
-| **TinyMCE** | TinyMCE HTML engine (GPL-2.0-or-later); Vanilla, iframe/inline, React/Vue/Angular/CMS | Cloud Free `$0` (1k loads/mo, `$40/1k` over); Essential `$79/mo` annual (5k loads); Professional `$145/mo` annual (20k loads, PowerPaste, Suggested Edits); Enterprise custom | Drop-in iframe CSS isolation, legacy or non-React CMSs, and turnkey PowerPaste contracts |
-| **CKEditor 5** | CKEditor 5 MVC (GPL-2.0-or-later); Vanilla, React, Vue, Angular, CMS; Classic/Decoupled builds | Free `$0` (1k loads, watermark, `$60/1k` over); Essential `$160/mo` (`$144/mo` annual, 5k); Professional `$319/mo` (`$289/mo` annual, 20k); Collab `$299/mo` and AI `$160` to `$560/mo` add-ons; Enterprise custom | Mature framework-agnostic enterprise/legacy CMS builds with vendor LTS contracts |
-| **BlockNote** | ProseMirror + Tiptap (MPL-2.0 core, GPL-3.0 XL); React; opinionated Notion-style block UI | Built-in Yjs collab and comments in core; Business `$195/mo` (`$2,340/yr`, listed as 50% off `$390/mo`) for commercial XL license (AI, multi-column, PDF/DOCX/ODT/Email export); Enterprise custom | Fastest turnkey React Notion-style block editor with minimal setup when hidden engine APIs are acceptable |
-| **Quill** | Parchment + Delta (BSD-3-Clause); Vanilla JS; classic Snow/Bubble themes | Bring your own (OT/Yjs over Delta); free BSD-3-Clause (no commercial tier) | Lightweight framework-agnostic formatted inputs (comments, tickets, email forms) |
-| **SuperDoc** | Proprietary DOCX Engine + Vue/ProseMirror (AGPL-3.0); Vanilla, React, Vue, Node, Python; paginated DOCX view | Native DOCX tracked changes, comments, Yjs collab; Business `$500/mo` (`$6,000/yr`, unlimited docs/users, commercial alternative to AGPL-3.0); Enterprise custom | Native `.docx` (OOXML) source-of-truth editing, Word pagination, and round-trip `.docx` fidelity |
+Green means MIT or included, amber means partial or build it yourself, and rose means a paid add-on, metered plan, or copyleft license. Hover a dotted label for detail.
 
-Pricing and license terms change over time. Verify current terms on each vendor's pricing page before procurement.
+<EditorComparisonMatrix />
 
-## Correcting outdated legacy-Slate descriptions of Plate
+## Licensing and pricing
 
-Older third-party comparisons (including pages written in 2025 about Slate 0.x releases of Plate) still describe Plate as a single-user Slate wrapper with coupled UI and limited extensibility. That summary does not match current Plate:
+<EditorPricingComparison />
 
-| Common outdated claim | Current Plate fact | Primary doc |
-| --- | --- | --- |
-| "Built on upstream Slate 0.x" | Plate runs on **Plite** (`plitejs`, MIT), an independent runtime with immutable JSON nodes, explicit `editor.read(...)` and `editor.update(...)` transactions, canonical root-aware `DocumentChange`, multi-root documents, and versioned state fields. | [Why Plite](/docs/plite/why-this-fork) |
-| "Single-user only, no built-in collaboration" | `platejs/sync` and `platejs/sync/server` ship MIT self-hostable real-time sync with PostgreSQL and Cloudflare Durable Objects adapters, remote cursors, and server-enforced `'read' \| 'suggest' \| 'edit'` grants, paired with MIT `platejs/authored` tracked changes and `platejs/comments`. | [Collaboration](/docs/collaboration) |
-| "Tightly coupled UI and editor logic" | Headless plugins live in `platejs/*` subpaths and run without any component library. Toolbars, slash menus, and node elements install into your repo via `npx shadcn@latest add @plate/<name>` so your team owns the markup and Tailwind styles. | [Plate UI](/docs/installation/plate-ui) |
-| "Limited custom schemas and commands" | `definePlugin` declares typed elements, marks, rules, input rules, state fields, commands, and scoped read/update groups with full TypeScript inference. | [Plugin](/docs/plugin) |
+Pricing and license terms change. Verify current terms on each vendor's pricing page before procurement.
 
-## Editor-by-editor breakdown
+## Correcting legacy-Slate claims
 
-### Tiptap
+Older third-party comparisons describe Plate as a single-user Slate 0.x wrapper with coupled UI. That description does not match current Plate:
 
-- **Architecture and license:** Built on ProseMirror with an MIT-licensed headless core (`@tiptap/core`). Platform plans add Tiptap Cloud hosting, conversion, comments, document history, and page layouts from `$59/mo` (`$49/mo` annual, 500 cloud docs/env, 2 dev licenses) through `$179/mo` (`$149/mo` annual, 5k docs, 5 devs) and `$1,199/mo` (`$999/mo` annual, 50k docs, 10 devs), plus `$49/dev/mo` extra developer licenses. Tracked Changes and AI Toolkit are custom-priced commercial add-ons.
-- **Where Tiptap wins:** Pick Tiptap if your product must support Vue, Svelte, or Vanilla JS alongside or instead of React, if you rely on existing ProseMirror extensions and community plugins, or if you want a vendor-hosted sync and document-conversion cloud instead of running your own room server.
-- **Where Plate differs:** Plate is React-focused on the client, keeps authored tracked changes, comments, Markdown/HTML/DOCX codecs, BYOK AI tools, and self-hostable sync inside the MIT package, and never meters cloud document counts or developer seats.
+<EditorMythsComparison />
 
-### Lexical
+## Where each editor wins
 
-- **Architecture and license:** Meta's independent MIT-licensed headless editor engine (`lexical`) with a minimal dependency footprint, double-buffered editor state, DOM reconciler, framework-independent Extensions, and official React bindings.
-- **Where Lexical wins:** Pick Lexical if you want a minimal, low-level MIT core battle-tested at Meta's scale, need a framework-agnostic DOM engine, and plan to author your own product UI, toolbars, codecs, and collaboration stack from low-level APIs.
-- **Where Plate differs:** Plate pairs its Plite runtime with a large library of prebuilt headless plugins (tables, columns, equations, boards, decks, ink, DOCX/Markdown/HTML codecs, authored review, sync) and copy-owned shadcn UI kits so React teams do not have to assemble every editor UI from scratch.
+- **Tiptap:** Pick Tiptap when the product must run on Vue, Svelte, or Vanilla JS, or when you want managed Tiptap Cloud sync and conversion. Plate stays React on the client and keeps tracked changes, comments, AI, and sync in the MIT package without document or seat metering.
+- **BlockNote:** Pick BlockNote for the fastest turnkey Notion-style React block editor with prebuilt themes. Its engine APIs stay hidden, and AI, multi-column, and DOCX export sit in the paid XL license, while Plate keeps all three MIT.
+- **Lexical:** Pick Lexical for a minimal MIT core proven at Meta's scale when you plan to build every UI, codec, and collaboration layer yourself. Plate ships those layers as headless plugins plus copy-owned shadcn UI.
+- **Slate:** Pick upstream Slate to keep an existing Slate 0.x codebase on its current runtime. Plate keeps the JSON document shape and adds Plite transactions, multi-root documents, plugins, UI, and sync.
+- **TinyMCE:** Pick TinyMCE for drop-in HTML editing in legacy or non-React CMSs where iframe CSS isolation and PowerPaste under one contract matter. Plate has no copyleft license and no editor-load metering, and its UI lives in your design system instead of an iframe.
+- **CKEditor 5:** Pick CKEditor 5 for a mature framework-agnostic WYSIWYG suite backed by vendor LTS and enterprise procurement. Plate avoids GPL-2.0, watermarks, load meters, and per-feature collaboration add-ons.
+- **Quill:** Pick Quill for small framework-agnostic formatted inputs such as comment boxes, tickets, and email forms. Plate targets full product editors with blocks, slash menus, review, and AI.
+- **SuperDoc:** Pick SuperDoc when `.docx` stays the source of truth and edits must mutate OOXML XML in place, keeping shapes, SmartArt, and multi-section headers, with Word layout painted by its proprietary DOCX Engine. Plate covers the rest of the DOCX job under MIT: direct OOXML import and export, supported Word tracked revisions and comments, `retainSource` export of an unchanged supported package byte for byte, and native DOM pages through `PaginationPlugin`.
 
-### Slate
-
-- **Architecture and license:** Independent MIT-licensed JSON-tree editor framework (`slate`, `slate-react`) with unstyled React components.
-- **Where Slate wins:** Pick upstream Slate if you maintain an existing Slate 0.x integration and want zero runtime migration, or if you need a small, hand-maintained React editor with minimal abstraction.
-- **Where Plate differs:** Upstream Slate leaves plugins, UI, codecs, overlays, multi-root documents, and collaboration to your app. Plate keeps a plain JSON document shape while running on Plite's explicit read/update transaction model, built-in overlay and multi-root support, and full MIT plugin and UI ecosystem.
-
-### TinyMCE
-
-- **Architecture and license:** Classic HTML WYSIWYG editor (`tinymce`) dual-licensed under GPL-2.0-or-later and commercial plans. Cloud Free includes 1,000 editor loads/mo (`$40` per 1,000 overage); Essential is `$79/mo` annual (5k loads, commercial license, AI, Word/PDF); Professional is `$145/mo` annual (20k loads, PowerPaste, Revision History, Suggested Edits); self-hosted commercial and multi-domain deployments require Enterprise contracts.
-- **Where TinyMCE wins:** Pick TinyMCE for drop-in HTML editing in legacy or non-React CMSs (WordPress-style admin panels, Angular, jQuery, server-rendered apps), when iframe CSS isolation protects editor content from host stylesheets, or when you want turnkey PowerPaste under a single commercial contract.
-- **Where Plate differs:** Plate is MIT with zero copyleft requirements and zero monthly editor-load metering. Its JSON document model and copy-owned React/shadcn components integrate directly into modern design systems without iframe boundaries.
-
-### CKEditor 5
-
-- **Architecture and license:** Custom MVC rich-text editor (`ckeditor5`) dual-licensed under GPL-2.0-or-later and commercial plans. Free allows 1,000 loads/mo with watermark (`$60/1k` overage); Essential is `$160/mo` (`$144/mo` annual, 5k loads); Professional is `$319/mo` (`$289/mo` annual, 20k loads, Word import). Collaboration (`$299/mo`, `$249/mo` annual), CKEditor AI (`$160` to `$560/mo`), and CKBox (`$99/mo`) are separate add-ons; self-hosted and LTS require Enterprise.
-- **Where CKEditor 5 wins:** Pick CKEditor 5 if you need a mature, framework-agnostic Classic, Decoupled, or Multi-root WYSIWYG suite across non-React enterprise CMS applications, backed by vendor LTS and enterprise procurement.
-- **Where Plate differs:** Plate avoids GPL-2.0 copyleft, watermarks, load meters, and per-feature cloud add-ons, shipping React-native copied UI and self-hostable MIT collaboration, comments, and tracked changes.
-
-### BlockNote
-
-- **Architecture and license:** Opinionated React Notion-style block editor (`@blocknote/core`) built on ProseMirror and Tiptap. Core packages use MPL-2.0 (free for commercial use; modifications to BlockNote files stay MPL-2.0). XL packages (AI integration, multi-column layouts, PDF/DOCX/ODT/Email export) are dual-licensed GPL-3.0 for OSS or Business at `$195/mo` (`$2,340/yr`, listed as 50% off `$390/mo`) for closed-source apps.
-- **Where BlockNote wins:** Pick BlockNote if you want the fastest turnkey React block editor with minimal configuration, opinionated BlockNote JSON, and prebuilt Mantine, Ariakit, or shadcn themes without composing individual plugins.
-- **Where Plate differs:** BlockNote intentionally hides underlying ProseMirror and Tiptap APIs, which narrows deep custom schemas and non-block layouts. Plate keeps multi-column layouts, BYOK AI, and Markdown/HTML/DOCX codecs MIT, exposes full plugin and multi-root APIs, and lets you own every copied UI file directly.
-
-### Quill
-
-- **Architecture and license:** Lightweight Vanilla JS rich-text editor (`quill`) built on Parchment and the Delta JSON format under the permissive BSD-3-Clause license.
-- **Where Quill wins:** Pick Quill for simple formatted inputs (comment boxes, support tickets, email composers, lightweight forms) where a small framework-agnostic bundle and permissive license matter more than block workflows.
-- **Where Plate differs:** Quill is not designed for Notion- or Google Docs-style structured documents, slash menus, drag-and-drop blocks, multi-root layouts, AI editing workflows, or authored review. Plate targets full product editors and collaborative workspaces.
-
-### SuperDoc
-
-- **Architecture and license:** Dedicated DOCX editor and Agent SDK (`superdoc`) pairing an AGPL-3.0 open-source layer with a separately licensed proprietary `@superdoc/docx-engine` dependency, plus `@superdoc/mcp`. Business costs `$500/mo` (`$6,000/yr`) with unlimited documents and users as a commercial alternative to AGPL-3.0; Enterprise is custom.
-- **Where SuperDoc wins:** Pick SuperDoc when native `.docx` (OOXML) files are your canonical storage format and you need high-fidelity Word pagination, headers, footers, Word tracked changes, and round-trip `.docx` preservation in legal or enterprise document workflows.
-- **Where Plate differs:** Plate imports and exports `.docx` via MIT `platejs/docx/*` codecs while keeping a flexible JSON document model for web-native blocks, custom React embeds, boards, decks, ink, and Markdown workflows without AGPL-3.0 or proprietary engine dependencies.
-
-## How to choose
-
-| Primary requirement | Strongest fit |
-| --- | --- |
-| React + shadcn/Tailwind app owning its UI, MIT sync/suggestions/AI/codecs, zero vendor hosting | **Plate** |
-| Multi-framework app (Vue, Svelte, Vanilla + React) or managed Tiptap Cloud | **Tiptap** |
-| Minimal MIT headless engine for a bespoke editor built from low-level APIs | **Lexical** |
-| Existing Slate 0.x codebase staying on its current runtime | **Slate** |
-| Drop-in iframe/legacy CMS WYSIWYG with vendor PowerPaste or LTS contracts | **TinyMCE** or **CKEditor 5** |
-| Fastest turnkey React Notion-style block editor with minimal setup | **BlockNote** |
-| Small framework-agnostic formatted input (comments, emails, forms) | **Quill** |
-| Native `.docx` (OOXML) source-of-truth editing and Word layout fidelity | **SuperDoc** |
+For DOCX details, see [DOCX](/docs/docx) and [Pagination](/docs/pagination).
 
 ## Pro and Business
 
-Every `platejs` and `plitejs` package, plugin, codec, sync server, and copied shadcn UI kit stays MIT open source forever. Teams that want production workspaces faster can add Plate Pro (`$149/mo` or `$1,490/yr`, flat per org, unlimited developers, early access) for the `Potion v2` and `Paper v2` blueprints, 24 `@plate-pro/*` copy-owned slices, 1-command self-host deploy skills, and upgrade skills while keeping installed code if they cancel. Regulated teams can add Plate Business (`$499/mo` or `$4,990/yr`, flat per org, early access) for self-hosted `@plate-business/*` server security modules (wire-level redaction, AI agent sandboxes, revision-pinned approvals, immutable audit logs, compliance PDF) and `plate verify` CI with 26 deterministic must-fail security canaries, with zero customer PII sent to Plate. See [Pricing](/pricing).
+Every Plate package, plugin, codec, sync server, and copied shadcn UI kit stays MIT. Plate Pro (`$149/mo` or `$1,490/yr`, flat per org, early access) adds the `Potion v2` and `Paper v2` blueprints, 24 `@plate-pro/*` copy-owned slices, and deploy and upgrade skills. Plate Business (`$499/mo` or `$4,990/yr`, flat per org, early access) adds self-hosted `@plate-business/*` server security modules and `plate verify` CI with 26 must-fail security canaries, with zero customer PII sent to Plate. See [Pricing](/pricing).
 
 ## Sources
 
 Checked on December 2, 2026:
 
-- Plate pricing and capabilities: [Pricing](/pricing), `/pricing.md`, [Why Plite](/docs/plite/why-this-fork), [Collaboration](/docs/collaboration)
+- Plate: [Pricing](/pricing), `/pricing.md`, [Why Plite](/docs/plite/why-this-fork), [Collaboration](/docs/collaboration), [DOCX](/docs/docx), [Pagination](/docs/pagination)
 - Tiptap: `https://tiptap.dev/pricing.md`, `https://registry.npmjs.org/@tiptap/core/latest`
 - Lexical: `https://registry.npmjs.org/lexical/latest`
 - Slate: `https://registry.npmjs.org/slate/latest`
