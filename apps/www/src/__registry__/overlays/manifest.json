@@ -165,7 +165,7 @@
       "style": "radix-rhea"
     }
   ],
-  "generation": "3090c6169395966cf8715ef3649a49d35269352a14381d73ef20179a0a094785",
+  "generation": "bcc2b6f44acee1099d584cdb5d69e5d4f7311e758e3fe2eba5c410c78f3c33ee",
   "itemCount": 255,
   "payloads": {
     "overlays/base-luma/block-list-static.json": "093549a0c983485dadd76854d2d15be7c6ba16228aff0c3cd828bfd112aa04b2",
@@ -330,7 +330,7 @@
     "r/diff.json": "63c7caac97fdf02f418c071155c348cf0b4e0288c64c37c6668fd7baa9c464db",
     "r/discussion.json": "4c21211e4c5e940e37b861243595ca94d4f77cf89ed3e0789a20b1ce1fb6045f",
     "r/dnd.json": "c5e4491febc61d8dee2d8c26a4f77517d722d6789fa69eec6551dabd2cde66e5",
-    "r/document-tabs.json": "0d5602b7c9ac349108af440c5b7f6d704f8d399eb32fd28a7053e0bff1dac204",
+    "r/document-tabs.json": "09a4e6ae24a55c51215a34144e4fb63761009d4b84aed28765d48cc95473a31a",
     "r/docx-export.json": "711e3960501ee6b5edc03855732631cd1726b38538d370513e241f3253945309",
     "r/docx-source.json": "93b450e2aa86f989e98b7ea3e7d8fd00ae99b2a75e9246c7342578d846a6721f",
     "r/docx.json": "16c40f27427910ed17df894a759474adcbb986213330ee2a69ab34fbe2f47176",

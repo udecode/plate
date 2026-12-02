@@ -327,8 +327,14 @@
     ],
     "cursor-chat": ["2026-12-02-cursor-chat-demo"],
     "cursor-chat-demo": ["2026-12-02-cursor-chat-demo"],
-    "document-tabs": ["2026-12-02-document-tabs"],
-    "document-tabs-demo": ["2026-12-02-document-tabs"],
+    "document-tabs": [
+      "2026-12-02-document-tabs",
+      "2026-12-02-polish-document-tabs-demo"
+    ],
+    "document-tabs-demo": [
+      "2026-12-02-document-tabs",
+      "2026-12-02-polish-document-tabs-demo"
+    ],
     "export-toolbar-button": [
       "2026-12-02-export-shell-and-popover-craft",
       "2026-12-02-ui-print-sync-realm-hardening",

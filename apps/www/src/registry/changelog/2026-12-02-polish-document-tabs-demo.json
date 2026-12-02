@@ -1,0 +1,58 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-02-polish-document-tabs-demo",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-02-polish-document-tabs-demo.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-02",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Redesign document tabs demo and polish workspace chrome",
+  "targets": [
+    {
+      "name": "document-tabs",
+      "files": [
+        "apps/www/src/registry/components/editor/document-tabs-engine.ts",
+        "apps/www/src/registry/components/editor/document-tabs-plugin.ts",
+        "apps/www/src/registry/components/editor/document-tabs-static.tsx",
+        "apps/www/src/registry/components/editor/document-tabs.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "document-tabs-demo",
+      "files": ["apps/www/src/registry/examples/document-tabs-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-02-document-tabs-redesign-demo-polish-workspace-aa8304c0",
+      "kind": "behavior",
+      "summary": "Replace the document tabs demo with a realistic multi-tab launch dossier, hide the single-tab Split button once multiple tabs exist, show subtle `Letter` and `A4` layout tags in the sidebar, and refine the top bar and dark-mode page contrast in `DocumentTabsWorkspace`.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["document-tabs", "document-tabs-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-02",
+          "entry": "2026-12-02-polish-document-tabs-demo",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

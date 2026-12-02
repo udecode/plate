@@ -1,6 +1,7 @@
 'use client';
 
 import {
+  AlignJustify,
   ChevronDownIcon,
   ChevronRightIcon,
   CopyIcon,
@@ -627,13 +628,7 @@ export function DocumentTabsWorkspace({
   );
 
   const handleSplitHeadings = React.useCallback(() => {
-    const currentTabs = readDocumentTabs(model);
-    if (currentTabs.flat.length > 1) {
-      flashStatus(
-        'Document already has multiple tabs; split only runs on a single-tab document'
-      );
-      return;
-    }
+    if (readDocumentTabs(model).flat.length > 1) return;
     const count = splitDocumentIntoTabs(model, { includeSubheadings: true });
     if (count > 1) {
       flashStatus(`Split document into ${count} tabs`);
@@ -710,22 +705,22 @@ export function DocumentTabsWorkspace({
       <div key={node.tabId} data-slot="document-tab-branch">
         <div
           className={cn(
-            'group flex items-center gap-1 rounded-md px-1.5 py-1 text-sm transition-colors',
+            'group flex h-8 items-center gap-1 rounded-md pr-1 text-sm transition-colors',
             isActive
-              ? 'bg-accent font-medium text-accent-foreground'
-              : 'text-muted-foreground hover:bg-muted/70 hover:text-foreground'
+              ? 'bg-background font-medium text-foreground shadow-xs ring-1 ring-border/70 dark:bg-accent dark:ring-0'
+              : 'text-muted-foreground hover:bg-accent/60 hover:text-foreground'
           )}
           data-active={isActive ? 'true' : undefined}
           data-nesting-level={node.nestingLevel}
           data-slot="document-tab-item"
           data-tab-id={node.tabId}
-          style={{ paddingLeft: `${8 + node.nestingLevel * 16}px` }}
+          style={{ paddingLeft: `${4 + node.nestingLevel * 14}px` }}
         >
           <button
             aria-label={isCollapsed ? 'Expand tab' : 'Collapse tab'}
             className={cn(
-              'flex size-4 shrink-0 items-center justify-center rounded hover:bg-muted',
-              !hasChildren && !isActive && 'invisible'
+              'flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground/70 hover:bg-muted hover:text-foreground',
+              !hasChildren && 'invisible'
             )}
             onClick={(e) => {
               e.stopPropagation();
@@ -768,7 +763,7 @@ export function DocumentTabsWorkspace({
             />
           ) : (
             <button
-              className="flex min-w-0 flex-1 items-center gap-1.5 truncate text-left"
+              className="flex h-full min-w-0 flex-1 items-center gap-2 truncate text-left outline-none focus-visible:underline"
               onClick={() => selectTab(node.tabId)}
               onDoubleClick={() => {
                 setRenamingId(node.tabId);
@@ -776,7 +771,10 @@ export function DocumentTabsWorkspace({
               }}
               type="button"
             >
-              <span className="shrink-0 text-xs" aria-hidden="true">
+              <span
+                className="flex size-4 shrink-0 items-center justify-center text-sm leading-none"
+                aria-hidden="true"
+              >
                 {node.iconEmoji ?? (
                   <FileTextIcon className="size-3.5 opacity-70" />
                 )}
@@ -785,18 +783,24 @@ export function DocumentTabsWorkspace({
             </button>
           )}
 
-          <span
-            className="hidden shrink-0 rounded bg-muted/80 px-1 text-[10px] text-muted-foreground group-hover:inline-block"
-            title={node.layout === 'paged' ? 'Paged layout' : 'Pageless layout'}
-          >
-            {node.layout === 'paged' ? 'P' : '∞'}
-          </span>
+          {node.layout === 'paged' && (
+            <span
+              className={cn(
+                'shrink-0 rounded px-1 text-[10px] leading-4 font-medium text-muted-foreground ring-1 ring-border transition-opacity ring-inset',
+                isActive ? 'opacity-100' : 'opacity-70 group-hover:opacity-100'
+              )}
+              data-slot="document-tab-page-tag"
+              title={`Paged · ${node.page?.preset === 'a4' ? 'A4' : 'US Letter'}`}
+            >
+              {node.page?.preset === 'a4' ? 'A4' : 'Letter'}
+            </span>
+          )}
 
           <DropdownMenu>
             <DropdownMenuTrigger>
               <button
                 aria-label={`Tab actions for ${node.title}`}
-                className="flex size-5 shrink-0 items-center justify-center rounded opacity-0 group-hover:opacity-100 hover:bg-muted focus:opacity-100"
+                className="flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground opacity-0 group-hover:opacity-100 hover:bg-muted hover:text-foreground focus-visible:opacity-100 data-[state=open]:opacity-100"
                 type="button"
               >
                 <MoreHorizontalIcon className="size-3.5" />
@@ -884,14 +888,14 @@ export function DocumentTabsWorkspace({
           activeHeadings.length > 0 && (
             <nav
               aria-label={`Outline for ${node.title}`}
-              className="my-1 space-y-0.5 border-l border-border/70 pl-2"
+              className="my-1 border-l border-border pl-1.5"
               data-slot="document-tab-outline"
-              style={{ marginLeft: `${22 + node.nestingLevel * 16}px` }}
+              style={{ marginLeft: `${14 + node.nestingLevel * 14}px` }}
             >
               {activeHeadings.map((heading) => (
                 <button
                   key={heading.key}
-                  className="block w-full truncate rounded px-1.5 py-0.5 text-left text-xs text-muted-foreground hover:bg-muted/60 hover:text-foreground"
+                  className="block h-6 w-full truncate rounded px-1.5 text-left text-xs text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground"
                   onClick={() => {
                     const view =
                       node.rootKey === 'main'
@@ -933,20 +937,22 @@ export function DocumentTabsWorkspace({
     <DocumentTabsContext value={contextValue}>
       <div
         className={cn(
-          'flex min-h-[620px] w-full flex-col overflow-hidden rounded-lg border bg-background',
+          'flex min-h-[620px] w-full min-w-0 flex-col overflow-hidden rounded-lg border bg-background',
           className
         )}
         data-active-tab={effectiveActiveTabId}
         data-slot="document-tabs-workspace"
       >
-        <header className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/30 px-3 py-2">
-          <div className="flex min-w-0 items-center gap-2">
+        <header className="flex min-h-11 shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1.5 border-b px-2 py-1.5">
+          <div className="flex min-w-0 items-center gap-1">
             <Button
               aria-label={
                 sidebarOpen ? 'Hide document tabs' : 'Show document tabs'
               }
+              aria-pressed={sidebarOpen}
+              className="text-muted-foreground hover:text-foreground"
               onClick={() => setSidebarOpen((open) => !open)}
-              size="sm"
+              size="icon-sm"
               variant="ghost"
             >
               <SquareSplitHorizontal className="size-4" />
@@ -954,87 +960,60 @@ export function DocumentTabsWorkspace({
 
             <nav
               aria-label="Tab breadcrumbs"
-              className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground"
+              className="flex min-w-0 items-center gap-0.5 text-sm text-muted-foreground"
             >
               {breadcrumbs.map((crumb, idx) => (
                 <React.Fragment key={crumb.tabId}>
-                  {idx > 0 && <span aria-hidden="true">/</span>}
+                  {idx > 0 && (
+                    <ChevronRightIcon
+                      aria-hidden="true"
+                      className="size-3.5 shrink-0 opacity-50"
+                    />
+                  )}
                   <button
                     className={cn(
-                      'truncate rounded px-1 py-0.5 hover:bg-muted hover:text-foreground',
+                      'flex min-w-0 items-center gap-1.5 truncate rounded-md px-1.5 py-1 transition-colors hover:bg-accent hover:text-foreground',
                       idx === breadcrumbs.length - 1 &&
                         'font-medium text-foreground'
                     )}
                     onClick={() => selectTab(crumb.tabId)}
                     type="button"
                   >
-                    {crumb.iconEmoji ? `${crumb.iconEmoji} ` : ''}
-                    {crumb.title}
+                    {crumb.iconEmoji && (
+                      <span aria-hidden="true" className="text-xs">
+                        {crumb.iconEmoji}
+                      </span>
+                    )}
+                    <span className="truncate">{crumb.title}</span>
                   </button>
                 </React.Fragment>
               ))}
             </nav>
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div className="flex shrink-0 items-center gap-2">
             {statusMessage && (
               <span
-                className="rounded bg-accent px-2 py-0.5 text-xs text-accent-foreground"
+                className="hidden max-w-64 truncate rounded-full bg-muted px-2.5 py-0.5 text-xs text-muted-foreground md:inline"
                 role="status"
               >
                 {statusMessage}
               </span>
             )}
 
-            <div
-              className="inline-flex items-center rounded-md border bg-background p-0.5 text-xs"
-              data-slot="document-tab-layout-toggle"
-              role="group"
-              aria-label="Tab layout mode"
-            >
-              <button
-                aria-pressed={activeLayout === 'pageless'}
-                className={cn(
-                  'rounded px-2 py-1 transition-colors',
-                  activeLayout === 'pageless'
-                    ? 'bg-accent font-medium text-accent-foreground'
-                    : 'text-muted-foreground hover:text-foreground'
-                )}
-                onClick={() =>
-                  setDocumentTabLayout(
-                    model,
-                    effectiveActiveTabId,
-                    'pageless',
-                    activeTab?.page
-                  )
-                }
-                type="button"
-              >
-                Pageless
-              </button>
-              <button
-                aria-pressed={activeLayout === 'paged'}
-                className={cn(
-                  'rounded px-2 py-1 transition-colors',
-                  activeLayout === 'paged'
-                    ? 'bg-accent font-medium text-accent-foreground'
-                    : 'text-muted-foreground hover:text-foreground'
-                )}
-                onClick={() =>
-                  setDocumentTabLayout(model, effectiveActiveTabId, 'paged', {
-                    margins: activeTab?.page?.margins ?? 72,
-                    preset: activePreset,
-                  })
-                }
-                type="button"
-              >
-                Paged
-              </button>
-            </div>
-
             {activeLayout === 'paged' && (
-              <div className="inline-flex items-center gap-1 text-xs">
+              <div className="flex items-center gap-1.5">
+                {pageLayout && (
+                  <span
+                    className="hidden text-xs text-muted-foreground tabular-nums sm:inline"
+                    data-slot="document-tab-page-count"
+                  >
+                    {pageLayout.pageCount}{' '}
+                    {pageLayout.pageCount === 1 ? 'page' : 'pages'}
+                  </span>
+                )}
                 <Button
+                  className="h-7 px-2 text-xs"
                   onClick={() =>
                     setDocumentTabLayout(model, effectiveActiveTabId, 'paged', {
                       margins: activeTab?.page?.margins ?? 72,
@@ -1042,42 +1021,90 @@ export function DocumentTabsWorkspace({
                     })
                   }
                   size="sm"
+                  title="Switch page size"
                   variant="outline"
                 >
                   {activePreset === 'a4' ? 'A4' : 'Letter'}
                 </Button>
-                {pageLayout && (
-                  <span
-                    className="px-1 text-xs text-muted-foreground"
-                    data-slot="document-tab-page-count"
-                  >
-                    {pageLayout.pageCount}{' '}
-                    {pageLayout.pageCount === 1 ? 'page' : 'pages'}
-                  </span>
-                )}
               </div>
             )}
 
-            <Button
-              onClick={handleSplitHeadings}
-              size="sm"
-              title="Split main document headings into nested tabs"
-              variant="ghost"
+            <div
+              aria-label="Tab layout mode"
+              className="inline-flex rounded-lg bg-muted p-0.5"
+              data-slot="document-tab-layout-toggle"
+              role="group"
             >
-              <ScissorsIcon className="mr-1.5 size-3.5" />
-              Split
-            </Button>
+              {(
+                [
+                  ['pageless', <AlignJustify key="pageless" />, 'Pageless'],
+                  ['paged', <FileTextIcon key="paged" />, 'Paged'],
+                ] as const
+              ).map(([mode, icon, label]) => (
+                <Button
+                  aria-pressed={activeLayout === mode}
+                  className={cn(
+                    'h-7 px-2.5 text-xs',
+                    activeLayout === mode
+                      ? 'bg-background shadow-xs hover:bg-background dark:bg-input/50 dark:hover:bg-input/50'
+                      : 'text-muted-foreground'
+                  )}
+                  key={mode}
+                  onClick={() =>
+                    mode === 'paged'
+                      ? setDocumentTabLayout(
+                          model,
+                          effectiveActiveTabId,
+                          'paged',
+                          {
+                            margins: activeTab?.page?.margins ?? 72,
+                            preset: activePreset,
+                          }
+                        )
+                      : setDocumentTabLayout(
+                          model,
+                          effectiveActiveTabId,
+                          'pageless',
+                          activeTab?.page
+                        )
+                  }
+                  size="sm"
+                  type="button"
+                  variant="ghost"
+                >
+                  {icon}
+                  {label}
+                </Button>
+              ))}
+            </div>
+
+            {extracted.flat.length === 1 && (
+              <Button
+                className="h-7 px-2 text-xs"
+                onClick={handleSplitHeadings}
+                size="sm"
+                title="Split headings into nested tabs"
+                variant="ghost"
+              >
+                <ScissorsIcon />
+                Split
+              </Button>
+            )}
 
             <DropdownMenu>
               <DropdownMenuTrigger>
-                <Button size="sm" variant="outline">
-                  <DownloadIcon className="mr-1.5 size-3.5" />
+                <Button
+                  className="h-7 px-2.5 text-xs"
+                  size="sm"
+                  variant="outline"
+                >
+                  <DownloadIcon />
                   Export
                 </Button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-56">
-                <DropdownMenuLabel>
-                  Current tab ({activeTab?.title})
+              <DropdownMenuContent align="end" className="w-60">
+                <DropdownMenuLabel className="truncate text-xs font-normal text-muted-foreground">
+                  {activeTab?.title ?? 'Current tab'}
                 </DropdownMenuLabel>
                 <DropdownMenuItem
                   onClick={() => handleExport('current', 'markdown')}
@@ -1092,8 +1119,8 @@ export function DocumentTabsWorkspace({
                   Current tab as HTML (.html)
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
-                <DropdownMenuLabel>
-                  All tabs ({extracted.flat.length})
+                <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
+                  All {extracted.flat.length} tabs
                 </DropdownMenuLabel>
                 <DropdownMenuItem
                   onClick={() => handleExport('all', 'markdown')}
@@ -1123,28 +1150,32 @@ export function DocumentTabsWorkspace({
           {sidebarOpen && (
             <aside
               aria-label="Document tabs"
-              className="flex w-64 shrink-0 flex-col border-r bg-muted/15"
+              className="flex w-60 shrink-0 flex-col border-r bg-muted/30 dark:bg-muted/10"
               data-slot="document-tabs-sidebar"
             >
-              <div className="flex items-center justify-between border-b px-3 py-2">
-                <span className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
-                  Document tabs
+              <div className="flex h-10 shrink-0 items-center justify-between pr-2 pl-3">
+                <span className="text-xs font-medium text-muted-foreground">
+                  Tabs
                 </span>
-                <div className="flex items-center gap-1">
+                <div className="flex items-center gap-0.5">
                   <Button
                     aria-label="Toggle outline"
-                    className="h-6 px-1.5 text-[11px]"
+                    aria-pressed={showOutline}
+                    className={cn(
+                      'text-[11px]',
+                      showOutline ? 'text-foreground' : 'text-muted-foreground'
+                    )}
                     onClick={() => setShowOutline((v) => !v)}
-                    size="sm"
-                    variant={showOutline ? 'secondary' : 'ghost'}
+                    size="xs"
+                    variant="ghost"
                   >
                     Outline
                   </Button>
                   <Button
                     aria-label="Add top-level tab"
-                    className="size-6 p-0"
+                    className="text-muted-foreground hover:text-foreground"
                     onClick={() => handleAddTab(null)}
-                    size="sm"
+                    size="icon-xs"
                     variant="ghost"
                   >
                     <PlusIcon className="size-3.5" />
@@ -1152,7 +1183,7 @@ export function DocumentTabsWorkspace({
                 </div>
               </div>
 
-              <div className="flex-1 space-y-0.5 overflow-y-auto p-2">
+              <div className="flex-1 space-y-0.5 overflow-y-auto px-2 pb-3">
                 {extracted.tree.map((node) => renderTreeNode(node))}
               </div>
             </aside>
@@ -1163,8 +1194,8 @@ export function DocumentTabsWorkspace({
             className={cn(
               'min-w-0 flex-1 overflow-y-auto',
               activeLayout === 'paged'
-                ? 'bg-muted/30 p-6'
-                : 'bg-background px-10 py-6'
+                ? 'bg-muted/40 px-6 py-8 [--editor-page-shadow:0_1px_3px_rgb(0_0_0/0.08),0_0_0_1px_var(--border)] dark:bg-muted/20'
+                : 'bg-background px-10 py-8'
             )}
             data-layout={activeLayout}
             data-slot="document-tabs-canvas"

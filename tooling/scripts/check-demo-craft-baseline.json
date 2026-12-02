@@ -22,11 +22,7 @@
     "apps/www/src/registry/examples/template-demo.tsx": ["loc>300"],
     "apps/www/src/registry/examples/version-history-demo.tsx": ["loc>300"]
   },
-  "demo-synthetic-copy": {
-    "apps/www/src/registry/examples/document-tabs-demo.tsx": [
-      "text: 'Tab metadata lives in the optional closed-schema doc-tabs named root. Secondary tab bodies live in exclusive tab:<id> content roots so Ctrl+A Delete on Tab 1 never deletes sibling tabs.',"
-    ]
-  },
+  "demo-synthetic-copy": {},
   "demo-visible-json": {
     "apps/www/src/registry/examples/document-migration-demo.tsx": [
       "JSON.stringify(editor.read.persisted({ selection: true }))"

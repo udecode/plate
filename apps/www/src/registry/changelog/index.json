@@ -307,6 +307,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-02-polish-document-tabs-demo",
+      "href": "/registry/changelog/2026-12-02-polish-document-tabs-demo.json",
+      "status": "draft",
+      "kind": "behavior",
+      "summary": "Redesign document tabs demo and polish workspace chrome",
+      "change": {
+        "type": "source",
+        "date": "2026-12-02",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["document-tabs", "document-tabs-demo"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-02-polish-emailpress-demo",
       "href": "/registry/changelog/2026-12-02-polish-emailpress-demo.json",
       "status": "draft",

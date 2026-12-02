@@ -1,5 +1,5 @@
 {
-  "generation": "3090c6169395966cf8715ef3649a49d35269352a14381d73ef20179a0a094785",
+  "generation": "bcc2b6f44acee1099d584cdb5d69e5d4f7311e758e3fe2eba5c410c78f3c33ee",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -9070,7 +9070,7 @@
           ]
         },
         {
-          "description": "Organize a long specification into up to three levels of navigable document tabs and subtabs with per-tab URLs, independent Pageless or Paged layouts, inline heading outlines, and scoped Markdown/HTML ZIP exports.",
+          "description": "Run a product launch dossier as nested document tabs: a pageless overview, a US Letter rollout brief, an A4 partner SLA and a go-live checklist, each with its own link, heading outline and Markdown or HTML export.",
           "files": [
             {
               "path": "examples/document-tabs-demo.tsx",
@@ -19696,7 +19696,7 @@
           ]
         },
         {
-          "description": "Organize a long specification into up to three levels of navigable document tabs and subtabs with per-tab URLs, independent Pageless or Paged layouts, inline heading outlines, and scoped Markdown/HTML ZIP exports.",
+          "description": "Run a product launch dossier as nested document tabs: a pageless overview, a US Letter rollout brief, an A4 partner SLA and a go-live checklist, each with its own link, heading outline and Markdown or HTML export.",
           "files": [
             {
               "path": "examples/document-tabs-demo.tsx",

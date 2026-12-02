@@ -1289,7 +1289,7 @@ export const demoExamples: Registry['items'] = (
     },
     {
       description:
-        'Organize a long specification into up to three levels of navigable document tabs and subtabs with per-tab URLs, independent Pageless or Paged layouts, inline heading outlines, and scoped Markdown/HTML ZIP exports.',
+        'Run a product launch dossier as nested document tabs: a pageless overview, a US Letter rollout brief, an A4 partner SLA and a go-live checklist, each with its own link, heading outline and Markdown or HTML export.',
       files: [
         { path: 'examples/document-tabs-demo.tsx', type: 'registry:example' },
       ],

@@ -1398,6 +1398,7 @@
               "document-tab-layout-toggle",
               "document-tab-outline",
               "document-tab-page-count",
+              "document-tab-page-tag",
               "document-tabs-canvas",
               "document-tabs-sidebar",
               "document-tabs-workspace"
