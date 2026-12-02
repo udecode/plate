@@ -70,6 +70,8 @@
         "status": "unresolved"
       },
       "targets": [
+        "editor",
+        "link",
         "floating-popover",
         "inline-combobox",
         "column",

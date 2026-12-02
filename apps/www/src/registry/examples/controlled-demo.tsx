@@ -26,7 +26,7 @@ export default function ControlledEditorDemo() {
   });
 
   return (
-    <div>
+    <div className="p-4">
       <EditorRoot editor={editor}>
         <EditorContainer>
           <Editor className="px-0" />

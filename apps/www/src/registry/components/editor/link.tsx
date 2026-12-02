@@ -95,7 +95,7 @@ export function LinkElement(props: EditorElementProps<typeof LinkPlugin>) {
 }
 
 const popoverVariants = cva(
-  'cn-popover-content z-50 w-auto p-1 outline-hidden transition-none'
+  'cn-popover-content z-50 w-auto p-1 outline-hidden transition-none print:hidden'
 );
 
 type FloatingLinkState =

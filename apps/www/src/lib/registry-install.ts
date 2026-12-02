@@ -1,7 +1,8 @@
 import { PLATE_REGISTRY_NAMESPACE } from '@/lib/plate-registry-config';
+import { PLATE_DEFAULT_REGISTRY_STYLE } from '@/lib/plate-registry-styles';
 
 const absoluteUrlPattern = /^https?:\/\//;
-const localRegistryUrl = 'http://localhost:3000/rd/';
+const localRegistryUrl = `http://localhost:3000/rd/${PLATE_DEFAULT_REGISTRY_STYLE}/`;
 const plateRegistrySpecifierPattern = /^@plate\/(.+)$/;
 
 function getPlateRegistryItemName(item: string) {
@@ -40,7 +41,9 @@ export function getRegistryClipboardItemSpecifier(name: string) {
     return item;
   }
 
-  return `${localRegistryUrl}${getPlateRegistryItemName(item)}`;
+  const itemName = getPlateRegistryItemName(item);
+
+  return `${localRegistryUrl}${itemName.endsWith('.json') ? itemName : `${itemName}.json`}`;
 }
 
 export function toShellPackageArguments(dependencies: readonly string[]) {

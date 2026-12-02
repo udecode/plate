@@ -18,6 +18,18 @@
   "summary": "Hide floating overlays and column chrome from print, align sync-grant toolbar guards, and fix iframe ownerDocument checks",
   "targets": [
     {
+      "name": "editor",
+      "files": ["apps/www/src/registry/components/editor/editor.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "link",
+      "files": ["apps/www/src/registry/components/editor/link.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
       "name": "floating-popover",
       "files": ["apps/www/src/registry/components/editor/floating-popover.tsx"],
       "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
@@ -121,10 +133,12 @@
     {
       "id": "2026-12-02-floating-popover-overlays-column-chrome-from-ad340e0a",
       "kind": "fix",
-      "summary": "Hide floating overlays and column chrome from print, align sync-grant toolbar guards, and fix iframe ownerDocument checks",
+      "summary": "Hide floating overlays, link toolbar, node selection, and column chrome from print, align sync-grant toolbar guards, and fix iframe ownerDocument checks",
       "details": [],
       "migrationNotes": [],
       "targets": [
+        "editor",
+        "link",
         "floating-popover",
         "inline-combobox",
         "column",

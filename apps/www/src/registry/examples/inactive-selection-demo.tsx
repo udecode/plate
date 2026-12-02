@@ -22,7 +22,10 @@ export default function InactiveSelectionDemo() {
   });
 
   return (
-    <div className="flex h-full flex-col gap-4" data-inactive-selection-demo="">
+    <div
+      className="flex h-full flex-col gap-4 p-4"
+      data-inactive-selection-demo=""
+    >
       <EditorRoot editor={editor}>
         <EditorContainer className="min-h-0 flex-1">
           <Editor aria-label="Inactive selection editor" />

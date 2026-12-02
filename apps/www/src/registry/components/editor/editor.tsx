@@ -141,9 +141,9 @@ export function Editor({
         disableDefaultStyles
         {...props}
       />
-      <NodeSelectionHighlight className="z-1 bg-(--node-selection-tint)" />
+      <NodeSelectionHighlight className="z-1 bg-(--node-selection-tint) print:hidden" />
       <NodeSelectionDrag
-        className="z-50 border border-editor-primary/25 bg-editor-primary/15"
+        className="z-50 border border-editor-primary/25 bg-editor-primary/15 print:hidden"
         container={scrollElement}
       />
     </>
