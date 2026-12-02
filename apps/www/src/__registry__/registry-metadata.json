@@ -1,5 +1,5 @@
 {
-  "generation": "4095516c669d6b5da54c593a2387830592d8442a03fe56571a8e2efc6c18482f",
+  "generation": "09fceb0151150f59056c24167fc09ee6df963538f553048d4eccd6a307dc82ef",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -1167,6 +1167,43 @@
             "@plate/floating-popover",
             "@plate/toolbar",
             "button"
+          ]
+        },
+        {
+          "description": "Client-side 6 MB Apache-2.0 PenGPT handwriting synthesis engine, Web Worker, and ruled notebook block that writes style-cloned pen replies directly onto platejs/ink.",
+          "files": [
+            {
+              "path": "components/editor/pengpt-engine.ts",
+              "type": "registry:component",
+              "target": "@components/editor/pengpt-engine.ts"
+            },
+            {
+              "path": "components/editor/pengpt-worker.ts",
+              "type": "registry:component",
+              "target": "@components/editor/pengpt-worker.ts"
+            },
+            {
+              "path": "components/editor/pengpt-sheet.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/pengpt-sheet.tsx"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/ink"
+              }
+            ],
+            "examples": [
+              "pengpt-demo"
+            ]
+          },
+          "name": "pengpt",
+          "title": "Handwriting-back (PenGPT)",
+          "type": "registry:component",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
           ]
         },
         {
@@ -3252,7 +3289,8 @@
               }
             ],
             "examples": [
-              "ink-demo"
+              "ink-demo",
+              "pengpt-demo"
             ]
           },
           "name": "ink",
@@ -6591,6 +6629,47 @@
             "@plate/toolbar",
             "@plate/use-chat",
             "@plate/user-directory",
+            "button"
+          ]
+        },
+        {
+          "description": "AI replies directly on the ruled Plate Ink sheet in natural pen strokes cloned from a few words of your own handwriting, running 100% on browser CPU with a 6 MB Apache-2.0 model.",
+          "files": [
+            {
+              "path": "examples/pengpt-demo.tsx",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "containerClassName": "h-dvh",
+            "docs": [
+              {
+                "route": "/docs/ink",
+                "title": "Ink"
+              }
+            ],
+            "registry": false
+          },
+          "name": "pengpt-demo",
+          "title": "Handwriting-back (PenGPT)",
+          "type": "registry:example",
+          "dependencies": [
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/draw-toolbar-button",
+            "@plate/editor",
+            "@plate/editor-plugins",
+            "@plate/fixed-toolbar",
+            "@plate/fixed-toolbar-buttons",
+            "@plate/ink",
+            "@plate/ink-dock",
+            "@plate/ink-switch-toolbar-button",
+            "@plate/pengpt",
+            "@plate/toolbar",
             "button"
           ]
         },
@@ -10013,6 +10092,43 @@
           ]
         },
         {
+          "description": "Client-side 6 MB Apache-2.0 PenGPT handwriting synthesis engine, Web Worker, and ruled notebook block that writes style-cloned pen replies directly onto platejs/ink.",
+          "files": [
+            {
+              "path": "components/editor/pengpt-engine.ts",
+              "type": "registry:component",
+              "target": "@components/editor/pengpt-engine.ts"
+            },
+            {
+              "path": "components/editor/pengpt-worker.ts",
+              "type": "registry:component",
+              "target": "@components/editor/pengpt-worker.ts"
+            },
+            {
+              "path": "components/editor/pengpt-sheet.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/pengpt-sheet.tsx"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/ink"
+              }
+            ],
+            "examples": [
+              "pengpt-demo"
+            ]
+          },
+          "name": "pengpt",
+          "title": "Handwriting-back (PenGPT)",
+          "type": "registry:component",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ]
+        },
+        {
           "description": "A menu for additional text formatting options.",
           "files": [
             {
@@ -12093,7 +12209,8 @@
               }
             ],
             "examples": [
-              "ink-demo"
+              "ink-demo",
+              "pengpt-demo"
             ]
           },
           "name": "ink",
@@ -15432,6 +15549,47 @@
             "@plate/toolbar",
             "@plate/use-chat",
             "@plate/user-directory",
+            "button"
+          ]
+        },
+        {
+          "description": "AI replies directly on the ruled Plate Ink sheet in natural pen strokes cloned from a few words of your own handwriting, running 100% on browser CPU with a 6 MB Apache-2.0 model.",
+          "files": [
+            {
+              "path": "examples/pengpt-demo.tsx",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "containerClassName": "h-dvh",
+            "docs": [
+              {
+                "route": "/docs/ink",
+                "title": "Ink"
+              }
+            ],
+            "registry": false
+          },
+          "name": "pengpt-demo",
+          "title": "Handwriting-back (PenGPT)",
+          "type": "registry:example",
+          "dependencies": [
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/draw-toolbar-button",
+            "@plate/editor",
+            "@plate/editor-plugins",
+            "@plate/fixed-toolbar",
+            "@plate/fixed-toolbar-buttons",
+            "@plate/ink",
+            "@plate/ink-dock",
+            "@plate/ink-switch-toolbar-button",
+            "@plate/pengpt",
+            "@plate/toolbar",
             "button"
           ]
         },

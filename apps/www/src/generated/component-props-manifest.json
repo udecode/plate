@@ -1882,6 +1882,34 @@
         ]
       }
     ],
+    "pengpt": [
+      {
+        "name": "PenSheetElement",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/pengpt-sheet.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-ink-box"
+          },
+          {
+            "name": "data-pengpt-live"
+          },
+          {
+            "name": "data-pengpt-sheet"
+          },
+          {
+            "name": "data-slot",
+            "values": [
+              "pengpt-sheet"
+            ]
+          }
+        ],
+        "description": "Ruled notebook void block mounted inside `EditorRoot` + `InkKit`. Marks drawn by the user or synthesized by PenGPT anchor directly to its `[data-ink-box]` surface so they persist, reflow, erase, lasso, and undo as native `platejs/ink` marks.",
+        "extends": [
+          "EditorElementProps<typeof PenSheetPlugin>"
+        ]
+      }
+    ],
     "procedure-runner": [
       {
         "name": "ProcedureRunView",

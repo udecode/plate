@@ -564,6 +564,28 @@ export const editorComponents: Registry['items'] = [
     type: 'registry:component',
   },
   {
+    description:
+      'Client-side 6 MB Apache-2.0 PenGPT handwriting synthesis engine, Web Worker, and ruled notebook block that writes style-cloned pen replies directly onto platejs/ink.',
+    files: [
+      {
+        path: 'components/editor/pengpt-engine.ts',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/pengpt-worker.ts',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/pengpt-sheet.tsx',
+        type: 'registry:component',
+      },
+    ],
+    meta: { docs: [{ route: '/docs/ink' }], examples: ['pengpt-demo'] },
+    name: 'pengpt',
+    title: 'Handwriting-back (PenGPT)',
+    type: 'registry:component',
+  },
+  {
     description: 'A menu for additional text formatting options.',
     files: [
       {

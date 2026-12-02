@@ -512,6 +512,28 @@ export const demoExamples: Registry['items'] = (
       type: 'registry:example',
     },
     {
+      description:
+        'AI replies directly on the ruled Plate Ink sheet in natural pen strokes cloned from a few words of your own handwriting, running 100% on browser CPU with a 6 MB Apache-2.0 model.',
+      files: [
+        {
+          path: 'examples/pengpt-demo.tsx',
+          type: 'registry:example',
+        },
+      ],
+      meta: {
+        containerClassName: 'h-dvh',
+        docs: [
+          {
+            route: '/docs/ink',
+            title: 'Ink',
+          },
+        ],
+      },
+      name: 'pengpt-demo',
+      title: 'Handwriting-back (PenGPT)',
+      type: 'registry:example',
+    },
+    {
       description: 'Restrict the editor to a single block.',
       files: [
         {

@@ -410,7 +410,10 @@ export const registryFeatures: Registry['items'] = [
         type: 'registry:component',
       },
     ],
-    meta: { docs: [{ route: '/docs/ink' }], examples: ['ink-demo'] },
+    meta: {
+      docs: [{ route: '/docs/ink' }],
+      examples: ['ink-demo', 'pengpt-demo'],
+    },
     name: 'ink',
     registryDependencies: ['@plate/ink-switch-toolbar-button'],
     title: 'Ink',

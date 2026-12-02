@@ -1,0 +1,57 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-02-pengpt-demo",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-02-pengpt-demo.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-02",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "new",
+  "summary": "Add client-side PenGPT handwriting-back component and viral ink demo",
+  "targets": [
+    {
+      "name": "pengpt",
+      "files": [
+        "apps/www/src/registry/components/editor/pengpt-engine.ts",
+        "apps/www/src/registry/components/editor/pengpt-sheet.tsx",
+        "apps/www/src/registry/components/editor/pengpt-worker.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "pengpt-demo",
+      "files": ["apps/www/src/registry/examples/pengpt-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-02-pengpt-client-side-handwriting-back-e24c6758",
+      "kind": "new",
+      "summary": "Add client-side PenGPT handwriting-back component and viral ink demo",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["pengpt", "pengpt-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-02",
+          "entry": "2026-12-02-pengpt-demo",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

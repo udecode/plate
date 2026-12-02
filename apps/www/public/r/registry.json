@@ -1143,6 +1143,43 @@
       "type": "registry:component"
     },
     {
+      "name": "pengpt",
+      "title": "Handwriting-back (PenGPT)",
+      "description": "Client-side 6 MB Apache-2.0 PenGPT handwriting synthesis engine, Web Worker, and ruled notebook block that writes style-cloned pen replies directly onto platejs/ink.",
+      "dependencies": [
+        "diff-match-patch-ts@^0.6.0",
+        "platejs"
+      ],
+      "files": [
+        {
+          "path": "src/registry/components/editor/pengpt-engine.ts",
+          "type": "registry:component",
+          "target": "@components/editor/pengpt-engine.ts"
+        },
+        {
+          "path": "src/registry/components/editor/pengpt-worker.ts",
+          "type": "registry:component",
+          "target": "@components/editor/pengpt-worker.ts"
+        },
+        {
+          "path": "src/registry/components/editor/pengpt-sheet.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/pengpt-sheet.tsx"
+        }
+      ],
+      "meta": {
+        "docs": [
+          {
+            "route": "/docs/ink"
+          }
+        ],
+        "examples": [
+          "pengpt-demo"
+        ]
+      },
+      "type": "registry:component"
+    },
+    {
       "name": "more-toolbar-button",
       "title": "More Toolbar Button",
       "description": "A menu for additional text formatting options.",
@@ -3214,7 +3251,8 @@
           }
         ],
         "examples": [
-          "ink-demo"
+          "ink-demo",
+          "pengpt-demo"
         ]
       },
       "type": "registry:component"

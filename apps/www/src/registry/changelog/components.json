@@ -1,6 +1,8 @@
 {
   "schemaVersion": 1,
   "components": {
+    "pengpt": ["2026-12-02-pengpt-demo"],
+    "pengpt-demo": ["2026-12-02-pengpt-demo"],
     "agent-chat": [
       "2026-12-01-agent-bridge-confinement-and-comments",
       "2026-11-30-agent-chat-webmcp-and-ai-menu",
