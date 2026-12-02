@@ -49,6 +49,7 @@ import {
   BaseCtaButtonPlugin,
   BaseEmailPressAudiencePlugin,
   BasePaywallPlugin,
+  PAYWALL_TYPE,
   compileAcceptedEmailPressIssue,
   createCtaButtonNode,
   createPaywallNode,
@@ -78,51 +79,54 @@ export const EmailPressAudiencePlugin = toReactPlugin(
 ).extend({
   render: {
     useViewElementAttributes() {
-      return useEditorSelector((editor) => {
-        const items: Array<{
-          attributes: Record<string, string>;
-          key: NonNullable<ReturnType<typeof editor.key>>;
-        }> = [];
-        const walk = (
-          nodes: readonly unknown[],
-          basePath: readonly number[]
-        ) => {
-          for (let i = 0; i < nodes.length; i += 1) {
-            const node = nodes[i];
-            if (!node || typeof node !== 'object' || Array.isArray(node)) {
-              continue;
-            }
-            const path = [...basePath, i];
-            const record = node as Record<string, unknown>;
-            if (isEmailPressAudience(record.audience)) {
-              const key = editor.key(path);
-              if (key) {
-                const label = formatAudienceLabel(record.audience);
-                const isPaid =
-                  record.audience.minTier &&
-                  record.audience.minTier !== 'public';
-                items.push({
-                  attributes: {
-                    'aria-label': `Audience: ${label}`,
-                    className: isPaid
-                      ? 'border-l-2 border-amber-500/70 bg-amber-500/5 pl-2.5'
-                      : record.audience.channels === 'email'
-                        ? 'border-l-2 border-blue-500/70 bg-blue-500/5 pl-2.5'
-                        : 'border-l-2 border-emerald-500/70 bg-emerald-500/5 pl-2.5',
-                    'data-audience-label': label,
-                  },
-                  key,
-                });
+      return useEditorSelector(
+        (editor) => {
+          const items: Array<{
+            attributes: Record<string, string>;
+            key: NonNullable<ReturnType<typeof editor.key>>;
+          }> = [];
+          const walk = (
+            nodes: readonly unknown[],
+            basePath: readonly number[]
+          ) => {
+            for (let i = 0; i < nodes.length; i += 1) {
+              const node = nodes[i];
+              if (!node || typeof node !== 'object' || Array.isArray(node)) {
+                continue;
+              }
+              const path = [...basePath, i];
+              const record = node as Record<string, unknown>;
+              if (isEmailPressAudience(record.audience)) {
+                const key = editor.key(path);
+                if (key) {
+                  const label = formatAudienceLabel(record.audience);
+                  const isPaid =
+                    record.audience.minTier &&
+                    record.audience.minTier !== 'public';
+                  items.push({
+                    attributes: {
+                      'aria-label': `Audience: ${label}`,
+                      className: isPaid
+                        ? 'border-l-2 border-amber-500/70 bg-amber-500/5 pl-2.5'
+                        : record.audience.channels === 'email'
+                          ? 'border-l-2 border-blue-500/70 bg-blue-500/5 pl-2.5'
+                          : 'border-l-2 border-emerald-500/70 bg-emerald-500/5 pl-2.5',
+                      'data-audience-label': label,
+                    },
+                    key,
+                  });
+                }
+              }
+              if (Array.isArray(record.children)) {
+                walk(record.children, path);
               }
             }
-            if (Array.isArray(record.children)) {
-              walk(record.children, path);
-            }
-          }
-        };
-        walk(editor.read.value().children, []);
-        return items;
-      }, []);
+          };
+          walk(editor.read.value().children, []);
+          return items;
+        },
+        { dependsOn: ['properties', 'structure'] }
+      );
     },
   },
 });
@@ -443,7 +447,7 @@ export function EmailPressToolbar() {
     const currentBlock = editor.read.value().children[blockIndex] as
       | { audience?: EmailPressAudience; type?: string }
       | undefined;
-    if (currentBlock?.type === PAYWALL_KEY) return;
+    if (currentBlock?.type === PAYWALL_TYPE) return;
     editor.update((tx) => {
       if (patch === null) {
         tx.nodes.unset('audience' as never, { at: blockPath });

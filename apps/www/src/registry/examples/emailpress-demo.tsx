@@ -226,23 +226,24 @@ function LiveByteBadge({
   subject: string;
   tier: 'free' | 'paid' | 'public';
 }>) {
-  const bytes = useEditorSelector(
-    (editor) => {
-      try {
-        return renderStaticEmailHtml(editor.read.value() as never, {
-          footerAddress: DEMO_FOOTER_ADDRESS,
-          publicationName,
-          subject,
-          tier,
-          unsubscribeUrl: DEMO_UNSUBSCRIBE_URL,
-          viewInBrowserUrl: DEMO_CANONICAL_URL,
-        }).byteLength;
-      } catch {
-        return 0;
-      }
-    },
-    [publicationName, subject, tier]
-  );
+  const doc = useEditorSelector((editor) => editor.read.value(), {
+    dependsOn: 'document',
+  });
+
+  const bytes = React.useMemo(() => {
+    try {
+      return renderStaticEmailHtml(doc, {
+        footerAddress: DEMO_FOOTER_ADDRESS,
+        publicationName,
+        subject,
+        tier,
+        unsubscribeUrl: DEMO_UNSUBSCRIBE_URL,
+        viewInBrowserUrl: DEMO_CANONICAL_URL,
+      }).byteLength;
+    } catch {
+      return 0;
+    }
+  }, [doc, publicationName, subject, tier]);
 
   const kb = (bytes / 1024).toFixed(1);
   const clipped = bytes > GMAIL_CLIP_LIMIT_BYTES;
@@ -271,7 +272,9 @@ function PreviewBridge({
   subject: string;
   tier: 'free' | 'paid' | 'public';
 }>) {
-  const doc = useEditorSelector((editor) => editor.read.value(), []);
+  const doc = useEditorSelector((editor) => editor.read.value(), {
+    dependsOn: 'document',
+  });
   return (
     <EmailPressPreviewPanel
       canonicalUrl={DEMO_CANONICAL_URL}

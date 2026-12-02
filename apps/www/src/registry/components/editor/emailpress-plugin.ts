@@ -41,36 +41,6 @@ const MEMBERS_ONLY_MD_RE = /^\s*<!--\s*members-only\s*-->\s*$/i;
 export const BaseEmailPressAudiencePlugin = definePlugin(
   EMAILPRESS_AUDIENCE_KEY,
   {
-    formats: ({ defineFormats }) =>
-      defineFormats({
-        docx: {
-          dropped:
-            'Newsletter channel and tier audience rules are evaluated before publication and are not written to .docx files.',
-        },
-        html: {
-          decode: ({ element, preserve }) => {
-            const raw = element.getAttribute(HTML_AUDIENCE_ATTR);
-            if (!raw) return undefined;
-            try {
-              const parsed: unknown = JSON.parse(raw);
-              if (!isEmailPressAudience(parsed)) return undefined;
-              preserve(HTML_AUDIENCE_ATTR);
-              return parsed;
-            } catch {
-              return undefined;
-            }
-          },
-          encode: ({ value }) =>
-            isEmailPressAudience(value)
-              ? {
-                  attributes: {
-                    [HTML_AUDIENCE_ATTR]: JSON.stringify(value),
-                  },
-                }
-              : null,
-          match: [{ attributes: { [HTML_AUDIENCE_ATTR]: true } }],
-        },
-      }),
     schema: ({ targetElementTypes }) => ({
       properties: {
         audience: schema.elementProperty(
@@ -101,6 +71,36 @@ export const BaseEmailPressAudiencePlugin = definePlugin(
       'tableHeaderCell',
       'tableRow',
     ],
+    formats: ({ defineFormats }) =>
+      defineFormats({
+        docx: {
+          dropped:
+            'Newsletter channel and tier audience rules are evaluated before publication and are not written to .docx files.',
+        },
+        html: {
+          decode: ({ element, preserve }) => {
+            const raw = element.getAttribute(HTML_AUDIENCE_ATTR);
+            if (!raw) return undefined;
+            try {
+              const parsed: unknown = JSON.parse(raw);
+              if (!isEmailPressAudience(parsed)) return undefined;
+              preserve(HTML_AUDIENCE_ATTR);
+              return parsed;
+            } catch {
+              return undefined;
+            }
+          },
+          encode: ({ value }) =>
+            isEmailPressAudience(value)
+              ? {
+                  attributes: {
+                    [HTML_AUDIENCE_ATTR]: JSON.stringify(value),
+                  },
+                }
+              : null,
+          match: [{ attributes: { [HTML_AUDIENCE_ATTR]: true } }],
+        },
+      }),
   }
 );
 
@@ -111,6 +111,25 @@ export const BaseEmailPressAudiencePlugin = definePlugin(
  * serialization so `BaseColumnPlugin`'s inline flex style never collides.
  */
 export const BaseBentoCardPlugin = definePlugin(BENTO_CARD_KEY, {
+  schema: ({ targetElementTypes }) => ({
+    properties: {
+      bentoCard: schema.elementProperty(
+        property.json({
+          validate: (value): value is BentoCardStyle => isBentoCardStyle(value),
+          validationVersion: 1,
+        }),
+        {
+          copy: 'preserve',
+          target:
+            targetElementTypes.length > 0
+              ? target.types(targetElementTypes)
+              : target.types(['column', 'callout']),
+          typeChange: 'preserve-if-allowed',
+        }
+      ),
+    },
+  }),
+  targetPlugins: ['column', 'callout'],
   formats: ({ defineFormats }) =>
     defineFormats({
       docx: {
@@ -141,25 +160,6 @@ export const BaseBentoCardPlugin = definePlugin(BENTO_CARD_KEY, {
         match: [{ attributes: { [HTML_BENTO_CARD_ATTR]: true } }],
       },
     }),
-  schema: ({ targetElementTypes }) => ({
-    properties: {
-      bentoCard: schema.elementProperty(
-        property.json({
-          validate: (value): value is BentoCardStyle => isBentoCardStyle(value),
-          validationVersion: 1,
-        }),
-        {
-          copy: 'preserve',
-          target:
-            targetElementTypes.length > 0
-              ? target.types(targetElementTypes)
-              : target.types(['column', 'callout']),
-          typeChange: 'preserve-if-allowed',
-        }
-      ),
-    },
-  }),
-  targetPlugins: ['column', 'callout'],
 });
 
 /**
@@ -489,11 +489,6 @@ export function compileAcceptedEmailPressIssue(
     const projected = projectAuthoredDocument(document, {
       projection: 'accepted',
     });
-    if (!projected.ok) {
-      throw new Error(
-        `Failed to project accepted document for EmailPress publication: ${projected.reason ?? 'unknown error'}`
-      );
-    }
     baseDoc = projected.document;
   }
   return compileEmailPressIssue(baseDoc, options);
