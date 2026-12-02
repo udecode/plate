@@ -3598,23 +3598,24 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend(({ store }) => ({
       ]);
     };
 
-    const blocksImplicitCellPaste = (table: Element) => {
+    const isAuthoredProposeOrPreview = () => {
       const activeView = getActiveCommandEditor();
       const authoredView = activeView
         ? readAuthoredView(activeView)
         : undefined;
 
-      if (
+      return Boolean(
         authoredView &&
         ('preview' in authoredView || authoredView.intent === 'propose')
-      ) {
-        return true;
-      }
-
+      );
+    };
+    const isGridLockedTable = (table: Element) => {
       const authored = context.editor.plugin(AuthoredPlugin);
 
       return authored.installed && authored.read.gridLocked(table);
     };
+    const blocksImplicitCellPaste = (table: Element) =>
+      isAuthoredProposeOrPreview() || isGridLockedTable(table);
 
     return {
       dataTransferFormats: [
@@ -3927,7 +3928,8 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend(({ store }) => ({
           if (plan.kind !== 'plan') return rejectTablePaste(plan);
           if (
             plan.operations.length > 0 &&
-            blocksImplicitCellPaste(view.table)
+            !isAuthoredProposeOrPreview() &&
+            isGridLockedTable(view.table)
           ) {
             return rejectTablePaste({
               kind: 'invalid-target',
