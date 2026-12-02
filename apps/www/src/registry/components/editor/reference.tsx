@@ -44,6 +44,7 @@ import {
   rankOptions,
   useInlineComboboxQuery,
 } from '@/registry/components/editor/inline-combobox';
+import { useYieldFloatingToolbar } from '@/registry/components/editor/toolbar-overlay';
 import { useMounted } from '@/registry/hooks/use-mounted';
 import { inlineSuggestionVariants } from '@/registry/lib/inline-suggestion';
 
@@ -608,6 +609,8 @@ export function ReferenceElement(
     previewKey,
     workspace,
   ]);
+
+  useYieldFloatingToolbar(open);
 
   React.useEffect(
     () => () => {

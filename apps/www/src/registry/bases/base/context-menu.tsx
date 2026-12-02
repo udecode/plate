@@ -169,7 +169,8 @@ export function ContextMenu({
   onOpenChange,
 }: React.PropsWithChildren<{
   disabled?: boolean;
-  modal?: boolean;
+  /** Base UI ContextMenu.Root is always non-modal; accepted as `false` for cross-base parity with Radix. */
+  modal?: false;
   onOpenChange?: BaseContextMenuPrimitive.Root.Props['onOpenChange'];
 }>) {
   const finalFocusRef = React.useRef<FinalFocus | undefined>(undefined);

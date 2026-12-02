@@ -16,9 +16,11 @@ import {
   ItalicPlugin,
   StrikethroughPlugin,
   UnderlinePlugin,
+  useEditor,
   useEditorReadOnly,
   useEditorSelector,
 } from 'platejs/react';
+import { useSyncApi, useSyncStatus } from 'platejs/sync/react';
 import * as React from 'react';
 
 import { ToolbarGroup } from '@/registry/components/editor/toolbar';
@@ -93,12 +95,18 @@ function StyleButtons() {
 }
 
 function FloatingToolbarSlot() {
-  const showInReadOnly = useEditorSelector(
-    (editor) => editor.plugin(CommentsPlugin).installed
+  const editor = useEditor();
+  const syncApi = useSyncApi(editor);
+  const syncStatus = useSyncStatus(syncApi ? editor : null);
+  const commentsInstalled = useEditorSelector(
+    (current) => current.plugin(CommentsPlugin).installed
   );
+  const syncReadOnly =
+    syncApi !== null &&
+    (syncStatus.connection === 'stopped' || syncStatus.access === 'read');
 
   return (
-    <FloatingToolbar showInReadOnly={showInReadOnly}>
+    <FloatingToolbar showInReadOnly={commentsInstalled && !syncReadOnly}>
       <FloatingToolbarButtons />
     </FloatingToolbar>
   );

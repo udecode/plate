@@ -152,7 +152,7 @@ const nextConfig = (_phase: string) => {
         './src/__registry__/overlays/**/*.json',
       ],
       '/rd/\\[style\\]/\\[name\\]': [
-        './public/rd/*.json',
+        './public/r/*.json',
         './src/__registry__/generation.json',
         './src/__registry__/registry-metadata.json',
         './src/__registry__/overlays/**/*.json',

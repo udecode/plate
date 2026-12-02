@@ -92,8 +92,10 @@ function InkSwitchToolbarButtonInner() {
         <DropdownMenuContent
           align="start"
           onFinalFocus={(event) => {
-            event.preventDefault();
-            editor.api.dom.focus();
+            if (!editor.read.view.isReadOnly()) {
+              event.preventDefault();
+              editor.api.dom.focus();
+            }
           }}
         >
           <DropdownMenuCheckboxItem

@@ -13,13 +13,10 @@ export interface RegistryBuildTarget {
   registryFile: string;
 }
 
-export const REGISTRY_PUBLIC_TARGETS: ReadonlyArray<{
-  baseUrl: string;
-  directory: RegistryDirectory;
-}> = [
-  { baseUrl: `${REGISTRY_HOMEPAGE}/r`, directory: 'r' },
-  { baseUrl: 'http://localhost:3000/rd', directory: 'rd' },
-];
+export const REGISTRY_PUBLIC_TARGET = {
+  baseUrl: `${REGISTRY_HOMEPAGE}/r`,
+  directory: 'r' as const,
+};
 
 export function getRegistryBuildTargets(
   stageDir: string
@@ -49,11 +46,9 @@ export function getRegistryStageTargets(stageDir: string) {
     ),
     overlayDir: path.join(stageDir, 'src/__registry__/overlays'),
     previewIndexFile: path.join(stageDir, 'src/__registry__/index.tsx'),
-    publicDirectories: Object.fromEntries(
-      REGISTRY_PUBLIC_TARGETS.map(({ directory }) => [
-        directory,
-        path.join(stageDir, `public/${directory}`),
-      ])
-    ) as Record<RegistryDirectory, string>,
+    publicDir: path.join(
+      stageDir,
+      `public/${REGISTRY_PUBLIC_TARGET.directory}`
+    ),
   };
 }

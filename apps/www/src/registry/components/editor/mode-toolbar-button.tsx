@@ -162,6 +162,7 @@ function ModeToolbarButtonContent({
 
               return;
             }
+            if (editingDisabled) return;
             setEditorViewing(editor, false);
             if (suggestionsInstalled) {
               editor.plugin(AuthoredPlugin).api.setView({ intent: 'edit' });

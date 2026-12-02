@@ -136,7 +136,7 @@ export function ColumnElement({
         <div
           contentEditable={false}
           className={cn(
-            '-translate-y-1/2 absolute inset-x-0 top-2 z-50 mx-auto w-fit',
+            '-translate-y-1/2 absolute inset-x-0 top-2 z-50 mx-auto w-fit print:hidden',
             'pointer-events-auto flex items-center',
             'editor-column-drag-handle opacity-0 transition-opacity',
             selected && '[@media(hover:none)]:opacity-100'
@@ -159,7 +159,8 @@ export function ColumnElement({
         <div
           className={cn(
             'relative h-full border border-transparent p-1.5',
-            !readOnly && 'rounded-lg border-border border-dashed',
+            !readOnly &&
+              'rounded-lg border-border border-dashed print:border-transparent',
             '[[data-editor-dragging]>&]:opacity-50',
             nodeSelected &&
               'before:pointer-events-none before:absolute before:inset-0 before:z-1 before:rounded-[inherit] before:bg-(--node-selection-tint)'
@@ -290,7 +291,7 @@ function ColumnDivider({
       aria-valuemin={MIN_PAIR_SHARE * 100}
       aria-valuenow={Math.round((leftWeight / total) * 100)}
       className={cn(
-        'group/divider absolute top-2 bottom-0 -end-3 z-10 hidden w-2 cursor-col-resize touch-none select-none justify-center outline-none sm:flex',
+        'group/divider absolute top-2 bottom-0 -end-3 z-10 hidden w-2 cursor-col-resize touch-none select-none justify-center outline-none sm:flex print:hidden',
         // A block drag over the gap must reach the editor's side-drop target.
         '[:root:has([data-editor-dragging])_&]:pointer-events-none'
       )}

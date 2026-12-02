@@ -896,7 +896,7 @@ export function FloatingPopoverContent({
     <FloatingPortal root={portalRoot}>
       <div
         ref={floatingRef}
-        className="isolate z-50"
+        className="isolate z-50 print:hidden"
         data-slot="floating-popover"
         {...reactTreeHandlers}
         style={{

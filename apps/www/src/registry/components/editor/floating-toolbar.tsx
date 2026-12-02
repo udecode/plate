@@ -112,14 +112,52 @@ function KeyboardToolbar({
   const [ownedOverlayOpen, setOwnedOverlayOpen] = React.useState(false);
   const [barFocused, setBarFocused] = React.useState(false);
   const barRef = React.useRef<HTMLDivElement>(null);
-  const open =
-    !yielded &&
-    (!readOnly || showInReadOnly) &&
-    (editorFocused || barFocused || ownedOverlayOpen);
   const ownerDoc =
     editableElement?.ownerDocument ??
     (typeof document === 'undefined' ? null : document);
   const ownerView = ownerDoc?.defaultView ?? null;
+  const trackReadOnlySelection = readOnly && showInReadOnly;
+  const readOnlyHasSelection = React.useSyncExternalStore(
+    React.useCallback(
+      (onChange) => {
+        if (!trackReadOnlySelection || !ownerDoc) return () => {};
+
+        ownerDoc.addEventListener('selectionchange', onChange);
+
+        return () => {
+          ownerDoc.removeEventListener('selectionchange', onChange);
+        };
+      },
+      [ownerDoc, trackReadOnlySelection]
+    ),
+    () => {
+      if (!trackReadOnlySelection || !editableElement || !ownerDoc) {
+        return false;
+      }
+
+      const root = editableElement.getRootNode() as Document | ShadowRoot;
+      const selection =
+        'getSelection' in root ? root.getSelection() : ownerDoc.getSelection();
+      const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
+
+      return Boolean(
+        range &&
+        !range.collapsed &&
+        selection?.toString() &&
+        editableElement.contains(range.startContainer) &&
+        editableElement.contains(range.endContainer)
+      );
+    },
+    () => false
+  );
+
+  const open =
+    !yielded &&
+    (!readOnly || showInReadOnly) &&
+    (editorFocused ||
+      barFocused ||
+      ownedOverlayOpen ||
+      (trackReadOnlySelection && readOnlyHasSelection));
   const viewportBottom = React.useSyncExternalStore(
     React.useCallback(
       (onChange) => subscribeViewport(ownerView, onChange),

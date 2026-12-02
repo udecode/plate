@@ -125,21 +125,19 @@ function getCombination(
 }
 
 async function readStyledPayload({
-  directory,
   fileName,
   manifest,
   root,
   style,
 }: {
-  directory: 'r' | 'rd';
   fileName: string;
   manifest: RegistryManifest;
   root: string;
   style: string;
 }) {
   const canonical = await readVerifiedPayload({
-    filePath: path.join(root, 'public', directory, fileName),
-    key: `${directory}/${fileName}`,
+    filePath: path.join(root, 'public/r', fileName),
+    key: `r/${fileName}`,
     manifest,
   });
 
@@ -167,13 +165,11 @@ async function readStyledPayload({
 }
 
 async function isIndexedPayload({
-  directory,
   fileName,
   manifest,
   root,
   style,
 }: {
-  directory: 'r' | 'rd';
   fileName: string;
   manifest: RegistryManifest;
   root: string;
@@ -184,7 +180,6 @@ async function isIndexedPayload({
   }
 
   const index = await readStyledPayload({
-    directory,
     fileName: 'registry.json',
     manifest,
     root,
@@ -219,7 +214,6 @@ export async function createRegistryResponse({
   const { manifest } = await readGeneration(root);
   const normalizedStyle = `${registryStyle.base}-${registryStyle.style}`;
   const isIndexed = await isIndexedPayload({
-    directory,
     fileName,
     manifest,
     root,
@@ -229,7 +223,6 @@ export async function createRegistryResponse({
   if (!isIndexed) return null;
 
   const payload = await readStyledPayload({
-    directory,
     fileName,
     manifest,
     root,
@@ -240,11 +233,9 @@ export async function createRegistryResponse({
     throw new Error(`Registry manifest has no canonical payload: ${fileName}`);
   }
 
-  const sourceBaseUrl =
-    directory === 'r' ? 'https://platejs.org/r' : 'http://localhost:3000/rd';
   const neutral = normalizeRegistryPayload(
     servesLucideIcons(style) ? restoreLucideIcons(payload) : payload,
-    sourceBaseUrl
+    'https://platejs.org/r'
   );
 
   const isBetaOrigin = (() => {

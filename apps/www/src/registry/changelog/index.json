@@ -56,6 +56,39 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-02-ui-print-sync-realm-hardening",
+      "href": "/registry/changelog/2026-12-02-ui-print-sync-realm-hardening.json",
+      "status": "draft",
+      "kind": "fix",
+      "summary": "Hide floating overlays and column chrome from print, align sync-grant toolbar guards, and fix iframe ownerDocument checks",
+      "change": {
+        "type": "source",
+        "date": "2026-12-02",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": [
+        "floating-popover",
+        "inline-combobox",
+        "column",
+        "editor-context-menu",
+        "menu-close-focus",
+        "reference",
+        "floating-toolbar",
+        "floating-toolbar-buttons",
+        "suggestion-toolbar-button",
+        "mode-toolbar-button",
+        "comment-toolbar-button",
+        "ink-switch-toolbar-button",
+        "command-bar",
+        "export-toolbar-button"
+      ],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-01-agent-bridge-confinement-and-comments",
       "href": "/registry/changelog/2026-12-01-agent-bridge-confinement-and-comments.json",
       "status": "draft",

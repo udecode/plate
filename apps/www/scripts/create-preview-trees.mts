@@ -109,11 +109,12 @@ function getTreePath(file: RegistryFile) {
 
 const isApiRoute = (file: RegistryFile) => file.path.startsWith('app/api/');
 
-function getEditorFiles(registry: Registry, editor: string) {
+function getEditorFiles(registry: Registry, roots: readonly string[]) {
   const items = new Map(registry.items.map((item) => [item.name, item]));
   const files: RegistryFile[] = [];
   const ui = new Set<string>();
   const seen = new Set<string>();
+  const label = roots.join('+');
 
   const visit = (name: string) => {
     if (seen.has(name)) return;
@@ -121,7 +122,7 @@ function getEditorFiles(registry: Registry, editor: string) {
 
     const item = items.get(name);
 
-    if (!item) throw new Error(`${editor}: no registry item ${name}`);
+    if (!item) throw new Error(`${label}: no registry item ${name}`);
 
     files.push(...(item.files ?? []).filter((file) => !isApiRoute(file)));
 
@@ -138,7 +139,7 @@ function getEditorFiles(registry: Registry, editor: string) {
     }
   };
 
-  visit(editor);
+  for (const root of roots) visit(root);
 
   return { files, ui };
 }
@@ -146,15 +147,17 @@ function getEditorFiles(registry: Registry, editor: string) {
 export async function createPreviewTree({
   base,
   editor,
+  items = [editor],
   registry,
   sourceRoot,
 }: {
   base: PlateRegistryBase;
   editor: string;
+  items?: readonly string[];
   registry: Registry;
   sourceRoot: string;
 }) {
-  const { files, ui } = getEditorFiles(registry, editor);
+  const { files, ui } = getEditorFiles(registry, items);
   const bySource = new Map<string, string>();
   const byTreePath = new Map<string, string>();
   const tree: TreeFile[] = [];
@@ -299,6 +302,160 @@ async function listFiles(dir: string): Promise<string[]> {
   return nested.flat();
 }
 
+const SINK_EXTRA_ITEMS = ['board', 'ink', 'lint'] as const;
+
+function createSinkPageSource(base: PlateRegistryBase) {
+  return `'use client';
+
+import { CommentsPlugin } from 'platejs/comments/react';
+
+import { AIToolbarButton } from './editor-ai/components/editor/ai-toolbar-button';
+import { AlignToolbarButton } from './editor-ai/components/editor/align-toolbar-button';
+import { BasicBlocksKit } from './editor-ai/components/editor/basic-blocks';
+import { BasicMarksKit } from './editor-ai/components/editor/basic-marks';
+import { CalloutKit } from './editor-ai/components/editor/callout';
+import { CodeBlockKit } from './editor-ai/components/editor/code-block';
+import { ColumnKit } from './editor-ai/components/editor/column';
+import { CommentToolbarButton } from './editor-ai/components/editor/comment-toolbar-button';
+import { DetailsKit } from './editor-ai/components/editor/details';
+import { DiscussionKit } from './editor-ai/components/editor/discussion';
+import { Editor } from './editor-ai/components/editor/editor';
+import { FixedToolbar } from './editor-ai/components/editor/fixed-toolbar';
+import {
+  DEFAULT_BACKGROUND_COLORS,
+  DEFAULT_COLORS,
+  FontColorToolbarButton,
+} from './editor-ai/components/editor/font-color-toolbar-button';
+import { FontSizeToolbarButton } from './editor-ai/components/editor/font-size-toolbar-button';
+import { FootnoteKit } from './editor-ai/components/editor/footnote';
+import {
+  RedoToolbarButton,
+  UndoToolbarButton,
+} from './editor-ai/components/editor/history-toolbar-button';
+import { InsertToolbarButton } from './editor-ai/components/editor/insert-toolbar-button';
+import { LinkToolbarButton } from './editor-ai/components/editor/link-toolbar-button';
+import {
+  BulletedListToolbarButton,
+  TodoListToolbarButton,
+} from './editor-ai/components/editor/list-toolbar-button';
+import { MarkToolbarButton } from './editor-ai/components/editor/mark-toolbar-button';
+import { MathKit } from './editor-ai/components/editor/math';
+import { MediaKit } from './editor-ai/components/editor/media';
+import { ModeToolbarButton } from './editor-ai/components/editor/mode-toolbar-button';
+import { EditorKit } from './editor-ai/components/editor/plugins';
+import { SuggestionKit } from './editor-ai/components/editor/suggestion';
+import { TableKit } from './editor-ai/components/editor/table';
+import { TableToolbarButton } from './editor-ai/components/editor/table-toolbar-button';
+import { TocKit } from './editor-ai/components/editor/toc';
+import {
+  Toolbar,
+  ToolbarGroup,
+} from './editor-ai/components/editor/toolbar';
+import { TurnIntoToolbarButton } from './editor-ai/components/editor/turn-into-toolbar-button';
+import {
+  Avatar,
+  AvatarFallback,
+  AvatarGroup,
+} from './editor-ai/components/ui/avatar';
+import { Button } from './editor-ai/components/ui/button';
+import {
+  Command,
+  CommandEmpty,
+  CommandGroup,
+  CommandInput,
+  CommandItem,
+  CommandList,
+  CommandShortcut,
+} from './editor-ai/components/ui/command';
+import { Input } from './editor-ai/components/ui/input';
+import { Separator } from './editor-ai/components/ui/separator';
+import { Toggle } from './editor-ai/components/ui/toggle';
+import { TooltipProvider } from './editor-ai/components/ui/tooltip';
+import {
+  resolveEmojiData,
+  useEmojiSearch,
+} from './editor-ai/lib/emoji-data';
+import { SelectEditor } from './editor-select/components/editor/select-editor';
+import { BoardKit } from './sink/components/editor/board';
+import { InkKit } from './sink/components/editor/ink';
+import { LintKit } from './sink/components/editor/lint';
+import { CreateSink, type CreateSinkKit } from '@/app/(view)/create-preview/create-sink';
+import { CREATE_SINK_SURFACE, CreateSinkIcon } from '@/app/(view)/create-preview/create-sink-icon';
+
+const SINK_KIT: CreateSinkKit = {
+  AIToolbarButton,
+  AlignToolbarButton,
+  Avatar,
+  AvatarFallback,
+  AvatarGroup,
+  boardPlugins: [...BasicBlocksKit, ...BasicMarksKit, ...BoardKit],
+  BulletedListToolbarButton,
+  Button,
+  calloutDetailsPlugins: [...BasicMarksKit, ...CalloutKit, ...DetailsKit],
+  codePlugins: [...CodeBlockKit],
+  columnTocPlugins: [
+    ...BasicBlocksKit,
+    ...BasicMarksKit,
+    ...ColumnKit,
+    ...TocKit,
+  ],
+  Command,
+  CommandEmpty,
+  CommandGroup,
+  CommandInput,
+  CommandItem,
+  CommandList,
+  CommandShortcut,
+  CommentToolbarButton,
+  defaultBackgroundColors: DEFAULT_BACKGROUND_COLORS,
+  defaultColors: DEFAULT_COLORS,
+  docPlugins: [
+    ...EditorKit.filter(
+      (plugin) =>
+        plugin.name !== 'fixedToolbar' && plugin.name !== 'floatingToolbar'
+    ),
+    ...DiscussionKit,
+    CommentsPlugin,
+  ],
+  Editor,
+  FixedToolbar,
+  FontColorToolbarButton,
+  FontSizeToolbarButton,
+  footnotePlugins: [...BasicMarksKit, ...FootnoteKit],
+  Icon: CreateSinkIcon,
+  inkPlugins: [...BasicMarksKit, ...InkKit],
+  Input,
+  InsertToolbarButton,
+  lintPlugins: [...BasicMarksKit, ...LintKit],
+  LinkToolbarButton,
+  MarkToolbarButton,
+  mathPlugins: [...BasicMarksKit, ...MathKit],
+  mediaPlugins: [...BasicMarksKit, ...MediaKit],
+  ModeToolbarButton,
+  RedoToolbarButton,
+  resolveEmojiData,
+  SelectEditor,
+  Separator,
+  suggestionPlugins: [...SuggestionKit],
+  surface: CREATE_SINK_SURFACE,
+  tablePlugins: [...BasicMarksKit, ...TableKit],
+  TableToolbarButton,
+  TodoListToolbarButton,
+  Toggle,
+  Toolbar,
+  ToolbarGroup,
+  TooltipProvider,
+  TurnIntoToolbarButton,
+  UndoToolbarButton,
+  useEmojiSearch,
+};
+
+export default function CreateSinkPage_${base}() {
+  return <CreateSink kit={SINK_KIT} />;
+}
+`;
+}
+
 export async function writeCreatePreviewTrees({
   editors,
   outDir,
@@ -312,11 +469,13 @@ export async function writeCreatePreviewTrees({
 }) {
   const files = new Map<string, string>();
   const keys: string[] = [];
+  const bases: PlateRegistryBase[] = [];
   const placeholders: Array<Record<IconLibrary, string>> = [];
 
   for (const [base, registry] of Object.entries(registries) as Array<
     [PlateRegistryBase, Registry]
   >) {
+    bases.push(base);
     for (const editor of editors) {
       const tree = await createPreviewTree({
         base,
@@ -333,6 +492,31 @@ export async function writeCreatePreviewTrees({
 
       keys.push(`${base}/${editor}`);
     }
+
+    if (
+      SINK_EXTRA_ITEMS.every((name) =>
+        registry.items.some((item) => item.name === name)
+      )
+    ) {
+      const sinkTree = await createPreviewTree({
+        base,
+        editor: 'sink',
+        items: SINK_EXTRA_ITEMS,
+        registry,
+        sourceRoot,
+      });
+
+      for (const { content, source, treePath } of sinkTree) {
+        files.set(join(outDir, base, 'sink', treePath), content);
+
+        placeholders.push(...readIconPlaceholders(content, source));
+      }
+
+      files.set(
+        join(outDir, base, 'sink-page.tsx'),
+        createSinkPageSource(base)
+      );
+    }
   }
 
   const header = '// Generated by scripts/build-registry.mts. Do not edit.\n';
@@ -341,11 +525,11 @@ export async function writeCreatePreviewTrees({
   // following the index into them. The install check owns the trees' types.
   files.set(
     join(outDir, 'index.js'),
-    `${header}import { lazy } from 'react';\n\nexport const createPreviewPages = {\n${keys.map((key) => `  '${key}': lazy(() => import('./${key}/app/editor/page')),`).join('\n')}\n};\n`
+    `${header}import { lazy } from 'react';\n\nexport const createPreviewPages = {\n${keys.map((key) => `  '${key}': lazy(() => import('./${key}/app/editor/page')),`).join('\n')}\n};\n\nexport const createSinkPages = {\n${bases.map((base) => `  '${base}': lazy(() => import('./${base}/sink-page')),`).join('\n')}\n};\n`
   );
   files.set(
     join(outDir, 'index.d.ts'),
-    `${header}import type { ComponentType, LazyExoticComponent } from 'react';\n\nexport declare const createPreviewPages: Record<\n${keys.map((key) => `  | '${key}'`).join('\n')},\n  LazyExoticComponent<ComponentType>\n>;\n`
+    `${header}import type { ComponentType, LazyExoticComponent } from 'react';\n\nexport declare const createPreviewPages: Record<\n${keys.map((key) => `  | '${key}'`).join('\n')},\n  LazyExoticComponent<ComponentType>\n>;\n\nexport declare const createSinkPages: Record<\n${bases.map((base) => `  | '${base}'`).join('\n')},\n  LazyExoticComponent<ComponentType>\n>;\n`
   );
   for (const library of ICON_PLACEHOLDER_LIBRARIES) {
     const names = [

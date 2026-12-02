@@ -978,7 +978,7 @@ const InlineComboboxContent = ({
       <div
         ref={floatingRef}
         className={cn(
-          'z-500',
+          'z-500 print:hidden',
           clipped && 'transition-none **:transition-none!'
         )}
         hidden={!open}

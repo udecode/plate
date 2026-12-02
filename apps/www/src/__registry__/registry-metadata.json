@@ -1,5 +1,5 @@
 {
-  "generation": "30007aac7ae5ea660ce82efd924a5e93e8752634da5e5b7e8fa0b232047d8d0c",
+  "generation": "66cff02a42994ed25c664049fdd53d3587bd8bb54796591b45cdcba5df6b187a",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -4812,6 +4812,7 @@
             "@plate/floating-popover",
             "@plate/inline-combobox",
             "@plate/suggestion-style",
+            "@plate/toolbar-overlay",
             "@plate/use-mounted",
             "button"
           ]
@@ -14037,6 +14038,7 @@
             "@plate/floating-popover",
             "@plate/inline-combobox",
             "@plate/suggestion-style",
+            "@plate/toolbar-overlay",
             "@plate/use-mounted",
             "button"
           ]

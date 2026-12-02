@@ -422,6 +422,7 @@ export function MenuPopupHold({ root }: { root: MenuRoot }) {
     };
 
     const ownerDoc =
+      root.focusTriggerRef.current?.ownerDocument ??
       root.triggerRef.current?.ownerDocument ??
       root.toolbar?.ownerDocument ??
       document;

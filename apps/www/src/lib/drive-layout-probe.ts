@@ -376,7 +376,14 @@ function probeSurfaceInset(
     if (fullBleedAncestor && surface.contains(fullBleedAncestor)) continue;
     const style = getStyle(element);
     const box = element.getBoundingClientRect();
-    if (hiddenByStyle(style) || visuallyHidden(element, style, box)) continue;
+    if (
+      hiddenByStyle(style) ||
+      style.position === 'absolute' ||
+      style.position === 'fixed' ||
+      visuallyHidden(element, style, box)
+    ) {
+      continue;
+    }
     const lineage = lineageToSurface(element, surface, getStyle);
     if (!lineage) continue;
     checkBox(element, box, MIN_CONTROL_INSET, lineage.clips, describe(element));
@@ -401,7 +408,14 @@ function probeSurfaceInset(
     const fullBleedAncestor = parent.closest(FULL_BLEED_PREVIEW_ANCESTORS);
     if (fullBleedAncestor && surface.contains(fullBleedAncestor)) continue;
     const parentStyle = getStyle(parent);
-    if (hiddenByStyle(parentStyle)) continue;
+    if (
+      hiddenByStyle(parentStyle) ||
+      (parent !== surface &&
+        (parentStyle.position === 'absolute' ||
+          parentStyle.position === 'fixed'))
+    ) {
+      continue;
+    }
     const lineage =
       parent === surface
         ? { clips: [], inItem: false }

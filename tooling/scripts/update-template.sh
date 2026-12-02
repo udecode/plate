@@ -89,7 +89,7 @@ case "$MODE" in
     echo "  ai    - Updates plate-playground-template with @plate/editor-ai"
     echo ""
     echo "Options:"
-    echo "  --local - Use prepared local registry files from apps/www/public/rd"
+    echo "  --local - Use prepared local registry files from apps/www/public/r"
     echo ""
     echo "Environment:"
     echo "  TEMPLATE_REGISTRY_URL - Override the registry prefix (for example: http://127.0.0.1:3210/r)"
@@ -102,7 +102,7 @@ BASE=$(pwd)
 TEMPLATE_DIR="$BASE/templates/$TEMPLATE_NAME"
 
 if [[ "$USE_LOCAL_FILES" == true ]]; then
-  LOCAL_REGISTRY_SOURCE="${TEMPLATE_LOCAL_REGISTRY_SOURCE:-$BASE/apps/www/public/rd}"
+  LOCAL_REGISTRY_SOURCE="${TEMPLATE_LOCAL_REGISTRY_SOURCE:-$BASE/apps/www/public/r}"
   LOCAL_REGISTRY_DIR=$(mktemp -d)
   trap 'rm -rf "$LOCAL_REGISTRY_DIR"' EXIT
 

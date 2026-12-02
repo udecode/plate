@@ -19,6 +19,7 @@ import {
   useEditorSelector,
   useRootEditor,
 } from 'platejs/react';
+import { useSyncApi, useSyncStatus } from 'platejs/sync/react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -113,10 +114,15 @@ const readStoredRange = (editor: Editor, id: string, target: CommentTarget) => {
 export function CommentToolbarButton() {
   const editor = useEditor();
   const comments = editor.plugin(CommentsPlugin);
+  const syncApi = useSyncApi(editor);
+  const syncStatus = useSyncStatus(syncApi ? editor : null);
   const hasSelection = useEditorSelector(
     (innerEditor) => innerEditor.read.selection() !== null,
     { dependsOn: 'selection' }
   );
+  const syncReadOnly =
+    syncApi !== null &&
+    (syncStatus.connection === 'stopped' || syncStatus.access === 'read');
 
   const shortcutProps = useShortcutProps(
     { tooltip: 'Comment' },
@@ -129,8 +135,10 @@ export function CommentToolbarButton() {
     <ToolbarButton
       tooltip="Comment"
       {...shortcutProps}
-      disabled={!hasSelection}
-      onClick={() => comments.api.begin()}
+      disabled={!hasSelection || syncReadOnly}
+      onClick={() => {
+        if (!syncReadOnly) comments.api.begin();
+      }}
       data-editor-prevent-overlay
     >
       <MessageSquareTextIcon />

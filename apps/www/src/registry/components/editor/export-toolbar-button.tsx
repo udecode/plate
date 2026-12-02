@@ -44,13 +44,17 @@ const PRINT_READY_TIMEOUT = 2000;
 const PRINT_CLEANUP_TIMEOUT = 60_000;
 const MAX_DETAIL_WARNINGS = 2;
 
-const downloadBlob = (blob: Blob, filename: string) => {
+const downloadBlob = (
+  blob: Blob,
+  filename: string,
+  ownerDocument: Document = document
+) => {
   const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
+  const link = ownerDocument.createElement('a');
 
   link.href = url;
   link.download = filename;
-  document.body.append(link);
+  ownerDocument.body.append(link);
   link.click();
   link.remove();
   URL.revokeObjectURL(url);
@@ -74,13 +78,13 @@ const escapeHtml = (value: string) =>
 
 // Inline the app's own CSS so the file renders with the same styles without
 // depending on a stylesheet URL that changes between deployments.
-const readAppStyles = () =>
-  Array.from(document.styleSheets, (sheet) => {
+const readAppStyles = (ownerDocument: Document = document) =>
+  Array.from(ownerDocument.styleSheets, (sheet) => {
     try {
       const css = Array.from(sheet.cssRules, (rule) => rule.cssText).join('\n');
       const safeCss = absoluteCssUrls(
         css,
-        sheet.href ?? document.baseURI
+        sheet.href ?? ownerDocument.baseURI
       ).replaceAll(/<\/(style)/gi, '<\\/$1');
 
       return `<style>${safeCss}</style>`;
@@ -501,15 +505,19 @@ export function ExportToolbarButton({ filename }: { filename?: string } = {}) {
       props: { style: { padding } },
     });
 
+  const getOwnerDocument = () =>
+    editor.api.dom.resolveWindow()?.document ?? document;
+
   const exportToHtml = () =>
     runExclusive(async () => {
       try {
+        const ownerDoc = getOwnerDocument();
         const { stem, title } = naming(projection);
         const result = await renderHtml(
           '0 max(clamp(24px, 12.5%, 64px), calc(50% - 350px))'
         );
-        const isDark = document.documentElement.classList.contains('dark');
-        const bodyClass = escapeHtml(document.body.className);
+        const isDark = ownerDoc.documentElement.classList.contains('dark');
+        const bodyClass = escapeHtml(ownerDoc.body.className);
         const html = `<!DOCTYPE html>
 <html lang="en"${isDark ? ' class="dark"' : ''}>
   <head>
@@ -517,14 +525,18 @@ export function ExportToolbarButton({ filename }: { filename?: string } = {}) {
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="${isDark ? 'dark' : 'light'}" />
     <title>${escapeHtml(title)}</title>
-    ${readAppStyles()}
+    ${readAppStyles(ownerDoc)}
   </head>
   <body class="${bodyClass}">
     ${result.data}
   </body>
 </html>`;
 
-        downloadBlob(new Blob([html], { type: 'text/html' }), `${stem}.html`);
+        downloadBlob(
+          new Blob([html], { type: 'text/html' }),
+          `${stem}.html`,
+          ownerDoc
+        );
         toastWarnings(result.diagnostics);
       } catch (error) {
         console.error('Could not export HTML.', error);
@@ -566,7 +578,8 @@ export function ExportToolbarButton({ filename }: { filename?: string } = {}) {
       if (!result) return;
       downloadBlob(
         new Blob([result.data], { type: 'text/markdown' }),
-        `${naming(projection).stem}.md`
+        `${naming(projection).stem}.md`,
+        getOwnerDocument()
       );
       toastWarnings(result.diagnostics);
     } catch (error) {
@@ -650,7 +663,7 @@ export function ExportToolbarButton({ filename }: { filename?: string } = {}) {
           return;
         }
 
-        downloadBlob(result.blob, `${stem}.docx`);
+        downloadBlob(result.blob, `${stem}.docx`, getOwnerDocument());
         toastWarnings(result.diagnostics);
         if (omittedCommentCount > 0) {
           toast.warning(
@@ -679,7 +692,7 @@ export function ExportToolbarButton({ filename }: { filename?: string } = {}) {
   <head>
     <meta charset="utf-8" />
     <title>${escapeHtml(title)}</title>
-    ${readAppStyles()}
+    ${readAppStyles(getOwnerDocument())}
     <style>
       ${pageRule}
       html, body { background: #fff; color: #000; color-scheme: light; margin: 0; }
@@ -690,9 +703,11 @@ export function ExportToolbarButton({ filename }: { filename?: string } = {}) {
   </body>
 </html>`;
         removePrintFrameRef.current?.();
+        const document = getOwnerDocument();
         const frame = document.createElement('iframe');
 
         frame.setAttribute('aria-hidden', 'true');
+        frame.setAttribute('sandbox', 'allow-same-origin allow-modals');
         frame.tabIndex = -1;
         frame.style.cssText =
           'position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden;';

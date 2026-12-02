@@ -44,7 +44,7 @@ import {
   getRegistryBuildTargets,
   getRegistryStageTargets,
   REGISTRY_HOMEPAGE,
-  REGISTRY_PUBLIC_TARGETS,
+  REGISTRY_PUBLIC_TARGET,
 } from './registry-build-targets.mts';
 import { createRegistryIndexSource } from './registry-index.mts';
 import {
@@ -170,14 +170,10 @@ async function getPayloadHashes(stageDir: string) {
   const stage = getRegistryStageTargets(stageDir);
   const entries: Array<[string, string]> = [];
 
-  for (const { directory } of REGISTRY_PUBLIC_TARGETS) {
-    const hashes = await fingerprintRegistryDirectory(
-      stage.publicDirectories[directory]
-    );
+  const hashes = await fingerprintRegistryDirectory(stage.publicDir);
 
-    for (const [fileName, hash] of Object.entries(hashes)) {
-      entries.push([`${directory}/${fileName}`, hash]);
-    }
+  for (const [fileName, hash] of Object.entries(hashes)) {
+    entries.push([`${REGISTRY_PUBLIC_TARGET.directory}/${fileName}`, hash]);
   }
 
   const overlayHashes = await fingerprintRegistryDirectory(stage.overlayDir);
@@ -193,34 +189,20 @@ async function getPayloadHashes(stageDir: string) {
 
 async function validateStagedGeneration(stageDir: string) {
   const stage = getRegistryStageTargets(stageDir);
-  const publicFileSets = await Promise.all(
-    REGISTRY_PUBLIC_TARGETS.map(async ({ directory }) => {
-      const directoryEntries = await readdir(
-        stage.publicDirectories[directory]
-      );
-
-      return directoryEntries
-        .filter((fileName) => fileName.endsWith('.json'))
-        .sort();
-    })
-  );
-
-  if (JSON.stringify(publicFileSets[0]) !== JSON.stringify(publicFileSets[1])) {
-    throw new Error('Registry public roots contain different payload sets.');
-  }
+  const publicEntries = await readdir(stage.publicDir);
+  const publicFiles = publicEntries
+    .filter((fileName) => fileName.endsWith('.json'))
+    .sort();
 
   const registry = JSON.parse(
-    await readFile(
-      path.join(stage.publicDirectories.r, 'registry.json'),
-      'utf-8'
-    )
+    await readFile(path.join(stage.publicDir, 'registry.json'), 'utf-8')
   ) as RegistryPayload;
   const expectedFiles = [
     'registry.json',
     ...(registry.items ?? []).map((item) => `${item.name}.json`),
   ].sort();
 
-  if (JSON.stringify(publicFileSets[0]) !== JSON.stringify(expectedFiles)) {
+  if (JSON.stringify(publicFiles) !== JSON.stringify(expectedFiles)) {
     throw new Error('Registry public root is missing an indexed payload.');
   }
 
@@ -258,7 +240,7 @@ async function validateStagedGeneration(stageDir: string) {
     'new-york',
     'new-york-v4',
   ];
-  for (const { directory } of REGISTRY_PUBLIC_TARGETS) {
+  for (const directory of ['r', 'rd'] as const) {
     for (const style of routeStyles) {
       const response = await createRegistryResponse({
         directory,
@@ -402,13 +384,11 @@ try {
     styleMaps: await loadRegistryStyleMaps(),
   });
 
-  for (const target of REGISTRY_PUBLIC_TARGETS) {
-    await serializeCanonicalDirectory({
-      sourceDir: stage.canonicalDir,
-      targetBaseUrl: target.baseUrl,
-      targetDir: stage.publicDirectories[target.directory],
-    });
-  }
+  await serializeCanonicalDirectory({
+    sourceDir: stage.canonicalDir,
+    targetBaseUrl: REGISTRY_PUBLIC_TARGET.baseUrl,
+    targetDir: stage.publicDir,
+  });
 
   const payloads = await getPayloadHashes(build.stageDir);
   const generation = createRegistryGeneration(payloads, sourceIdentity);
@@ -442,12 +422,13 @@ try {
   await validateStagedGeneration(build.stageDir);
 
   const targets = [
-    ...REGISTRY_PUBLIC_TARGETS.filter(
-      ({ directory }) => !checkOnly || directory === 'r'
-    ).map(({ directory }) => ({
-      destination: path.join(root, `public/${directory}`),
-      staged: stage.publicDirectories[directory],
-    })),
+    {
+      destination: path.join(
+        root,
+        `public/${REGISTRY_PUBLIC_TARGET.directory}`
+      ),
+      staged: stage.publicDir,
+    },
     {
       destination: path.join(root, 'src/__registry__/overlays'),
       staged: stage.overlayDir,

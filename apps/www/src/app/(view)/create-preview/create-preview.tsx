@@ -3,7 +3,10 @@
 import './create-preview.css';
 import * as React from 'react';
 
-import { createPreviewPages } from '@/__registry__/create-preview';
+import {
+  createPreviewPages,
+  createSinkPages,
+} from '@/__registry__/create-preview';
 import { isEditableEventTarget } from '@/lib/is-editable-target';
 import {
   getPlateCreatePreset,
@@ -15,11 +18,6 @@ import type { PlateCreateTheme } from '@/lib/plate-create-theme';
 
 import { CreatePreviewConfigContext } from './create-preview-context';
 import { IconLibraryContext } from './icon-placeholder';
-
-const createSinkPages = {
-  base: React.lazy(() => import('./create-sink-base')),
-  radix: React.lazy(() => import('./create-sink-radix')),
-};
 
 type PreviewTheme = PlateCreateTheme & { preset: string };
 

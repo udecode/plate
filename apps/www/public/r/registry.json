@@ -4727,6 +4727,7 @@
         "https://platejs.org/r/floating-popover.json",
         "https://platejs.org/r/inline-combobox.json",
         "https://platejs.org/r/suggestion-style.json",
+        "https://platejs.org/r/toolbar-overlay.json",
         "https://platejs.org/r/use-mounted.json",
         "button"
       ],

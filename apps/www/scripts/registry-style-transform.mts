@@ -47,13 +47,19 @@ export function findRegistryStyleMarkers(source: string) {
   return findMarkers(source).filter((marker) => !installMarkers.has(marker));
 }
 
+let markerProject: Project | null = null;
+
 // transformMenu in @shadcn/registry 0.2.1, which shadcn 4.23.0 installs with,
 // inlines the translucent menu classes only into a double-quoted string.
 function doubleQuoteInstallMarkers(source: string) {
   if (!holdsInstallMarker(source)) return source;
 
-  const literals = new Project({ useInMemoryFileSystem: true })
-    .createSourceFile('component.tsx', source, { scriptKind: ScriptKind.TSX })
+  markerProject ??= new Project({ useInMemoryFileSystem: true });
+  const sourceFile = markerProject.createSourceFile('component.tsx', source, {
+    overwrite: true,
+    scriptKind: ScriptKind.TSX,
+  });
+  const literals = sourceFile
     .getDescendants()
     .filter(
       (node) =>

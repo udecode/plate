@@ -424,6 +424,12 @@ export const EditorCommandBar = ({ editableRef }: EditableSiblingProps) => {
   React.useEffect(() => {
     if (!open || !hasPending) return undefined;
 
+    const ownerWindow =
+      editor.api.dom.resolveWindow() ??
+      (typeof window === 'undefined' ? null : window);
+
+    if (!ownerWindow) return undefined;
+
     const handleEscape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.isComposing) return;
 
@@ -433,12 +439,12 @@ export const EditorCommandBar = ({ editableRef }: EditableSiblingProps) => {
       setPendingCustom(null);
     };
 
-    window.addEventListener('keydown', handleEscape, true);
+    ownerWindow.addEventListener('keydown', handleEscape, true);
 
     return () => {
-      window.removeEventListener('keydown', handleEscape, true);
+      ownerWindow.removeEventListener('keydown', handleEscape, true);
     };
-  }, [hasPending, open]);
+  }, [editor, hasPending, open]);
 
   if (!open) return null;
 
