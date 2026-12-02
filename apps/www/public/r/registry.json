@@ -5354,6 +5354,7 @@
         "unified@^11.0.5"
       ],
       "registryDependencies": [
+        "https://platejs.org/r/editor-dropdown-menu.json",
         "https://platejs.org/r/table.json",
         "button",
         "input",

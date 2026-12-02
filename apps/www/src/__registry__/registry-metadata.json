@@ -1,5 +1,5 @@
 {
-  "generation": "a06aebe9cfb1fe3b266a148d465afcaed3f08a6ec79373bc102d5a9b7a20e72b",
+  "generation": "17dbd33897e7713239dc98d2f888df94a84053b788773a4996dd97d6d2c1255c",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -5461,6 +5461,7 @@
             "unified@^11.0.5"
           ],
           "registryDependencies": [
+            "@plate/editor-dropdown-menu",
             "@plate/table",
             "button",
             "input",
@@ -16129,6 +16130,7 @@
             "unified@^11.0.5"
           ],
           "registryDependencies": [
+            "@plate/editor-dropdown-menu",
             "@plate/table",
             "button",
             "input",

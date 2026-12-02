@@ -11,6 +11,7 @@ import {
   evaluateLedgerTable,
   formatFormulaScalar,
   formatRoundedDecimal,
+  isDecimalValue,
   parseBasesQuerySpec,
 } from './records-engine';
 import { BaseRecordsQueryPlugin } from './records-plugin';
@@ -87,6 +88,21 @@ export function LedgerTableCellStatic(
   );
 }
 
+function formatStaticSummaryLabel(summaryRef: string): string {
+  const upper = summaryRef.trim().toUpperCase();
+  if (upper === 'AVERAGE' || upper === 'MEAN') return 'AVG';
+  if (
+    upper === 'SUM' ||
+    upper === 'AVG' ||
+    upper === 'MIN' ||
+    upper === 'MAX' ||
+    upper === 'COUNT'
+  ) {
+    return upper;
+  }
+  return summaryRef.trim();
+}
+
 export function RecordsQueryStatic(
   props: EditorElementProps<typeof BaseRecordsQueryPlugin>
 ) {
@@ -97,6 +113,9 @@ export function RecordsQueryStatic(
   const result = evaluateBasesQuery(parsed.spec, records, {
     currentRecord,
   });
+  const hasVisibleSummary = result.columns.some((col) =>
+    Object.hasOwn(result.summaries, col)
+  );
 
   return (
     <EditorElement
@@ -116,7 +135,9 @@ export function RecordsQueryStatic(
           <tr className="border-b border-border bg-muted/20">
             {result.columns.map((col) => (
               <th key={col} className="px-3 py-2 font-medium">
-                {result.columnLabels[col] ?? col}
+                {Object.hasOwn(result.columnLabels, col)
+                  ? result.columnLabels[col]
+                  : col}
               </th>
             ))}
           </tr>
@@ -126,12 +147,50 @@ export function RecordsQueryStatic(
             <tr key={row.id} className="border-b border-border last:border-b-0">
               {result.columns.map((col) => (
                 <td key={col} className="px-3 py-2 font-mono">
-                  {formatFormulaScalar(row.values[col] ?? null)}
+                  {formatFormulaScalar(
+                    Object.hasOwn(row.values, col)
+                      ? (row.values[col] ?? null)
+                      : null
+                  )}
                 </td>
               ))}
             </tr>
           ))}
         </tbody>
+        {hasVisibleSummary && (
+          <tfoot>
+            <tr
+              className="border-t border-border bg-muted/40 font-mono font-medium"
+              data-records-summary-row="true"
+            >
+              {result.columns.map((col, idx) => {
+                const summaryVal = Object.hasOwn(result.summaries, col)
+                  ? result.summaries[col]
+                  : undefined;
+                const summaryRef =
+                  result.view.summaries &&
+                  Object.hasOwn(result.view.summaries, col)
+                    ? result.view.summaries[col]
+                    : undefined;
+                const formatted =
+                  summaryVal !== undefined
+                    ? (isDecimalValue(summaryVal)
+                        ? formatRoundedDecimal(summaryVal.value, 2)
+                        : formatFormulaScalar(summaryVal)) || '-'
+                    : '';
+                return (
+                  <td key={col} className="px-3 py-1.5">
+                    {summaryVal !== undefined
+                      ? `${summaryRef ? `${formatStaticSummaryLabel(summaryRef)} ` : ''}${formatted}`
+                      : idx === 0
+                        ? 'Summary'
+                        : ''}
+                  </td>
+                );
+              })}
+            </tr>
+          </tfoot>
+        )}
       </table>
       {props.children}
     </EditorElement>

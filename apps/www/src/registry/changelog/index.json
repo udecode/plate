@@ -20,6 +20,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-03-records-table-craft",
+      "href": "/registry/changelog/2026-12-03-records-table-craft.json",
+      "status": "draft",
+      "kind": "behavior",
+      "summary": "Add interactive column summary picker, clearable sort indicators, query CSV export, and flush ledger footer alignment",
+      "change": {
+        "type": "source",
+        "date": "2026-12-03",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["records", "records-static"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-02-add-clause-playbook",
       "href": "/registry/changelog/2026-12-02-add-clause-playbook.json",
       "status": "draft",

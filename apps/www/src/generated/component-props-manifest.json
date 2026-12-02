@@ -2916,6 +2916,18 @@
             "name": "data-records-card"
           },
           {
+            "name": "data-records-clear-filter",
+            "values": [
+              "input"
+            ]
+          },
+          {
+            "name": "data-records-export-csv",
+            "values": [
+              "true"
+            ]
+          },
+          {
             "name": "data-records-list",
             "values": [
               "true"
@@ -2926,6 +2938,15 @@
           },
           {
             "name": "data-records-query-view"
+          },
+          {
+            "name": "data-records-summary-row",
+            "values": [
+              "true"
+            ]
+          },
+          {
+            "name": "data-records-summary-trigger"
           }
         ],
         "extends": [
@@ -2964,6 +2985,22 @@
         ],
         "extends": [
           "EditorElementProps<typeof BaseTablePlugin>"
+        ]
+      },
+      {
+        "name": "RecordsQueryStatic",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/records-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-records-summary-row",
+            "values": [
+              "true"
+            ]
+          }
+        ],
+        "extends": [
+          "EditorElementProps<typeof BaseRecordsQueryPlugin>"
         ]
       }
     ],

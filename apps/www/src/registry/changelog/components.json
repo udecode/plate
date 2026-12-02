@@ -6,6 +6,11 @@
       "2026-12-02-mobile-webview-bridge",
       "2026-12-02-wave-2a-product-demos"
     ],
+    "records": [
+      "2026-12-03-records-table-craft",
+      "2026-12-02-simplify-workflow-demos"
+    ],
+    "records-static": ["2026-12-03-records-table-craft"],
     "playbook": [
       "2026-12-02-add-clause-playbook",
       "2026-12-02-simplify-guardrails-playbook-demos"
@@ -550,7 +555,6 @@
     ],
     "procedure-runner": ["2026-12-02-simplify-workflow-demos"],
     "procedure-demo": ["2026-12-02-simplify-workflow-demos"],
-    "records": ["2026-12-02-simplify-workflow-demos"],
     "records-demo": ["2026-12-02-simplify-workflow-demos"],
     "reference-demo": [
       "2026-12-02-simplify-workflow-demos",
