@@ -163,6 +163,10 @@ export const withDirLock = (lockDir, fn, { timeoutMs = 5000 } = {}) => {
   }
 };
 
+// A step that deploys a Worker rather than checking code, such as deploy-beta.
+export const isDeployStep = (step) =>
+  typeof step === 'string' && step.startsWith('deploy-');
+
 const RUN_KINDS = new Set(['red', 'flake', 'passed', 'green', 'broken']);
 export const isRunEvent = (event) => RUN_KINDS.has(event.kind);
 
@@ -747,9 +751,11 @@ export const activeRedEvents = (state, events, isAncestor) => {
   for (const event of events) {
     if (event.dry || event.offNext || !isRunEvent(event)) continue;
     if (event.kind === 'green') {
-      const deployRed = active.get('deploy-beta');
-      active.clear();
-      if (deployRed) active.set('deploy-beta', deployRed);
+      // A green run checks code, not deploys, so a deploy stays red until its
+      // own passed event.
+      for (const step of active.keys()) {
+        if (!isDeployStep(step)) active.delete(step);
+      }
     } else if (event.kind === 'passed') active.delete(event.step);
     else if (event.kind === 'red' || event.kind === 'flake') {
       active.set(event.step, event);
