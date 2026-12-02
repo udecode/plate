@@ -55,6 +55,7 @@ export const attachBrowserLifecycle = ({
       | { preventDefault?: () => void; returnValue?: string }
       | undefined;
 
+    // native-override: beforeunload requires preventDefault to trigger the browser's unsaved-changes prompt while unsent local edits remain buffered
     e?.preventDefault?.();
     if (e && 'returnValue' in e) {
       e.returnValue = '';

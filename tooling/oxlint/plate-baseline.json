@@ -251,8 +251,6 @@
     ]
   },
   "plate/no-ts-suppression": {},
-  "plate/no-unjustified-prevent-default": {
-    "packages/plitejs/src/sync/client/lifecycle.ts": ["e?.preventDefault?.();"]
-  },
+  "plate/no-unjustified-prevent-default": {},
   "plate/no-wall-clock-bound": {}
 }
