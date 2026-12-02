@@ -4,7 +4,7 @@ import type { SinkIconName, SinkSelectItem } from './sink-types';
 
 export const DOC_VALUE: Value = [
   {
-    children: [{ text: 'Plate v2 architecture' }],
+    children: [{ text: 'Plate architecture' }],
     level: 1,
     type: 'heading',
   },

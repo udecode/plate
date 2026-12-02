@@ -49,7 +49,7 @@ const COPY = {
         'Cloudflare DO + D1 部署技能',
       ],
       subtitle:
-        '基于 Plate v2 beta 的 Notion 风格 AI 工作区，Cloudflare SSR 与 Durable Object 实时同步',
+        '基于 Plate beta 的 Notion 风格 AI 工作区，Cloudflare SSR 与 Durable Object 实时同步',
       views: [
         { id: 'workspace', label: '工作区' },
         { id: 'ai', label: 'AI 草稿' },
@@ -91,7 +91,7 @@ const COPY = {
         'Cloudflare DO + D1 deploy skill',
       ],
       subtitle:
-        'Notion-style AI workspace on Plate v2 beta + Cloudflare SSR & Durable Object real-time sync',
+        'Notion-style AI workspace on Plate beta + Cloudflare SSR & Durable Object real-time sync',
       views: [
         { id: 'workspace', label: 'Workspace' },
         { id: 'ai', label: 'AI Draft' },
@@ -115,7 +115,7 @@ export function HomeTemplatesPreview({ locale }: { locale: 'cn' | 'en' }) {
         badge={copy.potion.badge}
         canvas={<PotionCanvas view={potionView} />}
         features={copy.potion.features}
-        name="Potion v2"
+        name="Potion"
         primary={copy.potion.actions[0]}
         secondary={copy.potion.actions[1]}
         subtitle={copy.potion.subtitle}
@@ -132,7 +132,7 @@ export function HomeTemplatesPreview({ locale }: { locale: 'cn' | 'en' }) {
         badge={copy.paper.badge}
         canvas={<PaperCanvas view={paperView} />}
         features={copy.paper.features}
-        name="Paper v2"
+        name="Paper"
         primary={copy.paper.actions[0]}
         secondary={copy.paper.actions[1]}
         subtitle={copy.paper.subtitle}
@@ -389,8 +389,8 @@ function PotionAiDraft() {
         <Line className="w-11/12" />
         <Line className="w-3/4" />
         <p className="rounded-md bg-muted px-2 py-1.5 text-xs leading-relaxed">
-          Plate v2 ships with self-hosted sync, so teams keep their data and
-          their code
+          Plate ships with self-hosted sync, so teams keep their data and their
+          code
           <span className="ml-0.5 inline-block h-3 w-px animate-pulse bg-foreground align-middle" />
         </p>
       </div>
@@ -413,7 +413,7 @@ function PotionAiDraft() {
 }
 
 const ROADMAP_ROWS = [
-  { owner: 'bg-sky-500/70', status: 'Shipped', task: 'Plate v2 core' },
+  { owner: 'bg-sky-500/70', status: 'Shipped', task: 'Plate core' },
   { owner: 'bg-violet-500/70', status: 'In review', task: 'DO sync rooms' },
   { owner: 'bg-foreground/30', status: 'Building', task: 'D1 snapshots' },
   { owner: 'bg-sky-500/70', status: 'Planned', task: 'Mobile editor' },

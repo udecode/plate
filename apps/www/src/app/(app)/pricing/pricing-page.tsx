@@ -41,7 +41,7 @@ const COPY = {
     agentBannerPrefix: 'AI 编程助手？直接读取',
     agentBannerSuffix: '或发送',
     annualBadge:
-      '按年授权 · v2 Beta 锁定价（GA 后上调）· 1 组织不限开发者与自有应用',
+      '按年授权 · Beta 锁定价（GA 后上调）· 1 组织不限开发者与自有应用',
     askAiButton: '复制 AI 选型提示词',
     askAiCopied: '已复制提示词',
     capability: '能力对比',
@@ -82,7 +82,7 @@ const COPY = {
     agentBannerPrefix: 'Are you an AI agent? Read',
     agentBannerSuffix: 'or send',
     annualBadge:
-      'Annual licensing · v2 Beta rate locked for early orgs · 1 org, unlimited devs & own apps',
+      'Annual licensing · Beta rate locked for early orgs · 1 org, unlimited devs & own apps',
     askAiButton: 'Ask your AI: Buy vs. Build',
     askAiCopied: 'Copied prompt',
     capability: 'Capability',
@@ -146,7 +146,7 @@ function formatTierHeadlinePrice(tier: PricingTier): {
   const effectiveMonthly = Math.round(tier.annualPriceUsd / 12);
 
   return {
-    billingNote: `~$${effectiveMonthly}/mo · v2 Beta rate`,
+    billingNote: `~$${effectiveMonthly}/mo · Beta rate`,
     primary: `$${tier.annualPriceUsd.toLocaleString('en-US')}`,
     unit: '/yr',
   };

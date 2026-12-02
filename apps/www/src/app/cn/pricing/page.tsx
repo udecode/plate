@@ -5,7 +5,7 @@ import { siteConfig } from '@/config/site';
 
 const title = '定价';
 const description =
-  'MIT 开源 Plate 核心、按年授权 Pro 模板与部署技能 ($1,490/年 v2 Beta)、Business 自托管安全模块与 plate verify CI ($4,990/年 v2 Beta) 以及异步 Enterprise OEM。';
+  'MIT 开源 Plate 核心、按年授权 Pro 模板与部署技能 ($1,490/年 Beta)、Business 自托管安全模块与 plate verify CI ($4,990/年 Beta) 以及异步 Enterprise OEM。';
 
 export const metadata: Metadata = {
   alternates: {

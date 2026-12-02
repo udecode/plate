@@ -56,21 +56,21 @@ export const PRO_TEMPLATES: readonly ProTemplateItem[] = [
     cloneCommand: 'git clone https://github.com/plate-plus/potion.git',
     demoHref: 'https://potion.platejs.org',
     description:
-      'Notion-style collaborative workspace blueprint on Plate v2 beta, TanStack Start, Cloudflare Workers, D1, and Durable Object sync.',
+      'Notion-style collaborative workspace blueprint on Plate beta, TanStack Start, Cloudflare Workers, D1, and Durable Object sync.',
     docsHref: '/docs/pro/templates',
     name: 'potion',
     repoUrl: 'https://github.com/plate-plus/potion',
-    title: 'Potion v2',
+    title: 'Potion',
   },
   {
     availability: 'early-access',
     cloneCommand: 'git clone https://github.com/plate-plus/paper.git',
     description:
-      'Paginated document and review workspace blueprint on Plate v2 beta with paged layout, tracked suggestions, margin comments, and DOCX round-trip.',
+      'Paginated document and review workspace blueprint on Plate beta with paged layout, tracked suggestions, margin comments, and DOCX round-trip.',
     docsHref: '/docs/pro/templates',
     name: 'paper',
     repoUrl: 'https://github.com/plate-plus/paper',
-    title: 'Paper v2',
+    title: 'Paper',
   },
 ];
 

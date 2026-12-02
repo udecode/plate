@@ -15,7 +15,7 @@ import { AnnouncementButton } from './announcement-button';
 
 export const HOME_HERO_COPY = {
   cn: {
-    announcement: 'Plate v2 · 实时协作、AI 与可拥有 UI',
+    announcement: 'Plate · 实时协作、AI 与可拥有 UI',
     compare: '编辑器对比',
     copyPrompt: 'Copy Prompt',
     description:
@@ -27,7 +27,7 @@ export const HOME_HERO_COPY = {
     title: '完全由你掌控的开源 React 编辑器',
   },
   en: {
-    announcement: 'Plate v2 · Real-time sync, AI & owned UI',
+    announcement: 'Plate · Real-time sync, AI & owned UI',
     compare: 'Compare editors',
     copyPrompt: 'Copy Prompt',
     description:

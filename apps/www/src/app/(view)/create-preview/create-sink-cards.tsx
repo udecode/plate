@@ -228,7 +228,7 @@ export function LinkFloatingCard({
 }) {
   const { Button, Input, Separator } = kit;
   const [url, setUrl] = React.useState('https://platejs.org/docs');
-  const [text, setText] = React.useState('Plate v2 docs');
+  const [text, setText] = React.useState('Plate docs');
   const [inserted, setInserted] = React.useState(false);
 
   const submit = () => {

@@ -64,9 +64,9 @@ const SECTIONS = [
           <code>@plate/*</code> copied UI kits, under the MIT License.
         </li>
         <li>
-          <strong>Pro ($149/mo or $1,490/yr, flat per org):</strong> Potion v2,
-          Paper v2, Potion Mobile, 24 copy-owned <code>@plate-pro/*</code>{' '}
-          slices and 4 Pro skills (<code>plate-deploy-cloudflare</code>,{' '}
+          <strong>Pro ($149/mo or $1,490/yr, flat per org):</strong> Potion,
+          Paper, Potion Mobile, 24 copy-owned <code>@plate-pro/*</code> slices
+          and 4 Pro skills (<code>plate-deploy-cloudflare</code>,{' '}
           <code>plate-deploy-expo</code>, <code>plate-deploy-vercel</code>,{' '}
           <code>plate-upgrade</code>).
         </li>

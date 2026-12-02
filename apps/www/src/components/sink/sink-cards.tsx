@@ -792,7 +792,7 @@ export function AIAssistantCard({
 export function FindReplaceCard({ kit }: { kit: SinkKit }) {
   const { Button, Input, surface, Toggle } = kit;
   const [query, setQuery] = React.useState('Plate');
-  const [replaceText, setReplaceText] = React.useState('Plate v2');
+  const [replaceText, setReplaceText] = React.useState('Plate');
   const [matchCase, setMatchCase] = React.useState(false);
 
   const documentText = useEditorSelector(

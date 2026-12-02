@@ -19,7 +19,7 @@ const COPY = {
     demo: '在线演示',
     description: '六项生产级能力，可直接打开、查看并复制到你的代码库。',
     docs: '文档',
-    eyebrow: 'Plate v2 能力',
+    eyebrow: 'Plate 能力',
     heading: '为真实的文档应用而构建',
   },
   en: {
@@ -27,7 +27,7 @@ const COPY = {
     description:
       'Six production capabilities you can open, inspect, and copy directly into your codebase.',
     docs: 'Docs',
-    eyebrow: 'Plate v2 capabilities',
+    eyebrow: 'Plate capabilities',
     heading: 'Built for real document apps',
   },
 } as const;

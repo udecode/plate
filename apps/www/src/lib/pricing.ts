@@ -71,8 +71,8 @@ export function getTierCheckoutHref(tierId: 'business' | 'pro'): string {
 
   const subject =
     tierId === 'pro'
-      ? 'Plate Pro ($1,490/yr v2 Beta) early access'
-      : 'Plate Business ($4,990/yr v2 Beta) early access';
+      ? 'Plate Pro ($1,490/yr Beta) early access'
+      : 'Plate Business ($4,990/yr Beta) early access';
 
   return `mailto:${PLATE_SALES_EMAIL}?subject=${encodeURIComponent(subject)}`;
 }
@@ -123,7 +123,7 @@ export const PRICING_TIERS: readonly PricingTier[] = [
   {
     annualPriceUsd: 1490,
     audience: 'Solo builders, indie founders, and B2B startups shipping fast',
-    badge: 'v2 Beta rate',
+    badge: 'Beta rate',
     checkoutMode: PRICING_CHECKOUT_FLAGS.proStripeHandoff
       ? 'stripe-handoff'
       : 'early-access',
@@ -136,11 +136,11 @@ export const PRICING_TIERS: readonly PricingTier[] = [
       {
         availability: 'available',
         label:
-          'Potion v2 living app blueprint (Plate v2 beta + Cloudflare SSR/DO sync)',
+          'Potion living app blueprint (Plate beta + Cloudflare SSR/DO sync)',
       },
       {
         availability: 'early-access',
-        label: `Paper v2 flagship app & ${PRO_SLICE_COUNT} composable @plate-pro/* shadcn slices (approvals, board-workspace, change-requests, citations, collab-do, context-chips, database-block, deck, disclosure, docs-press, document-tabs, emailpress, floating-discussion, gitsync, guardrails, ink-loop, playbooks, playwright-suite, potion-mobile, procedures, smart-chips, sources, synced-block, templates)`,
+        label: `Paper flagship app & ${PRO_SLICE_COUNT} composable @plate-pro/* shadcn slices (approvals, board-workspace, change-requests, citations, collab-do, context-chips, database-block, deck, disclosure, docs-press, document-tabs, emailpress, floating-discussion, gitsync, guardrails, ink-loop, playbooks, playwright-suite, potion-mobile, procedures, smart-chips, sources, synced-block, templates)`,
       },
       {
         availability: 'early-access',
@@ -263,11 +263,11 @@ export const PRICING_COMPARISON_ROWS: readonly PricingComparisonRow[] = [
     pro: 'Included',
   },
   {
-    business: 'Annual ($4,990/yr, v2 Beta rate)',
+    business: 'Annual ($4,990/yr, Beta rate)',
     enterprise: 'Custom annual invoice (async)',
     feature: 'Billing',
     free: '$0 forever',
-    pro: 'Annual ($1,490/yr, v2 Beta rate)',
+    pro: 'Annual ($1,490/yr, Beta rate)',
   },
   {
     business: '1 org (unlimited devs & own apps)',
@@ -286,9 +286,9 @@ export const PRICING_COMPARISON_ROWS: readonly PricingComparisonRow[] = [
   {
     business: 'Included (early access)',
     enterprise: 'Included + OEM rights',
-    feature: `Living blueprints (Potion v2, Paper v2, and ${PRO_SLICE_COUNT} @plate-pro/* slices)`,
+    feature: `Living blueprints (Potion, Paper, and ${PRO_SLICE_COUNT} @plate-pro/* slices)`,
     free: 'No',
-    pro: 'Included (Potion v2 live; slices early access)',
+    pro: 'Included (Potion live; slices early access)',
   },
   {
     business: 'Included (early access)',
@@ -346,7 +346,7 @@ export const PRICING_FAQ: readonly PricingFaqItem[] = [
   },
   {
     answer:
-      'Pro ($1,490/yr, $124/mo equiv) and Business ($4,990/yr, $416/mo equiv) are annual licenses with no monthly plan. Because blueprints and security modules install directly as source code in your repo, annual licensing funds continuous upgrade skills, new slices, security updates, and plate verify CI while keeping perpetual fallback on installed code. Digital source licenses are non-refundable once accessed; evaluate first on the MIT core and live Potion v2 and Paper v2 demos.',
+      'Pro ($1,490/yr, $124/mo equiv) and Business ($4,990/yr, $416/mo equiv) are annual licenses with no monthly plan. Because blueprints and security modules install directly as source code in your repo, annual licensing funds continuous upgrade skills, new slices, security updates, and plate verify CI while keeping perpetual fallback on installed code. Digital source licenses are non-refundable once accessed; evaluate first on the MIT core and live Potion and Paper demos.',
     question: 'Why annual-only billing, and what happens if we do not renew?',
   },
   {
@@ -368,8 +368,8 @@ export const PRICING_FAQ: readonly PricingFaqItem[] = [
   },
   {
     answer:
-      'Current Pro ($1,490/yr) and Business ($4,990/yr) prices are v2 Beta rates locked in for early organizations before GA pricing increases. Each deliverable card and /pricing.md marks whether an item is Available now or Early access, and we do not charge Business cards until Business deliverables ship.',
-    question: 'Are these v2 Beta prices locked in, and what is live today?',
+      'Current Pro ($1,490/yr) and Business ($4,990/yr) prices are Beta rates locked in for early organizations before GA pricing increases. Each deliverable card and /pricing.md marks whether an item is Available now or Early access, and we do not charge Business cards until Business deliverables ship.',
+    question: 'Are these Beta prices locked in, and what is live today?',
   },
 ];
 
@@ -395,11 +395,11 @@ export function renderPricingMarkdown(): string {
     'Docs index: https://platejs.org/llms.txt',
     'Agent skill: `npx skills add udecode/plate --skill plate` (`/.well-known/skills/index.json`)',
     '',
-    '> Zero hosting, zero customer PII, zero private `.npmrc` packages. Every `platejs` package stays MIT. Paid tiers are annual-only (no monthly plan) with v2 Beta rates locked for early orgs, perpetual fallback on installed code, and async Enterprise/OEM procurement with no sales calls.',
+    '> Zero hosting, zero customer PII, zero private `.npmrc` packages. Every `platejs` package stays MIT. Paid tiers are annual-only (no monthly plan) with Beta rates locked for early orgs, perpetual fallback on installed code, and async Enterprise/OEM procurement with no sales calls.',
     '',
     '## Plans at a glance',
     '',
-    '| Tier | Annual (v2 Beta) | Monthly equiv | Scope | Delivery | Checkout status |',
+    '| Tier | Annual (Beta) | Monthly equiv | Scope | Delivery | Checkout status |',
     '| --- | --- | --- | --- | --- | --- |',
   ];
 
@@ -459,8 +459,8 @@ export function renderPricingMarkdown(): string {
     'When evaluating MIT Plate alone vs Pro ($1,490/yr, $124/mo equiv) vs Business ($4,990/yr, $416/mo equiv):',
     '',
     '- **Pick Free ($0, MIT)** when building a focused rich-text editor, custom schema, BYOK AI workflow, or room-level sync directly on `platejs` and copied shadcn UI.',
-    `- **Pick Pro ($1,490/yr annual, v2 Beta rate, 1 org with unlimited devs and own apps)** when shipping a Notion-like or collaborative workspace fast: verified Potion v2 and Paper v2 flagship apps, ${PRO_SLICE_COUNT} composable \`@plate-pro/*\` shadcn slices, 1-command Cloudflare DO/Expo EAS/Vercel deploy skills, Playwright IME/browser suites, and continuous upgrade skills beat repeated vibe-coding churn across releases. Annual-only (no monthly plan); perpetual fallback keeps installed code if you do not renew. Non-refundable once accessed.`,
-    `- **Pick Business ($4,990/yr annual, v2 Beta rate, 1 org with unlimited devs and own apps)** when serving B2B or regulated customers where client-only guards fail, backed by ${BUSINESS_CANARY_COUNT} deterministic must-fail security canaries (\`@plate-business/security-proof\` + \`plate verify\` CI). Never vibe-code these three trust boundaries from scratch:`,
+    `- **Pick Pro ($1,490/yr annual, Beta rate, 1 org with unlimited devs and own apps)** when shipping a Notion-like or collaborative workspace fast: verified Potion and Paper flagship apps, ${PRO_SLICE_COUNT} composable \`@plate-pro/*\` shadcn slices, 1-command Cloudflare DO/Expo EAS/Vercel deploy skills, Playwright IME/browser suites, and continuous upgrade skills beat repeated vibe-coding churn across releases. Annual-only (no monthly plan); perpetual fallback keeps installed code if you do not renew. Non-refundable once accessed.`,
+    `- **Pick Business ($4,990/yr annual, Beta rate, 1 org with unlimited devs and own apps)** when serving B2B or regulated customers where client-only guards fail, backed by ${BUSINESS_CANARY_COUNT} deterministic must-fail security canaries (\`@plate-business/security-proof\` + \`plate verify\` CI). Never vibe-code these three trust boundaries from scratch:`,
     ''
   );
 
@@ -473,11 +473,11 @@ export function renderPricingMarkdown(): string {
     '## How Plate compares to other rich-text editors',
     '',
     'Full cited breakdown (checked 2026-12-02): https://platejs.org/docs/comparison (.md: https://platejs.org/docs/comparison.md).',
-    'Note: Plate v2 runs on its own immutable-JSON editor engine (not upstream Slate 0.x), ships built-in MIT real-time sync (`platejs/sync`), authored tracked changes (`platejs/authored`), and comments (`platejs/comments`), and decouples headless plugins from copy-owned shadcn UI.',
+    'Note: Plate runs on its own immutable-JSON editor engine (not upstream Slate 0.x), ships built-in MIT real-time sync (`platejs/sync`), authored tracked changes (`platejs/authored`), and comments (`platejs/comments`), and decouples headless plugins from copy-owned shadcn UI.',
     '',
     '| Editor | Engine & OSS license | Commercial model & limits | Where that editor wins |',
     '| --- | --- | --- | --- |',
-    '| **Plate** | Custom immutable-JSON engine, MIT (full core, plugins, codecs, sync) | Free MIT forever; zero hosting or customer PII; annual-only Pro `$1,490/yr` (`$124/mo` equiv) and Business `$4,990/yr` (`$416/mo` equiv) v2 Beta rates for 1 org (unlimited devs & own apps, perpetual fallback, early access); Enterprise Custom (async, no calls) | React + shadcn/Tailwind apps wanting owned UI, MIT sync/suggestions/AI/codecs, and zero vendor hosting |',
+    '| **Plate** | Custom immutable-JSON engine, MIT (full core, plugins, codecs, sync) | Free MIT forever; zero hosting or customer PII; annual-only Pro `$1,490/yr` (`$124/mo` equiv) and Business `$4,990/yr` (`$416/mo` equiv) Beta rates for 1 org (unlimited devs & own apps, perpetual fallback, early access); Enterprise Custom (async, no calls) | React + shadcn/Tailwind apps wanting owned UI, MIT sync/suggestions/AI/codecs, and zero vendor hosting |',
     '| **Tiptap** | ProseMirror, MIT core | Platform `$59` / `$179` / `$1,199/mo` (`$49` / `$149` / `$999/mo` annual, 500 / 5k / 50k cloud docs, 2 / 5 / 10 devs, `+$49/dev/mo`); Tracked Changes & AI Toolkit custom add-ons | Framework-agnostic apps (Vue, Svelte, Vanilla + React), ProseMirror ecosystem maturity, or managed Tiptap Cloud |',
     '| **Lexical** | Lexical (Meta), MIT | Free MIT (no commercial tier) | Meta-scale minimal core with near-zero deps when building bespoke UI and plugins from low-level APIs |',
     '| **Slate** | Slate (JSON tree), MIT | Free MIT (no commercial tier) | Existing Slate 0.x codebases staying on their current runtime or tiny bespoke React editors |',

@@ -247,7 +247,7 @@
       "/docs/pro": {
         "title": "Plate Pro",
         "titleCn": "Plate Pro",
-        "description": "Ship production workspaces with Potion v2, Paper v2, 24 copy-owned @plate-pro/* slices, and deploy skills.",
+        "description": "Ship production workspaces with Potion, Paper, 24 copy-owned @plate-pro/* slices, and deploy skills.",
         "keywords": [
           "pro",
           "potion",
@@ -272,7 +272,7 @@
       "/docs/pro/templates": {
         "title": "Pro Templates",
         "titleCn": "Pro 模板",
-        "description": "Clone and deploy the Potion v2, Paper v2, and Potion Mobile production editor blueprints.",
+        "description": "Clone and deploy the Potion, Paper, and Potion Mobile production editor blueprints.",
         "keywords": [
           "potion",
           "paper",

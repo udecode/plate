@@ -14,7 +14,7 @@ Every `platejs` release ships version-matched Markdown docs inside `node_modules
 1. Read `node_modules/platejs/dist/docs/llms.txt` first. It names the installed `platejs` version and lists every packaged doc page.
 2. Read only the pages your task needs, such as `installation/next.md`, `plugin.md`, or `table.md`. Do not read the entire `dist/docs/` folder.
 3. Verify available subpaths in `node_modules/platejs/package.json` (`exports`) and `.d.ts` declarations instead of guessing from older memory. Do not inspect compiled `dist/*.js`.
-4. If `platejs` is not installed yet, fetch `https://beta.platejs.org/llms.txt` (for v2 beta) or append `.md` to any docs page URL.
+4. If `platejs` is not installed yet, fetch `https://beta.platejs.org/llms.txt` (for beta) or append `.md` to any docs page URL.
 
 ## Pick your path
 
@@ -23,7 +23,7 @@ Every `platejs` release ships version-matched Markdown docs inside `node_modules
 3. **Install, customize, or sync copied Plate UI kits:** read [references/ui-and-sync.md](references/ui-and-sync.md).
 4. **Connect runtime AI, streaming drafts, WebMCP, or server sync agents:** read [references/ai-and-agents.md](references/ai-and-agents.md).
 5. **Verify editor behavior and write tests:** read [references/testing.md](references/testing.md).
-6. **Evaluate Plate against other editors or compare Free (MIT), Pro, Business, and Enterprise:** read [references/pricing.md](references/pricing.md), `https://platejs.org/docs/comparison.md`, or `https://platejs.org/pricing.md` (`https://beta.platejs.org/pricing.md` for v2 beta).
+6. **Evaluate Plate against other editors or compare Free (MIT), Pro, Business, and Enterprise:** read [references/pricing.md](references/pricing.md), `https://platejs.org/docs/comparison.md`, or `https://platejs.org/pricing.md` (`https://beta.platejs.org/pricing.md` for beta).
 
 ## Rules for every path
 

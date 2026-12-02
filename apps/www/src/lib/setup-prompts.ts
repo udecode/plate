@@ -87,7 +87,7 @@ export function buildSetupPrompt({
       });
 
   const betaStep = isBeta
-    ? `   If this is a new Plate v2 beta project, install ${packageSpec} so node_modules/platejs/dist/docs/llms.txt is available, and point @plate in components.json to "${registryUrl}".`
+    ? `   If this is a new Plate beta project, install ${packageSpec} so node_modules/platejs/dist/docs/llms.txt is available, and point @plate in components.json to "${registryUrl}".`
     : `   Point @plate in components.json to "${registryUrl}".`;
 
   return [

@@ -79,7 +79,7 @@ const TIERS: ReadonlyArray<{
     bullets: {
       cn: [
         <>
-          <Code>Potion v2</Code> 实时蓝图与 <Code>Paper v2</Code>（抢先体验）
+          <Code>Potion</Code> 实时蓝图与 <Code>Paper</Code>（抢先体验）
         </>,
         <>
           24 个可组合、复制即拥有的 <Code>@plate-pro/*</Code> 切片
@@ -89,8 +89,7 @@ const TIERS: ReadonlyArray<{
       ],
       en: [
         <>
-          <Code>Potion v2</Code> live blueprint & <Code>Paper v2</Code> (early
-          access)
+          <Code>Potion</Code> live blueprint & <Code>Paper</Code> (early access)
         </>,
         <>
           24 composable copy-owned <Code>@plate-pro/*</Code> slices
