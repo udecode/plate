@@ -273,15 +273,17 @@ function SyncedDocumentPane({
   });
 
   React.useEffect(() => {
-    editor.plugin(SyncedBlockPlugin).store.set('readSyncedBlock', (id) => {
-      const entry = entries.get(id);
-      if (!entry || entry.detached) return Promise.resolve(null);
-      return Promise.resolve({
-        content: entry.content,
-        detached: entry.detached,
-        id: entry.id,
-        revision: entry.revision,
-      });
+    editor.plugin(SyncedBlockPlugin).store.set({
+      readSyncedBlock: (id) => {
+        const entry = entries.get(id);
+        if (!entry || entry.detached) return Promise.resolve(null);
+        return Promise.resolve({
+          content: entry.content,
+          detached: entry.detached,
+          id: entry.syncedId,
+          revision: entry.revision,
+        });
+      },
     });
   }, [editor, entries]);
 
