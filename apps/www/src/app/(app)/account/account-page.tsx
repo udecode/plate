@@ -9,7 +9,6 @@ import {
   KeyRoundIcon,
   Link2Icon,
   LogOutIcon,
-  MailIcon,
   RefreshCwIcon,
   ShieldCheckIcon,
   SparklesIcon,
@@ -37,7 +36,6 @@ type PlanTier =
   | 'pro';
 
 type AuthProviders = {
-  emailOtp: boolean;
   github: boolean;
   google: boolean;
 };
@@ -96,7 +94,6 @@ const PLATE_API_URL = (
 ).replace(/\/$/, '');
 
 const DEFAULT_AUTH_PROVIDERS: AuthProviders = {
-  emailOtp: false,
   github: true,
   google: false,
 };
@@ -125,7 +122,6 @@ const COPY = {
     businessCardLabel: 'Business 安全模块与 CI',
     businessSetupTitle: 'Business 安全模块与 plate verify CI',
     buyerNoGithubBadge: '无需 GitHub 账号',
-    changeEmail: '更换邮箱',
     checkingSession: '正在检查 api.platejs.org 会话...',
     configureTitle: '配置项目',
     continueGitHub: '使用 GitHub 登录',
@@ -136,10 +132,6 @@ const COPY = {
     createKey: '创建 API 密钥',
     creatingKey: '创建中...',
     dismiss: '关闭',
-    emailDivider: '或使用邮箱验证码登录',
-    emailOtpSent: '已向以下邮箱发送 6 位验证码：',
-    emailPlaceholder: '工作邮箱（例如 alex@company.com）',
-    emailUnavailableNote: '邮箱验证码登录暂未在 api.platejs.org 上启用。',
     freeTier: '免费方案',
     googleUnavailableNote: 'Google 登录暂未在 api.platejs.org 上启用。',
     heading: '账户与组织权限',
@@ -161,27 +153,21 @@ const COPY = {
       '邀请组织成员加入私有 GitHub 组织，按组织统一计费且不限开发者人数。',
     orgSeatsRequired:
       '需要 Pro、Business 或 Founding Plus 权限以邀请组织成员。',
-    otpCodePlaceholder: '输入 6 位验证码',
     perpetualNote:
       '即使订阅结束，已安装的 MIT 与复制式代码仍会在你的仓库中永久可用。',
     proCardLabel: 'Pro 蓝图与技能',
-    resendCode: '重新发送',
     retry: '重试',
     revoke: '撤销',
-    sendCode: '发送验证码',
-    sendingCode: '发送中...',
     signInBuyerNote:
-      '团队负责人、创始人与财务人员可使用 Google 或邮箱验证码完成订阅、管理账单、签发 API 密钥并邀请开发者的 GitHub 用户名，无需个人 GitHub 账号。',
+      '团队负责人、创始人与财务人员可使用 Google 登录完成订阅、管理账单、签发 API 密钥并邀请开发者的 GitHub 用户名，无需个人 GitHub 账号。',
     signInHeading: '登录 Plate',
     signInLead:
       '已有 Plate Plus 终身买家将自动保留 Founding Plus 永久权限与不限人数团队席位。Plate v53 Plus 资源同时继续保留在',
     signOut: '退出登录',
     signingOut: '正在退出...',
     subtitle:
-      '使用 GitHub、Google 或邮箱验证码登录，查看 Founding Plus、Pro 或 Business 方案、管理团队 GitHub 席位、访问账单门户并签发 API 密钥。公开文档与定价页保持 100% 静态零认证开销。',
+      '使用 GitHub 或 Google 登录，查看 Founding Plus、Pro 或 Business 方案、管理团队 GitHub 席位、访问账单门户并签发 API 密钥。公开文档与定价页保持 100% 静态零认证开销。',
     unlimitedDevs: '不限组织开发者',
-    verifyCode: '验证并登录',
-    verifyingCode: '验证中...',
     viewPricing: '查看定价',
   },
   en: {
@@ -198,7 +184,6 @@ const COPY = {
     businessCardLabel: 'Business security & verify CI',
     businessSetupTitle: 'Business security modules & plate verify CI',
     buyerNoGithubBadge: 'No GitHub required',
-    changeEmail: 'Change email',
     checkingSession: 'Checking your session on api.platejs.org...',
     configureTitle: 'Configure your project',
     continueGitHub: 'Continue with GitHub',
@@ -209,11 +194,6 @@ const COPY = {
     createKey: 'Create API key',
     creatingKey: 'Creating...',
     dismiss: 'Dismiss',
-    emailDivider: 'or continue with email code',
-    emailOtpSent: 'We sent a 6-digit sign-in code to',
-    emailPlaceholder: 'Work email (e.g. alex@company.com)',
-    emailUnavailableNote:
-      'Email code sign-in is not enabled on api.platejs.org yet.',
     freeTier: 'Free tier',
     googleUnavailableNote:
       'Google sign-in is not enabled on api.platejs.org yet.',
@@ -236,27 +216,21 @@ const COPY = {
       'Invite teammates in your organization to the private GitHub org. Flat per-org pricing includes unlimited developers.',
     orgSeatsRequired:
       'Pro, Business, or Founding Plus access is required to invite org teammates.',
-    otpCodePlaceholder: '6-digit code',
     perpetualNote:
       'Installed MIT and copied code keeps running in your repo forever even if a subscription ends.',
     proCardLabel: 'Pro blueprints & skills',
-    resendCode: 'Resend code',
     retry: 'Retry',
     revoke: 'Revoke',
-    sendCode: 'Send sign-in code',
-    sendingCode: 'Sending...',
     signInBuyerNote:
-      'Managers, founders, and finance leads can sign in with Google or an email code to manage billing, create org API keys, and invite teammates\u2019 GitHub usernames without a GitHub account.',
+      'Managers, founders, and finance leads can sign in with Google to manage billing, create org API keys, and invite teammates\u2019 GitHub usernames without a GitHub account.',
     signInHeading: 'Sign in to Plate',
     signInLead:
       'Existing Plate Plus buyers automatically retain lifetime Founding Plus access with unlimited org developer seats. Plate v53 Plus resources also remain live at',
     signOut: 'Sign out',
     signingOut: 'Signing out...',
     subtitle:
-      'Sign in with GitHub, Google, or an email code to inspect your Founding Plus or org plan, manage team GitHub seats, open billing, and create API keys. Public docs and pricing stay 100% static with zero auth overhead.',
+      'Sign in with GitHub or Google to inspect your Founding Plus or org plan, manage team GitHub seats, open billing, and create API keys. Public docs and pricing stay 100% static with zero auth overhead.',
     unlimitedDevs: 'Unlimited org devs',
-    verifyCode: 'Verify & sign in',
-    verifyingCode: 'Verifying...',
     viewPricing: 'View pricing',
   },
 } as const;
@@ -307,7 +281,6 @@ function normalizeAuthProviders(raw: unknown): AuthProviders {
   }
   const candidate = raw as Partial<AuthProviders>;
   return {
-    emailOtp: Boolean(candidate.emailOtp),
     github: candidate.github ?? true,
     google: Boolean(candidate.google),
   };
@@ -357,13 +330,6 @@ export function AccountPageClient({
   const [authCallbackError, setAuthCallbackError] = React.useState<
     string | null
   >(null);
-
-  const [otpEmail, setOtpEmail] = React.useState('');
-  const [otpCode, setOtpCode] = React.useState('');
-  const [otpStep, setOtpStep] = React.useState<'code' | 'email'>('email');
-  const [otpError, setOtpError] = React.useState<string | null>(null);
-  const [isSendingOtp, setIsSendingOtp] = React.useState(false);
-  const [isVerifyingOtp, setIsVerifyingOtp] = React.useState(false);
 
   const [isLinkingGitHub, setIsLinkingGitHub] = React.useState(false);
   const [linkError, setLinkError] = React.useState<string | null>(null);
@@ -425,115 +391,6 @@ export function AccountPageClient({
   const githubSignInHref = `${PLATE_API_URL}/sign-in?provider=github&returnTo=${encodeURIComponent(accountPath)}`;
   const googleSignInHref = `${PLATE_API_URL}/sign-in?provider=google&returnTo=${encodeURIComponent(accountPath)}`;
   const portalHref = `${PLATE_API_URL}/portal`;
-
-  const sendOtpCode = async (rawEmail: string) => {
-    const email = rawEmail.trim().toLowerCase();
-    if (!email) {
-      setOtpError(
-        locale === 'cn'
-          ? '请输入有效的邮箱地址。'
-          : 'Enter a valid email address.'
-      );
-      return;
-    }
-
-    setOtpError(null);
-    setAuthCallbackError(null);
-    setIsSendingOtp(true);
-    try {
-      const response = await fetch(
-        `${PLATE_API_URL}/auth/email-otp/send-verification-otp`,
-        {
-          body: JSON.stringify({ email, type: 'sign-in' }),
-          credentials: 'include',
-          headers: { 'Content-Type': 'application/json' },
-          method: 'POST',
-        }
-      );
-      const payload = (await response.json().catch(() => ({}))) as {
-        error?: string;
-        message?: string;
-      };
-      if (!response.ok) {
-        setOtpError(
-          payload.error ??
-            payload.message ??
-            (locale === 'cn'
-              ? '无法发送验证码，请重试。'
-              : 'Could not send sign-in code. Please try again.')
-        );
-        return;
-      }
-      setOtpEmail(email);
-      setOtpCode('');
-      setOtpStep('code');
-    } catch {
-      setOtpError(
-        locale === 'cn'
-          ? '无法连接 api.platejs.org，请重试。'
-          : 'Could not reach api.platejs.org. Please retry.'
-      );
-    } finally {
-      setIsSendingOtp(false);
-    }
-  };
-
-  const handleSendOtp = (event: React.FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    void sendOtpCode(otpEmail);
-  };
-
-  const handleVerifyOtp = async (event: React.FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const code = otpCode.trim();
-    if (code.length < 6) {
-      setOtpError(
-        locale === 'cn'
-          ? '请输入邮件中的 6 位验证码。'
-          : 'Enter the 6-digit code from your email.'
-      );
-      return;
-    }
-
-    setOtpError(null);
-    setIsVerifyingOtp(true);
-    try {
-      const response = await fetch(`${PLATE_API_URL}/auth/sign-in/email-otp`, {
-        body: JSON.stringify({
-          email: otpEmail.trim().toLowerCase(),
-          otp: code,
-        }),
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        method: 'POST',
-      });
-      const payload = (await response.json().catch(() => ({}))) as {
-        error?: string;
-        message?: string;
-      };
-      if (!response.ok) {
-        setOtpError(
-          payload.error ??
-            payload.message ??
-            (locale === 'cn'
-              ? '验证码无效或已过期，请重试。'
-              : 'Invalid or expired code. Please try again.')
-        );
-        return;
-      }
-      setOtpCode('');
-      setOtpStep('email');
-      await loadAccount();
-    } catch {
-      setOtpError(
-        locale === 'cn'
-          ? '无法连接 api.platejs.org，请重试。'
-          : 'Could not reach api.platejs.org. Please retry.'
-      );
-    } finally {
-      setIsVerifyingOtp(false);
-    }
-  };
 
   const handleLinkGitHub = async () => {
     setLinkError(null);
@@ -599,8 +456,6 @@ export function AccountPageClient({
       }
       setCreatedToken(null);
       setLinkError(null);
-      setOtpStep('email');
-      setOtpCode('');
       await loadAccount();
     } catch {
       setSignOutError(
@@ -776,7 +631,7 @@ export function AccountPageClient({
             className="mt-8 rounded-xl border bg-card p-6 md:p-8"
             data-slot="account-signin-card"
           >
-            <div className="grid gap-8 md:grid-cols-2 md:items-start">
+            <div className="grid gap-6 md:grid-cols-[1fr_280px] md:items-center">
               <div>
                 <h2 className="text-lg font-semibold tracking-tight">
                   {t.signInHeading}
@@ -798,7 +653,7 @@ export function AccountPageClient({
                 </p>
               </div>
 
-              <div className="flex flex-col gap-3 rounded-lg border bg-muted/20 p-4">
+              <div className="flex flex-col gap-2.5">
                 <Button asChild className="w-full" size="default">
                   <a href={githubSignInHref}>
                     <Icons.gitHub className="size-4" />
@@ -832,113 +687,9 @@ export function AccountPageClient({
                   </Button>
                 )}
 
-                <div className="relative my-1 flex items-center">
-                  <div className="flex-1 border-t" />
-                  <span className="px-2.5 text-xs text-muted-foreground">
-                    {t.emailDivider}
-                  </span>
-                  <div className="flex-1 border-t" />
-                </div>
-
-                {otpStep === 'email' ? (
-                  <form
-                    className="flex flex-col gap-2"
-                    data-slot="account-email-otp-form"
-                    onSubmit={handleSendOtp}
-                  >
-                    <Input
-                      aria-label={t.emailPlaceholder}
-                      autoComplete="email"
-                      disabled={!state.providers.emailOtp || isSendingOtp}
-                      onChange={(event) => setOtpEmail(event.target.value)}
-                      placeholder={t.emailPlaceholder}
-                      required
-                      type="email"
-                      value={otpEmail}
-                    />
-                    <Button
-                      className="w-full"
-                      disabled={!state.providers.emailOtp || isSendingOtp}
-                      size="sm"
-                      type="submit"
-                      variant="secondary"
-                    >
-                      <MailIcon className="size-3.5" />
-                      {isSendingOtp ? t.sendingCode : t.sendCode}
-                    </Button>
-                  </form>
-                ) : (
-                  <form
-                    className="flex flex-col gap-2"
-                    data-slot="account-email-otp-verify-form"
-                    onSubmit={(event) => void handleVerifyOtp(event)}
-                  >
-                    <p className="text-xs text-muted-foreground">
-                      {t.emailOtpSent}{' '}
-                      <span className="font-medium text-foreground">
-                        {otpEmail}
-                      </span>
-                    </p>
-                    <Input
-                      aria-label={t.otpCodePlaceholder}
-                      autoComplete="one-time-code"
-                      disabled={isVerifyingOtp}
-                      inputMode="numeric"
-                      maxLength={6}
-                      onChange={(event) =>
-                        setOtpCode(event.target.value.replace(/\D/g, ''))
-                      }
-                      placeholder={t.otpCodePlaceholder}
-                      required
-                      value={otpCode}
-                    />
-                    <Button
-                      className="w-full"
-                      disabled={isVerifyingOtp}
-                      size="sm"
-                      type="submit"
-                    >
-                      {isVerifyingOtp ? t.verifyingCode : t.verifyCode}
-                    </Button>
-                    <div className="flex items-center justify-between pt-1 text-xs">
-                      <button
-                        className="text-muted-foreground underline underline-offset-4 hover:text-foreground"
-                        onClick={() => {
-                          setOtpStep('email');
-                          setOtpCode('');
-                          setOtpError(null);
-                        }}
-                        type="button"
-                      >
-                        {t.changeEmail}
-                      </button>
-                      <button
-                        className="text-muted-foreground underline underline-offset-4 hover:text-foreground disabled:opacity-50"
-                        disabled={isSendingOtp}
-                        onClick={() => void sendOtpCode(otpEmail)}
-                        type="button"
-                      >
-                        {t.resendCode}
-                      </button>
-                    </div>
-                  </form>
-                )}
-
-                {otpError && (
-                  <p className="text-xs text-destructive" role="alert">
-                    {otpError}
-                  </p>
-                )}
-
-                {(!state.providers.google || !state.providers.emailOtp) && (
+                {!state.providers.google && (
                   <p className="text-xs text-muted-foreground">
-                    {!state.providers.google && !state.providers.emailOtp
-                      ? locale === 'cn'
-                        ? 'Google 与邮箱验证码登录正在配置中；当前可使用 GitHub 登录。'
-                        : 'Google and email code sign-in are pending provider credentials on api.platejs.org; GitHub sign-in is live now.'
-                      : !state.providers.google
-                        ? t.googleUnavailableNote
-                        : t.emailUnavailableNote}
+                    {t.googleUnavailableNote}
                   </p>
                 )}
               </div>
