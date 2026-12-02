@@ -354,7 +354,7 @@
     {
       "name": "export-toolbar-button",
       "title": "Export Toolbar Button",
-      "description": "An anchored export popover for Word, PDF/Print, Markdown, and HTML with clean-copy, suggestion, and Word page controls.",
+      "description": "An anchored export popover for Word, PDF/Print, Markdown, and HTML with clean-copy, suggestion, page layout, and theme controls.",
       "dependencies": [
         "cn",
         "diff-match-patch-ts@^0.6.0",
@@ -379,6 +379,11 @@
         "native-select"
       ],
       "files": [
+        {
+          "path": "src/registry/components/editor/export-document-shell.ts",
+          "type": "registry:component",
+          "target": "@components/editor/export-document-shell.ts"
+        },
         {
           "path": "src/registry/components/editor/export-toolbar-button.tsx",
           "type": "registry:component",
@@ -3575,6 +3580,11 @@
           "path": "src/registry/components/editor/deck-projection.ts",
           "type": "registry:component",
           "target": "@components/editor/deck-projection.ts"
+        },
+        {
+          "path": "src/registry/components/editor/export-document-shell.ts",
+          "type": "registry:component",
+          "target": "@components/editor/export-document-shell.ts"
         },
         {
           "path": "src/registry/components/editor/deck-presenter.tsx",

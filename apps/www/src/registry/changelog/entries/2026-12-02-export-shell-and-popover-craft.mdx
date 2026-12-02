@@ -1,0 +1,14 @@
+---
+id: 2026-12-02-export-shell-and-popover-craft
+date: 2026-12-02
+status: draft
+kind: behavior
+summary: 'Add shared sandboxed export shell with live CSS pruning, PDF page layout controls, HTML theme selection, and detached server html-export'
+change: { 'type': 'source', 'date': '2026-12-02', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2026-12-02-export-shell-and-popover-craft-4e9b21c0","kind":"behavior","migrationNotes":[]} -->
+
+- **`export-toolbar-button`**, **`deck`**, **`html-export`**: Extract shared `export-document-shell.ts` with DOM-matched CSS pruning for standalone HTML downloads, `try/catch`-guarded CSS URL absolutization, and a sandboxed hidden print iframe (`sandbox="allow-same-origin allow-modals"`), add `Page size` and `Page numbers` controls to `PDF / Print` and a `Theme` selector (`Match app`, `Light`, `Dark`) to `HTML (.html)` in `ExportToolbarButton`, and switch the `html-export` server block to detached `renderStaticHtml(document, { plugins: BaseEditorKit })`

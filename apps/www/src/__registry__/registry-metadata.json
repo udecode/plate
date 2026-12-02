@@ -1,5 +1,5 @@
 {
-  "generation": "721ad868bbfd89d432df7f79cffbe06136ae5c51879394e9066221f1550c2498",
+  "generation": "46c92fcca52e533db569f294667ae2ec5157d50d645e78f9a976f493956ca3ec",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -359,8 +359,13 @@
           ]
         },
         {
-          "description": "An anchored export popover for Word, PDF/Print, Markdown, and HTML with clean-copy, suggestion, and Word page controls.",
+          "description": "An anchored export popover for Word, PDF/Print, Markdown, and HTML with clean-copy, suggestion, page layout, and theme controls.",
           "files": [
+            {
+              "path": "components/editor/export-document-shell.ts",
+              "type": "registry:component",
+              "target": "@components/editor/export-document-shell.ts"
+            },
             {
               "path": "components/editor/export-toolbar-button.tsx",
               "type": "registry:component",
@@ -3615,6 +3620,11 @@
               "path": "components/editor/deck-projection.ts",
               "type": "registry:component",
               "target": "@components/editor/deck-projection.ts"
+            },
+            {
+              "path": "components/editor/export-document-shell.ts",
+              "type": "registry:component",
+              "target": "@components/editor/export-document-shell.ts"
             },
             {
               "path": "components/editor/deck-presenter.tsx",
@@ -10430,8 +10440,13 @@
           ]
         },
         {
-          "description": "An anchored export popover for Word, PDF/Print, Markdown, and HTML with clean-copy, suggestion, and Word page controls.",
+          "description": "An anchored export popover for Word, PDF/Print, Markdown, and HTML with clean-copy, suggestion, page layout, and theme controls.",
           "files": [
+            {
+              "path": "components/editor/export-document-shell.ts",
+              "type": "registry:component",
+              "target": "@components/editor/export-document-shell.ts"
+            },
             {
               "path": "components/editor/export-toolbar-button.tsx",
               "type": "registry:component",
@@ -13684,6 +13699,11 @@
               "path": "components/editor/deck-projection.ts",
               "type": "registry:component",
               "target": "@components/editor/deck-projection.ts"
+            },
+            {
+              "path": "components/editor/export-document-shell.ts",
+              "type": "registry:component",
+              "target": "@components/editor/export-document-shell.ts"
             },
             {
               "path": "components/editor/deck-presenter.tsx",

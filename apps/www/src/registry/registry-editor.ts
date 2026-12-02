@@ -162,8 +162,12 @@ export const editorComponents: Registry['items'] = [
   },
   {
     description:
-      'An anchored export popover for Word, PDF/Print, Markdown, and HTML with clean-copy, suggestion, and Word page controls.',
+      'An anchored export popover for Word, PDF/Print, Markdown, and HTML with clean-copy, suggestion, page layout, and theme controls.',
     files: [
+      {
+        path: 'components/editor/export-document-shell.ts',
+        type: 'registry:component',
+      },
       {
         path: 'components/editor/export-toolbar-button.tsx',
         type: 'registry:component',

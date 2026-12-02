@@ -92,6 +92,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-02-export-shell-and-popover-craft",
+      "href": "/registry/changelog/2026-12-02-export-shell-and-popover-craft.json",
+      "status": "draft",
+      "kind": "behavior",
+      "summary": "Add shared sandboxed export shell with live CSS pruning, PDF page layout controls, HTML theme selection, and detached server html-export",
+      "change": {
+        "type": "source",
+        "date": "2026-12-02",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["export-toolbar-button", "deck", "html-export"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-02-fix-field-rule-input-remount",
       "href": "/registry/changelog/2026-12-02-fix-field-rule-input-remount.json",
       "status": "draft",

@@ -31,6 +31,11 @@ import {
   type ProjectDeckOptions,
   projectDeck,
 } from '@/registry/components/editor/deck-projection';
+import {
+  escapeHtml,
+  printHtmlDocument,
+  readAppStyles,
+} from '@/registry/components/editor/export-document-shell';
 import { BaseEditorKit } from '@/registry/components/editor/plugins-static';
 
 export const DEFAULT_DECK_PRESENTATION: readonly BasePluginInput[] = [
@@ -76,52 +81,6 @@ export type DeckPresenterProps = Readonly<{
 
 const PRINT_STAGE_WIDTH = 1280;
 const PRINT_STAGE_HEIGHT = 720;
-
-const escapeHtml = (value: string) =>
-  value
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&#39;');
-
-const absoluteCssUrls = (css: string, base: string) =>
-  css.replaceAll(/url\(\s*(['"]?)([^)'"]+)\1\s*\)/gi, (match, quote, raw) => {
-    const trimmed = raw.trim();
-
-    if (
-      !trimmed ||
-      trimmed.startsWith('#') ||
-      trimmed.startsWith('data:') ||
-      trimmed.startsWith('http://') ||
-      trimmed.startsWith('https://')
-    ) {
-      return match;
-    }
-
-    try {
-      return `url(${quote}${new URL(trimmed, base).href}${quote})`;
-    } catch {
-      return match;
-    }
-  });
-
-const readAppStyles = () =>
-  Array.from(document.styleSheets, (sheet) => {
-    try {
-      const css = Array.from(sheet.cssRules, (rule) => rule.cssText).join('\n');
-      const safeCss = absoluteCssUrls(
-        css,
-        sheet.href ?? document.baseURI
-      ).replaceAll(/<\/(style)/gi, '<\\/$1');
-
-      return `<style>${safeCss}</style>`;
-    } catch {
-      return sheet.href
-        ? `<link rel="stylesheet" href="${escapeHtml(sheet.href)}" />`
-        : '';
-    }
-  }).join('\n');
 
 function isValidSyncMessage(value: unknown): value is DeckSyncMessage {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
@@ -297,55 +256,6 @@ function resolveProjectedEditorDocument(
   return projectDocumentForDeck(raw, hasPendingAuthored, editor, projection);
 }
 
-function waitForPrintImages(doc: Document, timeoutMs = 1500): Promise<void> {
-  const fontsReady =
-    doc.fonts && typeof doc.fonts.ready?.then === 'function'
-      ? doc.fonts.ready.then(() => {}).catch(() => {})
-      : Promise.resolve();
-
-  const htmlImages = Array.from(doc.querySelectorAll('img')).map((img) =>
-    img.complete
-      ? Promise.resolve()
-      : new Promise<void>((resolve) => {
-          img.addEventListener('load', () => resolve(), { once: true });
-          img.addEventListener('error', () => resolve(), { once: true });
-        })
-  );
-
-  // Skip inline data: SVG <image> elements (already decoded before load) and
-  // wait on external SVG images only via a fresh Image preloader.
-  const svgImages = Array.from(doc.querySelectorAll('svg image')).flatMap(
-    (img) => {
-      const href =
-        img.getAttribute('href') ??
-        img.getAttributeNS('http://www.w3.org/1999/xlink', 'href') ??
-        '';
-
-      if (!href || href.startsWith('data:')) return [];
-
-      return [
-        new Promise<void>((resolve) => {
-          const probe = new Image();
-
-          probe.addEventListener('load', () => resolve(), { once: true });
-          probe.addEventListener('error', () => resolve(), { once: true });
-          probe.src = href;
-          if (probe.complete) resolve();
-        }),
-      ];
-    }
-  );
-
-  const waits = [fontsReady, ...htmlImages, ...svgImages];
-
-  return Promise.race([
-    Promise.all(waits).then(() => {}),
-    new Promise<void>((resolve) => {
-      setTimeout(resolve, timeoutMs);
-    }),
-  ]);
-}
-
 function formatSlideFramePrintStyles(slide: DeckSlide): Readonly<{
   boxStyle: string;
   stageStyle: string;
@@ -410,7 +320,8 @@ export async function printDeck(
     );
   }
 
-  const styles = readAppStyles();
+  const ownerDoc = editor.api.dom.resolveWindow()?.document ?? document;
+  const styles = readAppStyles(ownerDoc);
   const printHtml = [
     '<!DOCTYPE html>',
     '<html lang="en">',
@@ -435,67 +346,10 @@ export async function printDeck(
     '</html>',
   ].join('\n');
 
-  const iframe = document.createElement('iframe');
-
-  iframe.style.position = 'fixed';
-  iframe.style.width = '0';
-  iframe.style.height = '0';
-  iframe.style.border = '0';
-  iframe.style.visibility = 'hidden';
-  iframe.setAttribute('aria-hidden', 'true');
-
-  const loaded = new Promise<void>((resolve) => {
-    const timer = setTimeout(resolve, 1500);
-
-    iframe.addEventListener(
-      'load',
-      () => {
-        clearTimeout(timer);
-        resolve();
-      },
-      { once: true }
-    );
+  return await printHtmlDocument(printHtml, {
+    ownerDocument: ownerDoc,
+    readyTimeoutMs: 1500,
   });
-
-  iframe.srcdoc = printHtml;
-  document.body.append(iframe);
-
-  try {
-    await loaded;
-
-    const frameWindow = iframe.contentWindow;
-    const frameDoc = iframe.contentDocument;
-
-    if (!frameWindow || !frameDoc) {
-      iframe.remove();
-
-      return false;
-    }
-
-    const cleanupIframe = () => {
-      iframe.remove();
-    };
-
-    const fallbackCleanup = setTimeout(cleanupIframe, 60_000);
-
-    frameWindow.addEventListener(
-      'afterprint',
-      () => {
-        clearTimeout(fallbackCleanup);
-        cleanupIframe();
-      },
-      { once: true }
-    );
-
-    await waitForPrintImages(frameDoc);
-    frameWindow.focus();
-    frameWindow.print();
-
-    return true;
-  } catch (error) {
-    iframe.remove();
-    throw error;
-  }
 }
 
 function formatElapsed(seconds: number): string {

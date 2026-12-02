@@ -21,6 +21,11 @@ import {
 import { DOCX_EXPORT_STYLES } from '@/registry/components/editor/docx-export';
 import { useDocxSource } from '@/registry/components/editor/docx-source';
 import {
+  escapeHtml,
+  printHtmlDocument,
+  readAppStyles,
+} from '@/registry/components/editor/export-document-shell';
+import {
   FloatingPopover,
   FloatingPopoverContent,
   FloatingPopoverTrigger,
@@ -33,15 +38,12 @@ import { EditorStatic } from './editor-static';
 
 type CleanProjection = 'accepted' | 'proposed';
 type ExportFormat = 'docx' | 'html' | 'markdown' | 'pdf';
+type HtmlTheme = 'auto' | 'dark' | 'light';
 type PageSizePreset = 'a4' | 'default' | 'letter';
 type WordProjection = CleanProjection | 'review';
 
 const A4_PAGE_SIZE = { height: '297mm', width: '210mm' } as const;
 const LETTER_PAGE_SIZE = { height: '11in', width: '8.5in' } as const;
-const PRINT_READY_TIMEOUT = 2000;
-// Safari returns from print() before the dialog closes, so the frame must
-// outlive the dialog; afterprint normally removes it much sooner.
-const PRINT_CLEANUP_TIMEOUT = 60_000;
 const MAX_DETAIL_WARNINGS = 2;
 
 const downloadBlob = (
@@ -59,42 +61,6 @@ const downloadBlob = (
   link.remove();
   URL.revokeObjectURL(url);
 };
-
-const absoluteCssUrls = (css: string, base: string) =>
-  css.replaceAll(
-    /url\((['"]?)([^'")]+)\1\)/g,
-    (match, quote: string, url: string) =>
-      url.startsWith('data:') || url.startsWith('#')
-        ? match
-        : `url(${quote}${new URL(url, base).href}${quote})`
-  );
-
-const escapeHtml = (value: string) =>
-  value
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;');
-
-// Inline the app's own CSS so the file renders with the same styles without
-// depending on a stylesheet URL that changes between deployments.
-const readAppStyles = (ownerDocument: Document = document) =>
-  Array.from(ownerDocument.styleSheets, (sheet) => {
-    try {
-      const css = Array.from(sheet.cssRules, (rule) => rule.cssText).join('\n');
-      const safeCss = absoluteCssUrls(
-        css,
-        sheet.href ?? ownerDocument.baseURI
-      ).replaceAll(/<\/(style)/gi, '<\\/$1');
-
-      return `<style>${safeCss}</style>`;
-    } catch {
-      // Cross-origin rules are unreadable; keep the app's link instead.
-      return sheet.href
-        ? `<link rel="stylesheet" href="${escapeHtml(sheet.href)}" />`
-        : '';
-    }
-  }).join('\n');
 
 const plural = (count: number, noun: string) =>
   `${count} ${noun}${count === 1 ? '' : 's'}`;
@@ -143,16 +109,35 @@ const decodeStoredPageSettings = (value: unknown): PageSettings | null => {
   return null;
 };
 
-const formatPrintPageRule = (settings: PageSettings | null): string => {
-  if (!settings) return '@page { margin: 16mm; }';
-
-  const size = settings.preset === 'a4' ? 'A4' : 'letter';
-  const margins =
-    typeof settings.margins === 'number'
+const formatPrintPageRule = (
+  settings: PageSettings | null,
+  options: Readonly<{ pageNumber?: boolean; pageSize?: PageSizePreset }> = {}
+): string => {
+  const explicitSize =
+    options.pageSize === 'a4'
+      ? 'A4'
+      : options.pageSize === 'letter'
+        ? 'letter'
+        : null;
+  const size =
+    explicitSize ??
+    (settings ? (settings.preset === 'a4' ? 'A4' : 'letter') : null);
+  const margins = settings
+    ? typeof settings.margins === 'number'
       ? `${settings.margins}px`
-      : `${settings.margins.top}px ${settings.margins.right}px ${settings.margins.bottom}px ${settings.margins.left}px`;
+      : `${settings.margins.top}px ${settings.margins.right}px ${settings.margins.bottom}px ${settings.margins.left}px`
+    : '16mm';
+  const declarations = [
+    ...(size ? [`size: ${size};`] : []),
+    `margin: ${margins};`,
+    ...(options.pageNumber
+      ? [
+          '@bottom-center { content: counter(page) " / " counter(pages); font-family: system-ui, -apple-system, sans-serif; font-size: 9pt; color: #6b7280; }',
+        ]
+      : []),
+  ];
 
-  return `@page { size: ${size}; margin: ${margins}; }`;
+  return `@page { ${declarations.join(' ')} }`;
 };
 
 // Name the file after the heading of the document being exported, so a
@@ -254,19 +239,14 @@ const toastWarnings = (
   if (messages.length > 0) toast.warning(messages.join(' '));
 };
 
-const waitAtMost = (ms: number, ...tasks: Array<Promise<unknown>>) =>
-  Promise.race([
-    Promise.allSettled(tasks),
-    new Promise((resolve) => {
-      setTimeout(resolve, ms);
-    }),
-  ]);
-
 const isExportFormat = (value: string): value is ExportFormat =>
   value === 'docx' ||
   value === 'html' ||
   value === 'markdown' ||
   value === 'pdf';
+
+const isHtmlTheme = (value: string): value is HtmlTheme =>
+  value === 'auto' || value === 'dark' || value === 'light';
 
 const isPageSizePreset = (value: string): value is PageSizePreset =>
   value === 'a4' || value === 'default' || value === 'letter';
@@ -318,6 +298,7 @@ const buildPreflightSummary = ({
   commentCount,
   format,
   hasRetainedSource,
+  htmlTheme,
   pageNumber,
   pageSize,
   projection,
@@ -329,6 +310,7 @@ const buildPreflightSummary = ({
   commentCount: number;
   format: ExportFormat;
   hasRetainedSource: boolean;
+  htmlTheme: HtmlTheme;
   pageNumber: boolean;
   pageSize: PageSizePreset;
   projection: CleanProjection;
@@ -337,23 +319,40 @@ const buildPreflightSummary = ({
   wordProjection: WordProjection;
 }>) => {
   if (format === 'pdf') {
-    if (!unresolved) return 'White-paper print layout for Save as PDF';
+    const parts = ['White-paper print layout'];
 
-    return `White-paper print layout · ${
-      projection === 'accepted'
-        ? 'Excludes pending suggestions'
-        : 'Includes pending suggestions'
-    }`;
+    if (pageSize === 'a4') parts.push('A4');
+    else if (pageSize === 'letter') parts.push('Letter');
+    if (pageNumber) parts.push('Page numbers');
+    if (unresolved) {
+      parts.push(
+        projection === 'accepted'
+          ? 'Excludes pending suggestions'
+          : 'Includes pending suggestions'
+      );
+    }
+
+    return parts.join(' · ');
   }
 
   if (format === 'html') {
-    const note = unresolved
-      ? projection === 'accepted'
-        ? 'Excludes pending suggestions'
-        : 'Includes pending suggestions'
-      : 'Inlines current theme styles';
+    const themeLabel =
+      htmlTheme === 'light'
+        ? 'Light theme'
+        : htmlTheme === 'dark'
+          ? 'Dark theme'
+          : 'Scoped app styles';
+    const parts = [`${stem}.html`, themeLabel];
 
-    return `${stem}.html · ${note}`;
+    if (unresolved) {
+      parts.push(
+        projection === 'accepted'
+          ? 'Excludes pending suggestions'
+          : 'Includes pending suggestions'
+      );
+    }
+
+    return parts.join(' · ');
   }
 
   if (format === 'markdown') {
@@ -423,6 +422,7 @@ export function ExportToolbarButton({ filename }: { filename?: string } = {}) {
   const [open, setOpen] = React.useState(false);
   const [format, setFormat] = React.useState<ExportFormat>('docx');
   const [cleanCopy, setCleanCopy] = React.useState(false);
+  const [htmlTheme, setHtmlTheme] = React.useState<HtmlTheme>('auto');
   const [pageNumber, setPageNumber] = React.useState(false);
   const [pageSize, setPageSize] = React.useState<PageSizePreset>('default');
   const [projectionChoice, setProjectionChoice] =
@@ -452,15 +452,18 @@ export function ExportToolbarButton({ filename }: { filename?: string } = {}) {
       const commentsCount = comments.installed
         ? comments.api.getThreads().length
         : 0;
+      const hasPageSettings =
+        decodeStoredPageSettings(current.read.value()) !== null;
 
-      return `${unresolvedNow ? '1' : '0'}:${mountedPreview}:${commentsCount}`;
+      return `${unresolvedNow ? '1' : '0'}:${mountedPreview}:${commentsCount}:${hasPageSettings ? '1' : '0'}`;
     },
     { dependsOn: ['document', 'authored', 'state'] }
   );
-  const [unresolvedFlag, mountedProjection, commentCountRaw] =
+  const [unresolvedFlag, mountedProjection, commentCountRaw, pageSettingsFlag] =
     exportMeta.split(':');
   const unresolved = unresolvedFlag === '1';
   const commentCount = Number(commentCountRaw) || 0;
+  const hasStoredPageSettings = pageSettingsFlag === '1';
   const activeFormat: ExportFormat =
     format === 'markdown' && !markdownInstalled ? 'docx' : format;
   const hasRetainedSource = Boolean(docxSource?.source);
@@ -472,10 +475,12 @@ export function ExportToolbarButton({ filename }: { filename?: string } = {}) {
     : unresolved
       ? (wordProjectionChoice ?? 'review')
       : 'review';
+  const hasDocumentDefaultPageSize =
+    activeFormat === 'docx'
+      ? hasRetainedSource && !cleanCopy
+      : hasStoredPageSettings;
   const effectivePageSizeChoice: PageSizePreset =
-    pageSize === 'letter' && (!hasRetainedSource || cleanCopy)
-      ? 'default'
-      : pageSize;
+    pageSize === 'letter' && !hasDocumentDefaultPageSize ? 'default' : pageSize;
 
   const naming = (exportedProjection: WordProjection) => {
     const name = filename?.trim() || exportedHeading(model, exportedProjection);
@@ -519,8 +524,18 @@ export function ExportToolbarButton({ filename }: { filename?: string } = {}) {
         const result = await renderHtml(
           '0 max(clamp(24px, 12.5%, 64px), calc(50% - 350px))'
         );
-        const isDark = ownerDoc.documentElement.classList.contains('dark');
+        const isDark =
+          htmlTheme === 'dark'
+            ? true
+            : htmlTheme === 'light'
+              ? false
+              : ownerDoc.documentElement.classList.contains('dark');
         const bodyClass = escapeHtml(ownerDoc.body.className);
+        const styles = readAppStyles(ownerDoc, {
+          bodyClass: ownerDoc.body.className,
+          html: result.data,
+          isDark,
+        });
         const html = `<!DOCTYPE html>
 <html lang="en"${isDark ? ' class="dark"' : ''}>
   <head>
@@ -528,7 +543,7 @@ export function ExportToolbarButton({ filename }: { filename?: string } = {}) {
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="${isDark ? 'dark' : 'light'}" />
     <title>${escapeHtml(title)}</title>
-    ${readAppStyles(ownerDoc)}
+    ${styles}
   </head>
   <body class="${bodyClass}">
     ${result.data}
@@ -683,19 +698,25 @@ export function ExportToolbarButton({ filename }: { filename?: string } = {}) {
     runExclusive(async () => {
       try {
         const { title } = naming(projection);
-        const pageRule = formatPrintPageRule(
-          decodeStoredPageSettings(model.read.value())
-        );
+        const storedSettings = decodeStoredPageSettings(model.read.value());
+        const pageRule = formatPrintPageRule(storedSettings, {
+          pageNumber,
+          pageSize:
+            pageSize === 'letter' && storedSettings === null
+              ? 'default'
+              : pageSize,
+        });
         const result = await renderHtml('0');
         if (!mountedRef.current) return;
 
+        const ownerDoc = getOwnerDocument();
         // Print on white paper whatever theme the app shows.
         const html = `<!DOCTYPE html>
 <html lang="en">
   <head>
     <meta charset="utf-8" />
     <title>${escapeHtml(title)}</title>
-    ${readAppStyles(getOwnerDocument())}
+    ${readAppStyles(ownerDoc)}
     <style>
       ${pageRule}
       html, body { background: #fff; color: #000; color-scheme: light; margin: 0; }
@@ -706,76 +727,24 @@ export function ExportToolbarButton({ filename }: { filename?: string } = {}) {
   </body>
 </html>`;
         removePrintFrameRef.current?.();
-        const document = getOwnerDocument();
-        const frame = document.createElement('iframe');
+        const printed = await printHtmlDocument(html, {
+          isCancelled: () => !mountedRef.current,
+          onFrameReady: (remove) => {
+            const cleanup = () => {
+              remove();
+              if (removePrintFrameRef.current === cleanup) {
+                removePrintFrameRef.current = null;
+              }
+            };
 
-        frame.setAttribute('aria-hidden', 'true');
-        frame.setAttribute('sandbox', 'allow-same-origin allow-modals');
-        frame.tabIndex = -1;
-        frame.style.cssText =
-          'position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden;';
-
-        let didLoad = false;
-        const loaded = new Promise<void>((resolve) => {
-          frame.addEventListener(
-            'load',
-            () => {
-              didLoad = true;
-              resolve();
-            },
-            { once: true }
-          );
+            removePrintFrameRef.current = cleanup;
+          },
+          ownerDocument: ownerDoc,
+          strictLoad: true,
         });
 
-        const remove = () => {
-          clearTimeout(timer);
-          frame.remove();
-          if (removePrintFrameRef.current === remove) {
-            removePrintFrameRef.current = null;
-          }
-        };
-        const timer = setTimeout(remove, PRINT_CLEANUP_TIMEOUT);
-
-        removePrintFrameRef.current = remove;
-        frame.srcdoc = html;
-        document.body.append(frame);
-
-        try {
-          await waitAtMost(PRINT_READY_TIMEOUT, loaded);
-          if (!mountedRef.current || !frame.isConnected) {
-            remove();
-
-            return;
-          }
-          if (!didLoad) {
-            throw new Error('The print frame did not finish loading.');
-          }
-
-          const frameWindow = frame.contentWindow;
-          const frameDocument = frame.contentDocument;
-
-          if (!frameWindow || !frameDocument) {
-            throw new Error('The print frame has no document.');
-          }
-          await waitAtMost(
-            PRINT_READY_TIMEOUT,
-            frameDocument.fonts?.ready ?? Promise.resolve(),
-            ...Array.from(frameDocument.querySelectorAll('img'), (image) =>
-              image.decode()
-            )
-          );
-          if (!mountedRef.current || !frame.isConnected) {
-            remove();
-
-            return;
-          }
-          frameWindow.addEventListener('afterprint', remove, { once: true });
-          frameWindow.focus();
-          frameWindow.print();
+        if (printed) {
           toastWarnings(result.diagnostics);
-        } catch (error) {
-          remove();
-          throw error;
         }
       } catch (error) {
         console.error('Could not print.', error);
@@ -831,6 +800,7 @@ export function ExportToolbarButton({ filename }: { filename?: string } = {}) {
         commentCount,
         format: activeFormat,
         hasRetainedSource,
+        htmlTheme,
         pageNumber,
         pageSize: effectivePageSizeChoice,
         projection,
@@ -965,7 +935,7 @@ export function ExportToolbarButton({ filename }: { filename?: string } = {}) {
             </div>
           )}
 
-          {activeFormat === 'docx' && (
+          {(activeFormat === 'docx' || activeFormat === 'pdf') && (
             <>
               <div className="grid grid-cols-[1fr_auto] items-center gap-3">
                 <Label
@@ -986,10 +956,10 @@ export function ExportToolbarButton({ filename }: { filename?: string } = {}) {
                     }
                   }}
                 >
-                  {hasRetainedSource && !cleanCopy ? (
+                  {hasDocumentDefaultPageSize ? (
                     <>
                       <NativeSelectOption value="default">
-                        Original
+                        {activeFormat === 'docx' ? 'Original' : 'Document'}
                       </NativeSelectOption>
                       <NativeSelectOption value="letter">
                         Letter
@@ -1021,6 +991,33 @@ export function ExportToolbarButton({ filename }: { filename?: string } = {}) {
                 />
               </div>
             </>
+          )}
+
+          {activeFormat === 'html' && (
+            <div className="grid grid-cols-[1fr_auto] items-center gap-3">
+              <Label
+                className="text-sm font-normal text-foreground"
+                htmlFor={`${fieldId}-html-theme`}
+              >
+                Theme
+              </Label>
+              <NativeSelect
+                id={`${fieldId}-html-theme`}
+                className="w-40"
+                disabled={isExporting}
+                size="sm"
+                value={htmlTheme}
+                onChange={(event) => {
+                  if (isHtmlTheme(event.target.value)) {
+                    setHtmlTheme(event.target.value);
+                  }
+                }}
+              >
+                <NativeSelectOption value="auto">Match app</NativeSelectOption>
+                <NativeSelectOption value="light">Light</NativeSelectOption>
+                <NativeSelectOption value="dark">Dark</NativeSelectOption>
+              </NativeSelect>
+            </div>
           )}
 
           <p

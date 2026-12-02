@@ -3,7 +3,7 @@ import path from 'node:path';
 
 import { cva } from 'class-variance-authority';
 import type { Metadata } from 'next';
-import { createEditor, type EditorDocumentValue } from 'platejs';
+import type { EditorDocumentValue } from 'platejs';
 import { renderStaticHtml } from 'platejs/static';
 import * as React from 'react';
 
@@ -100,18 +100,14 @@ const createValue = (): EditorDocumentValue => ({
 });
 
 export default async function HtmlExportBlock() {
-  const editor = createEditor({
-    plugins: BaseEditorKit,
-    initialValue: createValue(),
-  });
-
   const tailwindCss = await getCachedTailwindCss();
   const katexCDN = `<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.22/dist/katex.css" integrity="sha384-o3WH+1yEhq+grOgz1BVYTZPyTlMXrDxnjN1By9/ba94JqJhva6wFm2Hb+URQX53v" crossorigin="anonymous">`;
 
   const theme = 'light';
 
-  const { data: editorHtml } = await renderStaticHtml(editor, {
+  const { data: editorHtml } = await renderStaticHtml(createValue(), {
     component: EditorStatic,
+    plugins: BaseEditorKit,
     props: { style: { padding: '0 calc(50% - 350px)' } },
   });
 
