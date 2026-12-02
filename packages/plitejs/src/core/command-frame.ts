@@ -256,7 +256,10 @@ export const probeInEditorCommandFrame = <T>(
   const parentContext = getTransactionSpecContext(editor);
   const outerOverlay = parentContext?.specKeyOverlay ?? null;
   const typed = getTypedMarks(editor);
-  const frame = createTransactionSpecContext(editor);
+  const frame = createTransactionSpecContext(editor, {
+    allowTxOnly:
+      parentContext?.kind === 'update' || parentContext?.allowTxOnly === true,
+  });
   const { snapshot } = frame;
 
   const store = getOwnerStore(editor);
@@ -1486,7 +1489,9 @@ export const runInEditorCommandFrame = (
 
   const runFramed = () => {
     const typed = getTypedMarks(editor);
-    const frame = createTransactionSpecContext(editor);
+    const frame = createTransactionSpecContext(editor, {
+      allowTxOnly: outer.kind === 'update' || outer.allowTxOnly === true,
+    });
     const { snapshot } = frame;
     let typedAfter: EditorMarks | null = null;
     let carried: CarriedCarets | null = null;

@@ -1220,18 +1220,30 @@ const createMarkWrapper =
 
     if (resolvedWrapper.type === 'mdxJsxTextElement') {
       const tagName = resolvedWrapper.name ?? 'span';
-      const styleAttr = (resolvedWrapper.attributes ?? []).find(
-        (attr) =>
-          attr &&
-          typeof attr === 'object' &&
-          'name' in attr &&
-          attr.name === 'style' &&
-          typeof attr.value === 'string'
-      );
 
-      if (styleAttr && typeof styleAttr.value === 'string') {
+      for (const attr of resolvedWrapper.attributes ?? []) {
+        if (
+          !attr ||
+          typeof attr !== 'object' ||
+          !('name' in attr) ||
+          typeof attr.name !== 'string' ||
+          attr.name.toLowerCase() !== 'style'
+        ) {
+          continue;
+        }
+
+        if (typeof attr.value !== 'string') {
+          return {
+            kind: 'unsafe',
+            message: `Markdown style attribute on <${tagName}> is not safe and was removed.`,
+            nodeType: tagName,
+          };
+        }
+
         const declarations = readMarkdownStyleDeclarations({
-          attributes: [styleAttr],
+          attributes: [
+            { name: 'style', type: 'mdxJsxAttribute', value: attr.value },
+          ],
           name: tagName,
           type: 'mdxJsxTextElement',
         } as MarkdownTagElement);
@@ -1239,7 +1251,7 @@ const createMarkWrapper =
           (decl) => !isSafeStyleValue(decl.value)
         );
 
-        if (unsafeDecl || isResourceBearingCss(styleAttr.value)) {
+        if (unsafeDecl || isResourceBearingCss(attr.value)) {
           return {
             kind: 'unsafe',
             message: unsafeDecl

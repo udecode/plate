@@ -481,7 +481,7 @@ export const isBuildingTransactionSpec = (editor: Editor) =>
 
 export const createTransactionSpecContext = (
   editor: Editor,
-  options: Readonly<{ deferValidation?: boolean }> = {}
+  options: Readonly<{ allowTxOnly?: boolean; deferValidation?: boolean }> = {}
 ) => {
   const parent = getTransactionSpecContext(editor);
   const parentSnapshot = getTransactionSnapshot(editor);
@@ -614,6 +614,7 @@ export const createTransactionSpecContext = (
     draftEpoch: parent?.draftEpoch ?? 0,
     baseCaret: caret,
     caret,
+    ...(options.allowTxOnly ? { allowTxOnly: true } : {}),
     exitAnchorScope: NOOP_ANCHOR_SCOPE_EXIT,
     id: {},
     kind: 'spec',

@@ -60,23 +60,95 @@ export const migratePlateV54Urls = ({
       !validate(value)
     );
   };
-  const styleMarkKeys = ['backgroundColor', 'color', 'fontFamily', 'fontSize'];
+  const styleMarkKeys = new Set([
+    'backgroundColor',
+    'color',
+    'fontFamily',
+    'fontSize',
+  ]);
+  const isUnsafeStyleMarkValue = (key: string, value: unknown): boolean => {
+    if (!styleMarkKeys.has(key) || typeof value !== 'string') return false;
+    const validate = conversionTarget.schema.property({
+      key,
+      placement: 'text',
+    })?.value.validate;
+
+    return validate !== undefined && !validate(value);
+  };
   const stripUnsafeStyleMarks = (leaf: Text): Text => {
     let next: Record<string, unknown> | undefined;
 
     for (const key of styleMarkKeys) {
       if (!Object.hasOwn(leaf, key)) continue;
-      const value = Reflect.get(leaf, key);
-
-      if (typeof value !== 'string') continue;
-      const validate = conversionTarget.schema.property({
-        key,
-        placement: 'text',
-      })?.value.validate;
-
-      if (validate && !validate(value)) {
+      if (isUnsafeStyleMarkValue(key, Reflect.get(leaf, key))) {
         next ??= { ...leaf };
         delete next[key];
+      }
+    }
+
+    const authored = Reflect.get(leaf, 'authored');
+
+    if (Array.isArray(authored)) {
+      let authoredChanged = false;
+      const sanitized: unknown[] = [];
+
+      for (const entry of authored) {
+        if (
+          !entry ||
+          typeof entry !== 'object' ||
+          Reflect.get(entry, 'kind') !== 'format'
+        ) {
+          sanitized.push(entry);
+          continue;
+        }
+        const key = Reflect.get(entry, 'key');
+
+        if (typeof key !== 'string' || !styleMarkKeys.has(key)) {
+          sanitized.push(entry);
+          continue;
+        }
+
+        const hasBefore = Object.hasOwn(entry, 'before');
+        const beforeUnsafe =
+          hasBefore &&
+          isUnsafeStyleMarkValue(key, Reflect.get(entry, 'before'));
+        const write = Reflect.get(entry, 'write');
+        const writeUnsafe =
+          !!write &&
+          typeof write === 'object' &&
+          Reflect.get(write, 'kind') === 'set' &&
+          isUnsafeStyleMarkValue(key, Reflect.get(write, 'value'));
+
+        if (!beforeUnsafe && !writeUnsafe) {
+          sanitized.push(entry);
+          continue;
+        }
+
+        authoredChanged = true;
+        const nextHasBefore = hasBefore && !beforeUnsafe;
+        const nextWrite = writeUnsafe ? { kind: 'remove' } : write;
+
+        // Drop a format claim that becomes a no-op remove with no prior value.
+        if (
+          !nextHasBefore &&
+          nextWrite &&
+          typeof nextWrite === 'object' &&
+          Reflect.get(nextWrite, 'kind') === 'remove'
+        ) {
+          continue;
+        }
+
+        const cleaned = { ...(entry as Record<string, unknown>) };
+
+        if (beforeUnsafe) delete cleaned.before;
+        if (writeUnsafe) cleaned.write = nextWrite;
+        sanitized.push(cleaned);
+      }
+
+      if (authoredChanged) {
+        next ??= { ...leaf };
+        if (sanitized.length > 0) next.authored = sanitized;
+        else delete next.authored;
       }
     }
 

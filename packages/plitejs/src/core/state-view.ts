@@ -3100,18 +3100,19 @@ export const getStateView = <
           const full = coverage === 'full';
           const { at } = queryOptions;
           const coveredPath = full && PathApi.isPath(at) ? at : null;
-          const coveredRange =
-            !full || !at || coveredPath || SelectionApi.isNode(at)
-              ? null
-              : LocationApi.isSpan(at)
-                ? readRange(editor, at[0], at[1])
-                : readRange(editor, at);
-
-          if (coveredRange === undefined) return [];
-          if (coveredRange && RangeApi.isCollapsed(coveredRange)) return [];
 
           return withOptionsRootRead(editor, queryOptions, () => {
             if (!hasReadableNodeCollection(editor, queryOptions)) return [];
+
+            const coveredRange =
+              !full || !at || coveredPath || SelectionApi.isNode(at)
+                ? null
+                : LocationApi.isSpan(at)
+                  ? readRange(editor, at[0], at[1])
+                  : readRange(editor, at);
+
+            if (coveredRange === undefined) return [];
+            if (coveredRange && RangeApi.isCollapsed(coveredRange)) return [];
 
             const entries = Array.from(
               getNodes(editor as unknown as Editor, {

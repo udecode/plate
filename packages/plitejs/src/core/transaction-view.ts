@@ -432,7 +432,7 @@ export const createEditorViewTransactionState = <T extends object>(
         group: name,
         path: [],
       },
-      scope.kind === 'spec'
+      scope.kind === 'spec' && !scope.allowTxOnly
     );
   }
   state.plugin = createTransactionPluginSelector(registry, state, state.plugin);
@@ -2994,7 +2994,7 @@ export const getUpdateView = <
         new WeakMap(),
         origin,
         { editor, transaction: txRecord, group: groupName, path: [] },
-        specContext?.kind === 'spec'
+        specContext?.kind === 'spec' && !specContext.allowTxOnly
       );
     };
 

@@ -21,6 +21,7 @@ import {
   getPluginContributions,
   hasNonWritableAt,
   landNodePropertiesAt,
+  MAIN_ROOT_KEY,
   resolveLocationRoot,
   type RootKey,
   vetoesWrite,
@@ -121,6 +122,25 @@ export const BaseFormattingPlugin = definePlugin(PLUGINS.formatting, {
 
       if (!source || !RangeApi.isRange(source)) return undefined;
 
+      const sourceRoot = resolveLocationRoot(editor, source);
+      const rootChildren =
+        sourceRoot === MAIN_ROOT_KEY
+          ? state.children()
+          : state.root(sourceRoot);
+
+      if (!rootChildren) return undefined;
+
+      const nodeAt = (path: Path): Descendant | undefined => {
+        let current: Descendant | undefined = rootChildren[path[0] ?? -1];
+
+        for (let i = 1; i < path.length; i += 1) {
+          if (!current || !NodeApi.isElement(current)) return undefined;
+          current = current.children[path[i]];
+        }
+
+        return current;
+      };
+
       const start = RangeApi.start(source);
       const collapsed = RangeApi.isCollapsed(source);
       const first = state.nodes
@@ -136,7 +156,7 @@ export const BaseFormattingPlugin = definePlugin(PLUGINS.formatting, {
               return false;
             }
 
-            const [parent] = state.nodes.parent(path) ?? [];
+            const parent = nodeAt(PathApi.parent(path));
 
             return (
               !!parent &&
@@ -152,9 +172,14 @@ export const BaseFormattingPlugin = definePlugin(PLUGINS.formatting, {
       if (!first || !NodeApi.isText(first[0])) return undefined;
 
       const [leaf, leafPath] = first;
-      const types = Array.from(
-        state.nodes.levels({ at: PathApi.parent(leafPath), reverse: true })
-      ).flatMap(([node]) => (NodeApi.isElement(node) ? [node.type] : []));
+      const types = PathApi.ancestors(leafPath, { reverse: true }).flatMap(
+        (ancestorPath) => {
+          if (ancestorPath.length === 0) return [];
+          const ancestor = nodeAt(ancestorPath);
+
+          return ancestor && NodeApi.isElement(ancestor) ? [ancestor.type] : [];
+        }
+      );
       const text = Object.fromEntries(
         Object.entries(leaf).filter(
           ([key]) =>
@@ -175,11 +200,19 @@ export const BaseFormattingPlugin = definePlugin(PLUGINS.formatting, {
 
       const [block, blockPath] = covered;
       const contributions = getPluginContributions(editor, formatting);
+      const parentPath = PathApi.parent(blockPath);
+      const parentBlock =
+        parentPath.length > 0 ? nodeAt(parentPath) : undefined;
       const entry = {
         index: blockPath.at(-1) ?? 0,
         node: block,
         path: blockPath,
-        siblings: state.nodes.children(PathApi.parent(blockPath)),
+        siblings:
+          parentPath.length === 0
+            ? rootChildren
+            : parentBlock && NodeApi.isElement(parentBlock)
+              ? parentBlock.children
+              : [],
       };
       const kept = (key: string) =>
         contributions.some((contribution) =>

@@ -376,6 +376,7 @@ export type TransactionSpecContext = {
   draftEpoch: number;
   exitAnchorScope: AnchorScopeExit;
   id: object;
+  allowTxOnly?: boolean;
   isCommandFrame?: boolean;
   kind: 'spec' | 'update';
   lastSpecLanding?: DraftTrack;

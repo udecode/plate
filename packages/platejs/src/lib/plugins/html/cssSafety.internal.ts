@@ -15,10 +15,6 @@ const hasControlCharacter = (value: string): boolean => {
   for (let index = 0; index < value.length; index += 1) {
     const code = value.charCodeAt(index);
 
-    // Allow standard CSS whitespace (TAB, LF, FF, CR); reject NUL and other C0/C1 controls.
-    if (code === 0x09 || code === 0x0a || code === 0x0c || code === 0x0d) {
-      continue;
-    }
     if (code <= 0x1f || (code >= 0x7f && code <= 0x9f)) return true;
   }
 
@@ -116,6 +112,7 @@ export const isResourceBearingCss = (value: string): boolean => {
  * characters, and resource/expression functions are rejected.
  */
 export const isSafeStyleValue = (value: string): boolean => {
+  if (value.trim().length === 0) return false;
   if (hasControlCharacter(value)) return false;
   if (value.includes('<') || value.includes('>')) return false;
   if (hasUnbalancedCssDelimiters(value)) return false;
