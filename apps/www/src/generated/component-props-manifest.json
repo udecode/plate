@@ -820,6 +820,63 @@
         ]
       }
     ],
+    "cursor-chat": [
+      {
+        "name": "BoardCursorChatSurface",
+        "props": [
+          {
+            "name": "initialPointer",
+            "required": true,
+            "type": "Readonly<{ x: number; y: number }>"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/cursor-chat.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-cursor-chat-phase"
+          },
+          {
+            "name": "data-slot",
+            "values": [
+              "board-cursor-chat-input",
+              "board-cursor-chat-local",
+              "board-cursor-chat-surface"
+            ]
+          }
+        ],
+        "description": "Synced sticky-note board surface supporting `/` spatial cursor chat and keyword-triggered emoji bursts over Plate sync presence."
+      },
+      {
+        "name": "CursorChatOverlay",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/cursor-chat.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-cursor-chat-phase"
+          },
+          {
+            "name": "data-local-actor"
+          },
+          {
+            "name": "data-quick-emote"
+          },
+          {
+            "name": "data-slot",
+            "values": [
+              "cursor-chat-input",
+              "cursor-chat-local-bubble",
+              "cursor-chat-preview-emote",
+              "cursor-chat-quick-emote",
+              "cursor-chat-send"
+            ]
+          }
+        ],
+        "description": "Interactive local + remote ephemeral cursor chat overlay attached to a Plate editor's live caret. Press `/` in the editor to open a speech bubble that streams keystrokes and keyword-triggered emoji particle bursts to peers via `editor.api.sync.setPresenceMeta`.",
+        "extends": [
+          "EditableSiblingProps"
+        ]
+      }
+    ],
     "details": [
       {
         "name": "DetailsElement",

@@ -696,6 +696,28 @@ export const editorComponents: Registry['items'] = [
     type: 'registry:component',
   },
   {
+    description:
+      'Ephemeral / cursor chat speech bubbles and keyword-triggered emoji particle bursts synchronized over Plate native sync presence.',
+    files: [
+      {
+        path: 'components/editor/cursor-chat-engine.ts',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/cursor-chat.tsx',
+        type: 'registry:component',
+      },
+    ],
+    meta: {
+      docs: [{ route: '/docs/sync', title: 'Sync' }],
+      examples: ['cursor-chat-demo'],
+      label: 'New',
+    },
+    name: 'cursor-chat',
+    title: 'Cursor Chat',
+    type: 'registry:component',
+  },
+  {
     description: 'A menu for additional text formatting options.',
     files: [
       {
@@ -800,7 +822,7 @@ export const editorComponents: Registry['items'] = [
     ],
     meta: {
       docs: [{ route: '/docs/sync' }],
-      examples: ['collaboration-demo'],
+      examples: ['collaboration-demo', 'cursor-chat-demo'],
     },
     name: 'remote-cursor-overlay',
     title: 'Remote Cursor Overlay',

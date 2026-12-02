@@ -1,0 +1,56 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-02-cursor-chat-demo",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-02-cursor-chat-demo.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-02",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "new",
+  "summary": "Add ephemeral Cursor Chat component and emote burst demo",
+  "targets": [
+    {
+      "name": "cursor-chat",
+      "files": [
+        "apps/www/src/registry/components/editor/cursor-chat-engine.ts",
+        "apps/www/src/registry/components/editor/cursor-chat.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "cursor-chat-demo",
+      "files": ["apps/www/src/registry/examples/cursor-chat-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-02-cursor-chat-ephemeral-emote-burst-demo-4954229c",
+      "kind": "new",
+      "summary": "Add ephemeral Cursor Chat component and emote burst demo",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["cursor-chat", "cursor-chat-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-02",
+          "entry": "2026-12-02-cursor-chat-demo",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

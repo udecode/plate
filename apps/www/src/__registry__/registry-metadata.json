@@ -1,5 +1,5 @@
 {
-  "generation": "7a2f129b34a9fa2464d0433deb8fa45991796e31ef7f958f01a1e2c9fd823e17",
+  "generation": "c0fd4350535e8f37c0d955d34595061ba813466f2e5135e4460f370bd245d105",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -1396,6 +1396,46 @@
           ]
         },
         {
+          "description": "Ephemeral / cursor chat speech bubbles and keyword-triggered emoji particle bursts synchronized over Plate native sync presence.",
+          "files": [
+            {
+              "path": "components/editor/cursor-chat-engine.ts",
+              "type": "registry:component",
+              "target": "@components/editor/cursor-chat-engine.ts"
+            },
+            {
+              "path": "components/editor/cursor-chat.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/cursor-chat.tsx"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/sync",
+                "title": "Sync"
+              }
+            ],
+            "examples": [
+              "cursor-chat-demo"
+            ],
+            "label": "New"
+          },
+          "name": "cursor-chat",
+          "title": "Cursor Chat",
+          "type": "registry:component",
+          "dependencies": [
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/remote-cursor-overlay",
+            "@plate/user-directory"
+          ]
+        },
+        {
           "description": "A menu for additional text formatting options.",
           "files": [
             {
@@ -1597,7 +1637,8 @@
               }
             ],
             "examples": [
-              "collaboration-demo"
+              "collaboration-demo",
+              "cursor-chat-demo"
             ]
           },
           "name": "remote-cursor-overlay",
@@ -7252,6 +7293,42 @@
           ]
         },
         {
+          "description": "Press / in a shared Plate doc or sticky board to attach an ephemeral speech bubble to your live caret with keyword-triggered emoji particle bursts synced across peers.",
+          "files": [
+            {
+              "path": "examples/cursor-chat-demo.tsx",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "containerClassName": "h-dvh",
+            "docs": [
+              {
+                "route": "/docs/sync",
+                "title": "Sync"
+              }
+            ],
+            "registry": false
+          },
+          "name": "cursor-chat-demo",
+          "title": "Cursor chat & emote burst",
+          "type": "registry:example",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/basic-blocks",
+            "@plate/basic-marks",
+            "@plate/cursor-chat",
+            "@plate/editor",
+            "@plate/remote-cursor-overlay",
+            "@plate/user-directory",
+            "button"
+          ]
+        },
+        {
           "description": "Restrict the editor to a single block.",
           "files": [
             {
@@ -10896,6 +10973,46 @@
           ]
         },
         {
+          "description": "Ephemeral / cursor chat speech bubbles and keyword-triggered emoji particle bursts synchronized over Plate native sync presence.",
+          "files": [
+            {
+              "path": "components/editor/cursor-chat-engine.ts",
+              "type": "registry:component",
+              "target": "@components/editor/cursor-chat-engine.ts"
+            },
+            {
+              "path": "components/editor/cursor-chat.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/cursor-chat.tsx"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/sync",
+                "title": "Sync"
+              }
+            ],
+            "examples": [
+              "cursor-chat-demo"
+            ],
+            "label": "New"
+          },
+          "name": "cursor-chat",
+          "title": "Cursor Chat",
+          "type": "registry:component",
+          "dependencies": [
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/remote-cursor-overlay",
+            "@plate/user-directory"
+          ]
+        },
+        {
           "description": "A menu for additional text formatting options.",
           "files": [
             {
@@ -11097,7 +11214,8 @@
               }
             ],
             "examples": [
-              "collaboration-demo"
+              "collaboration-demo",
+              "cursor-chat-demo"
             ]
           },
           "name": "remote-cursor-overlay",
@@ -16745,6 +16863,42 @@
             "@plate/board-fairies",
             "@plate/editor",
             "@plate/suggestion",
+            "@plate/user-directory",
+            "button"
+          ]
+        },
+        {
+          "description": "Press / in a shared Plate doc or sticky board to attach an ephemeral speech bubble to your live caret with keyword-triggered emoji particle bursts synced across peers.",
+          "files": [
+            {
+              "path": "examples/cursor-chat-demo.tsx",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "containerClassName": "h-dvh",
+            "docs": [
+              {
+                "route": "/docs/sync",
+                "title": "Sync"
+              }
+            ],
+            "registry": false
+          },
+          "name": "cursor-chat-demo",
+          "title": "Cursor chat & emote burst",
+          "type": "registry:example",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/basic-blocks",
+            "@plate/basic-marks",
+            "@plate/cursor-chat",
+            "@plate/editor",
+            "@plate/remote-cursor-overlay",
             "@plate/user-directory",
             "button"
           ]

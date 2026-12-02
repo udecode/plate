@@ -56,6 +56,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-02-cursor-chat-demo",
+      "href": "/registry/changelog/2026-12-02-cursor-chat-demo.json",
+      "status": "draft",
+      "kind": "new",
+      "summary": "Add ephemeral Cursor Chat component and emote burst demo",
+      "change": {
+        "type": "source",
+        "date": "2026-12-02",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["cursor-chat", "cursor-chat-demo"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-02-ink-gestures-demo",
       "href": "/registry/changelog/2026-12-02-ink-gestures-demo.json",
       "status": "draft",

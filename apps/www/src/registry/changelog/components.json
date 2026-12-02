@@ -91,6 +91,8 @@
     ],
     "board-fairies": ["2026-12-02-board-fairies-demo"],
     "board-fairies-demo": ["2026-12-02-board-fairies-demo"],
+    "cursor-chat": ["2026-12-02-cursor-chat-demo"],
+    "cursor-chat-demo": ["2026-12-02-cursor-chat-demo"],
     "ink-gestures": ["2026-12-02-ink-gestures-demo"],
     "ink-gestures-demo": ["2026-12-02-ink-gestures-demo"],
     "mobile-diff": ["2026-12-02-mobile-diff-demo"],

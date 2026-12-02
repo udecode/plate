@@ -671,6 +671,28 @@ export const demoExamples: Registry['items'] = (
       type: 'registry:example',
     },
     {
+      description:
+        'Press / in a shared Plate doc or sticky board to attach an ephemeral speech bubble to your live caret with keyword-triggered emoji particle bursts synced across peers.',
+      files: [
+        {
+          path: 'examples/cursor-chat-demo.tsx',
+          type: 'registry:example',
+        },
+      ],
+      meta: {
+        containerClassName: 'h-dvh',
+        docs: [
+          {
+            route: '/docs/sync',
+            title: 'Sync',
+          },
+        ],
+      },
+      name: 'cursor-chat-demo',
+      title: 'Cursor chat & emote burst',
+      type: 'registry:example',
+    },
+    {
       description: 'Restrict the editor to a single block.',
       files: [
         {

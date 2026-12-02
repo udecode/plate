@@ -1365,6 +1365,45 @@
       "type": "registry:component"
     },
     {
+      "name": "cursor-chat",
+      "title": "Cursor Chat",
+      "description": "Ephemeral / cursor chat speech bubbles and keyword-triggered emoji particle bursts synchronized over Plate native sync presence.",
+      "dependencies": [
+        "cn",
+        "diff-match-patch-ts@^0.6.0",
+        "platejs"
+      ],
+      "registryDependencies": [
+        "https://platejs.org/r/remote-cursor-overlay.json",
+        "https://platejs.org/r/user-directory.json"
+      ],
+      "files": [
+        {
+          "path": "src/registry/components/editor/cursor-chat-engine.ts",
+          "type": "registry:component",
+          "target": "@components/editor/cursor-chat-engine.ts"
+        },
+        {
+          "path": "src/registry/components/editor/cursor-chat.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/cursor-chat.tsx"
+        }
+      ],
+      "meta": {
+        "docs": [
+          {
+            "route": "/docs/sync",
+            "title": "Sync"
+          }
+        ],
+        "examples": [
+          "cursor-chat-demo"
+        ],
+        "label": "New"
+      },
+      "type": "registry:component"
+    },
+    {
       "name": "more-toolbar-button",
       "title": "More Toolbar Button",
       "description": "A menu for additional text formatting options.",
@@ -1572,7 +1611,8 @@
           }
         ],
         "examples": [
-          "collaboration-demo"
+          "collaboration-demo",
+          "cursor-chat-demo"
         ]
       },
       "type": "registry:component"

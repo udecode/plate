@@ -27,7 +27,8 @@
       }
     ],
     "examples": [
-      "collaboration-demo"
+      "collaboration-demo",
+      "cursor-chat-demo"
     ]
   },
   "type": "registry:component"
