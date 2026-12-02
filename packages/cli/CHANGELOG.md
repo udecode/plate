@@ -1,5 +1,11 @@
 # @platejs/cli
 
+## 54.0.0-beta.14
+
+### Patch Changes
+
+- [`7df6585`](https://github.com/udecode/plate/commit/7df6585a0c520d1a6a56d7bb566d9c8e88cc2b02) by [@zbeyens](https://github.com/zbeyens) – Fix CLI startup failing when `platejs` is not installed alongside `@platejs/cli` (such as under `npx`)
+
 ## 54.0.0-beta.13
 
 ### Patch Changes

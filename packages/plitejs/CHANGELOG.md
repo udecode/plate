@@ -1,5 +1,17 @@
 # plite
 
+## 54.0.0-beta.14
+
+### Patch Changes
+
+- [`e151464`](https://github.com/udecode/plate/commit/e1514645977ba95f1daaf06542c6f22b03d96379) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Refuse mirrored field fills atomically across default, mixed, post-patch, same-transaction, and exclusive child-root `editor.update` commits when a field or same-name sibling holds a pending authored deletion, while keeping `collaboration`-tagged peer commits and standalone or batch authored review decisions unblocked.
+
+- [`7df6585`](https://github.com/udecode/plate/commit/7df6585a0c520d1a6a56d7bb566d9c8e88cc2b02) by [@zbeyens](https://github.com/zbeyens) – Fix bundler builds failing on missing optional `diff-match-patch-ts` peer dependency when importing `plitejs/authored` or `platejs/react` without `plitejs/diff`
+
+- [`3ee12e6`](https://github.com/udecode/plate/commit/3ee12e63cce565281accbe8279b36bc7dd202ddb) by [@zbeyens](https://github.com/zbeyens) – Keep cross-root selection highlights visible inside child roots after blocks are inserted or split above them
+
 ## 54.0.0-beta.13
 
 ### Patch Changes
