@@ -159,6 +159,8 @@
       "2026-10-12-neutral-stored-names",
       "2026-10-08-emoji-frimousse"
     ],
+    "template": ["2026-12-02-template"],
+    "template-demo": ["2026-12-02-template"],
     "editor": [
       "2026-12-02-ui-print-sync-realm-hardening",
       "2026-12-01-ui-hardening-a11y-mobile-print",

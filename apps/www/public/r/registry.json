@@ -5496,6 +5496,67 @@
       "type": "registry:component"
     },
     {
+      "name": "template",
+      "title": "Locked Templates & Intake",
+      "description": "Locked contract templates with typed variables, conditional if/else clauses, repeating table rows, schema-derived intake forms, signature capture, and isolated batch mail-merge.",
+      "dependencies": [
+        "diff-match-patch-ts@^0.6.0",
+        "platejs"
+      ],
+      "registryDependencies": [
+        "https://platejs.org/r/basic-blocks.json",
+        "https://platejs.org/r/basic-blocks-static.json",
+        "https://platejs.org/r/basic-marks.json",
+        "https://platejs.org/r/basic-marks-static.json",
+        "https://platejs.org/r/details.json",
+        "https://platejs.org/r/details-static.json",
+        "https://platejs.org/r/editor-dropdown-menu.json",
+        "https://platejs.org/r/field.json",
+        "https://platejs.org/r/field-static.json",
+        "https://platejs.org/r/lock.json",
+        "https://platejs.org/r/table.json",
+        "https://platejs.org/r/table-static.json",
+        "https://platejs.org/r/toolbar.json",
+        "button",
+        "input",
+        "label"
+      ],
+      "files": [
+        {
+          "path": "src/registry/components/editor/template-compiler.ts",
+          "type": "registry:lib",
+          "target": "@components/editor/template-compiler.ts"
+        },
+        {
+          "path": "src/registry/components/editor/template-plugin.ts",
+          "type": "registry:lib",
+          "target": "@components/editor/template-plugin.ts"
+        },
+        {
+          "path": "src/registry/components/editor/template.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/template.tsx"
+        },
+        {
+          "path": "src/registry/components/editor/template-static.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/template-static.tsx"
+        }
+      ],
+      "meta": {
+        "docs": [
+          {
+            "route": "/docs/field",
+            "title": "Field"
+          }
+        ],
+        "examples": [
+          "template-demo"
+        ]
+      },
+      "type": "registry:component"
+    },
+    {
       "name": "ai-api",
       "dependencies": [
         "@ai-sdk/gateway@4",

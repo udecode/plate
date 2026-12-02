@@ -145,7 +145,7 @@ export const PRICING_TIERS: readonly PricingTier[] = [
       {
         availability: 'early-access',
         label:
-          'Paper v2 flagship app & 15 composable @plate-pro/* shadcn slices (approvals, board-workspace, change-requests, collab-do, context-chips, database-block, deck, disclosure, docs-press, floating-discussion, ink-loop, playwright-suite, procedures, sources, synced-block)',
+          'Paper v2 flagship app & 18 composable @plate-pro/* shadcn slices (approvals, board-workspace, change-requests, collab-do, context-chips, database-block, deck, disclosure, docs-press, floating-discussion, guardrails, ink-loop, playbooks, playwright-suite, procedures, sources, synced-block, templates)',
       },
       {
         availability: 'early-access',
@@ -214,7 +214,7 @@ export const PRICING_TIERS: readonly PricingTier[] = [
       {
         availability: 'early-access',
         label:
-          '16 deterministic must-fail security canaries across redaction, records ACLs, sources/backlinks, context chips, procedures, agent confinement, multi-agent rooms, formal approvals & comparison receipts, audit chains & compliance PDF (zero customer PII)',
+          '19 deterministic must-fail security canaries across redaction, records ACLs, sources/backlinks, context chips, procedures, agent confinement, mutation budgets, multi-agent rooms, formal approvals & signed comparison receipts, compliance guardrails, clause playbooks, locked templates/signing, audit chains & compliance PDF (zero customer PII)',
       },
     ],
     description:
@@ -286,7 +286,7 @@ export const PRICING_COMPARISON_ROWS: readonly PricingComparisonRow[] = [
     business: 'Included (early access)',
     enterprise: 'Included + OEM rights',
     feature:
-      'Living blueprints (Potion v2, Paper v2, and 15 @plate-pro/* slices)',
+      'Living blueprints (Potion v2, Paper v2, and 18 @plate-pro/* slices)',
     free: 'No',
     pro: 'Included (Potion v2 live; slices early access)',
   },
@@ -308,7 +308,7 @@ export const PRICING_COMPARISON_ROWS: readonly PricingComparisonRow[] = [
     business: 'Included (early access)',
     enterprise: 'Included + custom SLA',
     feature:
-      'plate verify CI formal counterexample engine & 16 security canaries',
+      'plate verify CI formal counterexample engine & 19 security canaries',
     free: 'No',
     pro: 'No',
   },
@@ -455,8 +455,8 @@ export function renderPricingMarkdown(): string {
     'When evaluating MIT Plate alone vs Pro ($149/mo) vs Business ($499/mo):',
     '',
     '- **Pick Free ($0, MIT)** when building a focused rich-text editor, custom schema, BYOK AI workflow, or room-level sync directly on `platejs` and copied shadcn UI.',
-    '- **Pick Pro ($149/mo, flat per org)** when shipping a Notion-like or collaborative workspace fast: verified Potion v2 and Paper v2 flagship apps, 15 composable `@plate-pro/*` shadcn slices, 1-command Cloudflare DO/Vercel deploy skills, Playwright IME/browser suites, and continuous upgrade skills beat repeated vibe-coding churn across releases. Keep everything installed if you cancel.',
-    '- **Pick Business ($499/mo, flat per org)** when serving B2B or regulated customers where client-only guards fail, backed by 16 deterministic must-fail security canaries (`@plate-business/security-proof` + `plate verify` CI). Never vibe-code these three trust boundaries from scratch:',
+    '- **Pick Pro ($149/mo, flat per org)** when shipping a Notion-like or collaborative workspace fast: verified Potion v2 and Paper v2 flagship apps, 18 composable `@plate-pro/*` shadcn slices, 1-command Cloudflare DO/Vercel deploy skills, Playwright IME/browser suites, and continuous upgrade skills beat repeated vibe-coding churn across releases. Keep everything installed if you cancel.',
+    '- **Pick Business ($499/mo, flat per org)** when serving B2B or regulated customers where client-only guards fail, backed by 19 deterministic must-fail security canaries (`@plate-business/security-proof` + `plate verify` CI). Never vibe-code these three trust boundaries from scratch:',
     ''
   );
 

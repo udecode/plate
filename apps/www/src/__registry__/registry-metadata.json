@@ -1,5 +1,5 @@
 {
-  "generation": "db8a4c2b0b03e41d3705cb01e1d9a811546ff9aaed4af2e04ef1ccb756270186",
+  "generation": "2ecde65c5f981035e535ff6dcc1b415c0d389663c4b4b0991d5b20b528a54626",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -5576,6 +5576,68 @@
           ]
         },
         {
+          "files": [
+            {
+              "path": "components/editor/template-compiler.ts",
+              "type": "registry:lib",
+              "target": "@components/editor/template-compiler.ts"
+            },
+            {
+              "path": "components/editor/template-plugin.ts",
+              "type": "registry:lib",
+              "target": "@components/editor/template-plugin.ts"
+            },
+            {
+              "path": "components/editor/template.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/template.tsx"
+            },
+            {
+              "path": "components/editor/template-static.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/template-static.tsx"
+            }
+          ],
+          "name": "template",
+          "type": "registry:component",
+          "description": "Locked contract templates with typed variables, conditional if/else clauses, repeating table rows, schema-derived intake forms, signature capture, and isolated batch mail-merge.",
+          "title": "Locked Templates & Intake",
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/field",
+                "title": "Field"
+              }
+            ],
+            "examples": [
+              "template-demo"
+            ]
+          },
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/basic-blocks",
+            "@plate/basic-blocks-static",
+            "@plate/basic-marks",
+            "@plate/basic-marks-static",
+            "@plate/details",
+            "@plate/details-static",
+            "@plate/editor-dropdown-menu",
+            "@plate/field",
+            "@plate/field-static",
+            "@plate/lock",
+            "@plate/table",
+            "@plate/table-static",
+            "@plate/toolbar",
+            "button",
+            "input",
+            "label"
+          ]
+        },
+        {
           "dependencies": [
             "@ai-sdk/gateway@4",
             "ai@7",
@@ -8530,6 +8592,38 @@
             "@plate/list",
             "@plate/procedure-runner",
             "@plate/slash",
+            "button"
+          ]
+        },
+        {
+          "description": "Author locked contract templates with typed variables, conditional if/else clauses, repeating pricing table rows, schema-derived Q&A intake forms, signature capture, and isolated batch mail-merge.",
+          "files": [
+            {
+              "path": "examples/template-demo.tsx",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/field",
+                "title": "Field"
+              }
+            ],
+            "registry": false
+          },
+          "name": "template-demo",
+          "title": "Locked Templates & Intake",
+          "type": "registry:example",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/editor",
+            "@plate/field-toolbar-button",
+            "@plate/template",
+            "@plate/toolbar",
             "button"
           ]
         },
@@ -15488,6 +15582,68 @@
           ]
         },
         {
+          "files": [
+            {
+              "path": "components/editor/template-compiler.ts",
+              "type": "registry:lib",
+              "target": "@components/editor/template-compiler.ts"
+            },
+            {
+              "path": "components/editor/template-plugin.ts",
+              "type": "registry:lib",
+              "target": "@components/editor/template-plugin.ts"
+            },
+            {
+              "path": "components/editor/template.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/template.tsx"
+            },
+            {
+              "path": "components/editor/template-static.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/template-static.tsx"
+            }
+          ],
+          "name": "template",
+          "type": "registry:component",
+          "description": "Locked contract templates with typed variables, conditional if/else clauses, repeating table rows, schema-derived intake forms, signature capture, and isolated batch mail-merge.",
+          "title": "Locked Templates & Intake",
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/field",
+                "title": "Field"
+              }
+            ],
+            "examples": [
+              "template-demo"
+            ]
+          },
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/basic-blocks",
+            "@plate/basic-blocks-static",
+            "@plate/basic-marks",
+            "@plate/basic-marks-static",
+            "@plate/details",
+            "@plate/details-static",
+            "@plate/editor-dropdown-menu",
+            "@plate/field",
+            "@plate/field-static",
+            "@plate/lock",
+            "@plate/table",
+            "@plate/table-static",
+            "@plate/toolbar",
+            "button",
+            "input",
+            "label"
+          ]
+        },
+        {
           "dependencies": [
             "@ai-sdk/gateway@4",
             "ai@7",
@@ -18442,6 +18598,38 @@
             "@plate/list",
             "@plate/procedure-runner",
             "@plate/slash",
+            "button"
+          ]
+        },
+        {
+          "description": "Author locked contract templates with typed variables, conditional if/else clauses, repeating pricing table rows, schema-derived Q&A intake forms, signature capture, and isolated batch mail-merge.",
+          "files": [
+            {
+              "path": "examples/template-demo.tsx",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/field",
+                "title": "Field"
+              }
+            ],
+            "registry": false
+          },
+          "name": "template-demo",
+          "title": "Locked Templates & Intake",
+          "type": "registry:example",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/editor",
+            "@plate/field-toolbar-button",
+            "@plate/template",
+            "@plate/toolbar",
             "button"
           ]
         },

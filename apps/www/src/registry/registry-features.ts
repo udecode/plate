@@ -1467,4 +1467,33 @@ export const registryFeatures: Registry['items'] = [
       examples: ['details-demo'],
     },
   },
+  {
+    files: [
+      {
+        path: 'components/editor/template-compiler.ts',
+        type: 'registry:lib',
+      },
+      {
+        path: 'components/editor/template-plugin.ts',
+        type: 'registry:lib',
+      },
+      {
+        path: 'components/editor/template.tsx',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/template-static.tsx',
+        type: 'registry:component',
+      },
+    ],
+    name: 'template',
+    type: 'registry:component',
+    description:
+      'Locked contract templates with typed variables, conditional if/else clauses, repeating table rows, schema-derived intake forms, signature capture, and isolated batch mail-merge.',
+    title: 'Locked Templates & Intake',
+    meta: {
+      docs: [{ route: '/docs/field', title: 'Field' }],
+      examples: ['template-demo'],
+    },
+  },
 ];

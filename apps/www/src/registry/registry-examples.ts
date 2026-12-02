@@ -1240,6 +1240,17 @@ export const demoExamples: Registry['items'] = (
     },
     {
       description:
+        'Author locked contract templates with typed variables, conditional if/else clauses, repeating pricing table rows, schema-derived Q&A intake forms, signature capture, and isolated batch mail-merge.',
+      files: [{ path: 'examples/template-demo.tsx', type: 'registry:example' }],
+      meta: {
+        docs: [{ route: '/docs/field', title: 'Field' }],
+      },
+      name: 'template-demo',
+      title: 'Locked Templates & Intake',
+      type: 'registry:example',
+    },
+    {
+      description:
         'Author a lease template: insert fields from the toolbar and click a chip to change its kind, role, name or condition.',
       files: [
         { path: 'examples/field-authoring-demo.tsx', type: 'registry:example' },

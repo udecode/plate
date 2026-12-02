@@ -182,6 +182,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-02-template",
+      "href": "/registry/changelog/2026-12-02-template.json",
+      "status": "draft",
+      "kind": "new",
+      "summary": "Add locked templates, conditional clauses, Q&A intake forms, and batch mail-merge",
+      "change": {
+        "type": "source",
+        "date": "2026-12-02",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["template", "template-demo"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-02-ui-print-sync-realm-hardening",
       "href": "/registry/changelog/2026-12-02-ui-print-sync-realm-hardening.json",
       "status": "draft",

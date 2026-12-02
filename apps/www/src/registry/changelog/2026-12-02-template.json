@@ -1,0 +1,58 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-02-template",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-02-template.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-02",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "new",
+  "summary": "Add locked templates, conditional clauses, Q&A intake forms, and batch mail-merge",
+  "targets": [
+    {
+      "name": "template",
+      "files": [
+        "apps/www/src/registry/components/editor/template-compiler.ts",
+        "apps/www/src/registry/components/editor/template-plugin.ts",
+        "apps/www/src/registry/components/editor/template-static.tsx",
+        "apps/www/src/registry/components/editor/template.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "template-demo",
+      "files": ["apps/www/src/registry/examples/template-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-02-template-locked-templates-conditional-clauses-34a3f2dc",
+      "kind": "new",
+      "summary": "Add locked templates, conditional clauses, Q&A intake forms, and batch mail-merge",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["template", "template-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-02",
+          "entry": "2026-12-02-template",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
