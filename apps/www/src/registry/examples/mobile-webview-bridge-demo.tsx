@@ -1,9 +1,12 @@
 'use client';
 
+import { cn } from 'cn';
 import {
   BoldIcon,
+  ChevronDownIcon,
   Heading2Icon,
   ItalicIcon,
+  KeyboardIcon,
   ListIcon,
   LockIcon,
   LockOpenIcon,
@@ -18,6 +21,11 @@ import { createEditor, EditorRoot } from 'platejs/react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from '@/components/ui/collapsible';
 import { BasicBlocksKit } from '@/registry/components/editor/basic-blocks';
 import { BasicMarksKit } from '@/registry/components/editor/basic-marks';
 import {
@@ -44,23 +52,50 @@ type WireLogEntry = {
 
 const INITIAL_VALUE: Value = [
   {
-    children: [{ text: 'Mobile WebView Bridge' }],
+    children: [{ text: 'Lisbon trip notes' }],
     level: 2,
     type: 'heading',
   },
   {
     children: [
-      { text: 'Edit here, toggle native toolbar buttons below, or trigger a ' },
-      { bold: true, text: 'WKWebView reload' },
-      { text: ' to see automatic ' },
-      { code: true, text: 'lastContent' },
-      { text: ' replay.' },
+      { text: 'Format this note with the ' },
+      { bold: true, text: 'native toolbar' },
+      { text: ' below. Reload the WebView and the draft comes right back.' },
     ],
     type: 'paragraph',
   },
 ];
 
-const INSET_PRESETS = [0, 120, 240] as const;
+const KEYBOARD_HEIGHT = 216;
+
+const KEYBOARD_ROWS = ['qwertyuiop', 'asdfghjkl', 'zxcvbnm'].map((row) =>
+  row.split('')
+);
+
+const TOOLBAR_COMMANDS: ReadonlyArray<{
+  icon: React.ReactNode;
+  label: string;
+  name: string;
+}> = [
+  { icon: <BoldIcon className="size-4" />, label: 'Bold', name: 'bold' },
+  { icon: <ItalicIcon className="size-4" />, label: 'Italic', name: 'italic' },
+  {
+    icon: <UnderlineIcon className="size-4" />,
+    label: 'Underline',
+    name: 'underline',
+  },
+  { icon: <Heading2Icon className="size-4" />, label: 'Heading 2', name: 'h2' },
+  {
+    icon: <QuoteIcon className="size-4" />,
+    label: 'Blockquote',
+    name: 'blockquote',
+  },
+  {
+    icon: <ListIcon className="size-4" />,
+    label: 'Bulleted list',
+    name: 'bulletedList',
+  },
+];
 
 function SimulatedWebView({
   onBridgeReady,
@@ -110,9 +145,9 @@ function SimulatedWebView({
         <EditorFrame className="min-h-0 flex-1">
           <EditorContainer className="h-full overflow-y-auto overscroll-contain bg-background">
             <Editor
-              aria-label="Simulated mobile WebView editor"
+              aria-label="Mobile WebView editor"
               className="px-4 pt-3 pb-6 text-sm leading-relaxed [&_h2]:mb-2 [&_h2]:text-base [&_h2]:font-semibold [&_p]:mb-2"
-              placeholder="Write inside the WebView..."
+              placeholder="Write a note…"
               variant="none"
             />
           </EditorContainer>
@@ -124,8 +159,7 @@ function SimulatedWebView({
 
 export default function MobileWebViewBridgeDemo() {
   const [webViewKey, setWebViewKey] = React.useState(0);
-  const [reloads, setReloads] = React.useState(0);
-  const [insetBottom, setInsetBottom] = React.useState<number>(0);
+  const [keyboardOpen, setKeyboardOpen] = React.useState(false);
   const [readOnly, setReadOnly] = React.useState(false);
   const [ready, setReady] = React.useState(false);
   const [editorState, setEditorState] =
@@ -144,7 +178,7 @@ export default function MobileWebViewBridgeDemo() {
       nextLogId += 1;
 
       setWireLog((previous) =>
-        [{ direction, id, payload }, ...previous].slice(0, 10)
+        [{ direction, id, payload }, ...previous].slice(0, 20)
       );
     };
 
@@ -175,10 +209,9 @@ export default function MobileWebViewBridgeDemo() {
     void session.host.sendCommand(name).catch(() => {});
   };
 
-  const simulateReload = () => {
+  const reloadWebView = () => {
     setReady(false);
     session.host.handleWebViewTerminate();
-    setReloads((count) => count + 1);
     setWebViewKey((current) => current + 1);
   };
 
@@ -188,197 +221,199 @@ export default function MobileWebViewBridgeDemo() {
     session.host.setReadOnly(next);
   };
 
-  const applyInset = (bottom: number) => {
-    setInsetBottom(bottom);
-    session.host.setInset(bottom);
+  const toggleKeyboard = () => {
+    const next = !keyboardOpen;
+    setKeyboardOpen(next);
+    session.host.setInset(next ? KEYBOARD_HEIGHT : 0);
   };
 
   const active = editorState?.active ?? {};
 
   return (
     <div
-      className="grid w-full gap-4 p-4 md:grid-cols-[minmax(0,390px)_minmax(0,1fr)]"
+      className="flex w-full flex-col items-center gap-4 px-4 py-6"
       data-slot="mobile-webview-bridge-demo"
     >
-      <div className="flex h-[460px] flex-col overflow-hidden rounded-2xl border bg-background shadow-sm">
-        <header className="flex shrink-0 items-center justify-between border-b bg-muted/40 px-3.5 py-2 text-xs">
-          <span className="font-medium text-foreground">
-            Native Host + WebView
-          </span>
-          <span
-            className={
-              ready
-                ? 'rounded-full bg-emerald-500/15 px-2 py-0.5 font-medium text-emerald-700 dark:text-emerald-300'
-                : 'rounded-full bg-amber-500/15 px-2 py-0.5 font-medium text-amber-700 dark:text-amber-300'
-            }
-            data-slot="mobile-bridge-status"
-          >
-            {ready ? `Ready (${reloads} reloads)` : 'Reloading'}
-          </span>
-        </header>
-
-        <SimulatedWebView
-          key={webViewKey}
-          onBridgeReady={session.onBridgeReady}
-          onPostToHost={session.onPostToHost}
-        />
-
-        <div
-          aria-label="Native host formatting toolbar"
-          className="flex shrink-0 items-center gap-1 overflow-x-auto border-t bg-muted/30 px-2 py-1.5"
-          data-slot="mobile-host-toolbar"
-          onMouseDown={(event) => event.preventDefault()}
-          role="toolbar"
-          tabIndex={-1}
+      <div
+        aria-label="Native host controls"
+        className="flex items-center gap-1 rounded-full border bg-background p-1 shadow-xs"
+        role="toolbar"
+      >
+        <Button
+          className="rounded-full"
+          onClick={reloadWebView}
+          size="sm"
+          type="button"
+          variant="ghost"
         >
-          {[
-            {
-              icon: <BoldIcon className="size-3.5" />,
-              label: 'Bold',
-              name: 'bold',
-            },
-            {
-              icon: <ItalicIcon className="size-3.5" />,
-              label: 'Italic',
-              name: 'italic',
-            },
-            {
-              icon: <UnderlineIcon className="size-3.5" />,
-              label: 'Underline',
-              name: 'underline',
-            },
-            {
-              icon: <Heading2Icon className="size-3.5" />,
-              label: 'Heading 2',
-              name: 'h2',
-            },
-            {
-              icon: <QuoteIcon className="size-3.5" />,
-              label: 'Blockquote',
-              name: 'blockquote',
-            },
-            {
-              icon: <ListIcon className="size-3.5" />,
-              label: 'Bulleted list',
-              name: 'bulletedList',
-            },
-          ].map(({ icon, label, name }) => (
-            <Button
-              aria-label={label}
-              aria-pressed={Boolean(active[name])}
-              className="size-8 shrink-0 p-0"
-              disabled={!ready || readOnly}
-              key={name}
-              onClick={() => runHostCommand(name)}
-              size="xs"
-              type="button"
-              variant={active[name] ? 'secondary' : 'ghost'}
-            >
-              {icon}
-            </Button>
-          ))}
-          <div className="mx-1 h-4 w-px bg-border" />
-          <Button
-            aria-label="Undo"
-            className="size-8 shrink-0 p-0"
-            disabled={!ready || !editorState?.canUndo}
-            onClick={() => runHostCommand('undo')}
-            size="xs"
-            type="button"
-            variant="ghost"
-          >
-            <Undo2Icon className="size-3.5" />
-          </Button>
-          <Button
-            aria-label="Redo"
-            className="size-8 shrink-0 p-0"
-            disabled={!ready || !editorState?.canRedo}
-            onClick={() => runHostCommand('redo')}
-            size="xs"
-            type="button"
-            variant="ghost"
-          >
-            <Redo2Icon className="size-3.5" />
-          </Button>
-        </div>
+          <RefreshCwIcon />
+          Reload
+        </Button>
+        <Button
+          aria-pressed={readOnly}
+          className="rounded-full"
+          onClick={toggleReadOnly}
+          size="sm"
+          type="button"
+          variant={readOnly ? 'secondary' : 'ghost'}
+        >
+          {readOnly ? <LockIcon /> : <LockOpenIcon />}
+          Lock
+        </Button>
+        <Button
+          aria-pressed={keyboardOpen}
+          className="rounded-full"
+          onClick={toggleKeyboard}
+          size="sm"
+          type="button"
+          variant={keyboardOpen ? 'secondary' : 'ghost'}
+        >
+          <KeyboardIcon />
+          Keyboard
+        </Button>
       </div>
 
-      <div className="flex h-[460px] flex-col overflow-hidden rounded-2xl border bg-background">
-        <div className="flex flex-wrap items-center gap-2 border-b bg-muted/30 p-3">
-          <Button
-            onClick={simulateReload}
-            size="xs"
-            type="button"
-            variant="outline"
-          >
-            <RefreshCwIcon className="size-3.5" />
-            Simulate WKWebView Reload
-          </Button>
-          <Button
-            onClick={toggleReadOnly}
-            size="xs"
-            type="button"
-            variant={readOnly ? 'secondary' : 'outline'}
-          >
-            {readOnly ? (
-              <LockIcon className="size-3.5" />
-            ) : (
-              <LockOpenIcon className="size-3.5" />
+      <div className="relative flex h-[600px] w-[320px] max-w-full flex-col overflow-hidden rounded-[2.5rem] border-[10px] border-neutral-900 bg-background shadow-xl dark:border-neutral-700">
+        <div className="flex h-8 shrink-0 items-center justify-between px-6 text-[11px] font-semibold">
+          <span>9:41</span>
+          <span
+            aria-label={ready ? 'WebView ready' : 'WebView reloading'}
+            className={cn(
+              'size-2 rounded-full transition-colors',
+              ready ? 'bg-emerald-500' : 'animate-pulse bg-amber-500'
             )}
-            {readOnly ? 'Read-only' : 'Editable'}
-          </Button>
-          <div className="flex items-center gap-1 text-xs text-muted-foreground">
-            <span>Inset:</span>
-            {INSET_PRESETS.map((preset) => (
+            data-slot="mobile-bridge-status"
+            data-state={ready ? 'ready' : 'reloading'}
+            role="status"
+          />
+        </div>
+
+        <div className="relative flex min-h-0 flex-1 flex-col pb-11">
+          <SimulatedWebView
+            key={webViewKey}
+            onBridgeReady={session.onBridgeReady}
+            onPostToHost={session.onPostToHost}
+          />
+
+          <div className="absolute inset-x-0 bottom-0">
+            <div
+              aria-label="Native host formatting toolbar"
+              className="flex h-11 items-center gap-0.5 overflow-x-auto border-t bg-muted/80 px-2 backdrop-blur"
+              data-slot="mobile-host-toolbar"
+              onMouseDown={(event) => event.preventDefault()}
+              role="toolbar"
+              tabIndex={-1}
+            >
+              {TOOLBAR_COMMANDS.map(({ icon, label, name }) => (
+                <Button
+                  aria-label={label}
+                  aria-pressed={Boolean(active[name])}
+                  className="size-8 shrink-0 p-0"
+                  disabled={!ready || readOnly}
+                  key={name}
+                  onClick={() => runHostCommand(name)}
+                  size="xs"
+                  type="button"
+                  variant={active[name] ? 'secondary' : 'ghost'}
+                >
+                  {icon}
+                </Button>
+              ))}
+              <div className="mx-1 h-4 w-px shrink-0 bg-border" />
               <Button
-                key={preset}
-                onClick={() => applyInset(preset)}
+                aria-label="Undo"
+                className="size-8 shrink-0 p-0"
+                disabled={!ready || !editorState?.canUndo}
+                onClick={() => runHostCommand('undo')}
                 size="xs"
                 type="button"
-                variant={insetBottom === preset ? 'secondary' : 'ghost'}
+                variant="ghost"
               >
-                {preset}px
+                <Undo2Icon className="size-4" />
               </Button>
-            ))}
+              <Button
+                aria-label="Redo"
+                className="size-8 shrink-0 p-0"
+                disabled={!ready || !editorState?.canRedo}
+                onClick={() => runHostCommand('redo')}
+                size="xs"
+                type="button"
+                variant="ghost"
+              >
+                <Redo2Icon className="size-4" />
+              </Button>
+            </div>
+            {keyboardOpen ? (
+              <div
+                aria-hidden
+                className="flex flex-col gap-1.5 bg-neutral-200 px-1 pt-2 dark:bg-neutral-800"
+                data-slot="mobile-keyboard"
+                style={{ height: KEYBOARD_HEIGHT }}
+              >
+                {KEYBOARD_ROWS.map((row) => (
+                  <div className="flex justify-center gap-1" key={row.join('')}>
+                    {row.map((key) => (
+                      <span
+                        className="flex h-9 w-6.5 items-center justify-center rounded-md bg-background text-sm shadow-2xs"
+                        key={key}
+                      >
+                        {key}
+                      </span>
+                    ))}
+                  </div>
+                ))}
+                <div className="flex justify-center px-1">
+                  <span className="h-9 w-40 rounded-md bg-background shadow-2xs" />
+                </div>
+              </div>
+            ) : null}
           </div>
         </div>
-
-        <div className="flex items-center justify-between border-b px-3 py-1.5 text-xs text-muted-foreground">
-          <span>JSON postMessage frames (10ms coalesced state)</span>
-          <button
-            className="hover:text-foreground"
-            onClick={() => setWireLog([])}
-            type="button"
-          >
-            Clear
-          </button>
-        </div>
-
-        <div
-          className="min-h-0 flex-1 space-y-1.5 overflow-y-auto p-3 font-mono text-[11px]"
-          data-slot="mobile-bridge-wire-log"
-        >
-          {wireLog.map((entry) => (
-            <div
-              className="rounded-md border bg-muted/25 px-2.5 py-1.5"
-              key={entry.id}
-            >
-              <span
-                className={
-                  entry.direction === 'host->editor'
-                    ? 'mr-2 font-semibold text-blue-600 dark:text-blue-400'
-                    : 'mr-2 font-semibold text-emerald-600 dark:text-emerald-400'
-                }
-              >
-                {entry.direction}
-              </span>
-              <span className="break-all text-foreground/85">
-                {JSON.stringify(entry.payload)}
-              </span>
-            </div>
-          ))}
-        </div>
       </div>
+
+      <Collapsible className="flex w-full max-w-xl flex-col items-center gap-2">
+        <CollapsibleTrigger asChild>
+          <Button
+            className="text-muted-foreground"
+            size="xs"
+            type="button"
+            variant="ghost"
+          >
+            <ChevronDownIcon className="transition-transform [[data-state=open]_&]:rotate-180" />
+            Protocol log
+          </Button>
+        </CollapsibleTrigger>
+        <CollapsibleContent className="w-full">
+          <div
+            className="max-h-56 space-y-1 overflow-y-auto rounded-lg border bg-muted/30 p-2 font-mono text-[11px]"
+            data-slot="mobile-bridge-wire-log"
+          >
+            {wireLog.length === 0 ? (
+              <p className="px-1 py-2 text-muted-foreground">
+                No messages yet.
+              </p>
+            ) : (
+              wireLog.map((entry) => (
+                <div className="flex gap-2 px-1 py-0.5" key={entry.id}>
+                  <span
+                    className={cn(
+                      'shrink-0 font-semibold',
+                      entry.direction === 'host->editor'
+                        ? 'text-blue-600 dark:text-blue-400'
+                        : 'text-emerald-600 dark:text-emerald-400'
+                    )}
+                  >
+                    {entry.direction === 'host->editor' ? 'native →' : '← web'}
+                  </span>
+                  <span className="min-w-0 break-all text-foreground/80">
+                    {JSON.stringify(entry.payload)}
+                  </span>
+                </div>
+              ))
+            )}
+          </div>
+        </CollapsibleContent>
+      </Collapsible>
     </div>
   );
 }

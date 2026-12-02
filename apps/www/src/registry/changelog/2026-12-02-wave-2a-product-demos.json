@@ -1,0 +1,144 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-02-wave-2a-product-demos",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-02-wave-2a-product-demos.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-02",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Turn the PenGPT, collaboration, mobile WebView and approvals demos into clean product demos",
+  "targets": [
+    {
+      "name": "approvals",
+      "files": [
+        "apps/www/src/registry/components/editor/approval-engine.ts",
+        "apps/www/src/registry/components/editor/approval-panel.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "approvals-demo",
+      "files": ["apps/www/src/registry/examples/approvals-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "pengpt-demo",
+      "files": ["apps/www/src/registry/examples/pengpt-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "collaboration-demo",
+      "files": ["apps/www/src/registry/examples/collaboration-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "mobile-webview-bridge-demo",
+      "files": [
+        "apps/www/src/registry/examples/mobile-webview-bridge-demo.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-02-approvals-panel-audit-popover-a461840c",
+      "kind": "behavior",
+      "summary": "The approval panel shows one plain status pill and one action per section, and moves revision hashes, signature meaning, verification expiry, read confirmations and blocking reasons into an Audit details popover. Its props are unchanged.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["approvals"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-02",
+          "entry": "2026-12-02-wave-2a-product-demos",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-02-approvals-demo-role-switcher-5c1e0a2b",
+      "kind": "behavior",
+      "summary": "Switch between an author, a security lead and a coding agent in one slim header; the clock simulator and raw actor buttons are gone.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["approvals-demo"],
+      "source": {
+        "line": 18,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2026-12-02",
+          "entry": "2026-12-02-wave-2a-product-demos",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-02-pengpt-demo-clone-popover-7d2f4c91",
+      "kind": "behavior",
+      "summary": "Move handwriting cloning and the neat-to-loose slider into a Clone your hand popover, keep a one-line prompt bar, and drop the model telemetry badges.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["pengpt-demo"],
+      "source": {
+        "line": 22,
+        "row": 3,
+        "legacyRelease": {
+          "date": "2026-12-02",
+          "entry": "2026-12-02-wave-2a-product-demos",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-02-collaboration-demo-clean-panes-1b8e6d30",
+      "kind": "behavior",
+      "summary": "Show Ada and Lin side by side with an online toggle per pane and one Ask AI co-author action; the schema probe buttons, history counters, trace drawer and PR draft room are gone.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["collaboration-demo"],
+      "source": {
+        "line": 26,
+        "row": 4,
+        "legacyRelease": {
+          "date": "2026-12-02",
+          "entry": "2026-12-02-wave-2a-product-demos",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-02-mobile-webview-bridge-demo-phone-9a4c2e17",
+      "kind": "behavior",
+      "summary": "Center the editor in a phone frame with Reload, Lock and Keyboard host controls, and collapse the postMessage log into a Protocol log toggle.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["mobile-webview-bridge-demo"],
+      "source": {
+        "line": 30,
+        "row": 5,
+        "legacyRelease": {
+          "date": "2026-12-02",
+          "entry": "2026-12-02-wave-2a-product-demos",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

@@ -3615,12 +3615,13 @@
       "title": "Approvals",
       "description": "Section CODEOWNERS approvals, auto-lock on sign-off, expiring Verified badges, revision-pinned read confirmations, and spec-to-code gate panel.",
       "dependencies": [
+        "cn",
         "diff-match-patch-ts@^0.6.0",
         "platejs"
       ],
       "registryDependencies": [
-        "badge",
-        "button"
+        "button",
+        "popover"
       ],
       "files": [
         {
@@ -7172,7 +7173,7 @@
     },
     {
       "name": "collaboration-demo",
-      "description": "Two-peer native sync collaboration with remote cursors, offline queuing, kept conflict review, schema guards, and history.",
+      "description": "Two live editors in one native sync room with remote cursors, an online/offline toggle, kept conflict review, and an AI co-author.",
       "dependencies": [
         "diff-match-patch-ts@^0.6.0",
         "platejs",
@@ -7181,17 +7182,13 @@
         "unified@^11.0.5"
       ],
       "registryDependencies": [
-        "https://platejs.org/r/agent-trace-drawer.json",
         "https://platejs.org/r/basic-nodes.json",
         "https://platejs.org/r/editor.json",
         "https://platejs.org/r/remote-cursor-overlay.json",
         "https://platejs.org/r/sync-review.json",
         "https://platejs.org/r/sync-status-indicator.json",
         "https://platejs.org/r/user-directory.json",
-        "alert",
-        "badge",
-        "button",
-        "card"
+        "button"
       ],
       "files": [
         {

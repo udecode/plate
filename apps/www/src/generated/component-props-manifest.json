@@ -184,6 +184,8 @@
           {
             "name": "data-slot",
             "values": [
+              "approval-audit-details",
+              "approval-audit-trigger",
               "approval-feedback",
               "approval-governance-panel",
               "approval-section-card",
@@ -195,6 +197,9 @@
               "verification-badge",
               "verify-section-button"
             ]
+          },
+          {
+            "name": "data-state"
           },
           {
             "name": "data-verification-status"

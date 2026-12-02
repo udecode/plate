@@ -5,6 +5,7 @@ import {
   CheckIcon,
   EraserIcon,
   Loader2Icon,
+  PenLineIcon,
   PenToolIcon,
   RefreshCwIcon,
   RotateCcwIcon,
@@ -18,6 +19,11 @@ import { EditorRoot, useCreateEditor } from 'platejs/react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/components/ui/popover';
 import { DrawToolbarButton } from '@/registry/components/editor/draw-toolbar-button';
 import {
   Editor,
@@ -49,18 +55,15 @@ const SAMPLE_PROMPT = 'hello world';
 
 const PRESET_PROMPTS = [
   {
-    label: 'Why 2am ideas?',
     prompt: 'Why do the best ideas hit at 2am?',
     reply:
       'Because the noise finally stops and your brain stops editing itself.',
   },
   {
-    label: "Tom Riddle's diary",
     prompt: 'Hello, is anyone inside this notebook?',
     reply: 'Hello. My name is Plate Ink. Ask me anything on this page.',
   },
   {
-    label: 'How does this work?',
     prompt: 'How are you writing in my own handwriting?',
     reply:
       'A six megabyte transformer writing in your hand right on browser CPU.',
@@ -77,7 +80,7 @@ const INITIAL_VALUE: Value = [
   {
     children: [
       {
-        text: 'Write two words above to clone your hand, or pick any of 1,192 writers. AI replies straight onto this Plate Ink sheet on browser CPU.',
+        text: 'Ask the page anything below. The answer is written back onto this sheet by hand, in your own handwriting once you clone it.',
       },
     ],
     id: 'pengpt-intro',
@@ -103,7 +106,7 @@ function buildLocalReply(prompt: string): string {
   if (normalized.includes('plate') || normalized.includes('ink')) {
     return 'Every stroke here is live Plate Ink. Try erasing or editing above.';
   }
-  if (normalized.includes('hello') || normalized.includes('hi')) {
+  if (/\b(hello|hi)\b/.test(normalized)) {
     return 'Hello from your own browser CPU. Write anything and I will answer.';
   }
   if (normalized.includes('2am') || normalized.includes('idea')) {
@@ -132,13 +135,13 @@ function strokesToSvgPath(stroke: PenStroke): string {
 }
 
 function HandwritingSamplePad({
-  clonedTokens,
+  cloned,
   disabled,
   onAddStroke,
   onClear,
   strokes,
 }: {
-  clonedTokens: number | null;
+  cloned: boolean;
   disabled: boolean;
   onAddStroke: (stroke: PenStroke) => void;
   onClear: () => void;
@@ -204,50 +207,17 @@ function HandwritingSamplePad({
   };
 
   return (
-    <div
-      className="flex flex-col gap-1.5 border-b bg-muted/30 px-3 py-2"
-      data-slot="pengpt-sample-strip"
-    >
-      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-        <div className="flex items-center gap-2">
-          <span className="font-medium text-foreground">Clone your hand</span>
-          <span className="text-muted-foreground">
-            Write &ldquo;{SAMPLE_PROMPT}&rdquo; below with pen or mouse
-          </span>
-        </div>
-        <div className="flex items-center gap-1.5">
-          {clonedTokens !== null ? (
-            <span
-              className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300"
-              data-slot="pengpt-cloned-badge"
-            >
-              <CheckIcon className="size-3" />
-              Cloned ({clonedTokens} tokens)
-            </span>
-          ) : (
-            <span className="text-[11px] text-muted-foreground">
-              Optional · defaults to Sam
-            </span>
-          )}
-          {strokes.length > 0 ? (
-            <Button
-              aria-label="Clear handwriting sample"
-              className="h-6 px-2 text-xs"
-              onClick={onClear}
-              size="sm"
-              type="button"
-              variant="ghost"
-            >
-              <EraserIcon className="me-1 size-3" />
-              Clear
-            </Button>
-          ) : null}
-        </div>
+    <div className="flex flex-col gap-2" data-slot="pengpt-sample-strip">
+      <div className="flex flex-col gap-0.5">
+        <span className="text-sm font-medium">Clone your hand</span>
+        <span className="text-xs text-muted-foreground">
+          Write &ldquo;{SAMPLE_PROMPT}&rdquo; with your pen or mouse.
+        </span>
       </div>
       <div
         aria-label={`Write ${SAMPLE_PROMPT} to clone your handwriting`}
         className={cn(
-          'relative h-16 w-full cursor-crosshair overflow-hidden rounded-lg border border-stone-200/90 bg-[#fffdf8] touch-none select-none dark:border-stone-800 dark:bg-[#191815]',
+          'relative h-20 w-full cursor-crosshair touch-none overflow-hidden rounded-lg border border-stone-200/90 bg-[#fffdf8] select-none dark:border-stone-800 dark:bg-[#191815]',
           disabled && 'opacity-60'
         )}
         data-slot="pengpt-sample-pad"
@@ -260,12 +230,12 @@ function HandwritingSamplePad({
         <div
           aria-hidden
           className="pointer-events-none absolute inset-x-3 border-b border-dashed border-sky-300/70 dark:border-sky-700/50"
-          style={{ top: 44 }}
+          style={{ top: 56 }}
         />
         {strokes.length === 0 && !draft ? (
           <div
             aria-hidden
-            className="pointer-events-none absolute inset-0 flex items-center justify-center font-serif text-xl tracking-wide text-stone-300 italic dark:text-stone-700"
+            className="pointer-events-none absolute inset-0 flex items-center justify-center font-serif text-2xl tracking-wide text-stone-300 italic dark:text-stone-700"
           >
             {SAMPLE_PROMPT}
           </div>
@@ -297,6 +267,33 @@ function HandwritingSamplePad({
           ) : null}
         </svg>
       </div>
+      <div className="flex min-h-7 items-center justify-between gap-2 text-xs">
+        {cloned ? (
+          <span
+            className="inline-flex items-center gap-1 font-medium text-emerald-700 dark:text-emerald-300"
+            data-slot="pengpt-cloned-badge"
+          >
+            <CheckIcon className="size-3.5" />
+            Replies now use your hand
+          </span>
+        ) : (
+          <span className="text-muted-foreground">
+            Until then, replies use a stock hand.
+          </span>
+        )}
+        {strokes.length > 0 ? (
+          <Button
+            aria-label="Clear handwriting sample"
+            onClick={onClear}
+            size="xs"
+            type="button"
+            variant="ghost"
+          >
+            <EraserIcon />
+            Clear
+          </Button>
+        ) : null}
+      </div>
     </div>
   );
 }
@@ -325,23 +322,18 @@ export default function PenGptDemo() {
   const sampleStrokesRef = React.useRef<PenStroke[]>([]);
   const [selectedWriter, setSelectedWriter] = React.useState('sam');
   const [useCloned, setUseCloned] = React.useState(true);
-  const [mode, setMode] = React.useState<'exact' | 'reply'>('reply');
   const [temperature, setTemperature] = React.useState(0.15);
   const [prompt, setPrompt] = React.useState<string>(PRESET_PROMPTS[0].prompt);
-  const [lastReplyText, setLastReplyText] = React.useState<string | null>(null);
 
   React.useEffect(
     () =>
       registerInkSendHandler(editor, () => {
         if (state.status !== 'ready') return;
-        const reply =
-          'Got your ink notes. Writing my reply right here on the page.';
 
-        setLastReplyText(reply);
         writeReply({
           brush: PEN_DEFAULT_REPLY_BRUSH,
           temperature,
-          text: reply,
+          text: 'Got your ink notes. Writing my reply right here on the page.',
           useCloned: useCloned && state.clonedSample !== null,
           writer: selectedWriter,
         });
@@ -375,44 +367,9 @@ export default function PenGptDemo() {
     clearClonedStyle();
   }, [clearClonedStyle]);
 
-  const triggerWrite = React.useCallback(
-    (
-      inputPrompt: string,
-      options?: { clearSheet?: boolean; reply?: string }
-    ) => {
-      const cleaned = inputPrompt.trim();
-
-      if (!cleaned || state.status === 'loading') return;
-
-      const textToWrite =
-        options?.reply ??
-        (mode === 'exact' ? cleaned : buildLocalReply(cleaned));
-
-      setLastReplyText(textToWrite);
-      writeReply({
-        brush: PEN_DEFAULT_REPLY_BRUSH,
-        clearSheet: options?.clearSheet ?? false,
-        temperature,
-        text: textToWrite,
-        useCloned: useCloned && state.clonedSample !== null,
-        writer: selectedWriter,
-      });
-    },
-    [
-      mode,
-      selectedWriter,
-      state.clonedSample,
-      state.status,
-      temperature,
-      useCloned,
-      writeReply,
-    ]
-  );
-
   const handleResetSheet = React.useCallback(() => {
     cancel();
     resetCursor();
-    setLastReplyText(null);
     const markIds = editor
       .plugin(BaseInkPlugin)
       .read.marks()
@@ -439,67 +396,27 @@ export default function PenGptDemo() {
   const isWriting = state.status === 'writing';
   const usingCloned = useCloned && state.clonedSample !== null;
 
+  const submitPrompt = () => {
+    const cleaned = prompt.trim();
+
+    if (!cleaned || isLoading) return;
+
+    writeReply({
+      brush: PEN_DEFAULT_REPLY_BRUSH,
+      temperature,
+      text: buildLocalReply(cleaned),
+      useCloned: usingCloned,
+      writer: selectedWriter,
+    });
+  };
+
   return (
     <div className="flex h-full flex-col bg-background" data-slot="pengpt-demo">
       <EditorRoot editor={editor}>
-        <FixedToolbar className="flex-wrap justify-between gap-2 rounded-none px-3">
+        <FixedToolbar className="justify-between gap-2 rounded-none px-3">
           <ToolbarGroup>
             <DrawToolbarButton />
             <InkSwitchToolbarButton />
-            <div className="mx-1 h-4 w-px bg-border" />
-            <div className="flex items-center gap-1.5">
-              <label className="sr-only" htmlFor="pengpt-hand-select">
-                Handwriting style
-              </label>
-              <select
-                className="h-7 max-w-[140px] rounded-md border bg-background px-2 font-mono text-xs text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                data-slot="pengpt-hand-select"
-                disabled={isLoading}
-                id="pengpt-hand-select"
-                onChange={(event) => {
-                  const val = event.target.value;
-
-                  if (val === '__cloned__') {
-                    setUseCloned(true);
-                  } else {
-                    setSelectedWriter(val);
-                    setUseCloned(false);
-                  }
-                }}
-                value={usingCloned ? '__cloned__' : selectedWriter}
-              >
-                {state.clonedSample ? (
-                  <option value="__cloned__">Your hand</option>
-                ) : null}
-                {state.writers.slice(0, 60).map((writer) => (
-                  <option key={writer} value={writer}>
-                    {writer}
-                  </option>
-                ))}
-              </select>
-              <ToolbarButton
-                aria-label="Random hand"
-                disabled={isLoading}
-                onClick={handleShuffleWriter}
-                tooltip="Try another of 1,192 hands"
-              >
-                <RefreshCwIcon className="size-3.5" />
-              </ToolbarButton>
-            </div>
-            <label className="hidden items-center gap-1.5 ps-1 text-xs text-muted-foreground sm:flex">
-              <span>Neat</span>
-              <input
-                aria-label="Handwriting looseness"
-                className="w-16 accent-foreground"
-                max={0.6}
-                min={0}
-                onChange={(event) => setTemperature(Number(event.target.value))}
-                step={0.05}
-                type="range"
-                value={temperature}
-              />
-              <span>Loose</span>
-            </label>
             <ToolbarButton
               aria-label="Clear sheet ink"
               onClick={handleResetSheet}
@@ -509,44 +426,86 @@ export default function PenGptDemo() {
             </ToolbarButton>
           </ToolbarGroup>
 
-          <div
-            className="flex items-center gap-1.5 rounded-full border bg-muted/40 px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground"
-            data-slot="pengpt-status"
-          >
-            {isLoading ? (
-              <>
-                <Loader2Icon className="size-3 animate-spin" />
-                <span>
-                  Loading 6 MB model{' '}
-                  {state.progress > 0
-                    ? `${Math.round(state.progress * 100)}%`
-                    : ''}
-                </span>
-              </>
-            ) : (
-              <>
-                <span
-                  aria-hidden
-                  className="size-1.5 rounded-full bg-emerald-500"
-                />
-                <span>
-                  6 MB CPU{state.fast ? ' · WASM SIMD' : ''}
-                  {state.lastStats
-                    ? ` · ${state.lastStats.wordCount}w in ${(state.lastStats.elapsedMs / 1000).toFixed(2)}s`
-                    : ''}
-                </span>
-              </>
-            )}
-          </div>
-        </FixedToolbar>
+          <ToolbarGroup>
+            <label className="sr-only" htmlFor="pengpt-hand-select">
+              Handwriting style
+            </label>
+            <select
+              className="h-7 max-w-[120px] rounded-md bg-transparent px-1.5 text-sm text-foreground outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+              data-slot="pengpt-hand-select"
+              disabled={isLoading}
+              id="pengpt-hand-select"
+              onChange={(event) => {
+                const val = event.target.value;
 
-        <HandwritingSamplePad
-          clonedTokens={state.clonedSample?.tokenCount ?? null}
-          disabled={isLoading}
-          onAddStroke={handleAddSampleStroke}
-          onClear={handleClearSample}
-          strokes={sampleStrokes}
-        />
+                if (val === '__cloned__') {
+                  setUseCloned(true);
+                } else {
+                  setSelectedWriter(val);
+                  setUseCloned(false);
+                }
+              }}
+              value={usingCloned ? '__cloned__' : selectedWriter}
+            >
+              {state.clonedSample ? (
+                <option value="__cloned__">Your hand</option>
+              ) : null}
+              {state.writers.slice(0, 60).map((writer) => (
+                <option key={writer} value={writer}>
+                  {writer.charAt(0).toUpperCase() + writer.slice(1)}
+                </option>
+              ))}
+            </select>
+            <ToolbarButton
+              aria-label="Random hand"
+              disabled={isLoading}
+              onClick={handleShuffleWriter}
+              tooltip="Try another hand"
+            >
+              <RefreshCwIcon className="size-3.5" />
+            </ToolbarButton>
+            <Popover>
+              <PopoverTrigger asChild>
+                <Button
+                  className="h-7"
+                  data-slot="pengpt-clone-trigger"
+                  disabled={isLoading}
+                  size="sm"
+                  type="button"
+                  variant={usingCloned ? 'secondary' : 'outline'}
+                >
+                  {usingCloned ? <CheckIcon /> : <PenLineIcon />}
+                  Clone your hand
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent align="end" className="w-80">
+                <HandwritingSamplePad
+                  cloned={state.clonedSample !== null}
+                  disabled={isLoading}
+                  onAddStroke={handleAddSampleStroke}
+                  onClear={handleClearSample}
+                  strokes={sampleStrokes}
+                />
+                <label className="mt-3 flex items-center gap-2 border-t pt-3 text-xs text-muted-foreground">
+                  <span>Neat</span>
+                  <input
+                    aria-label="Handwriting looseness"
+                    className="flex-1 accent-foreground"
+                    max={0.6}
+                    min={0}
+                    onChange={(event) =>
+                      setTemperature(Number(event.target.value))
+                    }
+                    step={0.05}
+                    type="range"
+                    value={temperature}
+                  />
+                  <span>Loose</span>
+                </label>
+              </PopoverContent>
+            </Popover>
+          </ToolbarGroup>
+        </FixedToolbar>
 
         <div className="relative flex min-h-0 flex-1 flex-col">
           <EditorFrame className="min-h-0 min-w-0 flex-1">
@@ -557,118 +516,63 @@ export default function PenGptDemo() {
         </div>
 
         <form
-          className="flex flex-col gap-2 border-t bg-background/95 px-3 py-2.5 backdrop-blur-xs"
+          className="flex items-center gap-2 border-t bg-background/95 px-3 py-2.5 backdrop-blur-xs"
           data-slot="pengpt-prompt-bar"
           onSubmit={(event) => {
             event.preventDefault();
-            triggerWrite(prompt);
+            submitPrompt();
           }}
         >
-          <div className="flex flex-wrap items-center gap-1.5">
-            {PRESET_PROMPTS.map((preset) => (
-              <button
-                className="rounded-full border bg-muted/40 px-2.5 py-1 text-xs text-foreground transition-colors hover:bg-muted disabled:opacity-50"
-                disabled={isLoading}
-                key={preset.label}
-                onClick={() => {
-                  setPrompt(preset.prompt);
-                  triggerWrite(preset.prompt, {
-                    clearSheet: true,
-                    reply: mode === 'exact' ? preset.prompt : preset.reply,
-                  });
-                }}
-                type="button"
-              >
-                {preset.label}
-              </button>
-            ))}
-            <div className="ms-auto flex items-center rounded-md border bg-muted/40 p-0.5 text-[11px]">
-              <button
-                className={cn(
-                  'rounded-xs px-2 py-0.5 font-medium transition-colors',
-                  mode === 'reply'
-                    ? 'bg-background text-foreground shadow-2xs'
-                    : 'text-muted-foreground hover:text-foreground'
-                )}
-                onClick={() => setMode('reply')}
-                type="button"
-              >
-                AI reply
-              </button>
-              <button
-                className={cn(
-                  'rounded-xs px-2 py-0.5 font-medium transition-colors',
-                  mode === 'exact'
-                    ? 'bg-background text-foreground shadow-2xs'
-                    : 'text-muted-foreground hover:text-foreground'
-                )}
-                onClick={() => setMode('exact')}
-                type="button"
-              >
-                Exact text
-              </button>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <input
-              aria-label="Prompt for handwritten reply"
-              className="h-9 min-w-0 flex-1 rounded-lg border bg-background px-3 text-sm text-foreground outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring"
-              data-slot="pengpt-prompt-input"
-              disabled={isLoading}
-              onChange={(event) => setPrompt(event.target.value)}
-              placeholder={
-                mode === 'reply'
-                  ? 'Ask the page anything...'
-                  : 'Type exact words to write on the page...'
-              }
-              type="text"
-              value={prompt}
-            />
-            {isWriting ? (
-              <Button
-                data-slot="pengpt-stop-button"
-                onClick={cancel}
-                size="sm"
-                type="button"
-                variant="outline"
-              >
-                <SquareIcon className="me-1.5 size-3.5 fill-current" />
-                Stop
-              </Button>
-            ) : (
-              <Button
-                data-slot="pengpt-write-button"
-                disabled={isLoading || !prompt.trim()}
-                size="sm"
-                type="submit"
-              >
-                {usingCloned ? (
-                  <SparklesIcon className="me-1.5 size-3.5" />
-                ) : (
-                  <PenToolIcon className="me-1.5 size-3.5" />
-                )}
-                {usingCloned ? 'Reply in my hand' : 'Write back'}
-              </Button>
-            )}
-          </div>
-
+          <input
+            aria-describedby={state.error ? 'pengpt-error' : undefined}
+            aria-invalid={state.error ? true : undefined}
+            aria-label="Ask the page"
+            className="h-9 min-w-0 flex-1 rounded-lg border bg-background px-3 text-sm text-foreground outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring aria-invalid:border-destructive"
+            data-slot="pengpt-prompt-input"
+            disabled={isLoading}
+            onChange={(event) => setPrompt(event.target.value)}
+            placeholder={
+              isLoading ? 'Loading handwriting…' : 'Ask the page anything…'
+            }
+            type="text"
+            value={prompt}
+          />
           {state.error ? (
-            <p className="text-xs text-destructive" role="alert">
-              {state.error}
-            </p>
-          ) : lastReplyText ? (
-            <p
-              className="truncate text-[11px] text-muted-foreground"
-              data-slot="pengpt-reply-preview"
+            <span
+              className="max-w-40 truncate text-xs text-destructive"
+              id="pengpt-error"
+              role="alert"
+              title={state.error}
             >
-              {isWriting ? 'Writing: ' : 'Wrote: '}
-              &ldquo;{lastReplyText}&rdquo; in{' '}
-              <span className="font-medium text-foreground">
-                {usingCloned ? 'your cloned hand' : selectedWriter}
-              </span>
-            </p>
+              {state.error}
+            </span>
           ) : null}
+          {isWriting ? (
+            <Button
+              data-slot="pengpt-stop-button"
+              onClick={cancel}
+              type="button"
+              variant="outline"
+            >
+              <SquareIcon className="fill-current" />
+              Stop
+            </Button>
+          ) : (
+            <Button
+              data-slot="pengpt-write-button"
+              disabled={isLoading || !prompt.trim()}
+              type="submit"
+            >
+              {isLoading ? (
+                <Loader2Icon className="animate-spin" />
+              ) : usingCloned ? (
+                <SparklesIcon />
+              ) : (
+                <PenToolIcon />
+              )}
+              {usingCloned ? 'Reply in my hand' : 'Write back'}
+            </Button>
+          )}
         </form>
       </EditorRoot>
     </div>

@@ -417,7 +417,7 @@ export const examples: Registry['items'] = [
   },
   {
     description:
-      'Two-peer native sync collaboration with remote cursors, offline queuing, kept conflict review, schema guards, and history.',
+      'Two live editors in one native sync room with remote cursors, an online/offline toggle, kept conflict review, and an AI co-author.',
     files: [
       {
         path: 'examples/collaboration-demo.tsx',
@@ -541,7 +541,7 @@ export const demoExamples: Registry['items'] = (
     },
     {
       description:
-        'AI replies directly on the ruled Plate Ink sheet in natural pen strokes cloned from a few words of your own handwriting, running 100% on browser CPU with a 6 MB Apache-2.0 model.',
+        'Ask the page anything and the answer is handwritten back onto a Plate Ink sheet, in your own hand once you clone it from two words.',
       files: [
         {
           path: 'examples/pengpt-demo.tsx',
@@ -611,7 +611,7 @@ export const demoExamples: Registry['items'] = (
     },
     {
       description:
-        'Route document sections through CODEOWNERS sign-offs with auto-lock on approval, stale invalidation on edit, expiring Verified badges, revision-pinned read confirmations, and a Spec-to-Code execution gate.',
+        'Switch between an author, a security lead, and a coding agent: sections lock on sign-off, edits ask for a fresh sign-off, and the agent waits until the plan is approved.',
       files: [
         {
           path: 'examples/approvals-demo.tsx',
@@ -685,7 +685,7 @@ export const demoExamples: Registry['items'] = (
     },
     {
       description:
-        'Drive a Plate editor through a typed JSON postMessage bridge with a native host toolbar, keyboard inset updates, and automatic lastContent replay on WKWebView reload.',
+        'A Plate editor inside a phone WebView, driven by a native toolbar, keyboard insets, read-only lock, and a reload that restores the draft, with the postMessage protocol log one click away.',
       files: [
         {
           path: 'examples/mobile-webview-bridge-demo.tsx',

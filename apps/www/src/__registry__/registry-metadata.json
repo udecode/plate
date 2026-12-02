@@ -1,5 +1,5 @@
 {
-  "generation": "cf3c7c68e4a96cbcccd1692a779709005499b18e83e99d2dfafc5bcab8211e98",
+  "generation": "fe045468f265ca38ec8d46aa8db3c8072e2211771b7a0c41e5029354c1543868",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -3694,13 +3694,14 @@
           "title": "Approvals",
           "type": "registry:component",
           "dependencies": [
+            "cn",
             "diff-match-patch-ts@^0.6.0",
             "lucide-react",
             "platejs"
           ],
           "registryDependencies": [
-            "badge",
-            "button"
+            "button",
+            "popover"
           ]
         },
         {
@@ -7262,7 +7263,7 @@
           ]
         },
         {
-          "description": "Two-peer native sync collaboration with remote cursors, offline queuing, kept conflict review, schema guards, and history.",
+          "description": "Two live editors in one native sync room with remote cursors, an online/offline toggle, kept conflict review, and an AI co-author.",
           "files": [
             {
               "path": "examples/collaboration-demo.tsx",
@@ -7280,17 +7281,13 @@
             "unified@^11.0.5"
           ],
           "registryDependencies": [
-            "@plate/agent-trace-drawer",
             "@plate/basic-nodes",
             "@plate/editor",
             "@plate/remote-cursor-overlay",
             "@plate/sync-review",
             "@plate/sync-status-indicator",
             "@plate/user-directory",
-            "alert",
-            "badge",
-            "button",
-            "card"
+            "button"
           ]
         },
         {
@@ -7491,7 +7488,7 @@
           ]
         },
         {
-          "description": "AI replies directly on the ruled Plate Ink sheet in natural pen strokes cloned from a few words of your own handwriting, running 100% on browser CPU with a 6 MB Apache-2.0 model.",
+          "description": "Ask the page anything and the answer is handwritten back onto a Plate Ink sheet, in your own hand once you clone it from two words.",
           "files": [
             {
               "path": "examples/pengpt-demo.tsx",
@@ -7528,7 +7525,8 @@
             "@plate/ink-switch-toolbar-button",
             "@plate/pengpt",
             "@plate/toolbar",
-            "button"
+            "button",
+            "popover"
           ]
         },
         {
@@ -7620,7 +7618,7 @@
           ]
         },
         {
-          "description": "Route document sections through CODEOWNERS sign-offs with auto-lock on approval, stale invalidation on edit, expiring Verified badges, revision-pinned read confirmations, and a Spec-to-Code execution gate.",
+          "description": "Switch between an author, a security lead, and a coding agent: sections lock on sign-off, edits ask for a fresh sign-off, and the agent waits until the plan is approved.",
           "files": [
             {
               "path": "examples/approvals-demo.tsx",
@@ -7641,6 +7639,7 @@
           "title": "Formal approvals",
           "type": "registry:example",
           "dependencies": [
+            "cn",
             "diff-match-patch-ts@^0.6.0",
             "lucide-react",
             "platejs"
@@ -7652,8 +7651,7 @@
             "@plate/list",
             "@plate/lock",
             "@plate/suggestion",
-            "@plate/toc",
-            "button"
+            "@plate/toc"
           ]
         },
         {
@@ -7743,7 +7741,7 @@
           ]
         },
         {
-          "description": "Drive a Plate editor through a typed JSON postMessage bridge with a native host toolbar, keyboard inset updates, and automatic lastContent replay on WKWebView reload.",
+          "description": "A Plate editor inside a phone WebView, driven by a native toolbar, keyboard insets, read-only lock, and a reload that restores the draft, with the postMessage protocol log one click away.",
           "files": [
             {
               "path": "examples/mobile-webview-bridge-demo.tsx",
@@ -7763,6 +7761,7 @@
           "title": "Mobile WebView Bridge",
           "type": "registry:example",
           "dependencies": [
+            "cn",
             "diff-match-patch-ts@^0.6.0",
             "lucide-react",
             "platejs"
@@ -7773,7 +7772,8 @@
             "@plate/editor",
             "@plate/list",
             "@plate/mobile-webview-bridge",
-            "button"
+            "button",
+            "collapsible"
           ]
         },
         {
@@ -13960,13 +13960,14 @@
           "title": "Approvals",
           "type": "registry:component",
           "dependencies": [
+            "cn",
             "diff-match-patch-ts@^0.6.0",
             "lucide-react",
             "platejs"
           ],
           "registryDependencies": [
-            "badge",
-            "button"
+            "button",
+            "popover"
           ]
         },
         {
@@ -17528,7 +17529,7 @@
           ]
         },
         {
-          "description": "Two-peer native sync collaboration with remote cursors, offline queuing, kept conflict review, schema guards, and history.",
+          "description": "Two live editors in one native sync room with remote cursors, an online/offline toggle, kept conflict review, and an AI co-author.",
           "files": [
             {
               "path": "examples/collaboration-demo.tsx",
@@ -17546,17 +17547,13 @@
             "unified@^11.0.5"
           ],
           "registryDependencies": [
-            "@plate/agent-trace-drawer",
             "@plate/basic-nodes",
             "@plate/editor",
             "@plate/remote-cursor-overlay",
             "@plate/sync-review",
             "@plate/sync-status-indicator",
             "@plate/user-directory",
-            "alert",
-            "badge",
-            "button",
-            "card"
+            "button"
           ]
         },
         {
@@ -17757,7 +17754,7 @@
           ]
         },
         {
-          "description": "AI replies directly on the ruled Plate Ink sheet in natural pen strokes cloned from a few words of your own handwriting, running 100% on browser CPU with a 6 MB Apache-2.0 model.",
+          "description": "Ask the page anything and the answer is handwritten back onto a Plate Ink sheet, in your own hand once you clone it from two words.",
           "files": [
             {
               "path": "examples/pengpt-demo.tsx",
@@ -17794,7 +17791,8 @@
             "@plate/ink-switch-toolbar-button",
             "@plate/pengpt",
             "@plate/toolbar",
-            "button"
+            "button",
+            "popover"
           ]
         },
         {
@@ -17886,7 +17884,7 @@
           ]
         },
         {
-          "description": "Route document sections through CODEOWNERS sign-offs with auto-lock on approval, stale invalidation on edit, expiring Verified badges, revision-pinned read confirmations, and a Spec-to-Code execution gate.",
+          "description": "Switch between an author, a security lead, and a coding agent: sections lock on sign-off, edits ask for a fresh sign-off, and the agent waits until the plan is approved.",
           "files": [
             {
               "path": "examples/approvals-demo.tsx",
@@ -17907,6 +17905,7 @@
           "title": "Formal approvals",
           "type": "registry:example",
           "dependencies": [
+            "cn",
             "diff-match-patch-ts@^0.6.0",
             "lucide-react",
             "platejs"
@@ -17918,8 +17917,7 @@
             "@plate/list",
             "@plate/lock",
             "@plate/suggestion",
-            "@plate/toc",
-            "button"
+            "@plate/toc"
           ]
         },
         {
@@ -18009,7 +18007,7 @@
           ]
         },
         {
-          "description": "Drive a Plate editor through a typed JSON postMessage bridge with a native host toolbar, keyboard inset updates, and automatic lastContent replay on WKWebView reload.",
+          "description": "A Plate editor inside a phone WebView, driven by a native toolbar, keyboard insets, read-only lock, and a reload that restores the draft, with the postMessage protocol log one click away.",
           "files": [
             {
               "path": "examples/mobile-webview-bridge-demo.tsx",
@@ -18029,6 +18027,7 @@
           "title": "Mobile WebView Bridge",
           "type": "registry:example",
           "dependencies": [
+            "cn",
             "diff-match-patch-ts@^0.6.0",
             "lucide-react",
             "platejs"
@@ -18039,7 +18038,8 @@
             "@plate/editor",
             "@plate/list",
             "@plate/mobile-webview-bridge",
-            "button"
+            "button",
+            "collapsible"
           ]
         },
         {

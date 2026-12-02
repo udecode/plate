@@ -385,6 +385,30 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-02-wave-2a-product-demos",
+      "href": "/registry/changelog/2026-12-02-wave-2a-product-demos.json",
+      "status": "draft",
+      "kind": "behavior",
+      "summary": "Turn the PenGPT, collaboration, mobile WebView and approvals demos into clean product demos",
+      "change": {
+        "type": "source",
+        "date": "2026-12-02",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": [
+        "approvals",
+        "approvals-demo",
+        "pengpt-demo",
+        "collaboration-demo",
+        "mobile-webview-bridge-demo"
+      ],
+      "entries": 5,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-02-writing-replay-demo",
       "href": "/registry/changelog/2026-12-02-writing-replay-demo.json",
       "status": "draft",

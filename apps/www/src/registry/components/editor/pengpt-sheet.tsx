@@ -181,8 +181,8 @@ export function PenSheetElement(
                 top: BASELINE_OFFSET_PX - 21,
               }}
             >
-              Tap a prompt below or draw right here — AI answers on these lines
-              in your hand...
+              Ask below or draw right here. Answers appear on these lines in
+              your hand…
             </div>
           ) : null}
           {liveStroke ? (

@@ -1,20 +1,25 @@
 'use client';
 
+import { cn } from 'cn';
 import {
   BookOpenCheckIcon,
-  CalendarIcon,
   CheckCheckIcon,
-  CheckIcon,
+  FileTextIcon,
   LockIcon,
   LockOpenIcon,
+  SparklesIcon,
   TriangleAlertIcon,
 } from 'lucide-react';
 import { BaseLockPlugin } from 'platejs/lock';
 import { useEditorSelector, useModelEditor } from 'platejs/react';
 import * as React from 'react';
 
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/components/ui/popover';
 import {
   APPROVAL_HASH_VERSION,
   type ApprovalDocumentInput,
@@ -71,6 +76,30 @@ const VERIFY_TTL_OPTIONS: ReadonlyArray<
   { label: '180d', ttlMs: 180 * 24 * 60 * 60 * 1000 },
   { label: 'No expiry', ttlMs: null },
 ];
+
+const SECTION_PILLS: Readonly<
+  Record<
+    SectionGovernanceEvaluation['status'],
+    Readonly<{ className: string; label: string }>
+  >
+> = {
+  approved: {
+    className: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300',
+    label: 'Approved',
+  },
+  pending: {
+    className: 'bg-amber-500/15 text-amber-700 dark:text-amber-300',
+    label: 'Needs sign-off',
+  },
+  stale: {
+    className: 'bg-red-500/15 text-red-700 dark:text-red-300',
+    label: 'Changed since approval',
+  },
+  unowned: {
+    className: 'bg-muted text-muted-foreground',
+    label: 'No owner',
+  },
+};
 
 function formatShortHash(hash: string): string {
   return hash.slice(0, 10);
@@ -263,7 +292,7 @@ export function ApprovalGovernancePanel({
       );
       if (matched.length === 0) {
         setFeedback(
-          `${activeActor.printedName} is not in CODEOWNERS (${ev.owners.join(', ')}) for "${ev.section.title}".`
+          `${activeActor.printedName} is not an owner of "${ev.section.title}".`
         );
         return;
       }
@@ -274,7 +303,7 @@ export function ApprovalGovernancePanel({
       ]);
       if (editors.has(activeActor.actor)) {
         setFeedback(
-          `Separation of Duties: ${activeActor.printedName} authored or edited "${ev.section.title}" and cannot self-approve.`
+          `${activeActor.printedName} edited "${ev.section.title}", so someone else has to sign off.`
         );
         return;
       }
@@ -336,11 +365,11 @@ export function ApprovalGovernancePanel({
       if (autoLockOnApprove && willMeetQuorum) {
         lockSectionBlocks(ev.section.blockIds, ev.section.blockIndices, true);
         setFeedback(
-          `Approved "${ev.section.title}" (${meaning}) and auto-locked ${ev.section.blockIndices.length} block(s).`
+          `${activeActor.printedName} signed off "${ev.section.title}" and locked it.`
         );
       } else {
         setFeedback(
-          `Recorded ${meaning} by ${activeActor.printedName} for "${ev.section.title}".`
+          `${activeActor.printedName} marked "${ev.section.title}" as ${meaning}.`
         );
       }
     },
@@ -371,9 +400,7 @@ export function ApprovalGovernancePanel({
         resolveActorPrincipals
       );
       if (ev.owners.length > 0 && matched.length === 0) {
-        setFeedback(
-          `Only CODEOWNERS (${ev.owners.join(', ')}) can unlock "${ev.section.title}".`
-        );
+        setFeedback(`Only an owner of "${ev.section.title}" can unlock it.`);
         return;
       }
 
@@ -393,7 +420,7 @@ export function ApprovalGovernancePanel({
         );
       } else {
         setFeedback(
-          `Unlocked "${ev.section.title}". Any edit will invalidate its approval hash immediately.`
+          `Unlocked "${ev.section.title}". Any edit now needs a new sign-off.`
         );
       }
     },
@@ -422,9 +449,7 @@ export function ApprovalGovernancePanel({
           resolveActorPrincipals
         );
         if (matched.length === 0) {
-          setFeedback(
-            `Only CODEOWNERS (${ev.owners.join(', ')}) can verify "${ev.section.title}".`
-          );
+          setFeedback(`Only an owner of "${ev.section.title}" can verify it.`);
           return;
         }
       }
@@ -490,279 +515,256 @@ export function ApprovalGovernancePanel({
   const currentActorConfirmed =
     report?.readConfirmations.confirmedReaders.includes(activeActor.actor) ??
     false;
+  const ready = report?.specGate.ready ?? false;
+  const ownedSections = (report?.sections ?? []).filter(
+    (ev) => ev.status !== 'unowned'
+  );
 
   return (
     <aside
       className={
         className ??
-        'flex w-full flex-col gap-3 rounded-lg border bg-card p-3 text-card-foreground lg:w-[370px] lg:shrink-0'
+        'flex w-full flex-col gap-3 rounded-xl border bg-card p-3 text-card-foreground lg:w-[280px] lg:shrink-0 lg:self-start'
       }
       data-slot="approval-governance-panel"
     >
-      <div className="flex items-center justify-between gap-2 border-b pb-2">
-        <div className="flex items-center gap-2">
-          {report?.specGate.ready ? (
-            <CheckCheckIcon className="size-4 text-emerald-600" />
-          ) : (
-            <TriangleAlertIcon className="size-4 text-amber-600" />
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-sm font-semibold">Approvals</span>
+        <span
+          className={cn(
+            'inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium',
+            ready
+              ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+              : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
           )}
-          <span className="text-sm font-semibold">Governance & Approvals</span>
-        </div>
-        <Badge
-          variant={report?.specGate.ready ? 'default' : 'secondary'}
           data-slot="spec-gate-badge"
+          data-state={ready ? 'ready' : 'blocked'}
         >
-          {report?.specGate.ready ? 'Spec Gate: Ready' : 'Spec Gate: Blocked'}
-        </Badge>
+          {ready ? (
+            <CheckCheckIcon className="size-3" />
+          ) : (
+            <TriangleAlertIcon className="size-3" />
+          )}
+          {ready ? 'Ready to ship' : 'Needs sign-off'}
+        </span>
       </div>
 
-      {report ? (
-        <div className="flex flex-wrap items-center justify-between gap-1 rounded-md bg-muted/50 px-2.5 py-1.5 text-xs">
-          <span className="font-mono text-muted-foreground">
-            doc:{formatShortHash(report.docContentSha256)}
-          </span>
-          {onExecuteSpec ? (
-            <Button
-              size="sm"
-              variant={report.specGate.ready ? 'default' : 'outline'}
-              className="h-6 px-2 text-xs"
-              data-slot="run-spec-gate-button"
-              disabled={isEvaluating}
-              onClick={() => onExecuteSpec(report)}
-            >
-              Run Spec Gate
-            </Button>
-          ) : null}
-        </div>
-      ) : null}
-
-      <div className="flex flex-wrap items-center gap-1.5 text-xs">
-        <span className="text-muted-foreground">Meaning:</span>
-        {(['approved', 'reviewed'] as const).map((opt) => (
-          <Button
-            key={opt}
-            size="sm"
-            variant={meaning === opt ? 'default' : 'outline'}
-            className="h-6 px-2 text-xs capitalize"
-            onClick={() => setMeaning(opt)}
-          >
-            {opt}
-          </Button>
-        ))}
-        <span className="ml-1 text-muted-foreground">Verify TTL:</span>
-        <select
-          aria-label="Verification expiry"
-          className="h-6 rounded border bg-background px-1.5 text-xs"
-          value={verifyTtlMs === null ? 'none' : String(verifyTtlMs)}
-          onChange={(e) => {
-            const val = e.target.value;
-            setVerifyTtlMs(val === 'none' ? null : Number(val));
-          }}
-        >
-          {VERIFY_TTL_OPTIONS.map((opt) => (
-            <option
-              key={opt.label}
-              value={opt.ttlMs === null ? 'none' : String(opt.ttlMs)}
-            >
-              {opt.label}
-            </option>
-          ))}
-        </select>
-      </div>
-
-      {feedback ? (
-        <div
-          className="rounded-md border bg-muted/40 px-2.5 py-1.5 text-xs"
-          data-slot="approval-feedback"
-          role="status"
-        >
-          {feedback}
-        </div>
-      ) : null}
-
-      <div className="flex flex-col gap-2">
-        {(report?.sections ?? []).map((ev) => {
-          const isApproved = ev.status === 'approved';
-          const isStale = ev.status === 'stale';
-          const isUnowned = ev.status === 'unowned';
+      <div className="flex flex-col gap-1.5">
+        {ownedSections.map((ev) => {
+          const pill = SECTION_PILLS[ev.status];
+          const showUnlock = ev.section.lockedBlockCount > 0;
 
           return (
             <div
-              key={ev.section.sectionId}
-              className="flex flex-col gap-1.5 rounded-md border p-2.5 text-xs"
+              className="flex items-center justify-between gap-2 rounded-lg border px-2.5 py-2 text-xs"
               data-section-id={ev.section.sectionId}
               data-section-status={ev.status}
               data-slot="approval-section-card"
+              key={ev.section.sectionId}
             >
-              <div className="flex items-start justify-between gap-2">
-                <div className="min-w-0">
-                  <div className="truncate font-medium">{ev.section.title}</div>
-                  <div className="font-mono text-[11px] text-muted-foreground">
-                    {ev.section.sectionPath} ·{' '}
-                    {formatShortHash(ev.contentSha256)}
-                  </div>
-                </div>
-                <Badge
-                  variant={
-                    isApproved
-                      ? 'default'
-                      : isStale
-                        ? 'destructive'
-                        : 'secondary'
-                  }
-                  className="shrink-0 text-[11px]"
-                >
-                  {isApproved ? (
-                    <span className="flex items-center gap-1">
-                      <CheckIcon className="size-3" />
-                      {ev.section.allLocked ? 'Approved & Locked' : 'Approved'}
-                    </span>
-                  ) : isStale ? (
-                    <span className="flex items-center gap-1">
-                      <TriangleAlertIcon className="size-3" />
-                      Stale
-                    </span>
-                  ) : isUnowned ? (
-                    'Unowned'
-                  ) : (
-                    `Pending (${ev.activeApprovers.length}/${ev.quorum})`
-                  )}
-                </Badge>
-              </div>
-
-              {ev.owners.length > 0 ? (
-                <div className="flex flex-wrap items-center gap-1 text-[11px] text-muted-foreground">
-                  <span>Owners:</span>
-                  {ev.owners.map((owner) => {
-                    const signed = !ev.missingOwners.includes(owner);
-                    return (
-                      <span
-                        key={owner}
-                        className={
-                          signed
-                            ? 'rounded bg-emerald-500/15 px-1 text-emerald-700 dark:text-emerald-300'
-                            : 'rounded bg-muted px-1'
-                        }
-                      >
-                        {owner}
-                      </span>
-                    );
-                  })}
-                </div>
-              ) : null}
-
-              <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                <span
-                  className="inline-flex items-center gap-1 rounded bg-muted/60 px-1.5 py-0.5"
-                  data-slot="verification-badge"
-                  data-verification-status={ev.verification.status}
-                >
-                  {ev.verification.status === 'verified' ? (
-                    <CheckCheckIcon className="size-3 text-emerald-600" />
-                  ) : (
-                    <CalendarIcon className="size-3 text-muted-foreground" />
-                  )}
-                  <span>
-                    {ev.verification.status === 'unverified'
-                      ? 'Unverified'
-                      : ev.verification.status === 'expired'
-                        ? 'Verified: Expired'
-                        : ev.verification.status === 'stale'
-                          ? 'Verified: Stale'
-                          : `Verified (${formatRemainingDays(ev.verification.remainingMs)})`}
-                  </span>
+              <div className="flex min-w-0 flex-col gap-1">
+                <span className="truncate text-sm font-medium">
+                  {ev.section.title}
                 </span>
-                {ev.section.allLocked ? (
-                  <span className="inline-flex items-center gap-1 rounded bg-muted/60 px-1.5 py-0.5 text-muted-foreground">
-                    <LockIcon className="size-3" />
-                    Locked
-                  </span>
-                ) : null}
-              </div>
-
-              <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                {ev.owners.length > 0 ? (
-                  <Button
-                    size="sm"
-                    variant="default"
-                    className="h-6 px-2 text-xs"
-                    data-slot="approve-section-button"
-                    onClick={() => handleSignOff(ev)}
-                  >
-                    Sign off
-                  </Button>
-                ) : null}
-                {ev.section.lockedBlockCount > 0 ? (
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    className="h-6 px-2 text-xs"
-                    data-slot="unlock-section-button"
-                    onClick={() => handleUnlockSection(ev)}
-                  >
-                    <LockOpenIcon className="mr-1 size-3" />
-                    Unlock
-                  </Button>
-                ) : null}
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="h-6 px-2 text-xs"
-                  data-slot="verify-section-button"
-                  onClick={() => handleVerifySection(ev)}
+                <span
+                  className={cn(
+                    'inline-flex w-fit items-center gap-1 rounded-full px-1.5 py-px text-[11px] font-medium',
+                    pill.className
+                  )}
                 >
-                  Verify
-                </Button>
+                  {ev.section.allLocked ? (
+                    <LockIcon className="size-3" />
+                  ) : null}
+                  {pill.label}
+                </span>
               </div>
+              {showUnlock ? (
+                <Button
+                  className="shrink-0"
+                  data-slot="unlock-section-button"
+                  onClick={() => handleUnlockSection(ev)}
+                  size="xs"
+                  variant="ghost"
+                >
+                  <LockOpenIcon />
+                  Unlock
+                </Button>
+              ) : ev.status === 'approved' ? null : (
+                <Button
+                  className="shrink-0"
+                  data-slot="approve-section-button"
+                  onClick={() => handleSignOff(ev)}
+                  size="xs"
+                  variant="outline"
+                >
+                  Sign off
+                </Button>
+              )}
             </div>
           );
         })}
       </div>
 
-      <div className="flex flex-col gap-1.5 border-t pt-2 text-xs">
-        <div className="flex items-center justify-between gap-2">
-          <span className="flex items-center gap-1 font-medium">
-            <BookOpenCheckIcon className="size-3.5" />
-            Read Confirmations
-          </span>
-          <Button
-            size="sm"
-            variant={currentActorConfirmed ? 'secondary' : 'outline'}
-            className="h-6 px-2 text-xs"
-            data-slot="read-confirm-button"
-            onClick={handleReadConfirm}
+      {feedback ? (
+        <p
+          className="text-xs text-muted-foreground"
+          data-slot="approval-feedback"
+          role="status"
+        >
+          {feedback}
+        </p>
+      ) : null}
+
+      <div className="flex items-center justify-between gap-2 border-t pt-2.5">
+        <Popover>
+          <PopoverTrigger asChild>
+            <Button
+              className="text-muted-foreground"
+              data-slot="approval-audit-trigger"
+              size="xs"
+              variant="ghost"
+            >
+              <FileTextIcon />
+              Audit details
+            </Button>
+          </PopoverTrigger>
+          <PopoverContent
+            align="start"
+            className="flex w-80 flex-col gap-3 text-xs"
+            data-slot="approval-audit-details"
           >
-            {currentActorConfirmed ? 'Confirmed' : 'Read & Understood'}
+            {report ? (
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-medium">Revision</span>
+                <span className="font-mono text-muted-foreground">
+                  {formatShortHash(report.docContentSha256)}
+                </span>
+              </div>
+            ) : null}
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-muted-foreground">Sign as</span>
+              {(['approved', 'reviewed'] as const).map((opt) => (
+                <Button
+                  className="capitalize"
+                  key={opt}
+                  onClick={() => setMeaning(opt)}
+                  size="xs"
+                  variant={meaning === opt ? 'secondary' : 'ghost'}
+                >
+                  {opt}
+                </Button>
+              ))}
+              <span className="ml-auto text-muted-foreground">Verify for</span>
+              <select
+                aria-label="Verification expiry"
+                className="h-6 rounded border bg-background px-1.5 text-xs"
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setVerifyTtlMs(val === 'none' ? null : Number(val));
+                }}
+                value={verifyTtlMs === null ? 'none' : String(verifyTtlMs)}
+              >
+                {VERIFY_TTL_OPTIONS.map((opt) => (
+                  <option
+                    key={opt.label}
+                    value={opt.ttlMs === null ? 'none' : String(opt.ttlMs)}
+                  >
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="flex flex-col gap-2 border-t pt-2">
+              {(report?.sections ?? []).map((ev) => (
+                <div
+                  className="flex items-start justify-between gap-2"
+                  key={ev.section.sectionId}
+                >
+                  <div className="flex min-w-0 flex-col gap-0.5">
+                    <span className="truncate font-medium">
+                      {ev.section.title}
+                    </span>
+                    <span className="truncate font-mono text-[11px] text-muted-foreground">
+                      {ev.section.sectionPath} ·{' '}
+                      {formatShortHash(ev.contentSha256)}
+                    </span>
+                    {ev.owners.length > 0 ? (
+                      <span className="text-[11px] text-muted-foreground">
+                        Owners: {ev.owners.join(', ')}
+                      </span>
+                    ) : null}
+                    <span
+                      className="text-[11px] text-muted-foreground"
+                      data-slot="verification-badge"
+                      data-verification-status={ev.verification.status}
+                    >
+                      {ev.verification.status === 'unverified'
+                        ? 'Not verified'
+                        : ev.verification.status === 'expired'
+                          ? 'Verification expired'
+                          : ev.verification.status === 'stale'
+                            ? 'Changed since verification'
+                            : `Verified, ${formatRemainingDays(ev.verification.remainingMs)}`}
+                    </span>
+                  </div>
+                  <Button
+                    className="shrink-0"
+                    data-slot="verify-section-button"
+                    onClick={() => handleVerifySection(ev)}
+                    size="xs"
+                    variant="outline"
+                  >
+                    Verify
+                  </Button>
+                </div>
+              ))}
+            </div>
+
+            {requiredReaders.length > 0 && report ? (
+              <div className="flex items-center justify-between gap-2 border-t pt-2">
+                <span className="text-muted-foreground">
+                  Read by{' '}
+                  {report.readConfirmations.confirmedReaders.length > 0
+                    ? report.readConfirmations.confirmedReaders.join(', ')
+                    : 'nobody yet'}
+                </span>
+                <Button
+                  data-slot="read-confirm-button"
+                  onClick={handleReadConfirm}
+                  size="xs"
+                  variant={currentActorConfirmed ? 'secondary' : 'outline'}
+                >
+                  <BookOpenCheckIcon />
+                  {currentActorConfirmed ? 'Confirmed' : 'I read this'}
+                </Button>
+              </div>
+            ) : null}
+
+            {report && !report.specGate.ready ? (
+              <ul className="flex list-disc flex-col gap-0.5 border-t pt-2 pl-4 text-muted-foreground">
+                {report.specGate.blockingReasons.slice(0, 4).map((reason) => (
+                  <li key={reason}>{reason}</li>
+                ))}
+              </ul>
+            ) : null}
+          </PopoverContent>
+        </Popover>
+
+        {onExecuteSpec && report ? (
+          <Button
+            data-slot="run-spec-gate-button"
+            disabled={isEvaluating}
+            onClick={() => onExecuteSpec(report)}
+            size="xs"
+            variant={ready ? 'default' : 'outline'}
+          >
+            <SparklesIcon />
+            Hand off to agent
           </Button>
-        </div>
-        {report ? (
-          <div className="text-[11px] text-muted-foreground">
-            Confirmed:{' '}
-            {report.readConfirmations.confirmedReaders.length > 0
-              ? report.readConfirmations.confirmedReaders.join(', ')
-              : 'none'}
-            {report.readConfirmations.pendingReaders.length > 0
-              ? ` · Pending: ${report.readConfirmations.pendingReaders.join(', ')}`
-              : ''}
-            {report.readConfirmations.staleReaders.length > 0
-              ? ` · Stale: ${report.readConfirmations.staleReaders.join(', ')}`
-              : ''}
-          </div>
         ) : null}
       </div>
-
-      {report && !report.specGate.ready ? (
-        <div className="flex flex-col gap-1 rounded-md border border-amber-500/40 bg-amber-500/10 p-2 text-[11px]">
-          <span className="font-medium text-amber-700 dark:text-amber-300">
-            Blocking reasons ({report.specGate.blockingReasons.length})
-          </span>
-          <ul className="list-disc pl-4 text-muted-foreground">
-            {report.specGate.blockingReasons.slice(0, 4).map((reason) => (
-              <li key={reason}>{reason}</li>
-            ))}
-          </ul>
-        </div>
-      ) : null}
     </aside>
   );
 }
