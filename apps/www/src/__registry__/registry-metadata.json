@@ -1,5 +1,5 @@
 {
-  "generation": "627b478aefd8a82d3b15eeca9ef8f8877e79c6cb0b7dd74b12a63cda0fc97c78",
+  "generation": "3baf665ca6dab88b401e83b06b04930618bca24277ae92598a22efe6c3971283",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -4916,7 +4916,8 @@
               }
             ],
             "examples": [
-              "table-demo"
+              "table-demo",
+              "records-demo"
             ]
           },
           "dependencies": [
@@ -4933,6 +4934,97 @@
             "@plate/plate-ui",
             "@plate/toolbar",
             "button"
+          ]
+        },
+        {
+          "files": [
+            {
+              "path": "components/editor/records-engine.ts",
+              "type": "registry:lib",
+              "target": "@components/editor/records-engine.ts"
+            },
+            {
+              "path": "components/editor/records-plugin.ts",
+              "type": "registry:lib",
+              "target": "@components/editor/records-plugin.ts"
+            },
+            {
+              "path": "components/editor/records.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/records.tsx"
+            }
+          ],
+          "name": "records",
+          "type": "registry:component",
+          "description": "Calculated ledger tables with exact-decimal formulas and Obsidian-Bases live query views (table, board, cards) over workspace frontmatter.",
+          "title": "Records & Ledger",
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/table"
+              }
+            ],
+            "examples": [
+              "records-demo"
+            ]
+          },
+          "dependencies": [
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs",
+            "remark-parse@^11.0.0",
+            "remark-stringify@^11.0.0",
+            "unified@^11.0.5"
+          ],
+          "registryDependencies": [
+            "@plate/table",
+            "button",
+            "input",
+            "textarea"
+          ]
+        },
+        {
+          "files": [
+            {
+              "path": "components/editor/records-engine.ts",
+              "type": "registry:lib",
+              "target": "@components/editor/records-engine.ts"
+            },
+            {
+              "path": "components/editor/records-plugin.ts",
+              "type": "registry:lib",
+              "target": "@components/editor/records-plugin.ts"
+            },
+            {
+              "path": "components/editor/records-static.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/records-static.tsx"
+            }
+          ],
+          "name": "records-static",
+          "type": "registry:component",
+          "description": "Static server renderers for calculated ledger tables and workspace frontmatter query blocks.",
+          "title": "Records & Ledger Static",
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/table"
+              }
+            ],
+            "examples": [
+              "records-demo"
+            ]
+          },
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "platejs",
+            "remark-parse@^11.0.0",
+            "remark-stringify@^11.0.0",
+            "unified@^11.0.5"
+          ],
+          "registryDependencies": [
+            "@plate/table-static"
           ]
         },
         {
@@ -6163,6 +6255,38 @@
             "@plate/slash",
             "button",
             "input-group"
+          ]
+        },
+        {
+          "description": "Calculated ledger tables with exact-decimal row-safe column formulas, summary footers, safe CSV export, and Obsidian-Bases live query views (table, board, cards) over workspace frontmatter.",
+          "files": [
+            {
+              "path": "examples/records-demo.tsx",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/table"
+              }
+            ]
+          },
+          "name": "records-demo",
+          "title": "Records & Calculated Ledger",
+          "type": "registry:example",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/basic-blocks",
+            "@plate/basic-marks",
+            "@plate/editor",
+            "@plate/records",
+            "button",
+            "textarea"
           ]
         },
         {
@@ -13836,7 +13960,8 @@
               }
             ],
             "examples": [
-              "table-demo"
+              "table-demo",
+              "records-demo"
             ]
           },
           "dependencies": [
@@ -13853,6 +13978,97 @@
             "@plate/plate-ui",
             "@plate/toolbar",
             "button"
+          ]
+        },
+        {
+          "files": [
+            {
+              "path": "components/editor/records-engine.ts",
+              "type": "registry:lib",
+              "target": "@components/editor/records-engine.ts"
+            },
+            {
+              "path": "components/editor/records-plugin.ts",
+              "type": "registry:lib",
+              "target": "@components/editor/records-plugin.ts"
+            },
+            {
+              "path": "components/editor/records.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/records.tsx"
+            }
+          ],
+          "name": "records",
+          "type": "registry:component",
+          "description": "Calculated ledger tables with exact-decimal formulas and Obsidian-Bases live query views (table, board, cards) over workspace frontmatter.",
+          "title": "Records & Ledger",
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/table"
+              }
+            ],
+            "examples": [
+              "records-demo"
+            ]
+          },
+          "dependencies": [
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs",
+            "remark-parse@^11.0.0",
+            "remark-stringify@^11.0.0",
+            "unified@^11.0.5"
+          ],
+          "registryDependencies": [
+            "@plate/table",
+            "button",
+            "input",
+            "textarea"
+          ]
+        },
+        {
+          "files": [
+            {
+              "path": "components/editor/records-engine.ts",
+              "type": "registry:lib",
+              "target": "@components/editor/records-engine.ts"
+            },
+            {
+              "path": "components/editor/records-plugin.ts",
+              "type": "registry:lib",
+              "target": "@components/editor/records-plugin.ts"
+            },
+            {
+              "path": "components/editor/records-static.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/records-static.tsx"
+            }
+          ],
+          "name": "records-static",
+          "type": "registry:component",
+          "description": "Static server renderers for calculated ledger tables and workspace frontmatter query blocks.",
+          "title": "Records & Ledger Static",
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/table"
+              }
+            ],
+            "examples": [
+              "records-demo"
+            ]
+          },
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "platejs",
+            "remark-parse@^11.0.0",
+            "remark-stringify@^11.0.0",
+            "unified@^11.0.5"
+          ],
+          "registryDependencies": [
+            "@plate/table-static"
           ]
         },
         {
@@ -15083,6 +15299,38 @@
             "@plate/slash",
             "button",
             "input-group"
+          ]
+        },
+        {
+          "description": "Calculated ledger tables with exact-decimal row-safe column formulas, summary footers, safe CSV export, and Obsidian-Bases live query views (table, board, cards) over workspace frontmatter.",
+          "files": [
+            {
+              "path": "examples/records-demo.tsx",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/table"
+              }
+            ]
+          },
+          "name": "records-demo",
+          "title": "Records & Calculated Ledger",
+          "type": "registry:example",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/basic-blocks",
+            "@plate/basic-marks",
+            "@plate/editor",
+            "@plate/records",
+            "button",
+            "textarea"
           ]
         },
         {

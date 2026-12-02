@@ -1256,7 +1256,57 @@ export const registryFeatures: Registry['items'] = [
     title: 'Table',
     meta: {
       docs: [{ route: '/docs/table' }],
-      examples: ['table-demo'],
+      examples: ['table-demo', 'records-demo'],
+    },
+  },
+  {
+    files: [
+      {
+        path: 'components/editor/records-engine.ts',
+        type: 'registry:lib',
+      },
+      {
+        path: 'components/editor/records-plugin.ts',
+        type: 'registry:lib',
+      },
+      {
+        path: 'components/editor/records.tsx',
+        type: 'registry:component',
+      },
+    ],
+    name: 'records',
+    type: 'registry:component',
+    description:
+      'Calculated ledger tables with exact-decimal formulas and Obsidian-Bases live query views (table, board, cards) over workspace frontmatter.',
+    title: 'Records & Ledger',
+    meta: {
+      docs: [{ route: '/docs/table' }],
+      examples: ['records-demo'],
+    },
+  },
+  {
+    files: [
+      {
+        path: 'components/editor/records-engine.ts',
+        type: 'registry:lib',
+      },
+      {
+        path: 'components/editor/records-plugin.ts',
+        type: 'registry:lib',
+      },
+      {
+        path: 'components/editor/records-static.tsx',
+        type: 'registry:component',
+      },
+    ],
+    name: 'records-static',
+    type: 'registry:component',
+    description:
+      'Static server renderers for calculated ledger tables and workspace frontmatter query blocks.',
+    title: 'Records & Ledger Static',
+    meta: {
+      docs: [{ route: '/docs/table' }],
+      examples: ['records-demo'],
     },
   },
   {

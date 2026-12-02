@@ -267,6 +267,17 @@ export const examples: Registry['items'] = [
     type: 'registry:example',
   },
   {
+    description:
+      'Calculated ledger tables with exact-decimal row-safe column formulas, summary footers, safe CSV export, and Obsidian-Bases live query views (table, board, cards) over workspace frontmatter.',
+    files: [{ path: 'examples/records-demo.tsx', type: 'registry:example' }],
+    meta: {
+      docs: [{ route: '/docs/table' }],
+    },
+    name: 'records-demo',
+    title: 'Records & Calculated Ledger',
+    type: 'registry:example',
+  },
+  {
     files: [
       {
         path: 'examples/controlled-demo.tsx',

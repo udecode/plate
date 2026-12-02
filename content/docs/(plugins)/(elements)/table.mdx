@@ -59,6 +59,34 @@ const editor = createEditor({
 
 </Steps>
 
+## Examples
+
+### Calculated ledger and workspace query views
+
+Install the copied `@plate/records` registry bundle to add exact-decimal formula evaluation (`=qty * unit_price`, `=SUM(D2:D5)`), a live footer summary row, CSV export, and Obsidian-Bases style ` ```base ` live query views (`table`, `board`, `cards`, `list`) over workspace frontmatter without adding runtime dependencies or modifying table core.
+
+```bash
+pnpm dlx shadcn@latest add @plate/records
+```
+
+```tsx
+import { createEditor } from 'platejs/react';
+
+import {
+  LedgerTableKit,
+  RecordsQueryKit,
+} from '@/components/editor/records';
+
+const editor = createEditor({
+  plugins: [...LedgerTableKit, ...RecordsQueryKit],
+});
+```
+
+<ComponentPreview
+  name="records-demo"
+  caption="Edit a Qty cell to recalculate line totals and footer sums live, export sanitized CSV, switch between Table, Board, and Cards query views, or edit workspace YAML frontmatter to update matching rows."
+/>
+
 ## Usage
 
 Use the installed table descriptor for insertion, selection reads, and updates:

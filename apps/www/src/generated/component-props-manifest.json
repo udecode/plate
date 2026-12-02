@@ -2064,6 +2064,114 @@
         "description": "A message field for a chat form: a text area that also holds expandable `@` context chips and parameterized `/` commands. Enter presses the form's Send button, and the message is the typed text with each chip as `<mention ref=\"…\">label</mention>`."
       }
     ],
+    "records": [
+      {
+        "name": "LedgerTableCellElement",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/records.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-editor-root-chrome-ignore",
+            "values": [
+              "true"
+            ]
+          },
+          {
+            "name": "data-ledger-error"
+          },
+          {
+            "name": "data-ledger-result"
+          }
+        ],
+        "extends": [
+          "EditorElementProps<typeof TableCellPlugin>"
+        ]
+      },
+      {
+        "name": "LedgerTableElement",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/records.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-editor-root-chrome-ignore",
+            "values": [
+              "true"
+            ]
+          },
+          {
+            "name": "data-ledger-export-csv",
+            "values": [
+              "true"
+            ]
+          },
+          {
+            "name": "data-ledger-summary-row",
+            "values": [
+              "true"
+            ]
+          },
+          {
+            "name": "data-table-control-col"
+          }
+        ],
+        "extends": [
+          "EditorElementProps<typeof TablePlugin>"
+        ]
+      },
+      {
+        "name": "RecordsQueryElement",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/records.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-records-board-column"
+          },
+          {
+            "name": "data-records-card"
+          },
+          {
+            "name": "data-records-query-view"
+          }
+        ],
+        "extends": [
+          "EditorElementProps<typeof RecordsQueryPlugin>"
+        ]
+      }
+    ],
+    "records-static": [
+      {
+        "name": "LedgerTableCellStatic",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/records-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-ledger-error"
+          },
+          {
+            "name": "data-ledger-result"
+          }
+        ],
+        "extends": [
+          "EditorElementProps<typeof BaseTableCellPlugin>"
+        ]
+      },
+      {
+        "name": "LedgerTableStatic",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/records-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-ledger-summary-row",
+            "values": [
+              "true"
+            ]
+          }
+        ],
+        "extends": [
+          "EditorElementProps<typeof BaseTablePlugin>"
+        ]
+      }
+    ],
     "reference": [
       {
         "name": "BacklinksPanel",

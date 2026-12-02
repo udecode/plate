@@ -32,7 +32,8 @@
       }
     ],
     "examples": [
-      "table-demo"
+      "table-demo",
+      "records-demo"
     ]
   },
   "type": "registry:component"
