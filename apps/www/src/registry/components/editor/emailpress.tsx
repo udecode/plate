@@ -472,7 +472,7 @@ export function EmailPressToolbar() {
   return (
     <div className="flex items-center gap-1">
       <DropdownMenu>
-        <DropdownMenuTrigger asChild>
+        <DropdownMenuTrigger>
           <ToolbarButton tooltip="Insert Bento Row">
             <Columns2Icon className="size-4" />
             <span className="ml-1 hidden text-xs sm:inline">Bento</span>
@@ -503,7 +503,7 @@ export function EmailPressToolbar() {
       </ToolbarButton>
 
       <DropdownMenu>
-        <DropdownMenuTrigger asChild>
+        <DropdownMenuTrigger>
           <ToolbarButton tooltip="Block Audience Visibility">
             <EyeIcon className="size-4" />
             <span className="ml-1 hidden text-xs sm:inline">Audience</span>
