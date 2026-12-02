@@ -1734,7 +1734,7 @@
         ],
         "description": "Evaluate a candidate AI draft (`AIPlugin.draftNodes` or preview `Value`) before applying it into the editor, blocking Apply when `block-commit` violations are present.",
         "extends": [
-          "Readonly<{ draftNodes: Value; onApply?: () => void; onInsertUnchecked?: () => void; pack: CompiledGuardrailRulepack | GuardrailRulepack; }>"
+          "Readonly<{ draftNodes: Value; onApply?: () => void; onInsertUnchecked?: () => void; pack: CompiledGuardrailRulepack | GuardrailRulepack; satisfiedDocumentDisclosures?: ReadonlySet<string>; }>"
         ]
       },
       {

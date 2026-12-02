@@ -555,38 +555,59 @@ export function GuardrailsDraftBanner({
   onApply,
   onInsertUnchecked,
   pack,
+  satisfiedDocumentDisclosures,
 }: Readonly<{
   draftNodes: Value;
   onApply?: () => void;
   onInsertUnchecked?: () => void;
   pack: CompiledGuardrailRulepack | GuardrailRulepack;
+  satisfiedDocumentDisclosures?: ReadonlySet<string>;
 }>) {
   const compiled = React.useMemo(() => ensureCompiled(pack), [pack]);
   const report = React.useMemo(
-    () => evaluateGuardrailNodes(compiled, draftNodes),
-    [compiled, draftNodes]
+    () =>
+      evaluateGuardrailNodes(compiled, draftNodes, {
+        ...(satisfiedDocumentDisclosures
+          ? { satisfiedDocumentDisclosures }
+          : {}),
+      }),
+    [compiled, draftNodes, satisfiedDocumentDisclosures]
   );
   const blocked = report.blockingCommitViolations.length > 0;
+  const exportBlocked = report.blockingExportViolations.length > 0;
+  const exportCount = report.blockingExportViolations.length;
+  const advisoryCount = report.advisoryFindings.length;
+  const state = blocked
+    ? 'blocked'
+    : exportBlocked
+      ? 'export-blocked'
+      : 'clear';
+  const dotClass = blocked
+    ? 'bg-destructive'
+    : exportBlocked
+      ? 'bg-amber-600'
+      : 'bg-emerald-600';
+  const statusLabel = blocked
+    ? `AI draft blocked (${report.blockingCommitViolations.length} blocking)`
+    : exportBlocked
+      ? `AI draft has ${exportCount} export-blocking ${exportCount === 1 ? 'finding' : 'findings'}`
+      : advisoryCount > 0
+        ? `AI draft ready (${advisoryCount} style ${advisoryCount === 1 ? 'warning' : 'warnings'})`
+        : 'AI draft passes all guardrails';
 
   return (
     <div
       className="flex flex-col gap-2 rounded-md border bg-muted/30 p-3 text-sm"
       data-slot="guardrails-draft-banner"
-      data-state={blocked ? 'blocked' : 'clear'}
+      data-state={state}
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <span
             aria-hidden="true"
-            className={`size-2 rounded-full ${blocked ? 'bg-destructive' : 'bg-emerald-600'}`}
+            className={`size-2 rounded-full ${dotClass}`}
           />
-          <span className="font-medium">
-            {blocked
-              ? `AI draft blocked (${report.blockingCommitViolations.length} blocking)`
-              : report.advisoryFindings.length > 0
-                ? `AI draft ready (${report.advisoryFindings.length} style warnings)`
-                : 'AI draft passes all guardrails'}
-          </span>
+          <span className="font-medium">{statusLabel}</span>
         </div>
         <div className="flex flex-wrap gap-1.5">
           {onApply && (
@@ -893,8 +914,18 @@ export function GuardrailsPanel({
 
       <div className="grid grid-cols-3 gap-2 text-center text-xs">
         <div className="rounded border p-2">
-          <div className="font-semibold text-destructive">{blockingCount}</div>
-          <div className="text-muted-foreground">Commit blocks</div>
+          <div className="font-semibold text-destructive">
+            {exportBlockedCount}
+          </div>
+          <div className="text-muted-foreground">
+            {exportBlockedCount > blockingCount ? 'Blocking' : 'Commit blocks'}
+          </div>
+          {exportBlockedCount > blockingCount && (
+            <div className="text-xs text-muted-foreground">
+              {blockingCount} commit · {exportBlockedCount - blockingCount}{' '}
+              export
+            </div>
+          )}
         </div>
         <div className="rounded border p-2">
           <div className="font-semibold">{report.countsByCategory.dlp}</div>
@@ -1004,6 +1035,11 @@ export function GuardrailsPanel({
             );
           })}
         </ul>
+      )}
+      {report.violations.length > visibleViolations.length && (
+        <p className="text-xs text-muted-foreground">
+          +{report.violations.length - visibleViolations.length} more findings
+        </p>
       )}
     </aside>
   );

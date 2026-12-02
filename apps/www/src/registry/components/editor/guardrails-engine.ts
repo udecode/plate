@@ -244,6 +244,7 @@ const DEFAULT_CODE_BLOCK_TYPES = new Set([
   'code_block',
   'codeBlock',
   'code_line',
+  'codeLine',
 ]);
 
 const DEFAULT_INLINE_VOID_TYPES = new Set([
@@ -563,14 +564,21 @@ export function normalizeTextWithOffsetMap(
   let clusterId = 0;
   let i = 0;
 
-  // Track explicit RTL bidi override spans for visual-order scanning.
+  // Track explicit RTL bidi override spans and full visual-order lines when
+  // an RTL override appears anywhere on a line (catching partial RLO splits).
   const bidiStack: Array<{ isRtl: boolean; rawStart: number }> = [];
   let rtlStart: number | null = null;
   let rtlBuffer = '';
+  let lineRawStart = 0;
+  let lineHasRtl = false;
+  let lineVisualParts: string[] = [];
 
   const flushRtlSegment = (rawEnd: number) => {
     if (rtlStart !== null && rtlBuffer.length > 0) {
       const reversed = Array.from(rtlBuffer).reverse().join('');
+      if (reversed.length > 0) {
+        lineVisualParts.push(reversed);
+      }
       if (reversed.trim().length > 0) {
         bidiReversedSegments.push({
           normalized: reversed,
@@ -583,6 +591,23 @@ export function normalizeTextWithOffsetMap(
     rtlBuffer = '';
   };
 
+  const flushVisualLine = (rawEnd: number, nextLineStart: number) => {
+    flushRtlSegment(rawEnd);
+    if (lineHasRtl && lineVisualParts.length > 0) {
+      const visualLine = lineVisualParts.join('');
+      if (visualLine.trim().length > 0 && rawEnd > lineRawStart) {
+        bidiReversedSegments.push({
+          normalized: visualLine,
+          rawEnd,
+          rawStart: lineRawStart,
+        });
+      }
+    }
+    lineVisualParts = [];
+    lineHasRtl = false;
+    lineRawStart = nextLineStart;
+  };
+
   while (i < raw.length) {
     const startOffset = i;
     const cp = raw.codePointAt(i);
@@ -592,7 +617,7 @@ export function normalizeTextWithOffsetMap(
     i += step;
 
     if (cp === 0xff_fc) {
-      flushRtlSegment(startOffset);
+      flushVisualLine(startOffset, startOffset + 1);
       bidiStack.length = 0;
       const normIndex = chars.length;
       voidOffsets.push(normIndex);
@@ -612,9 +637,12 @@ export function normalizeTextWithOffsetMap(
     if (BIDI_OVERRIDE_START.has(cp)) {
       const isRtl = BIDI_RTL_OVERRIDE.has(cp);
       bidiStack.push({ isRtl, rawStart: startOffset });
-      if (isRtl && rtlStart === null) {
-        rtlStart = startOffset;
-        rtlBuffer = '';
+      if (isRtl) {
+        lineHasRtl = true;
+        if (rtlStart === null) {
+          rtlStart = startOffset;
+          rtlBuffer = '';
+        }
       }
       continue;
     }
@@ -628,7 +656,7 @@ export function normalizeTextWithOffsetMap(
     }
 
     if (cp === 0x0a || cp === 0x0d) {
-      flushRtlSegment(startOffset);
+      flushVisualLine(startOffset, i);
       bidiStack.length = 0;
     }
 
@@ -687,6 +715,8 @@ export function normalizeTextWithOffsetMap(
 
     if (rtlStart !== null) {
       rtlBuffer += folded;
+    } else if (cp !== 0x0a && cp !== 0x0d) {
+      lineVisualParts.push(folded);
     }
 
     const foldedCodePoints = Array.from(folded).length;
@@ -707,7 +737,7 @@ export function normalizeTextWithOffsetMap(
     clusterId += 1;
   }
 
-  flushRtlSegment(raw.length);
+  flushVisualLine(raw.length, raw.length);
 
   return {
     bidiReversedSegments,
@@ -1543,6 +1573,19 @@ export function evaluateGuardrailText(
     if (rawStart < 0 || rawEnd <= rawStart || rawEnd > rawText.length) return;
     const dedupeKey = `${rule.id}:${rawStart}:${rawEnd}`;
     if (seenKey.has(dedupeKey)) return;
+    if (
+      !fixSafe &&
+      fixes.length === 0 &&
+      results.some(
+        (existing) =>
+          existing.ruleId === rule.id &&
+          existing.normalizedText === normalizedText &&
+          existing.start < rawEnd &&
+          rawStart < existing.end
+      )
+    ) {
+      return;
+    }
     seenKey.add(dedupeKey);
 
     results.push({
@@ -1800,44 +1843,115 @@ function isElementNode(
   return isPlainRecord(node) && Array.isArray(node.children);
 }
 
-function hasDirectInlineContent(
-  children: readonly unknown[],
-  inlineVoidTypes: ReadonlySet<string>
-): boolean {
-  for (const child of children) {
-    if (isTextLeaf(child)) return true;
-    if (
-      isElementNode(child) &&
-      typeof child.type === 'string' &&
-      inlineVoidTypes.has(child.type)
-    ) {
-      return true;
-    }
-  }
-  return false;
-}
-
 const KNOWN_BLOCK_TYPES: ReadonlySet<string> = new Set([
+  'audio',
   'blockquote',
   'callout',
   'code_block',
   'code_line',
+  'codeBlock',
+  'codeLine',
+  'column',
+  'column_group',
+  'equation',
+  'excalidraw',
+  'file',
   'h1',
   'h2',
   'h3',
   'h4',
   'h5',
   'h6',
+  'hr',
+  'image',
+  'img',
   'li',
+  'lic',
+  'media_embed',
   'ol',
   'p',
   'paragraph',
+  'slide',
   'table',
   'td',
   'th',
+  'toc',
+  'toggle',
   'tr',
   'ul',
+  'video',
 ]);
+
+const KNOWN_LEAF_BLOCK_TYPES: ReadonlySet<string> = new Set([
+  'code_line',
+  'codeLine',
+  'h1',
+  'h2',
+  'h3',
+  'h4',
+  'h5',
+  'h6',
+  'lic',
+  'p',
+  'paragraph',
+]);
+
+const KNOWN_INLINE_TYPES: ReadonlySet<string> = new Set([
+  'a',
+  'comment',
+  'date',
+  'emoji',
+  'footnote',
+  'footnote_reference',
+  'inline',
+  'inline_equation',
+  'kbd',
+  'link',
+  'mark',
+  'mention',
+  'reference',
+  'span',
+  'suggestion',
+]);
+
+function hasDirectInlineContent(
+  children: readonly unknown[],
+  inlineVoidTypes: ReadonlySet<string>,
+  parentType?: string
+): boolean {
+  let hasNonEmptyElement = false;
+  let hasKnownBlockChild = false;
+  let hasKnownInlineChild = false;
+
+  for (const child of children) {
+    if (isTextLeaf(child)) return true;
+    if (isElementNode(child)) {
+      hasNonEmptyElement = true;
+      const type = typeof child.type === 'string' ? child.type : '';
+      if (inlineVoidTypes.has(type)) return true;
+      if (KNOWN_BLOCK_TYPES.has(type)) {
+        hasKnownBlockChild = true;
+      } else if (KNOWN_INLINE_TYPES.has(type)) {
+        hasKnownInlineChild = true;
+      }
+    }
+  }
+
+  if (hasKnownInlineChild && !hasKnownBlockChild) {
+    return true;
+  }
+
+  if (
+    parentType !== undefined &&
+    KNOWN_LEAF_BLOCK_TYPES.has(parentType) &&
+    hasNonEmptyElement &&
+    !hasKnownBlockChild
+  ) {
+    return true;
+  }
+
+  return false;
+}
 
 function projectElementText(
   children: readonly unknown[],
@@ -1890,19 +2004,37 @@ type ExtractedFragment = Readonly<{
 function walkInlineMetadataProps(
   children: readonly unknown[],
   root: string,
+  codeBlockTypes: ReadonlySet<string>,
+  inlineVoidTypes: ReadonlySet<string>,
   metadataProps: ReadonlySet<string>,
   out: ExtractedFragment[],
   depth: number,
   blockId?: string,
   blockIndex?: number,
   locationOverride?: 'caption' | 'record',
-  recordSet?: string
+  recordSet?: string,
+  blockPath?: string
 ): void {
   if (depth > MAX_DOCUMENT_DEPTH) return;
   for (const child of children) {
     if (!isPlainRecord(child) || isTextLeaf(child)) continue;
     for (const [key, value] of Object.entries(child)) {
       if (key === 'children' || key === 'id' || key === 'type') continue;
+      if (key === 'caption' && Array.isArray(value)) {
+        collectNodeFragments(
+          value,
+          root,
+          codeBlockTypes,
+          inlineVoidTypes,
+          metadataProps,
+          out,
+          depth + 1,
+          'caption',
+          recordSet,
+          blockPath ? `${blockPath}:caption` : 'caption'
+        );
+        continue;
+      }
       if (
         metadataProps.has(key) &&
         typeof value === 'string' &&
@@ -1911,6 +2043,7 @@ function walkInlineMetadataProps(
         out.push({
           ...(blockId ? { blockId } : {}),
           ...(blockIndex !== undefined ? { blockIndex } : {}),
+          ...(blockPath ? { blockPath } : {}),
           isCodeBlock: false,
           location: locationOverride ?? 'metadata',
           propName: key,
@@ -1924,13 +2057,16 @@ function walkInlineMetadataProps(
       walkInlineMetadataProps(
         child.children,
         root,
+        codeBlockTypes,
+        inlineVoidTypes,
         metadataProps,
         out,
         depth + 1,
         blockId,
         blockIndex,
         locationOverride,
-        recordSet
+        recordSet,
+        blockPath
       );
     }
   }
@@ -1946,7 +2082,8 @@ function collectNodeFragments(
   depth = 0,
   locationOverride?: 'caption' | 'record',
   recordSet?: string,
-  pathPrefix = ''
+  pathPrefix = '',
+  insideCodeBlock = false
 ): void {
   if (depth > MAX_DOCUMENT_DEPTH) return;
 
@@ -1955,11 +2092,12 @@ function collectNodeFragments(
   // so inline formatting or custom inline wrappers never fragment matches.
   if (hasDirectInlineContent(nodes, inlineVoidTypes)) {
     const text = projectElementText(nodes, inlineVoidTypes, depth);
+    const resolvedPath = pathPrefix || '0';
     if (text.length > 0) {
       out.push({
         blockIndex: 0,
-        blockPath: pathPrefix || '0',
-        isCodeBlock: false,
+        blockPath: resolvedPath,
+        isCodeBlock: insideCodeBlock,
         location: locationOverride ?? 'block',
         ...(recordSet ? { recordSet } : {}),
         root,
@@ -1969,13 +2107,16 @@ function collectNodeFragments(
     walkInlineMetadataProps(
       nodes,
       root,
+      codeBlockTypes,
+      inlineVoidTypes,
       metadataProps,
       out,
       depth + 1,
       undefined,
       0,
       locationOverride,
-      recordSet
+      recordSet,
+      resolvedPath
     );
     return;
   }
@@ -1988,7 +2129,7 @@ function collectNodeFragments(
         out.push({
           blockIndex: index,
           blockPath: currentPath,
-          isCodeBlock: false,
+          isCodeBlock: insideCodeBlock,
           location: locationOverride ?? 'block',
           ...(recordSet ? { recordSet } : {}),
           root,
@@ -2001,7 +2142,7 @@ function collectNodeFragments(
 
     const blockId = typeof node.id === 'string' ? node.id : undefined;
     const type = typeof node.type === 'string' ? node.type : '';
-    const isCodeBlock = codeBlockTypes.has(type);
+    const isCodeBlock = insideCodeBlock || codeBlockTypes.has(type);
 
     // Scan element string metadata props and rich-text caption node arrays.
     for (const [key, value] of Object.entries(node)) {
@@ -2040,9 +2181,9 @@ function collectNodeFragments(
       }
     }
 
-    // In Slate/Plate, any element whose children contain a text leaf or inline void
-    // is a text block (siblings of text leaves are always inline, regardless of type).
-    if (hasDirectInlineContent(node.children, inlineVoidTypes)) {
+    // In Slate/Plate, any element whose children contain inline leaves/elements
+    // (or a known text block holding non-block inline wrappers) is a text block.
+    if (hasDirectInlineContent(node.children, inlineVoidTypes, type)) {
       const text = projectElementText(
         node.children,
         inlineVoidTypes,
@@ -2063,13 +2204,16 @@ function collectNodeFragments(
       walkInlineMetadataProps(
         node.children,
         root,
+        codeBlockTypes,
+        inlineVoidTypes,
         metadataProps,
         out,
         depth + 1,
         blockId,
         index,
         locationOverride,
-        recordSet
+        recordSet,
+        currentPath
       );
       continue;
     }
@@ -2084,7 +2228,8 @@ function collectNodeFragments(
       depth + 1,
       locationOverride,
       recordSet,
-      currentPath
+      currentPath,
+      isCodeBlock
     );
   }
 }
@@ -2174,12 +2319,12 @@ function collectRecordFragments(
   }
 }
 
-function computeSatisfiedDocumentDisclosures(
+function computeSatisfiedDocumentDisclosuresByRoot(
   compiled: CompiledGuardrailRulepack,
   fragments: readonly ExtractedFragment[]
-): Set<string> {
-  const satisfied = new Set<string>();
-  if (compiled.documentDisclosureRuleIds.length === 0) return satisfied;
+): Map<string, Set<string>> {
+  const byRoot = new Map<string, Set<string>>();
+  if (compiled.documentDisclosureRuleIds.length === 0) return byRoot;
 
   const disclosureRules = compiled.rules.filter(
     (rule): rule is CompiledBannedClaimRule =>
@@ -2187,29 +2332,41 @@ function computeSatisfiedDocumentDisclosures(
       rule.disclosureScope === 'document' &&
       rule.disclosures.length > 0
   );
-  if (disclosureRules.length === 0) return satisfied;
+  if (disclosureRules.length === 0) return byRoot;
 
-  const combinedNormalized = fragments
-    .filter((frag) => frag.location === 'block' && !frag.isCodeBlock)
-    .map((frag) => normalizeTextWithOffsetMap(frag.text).normalized)
-    .join('\n');
-
-  for (const rule of disclosureRules) {
-    if (hasDisclosureInText(combinedNormalized, rule.disclosures)) {
-      satisfied.add(rule.id);
+  const textByRoot = new Map<string, string[]>();
+  for (const frag of fragments) {
+    if (frag.location !== 'block' || frag.isCodeBlock) continue;
+    let list = textByRoot.get(frag.root);
+    if (!list) {
+      list = [];
+      textByRoot.set(frag.root, list);
     }
+    list.push(normalizeTextWithOffsetMap(frag.text).normalized);
   }
-  return satisfied;
+
+  for (const [root, parts] of textByRoot) {
+    const combinedNormalized = parts.join('\n');
+    const satisfied = new Set<string>();
+    for (const rule of disclosureRules) {
+      if (hasDisclosureInText(combinedNormalized, rule.disclosures)) {
+        satisfied.add(rule.id);
+      }
+    }
+    byRoot.set(root, satisfied);
+  }
+  return byRoot;
 }
 
 function buildDocumentReport(
   compiled: CompiledGuardrailRulepack,
   fragments: readonly ExtractedFragment[],
-  precomputedDisclosures?: ReadonlySet<string>
+  precomputedDisclosures?: ReadonlySet<string>,
+  primaryRoot = 'main'
 ): GuardrailDocumentReport {
-  const satisfiedSet =
-    precomputedDisclosures ??
-    computeSatisfiedDocumentDisclosures(compiled, fragments);
+  const satisfiedByRoot = precomputedDisclosures
+    ? undefined
+    : computeSatisfiedDocumentDisclosuresByRoot(compiled, fragments);
 
   const violations: GuardrailDocumentViolation[] = [];
   const blockingCommitViolations: GuardrailDocumentViolation[] = [];
@@ -2225,7 +2382,8 @@ function buildDocumentReport(
   for (const frag of fragments) {
     const matches = evaluateGuardrailText(compiled, frag.text, {
       isCodeBlock: frag.isCodeBlock,
-      satisfiedDocumentDisclosures: satisfiedSet,
+      satisfiedDocumentDisclosures:
+        precomputedDisclosures ?? satisfiedByRoot?.get(frag.root),
     });
     for (const match of matches) {
       const violation: GuardrailDocumentViolation = {
@@ -2264,6 +2422,11 @@ function buildDocumentReport(
     }
   }
 
+  const primarySatisfied =
+    precomputedDisclosures ??
+    satisfiedByRoot?.get(primaryRoot) ??
+    new Set<string>();
+
   return {
     advisoryFindings,
     blockingCommitViolations,
@@ -2272,7 +2435,7 @@ function buildDocumentReport(
     ok:
       blockingCommitViolations.length === 0 &&
       blockingExportViolations.length === 0,
-    satisfiedDocumentDisclosures: [...satisfiedSet].sort(),
+    satisfiedDocumentDisclosures: [...primarySatisfied].sort(),
     violations,
   };
 }
@@ -2305,7 +2468,8 @@ export function evaluateGuardrailNodes(
   return buildDocumentReport(
     compiled,
     fragments,
-    options?.satisfiedDocumentDisclosures
+    options?.satisfiedDocumentDisclosures,
+    options?.root ?? 'main'
   );
 }
 
