@@ -8,6 +8,8 @@ docs:
     title: Controlled Value
   - route: /docs/markdown
     title: Markdown
+  - route: /pricing
+    title: Pro & Business
 ---
 
 Embed the full Plate editor inside mobile apps without native Objective-C or Kotlin editor modules. Compile your Plate editor into one local HTML asset with `vite-plugin-singlefile`, then drive it from `react-native-webview`, SwiftUI `WKWebView`, Android `WebView`, or Flutter over a copy-and-own typed JSON `postMessage` bridge.
@@ -418,3 +420,7 @@ attachEditorMobileBridge(editor, {
 - **Memory floor:** Each mounted `WKWebView` or Android `WebView` adds roughly 30 to 80 MB of process memory. Reuse a single editor WebView per screen instead of mounting one per list row.
 - **Inline native views:** The bridge keeps all document blocks inside HTML and CSS; it does not embed native UIKit or Android views inside the text flow.
 - **Native device verification:** Browser and unit tests prove the JSON protocol, command execution, 10ms state coalescing, and `lastContent` replay. Verify keyboard accessories, IME composition, and Jetsam process recovery on real iOS and Android devices before App Store release.
+
+## Pro and Business
+
+Plate Pro ships `@plate-pro/potion-mobile` for a complete Expo and `react-native-webview` companion layered on `@plate/mobile-webview-bridge` (native Expo Router tabs, `@better-auth/expo` Bearer auth without `file://` cookies, `expo-sqlite` offline cache and search, Cloudflare Durable Object `Origin: null` sync gateway, biometric lock, and iOS Jetsam recovery), paired with the `plate-deploy-expo` 1-command EAS Build and Submit skill. See [Pricing](/pricing).

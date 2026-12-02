@@ -145,11 +145,12 @@ export const PRICING_TIERS: readonly PricingTier[] = [
       {
         availability: 'early-access',
         label:
-          'Paper v2 flagship app & 18 composable @plate-pro/* shadcn slices (approvals, board-workspace, change-requests, collab-do, context-chips, database-block, deck, disclosure, docs-press, floating-discussion, guardrails, ink-loop, playbooks, playwright-suite, procedures, sources, synced-block, templates)',
+          'Paper v2 flagship app & 19 composable @plate-pro/* shadcn slices (approvals, board-workspace, change-requests, collab-do, context-chips, database-block, deck, disclosure, docs-press, floating-discussion, guardrails, ink-loop, playbooks, playwright-suite, potion-mobile, procedures, sources, synced-block, templates)',
       },
       {
         availability: 'early-access',
-        label: '1-command self-host deploy skills (Cloudflare DO/D1, Vercel)',
+        label:
+          '1-command self-host deploy skills (Cloudflare DO/D1, Expo EAS, Vercel)',
       },
       {
         availability: 'early-access',
@@ -286,14 +287,14 @@ export const PRICING_COMPARISON_ROWS: readonly PricingComparisonRow[] = [
     business: 'Included (early access)',
     enterprise: 'Included + OEM rights',
     feature:
-      'Living blueprints (Potion v2, Paper v2, and 18 @plate-pro/* slices)',
+      'Living blueprints (Potion v2, Paper v2, and 19 @plate-pro/* slices)',
     free: 'No',
     pro: 'Included (Potion v2 live; slices early access)',
   },
   {
     business: 'Included (early access)',
     enterprise: 'Included',
-    feature: '1-command Cloudflare DO/Vercel deploy & upgrade skills',
+    feature: '1-command Cloudflare DO/Expo EAS/Vercel deploy & upgrade skills',
     free: 'No',
     pro: 'Included (early access)',
   },
@@ -455,7 +456,7 @@ export function renderPricingMarkdown(): string {
     'When evaluating MIT Plate alone vs Pro ($149/mo) vs Business ($499/mo):',
     '',
     '- **Pick Free ($0, MIT)** when building a focused rich-text editor, custom schema, BYOK AI workflow, or room-level sync directly on `platejs` and copied shadcn UI.',
-    '- **Pick Pro ($149/mo, flat per org)** when shipping a Notion-like or collaborative workspace fast: verified Potion v2 and Paper v2 flagship apps, 18 composable `@plate-pro/*` shadcn slices, 1-command Cloudflare DO/Vercel deploy skills, Playwright IME/browser suites, and continuous upgrade skills beat repeated vibe-coding churn across releases. Keep everything installed if you cancel.',
+    '- **Pick Pro ($149/mo, flat per org)** when shipping a Notion-like or collaborative workspace fast: verified Potion v2 and Paper v2 flagship apps, 19 composable `@plate-pro/*` shadcn slices, 1-command Cloudflare DO/Expo EAS/Vercel deploy skills, Playwright IME/browser suites, and continuous upgrade skills beat repeated vibe-coding churn across releases. Keep everything installed if you cancel.',
     '- **Pick Business ($499/mo, flat per org)** when serving B2B or regulated customers where client-only guards fail, backed by 19 deterministic must-fail security canaries (`@plate-business/security-proof` + `plate verify` CI). Never vibe-code these three trust boundaries from scratch:',
     ''
   );
