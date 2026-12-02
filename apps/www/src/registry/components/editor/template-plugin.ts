@@ -49,7 +49,7 @@ export const BaseTemplateRulePlugin = definePlugin(TEMPLATE_RULE_KEY, {
         match: [{ attributes: { [HTML_TEMPLATE_RULE_ATTR]: true } }],
       },
     }),
-  schema: () => ({
+  schema: ({ targetElementTypes }) => ({
     properties: {
       templateRule: schema.elementProperty(
         property.json({
@@ -60,10 +60,17 @@ export const BaseTemplateRulePlugin = definePlugin(TEMPLATE_RULE_KEY, {
         {
           copy: 'preserve',
           split: 'drop',
-          target: target.not(target.group('inline')),
+          target:
+            targetElementTypes.length > 0
+              ? target.and(
+                  target.not(target.group('inline')),
+                  target.not(target.types(targetElementTypes))
+                )
+              : target.not(target.group('inline')),
           typeChange: 'preserve-if-allowed',
         }
       ),
     },
   }),
+  targetPlugins: ['detailsSummary', 'tableCell', 'tableHeaderCell'],
 });

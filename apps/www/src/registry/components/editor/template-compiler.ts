@@ -143,7 +143,9 @@ export type TemplateFieldSummary = Readonly<{
 }>;
 
 export type TemplateRepeatSummary = Readonly<{
+  aliases?: readonly string[];
   as: string;
+  bareVariables?: readonly string[];
   fieldNames: readonly string[];
   itemVariables: readonly string[];
   key: string;
@@ -1090,7 +1092,13 @@ export function extractTemplateSchema(
   const roles = new Set<string>();
   const repeatMap = new Map<
     string,
-    { as: string; fieldNames: Set<string>; itemVariables: Set<string> }
+    {
+      aliases: Set<string>;
+      as: string;
+      bareVariables: Set<string>;
+      fieldNames: Set<string>;
+      itemVariables: Set<string>;
+    }
   >();
   const problems: TemplateCompileProblem[] = [];
   const seenFieldIds = new Set<string>();
@@ -1140,6 +1148,9 @@ export function extractTemplateSchema(
               repeatMap.get(repeatContext.key)?.itemVariables.add(subKey);
             }
           } else {
+            if (repeatContext) {
+              repeatMap.get(repeatContext.key)?.bareVariables.add(token);
+            }
             tokenVars.add(token);
           }
         }
@@ -1178,10 +1189,31 @@ export function extractTemplateSchema(
           inBranchChain = false;
         } else {
           const rule = node.templateRule;
+          const recordCondVars = (expr: TemplateCondition) => {
+            const found = new Set<string>();
+            collectConditionVars(expr, found);
+            for (const v of found) {
+              if (
+                repeatContext &&
+                (v === repeatContext.as || v.startsWith(`${repeatContext.as}.`))
+              ) {
+                const subKey = v.slice(repeatContext.as.length + 1);
+                if (subKey) {
+                  repeatMap.get(repeatContext.key)?.itemVariables.add(subKey);
+                }
+              } else {
+                if (repeatContext) {
+                  repeatMap.get(repeatContext.key)?.bareVariables.add(v);
+                }
+                conditionVars.add(v);
+              }
+            }
+          };
+
           if (rule.if) {
             inBranchChain = true;
             nextInConditional = true;
-            collectConditionVars(rule.if, conditionVars);
+            recordCondVars(rule.if);
           } else if (rule.elseIf) {
             if (!inBranchChain) {
               problems.push({
@@ -1193,7 +1225,7 @@ export function extractTemplateSchema(
             }
             inBranchChain = true;
             nextInConditional = true;
-            collectConditionVars(rule.elseIf, conditionVars);
+            recordCondVars(rule.elseIf);
           } else if (rule.else) {
             if (!inBranchChain) {
               problems.push({
@@ -1214,11 +1246,15 @@ export function extractTemplateSchema(
             let entry = repeatMap.get(rule.repeat);
             if (!entry) {
               entry = {
+                aliases: new Set<string>([alias]),
                 as: alias,
+                bareVariables: new Set<string>(),
                 fieldNames: new Set<string>(),
                 itemVariables: new Set<string>(),
               };
               repeatMap.set(rule.repeat, entry);
+            } else {
+              entry.aliases.add(alias);
             }
             nextRepeatContext = { as: alias, key: rule.repeat };
           }
@@ -1351,7 +1387,11 @@ export function extractTemplateSchema(
 
   const repeats: TemplateRepeatSummary[] = [...repeatMap.entries()].map(
     ([key, entry]) => ({
+      ...(entry.aliases.size > 1 ? { aliases: [...entry.aliases].sort() } : {}),
       as: entry.as,
+      ...(entry.bareVariables.size > 0
+        ? { bareVariables: [...entry.bareVariables].sort() }
+        : {}),
       fieldNames: [...entry.fieldNames].sort(),
       itemVariables: [...entry.itemVariables].sort(),
       key,

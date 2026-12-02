@@ -258,10 +258,19 @@ export function TemplateToolbarButton() {
       return;
     }
 
-    const wasLocked = editor.plugin(LockPlugin).read.isOwnLocked(blockPath);
-    if (wasLocked) {
+    const lockRead = editor.plugin(LockPlugin).read;
+    const lockedPaths: number[][] = [];
+    for (let depth = 1; depth <= blockPath.length; depth += 1) {
+      const ancestorPath = blockPath.slice(0, depth);
+      if (lockRead.isOwnLocked(ancestorPath)) {
+        lockedPaths.push(ancestorPath);
+      }
+    }
+    if (lockedPaths.length > 0) {
       editor.update((tx) => {
-        tx.plugin(BaseLockPlugin).unlock({ at: blockPath });
+        for (const p of lockedPaths) {
+          tx.plugin(BaseLockPlugin).unlock({ at: p });
+        }
       });
     }
     editor.update((tx) => {
@@ -271,9 +280,11 @@ export function TemplateToolbarButton() {
         tx.nodes.set({ templateRule: rule }, { at: blockPath });
       }
     });
-    if (wasLocked) {
+    if (lockedPaths.length > 0) {
       editor.update((tx) => {
-        tx.plugin(BaseLockPlugin).lock({ at: blockPath });
+        for (let i = lockedPaths.length - 1; i >= 0; i -= 1) {
+          tx.plugin(BaseLockPlugin).lock({ at: lockedPaths[i] });
+        }
       });
     }
   };
@@ -395,6 +406,19 @@ export function TemplateToolbarButton() {
  * (compatible with `FieldElementStatic` and `exportDocx`) alongside an optional
  * local drawn preview canvas that stays outside `field.value`.
  */
+function getCanvasPoint(
+  canvas: HTMLCanvasElement,
+  event: React.PointerEvent<HTMLCanvasElement>
+) {
+  const rect = canvas.getBoundingClientRect();
+  const scaleX = rect.width > 0 ? canvas.width / rect.width : 1;
+  const scaleY = rect.height > 0 ? canvas.height / rect.height : 1;
+  return {
+    x: (event.clientX - rect.left) * scaleX,
+    y: (event.clientY - rect.top) * scaleY,
+  };
+}
+
 function SignaturePadInput({
   id,
   label,
@@ -415,13 +439,13 @@ function SignaturePadInput({
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
-    const rect = canvas.getBoundingClientRect();
+    const point = getCanvasPoint(canvas, event);
     drawingRef.current = true;
     ctx.strokeStyle = 'currentColor';
     ctx.lineWidth = 2;
     ctx.lineCap = 'round';
     ctx.beginPath();
-    ctx.moveTo(event.clientX - rect.left, event.clientY - rect.top);
+    ctx.moveTo(point.x, point.y);
     setHasStroke(true);
   };
 
@@ -431,8 +455,8 @@ function SignaturePadInput({
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
-    const rect = canvas.getBoundingClientRect();
-    ctx.lineTo(event.clientX - rect.left, event.clientY - rect.top);
+    const point = getCanvasPoint(canvas, event);
+    ctx.lineTo(point.x, point.y);
     ctx.stroke();
   };
 
@@ -593,6 +617,60 @@ export function TemplateIntakeView({
     [activeFieldIdsByRole, roleValues]
   );
 
+  const applyPartialPreviewValues = React.useCallback(
+    (
+      baseDoc: EditorDocumentValue,
+      submissions: readonly FieldSubmission[]
+    ): EditorDocumentValue => {
+      const valueByRoleAndField = new Map<string, FieldValue>();
+      for (const sub of submissions) {
+        for (const [fieldId, val] of Object.entries(sub.values)) {
+          if (val !== undefined) {
+            valueByRoleAndField.set(`${sub.role}\0${fieldId}`, val);
+          }
+        }
+      }
+      if (valueByRoleAndField.size === 0) return baseDoc;
+      const patchNode = (node: unknown): unknown => {
+        if (!node || typeof node !== 'object') return node;
+        if (Array.isArray(node)) return node.map(patchNode);
+        const rec = node as Record<string, unknown>;
+        const patched: Record<string, unknown> = { ...rec };
+        if (
+          rec.type === 'field' &&
+          typeof rec.fieldId === 'string' &&
+          typeof rec.role === 'string'
+        ) {
+          const val = valueByRoleAndField.get(`${rec.role}\0${rec.fieldId}`);
+          if (val !== undefined) {
+            patched.value = val;
+          }
+        }
+        if (Array.isArray(rec.children)) {
+          patched.children = rec.children.map(patchNode);
+        }
+        return patched;
+      };
+      return {
+        ...baseDoc,
+        children: baseDoc.children.map(
+          patchNode
+        ) as EditorDocumentValue['children'],
+        ...(baseDoc.roots
+          ? {
+              roots: Object.fromEntries(
+                Object.entries(baseDoc.roots).map(([k, v]) => [
+                  k,
+                  Array.isArray(v) ? v.map(patchNode) : v,
+                ])
+              ),
+            }
+          : {}),
+      };
+    },
+    []
+  );
+
   const previewResult = React.useMemo(() => {
     if (!compiled.ok) return null;
     const submissions: FieldSubmission[] = [];
@@ -611,7 +689,10 @@ export function TemplateIntakeView({
     );
     const doc = applied.ok
       ? applied.document
-      : (compiled.document as EditorDocumentValue);
+      : applyPartialPreviewValues(
+          compiled.document as EditorDocumentValue,
+          submissions
+        );
     return {
       applied,
       editor: createEditor({
@@ -619,7 +700,13 @@ export function TemplateIntakeView({
         plugins: [...plugins],
       }),
     };
-  }, [compiled, filterRoleValues, plugins, signerRoles]);
+  }, [
+    applyPartialPreviewValues,
+    compiled,
+    filterRoleValues,
+    plugins,
+    signerRoles,
+  ]);
 
   const updateDataKey = (key: string, value: unknown) => {
     setData((prev) => ({ ...prev, [key]: value }));
