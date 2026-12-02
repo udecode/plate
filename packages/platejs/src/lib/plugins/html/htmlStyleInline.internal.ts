@@ -125,6 +125,18 @@ type EvalBudget = {
   remaining: number;
 };
 
+export type InlineStyleSheetStats = Readonly<{
+  evalSteps: number;
+  inlinedStyleBytes: number;
+  matchedDeclarations: number;
+}>;
+
+const EMPTY_INLINE_STATS: InlineStyleSheetStats = {
+  evalSteps: 0,
+  inlinedStyleBytes: 0,
+  matchedDeclarations: 0,
+};
+
 const parseDeclarations = (
   block: string,
   filterUnsafe: boolean
@@ -906,8 +918,8 @@ const applyParsedRulesToIndexedTree = <TNode extends object>(
   rules: readonly ParsedStyleRule[],
   index: IndexedTree<TNode>,
   adapter: NodeAdapter<TNode>
-): void => {
-  if (rules.length === 0 || index.all.length === 0) return;
+): InlineStyleSheetStats => {
+  if (rules.length === 0 || index.all.length === 0) return EMPTY_INLINE_STATS;
 
   const matchedByNode = new Map<TNode, MatchedDeclaration[]>();
   const budget: EvalBudget = { remaining: MAX_EVAL_STEPS };
@@ -1005,6 +1017,12 @@ const applyParsedRulesToIndexedTree = <TNode extends object>(
       adapter.setStyle(node, merged);
     }
   }
+
+  return {
+    evalSteps: MAX_EVAL_STEPS - budget.remaining,
+    inlinedStyleBytes,
+    matchedDeclarations,
+  };
 };
 
 const addToMapList = <TNode extends object>(
@@ -1054,7 +1072,7 @@ const inlineStyleSheetsInTree = <TRoot extends object, TNode extends object>(
   root: TRoot,
   adapter: TreeWalkerAdapter<TRoot, TNode>,
   limits?: Partial<HtmlParseLimits>
-): void => {
+): InlineStyleSheetStats => {
   const styleNodes: TNode[] = [];
   const styleTexts: string[] = [];
 
@@ -1086,6 +1104,8 @@ const inlineStyleSheetsInTree = <TRoot extends object, TNode extends object>(
   const rules =
     styleTexts.length > 0 ? parseStyleSheets(styleTexts, maxBytes) : [];
 
+  let stats: InlineStyleSheetStats = EMPTY_INLINE_STATS;
+
   if (rules.length > 0) {
     const all: TNode[] = [];
     const byId = new Map<string, TNode[]>();
@@ -1108,7 +1128,7 @@ const inlineStyleSheetsInTree = <TRoot extends object, TNode extends object>(
     };
 
     walkElements(root);
-    applyParsedRulesToIndexedTree(
+    stats = applyParsedRulesToIndexedTree(
       rules,
       { all, byClass, byId, byTag },
       adapter
@@ -1118,6 +1138,8 @@ const inlineStyleSheetsInTree = <TRoot extends object, TNode extends object>(
   if (adapter.removeStyleNode) {
     for (const node of styleNodes) adapter.removeStyleNode(node);
   }
+
+  return stats;
 };
 
 const collectAstStyleText = (node: HtmlAstElement): string => {
@@ -1207,9 +1229,8 @@ const DOM_WALKER_ADAPTER: TreeWalkerAdapter<Document, Element> = {
 export const inlineHtmlAstStyleSheets = (
   tree: HtmlAstParentNode,
   limits?: Partial<HtmlParseLimits>
-): void => {
+): InlineStyleSheetStats =>
   inlineStyleSheetsInTree(tree, createAstWalkerAdapter(), limits);
-};
 
 /**
  * Inline safe CSS rules from `<style>` elements in a DOM `Document` onto
@@ -1221,6 +1242,5 @@ export const inlineHtmlAstStyleSheets = (
 export const inlineHtmlDocumentStyleRules = (
   document: Document,
   limits?: Partial<HtmlParseLimits>
-): void => {
+): InlineStyleSheetStats =>
   inlineStyleSheetsInTree(document, DOM_WALKER_ADAPTER, limits);
-};

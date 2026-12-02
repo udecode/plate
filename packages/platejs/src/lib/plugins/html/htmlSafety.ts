@@ -38,16 +38,23 @@ const NON_RENDERING_TAGS = new Set([
   'template',
 ]);
 
-const trimHtmlWhitespace = (value: string): string => {
+export const trimHtmlWhitespace = (
+  value: string,
+  work?: { steps: number }
+): string => {
   let start = 0;
   let end = value.length;
+  let steps = 0;
 
   while (start < end && isCssWhitespaceCode(value.charCodeAt(start))) {
     start += 1;
+    steps += 1;
   }
   while (end > start && isCssWhitespaceCode(value.charCodeAt(end - 1))) {
     end -= 1;
+    steps += 1;
   }
+  if (work) work.steps += steps + 2;
 
   return start === 0 && end === value.length ? value : value.slice(start, end);
 };

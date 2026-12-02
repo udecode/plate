@@ -199,14 +199,24 @@ export const hasUnbalancedCssDelimiters = (text: string): boolean => {
   return stack.length !== 0;
 };
 
-export const skipBalancedCssBlock = (text: string, start: number): number => {
+export type CssLexerWork = {
+  steps: number;
+};
+
+export const skipBalancedCssBlock = (
+  text: string,
+  start: number,
+  work?: CssLexerWork
+): number => {
   const stack: Array<'(' | '[' | '{'> = ['{'];
   let openBraces = 1;
   let openParens = 0;
   let openBrackets = 0;
+  let steps = 0;
   let i = start + 1;
 
   while (i < text.length && stack.length > 0) {
+    steps += 1;
     const ch = text[i];
 
     if (ch === '"' || ch === "'") {
@@ -238,6 +248,7 @@ export const skipBalancedCssBlock = (text: string, start: number): number => {
         const expected = ch === '}' ? '{' : ch === ')' ? '(' : '[';
 
         while (stack.length > 0) {
+          steps += 1;
           const popped = stack.pop();
 
           if (popped === '{') openBraces -= 1;
@@ -249,6 +260,8 @@ export const skipBalancedCssBlock = (text: string, start: number): number => {
     }
     i += 1;
   }
+
+  if (work) work.steps += steps;
 
   return i;
 };
@@ -315,14 +328,17 @@ export const stripCssComments = (
 
 export const scanCssTopLevel = (
   value: string,
-  onChar: (ch: string, index: number) => boolean | void
+  onChar: (ch: string, index: number) => boolean | void,
+  work?: CssLexerWork
 ): void => {
   let parenDepth = 0;
   let bracketDepth = 0;
   let braceDepth = 0;
+  let steps = 0;
   let i = 0;
 
   while (i < value.length) {
+    steps += 1;
     const ch = value[i];
 
     if (ch === '"' || ch === "'") {
@@ -345,10 +361,14 @@ export const scanCssTopLevel = (
       braceDepth === 0 &&
       onChar(ch, i) === false
     ) {
+      if (work) work.steps += steps;
+
       return;
     }
     i += 1;
   }
+
+  if (work) work.steps += steps;
 };
 
 export const findTopLevelCssColon = (declaration: string): number => {
@@ -367,12 +387,19 @@ export const findTopLevelCssColon = (declaration: string): number => {
   return colonIndex;
 };
 
-export const findLastTopLevelCssBang = (value: string): number => {
+export const findLastTopLevelCssBang = (
+  value: string,
+  work?: CssLexerWork
+): number => {
   let lastBang = -1;
 
-  scanCssTopLevel(value, (ch, index) => {
-    if (ch === '!') lastBang = index;
-  });
+  scanCssTopLevel(
+    value,
+    (ch, index) => {
+      if (ch === '!') lastBang = index;
+    },
+    work
+  );
 
   return lastBang;
 };
@@ -383,9 +410,10 @@ export const findLastTopLevelCssBang = (value: string): number => {
  */
 export const parseCssDeclarationPriority = (
   property: string,
-  rawValue: string
+  rawValue: string,
+  work?: CssLexerWork
 ): Readonly<{ important: boolean; value: string }> | null => {
-  const lastBang = findLastTopLevelCssBang(rawValue);
+  const lastBang = findLastTopLevelCssBang(rawValue, work);
 
   if (lastBang === -1) {
     return { important: false, value: rawValue };
@@ -400,7 +428,10 @@ export const parseCssDeclarationPriority = (
     const value = rawValue.slice(0, lastBang).trim();
 
     if (!value) return null;
-    if (!property.startsWith('--') && findLastTopLevelCssBang(value) !== -1) {
+    if (
+      !property.startsWith('--') &&
+      findLastTopLevelCssBang(value, work) !== -1
+    ) {
       return null;
     }
 
