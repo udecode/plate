@@ -169,6 +169,42 @@
         "description": "Renders the streaming draft below its anchor block through the host editor with static presentation and inert remote media, so custom schema elements never throw and model-written URLs never load while streaming."
       }
     ],
+    "approvals": [
+      {
+        "name": "ApprovalGovernancePanel",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/approval-panel.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-section-id"
+          },
+          {
+            "name": "data-section-status"
+          },
+          {
+            "name": "data-slot",
+            "values": [
+              "approval-feedback",
+              "approval-governance-panel",
+              "approval-section-card",
+              "approve-section-button",
+              "read-confirm-button",
+              "run-spec-gate-button",
+              "spec-gate-badge",
+              "unlock-section-button",
+              "verification-badge",
+              "verify-section-button"
+            ]
+          },
+          {
+            "name": "data-verification-status"
+          }
+        ],
+        "extends": [
+          "Readonly<{ activeActor: ApprovalActorIdentity; autoLockOnApprove?: boolean; className?: string; dismissOnUnlock?: boolean; nowMs?: number; onExecuteSpec?: (report: DocumentGovernanceReport) => void; onStateChange: (next: ApprovalGovernanceState) => void; requireAllSectionsOwned?: boolean; requireFreshVerification?: boolean; requiredReaders?: readonly string[]; rules: string | readonly CodeownerRule[]; state: ApprovalGovernanceState; }>"
+        ]
+      }
+    ],
     "board": [
       {
         "name": "BoardArrowElement",

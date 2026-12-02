@@ -442,6 +442,28 @@ export const registryFeatures: Registry['items'] = [
     type: 'registry:component',
   },
   {
+    description:
+      'Section CODEOWNERS approvals, auto-lock on sign-off, expiring Verified badges, revision-pinned read confirmations, and spec-to-code gate panel.',
+    files: [
+      {
+        path: 'components/editor/approval-engine.ts',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/approval-panel.tsx',
+        type: 'registry:component',
+      },
+    ],
+    meta: {
+      docs: [{ route: '/docs/lock' }],
+      examples: ['approvals-demo'],
+      label: 'New',
+    },
+    name: 'approvals',
+    title: 'Approvals',
+    type: 'registry:component',
+  },
+  {
     files: [
       {
         path: 'components/editor/callout.tsx',

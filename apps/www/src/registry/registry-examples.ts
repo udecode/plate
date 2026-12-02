@@ -611,6 +611,28 @@ export const demoExamples: Registry['items'] = (
     },
     {
       description:
+        'Route document sections through CODEOWNERS sign-offs with auto-lock on approval, stale invalidation on edit, expiring Verified badges, revision-pinned read confirmations, and a Spec-to-Code execution gate.',
+      files: [
+        {
+          path: 'examples/approvals-demo.tsx',
+          type: 'registry:example',
+        },
+      ],
+      meta: {
+        containerClassName: 'min-h-[680px]',
+        docs: [
+          {
+            route: '/docs/lock',
+            title: 'Lock & Approvals',
+          },
+        ],
+      },
+      name: 'approvals-demo',
+      title: 'Formal approvals',
+      type: 'registry:example',
+    },
+    {
+      description:
         'Record voice notes pinned to any document block or board frame and convert spoken feedback into anchored tracked suggestions with synced transcripts.',
       files: [
         {

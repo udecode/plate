@@ -3571,6 +3571,43 @@
       "type": "registry:component"
     },
     {
+      "name": "approvals",
+      "title": "Approvals",
+      "description": "Section CODEOWNERS approvals, auto-lock on sign-off, expiring Verified badges, revision-pinned read confirmations, and spec-to-code gate panel.",
+      "dependencies": [
+        "diff-match-patch-ts@^0.6.0",
+        "platejs"
+      ],
+      "registryDependencies": [
+        "badge",
+        "button"
+      ],
+      "files": [
+        {
+          "path": "src/registry/components/editor/approval-engine.ts",
+          "type": "registry:component",
+          "target": "@components/editor/approval-engine.ts"
+        },
+        {
+          "path": "src/registry/components/editor/approval-panel.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/approval-panel.tsx"
+        }
+      ],
+      "meta": {
+        "docs": [
+          {
+            "route": "/docs/lock"
+          }
+        ],
+        "examples": [
+          "approvals-demo"
+        ],
+        "label": "New"
+      },
+      "type": "registry:component"
+    },
+    {
       "name": "callout",
       "title": "Callout",
       "description": "A callout component for highlighting important information with customizable icons, styles, and clickable workflow action buttons.",

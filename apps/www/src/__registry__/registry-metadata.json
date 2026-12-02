@@ -1,5 +1,5 @@
 {
-  "generation": "ff21ed1f110789948c6a46fd203b0a4fe75058c945fc94ecbc3fecbf52f5981c",
+  "generation": "db3556cd3f8aa7206a541d11ab5cd7c7f53cd2af83bd8febd2fc94caeabb36aa",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -3622,6 +3622,44 @@
             "@plate/editor-dropdown-menu",
             "@plate/editor-plugins-static",
             "@plate/toolbar",
+            "button"
+          ]
+        },
+        {
+          "description": "Section CODEOWNERS approvals, auto-lock on sign-off, expiring Verified badges, revision-pinned read confirmations, and spec-to-code gate panel.",
+          "files": [
+            {
+              "path": "components/editor/approval-engine.ts",
+              "type": "registry:component",
+              "target": "@components/editor/approval-engine.ts"
+            },
+            {
+              "path": "components/editor/approval-panel.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/approval-panel.tsx"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/lock"
+              }
+            ],
+            "examples": [
+              "approvals-demo"
+            ],
+            "label": "New"
+          },
+          "name": "approvals",
+          "title": "Approvals",
+          "type": "registry:component",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "badge",
             "button"
           ]
         },
@@ -7368,6 +7406,43 @@
             "@plate/upload-browser",
             "@plate/use-chat",
             "@plate/user-directory",
+            "button"
+          ]
+        },
+        {
+          "description": "Route document sections through CODEOWNERS sign-offs with auto-lock on approval, stale invalidation on edit, expiring Verified badges, revision-pinned read confirmations, and a Spec-to-Code execution gate.",
+          "files": [
+            {
+              "path": "examples/approvals-demo.tsx",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "containerClassName": "min-h-[680px]",
+            "docs": [
+              {
+                "route": "/docs/lock",
+                "title": "Lock & Approvals"
+              }
+            ],
+            "registry": false
+          },
+          "name": "approvals-demo",
+          "title": "Formal approvals",
+          "type": "registry:example",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/approvals",
+            "@plate/basic-nodes",
+            "@plate/editor",
+            "@plate/list",
+            "@plate/lock",
+            "@plate/suggestion",
+            "@plate/toc",
             "button"
           ]
         },
@@ -13463,6 +13538,44 @@
           ]
         },
         {
+          "description": "Section CODEOWNERS approvals, auto-lock on sign-off, expiring Verified badges, revision-pinned read confirmations, and spec-to-code gate panel.",
+          "files": [
+            {
+              "path": "components/editor/approval-engine.ts",
+              "type": "registry:component",
+              "target": "@components/editor/approval-engine.ts"
+            },
+            {
+              "path": "components/editor/approval-panel.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/approval-panel.tsx"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/lock"
+              }
+            ],
+            "examples": [
+              "approvals-demo"
+            ],
+            "label": "New"
+          },
+          "name": "approvals",
+          "title": "Approvals",
+          "type": "registry:component",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "badge",
+            "button"
+          ]
+        },
+        {
           "files": [
             {
               "path": "components/editor/callout.tsx",
@@ -17205,6 +17318,43 @@
             "@plate/upload-browser",
             "@plate/use-chat",
             "@plate/user-directory",
+            "button"
+          ]
+        },
+        {
+          "description": "Route document sections through CODEOWNERS sign-offs with auto-lock on approval, stale invalidation on edit, expiring Verified badges, revision-pinned read confirmations, and a Spec-to-Code execution gate.",
+          "files": [
+            {
+              "path": "examples/approvals-demo.tsx",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "containerClassName": "min-h-[680px]",
+            "docs": [
+              {
+                "route": "/docs/lock",
+                "title": "Lock & Approvals"
+              }
+            ],
+            "registry": false
+          },
+          "name": "approvals-demo",
+          "title": "Formal approvals",
+          "type": "registry:example",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/approvals",
+            "@plate/basic-nodes",
+            "@plate/editor",
+            "@plate/list",
+            "@plate/lock",
+            "@plate/suggestion",
+            "@plate/toc",
             "button"
           ]
         },
