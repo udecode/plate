@@ -962,8 +962,13 @@ export const settleCheckCommand = (
   return 0;
 };
 
-const WAKE_USAGE = `Usage: node tooling/scripts/local-ci.mjs wake --kind <x-draft|quota-failover|operator-reload> [--id <id>] [--from <inst> --to <inst> [--hours <n>]]`;
-const WAKE_KINDS = new Set(['operator-reload', 'quota-failover', 'x-draft']);
+const WAKE_USAGE = `Usage: node tooling/scripts/local-ci.mjs wake --kind <x-draft|quota-failover|resume-failed|operator-reload> [--id <id>] [--from <inst> --to <inst>] [--hours <n>]`;
+const WAKE_KINDS = new Set([
+  'operator-reload',
+  'quota-failover',
+  'resume-failed',
+  'x-draft',
+]);
 
 export const wakeCommand = (gitCommonDir, args) => {
   const refuse = (why) => {
