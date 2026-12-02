@@ -26,6 +26,7 @@
     "[Diff & Merge](/docs/diff)",
     "[Static Rendering](/docs/static)",
     "[Performance](/docs/performance)",
+    "[Mobile WebView](/docs/mobile)",
     "[Form](/docs/form)",
     "[Right-to-left](/docs/rtl)",
     "---Building Plugins---",
@@ -325,6 +326,19 @@
         "titleCn": "性能",
         "description": "Compare Plate and Slate on a large document.",
         "label": "New"
+      },
+      "/docs/mobile": {
+        "titleCn": "Mobile WebView",
+        "description": "Embed a Plate editor in Expo, React Native, SwiftUI, Android, or Flutter through a typed JSON postMessage bridge.",
+        "label": "New",
+        "keywords": [
+          "mobile",
+          "react-native",
+          "expo",
+          "webview",
+          "swiftui",
+          "wkwebview"
+        ]
       },
       "/docs/html": {
         "titleCn": "HTML",

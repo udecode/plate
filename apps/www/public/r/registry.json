@@ -1320,6 +1320,35 @@
       "type": "registry:component"
     },
     {
+      "name": "mobile-webview-bridge",
+      "title": "Mobile WebView Bridge",
+      "description": "Zero-native-code typed JSON postMessage bridge and host controller for embedding a Plate WebView editor inside Expo, React Native, SwiftUI, Android, or Flutter.",
+      "dependencies": [
+        "diff-match-patch-ts@^0.6.0",
+        "platejs"
+      ],
+      "files": [
+        {
+          "path": "src/registry/components/editor/mobile-webview-bridge.ts",
+          "type": "registry:component",
+          "target": "@components/editor/mobile-webview-bridge.ts"
+        }
+      ],
+      "meta": {
+        "docs": [
+          {
+            "route": "/docs/mobile",
+            "title": "Mobile WebView"
+          }
+        ],
+        "examples": [
+          "mobile-webview-bridge-demo"
+        ],
+        "label": "New"
+      },
+      "type": "registry:component"
+    },
+    {
       "name": "board-fairies",
       "title": "Board Fairies",
       "description": "Animated agent fairies that drop onto a Plate board sticky cluster to organize notes into frames, wire bound arrows, and stream a tracked summary block live.",

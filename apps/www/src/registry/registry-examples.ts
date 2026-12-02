@@ -685,6 +685,27 @@ export const demoExamples: Registry['items'] = (
     },
     {
       description:
+        'Drive a Plate editor through a typed JSON postMessage bridge with a native host toolbar, keyboard inset updates, and automatic lastContent replay on WKWebView reload.',
+      files: [
+        {
+          path: 'examples/mobile-webview-bridge-demo.tsx',
+          type: 'registry:example',
+        },
+      ],
+      meta: {
+        docs: [
+          {
+            route: '/docs/mobile',
+            title: 'Mobile WebView',
+          },
+        ],
+      },
+      name: 'mobile-webview-bridge-demo',
+      title: 'Mobile WebView Bridge',
+      type: 'registry:example',
+    },
+    {
+      description:
         'Drop animated agent fairies onto a Plate board sticky cluster and watch their expressive cursors cluster notes into frames, draw bound arrows, and draft a summary block live.',
       files: [
         {

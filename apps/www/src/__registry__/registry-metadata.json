@@ -1,5 +1,5 @@
 {
-  "generation": "57f3fae4e6fea927160c7abcb3f42ac3fb2b7b4779fd275f4b24b7c3f62dd076",
+  "generation": "2c318888f11b45d0e5cee4d831dc84771dd47383fe8a9ae223455db517d37c7c",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -1347,6 +1347,35 @@
             "@plate/suggestion",
             "@plate/user-directory",
             "button"
+          ]
+        },
+        {
+          "description": "Zero-native-code typed JSON postMessage bridge and host controller for embedding a Plate WebView editor inside Expo, React Native, SwiftUI, Android, or Flutter.",
+          "files": [
+            {
+              "path": "components/editor/mobile-webview-bridge.ts",
+              "type": "registry:component",
+              "target": "@components/editor/mobile-webview-bridge.ts"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/mobile",
+                "title": "Mobile WebView"
+              }
+            ],
+            "examples": [
+              "mobile-webview-bridge-demo"
+            ],
+            "label": "New"
+          },
+          "name": "mobile-webview-bridge",
+          "title": "Mobile WebView Bridge",
+          "type": "registry:component",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
           ]
         },
         {
@@ -7595,6 +7624,40 @@
           ]
         },
         {
+          "description": "Drive a Plate editor through a typed JSON postMessage bridge with a native host toolbar, keyboard inset updates, and automatic lastContent replay on WKWebView reload.",
+          "files": [
+            {
+              "path": "examples/mobile-webview-bridge-demo.tsx",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/mobile",
+                "title": "Mobile WebView"
+              }
+            ],
+            "registry": false
+          },
+          "name": "mobile-webview-bridge-demo",
+          "title": "Mobile WebView Bridge",
+          "type": "registry:example",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/basic-blocks",
+            "@plate/basic-marks",
+            "@plate/editor",
+            "@plate/list",
+            "@plate/mobile-webview-bridge",
+            "button"
+          ]
+        },
+        {
           "description": "Drop animated agent fairies onto a Plate board sticky cluster and watch their expressive cursors cluster notes into frames, draw bound arrows, and draft a summary block live.",
           "files": [
             {
@@ -11355,6 +11418,35 @@
             "@plate/suggestion",
             "@plate/user-directory",
             "button"
+          ]
+        },
+        {
+          "description": "Zero-native-code typed JSON postMessage bridge and host controller for embedding a Plate WebView editor inside Expo, React Native, SwiftUI, Android, or Flutter.",
+          "files": [
+            {
+              "path": "components/editor/mobile-webview-bridge.ts",
+              "type": "registry:component",
+              "target": "@components/editor/mobile-webview-bridge.ts"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/mobile",
+                "title": "Mobile WebView"
+              }
+            ],
+            "examples": [
+              "mobile-webview-bridge-demo"
+            ],
+            "label": "New"
+          },
+          "name": "mobile-webview-bridge",
+          "title": "Mobile WebView Bridge",
+          "type": "registry:component",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
           ]
         },
         {
@@ -17597,6 +17689,40 @@
             "@plate/mobile-diff",
             "@plate/suggestion",
             "@plate/user-directory",
+            "button"
+          ]
+        },
+        {
+          "description": "Drive a Plate editor through a typed JSON postMessage bridge with a native host toolbar, keyboard inset updates, and automatic lastContent replay on WKWebView reload.",
+          "files": [
+            {
+              "path": "examples/mobile-webview-bridge-demo.tsx",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/mobile",
+                "title": "Mobile WebView"
+              }
+            ],
+            "registry": false
+          },
+          "name": "mobile-webview-bridge-demo",
+          "title": "Mobile WebView Bridge",
+          "type": "registry:example",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/basic-blocks",
+            "@plate/basic-marks",
+            "@plate/editor",
+            "@plate/list",
+            "@plate/mobile-webview-bridge",
             "button"
           ]
         },

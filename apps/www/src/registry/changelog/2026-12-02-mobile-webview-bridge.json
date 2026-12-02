@@ -1,0 +1,57 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-02-mobile-webview-bridge",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-02-mobile-webview-bridge.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-02",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "new",
+  "summary": "Add MIT Mobile WebView JSON bridge and demo",
+  "targets": [
+    {
+      "name": "mobile-webview-bridge",
+      "files": [
+        "apps/www/src/registry/components/editor/mobile-webview-bridge.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "mobile-webview-bridge-demo",
+      "files": [
+        "apps/www/src/registry/examples/mobile-webview-bridge-demo.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-02-mobile-webview-bridge-mit-json-demo-ee385ebb",
+      "kind": "new",
+      "summary": "Add MIT Mobile WebView JSON bridge and demo",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["mobile-webview-bridge", "mobile-webview-bridge-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-02",
+          "entry": "2026-12-02-mobile-webview-bridge",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

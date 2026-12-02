@@ -671,6 +671,24 @@ export const editorComponents: Registry['items'] = [
   },
   {
     description:
+      'Zero-native-code typed JSON postMessage bridge and host controller for embedding a Plate WebView editor inside Expo, React Native, SwiftUI, Android, or Flutter.',
+    files: [
+      {
+        path: 'components/editor/mobile-webview-bridge.ts',
+        type: 'registry:component',
+      },
+    ],
+    meta: {
+      docs: [{ route: '/docs/mobile', title: 'Mobile WebView' }],
+      examples: ['mobile-webview-bridge-demo'],
+      label: 'New',
+    },
+    name: 'mobile-webview-bridge',
+    title: 'Mobile WebView Bridge',
+    type: 'registry:component',
+  },
+  {
+    description:
       'Animated agent fairies that drop onto a Plate board sticky cluster to organize notes into frames, wire bound arrows, and stream a tracked summary block live.',
     files: [
       {

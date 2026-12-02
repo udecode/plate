@@ -146,6 +146,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-02-mobile-webview-bridge",
+      "href": "/registry/changelog/2026-12-02-mobile-webview-bridge.json",
+      "status": "draft",
+      "kind": "new",
+      "summary": "Add MIT Mobile WebView JSON bridge and demo",
+      "change": {
+        "type": "source",
+        "date": "2026-12-02",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["mobile-webview-bridge", "mobile-webview-bridge-demo"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-02-pengpt-demo",
       "href": "/registry/changelog/2026-12-02-pengpt-demo.json",
       "status": "draft",

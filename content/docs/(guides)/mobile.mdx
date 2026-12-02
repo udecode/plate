@@ -1,0 +1,420 @@
+---
+title: Mobile WebView
+description: Embed a Plate editor in Expo, React Native, SwiftUI, Android, or Flutter through a typed JSON postMessage bridge.
+docs:
+  - route: /docs/installation/react
+    title: React Installation
+  - route: /docs/controlled
+    title: Controlled Value
+  - route: /docs/markdown
+    title: Markdown
+---
+
+Embed the full Plate editor inside mobile apps without native Objective-C or Kotlin editor modules. Compile your Plate editor into one local HTML asset with `vite-plugin-singlefile`, then drive it from `react-native-webview`, SwiftUI `WKWebView`, Android `WebView`, or Flutter over a copy-and-own typed JSON `postMessage` bridge.
+
+This architecture reuses every Plate plugin, mobile `KeyboardToolbar`, and IME behavior inside the WebView while keeping host toolbars, navigation, offline storage, and authentication native. Use this bridge for full block editing; for simple single-field chat or comment inputs, use a native input library such as `react-native-enriched-html` or `enriched-markdown` and exchange content with Plate's [HTML](/docs/html) or [Markdown](/docs/markdown) codecs.
+
+<ComponentPreview
+  name="mobile-webview-bridge-demo"
+  caption="Edit text, run native toolbar commands, change the bottom inset, or trigger a simulated WKWebView reload to watch lastContent replay."
+/>
+
+## Installation
+
+Copy the zero-native-code bridge into your project:
+
+```bash
+npx shadcn@latest add @plate/mobile-webview-bridge
+```
+
+This adds `mobile-webview-bridge.ts`, which exports the wire types, boundary parsers, WebView attachment helper (`attachEditorMobileBridge`), host controller (`createMobileBridgeHostController`), and `injectJavaScript` encoder (`encodeHostMessageForInjectJavaScript`).
+
+<ComponentSource name="mobile-webview-bridge" />
+
+## Single-file Vite bundle
+
+Bundle your Plate editor into one self-contained `dist/index.html` file so the mobile app loads the editor offline with zero remote web dependency.
+
+Install Vite and `vite-plugin-singlefile` in your web editor bundle package:
+
+```bash
+npm install platejs vite vite-plugin-singlefile @vitejs/plugin-react
+```
+
+Configure Vite to inline every script and stylesheet into one HTML file:
+
+```ts title="editor-bundle/vite.config.ts"
+import viteReact from '@vitejs/plugin-react';
+import { defineConfig } from 'vite';
+import { viteSingleFile } from 'vite-plugin-singlefile';
+
+export default defineConfig({
+  build: {
+    cssCodeSplit: false,
+    outDir: 'dist',
+    target: 'es2020',
+  },
+  plugins: [viteReact(), viteSingleFile()],
+});
+```
+
+Create the HTML entry point with a viewport meta tag that respects safe-area insets:
+
+```html title="editor-bundle/index.html"
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover"
+    />
+    <title>Editor</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
+```
+
+Mount Plate and attach `attachEditorMobileBridge` in your entry file. Bind `--editor-mobile-inset-bottom` to your scroll container padding so the document clears the native keyboard and accessory toolbar.
+
+```tsx title="editor-bundle/src/main.tsx"
+import * as React from 'react';
+import { createRoot } from 'react-dom/client';
+import { createEditor, EditorRoot } from 'platejs/react';
+
+import { BasicBlocksKit } from '@/components/editor/basic-blocks';
+import { BasicMarksKit } from '@/components/editor/basic-marks';
+import { Editor, EditorContainer, EditorFrame } from '@/components/editor/editor';
+import { ListKit } from '@/components/editor/list';
+import { attachEditorMobileBridge } from '@/components/editor/mobile-webview-bridge';
+
+function MobileEditorApp() {
+  const [editor] = React.useState(() =>
+    createEditor({
+      plugins: [...BasicBlocksKit, ...BasicMarksKit, ...ListKit],
+    })
+  );
+  const [readOnly, setReadOnly] = React.useState(false);
+
+  React.useEffect(() => {
+    const bridge = attachEditorMobileBridge(editor, {
+      onReadOnlyChange: setReadOnly,
+    });
+
+    return () => bridge.dispose();
+  }, [editor]);
+
+  return (
+    <div style={{ height: '100dvh', paddingBottom: 'var(--editor-mobile-inset-bottom, 0px)' }}>
+      <EditorRoot editor={editor} readOnly={readOnly}>
+        <EditorFrame>
+          <EditorContainer>
+            <Editor placeholder="Start writing..." variant="none" />
+          </EditorContainer>
+        </EditorFrame>
+      </EditorRoot>
+    </div>
+  );
+}
+
+const rootElement = document.getElementById('root');
+
+if (rootElement) {
+  createRoot(rootElement).render(<MobileEditorApp />);
+}
+```
+
+Run `npx vite build` to generate `editor-bundle/dist/index.html`, then ship that file inside your Expo, SwiftUI, Android, or Flutter bundle.
+
+## Expo (`react-native-webview`) example
+
+Use standard `react-native-webview` inside Expo rather than `@expo/dom-webview` (`'use dom'`) or native-module keyboard swizzles. `createMobileBridgeHostController` tracks `lastContent` on every `change` frame and replays `init` and `setInset` automatically when iOS terminates the `WKWebView` content process (`onContentProcessDidTerminate`).
+
+Install `react-native-webview` in your Expo app:
+
+```bash
+npx expo install react-native-webview
+```
+
+Wrap `WebView` with `createMobileBridgeHostController` and forward keyboard height to `setInset`:
+
+```tsx title="app/components/PlateWebViewEditor.tsx"
+import * as React from 'react';
+import { Keyboard, Pressable, Text, View } from 'react-native';
+import { WebView, type WebViewMessageEvent } from 'react-native-webview';
+import type { Value } from 'platejs';
+
+import {
+  createMobileBridgeHostController,
+  encodeHostMessageForInjectJavaScript,
+  type MobileEditorStateSnapshot,
+} from './mobile-webview-bridge';
+
+export function PlateWebViewEditor({
+  authToken,
+  editorHtml,
+  initialValue,
+  onChange,
+  readOnly = false,
+}: {
+  authToken?: string;
+  editorHtml: string;
+  initialValue: Value;
+  onChange?: (value: Value) => void;
+  readOnly?: boolean;
+}) {
+  const webViewRef = React.useRef<WebView | null>(null);
+  const [editorState, setEditorState] =
+    React.useState<MobileEditorStateSnapshot | null>(null);
+
+  const hostRef = React.useRef(
+    createMobileBridgeHostController({
+      authToken,
+      initialValue,
+      onChange,
+      onState: setEditorState,
+      readOnly,
+      send: (message) => {
+        webViewRef.current?.injectJavaScript(
+          encodeHostMessageForInjectJavaScript(message)
+        );
+      },
+    })
+  );
+
+  React.useEffect(() => {
+    hostRef.current.setReadOnly(readOnly);
+  }, [readOnly]);
+
+  React.useEffect(() => {
+    hostRef.current.setAuthToken(authToken);
+  }, [authToken]);
+
+  React.useEffect(() => {
+    const showSub = Keyboard.addListener('keyboardDidShow', (event) => {
+      hostRef.current.setInset(event.endCoordinates.height);
+    });
+    const hideSub = Keyboard.addListener('keyboardDidHide', () => {
+      hostRef.current.setInset(0);
+    });
+
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, []);
+
+  const handleMessage = (event: WebViewMessageEvent) => {
+    hostRef.current.handleWebViewMessage(event.nativeEvent.data);
+  };
+
+  const handleProcessTerminate = () => {
+    hostRef.current.handleWebViewTerminate();
+    webViewRef.current?.reload();
+  };
+
+  return (
+    <View style={{ flex: 1 }}>
+      <WebView
+        hideKeyboardAccessoryView
+        keyboardDisplayRequiresUserAction={false}
+        onContentProcessDidTerminate={handleProcessTerminate}
+        onMessage={handleMessage}
+        originWhitelist={['*']}
+        ref={webViewRef}
+        source={{ html: editorHtml }}
+        style={{ flex: 1 }}
+      />
+
+      <View style={{ flexDirection: 'row', gap: 8, padding: 8 }}>
+        <Pressable
+          onPress={() => {
+            void hostRef.current.sendCommand('bold');
+          }}
+        >
+          <Text style={{ fontWeight: editorState?.active.bold ? '700' : '400' }}>
+            Bold
+          </Text>
+        </Pressable>
+        <Pressable
+          disabled={!editorState?.canUndo}
+          onPress={() => {
+            void hostRef.current.sendCommand('undo');
+          }}
+        >
+          <Text>Undo</Text>
+        </Pressable>
+        <Pressable
+          disabled={!editorState?.canRedo}
+          onPress={() => {
+            void hostRef.current.sendCommand('redo');
+          }}
+        >
+          <Text>Redo</Text>
+        </Pressable>
+      </View>
+    </View>
+  );
+}
+```
+
+## SwiftUI `WKWebView` example
+
+The exact same `dist/index.html` asset runs inside SwiftUI with zero JavaScript changes. Register a `WKScriptMessageHandler` named `"editorBridge"` (`attachEditorMobileBridge` posts to `window.webkit.messageHandlers.editorBridge.postMessage` automatically), keep the latest JSON `change` payload in `lastContentJSON`, and replay `init` inside `webViewWebContentProcessDidTerminate`.
+
+```swift title="PlateWebView.swift"
+import SwiftUI
+import WebKit
+
+final class PlateWebViewCoordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
+  weak var webView: WKWebView?
+  var lastContentJSON: String
+  var readOnly: Bool
+  var bottomInset: Double = 0
+  var onStateChange: (([String: Any]) -> Void)?
+  var onValueChange: ((String) -> Void)?
+  private var nextCommandId = 1
+
+  init(initialValueJSON: String, readOnly: Bool = false) {
+    self.lastContentJSON = initialValueJSON
+    self.readOnly = readOnly
+  }
+
+  func userContentController(
+    _ userContentController: WKUserContentController,
+    didReceive message: WKScriptMessage
+  ) {
+    guard
+      let raw = message.body as? String,
+      let data = raw.data(using: .utf8),
+      let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+      let type = json["type"] as? String
+    else { return }
+
+    switch type {
+    case "ready":
+      replayInit()
+    case "change":
+      if let value = json["value"],
+         let encoded = try? JSONSerialization.data(withJSONObject: value),
+         let valueJSON = String(data: encoded, encoding: .utf8) {
+        lastContentJSON = valueJSON
+        onValueChange?(valueJSON)
+      }
+    case "state":
+      onStateChange?(json)
+    default:
+      break
+    }
+  }
+
+  func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+    webView.reload()
+  }
+
+  func replayInit() {
+    let payload = "{\"type\":\"init\",\"value\":\(lastContentJSON),\"readOnly\":\(readOnly ? "true" : "false")}"
+    deliver(rawJSON: payload)
+    if bottomInset > 0 {
+      setInset(bottom: bottomInset)
+    }
+  }
+
+  func sendCommand(_ name: String) {
+    let id = "swift-\(nextCommandId)"
+    nextCommandId += 1
+    let payload = "{\"type\":\"command\",\"id\":\"\(id)\",\"name\":\"\(name)\"}"
+    deliver(rawJSON: payload)
+  }
+
+  func setInset(bottom: Double) {
+    bottomInset = max(0, bottom)
+    deliver(rawJSON: "{\"type\":\"setInset\",\"bottom\":\(bottomInset)}")
+  }
+
+  private func deliver(rawJSON: String) {
+    guard let escaped = try? JSONSerialization.data(withJSONObject: [rawJSON]),
+          let arrayString = String(data: escaped, encoding: .utf8) else { return }
+    let literal = String(arrayString.dropFirst().dropLast())
+    webView?.evaluateJavaScript(
+      "window.__editorMobileBridge&&window.__editorMobileBridge.receive(\(literal));true;"
+    )
+  }
+}
+
+struct PlateWebView: UIViewRepresentable {
+  let html: String
+  let coordinator: PlateWebViewCoordinator
+
+  func makeCoordinator() -> PlateWebViewCoordinator {
+    coordinator
+  }
+
+  func makeUIView(context: Context) -> WKWebView {
+    let controller = WKUserContentController()
+    controller.add(context.coordinator, name: "editorBridge")
+
+    let config = WKWebViewConfiguration()
+    config.userContentController = controller
+
+    let webView = WKWebView(frame: .zero, configuration: config)
+    webView.navigationDelegate = context.coordinator
+    context.coordinator.webView = webView
+    webView.loadHTMLString(html, baseURL: nil)
+    return webView
+  }
+
+  func updateUIView(_ uiView: WKWebView, context: Context) {}
+}
+```
+
+## Bridge protocol
+
+Every message crosses the WebView boundary as serialized JSON. The bridge ignores unrelated `window` messages and validates every field before touching editor state.
+
+### Host to editor
+
+| Message | Payload | Behavior |
+| --- | --- | --- |
+| `init` | `{ type: 'init', value, readOnly?, authToken? }` | Replaces editor content with `history.skip()` without emitting an echo `change`, updates read-only state, forwards `authToken` to `onAuthToken` (for API or sync auth where `file://` cookies are unavailable), and flushes a fresh `state` snapshot. |
+| `command` | `{ type: 'command', id, name, args? }` | Runs a built-in or custom command, refuses mutating commands while `readOnly` is true, posts a matching `result` frame, and flushes `state`. |
+| `setInset` | `{ type: 'setInset', bottom }` | Sets `--editor-mobile-inset-bottom` to `<bottom>px` and calls `onInsetChange` so scroll padding clears the native keyboard. |
+
+### Editor to host
+
+| Message | Payload | Behavior |
+| --- | --- | --- |
+| `ready` | `{ type: 'ready' }` | Emitted once per mounted WebView after attaching listeners. Triggers initial `init` or automatic `lastContent` replay after a `WKWebView` Jetsam reload. |
+| `state` | `{ type: 'state', selection, active, canUndo, canRedo, readOnly }` | Coalesced over a 10ms window (`stateCoalesceMs`) and deduplicated so rapid typing never floods the native thread. |
+| `change` | `{ type: 'change', value }` | Emitted on document commits so the host updates `lastContent` and persists edits. |
+| `result` | `{ type: 'result', id, ok, error? }` | Settles the matching `command` request by `id`. |
+
+### Built-in and custom commands
+
+`attachEditorMobileBridge` ships built-in handlers for `bold`, `italic`, `underline`, `strikethrough`, `code`, `highlight`, `paragraph`, `heading` (`{ level: 1..6 }`), `h1` through `h6`, `blockquote`, `bulletedList`, `numberedList`, `todoList`, `undo`, `redo`, `focus`, `blur`, and `setValue`. Extend or override commands with `options.commands` and expose custom active flags with `options.readActive`:
+
+```ts
+const customCommands = {
+  insertDivider: (currentEditor) => {
+    currentEditor.update((tx) => {
+      tx.nodes.insert({ children: [{ text: '' }], type: 'hr' });
+    });
+  },
+};
+
+attachEditorMobileBridge(editor, {
+  commands: customCommands,
+  onAuthToken: (token) => {
+    setBearerToken(token);
+  },
+});
+```
+
+## Limits
+
+- **Memory floor:** Each mounted `WKWebView` or Android `WebView` adds roughly 30 to 80 MB of process memory. Reuse a single editor WebView per screen instead of mounting one per list row.
+- **Inline native views:** The bridge keeps all document blocks inside HTML and CSS; it does not embed native UIKit or Android views inside the text flow.
+- **Native device verification:** Browser and unit tests prove the JSON protocol, command execution, 10ms state coalescing, and `lastContent` replay. Verify keyboard accessories, IME composition, and Jetsam process recovery on real iOS and Android devices before App Store release.
