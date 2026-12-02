@@ -62,7 +62,7 @@ npx shadcn@latest add @plate/slash
 
 ### Add plugins
 
-The copied `slash` file defines `SlashPlugin`, which mounts `SlashCombobox` in its `afterEditable` slot and holds the items your app adds, and `SlashCombobox`, which configures the `/` trigger and code guard on `InlineCombobox`:
+The copied `slash` file defines `SlashPlugin`, which mounts `SlashCombobox` in its `afterEditable` slot and holds the items your app adds, and `SlashCombobox`, which configures the `/` trigger on `InlineCombobox`:
 
 ```tsx
 import { createEditor } from 'platejs/react';
@@ -77,7 +77,7 @@ const editor = createEditor({
 });
 ```
 
-A `/` opens the menu at the start of a line or after a space, and `triggerQuery` keeps a `/` typed in a code block or inline code as plain text. Edit `SlashCombobox` in the copied file to change either.
+A `/` opens the menu at the start of a line or after a space, and `inputRuleVeto` keeps a `/` typed in a code block or inline code as plain text. Edit `SlashCombobox` in the copied file to change the trigger policy.
 
 </Steps>
 
@@ -192,7 +192,7 @@ Available options include:
 | `SlashItem` | `slash` registry | One app item: `label`, `icon` function, `group`, optional `isAvailable`, `keywords`, `description`, `shortcut`, `arguments`, `canRun`, `onRun`, and `onSelect` or `onClick`. |
 | `CommandBarPlugin` | `command-bar` registry | Edit-only plugin exposing `SlashPlugin` items and custom actions in a `Cmd+Shift+K` dialog with inline typed argument forms. |
 | `SlashKit` | `slash` registry | Single-element kit containing `SlashPlugin`. |
-| `SlashCombobox` | `slash` registry | The slash menu, passing `trigger="/"` and the code `triggerQuery` to `InlineCombobox`, built from the file's `groups` list merged with the plugin's `items`. Edit `groups` to remove or reorder built-in options. While you type, the menu lists matches best first and keeps list order only between equal matches. |
+| `SlashCombobox` | `slash` registry | The slash menu, passing `trigger="/"` to `InlineCombobox`, built from the file's `groups` list merged with the plugin's `items`. Edit `groups` to remove or reorder built-in options. While you type, the menu lists matches best first and keeps list order only between equal matches. |
 
 ## Pro and Business
 

@@ -1,0 +1,16 @@
+---
+id: 2026-12-02-autocomplete-veto-and-combobox-ui
+date: 2026-12-02
+status: draft
+kind: fix
+summary: 'Fix inline combobox group dividers, prompt search feedback, and code veto duplication'
+change: { 'type': 'source', 'date': '2026-12-02', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2026-12-02-inline-combobox-fix-group-dividers-prompt-2185220d","kind":"fix","migrationNotes":[]} -->
+
+- **`inline-combobox`**: Draw group dividers only between visible non-empty groups and honor `aria-busy="true"` on `InlineComboboxContent` for Enter/Tab gating and trailing-space auto-dismiss.
+- **`prompt-editor`**: Show a `Searching…` status row on frame 1 while async sources load and preserve multi-word async queries across spaces.
+- **`emoji`**, **`slash`**: Remove redundant `isNotInCode` combobox trigger guards now enforced by `useCombobox` via `inputRuleVeto`.

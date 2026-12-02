@@ -8,6 +8,7 @@ import {
   RangeApi,
   subscribeEditorViewState,
 } from '../../../facade';
+import { hasInputRuleVetoAt } from '../../../lib/plugins/input-rules/inputRuleVeto.internal';
 import type { Editor } from '../../editor';
 import { isImeConfirmKeyEvent } from '../../utils/dispatchPlateShortcut.internal';
 import { claimEditableKeyDown } from '../../utils/editableKeyDown.internal';
@@ -157,6 +158,10 @@ class ComboboxOwner {
             anchor: RangeApi.start(trigger),
             focus: selection.focus,
           }) ||
+          hasInputRuleVetoAt(this.view, tx, {
+            anchor: RangeApi.start(trigger),
+            focus: selection.focus,
+          }) ||
           readComboboxQuery(
             tx,
             {
@@ -226,6 +231,9 @@ class ComboboxOwner {
 
   syncAria() {
     const popup = this.match ? this.occurrence?.popup : undefined;
+
+    if (!popup && this.replaced.size === 0) return;
+
     const currentLabel = this.element.getAttribute('aria-label');
     const hasAppLabel =
       this.element.hasAttribute('aria-labelledby') ||
@@ -335,6 +343,10 @@ class ComboboxOwner {
               RangeApi.start(trigger),
               RangeApi.start(latest.trigger)
             )) &&
+          !hasInputRuleVetoAt(this.view, this.view.read, {
+            anchor: RangeApi.start(trigger),
+            focus: insertion.caret,
+          }) &&
           (!policy.triggerQuery || policy.triggerQuery(this.view))
         ) {
           latest = { popup, trigger };
@@ -404,6 +416,10 @@ class ComboboxOwner {
       !this.isEditable() ||
       this.isAnotherEditorFocused() ||
       hasNonWritableAt(this.view, {
+        anchor: RangeApi.start(trigger),
+        focus: selection.focus,
+      }) ||
+      hasInputRuleVetoAt(this.view, this.view.read, {
         anchor: RangeApi.start(trigger),
         focus: selection.focus,
       })

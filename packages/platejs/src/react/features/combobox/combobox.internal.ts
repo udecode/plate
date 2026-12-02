@@ -57,11 +57,15 @@ const readTextBeforeCaret = (
   leaves.reverse();
 
   const text = leaves.map((leaf) => leaf.text).join('');
-  const pointAt = (offset: number): Point => {
+  const pointAt = (offset: number, edge: 'end' | 'start'): Point => {
     let rest = offset;
 
     for (const leaf of leaves) {
-      if (rest <= leaf.text.length) {
+      if (
+        edge === 'start'
+          ? rest < leaf.text.length
+          : leaf.text.length > 0 && rest <= leaf.text.length
+      ) {
         return { ...caret, offset: leaf.start + rest, path: leaf.path };
       }
 
@@ -132,15 +136,6 @@ const readTriggerAndQuery = (
   };
 };
 
-const findLastTrigger = (text: string, typedFrom: number, trigger: string) => {
-  if (!trigger) return null;
-
-  const start = text.lastIndexOf(trigger);
-  const end = start + trigger.length;
-
-  return start !== -1 && end > typedFrom ? { end, start } : null;
-};
-
 export const findTypedTrigger = (
   read: ComboboxRead,
   { caret, length }: TypedInsertion,
@@ -153,28 +148,43 @@ export const findTypedTrigger = (
     caret,
     length + policy.trigger.length + 1
   );
-  const found = findLastTrigger(
-    run.text,
-    Math.max(0, run.text.length - length),
-    policy.trigger
-  );
+  const typedFrom = Math.max(0, run.text.length - length);
+  const previousPattern = policy.triggerPreviousCharPattern
+    ? stateless(policy.triggerPreviousCharPattern)
+    : null;
+  let searchFrom = run.text.length;
 
-  if (!found) return null;
+  while (searchFrom >= 0) {
+    const start = run.text.lastIndexOf(policy.trigger, searchFrom);
 
-  const start = run.pointAt(found.start);
+    if (start === -1) return null;
 
-  if (policy.triggerPreviousCharPattern) {
+    const end = start + policy.trigger.length;
+
+    if (end <= typedFrom) return null;
+
+    if (!previousPattern) {
+      return {
+        anchor: run.pointAt(start, 'start'),
+        focus: run.pointAt(end, 'end'),
+      };
+    }
+
     // The run stops at a block start or an inline element's edge, where the
     // previous character is ''.
-    const previousChar =
-      found.start > 0 ? run.text.slice(found.start - 1, found.start) : '';
+    const previousChar = start > 0 ? run.text.slice(start - 1, start) : '';
 
-    if (!stateless(policy.triggerPreviousCharPattern).test(previousChar)) {
-      return null;
+    if (previousPattern.test(previousChar)) {
+      return {
+        anchor: run.pointAt(start, 'start'),
+        focus: run.pointAt(end, 'end'),
+      };
     }
+
+    searchFrom = start - 1;
   }
 
-  return { anchor: start, focus: run.pointAt(found.end) };
+  return null;
 };
 
 export const readComboboxQuery = (

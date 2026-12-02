@@ -87,6 +87,46 @@ export const isInputRuleVetoed = (
 const leafHasVetoedMark = (leaf: object, vetoedMarks: readonly string[]) =>
   vetoedMarks.some((key) => Boolean(Reflect.get(leaf, key)));
 
+export const hasInputRuleVetoAt = (
+  editor: Editor,
+  state: Pick<EditorStateView, 'marks' | 'nodes' | 'selection'>,
+  range: Range
+): boolean => {
+  const { elements, marks } = getInputRuleVetos(editor);
+
+  if (elements.length === 0 && marks.length === 0) return false;
+  if (elements.length > 0 && state.nodes.some({ at: range, type: elements })) {
+    return true;
+  }
+  if (marks.length === 0) return false;
+
+  if (state.selection.isCollapsed()) {
+    const activeMarks = state.marks();
+
+    if (activeMarks && marks.some((key) => Boolean(activeMarks[key]))) {
+      return true;
+    }
+  }
+
+  const [start, end] = RangeApi.edges(range);
+
+  if (PointApi.equals(start, end)) return false;
+
+  for (const [leaf, path] of state.nodes.entries({
+    at: { anchor: start, focus: end },
+    match: TextApi.isText,
+  })) {
+    const sliceStart = PathApi.equals(path, start.path) ? start.offset : 0;
+    const sliceEnd = PathApi.equals(path, end.path)
+      ? end.offset
+      : leaf.text.length;
+
+    if (sliceEnd > sliceStart && leafHasVetoedMark(leaf, marks)) return true;
+  }
+
+  return false;
+};
+
 export const rangeHasVetoedMark = (
   readEditor: InputRuleEditor,
   range: Range

@@ -20,6 +20,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-02-autocomplete-veto-and-combobox-ui",
+      "href": "/registry/changelog/2026-12-02-autocomplete-veto-and-combobox-ui.json",
+      "status": "draft",
+      "kind": "fix",
+      "summary": "Fix inline combobox group dividers, prompt search feedback, and code veto duplication",
+      "change": {
+        "type": "source",
+        "date": "2026-12-02",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["inline-combobox", "prompt-editor", "emoji", "slash"],
+      "entries": 3,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-02-board-fairies-demo",
       "href": "/registry/changelog/2026-12-02-board-fairies-demo.json",
       "status": "draft",

@@ -1,0 +1,107 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-02-autocomplete-veto-and-combobox-ui",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-02-autocomplete-veto-and-combobox-ui.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-02",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Fix inline combobox group dividers, prompt search feedback, and code veto duplication",
+  "targets": [
+    {
+      "name": "inline-combobox",
+      "files": [
+        "apps/www/src/registry/components/editor/inline-combobox.tsx",
+        "apps/www/src/registry/components/editor/rank-options.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "prompt-editor",
+      "files": [
+        "apps/www/src/registry/components/editor/prompt-editor.tsx",
+        "apps/www/src/registry/components/editor/prompt-message.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "emoji",
+      "files": ["apps/www/src/registry/components/editor/emoji.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "slash",
+      "files": ["apps/www/src/registry/components/editor/slash.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-02-inline-combobox-fix-group-dividers-prompt-2185220d",
+      "kind": "fix",
+      "summary": "Draw group dividers only between visible non-empty groups and honor `aria-busy=\"true\"` on `InlineComboboxContent` for Enter/Tab gating and trailing-space auto-dismiss.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["inline-combobox"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-02",
+          "entry": "2026-12-02-autocomplete-veto-and-combobox-ui",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-02-autocomplete-veto-and-combobox-ui-2",
+      "kind": "behavior",
+      "summary": "Show a `Searching…` status row on frame 1 while async sources load and preserve multi-word async queries across spaces.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["prompt-editor"],
+      "source": {
+        "line": 15,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2026-12-02",
+          "entry": "2026-12-02-autocomplete-veto-and-combobox-ui",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-02-autocomplete-veto-and-combobox-ui-3",
+      "kind": "remove",
+      "summary": "Remove redundant `isNotInCode` combobox trigger guards now enforced by `useCombobox` via `inputRuleVeto`.",
+      "details": [],
+      "migrationNotes": [
+        "Remove redundant `isNotInCode` combobox trigger guards now enforced by `useCombobox` via `inputRuleVeto`."
+      ],
+      "targets": ["emoji", "slash"],
+      "source": {
+        "line": 16,
+        "row": 3,
+        "legacyRelease": {
+          "date": "2026-12-02",
+          "entry": "2026-12-02-autocomplete-veto-and-combobox-ui",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

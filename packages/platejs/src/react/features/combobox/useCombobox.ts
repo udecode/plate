@@ -58,8 +58,10 @@ export type UseComboboxOptions = {
    */
   triggerPreviousCharPattern?: RegExp | null;
   /**
-   * Return `false` to keep a typed trigger as plain text, for example inside
-   * a code block. Defaults to `null`.
+   * Optional app predicate; return `false` to keep a typed trigger as plain
+   * text in custom contexts. Literal-text elements and marks contributing to
+   * `inputRuleVeto` (such as code blocks and inline code) are always skipped.
+   * Defaults to `null`.
    */
   triggerQuery?: ((editor: Editor) => boolean) | null;
 };

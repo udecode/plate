@@ -60,6 +60,7 @@ type InlineComboboxContextValue = {
   registerContent: (node: HTMLDivElement | null) => void;
   registerItem: () => () => void;
   setClipped: React.Dispatch<React.SetStateAction<boolean>>;
+  setContentBusy: React.Dispatch<React.SetStateAction<boolean>>;
   setHasEmpty: (hasEmpty: boolean) => void;
   onOptionPointerMove: (
     id: string,
@@ -390,6 +391,7 @@ const InlineCombobox = ({
 }) => {
   const [items, setItems] = React.useState({ count: 0, version: 0 });
   const [contentVersion, setContentVersion] = React.useState(0);
+  const [contentBusy, setContentBusy] = React.useState(false);
   const [hasEmpty, setHasEmpty] = React.useState(false);
   const [activeId, setActiveId] = React.useState<string | null>(null);
   const activeIdRef = React.useRef<string | null>(null);
@@ -458,7 +460,7 @@ const InlineCombobox = ({
   const onKeyDown = React.useCallback(
     (event: React.KeyboardEvent<HTMLDivElement>) => {
       if (onKeyDownProp?.(event)) return true;
-      if (loading) {
+      if (loading || contentRef.current?.getAttribute('aria-busy') === 'true') {
         return event.key === 'Enter' || event.key === 'Tab';
       }
 
@@ -565,14 +567,18 @@ const InlineCombobox = ({
   }, [activateOption, items.version, open, query, setActiveOptionId]);
 
   const trailingSpace =
-    !!match && !match.composing && !loading && /\s$/.test(query);
+    !!match &&
+    !match.composing &&
+    !loading &&
+    !contentBusy &&
+    /\s$/.test(query);
 
   React.useEffect(() => {
     if (!trailingSpace) return;
 
     const content = contentRef.current;
 
-    if (!content) return;
+    if (!content || content.getAttribute('aria-busy') === 'true') return;
     if (getOptions(content).length === 0) dismiss();
   }, [contentVersion, dismiss, items.version, query, trailingSpace]);
 
@@ -591,6 +597,7 @@ const InlineCombobox = ({
       registerContent,
       registerItem,
       setClipped,
+      setContentBusy,
       setHasEmpty,
     }),
     [
@@ -634,7 +641,18 @@ const InlineComboboxContent = ({
     open,
     registerContent,
     setClipped,
+    setContentBusy,
   } = useInlineComboboxContext();
+  const contentBusyProp =
+    props['aria-busy'] === true || props['aria-busy'] === 'true';
+
+  useIsomorphicLayoutEffect(() => {
+    setContentBusy(contentBusyProp);
+
+    return () => {
+      setContentBusy(false);
+    };
+  }, [contentBusyProp, setContentBusy]);
   const listboxRef = React.useRef<HTMLDivElement | null>(null);
   const matchRef = React.useRef(match);
   const openRef = React.useRef(open);
@@ -872,12 +890,18 @@ const InlineComboboxContent = ({
           {...props}
           id={box.listboxId}
           ref={setListboxRef}
-          aria-busy={loading || undefined}
+          aria-busy={loading || props['aria-busy'] || undefined}
           className={cn(
             'cn-command cn-command-list cn-menu-target cn-menu-translucent max-h-[min(--spacing(72),var(--popover-available-height,--spacing(72)))] w-[300px] overflow-x-hidden overflow-y-auto shadow-md',
             className
           )}
-          data-loading={loading ? 'true' : undefined}
+          data-loading={
+            loading ||
+            props['aria-busy'] === true ||
+            props['aria-busy'] === 'true'
+              ? 'true'
+              : undefined
+          }
           role="listbox"
           tabIndex={-1}
           // Keep the editor focused unless an IME is composing: the blur ends it.
@@ -1003,7 +1027,7 @@ function InlineComboboxGroup({
         {...props}
         aria-labelledby={hasLabel ? labelId : undefined}
         className={cn(
-          'cn-command-group hidden space-y-0.5 not-last:border-b [&:has([role=option])]:block',
+          'cn-command-group hidden space-y-0.5 [[role=group]:has([role=option])~&]:border-t [&:has([role=option])]:block',
           className
         )}
         role="group"

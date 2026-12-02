@@ -173,6 +173,7 @@ The popup opens when the user types `@` and the [combobox rules](/docs/combobox#
 |------|--------|
 | Typed text matches `trigger` | `string` prop on `InlineCombobox` (`'@'` in `MentionCombobox`). |
 | Previous character matches `triggerPreviousCharPattern` | Defaults to `/^\s?$/`; `MentionCombobox` uses `/^$\|^[\s"']$/`. |
+| Not inside `inputRuleVeto` | Built into `useCombobox`; skips code blocks, inline code, and custom veto elements or marks. |
 | `triggerQuery(editor)` returns true | Optional app veto for custom contexts. |
 
 Until an item is selected, `@` and the query are ordinary text in the document. Escape closes the popup and keeps that text.

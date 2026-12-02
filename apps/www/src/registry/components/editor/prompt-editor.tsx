@@ -399,7 +399,6 @@ function PromptEditorCombobox({ editableRef }: EditableSiblingProps) {
     anchorKey: string;
     sourceId: string;
   } | null>(null);
-  const [searching, setSearching] = React.useState(false);
   const activeSourceRef = React.useRef<string | null>(null);
   const [pendingCommand, setPendingCommand] =
     React.useState<PendingPromptCommand | null>(null);
@@ -510,7 +509,6 @@ function PromptEditorCombobox({ editableRef }: EditableSiblingProps) {
     <>
       <InlineCombobox
         editableRef={editableRef}
-        loading={searching}
         trigger="@"
         triggerPreviousCharPattern={MENTION_PREVIOUS_CHAR_PATTERN}
         triggerQuery={hasPromptItems}
@@ -528,7 +526,6 @@ function PromptEditorCombobox({ editableRef }: EditableSiblingProps) {
           activeSourceRef={activeSourceRef}
           drillState={drillState}
           setDrillState={setDrillState}
-          setSearching={setSearching}
         />
       </InlineCombobox>
 
@@ -570,14 +567,12 @@ function PromptEditorOptions({
   activeSourceRef,
   drillState,
   setDrillState,
-  setSearching,
 }: {
   activeSourceRef: React.RefObject<string | null>;
   drillState: { anchorKey: string; sourceId: string } | null;
   setDrillState: React.Dispatch<
     React.SetStateAction<{ anchorKey: string; sourceId: string } | null>
   >;
-  setSearching: (loading: boolean) => void;
 }) {
   const editor = useEditor();
   const runtime = React.useContext(PromptEditorRuntimeContext);
@@ -638,6 +633,8 @@ function PromptEditorOptions({
     .map((source) => `${source.id}:${getFunctionId(source.search)}`)
     .join('\0');
   const searchScope = `${activeSourceId ?? ''}\0${query}\0${searchableSignature}`;
+  const isSearching =
+    searchableSources.length > 0 && asyncState.scope !== searchScope;
   const asyncItems =
     asyncState.scope === searchScope ? asyncState.items : EMPTY_ITEMS;
 
@@ -645,8 +642,6 @@ function PromptEditorOptions({
     const currentSources = searchableSourcesRef.current;
 
     if (currentSources.length === 0) {
-      setSearching(false);
-
       return undefined;
     }
 
@@ -655,8 +650,6 @@ function PromptEditorOptions({
     let disposed = false;
     const controllers: AbortController[] = [];
     const timers: Array<ReturnType<typeof setTimeout>> = [];
-
-    setSearching(true);
 
     const runSource = (
       source: PromptContextSource & {
@@ -712,7 +705,6 @@ function PromptEditorOptions({
 
       recordResolvedRef.current?.(collected);
       setAsyncState({ items: collected, scope: searchScope });
-      setSearching(false);
     });
 
     return () => {
@@ -720,7 +712,6 @@ function PromptEditorOptions({
       for (const timer of timers) clearTimeout(timer);
       for (const controller of controllers) controller.abort();
       searchSeqRef.current += 1;
-      setSearching(false);
     };
   }, [
     activeSourceId,
@@ -728,7 +719,6 @@ function PromptEditorOptions({
     searchScope,
     searchTimeoutMs,
     searchableSignature,
-    setSearching,
   ]);
 
   const clearPostTriggerQuery = React.useCallback(() => {
@@ -826,7 +816,10 @@ function PromptEditorOptions({
   }, [activeSource, options, query]);
 
   return (
-    <InlineComboboxContent className="my-1.5">
+    <InlineComboboxContent
+      aria-busy={isSearching || undefined}
+      className="my-1.5"
+    >
       {activeSource ? (
         <div
           className="flex items-center gap-1 border-b px-2 py-1.5 text-xs"
@@ -847,7 +840,9 @@ function PromptEditorOptions({
         </div>
       ) : null}
 
-      <InlineComboboxEmpty>No results</InlineComboboxEmpty>
+      <InlineComboboxEmpty role={isSearching ? 'status' : undefined}>
+        {isSearching ? 'Searching…' : 'No results'}
+      </InlineComboboxEmpty>
 
       {showSourcePicker ? (
         <InlineComboboxGroup>

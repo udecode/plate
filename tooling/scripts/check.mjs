@@ -713,6 +713,20 @@ export const steps = [
     key: [],
   },
   {
+    name: 'combobox-invariants',
+    cores: 1,
+    private: true,
+    run: 'pnpm check:combobox-invariants',
+    light: 'pnpm check:combobox-invariants --light',
+    affected: runsScript(
+      'packages/platejs/scripts/combobox-invariants.ts',
+      'packages/platejs/src/react/features/combobox/',
+      'packages/platejs/src/lib/plugins/input-rules/inputRuleVeto.internal.ts',
+      'packages/plitejs/src/react/editable/typed-text.ts'
+    ),
+    key: [],
+  },
+  {
     name: 'menu-ranking-invariants',
     cores: 1,
     private: true,

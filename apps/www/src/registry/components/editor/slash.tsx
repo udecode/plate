@@ -664,7 +664,6 @@ export function SlashCombobox({ editableRef }: EditableSiblingProps) {
         editableRef={editableRef}
         maxQueryLength={200}
         trigger="/"
-        triggerQuery={isNotInCode}
       >
         <SlashComboboxContent onOpenParameterized={openParameterized} />
       </InlineCombobox>

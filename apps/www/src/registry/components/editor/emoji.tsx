@@ -1,16 +1,7 @@
 'use client';
 
-import {
-  BaseCodeBlockPlugin,
-  BaseCodePlugin,
-  defineInputRule,
-  matchDelimitedInline,
-} from 'platejs';
-import {
-  type EditableSiblingProps,
-  type Editor,
-  definePlugin,
-} from 'platejs/react';
+import { defineInputRule, matchDelimitedInline } from 'platejs';
+import { type EditableSiblingProps, definePlugin } from 'platejs/react';
 
 import {
   findExactShortcodeEmoji,
@@ -29,17 +20,6 @@ import {
 
 const EMOJI_QUERY_PATTERN = /^[\p{L}\p{N}_+\-:]$/u;
 const EMOJI_SHORTCODE_PATTERN = /^[\p{L}\p{N}_+-]+$/u;
-
-const isNotInCode = (editor: Editor) => {
-  const codeBlock = editor.plugin(BaseCodeBlockPlugin);
-  const code = editor.plugin(BaseCodePlugin);
-
-  return (
-    (!codeBlock.installed ||
-      !editor.read.nodes.some({ type: BaseCodeBlockPlugin })) &&
-    (!code.installed || !code.read.isActive())
-  );
-};
 
 const emojiShortcodeRule = defineInputRule({
   target: 'insertText',
@@ -79,7 +59,6 @@ export function EmojiCombobox({ editableRef }: EditableSiblingProps) {
       loading={status === 'loading'}
       queryPattern={EMOJI_QUERY_PATTERN}
       trigger=":"
-      triggerQuery={isNotInCode}
     >
       <EmojiComboboxContent />
     </InlineCombobox>

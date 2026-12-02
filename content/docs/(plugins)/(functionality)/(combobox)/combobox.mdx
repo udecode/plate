@@ -167,6 +167,7 @@ const editor = createEditor({
 ## Behavior
 
 - The popup opens when the user types the trigger. Moving the caret after existing trigger text, undo, paste and remote edits never open it.
+- Elements and marks that declare `inputRuleVeto` (such as code blocks and inline code) keep typed triggers as plain text. A trigger that straddles a veto mark never opens, and converting an open query into a veto block closes the popup and refuses completion.
 - The query is the text from the trigger to the caret, across marks, inside one block. It ends when the caret moves before the trigger or past the typed text, a character fails `queryPattern`, it starts with whitespace or it grows past `maxQueryLength`.
 - Escape closes the popup and leaves the typed text. Typing more does not reopen it; typing the trigger again does.
 - Completion deletes the trigger and query and runs your insertion in one transaction. Undo restores the typed text.
@@ -190,7 +191,7 @@ While a typed trigger's query is open, the editor reports itself as a combobox. 
   - **Default:** `/^\s?$/`
 - `triggerQuery` (`((editor: Editor) => boolean) | null` *(optional)*):
 
-  Return `false` to keep a typed trigger as plain text, for example inside code.
+  Additional app veto tested after `inputRuleVeto` (code blocks, inline code, and custom veto elements or marks are always skipped). Return `false` to keep a typed trigger as plain text.
   - **Default:** `null`
 - `queryPattern` (`RegExp | null` *(optional)*):
 
@@ -218,6 +219,12 @@ While a typed trigger's query is open, the editor reports itself as a combobox. 
 
 ## Registry UI
 
-The copied `inline-combobox` component wraps `useCombobox` with a Floating UI listbox. It owns the active option and the popup position at the trigger. Inside the popup, read the query with `useInlineComboboxQuery()` and pass it with the menu's options to `rankOptions(options, query)`. It returns the options that match, best match first: an exact label or keyword, then a label that starts with the query, then a later word of the label, then a keyword or the group. Equal matches keep the list's order, and a blank query keeps every option. Insert the chosen feature in `InlineComboboxItem.onSelect`, using its inferred transaction, and return the command's result, or `false` when the option is no longer available. Use `onClick` for a UI action after a successful completion, such as opening another popover.
+The copied `inline-combobox` component wraps `useCombobox` with a Floating UI listbox. It owns the active option, viewport clipping, and popup placement at the trigger.
+
+- **`InlineCombobox`**: accepts `useCombobox` options plus `hideWhenNoValue` (wait for a non-empty query before opening), `loading` (keep Enter and Tab from completing while options load, and hold trailing-space auto-dismiss), and `onKeyDown` (runs before default list keys; return `true` to handle the key, such as Escape to pop a submenu).
+- **`InlineComboboxContent`**: renders the portaled listbox and forwards `aria-busy` so child components can signal async searches while keeping keyboard navigation intact.
+- **`InlineComboboxGroup`** and **`InlineComboboxGroupLabel`**: group options under an accessible label, hide empty groups, and draw dividers only between visible groups.
+- **`InlineComboboxItem`**: inserts the completion in `onSelect` using its inferred transaction (return `false` to refuse and keep the query). Pass `complete={false}` for submenu drill-down or deferred actions that run `onClick` without deleting the trigger, and `focusEditor={false}` to keep focus outside the editor after completion.
+- **Context hooks and ranking**: call `useInlineComboboxQuery()`, `useInlineComboboxMatch()`, and `useInlineComboboxDismiss()` inside the popup. Pass options and the query to `rankOptions(options, query)` to sort exact label or keyword matches first, then label prefix, later word prefix, and keyword or group matches; equal matches keep their input order, and a blank query keeps every option.
 
 <ComponentSource name="inline-combobox" />
