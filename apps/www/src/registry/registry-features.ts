@@ -797,6 +797,27 @@ export const registryFeatures: Registry['items'] = [
   {
     files: [
       {
+        path: 'components/editor/gitsync-engine.ts',
+        type: 'registry:lib',
+      },
+      {
+        path: 'components/editor/gitsync.tsx',
+        type: 'registry:component',
+      },
+    ],
+    name: 'gitsync',
+    type: 'registry:component',
+    description:
+      'Diff-minimal Markdown and MDX source-span patcher, frontmatter editor, RFC spec checklist sidebar, and pre-PR diff and link/secret checks over Plate.',
+    title: 'Git/MDX Sync',
+    meta: {
+      docs: [{ route: '/docs/markdown' }],
+      examples: ['gitsync-demo'],
+    },
+  },
+  {
+    files: [
+      {
         path: 'components/editor/date.tsx',
         type: 'registry:component',
       },

@@ -165,8 +165,8 @@
       "style": "radix-rhea"
     }
   ],
-  "generation": "d3d1d89e1e0b98ac7f8cb0348f5a5c31d891b0844d2c85d5d09f7b89b72c17d8",
-  "itemCount": 251,
+  "generation": "b39da250b20e9010c8dac0bde4e05c16b4084d92d8f54296eeccec2fe1f4f55c",
+  "itemCount": 252,
   "payloads": {
     "overlays/base-luma/block-list-static.json": "093549a0c983485dadd76854d2d15be7c6ba16228aff0c3cd828bfd112aa04b2",
     "overlays/base-luma/floating-popover.json": "91281a2950061e19b25be9e544938ad3a7efea75c9091da68191c476b9d5a2e5",
@@ -369,6 +369,7 @@
     "r/format-painter-toolbar-button.json": "becffd3955fd3decc6babfdeb58c2826a2f8b526b3a6df68c462b8219cec729b",
     "r/format-painter.json": "800d7a5dbf3a872a734f786dc230ab7efb394362541663aaf740eac2899fc683",
     "r/formatting.json": "836faedebdea22ccfa793329a22651ad7bfae3d12a3af830402a7b6e16a29e76",
+    "r/gitsync.json": "0a547c916bcb4d7461b67a488e59b2481e13654e96d21e17e849542cac9afd99",
     "r/guardrails.json": "d63096c8cec5b171ef4d662b2fe5188122e10a780e18f64d6b0eadd738e8d4b1",
     "r/heading-static.json": "a82c381183159c4b4a7cf0d374706a0747cc034a81473473b96dc1740ba34a8d",
     "r/heading.json": "c2318b35fb1698ecb67cfac8f3f433babec521f8beb4e6078d780304da1091ea",
@@ -459,7 +460,7 @@
     "r/records.json": "2a0ef7c4bf61e3f77cb6ec288a2df4d39fe616933342bf19225de97cd2cd8cb5",
     "r/reference-static.json": "67e85857e6852eb6ab62821193648398e06f99d349f031d6455affdc9439c064",
     "r/reference.json": "e1df0cdd6f0cdeec4d7601ead2117f0209b4eb5b8b1ad8d10f7f676f0add4400",
-    "r/registry.json": "7f98cf17faf2871fb9b508972a1f7f8b6b8535e5e276c0b04157a0730ee5ff76",
+    "r/registry.json": "13a51e9ea5850a3742c2244c0452424bdd5e81ef5722cf3d6f926d2168e37cf1",
     "r/remote-cursor-overlay.json": "5cced0356411abb147594946d641470d4d5182deace81a3e946c51cf68f08d22",
     "r/resize-handle.json": "798111ca2e94bf9286d2507b3a49ae26faf818c521703f180bdeb01a608ccf20",
     "r/select-editor-demo.json": "b8add1a948bfd75619ad8d9a04cddb3df51a51f2046e8039f67951de409cd0cf",

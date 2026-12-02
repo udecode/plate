@@ -4257,6 +4257,46 @@
       "type": "registry:component"
     },
     {
+      "name": "gitsync",
+      "title": "Git/MDX Sync",
+      "description": "Diff-minimal Markdown and MDX source-span patcher, frontmatter editor, RFC spec checklist sidebar, and pre-PR diff and link/secret checks over Plate.",
+      "dependencies": [
+        "diff-match-patch-ts@^0.6.0",
+        "platejs"
+      ],
+      "registryDependencies": [
+        "https://platejs.org/r/editor.json",
+        "https://platejs.org/r/editor-plugins.json",
+        "https://platejs.org/r/fixed-toolbar-buttons.json",
+        "badge",
+        "button",
+        "input"
+      ],
+      "files": [
+        {
+          "path": "src/registry/components/editor/gitsync-engine.ts",
+          "type": "registry:lib",
+          "target": "@components/editor/gitsync-engine.ts"
+        },
+        {
+          "path": "src/registry/components/editor/gitsync.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/gitsync.tsx"
+        }
+      ],
+      "meta": {
+        "docs": [
+          {
+            "route": "/docs/markdown"
+          }
+        ],
+        "examples": [
+          "gitsync-demo"
+        ]
+      },
+      "type": "registry:component"
+    },
+    {
       "name": "date",
       "title": "Date",
       "description": "A date field component with calendar picker.",

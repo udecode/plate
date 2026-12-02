@@ -1,5 +1,5 @@
 {
-  "generation": "d3d1d89e1e0b98ac7f8cb0348f5a5c31d891b0844d2c85d5d09f7b89b72c17d8",
+  "generation": "b39da250b20e9010c8dac0bde4e05c16b4084d92d8f54296eeccec2fe1f4f55c",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -4323,6 +4323,47 @@
         {
           "files": [
             {
+              "path": "components/editor/gitsync-engine.ts",
+              "type": "registry:lib",
+              "target": "@components/editor/gitsync-engine.ts"
+            },
+            {
+              "path": "components/editor/gitsync.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/gitsync.tsx"
+            }
+          ],
+          "name": "gitsync",
+          "type": "registry:component",
+          "description": "Diff-minimal Markdown and MDX source-span patcher, frontmatter editor, RFC spec checklist sidebar, and pre-PR diff and link/secret checks over Plate.",
+          "title": "Git/MDX Sync",
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/markdown"
+              }
+            ],
+            "examples": [
+              "gitsync-demo"
+            ]
+          },
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/editor",
+            "@plate/editor-plugins",
+            "@plate/fixed-toolbar-buttons",
+            "badge",
+            "button",
+            "input"
+          ]
+        },
+        {
+          "files": [
+            {
               "path": "components/editor/date.tsx",
               "type": "registry:component",
               "target": "@components/editor/date.tsx"
@@ -8071,6 +8112,30 @@
             "input",
             "native-select",
             "popover"
+          ]
+        },
+        {
+          "description": "Visual living engineering RFC and docs workbench with diff-minimal .md/.mdx patching, preserved frontmatter comments and MDX islands, synced RFC checklists, and pre-PR checks.",
+          "files": [
+            {
+              "path": "examples/gitsync-demo.tsx",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/markdown"
+              }
+            ],
+            "iframeHeight": 900,
+            "registry": false
+          },
+          "name": "gitsync-demo",
+          "title": "Git/MDX Sync & Living RFCs",
+          "type": "registry:example",
+          "registryDependencies": [
+            "@plate/gitsync"
           ]
         },
         {
@@ -14667,6 +14732,47 @@
         {
           "files": [
             {
+              "path": "components/editor/gitsync-engine.ts",
+              "type": "registry:lib",
+              "target": "@components/editor/gitsync-engine.ts"
+            },
+            {
+              "path": "components/editor/gitsync.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/gitsync.tsx"
+            }
+          ],
+          "name": "gitsync",
+          "type": "registry:component",
+          "description": "Diff-minimal Markdown and MDX source-span patcher, frontmatter editor, RFC spec checklist sidebar, and pre-PR diff and link/secret checks over Plate.",
+          "title": "Git/MDX Sync",
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/markdown"
+              }
+            ],
+            "examples": [
+              "gitsync-demo"
+            ]
+          },
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/editor",
+            "@plate/editor-plugins",
+            "@plate/fixed-toolbar-buttons",
+            "badge",
+            "button",
+            "input"
+          ]
+        },
+        {
+          "files": [
+            {
               "path": "components/editor/date.tsx",
               "type": "registry:component",
               "target": "@components/editor/date.tsx"
@@ -18415,6 +18521,30 @@
             "input",
             "native-select",
             "popover"
+          ]
+        },
+        {
+          "description": "Visual living engineering RFC and docs workbench with diff-minimal .md/.mdx patching, preserved frontmatter comments and MDX islands, synced RFC checklists, and pre-PR checks.",
+          "files": [
+            {
+              "path": "examples/gitsync-demo.tsx",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/markdown"
+              }
+            ],
+            "iframeHeight": 900,
+            "registry": false
+          },
+          "name": "gitsync-demo",
+          "title": "Git/MDX Sync & Living RFCs",
+          "type": "registry:example",
+          "registryDependencies": [
+            "@plate/gitsync"
           ]
         },
         {

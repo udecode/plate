@@ -1840,6 +1840,35 @@
         ]
       }
     ],
+    "gitsync": [
+      {
+        "name": "GitSyncWorkbench",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/gitsync.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "gitsync-checklist-panel",
+              "gitsync-checks-panel",
+              "gitsync-diff-view",
+              "gitsync-frontmatter",
+              "gitsync-opaque-island",
+              "gitsync-source-view",
+              "gitsync-units",
+              "gitsync-workbench"
+            ]
+          },
+          {
+            "name": "data-unit-kind"
+          }
+        ],
+        "description": "Visual Git/MDX docs and living engineering RFC workbench. Preserves untouched Markdown, YAML/TOML comments, reference links, and MDX islands byte-for-byte while showing a live minimal unified PR diff, RFC checklist readiness, and pre-merge checks.",
+        "extends": [
+          "Readonly<{ branch?: string; defaultBranch?: string; filePath?: string; initialSource: string; onSourceChange?: (nextSource: string) => void; repoFiles?: Readonly<Record<string, string>>; repoName?: string; }>"
+        ]
+      }
+    ],
     "guardrails": [
       {
         "name": "GuardrailsDraftBanner",

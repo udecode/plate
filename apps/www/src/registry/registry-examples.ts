@@ -853,6 +853,23 @@ export const demoExamples: Registry['items'] = (
     },
     {
       description:
+        'Visual living engineering RFC and docs workbench with diff-minimal .md/.mdx patching, preserved frontmatter comments and MDX islands, synced RFC checklists, and pre-PR checks.',
+      files: [
+        {
+          path: 'examples/gitsync-demo.tsx',
+          type: 'registry:example',
+        },
+      ],
+      meta: {
+        docs: [{ route: '/docs/markdown' }],
+        iframeHeight: 900,
+      },
+      name: 'gitsync-demo',
+      title: 'Git/MDX Sync & Living RFCs',
+      type: 'registry:example',
+    },
+    {
+      description:
         'Shows the live editor selection while an owned control has focus.',
       files: [
         {
