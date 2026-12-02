@@ -262,17 +262,13 @@ export function createDeckSyncChannel(channelId: string): DeckSyncChannel {
   };
 }
 
-function resolveProjectedEditorDocument(
+function projectDocumentForDeck(
+  raw: EditorDocumentValue,
+  hasPendingAuthored: boolean,
   editor: Editor,
   projection: 'accepted' | 'proposed'
 ): EditorDocumentValue {
-  const raw = editor.read.value();
-  const authored = editor.plugin(AuthoredPlugin);
-
-  if (
-    !authored.installed ||
-    authored.read.changes({ limit: 1 }).items.length === 0
-  ) {
+  if (!hasPendingAuthored) {
     return raw;
   }
 
@@ -287,6 +283,18 @@ function resolveProjectedEditorDocument(
   }
 
   return result.document;
+}
+
+function resolveProjectedEditorDocument(
+  editor: Editor,
+  projection: 'accepted' | 'proposed'
+): EditorDocumentValue {
+  const raw = editor.read.value();
+  const authored = editor.plugin(AuthoredPlugin);
+  const hasPendingAuthored =
+    authored.installed && authored.read.changes({ limit: 1 }).items.length > 0;
+
+  return projectDocumentForDeck(raw, hasPendingAuthored, editor, projection);
 }
 
 function waitForPrintImages(doc: Document, timeoutMs = 1500): Promise<void> {
@@ -660,19 +668,22 @@ function DeckPresenterModal({
   const editorValue = useEditorSelector(editor, (current) =>
     current.read.value()
   );
-  const authoredRevision = useEditorSelector(editor, (current) => {
+  const hasPendingAuthored = useEditorSelector(editor, (current) => {
     const authored = current.plugin(AuthoredPlugin);
 
-    return authored.installed
-      ? authored.read.changes({ limit: 1 }).items.length
-      : 0;
+    return (
+      authored.installed && authored.read.changes({ limit: 1 }).items.length > 0
+    );
   });
 
   const { deck, projectionError } = React.useMemo(() => {
-    void authoredRevision;
-    void editorValue;
     try {
-      const projected = resolveProjectedEditorDocument(editor, projection);
+      const projected = projectDocumentForDeck(
+        editorValue,
+        hasPendingAuthored,
+        editor,
+        projection
+      );
 
       return {
         deck: projectDeck(projected, options),
@@ -696,7 +707,7 @@ function DeckPresenterModal({
             : 'Unable to project slides for this document.',
       };
     }
-  }, [authoredRevision, editor, editorValue, options, projection]);
+  }, [editor, editorValue, hasPendingAuthored, options, projection]);
 
   const [selectedSlideId, setSelectedSlideId] = React.useState<string | null>(
     null
