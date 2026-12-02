@@ -28,6 +28,37 @@ const stateless = (pattern: RegExp) =>
 
 const rootOf = (point: Point) => point.root ?? 'main';
 
+export const isAdjacentTextBoundary = (
+  read: ComboboxRead,
+  from: Point,
+  to: Point
+) => {
+  if (
+    rootOf(from) !== rootOf(to) ||
+    !PathApi.equals(PathApi.parent(from.path), PathApi.parent(to.path)) ||
+    PointApi.isAfter(from, to)
+  ) {
+    return false;
+  }
+
+  const parent = PathApi.parent(from.path);
+  const first = from.path.at(-1) ?? 0;
+  const last = to.path.at(-1) ?? 0;
+
+  for (let index = first; index <= last; index += 1) {
+    const node = read.nodes.get([...parent, index])?.[0];
+
+    if (!TextApi.isText(node)) return false;
+
+    const start = index === first ? from.offset : 0;
+    const end = index === last ? to.offset : node.text.length;
+
+    if (end > start) return false;
+  }
+
+  return true;
+};
+
 const readTextBeforeCaret = (
   read: ComboboxRead,
   caret: Point,

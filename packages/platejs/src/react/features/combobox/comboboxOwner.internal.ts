@@ -15,6 +15,7 @@ import { claimEditableKeyDown } from '../../utils/editableKeyDown.internal';
 import {
   type ComboboxPolicy,
   findTypedTrigger,
+  isAdjacentTextBoundary,
   isComboboxQuery,
   readComboboxQuery,
   type TypedInsertion,
@@ -43,12 +44,12 @@ export type ComboboxPopup = Readonly<{
   policy: ComboboxPolicy;
 }>;
 
-type Occurrence = Readonly<{
+type Occurrence = {
   typedExtent: Anchor<Range>;
-  popup: ComboboxPopup;
-  trigger: Anchor<Range>;
-  triggerText: string;
-}>;
+  readonly popup: ComboboxPopup;
+  readonly trigger: Anchor<Range>;
+  readonly triggerText: string;
+};
 
 const POPUP_KEYS = new Set(['ArrowDown', 'ArrowUp', 'Enter', 'Escape', 'Tab']);
 // `input` follows each preedit DOM update; `compositionupdate` alone can precede it.
@@ -368,6 +369,29 @@ class ComboboxOwner {
           triggerText: this.view.read.text.string(trigger),
         };
         this.match = null;
+      } else if (this.occurrence) {
+        const { occurrence } = this;
+        const trigger = occurrence.trigger.resolve(this.view);
+        const typedExtent = occurrence.typedExtent.resolve(this.view);
+        const insertStart = RangeApi.start(range);
+        const insertEnd = RangeApi.end(range);
+
+        if (
+          trigger &&
+          typedExtent &&
+          PointApi.isAfter(insertEnd, RangeApi.end(typedExtent)) &&
+          isAdjacentTextBoundary(
+            this.view.read,
+            RangeApi.end(typedExtent),
+            insertStart
+          )
+        ) {
+          occurrence.typedExtent.release();
+          occurrence.typedExtent = this.view.anchor(
+            { anchor: RangeApi.start(trigger), focus: insertEnd },
+            { association: 'outward', deletion: 'nearest' }
+          );
+        }
       }
     }
   }
