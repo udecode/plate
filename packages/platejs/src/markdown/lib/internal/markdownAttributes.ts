@@ -8,6 +8,10 @@ import type {
   EditorCoreStateView,
   PropertyValueDescriptor,
 } from '../../../core';
+import {
+  findTopLevelCssColon,
+  splitCssDeclarations,
+} from '../../../lib/plugins/html/cssLexer.internal';
 import type { MarkdownTagElement } from './markdownTags';
 
 /**
@@ -184,23 +188,46 @@ export const readMarkdownTagAttributes = (
     )
   );
 
+export type MarkdownStyleDeclaration = Readonly<{
+  property: string;
+  value: string;
+}>;
+
+/** Parse all top-level CSS declarations from a tag's `style` attribute. */
+export const readMarkdownStyleDeclarations = (
+  tag: MarkdownTagElement
+): readonly MarkdownStyleDeclaration[] => {
+  const { style } = readMarkdownTagAttributes(tag);
+
+  if (typeof style !== 'string') return [];
+
+  const declarations: MarkdownStyleDeclaration[] = [];
+
+  for (const declaration of splitCssDeclarations(style)) {
+    const separator = findTopLevelCssColon(declaration);
+
+    if (separator === -1) continue;
+
+    const property = declaration.slice(0, separator).trim().toLowerCase();
+    const value = declaration.slice(separator + 1).trim();
+
+    if (property && value) {
+      declarations.push({ property, value });
+    }
+  }
+
+  return declarations;
+};
+
 /** One declaration's value from a tag's `style` attribute, such as `color`. */
 export const readMarkdownStyleValue = (
   tag: MarkdownTagElement,
   property: string
 ): string | undefined => {
-  const { style } = readMarkdownTagAttributes(tag);
+  const target = property.toLowerCase();
 
-  if (typeof style !== 'string') return undefined;
-  for (const declaration of style.split(';')) {
-    const separator = declaration.indexOf(':');
-
-    if (
-      separator !== -1 &&
-      declaration.slice(0, separator).trim() === property
-    ) {
-      return declaration.slice(separator + 1).trim() || undefined;
-    }
+  for (const declaration of readMarkdownStyleDeclarations(tag)) {
+    if (declaration.property === target) return declaration.value;
   }
 
   return undefined;

@@ -88,7 +88,9 @@ function MountedMarkToolbarButton({
       {...shortcutProps}
       disabled={disabled}
       pressed={pressed}
-      onClick={() => {
+      onClick={(event) => {
+        props.onClick?.(event);
+        if (event.defaultPrevented) return;
         if (editor.read.view.isReadOnly() || !editor.plugin(plugin).installed) {
           return;
         }

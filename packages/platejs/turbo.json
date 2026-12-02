@@ -8742,6 +8742,7 @@
         "source-hash:partition:html",
         "source-hash:partition:html-server",
         "source-hash:partition:lock",
+        "source-hash:partition:markdown",
         "source-hash:partition:media",
         "source-hash:partition:mention",
         "source-hash:partition:proxies",
@@ -8751,6 +8752,7 @@
         "source-hash:partition:standard-indent",
         "source-hash:partition:standard-link",
         "source-hash:partition:standard-list",
+        "source-hash:partition:static",
         "source-hash:partition:table"
       ],
       "inputs": [

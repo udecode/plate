@@ -22,7 +22,7 @@ export const normalizeCssPropertyName = (rawName: string): string | null => {
   return STANDARD_PROPERTY_RE.test(lower) ? lower : null;
 };
 
-const findClosingCssQuote = (text: string, start: number): number => {
+export const findClosingCssQuote = (text: string, start: number): number => {
   const quote = text[start];
   let i = start + 1;
 
@@ -30,9 +30,14 @@ const findClosingCssQuote = (text: string, start: number): number => {
     const ch = text[i];
 
     if (ch === '\\') {
-      i += 2;
+      if (text[i + 1] === '\r' && text[i + 2] === '\n') {
+        i += 3;
+      } else {
+        i += 2;
+      }
       continue;
     }
+    if (ch === '\n' || ch === '\r' || ch === '\f') return -1;
     if (ch === quote) return i + 1;
     i += 1;
   }
@@ -43,7 +48,26 @@ const findClosingCssQuote = (text: string, start: number): number => {
 export const skipQuotedCssString = (text: string, start: number): number => {
   const end = findClosingCssQuote(text, start);
 
-  return end === -1 ? text.length : end;
+  if (end !== -1) return end;
+
+  let i = start + 1;
+
+  while (i < text.length) {
+    const ch = text[i];
+
+    if (ch === '\\') {
+      if (text[i + 1] === '\r' && text[i + 2] === '\n') {
+        i += 3;
+      } else {
+        i += 2;
+      }
+      continue;
+    }
+    if (ch === '\n' || ch === '\r' || ch === '\f') return i;
+    i += 1;
+  }
+
+  return text.length;
 };
 
 export const hasUnbalancedCssDelimiters = (text: string): boolean => {

@@ -332,7 +332,7 @@
           "kind": "const",
           "name": "BaseFontBackgroundColorPlugin",
           "runtime": true,
-          "signature": "BaseFontBackgroundColorPlugin: BasePlugin<Readonly<{\n  formats: true;\n  inject: true;\n}> & Readonly<{\n  name: \"backgroundColor\";\n}> & Readonly<Record<never, never>> & Readonly<{\n  __pluginWritableProperties: Readonly<{\n    descriptor: PropertyStringDescriptor<PropertyValueOptions<string>>;\n    key: \"backgroundColor\";\n    localId: \"backgroundColor\";\n    ownerName: \"backgroundColor\";\n    placement: \"text\";\n    unaliased: true;\n    value: string;\n  }>;\n  schema: {\n    readonly mark: PropertyStringDescriptor<PropertyValueOptions<string>>;\n  };\n}>>",
+          "signature": "BaseFontBackgroundColorPlugin: BasePlugin<Readonly<{\n  formats: true;\n  inject: true;\n}> & Readonly<{\n  name: \"backgroundColor\";\n}> & Readonly<Record<never, never>> & Readonly<{\n  __pluginWritableProperties: Readonly<{\n    descriptor: PropertyStringDescriptor<{\n      readonly validate: typeof isSafeStyleString;\n      readonly validationVersion: 1;\n    }>;\n    key: \"backgroundColor\";\n    localId: \"backgroundColor\";\n    ownerName: \"backgroundColor\";\n    placement: \"text\";\n    unaliased: true;\n    value: string;\n  }>;\n  schema: {\n    readonly mark: PropertyStringDescriptor<{\n      readonly validate: typeof isSafeStyleString;\n      readonly validationVersion: 1;\n    }>;\n  };\n}>>",
           "source": null,
           "typeParameters": []
         },
@@ -343,7 +343,7 @@
           "kind": "const",
           "name": "BaseFontColorPlugin",
           "runtime": true,
-          "signature": "BaseFontColorPlugin: BasePlugin<Readonly<{\n  formats: true;\n  inject: true;\n}> & Readonly<{\n  name: \"color\";\n}> & Readonly<Record<never, never>> & Readonly<{\n  __pluginWritableProperties: Readonly<{\n    descriptor: PropertyStringDescriptor<PropertyValueOptions<string>>;\n    key: \"color\";\n    localId: \"color\";\n    ownerName: \"color\";\n    placement: \"text\";\n    unaliased: true;\n    value: string;\n  }>;\n  schema: {\n    readonly mark: PropertyStringDescriptor<PropertyValueOptions<string>>;\n  };\n}>>",
+          "signature": "BaseFontColorPlugin: BasePlugin<Readonly<{\n  formats: true;\n  inject: true;\n}> & Readonly<{\n  name: \"color\";\n}> & Readonly<Record<never, never>> & Readonly<{\n  __pluginWritableProperties: Readonly<{\n    descriptor: PropertyStringDescriptor<{\n      readonly validate: typeof isSafeStyleString;\n      readonly validationVersion: 1;\n    }>;\n    key: \"color\";\n    localId: \"color\";\n    ownerName: \"color\";\n    placement: \"text\";\n    unaliased: true;\n    value: string;\n  }>;\n  schema: {\n    readonly mark: PropertyStringDescriptor<{\n      readonly validate: typeof isSafeStyleString;\n      readonly validationVersion: 1;\n    }>;\n  };\n}>>",
           "source": null,
           "typeParameters": []
         },
@@ -354,7 +354,7 @@
           "kind": "const",
           "name": "BaseFontFamilyPlugin",
           "runtime": true,
-          "signature": "BaseFontFamilyPlugin: BasePlugin<Readonly<{\n  formats: true;\n  inject: true;\n}> & Readonly<{\n  name: \"fontFamily\";\n}> & Readonly<Record<never, never>> & Readonly<{\n  __pluginWritableProperties: Readonly<{\n    descriptor: PropertyStringDescriptor<PropertyValueOptions<string>>;\n    key: \"fontFamily\";\n    localId: \"fontFamily\";\n    ownerName: \"fontFamily\";\n    placement: \"text\";\n    unaliased: true;\n    value: string;\n  }>;\n  schema: {\n    readonly mark: PropertyStringDescriptor<PropertyValueOptions<string>>;\n  };\n}>>",
+          "signature": "BaseFontFamilyPlugin: BasePlugin<Readonly<{\n  formats: true;\n  inject: true;\n}> & Readonly<{\n  name: \"fontFamily\";\n}> & Readonly<Record<never, never>> & Readonly<{\n  __pluginWritableProperties: Readonly<{\n    descriptor: PropertyStringDescriptor<{\n      readonly validate: typeof isSafeStyleString;\n      readonly validationVersion: 1;\n    }>;\n    key: \"fontFamily\";\n    localId: \"fontFamily\";\n    ownerName: \"fontFamily\";\n    placement: \"text\";\n    unaliased: true;\n    value: string;\n  }>;\n  schema: {\n    readonly mark: PropertyStringDescriptor<{\n      readonly validate: typeof isSafeStyleString;\n      readonly validationVersion: 1;\n    }>;\n  };\n}>>",
           "source": null,
           "typeParameters": []
         },
@@ -365,7 +365,7 @@
           "kind": "const",
           "name": "BaseFontSizePlugin",
           "runtime": true,
-          "signature": "BaseFontSizePlugin: BasePlugin<Readonly<{\n  formats: true;\n  inject: true;\n}> & Readonly<{\n  name: \"fontSize\";\n}> & Readonly<Record<never, never>> & Readonly<{\n  __pluginWritableProperties: Readonly<{\n    descriptor: PropertyStringDescriptor<PropertyValueOptions<string>>;\n    key: \"fontSize\";\n    localId: \"fontSize\";\n    ownerName: \"fontSize\";\n    placement: \"text\";\n    unaliased: true;\n    value: string;\n  }>;\n  schema: {\n    readonly mark: PropertyStringDescriptor<PropertyValueOptions<string>>;\n  };\n}>>",
+          "signature": "BaseFontSizePlugin: BasePlugin<Readonly<{\n  formats: true;\n  inject: true;\n}> & Readonly<{\n  name: \"fontSize\";\n}> & Readonly<Record<never, never>> & Readonly<{\n  __pluginWritableProperties: Readonly<{\n    descriptor: PropertyStringDescriptor<{\n      readonly validate: typeof isSafeStyleString;\n      readonly validationVersion: 1;\n    }>;\n    key: \"fontSize\";\n    localId: \"fontSize\";\n    ownerName: \"fontSize\";\n    placement: \"text\";\n    unaliased: true;\n    value: string;\n  }>;\n  schema: {\n    readonly mark: PropertyStringDescriptor<{\n      readonly validate: typeof isSafeStyleString;\n      readonly validationVersion: 1;\n    }>;\n  };\n}>>",
           "source": null,
           "typeParameters": []
         },
@@ -466,7 +466,7 @@
           "kind": "const",
           "name": "BaseKbdPlugin",
           "runtime": true,
-          "signature": "BaseKbdPlugin: BasePlugin<Readonly<{\n  formats: true;\n  rules: true;\n}> & Readonly<{\n  name: \"kbd\";\n}> & Readonly<Record<never, never>> & Readonly<{\n  __pluginWritableProperties: Readonly<{\n    descriptor: PropertyBooleanDescriptor<{\n      readonly default: false;\n      readonly omitDefault: true;\n    }>;\n    key: \"kbd\";\n    localId: \"kbd\";\n    ownerName: \"kbd\";\n    placement: \"text\";\n    unaliased: true;\n    value: boolean;\n  }>;\n  schema: {\n    readonly mark: PropertyBooleanDescriptor<{\n      readonly default: false;\n      readonly omitDefault: true;\n    }>;\n  };\n}>>",
+          "signature": "BaseKbdPlugin: BasePlugin<Readonly<{\n  readonly __pluginWritableProperties: Readonly<{\n    descriptor: PropertyBooleanDescriptor<{\n      readonly default: false;\n      readonly omitDefault: true;\n    }>;\n    key: \"kbd\";\n    localId: \"kbd\";\n    ownerName: \"kbd\";\n    placement: \"text\";\n    unaliased: true;\n    value: boolean;\n  }>;\n  readonly schema: {\n    readonly mark: PropertyBooleanDescriptor<{\n      readonly default: false;\n      readonly omitDefault: true;\n    }>;\n  };\n  readonly name: \"kbd\";\n  readonly contributions: true;\n  readonly formats: true;\n  readonly rules: true;\n}>> & Readonly<Record<never, never>>",
           "source": null,
           "typeParameters": []
         },
@@ -16959,7 +16959,7 @@
           "kind": "const",
           "name": "BaseFontBackgroundColorPlugin",
           "runtime": true,
-          "signature": "BaseFontBackgroundColorPlugin: BasePlugin<Readonly<{\n  formats: true;\n  inject: true;\n}> & Readonly<{\n  name: \"backgroundColor\";\n}> & Readonly<Record<never, never>> & Readonly<{\n  __pluginWritableProperties: Readonly<{\n    descriptor: PropertyStringDescriptor<PropertyValueOptions<string>>;\n    key: \"backgroundColor\";\n    localId: \"backgroundColor\";\n    ownerName: \"backgroundColor\";\n    placement: \"text\";\n    unaliased: true;\n    value: string;\n  }>;\n  schema: {\n    readonly mark: PropertyStringDescriptor<PropertyValueOptions<string>>;\n  };\n}>>",
+          "signature": "BaseFontBackgroundColorPlugin: BasePlugin<Readonly<{\n  formats: true;\n  inject: true;\n}> & Readonly<{\n  name: \"backgroundColor\";\n}> & Readonly<Record<never, never>> & Readonly<{\n  __pluginWritableProperties: Readonly<{\n    descriptor: PropertyStringDescriptor<{\n      readonly validate: typeof isSafeStyleString;\n      readonly validationVersion: 1;\n    }>;\n    key: \"backgroundColor\";\n    localId: \"backgroundColor\";\n    ownerName: \"backgroundColor\";\n    placement: \"text\";\n    unaliased: true;\n    value: string;\n  }>;\n  schema: {\n    readonly mark: PropertyStringDescriptor<{\n      readonly validate: typeof isSafeStyleString;\n      readonly validationVersion: 1;\n    }>;\n  };\n}>>",
           "source": null,
           "typeParameters": []
         },
@@ -16970,7 +16970,7 @@
           "kind": "const",
           "name": "BaseFontColorPlugin",
           "runtime": true,
-          "signature": "BaseFontColorPlugin: BasePlugin<Readonly<{\n  formats: true;\n  inject: true;\n}> & Readonly<{\n  name: \"color\";\n}> & Readonly<Record<never, never>> & Readonly<{\n  __pluginWritableProperties: Readonly<{\n    descriptor: PropertyStringDescriptor<PropertyValueOptions<string>>;\n    key: \"color\";\n    localId: \"color\";\n    ownerName: \"color\";\n    placement: \"text\";\n    unaliased: true;\n    value: string;\n  }>;\n  schema: {\n    readonly mark: PropertyStringDescriptor<PropertyValueOptions<string>>;\n  };\n}>>",
+          "signature": "BaseFontColorPlugin: BasePlugin<Readonly<{\n  formats: true;\n  inject: true;\n}> & Readonly<{\n  name: \"color\";\n}> & Readonly<Record<never, never>> & Readonly<{\n  __pluginWritableProperties: Readonly<{\n    descriptor: PropertyStringDescriptor<{\n      readonly validate: typeof isSafeStyleString;\n      readonly validationVersion: 1;\n    }>;\n    key: \"color\";\n    localId: \"color\";\n    ownerName: \"color\";\n    placement: \"text\";\n    unaliased: true;\n    value: string;\n  }>;\n  schema: {\n    readonly mark: PropertyStringDescriptor<{\n      readonly validate: typeof isSafeStyleString;\n      readonly validationVersion: 1;\n    }>;\n  };\n}>>",
           "source": null,
           "typeParameters": []
         },
@@ -16981,7 +16981,7 @@
           "kind": "const",
           "name": "BaseFontFamilyPlugin",
           "runtime": true,
-          "signature": "BaseFontFamilyPlugin: BasePlugin<Readonly<{\n  formats: true;\n  inject: true;\n}> & Readonly<{\n  name: \"fontFamily\";\n}> & Readonly<Record<never, never>> & Readonly<{\n  __pluginWritableProperties: Readonly<{\n    descriptor: PropertyStringDescriptor<PropertyValueOptions<string>>;\n    key: \"fontFamily\";\n    localId: \"fontFamily\";\n    ownerName: \"fontFamily\";\n    placement: \"text\";\n    unaliased: true;\n    value: string;\n  }>;\n  schema: {\n    readonly mark: PropertyStringDescriptor<PropertyValueOptions<string>>;\n  };\n}>>",
+          "signature": "BaseFontFamilyPlugin: BasePlugin<Readonly<{\n  formats: true;\n  inject: true;\n}> & Readonly<{\n  name: \"fontFamily\";\n}> & Readonly<Record<never, never>> & Readonly<{\n  __pluginWritableProperties: Readonly<{\n    descriptor: PropertyStringDescriptor<{\n      readonly validate: typeof isSafeStyleString;\n      readonly validationVersion: 1;\n    }>;\n    key: \"fontFamily\";\n    localId: \"fontFamily\";\n    ownerName: \"fontFamily\";\n    placement: \"text\";\n    unaliased: true;\n    value: string;\n  }>;\n  schema: {\n    readonly mark: PropertyStringDescriptor<{\n      readonly validate: typeof isSafeStyleString;\n      readonly validationVersion: 1;\n    }>;\n  };\n}>>",
           "source": null,
           "typeParameters": []
         },
@@ -16992,7 +16992,7 @@
           "kind": "const",
           "name": "BaseFontSizePlugin",
           "runtime": true,
-          "signature": "BaseFontSizePlugin: BasePlugin<Readonly<{\n  formats: true;\n  inject: true;\n}> & Readonly<{\n  name: \"fontSize\";\n}> & Readonly<Record<never, never>> & Readonly<{\n  __pluginWritableProperties: Readonly<{\n    descriptor: PropertyStringDescriptor<PropertyValueOptions<string>>;\n    key: \"fontSize\";\n    localId: \"fontSize\";\n    ownerName: \"fontSize\";\n    placement: \"text\";\n    unaliased: true;\n    value: string;\n  }>;\n  schema: {\n    readonly mark: PropertyStringDescriptor<PropertyValueOptions<string>>;\n  };\n}>>",
+          "signature": "BaseFontSizePlugin: BasePlugin<Readonly<{\n  formats: true;\n  inject: true;\n}> & Readonly<{\n  name: \"fontSize\";\n}> & Readonly<Record<never, never>> & Readonly<{\n  __pluginWritableProperties: Readonly<{\n    descriptor: PropertyStringDescriptor<{\n      readonly validate: typeof isSafeStyleString;\n      readonly validationVersion: 1;\n    }>;\n    key: \"fontSize\";\n    localId: \"fontSize\";\n    ownerName: \"fontSize\";\n    placement: \"text\";\n    unaliased: true;\n    value: string;\n  }>;\n  schema: {\n    readonly mark: PropertyStringDescriptor<{\n      readonly validate: typeof isSafeStyleString;\n      readonly validationVersion: 1;\n    }>;\n  };\n}>>",
           "source": null,
           "typeParameters": []
         },
@@ -17093,7 +17093,7 @@
           "kind": "const",
           "name": "BaseKbdPlugin",
           "runtime": true,
-          "signature": "BaseKbdPlugin: BasePlugin<Readonly<{\n  formats: true;\n  rules: true;\n}> & Readonly<{\n  name: \"kbd\";\n}> & Readonly<Record<never, never>> & Readonly<{\n  __pluginWritableProperties: Readonly<{\n    descriptor: PropertyBooleanDescriptor<{\n      readonly default: false;\n      readonly omitDefault: true;\n    }>;\n    key: \"kbd\";\n    localId: \"kbd\";\n    ownerName: \"kbd\";\n    placement: \"text\";\n    unaliased: true;\n    value: boolean;\n  }>;\n  schema: {\n    readonly mark: PropertyBooleanDescriptor<{\n      readonly default: false;\n      readonly omitDefault: true;\n    }>;\n  };\n}>>",
+          "signature": "BaseKbdPlugin: BasePlugin<Readonly<{\n  readonly __pluginWritableProperties: Readonly<{\n    descriptor: PropertyBooleanDescriptor<{\n      readonly default: false;\n      readonly omitDefault: true;\n    }>;\n    key: \"kbd\";\n    localId: \"kbd\";\n    ownerName: \"kbd\";\n    placement: \"text\";\n    unaliased: true;\n    value: boolean;\n  }>;\n  readonly schema: {\n    readonly mark: PropertyBooleanDescriptor<{\n      readonly default: false;\n      readonly omitDefault: true;\n    }>;\n  };\n  readonly name: \"kbd\";\n  readonly contributions: true;\n  readonly formats: true;\n  readonly rules: true;\n}>> & Readonly<Record<never, never>>",
           "source": null,
           "typeParameters": []
         },
@@ -21583,7 +21583,7 @@
           "kind": "const",
           "name": "FontBackgroundColorPlugin",
           "runtime": true,
-          "signature": "FontBackgroundColorPlugin: Plugin<Readonly<{\n  formats: true;\n  inject: true;\n}> & Readonly<{\n  name: \"backgroundColor\";\n}> & Readonly<Record<never, never>> & Readonly<{\n  __pluginWritableProperties: Readonly<{\n    descriptor: PropertyStringDescriptor<PropertyValueOptions<string>>;\n    key: \"backgroundColor\";\n    localId: \"backgroundColor\";\n    ownerName: \"backgroundColor\";\n    placement: \"text\";\n    unaliased: true;\n    value: string;\n  }>;\n  schema: {\n    readonly mark: PropertyStringDescriptor<PropertyValueOptions<string>>;\n  };\n}>>",
+          "signature": "FontBackgroundColorPlugin: Plugin<Readonly<{\n  formats: true;\n  inject: true;\n}> & Readonly<{\n  name: \"backgroundColor\";\n}> & Readonly<Record<never, never>> & Readonly<{\n  __pluginWritableProperties: Readonly<{\n    descriptor: PropertyStringDescriptor<{\n      readonly validate: (value: unknown) => value is string;\n      readonly validationVersion: 1;\n    }>;\n    key: \"backgroundColor\";\n    localId: \"backgroundColor\";\n    ownerName: \"backgroundColor\";\n    placement: \"text\";\n    unaliased: true;\n    value: string;\n  }>;\n  schema: {\n    readonly mark: PropertyStringDescriptor<{\n      readonly validate: (value: unknown) => value is string;\n      readonly validationVersion: 1;\n    }>;\n  };\n}>>",
           "source": null,
           "typeParameters": []
         },
@@ -21594,7 +21594,7 @@
           "kind": "const",
           "name": "FontColorPlugin",
           "runtime": true,
-          "signature": "FontColorPlugin: Plugin<Readonly<{\n  formats: true;\n  inject: true;\n}> & Readonly<{\n  name: \"color\";\n}> & Readonly<Record<never, never>> & Readonly<{\n  __pluginWritableProperties: Readonly<{\n    descriptor: PropertyStringDescriptor<PropertyValueOptions<string>>;\n    key: \"color\";\n    localId: \"color\";\n    ownerName: \"color\";\n    placement: \"text\";\n    unaliased: true;\n    value: string;\n  }>;\n  schema: {\n    readonly mark: PropertyStringDescriptor<PropertyValueOptions<string>>;\n  };\n}>>",
+          "signature": "FontColorPlugin: Plugin<Readonly<{\n  formats: true;\n  inject: true;\n}> & Readonly<{\n  name: \"color\";\n}> & Readonly<Record<never, never>> & Readonly<{\n  __pluginWritableProperties: Readonly<{\n    descriptor: PropertyStringDescriptor<{\n      readonly validate: (value: unknown) => value is string;\n      readonly validationVersion: 1;\n    }>;\n    key: \"color\";\n    localId: \"color\";\n    ownerName: \"color\";\n    placement: \"text\";\n    unaliased: true;\n    value: string;\n  }>;\n  schema: {\n    readonly mark: PropertyStringDescriptor<{\n      readonly validate: (value: unknown) => value is string;\n      readonly validationVersion: 1;\n    }>;\n  };\n}>>",
           "source": null,
           "typeParameters": []
         },
@@ -21605,7 +21605,7 @@
           "kind": "const",
           "name": "FontFamilyPlugin",
           "runtime": true,
-          "signature": "FontFamilyPlugin: Plugin<Readonly<{\n  formats: true;\n  inject: true;\n}> & Readonly<{\n  name: \"fontFamily\";\n}> & Readonly<Record<never, never>> & Readonly<{\n  __pluginWritableProperties: Readonly<{\n    descriptor: PropertyStringDescriptor<PropertyValueOptions<string>>;\n    key: \"fontFamily\";\n    localId: \"fontFamily\";\n    ownerName: \"fontFamily\";\n    placement: \"text\";\n    unaliased: true;\n    value: string;\n  }>;\n  schema: {\n    readonly mark: PropertyStringDescriptor<PropertyValueOptions<string>>;\n  };\n}>>",
+          "signature": "FontFamilyPlugin: Plugin<Readonly<{\n  formats: true;\n  inject: true;\n}> & Readonly<{\n  name: \"fontFamily\";\n}> & Readonly<Record<never, never>> & Readonly<{\n  __pluginWritableProperties: Readonly<{\n    descriptor: PropertyStringDescriptor<{\n      readonly validate: (value: unknown) => value is string;\n      readonly validationVersion: 1;\n    }>;\n    key: \"fontFamily\";\n    localId: \"fontFamily\";\n    ownerName: \"fontFamily\";\n    placement: \"text\";\n    unaliased: true;\n    value: string;\n  }>;\n  schema: {\n    readonly mark: PropertyStringDescriptor<{\n      readonly validate: (value: unknown) => value is string;\n      readonly validationVersion: 1;\n    }>;\n  };\n}>>",
           "source": null,
           "typeParameters": []
         },
@@ -21616,7 +21616,7 @@
           "kind": "const",
           "name": "FontSizePlugin",
           "runtime": true,
-          "signature": "FontSizePlugin: Plugin<Readonly<{\n  formats: true;\n  inject: true;\n}> & Readonly<{\n  name: \"fontSize\";\n}> & Readonly<Record<never, never>> & Readonly<{\n  __pluginWritableProperties: Readonly<{\n    descriptor: PropertyStringDescriptor<PropertyValueOptions<string>>;\n    key: \"fontSize\";\n    localId: \"fontSize\";\n    ownerName: \"fontSize\";\n    placement: \"text\";\n    unaliased: true;\n    value: string;\n  }>;\n  schema: {\n    readonly mark: PropertyStringDescriptor<PropertyValueOptions<string>>;\n  };\n}>>",
+          "signature": "FontSizePlugin: Plugin<Readonly<{\n  formats: true;\n  inject: true;\n}> & Readonly<{\n  name: \"fontSize\";\n}> & Readonly<Record<never, never>> & Readonly<{\n  __pluginWritableProperties: Readonly<{\n    descriptor: PropertyStringDescriptor<{\n      readonly validate: (value: unknown) => value is string;\n      readonly validationVersion: 1;\n    }>;\n    key: \"fontSize\";\n    localId: \"fontSize\";\n    ownerName: \"fontSize\";\n    placement: \"text\";\n    unaliased: true;\n    value: string;\n  }>;\n  schema: {\n    readonly mark: PropertyStringDescriptor<{\n      readonly validate: (value: unknown) => value is string;\n      readonly validationVersion: 1;\n    }>;\n  };\n}>>",
           "source": null,
           "typeParameters": []
         },
@@ -22676,7 +22676,7 @@
           "kind": "const",
           "name": "KbdPlugin",
           "runtime": true,
-          "signature": "KbdPlugin: Plugin<Readonly<{\n  formats: true;\n  rules: true;\n}> & Readonly<{\n  name: \"kbd\";\n}> & Readonly<Record<never, never>> & Readonly<{\n  __pluginWritableProperties: Readonly<{\n    descriptor: PropertyBooleanDescriptor<{\n      readonly default: false;\n      readonly omitDefault: true;\n    }>;\n    key: \"kbd\";\n    localId: \"kbd\";\n    ownerName: \"kbd\";\n    placement: \"text\";\n    unaliased: true;\n    value: boolean;\n  }>;\n  schema: {\n    readonly mark: PropertyBooleanDescriptor<{\n      readonly default: false;\n      readonly omitDefault: true;\n    }>;\n  };\n}>>",
+          "signature": "KbdPlugin: Plugin<Readonly<{\n  readonly __pluginWritableProperties: Readonly<{\n    descriptor: PropertyBooleanDescriptor<{\n      readonly default: false;\n      readonly omitDefault: true;\n    }>;\n    key: \"kbd\";\n    localId: \"kbd\";\n    ownerName: \"kbd\";\n    placement: \"text\";\n    unaliased: true;\n    value: boolean;\n  }>;\n  readonly schema: {\n    readonly mark: PropertyBooleanDescriptor<{\n      readonly default: false;\n      readonly omitDefault: true;\n    }>;\n  };\n  readonly name: \"kbd\";\n  readonly contributions: true;\n  readonly formats: true;\n  readonly rules: true;\n}>>",
           "source": null,
           "typeParameters": []
         },

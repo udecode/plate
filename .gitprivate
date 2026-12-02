@@ -90,6 +90,7 @@ vitest.config.*
 /packages/platejs/scripts/events-handlers-invariants*
 /packages/platejs/scripts/plugin-invariants*
 /packages/platejs/scripts/root-lock-invariants*
+/packages/platejs/scripts/styles-invariants*
 /packages/plitejs/scripts/tsconfig.json
 /apps/*/src/app/dev/
 /apps/www/src/app/api/dev/
@@ -111,6 +112,7 @@ vitest.config.*
 /apps/plite/scripts/serve.*
 /apps/www/scripts/autoformat-input-rules*
 /apps/www/scripts/menu-ranking-invariants*
+/apps/www/scripts/styles-toolbar-invariants*
 /apps/www/scripts/*-probe.mts
 /apps/www/scripts/run-*-perf.mts
 /apps/www/scripts/registry-create-install-e2e*

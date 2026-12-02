@@ -133,7 +133,7 @@ export function PainterButton() {
 | A link | The source's link is not copied. A painted link keeps its `url`. |
 | A target that cannot hold part of the look | Each text and block takes every copied style it can hold where it sits, and skips the rest. |
 | Suggesting mode | Records the change as suggestions. |
-| Touch or pen | Paints nothing. The brush stays armed. |
+| Touch or pen | Tap paints the word under the tap; touch long-press selection paints the selected range. Cancelled touch scrolls leave the brush armed. |
 | A read-only view | Paints nothing, and `Mod+Alt+V` and `Escape` do nothing. Only the brush button puts an armed brush down. |
 | `Escape` | Puts an armed brush down in an editable view. With the brush down, `Escape` reaches other handlers. |
 

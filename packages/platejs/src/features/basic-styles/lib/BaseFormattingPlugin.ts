@@ -9,6 +9,7 @@ import {
   type Path,
   PathApi,
   PLUGINS,
+  PointApi,
   type Range,
   type NodeEntry,
   RangeApi,
@@ -18,8 +19,10 @@ import {
 import {
   definePluginPoint,
   getPluginContributions,
+  hasNonWritableAt,
   landNodePropertiesAt,
-  MAIN_ROOT_KEY,
+  resolveLocationRoot,
+  type RootKey,
   vetoesWrite,
 } from '../../../facade';
 import { getCompiledPlatePlugin } from '../../../internal/plugin/compilePlateModel';
@@ -262,8 +265,10 @@ export const BaseFormattingPlugin = definePlugin(PLUGINS.formatting, {
         return { index: path.at(-1) ?? 0, node, path, siblings };
       });
     };
+    const isWritablePath = (path: Path, root: RootKey) =>
+      !hasNonWritableAt(editor, path, { root });
     const isStyledText =
-      (isInside: (path: Path) => boolean): TextMatch =>
+      (isInside: (path: Path) => boolean, root: RootKey): TextMatch =>
       (node, path) => {
         if (!NodeApi.isText(node) || !isInside(path)) return false;
 
@@ -272,7 +277,8 @@ export const BaseFormattingPlugin = definePlugin(PLUGINS.formatting, {
         return (
           !!parent &&
           NodeApi.isElement(parent) &&
-          (!tx.schema.isVoid(parent) || tx.schema.isMarkableVoid(parent))
+          (!tx.schema.isVoid(parent) || tx.schema.isMarkableVoid(parent)) &&
+          isWritablePath(path, root)
         );
       };
     const patchTexts = (
@@ -322,15 +328,16 @@ export const BaseFormattingPlugin = definePlugin(PLUGINS.formatting, {
     };
     const clearTexts = (
       target: TextTarget,
-      isInside: (path: Path) => boolean
+      isInside: (path: Path) => boolean,
+      root: RootKey
     ) => {
-      const styled = isStyledText(isInside);
+      const styled = isStyledText(isInside, root);
       const uniform = new Set<string>();
       const contextual = new Set<string>();
 
       for (const [text] of tx.nodes.entries({
         at: target.at,
-        match: (node, path) => NodeApi.isText(node) && isInside(path),
+        match: (node, path) => NodeApi.isText(node) && styled(node, path),
         voids: true,
       })) {
         for (const key of Object.keys(text)) {
@@ -365,15 +372,21 @@ export const BaseFormattingPlugin = definePlugin(PLUGINS.formatting, {
         );
       }
     };
-    const clearBlocks = (entries: readonly FormattingBlockEntry[]) => {
-      const blockAt = regionOf(entries.map(({ node, path }) => [node, path]));
+    const clearBlocks = (
+      entries: readonly FormattingBlockEntry[],
+      root: RootKey
+    ) => {
+      const writable = entries.filter((entry) =>
+        isWritablePath(entry.path, root)
+      );
+      const blockAt = regionOf(writable.map(({ node, path }) => [node, path]));
 
       if (!blockAt) return;
 
       const { blockKeys, keeps } = keepRules();
       const writes = new Map<string, { keys: string[]; paths: Set<string> }>();
 
-      for (const entry of entries) {
+      for (const entry of writable) {
         const keys = blockKeys.filter(
           (key) =>
             key in entry.node &&
@@ -426,13 +439,8 @@ export const BaseFormattingPlugin = definePlugin(PLUGINS.formatting, {
             return false;
           }
 
-          tx.history.newBatch();
-
-          const anchor = tx.anchor(target, {
-            association: 'inward',
-            deletion: 'nearest',
-          });
-          const textTarget = { at: target, resolve: () => anchor.resolve() };
+          const root = resolveLocationRoot(editor, target);
+          const styled = isStyledText(() => true, root);
           const entries = data.block
             ? toEntries(
                 tx.nodes.blocks({
@@ -440,11 +448,42 @@ export const BaseFormattingPlugin = definePlugin(PLUGINS.formatting, {
                   coverage: 'full',
                   mode: 'lowest',
                 })
-              )
+              ).filter((entry) => isWritablePath(entry.path, root))
             : [];
+          const [start, end] = RangeApi.edges(target);
+          const crossesTexts = !PathApi.equals(start.path, end.path);
+          const hasWritableText = !tx.nodes
+            .entries({
+              at: target,
+              match: (node, path) => {
+                if (!NodeApi.isText(node)) return false;
+                if (
+                  crossesTexts &&
+                  ((PathApi.equals(path, start.path) &&
+                    start.offset === node.text.length) ||
+                    (PathApi.equals(path, end.path) && end.offset === 0))
+                ) {
+                  return false;
+                }
 
-          clearTexts(textTarget, () => true);
-          clearBlocks(entries);
+                return styled(node, path);
+              },
+              voids: true,
+            })
+            .next().done;
+
+          if (!hasWritableText && entries.length === 0) return false;
+
+          tx.history.newBatch();
+
+          const anchor = tx.anchor(target, {
+            association: 'inward',
+            deletion: 'nearest',
+          });
+          const textTarget = { at: target, resolve: () => anchor.resolve() };
+
+          clearTexts(textTarget, () => true, root);
+          clearBlocks(entries, root);
 
           const blockAt = regionOf(
             entries.map(({ node, path }) => [node, path])
@@ -482,7 +521,6 @@ export const BaseFormattingPlugin = definePlugin(PLUGINS.formatting, {
               : identity?.kind === 'heading' && headingType
                 ? { level: identity.level, type: headingType }
                 : null;
-          const root = tx.view.root() ?? MAIN_ROOT_KEY;
           const retyped = new Set<string>();
 
           if (data.block && blockAt) {
@@ -564,9 +602,8 @@ export const BaseFormattingPlugin = definePlugin(PLUGINS.formatting, {
             }
           }
 
-          if (retyped.size > 0) clearTexts(textTarget, isWithin(retyped));
+          if (retyped.size > 0) clearTexts(textTarget, isWithin(retyped), root);
 
-          const styled = isStyledText(() => true);
           const looks = new Map<string, Readonly<Record<string, unknown>>>();
           const lookAt = (path: Path) => {
             const types = ancestorTypes(path);
@@ -649,9 +686,25 @@ export const BaseFormattingPlugin = definePlugin(PLUGINS.formatting, {
 
         if (!target) return;
 
+        const root = resolveLocationRoot(editor, target);
         const blockSelection = !options.at && tx.selection.nodeMode() !== null;
 
         if (!blockSelection && RangeApi.isCollapsed(target)) {
+          if (hasNonWritableAt(editor, target, { root })) return;
+          if (options.at) {
+            const currentSelection = tx.selection();
+
+            if (
+              !currentSelection ||
+              !RangeApi.isRange(currentSelection) ||
+              !RangeApi.isCollapsed(currentSelection) ||
+              !PointApi.equals(currentSelection.anchor, target.anchor) ||
+              resolveLocationRoot(editor, currentSelection) !== root
+            ) {
+              return;
+            }
+          }
+
           const marks = tx.marks();
 
           if (!marks) return;
@@ -695,11 +748,12 @@ export const BaseFormattingPlugin = definePlugin(PLUGINS.formatting, {
               ? isWithin(
                   new Set(selectedEntries.map(([, path]) => pathKey(path)))
                 )
-              : () => true
+              : () => true,
+            root
           );
         }
 
-        clearBlocks(toEntries(covered));
+        clearBlocks(toEntries(covered), root);
       }),
     };
   },

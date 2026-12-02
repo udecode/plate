@@ -435,7 +435,9 @@ export const BaseKbdPlugin = definePlugin(PLUGINS.kbd, {
     }),
   component: 'kbd',
   rules: { selection: { affinity: 'hard' } },
-});
+}).extend((context) => ({
+  contributions: [inputRuleVeto.of({ mark: context.schema.key })],
+}));
 
 /** Enables subscript and superscript through one enum-valued mark. */
 export const BaseScriptPlugin = definePlugin(PLUGINS.script, {

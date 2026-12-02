@@ -63,6 +63,15 @@ function MountedFormatPainterToolbarButton(
       disabled={props.disabled || (readOnly && armed === 'off')}
       pressed={armed !== 'off'}
       onClick={(event) => {
+        props.onClick?.(event);
+        if (event.defaultPrevented) return;
+        if (event.detail >= 2) {
+          if (editor.read.view.isReadOnly()) return;
+
+          painter.api.arm({ sticky: true });
+
+          return;
+        }
         if (armed !== 'off') {
           painter.api.disarm();
 
@@ -70,8 +79,7 @@ function MountedFormatPainterToolbarButton(
         }
         if (editor.read.view.isReadOnly()) return;
 
-        if (event.detail >= 2) painter.api.arm({ sticky: true });
-        else painter.api.arm();
+        painter.api.arm();
       }}
     >
       <PaintbrushIcon />

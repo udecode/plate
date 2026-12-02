@@ -7,6 +7,7 @@ import {
   RangeApi,
   readDocumentRootChildren,
   SelectionApi,
+  type Text,
   TextApi,
   type Value,
 } from '../facade';
@@ -59,6 +60,28 @@ export const migratePlateV54Urls = ({
       !validate(value)
     );
   };
+  const styleMarkKeys = ['backgroundColor', 'color', 'fontFamily', 'fontSize'];
+  const stripUnsafeStyleMarks = (leaf: Text): Text => {
+    let next: Record<string, unknown> | undefined;
+
+    for (const key of styleMarkKeys) {
+      if (!Object.hasOwn(leaf, key)) continue;
+      const value = Reflect.get(leaf, key);
+
+      if (typeof value !== 'string') continue;
+      const validate = conversionTarget.schema.property({
+        key,
+        placement: 'text',
+      })?.value.validate;
+
+      if (validate && !validate(value)) {
+        next ??= { ...leaf };
+        delete next[key];
+      }
+    }
+
+    return (next as Text | undefined) ?? leaf;
+  };
   const pointMappings = new Map<string, TextPointMapping>();
   const elementTargets = new Map<string, Path | null>();
   const recordedKeys: string[] = [];
@@ -78,7 +101,7 @@ export const migratePlateV54Urls = ({
         recordedKeys.push(key);
       }
 
-      return [input];
+      return [stripUnsafeStyleMarks(input)];
     }
 
     const unwrap = input.type === linkType && rejects(input, 'url');

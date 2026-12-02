@@ -19,7 +19,8 @@ type ResolvedLeafMark =
   | Readonly<{ container: MdContainer; kind: 'container' }>
   | Readonly<{ kind: 'inlineCode' }>
   | Readonly<{ kind: 'omitted'; owner: string }>
-  | Readonly<{ kind: 'refused'; message: string; owner: string }>;
+  | Readonly<{ kind: 'refused'; message: string; owner: string }>
+  | Readonly<{ kind: 'unsafe'; message: string; nodeType: string }>;
 
 const resolvedLeafMarksByOperation = new WeakMap<
   object,
@@ -97,7 +98,7 @@ const resolveLeafMark = (
           lastDeclinedOwner = writer.owner;
           continue;
         }
-        if (wrapped.kind === 'refused') {
+        if (wrapped.kind === 'refused' || wrapped.kind === 'unsafe') {
           resolved = wrapped;
           break;
         }
@@ -211,6 +212,18 @@ export const convertPhrasingSerialize = (
       const resolved = resolveLeafMark(leaf, key, phrasingOptions);
 
       if (resolved.kind === 'container' || resolved.kind === 'inlineCode') {
+        continue;
+      }
+      if (resolved.kind === 'unsafe') {
+        options.report({
+          code: 'markdown-unsafe-content',
+          impact: 'lossy',
+          message: resolved.message,
+          model: { ...options.modelLocation(leaf), property: key },
+          nodeType: resolved.nodeType,
+          phase: 'serialize',
+          severity: options.lossPolicy === 'allow' ? 'warning' : 'error',
+        });
         continue;
       }
       options.report({

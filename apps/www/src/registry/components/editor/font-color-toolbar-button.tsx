@@ -517,7 +517,7 @@ export function ColorDropdownMenuItems({
               return (
                 <ColorDropdownMenuItem
                   name={name}
-                  key={value}
+                  key={`${index}-${value}`}
                   value={value}
                   isBrightColor={isBrightColor}
                   isSelected={!!color && sameColor(color, value)}
@@ -561,7 +561,16 @@ export function ColorDropdownMenuItems({
                     }
 
                     if (nextIndex === undefined) return;
-                    if (nextIndex < 0 || nextIndex >= colors.length) return;
+                    if (nextIndex < 0 || nextIndex >= colors.length) {
+                      if (
+                        event.key === 'ArrowLeft' ||
+                        event.key === 'ArrowRight'
+                      ) {
+                        event.preventDefault();
+                        event.stopPropagation();
+                      }
+                      return;
+                    }
 
                     event.preventDefault();
                     event.stopPropagation();

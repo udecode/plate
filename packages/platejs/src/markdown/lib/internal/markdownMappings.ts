@@ -33,6 +33,10 @@ import type {
   MarkdownMappingDiagnosticInput,
   MarkdownOmittedPropertyInput,
 } from '../../../lib/plugin/PluginFormatContext';
+import {
+  isResourceBearingCss,
+  isSafeStyleValue,
+} from '../../../lib/plugins/html/cssSafety.internal';
 import { convertChildrenDeserialize } from '../deserializer/convertChildrenDeserialize';
 import type { MdRootContent } from '../mdast';
 import { convertNodesSerialize } from '../serializer/convertNodesSerialize';
@@ -53,7 +57,7 @@ import {
   encodeMarkdownNodeAttributes,
   encodeMarkdownTagAttributes,
   type MarkdownOwnedAttribute,
-  readMarkdownStyleValue,
+  readMarkdownStyleDeclarations,
   readMarkdownTagAttributes,
 } from './markdownAttributes';
 import {
@@ -158,9 +162,88 @@ type MarkdownEncoder = (
   options: SerializeMdContext
 ) => MarkdownEncoded | 'declined' | undefined;
 
+const UNSAFE_MARK_STYLE = Symbol('unsafe-mark-style');
+const UNRELATED_UNSAFE_STYLE = Symbol('unrelated-unsafe-style');
+
+type ScannedTagStyles = Readonly<{
+  hasAnyUnsafe: boolean;
+  safeValues: ReadonlyMap<string, string>;
+  unsafeProperties: ReadonlySet<string>;
+}>;
+
+const scannedTagStyleCache = new WeakMap<object, ScannedTagStyles>();
+
+const scanMarkdownTagStyles = (
+  tag: MarkdownTagElement,
+  options: DeserializeMdContext
+): ScannedTagStyles => {
+  const cached = scannedTagStyleCache.get(tag);
+
+  if (cached) return cached;
+
+  const safeValues = new Map<string, string>();
+  const unsafeProperties = new Set<string>();
+  const unsafeMessages: string[] = [];
+  const rawStyle = readMarkdownTagAttributes(tag).style;
+  let hasAnyUnsafe = false;
+
+  for (const declaration of readMarkdownStyleDeclarations(tag)) {
+    if (!isSafeStyleValue(declaration.value)) {
+      hasAnyUnsafe = true;
+      unsafeProperties.add(declaration.property);
+      unsafeMessages.push(
+        `Markdown style "${declaration.property}" on <${tag.name ?? 'span'}> is not safe and was removed.`
+      );
+      continue;
+    }
+    if (!safeValues.has(declaration.property)) {
+      safeValues.set(declaration.property, declaration.value);
+    }
+  }
+
+  if (
+    !hasAnyUnsafe &&
+    typeof rawStyle === 'string' &&
+    isResourceBearingCss(rawStyle)
+  ) {
+    hasAnyUnsafe = true;
+    unsafeMessages.push(
+      `Markdown style attribute on <${tag.name ?? 'span'}> is not safe and was removed.`
+    );
+  }
+
+  if (hasAnyUnsafe) {
+    const message =
+      unsafeMessages.length === 1
+        ? (unsafeMessages[0] ?? '')
+        : `Markdown style attribute on <${tag.name ?? 'span'}> contains unsafe declarations that were removed.`;
+
+    options.report({
+      code: 'markdown-unsafe-content',
+      impact: 'lossy',
+      message,
+      nodeType: tag.name ?? 'span',
+      phase: 'parse',
+      severity: options.lossPolicy === 'allow' ? 'warning' : 'error',
+      source: options.sourceLocation(tag),
+    });
+  }
+
+  const result: ScannedTagStyles = {
+    hasAnyUnsafe,
+    safeValues,
+    unsafeProperties,
+  };
+
+  scannedTagStyleCache.set(tag, result);
+
+  return result;
+};
+
 export type MarkdownMarkWrapResult =
   | Readonly<{ kind: 'node'; node: MdRootContent }>
   | Readonly<{ kind: 'refused'; message: string; owner: string }>
+  | Readonly<{ kind: 'unsafe'; message: string; nodeType: string }>
   | 'declined';
 
 type MarkdownMarkEncoder = (
@@ -1134,6 +1217,40 @@ const createMarkWrapper =
     for (const diagnostic of attemptDiagnostics) options.report(diagnostic);
 
     const resolvedWrapper = wrapper as MarkdownMarkWrapper;
+
+    if (resolvedWrapper.type === 'mdxJsxTextElement') {
+      const tagName = resolvedWrapper.name ?? 'span';
+      const styleAttr = (resolvedWrapper.attributes ?? []).find(
+        (attr) =>
+          attr &&
+          typeof attr === 'object' &&
+          'name' in attr &&
+          attr.name === 'style' &&
+          typeof attr.value === 'string'
+      );
+
+      if (styleAttr && typeof styleAttr.value === 'string') {
+        const declarations = readMarkdownStyleDeclarations({
+          attributes: [styleAttr],
+          name: tagName,
+          type: 'mdxJsxTextElement',
+        } as MarkdownTagElement);
+        const unsafeDecl = declarations.find(
+          (decl) => !isSafeStyleValue(decl.value)
+        );
+
+        if (unsafeDecl || isResourceBearingCss(styleAttr.value)) {
+          return {
+            kind: 'unsafe',
+            message: unsafeDecl
+              ? `Markdown style "${unsafeDecl.property}" on <${tagName}> is not safe and was removed.`
+              : `Markdown style attribute on <${tagName}> is not safe and was removed.`,
+            nodeType: tagName,
+          };
+        }
+      }
+    }
+
     const normalized =
       resolvedWrapper.type === 'mdxJsxTextElement'
         ? {
@@ -1148,23 +1265,45 @@ const createMarkWrapper =
 
 const createTagWrapper =
   (name: string, key: string, style?: string): MarkdownMarkEncoder =>
-  (node) => ({
-    kind: 'node',
-    node: {
-      attributes: style
-        ? [
+  (node) => {
+    if (style) {
+      const value = String((node as Readonly<Record<string, unknown>>)[key]);
+
+      if (!isSafeStyleValue(value)) {
+        return {
+          kind: 'unsafe',
+          message: `Markdown style "${style}" on <${name}> is not safe and was removed.`,
+          nodeType: name,
+        };
+      }
+
+      return {
+        kind: 'node',
+        node: {
+          attributes: [
             {
               name: 'style',
               type: 'mdxJsxAttribute',
-              value: `${style}: ${String((node as Readonly<Record<string, unknown>>)[key])};`,
+              value: `${style}: ${value};`,
             },
-          ]
-        : [],
-      children: [],
-      name,
-      type: 'mdxJsxTextElement',
-    },
-  });
+          ],
+          children: [],
+          name,
+          type: 'mdxJsxTextElement',
+        },
+      };
+    }
+
+    return {
+      kind: 'node',
+      node: {
+        attributes: [],
+        children: [],
+        name,
+        type: 'mdxJsxTextElement',
+      },
+    };
+  };
 
 const isPresent = (value: unknown) =>
   value !== undefined && value !== null && value !== false;
@@ -1456,8 +1595,23 @@ export const compileMarkdownMappings = (
           ? (node, marks, options) =>
               decode(createDecodeContext(compiled, node, marks, options))
           : style
-            ? (node) =>
-                readMarkdownStyleValue(node as MarkdownTagElement, style)
+            ? (node, _marks, options) => {
+                const tag = node as MarkdownTagElement;
+                const target = style.toLowerCase();
+                const scanned = scanMarkdownTagStyles(tag, options);
+
+                if (scanned.unsafeProperties.has(target)) {
+                  return UNSAFE_MARK_STYLE;
+                }
+
+                const matched = scanned.safeValues.get(target);
+
+                if (matched !== undefined) return matched;
+
+                return scanned.hasAnyUnsafe
+                  ? UNRELATED_UNSAFE_STYLE
+                  : undefined;
+              }
             : () => mapping.value ?? true
       );
     }
@@ -1638,6 +1792,7 @@ export const runMarkdownDecoders = (
 ): Descendant[] | undefined => {
   if (decoders[0]?.mark) {
     let marked: MdMarks | undefined;
+    let strippedUnsafe = false;
     const claimedKeys = new Set<string>();
 
     for (const decoder of decoders) {
@@ -1653,6 +1808,16 @@ export const runMarkdownDecoders = (
         previousSibling
       );
 
+      if (contribution === UNSAFE_MARK_STYLE) {
+        claimedKeys.add(key);
+        strippedUnsafe = true;
+        continue;
+      }
+      if (contribution === UNRELATED_UNSAFE_STYLE) {
+        strippedUnsafe = true;
+        continue;
+      }
+
       if (contribution !== undefined) {
         claimedKeys.add(key);
         marked = {
@@ -1661,11 +1826,11 @@ export const runMarkdownDecoders = (
         };
       }
     }
-    if (!marked) return undefined;
+    if (!marked && !strippedUnsafe) return undefined;
     if ('children' in node && Array.isArray(node.children)) {
       return convertChildrenDeserialize(
         node.children as MdRootContent[],
-        marked,
+        marked ?? marks,
         options
       );
     }

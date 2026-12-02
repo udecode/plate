@@ -21,6 +21,7 @@ import {
 } from '../../../core';
 import { hasNonWritableAt } from '../../../facade';
 import type { AnyBasePlugin } from '../../../lib/plugin/BasePlugin';
+import { isSafeStyleValue } from '../../../lib/plugins/html/cssSafety.internal';
 import { formatting } from './BaseFormattingPlugin';
 
 const lineHeightRegex =
@@ -125,7 +126,7 @@ const docsPastes = new WeakMap<Document, boolean>();
 const markDocsPaste = ({ document }: { document: Document }) => {
   docsPastes.set(
     document,
-    document.body.querySelector('[id^="docs-internal-guid"]') !== null
+    Boolean(document.body?.querySelector('[id^="docs-internal-guid"]'))
   );
 };
 
@@ -167,6 +168,11 @@ const isDocsDefault = (value: string, defaults: readonly string[]) =>
 type DocsRunContext = Readonly<{
   element: Readonly<HTMLElement>;
   registry: PluginFormatRegistry;
+  report: (diagnostic: {
+    action: 'dropped';
+    kind: 'style';
+    message: string;
+  }) => void;
 }>;
 
 const docsDefaults = (
@@ -187,15 +193,32 @@ const hasBackground = (element: HTMLElement | null) =>
   !!element?.style.backgroundColor &&
   !isDocsDefault(element.style.backgroundColor, docsNormal.backgroundColor);
 
+const CSS_STYLE_NAMES: Record<keyof typeof docsNormal, string> = {
+  backgroundColor: 'background-color',
+  color: 'color',
+  fontFamily: 'font-family',
+  fontSize: 'font-size',
+};
+
 const decodeTextStyle = (
   context: DocsRunContext,
   key: keyof typeof docsNormal
 ) => {
-  const { element, registry } = context;
+  const { element, registry, report } = context;
   const value = element.style[key];
 
-  if (!value || docsPastes.get(element.ownerDocument) !== true) {
-    return value || undefined;
+  if (!value) return undefined;
+  if (!isSafeStyleValue(value)) {
+    report({
+      action: 'dropped',
+      kind: 'style',
+      message: `HTML style "${CSS_STYLE_NAMES[key]}" has an unsupported value; it was omitted.`,
+    });
+
+    return undefined;
+  }
+  if (docsPastes.get(element.ownerDocument) !== true) {
+    return value;
   }
   if (element.tagName !== 'SPAN') return undefined;
 
@@ -228,10 +251,18 @@ const parseFontSizePt = (value: string): number | undefined => {
   return amount;
 };
 
+const isSafeStyleString = (value: unknown): value is string =>
+  typeof value === 'string' && isSafeStyleValue(value);
+
+const safeStyleMark = property.string({
+  validate: isSafeStyleString,
+  validationVersion: 1,
+});
+
 export const BaseFontBackgroundColorPlugin = definePlugin(
   PLUGINS.backgroundColor,
   {
-    schema: { mark: property.string() },
+    schema: { mark: safeStyleMark },
     formats: ({ defineFormats }) =>
       defineFormats({
         docx: {
@@ -263,7 +294,7 @@ export const BaseFontBackgroundColorPlugin = definePlugin(
 );
 
 export const BaseFontColorPlugin = definePlugin(PLUGINS.color, {
-  schema: { mark: property.string() },
+  schema: { mark: safeStyleMark },
   formats: ({ defineFormats }) =>
     defineFormats({
       docx: {
@@ -294,7 +325,7 @@ export const BaseFontColorPlugin = definePlugin(PLUGINS.color, {
 });
 
 export const BaseFontFamilyPlugin = definePlugin(PLUGINS.fontFamily, {
-  schema: { mark: property.string() },
+  schema: { mark: safeStyleMark },
   formats: ({ defineFormats }) =>
     defineFormats({
       docx: {
@@ -323,7 +354,7 @@ export const BaseFontFamilyPlugin = definePlugin(PLUGINS.fontFamily, {
 });
 
 export const BaseFontSizePlugin = definePlugin(PLUGINS.fontSize, {
-  schema: { mark: property.string() },
+  schema: { mark: safeStyleMark },
   formats: ({ defineFormats }) =>
     defineFormats({
       docx: {

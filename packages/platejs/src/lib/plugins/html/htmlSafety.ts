@@ -5,7 +5,10 @@ import {
   type UrlRole,
 } from '../../../internal/utils/urlPolicy';
 import { isCssWhitespaceCode } from './cssLexer.internal';
+import { isResourceBearingCss } from './cssSafety.internal';
 import { isHtmlElement, MATHML_ELEMENTS } from './htmlDom';
+
+export { isResourceBearingCss };
 
 const HTML_NAMESPACE = 'http://www.w3.org/1999/xhtml';
 const MATHML_NAMESPACE = 'http://www.w3.org/1998/Math/MathML';
@@ -36,8 +39,6 @@ const NON_RENDERING_TAGS = new Set([
   'style',
   'template',
 ]);
-const CSS_RESOURCE = /(?:\burl\s*\(|\bimage-set\s*\(|\bsrc\s*\(|@import\b)/iu;
-const CSS_ESCAPE = /\\(?:([\da-f]{1,6})[\t\n\f\r ]?|([^\n\f\r\da-f]))/giu;
 
 const trimHtmlWhitespace = (value: string): string => {
   let start = 0;
@@ -79,31 +80,6 @@ const urlRole = (tag: string, name: string): UrlRole | undefined => {
 
   return tag === 'iframe' || tag === 'frame' ? 'embed' : 'media';
 };
-
-// A CSS escape can spell `url(` without the letters appearing in the source.
-// Normalize CRLF first per CSS Syntax Level 3 §3.3 so `\75\r\nrl(` decodes
-// identically to browsers.
-const decodeCssEscapes = (value: string) =>
-  value
-    .replaceAll('\r\n', '\n')
-    .replaceAll(
-      CSS_ESCAPE,
-      (_, hex: string | undefined, character: string | undefined) => {
-        if (hex === undefined) return character ?? '';
-        const codePoint = Number.parseInt(hex, 16);
-
-        return String.fromCodePoint(
-          codePoint === 0 ||
-            codePoint > 0x10_ff_ff ||
-            (codePoint >= 0xd8_00 && codePoint <= 0xdf_ff)
-            ? 0xff_fd
-            : codePoint
-        );
-      }
-    );
-
-export const isResourceBearingCss = (value: string) =>
-  CSS_RESOURCE.test(decodeCssEscapes(value));
 
 export type HtmlMathmlPlace = 'hidden' | 'inside' | 'outside';
 

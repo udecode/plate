@@ -28,18 +28,21 @@ import type {
   HtmlMatcher,
 } from '../../plugin';
 import { createPluginContext } from '../../plugin/createPluginContext.internal';
+import { isSafeStyleValue } from './cssSafety.internal';
 import {
   compileMatcher,
   matches,
   normalizeStyleName,
 } from './htmlMatcher.internal';
-import { isResourceBearingCss, type HtmlUnsafeRemoval } from './htmlSafety';
+import type { HtmlUnsafeRemoval } from './htmlSafety';
 import type {
   HtmlDiagnostic,
   HtmlErrorDiagnostic,
   HtmlModelLocation,
   HtmlSourceLocation,
 } from './htmlTypes';
+
+export { isSafeStyleValue };
 
 type HtmlRuleDeclaration = Readonly<{
   continuation?: (context: Record<string, unknown>) => unknown;
@@ -183,10 +186,6 @@ export const HTML_TAG_RE = /^[a-z][a-z0-9-]*$/;
 export const HTML_STYLE_NAME_RE =
   /^(?:--[A-Za-z_][A-Za-z0-9_-]*|-?[a-z][a-z0-9-]*)$/;
 
-// A declaration value cannot open another declaration, block or comment, or
-// hide a function name behind an escape.
-const HTML_UNSAFE_STYLE_VALUE_RE = /[;{}\\]|\/\*|\*\//;
-
 // Unmapped embedded content is lost even when its fallback children survive.
 // A <picture> is only a container: its <img> reports for itself. Mappings that
 // decline one instance report their own loss.
@@ -216,22 +215,6 @@ export const isContainerElement = (value: unknown): value is HTMLElement =>
 
 export const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
-
-const hasControlCharacter = (value: string) => {
-  for (let index = 0; index < value.length; index += 1) {
-    const code = value.charCodeAt(index);
-
-    if (code <= 0x1f || (code >= 0x7f && code <= 0x9f)) return true;
-  }
-
-  return false;
-};
-
-// Resource-bearing CSS (`url()`, `image-set()`, `src()`, `@import`) never survives HTML safety.
-export const isSafeStyleValue = (value: string) =>
-  !hasControlCharacter(value) &&
-  !HTML_UNSAFE_STYLE_VALUE_RE.test(value) &&
-  !isResourceBearingCss(value);
 
 export const normalizeAttributeName = (name: string) => name.toLowerCase();
 

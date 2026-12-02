@@ -106,7 +106,7 @@ function MountedFontSizeToolbarButton() {
   const { installed } = editor.plugin(FontSizePlugin);
   const disabled = readOnly || !installed;
   const { opening: beginInteraction } = useToolbarOverlayTrigger({
-    'aria-haspopup': 'dialog',
+    'aria-haspopup': 'listbox',
     'aria-expanded': isFocused,
   });
 
@@ -355,7 +355,7 @@ function MountedFontSizeToolbarButton() {
         <FloatingPopoverContent
           id={listboxId}
           aria-label="Font size presets"
-          className="w-auto min-w-16 px-px py-1"
+          className="w-auto min-w-16 p-1"
           role="listbox"
           onInitialFocus={(e) => {
             e.preventDefault();

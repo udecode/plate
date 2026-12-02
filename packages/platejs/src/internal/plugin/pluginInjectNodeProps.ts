@@ -6,6 +6,7 @@ import type {
 } from '../../lib/plugin';
 import type { AnyBasePlugin } from '../../lib/plugin/BasePlugin';
 import { createPluginContext } from '../../lib/plugin/createPluginContext.internal';
+import { isSafeStyleValue } from '../../lib/plugins/html/cssSafety.internal';
 import { isDefined } from '../../lib/utils/isDefined';
 import { failInvariant } from '../failInvariant';
 import {
@@ -26,6 +27,30 @@ const getNodePropClassValue = (value: unknown) =>
   typeof value === 'string' || typeof value === 'number'
     ? String(value)
     : undefined;
+
+const isSafeInlineStyleValue = (value: unknown): value is number | string =>
+  (typeof value === 'string' && isSafeStyleValue(value)) ||
+  (typeof value === 'number' && Number.isFinite(value));
+
+const sanitizeInlineStyle = (
+  style: Record<string, unknown>
+): Record<string, unknown> | undefined => {
+  let changed = false;
+  const clean: Record<string, unknown> = {};
+
+  for (const [key, entry] of Object.entries(style)) {
+    if (entry === undefined) continue;
+    if (isSafeInlineStyleValue(entry)) {
+      clean[key] = entry;
+    } else {
+      changed = true;
+    }
+  }
+
+  if (!changed) return style;
+
+  return Object.keys(clean).length > 0 ? clean : undefined;
+};
 
 const getInjectNodeKey = (editor: Editor, { inject, name }: InjectPlugin) =>
   inject.nodeProps?.nodeKey ??
@@ -140,7 +165,7 @@ export const pluginInjectNodeProps = (
   if (element && nodeKey && nodeValueKey) {
     newProps.className = `editor-${nodeKey}-${nodeValueKey}`;
   }
-  if (styleKey && isDefined(value)) {
+  if (styleKey && isSafeInlineStyleValue(value)) {
     newProps.style = { [styleKey]: value };
   }
   if (typeof transformProps === 'function') {
@@ -148,6 +173,27 @@ export const pluginInjectNodeProps = (
       Reflect.apply(transformProps, undefined, [
         { ...transformOptions, props: newProps },
       ]) ?? newProps;
+    if ('style' in newProps && newProps.style !== undefined) {
+      if (
+        typeof newProps.style === 'object' &&
+        newProps.style !== null &&
+        !Array.isArray(newProps.style)
+      ) {
+        const sanitized = sanitizeInlineStyle(
+          newProps.style as Record<string, unknown>
+        );
+
+        if (sanitized !== newProps.style) {
+          const { style: _dropped, ...rest } = newProps;
+
+          newProps = sanitized ? { ...rest, style: sanitized } : rest;
+        }
+      } else {
+        const { style: _dropped, ...rest } = newProps;
+
+        newProps = rest;
+      }
+    }
   }
 
   return newProps;

@@ -1,5 +1,3 @@
-import * as React from 'react';
-
 import {
   type Anchor,
   PathApi,
@@ -10,12 +8,19 @@ import {
   RangeApi,
 } from '../../../core';
 import {
+  getViewPresentation,
+  onPresentationRelease,
+  type ViewPresentation,
+} from '../../../facade';
+import {
   BaseFormattingPlugin,
   type CapturedFormat,
 } from '../../../features/basic-styles/lib';
 import { useIsomorphicLayoutEffect } from '../../internal/react-helpers';
 import { definePlugin, type EditableSiblingProps } from '../../plugin';
 import { useEditorReadOnly, useViewStore } from '../../stores';
+
+const registeredPresentations = new WeakSet<ViewPresentation>();
 
 /**
  * One view's format painter. An armed brush always holds the look it copied
@@ -64,6 +69,16 @@ export const FormatPainterPlugin = definePlugin(PLUGINS.formatPainter, {
           association: 'inward',
           deletion: 'nearest',
         });
+      const ensurePresentationRelease = () => {
+        const presentation = getViewPresentation(editor);
+
+        if (registeredPresentations.has(presentation)) return;
+        registeredPresentations.add(presentation);
+        onPresentationRelease(presentation, () => {
+          registeredPresentations.delete(presentation);
+          viewStore.get().source?.release();
+        });
+      };
 
       return {
         /**
@@ -76,6 +91,7 @@ export const FormatPainterPlugin = definePlugin(PLUGINS.formatPainter, {
 
           if (!captured) return false;
 
+          ensurePresentationRelease();
           viewStore.get().source?.release();
           viewStore.set({
             armed: sticky ? 'sticky' : 'once',
@@ -96,7 +112,10 @@ export const FormatPainterPlugin = definePlugin(PLUGINS.formatPainter, {
 
           const { source } = viewStore.get();
 
-          source?.release();
+          if (source) {
+            ensurePresentationRelease();
+            source.release();
+          }
           viewStore.set(
             source
               ? { copied: captured.copied, source: anchor(captured.selection) }
@@ -180,12 +199,16 @@ export const FormatPainterPlugin = definePlugin(PLUGINS.formatPainter, {
             return null;
           }
 
-          store.set({ armed: 'off', source: null });
-
-          return brush.source;
+          return { source: brush.source, store };
         });
 
-        spent?.release();
+        if (spent) {
+          spent.source.release();
+
+          if (spent.store.get().source === spent.source) {
+            spent.store.set({ armed: 'off', source: null });
+          }
+        }
       },
     },
   }))
@@ -197,7 +220,6 @@ export const FormatPainterPlugin = definePlugin(PLUGINS.formatPainter, {
     },
     slots: {
       afterEditable: FormatPainterHostAttribute,
-      wrapRoot: ReleaseSourceWithView,
     },
   });
 
@@ -225,17 +247,4 @@ function FormatPainterHostAttribute({ editableRef }: EditableSiblingProps) {
   }, [armed, editableRef, readOnly]);
 
   return null;
-}
-
-function ReleaseSourceWithView({ children }: { children: React.ReactNode }) {
-  const source = useViewStore(FormatPainterPlugin, (state) => state.source);
-
-  React.useInsertionEffect(
-    () => () => {
-      source?.release();
-    },
-    [source]
-  );
-
-  return children;
 }

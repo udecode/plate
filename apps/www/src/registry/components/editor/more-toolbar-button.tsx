@@ -127,13 +127,15 @@ function MountedMoreToolbarButton() {
           >
             <SuperscriptIcon />
             Superscript
-            {superscript && (
-              <DropdownMenuShortcut aria-hidden="true">
-                {superscript.label}
-              </DropdownMenuShortcut>
-            )}
-            {scriptActive === 'sup' && (
-              <CheckIcon className={superscript ? undefined : 'ms-auto'} />
+            {(superscript || scriptActive === 'sup') && (
+              <span className="ms-auto flex items-center gap-2">
+                {scriptActive === 'sup' && <CheckIcon />}
+                {superscript && (
+                  <DropdownMenuShortcut aria-hidden="true" className="ms-0">
+                    {superscript.label}
+                  </DropdownMenuShortcut>
+                )}
+              </span>
             )}
           </DropdownMenuItem>
           <DropdownMenuItem
@@ -147,13 +149,15 @@ function MountedMoreToolbarButton() {
           >
             <SubscriptIcon />
             Subscript
-            {subscript && (
-              <DropdownMenuShortcut aria-hidden="true">
-                {subscript.label}
-              </DropdownMenuShortcut>
-            )}
-            {scriptActive === 'sub' && (
-              <CheckIcon className={subscript ? undefined : 'ms-auto'} />
+            {(subscript || scriptActive === 'sub') && (
+              <span className="ms-auto flex items-center gap-2">
+                {scriptActive === 'sub' && <CheckIcon />}
+                {subscript && (
+                  <DropdownMenuShortcut aria-hidden="true" className="ms-0">
+                    {subscript.label}
+                  </DropdownMenuShortcut>
+                )}
+              </span>
             )}
           </DropdownMenuItem>
         </DropdownMenuGroup>

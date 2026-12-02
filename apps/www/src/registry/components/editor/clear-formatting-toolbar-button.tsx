@@ -46,7 +46,9 @@ function MountedClearFormattingToolbarButton(
       {...tooltipProps}
       {...shortcutProps}
       disabled={disabled}
-      onClick={() => {
+      onClick={(event) => {
+        props.onClick?.(event);
+        if (event.defaultPrevented) return;
         if (editor.read.view.isReadOnly()) return;
         formatting.update.clear();
         editor.api.dom.focus();
