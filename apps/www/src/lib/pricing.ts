@@ -464,6 +464,26 @@ export function renderPricingMarkdown(): string {
     lines.push(`  - ${risk}`);
   }
 
+  lines.push(
+    '',
+    '## How Plate compares to other rich-text editors',
+    '',
+    'Full cited breakdown (checked 2026-12-02): https://platejs.org/docs/comparison (.md: https://platejs.org/docs/comparison.md).',
+    'Note: Plate v2 runs on its own Plite (`plitejs`) immutable-JSON runtime (not upstream Slate 0.x), ships built-in MIT real-time sync (`platejs/sync`), authored tracked changes (`platejs/authored`), and comments (`platejs/comments`), and decouples headless plugins from copy-owned shadcn UI.',
+    '',
+    '| Editor | Engine & OSS license | Commercial model & limits | Where that editor wins |',
+    '| --- | --- | --- | --- |',
+    '| **Plate** | Plite (`plitejs`), MIT (full core, plugins, codecs, sync) | Free MIT forever; zero hosting or customer PII; Pro `$149/mo` (`$1,490/yr`) and Business `$499/mo` (`$4,990/yr`) flat per org (early access) | React + shadcn/Tailwind apps wanting owned UI, MIT sync/suggestions/AI/codecs, and zero vendor hosting |',
+    '| **Tiptap** | ProseMirror, MIT core | Platform `$59` / `$179` / `$1,199/mo` (`$49` / `$149` / `$999/mo` annual, 500 / 5k / 50k cloud docs, 2 / 5 / 10 devs, `+$49/dev/mo`); Tracked Changes & AI Toolkit custom add-ons | Framework-agnostic apps (Vue, Svelte, Vanilla + React), ProseMirror ecosystem maturity, or managed Tiptap Cloud |',
+    '| **Lexical** | Lexical (Meta), MIT | Free MIT (no commercial tier) | Meta-scale minimal core with near-zero deps when building bespoke UI and plugins from low-level APIs |',
+    '| **Slate** | Slate (JSON tree), MIT | Free MIT (no commercial tier) | Existing Slate 0.x codebases staying on their current runtime or tiny bespoke React editors |',
+    '| **TinyMCE** | TinyMCE HTML engine, GPL-2.0-or-later | Cloud Free `$0` (1k loads/mo, `$40/1k` over); Essential `$79/mo` annual (5k); Professional `$145/mo` annual (20k, PowerPaste, Suggested Edits); Enterprise custom | Drop-in iframe CSS isolation, legacy or non-React CMSs, and turnkey PowerPaste contracts |',
+    '| **CKEditor 5** | CKEditor 5 MVC, GPL-2.0-or-later | Free `$0` (1k loads, watermark, `$60/1k` over); Essential `$160/mo` (`$144/mo` annual, 5k); Professional `$319/mo` (`$289/mo` annual, 20k); Collab `$299/mo` and AI `$160` to `$560/mo` add-ons; Enterprise custom | Framework-agnostic enterprise/legacy CMS Classic/Decoupled builds with vendor LTS contracts |',
+    '| **BlockNote** | ProseMirror + Tiptap, MPL-2.0 core / GPL-3.0 XL | Business `$195/mo` (`$2,340/yr`, listed 50% off `$390/mo`) for commercial XL license (AI, multi-column, PDF/DOCX/ODT/Email export); Enterprise custom | Fastest turnkey React Notion-style block editor with minimal setup when hidden engine APIs are acceptable |',
+    '| **Quill** | Parchment + Delta, BSD-3-Clause | Free BSD-3-Clause (no commercial tier) | Lightweight framework-agnostic formatted inputs (comments, tickets, email forms) |',
+    '| **SuperDoc** | Proprietary DOCX Engine + Vue/ProseMirror, AGPL-3.0 | Business `$500/mo` (`$6,000/yr`, unlimited docs/users, commercial alternative to AGPL-3.0); Enterprise custom | Native `.docx` (OOXML) source-of-truth editing, Word pagination, and round-trip `.docx` fidelity |'
+  );
+
   lines.push('', '## Founding Plus (existing Plate Plus lifetime buyers)', '');
 
   for (const rule of FOUNDING_PLUS_SUMMARY.rules) {

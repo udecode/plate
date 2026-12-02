@@ -26,6 +26,7 @@
     "[Diff & Merge](/docs/diff)",
     "[Static Rendering](/docs/static)",
     "[Performance](/docs/performance)",
+    "[Comparison](/docs/comparison)",
     "[Mobile WebView](/docs/mobile)",
     "[Form](/docs/form)",
     "[Right-to-left](/docs/rtl)",
@@ -326,6 +327,22 @@
         "titleCn": "性能",
         "description": "Compare Plate and Slate on a large document.",
         "label": "New"
+      },
+      "/docs/comparison": {
+        "titleCn": "对比",
+        "description": "Compare Plate against Tiptap, Lexical, Slate, TinyMCE, CKEditor 5, BlockNote, Quill, and SuperDoc by architecture, licensing, and pricing.",
+        "keywords": [
+          "comparison",
+          "alternatives",
+          "tiptap",
+          "lexical",
+          "slate",
+          "tinymce",
+          "ckeditor",
+          "blocknote",
+          "quill",
+          "superdoc"
+        ]
       },
       "/docs/mobile": {
         "titleCn": "Mobile WebView",
