@@ -5653,6 +5653,55 @@
       "type": "registry:component"
     },
     {
+      "name": "emailpress",
+      "title": "Newsletter & Email Dual-Publisher",
+      "description": "Dual-target newsletter and Bento card publisher compiling Plate documents into canonical web HTML and Outlook/Gmail/dark-mode-safe table HTML email with subscriber-tier paywall gating.",
+      "dependencies": [
+        "diff-match-patch-ts@^0.6.0",
+        "platejs"
+      ],
+      "registryDependencies": [
+        "https://platejs.org/r/editor-dropdown-menu.json",
+        "https://platejs.org/r/toolbar.json",
+        "button",
+        "input"
+      ],
+      "files": [
+        {
+          "path": "src/registry/components/editor/emailpress-compiler.ts",
+          "type": "registry:lib",
+          "target": "@components/editor/emailpress-compiler.ts"
+        },
+        {
+          "path": "src/registry/components/editor/emailpress-plugin.ts",
+          "type": "registry:lib",
+          "target": "@components/editor/emailpress-plugin.ts"
+        },
+        {
+          "path": "src/registry/components/editor/emailpress.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/emailpress.tsx"
+        },
+        {
+          "path": "src/registry/components/editor/emailpress-static.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/emailpress-static.tsx"
+        }
+      ],
+      "meta": {
+        "docs": [
+          {
+            "route": "/docs/examples/export",
+            "title": "Export"
+          }
+        ],
+        "examples": [
+          "emailpress-demo"
+        ]
+      },
+      "type": "registry:component"
+    },
+    {
       "name": "ai-api",
       "dependencies": [
         "@ai-sdk/gateway@4",

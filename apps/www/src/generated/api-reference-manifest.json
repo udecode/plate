@@ -7085,7 +7085,7 @@
           "kind": "type",
           "name": "PluginSchemaDeclaration",
           "runtime": false,
-          "signature": "type PluginSchemaDeclaration = PluginSchemaContentRoots | PluginElementSchemaDeclaration | PluginSchemaProperties | PluginSchemaText;",
+          "signature": "type PluginSchemaDeclaration = PluginSchemaContentRoots | PluginElementSchemaDeclaration | PluginSchemaProperties | PluginSchemaRoots | PluginSchemaText;",
           "source": null,
           "typeParameters": []
         },
@@ -16543,12 +16543,12 @@
         },
         "platejs/pagination/react:PaginationContent": {
           "aliases": [],
-          "documentation": "`slots.wrapContent` component for `PaginationPlugin`. Wraps the primary\n`'main'` `<EditorContent />` in a zero-remount `PaginationSurface` and passes\nnested roots (`root !== 'main'`) straight through untouched.",
+          "documentation": "`slots.wrapContent` component for `PaginationPlugin`. Wraps matched top-level\n`<EditorContent />` roots (default `'main'`) in a zero-remount\n`PaginationSurface` and passes unmatched or nested roots straight through\nuntouched.",
           "entrypoint": "platejs/pagination/react",
           "kind": "function",
           "name": "PaginationContent",
           "runtime": true,
-          "signature": "declare function PaginationContent({ children, className, page: pageOverride, renderFooter, renderHeader, renderPage, style }: PaginationContentProps): React$1.JSX.Element;",
+          "signature": "declare function PaginationContent({ children, className, enabled: enabledOverride, matchRoot, page: pageOverride, renderFooter, renderHeader, renderPage, style }: PaginationContentProps): React$1.JSX.Element;",
           "source": null,
           "typeParameters": []
         },
@@ -16559,7 +16559,7 @@
           "kind": "type",
           "name": "PaginationContentProps",
           "runtime": false,
-          "signature": "type PaginationContentProps = WrapContentProps & Readonly<{\n  className?: string;\n  page?: PageSettingsSource;\n  renderFooter?: (props: PaginationRenderPageProps) => React$1.ReactNode;\n  renderHeader?: (props: PaginationRenderPageProps) => React$1.ReactNode;\n  renderPage?: (props: PaginationRenderPageProps) => React$1.ReactNode;\n  style?: React$1.CSSProperties;\n}>;",
+          "signature": "type PaginationContentProps = WrapContentProps & Readonly<{\n  className?: string;\n  /** Controlled override for paged vs pageless layout on this matched root (keeps `<Editable>` mounted). */\n  enabled?: boolean;\n  /** Select which top-level roots mount `<PaginationSurface>`. Defaults to `root === 'main'`. */\n  matchRoot?: (root: RootKey) => boolean;\n  page?: PageSettingsSource;\n  renderFooter?: (props: PaginationRenderPageProps) => React$1.ReactNode;\n  renderHeader?: (props: PaginationRenderPageProps) => React$1.ReactNode;\n  renderPage?: (props: PaginationRenderPageProps) => React$1.ReactNode;\n  style?: React$1.CSSProperties;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -24785,7 +24785,7 @@
           "kind": "type",
           "name": "PluginSchemaDeclaration",
           "runtime": false,
-          "signature": "type PluginSchemaDeclaration = PluginSchemaContentRoots | PluginElementSchemaDeclaration | PluginSchemaProperties | PluginSchemaText;",
+          "signature": "type PluginSchemaDeclaration = PluginSchemaContentRoots | PluginElementSchemaDeclaration | PluginSchemaProperties | PluginSchemaRoots | PluginSchemaText;",
           "source": null,
           "typeParameters": []
         },

@@ -1,5 +1,5 @@
 {
-  "generation": "c185c63fff327e6af3f61709a39957702275f79098df6b898663e36a276ef904",
+  "generation": "c481620f7c93ed08b318bc78e38eb96ac7906577d27235aa33aecb4798f0755f",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -5735,6 +5735,56 @@
           ]
         },
         {
+          "files": [
+            {
+              "path": "components/editor/emailpress-compiler.ts",
+              "type": "registry:lib",
+              "target": "@components/editor/emailpress-compiler.ts"
+            },
+            {
+              "path": "components/editor/emailpress-plugin.ts",
+              "type": "registry:lib",
+              "target": "@components/editor/emailpress-plugin.ts"
+            },
+            {
+              "path": "components/editor/emailpress.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/emailpress.tsx"
+            },
+            {
+              "path": "components/editor/emailpress-static.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/emailpress-static.tsx"
+            }
+          ],
+          "name": "emailpress",
+          "type": "registry:component",
+          "description": "Dual-target newsletter and Bento card publisher compiling Plate documents into canonical web HTML and Outlook/Gmail/dark-mode-safe table HTML email with subscriber-tier paywall gating.",
+          "title": "Newsletter & Email Dual-Publisher",
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/examples/export",
+                "title": "Export"
+              }
+            ],
+            "examples": [
+              "emailpress-demo"
+            ]
+          },
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/editor-dropdown-menu",
+            "@plate/toolbar",
+            "button",
+            "input"
+          ]
+        },
+        {
           "dependencies": [
             "@ai-sdk/gateway@4",
             "ai@7",
@@ -8797,6 +8847,43 @@
             "@plate/list",
             "@plate/markdown",
             "@plate/toc"
+          ]
+        },
+        {
+          "description": "Compose Bento grids and newsletter posts once in Plate to preview and publish both canonical web pages and Outlook/Gmail/dark-mode-safe table HTML emails with subscriber-tier paywall gating and a live 102 KB Gmail clip meter.",
+          "files": [
+            {
+              "path": "examples/emailpress-demo.tsx",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/examples/export",
+                "title": "Export"
+              }
+            ],
+            "registry": false
+          },
+          "name": "emailpress-demo",
+          "title": "Newsletter & Email Dual-Publisher",
+          "type": "registry:example",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/basic-blocks",
+            "@plate/basic-marks",
+            "@plate/column",
+            "@plate/editor",
+            "@plate/emailpress",
+            "@plate/footnote",
+            "@plate/list",
+            "@plate/toolbar",
+            "button",
+            "input"
           ]
         },
         {
@@ -15913,6 +16000,56 @@
           ]
         },
         {
+          "files": [
+            {
+              "path": "components/editor/emailpress-compiler.ts",
+              "type": "registry:lib",
+              "target": "@components/editor/emailpress-compiler.ts"
+            },
+            {
+              "path": "components/editor/emailpress-plugin.ts",
+              "type": "registry:lib",
+              "target": "@components/editor/emailpress-plugin.ts"
+            },
+            {
+              "path": "components/editor/emailpress.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/emailpress.tsx"
+            },
+            {
+              "path": "components/editor/emailpress-static.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/emailpress-static.tsx"
+            }
+          ],
+          "name": "emailpress",
+          "type": "registry:component",
+          "description": "Dual-target newsletter and Bento card publisher compiling Plate documents into canonical web HTML and Outlook/Gmail/dark-mode-safe table HTML email with subscriber-tier paywall gating.",
+          "title": "Newsletter & Email Dual-Publisher",
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/examples/export",
+                "title": "Export"
+              }
+            ],
+            "examples": [
+              "emailpress-demo"
+            ]
+          },
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/editor-dropdown-menu",
+            "@plate/toolbar",
+            "button",
+            "input"
+          ]
+        },
+        {
           "dependencies": [
             "@ai-sdk/gateway@4",
             "ai@7",
@@ -18975,6 +19112,43 @@
             "@plate/list",
             "@plate/markdown",
             "@plate/toc"
+          ]
+        },
+        {
+          "description": "Compose Bento grids and newsletter posts once in Plate to preview and publish both canonical web pages and Outlook/Gmail/dark-mode-safe table HTML emails with subscriber-tier paywall gating and a live 102 KB Gmail clip meter.",
+          "files": [
+            {
+              "path": "examples/emailpress-demo.tsx",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/examples/export",
+                "title": "Export"
+              }
+            ],
+            "registry": false
+          },
+          "name": "emailpress-demo",
+          "title": "Newsletter & Email Dual-Publisher",
+          "type": "registry:example",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/basic-blocks",
+            "@plate/basic-marks",
+            "@plate/column",
+            "@plate/editor",
+            "@plate/emailpress",
+            "@plate/footnote",
+            "@plate/list",
+            "@plate/toolbar",
+            "button",
+            "input"
           ]
         },
         {

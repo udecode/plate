@@ -1532,4 +1532,33 @@ export const registryFeatures: Registry['items'] = [
       examples: ['document-tabs-demo'],
     },
   },
+  {
+    files: [
+      {
+        path: 'components/editor/emailpress-compiler.ts',
+        type: 'registry:lib',
+      },
+      {
+        path: 'components/editor/emailpress-plugin.ts',
+        type: 'registry:lib',
+      },
+      {
+        path: 'components/editor/emailpress.tsx',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/emailpress-static.tsx',
+        type: 'registry:component',
+      },
+    ],
+    name: 'emailpress',
+    type: 'registry:component',
+    description:
+      'Dual-target newsletter and Bento card publisher compiling Plate documents into canonical web HTML and Outlook/Gmail/dark-mode-safe table HTML email with subscriber-tier paywall gating.',
+    title: 'Newsletter & Email Dual-Publisher',
+    meta: {
+      docs: [{ route: '/docs/examples/export', title: 'Export' }],
+      examples: ['emailpress-demo'],
+    },
+  },
 ];

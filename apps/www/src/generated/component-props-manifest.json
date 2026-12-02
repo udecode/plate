@@ -1442,6 +1442,56 @@
         ]
       }
     ],
+    "emailpress": [
+      {
+        "name": "CtaButtonElementStatic",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/emailpress-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "cta-button"
+            ]
+          }
+        ],
+        "extends": [
+          "EditorElementProps<typeof BaseCtaButtonPlugin>"
+        ]
+      },
+      {
+        "name": "EmailPressPreviewPanel",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/emailpress.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "emailpress-preview"
+            ]
+          }
+        ],
+        "extends": [
+          "Readonly<{ document: EditorDocumentValue; publicationName: string; subject: string; }>"
+        ]
+      },
+      {
+        "name": "PaywallElementStatic",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/emailpress-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "paywall-card"
+            ]
+          }
+        ],
+        "extends": [
+          "EditorElementProps<typeof BasePaywallPlugin>"
+        ]
+      }
+    ],
     "emoji-picker": [
       {
         "name": "EmojiPicker",
