@@ -32,9 +32,11 @@ export default function FindDemo() {
           </EditorContainer>
         </EditorFrame>
       </EditorRoot>
-      <Button onClick={() => setSecondView(!secondView)} variant="outline">
-        {secondView ? 'Hide second view' : 'Show second view'}
-      </Button>
+      <div className="px-4 pb-4">
+        <Button onClick={() => setSecondView(!secondView)} variant="outline">
+          {secondView ? 'Hide second view' : 'Show second view'}
+        </Button>
+      </div>
       {secondView && (
         <EditorRoot editor={editor}>
           <EditorFrame className="h-[650px]">

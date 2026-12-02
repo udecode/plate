@@ -1017,7 +1017,7 @@ const InlineComboboxContent = ({
 };
 
 const comboboxItemVariants = cva(
-  'cn-command-item mx-1 h-7 cursor-pointer text-foreground transition-colors data-[active-item=true]:bg-accent data-[active-item=true]:text-accent-foreground'
+  'cn-command-item mx-1 h-auto min-h-7 cursor-pointer py-1 text-foreground transition-colors data-[active-item=true]:bg-accent data-[active-item=true]:text-accent-foreground'
 );
 
 const InlineComboboxItem = ({
@@ -1128,7 +1128,7 @@ function InlineComboboxGroup({
         {...props}
         aria-labelledby={hasLabel ? labelId : undefined}
         className={cn(
-          'cn-command-group hidden not-last:border-b [&:has([role=option])]:block',
+          'cn-command-group hidden space-y-0.5 not-last:border-b [&:has([role=option])]:block',
           className
         )}
         role="group"
