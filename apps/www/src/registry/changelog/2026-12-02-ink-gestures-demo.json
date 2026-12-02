@@ -1,0 +1,56 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-02-ink-gestures-demo",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-02-ink-gestures-demo.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-02",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "new",
+  "summary": "Add zero-server ink-to-action gestures component and demo",
+  "targets": [
+    {
+      "name": "ink-gestures",
+      "files": [
+        "apps/www/src/registry/components/editor/ink-gestures-engine.ts",
+        "apps/www/src/registry/components/editor/ink-gestures.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "ink-gestures-demo",
+      "files": ["apps/www/src/registry/examples/ink-gestures-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-02-ink-gestures-zero-server-action-demo-e1f0ae2c",
+      "kind": "new",
+      "summary": "Add zero-server ink-to-action gestures component and demo",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["ink-gestures", "ink-gestures-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-02",
+          "entry": "2026-12-02-ink-gestures-demo",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

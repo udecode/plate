@@ -27,7 +27,8 @@
     ],
     "examples": [
       "ink-demo",
-      "pengpt-demo"
+      "pengpt-demo",
+      "ink-gestures-demo"
     ]
   },
   "type": "registry:component"

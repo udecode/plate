@@ -1,6 +1,8 @@
 {
   "schemaVersion": 1,
   "components": {
+    "ink-gestures": ["2026-12-02-ink-gestures-demo"],
+    "ink-gestures-demo": ["2026-12-02-ink-gestures-demo"],
     "pengpt": ["2026-12-02-pengpt-demo"],
     "pengpt-demo": ["2026-12-02-pengpt-demo"],
     "agent-chat": [

@@ -1180,6 +1180,51 @@
       "type": "registry:component"
     },
     {
+      "name": "ink-gestures",
+      "title": "Ink Gestures",
+      "description": "Zero-server ink-to-action gesture engine and inline edit popover that turns Plate Ink pen strokes into tracked deletions, paragraph splits, and circled span edits.",
+      "dependencies": [
+        "cn",
+        "diff-match-patch-ts@^0.6.0",
+        "platejs"
+      ],
+      "registryDependencies": [
+        "https://platejs.org/r/ink.json",
+        "https://platejs.org/r/suggestion.json",
+        "button",
+        "input"
+      ],
+      "files": [
+        {
+          "path": "src/registry/components/editor/ink-gestures-engine.ts",
+          "type": "registry:component",
+          "target": "@components/editor/ink-gestures-engine.ts"
+        },
+        {
+          "path": "src/registry/components/editor/ink-gestures.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/ink-gestures.tsx"
+        }
+      ],
+      "meta": {
+        "docs": [
+          {
+            "route": "/docs/ink",
+            "title": "Ink"
+          },
+          {
+            "route": "/docs/suggestion",
+            "title": "Suggestions"
+          }
+        ],
+        "examples": [
+          "ink-gestures-demo"
+        ],
+        "label": "New"
+      },
+      "type": "registry:component"
+    },
+    {
       "name": "more-toolbar-button",
       "title": "More Toolbar Button",
       "description": "A menu for additional text formatting options.",
@@ -3252,7 +3297,8 @@
         ],
         "examples": [
           "ink-demo",
-          "pengpt-demo"
+          "pengpt-demo",
+          "ink-gestures-demo"
         ]
       },
       "type": "registry:component"

@@ -1,5 +1,5 @@
 {
-  "generation": "3baf665ca6dab88b401e83b06b04930618bca24277ae92598a22efe6c3971283",
+  "generation": "0fc85b203df62454b4b02d2e126236c703acb90e24f4236a354e50cc6ab45e3e",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -1204,6 +1204,52 @@
           "dependencies": [
             "diff-match-patch-ts@^0.6.0",
             "platejs"
+          ]
+        },
+        {
+          "description": "Zero-server ink-to-action gesture engine and inline edit popover that turns Plate Ink pen strokes into tracked deletions, paragraph splits, and circled span edits.",
+          "files": [
+            {
+              "path": "components/editor/ink-gestures-engine.ts",
+              "type": "registry:component",
+              "target": "@components/editor/ink-gestures-engine.ts"
+            },
+            {
+              "path": "components/editor/ink-gestures.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/ink-gestures.tsx"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/ink",
+                "title": "Ink"
+              },
+              {
+                "route": "/docs/suggestion",
+                "title": "Suggestions"
+              }
+            ],
+            "examples": [
+              "ink-gestures-demo"
+            ],
+            "label": "New"
+          },
+          "name": "ink-gestures",
+          "title": "Ink Gestures",
+          "type": "registry:component",
+          "dependencies": [
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/ink",
+            "@plate/suggestion",
+            "button",
+            "input"
           ]
         },
         {
@@ -3290,7 +3336,8 @@
             ],
             "examples": [
               "ink-demo",
-              "pengpt-demo"
+              "pengpt-demo",
+              "ink-gestures-demo"
             ]
           },
           "name": "ink",
@@ -6795,6 +6842,54 @@
             "@plate/pengpt",
             "@plate/toolbar",
             "button"
+          ]
+        },
+        {
+          "description": "Scratch out words into tracked deletions, draw a vertical line to split a paragraph, and circle spans for instant zero-server inline edits on top of Plate Ink and Suggestions.",
+          "files": [
+            {
+              "path": "examples/ink-gestures-demo.tsx",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "containerClassName": "h-dvh",
+            "docs": [
+              {
+                "route": "/docs/ink",
+                "title": "Ink"
+              },
+              {
+                "route": "/docs/suggestion",
+                "title": "Suggestions"
+              }
+            ],
+            "registry": false
+          },
+          "name": "ink-gestures-demo",
+          "title": "Ink-to-action gestures",
+          "type": "registry:example",
+          "dependencies": [
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/basic-blocks",
+            "@plate/basic-marks",
+            "@plate/discussion",
+            "@plate/draw-toolbar-button",
+            "@plate/editor",
+            "@plate/fixed-toolbar",
+            "@plate/history-toolbar-button",
+            "@plate/ink",
+            "@plate/ink-gestures",
+            "@plate/mode-toolbar-button",
+            "@plate/suggestion",
+            "@plate/suggestion-review-bar",
+            "@plate/toolbar",
+            "@plate/user-directory"
           ]
         },
         {
@@ -10253,6 +10348,52 @@
           ]
         },
         {
+          "description": "Zero-server ink-to-action gesture engine and inline edit popover that turns Plate Ink pen strokes into tracked deletions, paragraph splits, and circled span edits.",
+          "files": [
+            {
+              "path": "components/editor/ink-gestures-engine.ts",
+              "type": "registry:component",
+              "target": "@components/editor/ink-gestures-engine.ts"
+            },
+            {
+              "path": "components/editor/ink-gestures.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/ink-gestures.tsx"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/ink",
+                "title": "Ink"
+              },
+              {
+                "route": "/docs/suggestion",
+                "title": "Suggestions"
+              }
+            ],
+            "examples": [
+              "ink-gestures-demo"
+            ],
+            "label": "New"
+          },
+          "name": "ink-gestures",
+          "title": "Ink Gestures",
+          "type": "registry:component",
+          "dependencies": [
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/ink",
+            "@plate/suggestion",
+            "button",
+            "input"
+          ]
+        },
+        {
           "description": "A menu for additional text formatting options.",
           "files": [
             {
@@ -12334,7 +12475,8 @@
             ],
             "examples": [
               "ink-demo",
-              "pengpt-demo"
+              "pengpt-demo",
+              "ink-gestures-demo"
             ]
           },
           "name": "ink",
@@ -15839,6 +15981,54 @@
             "@plate/pengpt",
             "@plate/toolbar",
             "button"
+          ]
+        },
+        {
+          "description": "Scratch out words into tracked deletions, draw a vertical line to split a paragraph, and circle spans for instant zero-server inline edits on top of Plate Ink and Suggestions.",
+          "files": [
+            {
+              "path": "examples/ink-gestures-demo.tsx",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "containerClassName": "h-dvh",
+            "docs": [
+              {
+                "route": "/docs/ink",
+                "title": "Ink"
+              },
+              {
+                "route": "/docs/suggestion",
+                "title": "Suggestions"
+              }
+            ],
+            "registry": false
+          },
+          "name": "ink-gestures-demo",
+          "title": "Ink-to-action gestures",
+          "type": "registry:example",
+          "dependencies": [
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/basic-blocks",
+            "@plate/basic-marks",
+            "@plate/discussion",
+            "@plate/draw-toolbar-button",
+            "@plate/editor",
+            "@plate/fixed-toolbar",
+            "@plate/history-toolbar-button",
+            "@plate/ink",
+            "@plate/ink-gestures",
+            "@plate/mode-toolbar-button",
+            "@plate/suggestion",
+            "@plate/suggestion-review-bar",
+            "@plate/toolbar",
+            "@plate/user-directory"
           ]
         },
         {

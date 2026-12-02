@@ -545,6 +545,32 @@ export const demoExamples: Registry['items'] = (
       type: 'registry:example',
     },
     {
+      description:
+        'Scratch out words into tracked deletions, draw a vertical line to split a paragraph, and circle spans for instant zero-server inline edits on top of Plate Ink and Suggestions.',
+      files: [
+        {
+          path: 'examples/ink-gestures-demo.tsx',
+          type: 'registry:example',
+        },
+      ],
+      meta: {
+        containerClassName: 'h-dvh',
+        docs: [
+          {
+            route: '/docs/ink',
+            title: 'Ink',
+          },
+          {
+            route: '/docs/suggestion',
+            title: 'Suggestions',
+          },
+        ],
+      },
+      name: 'ink-gestures-demo',
+      title: 'Ink-to-action gestures',
+      type: 'registry:example',
+    },
+    {
       description: 'Restrict the editor to a single block.',
       files: [
         {

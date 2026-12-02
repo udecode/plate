@@ -2,6 +2,24 @@
   "schemaVersion": 1,
   "events": [
     {
+      "id": "2026-12-02-ink-gestures-demo",
+      "href": "/registry/changelog/2026-12-02-ink-gestures-demo.json",
+      "status": "draft",
+      "kind": "new",
+      "summary": "Add zero-server ink-to-action gestures component and demo",
+      "change": {
+        "type": "source",
+        "date": "2026-12-02",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["ink-gestures", "ink-gestures-demo"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-02-pengpt-demo",
       "href": "/registry/changelog/2026-12-02-pengpt-demo.json",
       "status": "draft",

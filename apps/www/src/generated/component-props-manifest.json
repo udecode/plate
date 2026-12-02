@@ -1618,6 +1618,39 @@
         "description": "The inert stand-in for remote media that must not load."
       }
     ],
+    "ink-gestures": [
+      {
+        "name": "InkGesturesController",
+        "props": [
+          {
+            "name": "enabled",
+            "required": false,
+            "type": "boolean",
+            "default": "true"
+          },
+          {
+            "name": "onGesture",
+            "required": false,
+            "type": "(event: InkGestureEvent) => void"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/ink-gestures.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-ink-ui"
+          },
+          {
+            "name": "data-slot",
+            "values": [
+              "ink-gesture-ghost",
+              "ink-gesture-popover",
+              "ink-gesture-target"
+            ]
+          }
+        ],
+        "description": "Listens for committed `platejs/ink` pen marks and converts three tablet editing gestures (scratch-out, vertical paragraph split, circle-to-edit) directly into tracked `AuthoredPlugin` suggestions and inline edits."
+      }
+    ],
     "link-toolbar-button": [
       {
         "name": "LinkToolbarButton",

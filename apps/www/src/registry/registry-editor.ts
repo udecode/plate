@@ -586,6 +586,32 @@ export const editorComponents: Registry['items'] = [
     type: 'registry:component',
   },
   {
+    description:
+      'Zero-server ink-to-action gesture engine and inline edit popover that turns Plate Ink pen strokes into tracked deletions, paragraph splits, and circled span edits.',
+    files: [
+      {
+        path: 'components/editor/ink-gestures-engine.ts',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/ink-gestures.tsx',
+        type: 'registry:component',
+      },
+    ],
+    meta: {
+      docs: [
+        { route: '/docs/ink', title: 'Ink' },
+        { route: '/docs/suggestion', title: 'Suggestions' },
+      ],
+      examples: ['ink-gestures-demo'],
+      label: 'New',
+    },
+    name: 'ink-gestures',
+    registryDependencies: ['@plate/ink', '@plate/suggestion'],
+    title: 'Ink Gestures',
+    type: 'registry:component',
+  },
+  {
     description: 'A menu for additional text formatting options.',
     files: [
       {
