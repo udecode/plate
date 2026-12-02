@@ -51,6 +51,7 @@ export type TablePasteDiagnostic =
       reason:
         | 'collision'
         | 'empty'
+        | 'grid-locked'
         | 'overflow'
         | 'repair-stalled'
         | 'shape-mismatch';

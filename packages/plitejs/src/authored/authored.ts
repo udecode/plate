@@ -59,7 +59,10 @@ import {
   projectionMapOf,
   registerEditorCommandDocument,
 } from '../core/command-document';
-import { prepareCommandFrame } from '../core/command-frame';
+import {
+  getCommandFrameStoredValue,
+  prepareCommandFrame,
+} from '../core/command-frame';
 import { registerEditorContent } from '../core/content';
 import { elementSplitOutput } from '../core/default-storage';
 import {
@@ -962,6 +965,40 @@ const storedRead = <T>(editor: Editor, read: (owner: Editor) => T): T => {
   } finally {
     STORED_READS.delete(owner);
   }
+};
+
+const findStoredNodeById = (
+  value: JsonEditorValue,
+  id: string
+): JsonNode | undefined => {
+  const walk = (nodes: readonly unknown[]): JsonNode | undefined => {
+    for (const item of nodes) {
+      if (typeof item !== 'object' || item === null) continue;
+      const node = item as JsonNode;
+
+      if (node.id === id) return node;
+      if (Array.isArray(node.children)) {
+        const found = walk(node.children);
+
+        if (found) return found;
+      }
+    }
+
+    return undefined;
+  };
+
+  const inMain = walk(value.children);
+
+  if (inMain) return inMain;
+  if (value.roots) {
+    for (const rootChildren of Object.values(value.roots)) {
+      const found = walk(rootChildren);
+
+      if (found) return found;
+    }
+  }
+
+  return undefined;
 };
 
 const FOREIGN_DOCUMENT_BOOKS = new WeakMap<JsonEditorValue, BookView>();
@@ -2331,11 +2368,33 @@ export const createAuthoredPlugin = (
       gridLocked: (node: unknown) => {
         const gridRoles = gridRolesOf(getCompiledEditorSchema(editor));
 
+        if (
+          typeof node !== 'object' ||
+          node === null ||
+          gridRoles.roleOf(node) !== 'grid'
+        ) {
+          return false;
+        }
+
+        const stored =
+          (getCommandFrameStoredValue(editor) as JsonEditorValue | undefined) ??
+          storedValue(editor);
+
+        if (isGridLocked(stored, node as JsonNode, gridRoles)) {
+          return true;
+        }
+
+        const { id } = node as { id?: unknown };
+
+        if (typeof id !== 'string') return false;
+
+        const storedNode = findStoredNodeById(stored, id);
+
         return (
-          typeof node === 'object' &&
-          node !== null &&
-          gridRoles.roleOf(node) === 'grid' &&
-          isGridLocked(storedValue(editor), node as JsonNode, gridRoles)
+          storedNode !== undefined &&
+          storedNode !== node &&
+          gridRoles.roleOf(storedNode) === 'grid' &&
+          isGridLocked(stored, storedNode, gridRoles)
         );
       },
       reviewOf: (node: unknown): AuthoredReview =>

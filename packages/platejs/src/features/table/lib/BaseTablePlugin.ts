@@ -38,8 +38,10 @@ import {
 import { domCommands } from '../../../dom/plite-dom.internal';
 import {
   fitSlicePlacements,
+  getActiveCommandEditor,
   getCompiledEditorSchema,
   notePasteLoss,
+  readAuthoredView,
   readNamedRootChildren,
   resolveLocationRoot,
   splitTopLevelEndMatter,
@@ -47,6 +49,7 @@ import {
 import { applyBlockInsertion } from '../../../internal/plugin/blockInsertion';
 import { partitionEndMatter } from '../../../internal/plugin/endMatterPartition';
 import { withPreservedMarkdownProperties } from '../../../internal/plugin/markdownPreservedProperties';
+import { readVSCodeLanguage } from '../../../internal/utils/vscodeClipboard';
 import { isPlainTextPasteTarget } from '../../../lib/plugins/dom/isPlainTextPasteTarget.internal';
 import {
   collectLiveTables,
@@ -111,7 +114,11 @@ import {
   parseTableCellHtml,
   resetImportedTableCellSpans,
 } from './internal/tableCellHtml';
-import { parseTabSeparated, serializePlainTable } from './internal/tabularText';
+import {
+  parseImplicitTabSeparatedTable,
+  parseTabSeparated,
+  serializePlainTable,
+} from './internal/tabularText';
 import {
   computeEqualColumnWidths,
   createTableResize,
@@ -3556,77 +3563,129 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend(({ store }) => ({
     };
   })
   .extend((context) => {
-    const readTabularTarget = (
+    const readTabularSelection = (
       state: Parameters<typeof readTableSelection>[0]
-    ) => {
-      const view = readTableSelection(state, {
+    ) =>
+      readTableSelection(state, {
         cellTypes: [context.editor.plugin(BaseTableCellPlugin).schema.type],
         tableType: context.schema.type,
       });
+    const buildTabularSlice = (
+      rows: ReadonlyArray<readonly string[]>,
+      height: number,
+      width: number
+    ) => {
+      const paragraphType =
+        context.editor.plugin(BaseParagraphPlugin).schema.type;
 
-      return view &&
-        view.anchors.length > 1 &&
-        isRectangularTableSelection(view)
-        ? view
-        : null;
+      return ContentSlice.closed([
+        {
+          children: rows.slice(0, height).map((row) => ({
+            ...createTableRow(context.editor, { columns: 0 }),
+            children: Array.from({ length: width }, (_, column) =>
+              createTableCell(context.editor, {
+                children: (row[column] ?? '')
+                  .split(/\r\n|\r|\n/)
+                  .map((line) => ({
+                    children: [{ text: line }],
+                    type: paragraphType,
+                  })),
+              })
+            ),
+          })),
+          type: context.schema.type,
+        },
+      ]);
+    };
+
+    const blocksImplicitCellPaste = (table: Element) => {
+      const activeView = getActiveCommandEditor();
+      const authoredView = activeView
+        ? readAuthoredView(activeView)
+        : undefined;
+
+      if (
+        authoredView &&
+        ('preview' in authoredView || authoredView.intent === 'propose')
+      ) {
+        return true;
+      }
+
+      const authored = context.editor.plugin(AuthoredPlugin);
+
+      return authored.installed && authored.read.gridLocked(table);
     };
 
     return {
       dataTransferFormats: [
         {
-          accept: ({ data, snapshot, state }) =>
-            !snapshot.getData('text/html') &&
-            !snapshot.getData('text/markdown') &&
-            snapshot.files.length === 0 &&
-            data.includes('\t') &&
-            readTabularTarget(state) !== null,
-          decode: ({ data, report, state }) => {
-            const view = readTabularTarget(state);
-
-            if (!view) return null;
-
-            const rows = parseTabSeparated(data);
-            const height = Math.min(
-              rows.length,
-              view.bounds.maxRow - view.bounds.minRow + 1
-            );
-            const width = Math.min(
-              rows.reduce((widest, row) => Math.max(widest, row.length), 0),
-              view.bounds.maxCol - view.bounds.minCol + 1
-            );
-            const dropped = rows
-              .flatMap((row, index) =>
-                index < height ? row.slice(width) : row
-              )
-              .filter(Boolean).length;
-            const paragraphType =
-              context.editor.plugin(BaseParagraphPlugin).schema.type;
-
-            if (dropped > 0) {
-              report({
-                impact: 'lossy',
-                message: `Left out ${dropped} pasted ${dropped === 1 ? 'field' : 'fields'} that do not fit the selected cells.`,
-              });
+          accept: ({ data, snapshot, state }) => {
+            if (
+              snapshot.getData('text/html') ||
+              snapshot.getData('text/markdown') ||
+              snapshot.files.length > 0 ||
+              !data.includes('\t') ||
+              readVSCodeLanguage(snapshot) === 'markdown' ||
+              isPlainTextPasteTarget(state)
+            ) {
+              return false;
             }
 
-            return ContentSlice.closed([
-              {
-                children: rows.slice(0, height).map((row) => ({
-                  ...createTableRow(context.editor, { columns: 0 }),
-                  children: Array.from({ length: width }, (_, column) =>
-                    createTableCell(context.editor, {
-                      children: (row[column] ?? '')
-                        .split(/\r\n|\r|\n/)
-                        .map((line) => ({
-                          children: [{ text: line }],
-                          type: paragraphType,
-                        })),
-                    })
-                  ),
-                })),
-                type: context.schema.type,
-              },
-            ]);
+            const view = readTabularSelection(state);
+
+            if (view && view.anchors.length > 1) {
+              return isRectangularTableSelection(view);
+            }
+            if (view && blocksImplicitCellPaste(view.table)) {
+              return false;
+            }
+
+            return parseImplicitTabSeparatedTable(data) !== null;
+          },
+          decode: ({ data, report, state }) => {
+            const view = readTabularSelection(state);
+
+            if (view && view.anchors.length > 1) {
+              if (!isRectangularTableSelection(view)) return null;
+
+              const rows = parseTabSeparated(data);
+              const height = Math.min(
+                rows.length,
+                view.bounds.maxRow - view.bounds.minRow + 1
+              );
+              const width = Math.min(
+                rows.reduce((widest, row) => Math.max(widest, row.length), 0),
+                view.bounds.maxCol - view.bounds.minCol + 1
+              );
+              let dropped = 0;
+
+              for (let rowIndex = 0; rowIndex < rows.length; rowIndex += 1) {
+                const row = rows[rowIndex];
+                const startCol = rowIndex < height ? width : 0;
+
+                for (let col = startCol; col < row.length; col += 1) {
+                  if (row[col]) dropped += 1;
+                }
+              }
+
+              if (dropped > 0) {
+                report({
+                  impact: 'lossy',
+                  message: `Left out ${dropped} pasted ${dropped === 1 ? 'field' : 'fields'} that do not fit the selected cells.`,
+                });
+              }
+
+              return buildTabularSlice(rows, height, width);
+            }
+            if (view && blocksImplicitCellPaste(view.table)) {
+              return null;
+            }
+
+            const rows = parseImplicitTabSeparatedTable(data);
+
+            if (!rows) return null;
+
+            return buildTabularSlice(rows, rows.length, rows[0].length);
           },
           mimeType: 'text/plain',
           priority: 30,
@@ -3866,6 +3925,15 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend(({ store }) => ({
           });
 
           if (plan.kind !== 'plan') return rejectTablePaste(plan);
+          if (
+            plan.operations.length > 0 &&
+            blocksImplicitCellPaste(view.table)
+          ) {
+            return rejectTablePaste({
+              kind: 'invalid-target',
+              reason: 'grid-locked',
+            });
+          }
 
           const partitionedEndMatter =
             endMatter.length > 0

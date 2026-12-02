@@ -1,5 +1,5 @@
 import {
-  type EditorStateView,
+  type EditorCoreStateView,
   type NodeTarget,
   PathApi,
   RangeApi,
@@ -8,7 +8,7 @@ import {
 } from '../../../facade';
 
 export const isPlainTextPasteTarget = (
-  state: EditorStateView,
+  state: EditorCoreStateView,
   at?: NodeTarget | Selection
 ): boolean => {
   if (at === null || (at !== undefined && SelectionApi.isNode(at))) {

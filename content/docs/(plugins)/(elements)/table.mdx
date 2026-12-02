@@ -218,7 +218,7 @@ Structural cell copy and cut require a rectangular selection that fully covers i
 
 ### Paste tab-separated text
 
-Tab-separated text pasted onto a rectangular selection of two or more cells fills them one field per cell, the shape spreadsheets put in `text/plain`. Each line of a quoted field becomes a paragraph in its cell. The paste keeps the rows and columns that fit the selection and reports the fields it leaves out through `onPasteResult`. Text without a tab, a caret in one cell, and a clipboard that also carries HTML or Markdown paste as ordinary content.
+Tab-separated text pasted onto a rectangular selection of two or more cells fills them one field per cell, keeping the rows and columns that fit and reporting dropped non-empty fields through `onPasteResult`. Outside a multi-cell selection, pasting a uniform rectangular tab-separated grid of at least two rows and two columns (up to 100 columns and 1,000 cells) creates a table in the document body, or fills from a single table cell (expanding only when `expandOnPaste` is `true`; in Suggesting mode or on a grid-locked table, single-cell TSV falls back to plain text). Each line of a quoted field becomes a paragraph in its cell. Single-line tabs, comma-separated text, indented code, Markdown blocks, code-block paste targets, plain-text pastes (`Cmd+Shift+V`), and clipboards that carry HTML, Markdown, or VS Code Markdown metadata paste as ordinary content.
 
 ## Custom resizing
 
@@ -360,4 +360,4 @@ Render `onResize` previews locally and clear overrides in `onResizeEnd`. Primary
 
 ## Pro and Business
 
-Plate Pro ships `@plate-pro/database-block` for structured database table and board views with column schema validation and D1 or Postgres row persistence, plus `@plate-pro/playwright-suite` for cross-browser table navigation proofs. See [Pricing](/pricing).
+Plate Pro ships `@plate-pro/database-block` for structured database table and board views with column schema validation, CSV export endpoints, and D1 or Postgres row persistence, plus `@plate-pro/playwright-suite` for cross-browser table navigation proofs. Plate Business adds `@plate-business/security-kernel` (`policy.recordsAccess` field ACL redaction and `exportSecureRecordsCsv` OWASP CSV-injection neutralization) paired with `plate verify --suite sync-security` CI (`RECORDS-CSV-INJECTION`). See [Pricing](/pricing).

@@ -134,6 +134,14 @@ import {
 } from './view-carets';
 import { countCoreWork } from './work';
 
+const COMMAND_FRAME_STORED = new WeakMap<Editor, EditorDocumentValue>();
+
+/** @internal */
+export const getCommandFrameStoredValue = (
+  editor: Editor
+): EditorDocumentValue | undefined =>
+  COMMAND_FRAME_STORED.get(getEditorRuntimeOwner(editor));
+
 /**
  * The command frame: a command runs on the document every pending change
  * accepts, which the registered command document projects, and its writes
@@ -263,8 +271,11 @@ export const probeInEditorCommandFrame = <T>(
   const { snapshot } = frame;
 
   const store = getOwnerStore(editor);
+  const frameOwner = getEditorRuntimeOwner(editor);
+  const prevStored = COMMAND_FRAME_STORED.get(frameOwner);
 
   store.draft.inCommandFrame = true;
+  COMMAND_FRAME_STORED.set(frameOwner, stored);
   try {
     enterFrameDraft(
       editor,
@@ -291,6 +302,8 @@ export const probeInEditorCommandFrame = <T>(
 
     return { located: placed.located(), moved, stored, value };
   } finally {
+    if (prevStored === undefined) COMMAND_FRAME_STORED.delete(frameOwner);
+    else COMMAND_FRAME_STORED.set(frameOwner, prevStored);
     store.draft.inCommandFrame = false;
     disposeTransactionSpecContext(editor, frame);
   }
@@ -1509,8 +1522,11 @@ export const runInEditorCommandFrame = (
     }> | null = null;
 
     const store = getOwnerStore(editor);
+    const frameOwner = getEditorRuntimeOwner(editor);
+    const prevStored = COMMAND_FRAME_STORED.get(frameOwner);
 
     store.draft.inCommandFrame = true;
+    COMMAND_FRAME_STORED.set(frameOwner, stored);
     try {
       enterFrameDraft(
         editor,
@@ -1772,6 +1788,8 @@ export const runInEditorCommandFrame = (
       }
       typedAfter = getTypedMarks(editor);
     } finally {
+      if (prevStored === undefined) COMMAND_FRAME_STORED.delete(frameOwner);
+      else COMMAND_FRAME_STORED.set(frameOwner, prevStored);
       store.draft.inCommandFrame = false;
       disposeTransactionSpecContext(editor, frame);
     }
