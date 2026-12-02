@@ -1498,6 +1498,19 @@ export const steps = [
     key: [],
   },
   {
+    name: 'demo-craft',
+    land: true,
+    run: 'node tooling/scripts/check-demo-craft.mjs --check',
+    fix: 'node tooling/scripts/check-demo-craft.mjs',
+    affected: touches(
+      'apps/www/src/registry/examples/',
+      'tooling/scripts/check-demo-craft.mjs',
+      'tooling/scripts/check-demo-craft-baseline.json',
+      'tooling/scripts/finding-baseline.mjs'
+    ),
+    key: [],
+  },
+  {
     name: 'registry-changelog',
     land: true,
     run: 'node tooling/scripts/generate-ui-changelog-entries.mjs --check',

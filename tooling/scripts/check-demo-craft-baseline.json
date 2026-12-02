@@ -1,0 +1,69 @@
+{
+  "demo-harness-control": {
+    "apps/www/src/registry/examples/synced-block-demo.tsx": [
+      "Active actor:",
+      "Reset demo"
+    ]
+  },
+  "demo-size": {
+    "apps/www/src/registry/examples/citations-demo.tsx": ["loc>300"],
+    "apps/www/src/registry/examples/collaboration-demo.tsx": ["loc>300"],
+    "apps/www/src/registry/examples/context-chips-demo.tsx": ["loc>300"],
+    "apps/www/src/registry/examples/cursor-chat-demo.tsx": ["loc>300"],
+    "apps/www/src/registry/examples/emailpress-demo.tsx": ["loc>300"],
+    "apps/www/src/registry/examples/field-demo.tsx": ["loc>300"],
+    "apps/www/src/registry/examples/field-submit-demo.tsx": ["loc>300"],
+    "apps/www/src/registry/examples/huge-document-demo.tsx": ["loc>300"],
+    "apps/www/src/registry/examples/ink-gestures-demo.tsx": ["loc>300"],
+    "apps/www/src/registry/examples/markdown-streaming-demo.tsx": ["loc>300"],
+    "apps/www/src/registry/examples/mobile-webview-bridge-demo.tsx": [
+      "loc>300"
+    ],
+    "apps/www/src/registry/examples/pagination-demo.tsx": ["loc>300"],
+    "apps/www/src/registry/examples/pengpt-demo.tsx": ["loc>300"],
+    "apps/www/src/registry/examples/procedure-demo.tsx": ["loc>300"],
+    "apps/www/src/registry/examples/records-demo.tsx": ["loc>300"],
+    "apps/www/src/registry/examples/reference-demo.tsx": ["loc>300"],
+    "apps/www/src/registry/examples/smart-chip-demo.tsx": ["loc>300"],
+    "apps/www/src/registry/examples/synced-block-demo.tsx": ["loc>300"],
+    "apps/www/src/registry/examples/template-demo.tsx": ["loc>300"],
+    "apps/www/src/registry/examples/version-history-demo.tsx": ["loc>300"]
+  },
+  "demo-synthetic-copy": {
+    "apps/www/src/registry/examples/document-tabs-demo.tsx": [
+      "text: 'Each tab owns an isolated Plite content root while sharing one undo stack, one sync room, and closed-schema validation. Deleting a tab and pressing Cmd/Ctrl+Z restores both its manifest entry and full content.',",
+      "text: 'Tab metadata lives in the optional closed-schema doc-tabs named root. Secondary tab bodies live in exclusive tab:<id> content roots so Ctrl+A Delete on Tab 1 never deletes sibling tabs.',"
+    ],
+    "apps/www/src/registry/examples/emailpress-demo.tsx": [
+      "children: [{ text: 'Single AST, Two Targets' }],",
+      "text: 'Bento column rows compile into responsive CSS flex on the web and fluid-hybrid MSO ghost tables in Outlook and Gmail.',",
+      "text: 'Server-side AST pruning strips paid blocks before HTML, text, or RSS output.',"
+    ],
+    "apps/www/src/registry/examples/synced-block-demo.tsx": [
+      "title=\"Document A · Q4 Launch Plan\"",
+      "title=\"Document B · Executive Brief\""
+    ]
+  },
+  "demo-visible-json": {
+    "apps/www/src/registry/examples/document-migration-demo.tsx": [
+      "JSON.stringify(editor.read.persisted({ selection: true }))"
+    ],
+    "apps/www/src/registry/examples/field-demo.tsx": [
+      "const json = (value: unknown) => JSON.stringify(value, sortedKeys);"
+    ],
+    "apps/www/src/registry/examples/field-submit-demo.tsx": [
+      "const json = (value: unknown) => JSON.stringify(value, sortedKeys);"
+    ],
+    "apps/www/src/registry/examples/ink-demo.tsx": ["JSON.stringify({"],
+    "apps/www/src/registry/examples/installation-next-04-value-demo.tsx": [
+      "localStorage.setItem(storageKey(), JSON.stringify(innerValue));"
+    ],
+    "apps/www/src/registry/examples/mobile-webview-bridge-demo.tsx": [
+      "{JSON.stringify(entry.payload)}",
+      "activeBridge?.receive(JSON.stringify(message));"
+    ],
+    "apps/www/src/registry/examples/smart-chip-demo.tsx": [
+      "{JSON.stringify(editor.read.value(), null, 2)}"
+    ]
+  }
+}
