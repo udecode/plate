@@ -1,5 +1,5 @@
 {
-  "generation": "59c2c563ec402f7a03344e0365e97c2fc40716df7686a02709389643bee1e553",
+  "generation": "cec6c66564881236abe898aa588b004d51e31fad60dcc7eb2e4d0f426e1ff843",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -2328,7 +2328,6 @@
           "name": "horizontal-rule-static",
           "type": "registry:component",
           "dependencies": [
-            "cn",
             "diff-match-patch-ts@^0.6.0",
             "platejs"
           ]
@@ -12955,7 +12954,6 @@
           "name": "horizontal-rule-static",
           "type": "registry:component",
           "dependencies": [
-            "cn",
             "diff-match-patch-ts@^0.6.0",
             "platejs"
           ]

@@ -2274,7 +2274,6 @@
     {
       "name": "horizontal-rule-static",
       "dependencies": [
-        "cn",
         "diff-match-patch-ts@^0.6.0",
         "platejs"
       ],

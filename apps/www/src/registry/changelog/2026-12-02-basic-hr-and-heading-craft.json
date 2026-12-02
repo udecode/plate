@@ -1,0 +1,72 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-02-basic-hr-and-heading-craft",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-02-basic-hr-and-heading-craft.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-02",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Improve horizontal rule light-mode contrast and hit area and fix H4-H6 heading scale",
+  "targets": [
+    {
+      "name": "horizontal-rule",
+      "files": ["apps/www/src/registry/components/editor/horizontal-rule.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "horizontal-rule-static",
+      "files": [
+        "apps/www/src/registry/components/editor/horizontal-rule-static.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "heading",
+      "files": ["apps/www/src/registry/components/editor/heading.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "heading-static",
+      "files": ["apps/www/src/registry/components/editor/heading-static.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-02-horizontal-rule-improve-light-mode-contrast-6b8f1f48",
+      "kind": "fix",
+      "summary": "Improve horizontal rule light-mode contrast and hit area and fix H4-H6 heading scale",
+      "details": [],
+      "migrationNotes": [],
+      "targets": [
+        "horizontal-rule",
+        "horizontal-rule-static",
+        "heading",
+        "heading-static"
+      ],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-02",
+          "entry": "2026-12-02-basic-hr-and-heading-craft",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

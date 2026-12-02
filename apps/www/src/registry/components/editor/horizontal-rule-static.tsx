@@ -1,4 +1,3 @@
-import { cn } from 'cn';
 import type { BaseHorizontalRulePlugin } from 'platejs';
 import { type EditorElementProps, EditorElement } from 'platejs/static';
 import * as React from 'react';
@@ -8,12 +7,8 @@ export function HrElementStatic(
 ) {
   return (
     <EditorElement {...props}>
-      <div className="cursor-text py-6" contentEditable={false}>
-        <hr
-          className={cn(
-            'h-0.5 rounded-sm border-none bg-muted bg-clip-content'
-          )}
-        />
+      <div className="cursor-text py-3" contentEditable={false}>
+        <hr className="h-0.5 rounded-sm border-none bg-border bg-clip-content" />
       </div>
       {props.children}
     </EditorElement>

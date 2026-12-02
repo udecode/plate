@@ -56,6 +56,29 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-02-basic-hr-and-heading-craft",
+      "href": "/registry/changelog/2026-12-02-basic-hr-and-heading-craft.json",
+      "status": "draft",
+      "kind": "fix",
+      "summary": "Improve horizontal rule light-mode contrast and hit area and fix H4-H6 heading scale",
+      "change": {
+        "type": "source",
+        "date": "2026-12-02",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": [
+        "horizontal-rule",
+        "horizontal-rule-static",
+        "heading",
+        "heading-static"
+      ],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-02-board-fairies-demo",
       "href": "/registry/changelog/2026-12-02-board-fairies-demo.json",
       "status": "draft",
