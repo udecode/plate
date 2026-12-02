@@ -406,7 +406,7 @@ export function getPlateLLMsIndex<C extends LoaderConfig>(
     '- [Agents bundle](/llms-agents.txt): Agent setup, skills, and MCP server in one file',
     '- [Guides bundle](/llms-guides.txt): Get Started, Installation, Guides, and Core Concepts',
     '- [Plugins bundle](/llms-plugins.txt): Plate plugin documentation',
-    '- [Pricing](/pricing.md): Free (MIT), Pro ($149/mo), Business ($499/mo), Enterprise, and Founding Plus',
+    '- [Pricing](/pricing.md): Free (MIT), Pro ($1,490/yr), Business ($4,990/yr), Enterprise (Custom), and Founding Plus',
     '- [Full docs](/llms-full.txt): Complete Plate documentation',
     '',
   ];

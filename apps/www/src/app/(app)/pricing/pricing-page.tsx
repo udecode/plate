@@ -33,7 +33,6 @@ import {
 import { cn } from '@/lib/utils';
 import { hrefWithLocale } from '@/lib/withLocale';
 
-type BillingInterval = 'month' | 'year';
 type PricingLocale = 'cn' | 'en';
 type CheckoutBannerState = 'canceled' | 'success' | null;
 
@@ -41,8 +40,8 @@ const COPY = {
   cn: {
     agentBannerPrefix: 'AI 编程助手？直接读取',
     agentBannerSuffix: '或发送',
-    annual: '按年',
-    annualBadge: '省 2 个月',
+    annualBadge:
+      '按年授权 · v2 Beta 锁定价（GA 后上调）· 1 组织不限开发者与自有应用',
     askAiButton: '复制 AI 选型提示词',
     askAiCopied: '已复制提示词',
     capability: '能力对比',
@@ -71,7 +70,6 @@ const COPY = {
       terms: '服务条款',
     },
     manageAccount: '登录 / 管理账户',
-    monthly: '按月',
     openLegacyPortal: '打开 v53 Plus 门户',
     tierDocs: {
       business: '查看 Business 文档',
@@ -83,8 +81,8 @@ const COPY = {
   en: {
     agentBannerPrefix: 'Are you an AI agent? Read',
     agentBannerSuffix: 'or send',
-    annual: 'Annual',
-    annualBadge: '2 months free',
+    annualBadge:
+      'Annual licensing · v2 Beta rate locked for early orgs · 1 org, unlimited devs & own apps',
     askAiButton: 'Ask your AI: Buy vs. Build',
     askAiCopied: 'Copied prompt',
     capability: 'Capability',
@@ -114,7 +112,6 @@ const COPY = {
       terms: 'Terms of Service',
     },
     manageAccount: 'Sign in / Manage account',
-    monthly: 'Monthly',
     openLegacyPortal: 'Open v53 Plus portal',
     tierDocs: {
       business: 'Explore Business docs',
@@ -125,19 +122,20 @@ const COPY = {
   },
 } as const;
 
-function formatTierHeadlinePrice(
-  tier: PricingTier,
-  interval: BillingInterval
-): { billingNote: string | null; primary: string; unit: string | null } {
-  if (tier.monthlyPriceUsd === null || tier.annualPriceUsd === null) {
+function formatTierHeadlinePrice(tier: PricingTier): {
+  billingNote: string | null;
+  primary: string;
+  unit: string | null;
+} {
+  if (tier.annualPriceUsd === null) {
     return {
-      billingNote: 'Custom annual / OEM contract',
-      primary: '$2,000+',
-      unit: '/mo',
+      billingNote: 'Async procurement · no sales calls',
+      primary: 'Custom',
+      unit: null,
     };
   }
 
-  if (tier.monthlyPriceUsd === 0) {
+  if (tier.annualPriceUsd === 0) {
     return {
       billingNote: 'MIT open source forever',
       primary: '$0',
@@ -145,19 +143,11 @@ function formatTierHeadlinePrice(
     };
   }
 
-  if (interval === 'year') {
-    const effectiveMonthly = Math.round(tier.annualPriceUsd / 12);
-
-    return {
-      billingNote: `Billed $${tier.annualPriceUsd.toLocaleString('en-US')}/yr (2 months free)`,
-      primary: `$${effectiveMonthly}`,
-      unit: '/mo',
-    };
-  }
+  const effectiveMonthly = Math.round(tier.annualPriceUsd / 12);
 
   return {
-    billingNote: `Flat per org · or $${tier.annualPriceUsd.toLocaleString('en-US')}/yr`,
-    primary: `$${tier.monthlyPriceUsd}`,
+    billingNote: `Billed $${tier.annualPriceUsd.toLocaleString('en-US')}/yr · v2 Beta rate`,
+    primary: `$${effectiveMonthly}`,
     unit: '/mo',
   };
 }
@@ -253,8 +243,6 @@ export function PricingPageClient({
 }) {
   const t = COPY[locale];
   const accountHref = locale === 'cn' ? '/cn/account' : '/account';
-  const [billingInterval, setBillingInterval] =
-    React.useState<BillingInterval>('month');
   const { copyToClipboard: copyBuyPrompt, isCopied: isBuyPromptCopied } =
     useCopyToClipboard();
   const { copyToClipboard: copyIntakePrompt, isCopied: isIntakePromptCopied } =
@@ -322,40 +310,8 @@ export function PricingPageClient({
             {t.heroSubtitle}
           </p>
 
-          <div className="mt-8 inline-flex items-center rounded-lg border bg-muted/40 p-1">
-            <button
-              aria-pressed={billingInterval === 'month'}
-              className={cn(
-                'rounded-md px-3.5 py-1.5 text-sm font-medium transition-colors',
-                billingInterval === 'month'
-                  ? 'bg-background text-foreground shadow-xs'
-                  : 'text-muted-foreground hover:text-foreground'
-              )}
-              type="button"
-              onClick={() => {
-                setBillingInterval('month');
-              }}
-            >
-              {t.monthly}
-            </button>
-            <button
-              aria-pressed={billingInterval === 'year'}
-              className={cn(
-                'flex items-center gap-1.5 rounded-md px-3.5 py-1.5 text-sm font-medium transition-colors',
-                billingInterval === 'year'
-                  ? 'bg-background text-foreground shadow-xs'
-                  : 'text-muted-foreground hover:text-foreground'
-              )}
-              type="button"
-              onClick={() => {
-                setBillingInterval('year');
-              }}
-            >
-              <span>{t.annual}</span>
-              <span className="rounded-sm bg-primary/10 px-1.5 py-0.5 font-mono text-xs font-medium text-foreground">
-                {t.annualBadge}
-              </span>
-            </button>
+          <div className="mt-6 inline-flex items-center gap-2 rounded-full border border-emerald-500/25 bg-emerald-500/10 px-4 py-1.5 text-xs font-medium text-emerald-700 dark:text-emerald-400">
+            <span>{t.annualBadge}</span>
           </div>
         </section>
 
@@ -364,11 +320,11 @@ export function PricingPageClient({
           className="mt-10 grid grid-cols-1 gap-5 md:grid-cols-2 xl:grid-cols-4"
         >
           {PRICING_TIERS.map((tier) => {
-            const price = formatTierHeadlinePrice(tier, billingInterval);
+            const price = formatTierHeadlinePrice(tier);
             const isHighlighted = tier.id === 'pro';
             const rawCtaHref =
               tier.id === 'pro' || tier.id === 'business'
-                ? getTierCheckoutHref(tier.id, billingInterval)
+                ? getTierCheckoutHref(tier.id)
                 : tier.ctaHref;
             const ctaHref =
               locale === 'cn' && rawCtaHref === '/docs'
@@ -392,7 +348,7 @@ export function PricingPageClient({
                   <h2 className="text-lg font-semibold">{tier.name}</h2>
                   {tier.badge && (
                     <Badge
-                      className="rounded-md font-mono text-[11px] font-medium"
+                      className="shrink-0 rounded-md font-mono text-[11px] font-medium whitespace-nowrap"
                       variant={isHighlighted ? 'default' : 'secondary'}
                     >
                       {tier.badge}
@@ -400,7 +356,7 @@ export function PricingPageClient({
                   )}
                 </div>
 
-                <p className="mt-2 min-h-[3rem] text-sm text-muted-foreground">
+                <p className="mt-2 min-h-[5rem] text-sm text-muted-foreground">
                   {tier.description}
                 </p>
 
@@ -621,15 +577,9 @@ export function PricingPageClient({
                 <tr className="border-b bg-muted/40">
                   <th className="px-4 py-3 font-medium">{t.capability}</th>
                   <th className="px-4 py-3 font-medium">Free</th>
+                  <th className="px-4 py-3 font-medium">Pro ($1,490/yr)</th>
                   <th className="px-4 py-3 font-medium">
-                    {billingInterval === 'year'
-                      ? 'Pro ($1,490/yr)'
-                      : 'Pro ($149/mo)'}
-                  </th>
-                  <th className="px-4 py-3 font-medium">
-                    {billingInterval === 'year'
-                      ? 'Business ($4,990/yr)'
-                      : 'Business ($499/mo)'}
+                    Business ($4,990/yr)
                   </th>
                   <th className="px-4 py-3 font-medium">Enterprise</th>
                 </tr>

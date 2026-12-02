@@ -190,7 +190,9 @@ export function localizeEditorComparisonLabel(
 ) {
   if (locale === 'en') return label;
 
-  return (CN_LABELS[label] ?? label).replaceAll('/mo', '/月');
+  return (CN_LABELS[label] ?? label)
+    .replaceAll('/mo', '/月')
+    .replaceAll('/yr', '/年');
 }
 
 function cell(
@@ -458,10 +460,13 @@ export const EDITOR_PRICING_ROWS: readonly EditorPricingRow[] = [
     editor: 'plate',
     hosting: cell('yes', 'Self-host, zero PII'),
     license: cell('yes', 'MIT'),
-    metering: cell('yes', 'Flat per org'),
-    paidEntry: cell('yes', 'Pro $149/mo', {
-      cn: '可选。Pro $149/月 ($1,490/年)，Business $499/月 ($4,990/年)，抢先体验',
-      en: 'Optional. Pro $149/mo ($1,490/yr), Business $499/mo ($4,990/yr), early access',
+    metering: cell('yes', 'Flat per org', {
+      cn: '1 个组织不限开发者与自有应用；不含 OEM/客户分发',
+      en: '1 org, unlimited devs and own apps; no OEM/client redistribution',
+    }),
+    paidEntry: cell('yes', 'Pro $1,490/yr', {
+      cn: '可选按年授权（无月付）。v2 Beta 价：Pro $1,490/年（折合 $124/月），Business $4,990/年（折合 $416/月），已安装代码永久回退，抢先体验',
+      en: 'Optional annual license (no monthly plan). v2 Beta rates: Pro $1,490/yr ($124/mo equiv), Business $4,990/yr ($416/mo equiv), perpetual fallback on installed code, early access',
     }),
   },
   {

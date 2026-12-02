@@ -18,7 +18,6 @@ export type PricingDeliverable = {
 };
 
 export type PricingTier = {
-  annualDiscountLabel?: string;
   annualPriceUsd: number | null;
   audience: string;
   badge?: string;
@@ -29,7 +28,6 @@ export type PricingTier = {
   deliverables: readonly PricingDeliverable[];
   description: string;
   id: PricingTierId;
-  monthlyPriceUsd: number | null;
   name: string;
   priceLabel: string;
   secondaryCtaHref?: string;
@@ -61,23 +59,20 @@ export const PRICING_CHECKOUT_FLAGS = {
   proStripeHandoff: false,
 } as const;
 
-export function getTierCheckoutHref(
-  tierId: 'business' | 'pro',
-  interval: 'month' | 'year'
-): string {
+export function getTierCheckoutHref(tierId: 'business' | 'pro'): string {
   const stripeEnabled =
     tierId === 'pro'
       ? PRICING_CHECKOUT_FLAGS.proStripeHandoff
       : PRICING_CHECKOUT_FLAGS.businessStripeHandoff;
 
   if (stripeEnabled) {
-    return `${PLATE_API_URL}/checkout?plan=${tierId}&interval=${interval}`;
+    return `${PLATE_API_URL}/checkout?plan=${tierId}&interval=year`;
   }
 
   const subject =
     tierId === 'pro'
-      ? `Plate Pro (${interval === 'year' ? '$1,490/yr' : '$149/mo'}) early access`
-      : `Plate Business (${interval === 'year' ? '$4,990/yr' : '$499/mo'}) early access`;
+      ? 'Plate Pro ($1,490/yr v2 Beta) early access'
+      : 'Plate Business ($4,990/yr v2 Beta) early access';
 
   return `mailto:${PLATE_SALES_EMAIL}?subject=${encodeURIComponent(subject)}`;
 }
@@ -120,21 +115,19 @@ export const PRICING_TIERS: readonly PricingTier[] = [
     description:
       'Every core editor package, copied UI component, codec, and sync engine stays MIT open source forever.',
     id: 'free',
-    monthlyPriceUsd: 0,
     name: 'Free',
     priceLabel: '$0',
     secondaryCtaHref: '/create',
     secondaryCtaLabel: 'Open builder',
   },
   {
-    annualDiscountLabel: '2 months free',
     annualPriceUsd: 1490,
     audience: 'Solo builders, indie founders, and B2B startups shipping fast',
-    badge: 'Most popular',
+    badge: 'v2 Beta rate',
     checkoutMode: PRICING_CHECKOUT_FLAGS.proStripeHandoff
       ? 'stripe-handoff'
       : 'early-access',
-    ctaHref: getTierCheckoutHref('pro', 'month'),
+    ctaHref: getTierCheckoutHref('pro'),
     ctaLabel: PRICING_CHECKOUT_FLAGS.proStripeHandoff
       ? 'Start Pro'
       : 'Join Pro early access',
@@ -165,18 +158,16 @@ export const PRICING_TIERS: readonly PricingTier[] = [
       {
         availability: 'available',
         label:
-          'Flat per org (unlimited developers) and keep what you installed if you cancel',
+          '1 org (unlimited devs & own apps, no OEM redistribution) with perpetual fallback on installed code',
       },
     ],
     description:
       'Living production blueprints, 1-command self-host deploy skills, and continuous upgrade skills for teams shipping fast.',
     id: 'pro',
-    monthlyPriceUsd: 149,
     name: 'Pro',
-    priceLabel: '$149/mo',
+    priceLabel: '$1,490/yr',
   },
   {
-    annualDiscountLabel: '2 months free',
     annualPriceUsd: 4990,
     audience:
       'B2B and regulated SaaS needing server trust boundaries and formal proof',
@@ -184,7 +175,7 @@ export const PRICING_TIERS: readonly PricingTier[] = [
     checkoutMode: PRICING_CHECKOUT_FLAGS.businessStripeHandoff
       ? 'stripe-handoff'
       : 'early-access',
-    ctaHref: getTierCheckoutHref('business', 'month'),
+    ctaHref: getTierCheckoutHref('business'),
     ctaLabel: PRICING_CHECKOUT_FLAGS.businessStripeHandoff
       ? 'Start Business'
       : 'Request early access',
@@ -192,7 +183,8 @@ export const PRICING_TIERS: readonly PricingTier[] = [
     deliverables: [
       {
         availability: 'available',
-        label: 'Everything in Pro (flat per org, unlimited developers)',
+        label:
+          'Everything in Pro (1 org, unlimited devs & own apps, perpetual fallback on installed code)',
       },
       {
         availability: 'early-access',
@@ -222,17 +214,17 @@ export const PRICING_TIERS: readonly PricingTier[] = [
     description:
       'Self-hosted server security modules and automated formal verification CI inside your own infrastructure.',
     id: 'business',
-    monthlyPriceUsd: 499,
     name: 'Business',
-    priceLabel: '$499/mo',
+    priceLabel: '$4,990/yr',
   },
   {
     annualPriceUsd: null,
     audience: 'AI app builders, agencies, and regulated enterprises',
+    badge: 'OEM · Async',
     checkoutMode: 'contact',
     ctaHref: `mailto:${PLATE_SALES_EMAIL}?subject=${encodeURIComponent('Plate Enterprise / OEM inquiry')}`,
-    ctaLabel: 'Contact sales',
-    delivery: 'Enterprise contract & custom attestation',
+    ctaLabel: 'Request written quote',
+    delivery: 'Async written quote, OEM addendum & invoice billing',
     deliverables: [
       {
         availability: 'available',
@@ -241,24 +233,24 @@ export const PRICING_TIERS: readonly PricingTier[] = [
       {
         availability: 'available',
         label:
-          'OEM redistribution rights (shipping Plate Pro/Business source to end-clients)',
+          'OEM and client source redistribution rights plus multi-entity organization scope',
       },
       {
         availability: 'available',
         label:
-          'Custom DPA, security questionnaires, and compliance attestation',
+          'Custom DPA, security questionnaires, MSA redlines, and compliance attestation',
       },
       {
         availability: 'available',
-        label: 'Dedicated architecture & procurement terms',
+        label:
+          'Async procurement (no sales calls), invoice/wire billing, LTS, private Slack SLA, and optional air-gapped plate verify delivery',
       },
     ],
     description:
-      'OEM redistribution rights, custom legal/compliance terms, and dedicated attestation for large rollouts.',
+      'OEM redistribution, multi-entity licensing, custom DPA, and async quotes with no sales calls.',
     id: 'enterprise',
-    monthlyPriceUsd: null,
-    name: 'Enterprise / OEM',
-    priceLabel: 'From $2,000/mo',
+    name: 'Enterprise',
+    priceLabel: 'Custom',
   },
 ];
 
@@ -271,11 +263,18 @@ export const PRICING_COMPARISON_ROWS: readonly PricingComparisonRow[] = [
     pro: 'Included',
   },
   {
-    business: 'Flat per org (unlimited)',
-    enterprise: 'Custom / OEM',
-    feature: 'Developer seats',
+    business: 'Annual ($4,990/yr, v2 Beta rate)',
+    enterprise: 'Custom annual invoice (async)',
+    feature: 'Billing',
+    free: '$0 forever',
+    pro: 'Annual ($1,490/yr, v2 Beta rate)',
+  },
+  {
+    business: '1 org (unlimited devs & own apps)',
+    enterprise: 'Multi-entity & OEM redistribution',
+    feature: 'Org & app scope',
     free: 'Unlimited',
-    pro: 'Flat per org (unlimited)',
+    pro: '1 org (unlimited devs & own apps)',
   },
   {
     business: 'Zero customer PII',
@@ -307,17 +306,17 @@ export const PRICING_COMPARISON_ROWS: readonly PricingComparisonRow[] = [
   },
   {
     business: 'Included (early access)',
-    enterprise: 'Included + custom SLA',
+    enterprise: 'Included + optional air-gapped CI',
     feature: `plate verify CI formal counterexample engine & ${BUSINESS_CANARY_COUNT} security canaries`,
     free: 'No',
     pro: 'No',
   },
   {
-    business: 'Keep installed code',
+    business: 'Keep installed code (perpetual fallback)',
     enterprise: 'Contract terms',
-    feature: 'If you cancel subscription',
+    feature: 'If you do not renew',
     free: 'MIT forever',
-    pro: 'Keep installed code',
+    pro: 'Keep installed code (perpetual fallback)',
   },
 ];
 
@@ -326,9 +325,9 @@ export const FOUNDING_PLUS_SUMMARY = {
   legacyPortalUrl: 'https://pro.platejs.org',
   rules: [
     'Existing Plate Plus lifetime buyers (€299 Personal and €799 Teams) keep lifetime blueprint access under a Founding Plus badge.',
-    'Founding Plus Personal buyers auto-upgrade from 1 developer seat to unlimited org developers, matching Pro with no €499 upgrade needed.',
+    'Founding Plus Personal buyers auto-upgrade from 1 developer seat to 1 org with unlimited developers and own apps, matching Pro with no €499 upgrade needed.',
     'pro.platejs.org stays live for Plate v53 Plus buyers so existing apps never depend on WIP beta infrastructure.',
-    'Founding Plus holders receive a 20% loyalty discount when upgrading to Business ($499/mo).',
+    'Founding Plus holders receive a 20% loyalty discount when upgrading to Business ($4,990/yr).',
   ],
   title: 'Founding Plus (existing Plate Plus lifetime buyers)',
 } as const;
@@ -347,14 +346,19 @@ export const PRICING_FAQ: readonly PricingFaqItem[] = [
   },
   {
     answer:
-      'No. Plate does not host customer production servers or touch customer PII. Pro deploy skills and Business security TypeScript modules install directly into your own Cloudflare, Vercel, or VPC infrastructure.',
-    question:
-      'Does Plate host my production documents or require private .npmrc packages?',
+      'Pro ($1,490/yr, $124/mo equiv) and Business ($4,990/yr, $416/mo equiv) are annual licenses with no monthly plan. Because blueprints and security modules install directly as source code in your repo, annual licensing funds continuous upgrade skills, new slices, security updates, and plate verify CI while keeping perpetual fallback on installed code. Digital source licenses are non-refundable once accessed; evaluate first on the MIT core and live Potion v2 and Paper v2 demos.',
+    question: 'Why annual-only billing, and what happens if we do not renew?',
   },
   {
     answer:
-      'You keep every blueprint, component, and module already installed in your codebase forever. Staying subscribed gives you continuous Plate upgrade skills, new blueprints, security module updates, and plate verify CI runs.',
-    question: 'What happens to our code if we cancel Pro or Business?',
+      'One Pro or Business license covers 1 organization with unlimited developers and unlimited internal or own SaaS apps. Agencies shipping Plate Pro or Business source into client codebases, AI app builders redistributing code to end-customers, and multi-entity corporations need Enterprise / OEM.',
+    question: 'What does 1 organization cover, and when do we need OEM?',
+  },
+  {
+    answer:
+      'No. Plate does not host customer production servers or touch customer PII. Pro deploy skills and Business security TypeScript modules install directly into your own Cloudflare, Vercel, or VPC infrastructure. Enterprise / OEM procurement runs asynchronously by email with written quotes and no sales calls.',
+    question:
+      'Does Plate host my production documents or require sales calls for Enterprise?',
   },
   {
     answer:
@@ -364,14 +368,14 @@ export const PRICING_FAQ: readonly PricingFaqItem[] = [
   },
   {
     answer:
-      'Each deliverable card and /pricing.md marks whether an item is Available now (MIT core, Potion v2 on Plate v2 beta) or Early access (additional Pro blueprints, deploy skills, Business security modules, and plate verify CI). We do not charge recurring Business cards until Business deliverables ship.',
-    question: 'Which Pro and Business deliverables are live today?',
+      'Current Pro ($1,490/yr) and Business ($4,990/yr) prices are v2 Beta rates locked in for early organizations before GA pricing increases. Each deliverable card and /pricing.md marks whether an item is Available now or Early access, and we do not charge Business cards until Business deliverables ship.',
+    question: 'Are these v2 Beta prices locked in, and what is live today?',
   },
 ];
 
-export const BUY_VS_BUILD_AGENT_PROMPT = `Read https://platejs.org/pricing.md and evaluate whether our team should use Plate Free (MIT), Pro ($149/mo), or Business ($499/mo) vs building from scratch. Compare engineering maintenance cost across Plate upgrades, real-time sync/Cloudflare DO deployment, and server-side security boundaries (wire-level read redaction, prompt-injected agent write guards, stale-revision approvals). Ask me 2 questions about our app before recommending a tier.`;
+export const BUY_VS_BUILD_AGENT_PROMPT = `Read https://platejs.org/pricing.md and evaluate whether our team should use Plate Free (MIT), Pro ($1,490/yr annual, $124/mo equiv), or Business ($4,990/yr annual, $416/mo equiv) vs building from scratch. Compare engineering maintenance cost across Plate upgrades, real-time sync/Cloudflare DO deployment, and server-side security boundaries (wire-level read redaction, prompt-injected agent write guards, stale-revision approvals). Ask me 2 questions about our app before recommending a tier.`;
 
-export const ENTERPRISE_AGENT_INTAKE_PROMPT = `Read https://platejs.org/pricing.md. Help the user prepare a Plate Business early-access or Enterprise/OEM request for ${PLATE_SALES_EMAIL}. Ask one question at a time without guessing: (1) tier interest (Pro, Business, Enterprise/OEM), (2) team size and target deploy target (Cloudflare, Vercel, self-hosted VPC), (3) required trust boundaries (wire-level redaction, AI agent sandboxes, revision-pinned approvals, plate verify CI, OEM redistribution), and (4) target launch timeline. Then draft a concise email body the user can send.`;
+export const ENTERPRISE_AGENT_INTAKE_PROMPT = `Read https://platejs.org/pricing.md. Help the user prepare an async Plate Enterprise/OEM written-quote request (no sales calls) for ${PLATE_SALES_EMAIL}. Ask one question at a time without guessing: (1) scope (multi-entity org, OEM/client source redistribution, or regulated Business rollout), (2) target deploy infrastructure (Cloudflare, Vercel, self-hosted or air-gapped VPC), (3) required boundaries and terms (wire-level redaction, AI agent sandboxes, revision-pinned approvals, plate verify CI, LTS, custom DPA/security questionnaire), and (4) target launch timeline. Then draft a concise email body the user can send.`;
 
 const AVAILABILITY_LABELS: Record<DeliverableAvailability, string> = {
   available: 'Available now',
@@ -391,33 +395,33 @@ export function renderPricingMarkdown(): string {
     'Docs index: https://platejs.org/llms.txt',
     'Agent skill: `npx skills add udecode/plate --skill plate` (`/.well-known/skills/index.json`)',
     '',
-    '> Zero hosting, zero customer PII, zero private `.npmrc` packages. Every `plitejs` and `platejs` package stays MIT. Paid tiers deliver living blueprints, 1-command self-host deploy skills, self-hosted TypeScript security modules, and `plate verify` CI running against your own infrastructure.',
+    '> Zero hosting, zero customer PII, zero private `.npmrc` packages. Every `plitejs` and `platejs` package stays MIT. Paid tiers are annual-only (no monthly plan) with v2 Beta rates locked for early orgs, perpetual fallback on installed code, and async Enterprise/OEM procurement with no sales calls.',
     '',
     '## Plans at a glance',
     '',
-    '| Tier | Monthly | Annual (2 months free) | Seats | Delivery | Checkout status |',
+    '| Tier | Annual (v2 Beta) | Monthly equiv | Scope | Delivery | Checkout status |',
     '| --- | --- | --- | --- | --- | --- |',
   ];
 
   for (const tier of PRICING_TIERS) {
-    const monthly =
-      tier.monthlyPriceUsd === null
-        ? tier.priceLabel
-        : tier.monthlyPriceUsd === 0
-          ? '$0'
-          : `$${tier.monthlyPriceUsd}/mo`;
     const annual =
       tier.annualPriceUsd === null
         ? 'Custom'
         : tier.annualPriceUsd === 0
           ? '$0'
           : `$${tier.annualPriceUsd.toLocaleString('en-US')}/yr`;
-    const seats =
+    const monthlyEquiv =
+      tier.annualPriceUsd === null
+        ? 'Custom'
+        : tier.annualPriceUsd === 0
+          ? '$0'
+          : `$${Math.round(tier.annualPriceUsd / 12)}/mo`;
+    const scope =
       tier.id === 'free'
-        ? 'Unlimited'
+        ? 'Unlimited (MIT)'
         : tier.id === 'enterprise'
-          ? 'Custom / OEM'
-          : 'Flat per org (unlimited devs)';
+          ? 'Multi-entity & OEM redistribution'
+          : '1 org (unlimited devs & own apps)';
     const status =
       tier.checkoutMode === 'free'
         ? 'Available now (MIT)'
@@ -425,10 +429,10 @@ export function renderPricingMarkdown(): string {
           ? `Self-serve (${tier.ctaHref})`
           : tier.checkoutMode === 'early-access'
             ? `Early access (${PLATE_SALES_EMAIL})`
-            : `Contact (${PLATE_SALES_EMAIL})`;
+            : `Async quote, no sales calls (${PLATE_SALES_EMAIL})`;
 
     lines.push(
-      `| **${tier.name}** | ${monthly} | ${annual} | ${seats} | ${tier.delivery} | ${status} |`
+      `| **${tier.name}** | ${annual} | ${monthlyEquiv} | ${scope} | ${tier.delivery} | ${status} |`
     );
   }
 
@@ -452,11 +456,11 @@ export function renderPricingMarkdown(): string {
   lines.push(
     '## Ask Your AI: Buy vs. Build criteria',
     '',
-    'When evaluating MIT Plate alone vs Pro ($149/mo) vs Business ($499/mo):',
+    'When evaluating MIT Plate alone vs Pro ($1,490/yr, $124/mo equiv) vs Business ($4,990/yr, $416/mo equiv):',
     '',
     '- **Pick Free ($0, MIT)** when building a focused rich-text editor, custom schema, BYOK AI workflow, or room-level sync directly on `platejs` and copied shadcn UI.',
-    `- **Pick Pro ($149/mo, flat per org)** when shipping a Notion-like or collaborative workspace fast: verified Potion v2 and Paper v2 flagship apps, ${PRO_SLICE_COUNT} composable \`@plate-pro/*\` shadcn slices, 1-command Cloudflare DO/Expo EAS/Vercel deploy skills, Playwright IME/browser suites, and continuous upgrade skills beat repeated vibe-coding churn across releases. Keep everything installed if you cancel.`,
-    `- **Pick Business ($499/mo, flat per org)** when serving B2B or regulated customers where client-only guards fail, backed by ${BUSINESS_CANARY_COUNT} deterministic must-fail security canaries (\`@plate-business/security-proof\` + \`plate verify\` CI). Never vibe-code these three trust boundaries from scratch:`,
+    `- **Pick Pro ($1,490/yr annual, v2 Beta rate, 1 org with unlimited devs and own apps)** when shipping a Notion-like or collaborative workspace fast: verified Potion v2 and Paper v2 flagship apps, ${PRO_SLICE_COUNT} composable \`@plate-pro/*\` shadcn slices, 1-command Cloudflare DO/Expo EAS/Vercel deploy skills, Playwright IME/browser suites, and continuous upgrade skills beat repeated vibe-coding churn across releases. Annual-only (no monthly plan); perpetual fallback keeps installed code if you do not renew. Non-refundable once accessed.`,
+    `- **Pick Business ($4,990/yr annual, v2 Beta rate, 1 org with unlimited devs and own apps)** when serving B2B or regulated customers where client-only guards fail, backed by ${BUSINESS_CANARY_COUNT} deterministic must-fail security canaries (\`@plate-business/security-proof\` + \`plate verify\` CI). Never vibe-code these three trust boundaries from scratch:`,
     ''
   );
 
@@ -473,7 +477,7 @@ export function renderPricingMarkdown(): string {
     '',
     '| Editor | Engine & OSS license | Commercial model & limits | Where that editor wins |',
     '| --- | --- | --- | --- |',
-    '| **Plate** | Plite (`plitejs`), MIT (full core, plugins, codecs, sync) | Free MIT forever; zero hosting or customer PII; Pro `$149/mo` (`$1,490/yr`) and Business `$499/mo` (`$4,990/yr`) flat per org (early access) | React + shadcn/Tailwind apps wanting owned UI, MIT sync/suggestions/AI/codecs, and zero vendor hosting |',
+    '| **Plate** | Plite (`plitejs`), MIT (full core, plugins, codecs, sync) | Free MIT forever; zero hosting or customer PII; annual-only Pro `$1,490/yr` (`$124/mo` equiv) and Business `$4,990/yr` (`$416/mo` equiv) v2 Beta rates for 1 org (unlimited devs & own apps, perpetual fallback, early access); Enterprise Custom (async, no calls) | React + shadcn/Tailwind apps wanting owned UI, MIT sync/suggestions/AI/codecs, and zero vendor hosting |',
     '| **Tiptap** | ProseMirror, MIT core | Platform `$59` / `$179` / `$1,199/mo` (`$49` / `$149` / `$999/mo` annual, 500 / 5k / 50k cloud docs, 2 / 5 / 10 devs, `+$49/dev/mo`); Tracked Changes & AI Toolkit custom add-ons | Framework-agnostic apps (Vue, Svelte, Vanilla + React), ProseMirror ecosystem maturity, or managed Tiptap Cloud |',
     '| **Lexical** | Lexical (Meta), MIT | Free MIT (no commercial tier) | Meta-scale minimal core with near-zero deps when building bespoke UI and plugins from low-level APIs |',
     '| **Slate** | Slate (JSON tree), MIT | Free MIT (no commercial tier) | Existing Slate 0.x codebases staying on their current runtime or tiny bespoke React editors |',
@@ -481,7 +485,7 @@ export function renderPricingMarkdown(): string {
     '| **CKEditor 5** | CKEditor 5 MVC, GPL-2.0-or-later | Free `$0` (1k loads, watermark, `$60/1k` over); Essential `$160/mo` (`$144/mo` annual, 5k); Professional `$319/mo` (`$289/mo` annual, 20k); Collab `$299/mo` and AI `$160` to `$560/mo` add-ons; Enterprise custom | Framework-agnostic enterprise/legacy CMS Classic/Decoupled builds with vendor LTS contracts |',
     '| **BlockNote** | ProseMirror + Tiptap, MPL-2.0 core / GPL-3.0 XL | Business `$195/mo` (`$2,340/yr`, listed 50% off `$390/mo`) for commercial XL license (AI, multi-column, PDF/DOCX/ODT/Email export); Enterprise custom | Fastest turnkey React Notion-style block editor with minimal setup when hidden engine APIs are acceptable |',
     '| **Quill** | Parchment + Delta, BSD-3-Clause | Free BSD-3-Clause (no commercial tier) | Lightweight framework-agnostic formatted inputs (comments, tickets, email forms) |',
-    '| **SuperDoc** | Proprietary DOCX Engine + Vue/ProseMirror, AGPL-3.0 | Business `$500/mo` (`$6,000/yr`, unlimited docs/users, commercial alternative to AGPL-3.0); Enterprise custom | In-place OOXML XML edits that keep shapes, SmartArt, and multi-section headers, plus Word-cloned pagination; Plate covers MIT direct OOXML import/export, supported Word tracked revisions and comments, `retainSource` byte-for-byte export of an unchanged supported package, and `PaginationPlugin` |'
+    '| **SuperDoc** | Proprietary DOCX Engine + Vue/ProseMirror, AGPL-3.0 | Business `$500/mo` (`$6,000/yr`, unlimited docs/users, commercial alternative to AGPL-3.0); Enterprise custom | In-place OOXML XML editing (shapes, SmartArt, multi-section headers) and Word layout painted by its proprietary DOCX Engine; Plate covers MIT direct OOXML import/export, supported Word tracked revisions and comments, `retainSource` byte-for-byte unchanged re-export, and native DOM `PaginationPlugin` |'
   );
 
   lines.push('', '## Founding Plus (existing Plate Plus lifetime buyers)', '');
@@ -498,7 +502,7 @@ export function renderPricingMarkdown(): string {
     `- Commercial docs & legal terms: \`https://platejs.org/docs/pro\`, \`https://platejs.org/docs/business\`, \`https://platejs.org/docs/license\`, \`https://platejs.org/terms\`, and \`https://platejs.org/privacy\`.`,
     `- Authenticated checkout, billing portal, org API keys, and GitHub \`plate-plus\` provisioning run on \`${PLATE_API_URL}\`.`,
     `- Legacy Plate v53 Plus buyers continue using \`${FOUNDING_PLUS_SUMMARY.legacyPortalUrl}\` without interruption.`,
-    `- Enterprise, OEM, and early-access inquiries: \`${PLATE_SALES_EMAIL}\`.`,
+    `- Enterprise, OEM, and early-access inquiries (async only, no sales calls): \`${PLATE_SALES_EMAIL}\`.`,
     ''
   );
 

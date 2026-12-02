@@ -6,7 +6,7 @@ import { PricingPageClient } from './pricing-page';
 
 const title = 'Pricing';
 const description =
-  'MIT open-source Plate core, Pro living blueprints and deploy skills ($149/mo), Business self-hosted server security and plate verify CI ($499/mo), and Enterprise OEM.';
+  'MIT open-source Plate core, annual Pro living blueprints and deploy skills ($1,490/yr v2 Beta), Business self-hosted server security and plate verify CI ($4,990/yr v2 Beta), and async Enterprise OEM.';
 
 export const metadata: Metadata = {
   alternates: {
