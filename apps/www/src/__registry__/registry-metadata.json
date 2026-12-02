@@ -1,5 +1,5 @@
 {
-  "generation": "95aaed4a2cedd62b8585107c54c74359188faf439d170a43e15da9a313528473",
+  "generation": "c185c63fff327e6af3f61709a39957702275f79098df6b898663e36a276ef904",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -5679,6 +5679,62 @@
           ]
         },
         {
+          "files": [
+            {
+              "path": "components/editor/document-tabs-engine.ts",
+              "type": "registry:lib",
+              "target": "@components/editor/document-tabs-engine.ts"
+            },
+            {
+              "path": "components/editor/document-tabs-plugin.ts",
+              "type": "registry:lib",
+              "target": "@components/editor/document-tabs-plugin.ts"
+            },
+            {
+              "path": "components/editor/document-tabs.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/document-tabs.tsx"
+            },
+            {
+              "path": "components/editor/document-tabs-static.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/document-tabs-static.tsx"
+            }
+          ],
+          "name": "document-tabs",
+          "type": "registry:component",
+          "description": "Three-level nested document tabs and subtabs with per-tab URLs, inline heading outlines, independent Pageless or Paged layouts, and scoped Markdown/HTML exports.",
+          "title": "Document Tabs & Subtabs",
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/toc",
+                "title": "Table of Contents"
+              },
+              {
+                "route": "/docs/pagination",
+                "title": "Pagination"
+              }
+            ],
+            "examples": [
+              "document-tabs-demo"
+            ]
+          },
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs",
+            "remark-parse@^11.0.0",
+            "remark-stringify@^11.0.0",
+            "unified@^11.0.5"
+          ],
+          "registryDependencies": [
+            "button",
+            "dropdown-menu",
+            "input"
+          ]
+        },
+        {
           "dependencies": [
             "@ai-sdk/gateway@4",
             "ai@7",
@@ -8704,6 +8760,43 @@
             "@plate/template",
             "@plate/toolbar",
             "button"
+          ]
+        },
+        {
+          "description": "Organize a long specification into up to three levels of navigable document tabs and subtabs with per-tab URLs, independent Pageless or Paged layouts, inline heading outlines, and scoped Markdown/HTML ZIP exports.",
+          "files": [
+            {
+              "path": "examples/document-tabs-demo.tsx",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/toc",
+                "title": "Table of Contents"
+              },
+              {
+                "route": "/docs/pagination",
+                "title": "Pagination"
+              }
+            ],
+            "registry": false
+          },
+          "name": "document-tabs-demo",
+          "title": "Document Tabs & Subtabs",
+          "type": "registry:example",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/basic-nodes",
+            "@plate/document-tabs",
+            "@plate/link",
+            "@plate/list",
+            "@plate/markdown",
+            "@plate/toc"
           ]
         },
         {
@@ -15764,6 +15857,62 @@
           ]
         },
         {
+          "files": [
+            {
+              "path": "components/editor/document-tabs-engine.ts",
+              "type": "registry:lib",
+              "target": "@components/editor/document-tabs-engine.ts"
+            },
+            {
+              "path": "components/editor/document-tabs-plugin.ts",
+              "type": "registry:lib",
+              "target": "@components/editor/document-tabs-plugin.ts"
+            },
+            {
+              "path": "components/editor/document-tabs.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/document-tabs.tsx"
+            },
+            {
+              "path": "components/editor/document-tabs-static.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/document-tabs-static.tsx"
+            }
+          ],
+          "name": "document-tabs",
+          "type": "registry:component",
+          "description": "Three-level nested document tabs and subtabs with per-tab URLs, inline heading outlines, independent Pageless or Paged layouts, and scoped Markdown/HTML exports.",
+          "title": "Document Tabs & Subtabs",
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/toc",
+                "title": "Table of Contents"
+              },
+              {
+                "route": "/docs/pagination",
+                "title": "Pagination"
+              }
+            ],
+            "examples": [
+              "document-tabs-demo"
+            ]
+          },
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs",
+            "remark-parse@^11.0.0",
+            "remark-stringify@^11.0.0",
+            "unified@^11.0.5"
+          ],
+          "registryDependencies": [
+            "button",
+            "dropdown-menu",
+            "input"
+          ]
+        },
+        {
           "dependencies": [
             "@ai-sdk/gateway@4",
             "ai@7",
@@ -18789,6 +18938,43 @@
             "@plate/template",
             "@plate/toolbar",
             "button"
+          ]
+        },
+        {
+          "description": "Organize a long specification into up to three levels of navigable document tabs and subtabs with per-tab URLs, independent Pageless or Paged layouts, inline heading outlines, and scoped Markdown/HTML ZIP exports.",
+          "files": [
+            {
+              "path": "examples/document-tabs-demo.tsx",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/toc",
+                "title": "Table of Contents"
+              },
+              {
+                "route": "/docs/pagination",
+                "title": "Pagination"
+              }
+            ],
+            "registry": false
+          },
+          "name": "document-tabs-demo",
+          "title": "Document Tabs & Subtabs",
+          "type": "registry:example",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/basic-nodes",
+            "@plate/document-tabs",
+            "@plate/link",
+            "@plate/list",
+            "@plate/markdown",
+            "@plate/toc"
           ]
         },
         {

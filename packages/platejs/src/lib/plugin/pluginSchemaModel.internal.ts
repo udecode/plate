@@ -4,6 +4,7 @@ import type {
   Element,
   PropertyValueDescriptor,
   PropertyValueOf,
+  SchemaContent,
   SchemaContentRootContribution,
   SchemaElement,
   SchemaElementFor,
@@ -320,6 +321,13 @@ type PluginDeclarationContentRoots<TDeclaration> =
     ? TContentRoots
     : readonly [];
 
+type PluginDeclarationRoots<TDeclaration> =
+  TDeclaration extends Readonly<{
+    roots: infer TRoots extends Readonly<Record<string, SchemaContent>>;
+  }>
+    ? Readonly<{ roots: TRoots }>
+    : unknown;
+
 type PluginMarkDescriptor<TMark> = TMark extends PropertyValueDescriptor
   ? TMark
   : TMark extends Readonly<{
@@ -361,7 +369,8 @@ type LowerPluginSchemaDeclaration<
     ...PluginDeclarationProperties<TDeclaration>,
     ...PluginMarkProperties<TDeclaration, TPropertyKey>,
   ];
-}>;
+}> &
+  PluginDeclarationRoots<TDeclaration>;
 
 type InferExactPluginSchemaContributionForDefinition<
   C extends AnyBasePluginDefinition,

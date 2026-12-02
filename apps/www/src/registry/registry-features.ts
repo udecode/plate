@@ -1500,4 +1500,36 @@ export const registryFeatures: Registry['items'] = [
       examples: ['template-demo'],
     },
   },
+  {
+    files: [
+      {
+        path: 'components/editor/document-tabs-engine.ts',
+        type: 'registry:lib',
+      },
+      {
+        path: 'components/editor/document-tabs-plugin.ts',
+        type: 'registry:lib',
+      },
+      {
+        path: 'components/editor/document-tabs.tsx',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/document-tabs-static.tsx',
+        type: 'registry:component',
+      },
+    ],
+    name: 'document-tabs',
+    type: 'registry:component',
+    description:
+      'Three-level nested document tabs and subtabs with per-tab URLs, inline heading outlines, independent Pageless or Paged layouts, and scoped Markdown/HTML exports.',
+    title: 'Document Tabs & Subtabs',
+    meta: {
+      docs: [
+        { route: '/docs/toc', title: 'Table of Contents' },
+        { route: '/docs/pagination', title: 'Pagination' },
+      ],
+      examples: ['document-tabs-demo'],
+    },
+  },
 ];

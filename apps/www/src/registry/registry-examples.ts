@@ -1272,6 +1272,22 @@ export const demoExamples: Registry['items'] = (
     },
     {
       description:
+        'Organize a long specification into up to three levels of navigable document tabs and subtabs with per-tab URLs, independent Pageless or Paged layouts, inline heading outlines, and scoped Markdown/HTML ZIP exports.',
+      files: [
+        { path: 'examples/document-tabs-demo.tsx', type: 'registry:example' },
+      ],
+      meta: {
+        docs: [
+          { route: '/docs/toc', title: 'Table of Contents' },
+          { route: '/docs/pagination', title: 'Pagination' },
+        ],
+      },
+      name: 'document-tabs-demo',
+      title: 'Document Tabs & Subtabs',
+      type: 'registry:example',
+    },
+    {
+      description:
         'Author a lease template: insert fields from the toolbar and click a chip to change its kind, role, name or condition.',
       files: [
         { path: 'examples/field-authoring-demo.tsx', type: 'registry:example' },

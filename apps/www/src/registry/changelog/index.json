@@ -92,6 +92,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-02-document-tabs",
+      "href": "/registry/changelog/2026-12-02-document-tabs.json",
+      "status": "draft",
+      "kind": "new",
+      "summary": "Add multi-level document tabs and subtabs with per-tab URLs, independent pageless or paged layouts, and scoped exports",
+      "change": {
+        "type": "source",
+        "date": "2026-12-02",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["document-tabs", "document-tabs-demo"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-02-export-shell-and-popover-craft",
       "href": "/registry/changelog/2026-12-02-export-shell-and-popover-craft.json",
       "status": "draft",

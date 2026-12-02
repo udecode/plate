@@ -1,0 +1,58 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-02-document-tabs",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-02-document-tabs.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-02",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "new",
+  "summary": "Add multi-level document tabs and subtabs with per-tab URLs, independent pageless or paged layouts, and scoped exports",
+  "targets": [
+    {
+      "name": "document-tabs",
+      "files": [
+        "apps/www/src/registry/components/editor/document-tabs-engine.ts",
+        "apps/www/src/registry/components/editor/document-tabs-plugin.ts",
+        "apps/www/src/registry/components/editor/document-tabs-static.tsx",
+        "apps/www/src/registry/components/editor/document-tabs.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "document-tabs-demo",
+      "files": ["apps/www/src/registry/examples/document-tabs-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-02-document-tabs-multi-level-subtabs-per-487d7a2f",
+      "kind": "new",
+      "summary": "Add multi-level document tabs and subtabs with per-tab URLs, independent pageless or paged layouts, and scoped exports",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["document-tabs", "document-tabs-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-02",
+          "entry": "2026-12-02-document-tabs",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

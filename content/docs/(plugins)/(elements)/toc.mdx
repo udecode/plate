@@ -269,3 +269,17 @@ The copied [`toc`](/docs/components/toc) component owns scrolling and
 navigation feedback. Keep those product-facing interaction choices beside the
 renderer; the package plugin owns heading discovery through
 `editor.plugin(TocPlugin).read.headings()`.
+
+For multi-root documents organized into up to three levels of nested tabs and
+subtabs with per-tab heading outlines, `?tab=` deep links, independent Pageless
+or Paged layouts, and scoped Markdown or HTML exports, install the copied
+`@plate/document-tabs` registry component (`document-tabs-demo`).
+
+## Pro and Business
+
+Install `@plate-pro/document-tabs` for a self-hosted Cloudflare Worker and D1
+workspace serving per-tab `.md`, `/llms.txt`, `/llms-full.txt`, and rewritten
+cross-tab ZIP bundles. Pair it with `@plate-business/security-kernel`
+(`policy.tabAccess`) and `plate verify` CI for wire-level cascading tab
+redaction, server-side agent tab-write scoping, and zero-oracle `/llms.txt`
+tab redaction; see [Pricing](/pricing).

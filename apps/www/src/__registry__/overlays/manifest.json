@@ -165,8 +165,8 @@
       "style": "radix-rhea"
     }
   ],
-  "generation": "95aaed4a2cedd62b8585107c54c74359188faf439d170a43e15da9a313528473",
-  "itemCount": 248,
+  "generation": "c185c63fff327e6af3f61709a39957702275f79098df6b898663e36a276ef904",
+  "itemCount": 249,
   "payloads": {
     "overlays/base-luma/block-list-static.json": "093549a0c983485dadd76854d2d15be7c6ba16228aff0c3cd828bfd112aa04b2",
     "overlays/base-luma/floating-popover.json": "91281a2950061e19b25be9e544938ad3a7efea75c9091da68191c476b9d5a2e5",
@@ -328,6 +328,7 @@
     "r/diff.json": "63c7caac97fdf02f418c071155c348cf0b4e0288c64c37c6668fd7baa9c464db",
     "r/discussion.json": "74726ff93ee84a2614d6b736f0578c5e9a7615febaf6d6e9c5e52ae6fdf934f3",
     "r/dnd.json": "c5e4491febc61d8dee2d8c26a4f77517d722d6789fa69eec6551dabd2cde66e5",
+    "r/document-tabs.json": "2fb234566b197aa52cc8419c4dfcc8d0f47411062d6943135d303eee52a4b3af",
     "r/docx-export.json": "711e3960501ee6b5edc03855732631cd1726b38538d370513e241f3253945309",
     "r/docx-source.json": "93b450e2aa86f989e98b7ea3e7d8fd00ae99b2a75e9246c7342578d846a6721f",
     "r/docx.json": "16c40f27427910ed17df894a759474adcbb986213330ee2a69ab34fbe2f47176",
@@ -457,7 +458,7 @@
     "r/records.json": "7df7dae54b378988b12267f5b107e0331ab25e6682c837e3c200c7b29942ce77",
     "r/reference-static.json": "67e85857e6852eb6ab62821193648398e06f99d349f031d6455affdc9439c064",
     "r/reference.json": "2de807c4138713c69cb957f4e1e651ea09fdcdc17dfad630c96a488884dc809a",
-    "r/registry.json": "a0310f46fc4aa3f13900bce6e78a0dd1e0ba40b42ec29496d98ca90e83ef20ff",
+    "r/registry.json": "d7bb9d6d273d01cc26c221b5e5bcee9efe86fc9b5ce9753a96d590c6f19b2b37",
     "r/remote-cursor-overlay.json": "5cced0356411abb147594946d641470d4d5182deace81a3e946c51cf68f08d22",
     "r/resize-handle.json": "798111ca2e94bf9286d2507b3a49ae26faf818c521703f180bdeb01a608ccf20",
     "r/select-editor-demo.json": "b8add1a948bfd75619ad8d9a04cddb3df51a51f2046e8039f67951de409cd0cf",

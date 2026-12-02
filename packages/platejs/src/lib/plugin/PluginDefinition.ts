@@ -440,11 +440,15 @@ export type PluginSchemaPropertyMap = Readonly<
   Record<string, SchemaPropertyDefinition | SchemaProperty>
 >;
 
+/** Named secondary document roots contributed by a plugin schema (excluding reserved `main`). */
+export type PluginSchemaRootMap = Readonly<Record<string, SchemaContent>>;
+
 type PluginElementSchemaDeclaration = Readonly<{
   contentRoots?: readonly SchemaContentRootContribution[];
   element: PluginSchemaElement;
   mark?: never;
   properties?: PluginSchemaPropertyMap;
+  roots?: PluginSchemaRootMap;
 }>;
 
 type PluginSchemaText = Readonly<{
@@ -452,6 +456,7 @@ type PluginSchemaText = Readonly<{
   element?: never;
   mark: PluginSchemaMark;
   properties?: PluginSchemaPropertyMap;
+  roots?: PluginSchemaRootMap;
 }>;
 
 type PluginSchemaProperties = Readonly<{
@@ -459,6 +464,7 @@ type PluginSchemaProperties = Readonly<{
   element?: never;
   mark?: never;
   properties: PluginSchemaPropertyMap;
+  roots?: PluginSchemaRootMap;
 }>;
 
 type PluginSchemaContentRoots = Readonly<{
@@ -466,12 +472,22 @@ type PluginSchemaContentRoots = Readonly<{
   element?: never;
   mark?: never;
   properties?: PluginSchemaPropertyMap;
+  roots?: PluginSchemaRootMap;
+}>;
+
+type PluginSchemaRoots = Readonly<{
+  contentRoots?: readonly SchemaContentRootContribution[];
+  element?: never;
+  mark?: never;
+  properties?: PluginSchemaPropertyMap;
+  roots: PluginSchemaRootMap;
 }>;
 
 export type PluginSchemaDeclaration =
   | PluginSchemaContentRoots
   | PluginElementSchemaDeclaration
   | PluginSchemaProperties
+  | PluginSchemaRoots
   | PluginSchemaText;
 
 /** A frozen schema contribution or a pure configured contribution factory. */

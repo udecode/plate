@@ -1054,6 +1054,70 @@
         "description": "A drag handle's actions. The handle opens it on click, which a drag never fires, so the anchor stays out of pointer events."
       }
     ],
+    "document-tabs": [
+      {
+        "name": "DocumentTabsStatic",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/document-tabs-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-active-tab"
+          },
+          {
+            "name": "data-layout"
+          },
+          {
+            "name": "data-slot",
+            "values": [
+              "document-tabs-static"
+            ]
+          }
+        ],
+        "description": "Server-safe static renderer for multi-tab Plate documents. Renders the tab navigation bar (with `?tab=<id>` links) and the selected tab root via `EditorStatic` + `createEditorView`.",
+        "extends": [
+          "Readonly<{ activeTabId?: string; baseUrl?: string; className?: string; editor: Editor; }>"
+        ]
+      },
+      {
+        "name": "DocumentTabsWorkspace",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/document-tabs.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-active"
+          },
+          {
+            "name": "data-active-tab"
+          },
+          {
+            "name": "data-layout"
+          },
+          {
+            "name": "data-nesting-level"
+          },
+          {
+            "name": "data-slot",
+            "values": [
+              "document-tab-branch",
+              "document-tab-item",
+              "document-tab-layout-toggle",
+              "document-tab-outline",
+              "document-tab-page-count",
+              "document-tabs-canvas",
+              "document-tabs-sidebar",
+              "document-tabs-workspace"
+            ]
+          },
+          {
+            "name": "data-tab-id"
+          }
+        ],
+        "description": "Interactive 3-level nested Document Tabs workspace wrapping a single Plate editor with collapsible tab tree, inline per-tab heading outline, per-tab Pageless/Paged layout toggle, `?tab=` URL sync, and scoped Current/All export.",
+        "extends": [
+          "Readonly<{ children?: React.ReactNode; className?: string; initialTabId?: string; onExport?: ( summary: Readonly<{ fileCount: number; format: string; scope: string }> ) => void; syncUrl?: boolean; }>"
+        ]
+      }
+    ],
     "editor": [
       {
         "name": "Editor",

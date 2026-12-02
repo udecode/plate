@@ -105,6 +105,8 @@
     "board-fairies-demo": ["2026-12-02-board-fairies-demo"],
     "cursor-chat": ["2026-12-02-cursor-chat-demo"],
     "cursor-chat-demo": ["2026-12-02-cursor-chat-demo"],
+    "document-tabs": ["2026-12-02-document-tabs"],
+    "document-tabs-demo": ["2026-12-02-document-tabs"],
     "export-toolbar-button": [
       "2026-12-02-export-shell-and-popover-craft",
       "2026-12-02-ui-print-sync-realm-hardening",

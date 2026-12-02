@@ -1066,6 +1066,14 @@ type SchemaContributionElements<TContribution> =
     ? Extract<NonNullable<TElements>, Readonly<Record<string, SchemaElement>>>
     : never;
 
+type SchemaContributionRoots<TContribution> =
+  TContribution extends Readonly<{ roots?: infer TRoots }>
+    ? Extract<
+        NonNullable<TRoots>,
+        NonNullable<EditorSchemaContribution['roots']>
+      >
+    : never;
+
 type ThreeValuedTruth = 'no' | 'unknown' | 'yes';
 
 type NegateThreeValuedTruth<TTruth extends ThreeValuedTruth> = [
@@ -1409,7 +1417,11 @@ type RawSchemaDeclaration<D> =
         >,
         ReadonlyArray<ResolvedSchemaContributionProperty<D>>,
         NonNullable<EditorSchemaContribution['groups']>,
-        NonNullable<EditorSchemaContribution['roots']>,
+        [SchemaContributionRoots<ExactSchemaContribution<D>>] extends [never]
+          ? NonNullable<EditorSchemaContribution['roots']>
+          : MergeObjectIntersection<
+              SchemaContributionRoots<ExactSchemaContribution<D>>
+            >,
         ReadonlyArray<SchemaContributionContentRoot<ExactSchemaContribution<D>>>
       >;
 

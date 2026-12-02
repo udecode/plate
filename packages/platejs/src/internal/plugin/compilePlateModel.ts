@@ -451,6 +451,7 @@ const ALLOWED_PLUGIN_SCHEMA_KEYS = new Set([
   'element',
   'mark',
   'properties',
+  'roots',
 ]);
 
 const assertPluginSchemaKeys = (
@@ -460,7 +461,7 @@ const assertPluginSchemaKeys = (
   for (const key of Object.keys(declaration)) {
     if (!ALLOWED_PLUGIN_SCHEMA_KEYS.has(key)) {
       throw new Error(
-        `Plate plugin "${pluginName}" schema key "${key}" is not supported. Use only contentRoots, element, mark, and properties.`
+        `Plate plugin "${pluginName}" schema key "${key}" is not supported. Use only contentRoots, element, mark, properties, and roots.`
       );
     }
   }
@@ -1040,12 +1041,24 @@ const lowerPluginSchemaDeclaration = (
       )
     : undefined;
 
+  const nextRoots = declaration.roots
+    ? Object.freeze(
+        Object.fromEntries(
+          Object.entries(declaration.roots).map(([rootName, content]) => [
+            rootName,
+            lowerPluginContent(content, owner, elementTypes, references),
+          ])
+        )
+      )
+    : undefined;
+
   return freezePluginDescriptorValue({
     ...declaration,
     ...(nextElement ? { element: nextElement } : {}),
     ...(nextMark ? { mark: nextMark } : {}),
     ...(nextProperties ? { properties: nextProperties } : {}),
     ...(nextContentRoots ? { contentRoots: nextContentRoots } : {}),
+    ...(nextRoots ? { roots: nextRoots } : {}),
   }) as PluginSchemaDeclaration;
 };
 
@@ -1123,6 +1136,8 @@ export const compilePlateModel = (editor: Editor): CompiledPlateModel => {
   const bindingsByElementType = new Map<string, string>();
   const contentRoots: SchemaContentRootContribution[] = [];
   const properties: SchemaProperty[] = [];
+  const roots: Record<string, SchemaContent> = Object.create(null);
+  const bindingsByRootName = new Map<string, string>();
   const contributions: Record<string, EditorSchemaContribution> =
     Object.create(null);
   const bindings = pluginList.map((plugin) => {
@@ -1258,6 +1273,27 @@ export const compilePlateModel = (editor: Editor): CompiledPlateModel => {
     // indexes; only a property declared under the plugin's key is primary.
     const ownsPropertyKey = Object.hasOwn(propertyHandles, propertyKey);
 
+    const declaredRootEntries = Object.entries(declaration?.roots ?? {});
+    const declaredRoots: Record<string, SchemaContent> = Object.create(null);
+
+    for (const [rootName, content] of declaredRootEntries) {
+      if (rootName.length === 0 || rootName === 'main') {
+        throw new Error(
+          `Plate plugin "${plugin.name}" cannot declare reserved or empty root "${rootName}".`
+        );
+      }
+      if (Object.hasOwn(roots, rootName)) {
+        const firstOwner = bindingsByRootName.get(rootName);
+
+        throw new Error(
+          `Plate plugins "${firstOwner}" and "${plugin.name}" both declare named root "${rootName}".`
+        );
+      }
+      roots[rootName] = content;
+      declaredRoots[rootName] = content;
+      bindingsByRootName.set(rootName, plugin.name);
+    }
+
     properties.push(...declaredProperties);
     contentRoots.push(...declaredContentRoots);
     contributions[plugin.name] = Object.freeze({
@@ -1272,6 +1308,9 @@ export const compilePlateModel = (editor: Editor): CompiledPlateModel => {
           }
         : {}),
       ...(schemaProperties.length > 0 ? { properties: schemaProperties } : {}),
+      ...(declaredRootEntries.length > 0
+        ? { roots: Object.freeze(declaredRoots) }
+        : {}),
     });
 
     return Object.freeze({
@@ -1363,6 +1402,7 @@ export const compilePlateModel = (editor: Editor): CompiledPlateModel => {
         [PLATE_BLOCK_CONTENT_SCHEMA_GROUP]: Object.freeze({}),
       }),
       properties: Object.freeze(properties),
+      ...(Object.keys(roots).length > 0 ? { roots: Object.freeze(roots) } : {}),
     }),
     contributions: Object.freeze(contributions),
     revision: Object.freeze({}),

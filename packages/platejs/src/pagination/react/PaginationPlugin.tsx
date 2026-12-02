@@ -20,7 +20,7 @@ import {
   type PageSettingsSource,
   pageSettingsCodec,
 } from '..';
-import { getViewPresentation } from '../../facade';
+import { getViewPresentation, type RootKey } from '../../facade';
 import {
   definePlugin,
   defineStateField,
@@ -56,6 +56,10 @@ export type PaginationViewState = {
 export type PaginationContentProps = WrapContentProps &
   Readonly<{
     className?: string;
+    /** Controlled override for paged vs pageless layout on this matched root (keeps `<Editable>` mounted). */
+    enabled?: boolean;
+    /** Select which top-level roots mount `<PaginationSurface>`. Defaults to `root === 'main'`. */
+    matchRoot?: (root: RootKey) => boolean;
     page?: PageSettingsSource;
     renderFooter?: (props: PaginationRenderPageProps) => React.ReactNode;
     renderHeader?: (props: PaginationRenderPageProps) => React.ReactNode;
@@ -136,13 +140,16 @@ const registerPrimaryEditableRef = (
 const PaginationContentNestingContext = createContext(false);
 
 /**
- * `slots.wrapContent` component for `PaginationPlugin`. Wraps the primary
- * `'main'` `<EditorContent />` in a zero-remount `PaginationSurface` and passes
- * nested roots (`root !== 'main'`) straight through untouched.
+ * `slots.wrapContent` component for `PaginationPlugin`. Wraps matched top-level
+ * `<EditorContent />` roots (default `'main'`) in a zero-remount
+ * `PaginationSurface` and passes unmatched or nested roots straight through
+ * untouched.
  */
 export function PaginationContent({
   children,
   className,
+  enabled: enabledOverride,
+  matchRoot,
   page: pageOverride,
   renderFooter,
   renderHeader,
@@ -153,8 +160,11 @@ export function PaginationContent({
   const editableRef = useEditableRef();
   const alreadyNested = useContext(PaginationContentNestingContext);
 
-  const isPrimaryRoot =
-    !alreadyNested && editor.read((state) => state.view.root()) === undefined;
+  const currentRoot: RootKey =
+    editor.read((state) => state.view.root()) ?? 'main';
+  const isPaginatedRoot =
+    !alreadyNested &&
+    (matchRoot ? matchRoot(currentRoot) : currentRoot === 'main');
   const presentation = getViewPresentation(editor);
 
   const defaultEnabled = usePluginStore(
@@ -171,16 +181,16 @@ export function PaginationContent({
   const persistedPage = useStateFieldValue(paginationPageField);
 
   useLayoutEffect(() => {
-    if (!isPrimaryRoot) return undefined;
+    if (!isPaginatedRoot) return undefined;
 
     return registerPrimaryEditableRef(presentation, editableRef);
-  }, [editableRef, isPrimaryRoot, presentation]);
+  }, [editableRef, isPaginatedRoot, presentation]);
 
-  if (!isPrimaryRoot) {
+  if (!isPaginatedRoot) {
     return <>{children}</>;
   }
 
-  const enabled = viewEnabled ?? defaultEnabled;
+  const enabled = enabledOverride ?? viewEnabled ?? defaultEnabled;
   const pageGap = viewPageGap ?? defaultPageGap;
   const effectivePage = pageOverride ?? persistedPage ?? defaultPage;
 
