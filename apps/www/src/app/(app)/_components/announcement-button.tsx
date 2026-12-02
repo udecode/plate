@@ -6,7 +6,7 @@ import { Badge } from '@/components/ui/badge';
 
 export function AnnouncementButton({
   href = '/docs',
-  label = 'Plate v2 · Plite engine, real-time sync & AI',
+  label = 'Plate v2 · Real-time sync, AI & owned UI',
 }: {
   href?: string;
   label?: string;

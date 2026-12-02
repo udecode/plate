@@ -24,7 +24,6 @@
   },
   "demo-synthetic-copy": {
     "apps/www/src/registry/examples/document-tabs-demo.tsx": [
-      "text: 'Each tab owns an isolated Plite content root while sharing one undo stack, one sync room, and closed-schema validation. Deleting a tab and pressing Cmd/Ctrl+Z restores both its manifest entry and full content.',",
       "text: 'Tab metadata lives in the optional closed-schema doc-tabs named root. Secondary tab bodies live in exclusive tab:<id> content roots so Ctrl+A Delete on Tab 1 never deletes sibling tabs.',"
     ]
   },

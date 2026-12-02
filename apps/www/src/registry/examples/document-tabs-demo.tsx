@@ -51,7 +51,7 @@ const INITIAL_DOCUMENT_TABS_VALUE: EditorDocumentValue = {
     {
       children: [
         {
-          text: 'Each tab owns an isolated Plite content root while sharing one undo stack, one sync room, and closed-schema validation. Deleting a tab and pressing Cmd/Ctrl+Z restores both its manifest entry and full content.',
+          text: 'Each tab keeps its own content while sharing one undo stack and one live sync room. Deleting a tab and pressing Cmd/Ctrl+Z restores both the tab entry and its content.',
         },
       ],
       type: 'paragraph',

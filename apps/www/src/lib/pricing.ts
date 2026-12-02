@@ -88,7 +88,7 @@ export const PRICING_TIERS: readonly PricingTier[] = [
     deliverables: [
       {
         availability: 'available',
-        label: 'Every MIT platejs & plitejs package, plugin, codec, and view',
+        label: 'Every MIT platejs package, plugin, codec, and view',
       },
       {
         availability: 'available',
@@ -341,7 +341,7 @@ export const AGENT_RISK_MODES = [
 export const PRICING_FAQ: readonly PricingFaqItem[] = [
   {
     answer:
-      'Yes. Every plitejs and platejs package, plugin, codec, sync engine, and copied shadcn UI component stays MIT open source. Paid tiers build only on public MIT APIs and never gate a core hook or bug fix.',
+      'Yes. Every platejs package, plugin, codec, sync engine, and copied shadcn UI component stays MIT open source. Paid tiers build only on public MIT APIs and never gate a core hook or bug fix.',
     question: 'Does Plate hold back core editor features from MIT?',
   },
   {
@@ -395,7 +395,7 @@ export function renderPricingMarkdown(): string {
     'Docs index: https://platejs.org/llms.txt',
     'Agent skill: `npx skills add udecode/plate --skill plate` (`/.well-known/skills/index.json`)',
     '',
-    '> Zero hosting, zero customer PII, zero private `.npmrc` packages. Every `plitejs` and `platejs` package stays MIT. Paid tiers are annual-only (no monthly plan) with v2 Beta rates locked for early orgs, perpetual fallback on installed code, and async Enterprise/OEM procurement with no sales calls.',
+    '> Zero hosting, zero customer PII, zero private `.npmrc` packages. Every `platejs` package stays MIT. Paid tiers are annual-only (no monthly plan) with v2 Beta rates locked for early orgs, perpetual fallback on installed code, and async Enterprise/OEM procurement with no sales calls.',
     '',
     '## Plans at a glance',
     '',
@@ -473,11 +473,11 @@ export function renderPricingMarkdown(): string {
     '## How Plate compares to other rich-text editors',
     '',
     'Full cited breakdown (checked 2026-12-02): https://platejs.org/docs/comparison (.md: https://platejs.org/docs/comparison.md).',
-    'Note: Plate v2 runs on its own Plite (`plitejs`) immutable-JSON runtime (not upstream Slate 0.x), ships built-in MIT real-time sync (`platejs/sync`), authored tracked changes (`platejs/authored`), and comments (`platejs/comments`), and decouples headless plugins from copy-owned shadcn UI.',
+    'Note: Plate v2 runs on its own immutable-JSON editor engine (not upstream Slate 0.x), ships built-in MIT real-time sync (`platejs/sync`), authored tracked changes (`platejs/authored`), and comments (`platejs/comments`), and decouples headless plugins from copy-owned shadcn UI.',
     '',
     '| Editor | Engine & OSS license | Commercial model & limits | Where that editor wins |',
     '| --- | --- | --- | --- |',
-    '| **Plate** | Plite (`plitejs`), MIT (full core, plugins, codecs, sync) | Free MIT forever; zero hosting or customer PII; annual-only Pro `$1,490/yr` (`$124/mo` equiv) and Business `$4,990/yr` (`$416/mo` equiv) v2 Beta rates for 1 org (unlimited devs & own apps, perpetual fallback, early access); Enterprise Custom (async, no calls) | React + shadcn/Tailwind apps wanting owned UI, MIT sync/suggestions/AI/codecs, and zero vendor hosting |',
+    '| **Plate** | Custom immutable-JSON engine, MIT (full core, plugins, codecs, sync) | Free MIT forever; zero hosting or customer PII; annual-only Pro `$1,490/yr` (`$124/mo` equiv) and Business `$4,990/yr` (`$416/mo` equiv) v2 Beta rates for 1 org (unlimited devs & own apps, perpetual fallback, early access); Enterprise Custom (async, no calls) | React + shadcn/Tailwind apps wanting owned UI, MIT sync/suggestions/AI/codecs, and zero vendor hosting |',
     '| **Tiptap** | ProseMirror, MIT core | Platform `$59` / `$179` / `$1,199/mo` (`$49` / `$149` / `$999/mo` annual, 500 / 5k / 50k cloud docs, 2 / 5 / 10 devs, `+$49/dev/mo`); Tracked Changes & AI Toolkit custom add-ons | Framework-agnostic apps (Vue, Svelte, Vanilla + React), ProseMirror ecosystem maturity, or managed Tiptap Cloud |',
     '| **Lexical** | Lexical (Meta), MIT | Free MIT (no commercial tier) | Meta-scale minimal core with near-zero deps when building bespoke UI and plugins from low-level APIs |',
     '| **Slate** | Slate (JSON tree), MIT | Free MIT (no commercial tier) | Existing Slate 0.x codebases staying on their current runtime or tiny bespoke React editors |',

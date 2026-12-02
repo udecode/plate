@@ -62,8 +62,8 @@ const CAPABILITIES: ReadonlyArray<{
   {
     demo: '/blocks/synced-block-demo',
     description: {
-      cn: '双向同步的区块、投票表格与状态追踪，基于多根 Plite 文档。',
-      en: 'Two-way synced portals, voting tables, and status trackers backed by multi-root Plite documents.',
+      cn: '双向同步的区块、投票表格与状态追踪，基于多根文档。',
+      en: 'Two-way synced portals, voting tables, and status trackers backed by multi-root documents.',
     },
     docs: { path: '/docs/roots' },
     id: 'synced',

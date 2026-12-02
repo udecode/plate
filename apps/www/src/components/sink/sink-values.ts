@@ -160,7 +160,7 @@ export const TABLE_VALUE: Value = [
           {
             children: [
               {
-                children: [{ code: true, text: 'plitejs' }],
+                children: [{ code: true, text: 'platejs/react' }],
                 type: 'paragraph',
               },
             ],
@@ -168,7 +168,7 @@ export const TABLE_VALUE: Value = [
           },
           {
             children: [
-              { children: [{ text: 'Core engine' }], type: 'paragraph' },
+              { children: [{ text: 'React adapter' }], type: 'paragraph' },
             ],
             type: 'tableCell',
           },
@@ -353,7 +353,7 @@ export const FOOTNOTE_VALUE: Value = [
       {
         children: [
           {
-            text: 'Plite validates every document change against the compiled plugin schema.',
+            text: 'Plate validates every document change against the compiled plugin schema.',
           },
         ],
         type: 'paragraph',

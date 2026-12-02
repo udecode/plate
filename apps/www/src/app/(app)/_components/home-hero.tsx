@@ -15,11 +15,11 @@ import { AnnouncementButton } from './announcement-button';
 
 export const HOME_HERO_COPY = {
   cn: {
-    announcement: 'Plate v2 · Plite 引擎、实时协作与 AI',
+    announcement: 'Plate v2 · 实时协作、AI 与可拥有 UI',
     compare: '编辑器对比',
     copyPrompt: 'Copy Prompt',
     description:
-      '基于 Plite 引擎，提供 MIT 开源插件、复制即用的 shadcn UI、实时协作、AI 协同写作、手写 Ink 与白板 Board，零供应商锁定。',
+      'MIT 开源 React 编辑器，提供复制即用的 shadcn UI、实时协作、AI 协同写作、手写 Ink 与白板 Board，零供应商锁定。',
     getStarted: '开始使用',
     prefix: '/cn',
     proof:
@@ -27,11 +27,11 @@ export const HOME_HERO_COPY = {
     title: '完全由你掌控的开源 React 编辑器',
   },
   en: {
-    announcement: 'Plate v2 · Plite engine, real-time sync & AI',
+    announcement: 'Plate v2 · Real-time sync, AI & owned UI',
     compare: 'Compare editors',
     copyPrompt: 'Copy Prompt',
     description:
-      'Open-source MIT React + Plite editor with copy-owned shadcn UI, real-time sync, AI co-authoring, Ink, and Board. Zero vendor lock-in.',
+      'Open-source MIT React editor with copy-owned shadcn UI, real-time sync, AI co-authoring, Ink, and Board. Zero vendor lock-in.',
     getStarted: 'Get Started',
     prefix: '',
     proof:

@@ -389,8 +389,8 @@ function PotionAiDraft() {
         <Line className="w-11/12" />
         <Line className="w-3/4" />
         <p className="rounded-md bg-muted px-2 py-1.5 text-xs leading-relaxed">
-          Plate v2 ships the Plite engine with self-hosted sync, so teams keep
-          their data and their code
+          Plate v2 ships with self-hosted sync, so teams keep their data and
+          their code
           <span className="ml-0.5 inline-block h-3 w-px animate-pulse bg-foreground align-middle" />
         </p>
       </div>
@@ -413,7 +413,7 @@ function PotionAiDraft() {
 }
 
 const ROADMAP_ROWS = [
-  { owner: 'bg-sky-500/70', status: 'Shipped', task: 'Plite engine' },
+  { owner: 'bg-sky-500/70', status: 'Shipped', task: 'Plate v2 core' },
   { owner: 'bg-violet-500/70', status: 'In review', task: 'DO sync rooms' },
   { owner: 'bg-foreground/30', status: 'Building', task: 'D1 snapshots' },
   { owner: 'bg-sky-500/70', status: 'Planned', task: 'Mobile editor' },

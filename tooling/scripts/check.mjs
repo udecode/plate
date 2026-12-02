@@ -1511,6 +1511,27 @@ export const steps = [
     key: [],
   },
   {
+    name: 'plate-brand',
+    land: true,
+    run: 'node tooling/scripts/check-plate-brand.mjs',
+    affected: touches(
+      'apps/www/src/app/(app)/page.tsx',
+      'apps/www/src/app/(app)/_components/',
+      'apps/www/src/app/(app)/pricing',
+      'apps/www/src/app/(app)/account',
+      'apps/www/src/app/cn/page.tsx',
+      'apps/www/src/app/cn/pricing',
+      'apps/www/src/app/cn/account',
+      'apps/www/src/components/sink/',
+      'apps/www/src/lib/pricing.ts',
+      'apps/www/src/registry/examples/',
+      'content/docs/',
+      'skills/plate/references/pricing.md',
+      'tooling/scripts/check-plate-brand.mjs'
+    ),
+    key: [],
+  },
+  {
     name: 'registry-changelog',
     land: true,
     run: 'node tooling/scripts/generate-ui-changelog-entries.mjs --check',

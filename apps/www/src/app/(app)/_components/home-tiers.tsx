@@ -45,8 +45,7 @@ const TIERS: ReadonlyArray<{
     bullets: {
       cn: [
         <>
-          所有 <Code>platejs</Code> 与 <Code>plitejs</Code>{' '}
-          包、插件、编解码器与视图
+          所有 <Code>platejs</Code> 包、插件、编解码器与视图
         </>,
         <>
           复制即用的 shadcn Plate UI 套件（
@@ -59,8 +58,7 @@ const TIERS: ReadonlyArray<{
       ],
       en: [
         <>
-          Every <Code>platejs</Code> & <Code>plitejs</Code> package, plugin,
-          codec, and view
+          Every <Code>platejs</Code> package, plugin, codec, and view
         </>,
         <>
           Copied shadcn Plate UI kits (
