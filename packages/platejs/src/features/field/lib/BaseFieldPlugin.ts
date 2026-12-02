@@ -4,6 +4,7 @@ import {
   definePlugin,
   type Descendant,
   documentReplacement,
+  type EditorDocumentValue,
   ElementApi,
   type EditorStateView,
   type ElementOf,
@@ -34,6 +35,7 @@ import {
   notifyEditorAdmissionChange,
   readEditorCommitChangesHistoryTopStep,
   readElementPropertyWrites,
+  readShownDocument,
   readViewPage,
   registerEditorAdmissionCheck,
   registerEditorTransactionGuard,
@@ -69,6 +71,7 @@ import {
   isMaxCount,
   isMinCount,
   nameProblems,
+  sameFieldValue,
   unfitSettings,
 } from './fieldRules.internal';
 
@@ -678,6 +681,134 @@ export const BaseFieldPlugin = fieldSchemaPlugin.extend(
 
       return { key, node, read };
     };
+    const pendingDeleteCache = new WeakMap<
+      EditorDocumentValue,
+      ReadonlySet<string>
+    >();
+    const fieldsOfDocument = (doc: EditorDocumentValue) => {
+      const byId = new Map<string, FieldElement>();
+      const add = (nodes: readonly Descendant[]) => {
+        for (const node of fieldsIn(nodes)) {
+          if (!byId.has(node.fieldId)) byId.set(node.fieldId, node);
+        }
+      };
+
+      add(doc.children);
+      for (const rootNodes of Object.values(doc.roots ?? {})) add(rootNodes);
+
+      return byId;
+    };
+    const pendingDeletedFieldIds = (
+      doc: EditorDocumentValue,
+      authored: NonNullable<
+        ReturnType<typeof getEditorAuthoredDocumentCapability>
+      >,
+      compiled: ReturnType<typeof getCompiledEditorSchema>
+    ): ReadonlySet<string> => {
+      const cached = pendingDeleteCache.get(doc);
+
+      if (cached) return cached;
+
+      const stored = fieldsOfDocument(doc);
+      const deletedFieldIds = new Set<string>();
+      const projected = authored.project(doc, 'proposed', compiled);
+      const surviving = projected.ok
+        ? fieldsOfDocument(projected.document)
+        : null;
+
+      for (const [fieldId, node] of stored) {
+        if (
+          surviving
+            ? !surviving.has(fieldId)
+            : authored
+                .reviewOf(doc, node, compiled)
+                .marks.some((mark) => mark.kind === 'delete')
+        ) {
+          deletedFieldIds.add(fieldId);
+        }
+      }
+
+      pendingDeleteCache.set(doc, deletedFieldIds);
+
+      return deletedFieldIds;
+    };
+
+    const assertNoPendingDeleteWrites = (
+      before: EditorDocumentValue,
+      after: EditorDocumentValue,
+      refuse: (message: string) => EditorRefusalError
+    ) => {
+      const authored = getEditorAuthoredDocumentCapability(editor);
+
+      if (!authored || authored.pending(after) === 0) return;
+
+      const compiled = getCompiledEditorSchema(editor);
+      const deletedAfter = pendingDeletedFieldIds(after, authored, compiled);
+
+      if (deletedAfter.size === 0) return;
+
+      const beforeFields = fieldsOfDocument(before);
+      const afterFields = fieldsOfDocument(after);
+      const valueMarkKeys = (review: ReturnType<typeof authored.reviewOf>) =>
+        new Set(
+          review.marks
+            .filter((mark) => mark.kind === 'format' && mark.key === 'value')
+            .map((mark) => `${mark.change}\u0000${mark.inc ?? ''}`)
+        );
+      const pendingDeleteMessage =
+        'Cannot write a field answer while a pending deletion awaits review.';
+      let afterIndex: ReturnType<typeof indexFieldNames> | undefined;
+
+      for (const [fieldId, afterNode] of afterFields) {
+        const beforeNode = beforeFields.get(fieldId);
+
+        if (sameFieldValue(beforeNode?.value, afterNode.value)) continue;
+        if (beforeNode) {
+          const beforeReview = authored.reviewOf(before, beforeNode, compiled);
+          const beforeMarks = valueMarkKeys(beforeReview);
+          const afterMarks =
+            beforeMarks.size > 0
+              ? valueMarkKeys(authored.reviewOf(after, afterNode, compiled))
+              : null;
+          const accepted = beforeReview.accepted.value;
+
+          if (
+            afterMarks &&
+            afterMarks.size < beforeMarks.size &&
+            [...afterMarks].every((k) => beforeMarks.has(k)) &&
+            (afterMarks.size > 0 ||
+              ((accepted === undefined || isFieldValue(accepted)) &&
+                sameFieldValue(afterNode.value, accepted)))
+          ) {
+            continue;
+          }
+        }
+        if (deletedAfter.has(fieldId)) throw refuse(pendingDeleteMessage);
+        if (afterNode.name === undefined) continue;
+
+        afterIndex ??= indexFieldNames([...afterFields.values()]);
+
+        if (
+          nameProblems(afterNode, afterIndex, (id) =>
+            afterFields.get(id)
+          ).includes('name-conflict')
+        ) {
+          continue;
+        }
+        for (const id of afterIndex.byRole
+          .get(afterNode.role)
+          ?.get(afterNode.name) ?? []) {
+          if (
+            deletedAfter.has(id) &&
+            (beforeNode !== undefined ||
+              !sameFieldValue(afterNode.value, afterFields.get(id)?.value))
+          ) {
+            throw refuse(pendingDeleteMessage);
+          }
+        }
+      }
+    };
+
     const readAccess = (
       reader: RuntimeAnyEditor,
       state: Pick<EditorStateView, 'value'>,
@@ -691,17 +822,31 @@ export const BaseFieldPlugin = fieldSchemaPlugin.extend(
         reader.plugin(BaseLockPlugin).read.isLocked(key);
       let waitsForReview = false;
 
-      if (!fixed && hasAuthoredRuntime(reader)) {
+      if (
+        !fixed &&
+        readShownDocument(reader) === null &&
+        hasAuthoredRuntime(reader)
+      ) {
         const authored = getEditorAuthoredDocumentCapability(reader);
 
         if (authored) {
-          waitsForReview = authored
-            .reviewOf(state.value(), node, getCompiledEditorSchema(reader))
-            .marks.some(
-              (mark) =>
-                mark.kind === 'delete' ||
-                (mark.kind === 'format' && mark.key === 'value')
-            );
+          const doc = state.value();
+
+          if (authored.pending(doc) > 0) {
+            const compiled = getCompiledEditorSchema(reader);
+
+            waitsForReview =
+              pendingDeletedFieldIds(doc, authored, compiled).has(
+                node.fieldId
+              ) ||
+              authored
+                .reviewOf(doc, node, compiled)
+                .marks.some(
+                  (mark) =>
+                    mark.kind === 'delete' ||
+                    (mark.kind === 'format' && mark.key === 'value')
+                );
+          }
         }
       }
 
@@ -784,21 +929,6 @@ export const BaseFieldPlugin = fieldSchemaPlugin.extend(
 
               const replaces =
                 commit.annotations[documentReplacement.key] === true;
-              let cachedWrites:
-                | readonly ElementPropertyWrite[]
-                | null
-                | undefined;
-              const readWrites = () => {
-                if (cachedWrites !== undefined) return cachedWrites;
-
-                cachedWrites =
-                  claimsHistoryReplay(commit) ||
-                  effects.some(({ type: effect }) => isPersistedEffect(effect))
-                    ? null
-                    : readElementPropertyWrites(editor, { before, commit });
-
-                return cachedWrites;
-              };
 
               if (
                 !collaboration &&
@@ -806,95 +936,7 @@ export const BaseFieldPlugin = fieldSchemaPlugin.extend(
                 !tags.includes('historic') &&
                 hasAuthoredRuntime(editor)
               ) {
-                const authored = getEditorAuthoredDocumentCapability(editor);
-
-                if (
-                  authored &&
-                  authored.pending(before) > 0 &&
-                  authored.pending(after) >= authored.pending(before)
-                ) {
-                  const writes = readWrites();
-                  const valueWrites =
-                    writes?.filter(
-                      ({ element, modifications }) =>
-                        isField(element) &&
-                        modifications.some(({ key }) => key === 'value')
-                    ) ?? [];
-
-                  if (valueWrites.length > 0) {
-                    const compiled = getCompiledEditorSchema(editor);
-                    const hasPendingDelete = (targetNode: FieldElement) =>
-                      authored
-                        .reviewOf(before, targetNode, compiled)
-                        .marks.some((mark) => mark.kind === 'delete');
-                    const rejectPendingDelete = () =>
-                      new EditorRefusalError(
-                        { reason: 'field-fill', role },
-                        'Cannot write a field answer while a pending deletion awaits review.'
-                      );
-
-                    let beforeFields:
-                      | {
-                          byId: Map<string, FieldElement>;
-                          index: ReturnType<typeof indexFieldNames>;
-                        }
-                      | undefined;
-                    const loadBeforeFields = () => {
-                      if (beforeFields) return beforeFields;
-
-                      const nodes: FieldElement[] = [
-                        ...fieldsIn(before.children),
-                        ...(before.roots
-                          ? Object.values(before.roots).flatMap((rootNodes) =>
-                              fieldsIn(rootNodes)
-                            )
-                          : []),
-                      ];
-                      const byId = new Map<string, FieldElement>();
-
-                      for (const node of nodes) {
-                        if (!byId.has(node.fieldId)) {
-                          byId.set(node.fieldId, node);
-                        }
-                      }
-
-                      beforeFields = {
-                        byId,
-                        index: indexFieldNames([...byId.values()]),
-                      };
-
-                      return beforeFields;
-                    };
-
-                    for (const { element } of valueWrites) {
-                      const fieldNode = element as FieldElement;
-
-                      if (hasPendingDelete(fieldNode)) {
-                        throw rejectPendingDelete();
-                      }
-                      if (fieldNode.name !== undefined) {
-                        const { byId, index } = loadBeforeFields();
-                        const heldBefore = (id: string) => byId.get(id);
-
-                        if (
-                          !nameProblems(fieldNode, index, heldBefore).includes(
-                            'name-conflict'
-                          )
-                        ) {
-                          for (const id of index.byRole
-                            .get(fieldNode.role)
-                            ?.get(fieldNode.name) ?? []) {
-                            const sibling = byId.get(id);
-
-                            if (sibling && hasPendingDelete(sibling)) {
-                              throw rejectPendingDelete();
-                            }
-                          }
-                        }
-                      }
-                    }
-                  }
-                }
+                assertNoPendingDeleteWrites(before, after, refuse);
               }
 
               if (role === null || collaboration) return;
@@ -905,7 +947,11 @@ export const BaseFieldPlugin = fieldSchemaPlugin.extend(
                 );
               }
 
-              const writes = readWrites();
+              const writes =
+                claimsHistoryReplay(commit) ||
+                effects.some(({ type: effect }) => isPersistedEffect(effect))
+                  ? null
+                  : readElementPropertyWrites(editor, { before, commit });
 
               if (
                 writes?.every(
@@ -1254,59 +1300,6 @@ export const BaseFieldPlugin = fieldSchemaPlugin.extend(
               field.name === undefined || !valuesOnly
                 ? undefined
                 : namesOfUntouchedDraft(writer, () => document.listed().nodes);
-
-            if ('value' in patch && hasAuthoredRuntime(writer)) {
-              const authored = getEditorAuthoredDocumentCapability(writer);
-
-              if (authored) {
-                const compiled = getCompiledEditorSchema(writer);
-                const snapshot = tx.value();
-                const hasPendingDelete = (targetNode: FieldElement) =>
-                  authored
-                    .reviewOf(snapshot, targetNode, compiled)
-                    .marks.some((mark) => mark.kind === 'delete');
-                const rejectPendingDelete = () =>
-                  new EditorRefusalError(
-                    { reason: 'field-fill', role: role ?? null },
-                    'Cannot write a field answer while a pending deletion awaits review.'
-                  );
-
-                if (hasPendingDelete(field)) {
-                  throw rejectPendingDelete();
-                }
-                if (next.name !== undefined) {
-                  const previewIndex =
-                    kept ??
-                    indexFieldNames(
-                      document
-                        .listed()
-                        .nodes.map((entry) =>
-                          entry.fieldId === fieldId ? next : entry
-                        )
-                    );
-                  const previewHeld = (id: string) =>
-                    id === fieldId ? next : document.held(id);
-
-                  if (
-                    !nameProblems(next, previewIndex, previewHeld).includes(
-                      'name-conflict'
-                    )
-                  ) {
-                    for (const id of previewIndex.byRole
-                      .get(next.role)
-                      ?.get(next.name) ?? []) {
-                      if (id === fieldId) continue;
-
-                      const [sibling] = held(id);
-
-                      if (sibling && hasPendingDelete(sibling)) {
-                        throw rejectPendingDelete();
-                      }
-                    }
-                  }
-                }
-              }
-            }
 
             const dropped = unfit.filter((setting) =>
               next.kind !== field.kind
