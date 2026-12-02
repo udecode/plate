@@ -4135,7 +4135,44 @@
           }
         ],
         "examples": [
-          "lint-demo"
+          "lint-demo",
+          "guardrails-demo"
+        ]
+      },
+      "type": "registry:component"
+    },
+    {
+      "name": "guardrails",
+      "title": "Compliance Guardrails",
+      "description": "Evasion-resistant terminology, banned-claim, and DLP guardrails over BaseLintPlugin with AI draft preview gating and a live compliance panel.",
+      "dependencies": [
+        "diff-match-patch-ts@^0.6.0",
+        "platejs"
+      ],
+      "registryDependencies": [
+        "https://platejs.org/r/lint.json",
+        "button"
+      ],
+      "files": [
+        {
+          "path": "src/registry/components/editor/guardrails-engine.ts",
+          "type": "registry:lib",
+          "target": "@components/editor/guardrails-engine.ts"
+        },
+        {
+          "path": "src/registry/components/editor/guardrails.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/guardrails.tsx"
+        }
+      ],
+      "meta": {
+        "docs": [
+          {
+            "route": "/docs/lint"
+          }
+        ],
+        "examples": [
+          "guardrails-demo"
         ]
       },
       "type": "registry:component"

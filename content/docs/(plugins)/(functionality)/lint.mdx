@@ -444,6 +444,25 @@ Replace a finding's text with one of its fixes, as its own undo step.
 | `severity` | `'error' \| 'info' \| 'warning'` | The severity of the rule's findings. |
 | `check` | `(text: string, context: { block: Element; editor: Editor; signal: AbortSignal }) => Iterable<LintMatch> \| PromiseLike<Iterable<LintMatch>>` | Checks one block's content text (with `U+FFFC` at each inline void). Each `LintMatch` is `{ start, end, message, fixes? }`, with UTF-16 offsets into `text` and optional `string \| LintFix` fixes. |
 
+## Compliance guardrails
+
+Install the copied `guardrails` item alongside `lint` to enforce terminology, banned claims (with optional cross-block disclosures), and checksummed DLP detectors (Luhn credit cards, SSN, IBAN, AWS keys, private keys, and API tokens) over `BaseLintPlugin`:
+
+```bash
+npx shadcn@latest add @plate/guardrails
+```
+
+<ComponentPreview
+  name="guardrails-demo"
+  caption="Switch compliance presets, inspect the AI draft preview gate before applying, fix evasion-resistant banned claims and test secrets with one click, or add the FINRA disclosure to clear cached claim findings across blocks."
+/>
+
+`guardrails-engine.ts` normalizes default-ignorable characters, combining marks, `NFKC` compatibility forms, Cyrillic and Greek lookalikes, and bidi override spans back to exact UTF-16 offsets while suppressing fixes that would split multi-character ligatures. In collaborative apps enforcing server-side `onAdmit` policy rules, live `BaseLintPlugin` squiggles flag edits as the user types while refused sync batches surface through the sync client's `keptItems()` review queue.
+
+## Pro and Business
+
+For teams scaling compliance guardrails into production workflows, [Plate Pro](/pricing) includes `@plate-pro/guardrails` (Vale-compatible rulepack import, org-over-team precedence merging with SHA-256 pinning, LanguageTool `AnnotatedText` and grounded LLM adapters with length-preserving pre-egress DLP scrubbing, and a Cloudflare check Worker deployed via `plate-deploy-cloudflare`). [Plate Business](/pricing) adds server-side `onAdmit`, comment-mutation, and pre-export compliance gates inside `@plate-business/security-kernel` and `@plate-business/compliance-pdf` plus automated evasion and export-leak CI checks in `plate verify`.
+
 ## Related docs
 
 - [Find](/docs/find)

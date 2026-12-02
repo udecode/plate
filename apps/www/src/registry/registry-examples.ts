@@ -771,6 +771,24 @@ export const demoExamples: Registry['items'] = (
       ],
       meta: { iframeHeight: 900 },
       name: 'lint-demo',
+      title: 'Lint',
+      type: 'registry:example',
+    },
+    {
+      description:
+        'Real-time compliance guardrails with evasion-resistant banned-claim and DLP rules, AI draft pre-Apply gating, cross-block disclosures, and a live compliance panel.',
+      files: [
+        {
+          path: 'examples/guardrails-demo.tsx',
+          type: 'registry:example',
+        },
+      ],
+      meta: {
+        docs: [{ route: '/docs/lint' }],
+        iframeHeight: 900,
+      },
+      name: 'guardrails-demo',
+      title: 'Compliance Guardrails',
       type: 'registry:example',
     },
     {

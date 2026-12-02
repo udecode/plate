@@ -116,7 +116,11 @@ export function useLintFindingsAt() {
   return React.useSyncExternalStore(subscribe, lint.api.at, lint.api.at);
 }
 
-export function LintPopover({ editableRef }: EditableSiblingProps) {
+export function LintPopover({
+  editableRef,
+  nonDismissableRuleIds,
+}: EditableSiblingProps &
+  Readonly<{ nonDismissableRuleIds?: ReadonlySet<string> }>) {
   const editor = useEditor();
   const lint = editor.plugin(BaseLintPlugin);
   const findings = useLintFindingsAt();
@@ -350,13 +354,22 @@ export function LintPopover({ editableRef }: EditableSiblingProps) {
                   Fix and next
                 </Button>
               )}
-              <Button
-                onClick={() => lint.api.dismiss(finding.id)}
-                size="sm"
-                variant="ghost"
-              >
-                Dismiss
-              </Button>
+              {nonDismissableRuleIds?.has(finding.ruleId) ? (
+                <span
+                  className="inline-flex items-center rounded bg-destructive/10 px-2 py-1 text-xs font-medium text-destructive"
+                  data-slot="lint-required-badge"
+                >
+                  Required
+                </span>
+              ) : (
+                <Button
+                  onClick={() => lint.api.dismiss(finding.id)}
+                  size="sm"
+                  variant="ghost"
+                >
+                  Dismiss
+                </Button>
+              )}
             </div>
           </div>
         ))}

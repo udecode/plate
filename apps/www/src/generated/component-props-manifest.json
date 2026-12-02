@@ -1680,6 +1680,48 @@
         ]
       }
     ],
+    "guardrails": [
+      {
+        "name": "GuardrailsDraftBanner",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/guardrails.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "guardrails-draft-banner"
+            ]
+          },
+          {
+            "name": "data-state"
+          }
+        ],
+        "description": "Evaluate a candidate AI draft (`AIPlugin.draftNodes` or preview `Value`) before applying it into the editor, blocking Apply when `block-commit` violations are present.",
+        "extends": [
+          "Readonly<{ draftNodes: Value; onApply?: () => void; onInsertUnchecked?: () => void; pack: CompiledGuardrailRulepack | GuardrailRulepack; }>"
+        ]
+      },
+      {
+        "name": "GuardrailsPanel",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/guardrails.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "guardrails-panel"
+            ]
+          },
+          {
+            "name": "data-state"
+          }
+        ],
+        "description": "Authoritative live compliance panel reading directly from `evaluateEditorGuardrails` (raw + accepted + proposed views) alongside clickable one-step `BaseLintPlugin` fixes.",
+        "extends": [
+          "Readonly<{ onSimulateExport?: (report: EditorGuardrailReport) => void; pack: CompiledGuardrailRulepack | GuardrailRulepack; }>"
+        ]
+      }
+    ],
     "import-toolbar-button": [
       {
         "name": "ImportToolbarButton",
@@ -1799,12 +1841,14 @@
           {
             "name": "data-slot",
             "values": [
-              "lint-popover"
+              "lint-popover",
+              "lint-required-badge"
             ]
           }
         ],
         "extends": [
-          "EditableSiblingProps"
+          "EditableSiblingProps",
+          "Readonly<{ nonDismissableRuleIds?: ReadonlySet<string> }>"
         ]
       }
     ],

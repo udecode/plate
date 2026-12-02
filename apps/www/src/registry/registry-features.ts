@@ -744,7 +744,28 @@ export const registryFeatures: Registry['items'] = [
     title: 'Lint',
     meta: {
       docs: [{ route: '/docs/lint' }],
-      examples: ['lint-demo'],
+      examples: ['lint-demo', 'guardrails-demo'],
+    },
+  },
+  {
+    files: [
+      {
+        path: 'components/editor/guardrails-engine.ts',
+        type: 'registry:lib',
+      },
+      {
+        path: 'components/editor/guardrails.tsx',
+        type: 'registry:component',
+      },
+    ],
+    name: 'guardrails',
+    type: 'registry:component',
+    description:
+      'Evasion-resistant terminology, banned-claim, and DLP guardrails over BaseLintPlugin with AI draft preview gating and a live compliance panel.',
+    title: 'Compliance Guardrails',
+    meta: {
+      docs: [{ route: '/docs/lint' }],
+      examples: ['guardrails-demo'],
     },
   },
   {
