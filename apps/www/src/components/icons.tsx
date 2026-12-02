@@ -133,6 +133,28 @@ const gitHub = (props: LucideProps) => (
   </svg>
 );
 
+const google = (props: LucideProps) => (
+  <svg viewBox="0 0 24 24" {...props}>
+    <title>Google</title>
+    <path
+      d="M21.805 10.023H12v4.145h5.617c-.242 1.32-.98 2.438-2.094 3.188v2.648h3.383c1.98-1.824 3.121-4.512 3.121-7.703 0-.77-.07-1.512-.222-2.278z"
+      fill="currentColor"
+    />
+    <path
+      d="M12 22c2.813 0 5.172-.934 6.895-2.523l-3.383-2.648c-.938.629-2.133 1.004-3.512 1.004-2.703 0-4.992-1.824-5.809-4.277H2.703v2.73A10.42 10.42 0 0012 22z"
+      fill="currentColor"
+    />
+    <path
+      d="M6.191 13.556a6.265 6.265 0 010-4.008V6.818H2.703a10.424 10.424 0 000 9.468l3.488-2.73z"
+      fill="currentColor"
+    />
+    <path
+      d="M12 5.271c1.527 0 2.898.527 3.977 1.559l2.984-2.984C17.164 2.174 14.809 1.11 12 1.11A10.42 10.42 0 002.703 6.818l3.488 2.73C7.008 7.095 9.297 5.271 12 5.271z"
+      fill="currentColor"
+    />
+  </svg>
+);
+
 const npm = (props: LucideProps) => (
   <svg viewBox="0 0 24 24" {...props}>
     <title>npm</title>
@@ -226,6 +248,7 @@ export const Icons = {
   explain: BadgeHelp,
   externalLink: ExternalLink,
   gitHub,
+  google,
   h1: Heading1,
   h2: Heading2,
   h3: Heading3,
