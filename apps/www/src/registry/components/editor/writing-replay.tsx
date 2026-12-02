@@ -634,25 +634,22 @@ export function WritingReplayPlayer({
         };
 
         const existing = structuredClone(editor.read.children());
+        const nextBlock = {
+          children: [{ text: accumulated }],
+          id: blockId,
+          type: 'paragraph',
+        };
         const existingIdx = existing.findIndex(
           (node) => 'id' in node && node.id === blockId
         );
+        const nextChildren =
+          existingIdx === -1
+            ? [...existing, nextBlock]
+            : existing.map((node, index) =>
+                index === existingIdx ? nextBlock : node
+              );
 
-        if (existingIdx !== -1) {
-          existing[existingIdx] = {
-            children: [{ text: accumulated }],
-            id: blockId,
-            type: 'paragraph',
-          };
-        } else {
-          existing.push({
-            children: [{ text: accumulated }],
-            id: blockId,
-            type: 'paragraph',
-          });
-        }
-
-        editor.update.value.replace({ children: existing });
+        editor.update.value.replace({ children: nextChildren });
 
         if (idx === LIVE_AI_SAMPLE_CHUNKS.length - 1) {
           setIsStreamingAi(false);

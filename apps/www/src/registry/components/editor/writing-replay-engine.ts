@@ -143,7 +143,7 @@ const utf8Encoder = new TextEncoder();
 const rotr = (value: number, bits: number): number =>
   (value >>> bits) | (value << (32 - bits));
 
-const sha256Bytes = (data: Uint8Array): Uint8Array => {
+const sha256Bytes = (data: Uint8Array) => {
   const bitLenHi = Math.floor((data.length * 8) / 0x1_00_00_00_00);
   const bitLenLo = (data.length * 8) >>> 0;
   const paddedLen = Math.ceil((data.length + 9) / 64) * 64;
@@ -900,7 +900,7 @@ const makeEssayValue = (blocks: {
   p3?: string;
   p4?: string;
 }): Value => {
-  const nodes: Value = [
+  const nodes: Element[] = [
     {
       children: [{ text: blocks.h1 }],
       id: 'replay-h1',
