@@ -14,10 +14,12 @@ import { fileURLToPath } from 'node:url';
 import { showAt } from './private-files.mjs';
 
 const repoRoot = fileURLToPath(new URL('../..', import.meta.url));
+const MISSING_PATH_AT_REV =
+  /^fatal: path '.*' (?:does not exist in|exists on disk, but not in) '/u;
 
-export const readBaseline = (file) => {
+export const readBaseline = (file, root = repoRoot) => {
   try {
-    return JSON.parse(readFileSync(path.join(repoRoot, file), 'utf-8'));
+    return JSON.parse(readFileSync(path.join(root, file), 'utf-8'));
   } catch (error) {
     if (error.code === 'ENOENT') return {};
     throw error;
@@ -41,8 +43,8 @@ export const lineIdentity = (text, line) =>
 
 // oxfmt owns the committed layout, so a write that skipped it would fail the
 // format check that the next lint runs.
-const writeBaseline = (file, baseline) => {
-  const target = path.join(repoRoot, file);
+const writeBaseline = (file, baseline, root = repoRoot) => {
+  const target = path.join(root, file);
   writeFileSync(target, `${JSON.stringify(sortKeys(baseline), null, 2)}\n`);
   spawnSync(path.join(repoRoot, 'node_modules/.bin/oxfmt'), [target], {
     cwd: repoRoot,
@@ -176,6 +178,7 @@ export const differences = (from, minus, coveredBy) =>
  *   lowerCommand: string;
  *   mode: string;
  *   newFindingsHelp: string;
+ *   root?: string;
  *   rules: readonly string[];
  * }} options Baseline comparison options.
  */
@@ -188,14 +191,15 @@ export function enforceBaseline({
   lowerCommand,
   mode,
   newFindingsHelp,
+  root = repoRoot,
   rules,
 }) {
-  const old = readBaseline(file);
+  const old = readBaseline(file, root);
   const base = process.env.PLATE_BASELINE_BASE || 'HEAD';
   const resolved = spawnSync(
     'git',
     ['rev-parse', '--verify', '--quiet', `${base}^{commit}`],
-    { cwd: repoRoot }
+    { cwd: root }
   );
   if (resolved.status !== 0) {
     console.error(
@@ -203,11 +207,22 @@ export function enforceBaseline({
     );
     return 1;
   }
-  const copies = boundFiles
-    .map((bounding) => showAt(repoRoot, base, bounding))
-    .filter((copy) => copy.status === 0);
+  const copies = [];
+  for (const bounding of boundFiles) {
+    const copy = showAt(root, base, bounding);
+    if (copy.status === 0) {
+      copies.push(copy.stdout);
+      continue;
+    }
+    const stderr = (copy.stderr ?? '').trim();
+    if (copy.status === 128 && MISSING_PATH_AT_REV.test(stderr)) continue;
+    console.error(
+      `[baseline] Cannot read ${bounding} at ${base}, so growth of ${file} cannot be checked: ${stderr || copy.error?.message || `git exited ${copy.status}`}`
+    );
+    return 1;
+  }
   if (copies.length > 0) {
-    const bound = mergeBaselines(copies.map((copy) => JSON.parse(copy.stdout)));
+    const bound = mergeBaselines(copies.map((copy) => JSON.parse(copy)));
     const raised = differences(
       Object.fromEntries(
         Object.keys(bound).map((rule) => [rule, old[rule] ?? {}])
@@ -254,7 +269,7 @@ export function enforceBaseline({
         Object.hasOwn(old, rule) ? old[rule] : (found[rule] ?? {}),
       ])
     );
-    writeBaseline(file, seeded);
+    writeBaseline(file, seeded, root);
     console.info(`Seeded ${added.length} rules in ${file}.`);
     return 0;
   }
@@ -315,7 +330,7 @@ export function enforceBaseline({
       ];
     })
   );
-  writeBaseline(file, lowered);
+  writeBaseline(file, lowered, root);
   console.info(
     downgraded > 0
       ? `Dropped ${dropped} entries and downgraded ${downgraded} entries in ${file}.`
