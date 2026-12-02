@@ -1,5 +1,5 @@
 {
-  "generation": "2df67e6522ee2d9fe3c63418ed0873448bd9b40d23cc88b94719a5221914d7d0",
+  "generation": "4a859301cf8e76b5947873e71d24262f0ca88018dc28b0c6b3fff314e0875606",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -737,6 +737,11 @@
               "path": "components/editor/inline-combobox.tsx",
               "type": "registry:component",
               "target": "@components/editor/inline-combobox.tsx"
+            },
+            {
+              "path": "components/editor/rank-options.ts",
+              "type": "registry:component",
+              "target": "@components/editor/rank-options.ts"
             }
           ],
           "meta": {
@@ -10067,6 +10072,11 @@
               "path": "components/editor/inline-combobox.tsx",
               "type": "registry:component",
               "target": "@components/editor/inline-combobox.tsx"
+            },
+            {
+              "path": "components/editor/rank-options.ts",
+              "type": "registry:component",
+              "target": "@components/editor/rank-options.ts"
             }
           ],
           "meta": {

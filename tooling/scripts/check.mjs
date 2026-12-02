@@ -706,8 +706,22 @@ export const steps = [
     affected: runsScript(
       'apps/www/scripts/autoformat-input-rules.ts',
       'apps/www/scripts/autoformat-input-rules',
-      'apps/www/src/registry/components/editor/',
+      'apps/www/src/registry/components/editor/autoformat.tsx',
+      'apps/www/src/registry/components/editor/basic-marks.tsx',
       'tooling/scripts/finding-baseline.mjs'
+    ),
+    key: [],
+  },
+  {
+    name: 'menu-ranking-invariants',
+    cores: 1,
+    private: true,
+    run: 'pnpm check:menu-ranking-invariants',
+    light: 'pnpm check:menu-ranking-invariants --light',
+    affected: runsScript(
+      'apps/www/scripts/menu-ranking-invariants.ts',
+      'apps/www/src/registry/components/editor/rank-options.ts',
+      'apps/www/src/registry/lib/emoji-data.ts'
     ),
     key: [],
   },

@@ -56,6 +56,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-02-rank-options-and-menu-ranking",
+      "href": "/registry/changelog/2026-12-02-rank-options-and-menu-ranking.json",
+      "status": "draft",
+      "kind": "fix",
+      "summary": "Extract pure rank-options module, fix Unicode ligature and emoji ranking, and flatten reference search results",
+      "change": {
+        "type": "source",
+        "date": "2026-12-02",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["inline-combobox", "reference", "footnote", "emoji-data"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-02-ui-print-sync-realm-hardening",
       "href": "/registry/changelog/2026-12-02-ui-print-sync-realm-hardening.json",
       "status": "draft",

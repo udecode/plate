@@ -733,6 +733,11 @@
           "path": "src/registry/components/editor/inline-combobox.tsx",
           "type": "registry:component",
           "target": "@components/editor/inline-combobox.tsx"
+        },
+        {
+          "path": "src/registry/components/editor/rank-options.ts",
+          "type": "registry:component",
+          "target": "@components/editor/rank-options.ts"
         }
       ],
       "meta": {

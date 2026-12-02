@@ -31,6 +31,8 @@ import * as React from 'react';
 
 import { useVisibleAnchor } from '@/registry/hooks/use-visible-anchor';
 
+import { type RankedOption, rankOptions } from './rank-options';
+
 type AnchorRectCache = {
   editable: HTMLDivElement | null;
   key: string;
@@ -349,133 +351,6 @@ const useInlineComboboxContext = () => {
 /** The text typed after the trigger, or `''` when no trigger is active. */
 const useInlineComboboxQuery = () =>
   useInlineComboboxContext().match?.query ?? '';
-
-type RankedOption = {
-  label: string;
-  group?: string;
-  keywords?: readonly string[];
-};
-
-type Word = {
-  folded: string;
-  nonAscii: boolean;
-  raw: string;
-};
-
-const COMBINING_MARKS = /\p{M}+/gu;
-const NON_ASCII = /[^\p{ASCII}]/u;
-
-const collator = new Intl.Collator(undefined, {
-  sensitivity: 'base',
-  usage: 'search',
-});
-
-const foldWord = (word: string) =>
-  word.normalize('NFD').replace(COMBINING_MARKS, '').toUpperCase();
-
-const toWords = (text: string): Word[] =>
-  text
-    .trim()
-    .split(/\s+/)
-    .map((raw) => {
-      const nonAscii = NON_ASCII.test(raw);
-
-      return {
-        folded: nonAscii ? foldWord(raw) : raw.toUpperCase(),
-        nonAscii,
-        raw,
-      };
-    });
-
-const sameWord = (a: Word, b: Word) =>
-  (a.folded.length > 0 && a.folded === b.folded) ||
-  ((a.nonAscii || b.nonAscii) && collator.compare(a.raw, b.raw) === 0);
-
-const startsWithWord = (candidate: Word, query: Word) =>
-  (query.folded.length > 0 && candidate.folded.startsWith(query.folded)) ||
-  ((candidate.nonAscii || query.nonAscii) &&
-    collator.compare(candidate.raw.slice(0, query.raw.length), query.raw) ===
-      0);
-
-const sameWords = (textWords: readonly Word[], queryWords: readonly Word[]) =>
-  textWords.length === queryWords.length &&
-  queryWords.every((word, i) => sameWord(textWords[i], word));
-
-const startsWithWords = (
-  textWords: readonly Word[],
-  queryWords: readonly Word[]
-) => {
-  const last = queryWords.length - 1;
-
-  return queryWords.every((word, i) => {
-    const textWord = textWords[i];
-
-    return (
-      textWord !== undefined &&
-      (i === last ? startsWithWord(textWord, word) : sameWord(textWord, word))
-    );
-  });
-};
-
-const matchesWords = (
-  textWords: readonly Word[],
-  queryWords: readonly Word[]
-) => {
-  const last = queryWords.length - 1;
-
-  return queryWords.every((word, i) =>
-    textWords.some((textWord) =>
-      i === last ? startsWithWord(textWord, word) : sameWord(textWord, word)
-    )
-  );
-};
-
-const matchBand = (
-  { group, keywords = [], label }: RankedOption,
-  queryWords: readonly Word[]
-) => {
-  const labelWords = toWords(label);
-
-  if (sameWords(labelWords, queryWords)) return 0;
-
-  const keywordWords = keywords.map(toWords);
-
-  if (keywordWords.some((words) => sameWords(words, queryWords))) return 0;
-  if (matchesWords(labelWords, queryWords)) {
-    return startsWithWords(labelWords, queryWords) ? 1 : 2;
-  }
-  if (keywordWords.some((words) => matchesWords(words, queryWords))) return 3;
-
-  return group !== undefined && matchesWords(toWords(group), queryWords)
-    ? 3
-    : null;
-};
-
-/**
- * The options `query` keeps, best match first: the label or a keyword equals
- * the query, then the label starts with it, then a later word of the label
- * does, then a keyword or the group does. Equal matches keep the given order,
- * and a blank query keeps every option.
- */
-const rankOptions = <T extends RankedOption>(
-  options: readonly T[],
-  query: string
-): T[] => {
-  const search = query.trim();
-
-  if (!search) return [...options];
-
-  const words = toWords(search);
-
-  return options
-    .flatMap((option) => {
-      const band = matchBand(option, words);
-
-      return band === null ? [] : [{ band, option }];
-    })
-    .sort((a, b) => a.band - b.band)
-    .map(({ option }) => option);
-};
 
 // The popup's DOM holds the option order, because `rankOptions` can reorder
 // already-mounted keyed items on any query without remounting them.
@@ -1174,6 +1049,7 @@ export {
   InlineComboboxGroup,
   InlineComboboxGroupLabel,
   InlineComboboxItem,
+  type RankedOption,
   rankOptions,
   useInlineComboboxDismiss,
   useInlineComboboxMatch,

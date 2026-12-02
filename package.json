@@ -33,6 +33,7 @@
     "check:delete-paste-ranges": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/delete-paste-ranges.ts",
     "check:markdown-round-trip": "bun --preload ./config/plite-source-aliases.ts packages/platejs/scripts/markdown-round-trip.ts",
     "check:autoformat-rules": "bun --preload ./config/plite-source-aliases.ts apps/www/scripts/autoformat-input-rules.ts",
+    "check:menu-ranking-invariants": "bun --preload ./config/plite-source-aliases.ts apps/www/scripts/menu-ranking-invariants.ts",
     "check:docx-import-report": "bun --preload ./config/plite-source-aliases.ts packages/platejs/scripts/docx-import-report.ts",
     "check:docx-round-trip": "bun --preload ./config/plite-source-aliases.ts packages/platejs/scripts/docx-round-trip.ts",
     "check:table-grid": "bun --preload ./config/plite-source-aliases.ts packages/platejs/scripts/table-grid-commands.ts",

@@ -440,6 +440,14 @@ type IndexedEntry = {
   words: readonly string[];
 };
 
+const COMBINING_MARKS = /\p{M}+/gu;
+const NON_ASCII = /[^\p{ASCII}]/u;
+
+const foldEmojiText = (text: string) =>
+  NON_ASCII.test(text)
+    ? text.normalize('NFD').replace(COMBINING_MARKS, '').toLowerCase()
+    : text.toLowerCase();
+
 const indexes = new WeakMap<readonly EmojiEntry[], IndexedEntry[]>();
 
 function getIndex(entries: readonly EmojiEntry[]) {
@@ -447,14 +455,15 @@ function getIndex(entries: readonly EmojiEntry[]) {
 
   if (!index) {
     index = entries.map((entry) => {
-      const label = entry.label.toLowerCase();
-      const shortcodes = entry.shortcodes.map((code) => code.toLowerCase());
+      const label = foldEmojiText(entry.label);
+      const shortcodes = entry.shortcodes.map(foldEmojiText);
+      const tags = entry.tags.map(foldEmojiText);
 
       return {
         entry,
         label,
         shortcodes,
-        text: [label, ...entry.tags, ...shortcodes].join('\n').toLowerCase(),
+        text: [label, ...tags, ...shortcodes].join('\n'),
         words: label.split(SEPARATOR_PATTERN),
       };
     });
@@ -469,19 +478,25 @@ function getIndex(entries: readonly EmojiEntry[]) {
 const rank = (
   { label, shortcodes, text, words }: IndexedEntry,
   query: string,
+  shortcodeQuery: string,
   tokens: readonly string[],
   spaced: string
 ) => {
-  if (shortcodes.includes(query)) return { length: 0, rank: 0 };
+  if (shortcodes.includes(query) || shortcodes.includes(shortcodeQuery)) {
+    return { length: 0, rank: 0 };
+  }
+
+  let shortest = Infinity;
+
+  for (const code of shortcodes) {
+    if (code.startsWith(query) || code.startsWith(shortcodeQuery)) {
+      shortest = Math.min(shortest, code.length);
+    }
+  }
+
+  if (shortest !== Infinity) return { length: shortest, rank: 1 };
 
   if (text.includes(query)) {
-    let shortest = Infinity;
-
-    for (const code of shortcodes) {
-      if (code.startsWith(query)) shortest = Math.min(shortest, code.length);
-    }
-
-    if (shortest !== Infinity) return { length: shortest, rank: 1 };
     if (words.some((word) => word.startsWith(query))) {
       return { length: 0, rank: 2 };
     }
@@ -510,10 +525,11 @@ export function searchEmojis(
   entries: readonly EmojiEntry[],
   query: string
 ): EmojiEntry[] {
-  const search = query.trim().toLowerCase().replace(TRAILING_COLON, '');
+  const search = foldEmojiText(query.trim()).replace(TRAILING_COLON, '');
 
   if (!search) return [];
 
+  const shortcodeQuery = search.replace(/-/g, '_');
   const tokens = search.split(SEPARATOR_PATTERN).filter(Boolean);
   const spaced = tokens.join(' ');
   const index = getIndex(entries);
@@ -525,7 +541,7 @@ export function searchEmojis(
   }> = [];
 
   for (let order = 0; order < index.length; order++) {
-    const ranked = rank(index[order], search, tokens, spaced);
+    const ranked = rank(index[order], search, shortcodeQuery, tokens, spaced);
 
     if (ranked) matches.push({ entry: index[order].entry, order, ...ranked });
   }

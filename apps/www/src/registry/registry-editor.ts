@@ -354,6 +354,10 @@ export const editorComponents: Registry['items'] = [
         path: 'components/editor/inline-combobox.tsx',
         type: 'registry:component',
       },
+      {
+        path: 'components/editor/rank-options.ts',
+        type: 'registry:component',
+      },
     ],
     meta: {
       docs: [{ route: '/docs/combobox' }],

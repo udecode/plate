@@ -321,7 +321,10 @@
     },
     {
       "name": "inline-combobox",
-      "files": ["apps/www/src/registry/components/editor/inline-combobox.tsx"],
+      "files": [
+        "apps/www/src/registry/components/editor/inline-combobox.tsx",
+        "apps/www/src/registry/components/editor/rank-options.ts"
+      ],
       "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
       "diagnostics": []
     },

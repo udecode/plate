@@ -1,0 +1,68 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-02-rank-options-and-menu-ranking",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-02-rank-options-and-menu-ranking.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-02",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Extract pure rank-options module, fix Unicode ligature and emoji ranking, and flatten reference search results",
+  "targets": [
+    {
+      "name": "inline-combobox",
+      "files": [
+        "apps/www/src/registry/components/editor/inline-combobox.tsx",
+        "apps/www/src/registry/components/editor/rank-options.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "reference",
+      "files": ["apps/www/src/registry/components/editor/reference.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "footnote",
+      "files": ["apps/www/src/registry/components/editor/footnote.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "emoji-data",
+      "files": ["apps/www/src/registry/lib/emoji-data.ts"],
+      "definitionFiles": ["apps/www/src/registry/registry-lib.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-02-inline-combobox-extract-pure-rank-options-414907ff",
+      "kind": "fix",
+      "summary": "Move `rankOptions` and `foldSearchText` into a pure `rank-options.ts` helper bundled with `inline-combobox`, fix Unicode ligature prefix matching (`Æ`/`Œ`/`Ĳ`/`Ø`/`Ł`/`Đ`), flatten `ReferenceCombobox` search results so exact clauses rank ahead of partial documents, support multi-word footnote preview search, and add accent folding and hyphen/underscore shortcode matching to `searchEmojis`.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["inline-combobox", "reference", "footnote", "emoji-data"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-02",
+          "entry": "2026-12-02-rank-options-and-menu-ranking",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

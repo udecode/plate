@@ -1,0 +1,14 @@
+---
+id: 2026-12-02-rank-options-and-menu-ranking
+date: 2026-12-02
+status: draft
+kind: fix
+summary: 'Extract pure rank-options module, fix Unicode ligature and emoji ranking, and flatten reference search results'
+change: { 'type': 'source', 'date': '2026-12-02', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2026-12-02-inline-combobox-extract-pure-rank-options-414907ff","kind":"fix","migrationNotes":[]} -->
+
+- **`inline-combobox`**, **`reference`**, **`footnote`**, **`emoji-data`**: Move `rankOptions` and `foldSearchText` into a pure `rank-options.ts` helper bundled with `inline-combobox`, fix Unicode ligature prefix matching (`Æ`/`Œ`/`Ĳ`/`Ø`/`Ł`/`Đ`), flatten `ReferenceCombobox` search results so exact clauses rank ahead of partial documents, support multi-word footnote preview search, and add accent folding and hyphen/underscore shortcode matching to `searchEmojis`.

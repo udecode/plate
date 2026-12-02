@@ -108,6 +108,7 @@ vitest.config.*
 /apps/plite/scripts/plite-static-server.*
 /apps/plite/scripts/serve.*
 /apps/www/scripts/autoformat-input-rules*
+/apps/www/scripts/menu-ranking-invariants*
 /apps/www/scripts/*-probe.mts
 /apps/www/scripts/run-*-perf.mts
 /apps/www/scripts/registry-create-install-e2e*

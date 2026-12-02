@@ -41,6 +41,7 @@ import {
   InlineComboboxItem,
   useInlineComboboxQuery,
 } from '@/registry/components/editor/inline-combobox';
+import { foldSearchText } from '@/registry/components/editor/rank-options';
 
 // Markdown keeps these labels byte for byte up to CommonMark's 999-char limit;
 // `&`, `;`, spaces, or longer labels turn into entities or plain text on parse.
@@ -662,15 +663,11 @@ export function FootnoteCombobox({ editableRef }: EditableSiblingProps) {
   );
 }
 
-const COMBINING_MARKS = /\p{M}+/gu;
-
-const foldSearchText = (text: string) =>
-  text.normalize('NFD').replace(COMBINING_MARKS, '').toUpperCase();
-
 const footnoteMatchBand = (
   ref: string,
   text: string | undefined,
-  foldedQuery: string
+  foldedQuery: string,
+  queryWords: readonly string[]
 ) => {
   const foldedRef = foldSearchText(ref);
 
@@ -680,11 +677,29 @@ const footnoteMatchBand = (
 
   const foldedText = text ? foldSearchText(text) : '';
 
-  if (!foldedText.includes(foldedQuery)) return null;
+  if (!foldedText) return null;
 
-  return foldedText.split(/\s+/).some((word) => word.startsWith(foldedQuery))
-    ? 3
-    : 4;
+  const previewWords = foldedText.split(/\s+/);
+
+  if (foldedText.includes(foldedQuery)) {
+    return previewWords.some((word) => word.startsWith(foldedQuery)) ? 3 : 4;
+  }
+
+  if (queryWords.length > 1) {
+    const last = queryWords.length - 1;
+    const matchesWords = queryWords.every((queryWord, index) =>
+      previewWords.some((word) =>
+        index === last ? word.startsWith(queryWord) : word === queryWord
+      )
+    );
+
+    if (matchesWords) return 3;
+    if (queryWords.every((queryWord) => foldedText.includes(queryWord))) {
+      return 4;
+    }
+  }
+
+  return null;
 };
 
 function FootnoteComboboxContent() {
@@ -704,6 +719,7 @@ function FootnoteComboboxContent() {
   const proposedRef = createdRef || nextRef;
   const lowerQuery = query.toLowerCase();
   const foldedQuery = foldSearchText(query);
+  const queryWords = foldedQuery ? foldedQuery.split(/\s+/) : [];
   // Markdown matches labels case-insensitively, so `alpha` and `Alpha` are one
   // footnote.
   const showCreateOption =
@@ -717,7 +733,8 @@ function FootnoteComboboxContent() {
           const band = footnoteMatchBand(
             footnote.ref,
             footnote.text,
-            foldedQuery
+            foldedQuery,
+            queryWords
           );
 
           return band === null ? [] : [{ band, footnote }];
