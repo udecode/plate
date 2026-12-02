@@ -1622,6 +1622,22 @@ export const steps = [
     filesOnly: true,
   },
   {
+    name: 'private-api',
+    land: true,
+    quick: true,
+    holds: [
+      'packages/plitejs/dist',
+      'packages/platejs/dist',
+      'packages/cli/dist',
+    ],
+    private: true,
+    run: 'sh -c "pnpm turbo run build --filter=plitejs --filter=platejs --filter=@platejs/cli && cd api && pnpm run check:pro-catalog && pnpm run check:business && pnpm typecheck && pnpm test"',
+    affected: touches('api/', 'business/'),
+    key: [],
+    filesOnly: true,
+    standaloneLockfiles: true,
+  },
+  {
     name: 'private-imports',
     land: true,
     run: 'node tooling/scripts/git-private.mjs imports',
