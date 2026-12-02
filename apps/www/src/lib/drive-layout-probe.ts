@@ -60,7 +60,7 @@ const FULL_BLEED_SLOTS = new Set([
   'tabs-list',
 ]);
 const FULL_BLEED_PREVIEW_ANCESTORS =
-  '[role="toolbar"], [data-slate-editor="true"], [contenteditable="true"], pre, code, table, iframe, [data-full-bleed="true"]';
+  '[role="toolbar"], [data-slate-editor="true"], [contenteditable="true"], [data-board-frame-name], pre, code, table, iframe, [data-full-bleed="true"]';
 const ITEM_ROLES = new Set([
   'menuitem',
   'menuitemcheckbox',
