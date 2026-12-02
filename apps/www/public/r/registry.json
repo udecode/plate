@@ -5704,6 +5704,52 @@
       "type": "registry:component"
     },
     {
+      "name": "synced-block",
+      "title": "Synced Blocks & Loop Components",
+      "description": "Two-way synced block portals, Loop-style voting tables with quorum tracking, and live status trackers over shared content roots.",
+      "dependencies": [
+        "diff-match-patch-ts@^0.6.0",
+        "platejs"
+      ],
+      "registryDependencies": [
+        "button"
+      ],
+      "files": [
+        {
+          "path": "src/registry/components/editor/synced-block-engine.ts",
+          "type": "registry:lib",
+          "target": "@components/editor/synced-block-engine.ts"
+        },
+        {
+          "path": "src/registry/components/editor/synced-block-plugin.ts",
+          "type": "registry:lib",
+          "target": "@components/editor/synced-block-plugin.ts"
+        },
+        {
+          "path": "src/registry/components/editor/synced-block.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/synced-block.tsx"
+        },
+        {
+          "path": "src/registry/components/editor/synced-block-static.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/synced-block-static.tsx"
+        }
+      ],
+      "meta": {
+        "docs": [
+          {
+            "route": "/docs/roots",
+            "title": "Roots"
+          }
+        ],
+        "examples": [
+          "synced-block-demo"
+        ]
+      },
+      "type": "registry:component"
+    },
+    {
       "name": "ai-api",
       "dependencies": [
         "@ai-sdk/gateway@4",

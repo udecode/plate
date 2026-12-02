@@ -1,5 +1,5 @@
 {
-  "generation": "2e473847d8bb613683531aea4b0751d85b1d4cc630eeeb31f79de9510131b996",
+  "generation": "2fe235e26edf5e95b08b4796b24999e1c7cb7c26523da72bc93c1acb614068d2",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -5787,6 +5787,53 @@
           ]
         },
         {
+          "files": [
+            {
+              "path": "components/editor/synced-block-engine.ts",
+              "type": "registry:lib",
+              "target": "@components/editor/synced-block-engine.ts"
+            },
+            {
+              "path": "components/editor/synced-block-plugin.ts",
+              "type": "registry:lib",
+              "target": "@components/editor/synced-block-plugin.ts"
+            },
+            {
+              "path": "components/editor/synced-block.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/synced-block.tsx"
+            },
+            {
+              "path": "components/editor/synced-block-static.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/synced-block-static.tsx"
+            }
+          ],
+          "name": "synced-block",
+          "type": "registry:component",
+          "description": "Two-way synced block portals, Loop-style voting tables with quorum tracking, and live status trackers over shared content roots.",
+          "title": "Synced Blocks & Loop Components",
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/roots",
+                "title": "Roots"
+              }
+            ],
+            "examples": [
+              "synced-block-demo"
+            ]
+          },
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "button"
+          ]
+        },
+        {
           "dependencies": [
             "@ai-sdk/gateway@4",
             "ai@7",
@@ -8885,6 +8932,37 @@
             "@plate/toolbar",
             "button",
             "input"
+          ]
+        },
+        {
+          "description": "Embed live two-way synced:<id> portals, Loop voting tables with quorum progress, and status trackers across split documents with real-time mirroring and ACL preview.",
+          "files": [
+            {
+              "path": "examples/synced-block-demo.tsx",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/roots",
+                "title": "Roots"
+              }
+            ],
+            "registry": false
+          },
+          "name": "synced-block-demo",
+          "title": "Synced Blocks & Loop Components",
+          "type": "registry:example",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/editor",
+            "@plate/synced-block",
+            "@plate/toolbar",
+            "button"
           ]
         },
         {
@@ -16053,6 +16131,53 @@
           ]
         },
         {
+          "files": [
+            {
+              "path": "components/editor/synced-block-engine.ts",
+              "type": "registry:lib",
+              "target": "@components/editor/synced-block-engine.ts"
+            },
+            {
+              "path": "components/editor/synced-block-plugin.ts",
+              "type": "registry:lib",
+              "target": "@components/editor/synced-block-plugin.ts"
+            },
+            {
+              "path": "components/editor/synced-block.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/synced-block.tsx"
+            },
+            {
+              "path": "components/editor/synced-block-static.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/synced-block-static.tsx"
+            }
+          ],
+          "name": "synced-block",
+          "type": "registry:component",
+          "description": "Two-way synced block portals, Loop-style voting tables with quorum tracking, and live status trackers over shared content roots.",
+          "title": "Synced Blocks & Loop Components",
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/roots",
+                "title": "Roots"
+              }
+            ],
+            "examples": [
+              "synced-block-demo"
+            ]
+          },
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "button"
+          ]
+        },
+        {
           "dependencies": [
             "@ai-sdk/gateway@4",
             "ai@7",
@@ -19151,6 +19276,37 @@
             "@plate/toolbar",
             "button",
             "input"
+          ]
+        },
+        {
+          "description": "Embed live two-way synced:<id> portals, Loop voting tables with quorum progress, and status trackers across split documents with real-time mirroring and ACL preview.",
+          "files": [
+            {
+              "path": "examples/synced-block-demo.tsx",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/roots",
+                "title": "Roots"
+              }
+            ],
+            "registry": false
+          },
+          "name": "synced-block-demo",
+          "title": "Synced Blocks & Loop Components",
+          "type": "registry:example",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/editor",
+            "@plate/synced-block",
+            "@plate/toolbar",
+            "button"
           ]
         },
         {

@@ -1301,6 +1301,19 @@ export const demoExamples: Registry['items'] = (
     },
     {
       description:
+        'Embed live two-way synced:<id> portals, Loop voting tables with quorum progress, and status trackers across split documents with real-time mirroring and ACL preview.',
+      files: [
+        { path: 'examples/synced-block-demo.tsx', type: 'registry:example' },
+      ],
+      meta: {
+        docs: [{ route: '/docs/roots', title: 'Roots' }],
+      },
+      name: 'synced-block-demo',
+      title: 'Synced Blocks & Loop Components',
+      type: 'registry:example',
+    },
+    {
+      description:
         'Author a lease template: insert fields from the toolbar and click a chip to change its kind, role, name or condition.',
       files: [
         { path: 'examples/field-authoring-demo.tsx', type: 'registry:example' },

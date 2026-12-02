@@ -399,6 +399,37 @@ regions. Use [DOM coverage boundaries](/docs/dom-coverage)
 when the content is in the same root but intentionally not mounted, such as a
 closed accordion body or inactive tab panel.
 
+## Synced blocks and live components
+
+Install the copied `@plate/synced-block` registry item to embed live two-way
+synced portals, voting tables, and status trackers across documents on top of
+shared `synced:<id>` content roots:
+
+```bash
+npx shadcn@latest add @plate/synced-block
+```
+
+The kit stores shared rich text and structured component state (`voting_table`
+and `status_tracker`) inside the shared `synced:<id>` root rather than on each
+host portal element, so edits, votes, and status updates mirror across every
+mounted portal without nested editors. Use `attachSyncedBlockPortal` to attach a
+shared portal inside bound sync rooms, `unsyncSyncedBlockPortal` to unwrap a
+local portal into ordinary blocks, and `validateSyncedGraph` to reject cyclic or
+overly deep embeds.
+
+<ComponentPreview
+  name="synced-block-demo"
+  caption="Edit text, cast votes, or cycle tracker statuses in either document to see live mirroring across synced portals, or switch to External Guest to verify restricted components stay opaque."
+/>
+
 ## Pro and Business
 
-Plate Pro ships `@plate-pro/synced-block` for cross-document `synced:` root references with subscriber sync and flush policies, plus `@plate-pro/disclosure` for named-tab audience projection and counterparty sub-rooms. Plate Business adds `@plate-business/security-kernel` for server-side multi-tab and named-root redaction. See [Pricing](/pricing).
+Plate Pro ships `@plate-pro/synced-block` (with `plate-deploy-cloudflare` deploy
+automation) for cross-document `synced:` root replication, Cloudflare Durable
+Object fanout, D1 canonical CAS storage, and reconnect reconciliation, plus
+`@plate-pro/disclosure` for named-tab audience projection and counterparty
+sub-rooms. Plate Business adds `@plate-business/security-kernel` and
+`@plate-business/security-proof` (plus `plate verify` CI) for server-enforced
+multi-root write ACLs (`canWriteRoot`), zero-existence-oracle component
+projection, DAG cycle/depth guards, signed `psv1.` vote/quorum receipts, and
+WORM audit chains. See [Pricing](/pricing).

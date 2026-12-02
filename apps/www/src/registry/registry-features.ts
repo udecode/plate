@@ -1561,4 +1561,33 @@ export const registryFeatures: Registry['items'] = [
       examples: ['emailpress-demo'],
     },
   },
+  {
+    files: [
+      {
+        path: 'components/editor/synced-block-engine.ts',
+        type: 'registry:lib',
+      },
+      {
+        path: 'components/editor/synced-block-plugin.ts',
+        type: 'registry:lib',
+      },
+      {
+        path: 'components/editor/synced-block.tsx',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/synced-block-static.tsx',
+        type: 'registry:component',
+      },
+    ],
+    name: 'synced-block',
+    type: 'registry:component',
+    description:
+      'Two-way synced block portals, Loop-style voting tables with quorum tracking, and live status trackers over shared content roots.',
+    title: 'Synced Blocks & Loop Components',
+    meta: {
+      docs: [{ route: '/docs/roots', title: 'Roots' }],
+      examples: ['synced-block-demo'],
+    },
+  },
 ];

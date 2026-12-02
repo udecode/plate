@@ -215,7 +215,7 @@ export const PRICING_TIERS: readonly PricingTier[] = [
       {
         availability: 'early-access',
         label:
-          '22 deterministic must-fail security canaries across redaction, records ACLs, sources/backlinks, context chips, procedures, agent confinement, mutation budgets, multi-agent rooms, formal approvals & signed comparison receipts, compliance guardrails, clause playbooks, locked templates/signing, emailpress paywall/broadcast isolation, comment governance, audit chains & compliance PDF (zero customer PII)',
+          '23 deterministic must-fail security canaries across redaction, multi-root synced components & signed vote/quorum receipts, records ACLs, sources/backlinks, context chips, procedures, agent confinement, mutation budgets, multi-agent rooms, formal approvals & signed comparison receipts, compliance guardrails, clause playbooks, locked templates/signing, emailpress paywall/broadcast isolation, comment governance, audit chains & compliance PDF (zero customer PII)',
       },
     ],
     description:

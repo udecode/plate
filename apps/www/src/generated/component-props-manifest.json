@@ -2989,6 +2989,89 @@
         ]
       }
     ],
+    "synced-block": [
+      {
+        "name": "SyncedBlockElement",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/synced-block.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-editor-root-chrome-ignore",
+            "values": [
+              "true"
+            ]
+          },
+          {
+            "name": "data-slot",
+            "values": [
+              "synced-access-popover",
+              "synced-block",
+              "synced-block-cycle",
+              "synced-block-loading",
+              "synced-block-unavailable",
+              "synced-hosts-popover"
+            ]
+          }
+        ],
+        "extends": [
+          "EditorElementProps<typeof BaseSyncedBlockPlugin>"
+        ]
+      },
+      {
+        "name": "SyncedBlockElementStatic",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/synced-block-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "synced-block-cycle-static",
+              "synced-block-static"
+            ]
+          },
+          {
+            "name": "data-synced-block-id"
+          }
+        ],
+        "extends": [
+          "EditorElementProps<typeof BaseSyncedBlockPlugin>"
+        ]
+      },
+      {
+        "name": "SyncedComponentStateElement",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/synced-block.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "synced-component-state"
+            ]
+          }
+        ],
+        "extends": [
+          "EditorElementProps<typeof BaseSyncedComponentStatePlugin>"
+        ]
+      },
+      {
+        "name": "SyncedComponentStateElementStatic",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/synced-block-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "synced-component-state-unavailable",
+              "synced-status-tracker-static",
+              "synced-voting-table-static"
+            ]
+          }
+        ],
+        "extends": [
+          "EditorElementProps<typeof BaseSyncedComponentStatePlugin>"
+        ]
+      }
+    ],
     "table": [
       {
         "name": "TableElement",
