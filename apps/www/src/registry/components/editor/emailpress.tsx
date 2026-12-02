@@ -6,6 +6,7 @@ import {
   CopyIcon,
   ExternalLinkIcon,
   EyeIcon,
+  FileTextIcon,
   LockIcon,
   SparklesIcon,
 } from 'lucide-react';
@@ -546,16 +547,50 @@ export function EmailPressToolbar() {
   );
 }
 
-type PreviewMode =
-  | 'email-dark'
-  | 'email-desktop'
-  | 'email-mobile'
-  | 'html'
-  | 'text'
-  | 'web';
+const PREVIEW_MODES: ReadonlyArray<{
+  icon?: React.ReactNode;
+  label: string;
+  mode:
+    | 'email-dark'
+    | 'email-desktop'
+    | 'email-mobile'
+    | 'html'
+    | 'text'
+    | 'web';
+}> = [
+  {
+    icon: <EyeIcon className="size-3.5" />,
+    label: 'Email',
+    mode: 'email-desktop',
+  },
+  { label: 'Mobile', mode: 'email-mobile' },
+  {
+    icon: <SparklesIcon className="size-3.5" />,
+    label: 'Dark',
+    mode: 'email-dark',
+  },
+  {
+    icon: <ExternalLinkIcon className="size-3.5" />,
+    label: 'Web Page',
+    mode: 'web',
+  },
+  {
+    icon: <FileTextIcon className="size-3.5" />,
+    label: 'Plain Text',
+    mode: 'text',
+  },
+  { icon: <Code2Icon className="size-3.5" />, label: 'HTML', mode: 'html' },
+];
+
+type PreviewMode = (typeof PREVIEW_MODES)[number]['mode'];
+
+const SEGMENT_ACTIVE =
+  'bg-background text-foreground shadow-xs hover:bg-background dark:bg-input/50 dark:hover:bg-input/50';
+const SEGMENT_IDLE = 'text-muted-foreground';
 
 export function EmailPressPreviewPanel({
   canonicalUrl = 'https://dispatch.example/issues/42',
+  className,
   document,
   footerAddress = 'Systems Notes Press · 42 Rue Royale, Brussels',
   onTierChange,
@@ -565,6 +600,7 @@ export function EmailPressPreviewPanel({
   unsubscribeUrl = 'https://dispatch.example/unsubscribe?token=preview',
 }: Readonly<{
   canonicalUrl?: string;
+  className?: string;
   document: EditorDocumentValue;
   footerAddress?: string;
   onTierChange?: (tier: 'free' | 'paid' | 'public') => void;
@@ -633,117 +669,77 @@ export function EmailPressPreviewPanel({
 
   return (
     <div
-      className="flex flex-col gap-3 rounded-xl border border-border bg-card p-4"
+      className={cn(
+        'flex flex-col overflow-hidden rounded-xl border border-border bg-card',
+        className
+      )}
       data-slot="emailpress-preview"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
-        <div className="flex flex-wrap items-center gap-1">
-          <Button
-            onClick={() => setMode('email-desktop')}
-            size="sm"
-            type="button"
-            variant={mode === 'email-desktop' ? 'default' : 'ghost'}
-          >
-            <EyeIcon className="mr-1.5 size-3.5" />
-            Email
-          </Button>
-          <Button
-            onClick={() => setMode('email-mobile')}
-            size="sm"
-            type="button"
-            variant={mode === 'email-mobile' ? 'default' : 'ghost'}
-          >
-            Mobile
-          </Button>
-          <Button
-            onClick={() => setMode('email-dark')}
-            size="sm"
-            type="button"
-            variant={mode === 'email-dark' ? 'default' : 'ghost'}
-          >
-            <SparklesIcon className="mr-1.5 size-3.5" />
-            Dark
-          </Button>
-          <Button
-            onClick={() => setMode('web')}
-            size="sm"
-            type="button"
-            variant={mode === 'web' ? 'default' : 'ghost'}
-          >
-            <ExternalLinkIcon className="mr-1.5 size-3.5" />
-            Web Page
-          </Button>
-          <Button
-            onClick={() => setMode('text')}
-            size="sm"
-            type="button"
-            variant={mode === 'text' ? 'default' : 'ghost'}
-          >
-            Plain Text
-          </Button>
-          <Button
-            onClick={() => setMode('html')}
-            size="sm"
-            type="button"
-            variant={mode === 'html' ? 'default' : 'ghost'}
-          >
-            <Code2Icon className="mr-1.5 size-3.5" />
-            HTML
-          </Button>
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-3 py-2">
+        <div
+          aria-label="Preview format"
+          className="inline-flex flex-wrap rounded-lg bg-muted p-0.5"
+          role="group"
+        >
+          {PREVIEW_MODES.map(({ icon, label, mode: value }) => (
+            <Button
+              aria-pressed={mode === value}
+              className={cn(
+                'h-7 text-xs',
+                mode === value ? SEGMENT_ACTIVE : SEGMENT_IDLE
+              )}
+              key={value}
+              onClick={() => setMode(value)}
+              size="sm"
+              type="button"
+              variant="ghost"
+            >
+              {icon}
+              {label}
+            </Button>
+          ))}
         </div>
 
         <div className="flex items-center gap-2">
           <div
-            className="inline-flex gap-1 rounded-lg border border-border bg-muted/40 p-1"
-            role="group"
             aria-label="Subscriber tier preview"
+            className="inline-flex rounded-lg bg-muted p-0.5"
+            role="group"
           >
             {(['public', 'free', 'paid'] as const).map((t) => (
-              <button
+              <Button
+                aria-pressed={tier === t}
                 className={cn(
-                  'rounded-md px-2.5 py-1 font-medium text-xs capitalize transition-colors',
-                  tier === t
-                    ? 'bg-background text-foreground shadow-xs'
-                    : 'text-muted-foreground hover:text-foreground'
+                  'h-7 text-xs capitalize',
+                  tier === t ? SEGMENT_ACTIVE : SEGMENT_IDLE
                 )}
                 key={t}
                 onClick={() => setTier(t)}
+                size="sm"
                 type="button"
+                variant="ghost"
               >
                 {t}
-              </button>
+              </Button>
             ))}
           </div>
 
           <Button
+            className="h-7 text-xs"
             onClick={handleCopyHtml}
             size="sm"
             type="button"
             variant="outline"
           >
-            <CopyIcon className="mr-1.5 size-3.5" />
+            <CopyIcon />
             {copied ? 'Copied' : 'Copy HTML'}
           </Button>
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-muted/40 px-3 py-2 text-xs">
-        <div className="flex items-center gap-2">
-          <span className="font-medium text-foreground">
-            Gmail clip meter: {emailKb} KB / 100 KB
-          </span>
-          <span
-            className={cn(
-              'rounded-full px-2 py-0.5 font-semibold text-[11px]',
-              compiled.email.clippedByGmail
-                ? 'bg-destructive/15 text-destructive'
-                : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-            )}
-          >
-            {compiled.email.clippedByGmail ? 'Clipped' : 'Safe'}
-          </span>
-        </div>
-        <div className="h-1.5 w-36 overflow-hidden rounded-full bg-border">
+      <div className="flex items-center gap-3 border-b border-border px-3 py-1.5 text-xs text-muted-foreground">
+        <span className="shrink-0">Gmail clip meter</span>
+        <div className="h-1 max-w-48 flex-1 overflow-hidden rounded-full bg-muted">
           <div
             className={cn(
               'h-full rounded-full transition-all',
@@ -754,29 +750,44 @@ export function EmailPressPreviewPanel({
             style={{ width: `${clipPct}%` }}
           />
         </div>
+        <span className="font-medium text-foreground tabular-nums">
+          {emailKb} KB / 100 KB
+        </span>
+        <span
+          className={cn(
+            'rounded-full px-2 py-0.5 font-semibold text-[11px]',
+            compiled.email.clippedByGmail
+              ? 'bg-destructive/15 text-destructive'
+              : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+          )}
+        >
+          {compiled.email.clippedByGmail ? 'Clipped' : 'Safe'}
+        </span>
       </div>
 
-      {mode === 'text' ? (
-        <pre className="max-h-[540px] overflow-auto rounded-lg border border-border bg-muted/30 p-4 font-mono text-xs leading-relaxed whitespace-pre-wrap">
-          {compiled.email.text}
-        </pre>
-      ) : mode === 'html' ? (
-        <pre className="max-h-[540px] overflow-auto rounded-lg border border-border bg-slate-950 p-4 font-mono text-xs leading-relaxed whitespace-pre-wrap text-slate-100">
-          {compiled.email.html}
-        </pre>
-      ) : (
-        <div className="flex justify-center overflow-auto rounded-lg border border-border bg-muted/20 p-3">
-          <iframe
-            className={cn(
-              'h-[540px] rounded-lg border border-border bg-white shadow-xs transition-all',
-              mode === 'email-mobile' ? 'w-[375px]' : 'w-full'
-            )}
-            sandbox=""
-            srcDoc={iframeSrcDoc}
-            title={`EmailPress ${mode} preview (${tier})`}
-          />
-        </div>
-      )}
+      <div className="bg-muted/40 p-3 dark:bg-muted/20">
+        {mode === 'text' ? (
+          <pre className="h-[560px] overflow-auto rounded-lg border border-border bg-background p-4 font-mono text-xs leading-relaxed whitespace-pre-wrap">
+            {compiled.email.text}
+          </pre>
+        ) : mode === 'html' ? (
+          <pre className="h-[560px] overflow-auto rounded-lg bg-slate-950 p-4 font-mono text-xs leading-relaxed whitespace-pre-wrap text-slate-100 ring-1 ring-border">
+            {compiled.email.html}
+          </pre>
+        ) : (
+          <div className="flex justify-center">
+            <iframe
+              className={cn(
+                'h-[560px] rounded-lg bg-white shadow-sm ring-1 ring-border transition-all',
+                mode === 'email-mobile' ? 'w-[375px] max-w-full' : 'w-full'
+              )}
+              sandbox=""
+              srcDoc={iframeSrcDoc}
+              title={`EmailPress ${mode} preview (${tier})`}
+            />
+          </div>
+        )}
+      </div>
     </div>
   );
 }

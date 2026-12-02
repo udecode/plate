@@ -408,6 +408,8 @@
       "2026-12-02-pengpt-demo",
       "2026-12-02-wave-2a-product-demos"
     ],
+    "emailpress": ["2026-12-02-polish-emailpress-demo"],
+    "emailpress-demo": ["2026-12-02-polish-emailpress-demo"],
     "synced-block-demo": ["2026-12-02-polish-synced-block-demo"],
     "reference": [
       "2026-12-02-rank-options-and-menu-ranking",

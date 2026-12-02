@@ -1305,7 +1305,7 @@ export const demoExamples: Registry['items'] = (
     },
     {
       description:
-        'Compose Bento grids and newsletter posts once in Plate to preview and publish both canonical web pages and Outlook/Gmail/dark-mode-safe table HTML emails with subscriber-tier paywall gating and a live 102 KB Gmail clip meter.',
+        'Write a newsletter issue once, then preview it as an inbox email, a mobile or dark-mode email, a web page, or plain text, with a paywall break, subscriber-tier previews, and a live Gmail size meter.',
       files: [
         { path: 'examples/emailpress-demo.tsx', type: 'registry:example' },
       ],

@@ -1,5 +1,5 @@
 {
-  "generation": "be91935152fc26a7dcd739c281caa2d18c3107cb99d2b0c12b4671806afbb8c6",
+  "generation": "3090c6169395966cf8715ef3649a49d35269352a14381d73ef20179a0a094785",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -9107,7 +9107,7 @@
           ]
         },
         {
-          "description": "Compose Bento grids and newsletter posts once in Plate to preview and publish both canonical web pages and Outlook/Gmail/dark-mode-safe table HTML emails with subscriber-tier paywall gating and a live 102 KB Gmail clip meter.",
+          "description": "Write a newsletter issue once, then preview it as an inbox email, a mobile or dark-mode email, a web page, or plain text, with a paywall break, subscriber-tier previews, and a live Gmail size meter.",
           "files": [
             {
               "path": "examples/emailpress-demo.tsx",
@@ -9128,6 +9128,7 @@
           "type": "registry:example",
           "dependencies": [
             "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
             "platejs"
           ],
           "registryDependencies": [
@@ -9139,8 +9140,7 @@
             "@plate/footnote",
             "@plate/list",
             "@plate/toolbar",
-            "button",
-            "input"
+            "button"
           ]
         },
         {
@@ -19733,7 +19733,7 @@
           ]
         },
         {
-          "description": "Compose Bento grids and newsletter posts once in Plate to preview and publish both canonical web pages and Outlook/Gmail/dark-mode-safe table HTML emails with subscriber-tier paywall gating and a live 102 KB Gmail clip meter.",
+          "description": "Write a newsletter issue once, then preview it as an inbox email, a mobile or dark-mode email, a web page, or plain text, with a paywall break, subscriber-tier previews, and a live Gmail size meter.",
           "files": [
             {
               "path": "examples/emailpress-demo.tsx",
@@ -19754,6 +19754,7 @@
           "type": "registry:example",
           "dependencies": [
             "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
             "platejs"
           ],
           "registryDependencies": [
@@ -19765,8 +19766,7 @@
             "@plate/footnote",
             "@plate/list",
             "@plate/toolbar",
-            "button",
-            "input"
+            "button"
           ]
         },
         {

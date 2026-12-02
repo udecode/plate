@@ -1,0 +1,58 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-02-polish-emailpress-demo",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-02-polish-emailpress-demo.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-02",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Redesign EmailPress newsletter demo and tighten preview panel chrome",
+  "targets": [
+    {
+      "name": "emailpress",
+      "files": [
+        "apps/www/src/registry/components/editor/emailpress-compiler.ts",
+        "apps/www/src/registry/components/editor/emailpress-plugin.ts",
+        "apps/www/src/registry/components/editor/emailpress-static.tsx",
+        "apps/www/src/registry/components/editor/emailpress.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "emailpress-demo",
+      "files": ["apps/www/src/registry/examples/emailpress-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-02-emailpress-redesign-newsletter-demo-tighten-4b9578c2",
+      "kind": "behavior",
+      "summary": "Simplify the newsletter demo into one editorial frame with inline subject editing and a single top bar, and tighten `EmailPressPreviewPanel` controls with an optional `className` prop.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["emailpress", "emailpress-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-02",
+          "entry": "2026-12-02-polish-emailpress-demo",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

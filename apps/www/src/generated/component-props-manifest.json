@@ -1767,7 +1767,7 @@
           }
         ],
         "extends": [
-          "Readonly<{ canonicalUrl?: string; document: EditorDocumentValue; footerAddress?: string; onTierChange?: (tier: 'free' | 'paid' | 'public') => void; publicationName: string; subject: string; tier?: 'free' | 'paid' | 'public'; unsubscribeUrl?: string; }>"
+          "Readonly<{ canonicalUrl?: string; className?: string; document: EditorDocumentValue; footerAddress?: string; onTierChange?: (tier: 'free' | 'paid' | 'public') => void; publicationName: string; subject: string; tier?: 'free' | 'paid' | 'public'; unsubscribeUrl?: string; }>"
         ]
       },
       {

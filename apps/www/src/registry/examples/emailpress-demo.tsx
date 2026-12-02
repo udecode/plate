@@ -1,12 +1,13 @@
 'use client';
 
+import { EyeIcon, PenLineIcon } from 'lucide-react';
 import type { EditorDocumentValue } from 'platejs';
 import { BaseCalloutPlugin } from 'platejs/callout';
 import { EditorRoot, useCreateEditor, useEditorSelector } from 'platejs/react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
+import { cn } from '@/lib/utils';
 import { BasicBlocksKit } from '@/registry/components/editor/basic-blocks';
 import { BasicMarksKit } from '@/registry/components/editor/basic-marks';
 import { ColumnKit } from '@/registry/components/editor/column';
@@ -20,11 +21,9 @@ import {
   EmailPressPreviewPanel,
   EmailPressToolbar,
 } from '@/registry/components/editor/emailpress';
+import { GMAIL_CLIP_LIMIT_BYTES } from '@/registry/components/editor/emailpress-compiler';
 import {
-  GMAIL_CLIP_LIMIT_BYTES,
-  renderStaticEmailHtml,
-} from '@/registry/components/editor/emailpress-compiler';
-import {
+  compileAcceptedEmailPressIssue,
   createCtaButtonNode,
   createPaywallNode,
 } from '@/registry/components/editor/emailpress-plugin';
@@ -32,13 +31,10 @@ import { FootnoteKit } from '@/registry/components/editor/footnote';
 import { ListKit } from '@/registry/components/editor/list';
 import { Toolbar } from '@/registry/components/editor/toolbar';
 
-const INITIAL_NEWSLETTER: EditorDocumentValue = {
+const ISSUE: EditorDocumentValue = {
   children: [
     {
-      children: [
-        { text: 'Systems Notes #42: Designing Local-First Bento Newsletters' },
-      ],
-      id: 'ep-title',
+      children: [{ text: 'Night Trains Are Selling Out Again' }],
       level: 1,
       type: 'heading',
     },
@@ -46,259 +42,165 @@ const INITIAL_NEWSLETTER: EditorDocumentValue = {
       audience: { channels: 'email', minTier: 'public' },
       children: [
         {
-          text: 'Inbox note: Hit reply anytime. Every reply lands directly in our editorial desk.',
+          text: "Inbox note: Reply with your favorite overnight route. We are mapping reader picks for Friday's issue.",
         },
       ],
-      id: 'ep-inbox-note',
       type: 'paragraph',
     },
     {
       children: [
         {
-          text: 'Modern engineering teams publish release notes, changelogs, and research dispatches across both the web and email. Writing once and compiling directly to semantic web HTML and Outlook-safe table layouts eliminates copy-paste drift',
+          text: 'Spring sleepers out of Vienna, Zurich and Brussels are already waitlisted, and operators are adding cars instead of cutting fares',
         },
         { children: [{ text: '' }], ref: '1', type: 'footnoteReference' },
-        { text: '.' },
+        { text: '. Want a berth in May? Book this week.' },
       ],
-      id: 'ep-intro',
       type: 'paragraph',
     },
     {
       children: [
         {
-          bentoCard: {
-            badge: 'ARCHITECTURE',
-            padding: 'md',
-            radius: 'lg',
-            surface: 'accent',
-          },
+          bentoCard: { badge: 'LEAD STORY', surface: 'accent' },
           children: [
             {
-              children: [{ text: 'Single AST, Two Targets' }],
-              id: 'ep-card-1-h',
+              children: [{ text: 'Vienna to Paris in 13 Hours' }],
               level: 3,
               type: 'heading',
             },
             {
               children: [
                 {
-                  text: 'Bento column rows compile into responsive CSS flex on the web and fluid-hybrid MSO ghost tables in Outlook and Gmail.',
+                  text: 'Refurbished sleeper cabins now beat the short-haul flight door to door once you count airport transfers, security queues and a hotel night.',
                 },
               ],
-              id: 'ep-card-1-p',
               type: 'paragraph',
             },
           ],
-          id: 'ep-col-1',
           type: 'column',
           width: 2,
         },
         {
-          bentoCard: {
-            badge: 'INBOX BUDGET',
-            padding: 'md',
-            radius: 'lg',
-            surface: 'subtle',
-          },
+          bentoCard: { badge: 'Q3 BOOKINGS', surface: 'subtle' },
           children: [
-            {
-              children: [{ text: '< 100 KB' }],
-              id: 'ep-card-2-h',
-              level: 2,
-              type: 'heading',
-            },
+            { children: [{ text: '+38%' }], level: 2, type: 'heading' },
             {
               children: [
-                {
-                  text: 'Inline styles with zero CSS nesting stay safely beneath Gmail clipping limits.',
-                },
+                { text: 'Year-over-year sleeper demand across 14 corridors.' },
               ],
-              id: 'ep-card-2-p',
               type: 'paragraph',
             },
           ],
-          id: 'ep-col-2',
           type: 'column',
           width: 1,
         },
       ],
-      id: 'ep-bento-row',
       type: 'columnGroup',
     },
-    {
-      children: [
-        {
-          text: 'Fluid-hybrid Bento columns stack cleanly on mobile without media queries.',
-        },
-      ],
-      id: 'ep-list-1',
-      listType: 'bulleted',
-      type: 'paragraph',
-    },
-    {
-      children: [
-        {
-          text: 'Server-side AST pruning strips paid blocks before HTML, text, or RSS output.',
-        },
-      ],
-      id: 'ep-list-2',
-      listType: 'bulleted',
-      type: 'paragraph',
-    },
     createCtaButtonNode({
-      align: 'center',
-      label: 'Explore the Dual Publisher Guide',
-      url: 'https://platejs.org/docs/examples/export',
-      variant: 'primary',
+      label: 'Explore the corridor map',
+      url: 'https://northwind.example/routes/42',
     }),
     createPaywallNode({
-      body: 'Paid members get the full Outlook 120 DPI table benchmarks and our Cloudflare Worker broadcast blueprint.',
-      ctaLabel: 'Unlock Paid Edition',
-      ctaUrl: 'https://platejs.org/pricing',
+      body: 'Paid members get our 14-corridor fare comparison, cabin scorecards, and booking-window calendar.',
+      ctaUrl: 'https://northwind.example/subscribe',
       heading: 'Continue reading with Paid membership',
-      minTier: 'paid',
     }),
     {
       children: [
-        { text: 'Paid Deep Dive: Outlook 120 DPI & Dark-Mode Benchmarks' },
+        { text: 'Paid Breakdown: Where Sleeper Fares Beat Rail Passes' },
       ],
-      id: 'ep-paid-heading',
       level: 2,
       type: 'heading',
     },
     {
       children: [
         {
-          text: 'Classic Outlook Desktop scales fixed-pixel ghost tables at 96 vs 120 DPI. Subtracting explicit gutter widths from the 600 px container prevents column wrap while keeping Apple Mail list markers legible in dark mode',
+          text: 'Booked 60 days out, a couchette berth undercuts a pass reservation plus a budget hotel on 9 of 14 corridors. Inside three weeks the pass wins everywhere except Brussels to Prague',
         },
         { children: [{ text: '' }], ref: '2', type: 'footnoteReference' },
         { text: '.' },
       ],
-      id: 'ep-paid-body',
       type: 'paragraph',
     },
     {
       children: [
         {
-          children: [
-            {
-              text: 'Verified across Apple Mail, Gmail Web/iOS, and Classic Outlook.',
-            },
-          ],
-          id: 'ep-fn-1-p',
+          children: [{ text: "European rail operators' Q3 passenger report." }],
           type: 'paragraph',
         },
       ],
-      id: 'ep-fn-1',
       ref: '1',
       type: 'footnoteDefinition',
     },
     {
       children: [
         {
-          children: [
-            {
-              text: 'Full 120 DPI regression matrix reserved for paid subscribers.',
-            },
-          ],
-          id: 'ep-fn-2-p',
+          children: [{ text: 'Paid-member fare audit across 14 corridors.' }],
           type: 'paragraph',
         },
       ],
-      id: 'ep-fn-2',
       ref: '2',
       type: 'footnoteDefinition',
     },
   ],
 };
 
-const DEMO_CANONICAL_URL = 'https://dispatch.example/issues/42';
-const DEMO_FOOTER_ADDRESS = 'Systems Notes Press · 42 Rue Royale, Brussels';
-const DEMO_UNSUBSCRIBE_URL =
-  'https://dispatch.example/unsubscribe?token=preview';
+const PUBLICATION = 'Northwind Dispatch';
+const ISSUE_LINKS = {
+  canonicalUrl: 'https://northwind.example/issues/42',
+  footerAddress: 'Northwind Dispatch · 18 Rue du Bailli, Brussels',
+  publicationName: PUBLICATION,
+  unsubscribeUrl: 'https://northwind.example/unsubscribe?token=preview',
+};
 
-function LiveByteBadge({
-  publicationName,
-  subject,
-  tier,
-}: Readonly<{
-  publicationName: string;
-  subject: string;
-  tier: 'free' | 'paid' | 'public';
-}>) {
+function GmailSizePill({ subject }: Readonly<{ subject: string }>) {
   const doc = useEditorSelector((editor) => editor.read.value(), {
     dependsOn: 'document',
   });
-
-  const bytes = React.useMemo(() => {
-    try {
-      return renderStaticEmailHtml(doc, {
-        footerAddress: DEMO_FOOTER_ADDRESS,
-        publicationName,
-        subject,
-        tier,
-        unsubscribeUrl: DEMO_UNSUBSCRIBE_URL,
-        viewInBrowserUrl: DEMO_CANONICAL_URL,
-      }).byteLength;
-    } catch {
-      return 0;
-    }
-  }, [doc, publicationName, subject, tier]);
-
-  const kb = (bytes / 1024).toFixed(1);
-  const clipped = bytes > GMAIL_CLIP_LIMIT_BYTES;
+  const { byteLength: bytes } = compileAcceptedEmailPressIssue(doc, {
+    ...ISSUE_LINKS,
+    subject,
+    tier: 'free',
+  }).email;
 
   return (
     <span
-      className={
-        clipped
-          ? 'rounded-full bg-destructive/15 px-2.5 py-0.5 text-xs font-medium text-destructive'
-          : 'rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-xs font-medium text-emerald-700 dark:text-emerald-300'
-      }
+      className={cn(
+        'hidden rounded-full px-2.5 py-0.5 text-xs font-medium tabular-nums sm:inline',
+        bytes > GMAIL_CLIP_LIMIT_BYTES
+          ? 'bg-destructive/15 text-destructive'
+          : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+      )}
+      title="Gmail clips emails above 100 KB"
     >
-      {kb} KB / 100 KB
+      {(bytes / 1024).toFixed(1)} KB / 100 KB
     </span>
   );
 }
 
-function PreviewBridge({
-  onTierChange,
-  publicationName,
-  subject,
-  tier,
-}: Readonly<{
-  onTierChange: (tier: 'free' | 'paid' | 'public') => void;
-  publicationName: string;
-  subject: string;
-  tier: 'free' | 'paid' | 'public';
-}>) {
+function IssuePreview({ subject }: Readonly<{ subject: string }>) {
   const doc = useEditorSelector((editor) => editor.read.value(), {
     dependsOn: 'document',
   });
+
   return (
     <EmailPressPreviewPanel
-      canonicalUrl={DEMO_CANONICAL_URL}
+      {...ISSUE_LINKS}
+      className="rounded-none border-0 bg-transparent"
       document={doc}
-      footerAddress={DEMO_FOOTER_ADDRESS}
-      onTierChange={onTierChange}
-      publicationName={publicationName}
       subject={subject}
-      tier={tier}
-      unsubscribeUrl={DEMO_UNSUBSCRIBE_URL}
     />
   );
 }
 
 export default function EmailPressDemo() {
   const [view, setView] = React.useState<'compose' | 'preview'>('compose');
-  const [tier, setTier] = React.useState<'free' | 'paid' | 'public'>('free');
   const [subject, setSubject] = React.useState(
-    'Systems Notes #42: Designing Local-First Bento Newsletters'
+    'Sleepers sell out by Thursday: your night-train playbook'
   );
-  const publicationName = 'Systems Notes';
 
   const editor = useCreateEditor({
-    initialValue: INITIAL_NEWSLETTER,
+    initialValue: ISSUE,
     plugins: [
       ...BasicBlocksKit,
       ...BasicMarksKit,
@@ -311,71 +213,76 @@ export default function EmailPressDemo() {
   });
 
   return (
-    <div className="mx-auto flex w-full max-w-5xl flex-col gap-3 p-4">
-      <EditorRoot editor={editor}>
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-card px-3 py-2">
-          <div className="flex flex-wrap items-center gap-2">
-            <Toolbar className="border-none p-0">
-              <EmailPressToolbar />
-            </Toolbar>
-          </div>
-          <div className="flex items-center gap-2">
-            <LiveByteBadge
-              publicationName={publicationName}
-              subject={subject}
-              tier={tier}
-            />
-            <div className="inline-flex gap-1 rounded-lg border border-border bg-muted/40 p-1">
-              <Button
-                onClick={() => setView('compose')}
-                size="sm"
-                type="button"
-                variant={view === 'compose' ? 'default' : 'ghost'}
-              >
-                Compose
-              </Button>
-              <Button
-                onClick={() => setView('preview')}
-                size="sm"
-                type="button"
-                variant={view === 'preview' ? 'default' : 'ghost'}
-              >
-                Preview &amp; Publish
-              </Button>
+    <EditorRoot editor={editor}>
+      <div className="mx-auto w-full max-w-5xl p-4">
+        <div className="overflow-hidden rounded-xl border border-border bg-background">
+          <div className="flex h-11 items-center justify-between gap-2 border-b border-border px-2">
+            {view === 'compose' ? (
+              <Toolbar className="border-none bg-transparent p-0">
+                <EmailPressToolbar />
+              </Toolbar>
+            ) : (
+              <span className="min-w-0 truncate px-2 text-sm text-muted-foreground">
+                {subject}
+              </span>
+            )}
+            <div className="flex shrink-0 items-center gap-2">
+              {view === 'compose' ? <GmailSizePill subject={subject} /> : null}
+              <div className="inline-flex rounded-lg bg-muted p-0.5">
+                {(
+                  [
+                    ['compose', <PenLineIcon key="c" />, 'Compose'],
+                    ['preview', <EyeIcon key="p" />, 'Preview'],
+                  ] as const
+                ).map(([value, icon, label]) => (
+                  <Button
+                    aria-pressed={view === value}
+                    className={cn(
+                      'h-7',
+                      view === value
+                        ? 'bg-background shadow-xs hover:bg-background dark:bg-input/50 dark:hover:bg-input/50'
+                        : 'text-muted-foreground'
+                    )}
+                    key={value}
+                    onClick={() => setView(value)}
+                    size="sm"
+                    type="button"
+                    variant="ghost"
+                  >
+                    {icon}
+                    {label}
+                  </Button>
+                ))}
+              </div>
             </div>
           </div>
-        </div>
 
-        <div className="flex items-center gap-2 rounded-xl border border-border bg-card px-3 py-2">
-          <span className="text-xs font-medium text-muted-foreground">
-            Subject
-          </span>
-          <Input
-            aria-label="Newsletter subject"
-            className="h-8 border-none bg-transparent px-1 font-medium shadow-none focus-visible:ring-0"
-            onChange={(e) => setSubject(e.target.value)}
-            value={subject}
-          />
+          {view === 'compose' ? (
+            <EditorFrame>
+              <div className="mx-auto flex w-full max-w-[748px] flex-wrap items-center gap-x-3 gap-y-1 px-6 pt-5">
+                <span className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
+                  {PUBLICATION} · Issue #42
+                </span>
+                <input
+                  aria-label="Email subject"
+                  className="min-w-48 flex-1 rounded-md bg-transparent px-1 py-0.5 text-sm text-muted-foreground outline-none hover:text-foreground focus-visible:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40 dark:bg-transparent"
+                  onChange={(e) => setSubject(e.target.value)}
+                  value={subject}
+                />
+              </div>
+              <EditorContainer>
+                <Editor
+                  className="pt-2 pb-16"
+                  placeholder="Write this week's issue…"
+                  variant="default"
+                />
+              </EditorContainer>
+            </EditorFrame>
+          ) : (
+            <IssuePreview subject={subject} />
+          )}
         </div>
-
-        {view === 'compose' ? (
-          <EditorFrame className="min-h-[540px] rounded-xl border border-border bg-background">
-            <EditorContainer>
-              <Editor
-                placeholder="Write your Bento newsletter issue..."
-                variant="default"
-              />
-            </EditorContainer>
-          </EditorFrame>
-        ) : (
-          <PreviewBridge
-            onTierChange={setTier}
-            publicationName={publicationName}
-            subject={subject}
-            tier={tier}
-          />
-        )}
-      </EditorRoot>
-    </div>
+      </div>
+    </EditorRoot>
   );
 }

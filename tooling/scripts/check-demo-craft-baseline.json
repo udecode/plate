@@ -5,7 +5,6 @@
     "apps/www/src/registry/examples/collaboration-demo.tsx": ["loc>300"],
     "apps/www/src/registry/examples/context-chips-demo.tsx": ["loc>300"],
     "apps/www/src/registry/examples/cursor-chat-demo.tsx": ["loc>300"],
-    "apps/www/src/registry/examples/emailpress-demo.tsx": ["loc>300"],
     "apps/www/src/registry/examples/field-demo.tsx": ["loc>300"],
     "apps/www/src/registry/examples/field-submit-demo.tsx": ["loc>300"],
     "apps/www/src/registry/examples/huge-document-demo.tsx": ["loc>300"],
@@ -27,11 +26,6 @@
     "apps/www/src/registry/examples/document-tabs-demo.tsx": [
       "text: 'Each tab owns an isolated Plite content root while sharing one undo stack, one sync room, and closed-schema validation. Deleting a tab and pressing Cmd/Ctrl+Z restores both its manifest entry and full content.',",
       "text: 'Tab metadata lives in the optional closed-schema doc-tabs named root. Secondary tab bodies live in exclusive tab:<id> content roots so Ctrl+A Delete on Tab 1 never deletes sibling tabs.',"
-    ],
-    "apps/www/src/registry/examples/emailpress-demo.tsx": [
-      "children: [{ text: 'Single AST, Two Targets' }],",
-      "text: 'Bento column rows compile into responsive CSS flex on the web and fluid-hybrid MSO ghost tables in Outlook and Gmail.',",
-      "text: 'Server-side AST pruning strips paid blocks before HTML, text, or RSS output.',"
     ]
   },
   "demo-visible-json": {

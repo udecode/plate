@@ -307,6 +307,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-02-polish-emailpress-demo",
+      "href": "/registry/changelog/2026-12-02-polish-emailpress-demo.json",
+      "status": "draft",
+      "kind": "behavior",
+      "summary": "Redesign EmailPress newsletter demo and tighten preview panel chrome",
+      "change": {
+        "type": "source",
+        "date": "2026-12-02",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["emailpress", "emailpress-demo"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-02-polish-synced-block-demo",
       "href": "/registry/changelog/2026-12-02-polish-synced-block-demo.json",
       "status": "draft",
