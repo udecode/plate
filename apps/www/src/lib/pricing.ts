@@ -145,7 +145,7 @@ export const PRICING_TIERS: readonly PricingTier[] = [
       {
         availability: 'early-access',
         label:
-          'Paper v2 flagship app & 23 composable @plate-pro/* shadcn slices (approvals, board-workspace, change-requests, citations, collab-do, context-chips, database-block, deck, disclosure, docs-press, document-tabs, emailpress, floating-discussion, gitsync, guardrails, ink-loop, playbooks, playwright-suite, potion-mobile, procedures, sources, synced-block, templates)',
+          'Paper v2 flagship app & 24 composable @plate-pro/* shadcn slices (approvals, board-workspace, change-requests, citations, collab-do, context-chips, database-block, deck, disclosure, docs-press, document-tabs, emailpress, floating-discussion, gitsync, guardrails, ink-loop, playbooks, playwright-suite, potion-mobile, procedures, smart-chips, sources, synced-block, templates)',
       },
       {
         availability: 'early-access',
@@ -215,7 +215,7 @@ export const PRICING_TIERS: readonly PricingTier[] = [
       {
         availability: 'early-access',
         label:
-          '25 deterministic must-fail security canaries across redaction, multi-root synced components & signed vote/quorum receipts, records ACLs, sources/backlinks, citation corpus-grounding & ethical walls, context chips, procedures, agent confinement, mutation budgets, multi-agent rooms, formal approvals & signed comparison receipts, compliance guardrails, clause playbooks, locked templates/signing, emailpress paywall/broadcast isolation, comment governance, Git/MDX pre-merge gates, audit chains & compliance PDF (zero customer PII)',
+          '26 deterministic must-fail security canaries across redaction, multi-root synced components & signed vote/quorum receipts, records ACLs, sources/backlinks, citation corpus-grounding & ethical walls, context chips, live smart chips, procedures, agent confinement, mutation budgets, multi-agent rooms, formal approvals & signed comparison receipts, compliance guardrails, clause playbooks, locked templates/signing, emailpress paywall/broadcast isolation, comment governance, Git/MDX pre-merge gates, audit chains & compliance PDF (zero customer PII)',
       },
     ],
     description:

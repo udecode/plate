@@ -5879,6 +5879,57 @@
       "type": "registry:component"
     },
     {
+      "name": "smart-chip",
+      "title": "Smart Chips",
+      "description": "Live inline smart chips for GitHub PRs, Linear issues, and HubSpot CRM records with viewer-scoped out-of-band field visibility and zero CRDT metadata leakage.",
+      "dependencies": [
+        "cn",
+        "diff-match-patch-ts@^0.6.0",
+        "platejs"
+      ],
+      "registryDependencies": [
+        "https://platejs.org/r/link.json",
+        "https://platejs.org/r/floating-popover.json",
+        "https://platejs.org/r/inline-combobox.json",
+        "https://platejs.org/r/use-mounted.json",
+        "button"
+      ],
+      "files": [
+        {
+          "path": "src/registry/components/editor/smart-chip-engine.ts",
+          "type": "registry:lib",
+          "target": "@components/editor/smart-chip-engine.ts"
+        },
+        {
+          "path": "src/registry/components/editor/smart-chip-plugin.ts",
+          "type": "registry:lib",
+          "target": "@components/editor/smart-chip-plugin.ts"
+        },
+        {
+          "path": "src/registry/components/editor/smart-chip.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/smart-chip.tsx"
+        },
+        {
+          "path": "src/registry/components/editor/smart-chip-static.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/smart-chip-static.tsx"
+        }
+      ],
+      "meta": {
+        "docs": [
+          {
+            "route": "/docs/link",
+            "title": "Link"
+          }
+        ],
+        "examples": [
+          "smart-chip-demo"
+        ]
+      },
+      "type": "registry:component"
+    },
+    {
       "name": "ai-api",
       "dependencies": [
         "@ai-sdk/gateway@4",

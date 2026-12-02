@@ -1,5 +1,5 @@
 {
-  "generation": "1e0d843d7e92f56e1e953092c9004b8c75e7a4573d27f67c9e360c48b2d6f1be",
+  "generation": "fa2bf7bd022f71fbabbc32e399e4f5b6218869d0bff7bfffd5194313ffbbf3b6",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -5965,6 +5965,58 @@
           ]
         },
         {
+          "files": [
+            {
+              "path": "components/editor/smart-chip-engine.ts",
+              "type": "registry:lib",
+              "target": "@components/editor/smart-chip-engine.ts"
+            },
+            {
+              "path": "components/editor/smart-chip-plugin.ts",
+              "type": "registry:lib",
+              "target": "@components/editor/smart-chip-plugin.ts"
+            },
+            {
+              "path": "components/editor/smart-chip.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/smart-chip.tsx"
+            },
+            {
+              "path": "components/editor/smart-chip-static.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/smart-chip-static.tsx"
+            }
+          ],
+          "name": "smart-chip",
+          "type": "registry:component",
+          "description": "Live inline smart chips for GitHub PRs, Linear issues, and HubSpot CRM records with viewer-scoped out-of-band field visibility and zero CRDT metadata leakage.",
+          "title": "Smart Chips",
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/link",
+                "title": "Link"
+              }
+            ],
+            "examples": [
+              "smart-chip-demo"
+            ]
+          },
+          "dependencies": [
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/link",
+            "@plate/floating-popover",
+            "@plate/inline-combobox",
+            "@plate/use-mounted",
+            "button"
+          ]
+        },
+        {
           "dependencies": [
             "@ai-sdk/gateway@4",
             "ai@7",
@@ -9155,6 +9207,41 @@
             "@plate/table",
             "@plate/toolbar",
             "button"
+          ]
+        },
+        {
+          "description": "Paste or @-link a GitHub PR, Linear issue, or HubSpot CRM deal to render live inline status, assignee, and CI badges with viewer-scoped field visibility.",
+          "files": [
+            {
+              "path": "examples/smart-chip-demo.tsx",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/link",
+                "title": "Link"
+              }
+            ],
+            "registry": false
+          },
+          "name": "smart-chip-demo",
+          "title": "Smart Chips",
+          "type": "registry:example",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/basic-blocks",
+            "@plate/basic-marks",
+            "@plate/editor",
+            "@plate/link",
+            "@plate/smart-chip",
+            "button",
+            "popover"
           ]
         },
         {
@@ -16502,6 +16589,58 @@
           ]
         },
         {
+          "files": [
+            {
+              "path": "components/editor/smart-chip-engine.ts",
+              "type": "registry:lib",
+              "target": "@components/editor/smart-chip-engine.ts"
+            },
+            {
+              "path": "components/editor/smart-chip-plugin.ts",
+              "type": "registry:lib",
+              "target": "@components/editor/smart-chip-plugin.ts"
+            },
+            {
+              "path": "components/editor/smart-chip.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/smart-chip.tsx"
+            },
+            {
+              "path": "components/editor/smart-chip-static.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/smart-chip-static.tsx"
+            }
+          ],
+          "name": "smart-chip",
+          "type": "registry:component",
+          "description": "Live inline smart chips for GitHub PRs, Linear issues, and HubSpot CRM records with viewer-scoped out-of-band field visibility and zero CRDT metadata leakage.",
+          "title": "Smart Chips",
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/link",
+                "title": "Link"
+              }
+            ],
+            "examples": [
+              "smart-chip-demo"
+            ]
+          },
+          "dependencies": [
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/link",
+            "@plate/floating-popover",
+            "@plate/inline-combobox",
+            "@plate/use-mounted",
+            "button"
+          ]
+        },
+        {
           "dependencies": [
             "@ai-sdk/gateway@4",
             "ai@7",
@@ -19692,6 +19831,41 @@
             "@plate/table",
             "@plate/toolbar",
             "button"
+          ]
+        },
+        {
+          "description": "Paste or @-link a GitHub PR, Linear issue, or HubSpot CRM deal to render live inline status, assignee, and CI badges with viewer-scoped field visibility.",
+          "files": [
+            {
+              "path": "examples/smart-chip-demo.tsx",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/link",
+                "title": "Link"
+              }
+            ],
+            "registry": false
+          },
+          "name": "smart-chip-demo",
+          "title": "Smart Chips",
+          "type": "registry:example",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/basic-blocks",
+            "@plate/basic-marks",
+            "@plate/editor",
+            "@plate/link",
+            "@plate/smart-chip",
+            "button",
+            "popover"
           ]
         },
         {

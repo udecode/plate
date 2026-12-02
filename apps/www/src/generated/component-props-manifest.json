@@ -3144,6 +3144,33 @@
         ]
       }
     ],
+    "smart-chip": [
+      {
+        "name": "SmartChipElement",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/smart-chip.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "smart-chip-amount",
+              "smart-chip-assignee",
+              "smart-chip-labels",
+              "smart-chip-pill",
+              "smart-chip-status",
+              "smart-chip-unauthorized",
+              "smart-chip-unavailable"
+            ]
+          },
+          {
+            "name": "data-state"
+          }
+        ],
+        "extends": [
+          "EditorElementProps<typeof SmartChipPlugin>"
+        ]
+      }
+    ],
     "suggestion-review-bar": [
       {
         "name": "SuggestionReviewBar",

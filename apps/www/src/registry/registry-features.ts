@@ -1666,4 +1666,34 @@ export const registryFeatures: Registry['items'] = [
       examples: ['citations-demo'],
     },
   },
+  {
+    files: [
+      {
+        path: 'components/editor/smart-chip-engine.ts',
+        type: 'registry:lib',
+      },
+      {
+        path: 'components/editor/smart-chip-plugin.ts',
+        type: 'registry:lib',
+      },
+      {
+        path: 'components/editor/smart-chip.tsx',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/smart-chip-static.tsx',
+        type: 'registry:component',
+      },
+    ],
+    name: 'smart-chip',
+    registryDependencies: ['@plate/link'],
+    type: 'registry:component',
+    description:
+      'Live inline smart chips for GitHub PRs, Linear issues, and HubSpot CRM records with viewer-scoped out-of-band field visibility and zero CRDT metadata leakage.',
+    title: 'Smart Chips',
+    meta: {
+      docs: [{ route: '/docs/link', title: 'Link' }],
+      examples: ['smart-chip-demo'],
+    },
+  },
 ];

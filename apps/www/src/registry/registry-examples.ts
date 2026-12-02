@@ -1344,6 +1344,19 @@ export const demoExamples: Registry['items'] = (
     },
     {
       description:
+        'Paste or @-link a GitHub PR, Linear issue, or HubSpot CRM deal to render live inline status, assignee, and CI badges with viewer-scoped field visibility.',
+      files: [
+        { path: 'examples/smart-chip-demo.tsx', type: 'registry:example' },
+      ],
+      meta: {
+        docs: [{ route: '/docs/link', title: 'Link' }],
+      },
+      name: 'smart-chip-demo',
+      title: 'Smart Chips',
+      type: 'registry:example',
+    },
+    {
+      description:
         'Author a lease template: insert fields from the toolbar and click a chip to change its kind, role, name or condition.',
       files: [
         { path: 'examples/field-authoring-demo.tsx', type: 'registry:example' },
