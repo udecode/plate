@@ -652,6 +652,8 @@ const ALLOWED_SIDEBAR_TITLE_DIFFS = new Map<string, string>([
   ['/docs/api/core/plate-editor', 'Editor'],
   ['/docs/editor', 'Editor'],
   ['/docs/plugin', 'Plugin'],
+  ['/docs/pro/installation', 'Installation'],
+  ['/docs/pro/templates', 'Templates'],
   ['/docs/unit-testing', 'Unit Testing'],
 ]);
 

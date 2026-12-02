@@ -13,8 +13,8 @@
     "[Releases](/docs/releases)",
     "---Pro & Business---",
     "[Plate Pro](/docs/pro)",
-    "[Pro Templates](/docs/pro/templates)",
-    "[Pro Installation](/docs/pro/installation)",
+    "[Templates](/docs/pro/templates)",
+    "[Installation](/docs/pro/installation)",
     "[Plate Business](/docs/business)",
     "[License](/docs/license)",
     "---For Coding Agents---",
@@ -260,9 +260,8 @@
         ]
       },
       "/docs/pro/installation": {
-        "title": "Pro Installation",
-        "titleCn": "Pro 安装",
-        "label": "Pro",
+        "title": "Installation",
+        "titleCn": "安装",
         "description": "Configure your PLATE_API_KEY, components.json registry, 3-way plate sync upgrades, and plate-plus GitHub access.",
         "keywords": [
           "pro",
@@ -273,9 +272,8 @@
         ]
       },
       "/docs/pro/templates": {
-        "title": "Pro Templates",
-        "titleCn": "Pro 模板",
-        "label": "Pro",
+        "title": "Templates",
+        "titleCn": "模板",
         "description": "Clone and deploy the Potion, Paper, and Potion Mobile production editor blueprints.",
         "keywords": [
           "potion",

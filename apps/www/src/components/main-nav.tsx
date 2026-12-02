@@ -17,7 +17,6 @@ type MainNavConfigItem = {
 };
 
 const CN_PREFIX_REGEX = /^\/cn(?=\/|$)/;
-const EMPTY_PLUGIN_HREFS: string[] = [];
 
 function isUnder(pathname: string, prefix: string) {
   return pathname === prefix || pathname.startsWith(`${prefix}/`);
@@ -26,52 +25,25 @@ function isUnder(pathname: string, prefix: string) {
 export function MainNav({
   className,
   items,
-  pluginHrefs = EMPTY_PLUGIN_HREFS,
   ...props
 }: React.ComponentProps<'nav'> & {
   items: MainNavConfigItem[];
-  pluginHrefs?: string[];
 }) {
   const pathname = usePathname() ?? '';
   const locale = useLocale();
   const normalizedPathname =
     pathname.replace(CN_PREFIX_REGEX, '').replace(/(.)\/$/, '$1') || '/';
-  const pluginHrefSet = React.useMemo(
-    () => new Set(pluginHrefs),
-    [pluginHrefs]
-  );
-
-  const isPluginsRoute =
-    isUnder(normalizedPathname, '/docs/plugins') ||
-    pluginHrefSet.has(normalizedPathname);
-  const isComponentsRoute = isUnder(normalizedPathname, '/docs/components');
-  const isApiRoute = isUnder(normalizedPathname, '/docs/api');
   const isPliteRoute = isUnder(normalizedPathname, '/docs/plite');
 
   return (
     <nav className={cn('items-center gap-0', className)} {...props}>
       {items.map((item) => {
         const href = getLocalizedPath(locale, item.href);
-        let isActive = false;
-
-        if (item.href === '/docs') {
-          isActive =
-            isUnder(normalizedPathname, '/docs') &&
-            !isPluginsRoute &&
-            !isComponentsRoute &&
-            !isApiRoute &&
-            !isPliteRoute;
-        } else if (item.href === '/docs/plugins') {
-          isActive = isPluginsRoute;
-        } else if (item.href === '/docs/components') {
-          isActive = isComponentsRoute;
-        } else if (item.href === '/docs/api') {
-          isActive = isApiRoute;
-        } else {
-          isActive =
-            normalizedPathname === item.href ||
-            (item.href !== '/' && isUnder(normalizedPathname, item.href));
-        }
+        const isActive =
+          item.href === '/docs'
+            ? isUnder(normalizedPathname, '/docs') && !isPliteRoute
+            : normalizedPathname === item.href ||
+              (item.href !== '/' && isUnder(normalizedPathname, item.href));
 
         return (
           <Button

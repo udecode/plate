@@ -125,7 +125,7 @@ export function getSidebarSectionCategory(
   return title ? SECTION_CATEGORY_BY_TITLE[title] : undefined;
 }
 
-const FOLDED_PARENT_HREFS = new Set(['/docs/installation']);
+const FOLDED_PARENT_HREFS = new Set(['/docs/installation', '/docs/pro']);
 
 export function foldNestedNavItems(items: SidebarNavItem[]): SidebarNavItem[] {
   const folded: SidebarNavItem[] = [];
@@ -242,16 +242,6 @@ function navGroupsHaveHref(items: SidebarNavItem[], href: string): boolean {
   }
 
   return false;
-}
-
-const pluginHrefs = getDocsCategoryGroups('plugin').flatMap((section) =>
-  (section.items ?? [])
-    .map((item) => (item.href ? normalizeDocsHref(item.href) : null))
-    .filter((href): href is string => href !== null)
-);
-
-export function getDocsPluginHrefs(): string[] {
-  return pluginHrefs;
 }
 
 export function slugToCategory(slug?: string[]): DocsCategory {
