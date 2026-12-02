@@ -292,10 +292,18 @@ export function createDocumentTab(
       : mintUniqueTabId(options.tabId, existingIds)
     : mintUniqueTabId(title, existingIds);
   const rootKey = toDocumentTabRootKey(tabId);
+  const doc = editor.read.value();
+  const existingRootNames = new Set<string>(Object.keys(doc.roots ?? {}));
+  const extraRoots: Record<string, Value> = {};
   const hasHeading = editor.plugin(BaseHeadingPlugin).installed;
   const initialChildren: Value =
     options?.children && options.children.length > 0
-      ? stripElementIds(options.children)
+      ? cloneNodesForDuplicate(
+          options.children,
+          doc.roots,
+          existingRootNames,
+          extraRoots
+        )
       : hasHeading
         ? [
             {
@@ -335,6 +343,9 @@ export function createDocumentTab(
   };
 
   editor.update((tx) => {
+    for (const [extraRootName, extraRootNodes] of Object.entries(extraRoots)) {
+      tx.roots.create(extraRootName, extraRootNodes);
+    }
     const manifest = readManifestFromDocument(tx.value());
     manifest.push(newEntry);
     writeManifestRoot(tx, manifest);
@@ -524,7 +535,7 @@ export function duplicateDocumentTab(
     extraRoots
   );
   const nextTitle = sanitizeTabTitle(`${source.title} (Copy)`);
-  const nextTabId = mintUniqueTabId(nextTitle, extracted.byId);
+  const nextTabId = mintUniqueTabId(nextTitle, new Set(extracted.byId.keys()));
   const nextRootKey = toDocumentTabRootKey(nextTabId);
 
   const newEntry: DocumentTabManifestElement = {

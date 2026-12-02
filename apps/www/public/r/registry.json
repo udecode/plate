@@ -5610,8 +5610,8 @@
         "unified@^11.0.5"
       ],
       "registryDependencies": [
+        "https://platejs.org/r/editor-dropdown-menu.json",
         "button",
-        "dropdown-menu",
         "input"
       ],
       "files": [

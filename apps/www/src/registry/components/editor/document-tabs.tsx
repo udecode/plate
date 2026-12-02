@@ -36,6 +36,8 @@ import { BaseTocPlugin, type Heading, readTocHeadings } from 'platejs/toc';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { cn } from '@/lib/utils';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -43,9 +45,7 @@ import {
   DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
-import { Input } from '@/components/ui/input';
-import { cn } from '@/lib/utils';
+} from '@/registry/components/editor/dropdown-menu';
 
 import {
   buildTabBundlePath,
@@ -793,7 +793,7 @@ export function DocumentTabsWorkspace({
           </span>
 
           <DropdownMenu>
-            <DropdownMenuTrigger asChild>
+            <DropdownMenuTrigger>
               <button
                 aria-label={`Tab actions for ${node.title}`}
                 className="flex size-5 shrink-0 items-center justify-center rounded opacity-0 group-hover:opacity-100 hover:bg-muted focus:opacity-100"
@@ -897,16 +897,12 @@ export function DocumentTabsWorkspace({
                       node.rootKey === 'main'
                         ? model
                         : createEditorView(model, { root: node.rootKey });
-                    const entry = view.read.nodes.byKey(heading.key);
+                    const entry = view.read.nodes.get(heading.key);
                     if (entry) {
-                      const [, path] = entry;
-                      view.api.dom?.scrollIntoView?.(
-                        {
-                          anchor: { offset: 0, path: [...path, 0] },
-                          focus: { offset: 0, path: [...path, 0] },
-                        },
-                        { scrollMargin: { top: 64 }, scrollMode: 'if-needed' }
-                      );
+                      view.api.dom?.scrollIntoView?.(entry[1], {
+                        scrollMargin: { top: 64 },
+                        scrollMode: 'if-needed',
+                      });
                     }
                   }}
                   style={{
@@ -1073,7 +1069,7 @@ export function DocumentTabsWorkspace({
             </Button>
 
             <DropdownMenu>
-              <DropdownMenuTrigger asChild>
+              <DropdownMenuTrigger>
                 <Button size="sm" variant="outline">
                   <DownloadIcon className="mr-1.5 size-3.5" />
                   Export
