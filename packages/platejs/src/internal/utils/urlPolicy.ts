@@ -188,3 +188,16 @@ export const encodeUrlInput = (url: string) => {
     throw error;
   }
 };
+
+/**
+ * Trims surrounding ASCII spaces and rejects empty or malformed raw URL input
+ * (control characters, backslashes, lone surrogates, `//`) before encoding
+ * safe internal spaces and non-ASCII characters.
+ */
+export const encodeSafeUrlInput = (url: string): string | undefined => {
+  const trimmed = trimAsciiSpaces(url);
+
+  if (trimmed === '' || isMalformed(trimmed)) return undefined;
+
+  return encodeUrlInput(trimmed);
+};

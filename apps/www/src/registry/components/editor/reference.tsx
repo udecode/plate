@@ -4,9 +4,10 @@ import { cn } from 'cn';
 import {
   type EditorDocumentValue,
   type Element,
+  ElementApi,
   IS_APPLE,
-  NodeApi,
 } from 'platejs';
+import { AuthoredPlugin } from 'platejs/authored';
 import { BaseLockPlugin } from 'platejs/lock';
 import {
   type EditableSiblingProps,
@@ -285,11 +286,54 @@ const useWorkspaceDocuments = (
     () => (store ? store.listDocuments() : EMPTY_WORKSPACE_DOCUMENTS)
   );
 
+const hasAuthoredDeleteMark = (node: unknown): boolean => {
+  if (!node || typeof node !== 'object') return false;
+  const record = node as Record<string, unknown>;
+  const { authored } = record;
+
+  if (Array.isArray(authored)) {
+    if (
+      authored.some(
+        (entry) =>
+          typeof entry === 'object' &&
+          entry !== null &&
+          (entry as Record<string, unknown>).kind === 'delete'
+      )
+    ) {
+      return true;
+    }
+  } else if (typeof authored === 'object' && authored !== null) {
+    for (const entry of Object.values(authored as Record<string, unknown>)) {
+      if (
+        typeof entry === 'object' &&
+        entry !== null &&
+        (entry as Record<string, unknown>).kind === 'delete'
+      ) {
+        return true;
+      }
+    }
+  }
+
+  for (const [key, value] of Object.entries(record)) {
+    if (
+      key.startsWith('suggestion_') &&
+      typeof value === 'object' &&
+      value !== null &&
+      (value as Record<string, unknown>).type === 'remove'
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+};
+
 const readNodeReadableText = (
   node: unknown,
   store?: ReferenceWorkspaceStore
 ): string => {
   if (!node || typeof node !== 'object') return '';
+  if (hasAuthoredDeleteMark(node)) return '';
   if ('text' in node && typeof node.text === 'string') return node.text;
 
   const el = node as Element & {
@@ -313,14 +357,16 @@ const readNodeReadableText = (
 
 const findBlockInNodes = (
   nodes: readonly unknown[],
-  blockId: string
-): Element | null => {
+  blockId: string,
+  ancestorDeleted = false
+): 'deleted' | Element | null => {
   for (const node of nodes) {
     if (!node || typeof node !== 'object') continue;
+    const isDeleted = ancestorDeleted || hasAuthoredDeleteMark(node);
     const el = node as Element & { id?: string };
-    if (el.id === blockId) return el;
+    if (el.id === blockId) return isDeleted ? 'deleted' : el;
     if (Array.isArray(el.children)) {
-      const nested = findBlockInNodes(el.children, blockId);
+      const nested = findBlockInNodes(el.children, blockId, isDeleted);
       if (nested) return nested;
     }
   }
@@ -330,7 +376,7 @@ const findBlockInNodes = (
 const findBlockAcrossRoots = (
   document: EditorDocumentValue,
   blockId: string
-): Element | null => {
+): 'deleted' | Element | null => {
   const inMain = findBlockInNodes(document.children, blockId);
   if (inMain) return inMain;
   if (document.roots) {
@@ -361,12 +407,13 @@ const extractBlockSnippet = (
   const targetBlock = sourceBlockId
     ? findBlockInNodes(rootNodes, sourceBlockId)
     : null;
-  if (sourceBlockId && !targetBlock) {
+  if (sourceBlockId && (!targetBlock || targetBlock === 'deleted')) {
     return '';
   }
-  const raw = targetBlock
-    ? readNodeReadableText(targetBlock, store)
-    : rootNodes.map((n) => readNodeReadableText(n, store)).join(' ');
+  const raw =
+    targetBlock && targetBlock !== 'deleted'
+      ? readNodeReadableText(targetBlock, store)
+      : rootNodes.map((n) => readNodeReadableText(n, store)).join(' ');
   const normalized = raw.replace(/\s+/g, ' ').trim();
 
   if (normalized.length <= 120) return normalized;
@@ -382,7 +429,10 @@ const defaultResolvePreview = (
 
   if (request.blockId) {
     const foundBlock = findBlockAcrossRoots(target.document, request.blockId);
-    const listedBlock = target.blocks?.find((b) => b.id === request.blockId);
+    if (foundBlock === 'deleted') return { kind: 'unavailable' };
+    const listedBlock = foundBlock
+      ? undefined
+      : target.blocks?.find((b) => b.id === request.blockId);
     const rawExcerpt = foundBlock
       ? readNodeReadableText(foundBlock, store).replace(/\s+/g, ' ').trim()
       : (listedBlock?.text ?? '');
@@ -641,10 +691,51 @@ export function ReferenceElement(
     }, HOVER_CLOSE_DELAY);
   };
 
-  const isLocked = useEditorSelector(
+  const isMutationBlocked = useEditorSelector(
     (current) => {
+      if (!path) return false;
       const lock = current.plugin(BaseLockPlugin);
-      return Boolean(path && lock.installed && lock.read.isLocked(path));
+      if (lock.installed && lock.read.isLocked(path)) return true;
+
+      const authored = current.plugin(AuthoredPlugin);
+      if (!authored.installed) return false;
+
+      const node = current.read.nodes.get(path)?.[0];
+      if (!node) return true;
+
+      const { reviewOf } = authored.read;
+      const nodeReview = reviewOf(node);
+      if (
+        nodeReview.hidden ||
+        nodeReview.marks.some(
+          ({ kind }) => kind === 'delete' || kind === 'unwrap'
+        ) ||
+        (ElementApi.isElement(node) &&
+          node.children.length > 0 &&
+          node.children.every((child) => {
+            const review = reviewOf(child);
+
+            return (
+              review.hidden ||
+              review.marks.some(({ kind }) => kind === 'delete')
+            );
+          }))
+      ) {
+        return true;
+      }
+
+      for (let depth = path.length - 1; depth > 0; depth -= 1) {
+        const ancestor = current.read.nodes.get(path.slice(0, depth))?.[0];
+        const review = ancestor ? reviewOf(ancestor) : undefined;
+        if (
+          review &&
+          (review.hidden || review.marks.some(({ kind }) => kind === 'delete'))
+        ) {
+          return true;
+        }
+      }
+
+      return false;
     },
     { dependsOn: ['document', 'state'] }
   );
@@ -652,7 +743,7 @@ export function ReferenceElement(
   const pinUpdatePatch = React.useMemo(() => {
     if (
       readOnly ||
-      isLocked ||
+      isMutationBlocked ||
       drift.status !== 'drifted' ||
       path === undefined ||
       liveTarget === undefined
@@ -685,7 +776,7 @@ export function ReferenceElement(
     }
 
     return null;
-  }, [drift, element.blockId, isLocked, liveTarget, path, readOnly]);
+  }, [drift, element.blockId, isMutationBlocked, liveTarget, path, readOnly]);
 
   const canUpdatePin = pinUpdatePatch !== null;
 
@@ -938,6 +1029,15 @@ function ReferenceComboboxContent() {
   const rawQuery = useInlineComboboxQuery();
   const workspace = React.useContext(ReferenceWorkspaceContext);
   const workspaceDocs = useWorkspaceDocuments(workspace?.store);
+  const activeBlockId = useEditorSelector(
+    (current) => {
+      const block = current.read.nodes.block();
+      if (!block) return undefined;
+      const candidate = block[0] as Element & { id?: unknown };
+      return typeof candidate.id === 'string' ? candidate.id : undefined;
+    },
+    { dependsOn: ['selection'] }
+  );
 
   const pipeIndex = rawQuery.indexOf('|');
   const searchQuery =
@@ -966,7 +1066,9 @@ function ReferenceComboboxContent() {
             !trimmedBlockLabel ||
             trimmedBlockLabel === trimmedTitle ||
             trimmedText === trimmedTitle ||
-            trimmedText.includes('[[')
+            (doc.id === workspace.currentDocumentId &&
+              activeBlockId !== undefined &&
+              block.id === activeBlockId)
           ) {
             continue;
           }
@@ -988,7 +1090,7 @@ function ReferenceComboboxContent() {
       }
     }
     return items;
-  }, [workspace, workspaceDocs]);
+  }, [activeBlockId, workspace, workspaceDocs]);
 
   const ranked = rankOptions(options, searchQuery);
   const isSearching = searchQuery.trim().length > 0;
@@ -997,32 +1099,25 @@ function ReferenceComboboxContent() {
     ? []
     : ranked.filter((item) => Boolean(item.blockId));
 
-  const renderSelect =
-    (item: ReferenceOption) =>
-    (
-      tx: Parameters<
-        NonNullable<React.ComponentProps<typeof InlineComboboxItem>['onSelect']>
-      >[0]
-    ) => {
-      tx.plugin(ReferencePlugin).insert(
-        {
-          ...(explicitAlias ? { alias: explicitAlias } : {}),
-          ...(item.blockId ? { blockId: item.blockId } : {}),
-          label: item.insertLabel,
-          ...(item.quote ? { quote: item.quote } : {}),
-          ref: item.ref,
-          ...(item.revision ? { revision: item.revision } : {}),
-        },
-        { trailingSpace: true }
-      );
-    };
+  const buildInsertPayload = (item: ReferenceOption) => ({
+    ...(explicitAlias ? { alias: explicitAlias } : {}),
+    ...(item.blockId ? { blockId: item.blockId } : {}),
+    label: item.insertLabel,
+    ...(item.quote ? { quote: item.quote } : {}),
+    ref: item.ref,
+    ...(item.revision ? { revision: item.revision } : {}),
+  });
 
   const renderOption = (item: ReferenceOption) =>
     item.blockId ? (
       <InlineComboboxItem
         key={item.key}
         className="h-auto min-h-10 items-start px-2.5 py-2"
-        onSelect={renderSelect(item)}
+        onSelect={(tx) => {
+          tx.plugin(ReferencePlugin).insert(buildInsertPayload(item), {
+            trailingSpace: true,
+          });
+        }}
       >
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
           <span className="truncate text-sm leading-snug font-medium">
@@ -1038,7 +1133,11 @@ function ReferenceComboboxContent() {
       <InlineComboboxItem
         key={item.key}
         className="h-auto min-h-8 px-2.5 py-1.5"
-        onSelect={renderSelect(item)}
+        onSelect={(tx) => {
+          tx.plugin(ReferencePlugin).insert(buildInsertPayload(item), {
+            trailingSpace: true,
+          });
+        }}
       >
         <span className="truncate text-sm font-medium">{item.label}</span>
       </InlineComboboxItem>
@@ -1183,6 +1282,7 @@ export function BacklinksPanel({
             if (!node || typeof node !== 'object' || !('children' in node)) {
               continue;
             }
+            if (hasAuthoredDeleteMark(node)) continue;
             const el = node as Element & { id?: string };
             const path = [...parentPath, index];
             const hasBlockChildren =
@@ -1208,7 +1308,9 @@ export function BacklinksPanel({
             if (el.id && linkedBlockKeys.has(`${sourceRoot}:${el.id}`)) {
               continue;
             }
-            const text = NodeApi.string(el).replace(/\s+/g, ' ').trim();
+            const text = readNodeReadableText(el, workspace.store)
+              .replace(/\s+/g, ' ')
+              .trim();
             if (titlePattern.test(text)) {
               unlinked.push({
                 pathKey: path.join('.'),

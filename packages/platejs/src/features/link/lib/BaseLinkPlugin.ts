@@ -28,7 +28,7 @@ import {
 } from '../../../core';
 import {
   decideUrl,
-  encodeUrlInput,
+  encodeSafeUrlInput,
   isStoredUrl,
 } from '../../../internal/utils/urlPolicy';
 import { rangeHasVetoedMark } from '../../../lib/plugins/input-rules/inputRuleVeto.internal';
@@ -217,8 +217,13 @@ export const getLinkHref = (
   return decision.ok ? decision.url : undefined;
 };
 
-const admitLinkInput = (allowedSchemes: readonly string[], input: string) =>
-  getLinkHref(encodeUrlInput(input), { allowedSchemes });
+const admitLinkInput = (allowedSchemes: readonly string[], input: string) => {
+  const encoded = encodeSafeUrlInput(input);
+
+  return encoded === undefined
+    ? undefined
+    : getLinkHref(encoded, { allowedSchemes });
+};
 
 const defaultParseUrl = (text: string) => {
   if (WWW_TOKEN.test(text)) {

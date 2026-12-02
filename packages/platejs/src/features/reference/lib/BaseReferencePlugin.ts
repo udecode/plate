@@ -959,6 +959,7 @@ const findElementByIdAcrossRoots = (
   const search = (nodes: readonly Descendant[]): Element | null => {
     for (const node of nodes) {
       if (!ElementApi.isElement(node)) continue;
+      if (hasAuthoredDeleteMark(node)) continue;
       if ((node as Record<string, unknown>).id === blockId) {
         return node;
       }
@@ -996,6 +997,8 @@ const findUniqueQuoteBlockId = (
 
     for (const node of nodes) {
       if (!ElementApi.isElement(node)) continue;
+      if (hasAuthoredDeleteMark(node)) continue;
+      if (isKnownInlineElement(node, PLUGINS.reference)) continue;
       const childMatched = Array.isArray(node.children)
         ? scan(node.children)
         : false;

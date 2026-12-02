@@ -204,16 +204,20 @@ const extractDemoBlocks = (
         text,
       };
     })
-    .filter((block) => block.text.length > 0 && !block.text.includes('[['));
+    .filter((block) => block.text.length > 0);
 };
 
 function DocumentEditorPane({
   doc,
   externalVersion,
+  focusBlockId,
+  focusSeq,
   onChange,
 }: {
   doc: ReferenceWorkspaceDocument;
   externalVersion: number;
+  focusBlockId?: string;
+  focusSeq: number;
   onChange: (value: EditorDocumentValue) => void;
 }) {
   const editor = useCreateEditor(
@@ -223,6 +227,19 @@ function DocumentEditorPane({
     },
     [doc.id, externalVersion]
   );
+
+  React.useEffect(() => {
+    if (!focusBlockId || focusSeq === 0) return undefined;
+    const entry = editor.read.nodes.byId(focusBlockId);
+    if (!entry) return undefined;
+    const start = editor.read.points.start(entry.path);
+    if (!start) return undefined;
+    editor.update((tx) => {
+      tx.selection.set({ anchor: start, focus: start, kind: 'text' });
+    });
+    editor.api.dom.focus();
+    return editor.api.dom.scrollIntoView(start, { scrollMode: 'if-needed' });
+  }, [editor, focusBlockId, focusSeq]);
 
   return (
     <EditorRoot
@@ -255,6 +272,11 @@ export default function ReferenceDemo() {
   );
   const [activeId, setActiveId] = React.useState('doc-arch-spec');
   const [externalVersion, setExternalVersion] = React.useState(0);
+  const [pendingNav, setPendingNav] = React.useState<{
+    blockId: string;
+    docId: string;
+    seq: number;
+  } | null>(null);
 
   const activeDoc = docs.find((doc) => doc.id === activeId) ?? docs[0];
 
@@ -369,7 +391,16 @@ export default function ReferenceDemo() {
     <ReferenceWorkspaceProvider
       currentDocumentId={activeDoc.id}
       store={store}
-      onNavigate={(ref) => setActiveId(ref)}
+      onNavigate={(ref, blockId) => {
+        setActiveId(ref);
+        if (blockId) {
+          setPendingNav((prev) => ({
+            blockId,
+            docId: ref,
+            seq: (prev?.seq ?? 0) + 1,
+          }));
+        }
+      }}
     >
       <div
         className="flex flex-col gap-4 p-4 sm:p-5"
@@ -419,6 +450,12 @@ export default function ReferenceDemo() {
             key={`${activeDoc.id}:${externalVersion}`}
             doc={activeDoc}
             externalVersion={externalVersion}
+            focusBlockId={
+              pendingNav?.docId === activeDoc.id
+                ? pendingNav.blockId
+                : undefined
+            }
+            focusSeq={pendingNav?.docId === activeDoc.id ? pendingNav.seq : 0}
             onChange={(nextValue) => {
               const latest = store.getDocument(activeDoc.id) ?? activeDoc;
               store.setDocument({

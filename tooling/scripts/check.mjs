@@ -1132,6 +1132,20 @@ export const steps = [
     key: [],
   },
   {
+    name: 'link-invariants',
+    cores: 1,
+    private: true,
+    run: 'pnpm check:link-invariants',
+    light: 'pnpm check:link-invariants --light',
+    affected: runsScript(
+      'packages/platejs/scripts/link-invariants.ts',
+      'packages/platejs/src/internal/utils/urlPolicy.ts',
+      'packages/platejs/src/features/link/',
+      'packages/platejs/src/features/reference/'
+    ),
+    key: [],
+  },
+  {
     name: 'events-handlers-invariants',
     cores: 1,
     private: true,

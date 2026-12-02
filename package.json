@@ -47,6 +47,7 @@
     "check:plugin-invariants": "bun --preload ./config/plite-source-aliases.ts packages/platejs/scripts/plugin-invariants.ts",
     "check:root-lock-invariants": "bun --preload ./config/plite-source-aliases.ts packages/platejs/scripts/root-lock-invariants.ts",
     "check:ink-invariants": "bun --preload ./config/plite-source-aliases.ts packages/platejs/scripts/ink-invariants.ts",
+    "check:link-invariants": "bun --preload ./config/plite-source-aliases.ts packages/platejs/scripts/link-invariants.ts",
     "check:v4-intent-oracle": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/v4-intent-oracle.ts",
     "check:clipboard-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/clipboard-invariants.ts",
     "check:diff-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/diff-invariants.ts",
