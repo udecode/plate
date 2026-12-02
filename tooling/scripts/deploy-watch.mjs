@@ -9,6 +9,8 @@ const DEPLOY_API_PATH = `repos/${DEPLOY_REPO}/actions/workflows/${DEPLOY_WORKFLO
 const MAX_LOG_LINES = 120;
 const MAX_OUTPUT_LINES = 12;
 const IGNORED_CONCLUSIONS = new Set(['cancelled', 'skipped']);
+export const STARVATION_MIN_CANCELLED = 3;
+export const STARVATION_WINDOW_MS = 30 * 60_000;
 
 const latestDeployEvent = (events) => {
   for (let i = events.length - 1; i >= 0; i -= 1) {
@@ -23,14 +25,47 @@ const latestDeployEvent = (events) => {
   return null;
 };
 
-export const evaluateDeployRuns = ({ events = [], runs = [] }) => {
+export const evaluateDeployRuns = ({
+  events = [],
+  nowMs = Date.now(),
+  runs = [],
+}) => {
   const latestCompleted = runs.find(
     (run) =>
       run.status === 'completed' && !IGNORED_CONCLUSIONS.has(run.conclusion)
   );
-  if (!latestCompleted) return { action: 'noop' };
-
   const previous = latestDeployEvent(events);
+
+  // Detect cancel-storm starvation even while another run is in flight:
+  // >=3 cancelled runs newer than the last completed run spanning >=30 minutes.
+  const latestCompletedIndex = latestCompleted
+    ? runs.indexOf(latestCompleted)
+    : runs.length;
+  const newerRuns = runs.slice(0, latestCompletedIndex);
+  const cancelledNewer = newerRuns.filter(
+    (run) => run.status === 'completed' && run.conclusion === 'cancelled'
+  );
+  if (cancelledNewer.length >= STARVATION_MIN_CANCELLED) {
+    const timestamps = newerRuns
+      .map((run) => Date.parse(run.created_at ?? run.updated_at ?? ''))
+      .filter((ms) => Number.isFinite(ms));
+    const oldestMs = timestamps.length > 0 ? Math.min(...timestamps) : null;
+    if (oldestMs !== null && nowMs - oldestMs >= STARVATION_WINDOW_MS) {
+      const newestCancelled = cancelledNewer[0];
+      if (previous?.kind === 'red' && previous.runId === newestCancelled.id) {
+        return { action: 'noop' };
+      }
+      return {
+        action: 'red',
+        cancelledCount: cancelledNewer.length,
+        reason: 'starved',
+        run: newestCancelled,
+        stalledMinutes: Math.round((nowMs - oldestMs) / 60_000),
+      };
+    }
+  }
+
+  if (!latestCompleted) return { action: 'noop' };
 
   if (latestCompleted.conclusion === 'success') {
     if (previous?.kind === 'red') {
@@ -44,13 +79,10 @@ export const evaluateDeployRuns = ({ events = [], runs = [] }) => {
   }
 
   // A newer push already started deploying; wait for it instead of waking on a stale failure.
-  const latestIndex = runs.indexOf(latestCompleted);
-  const newerInFlight = runs
-    .slice(0, latestIndex)
-    .some(
-      (run) =>
-        run.status !== 'completed' && run.head_sha !== latestCompleted.head_sha
-    );
+  const newerInFlight = newerRuns.some(
+    (run) =>
+      run.status !== 'completed' && run.head_sha !== latestCompleted.head_sha
+  );
   if (newerInFlight) return { action: 'noop' };
 
   return { action: 'red', run: latestCompleted };
@@ -127,16 +159,23 @@ export const checkDeployBeta = ({
     return decision;
   }
 
-  const failedLog = runGh(
-    ['run', 'view', String(run.id), '--repo', DEPLOY_REPO, '--log-failed'],
-    main
-  );
-  const rawLines = (
-    failedLog.status === 0 ? failedLog.stdout : failedLog.stderr || ''
-  )
-    .split(/\r?\n/u)
-    .filter((line) => line.length > 0);
-  const tailLines = rawLines.slice(-MAX_LOG_LINES);
+  let tailLines = [];
+  if (decision.reason === 'starved') {
+    tailLines = [
+      `Deploy starvation: ${decision.cancelledCount} cancelled deploy runs over ${decision.stalledMinutes}m with no completed deploy on next (latest cancelled run ${run.id}).`,
+    ];
+  } else {
+    const failedLog = runGh(
+      ['run', 'view', String(run.id), '--repo', DEPLOY_REPO, '--log-failed'],
+      main
+    );
+    const rawLines = (
+      failedLog.status === 0 ? failedLog.stdout : failedLog.stderr || ''
+    )
+      .split(/\r?\n/u)
+      .filter((line) => line.length > 0);
+    tailLines = rawLines.slice(-MAX_LOG_LINES);
+  }
   let logPath;
   if (logsDir) {
     mkdirSync(logsDir, { recursive: true });

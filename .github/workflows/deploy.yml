@@ -9,10 +9,6 @@ permissions:
   actions: read
   contents: read
 
-concurrency:
-  group: deploy-${{ github.ref_name }}
-  cancel-in-progress: true
-
 jobs:
   changes:
     if: github.repository == 'udecode/plate' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/next')
@@ -52,6 +48,9 @@ jobs:
   deploy:
     needs: changes
     if: needs.changes.outputs.build == 'true'
+    concurrency:
+      group: deploy-${{ github.ref_name }}
+      cancel-in-progress: false
     runs-on: ubuntu-24.04
     timeout-minutes: 55
     environment:
