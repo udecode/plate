@@ -746,46 +746,62 @@ export const BaseFieldPlugin = fieldSchemaPlugin.extend(
 
       if (!authored || authored.pending(after) === 0) return;
 
-      const baseline = authored.activeDecisionBaseline?.(editor) ?? before;
+      const intervals: Array<
+        readonly [EditorDocumentValue, EditorDocumentValue]
+      > = [];
+      let cursor = before;
 
-      if (baseline === after) return;
+      for (const span of authored.activeDecisionSpans?.(editor) ?? []) {
+        if (cursor !== span.before) intervals.push([cursor, span.before]);
+        cursor = span.after;
+      }
+      if (cursor !== after) intervals.push([cursor, after]);
+      if (intervals.length === 0) return;
 
       const compiled = getCompiledEditorSchema(editor);
       const deletedAfter = pendingDeletedFieldIds(after, authored, compiled);
 
       if (deletedAfter.size === 0) return;
 
-      const beforeFields = fieldsOfDocument(baseline);
       const afterFields = fieldsOfDocument(after);
       const pendingDeleteMessage =
         'Cannot write a field answer while a pending deletion awaits review.';
       let afterIndex: ReturnType<typeof indexFieldNames> | undefined;
 
-      for (const [fieldId, afterNode] of afterFields) {
-        const beforeNode = beforeFields.get(fieldId);
+      for (const [segBefore, segAfter] of intervals) {
+        const prevFields = fieldsOfDocument(segBefore);
+        const nextFields =
+          segAfter === after ? afterFields : fieldsOfDocument(segAfter);
 
-        if (sameFieldValue(beforeNode?.value, afterNode.value)) continue;
-        if (deletedAfter.has(fieldId)) throw refuse(pendingDeleteMessage);
-        if (afterNode.name === undefined) continue;
+        for (const [fieldId, nextNode] of nextFields) {
+          const prevNode = prevFields.get(fieldId);
 
-        afterIndex ??= indexFieldNames([...afterFields.values()]);
+          if (sameFieldValue(prevNode?.value, nextNode.value)) continue;
+          if (deletedAfter.has(fieldId)) throw refuse(pendingDeleteMessage);
 
-        if (
-          nameProblems(afterNode, afterIndex, (id) =>
-            afterFields.get(id)
-          ).includes('name-conflict')
-        ) {
-          continue;
-        }
-        for (const id of afterIndex.byRole
-          .get(afterNode.role)
-          ?.get(afterNode.name) ?? []) {
+          const finalNode = afterFields.get(fieldId) ?? nextNode;
+
+          if (finalNode.name === undefined) continue;
+
+          afterIndex ??= indexFieldNames([...afterFields.values()]);
+
           if (
-            deletedAfter.has(id) &&
-            (beforeNode !== undefined ||
-              !sameFieldValue(afterNode.value, afterFields.get(id)?.value))
+            nameProblems(finalNode, afterIndex, (id) =>
+              afterFields.get(id)
+            ).includes('name-conflict')
           ) {
-            throw refuse(pendingDeleteMessage);
+            continue;
+          }
+          for (const id of afterIndex.byRole
+            .get(finalNode.role)
+            ?.get(finalNode.name) ?? []) {
+            if (
+              deletedAfter.has(id) &&
+              (prevNode !== undefined ||
+                !sameFieldValue(nextNode.value, afterFields.get(id)?.value))
+            ) {
+              throw refuse(pendingDeleteMessage);
+            }
           }
         }
       }

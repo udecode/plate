@@ -515,9 +515,10 @@ const normalizeAuthoredView = (view: AuthoredView): AuthoredView =>
 type UpdatePhase = {
   compoundWithdrawPropose: boolean;
   decidedNonWithdraw: boolean;
-  decisionPure: boolean;
+  decisionSpans: Array<
+    Readonly<{ after: EditorDocumentValue; before: EditorDocumentValue }>
+  >;
   initialBefore?: JsonEditorValue;
-  postDecisionValue?: EditorDocumentValue;
   postWithdrawCheckpoint?: ReturnType<typeof advanceRecordingFrontier>;
   postWithdrawValue?: JsonEditorValue;
   withdrawChange?: DocumentChange;
@@ -593,7 +594,7 @@ const phaseOf = (state: AuthoredState, update: object): UpdatePhase => {
     phase = {
       compoundWithdrawPropose: false,
       decidedNonWithdraw: false,
-      decisionPure: false,
+      decisionSpans: [],
       withdrawnIds: new Set(),
     };
     state.phases.set(update, phase);
@@ -2072,17 +2073,14 @@ export const createAuthoredPlugin = (
     contributions: [
       documentAdmissionPoint.of(authoredAdmission),
       authoredDocumentCapabilityPoint.of({
-        activeDecisionBaseline: (targetEditor) => {
+        activeDecisionSpans: (targetEditor) => {
           const update = getActiveEditorUpdateId(targetEditor);
-          const phase = update
-            ? STATES.get(getEditorRuntimeOwner(targetEditor))?.phases.get(
-                update
-              )
-            : undefined;
 
-          return phase?.decisionPure && phase.postDecisionValue
-            ? phase.postDecisionValue
-            : null;
+          return update
+            ? (STATES.get(getEditorRuntimeOwner(targetEditor))?.phases.get(
+                update
+              )?.decisionSpans ?? [])
+            : [];
         },
         admission: authoredAdmission,
         claimsBreakBefore,
@@ -2356,8 +2354,8 @@ export const createAuthoredPlugin = (
 
         const owner = getEditorRuntimeOwner(editor);
         const update = getActiveEditorUpdateId(editor);
-        const before = tx.value() as JsonEditorValue;
-        const hadPrior = update ? hasPriorDraftActivity(owner) : false;
+        const beforeDoc = tx.value();
+        const before = beforeDoc as JsonEditorValue;
 
         if (update) {
           if (!withdraws) {
@@ -2412,14 +2410,10 @@ export const createAuthoredPlugin = (
             phaseOf(stateOf(editor), update).decidedNonWithdraw = true;
           }
           if (update) {
-            const phase = phaseOf(stateOf(editor), update);
-
-            if (phase.postDecisionValue === undefined) {
-              phase.decisionPure = !hadPrior;
-            } else if (phase.postDecisionValue !== before) {
-              phase.decisionPure = false;
-            }
-            phase.postDecisionValue = tx.value();
+            phaseOf(stateOf(editor), update).decisionSpans.push({
+              after: tx.value(),
+              before: beforeDoc,
+            });
           }
         } catch (error) {
           if (isRefusal(error)) {
