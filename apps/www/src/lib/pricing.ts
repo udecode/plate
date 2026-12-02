@@ -1,3 +1,5 @@
+import { PRO_SLICES } from '@/app/(app)/account/account-catalog';
+
 export type DeliverableAvailability =
   | 'available'
   | 'coming-soon'
@@ -21,6 +23,10 @@ export type PricingTier = {
   annualPriceUsd: number | null;
   audience: string;
   badge?: string;
+  cardAvailabilityNote: string;
+  cardDescription: string;
+  cardHighlights: readonly string[];
+  cardHighlightsIntro: string;
   checkoutMode: TierCheckoutMode;
   ctaHref: string;
   ctaLabel: string;
@@ -81,6 +87,18 @@ export const PRICING_TIERS: readonly PricingTier[] = [
   {
     annualPriceUsd: 0,
     audience: 'Everyone',
+    cardAvailabilityNote: 'Available now · Public repo & npm',
+    cardDescription:
+      'Every core package, plugin, codec, and UI kit. MIT open source forever.',
+    cardHighlights: [
+      'Every MIT package & codec',
+      'Copied shadcn Plate UI kits',
+      'BYOK AI & WebMCP hooks',
+      'Self-hostable real-time sync',
+      'Public coding-agent skill',
+      'Agent-ready docs & /llms.txt',
+    ],
+    cardHighlightsIntro: 'The full editor, including:',
     checkoutMode: 'free',
     ctaHref: '/docs',
     ctaLabel: 'Get started free',
@@ -124,6 +142,18 @@ export const PRICING_TIERS: readonly PricingTier[] = [
     annualPriceUsd: 1490,
     audience: 'Solo builders, indie founders, and B2B startups shipping fast',
     badge: 'Beta rate',
+    cardAvailabilityNote: 'Potion live · Slices early access',
+    cardDescription:
+      'Living app blueprints plus self-host deploy and upgrade skills.',
+    cardHighlights: [
+      'Potion living app blueprint',
+      'Paper flagship app',
+      `${PRO_SLICE_COUNT} @plate-pro/* shadcn slices`,
+      '1-command self-host deploys',
+      'Continuous upgrade skills',
+      'Playwright UI & IME suites',
+    ],
+    cardHighlightsIntro: 'Everything in Free, plus:',
     checkoutMode: PRICING_CHECKOUT_FLAGS.proStripeHandoff
       ? 'stripe-handoff'
       : 'early-access',
@@ -172,6 +202,18 @@ export const PRICING_TIERS: readonly PricingTier[] = [
     audience:
       'B2B and regulated SaaS needing server trust boundaries and formal proof',
     badge: 'Zero PII',
+    cardAvailabilityNote: 'Early access · Self-hosted',
+    cardDescription:
+      'Server security modules and formal proof CI in your own infra.',
+    cardHighlights: [
+      'Wire-level read redaction',
+      'Records field ACL modules',
+      'Sandboxed AI agent writes',
+      'Revision-pinned approvals',
+      'plate verify formal CI',
+      `${BUSINESS_CANARY_COUNT} must-fail security canaries`,
+    ],
+    cardHighlightsIntro: 'Everything in Pro, plus:',
     checkoutMode: PRICING_CHECKOUT_FLAGS.businessStripeHandoff
       ? 'stripe-handoff'
       : 'early-access',
@@ -221,6 +263,17 @@ export const PRICING_TIERS: readonly PricingTier[] = [
     annualPriceUsd: null,
     audience: 'AI app builders, agencies, and regulated enterprises',
     badge: 'OEM · Async',
+    cardAvailabilityNote: 'Written quote · Invoice billing',
+    cardDescription:
+      'OEM rights, multi-entity scope, and custom terms, all by email.',
+    cardHighlights: [
+      'OEM & client redistribution',
+      'Multi-entity org scope',
+      'Custom DPA & questionnaires',
+      'Invoice billing, LTS & SLA',
+      'Optional air-gapped CI',
+    ],
+    cardHighlightsIntro: 'Everything in Business, plus:',
     checkoutMode: 'contact',
     ctaHref: `mailto:${PLATE_SALES_EMAIL}?subject=${encodeURIComponent('Plate Enterprise / OEM inquiry')}`,
     ctaLabel: 'Request written quote',
@@ -251,6 +304,105 @@ export const PRICING_TIERS: readonly PricingTier[] = [
     id: 'enterprise',
     name: 'Enterprise',
     priceLabel: 'Custom',
+  },
+];
+
+export const PRO_SLICE_GROUPS = (
+  ['workspace', 'collaboration', 'governance', 'publishing'] as const
+).map((category) => ({
+  category,
+  slices: PRO_SLICES.filter((slice) => slice.category === category),
+}));
+
+export type BusinessCanaryGroupId =
+  | 'agents'
+  | 'approvals'
+  | 'publishing'
+  | 'read-isolation';
+
+export const BUSINESS_CANARY_GROUPS: ReadonlyArray<{
+  canaries: ReadonlyArray<{ id: string; title: string }>;
+  id: BusinessCanaryGroupId;
+}> = [
+  {
+    canaries: [
+      { id: 'wire-redaction', title: 'Wire-level sync read redaction' },
+      { id: 'section-tab-redaction', title: 'Section and tab redaction' },
+      { id: 'press-redaction', title: 'Published press redaction' },
+      { id: 'deck-redaction', title: 'Slide deck redaction' },
+      { id: 'document-tabs-acl', title: 'Document tab ACLs' },
+      { id: 'records-field-acl', title: 'Records field-level ACLs' },
+      {
+        id: 'synced-component-acl-and-quorum',
+        title: 'Multi-root synced component ACL & quorum',
+      },
+      {
+        id: 'authorized-sources-backlinks',
+        title: 'Authorized sources & backlinks',
+      },
+      {
+        id: 'citation-corpus-grounding',
+        title: 'Citation corpus grounding & ethical walls',
+      },
+    ],
+    id: 'read-isolation',
+  },
+  {
+    canaries: [
+      { id: 'agent-confinement', title: 'Propose-only agent confinement' },
+      { id: 'mutation-budgets', title: 'Agent mutation budgets' },
+      { id: 'multi-agent-room', title: 'Multi-agent room isolation' },
+      { id: 'procedure-enforcement', title: 'Procedure step enforcement' },
+      {
+        id: 'context-chips-command-bar',
+        title: 'Context chip & command bar scope',
+      },
+      {
+        id: 'smart-chips-oauth-isolation',
+        title: 'Live smart chip OAuth isolation',
+      },
+      { id: 'ink-loop-review-gate', title: 'Ink-loop review gate' },
+    ],
+    id: 'agents',
+  },
+  {
+    canaries: [
+      {
+        id: 'revision-pinned-approvals',
+        title: 'Revision-pinned approvals',
+      },
+      {
+        id: 'formal-approvals-governance',
+        title: 'Formal approvals & signed receipts',
+      },
+      {
+        id: 'signed-comparison-receipts',
+        title: 'Signed comparison receipts',
+      },
+      { id: 'guardrail-enforcement', title: 'Compliance guardrails' },
+      {
+        id: 'playbook-ethical-wall-and-clause-lock',
+        title: 'Clause playbook locks & ethical walls',
+      },
+      {
+        id: 'template-firewall-signing',
+        title: 'Locked templates & signing',
+      },
+    ],
+    id: 'approvals',
+  },
+  {
+    canaries: [
+      {
+        id: 'emailpress-paywall-and-broadcast-isolation',
+        title: 'Emailpress paywall & broadcast isolation',
+      },
+      { id: 'comment-governance', title: 'Comment governance' },
+      { id: 'gitsync-premerge-security', title: 'Git/MDX pre-merge gates' },
+      { id: 'immutable-audit-chain', title: 'Immutable audit chain' },
+      { id: 'compliance-pdf', title: 'Compliance PDF export' },
+    ],
+    id: 'publishing',
   },
 ];
 
