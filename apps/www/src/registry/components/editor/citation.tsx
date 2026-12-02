@@ -380,7 +380,11 @@ export function CitationElement(
         {isWarning && <TriangleAlert className="size-3 shrink-0 self-center" />}
         <span>{formatted.text}</span>
       </span>
-      <FloatingPopover onOpenChange={setOpen} open={open}>
+      <FloatingPopover
+        insideElement={anchorEl}
+        onOpenChange={setOpen}
+        open={open}
+      >
         <FloatingPopoverAnchor element={anchorEl} />
         <FloatingPopoverContent
           className="w-80 space-y-2.5 p-3 text-xs"
@@ -481,7 +485,6 @@ type CitationComboboxOption = Readonly<{
 }>;
 
 function CitationComboboxContent() {
-  const editor = useEditor();
   const query = useInlineComboboxQuery();
   const { index } = useCitationWorkspace();
 
@@ -521,12 +524,6 @@ function CitationComboboxContent() {
     );
   }, [index.bibliography, query]);
 
-  const insertKey = (key: string) => {
-    editor
-      .plugin(CitationPlugin)
-      .update.insertCitation({ keys: [key] }, { trailingSpace: true });
-  };
-
   return (
     <InlineComboboxContent>
       <InlineComboboxEmpty>
@@ -538,7 +535,12 @@ function CitationComboboxContent() {
           {targetOptions.map((item) => (
             <InlineComboboxItem
               key={item.key}
-              onSelect={() => insertKey(item.key)}
+              onSelect={(tx) => {
+                tx.plugin(CitationPlugin).insertCitation(
+                  { keys: [item.key] },
+                  { trailingSpace: true }
+                );
+              }}
             >
               <Hash className="mr-2 size-3.5 text-muted-foreground" />
               <div className="flex min-w-0 flex-col">
@@ -557,7 +559,12 @@ function CitationComboboxContent() {
           {bibOptions.map((item) => (
             <InlineComboboxItem
               key={item.key}
-              onSelect={() => insertKey(item.key)}
+              onSelect={(tx) => {
+                tx.plugin(CitationPlugin).insertCitation(
+                  { keys: [item.key] },
+                  { trailingSpace: true }
+                );
+              }}
             >
               <BookOpenCheck className="mr-2 size-3.5 text-muted-foreground" />
               <div className="flex min-w-0 flex-col">
@@ -599,39 +606,59 @@ export function TufteSidenoteLayout({
   const [railMinHeight, setRailMinHeight] = React.useState(0);
   const [editingFootnotes, setEditingFootnotes] = React.useState(false);
 
-  const definitions = useEditorSelector(() => {
-    const fn = editor.plugin(FootnotePlugin);
-    if (!fn.installed) return [] as Array<{ ref: string; text: string }>;
-    const defs = fn.read.definitions();
-    const seen = new Set<string>();
-    const out: Array<{ ref: string; text: string }> = [];
-    for (const [node] of defs) {
-      const ref = typeof node.ref === 'string' ? node.ref : '';
-      if (!ref || seen.has(ref)) continue;
-      seen.add(ref);
-      const text = extractPlainText(node).trim();
-      out.push({ ref, text });
+  const definitions = useEditorSelector(
+    () => {
+      const fn = editor.plugin(FootnotePlugin);
+      if (!fn.installed) return [] as Array<{ ref: string; text: string }>;
+      const defs = fn.read.definitions();
+      const seen = new Set<string>();
+      const out: Array<{ ref: string; text: string }> = [];
+      for (const [node] of defs) {
+        const ref = typeof node.ref === 'string' ? node.ref : '';
+        if (!ref || seen.has(ref)) continue;
+        seen.add(ref);
+        const text = extractPlainText(node).trim();
+        out.push({ ref, text });
+      }
+      return out;
+    },
+    {
+      dependsOn: ['document', 'authored'],
+      equalityFn: (a, b) =>
+        a.length === b.length &&
+        a.every(
+          (item, i) => item.ref === b[i]?.ref && item.text === b[i]?.text
+        ),
     }
-    return out;
-  });
+  );
 
   const recomputePositions = React.useCallback(() => {
     const container = containerRef.current;
     if (!container || !enabled) return;
     const containerRect = container.getBoundingClientRect();
-    const next: Record<string, number> = {};
-    let lastBottom = 0;
-
-    for (const def of definitions) {
+    const measured = definitions.map((def, idx) => {
       const anchorEl = container.querySelector(
         `[data-editor-html-footnote-ref="${CSS.escape(def.ref)}"], button[aria-label="Footnote [${CSS.escape(def.ref)}]"]`
       );
-      let desiredTop = lastBottom;
+      let desiredTop = Number.POSITIVE_INFINITY;
       if (anchorEl instanceof HTMLElement) {
         const rect = anchorEl.getBoundingClientRect();
         desiredTop = Math.max(0, Math.round(rect.top - containerRect.top - 4));
       }
-      const placedTop = Math.max(desiredTop, lastBottom);
+      return { def, desiredTop, idx };
+    });
+    measured.sort((a, b) =>
+      a.desiredTop !== b.desiredTop
+        ? a.desiredTop - b.desiredTop
+        : a.idx - b.idx
+    );
+
+    const next: Record<string, number> = {};
+    let lastBottom = 0;
+
+    for (const { def, desiredTop } of measured) {
+      const targetTop = Number.isFinite(desiredTop) ? desiredTop : lastBottom;
+      const placedTop = Math.max(targetTop, lastBottom);
       next[def.ref] = placedTop;
       const cardEl = cardRefs.current.get(def.ref);
       const height = cardEl ? cardEl.getBoundingClientRect().height : 64;
@@ -717,6 +744,10 @@ export function TufteSidenoteLayout({
                     <button
                       className="rounded px-1 text-xs text-primary hover:bg-primary/10"
                       onClick={() => {
+                        if (editingFootnotes) {
+                          setEditingFootnotes(false);
+                          return;
+                        }
                         setEditingFootnotes(true);
                         requestAnimationFrame(() => {
                           const fn = editor.plugin(FootnotePlugin);
@@ -727,7 +758,7 @@ export function TufteSidenoteLayout({
                       }}
                       type="button"
                     >
-                      Edit
+                      {editingFootnotes ? 'Done' : 'Edit'}
                     </button>
                   </div>
                 </div>

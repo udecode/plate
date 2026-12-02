@@ -165,7 +165,7 @@
       "style": "radix-rhea"
     }
   ],
-  "generation": "fa2bf7bd022f71fbabbc32e399e4f5b6218869d0bff7bfffd5194313ffbbf3b6",
+  "generation": "d50f6f340cb68aef59cd6bad677d6b34fd7976095f98d341c554062a154d3b65",
   "itemCount": 255,
   "payloads": {
     "overlays/base-luma/block-list-static.json": "093549a0c983485dadd76854d2d15be7c6ba16228aff0c3cd828bfd112aa04b2",
@@ -286,8 +286,8 @@
     "r/callout.json": "366dbfb0182b7567318a06aeeb3bf987fa19937b8ad358ff33fc73ed5385d152",
     "r/caption-static.json": "264ccc02824797704464e79232408cf03bc67b817f6465c763d8943f74ba46de",
     "r/caption.json": "b39dc08fa534cb1afd25f61a4cca549625a2838bf0e3f7537387d9d83025c7f1",
-    "r/citation-static.json": "7e4cb22d543f5cbd8740f91cb8a0f7799e52af802fcb7fec214f851e18dca3c0",
-    "r/citation.json": "2bbaa762b46b9773039f32ef8105a5afccd1a324b2a65493bcbf2178b9949354",
+    "r/citation-static.json": "73ef6454fbafeaaf777001b6f846158228e65239cf3279c7c7f015818186ad36",
+    "r/citation.json": "853dbf9e5ec713d9a46e8f905833d0cbf0a861a1f027d7c421023cd608a6170a",
     "r/clear-formatting-toolbar-button.json": "dbaf5ac35a65a2960a6f8ceacaaa67636b90f3164ea90a2cb059bfe1f8d2f829",
     "r/code-block-codemirror.json": "d1dcc89b0332bb083bfd2cfe248d5ac4e2e82cb56008139bcc05e0f935b253cf",
     "r/code-block-container.json": "3149e030d2a6122691e35157264c473519a2fb42da68203ecd0792d9f432b4d2",

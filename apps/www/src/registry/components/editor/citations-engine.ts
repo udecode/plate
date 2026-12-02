@@ -1328,7 +1328,7 @@ export function formatBibTeX(entries: readonly BibliographyEntry[]): string {
   return blocks.join('\n\n');
 }
 
-function hasAuthoredDeleteMark(node: unknown): boolean {
+export function hasAuthoredDeleteMark(node: unknown): boolean {
   if (typeof node !== 'object' || node === null) return false;
   const rec = node as Record<string, unknown>;
   const { authored } = rec;
@@ -1981,7 +1981,7 @@ function currencySymbolToCode(sym: string): string {
 }
 
 const NON_CLAIM_STRIP_REGEX =
-  /\b(?:pp?\.\s*\d+(?:-\d+)?|§+\s*\d+(?:\.\d+)*|sec(?:tion)?\.?\s*\d+(?:\.\d+)*|fig(?:ure)?\.?\s*\d+(?:\.\d+)*|tbl\.?\s*\d+|table\s*\d+|eq(?:uation)?\.?\s*\d+|q[1-4](?:\s*\d{2,4})?|fy\s*\d{2,4}|10-[kq]|s-1|8-k)\b/gi;
+  /(?:(?:^|(?<=[\s([]))§+\s*\d+(?:\.\d+)*\b|\b(?:pp?\.\s*\d+(?:-\d+)?|sec(?:tion)?\.?\s*\d+(?:\.\d+)*|fig(?:ure)?\.?\s*\d+(?:\.\d+)*|tbl\.?\s*\d+|table\s*\d+|eq(?:uation)?\.?\s*\d+|q[1-4](?:\s*\d{2,4})?|fy\s*\d{2,4}|10-[kq]|s-1|8-k)\b)/gi;
 
 /**
  * Extract typed exact-decimal quantitative tokens (currencies, percentages,
@@ -2011,21 +2011,24 @@ export function extractQuantitativeTokens(
     }
   );
 
-  // 2. Currencies: ($12.4M), -$48.2M, USD 48.2 million, CAD 10M, €5.5B
+  // 2. Currencies: ($12.4M), -$48.2M, $-999M, USD -999M, USD 48.2 million, CAD 10M, €-50B
   const withoutCurrency = withoutDates.replace(
-    /(\()?([+-])?(?:(USD|CAD|EUR|GBP)\s*|([$€£]))(\d[\d,]*(?:\.\d+)?)\s*(k|thousand|mm|mn|m|million|bn|b|billion|tn|t|trillion)?\b(\))?/gi,
+    /(\()?([+-])?(?:(USD|CAD|EUR|GBP)\s*|([$€£]))([+-])?(\d[\d,]*(?:\.\d+)?)\s*(k|thousand|mm|mn|m|million|bn|b|billion|tn|t|trillion)?\b(\))?/gi,
     (
       raw,
       openParen: string | undefined,
-      sign: string | undefined,
+      signBefore: string | undefined,
       codePrefix: string | undefined,
       symPrefix: string | undefined,
+      signAfter: string | undefined,
       num: string,
       suffix: string | undefined,
       closeParen: string | undefined
     ) => {
       const negative =
-        sign === '-' || (openParen === '(' && closeParen === ')');
+        signBefore === '-' ||
+        signAfter === '-' ||
+        (openParen === '(' && closeParen === ')');
       const scaled = parseDecimalToScaled(
         num,
         negative,
@@ -2113,13 +2116,22 @@ export function extractQuantitativeTokens(
     }
   );
 
-  // 5. Bare standalone numbers (e.g., "312 customers", "14,500 seats"), skipping
-  // superscript-adjacent bases (`10²`) and standalone 4-digit calendar years (`2024`)
+  // 5. Bare standalone & suffixed numbers (e.g., "312 customers", "99M customers",
+  // "500k seats", "42 million"), skipping superscript-adjacent bases (`10²`) and
+  // standalone 4-digit calendar years (`2024`).
   withoutMult.replace(
-    /(?<![A-Za-z0-9.])([+-])?(\d[\d,]*(?:\.\d+)?)(?![A-Za-z0-9.\u00B2\u00B3\u00B9\u2070-\u2079])/g,
-    (raw, sign: string | undefined, num: string) => {
+    /(?<![A-Za-z0-9.])([+-])?(\d[\d,]*(?:\.\d+)?)(?:\s*(thousand|million|billion|trillion)\b|(k|mm|mn|m|bn|b|tn|t)\b)?(?![A-Za-z0-9.\u00B2\u00B3\u00B9\u2070-\u2079])/gi,
+    (
+      raw,
+      sign: string | undefined,
+      num: string,
+      wordSuffix: string | undefined,
+      shortSuffix: string | undefined
+    ) => {
+      const suffix = wordSuffix ?? shortSuffix;
       if (
         !sign &&
+        !suffix &&
         !num.includes('.') &&
         !num.includes(',') &&
         num.length === 4
@@ -2127,7 +2139,11 @@ export function extractQuantitativeTokens(
         const yr = Number(num);
         if (yr >= 1900 && yr <= 2099) return ' ';
       }
-      const scaled = parseDecimalToScaled(num, sign === '-', 1n);
+      const scaled = parseDecimalToScaled(
+        num,
+        sign === '-',
+        suffixMultiplier(suffix)
+      );
       if (scaled !== null) {
         tokens.push({
           raw: raw.trim(),
@@ -2274,50 +2290,47 @@ function verifyQuantitativeAlignment(
     .split(/(?<=[.!?])\s+|\s*;\s*/)
     .filter(Boolean);
 
-  for (const ct of claimTokens) {
-    const matchedInQuote = quoteTokens.some((qt) => tokensEqual(ct, qt));
-    if (!matchedInQuote) {
-      mismatched.push(ct.raw);
-      continue;
-    }
+  for (const claimClause of claimClauses) {
+    const clauseTokens = extractQuantitativeTokens(claimClause);
+    if (clauseTokens.length === 0) continue;
+    const claimWords = extractClauseKeywords(claimClause);
 
-    // If quote has multiple distinct quantitative clauses, ensure metric keywords in the
-    // claim's clause align with a quote clause containing the SAME quantitative token.
-    if (quoteClauses.length > 1) {
-      const claimClause = claimClauses.find((cl) =>
-        extractQuantitativeTokens(cl).some((t) => tokensEqual(t, ct))
-      );
-      if (claimClause) {
-        const claimWords = extractClauseKeywords(claimClause);
-        if (claimWords.size > 0) {
-          const quoteClausesWithToken = quoteClauses.filter((qc) =>
-            extractQuantitativeTokens(qc).some((t) => tokensEqual(t, ct))
-          );
-          const quoteClausesWithoutToken = quoteClauses.filter(
-            (qc) =>
-              !extractQuantitativeTokens(qc).some((t) => tokensEqual(t, ct))
-          );
-          const overlapWith = Math.max(
-            0,
-            ...quoteClausesWithToken.map((qc) => {
-              const qw = extractClauseKeywords(qc);
-              let count = 0;
-              for (const w of claimWords) if (qw.has(w)) count += 1;
-              return count;
-            })
-          );
-          const overlapWithout = Math.max(
-            0,
-            ...quoteClausesWithoutToken.map((qc) => {
-              const qw = extractClauseKeywords(qc);
-              let count = 0;
-              for (const w of claimWords) if (qw.has(w)) count += 1;
-              return count;
-            })
-          );
-          if (overlapWithout > overlapWith && overlapWithout >= 1) {
-            mismatched.push(ct.raw);
-          }
+    for (const ct of clauseTokens) {
+      const matchedInQuote = quoteTokens.some((qt) => tokensEqual(ct, qt));
+      if (!matchedInQuote) {
+        mismatched.push(ct.raw);
+        continue;
+      }
+
+      // If quote has multiple distinct quantitative clauses, ensure metric keywords in this
+      // claim clause align with a quote clause containing the SAME quantitative token.
+      if (quoteClauses.length > 1 && claimWords.size > 0) {
+        const quoteClausesWithToken = quoteClauses.filter((qc) =>
+          extractQuantitativeTokens(qc).some((t) => tokensEqual(t, ct))
+        );
+        const quoteClausesWithoutToken = quoteClauses.filter(
+          (qc) => !extractQuantitativeTokens(qc).some((t) => tokensEqual(t, ct))
+        );
+        const overlapWith = Math.max(
+          0,
+          ...quoteClausesWithToken.map((qc) => {
+            const qw = extractClauseKeywords(qc);
+            let count = 0;
+            for (const w of claimWords) if (qw.has(w)) count += 1;
+            return count;
+          })
+        );
+        const overlapWithout = Math.max(
+          0,
+          ...quoteClausesWithoutToken.map((qc) => {
+            const qw = extractClauseKeywords(qc);
+            let count = 0;
+            for (const w of claimWords) if (qw.has(w)) count += 1;
+            return count;
+          })
+        );
+        if (overlapWithout > overlapWith && overlapWithout >= 1) {
+          mismatched.push(ct.raw);
         }
       }
     }
@@ -2485,9 +2498,12 @@ export function evaluateCitationGrounding(
     const targetBlockId =
       typeof child.blockId === 'string' ? child.blockId.trim() : undefined;
     const targetRoot =
-      typeof child.targetRoot === 'string' && child.targetRoot.trim().length > 0
-        ? child.targetRoot.trim()
-        : undefined;
+      typeof child.root === 'string' && child.root.trim().length > 0
+        ? child.root.trim()
+        : typeof child.targetRoot === 'string' &&
+            child.targetRoot.trim().length > 0
+          ? child.targetRoot.trim()
+          : undefined;
     const pinnedQuote =
       typeof child.quote === 'string' ? child.quote : undefined;
     const pinnedRevision =
@@ -2959,113 +2975,284 @@ export function evaluateCitationGrounding(
   };
 }
 
-const DANGEROUS_TYPST_DIRECTIVE_REGEX =
-  /#(?:read|eval|import|include|plugin|sys|image|json|csv|yaml|xml|toml|cbor|bytes|bibliography|let)\b|#\{/g;
+const FORBIDDEN_TYPST_DIRECTIVES = new Set([
+  'bibliography',
+  'bytes',
+  'cbor',
+  'context',
+  'csv',
+  'eval',
+  'for',
+  'if',
+  'image',
+  'import',
+  'include',
+  'json',
+  'let',
+  'plugin',
+  'read',
+  'show',
+  'std',
+  'sys',
+  'toml',
+  'while',
+  'xml',
+  'yaml',
+]);
 
 const DANGEROUS_TYPST_CODE_CALL_REGEX =
-  /\b(?:read|eval|plugin|image|json|csv|yaml|xml|toml|cbor|bytes|bibliography)\s*\(|\bsys\s*\./g;
+  /\b(?:read|eval|plugin|image|json|csv|yaml|xml|toml|cbor|bytes|bibliography|import|include|std)\s*\(|\b(?:sys|std)\s*\./g;
 
 /**
- * Scan compiled Typst source outside quoted string literals for unescaped
- * code-execution, code-block, or filesystem-read directives (`#read`, `#eval`,
- * `#import`, `#include`, `#plugin`, `#sys`, `#image`, `#json`/`#csv`/`#yaml`/
- * `#xml`/`#toml`/`#cbor`/`#bytes`, `#bibliography`, `#let`, `#{ ... }`, or
- * nested code-mode calls inside `#fn(...)`). Escaped `\#read` and quoted
- * strings (`#link("...#import")`, `#raw("#read(...)")`) are not false-flagged.
+ * Scan compiled Typst source with markup-vs-code-mode awareness for unescaped
+ * code-execution, code-block, control-flow, stdlib, or filesystem-read directives
+ * (`#read`, `#eval`, `#import`, `#include`, `#plugin`, `#sys`, `#std`, `#image`,
+ * `#json`/`#csv`/`#yaml`/`#xml`/`#toml`/`#cbor`/`#bytes`, `#bibliography`, `#let`,
+ * `#if`/`#for`/`#while`/`#show`/`#context`, `#{`, `#(`, or nested code-mode calls
+ * inside `#fn(...)` / `#set ...(...)`). Smart quotes `"` in markup mode do NOT
+ * mask directives; only real code-mode string literals and raw backticks are skipped.
  */
 export function findUnsafeTypstDirectives(
   typstSource: string
 ): readonly UnsafeTypstDirectiveMatch[] {
   const matches: UnsafeTypstDirectiveMatch[] = [];
-  let masked = '';
-  let i = 0;
   const len = typstSource.length;
 
-  while (i < len) {
-    const ch = typstSource.charAt(i);
-    if (ch === '\\' && i + 1 < len) {
-      // Escaped `\#read` or `\"` is literal text in Typst markup
-      masked += '  ';
-      i += 2;
-      continue;
+  const skipComment = (pos: number): number => {
+    if (typstSource.startsWith('//', pos)) {
+      const nl = typstSource.indexOf('\n', pos + 2);
+      return nl === -1 ? len : nl + 1;
     }
-    if (ch === '"') {
-      const strStart = i;
-      masked += '"';
-      i += 1;
-      let closed = false;
-      while (i < len) {
-        const sc = typstSource.charAt(i);
-        if (sc === '\\' && i + 1 < len) {
-          masked += '  ';
+    if (typstSource.startsWith('/*', pos)) {
+      let depth = 1;
+      let i = pos + 2;
+      while (i < len && depth > 0) {
+        if (typstSource.startsWith('/*', i)) {
+          depth += 1;
           i += 2;
-          continue;
-        }
-        if (sc === '"') {
-          masked += '"';
+        } else if (typstSource.startsWith('*/', i)) {
+          depth -= 1;
+          i += 2;
+        } else {
           i += 1;
-          closed = true;
-          break;
         }
-        masked += ' ';
-        i += 1;
       }
-      if (!closed) {
-        matches.push({ directive: 'unclosed-string', index: strStart });
-      }
-      continue;
+      return i;
     }
-    masked += ch;
-    i += 1;
-  }
+    return pos;
+  };
 
-  DANGEROUS_TYPST_DIRECTIVE_REGEX.lastIndex = 0;
-  let match = DANGEROUS_TYPST_DIRECTIVE_REGEX.exec(masked);
-  while (match !== null) {
-    matches.push({ directive: match[0], index: match.index });
-    match = DANGEROUS_TYPST_DIRECTIVE_REGEX.exec(masked);
-  }
+  const skipRawBackticks = (pos: number): number => {
+    let ticks = 0;
+    while (pos + ticks < len && typstSource.charAt(pos + ticks) === '`') {
+      ticks += 1;
+    }
+    const closing = '`'.repeat(ticks);
+    const endIdx = typstSource.indexOf(closing, pos + ticks);
+    return endIdx === -1 ? len : endIdx + ticks;
+  };
 
-  // Scan code-mode argument lists `#fn(...)` for bare `read(...)` / `sys.*` calls
-  let pos = 0;
-  while (pos < masked.length) {
-    if (masked.charAt(pos) === '#') {
-      let nameEnd = pos + 1;
+  const scanCodeArguments = (openParenPos: number): number => {
+    let i = openParenPos + 1;
+    let depth = 1;
+    let codeBuf = '';
+    const codeBufStart = openParenPos + 1;
+
+    while (i < len && depth > 0) {
+      const ch = typstSource.charAt(i);
+      if (typstSource.startsWith('//', i) || typstSource.startsWith('/*', i)) {
+        const next = skipComment(i);
+        codeBuf += ' '.repeat(next - i);
+        i = next;
+        continue;
+      }
+      if (ch === '"') {
+        const strStart = i;
+        codeBuf += '"';
+        i += 1;
+        let closed = false;
+        while (i < len) {
+          const sc = typstSource.charAt(i);
+          if (sc === '\\' && i + 1 < len) {
+            codeBuf += '  ';
+            i += 2;
+            continue;
+          }
+          if (sc === '"') {
+            codeBuf += '"';
+            i += 1;
+            closed = true;
+            break;
+          }
+          codeBuf += ' ';
+          i += 1;
+        }
+        if (!closed) {
+          matches.push({ directive: 'unclosed-string', index: strStart });
+        }
+        continue;
+      }
+      if (ch === '`') {
+        const next = skipRawBackticks(i);
+        codeBuf += ' '.repeat(next - i);
+        i = next;
+        continue;
+      }
+      if (ch === '[') {
+        // Nested content block inside code arguments: scan its interior as markup
+        const contentStart = i + 1;
+        let contentDepth = 1;
+        let j = contentStart;
+        while (j < len && contentDepth > 0) {
+          const cc = typstSource.charAt(j);
+          if (cc === '\\' && j + 1 < len) {
+            j += 2;
+            continue;
+          }
+          if (cc === '`') {
+            j = skipRawBackticks(j);
+            continue;
+          }
+          if (cc === '[') contentDepth += 1;
+          else if (cc === ']') contentDepth -= 1;
+          j += 1;
+        }
+        scanMarkupRange(contentStart, Math.max(contentStart, j - 1));
+        codeBuf += ' '.repeat(j - i);
+        i = j;
+        continue;
+      }
+      if (ch === '{') {
+        matches.push({ directive: '{', index: i });
+        codeBuf += ch;
+        i += 1;
+        continue;
+      }
+      if (ch === '(') {
+        depth += 1;
+        codeBuf += ch;
+        i += 1;
+        continue;
+      }
+      if (ch === ')') {
+        depth -= 1;
+        if (depth > 0) codeBuf += ch;
+        i += 1;
+        continue;
+      }
+      codeBuf += ch;
+      i += 1;
+    }
+
+    DANGEROUS_TYPST_CODE_CALL_REGEX.lastIndex = 0;
+    let codeMatch = DANGEROUS_TYPST_CODE_CALL_REGEX.exec(codeBuf);
+    while (codeMatch !== null) {
+      matches.push({
+        directive: codeMatch[0].trim(),
+        index: codeBufStart + codeMatch.index,
+      });
+      codeMatch = DANGEROUS_TYPST_CODE_CALL_REGEX.exec(codeBuf);
+    }
+
+    return i;
+  };
+
+  const scanMarkupRange = (start: number, end: number): void => {
+    let i = start;
+    while (i < end) {
+      const ch = typstSource.charAt(i);
+      if (ch === '\\' && i + 1 < end) {
+        i += 2;
+        continue;
+      }
+      if (typstSource.startsWith('//', i) || typstSource.startsWith('/*', i)) {
+        i = Math.min(end, skipComment(i));
+        continue;
+      }
+      if (ch === '`') {
+        i = Math.min(end, skipRawBackticks(i));
+        continue;
+      }
+      if (ch !== '#') {
+        i += 1;
+        continue;
+      }
+
+      const hashPos = i;
+      const nextCh = i + 1 < end ? typstSource.charAt(i + 1) : '';
+      if (nextCh === '{' || nextCh === '(') {
+        matches.push({ directive: `#${nextCh}`, index: hashPos });
+        if (nextCh === '(') {
+          i = Math.min(end, scanCodeArguments(i + 1));
+        } else {
+          i += 2;
+        }
+        continue;
+      }
+
+      // Parse `#ident` or dotted `#a.b.c`
+      let nameEnd = i + 1;
       while (
-        nameEnd < masked.length &&
-        /[A-Za-z0-9_-]/.test(masked.charAt(nameEnd))
+        nameEnd < end &&
+        /[A-Za-z0-9_.-]/.test(typstSource.charAt(nameEnd))
       ) {
         nameEnd += 1;
       }
-      if (nameEnd > pos + 1 && masked.charAt(nameEnd) === '(') {
-        const argsStart = nameEnd + 1;
-        let depth = 1;
-        let cursor = argsStart;
-        while (cursor < masked.length && depth > 0) {
-          const c = masked.charAt(cursor);
-          if (c === '(') depth += 1;
-          else if (c === ')') depth -= 1;
-          cursor += 1;
-        }
-        const argSlice = masked.slice(
-          argsStart,
-          Math.max(argsStart, cursor - 1)
-        );
-        DANGEROUS_TYPST_CODE_CALL_REGEX.lastIndex = 0;
-        let codeMatch = DANGEROUS_TYPST_CODE_CALL_REGEX.exec(argSlice);
-        while (codeMatch !== null) {
-          matches.push({
-            directive: codeMatch[0].trim(),
-            index: argsStart + codeMatch.index,
-          });
-          codeMatch = DANGEROUS_TYPST_CODE_CALL_REGEX.exec(argSlice);
-        }
-        pos = cursor;
+      const rawName = typstSource.slice(i + 1, nameEnd);
+      if (rawName.length === 0) {
+        i += 1;
         continue;
       }
-    }
-    pos += 1;
-  }
 
+      const segments = rawName.split('.').filter(Boolean);
+      const forbiddenSegment = segments.find((seg) =>
+        FORBIDDEN_TYPST_DIRECTIVES.has(seg)
+      );
+      if (forbiddenSegment) {
+        matches.push({ directive: `#${rawName}`, index: hashPos });
+        i = nameEnd;
+        continue;
+      }
+
+      // `#set target(...)`: scan the code-mode target & its parenthesized arguments
+      if (rawName === 'set') {
+        let cursor = nameEnd;
+        while (cursor < end && /[ \t]/.test(typstSource.charAt(cursor))) {
+          cursor += 1;
+        }
+        const targetStart = cursor;
+        while (
+          cursor < end &&
+          /[A-Za-z0-9_.-]/.test(typstSource.charAt(cursor))
+        ) {
+          cursor += 1;
+        }
+        const targetName = typstSource.slice(targetStart, cursor);
+        if (
+          targetName
+            .split('.')
+            .some((seg) => FORBIDDEN_TYPST_DIRECTIVES.has(seg))
+        ) {
+          matches.push({ directive: `#set ${targetName}`, index: hashPos });
+        }
+        if (cursor < end && typstSource.charAt(cursor) === '(') {
+          i = Math.min(end, scanCodeArguments(cursor));
+          continue;
+        }
+        i = cursor;
+        continue;
+      }
+
+      // Allowed call `#fn(...)` — scan its code-mode arguments
+      if (nameEnd < end && typstSource.charAt(nameEnd) === '(') {
+        i = Math.min(end, scanCodeArguments(nameEnd));
+        continue;
+      }
+
+      i = nameEnd;
+    }
+  };
+
+  scanMarkupRange(0, len);
   return matches;
 }
