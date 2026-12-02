@@ -17,11 +17,12 @@ description: 锁定选定区块以防止编辑、删除和拖拽，同时保持�
 - 在 AI 编辑期间通过 Markdown AST 阶段的 `<Locked ref="lN" />` 索引占位符保护锁定条款与锁定表格单元格，在一次可审阅提案中只改写未锁定区间，并在预览与接受阶段实时复检单元格可写性。
 - 复制、粘贴、复刻和拆分区块时会自动移除 `locked`，编程式 HTML 序列化会保留 `data-editor-html-locked="true"`，DOCX 和 Markdown 导出会报告 `property-dropped` / `markdown-property-omitted` 警告。
 - 单独的锁定切换不会写入撤销历史，且会拦截试图修改当前锁定区块的本地撤销回放；在建议模式下锁定切换会直接生效，不产生格式建议。
+- 在 MIT `SyncServer` 端到端协作准入（`'sync-admit'`）阶段强制执行锁定区块与锁定内容根保护，以非滥用 `'policy'` 回执（`code: 'block-locked'`）拒绝未授权对端写入，同时保留 `lockWriteExemption` 字段填写、独立 `edit` 锁定切换与可信 `server.run` 写入。
 - 锁定区块上的编辑被拒绝时，会以节流方式向屏幕阅读器播报提示。
 
 </PackageInfo>
 
-客户端区块锁定用于防止模板、合同和共享草稿中的误编辑，不提供服务端鉴权或按用户区分的权限控制。
+`BaseLockPlugin` 同时保护客户端编辑器（防止模板、合同与共享草稿中的误编辑、删除、拖拽和撤销回放）以及 MIT `SyncServer` 协作房间（拦截带有 `'sync-admit'` 标签的过期或被篡改的对端提交）。它保障文档级锁定完整性，不提供按用户区分的角色鉴权或线路级读取脱敏：如需限制哪些 `edit` 对端可以锁定或解锁区块，请在 `SyncServerOptions.onAdmit` 中校验；如需服务端章节/字段 ACL 与线路级脱敏，请使用 Plate Business。
 
 ## 套件使用
 
@@ -178,18 +179,45 @@ const selectionMarkdown = serializeAISelectionMarkdown(editor, {
 });
 ```
 
+### 服务端同步准入（`'sync-admit'`）
+
+在传给 `platejs/sync/server` 中 `createSyncServer` 的 `editor` 工厂里同时注册 `BaseLockPlugin`，即可在服务端拦截过期或绕过客户端 UI 的对端提交。
+
+```ts
+import { createEditor } from 'platejs';
+import { BaseFieldPlugin } from 'platejs/field';
+import { BaseLockPlugin } from 'platejs/lock';
+import { createSyncServer, memoryStorage } from 'platejs/sync/server';
+
+const server = createSyncServer({
+  authorize: ({ token }) => ({ access: 'edit', actor: token, decide: true }),
+  editor: () =>
+    createEditor({
+      plugins: [BaseFieldPlugin, BaseLockPlugin],
+    }),
+  storage: memoryStorage(),
+});
+```
+
+`SyncServer` 在评估对端提交时，会为房间编辑器的准入事务打上 `'sync-admit'` 规范标签（同时包含 `'collaboration'` 和 `'history-skip'`）。`BaseLockPlugin` 会对 `'sync-admit'` 提交执行完整锁定准入校验，同时继续放行不含 `'sync-admit'` 的已落盘远端协作广播。
+
+- **拒绝的对端写入：** 触及锁定区块或锁定内容根的文本编辑、属性修改、删除、包裹、解包、移动、合并以及对锁定区块内待审建议的 `decide` 提交都会被拒绝，并返回非滥用 `'policy'` 回执（`{ status: 'refused', reason: 'policy', code: 'block-locked' }`），同时通知 `onRefused`。单次提交中将解锁与内容修改合并会被拒绝；`suggest` 对端也不能插入带锁定的待审建议或切换 `locked`。
+- **允许的服务端写入：** 锁定区块内经过 `lockWriteExemption` 豁免的写入（例如 `BaseFieldPlugin` 行内字段填写）会通过准入；当节点上不存在待审作者插入时，具备 `edit` 权限的对端可执行独立的 `locked` 切换；可信的 `server.run` 服务端回合使用 `source: 'server'`（不带 `'sync-admit'`），可在同一回合内完成解锁、编辑与重新锁定。
+- **按角色控制锁定权限：** `BaseLockPlugin` 不决定哪些 `edit` 对端有权锁定或解锁区块。请在 `SyncServerOptions.onAdmit` 中检查角色，并对无权操作者返回 `{ allow: false, reason: 'policy', code: 'lock-authority' }`。
+
 ## 行为说明
 
 - **选区、复制与剪切：** 用户可以在锁定区块内选择、搜索和复制（`Mod+C`）文本。粘贴出的副本会丢弃 `locked`，因此在目标位置可编辑。原生剪切（`Mod+X`）和手柄剪切会在写入剪贴板或移除区块前拒绝执行。
 - **区块边缘按 Enter：** 在锁定区块中间按 `Enter` 会被拒绝；在锁定区块的最开头或最末尾按 `Enter` 会在其前后插入父容器默认的未锁定兄弟区块（在文档根层级为段落）。
 - **撤销历史与建议模式：** 单独的 `.lock()`、`.unlock()` 和 `.toggle()` 不会进入撤销栈，并在建议模式下直接生效而不生成格式建议。如果本地撤销或重做步骤会修改当前锁定的区块，该回放会被拦截且保留撤销栈。
+- **服务端同步准入（`'sync-admit'`）：** 当 `SyncServer` 房间编辑器安装了 `BaseLockPlugin` 时，带有 `'sync-admit'` 标签的对端候选写入会执行相同的锁定守卫，并返回带 `code: 'block-locked'` 的非滥用 `'policy'` 回执；不含 `'sync-admit'` 的已落盘广播与可信 `server.run` 回合正常生效。锁定包含待审建议的区块后，对端 `decide` 提交会被拒绝，直到具备 `edit` 权限的对端先解锁该区块。
 - **HTML、Markdown 与 DOCX：** 编程式 `editor.api.html.serialize()` 与 `editor.api.html.parse()` 会往返保留 `data-editor-html-locked="true"`，剪贴板粘贴会移除 `locked`。Markdown 序列化会输出 `markdown-property-omitted` 警告，`exportDocx` 会输出 `property-dropped` 警告。
 
 ## 插件
 
 ### `BaseLockPlugin`
 
-来自 `platejs/lock` 的无头插件，声明区块元素的可选布尔属性 `locked`，提供按变更区间的提交保护、结构与拖拽拦截、边缘 `Enter` 插入、HTML/DOCX 格式映射以及屏幕阅读器节流播报。
+来自 `platejs/lock` 的无头插件，声明区块元素的可选布尔属性 `locked`，在本地编辑、撤销回放与 MIT `SyncServer` 对端准入（`'sync-admit'`）中提供按变更区间的提交保护、结构与拖拽拦截、边缘 `Enter` 插入、HTML/DOCX 格式映射以及屏幕阅读器节流播报。
 
 ### `LockPlugin`
 
