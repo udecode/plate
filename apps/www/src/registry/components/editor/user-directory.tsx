@@ -50,7 +50,8 @@ export function UserDirectoryProvider({
   const directory = React.useMemo<UserDirectory>(
     () =>
       Object.freeze({
-        getUser: (id) => (id ? users[id] : undefined),
+        getUser: (id) =>
+          id && Object.hasOwn(users, id) ? users[id] : undefined,
         getUsers: () => users,
         mergeUsers,
         writable: true,

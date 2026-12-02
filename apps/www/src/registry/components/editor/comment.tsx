@@ -13,6 +13,7 @@ import {
   MoreHorizontalIcon,
   PencilIcon,
   RotateCcwIcon,
+  SmilePlusIcon,
   TrashIcon,
   XIcon,
 } from 'lucide-react';
@@ -23,6 +24,7 @@ import {
   type Value,
 } from 'platejs';
 import {
+  type CommentData,
   type CommentMessage,
   type CommentMutationResult,
   fitCommentBody,
@@ -44,7 +46,7 @@ import {
 } from '@/registry/components/editor/dropdown-menu';
 
 import { Editor, EditorContainer, EditorView } from './editor';
-import { useUser } from './user-directory';
+import { useUser, useUserDirectory } from './user-directory';
 
 export const commentDecorationAttributes: DecorationAttributes = {
   className:
@@ -141,6 +143,7 @@ export function CommentComposer(props: {
   initialBody?: Value;
   onCancel?: () => void;
   onInteractionChange?: (blocked: boolean) => void;
+  showCancelWhenEmpty?: boolean;
 }) {
   return <CommentInput {...props} showAvatar />;
 }
@@ -155,6 +158,7 @@ function CommentInput({
   onSubmit,
   placeholder,
   showAvatar,
+  showCancelWhenEmpty = false,
   skipUnchangedSubmit = false,
 }: {
   ariaLabel: string;
@@ -166,6 +170,7 @@ function CommentInput({
   initialBody?: Value;
   onCancel?: () => void;
   onInteractionChange?: (blocked: boolean) => void;
+  showCancelWhenEmpty?: boolean;
   skipUnchangedSubmit?: boolean;
 }) {
   const hostEditor = useEditor();
@@ -223,7 +228,11 @@ function CommentInput({
     } finally {
       submitting.current = false;
       setSaving(false);
-      onInteractionChange?.(applied ? false : canSubmit);
+      onInteractionChange?.(
+        applied
+          ? false
+          : Boolean(normalizeBody(commentEditor.read.value().children))
+      );
     }
   };
 
@@ -321,7 +330,7 @@ function CommentInput({
 
             {showAvatar && (
               <div className="flex shrink-0 items-center gap-1 self-end">
-                {canSubmit && onCancel && (
+                {(canSubmit || showCancelWhenEmpty) && onCancel && (
                   <Button
                     aria-label={cancelLabel}
                     data-ink-passthrough=""
@@ -405,6 +414,7 @@ export function CommentThreadCard({
   const [editingId, setEditingId] = React.useState<string | null>(null);
   const [replyVersion, setReplyVersion] = React.useState(0);
   const interactionsRef = React.useRef<ReadonlySet<string>>(new Set());
+  const unmountedRef = React.useRef(false);
   const [interactions, setInteractions] = React.useState<ReadonlySet<string>>(
     () => new Set()
   );
@@ -412,25 +422,30 @@ export function CommentThreadCard({
   React.useEffect(() => {
     interactionChangeRef.current = onInteractionChange;
   }, [onInteractionChange]);
-  React.useEffect(() => () => interactionChangeRef.current?.(false), []);
-  const setInteraction = React.useCallback(
-    (key: string, blocked: boolean) => {
-      const { current } = interactionsRef;
-      const next = new Set(current);
-      if (blocked) next.add(key);
-      else next.delete(key);
-      if (
-        next.size === current.size &&
-        [...next].every((entry) => current.has(entry))
-      ) {
-        return;
-      }
-      interactionsRef.current = next;
-      setInteractions(next);
-      onInteractionChange?.(next.size > 0);
-    },
-    [onInteractionChange]
-  );
+  React.useEffect(() => {
+    unmountedRef.current = false;
+    return () => {
+      unmountedRef.current = true;
+      interactionsRef.current = new Set();
+      interactionChangeRef.current?.(false);
+    };
+  }, []);
+  const setInteraction = React.useCallback((key: string, blocked: boolean) => {
+    if (unmountedRef.current) return;
+    const { current } = interactionsRef;
+    const next = new Set(current);
+    if (blocked) next.add(key);
+    else next.delete(key);
+    if (
+      next.size === current.size &&
+      [...next].every((entry) => current.has(entry))
+    ) {
+      return;
+    }
+    interactionsRef.current = next;
+    setInteractions(next);
+    interactionChangeRef.current?.(next.size > 0);
+  }, []);
   const setReplyInteraction = React.useCallback(
     (blocked: boolean) => setInteraction('reply', blocked),
     [setInteraction]
@@ -458,6 +473,9 @@ export function CommentThreadCard({
           kind={index === 0 ? commentKindOf(thread.data?.kind) : undefined}
           message={message}
           onEdit={() => {
+            if (activeEditingId && activeEditingId !== message.id) {
+              setInteraction(`${activeEditingId}:edit`, false);
+            }
             setInteraction(`${message.id}:edit`, true);
             setEditingId(message.id);
           }}
@@ -539,9 +557,12 @@ function CommentMessageRow({
   showExcerpt: boolean;
   threadLength: number;
 }) {
-  const commentsPortal = useEditor().plugin(CommentsPlugin);
+  const editor = useEditor();
+  const commentsPortal = editor.plugin(CommentsPlugin);
   const comments = commentsPortal.installed ? commentsPortal.api : null;
+  const userDirectory = useUserDirectory();
   const [menuOpen, setMenuOpen] = React.useState(false);
+  const [reactionMenuOpen, setReactionMenuOpen] = React.useState(false);
   const [saving, setSaving] = React.useState(false);
   const [failed, setFailed] = React.useState(false);
   const submitting = React.useRef(false);
@@ -557,6 +578,11 @@ function CommentMessageRow({
     [message.id]
   );
   const user = useUser(message.userId);
+  const currentUserId = editor.userId || 'local';
+  const reactions = React.useMemo(
+    () => readMessageReactions(message.data),
+    [message.data]
+  );
   if (!comments) return null;
   const mutate = async (operation: 'resolve' | 'reopen' | 'remove') => {
     if (submitting.current) return;
@@ -573,6 +599,33 @@ function CommentMessageRow({
         return;
       }
       if (operation === 'remove') onEditingChange(null);
+    } catch {
+      setFailed(true);
+    } finally {
+      submitting.current = false;
+      setSaving(false);
+      onInteractionChange(`${message.id}:action`, false);
+    }
+  };
+  const toggleReaction = async (emoji: string) => {
+    if (submitting.current) return;
+    submitting.current = true;
+    setSaving(true);
+    setFailed(false);
+    setReactionMenuOpen(false);
+    onInteractionChange(`${message.id}:action`, true);
+    try {
+      const liveMessage = comments
+        .getThread(id)
+        ?.messages.find((entry) => entry.id === message.id);
+      const latestData = liveMessage ? liveMessage.data : message.data;
+      const nextData = buildNextReactionData(latestData, emoji, currentUserId);
+      const result = await comments.setData(id, nextData, {
+        messageId: message.id,
+      });
+      if (result.status !== 'applied') {
+        setFailed(true);
+      }
     } catch {
       setFailed(true);
     } finally {
@@ -616,13 +669,64 @@ function CommentMessageRow({
           </span>
         )}
 
-        {(mine || canResolve) && !editing && (
+        {!editing && (
           <div
             className={cn(
               'editor-comment-actions pointer-events-none absolute top-0 end-0 flex gap-1 opacity-0 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100',
-              menuOpen && 'pointer-events-auto opacity-100'
+              (menuOpen || reactionMenuOpen) &&
+                'pointer-events-auto opacity-100'
             )}
           >
+            <DropdownMenu
+              modal={false}
+              open={reactionMenuOpen}
+              onOpenChange={setReactionMenuOpen}
+            >
+              <DropdownMenuTrigger>
+                <Button
+                  aria-label="Add reaction"
+                  className="h-6 p-1 text-muted-foreground"
+                  data-ink-passthrough=""
+                  disabled={saving}
+                  type="button"
+                  variant="ghost"
+                >
+                  <SmilePlusIcon className="size-4" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent className="min-w-0 p-1">
+                <div className="flex items-center gap-0.5" role="group">
+                  {DEFAULT_COMMENT_REACTIONS.map((emoji) => {
+                    const reacted = reactions.some(
+                      (entry) =>
+                        entry.emoji === emoji &&
+                        entry.userIds.includes(currentUserId)
+                    );
+
+                    return (
+                      <Button
+                        aria-label={`React with ${emoji}`}
+                        aria-pressed={reacted}
+                        className={cn(
+                          'size-7 p-0 text-sm',
+                          reacted && 'bg-accent'
+                        )}
+                        data-ink-passthrough=""
+                        disabled={saving}
+                        key={emoji}
+                        onClick={() => void toggleReaction(emoji)}
+                        size="icon"
+                        type="button"
+                        variant="ghost"
+                      >
+                        {emoji}
+                      </Button>
+                    );
+                  })}
+                </div>
+              </DropdownMenuContent>
+            </DropdownMenu>
+
             {canResolve && (
               <Button
                 aria-label={resolved ? 'Reopen thread' : 'Resolve thread'}
@@ -661,7 +765,10 @@ function CommentMessageRow({
                 </DropdownMenuTrigger>
                 <DropdownMenuContent className="w-48">
                   <DropdownMenuGroup>
-                    <DropdownMenuItem disabled={saving} onClick={onEdit}>
+                    <DropdownMenuItem
+                      disabled={saving || interactionBlocked}
+                      onClick={onEdit}
+                    >
                       <PencilIcon className="size-4" />
                       Edit comment
                     </DropdownMenuItem>
@@ -722,7 +829,44 @@ function CommentMessageRow({
             skipUnchangedSubmit
           />
         ) : (
-          <CommentBody body={message.body} />
+          <>
+            <CommentBody body={message.body} />
+            {reactions.length > 0 && (
+              <div
+                className="mt-1.5 mb-1 flex flex-wrap gap-1"
+                data-slot="comment-reactions"
+              >
+                {reactions.map(({ emoji, userIds }) => {
+                  const reacted = userIds.includes(currentUserId);
+                  const names = userIds.map(
+                    (uid) => userDirectory.getUser(uid)?.name ?? uid
+                  );
+
+                  return (
+                    <button
+                      aria-label={`Toggle ${emoji} reaction (${userIds.length})`}
+                      aria-pressed={reacted}
+                      className={cn(
+                        'inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-xs leading-none transition-colors hover:bg-accent',
+                        reacted
+                          ? 'border-primary/40 bg-primary/10 text-foreground'
+                          : 'border-border bg-muted/40 text-muted-foreground'
+                      )}
+                      data-ink-passthrough=""
+                      disabled={saving}
+                      key={emoji}
+                      onClick={() => void toggleReaction(emoji)}
+                      title={names.join(', ')}
+                      type="button"
+                    >
+                      <span>{emoji}</span>
+                      <span className="tabular-nums">{userIds.length}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </>
         )}
         {failed && (
           <p className="text-xs text-destructive" role="alert">
@@ -735,6 +879,97 @@ function CommentMessageRow({
 }
 
 type CommentKind = 'answer' | 'note' | 'question';
+
+const DEFAULT_COMMENT_REACTIONS = ['👍', '❤️', '👀', '🎉', '😂', '🚀'] as const;
+
+type MessageReaction = Readonly<{
+  emoji: string;
+  userIds: readonly string[];
+}>;
+
+const isSafeRecordKey = (key: string): boolean =>
+  key.length > 0 &&
+  key !== '__proto__' &&
+  key !== 'constructor' &&
+  key !== 'prototype';
+
+const readMessageReactions = (
+  data: CommentMessage['data']
+): readonly MessageReaction[] => {
+  const raw =
+    data && typeof data === 'object' && !Array.isArray(data)
+      ? data.reactions
+      : undefined;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return [];
+
+  const entries: MessageReaction[] = [];
+  for (const [emoji, value] of Object.entries(raw)) {
+    if (!isSafeRecordKey(emoji) || !Array.isArray(value)) continue;
+    const seen = new Set<string>();
+    const userIds: string[] = [];
+    for (const item of value) {
+      if (typeof item === 'string' && item.length > 0 && !seen.has(item)) {
+        seen.add(item);
+        userIds.push(item);
+      }
+    }
+    if (userIds.length > 0) {
+      entries.push({ emoji, userIds });
+    }
+  }
+  return entries;
+};
+
+const buildNextReactionData = (
+  data: CommentMessage['data'],
+  emoji: string,
+  userId: string
+): CommentData | null => {
+  const nextReactionsMap = new Map<string, string[]>();
+  for (const entry of readMessageReactions(data)) {
+    nextReactionsMap.set(entry.emoji, [...entry.userIds]);
+  }
+
+  if (isSafeRecordKey(emoji)) {
+    const current = nextReactionsMap.get(emoji) ?? [];
+    const nextUsers = current.includes(userId)
+      ? current.filter((id) => id !== userId)
+      : [...current, userId];
+
+    if (nextUsers.length > 0) {
+      nextReactionsMap.set(emoji, nextUsers);
+    } else {
+      nextReactionsMap.delete(emoji);
+    }
+  }
+
+  const nextData: Record<string, CommentData[string]> = {};
+  if (data && typeof data === 'object' && !Array.isArray(data)) {
+    for (const [key, value] of Object.entries(data)) {
+      if (key === 'reactions' || !isSafeRecordKey(key)) continue;
+      Object.defineProperty(nextData, key, {
+        configurable: true,
+        enumerable: true,
+        value,
+        writable: true,
+      });
+    }
+  }
+  if (nextReactionsMap.size > 0) {
+    const reactionsRecord: Record<string, string[]> = {};
+    for (const [key, users] of nextReactionsMap) {
+      Object.defineProperty(reactionsRecord, key, {
+        configurable: true,
+        enumerable: true,
+        value: users,
+        writable: true,
+      });
+    }
+    nextData.reactions = reactionsRecord;
+  }
+
+  return Object.keys(nextData).length > 0 ? nextData : null;
+};
 
 const COMMENT_KIND_LABELS: Record<CommentKind, string> = {
   answer: 'Answer',

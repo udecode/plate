@@ -1,0 +1,72 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-02-comments-reactions-search-and-draft-guards",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-02-comments-reactions-search-and-draft-guards.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-02",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "feat",
+  "summary": "Add message emoji reactions, All Comments search and Mine filter, and protect reply/edit drafts on outside click",
+  "targets": [
+    {
+      "name": "comment",
+      "files": ["apps/www/src/registry/components/editor/comment.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "discussion",
+      "files": ["apps/www/src/registry/components/editor/discussion.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "comment-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/comment-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "user-directory",
+      "files": ["apps/www/src/registry/components/editor/user-directory.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-02-comment-reactions-search-draft-guards-a1b2c3d4",
+      "kind": "feat",
+      "summary": "Add per-message emoji reactions stored in `message.data.reactions` via `setData`, add search, `Mine` filter, and live counts to `AllCommentsDialog`, show a Cancel button on empty new-comment composers, block outside-click dismissal of `DiscussionPopover` while reply or edit drafts are active, remove render-time `setState` in `DiscussionPopover`, and guard `UserDirectoryProvider.getUser` with `Object.hasOwn`.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": [
+        "comment",
+        "discussion",
+        "comment-toolbar-button",
+        "user-directory"
+      ],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-02",
+          "entry": "2026-12-02-comments-reactions-search-and-draft-guards",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

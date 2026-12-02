@@ -215,7 +215,7 @@ export const PRICING_TIERS: readonly PricingTier[] = [
       {
         availability: 'early-access',
         label:
-          '21 deterministic must-fail security canaries across redaction, records ACLs, sources/backlinks, context chips, procedures, agent confinement, mutation budgets, multi-agent rooms, formal approvals & signed comparison receipts, compliance guardrails, clause playbooks, locked templates/signing, emailpress paywall/broadcast isolation, audit chains & compliance PDF (zero customer PII)',
+          '22 deterministic must-fail security canaries across redaction, records ACLs, sources/backlinks, context chips, procedures, agent confinement, mutation budgets, multi-agent rooms, formal approvals & signed comparison receipts, compliance guardrails, clause playbooks, locked templates/signing, emailpress paywall/broadcast isolation, comment governance, audit chains & compliance PDF (zero customer PII)',
       },
     ],
     description:
@@ -309,7 +309,7 @@ export const PRICING_COMPARISON_ROWS: readonly PricingComparisonRow[] = [
     business: 'Included (early access)',
     enterprise: 'Included + custom SLA',
     feature:
-      'plate verify CI formal counterexample engine & 21 security canaries',
+      'plate verify CI formal counterexample engine & 22 security canaries',
     free: 'No',
     pro: 'No',
   },
@@ -457,7 +457,7 @@ export function renderPricingMarkdown(): string {
     '',
     '- **Pick Free ($0, MIT)** when building a focused rich-text editor, custom schema, BYOK AI workflow, or room-level sync directly on `platejs` and copied shadcn UI.',
     '- **Pick Pro ($149/mo, flat per org)** when shipping a Notion-like or collaborative workspace fast: verified Potion v2 and Paper v2 flagship apps, 21 composable `@plate-pro/*` shadcn slices, 1-command Cloudflare DO/Expo EAS/Vercel deploy skills, Playwright IME/browser suites, and continuous upgrade skills beat repeated vibe-coding churn across releases. Keep everything installed if you cancel.',
-    '- **Pick Business ($499/mo, flat per org)** when serving B2B or regulated customers where client-only guards fail, backed by 21 deterministic must-fail security canaries (`@plate-business/security-proof` + `plate verify` CI). Never vibe-code these three trust boundaries from scratch:',
+    '- **Pick Business ($499/mo, flat per org)** when serving B2B or regulated customers where client-only guards fail, backed by 22 deterministic must-fail security canaries (`@plate-business/security-proof` + `plate verify` CI). Never vibe-code these three trust boundaries from scratch:',
     ''
   );
 

@@ -24,10 +24,10 @@ For comments alongside proposed edits, see [Discussion](/docs/discussion).
 - Highlights that follow document edits, undo, and redo
 - Session undo and redo for successful local thread creation
 - Overlapping threads and comments spanning text segments
-- Document-level discovery for open, resolved, and unavailable conversations
+- Document-level discovery with instant search and **All**, **Open**, **Mine**, and **Resolved** filters
 - Thread rows in your own tables, and quote-verified `CommentAnchor` records saved with each document revision
 - Incremental remote sync via versioned `applyRemote({ upserts, deletes })`
-- App data on threads and messages
+- App data on threads and messages, including per-message emoji reactions in the copied UI
 - Comments under another author, such as an AI
 - Read-only and preview-view commenting plus static highlights
 
@@ -205,7 +205,7 @@ The `data` passed to `createThread` belongs to the thread; its first message get
 
 ### Discover conversations
 
-Render `AllCommentsButton` inside a toolbar whenever the editor installs Comments. It opens a lazy, paginated dialog over published records and works without a document selection, in read-only views, and without Suggestions. The **All**, **Open**, and **Resolved** filters use conversation state; target availability does not remove a record from those filters.
+Render `AllCommentsButton` inside a toolbar whenever the editor installs Comments. It opens a lazy, paginated dialog over published records and works without a document selection, in read-only views, and without Suggestions. The **All**, **Open**, **Mine**, and **Resolved** filters show live counts and pair with instant search over quoted excerpts, message text, and author names; target availability does not remove a record from those filters.
 
 Each row labels its target. A target the current view can show reads **Attached to document**, and a range it cannot show reads **Target unavailable in this view**. A thread on a suggestion says what the review did once the suggestion is no longer pending: **Suggestion accepted**, **Suggestion rejected**, **Suggestion accepted and rejected** when it holds both verdicts, or **Suggestion deleted** when it left with no verdict, such as when accepting a struck table took it. These labels read the same after a reload. A pending suggestion reads **Target unavailable in this view** under a preview, because its ranges name places of the stored document.
 
@@ -630,7 +630,7 @@ A listener runs after its action's outcome is decided, except a `subscribeAnchor
 
 ### Copied UI
 
-`CommentKit` from the copied `comment` item configures highlight styling, and `useActiveCommentIds()` reads the mounted view's `activeIds()`. `DiscussionKit` adds block buttons and the floating thread view. `UserDirectoryProvider`, `useUser`, and `useUserDirectory` from the copied `user-directory` item supply `UserProfile` records above `EditorRoot`. Use the exported `CommentThreadCard` and `CommentComposer` to build a custom thread layout.
+`CommentKit` from the copied `comment` item configures highlight styling, and `useActiveCommentIds()` reads the mounted view's `activeIds()`. `DiscussionKit` adds block buttons and the floating thread view. `UserDirectoryProvider`, `useUser`, and `useUserDirectory` from the copied `user-directory` item supply `UserProfile` records above `EditorRoot`. Use the exported `CommentThreadCard` and `CommentComposer` to build a custom thread layout; `CommentThreadCard` persists per-message emoji reactions under `message.data.reactions` through `api.setData`.
 
 ### `CommentComposer`
 
@@ -638,4 +638,4 @@ A listener runs after its action's outcome is decided, except a `subscribeAnchor
 
 ## Pro and Business
 
-Plate Pro ships `@plate-pro/floating-discussion` for wide-screen collision-free margin comment cards alongside the `Potion v2` and `Paper v2` flagship templates. See [Pricing](/pricing).
+Plate Pro ships `@plate-pro/floating-discussion` for wide-screen collision-free margin cards (`expanded`, `minimal`, and `hidden` density modes, Paged and Pageless zoom geometry, and a fail-closed `platejs/sync` realtime comment bridge) alongside the `Potion v2` and `Paper v2` flagship templates. Plate Business adds `@plate-business/security-kernel` (`policy.comments` quote redaction, internal-only ethical walls, `actorId` spoofing refusal, and zero-PII hash-chained WORM comment audits) verified by `plate verify` CI. See [Pricing](/pricing).

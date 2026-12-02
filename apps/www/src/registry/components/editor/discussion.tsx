@@ -316,6 +316,18 @@ type DiscussionSnapshot = Readonly<{
   target: DiscussionTarget | null;
 }>;
 
+const pendingMountIds = new WeakMap<object, number>();
+let nextPendingMountId = 1;
+
+const getPendingMountId = (pending: object): number => {
+  const existing = pendingMountIds.get(pending);
+  if (existing !== undefined) return existing;
+  const id = nextPendingMountId;
+  nextPendingMountId += 1;
+  pendingMountIds.set(pending, id);
+  return id;
+};
+
 const EMPTY_BLOCK_SNAPSHOT: DiscussionBlockSnapshot = Object.freeze({
   active: false,
   comments: 0,
@@ -381,7 +393,7 @@ const createDiscussionStore = () => {
   let commentBlocks = new Map<NodeKey, readonly CommentItem[]>();
   let commentsById = new Map<string, CommentItem>();
   let notifyQueued = false;
-  let prepareSelection: (() => void) | null = null;
+  let prepareSelection: (() => boolean | void) | null = null;
   let suggestionThreads = NO_THREADS;
   let snapshot = EMPTY_DISCUSSION_SNAPSHOT;
 
@@ -473,7 +485,7 @@ const createDiscussionStore = () => {
     selectBlock(blockKey: NodeKey, anchor: HTMLElement) {
       if (!prepareSelection) return;
 
-      prepareSelection();
+      if (prepareSelection() === false) return;
 
       snapshot = { ...snapshot, lastTrigger: blockKey };
       publishTarget(
@@ -619,17 +631,20 @@ function DiscussionRoot({ children }: WrapRootProps) {
 function DiscussionCard({
   item,
   onDecisionApplied,
+  onInteractionChange,
 }: {
   item: DiscussionItem;
   onDecisionApplied: () => void;
+  onInteractionChange?: (blocked: boolean) => void;
 }) {
   return item.kind === 'comment' ? (
-    <CommentThreadCard id={item.id} />
+    <CommentThreadCard id={item.id} onInteractionChange={onInteractionChange} />
   ) : (
     <SuggestionDiscussionCard
       createdAt={item.createdAt}
       group={item.group}
       onDecisionApplied={onDecisionApplied}
+      onInteractionChange={onInteractionChange}
       threadIds={item.threadIds}
     />
   );
@@ -825,13 +840,43 @@ function SuggestionDiscussionCard({
   createdAt,
   group,
   onDecisionApplied,
+  onInteractionChange,
   threadIds,
 }: {
   createdAt: Date;
   group: AuthoredChangeGroup;
   onDecisionApplied: () => void;
+  onInteractionChange?: (blocked: boolean) => void;
   threadIds: readonly string[];
 }) {
+  const interactionsRef = React.useRef<Set<string>>(new Set());
+  const unmountedRef = React.useRef(false);
+  const [composerVersion, setComposerVersion] = React.useState(0);
+  const interactionChangeRef = React.useRef(onInteractionChange);
+  React.useEffect(() => {
+    interactionChangeRef.current = onInteractionChange;
+  }, [onInteractionChange]);
+  React.useEffect(() => {
+    unmountedRef.current = false;
+    const interactions = interactionsRef.current;
+    return () => {
+      unmountedRef.current = true;
+      interactions.clear();
+      interactionChangeRef.current?.(false);
+    };
+  }, []);
+  const setChildInteraction = React.useCallback(
+    (key: string, blocked: boolean) => {
+      if (unmountedRef.current) return;
+      const next = interactionsRef.current;
+      const had = next.has(key);
+      if (blocked === had) return;
+      if (blocked) next.add(key);
+      else next.delete(key);
+      interactionChangeRef.current?.(next.size > 0);
+    },
+    []
+  );
   const editor = useEditor();
   const commentsPlugin = editor.plugin(CommentsPlugin);
   const readOnly = useEditorSelector(
@@ -1123,11 +1168,27 @@ function SuggestionDiscussionCard({
       </div>
 
       {threadIds.map((id) => (
-        <CommentThreadCard id={id} key={id} showReply={false} />
+        <CommentThreadCard
+          id={id}
+          key={id}
+          onInteractionChange={(blocked) =>
+            setChildInteraction(`thread:${id}`, blocked)
+          }
+          showReply={false}
+        />
       ))}
 
       <CommentComposer
         ariaLabel="Comment on suggestion"
+        cancelLabel="Cancel reply"
+        key={composerVersion}
+        onCancel={() => {
+          setChildInteraction('composer', false);
+          setComposerVersion((version) => version + 1);
+        }}
+        onInteractionChange={(blocked) =>
+          setChildInteraction('composer', blocked)
+        }
         onSubmit={(body) => {
           const members =
             authored.read.groupMembers(group.id)?.map((member) => ({
@@ -1193,6 +1254,7 @@ function NewComment({
         return result;
       }}
       placeholder="Add a comment"
+      showCancelWhenEmpty
     />
   );
 }
@@ -1711,25 +1773,31 @@ function DiscussionPopover({
     (pending || activeItems.length > 0 || targetItems.length > 0)
   );
   const openRef = React.useRef(open);
-  const pendingBlockedRef = React.useRef(false);
+  const blockedInteractionsRef = React.useRef<Set<string>>(new Set());
   const [placedPending, setPlacedPending] =
     React.useState<typeof pending>(null);
-  const [composerMount, setComposerMount] = React.useState({
-    count: 0,
-    pending,
-  });
-
-  if (pending && composerMount.pending !== pending) {
-    setComposerMount({ count: composerMount.count + 1, pending });
-  }
+  const popoverContentKey = pending
+    ? `pending-${getPendingMountId(pending)}`
+    : 'discussion';
 
   React.useEffect(() => {
-    pendingBlockedRef.current = false;
+    blockedInteractionsRef.current.delete('pending');
   }, [pending]);
 
-  const handlePendingInteraction = React.useCallback((blocked: boolean) => {
-    pendingBlockedRef.current = blocked;
-  }, []);
+  const setInteractionBlocked = React.useCallback(
+    (key: string, blocked: boolean) => {
+      if (blocked) blockedInteractionsRef.current.add(key);
+      else blockedInteractionsRef.current.delete(key);
+    },
+    []
+  );
+
+  const handlePendingInteraction = React.useCallback(
+    (blocked: boolean) => {
+      setInteractionBlocked('pending', blocked);
+    },
+    [setInteractionBlocked]
+  );
 
   React.useLayoutEffect(() => {
     openRef.current = open;
@@ -1746,9 +1814,11 @@ function DiscussionPopover({
 
   React.useEffect(() => {
     store.setPrepareSelection(() => {
+      if (blockedInteractionsRef.current.size > 0) return false;
       if (pending) comments.cancel();
       if (activeItems.length > 0) comments.setActive([]);
       setActiveSuggestionId?.(null);
+      return true;
     });
 
     return () => store.setPrepareSelection(null);
@@ -1769,7 +1839,7 @@ function DiscussionPopover({
         open={open}
         onOpenChange={(nextOpen) => {
           if (nextOpen) return;
-          if (pending && pendingBlockedRef.current) return;
+          if (blockedInteractionsRef.current.size > 0) return;
 
           store.clearTarget();
           if (pending) comments.cancel();
@@ -1783,7 +1853,7 @@ function DiscussionPopover({
         <FloatingPopoverContent
           align="center"
           anchorHidden={hidden}
-          key={composerMount.count}
+          key={popoverContentKey}
           aria-label={pending ? 'New comment' : 'Discussion items'}
           className="max-h-[min(50dvh,calc(-24px+var(--floating-popover-available-height)))] w-[380px] max-w-[calc(100vw-24px)] min-w-[130px] gap-0 overflow-y-auto p-0 data-[state=closed]:opacity-0"
           data-discussion-popover=""
@@ -1848,6 +1918,12 @@ function DiscussionPopover({
                   <div className="p-4">
                     <DiscussionCard
                       item={item}
+                      onInteractionChange={(blocked) =>
+                        setInteractionBlocked(
+                          `${item.kind}-${item.id}`,
+                          blocked
+                        )
+                      }
                       onDecisionApplied={() => {
                         if (item.kind === 'suggestion') {
                           const remainingActiveIds = comments

@@ -503,6 +503,7 @@
         "https://platejs.org/r/comment.json",
         "https://platejs.org/r/toolbar.json",
         "https://platejs.org/r/use-shortcut-props.json",
+        "https://platejs.org/r/user-directory.json",
         "button",
         "dialog"
       ],

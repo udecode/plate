@@ -74,6 +74,29 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-02-comments-reactions-search-and-draft-guards",
+      "href": "/registry/changelog/2026-12-02-comments-reactions-search-and-draft-guards.json",
+      "status": "draft",
+      "kind": "feat",
+      "summary": "Add message emoji reactions, All Comments search and Mine filter, and protect reply/edit drafts on outside click",
+      "change": {
+        "type": "source",
+        "date": "2026-12-02",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": [
+        "comment",
+        "discussion",
+        "comment-toolbar-button",
+        "user-directory"
+      ],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-02-cursor-chat-demo",
       "href": "/registry/changelog/2026-12-02-cursor-chat-demo.json",
       "status": "draft",

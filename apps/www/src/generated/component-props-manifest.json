@@ -824,6 +824,11 @@
             "name": "onInteractionChange",
             "required": false,
             "type": "(blocked: boolean) => void"
+          },
+          {
+            "name": "showCancelWhenEmpty",
+            "required": false,
+            "type": "boolean"
           }
         ],
         "source": "apps/www/src/registry/components/editor/comment.tsx"

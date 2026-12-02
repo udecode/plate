@@ -1,11 +1,17 @@
 'use client';
 
 import { cn } from 'cn';
-import { MessageSquareTextIcon, MessagesSquareIcon } from 'lucide-react';
+import {
+  MessageSquareTextIcon,
+  MessagesSquareIcon,
+  SearchIcon,
+  XIcon,
+} from 'lucide-react';
 import {
   createEditorView,
   getEditorRuntimeOwner,
   type NamedRootKey,
+  NodeApi,
   type Range,
   RangeApi,
   type Value,
@@ -37,10 +43,11 @@ import {
   usePendingComment,
 } from '@/registry/components/editor/comment';
 import { ToolbarButton } from '@/registry/components/editor/toolbar';
+import { useUserDirectory } from '@/registry/components/editor/user-directory';
 import { useShortcutProps } from '@/registry/hooks/use-shortcut-props';
 
 const PAGE_SIZE = 20;
-type CommentFilter = 'all' | 'open' | 'resolved';
+type CommentFilter = 'all' | 'mine' | 'open' | 'resolved';
 type CommentTarget =
   | Readonly<{ range: Range; status: 'attached'; type: 'change' | 'range' }>
   | Readonly<{
@@ -289,41 +296,95 @@ function AllCommentsDialog({
   onNavigate: (id: string) => void;
 }) {
   const { api: comments } = editor.plugin(CommentsPlugin);
+  const userDirectory = useUserDirectory();
   const [filter, setFilter] = React.useState<CommentFilter>('all');
+  const [query, setQuery] = React.useState('');
   const [page, setPage] = React.useState(0);
   const blockedIdsRef = React.useRef<ReadonlySet<string>>(new Set());
   const [blockedIds, setBlockedIds] = React.useState<ReadonlySet<string>>(
     () => new Set()
   );
-  const eligibleIdsRef = React.useRef<readonly string[]>([]);
-  const readEligibleIds = () => {
-    const next = comments
-      .getSnapshot()
-      .threadIds.toReversed()
-      .filter((id) => {
-        const thread = comments.getThread(id);
-        if (!thread) return false;
-        if (filter === 'open') return thread.resolution === null;
-        if (filter === 'resolved') return thread.resolution !== null;
-        return true;
-      });
-    const { current } = eligibleIdsRef;
+  const threadVersionRef = React.useRef(0);
+  const subscribeThreads = React.useCallback(
+    (listener: () => void) =>
+      comments.subscribeThreads(() => {
+        threadVersionRef.current += 1;
+        listener();
+      }),
+    [comments]
+  );
+  const threadVersion = React.useSyncExternalStore(
+    subscribeThreads,
+    () => threadVersionRef.current,
+    () => threadVersionRef.current
+  );
+  const normalizedQuery = query.trim().toLowerCase();
+  const { counts, eligibleIds } = React.useMemo(() => {
+    void threadVersion;
+    const allIds = comments.getSnapshot().threadIds.toReversed();
+    const nextCounts: Record<CommentFilter, number> = {
+      all: 0,
+      mine: 0,
+      open: 0,
+      resolved: 0,
+    };
+    const nextEligible: string[] = [];
 
-    if (
-      next.length === current.length &&
-      next.every((id, index) => id === current[index])
-    ) {
-      return current;
+    for (const id of allIds) {
+      const thread = comments.getThread(id);
+      if (!thread) continue;
+
+      const isMine =
+        Boolean(editor.userId) &&
+        (thread.userId === editor.userId ||
+          thread.data?.requestedBy === editor.userId ||
+          thread.messages.some((entry) => entry.userId === editor.userId));
+      const isOpen = thread.resolution === null;
+
+      if (normalizedQuery.length > 0) {
+        const matchesExcerpt = thread.excerpt
+          .toLowerCase()
+          .includes(normalizedQuery);
+        const matchesThreadAuthor = (
+          userDirectory.getUser(thread.userId)?.name ?? thread.userId
+        )
+          .toLowerCase()
+          .includes(normalizedQuery);
+        const matchesMessage = thread.messages.some((entry) => {
+          const authorName =
+            userDirectory.getUser(entry.userId)?.name ?? entry.userId;
+          if (authorName.toLowerCase().includes(normalizedQuery)) return true;
+          const bodyText = entry.body
+            .map((node) => NodeApi.string(node))
+            .join('\n');
+          return bodyText.toLowerCase().includes(normalizedQuery);
+        });
+        if (!matchesExcerpt && !matchesThreadAuthor && !matchesMessage) {
+          continue;
+        }
+      }
+
+      nextCounts.all += 1;
+      if (isOpen) nextCounts.open += 1;
+      else nextCounts.resolved += 1;
+      if (isMine) nextCounts.mine += 1;
+
+      if (filter === 'open' && !isOpen) continue;
+      if (filter === 'resolved' && isOpen) continue;
+      if (filter === 'mine' && !isMine) continue;
+
+      nextEligible.push(id);
     }
 
-    eligibleIdsRef.current = next;
-    return next;
-  };
-  const eligibleIds = React.useSyncExternalStore(
-    comments.subscribeThreads,
-    readEligibleIds,
-    readEligibleIds
-  );
+    return { counts: nextCounts, eligibleIds: nextEligible };
+  }, [
+    comments,
+    editor.userId,
+    filter,
+    normalizedQuery,
+    threadVersion,
+    userDirectory,
+  ]);
   const pageCount = Math.max(1, Math.ceil(eligibleIds.length / PAGE_SIZE));
   const currentPage = Math.min(page, pageCount - 1);
   const pageIds = eligibleIds.slice(
@@ -351,11 +412,15 @@ function AllCommentsDialog({
     onBlockedChange(value.size > 0);
   };
   const empty =
-    filter === 'open'
-      ? 'No open comments'
-      : filter === 'resolved'
-        ? 'No resolved comments'
-        : 'No comments yet';
+    normalizedQuery.length > 0
+      ? 'No matching comments'
+      : filter === 'open'
+        ? 'No open comments'
+        : filter === 'resolved'
+          ? 'No resolved comments'
+          : filter === 'mine'
+            ? 'No comments from you yet'
+            : 'No comments yet';
 
   return (
     <DialogContent
@@ -369,23 +434,62 @@ function AllCommentsDialog({
         </DialogDescription>
       </DialogHeader>
 
-      <div className="flex gap-1 border-b px-5 py-3" role="group">
-        {(['all', 'open', 'resolved'] as const).map((value) => (
-          <Button
-            aria-pressed={filter === value}
-            className="capitalize"
+      <div className="flex flex-col gap-2.5 border-b px-5 py-3">
+        <div className="relative flex items-center">
+          <SearchIcon className="pointer-events-none absolute start-2.5 size-3.5 text-muted-foreground" />
+          <input
+            aria-label="Search comments"
+            className="h-8 w-full rounded-md border bg-transparent ps-8 pe-7 text-sm outline-none placeholder:text-muted-foreground focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
             disabled={blocked}
-            key={value}
-            onClick={() => {
-              setFilter(value);
+            inputMode="search"
+            onChange={(event) => {
+              setQuery(event.target.value);
               setPage(0);
             }}
-            size="sm"
-            variant={filter === value ? 'secondary' : 'ghost'}
-          >
-            {value}
-          </Button>
-        ))}
+            placeholder="Search comments..."
+            role="searchbox"
+            type="text"
+            value={query}
+          />
+          {query && (
+            <button
+              aria-label="Clear comment search"
+              className="absolute end-2 rounded-xs p-0.5 text-muted-foreground hover:text-foreground disabled:pointer-events-none disabled:opacity-50"
+              disabled={blocked}
+              onClick={() => {
+                setQuery('');
+                setPage(0);
+              }}
+              type="button"
+            >
+              <XIcon className="size-3.5" />
+            </button>
+          )}
+        </div>
+        <div className="flex flex-wrap gap-1" role="group">
+          {(['all', 'open', 'resolved', 'mine'] as const).map((value) => (
+            <Button
+              aria-pressed={filter === value}
+              className="capitalize"
+              disabled={blocked}
+              key={value}
+              onClick={() => {
+                setFilter(value);
+                setPage(0);
+              }}
+              size="sm"
+              variant={filter === value ? 'secondary' : 'ghost'}
+            >
+              {value}
+              <span
+                aria-hidden="true"
+                className="ms-1 text-xs text-muted-foreground tabular-nums"
+              >
+                {counts[value]}
+              </span>
+            </Button>
+          ))}
+        </div>
       </div>
 
       {message && (

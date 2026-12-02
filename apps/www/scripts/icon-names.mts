@@ -822,6 +822,13 @@ const ICON_NAMES: Record<string, IconNames> = {
     remixicon: 'RiEmotionLine',
     tabler: 'IconMoodSmile',
   },
+  SmilePlus: {
+    hugeicons: 'SmileIcon',
+    lucide: 'SmilePlusIcon',
+    phosphor: 'SmileyIcon',
+    remixicon: 'RiEmotionLine',
+    tabler: 'IconMoodSmile',
+  },
   Sparkles: {
     hugeicons: 'SparklesIcon',
     lucide: 'SparklesIcon',
