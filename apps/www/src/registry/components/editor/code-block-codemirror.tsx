@@ -26,7 +26,9 @@ import { EditorState } from '@codemirror/state';
 // oxlint-disable-next-line react-doctor/prefer-dynamic-import -- This opt-in component is the loading boundary; extensions must exist when its adapter mounts.
 import { EditorView, keymap, runScopeHandlers } from '@codemirror/view';
 import { tags } from '@lezer/highlight';
+import { cn } from 'cn';
 import { createCodeMirrorAdapter } from 'platejs/code-block/codemirror';
+import * as React from 'react';
 
 import {
   CodeBlockContainer,
@@ -101,110 +103,134 @@ export function resolveCodeMirrorLanguage(raw: string) {
   return resolveCodeBlockLanguage(normalized);
 }
 
-const codeMirrorAdapter = createCodeMirrorAdapter({
-  extensions: [
-    syntaxColors,
-    indentUnit.of('  '),
-    EditorState.tabSize.of(2),
-    search({ top: true }),
-    closeBrackets(),
-    bracketMatching(),
-    keymap.of(searchKeymap),
-    keymap.of(
-      [
-        { key: 'Tab', run: indentMore, shift: indentLess },
-        { key: 'Alt-ArrowUp', run: moveLineUp },
-        { key: 'Alt-ArrowDown', run: moveLineDown },
-        { key: 'Shift-Alt-ArrowUp', run: copyLineUp },
-        { key: 'Shift-Alt-ArrowDown', run: copyLineDown },
-        { key: 'Mod-/', run: toggleComment },
-        { key: 'Shift-Mod-\\', run: cursorMatchingBracket },
-        ...closeBracketsKeymap,
-        ...standardKeymap,
-      ].map((binding) => ({ ...binding, scope: 'code-block' }))
-    ),
-    EditorView.domEventHandlers({
-      keydown(event, view) {
-        // Composition starts before CodeMirror observes its first text mutation.
-        if (event.isComposing || view.compositionStarted) return false;
-        return runScopeHandlers(view, event, 'code-block');
-      },
-    }),
-    EditorView.theme({
-      '&': {
-        backgroundColor: 'transparent',
-        color: 'inherit',
-      },
-      '&.cm-focused': { outline: 'none' },
-      '.cm-content': {
-        caretColor: 'currentColor',
-        fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
-        fontSize: '0.875rem',
-        lineHeight: 'normal',
-        padding: '2rem 1rem 2rem 2rem',
-      },
+const codeMirrorBaseExtensions = [
+  syntaxColors,
+  indentUnit.of('  '),
+  EditorState.tabSize.of(2),
+  search({ top: true }),
+  closeBrackets(),
+  bracketMatching(),
+  keymap.of(searchKeymap),
+  keymap.of(
+    [
+      { key: 'Tab', run: indentMore, shift: indentLess },
+      { key: 'Alt-ArrowUp', run: moveLineUp },
+      { key: 'Alt-ArrowDown', run: moveLineDown },
+      { key: 'Shift-Alt-ArrowUp', run: copyLineUp },
+      { key: 'Shift-Alt-ArrowDown', run: copyLineDown },
+      { key: 'Mod-/', run: toggleComment },
+      { key: 'Shift-Mod-\\', run: cursorMatchingBracket },
+      ...closeBracketsKeymap,
+      ...standardKeymap,
+    ].map((binding) => ({ ...binding, scope: 'code-block' }))
+  ),
+  EditorView.domEventHandlers({
+    keydown(event, view) {
+      // Composition starts before CodeMirror observes its first text mutation.
+      if (event.isComposing || view.compositionStarted) return false;
+      return runScopeHandlers(view, event, 'code-block');
+    },
+  }),
+  EditorView.theme({
+    '&': {
+      backgroundColor: 'transparent',
+      color: 'inherit',
+    },
+    '&.cm-focused': { outline: 'none' },
+    '.cm-content': {
+      caretColor: 'currentColor',
+      fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+      fontSize: '0.875rem',
+      lineHeight: 'normal',
+      padding: '2rem 1rem 2rem 2rem',
+    },
+    '[data-code-block-header] & .cm-content': { padding: '1rem' },
+    '.cm-scroller': {
+      maxHeight: 'min(70vh, 48rem)',
+      overflow: 'auto',
+    },
+    '[data-code-block-model-selection]': {
+      backgroundColor:
+        'color-mix(in srgb, var(--editor-primary, var(--primary)) 25%, transparent)',
+    },
+    '.cm-search': {
+      alignItems: 'center',
+      backgroundColor: 'var(--background)',
+      borderBottom: '1px solid var(--border)',
+      display: 'flex',
+      flexWrap: 'wrap',
+      gap: '0.25rem',
+      padding: '0.375rem',
+    },
+    '.cm-search input': {
+      backgroundColor: 'var(--background)',
+      border: '1px solid var(--input)',
+      borderRadius: '0.375rem',
+      color: 'inherit',
+      padding: '0.25rem 0.5rem',
+    },
+    '.cm-search button': {
+      border: '1px solid var(--border)',
+      borderRadius: '0.375rem',
+      padding: '0.25rem 0.5rem',
+    },
+    '@media print': {
       '.cm-scroller': {
-        maxHeight: 'min(70vh, 48rem)',
-        overflow: 'auto',
+        maxHeight: 'none',
+        overflow: 'visible',
       },
-      '[data-code-block-model-selection]': {
-        backgroundColor:
-          'color-mix(in srgb, var(--editor-primary, var(--primary)) 25%, transparent)',
-      },
-      '.cm-search': {
-        alignItems: 'center',
-        backgroundColor: 'var(--background)',
-        borderBottom: '1px solid var(--border)',
-        display: 'flex',
-        flexWrap: 'wrap',
-        gap: '0.25rem',
-        padding: '0.375rem',
-      },
-      '.cm-search input': {
-        backgroundColor: 'var(--background)',
-        border: '1px solid var(--input)',
-        borderRadius: '0.375rem',
-        color: 'inherit',
-        padding: '0.25rem 0.5rem',
-      },
-      '.cm-search button': {
-        border: '1px solid var(--border)',
-        borderRadius: '0.375rem',
-        padding: '0.25rem 0.5rem',
-      },
-      '@media print': {
-        '.cm-scroller': {
-          maxHeight: 'none',
-          overflow: 'visible',
-        },
-      },
-    }),
-  ],
-  loadLanguage(name) {
-    const description = languageDescription(name);
+    },
+  }),
+];
 
-    return description?.support ?? description?.load() ?? [];
-  },
+const loadLanguage = (name: string) => {
+  const description = languageDescription(name);
+
+  return description?.support ?? description?.load() ?? [];
+};
+
+// The wrap toggle swaps adapters, which remounts the view with the other extension set.
+const codeMirrorAdapter = createCodeMirrorAdapter({
+  extensions: codeMirrorBaseExtensions,
+  loadLanguage,
+});
+
+const codeMirrorWrappedAdapter = createCodeMirrorAdapter({
+  extensions: [...codeMirrorBaseExtensions, EditorView.lineWrapping],
+  loadLanguage,
 });
 
 export function CodeBlockCodeMirrorElement({
   addon,
+  defaultLineWrap = false,
   showLanguageLabel = true,
   ...props
 }: CodeBlockElementProps) {
+  const [lineWrap, setLineWrap] = React.useState(defaultLineWrap);
+
   return (
     <CodeBlockContainer
       addon={addon}
       elementProps={props}
       languageOptions={codeMirrorLanguages}
+      lineWrap={lineWrap}
+      onLineWrapChange={setLineWrap}
       showLanguageLabel={showLanguageLabel}
     >
       {props.slots.externalText({
-        adapter: codeMirrorAdapter,
+        adapter: lineWrap ? codeMirrorWrappedAdapter : codeMirrorAdapter,
         ariaLabel: 'Code block',
         config: { language: props.element.language },
         fallback: (children) => (
-          <pre className="overflow-x-auto p-8 pe-4 font-mono text-sm leading-[normal] [tab-size:2] print:break-inside-avoid">
+          <pre
+            className={cn(
+              'p-8 pe-4 font-mono text-sm leading-[normal] [tab-size:2] group-data-[code-block-header]/code-block:p-4 print:break-inside-avoid',
+              lineWrap
+                ? 'whitespace-pre-wrap wrap-break-word'
+                : 'overflow-x-auto'
+            )}
+            spellCheck={false}
+          >
             <code>{children}</code>
           </pre>
         ),

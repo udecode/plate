@@ -1,5 +1,5 @@
 {
-  "generation": "8d6e5f1e730e957e3c5d7c90d940e3a1a4dc0a6f65e16bbe4c6b34451761fb3a",
+  "generation": "59c2c563ec402f7a03344e0365e97c2fc40716df7686a02709389643bee1e553",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -2927,6 +2927,7 @@
           "name": "code-block-static",
           "type": "registry:component",
           "dependencies": [
+            "cn",
             "diff-match-patch-ts@^0.6.0",
             "lowlight",
             "platejs"
@@ -3834,6 +3835,7 @@
             ]
           },
           "dependencies": [
+            "cn",
             "diff-match-patch-ts@^0.6.0",
             "lowlight",
             "platejs"
@@ -3874,6 +3876,7 @@
             "@codemirror/state@^6.7.2",
             "@codemirror/view@^6.41.0",
             "@lezer/highlight",
+            "cn",
             "diff-match-patch-ts@^0.6.0",
             "platejs"
           ],
@@ -13551,6 +13554,7 @@
           "name": "code-block-static",
           "type": "registry:component",
           "dependencies": [
+            "cn",
             "diff-match-patch-ts@^0.6.0",
             "lowlight",
             "platejs"
@@ -14458,6 +14462,7 @@
             ]
           },
           "dependencies": [
+            "cn",
             "diff-match-patch-ts@^0.6.0",
             "lowlight",
             "platejs"
@@ -14498,6 +14503,7 @@
             "@codemirror/state@^6.7.2",
             "@codemirror/view@^6.41.0",
             "@lezer/highlight",
+            "cn",
             "diff-match-patch-ts@^0.6.0",
             "platejs"
           ],

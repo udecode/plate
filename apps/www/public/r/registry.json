@@ -2863,6 +2863,7 @@
     {
       "name": "code-block-static",
       "dependencies": [
+        "cn",
         "diff-match-patch-ts@^0.6.0",
         "lowlight",
         "platejs"
@@ -3750,6 +3751,7 @@
       "title": "Code Block",
       "description": "A code block with syntax highlighting and language selection.",
       "dependencies": [
+        "cn",
         "diff-match-patch-ts@^0.6.0",
         "lowlight",
         "platejs"
@@ -3796,6 +3798,7 @@
         "@codemirror/state@^6.7.2",
         "@codemirror/view@^6.41.0",
         "@lezer/highlight",
+        "cn",
         "diff-match-patch-ts@^0.6.0",
         "platejs"
       ],

@@ -12,7 +12,7 @@ export const codeBlockValue = (
       Showcase your code with syntax highlighting. Supports multiple programming
       languages with proper formatting and indentation.
     </hp>
-    <hcodeblock language="javascript">
+    <hcodeblock language="javascript" meta='title="fetch-user.js"'>
       {'// JavaScript example with async/await'}
       {'\n'}
       {'async function fetchUserData(userId) {'}

@@ -74,6 +74,31 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-02-code-block-wrap-header-spellcheck",
+      "href": "/registry/changelog/2026-12-02-code-block-wrap-header-spellcheck.json",
+      "status": "draft",
+      "kind": "new",
+      "summary": "Add per-block line wrap toggle, filename header from meta, and disable spellcheck in code blocks",
+      "change": {
+        "type": "source",
+        "date": "2026-12-02",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": [
+        "code-block-languages",
+        "code-block-container",
+        "code-block",
+        "code-block-codemirror",
+        "code-block-static",
+        "code-block-demo"
+      ],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-02-comments-reactions-search-and-draft-guards",
       "href": "/registry/changelog/2026-12-02-comments-reactions-search-and-draft-guards.json",
       "status": "draft",

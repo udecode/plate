@@ -4,6 +4,7 @@
   "title": "Code Block",
   "description": "A code block with syntax highlighting and language selection.",
   "dependencies": [
+    "cn",
     "diff-match-patch-ts@^0.6.0",
     "lowlight",
     "platejs"
@@ -14,7 +15,7 @@
   "files": [
     {
       "path": "src/registry/components/editor/code-block.tsx",
-      "content": "'use client';\n\nimport { CodeHighlightPlugin } from 'platejs/react';\n\nimport {\n  CodeBlockContainer,\n  type CodeBlockElementProps,\n  createCodeBlockPlugin,\n} from '@/registry/components/editor/code-block-container';\nimport { createCodeBlockLowlight } from '@/registry/components/editor/code-block-lowlight';\n\nexport function CodeBlockElement({\n  addon,\n  showLanguageLabel = true,\n  ...props\n}: CodeBlockElementProps) {\n  return (\n    <CodeBlockContainer\n      addon={addon}\n      elementProps={props}\n      showLanguageLabel={showLanguageLabel}\n    >\n      <pre className=\"overflow-x-auto p-8 pe-4 font-mono text-sm leading-[normal] [tab-size:2] print:break-inside-avoid\">\n        <code>{props.children}</code>\n      </pre>\n    </CodeBlockContainer>\n  );\n}\n\nconst lowlight = createCodeBlockLowlight();\n\nexport const CodeBlockKit = [\n  createCodeBlockPlugin(CodeBlockElement),\n  CodeHighlightPlugin.configure({\n    initialState: { lowlight },\n  }),\n];\n",
+      "content": "'use client';\n\nimport { cn } from 'cn';\nimport { CodeHighlightPlugin } from 'platejs/react';\nimport * as React from 'react';\n\nimport {\n  CodeBlockContainer,\n  type CodeBlockElementProps,\n  createCodeBlockPlugin,\n} from '@/registry/components/editor/code-block-container';\nimport { createCodeBlockLowlight } from '@/registry/components/editor/code-block-lowlight';\n\nexport function CodeBlockElement({\n  addon,\n  defaultLineWrap = false,\n  showLanguageLabel = true,\n  ...props\n}: CodeBlockElementProps) {\n  const [lineWrap, setLineWrap] = React.useState(defaultLineWrap);\n\n  return (\n    <CodeBlockContainer\n      addon={addon}\n      elementProps={props}\n      lineWrap={lineWrap}\n      onLineWrapChange={setLineWrap}\n      showLanguageLabel={showLanguageLabel}\n    >\n      <pre\n        className={cn(\n          'p-8 pe-4 font-mono text-sm leading-[normal] [tab-size:2] group-data-[code-block-header]/code-block:p-4 print:break-inside-avoid',\n          lineWrap ? 'whitespace-pre-wrap wrap-break-word' : 'overflow-x-auto'\n        )}\n        spellCheck={false}\n      >\n        <code>{props.children}</code>\n      </pre>\n    </CodeBlockContainer>\n  );\n}\n\nconst lowlight = createCodeBlockLowlight();\n\nexport const CodeBlockKit = [\n  createCodeBlockPlugin(CodeBlockElement),\n  CodeHighlightPlugin.configure({\n    initialState: { lowlight },\n  }),\n];\n",
       "type": "registry:component",
       "target": "@components/editor/code-block.tsx"
     },

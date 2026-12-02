@@ -2,7 +2,13 @@
 
 import { cn } from 'cn';
 import { DiffMatchPatch, DiffOp } from 'diff-match-patch-ts';
-import { BracesIcon, Check, CheckIcon, CopyIcon } from 'lucide-react';
+import {
+  BracesIcon,
+  Check,
+  CheckIcon,
+  CopyIcon,
+  WrapTextIcon,
+} from 'lucide-react';
 import { CodeBlockRules, type Element, ElementApi, NodeApi } from 'platejs';
 import {
   CodeBlockPlugin,
@@ -30,6 +36,7 @@ import {
   codeSyntaxClassName,
   findCodeBlockLanguage,
   getCodeBlockLanguageLabel,
+  getCodeBlockTitle,
   matchesCodeBlockLanguageQuery,
   resolveCodeBlockLanguage,
 } from '@/registry/components/editor/code-block-languages';
@@ -50,6 +57,8 @@ export type CodeBlockElementProps = EditorElementProps<
   typeof CodeBlockPlugin
 > & {
   addon?: CodeBlockAddon;
+  /** Whether long lines wrap when the block first renders. Each block toggles its own wrap afterwards. */
+  defaultLineWrap?: boolean;
   showLanguageLabel?: boolean;
 };
 
@@ -63,12 +72,16 @@ export function CodeBlockContainer({
   children,
   elementProps,
   languageOptions = codeBlockLanguages,
+  lineWrap = false,
+  onLineWrapChange,
   showLanguageLabel = true,
 }: {
   children: React.ReactNode;
   elementProps: EditorElementProps<typeof CodeBlockPlugin>;
   addon?: CodeBlockAddon;
   languageOptions?: readonly CodeBlockLanguageOption[];
+  lineWrap?: boolean;
+  onLineWrapChange?: (wrapped: boolean) => void;
   showLanguageLabel?: boolean;
 }) {
   const { editor, element, attributes, plugin, ref, slots } = elementProps;
@@ -87,6 +100,38 @@ export function CodeBlockContainer({
         : languageOptions,
     [addedOptions, languageOptions]
   );
+  const title = getCodeBlockTitle(element.meta);
+  const controls = (
+    <>
+      {addon?.toolbar}
+
+      {!readOnly && element.language === 'json' && (
+        <Button
+          size="icon"
+          variant="ghost"
+          className="size-6 text-xs"
+          onClick={() => formatJsonCodeBlock(editor, element)}
+          title="Format code"
+        >
+          <BracesIcon className="!size-3.5 text-muted-foreground" />
+        </Button>
+      )}
+
+      {onLineWrapChange && (
+        <CodeBlockWrapButton
+          lineWrap={lineWrap}
+          onLineWrapChange={onLineWrapChange}
+        />
+      )}
+
+      <CodeBlockCombobox
+        languageOptions={options}
+        showLanguageLabel={showLanguageLabel}
+      />
+
+      <CodeBlockCopyButton />
+    </>
+  );
 
   return (
     <EditorElement
@@ -97,34 +142,35 @@ export function CodeBlockContainer({
       ref={ref}
       slots={slots}
     >
-      <div className="relative rounded-md bg-muted/50">
+      <div
+        className="group/code-block relative rounded-md bg-muted/50"
+        data-code-block-header={title ? '' : undefined}
+      >
+        {title && (
+          <div
+            className="flex items-center justify-between gap-2 border-b border-border/60 px-4 py-1.5 select-none"
+            contentEditable={false}
+            data-slot="code-block-header"
+          >
+            <span className="truncate font-mono text-xs text-muted-foreground">
+              {title}
+            </span>
+            <div className="flex shrink-0 items-center gap-0.5 print:hidden">
+              {controls}
+            </div>
+          </div>
+        )}
+
         {addon?.wrapSource ? addon.wrapSource(children) : children}
 
-        <div
-          className="absolute end-1 top-1 z-10 flex gap-0.5 select-none print:hidden"
-          contentEditable={false}
-        >
-          {addon?.toolbar}
-
-          {!readOnly && element.language === 'json' && (
-            <Button
-              size="icon"
-              variant="ghost"
-              className="size-6 text-xs"
-              onClick={() => formatJsonCodeBlock(editor, element)}
-              title="Format code"
-            >
-              <BracesIcon className="!size-3.5 text-muted-foreground" />
-            </Button>
-          )}
-
-          <CodeBlockCombobox
-            languageOptions={options}
-            showLanguageLabel={showLanguageLabel}
-          />
-
-          <CodeBlockCopyButton />
-        </div>
+        {!title && (
+          <div
+            className="absolute end-1 top-1 z-10 flex items-center gap-0.5 select-none print:hidden"
+            contentEditable={false}
+          >
+            {controls}
+          </div>
+        )}
       </div>
     </EditorElement>
   );
@@ -205,6 +251,33 @@ export function formatJsonCodeBlock(editor: Editor, element: Element) {
       }
     }
   });
+}
+
+function CodeBlockWrapButton({
+  lineWrap,
+  onLineWrapChange,
+}: {
+  lineWrap: boolean;
+  onLineWrapChange: (wrapped: boolean) => void;
+}) {
+  const label = lineWrap ? 'Disable line wrap' : 'Wrap lines';
+
+  return (
+    <Button
+      size="icon"
+      variant="ghost"
+      className={cn(
+        'size-6 text-muted-foreground',
+        lineWrap && 'bg-accent text-accent-foreground'
+      )}
+      aria-label={label}
+      aria-pressed={lineWrap}
+      onClick={() => onLineWrapChange(!lineWrap)}
+      title={label}
+    >
+      <WrapTextIcon className="!size-3.5" />
+    </Button>
+  );
 }
 
 function CodeBlockCopyButton() {

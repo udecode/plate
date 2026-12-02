@@ -201,6 +201,66 @@ export function getCodeBlockLanguageLabel(
   return findCodeBlockLanguage(value, options)?.label ?? value;
 }
 
+const isQuote = (char: string | undefined) => char === '"' || char === "'";
+
+const readQuoted = (meta: string, start: number) => {
+  const quote = meta[start];
+  let value = '';
+
+  for (let index = start + 1; index < meta.length; index += 1) {
+    const char = meta[index];
+    const next = meta[index + 1];
+
+    if (char === '\\' && (isQuote(next) || next === '\\')) {
+      value += next;
+      index += 1;
+    } else if (char === quote) {
+      return { end: index + 1, value };
+    } else {
+      value += char;
+    }
+  }
+
+  return null;
+};
+
+/**
+ * The `title="..."` or `title='...'` attribute of a code block's Markdown
+ * `meta`, such as `a.ts` in `title="a.ts" {3-5}`, or `null` when it has none.
+ * Quoted values of other attributes are skipped, so `label="x title='y'"` has
+ * no title.
+ */
+export function getCodeBlockTitle(meta?: string | null) {
+  if (!meta) return null;
+
+  let index = 0;
+
+  while (index < meta.length) {
+    if (isQuote(meta[index])) {
+      const quoted = readQuoted(meta, index);
+
+      if (!quoted) return null;
+
+      index = quoted.end;
+      continue;
+    }
+
+    const atTokenStart = index === 0 || meta[index - 1].trim() === '';
+
+    if (
+      atTokenStart &&
+      meta.startsWith('title=', index) &&
+      isQuote(meta[index + 6])
+    ) {
+      return readQuoted(meta, index + 6)?.value.trim() || null;
+    }
+
+    index += 1;
+  }
+
+  return null;
+}
+
 export const codeSyntaxClassName = [
   String.raw`**:[.hljs-keyword,.hljs-doctag,.hljs-template-tag,.hljs-template-variable,.hljs-type,.hljs-variable.language\_]:text-(--syntax-keyword)`,
   '**:[.hljs-attr,.hljs-attribute,.hljs-literal,.hljs-meta,.hljs-number,.hljs-operator,.hljs-selector-attr,.hljs-selector-class,.hljs-selector-id,.hljs-variable]:text-(--syntax-constant)',

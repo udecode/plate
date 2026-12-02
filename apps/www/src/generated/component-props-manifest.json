@@ -780,19 +780,47 @@
             "default": "codeBlockLanguages"
           },
           {
+            "name": "lineWrap",
+            "required": false,
+            "type": "boolean",
+            "default": "false"
+          },
+          {
+            "name": "onLineWrapChange",
+            "required": false,
+            "type": "(wrapped: boolean) => void"
+          },
+          {
             "name": "showLanguageLabel",
             "required": false,
             "type": "boolean",
             "default": "true"
           }
         ],
-        "source": "apps/www/src/registry/components/editor/code-block-container.tsx"
+        "source": "apps/www/src/registry/components/editor/code-block-container.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-code-block-header"
+          },
+          {
+            "name": "data-slot",
+            "values": [
+              "code-block-header"
+            ]
+          }
+        ]
       }
     ],
     "code-block-static": [
       {
         "name": "CodeBlockElementStatic",
         "props": [
+          {
+            "name": "lineWrap",
+            "required": false,
+            "type": "boolean",
+            "default": "false"
+          },
           {
             "name": "showLanguageLabel",
             "required": false,
@@ -801,6 +829,14 @@
           }
         ],
         "source": "apps/www/src/registry/components/editor/code-block-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "code-block-header"
+            ]
+          }
+        ],
         "extends": [
           "EditorElementProps<typeof BaseCodeBlockPlugin>"
         ]

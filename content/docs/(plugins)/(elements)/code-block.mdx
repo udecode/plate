@@ -15,6 +15,8 @@ docs:
 - Syntax highlighting for code blocks
 - Support for multiple programming languages
 - Customizable language selection
+- Per-block line wrap toggle in the toolbar
+- Filename header from a fence's `title="..."` meta
 - Proper indentation handling
 - Markdown code fence shortcuts through `CodeBlockRules.markdown({ on })`
 - Typed shortcuts stay literal inside code blocks, and Markdown does not convert pasted plain text
@@ -31,7 +33,7 @@ The fastest way to add code blocks is with `CodeBlockKit`. It composes `CodeBloc
 
 <ComponentSource name="code-block" />
 
-- [`CodeBlockElement`](/docs/components/code-block): Renders code block containers.
+- [`CodeBlockElement`](/docs/components/code-block): Renders code block containers. Its toolbar wraps long lines for that block only; pass `defaultLineWrap` to start wrapped. The wrap state lives in the view and is not stored in the document. `CodeBlockElementStatic` takes `lineWrap` instead.
 
 ### Add kit
 
@@ -457,6 +459,8 @@ const editor = createEditor({
 Plain code blocks store one newline-bearing text child; multiple text leaves carry review metadata in Suggesting mode. Code blocks set `contentMarks: false`, so formatting marks (`bold`, `italic`, and other content text properties) do not apply inside code blocks while metadata marks (`authored`) remain allowed. Newline characters define physical lines; editing and highlighting derive their line behavior from text offsets.
 
 A code block stores a Markdown fence's language as `language` and the rest of its info string, such as `title="a.ts" {3-5}`, as `meta`. Markdown and HTML keep both. A fence writes `meta` only after a language, so Markdown export reports a `meta` without a `language` as `markdown-property-omitted`.
+
+When `meta` holds `title="..."` or `title='...'`, `CodeBlockElement`, `CodeBlockCodeMirrorElement` and `CodeBlockElementStatic` show that title as a filename header above the code, with the block's controls on the right. The fence ```` ```ts title="a.ts" ```` renders an `a.ts` header. A block without a title keeps its floating toolbar.
 
 Inside a code block no [input rule](/docs/plugin-input-rules#where-rules-run) runs, so `# `, `**x**`, `->` and URLs stay as typed. Neither Markdown nor an input rule converts pasted plain text.
 
