@@ -727,7 +727,7 @@ export function CursorChatOverlay({ editableRef }: EditableSiblingProps) {
                       event.preventDefault();
                       event.stopPropagation();
                       dismiss(true);
-                      editor.update.insertText('/');
+                      editor.update.text.insert('/');
                     }
                   }}
                   placeholder="Say something… (try fire, ship, lgtm)"

@@ -144,8 +144,8 @@ function isInClosedDetails(element: Element): boolean {
     closedDetails;
     closedDetails = closedDetails.parentElement?.closest('details:not([open])')
   ) {
-    const summary = element.closest('summary');
-    if (!summary || summary.parentElement !== closedDetails) {
+    const firstSummary = closedDetails.querySelector(':scope > summary');
+    if (!firstSummary?.contains(element)) {
       return true;
     }
   }

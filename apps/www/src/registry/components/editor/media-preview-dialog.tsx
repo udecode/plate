@@ -212,16 +212,29 @@ function MediaPreviewDialogContent() {
     MediaPreviewPlugin,
     (state) => {
       const index = state.currentPreview ? findPreviewIndex(state) : null;
+      const total = state.previewList.length;
 
       return {
-        nextDisabled: index === state.previewList.length - 1,
-        prevDisabled: index === 0,
+        index,
+        nextDisabled: index === null || index < 0 || index >= total - 1,
+        prevDisabled: index === null || index <= 0,
+        total,
       };
     },
-    (a, b) =>
-      a.prevDisabled === b.prevDisabled && a.nextDisabled === b.nextDisabled
+    {
+      equalityFn: (a, b) =>
+        a.index === b.index &&
+        a.total === b.total &&
+        a.prevDisabled === b.prevDisabled &&
+        a.nextDisabled === b.nextDisabled,
+    }
   );
-  const { nextDisabled, prevDisabled } = navState;
+  const {
+    index: currentPreviewIndex,
+    nextDisabled,
+    prevDisabled,
+    total,
+  } = navState;
   const zoomOutDisabled = scale <= 0.5;
   const zoomInDisabled = scale >= 2;
   const downloadDisabled = !currentPreview?.url;
@@ -354,7 +367,7 @@ function MediaPreviewDialogContent() {
               <ArrowLeft className="[&:dir(rtl)]:rotate-180" />
             </Button>
             <span className="min-w-10 text-center text-sm text-muted-foreground tabular-nums">
-              {(currentPreviewIndex ?? 0) + 1} / {previewList.length}
+              {(currentPreviewIndex ?? 0) + 1} / {total}
             </span>
             <Button
               aria-label="Next image"

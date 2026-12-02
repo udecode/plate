@@ -373,6 +373,7 @@ function TextFloatingToolbar({
     null
   );
   const latestSelectionRef = React.useRef<Range | null>(null);
+  const lastNonNullSelectionRef = React.useRef<Range | null>(null);
   const [dismissed, setDismissed] = React.useState(false);
   const dismissedRangeRef = React.useRef<Range | null>(null);
   const suppressDismissResetRef = React.useRef(false);
@@ -390,8 +391,11 @@ function TextFloatingToolbar({
   useIsomorphicLayoutEffect(() => {
     if (yieldState.dismissSeq !== lastDismissSeqRef.current) {
       lastDismissSeqRef.current = yieldState.dismissSeq;
-      if (latestSelectionRef.current) {
-        dismissedRangeRef.current = latestSelectionRef.current.cloneRange();
+      const rangeToDismiss =
+        latestSelectionRef.current ?? lastNonNullSelectionRef.current;
+
+      if (rangeToDismiss) {
+        dismissedRangeRef.current = rangeToDismiss.cloneRange();
         setDismissed(true);
       }
     }
@@ -474,10 +478,15 @@ function TextFloatingToolbar({
         const cloned = next ? next.cloneRange() : null;
 
         latestSelectionRef.current = cloned;
+        if (cloned) {
+          lastNonNullSelectionRef.current = cloned;
+        }
         setSelectionRange(cloned);
 
         if (suppressDismissResetRef.current) {
-          dismissedRangeRef.current = cloned;
+          if (cloned) {
+            dismissedRangeRef.current = cloned;
+          }
         } else if (!cloned || !sameRange(dismissedRangeRef.current, cloned)) {
           dismissedRangeRef.current = null;
           setDismissed(false);
@@ -525,6 +534,7 @@ function TextFloatingToolbar({
           dismissedRangeRef.current =
             latestSelectionRef.current?.cloneRange() ??
             selectionRange?.cloneRange() ??
+            lastNonNullSelectionRef.current?.cloneRange() ??
             null;
           setDismissed(true);
           setBarFocused(false);

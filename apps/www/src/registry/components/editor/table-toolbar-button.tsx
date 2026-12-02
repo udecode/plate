@@ -71,7 +71,7 @@ export function TableToolbarButton() {
 
       return table.installed && table.read.canMerge();
     },
-    { dependsOn: ['document', 'selection'] }
+    { dependsOn: ['document', 'selection', 'authored'] }
   );
   const canSplitSelection = useEditorSelector(
     (current) => {
@@ -79,7 +79,7 @@ export function TableToolbarButton() {
 
       return table.installed && table.read.canSplit();
     },
-    { dependsOn: ['document', 'selection'] }
+    { dependsOn: ['document', 'selection', 'authored'] }
   );
 
   const [open, setOpen] = React.useState(false);
