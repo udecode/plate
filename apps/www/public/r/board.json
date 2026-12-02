@@ -51,7 +51,8 @@
     ],
     "examples": [
       "board-demo",
-      "board-page-demo"
+      "board-page-demo",
+      "board-fairies-demo"
     ]
   },
   "type": "registry:component"

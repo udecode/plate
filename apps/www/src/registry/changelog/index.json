@@ -20,6 +20,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-02-board-fairies-demo",
+      "href": "/registry/changelog/2026-12-02-board-fairies-demo.json",
+      "status": "draft",
+      "kind": "new",
+      "summary": "Add animated Board Fairies component and demo",
+      "change": {
+        "type": "source",
+        "date": "2026-12-02",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["board-fairies", "board-fairies-demo"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-02-ink-gestures-demo",
       "href": "/registry/changelog/2026-12-02-ink-gestures-demo.json",
       "status": "draft",

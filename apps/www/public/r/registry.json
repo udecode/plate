@@ -1320,6 +1320,51 @@
       "type": "registry:component"
     },
     {
+      "name": "board-fairies",
+      "title": "Board Fairies",
+      "description": "Animated agent fairies that drop onto a Plate board sticky cluster to organize notes into frames, wire bound arrows, and stream a tracked summary block live.",
+      "dependencies": [
+        "cn",
+        "diff-match-patch-ts@^0.6.0",
+        "platejs"
+      ],
+      "registryDependencies": [
+        "https://platejs.org/r/suggestion.json",
+        "https://platejs.org/r/board.json",
+        "https://platejs.org/r/toolbar.json",
+        "button"
+      ],
+      "files": [
+        {
+          "path": "src/registry/components/editor/board-fairies-engine.ts",
+          "type": "registry:component",
+          "target": "@components/editor/board-fairies-engine.ts"
+        },
+        {
+          "path": "src/registry/components/editor/board-fairies.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/board-fairies.tsx"
+        }
+      ],
+      "meta": {
+        "docs": [
+          {
+            "route": "/docs/board",
+            "title": "Board"
+          },
+          {
+            "route": "/docs/suggestion",
+            "title": "Suggestions"
+          }
+        ],
+        "examples": [
+          "board-fairies-demo"
+        ],
+        "label": "New"
+      },
+      "type": "registry:component"
+    },
+    {
       "name": "more-toolbar-button",
       "title": "More Toolbar Button",
       "description": "A menu for additional text formatting options.",
@@ -3360,7 +3405,8 @@
         ],
         "examples": [
           "board-demo",
-          "board-page-demo"
+          "board-page-demo",
+          "board-fairies-demo"
         ]
       },
       "type": "registry:component"

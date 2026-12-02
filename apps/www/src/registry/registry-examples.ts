@@ -645,6 +645,32 @@ export const demoExamples: Registry['items'] = (
       type: 'registry:example',
     },
     {
+      description:
+        'Drop animated agent fairies onto a Plate board sticky cluster and watch their expressive cursors cluster notes into frames, draw bound arrows, and draft a summary block live.',
+      files: [
+        {
+          path: 'examples/board-fairies-demo.tsx',
+          type: 'registry:example',
+        },
+      ],
+      meta: {
+        containerClassName: 'h-dvh',
+        docs: [
+          {
+            route: '/docs/board',
+            title: 'Board',
+          },
+          {
+            route: '/docs/suggestion',
+            title: 'Suggestions',
+          },
+        ],
+      },
+      name: 'board-fairies-demo',
+      title: 'Board fairies',
+      type: 'registry:example',
+    },
+    {
       description: 'Restrict the editor to a single block.',
       files: [
         {

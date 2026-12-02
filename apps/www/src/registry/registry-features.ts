@@ -398,7 +398,7 @@ export const registryFeatures: Registry['items'] = [
     title: 'Board',
     meta: {
       docs: [{ route: '/docs/board' }],
-      examples: ['board-demo', 'board-page-demo'],
+      examples: ['board-demo', 'board-page-demo', 'board-fairies-demo'],
     },
   },
   {

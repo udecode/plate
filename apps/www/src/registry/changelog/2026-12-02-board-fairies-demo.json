@@ -1,0 +1,56 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-02-board-fairies-demo",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-02-board-fairies-demo.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-02",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "new",
+  "summary": "Add animated Board Fairies component and demo",
+  "targets": [
+    {
+      "name": "board-fairies",
+      "files": [
+        "apps/www/src/registry/components/editor/board-fairies-engine.ts",
+        "apps/www/src/registry/components/editor/board-fairies.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "board-fairies-demo",
+      "files": ["apps/www/src/registry/examples/board-fairies-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-02-board-fairies-animated-demo-51cc0c7b",
+      "kind": "new",
+      "summary": "Add animated Board Fairies component and demo",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["board-fairies", "board-fairies-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-02",
+          "entry": "2026-12-02-board-fairies-demo",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

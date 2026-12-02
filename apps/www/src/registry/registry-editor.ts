@@ -670,6 +670,32 @@ export const editorComponents: Registry['items'] = [
     type: 'registry:component',
   },
   {
+    description:
+      'Animated agent fairies that drop onto a Plate board sticky cluster to organize notes into frames, wire bound arrows, and stream a tracked summary block live.',
+    files: [
+      {
+        path: 'components/editor/board-fairies-engine.ts',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/board-fairies.tsx',
+        type: 'registry:component',
+      },
+    ],
+    meta: {
+      docs: [
+        { route: '/docs/board', title: 'Board' },
+        { route: '/docs/suggestion', title: 'Suggestions' },
+      ],
+      examples: ['board-fairies-demo'],
+      label: 'New',
+    },
+    name: 'board-fairies',
+    registryDependencies: ['@plate/suggestion'],
+    title: 'Board Fairies',
+    type: 'registry:component',
+  },
+  {
     description: 'A menu for additional text formatting options.',
     files: [
       {

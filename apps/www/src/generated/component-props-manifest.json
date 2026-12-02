@@ -297,6 +297,67 @@
         ]
       }
     ],
+    "board-fairies": [
+      {
+        "name": "BoardFairiesProvider",
+        "props": [
+          {
+            "name": "boardId",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "summaryBlockId",
+            "required": false,
+            "type": "string",
+            "default": "FAIRY_SUMMARY_BLOCK_ID"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/board-fairies.tsx",
+        "description": "Coordinate fairy flights, board edits, and live summary streaming for a Plate editor."
+      },
+      {
+        "name": "FairySpriteIcon",
+        "props": [
+          {
+            "name": "accent",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "lookX",
+            "required": false,
+            "type": "number",
+            "default": "0"
+          },
+          {
+            "name": "lookY",
+            "required": false,
+            "type": "number",
+            "default": "0"
+          },
+          {
+            "name": "size",
+            "required": false,
+            "type": "number",
+            "default": "34"
+          },
+          {
+            "name": "wingSpeed",
+            "required": false,
+            "type": "number",
+            "default": "1"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/board-fairies.tsx",
+        "description": "Animated expressive SVG sprite representing one board agent fairy."
+      }
+    ],
     "callout": [
       {
         "name": "CalloutElement",

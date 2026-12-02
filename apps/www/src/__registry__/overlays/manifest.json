@@ -165,8 +165,8 @@
       "style": "radix-rhea"
     }
   ],
-  "generation": "f8d7a49073731a8d7f794827f41d96ef9edfee79d83206126fd5847da2e5b0d6",
-  "itemCount": 238,
+  "generation": "6049f64e923794846ca16e61d993205899a74f754ac5c942cf5f775f6258e5b8",
+  "itemCount": 239,
   "payloads": {
     "overlays/base-luma/block-list-static.json": "093549a0c983485dadd76854d2d15be7c6ba16228aff0c3cd828bfd112aa04b2",
     "overlays/base-luma/floating-popover.json": "189055b6fa14c5638219a73a972b6ef21396ab13099bc0da210dae890b2b953f",
@@ -278,7 +278,8 @@
     "r/block-placeholder.json": "8c990b58df7e16fe59369f42a5d1fe43e30837342ad8a330d518a6de70fadd6b",
     "r/blockquote-static.json": "63f2c42179521490336d0f4537934f0f3913939eb5f5df89d91ec2e37b9e9018",
     "r/blockquote.json": "b2d34960935f0b049b0e65e1e937fc7dfc1cbe2fb5475d4d00d73f2cf3855603",
-    "r/board.json": "f22ae3fd0828173ecfec8adf302711554aea897164a06a5412e4aeaea7f259e0",
+    "r/board-fairies.json": "045c559798fd1ad9e6e7ceb4653bbb46490c1d78f95087652c38517985559a26",
+    "r/board.json": "3c80213aee64d7220bbfbee7b17bb81e47977da8db572603a8c478b044babcfd",
     "r/bubble.json": "765abfc88320c12d940626612fe91236739d2906948b687134ebcb3f1fe63de3",
     "r/callout-static.json": "7bd750d9500c777e608084449f8dbb9c3a714cd1bd7433d389c68cb766c3046a",
     "r/callout.json": "366dbfb0182b7567318a06aeeb3bf987fa19937b8ad358ff33fc73ed5385d152",
@@ -449,7 +450,7 @@
     "r/records.json": "7df7dae54b378988b12267f5b107e0331ab25e6682c837e3c200c7b29942ce77",
     "r/reference-static.json": "67e85857e6852eb6ab62821193648398e06f99d349f031d6455affdc9439c064",
     "r/reference.json": "2de807c4138713c69cb957f4e1e651ea09fdcdc17dfad630c96a488884dc809a",
-    "r/registry.json": "b6ea83c9b9f8be128c3d7573d1faf54e22c5524a225553c4322ae5ece429b16f",
+    "r/registry.json": "1608f2e39d96e79f0902e48a56e20e72e0813243d9d4350b4ccfc7207203f34e",
     "r/remote-cursor-overlay.json": "46763eaec52531df0f2c73317fb5d0155a9271782039effab35033a572e54caa",
     "r/resize-handle.json": "798111ca2e94bf9286d2507b3a49ae26faf818c521703f180bdeb01a608ccf20",
     "r/select-editor-demo.json": "b8add1a948bfd75619ad8d9a04cddb3df51a51f2046e8039f67951de409cd0cf",
