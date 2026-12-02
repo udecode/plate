@@ -107,40 +107,32 @@ export const dropFieldNames = (editor: RuntimeAnyEditor, from: number) => {
   if (nameIndexes.get(owner)?.version === from) nameIndexes.delete(owner);
 };
 
-type AccessCollector = {
-  access: FieldAccess | null;
-};
+export type FieldAccessReader = (
+  reader: RuntimeAnyEditor,
+  fieldId: string
+) => (FieldRead & FieldAccess) | null;
 
-let activeAccessCollector: AccessCollector | null = null;
+const accessReaders = new WeakMap<object, FieldAccessReader>();
 
-export const wantsFieldAccess = () => activeAccessCollector !== null;
+export const registerFieldAccessReader = (
+  editor: RuntimeAnyEditor,
+  read: FieldAccessReader
+) => {
+  const owner = getInternalEditorRuntimeOwner(editor);
 
-export const recordFieldAccess = (access: FieldAccess) => {
-  if (activeAccessCollector) activeAccessCollector.access = access;
+  accessReaders.set(owner, read);
+
+  return () => {
+    if (accessReaders.get(owner) === read) accessReaders.delete(owner);
+  };
 };
 
 export const isFieldLockInstalled = (editor: RuntimeAnyEditor): boolean =>
   editor.plugin(BaseLockPlugin).installed;
 
-export const readWithFieldAccess = (
-  readField: () => FieldRead | null
-): (FieldRead & FieldAccess) | null => {
-  const previous = activeAccessCollector;
-  const collector: AccessCollector = { access: null };
-
-  activeAccessCollector = collector;
-
-  try {
-    const field = readField();
-
-    if (!field) return null;
-
-    return {
-      ...field,
-      locked: collector.access?.locked ?? false,
-      waitsForReview: collector.access?.waitsForReview ?? false,
-    };
-  } finally {
-    activeAccessCollector = previous;
-  }
-};
+export const readFieldWithAccess = (
+  editor: RuntimeAnyEditor,
+  fieldId: string
+): (FieldRead & FieldAccess) | null =>
+  accessReaders.get(getInternalEditorRuntimeOwner(editor))?.(editor, fieldId) ??
+  null;

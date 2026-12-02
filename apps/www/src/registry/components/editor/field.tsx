@@ -925,7 +925,7 @@ function FieldSettingsForm({
                 </NativeSelect>
                 {needsValue(rule.test) && tests.includes(rule.test) && (
                   <FieldValueInput
-                    key={`${rule.ref}:${rules.length}`}
+                    key={rule.ref}
                     clearable={false}
                     kind={target.kind}
                     label={

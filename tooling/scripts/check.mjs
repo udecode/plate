@@ -1087,6 +1087,19 @@ export const steps = [
     key: [],
   },
   {
+    name: 'field-invariants',
+    cores: 1,
+    private: true,
+    run: 'pnpm check:field-invariants',
+    light: 'pnpm check:field-invariants --light',
+    affected: runsScript(
+      'packages/platejs/scripts/field-invariants.ts',
+      'packages/platejs/src/features/field/',
+      'packages/platejs/src/react/features/field/'
+    ),
+    key: [],
+  },
+  {
     name: 'find-invariants',
     cores: 1,
     private: true,

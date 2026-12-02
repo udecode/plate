@@ -10,6 +10,7 @@ import {
   locateAt,
   type Node,
   type NodeInsertOptions,
+  type NodeKey,
   property,
   schema,
   target,
@@ -36,17 +37,18 @@ import {
   readViewPage,
   registerEditorAdmissionCheck,
   registerEditorTransactionGuard,
+  type RuntimeAnyEditor,
 } from '../../../facade';
 import { failInvariant } from '../../../internal/failInvariant';
 import { BaseLockPlugin, lockWriteExemption } from '../../lock';
 import {
   carryFieldNames,
   dropFieldNames,
+  type FieldAccess,
   holdsFieldNames,
-  recordFieldAccess,
+  registerFieldAccessReader,
   sharedFieldLinks,
   sharedFieldNames,
-  wantsFieldAccess,
 } from './fieldCache.internal';
 import {
   conditionGraph,
@@ -620,7 +622,7 @@ export const BaseFieldPlugin = fieldSchemaPlugin.extend(
       }
     };
     const namesOfUntouchedDraft = (
-      reader: typeof editor,
+      reader: RuntimeAnyEditor,
       nodes: () => readonly FieldElement[]
     ) => {
       const updateId = getActiveEditorUpdateId(reader);
@@ -638,6 +640,72 @@ export const BaseFieldPlugin = fieldSchemaPlugin.extend(
       return countAtCommit === count
         ? sharedFieldNames(reader, nodes)
         : undefined;
+    };
+
+    const readFieldRecord = (
+      reader: RuntimeAnyEditor,
+      state: Pick<
+        EditorStateView,
+        'children' | 'nodes' | 'root' | 'roots' | 'unique' | 'value'
+      >,
+      fieldId: string
+    ) => {
+      readCountAtCommit();
+      const { held, heldWithKey, listed } = documentOf(state);
+      const entry = heldWithKey(fieldId);
+
+      if (!entry) return null;
+
+      const [node, key] = entry;
+      const names = (nodes: () => readonly FieldElement[]) =>
+        namesOfUntouchedDraft(reader, nodes) ?? indexFieldNames(nodes());
+      const link = sharedFieldLinks(reader).link(node, held);
+      const read: FieldRead = {
+        applies: link.applies,
+        fieldId,
+        node,
+        problems: [
+          ...fieldProblems(node, link),
+          ...(node.name === undefined
+            ? []
+            : nameProblems(
+                node,
+                names(() => listed().nodes),
+                held
+              )),
+        ],
+      };
+
+      return { key, node, read };
+    };
+    const readAccess = (
+      reader: RuntimeAnyEditor,
+      state: Pick<EditorStateView, 'value'>,
+      node: FieldElement,
+      key: NodeKey
+    ): FieldAccess => {
+      const fixed = isDocumentView(reader);
+      const locked =
+        !fixed &&
+        reader.plugin(BaseLockPlugin).installed &&
+        reader.plugin(BaseLockPlugin).read.isLocked(key);
+      let waitsForReview = false;
+
+      if (!fixed && hasAuthoredRuntime(reader)) {
+        const authored = getEditorAuthoredDocumentCapability(reader);
+
+        if (authored) {
+          waitsForReview = authored
+            .reviewOf(state.value(), node, getCompiledEditorSchema(reader))
+            .marks.some(
+              (mark) =>
+                mark.kind === 'delete' ||
+                (mark.kind === 'format' && mark.key === 'value')
+            );
+        }
+      }
+
+      return { locked, waitsForReview };
     };
 
     return {
@@ -665,6 +733,20 @@ export const BaseFieldPlugin = fieldSchemaPlugin.extend(
       activate({ afterPublish, onCleanup }) {
         afterPublish(readCountAtCommit);
         onCleanup(owner.subscribeCommit(readCountAtCommit));
+        onCleanup(
+          registerFieldAccessReader(editor, (reader, fieldId) =>
+            reader.read((state) => {
+              const found = readFieldRecord(reader, state, fieldId);
+
+              if (!found) return null;
+
+              return {
+                ...found.read,
+                ...readAccess(reader, state, found.node, found.key),
+              };
+            })
+          )
+        );
         let lastFillRole = store.get('fillRole') ?? null;
 
         onCleanup(
@@ -684,7 +766,7 @@ export const BaseFieldPlugin = fieldSchemaPlugin.extend(
         onCleanup(
           registerEditorAdmissionCheck(
             editor,
-            ({ before, commit, effects }) => {
+            ({ after, before, commit, effects }) => {
               const role = store.get('fillRole') ?? null;
               const write = openWriteOfThisUpdate();
               const refuse = (message: string) =>
@@ -700,10 +782,122 @@ export const BaseFieldPlugin = fieldSchemaPlugin.extend(
                 );
               }
 
-              if (role === null || collaboration) return;
-
               const replaces =
                 commit.annotations[documentReplacement.key] === true;
+              let cachedWrites:
+                | readonly ElementPropertyWrite[]
+                | null
+                | undefined;
+              const readWrites = () => {
+                if (cachedWrites !== undefined) return cachedWrites;
+
+                cachedWrites =
+                  claimsHistoryReplay(commit) ||
+                  effects.some(({ type: effect }) => isPersistedEffect(effect))
+                    ? null
+                    : readElementPropertyWrites(editor, { before, commit });
+
+                return cachedWrites;
+              };
+
+              if (
+                !collaboration &&
+                !replaces &&
+                !tags.includes('historic') &&
+                hasAuthoredRuntime(editor)
+              ) {
+                const authored = getEditorAuthoredDocumentCapability(editor);
+
+                if (
+                  authored &&
+                  authored.pending(before) > 0 &&
+                  authored.pending(after) >= authored.pending(before)
+                ) {
+                  const writes = readWrites();
+                  const valueWrites =
+                    writes?.filter(
+                      ({ element, modifications }) =>
+                        isField(element) &&
+                        modifications.some(({ key }) => key === 'value')
+                    ) ?? [];
+
+                  if (valueWrites.length > 0) {
+                    const compiled = getCompiledEditorSchema(editor);
+                    const hasPendingDelete = (targetNode: FieldElement) =>
+                      authored
+                        .reviewOf(before, targetNode, compiled)
+                        .marks.some((mark) => mark.kind === 'delete');
+                    const rejectPendingDelete = () =>
+                      new EditorRefusalError(
+                        { reason: 'field-fill', role },
+                        'Cannot write a field answer while a pending deletion awaits review.'
+                      );
+
+                    let beforeFields:
+                      | {
+                          byId: Map<string, FieldElement>;
+                          index: ReturnType<typeof indexFieldNames>;
+                        }
+                      | undefined;
+                    const loadBeforeFields = () => {
+                      if (beforeFields) return beforeFields;
+
+                      const nodes: FieldElement[] = [
+                        ...fieldsIn(before.children),
+                        ...(before.roots
+                          ? Object.values(before.roots).flatMap((rootNodes) =>
+                              fieldsIn(rootNodes)
+                            )
+                          : []),
+                      ];
+                      const byId = new Map<string, FieldElement>();
+
+                      for (const node of nodes) {
+                        if (!byId.has(node.fieldId)) {
+                          byId.set(node.fieldId, node);
+                        }
+                      }
+
+                      beforeFields = {
+                        byId,
+                        index: indexFieldNames([...byId.values()]),
+                      };
+
+                      return beforeFields;
+                    };
+
+                    for (const { element } of valueWrites) {
+                      const fieldNode = element as FieldElement;
+
+                      if (hasPendingDelete(fieldNode)) {
+                        throw rejectPendingDelete();
+                      }
+                      if (fieldNode.name !== undefined) {
+                        const { byId, index } = loadBeforeFields();
+                        const heldBefore = (id: string) => byId.get(id);
+
+                        if (
+                          !nameProblems(fieldNode, index, heldBefore).includes(
+                            'name-conflict'
+                          )
+                        ) {
+                          for (const id of index.byRole
+                            .get(fieldNode.role)
+                            ?.get(fieldNode.name) ?? []) {
+                            const sibling = byId.get(id);
+
+                            if (sibling && hasPendingDelete(sibling)) {
+                              throw rejectPendingDelete();
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+
+              if (role === null || collaboration) return;
 
               if (replaces) {
                 throw refuse(
@@ -711,11 +905,7 @@ export const BaseFieldPlugin = fieldSchemaPlugin.extend(
                 );
               }
 
-              const writes =
-                claimsHistoryReplay(commit) ||
-                effects.some(({ type: effect }) => isPersistedEffect(effect))
-                  ? null
-                  : readElementPropertyWrites(editor, { before, commit });
+              const writes = readWrites();
 
               if (
                 writes?.every(
@@ -833,7 +1023,7 @@ export const BaseFieldPlugin = fieldSchemaPlugin.extend(
       ],
       read: ({ editor: reader, state }) => {
         readCountAtCommit();
-        const { held, heldWithKey, listed } = documentOf(state);
+        const { listed } = documentOf(state);
         const names = (nodes: () => readonly FieldElement[]) =>
           namesOfUntouchedDraft(reader, nodes) ?? indexFieldNames(nodes());
 
@@ -854,60 +1044,8 @@ export const BaseFieldPlugin = fieldSchemaPlugin.extend(
            * no field holds it. Looks up the field, then one field for each
            * condition it follows along the chain.
            */
-          field: (fieldId: string): FieldRead | null => {
-            const entry = heldWithKey(fieldId);
-
-            if (!entry) return null;
-
-            const [node, key] = entry;
-
-            if (wantsFieldAccess()) {
-              const fixed = isDocumentView(reader);
-              const locked =
-                !fixed &&
-                reader.plugin(BaseLockPlugin).installed &&
-                reader.plugin(BaseLockPlugin).read.isLocked(key);
-              let waitsForReview = false;
-
-              if (!fixed && hasAuthoredRuntime(reader)) {
-                const authored = getEditorAuthoredDocumentCapability(reader);
-
-                if (authored) {
-                  waitsForReview = authored
-                    .reviewOf(
-                      state.value(),
-                      node,
-                      getCompiledEditorSchema(reader)
-                    )
-                    .marks.some(
-                      (mark) =>
-                        mark.kind === 'delete' ||
-                        (mark.kind === 'format' && mark.key === 'value')
-                    );
-                }
-              }
-
-              recordFieldAccess({ locked, waitsForReview });
-            }
-
-            const link = sharedFieldLinks(reader).link(node, held);
-
-            return {
-              applies: link.applies,
-              fieldId,
-              node,
-              problems: [
-                ...fieldProblems(node, link),
-                ...(node.name === undefined
-                  ? []
-                  : nameProblems(
-                      node,
-                      names(() => listed().nodes),
-                      held
-                    )),
-              ],
-            };
-          },
+          field: (fieldId: string): FieldRead | null =>
+            readFieldRecord(reader, state, fieldId)?.read ?? null,
           /** Every field of the document, in reading order. */
           fields: (): FieldRead[] => {
             const { lookup, nodes } = listed();

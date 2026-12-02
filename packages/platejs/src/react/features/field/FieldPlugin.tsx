@@ -3,7 +3,7 @@ import { BaseFieldPlugin, type FieldRead } from '../../../features/field/lib';
 import {
   type FieldAccess,
   isFieldLockInstalled,
-  readWithFieldAccess,
+  readFieldWithAccess,
 } from '../../../features/field/lib/fieldCache.internal';
 import {
   toReactPlugin,
@@ -53,16 +53,8 @@ export const useFieldRead = (
     hasAuthoredRuntime(editor) &&
     (fillRole !== null || isFieldLockInstalled(editor));
 
-  return useEditorSelector(
-    (current) =>
-      readWithFieldAccess(() =>
-        current.plugin(BaseFieldPlugin).read.field(fieldId)
-      ),
-    {
-      dependsOn: watchAuthored
-        ? FIELD_AUTHORED_DEPENDENCIES
-        : FIELD_DEPENDENCIES,
-      equalityFn: sameRead,
-    }
-  );
+  return useEditorSelector((current) => readFieldWithAccess(current, fieldId), {
+    dependsOn: watchAuthored ? FIELD_AUTHORED_DEPENDENCIES : FIELD_DEPENDENCIES,
+    equalityFn: sameRead,
+  });
 };

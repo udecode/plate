@@ -74,6 +74,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-02-fix-field-rule-input-remount",
+      "href": "/registry/changelog/2026-12-02-fix-field-rule-input-remount.json",
+      "status": "draft",
+      "kind": "fix",
+      "summary": "Keep existing field condition rule inputs mounted when adding another rule",
+      "change": {
+        "type": "source",
+        "date": "2026-12-02",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["field"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-02-ink-gestures-demo",
       "href": "/registry/changelog/2026-12-02-ink-gestures-demo.json",
       "status": "draft",
