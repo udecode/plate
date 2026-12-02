@@ -1611,4 +1611,59 @@ export const registryFeatures: Registry['items'] = [
       examples: ['synced-block-demo'],
     },
   },
+  {
+    files: [
+      {
+        path: 'components/editor/citations-engine.ts',
+        type: 'registry:lib',
+      },
+      {
+        path: 'components/editor/citation-plugin.ts',
+        type: 'registry:lib',
+      },
+      {
+        path: 'components/editor/citation.tsx',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/citation-static.tsx',
+        type: 'registry:component',
+      },
+    ],
+    name: 'citation',
+    registryDependencies: ['@plate/footnote', '@plate/reference'],
+    type: 'registry:component',
+    description:
+      'Tufte margin sidenotes, auto-numbered @fig/@tbl/@eq/@sec cross-references, BibTeX/CSL bibliographies (APA, Chicago, IEEE, Bluebook), and deterministic span-cited diligence verification.',
+    title: 'Citations & Sidenotes',
+    meta: {
+      docs: [{ route: '/docs/footnote', title: 'Footnote' }],
+      examples: ['citations-demo'],
+    },
+  },
+  {
+    files: [
+      {
+        path: 'components/editor/citations-engine.ts',
+        type: 'registry:lib',
+      },
+      {
+        path: 'components/editor/citation-plugin.ts',
+        type: 'registry:lib',
+      },
+      {
+        path: 'components/editor/citation-static.tsx',
+        type: 'registry:component',
+      },
+    ],
+    name: 'citation-static',
+    type: 'registry:component',
+    description:
+      'Server-safe static renderer for cross-references and BibTeX/CSL citations.',
+    title: 'Citations Static',
+    meta: {
+      docs: [{ route: '/docs/footnote', title: 'Footnote' }],
+      examples: ['citations-demo'],
+    },
+  },
 ];

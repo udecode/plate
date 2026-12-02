@@ -510,6 +510,255 @@
         ]
       }
     ],
+    "citation": [
+      {
+        "name": "BibliographyPanel",
+        "props": [
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/citation.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "bibliography-panel"
+            ]
+          }
+        ],
+        "description": "Live bibliography and BibTeX import panel synced to `CitationWorkspaceProvider`."
+      },
+      {
+        "name": "CitationCombobox",
+        "props": [
+          {
+            "name": "trigger",
+            "required": false,
+            "type": "string",
+            "default": "'[@'"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/citation.tsx",
+        "description": "Unified `[@` combobox inserting cross-references (`fig-`, `tbl-`, `eq-`, `sec-`) and BibTeX bibliography citations without colliding with `MentionCombobox`'s `@` trigger.",
+        "extends": [
+          "EditableSiblingProps"
+        ]
+      },
+      {
+        "name": "CitationElement",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/citation.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-citation-keys"
+          },
+          {
+            "name": "data-slot",
+            "values": [
+              "citation",
+              "citation-chip"
+            ]
+          }
+        ],
+        "extends": [
+          "EditorElementProps<typeof CitationPlugin>"
+        ]
+      },
+      {
+        "name": "CitationElementStatic",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/citation-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "citation-static"
+            ]
+          }
+        ],
+        "extends": [
+          "EditorElementProps<typeof BaseCitationPlugin>"
+        ]
+      },
+      {
+        "name": "CitationStaticProvider",
+        "props": [
+          {
+            "name": "bibliography",
+            "required": false,
+            "type": "readonly BibliographyEntry[]",
+            "default": "EMPTY_BIBLIOGRAPHY"
+          },
+          {
+            "name": "index",
+            "required": false,
+            "type": "DocumentCitationIndex"
+          },
+          {
+            "name": "style",
+            "required": false,
+            "type": "CitationStyleId",
+            "default": "'apa'"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/citation-static.tsx",
+        "description": "Server-safe provider supplying bibliography entries and CSL style to `CitationElementStatic` during `EditorStatic` and `renderStaticHtml`."
+      },
+      {
+        "name": "CitationWorkspaceProvider",
+        "props": [
+          {
+            "name": "bibliography",
+            "required": false,
+            "type": "readonly BibliographyEntry[]"
+          },
+          {
+            "name": "corpus",
+            "required": false,
+            "type": "GroundingCorpus"
+          },
+          {
+            "name": "defaultBibliography",
+            "required": false,
+            "type": "readonly BibliographyEntry[]",
+            "default": "EMPTY_BIBLIOGRAPHY"
+          },
+          {
+            "name": "defaultStyle",
+            "required": false,
+            "type": "CitationStyleId",
+            "default": "'apa'"
+          },
+          {
+            "name": "onBibliographyChange",
+            "required": false,
+            "type": "(entries: readonly BibliographyEntry[]) => void"
+          },
+          {
+            "name": "onSelectSource",
+            "required": false,
+            "type": "(finding: GroundingFinding) => void"
+          },
+          {
+            "name": "onStyleChange",
+            "required": false,
+            "type": "(style: CitationStyleId) => void"
+          },
+          {
+            "name": "style",
+            "required": false,
+            "type": "CitationStyleId"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/citation.tsx",
+        "description": "Provides reactive bibliography state, active CSL style, derived cross-ref index, and optional deterministic corpus grounding over the live editor."
+      },
+      {
+        "name": "DiligenceGroundingPanel",
+        "props": [
+          {
+            "name": "canFixFinding",
+            "required": false,
+            "type": "(finding: GroundingFinding) => boolean"
+          },
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "onFixFinding",
+            "required": false,
+            "type": "(finding: GroundingFinding) => void"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/citation.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "diligence-grounding-panel"
+            ]
+          }
+        ],
+        "description": "Deterministic corpus-grounding verification panel highlighting verified, drifted, and unverified/mismatched span citations side by side."
+      },
+      {
+        "name": "TufteSidenoteLayout",
+        "props": [
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "enabled",
+            "required": false,
+            "type": "boolean",
+            "default": "true"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/citation.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-sidenote-ref"
+          },
+          {
+            "name": "data-slot",
+            "values": [
+              "tufte-sidenote-layout",
+              "tufte-sidenote-rail"
+            ]
+          }
+        ],
+        "description": "Tufte margin sidenote layout over live `BaseFootnotePlugin` definitions. Keeps editable `FootnoteDefinitionElement` blocks intact at the document root (`slice: { endMatter: true }`) and projects a collision-free right-margin rail on `lg+` aligned to each note's first reference anchor (`layoutMarginEls` bump)."
+      }
+    ],
+    "citation-static": [
+      {
+        "name": "CitationElementStatic",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/citation-static.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "citation-static"
+            ]
+          }
+        ],
+        "extends": [
+          "EditorElementProps<typeof BaseCitationPlugin>"
+        ]
+      },
+      {
+        "name": "CitationStaticProvider",
+        "props": [
+          {
+            "name": "bibliography",
+            "required": false,
+            "type": "readonly BibliographyEntry[]",
+            "default": "EMPTY_BIBLIOGRAPHY"
+          },
+          {
+            "name": "index",
+            "required": false,
+            "type": "DocumentCitationIndex"
+          },
+          {
+            "name": "style",
+            "required": false,
+            "type": "CitationStyleId",
+            "default": "'apa'"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/citation-static.tsx",
+        "description": "Server-safe provider supplying bibliography entries and CSL style to `CitationElementStatic` during `EditorStatic` and `renderStaticHtml`."
+      }
+    ],
     "code-block-container": [
       {
         "name": "CodeBlockContainer",

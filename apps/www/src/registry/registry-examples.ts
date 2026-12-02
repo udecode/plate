@@ -1331,6 +1331,19 @@ export const demoExamples: Registry['items'] = (
     },
     {
       description:
+        'Author Tufte margin sidenotes, auto-numbered @fig/@tbl/@eq/@sec cross-references, BibTeX/CSL bibliographies (APA, Chicago, IEEE, Bluebook), and a span-cited diligence matrix with deterministic corpus grounding.',
+      files: [
+        { path: 'examples/citations-demo.tsx', type: 'registry:example' },
+      ],
+      meta: {
+        docs: [{ route: '/docs/footnote', title: 'Footnote' }],
+      },
+      name: 'citations-demo',
+      title: 'Citations & Sidenotes',
+      type: 'registry:example',
+    },
+    {
+      description:
         'Author a lease template: insert fields from the toolbar and click a chip to change its kind, role, name or condition.',
       files: [
         { path: 'examples/field-authoring-demo.tsx', type: 'registry:example' },

@@ -216,6 +216,8 @@ export type ExtractedDocumentReference = Readonly<{
 export type ExtractDocumentReferencesOptions = Readonly<{
   /** Include references inside authored-deleted nodes when `true`. Defaults to `false`. */
   includeDeleted?: boolean;
+  /** Additional custom inline element types to treat as inline when resolving enclosing blocks. */
+  inlineTypes?: Iterable<string>;
   /** Custom persisted element type name when `BaseReferencePlugin` was configured with a different type. */
   type?: string;
 }>;
@@ -224,6 +226,8 @@ export type ExtractDocumentReferencesOptions = Readonly<{
 export type ReferenceDriftTarget = Readonly<{
   /** Target document value (accepted or viewer-redacted). */
   document?: EditorDocumentValue;
+  /** Additional custom inline element types to treat as inline when extracting target block text. */
+  inlineTypes?: Iterable<string>;
   /** Pre-extracted visible target text; overrides text extraction from `document` when provided. */
   liveText?: string;
   /** Set `true` when redaction hid part of the target so drift cannot be truthfully asserted. */
@@ -399,7 +403,8 @@ export const BaseReferencePlugin = definePlugin(PLUGINS.reference, {
         match: [
           { attributes: { 'data-editor-html-reference': true }, tag: 'span' },
         ],
-        priority: 11,
+        // Priority 15 stays distinct from BaseInlineEquationPlugin (11), BaseEquationPlugin (12), and copied inline codecs.
+        priority: 15,
       },
       markdown: {
         // Priority 11 stays distinct from BaseMentionPlugin (10) and BaseLinkPlugin (0).
@@ -793,6 +798,7 @@ const readOptionalValidString = (value: unknown): string | undefined =>
 const KNOWN_INLINE_TYPES = new Set([
   'a',
   'date',
+  'field',
   'footnoteReference',
   'inlineEquation',
   'kbd',
@@ -801,18 +807,38 @@ const KNOWN_INLINE_TYPES = new Set([
   'reference',
 ]);
 
-const isKnownInlineElement = (node: Element, referenceType: string): boolean =>
-  node.type === referenceType || KNOWN_INLINE_TYPES.has(node.type);
+const buildInlineTypeSet = (
+  extraInlineTypes?: Iterable<string>
+): ReadonlySet<string> => {
+  if (!extraInlineTypes) return KNOWN_INLINE_TYPES;
+  const merged = new Set(KNOWN_INLINE_TYPES);
+  for (const type of extraInlineTypes) {
+    if (typeof type === 'string' && type.length > 0) {
+      merged.add(type);
+    }
+  }
+  return merged;
+};
 
-const isBlockLikeNode = (node: Element, referenceType: string): boolean => {
-  if (isKnownInlineElement(node, referenceType)) return false;
+const isKnownInlineElement = (
+  node: Element,
+  referenceType: string,
+  inlineTypes: ReadonlySet<string> = KNOWN_INLINE_TYPES
+): boolean => node.type === referenceType || inlineTypes.has(node.type);
+
+const isBlockLikeNode = (
+  node: Element,
+  referenceType: string,
+  inlineTypes: ReadonlySet<string> = KNOWN_INLINE_TYPES
+): boolean => {
+  if (isKnownInlineElement(node, referenceType, inlineTypes)) return false;
   if (!Array.isArray(node.children) || node.children.length === 0) return false;
 
   return node.children.every(
     (child) =>
       TextApi.isText(child) ||
       (ElementApi.isElement(child) &&
-        isKnownInlineElement(child, referenceType))
+        isKnownInlineElement(child, referenceType, inlineTypes))
   );
 };
 
@@ -826,6 +852,7 @@ export function extractDocumentReferences(
 ): readonly ExtractedDocumentReference[] {
   const referenceType = options.type ?? PLUGINS.reference;
   const includeDeleted = options.includeDeleted === true;
+  const inlineTypes = buildInlineTypeSet(options.inlineTypes);
   const results: ExtractedDocumentReference[] = [];
 
   const walk = (
@@ -870,11 +897,12 @@ export function extractDocumentReferences(
         continue;
       }
 
-      const isLeafBlock = !inLeafBlock && isBlockLikeNode(node, referenceType);
+      const isLeafBlock =
+        !inLeafBlock && isBlockLikeNode(node, referenceType, inlineTypes);
       const nextBlockId =
         !inLeafBlock &&
         ownId !== undefined &&
-        !isKnownInlineElement(node, referenceType) &&
+        !isKnownInlineElement(node, referenceType, inlineTypes) &&
         (enclosingBlockId === undefined || isLeafBlock)
           ? ownId
           : enclosingBlockId;
@@ -904,14 +932,20 @@ export function extractDocumentReferences(
   return results;
 }
 
-const isBlockContainerChildren = (children: readonly unknown[]): boolean =>
+const isBlockContainerChildren = (
+  children: readonly unknown[],
+  inlineTypes: ReadonlySet<string> = KNOWN_INLINE_TYPES
+): boolean =>
   children.some(
     (child) =>
       ElementApi.isElement(child) &&
-      !isKnownInlineElement(child, PLUGINS.reference)
+      !isKnownInlineElement(child, PLUGINS.reference, inlineTypes)
   );
 
-const extractNodePlainText = (node: unknown): string => {
+const extractNodePlainText = (
+  node: unknown,
+  inlineTypes: ReadonlySet<string> = KNOWN_INLINE_TYPES
+): string => {
   if (typeof node !== 'object' || node === null) return '';
   if (hasAuthoredDeleteMark(node)) return '';
   const record = node as Record<string, unknown>;
@@ -934,10 +968,12 @@ const extractNodePlainText = (node: unknown): string => {
   }
 
   if (Array.isArray(record.children)) {
-    const separator = isBlockContainerChildren(record.children) ? '\n' : '';
+    const separator = isBlockContainerChildren(record.children, inlineTypes)
+      ? '\n'
+      : '';
     const parts: string[] = [];
     for (const child of record.children) {
-      const text = extractNodePlainText(child);
+      const text = extractNodePlainText(child, inlineTypes);
       if (text.length > 0) parts.push(text);
     }
     return parts.join(separator);
@@ -946,9 +982,12 @@ const extractNodePlainText = (node: unknown): string => {
   return '';
 };
 
-const extractTreePlainText = (nodes: readonly Descendant[]): string =>
+const extractTreePlainText = (
+  nodes: readonly Descendant[],
+  inlineTypes: ReadonlySet<string> = KNOWN_INLINE_TYPES
+): string =>
   nodes
-    .map((node) => extractNodePlainText(node))
+    .map((node) => extractNodePlainText(node, inlineTypes))
     .filter((text) => text.length > 0)
     .join('\n');
 
@@ -987,7 +1026,8 @@ const findElementByIdAcrossRoots = (
 
 const findUniqueQuoteBlockId = (
   document: EditorDocumentValue,
-  normalizedQuote: string
+  normalizedQuote: string,
+  inlineTypes: ReadonlySet<string> = KNOWN_INLINE_TYPES
 ): string | undefined => {
   if (normalizedQuote.length === 0) return undefined;
   const matchedBlockIds = new Set<string>();
@@ -998,7 +1038,7 @@ const findUniqueQuoteBlockId = (
     for (const node of nodes) {
       if (!ElementApi.isElement(node)) continue;
       if (hasAuthoredDeleteMark(node)) continue;
-      if (isKnownInlineElement(node, PLUGINS.reference)) continue;
+      if (isKnownInlineElement(node, PLUGINS.reference, inlineTypes)) continue;
       const childMatched = Array.isArray(node.children)
         ? scan(node.children)
         : false;
@@ -1009,7 +1049,7 @@ const findUniqueQuoteBlockId = (
 
       const id = readOptionalValidString((node as Record<string, unknown>).id);
       if (id === undefined) continue;
-      const text = normalizeWhitespace(extractNodePlainText(node));
+      const text = normalizeWhitespace(extractNodePlainText(node, inlineTypes));
       if (text.includes(normalizedQuote)) {
         matchedBlockIds.add(id);
         anyChildMatched = true;
@@ -1064,6 +1104,7 @@ export function evaluateReferenceDrift(
     return { status: 'unverifiable' };
   }
 
+  const inlineTypes = buildInlineTypeSet(target.inlineTypes);
   const currentRevision = readOptionalValidString(target.revision);
   let liveText: string | undefined =
     target.liveText === undefined ? undefined : target.liveText;
@@ -1080,7 +1121,8 @@ export function evaluateReferenceDrift(
             ? undefined
             : findUniqueQuoteBlockId(
                 target.document,
-                normalizeWhitespace(pinnedQuote)
+                normalizeWhitespace(pinnedQuote),
+                inlineTypes
               );
 
         return {
@@ -1092,7 +1134,7 @@ export function evaluateReferenceDrift(
           status: 'drifted',
         };
       }
-      liveText = extractNodePlainText(found);
+      liveText = extractNodePlainText(found, inlineTypes);
     } else if (root !== undefined && root !== MAIN_ROOT_KEY) {
       const { roots } = target.document;
       const rootNodes = roots
@@ -1107,9 +1149,9 @@ export function evaluateReferenceDrift(
           status: 'drifted',
         };
       }
-      liveText = extractTreePlainText(rootNodes);
+      liveText = extractTreePlainText(rootNodes, inlineTypes);
     } else {
-      liveText = extractTreePlainText(target.document.children);
+      liveText = extractTreePlainText(target.document.children, inlineTypes);
     }
   }
 
@@ -1126,7 +1168,11 @@ export function evaluateReferenceDrift(
       const reanchoredBlockId =
         target.document === undefined
           ? undefined
-          : findUniqueQuoteBlockId(target.document, normalizedPinned);
+          : findUniqueQuoteBlockId(
+              target.document,
+              normalizedPinned,
+              inlineTypes
+            );
 
       return {
         ...(currentRevision ? { currentRevision } : {}),

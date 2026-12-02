@@ -1,5 +1,5 @@
 {
-  "generation": "3b927d1f5a10182ed7945390bebce0646158f21d32c03360c69a3618e9fdd85e",
+  "generation": "f3abb2ba0a3496a0a868f54e21614c1a7bccb9a021f050aa819800a1cf64af16",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -5875,6 +5875,96 @@
           ]
         },
         {
+          "files": [
+            {
+              "path": "components/editor/citations-engine.ts",
+              "type": "registry:lib",
+              "target": "@components/editor/citations-engine.ts"
+            },
+            {
+              "path": "components/editor/citation-plugin.ts",
+              "type": "registry:lib",
+              "target": "@components/editor/citation-plugin.ts"
+            },
+            {
+              "path": "components/editor/citation.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/citation.tsx"
+            },
+            {
+              "path": "components/editor/citation-static.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/citation-static.tsx"
+            }
+          ],
+          "name": "citation",
+          "type": "registry:component",
+          "description": "Tufte margin sidenotes, auto-numbered @fig/@tbl/@eq/@sec cross-references, BibTeX/CSL bibliographies (APA, Chicago, IEEE, Bluebook), and deterministic span-cited diligence verification.",
+          "title": "Citations & Sidenotes",
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/footnote",
+                "title": "Footnote"
+              }
+            ],
+            "examples": [
+              "citations-demo"
+            ]
+          },
+          "dependencies": [
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/footnote",
+            "@plate/reference",
+            "@plate/floating-popover",
+            "@plate/inline-combobox",
+            "button"
+          ]
+        },
+        {
+          "files": [
+            {
+              "path": "components/editor/citations-engine.ts",
+              "type": "registry:lib",
+              "target": "@components/editor/citations-engine.ts"
+            },
+            {
+              "path": "components/editor/citation-plugin.ts",
+              "type": "registry:lib",
+              "target": "@components/editor/citation-plugin.ts"
+            },
+            {
+              "path": "components/editor/citation-static.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/citation-static.tsx"
+            }
+          ],
+          "name": "citation-static",
+          "type": "registry:component",
+          "description": "Server-safe static renderer for cross-references and BibTeX/CSL citations.",
+          "title": "Citations Static",
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/footnote",
+                "title": "Footnote"
+              }
+            ],
+            "examples": [
+              "citations-demo"
+            ]
+          },
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ]
+        },
+        {
           "dependencies": [
             "@ai-sdk/gateway@4",
             "ai@7",
@@ -9026,6 +9116,43 @@
           "registryDependencies": [
             "@plate/editor",
             "@plate/synced-block",
+            "@plate/toolbar",
+            "button"
+          ]
+        },
+        {
+          "description": "Author Tufte margin sidenotes, auto-numbered @fig/@tbl/@eq/@sec cross-references, BibTeX/CSL bibliographies (APA, Chicago, IEEE, Bluebook), and a span-cited diligence matrix with deterministic corpus grounding.",
+          "files": [
+            {
+              "path": "examples/citations-demo.tsx",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/footnote",
+                "title": "Footnote"
+              }
+            ],
+            "registry": false
+          },
+          "name": "citations-demo",
+          "title": "Citations & Sidenotes",
+          "type": "registry:example",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/basic-blocks",
+            "@plate/citation",
+            "@plate/editor",
+            "@plate/footnote",
+            "@plate/math",
+            "@plate/reference",
+            "@plate/table",
             "@plate/toolbar",
             "button"
           ]
@@ -16285,6 +16412,96 @@
           ]
         },
         {
+          "files": [
+            {
+              "path": "components/editor/citations-engine.ts",
+              "type": "registry:lib",
+              "target": "@components/editor/citations-engine.ts"
+            },
+            {
+              "path": "components/editor/citation-plugin.ts",
+              "type": "registry:lib",
+              "target": "@components/editor/citation-plugin.ts"
+            },
+            {
+              "path": "components/editor/citation.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/citation.tsx"
+            },
+            {
+              "path": "components/editor/citation-static.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/citation-static.tsx"
+            }
+          ],
+          "name": "citation",
+          "type": "registry:component",
+          "description": "Tufte margin sidenotes, auto-numbered @fig/@tbl/@eq/@sec cross-references, BibTeX/CSL bibliographies (APA, Chicago, IEEE, Bluebook), and deterministic span-cited diligence verification.",
+          "title": "Citations & Sidenotes",
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/footnote",
+                "title": "Footnote"
+              }
+            ],
+            "examples": [
+              "citations-demo"
+            ]
+          },
+          "dependencies": [
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/footnote",
+            "@plate/reference",
+            "@plate/floating-popover",
+            "@plate/inline-combobox",
+            "button"
+          ]
+        },
+        {
+          "files": [
+            {
+              "path": "components/editor/citations-engine.ts",
+              "type": "registry:lib",
+              "target": "@components/editor/citations-engine.ts"
+            },
+            {
+              "path": "components/editor/citation-plugin.ts",
+              "type": "registry:lib",
+              "target": "@components/editor/citation-plugin.ts"
+            },
+            {
+              "path": "components/editor/citation-static.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/citation-static.tsx"
+            }
+          ],
+          "name": "citation-static",
+          "type": "registry:component",
+          "description": "Server-safe static renderer for cross-references and BibTeX/CSL citations.",
+          "title": "Citations Static",
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/footnote",
+                "title": "Footnote"
+              }
+            ],
+            "examples": [
+              "citations-demo"
+            ]
+          },
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ]
+        },
+        {
           "dependencies": [
             "@ai-sdk/gateway@4",
             "ai@7",
@@ -19436,6 +19653,43 @@
           "registryDependencies": [
             "@plate/editor",
             "@plate/synced-block",
+            "@plate/toolbar",
+            "button"
+          ]
+        },
+        {
+          "description": "Author Tufte margin sidenotes, auto-numbered @fig/@tbl/@eq/@sec cross-references, BibTeX/CSL bibliographies (APA, Chicago, IEEE, Bluebook), and a span-cited diligence matrix with deterministic corpus grounding.",
+          "files": [
+            {
+              "path": "examples/citations-demo.tsx",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/footnote",
+                "title": "Footnote"
+              }
+            ],
+            "registry": false
+          },
+          "name": "citations-demo",
+          "title": "Citations & Sidenotes",
+          "type": "registry:example",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/basic-blocks",
+            "@plate/citation",
+            "@plate/editor",
+            "@plate/footnote",
+            "@plate/math",
+            "@plate/reference",
+            "@plate/table",
             "@plate/toolbar",
             "button"
           ]

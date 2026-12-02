@@ -28519,7 +28519,7 @@
           "kind": "type",
           "name": "ExtractDocumentReferencesOptions",
           "runtime": false,
-          "signature": "type ExtractDocumentReferencesOptions = Readonly<{\n  /** Include references inside authored-deleted nodes when `true`. Defaults to `false`. */\n  includeDeleted?: boolean;\n  /** Custom persisted element type name when `BaseReferencePlugin` was configured with a different type. */\n  type?: string;\n}>;",
+          "signature": "type ExtractDocumentReferencesOptions = Readonly<{\n  /** Include references inside authored-deleted nodes when `true`. Defaults to `false`. */\n  includeDeleted?: boolean;\n  /** Additional custom inline element types to treat as inline when resolving enclosing blocks. */\n  inlineTypes?: Iterable<string>;\n  /** Custom persisted element type name when `BaseReferencePlugin` was configured with a different type. */\n  type?: string;\n}>;",
           "source": null,
           "typeParameters": []
         },
@@ -28563,7 +28563,7 @@
           "kind": "type",
           "name": "ReferenceDriftTarget",
           "runtime": false,
-          "signature": "type ReferenceDriftTarget = Readonly<{\n  /** Target document value (accepted or viewer-redacted). */\n  document?: EditorDocumentValue;\n  /** Pre-extracted visible target text; overrides text extraction from `document` when provided. */\n  liveText?: string;\n  /** Set `true` when redaction hid part of the target so drift cannot be truthfully asserted. */\n  partialVisibility?: boolean;\n  /** Current opaque app or content revision token of the target. */\n  revision?: string;\n}>;",
+          "signature": "type ReferenceDriftTarget = Readonly<{\n  /** Target document value (accepted or viewer-redacted). */\n  document?: EditorDocumentValue;\n  /** Additional custom inline element types to treat as inline when extracting target block text. */\n  inlineTypes?: Iterable<string>;\n  /** Pre-extracted visible target text; overrides text extraction from `document` when provided. */\n  liveText?: string;\n  /** Set `true` when redaction hid part of the target so drift cannot be truthfully asserted. */\n  partialVisibility?: boolean;\n  /** Current opaque app or content revision token of the target. */\n  revision?: string;\n}>;",
           "source": null,
           "typeParameters": []
         },

@@ -165,8 +165,8 @@
       "style": "radix-rhea"
     }
   ],
-  "generation": "3b927d1f5a10182ed7945390bebce0646158f21d32c03360c69a3618e9fdd85e",
-  "itemCount": 252,
+  "generation": "f3abb2ba0a3496a0a868f54e21614c1a7bccb9a021f050aa819800a1cf64af16",
+  "itemCount": 254,
   "payloads": {
     "overlays/base-luma/block-list-static.json": "093549a0c983485dadd76854d2d15be7c6ba16228aff0c3cd828bfd112aa04b2",
     "overlays/base-luma/floating-popover.json": "91281a2950061e19b25be9e544938ad3a7efea75c9091da68191c476b9d5a2e5",
@@ -286,6 +286,8 @@
     "r/callout.json": "366dbfb0182b7567318a06aeeb3bf987fa19937b8ad358ff33fc73ed5385d152",
     "r/caption-static.json": "264ccc02824797704464e79232408cf03bc67b817f6465c763d8943f74ba46de",
     "r/caption.json": "b39dc08fa534cb1afd25f61a4cca549625a2838bf0e3f7537387d9d83025c7f1",
+    "r/citation-static.json": "7e4cb22d543f5cbd8740f91cb8a0f7799e52af802fcb7fec214f851e18dca3c0",
+    "r/citation.json": "2bbaa762b46b9773039f32ef8105a5afccd1a324b2a65493bcbf2178b9949354",
     "r/clear-formatting-toolbar-button.json": "dbaf5ac35a65a2960a6f8ceacaaa67636b90f3164ea90a2cb059bfe1f8d2f829",
     "r/code-block-codemirror.json": "d1dcc89b0332bb083bfd2cfe248d5ac4e2e82cb56008139bcc05e0f935b253cf",
     "r/code-block-container.json": "3149e030d2a6122691e35157264c473519a2fb42da68203ecd0792d9f432b4d2",
@@ -460,7 +462,7 @@
     "r/records.json": "2a0ef7c4bf61e3f77cb6ec288a2df4d39fe616933342bf19225de97cd2cd8cb5",
     "r/reference-static.json": "67e85857e6852eb6ab62821193648398e06f99d349f031d6455affdc9439c064",
     "r/reference.json": "e1df0cdd6f0cdeec4d7601ead2117f0209b4eb5b8b1ad8d10f7f676f0add4400",
-    "r/registry.json": "3a4bcc8396e1950fa0069af301669ce7f0c001e646fabfa9c8e0f976e68d073d",
+    "r/registry.json": "76adaf6912735385cbb5fa6e41262a288f754ee18717a2dd82702647849428ab",
     "r/remote-cursor-overlay.json": "5cced0356411abb147594946d641470d4d5182deace81a3e946c51cf68f08d22",
     "r/resize-handle.json": "798111ca2e94bf9286d2507b3a49ae26faf818c521703f180bdeb01a608ccf20",
     "r/select-editor-demo.json": "b8add1a948bfd75619ad8d9a04cddb3df51a51f2046e8039f67951de409cd0cf",

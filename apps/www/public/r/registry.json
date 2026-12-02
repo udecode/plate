@@ -5790,6 +5790,95 @@
       "type": "registry:component"
     },
     {
+      "name": "citation",
+      "title": "Citations & Sidenotes",
+      "description": "Tufte margin sidenotes, auto-numbered @fig/@tbl/@eq/@sec cross-references, BibTeX/CSL bibliographies (APA, Chicago, IEEE, Bluebook), and deterministic span-cited diligence verification.",
+      "dependencies": [
+        "cn",
+        "diff-match-patch-ts@^0.6.0",
+        "platejs"
+      ],
+      "registryDependencies": [
+        "https://platejs.org/r/footnote.json",
+        "https://platejs.org/r/reference.json",
+        "https://platejs.org/r/floating-popover.json",
+        "https://platejs.org/r/inline-combobox.json",
+        "button"
+      ],
+      "files": [
+        {
+          "path": "src/registry/components/editor/citations-engine.ts",
+          "type": "registry:lib",
+          "target": "@components/editor/citations-engine.ts"
+        },
+        {
+          "path": "src/registry/components/editor/citation-plugin.ts",
+          "type": "registry:lib",
+          "target": "@components/editor/citation-plugin.ts"
+        },
+        {
+          "path": "src/registry/components/editor/citation.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/citation.tsx"
+        },
+        {
+          "path": "src/registry/components/editor/citation-static.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/citation-static.tsx"
+        }
+      ],
+      "meta": {
+        "docs": [
+          {
+            "route": "/docs/footnote",
+            "title": "Footnote"
+          }
+        ],
+        "examples": [
+          "citations-demo"
+        ]
+      },
+      "type": "registry:component"
+    },
+    {
+      "name": "citation-static",
+      "title": "Citations Static",
+      "description": "Server-safe static renderer for cross-references and BibTeX/CSL citations.",
+      "dependencies": [
+        "diff-match-patch-ts@^0.6.0",
+        "platejs"
+      ],
+      "files": [
+        {
+          "path": "src/registry/components/editor/citations-engine.ts",
+          "type": "registry:lib",
+          "target": "@components/editor/citations-engine.ts"
+        },
+        {
+          "path": "src/registry/components/editor/citation-plugin.ts",
+          "type": "registry:lib",
+          "target": "@components/editor/citation-plugin.ts"
+        },
+        {
+          "path": "src/registry/components/editor/citation-static.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/citation-static.tsx"
+        }
+      ],
+      "meta": {
+        "docs": [
+          {
+            "route": "/docs/footnote",
+            "title": "Footnote"
+          }
+        ],
+        "examples": [
+          "citations-demo"
+        ]
+      },
+      "type": "registry:component"
+    },
+    {
       "name": "ai-api",
       "dependencies": [
         "@ai-sdk/gateway@4",
