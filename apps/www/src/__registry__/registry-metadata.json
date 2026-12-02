@@ -1,5 +1,5 @@
 {
-  "generation": "fe045468f265ca38ec8d46aa8db3c8072e2211771b7a0c41e5029354c1543868",
+  "generation": "2e473847d8bb613683531aea4b0751d85b1d4cc630eeeb31f79de9510131b996",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -9660,6 +9660,7 @@
           "type": "registry:example",
           "dependencies": [
             "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
             "platejs"
           ],
           "registryDependencies": [
@@ -9667,8 +9668,7 @@
             "@plate/basic-marks",
             "@plate/editor",
             "@plate/reference",
-            "button",
-            "input"
+            "button"
           ]
         },
         {
@@ -19926,6 +19926,7 @@
           "type": "registry:example",
           "dependencies": [
             "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
             "platejs"
           ],
           "registryDependencies": [
@@ -19933,8 +19934,7 @@
             "@plate/basic-marks",
             "@plate/editor",
             "@plate/reference",
-            "button",
-            "input"
+            "button"
           ]
         },
         {

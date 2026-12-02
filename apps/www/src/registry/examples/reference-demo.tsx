@@ -1,5 +1,6 @@
 'use client';
 
+import { RefreshCwIcon } from 'lucide-react';
 import {
   type Descendant,
   type EditorDocumentValue,
@@ -10,7 +11,6 @@ import { EditorRoot, useCreateEditor } from 'platejs/react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
 import { BasicBlocksKit } from '@/registry/components/editor/basic-blocks';
 import { BasicMarksKit } from '@/registry/components/editor/basic-marks';
 import {
@@ -39,12 +39,6 @@ const INITIAL_WORKSPACE_DOCS: readonly ReferenceWorkspaceDocument[] = [
     document: {
       children: [
         {
-          children: [{ text: 'Architecture Spec' }],
-          id: 'arch-h1',
-          level: 1,
-          type: 'heading',
-        },
-        {
           children: [
             { text: 'All sync rooms must follow ' },
             {
@@ -65,7 +59,7 @@ const INITIAL_WORKSPACE_DOCS: readonly ReferenceWorkspaceDocument[] = [
               revision: 'v1',
               type: 'reference',
             },
-            { text: '. Type [[ to link another page or clause.' },
+            { text: ' across every regional deployment.' },
           ],
           id: 'arch-overview',
           type: 'paragraph',
@@ -95,12 +89,6 @@ const INITIAL_WORKSPACE_DOCS: readonly ReferenceWorkspaceDocument[] = [
     ],
     document: {
       children: [
-        {
-          children: [{ text: 'Security Policy' }],
-          id: 'policy-h1',
-          level: 1,
-          type: 'heading',
-        },
         {
           children: [
             {
@@ -140,12 +128,6 @@ const INITIAL_WORKSPACE_DOCS: readonly ReferenceWorkspaceDocument[] = [
     ],
     document: {
       children: [
-        {
-          children: [{ text: 'Release Runbook' }],
-          id: 'runbook-h1',
-          level: 1,
-          type: 'heading',
-        },
         {
           children: [
             { text: 'Verify citations against ' },
@@ -248,11 +230,11 @@ function DocumentEditorPane({
         onChange(editor.read.value());
       }}
     >
-      <EditorFrame className="h-[320px] rounded-lg border bg-background">
+      <EditorFrame className="min-h-[300px]">
         <EditorContainer>
           <Editor
-            className="px-5 py-4 text-sm"
-            placeholder="Type [[ to insert a wikilink or pinned clause..."
+            className="px-6 pt-2 pb-5 text-sm"
+            placeholder="Type [[ to link another page or clause..."
             variant="none"
           />
         </EditorContainer>
@@ -402,73 +384,90 @@ export default function ReferenceDemo() {
         }
       }}
     >
-      <div
-        className="flex flex-col gap-4 p-4 sm:p-5"
-        data-slot="reference-demo"
-      >
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-1.5">
-            {docs.map((doc) => (
-              <Button
-                key={doc.id}
-                size="sm"
-                variant={doc.id === activeDoc.id ? 'default' : 'outline'}
-                onClick={() => setActiveId(doc.id)}
-              >
-                {doc.title}
-              </Button>
-            ))}
+      <div className="mx-auto max-w-6xl p-4" data-slot="reference-demo">
+        <div className="overflow-hidden rounded-lg border bg-background">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/30 px-2.5 py-1.5">
+            <div
+              aria-label="Workspace documents"
+              className="flex flex-wrap items-center gap-1"
+              role="tablist"
+            >
+              {docs.map((doc) => (
+                <Button
+                  key={doc.id}
+                  aria-selected={doc.id === activeDoc.id}
+                  className="h-7 px-2.5 text-xs"
+                  role="tab"
+                  size="sm"
+                  type="button"
+                  variant={doc.id === activeDoc.id ? 'secondary' : 'ghost'}
+                  onClick={() => setActiveId(doc.id)}
+                >
+                  {doc.title}
+                </Button>
+              ))}
+            </div>
+
+            <Button
+              className="ms-auto h-7 gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground"
+              size="sm"
+              title="Toggle a revision update on Security Policy Clause 4"
+              type="button"
+              variant="ghost"
+              onClick={handleSimulateClauseEdit}
+            >
+              <RefreshCwIcon className="size-3.5" />
+              {isClauseDrifted ? 'Revert Clause 4' : 'Update Clause 4'}
+              {isClauseDrifted && (
+                <span
+                  aria-hidden="true"
+                  className="size-1.5 rounded-full bg-amber-500"
+                />
+              )}
+            </Button>
           </div>
-          <Button
-            size="sm"
-            variant="secondary"
-            onClick={handleSimulateClauseEdit}
-          >
-            {isClauseDrifted
-              ? 'Revert Clause 4 edit'
-              : 'Simulate Clause 4 drift'}
-          </Button>
-        </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
-          <label
-            className="shrink-0 text-xs font-medium text-muted-foreground"
-            htmlFor="reference-demo-title"
-          >
-            Document title (rename-safe):
-          </label>
-          <Input
-            id="reference-demo-title"
-            className="h-8 max-w-xs text-sm"
-            value={activeDoc.title}
-            onChange={(event) => handleRename(event.target.value)}
-          />
-        </div>
+          <div className="grid lg:grid-cols-[minmax(0,1fr)_260px]">
+            <div className="min-w-0">
+              <div className="px-6 pt-5 pb-1">
+                <input
+                  aria-label="Document title"
+                  className="w-full rounded-sm bg-transparent text-2xl font-bold tracking-tight text-foreground outline-none placeholder:text-muted-foreground/60 hover:bg-muted/30 focus-visible:bg-muted/30"
+                  placeholder="Untitled document"
+                  type="text"
+                  value={activeDoc.title}
+                  onChange={(event) => handleRename(event.target.value)}
+                />
+              </div>
+              <DocumentEditorPane
+                key={`${activeDoc.id}:${externalVersion}`}
+                doc={activeDoc}
+                externalVersion={externalVersion}
+                focusBlockId={
+                  pendingNav?.docId === activeDoc.id
+                    ? pendingNav.blockId
+                    : undefined
+                }
+                focusSeq={
+                  pendingNav?.docId === activeDoc.id ? pendingNav.seq : 0
+                }
+                onChange={(nextValue) => {
+                  const latest = store.getDocument(activeDoc.id) ?? activeDoc;
+                  store.setDocument({
+                    ...latest,
+                    blocks: extractDemoBlocks(nextValue, latest.blocks),
+                    document: nextValue,
+                  });
+                }}
+              />
+            </div>
 
-        <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_240px]">
-          <DocumentEditorPane
-            key={`${activeDoc.id}:${externalVersion}`}
-            doc={activeDoc}
-            externalVersion={externalVersion}
-            focusBlockId={
-              pendingNav?.docId === activeDoc.id
-                ? pendingNav.blockId
-                : undefined
-            }
-            focusSeq={pendingNav?.docId === activeDoc.id ? pendingNav.seq : 0}
-            onChange={(nextValue) => {
-              const latest = store.getDocument(activeDoc.id) ?? activeDoc;
-              store.setDocument({
-                ...latest,
-                blocks: extractDemoBlocks(nextValue, latest.blocks),
-                document: nextValue,
-              });
-            }}
-          />
-          <BacklinksPanel
-            documentId={activeDoc.id}
-            onLinkMention={handleLinkMention}
-          />
+            <BacklinksPanel
+              className="rounded-none border-0 border-t bg-muted/20 lg:border-t-0 lg:border-l"
+              documentId={activeDoc.id}
+              onLinkMention={handleLinkMention}
+            />
+          </div>
         </div>
       </div>
     </ReferenceWorkspaceProvider>

@@ -566,11 +566,22 @@ export function RecordsQueryElement(
                       key={row.id}
                       className="border-b border-border last:border-b-0 hover:bg-muted/20"
                     >
-                      {result.columns.map((col) => (
-                        <td key={col} className="px-3 py-2 font-mono">
-                          {formatFormulaScalar(row.values[col] ?? null)}
-                        </td>
-                      ))}
+                      {result.columns.map((col, idx) => {
+                        const value = row.values[col] ?? null;
+                        return (
+                          <td
+                            key={col}
+                            className={cn(
+                              'px-3 py-2',
+                              idx === 0 && 'font-medium text-foreground',
+                              typeof value === 'number' &&
+                                'font-mono tabular-nums'
+                            )}
+                          >
+                            {formatFormulaScalar(value)}
+                          </td>
+                        );
+                      })}
                     </tr>
                   ))
                 )}

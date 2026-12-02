@@ -3,10 +3,10 @@
 import { cn } from 'cn';
 import {
   CheckIcon,
-  FileTextIcon,
   ListTodoIcon,
   LockIcon,
   PlayIcon,
+  XIcon,
 } from 'lucide-react';
 import { type EditorDocumentValue, PLUGINS, type Value } from 'platejs';
 import type { CalloutAction } from 'platejs/callout';
@@ -387,6 +387,26 @@ export function extractProcedureOutline(
   return { actions, detailsIds, fieldIds, steps };
 }
 
+const AUDIT_EVENT_LABELS: Record<ProcedureAuditEvent['kind'], string> = {
+  'action-completed': 'Action completed',
+  'action-denied': 'Action blocked',
+  'action-failed': 'Action failed',
+  'action-started': 'Action started',
+  'field-updated': 'Field updated',
+  'run-started': 'Run started',
+  'step-checked': 'Step completed',
+  'step-unchecked': 'Step reopened',
+};
+
+const formatProcedureActor = (actor: string): string => {
+  const stripped = actor.replace(/^agent:/, '');
+  return stripped
+    .split(/[-_.\s]+/)
+    .filter(Boolean)
+    .map((part) => `${part[0]?.toUpperCase() ?? ''}${part.slice(1)}`)
+    .join(' ');
+};
+
 /** Initialize an isolated procedure run pinned to `revisionHash`. */
 export function createProcedureRun(
   options: Readonly<{
@@ -406,7 +426,7 @@ export function createProcedureRun(
         actor: options.actor,
         at: now,
         detail: options.revisionHash
-          ? `Pinned revision ${options.revisionHash.slice(0, 12)}`
+          ? 'Pinned to current template'
           : 'Run initialized',
         id: `evt-${now}-0`,
         kind: 'run-started',
@@ -1058,6 +1078,9 @@ export function ProcedureRunView({
   actor,
   actorRole,
   className,
+  defaultShowAudit = false,
+  headerActions,
+  headerStart,
   onAction,
   onRunChange,
   rules,
@@ -1067,6 +1090,9 @@ export function ProcedureRunView({
   actor: string;
   actorRole?: string;
   className?: string;
+  defaultShowAudit?: boolean;
+  headerActions?: React.ReactNode;
+  headerStart?: React.ReactNode;
   onAction?: (
     invocation: Readonly<{
       action: CalloutAction;
@@ -1079,7 +1105,7 @@ export function ProcedureRunView({
   run: ProcedureRunState;
   template: Value;
 }>) {
-  const [showAudit, setShowAudit] = React.useState(true);
+  const [showAudit, setShowAudit] = React.useState(defaultShowAudit);
   const frozenTemplate = React.useMemo(
     () => structuredClone(template),
     [template]
@@ -1324,41 +1350,50 @@ export function ProcedureRunView({
 
   return (
     <div
-      className={cn('flex flex-col gap-3', className)}
+      className={cn(
+        'overflow-hidden rounded-lg border bg-background',
+        className
+      )}
       data-slot="procedure-run-view"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-muted/40 px-3 py-2 text-xs">
-        <div className="flex flex-wrap items-center gap-3">
-          <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
-            <PlayIcon className="size-3.5 text-emerald-600 dark:text-emerald-400" />
-            Run {run.runId}
-          </span>
-          <span
-            className="inline-flex items-center gap-1 rounded bg-background px-2 py-0.5 font-mono text-[11px] text-muted-foreground"
-            title={run.revisionHash}
-          >
-            rev:{run.revisionHash.slice(0, 12)}
-          </span>
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/30 px-2.5 py-1.5 text-xs">
+        <div className="flex flex-wrap items-center gap-2.5">
+          {headerStart ?? (
+            <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
+              <PlayIcon className="size-3.5 text-emerald-600 dark:text-emerald-400" />
+              Active run
+            </span>
+          )}
           <span className="inline-flex items-center gap-1 text-muted-foreground">
             <CheckIcon className="size-3.5" />
             {completedSteps}/{outline.steps.length} steps
           </span>
-          <span className="text-muted-foreground">
-            Actor: <strong className="text-foreground">{actor}</strong>
-            {actorRole ? ` (${actorRole})` : ''}
-          </span>
         </div>
-        <button
-          className="inline-flex items-center gap-1 rounded border bg-background px-2 py-1 text-xs font-medium hover:bg-accent"
-          type="button"
-          onClick={() => setShowAudit((prev) => !prev)}
-        >
-          <FileTextIcon className="size-3.5" />
-          Audit trail ({run.events.length})
-        </button>
+        <div className="ms-auto flex flex-wrap items-center gap-1.5">
+          {headerActions}
+          <button
+            aria-expanded={showAudit}
+            className={cn(
+              'inline-flex h-7 items-center gap-1.5 rounded-md border px-2 text-xs font-medium transition-colors hover:bg-accent',
+              showAudit
+                ? 'border-border bg-secondary text-secondary-foreground'
+                : 'border-transparent bg-transparent text-muted-foreground hover:text-foreground'
+            )}
+            type="button"
+            onClick={() => setShowAudit((prev) => !prev)}
+          >
+            <ListTodoIcon className="size-3.5" />
+            History ({run.events.length})
+          </button>
+        </div>
       </div>
 
-      <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_280px]">
+      <div
+        className={cn(
+          'grid',
+          showAudit && 'lg:grid-cols-[minmax(0,1fr)_300px]'
+        )}
+      >
         <ProcedureRunViewContext.Provider value={contextValue}>
           <CalloutActionProvider
             getActionState={getActionState}
@@ -1370,7 +1405,7 @@ export function ProcedureRunView({
                 fieldValues={run.fieldValues}
                 rules={rules}
               />
-              <EditorFrame className="min-h-[380px] rounded-md border">
+              <EditorFrame className="min-h-[420px]">
                 <EditorContainer>
                   <Editor variant="demo" />
                 </EditorContainer>
@@ -1382,24 +1417,35 @@ export function ProcedureRunView({
         {showAudit && (
           <aside
             aria-label="Procedure audit trail"
-            className="flex max-h-[480px] flex-col gap-2 overflow-y-auto rounded-md border bg-muted/20 p-3"
+            className="flex max-h-[480px] flex-col gap-2 overflow-y-auto border-t bg-muted/20 p-3 lg:border-t-0 lg:border-l"
             data-slot="procedure-audit-trail"
           >
-            <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
-              <ListTodoIcon className="size-3.5" />
-              Append-only audit trail
+            <div className="flex items-center justify-between gap-2 text-xs font-semibold text-foreground">
+              <span className="inline-flex items-center gap-1.5">
+                <ListTodoIcon className="size-3.5" />
+                Run history
+              </span>
+              <button
+                aria-label="Close history"
+                className="rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+                type="button"
+                onClick={() => setShowAudit(false)}
+              >
+                <XIcon className="size-3.5" />
+              </button>
             </div>
             <ol className="flex flex-col gap-1.5 text-xs">
               {[...run.events].reverse().map((event) => (
                 <li
                   key={event.id}
-                  className="rounded border bg-background px-2 py-1.5"
+                  className="rounded-md border bg-background px-2.5 py-1.5"
+                  data-event-kind={event.kind}
                 >
                   <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
-                    <span className="font-mono font-medium text-foreground">
-                      {event.kind}
+                    <span className="font-medium text-foreground">
+                      {AUDIT_EVENT_LABELS[event.kind]}
                     </span>
-                    <span>{event.actor}</span>
+                    <span>{formatProcedureActor(event.actor)}</span>
                   </div>
                   {event.detail && (
                     <p className="mt-0.5 text-muted-foreground">

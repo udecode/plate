@@ -49,6 +49,12 @@ import { useYieldFloatingToolbar } from '@/registry/components/editor/toolbar-ov
 import { useMounted } from '@/registry/hooks/use-mounted';
 import { inlineSuggestionVariants } from '@/registry/lib/inline-suggestion';
 
+const DRIFT_REASON_LABELS: Record<string, string> = {
+  'block-missing': 'Cited clause moved or removed',
+  'quote-changed': 'Cited clause changed',
+  'revision-changed': 'Source revision updated',
+};
+
 const HOVER_OPEN_DELAY = 150;
 const HOVER_CLOSE_DELAY = 200;
 const COMBOBOX_MAX_QUERY_LENGTH = 160;
@@ -962,7 +968,8 @@ export function ReferenceElement(
                   data-slot="reference-drift-details"
                 >
                   <div className="font-medium text-amber-900 dark:text-amber-200">
-                    Cited source drifted ({drift.reason})
+                    {DRIFT_REASON_LABELS[drift.reason] ??
+                      'Cited source changed'}
                   </div>
                   {drift.pinnedQuote && (
                     <div className="text-muted-foreground">

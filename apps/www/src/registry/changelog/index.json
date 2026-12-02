@@ -283,6 +283,33 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-02-simplify-workflow-demos",
+      "href": "/registry/changelog/2026-12-02-simplify-workflow-demos.json",
+      "status": "draft",
+      "kind": "behavior",
+      "summary": "Simplify the template, procedure, records, and reference workflow demos and panels",
+      "change": {
+        "type": "source",
+        "date": "2026-12-02",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": [
+        "template",
+        "template-demo",
+        "procedure-runner",
+        "procedure-demo",
+        "records",
+        "records-demo",
+        "reference",
+        "reference-demo"
+      ],
+      "entries": 4,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-02-template",
       "href": "/registry/changelog/2026-12-02-template.json",
       "status": "draft",

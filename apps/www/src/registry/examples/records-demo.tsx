@@ -1,6 +1,6 @@
 'use client';
 
-import { FileTextIcon, RotateCcwIcon } from 'lucide-react';
+import { FileTextIcon, RotateCcwIcon, XIcon } from 'lucide-react';
 import type { Value } from 'platejs';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 import * as React from 'react';
@@ -23,12 +23,14 @@ import { parseFrontmatterRecord } from '@/registry/components/editor/records-eng
 import { createRecordsQueryNode } from '@/registry/components/editor/records-plugin';
 
 type WorkspaceNote = Readonly<{
+  label: string;
   markdown: string;
   path: string;
 }>;
 
 const INITIAL_WORKSPACE_NOTES: readonly WorkspaceNote[] = [
   {
+    label: 'Acme Renewal',
     markdown: [
       '---',
       'title: Acme Enterprise Renewal',
@@ -43,6 +45,7 @@ const INITIAL_WORKSPACE_NOTES: readonly WorkspaceNote[] = [
     path: 'deals/acme-renewal.md',
   },
   {
+    label: 'Northstar CPQ',
     markdown: [
       '---',
       'title: Northstar Legal CPQ',
@@ -57,6 +60,7 @@ const INITIAL_WORKSPACE_NOTES: readonly WorkspaceNote[] = [
     path: 'deals/northstar-cpq.md',
   },
   {
+    label: 'Studio Kite',
     markdown: [
       '---',
       'title: Studio Kite Workspace',
@@ -66,7 +70,7 @@ const INITIAL_WORKSPACE_NOTES: readonly WorkspaceNote[] = [
       'unit_price: 149.00',
       'tags: [pro, design]',
       '---',
-      'Evaluating Obsidian Bases frontmatter query views.',
+      'Evaluating frontmatter query views for client workspaces.',
     ].join('\n'),
     path: 'deals/studio-kite.md',
   },
@@ -81,6 +85,14 @@ const INITIAL_BASE_QUERY = [
   '  arr: "seats * unit_price"',
   "  formatted_arr: \"if(seats, '$' + (seats * unit_price).toFixed(2), '$0.00')\"",
   'properties:',
+  '  title:',
+  '    displayName: Deal',
+  '  owner:',
+  '    displayName: Owner',
+  '  status:',
+  '    displayName: Stage',
+  '  seats:',
+  '    displayName: Seats',
   '  file.name:',
   '    displayName: Deal Note',
   '  formula.arr:',
@@ -110,14 +122,14 @@ const INITIAL_BASE_QUERY = [
 
 const INITIAL_DOCUMENT: Value = [
   {
-    children: [{ text: 'Q4 Deal Ledger & Live Workspace Query' }],
+    children: [{ text: 'Q4 Deal Ledger' }],
     level: 2,
     type: 'heading',
   },
   {
     children: [
       {
-        text: 'Edit any quantity, unit price, or formula cell below. Formulas use exact fixed-point decimals (0.1 + 0.2 = 0.3) and row-safe column names so totals stay accurate when rows change.',
+        text: 'Edit any quantity or unit price below to recalculate row subtotals and deal totals live.',
       },
     ],
     type: 'paragraph',
@@ -183,7 +195,7 @@ const INITIAL_DOCUMENT: Value = [
           {
             children: [
               {
-                children: [{ text: 'Exact Decimal Check' }],
+                children: [{ text: 'Priority Support SLA' }],
                 type: 'paragraph',
               },
             ],
@@ -194,9 +206,7 @@ const INITIAL_DOCUMENT: Value = [
             type: 'tableCell',
           },
           {
-            children: [
-              { children: [{ text: '=0.1 + 0.2' }], type: 'paragraph' },
-            ],
+            children: [{ children: [{ text: '99.50' }], type: 'paragraph' }],
             type: 'tableCell',
           },
           {
@@ -262,7 +272,7 @@ const INITIAL_DOCUMENT: Value = [
     type: 'table',
   },
   {
-    children: [{ text: 'Live Workspace Frontmatter Query (.base)' }],
+    children: [{ text: 'Active Pipeline' }],
     level: 3,
     type: 'heading',
   },
@@ -274,6 +284,7 @@ export default function RecordsDemo() {
     INITIAL_WORKSPACE_NOTES
   );
   const [selectedNoteIdx, setSelectedNoteIdx] = React.useState(0);
+  const [showSourceNotes, setShowSourceNotes] = React.useState(false);
 
   const records = React.useMemo(
     () =>
@@ -313,62 +324,113 @@ export default function RecordsDemo() {
   };
 
   return (
-    <div className="@container w-full">
-      <div className="mx-auto flex w-full max-w-6xl flex-col gap-4 p-4 @5xl:flex-row">
-        <div className="min-w-0 flex-1 rounded-lg border border-border bg-background">
-          <EditorRoot editor={editor}>
-            <EditorFrame>
-              <EditorContainer variant="default">
-                <Editor placeholder="Type a ledger formula like =qty * unit_price..." />
-              </EditorContainer>
-            </EditorFrame>
-          </EditorRoot>
-        </div>
-
-        <aside className="flex w-full shrink-0 flex-col gap-3 rounded-lg border border-border bg-card p-3 @5xl:w-80">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-1.5 text-sm font-semibold">
-              <FileTextIcon className="size-4" />
-              Workspace Frontmatter
+    <div className="@container w-full" data-slot="records-demo">
+      <div className="mx-auto w-full max-w-6xl p-4">
+        <div className="overflow-hidden rounded-lg border border-border bg-background">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/30 px-3 py-1.5 text-xs">
+            <div className="flex items-center gap-2">
+              <span className="font-medium text-foreground">
+                Q4 Deal Pipeline
+              </span>
+              <span className="text-muted-foreground">
+                {notes.length} linked notes
+              </span>
             </div>
             <Button
+              aria-expanded={showSourceNotes}
+              className="h-7 gap-1.5 px-2.5 text-xs"
               size="sm"
               type="button"
-              variant="ghost"
-              onClick={() => setNotes(INITIAL_WORKSPACE_NOTES)}
+              variant={showSourceNotes ? 'secondary' : 'ghost'}
+              onClick={() => setShowSourceNotes((open) => !open)}
             >
-              <RotateCcwIcon className="size-3.5" />
-              Reset
+              <FileTextIcon className="size-3.5" />
+              Edit source notes
             </Button>
           </div>
 
-          <p className="text-xs text-muted-foreground">
-            Edit YAML frontmatter below to watch the embedded query block update
-            live across Table, Board, and Cards views.
-          </p>
+          <div
+            className={
+              showSourceNotes
+                ? 'grid @5xl:grid-cols-[minmax(0,1fr)_320px]'
+                : 'block'
+            }
+          >
+            <div className="min-w-0">
+              <EditorRoot editor={editor}>
+                <EditorFrame>
+                  <EditorContainer variant="default">
+                    <Editor
+                      className="px-8 pt-3 pb-8"
+                      placeholder="Type a ledger formula like =qty * unit_price..."
+                      variant="none"
+                    />
+                  </EditorContainer>
+                </EditorFrame>
+              </EditorRoot>
+            </div>
 
-          <div className="flex flex-wrap gap-1">
-            {notes.map((note, idx) => (
-              <Button
-                key={note.path}
-                className="h-7 px-2 text-xs"
-                size="sm"
-                type="button"
-                variant={idx === selectedNoteIdx ? 'secondary' : 'outline'}
-                onClick={() => setSelectedNoteIdx(idx)}
+            {showSourceNotes && (
+              <aside
+                aria-label="Source notes"
+                className="flex w-full shrink-0 flex-col gap-3 border-t border-border bg-muted/20 p-3 @5xl:border-t-0 @5xl:border-l"
+                data-slot="records-source-notes"
               >
-                {note.path.replace(/^deals\//, '')}
-              </Button>
-            ))}
-          </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-foreground">
+                    Source notes
+                  </span>
+                  <div className="flex items-center gap-1">
+                    <Button
+                      className="h-7 px-2 text-xs"
+                      size="sm"
+                      type="button"
+                      variant="ghost"
+                      onClick={() => setNotes(INITIAL_WORKSPACE_NOTES)}
+                    >
+                      <RotateCcwIcon className="size-3.5" />
+                      Reset
+                    </Button>
+                    <Button
+                      aria-label="Close source notes"
+                      className="size-7 p-0"
+                      size="sm"
+                      type="button"
+                      variant="ghost"
+                      onClick={() => setShowSourceNotes(false)}
+                    >
+                      <XIcon className="size-3.5" />
+                    </Button>
+                  </div>
+                </div>
 
-          <Textarea
-            aria-label="Workspace note frontmatter"
-            className="min-h-64 font-mono text-xs"
-            value={activeNote.markdown}
-            onChange={(e) => updateActiveNote(e.target.value)}
-          />
-        </aside>
+                <div className="flex flex-wrap gap-1">
+                  {notes.map((note, idx) => (
+                    <Button
+                      key={note.path}
+                      className="h-7 px-2 text-xs"
+                      size="sm"
+                      type="button"
+                      variant={
+                        idx === selectedNoteIdx ? 'secondary' : 'outline'
+                      }
+                      onClick={() => setSelectedNoteIdx(idx)}
+                    >
+                      {note.label}
+                    </Button>
+                  ))}
+                </div>
+
+                <Textarea
+                  aria-label="Workspace note frontmatter"
+                  className="min-h-64 bg-background font-mono text-xs"
+                  value={activeNote.markdown}
+                  onChange={(e) => updateActiveNote(e.target.value)}
+                />
+              </aside>
+            )}
+          </div>
+        </div>
       </div>
     </div>
   );

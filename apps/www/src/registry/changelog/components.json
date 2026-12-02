@@ -299,6 +299,7 @@
     ],
     "reference": [
       "2026-12-02-rank-options-and-menu-ranking",
+      "2026-12-02-simplify-workflow-demos",
       "2026-12-02-ui-print-sync-realm-hardening",
       "2026-12-01-reference-wikilinks-backlinks"
     ],
@@ -344,8 +345,19 @@
       "2026-10-13-lint"
     ],
     "guardrails-demo": ["2026-12-02-simplify-guardrails-playbook-demos"],
-    "template": ["2026-12-02-template"],
-    "template-demo": ["2026-12-02-template"],
+    "template": ["2026-12-02-simplify-workflow-demos", "2026-12-02-template"],
+    "template-demo": [
+      "2026-12-02-simplify-workflow-demos",
+      "2026-12-02-template"
+    ],
+    "procedure-runner": ["2026-12-02-simplify-workflow-demos"],
+    "procedure-demo": ["2026-12-02-simplify-workflow-demos"],
+    "records": ["2026-12-02-simplify-workflow-demos"],
+    "records-demo": ["2026-12-02-simplify-workflow-demos"],
+    "reference-demo": [
+      "2026-12-02-simplify-workflow-demos",
+      "2026-12-01-reference-wikilinks-backlinks"
+    ],
     "editor": [
       "2026-12-02-ui-print-sync-realm-hardening",
       "2026-12-01-ui-hardening-a11y-mobile-print",
@@ -913,7 +925,6 @@
       "2025-11-20-biome-ultracite"
     ],
     "reference-static": ["2026-12-01-reference-wikilinks-backlinks"],
-    "reference-demo": ["2026-12-01-reference-wikilinks-backlinks"],
     "suggestion-review-bar": [
       "2026-12-01-suggestion-review-bar",
       "2026-12-01-ui-menu-parity-print-and-deps"

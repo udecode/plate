@@ -44,7 +44,7 @@ const INITIAL_TEMPLATE: Value = [
   {
     children: [
       {
-        text: 'Edit the template on the left tab, then start an isolated run. Ticks, diagnostic fields, and workflow callout clicks stay inside the run audit trail without mutating the template.',
+        text: 'Follow each step in order to verify an outage and roll back production traffic to the previous healthy build.',
       },
     ],
     id: 'proc-intro',
@@ -259,65 +259,97 @@ export default function ProcedureDemo() {
     );
   };
 
+  const modeTabs = (
+    <div
+      aria-label="Procedure mode"
+      className="flex items-center gap-1"
+      role="tablist"
+    >
+      <Button
+        aria-selected={mode === 'template'}
+        className="h-7 px-2.5 text-xs"
+        role="tab"
+        size="sm"
+        type="button"
+        variant={mode === 'template' ? 'secondary' : 'ghost'}
+        onClick={() => setMode('template')}
+      >
+        <PencilLineIcon className="size-3.5" />
+        Edit
+      </Button>
+      <Button
+        aria-selected={mode === 'run'}
+        className="h-7 px-2.5 text-xs"
+        role="tab"
+        size="sm"
+        type="button"
+        variant={mode === 'run' ? 'secondary' : 'ghost'}
+        onClick={() => setMode('run')}
+      >
+        <PlayIcon className="size-3.5" />
+        Run
+      </Button>
+    </div>
+  );
+
+  const newRunButton = (
+    <Button
+      className="h-7 px-2.5 text-xs"
+      size="sm"
+      type="button"
+      variant="outline"
+      onClick={() => {
+        void startFreshRun();
+      }}
+    >
+      <RotateCcwIcon className="size-3.5" />
+      New run
+    </Button>
+  );
+
   return (
-    <div className="flex flex-col gap-4 p-4" data-slot="procedure-demo">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <Button
-            size="sm"
-            variant={mode === 'template' ? 'default' : 'outline'}
-            onClick={() => setMode('template')}
-          >
-            <PencilLineIcon className="size-3.5" />
-            Template Editor
-          </Button>
-          <Button
-            size="sm"
-            variant={mode === 'run' ? 'default' : 'outline'}
-            onClick={() => setMode('run')}
-          >
-            <PlayIcon className="size-3.5" />
-            Active Run ({run.runId})
-          </Button>
-        </div>
-
-        <div className="flex items-center gap-2">
-          {mode === 'run' && (
-            <Button size="sm" variant="secondary" onClick={simulateAgentStep}>
-              <SparklesIcon className="size-3.5" />
-              Run agent step
-            </Button>
-          )}
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => {
-              void startFreshRun();
-            }}
-          >
-            <RotateCcwIcon className="size-3.5" />
-            Start new run from template
-          </Button>
-        </div>
-      </div>
-
+    <div className="mx-auto max-w-6xl p-4" data-slot="procedure-demo">
       {mode === 'template' ? (
-        <EditorRoot editor={templateEditor}>
-          <EditorFrame className="min-h-[420px] rounded-md border">
-            <EditorContainer>
-              <Editor variant="demo" />
-            </EditorContainer>
-          </EditorFrame>
-        </EditorRoot>
+        <div className="overflow-hidden rounded-lg border bg-background">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/30 px-2.5 py-1.5 text-xs">
+            {modeTabs}
+            <div className="ms-auto flex items-center gap-1.5">
+              {newRunButton}
+            </div>
+          </div>
+          <EditorRoot editor={templateEditor}>
+            <EditorFrame className="min-h-[420px]">
+              <EditorContainer>
+                <Editor variant="demo" />
+              </EditorContainer>
+            </EditorFrame>
+          </EditorRoot>
+        </div>
       ) : (
         <ProcedureRunView
           actor="alice"
           actorRole="oncall"
+          headerActions={
+            <>
+              <Button
+                className="h-7 px-2.5 text-xs"
+                size="sm"
+                type="button"
+                variant="secondary"
+                onClick={simulateAgentStep}
+              >
+                <SparklesIcon className="size-3.5" />
+                Run agent step
+              </Button>
+              {newRunButton}
+            </>
+          }
+          headerStart={modeTabs}
           rules={DEMO_RULES}
           run={run}
           template={frozenTemplate}
           onAction={({ action }) => ({
-            message: `Dispatched "${action.label}" (${action.kind ?? 'workflow'})`,
+            message: `Dispatched "${action.label}"`,
             ok: true,
           })}
           onRunChange={setRun}

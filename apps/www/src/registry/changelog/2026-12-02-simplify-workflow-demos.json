@@ -1,0 +1,149 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-02-simplify-workflow-demos",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-02-simplify-workflow-demos.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-02",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Simplify the template, procedure, records, and reference workflow demos and panels",
+  "targets": [
+    {
+      "name": "template",
+      "files": [
+        "apps/www/src/registry/components/editor/template-compiler.ts",
+        "apps/www/src/registry/components/editor/template-plugin.ts",
+        "apps/www/src/registry/components/editor/template-static.tsx",
+        "apps/www/src/registry/components/editor/template.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "template-demo",
+      "files": ["apps/www/src/registry/examples/template-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "procedure-runner",
+      "files": ["apps/www/src/registry/components/editor/procedure-runner.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "procedure-demo",
+      "files": ["apps/www/src/registry/examples/procedure-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "records",
+      "files": [
+        "apps/www/src/registry/components/editor/records-engine.ts",
+        "apps/www/src/registry/components/editor/records-plugin.ts",
+        "apps/www/src/registry/components/editor/records.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "records-demo",
+      "files": ["apps/www/src/registry/examples/records-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "reference",
+      "files": ["apps/www/src/registry/components/editor/reference.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "reference-demo",
+      "files": ["apps/www/src/registry/examples/reference-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-02-template-simplify-intake-merge-4a91d2f0",
+      "kind": "behavior",
+      "summary": "Merge the template tabs and authoring toolbar into one bar, replace raw `IF`/`ELSE` titles and synthetic formula-injection rows with realistic contract clauses and recipients, format intake labels cleanly, and collapse the mail-merge summary CSV.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["template", "template-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-02",
+          "entry": "2026-12-02-simplify-workflow-demos",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-02-procedure-runner-collapsible-audit-7c28e5b1",
+      "kind": "behavior",
+      "summary": "Merge the runbook mode switcher and actions into one header bar via optional `headerStart`, `headerActions`, and `defaultShowAudit` props on `ProcedureRunView`, collapse the audit trail into a toggleable history drawer by default, and replace raw revision hashes, actor prefixes, and event kinds with readable labels.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["procedure-runner", "procedure-demo"],
+      "source": {
+        "line": 18,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2026-12-02",
+          "entry": "2026-12-02-simplify-workflow-demos",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-02-records-collapse-source-notes-9f14c3a8",
+      "kind": "behavior",
+      "summary": "Replace the synthetic decimal test row with a deal line item, collapse workspace YAML frontmatter into an \"Edit source notes\" drawer so the ledger and query views fill the canvas, and format text cells in `RecordsQueryElement` tables without monospace.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["records", "records-demo"],
+      "source": {
+        "line": 22,
+        "row": 3,
+        "legacyRelease": {
+          "date": "2026-12-02",
+          "entry": "2026-12-02-simplify-workflow-demos",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-02-reference-inline-title-drift-2d63b7e4",
+      "kind": "behavior",
+      "summary": "Combine document tabs with an inline editable document title and a contextual Clause 4 update action in one header, and show readable drift reasons inside the reference preview card.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["reference", "reference-demo"],
+      "source": {
+        "line": 26,
+        "row": 4,
+        "legacyRelease": {
+          "date": "2026-12-02",
+          "entry": "2026-12-02-simplify-workflow-demos",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

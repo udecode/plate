@@ -54,9 +54,7 @@ const INITIAL_MSA_TEMPLATE: EditorDocumentValue = {
     {
       children: [
         {
-          children: [
-            { text: 'EU GDPR Data Processing Addendum (IF jurisdiction = EU)' },
-          ],
+          children: [{ text: 'EU Customers: GDPR Data Processing Addendum' }],
           id: 'msa-gdpr-summary',
           type: 'summary',
         },
@@ -82,7 +80,7 @@ const INITIAL_MSA_TEMPLATE: EditorDocumentValue = {
         {
           children: [
             {
-              text: 'US Governing Law (ELSE): This Agreement is governed by the laws of the State of Delaware without regard to conflict-of-laws rules.',
+              text: 'Standard Terms: This Agreement is governed by the laws of the State of Delaware without regard to conflict-of-laws rules.',
             },
           ],
           id: 'msa-us-body',
@@ -97,7 +95,7 @@ const INITIAL_MSA_TEMPLATE: EditorDocumentValue = {
       type: 'blockquote',
     },
     {
-      children: [{ text: 'Order Schedule (Repeating Line Items)' }],
+      children: [{ text: 'Order Schedule' }],
       id: 'msa-pricing-h2',
       level: 2,
       type: 'heading',
@@ -238,7 +236,7 @@ const SAMPLE_MERGE_ROWS: readonly TemplateMergeRow[] = [
         { description: 'Plate Business Security Kernel', price: '$4,990/yr' },
       ],
     },
-    recipientId: 'acme-eu',
+    recipientId: 'Acme GmbH',
   },
   {
     data: {
@@ -250,20 +248,29 @@ const SAMPLE_MERGE_ROWS: readonly TemplateMergeRow[] = [
         { description: 'Cloudflare Worker Deploy Pack', price: 'Included' },
       ],
     },
-    recipientId: 'northwind-us',
+    recipientId: 'Northwind Labs',
   },
   {
     data: {
-      company_name: '=HYPERLINK("https://evil.example","Formula Co")',
-      effective_date: '2026-12-22',
-      jurisdiction: 'US',
-      line_items: [{ description: 'Standard License', price: '$1,490/yr' }],
+      company_name: 'Kestrel Systems GmbH',
+      effective_date: '2027-01-05',
+      jurisdiction: 'EU',
+      line_items: [
+        { description: 'Plate Enterprise Suite', price: '$6,400/yr' },
+        { description: 'Dedicated Support SLA', price: '$1,200/yr' },
+      ],
     },
-    recipientId: 'formula-safety-check',
+    recipientId: 'Kestrel Systems',
   },
 ];
 
 type DemoTab = 'author' | 'intake' | 'merge';
+
+const DEMO_TABS: ReadonlyArray<{ id: DemoTab; label: string }> = [
+  { id: 'author', label: 'Author' },
+  { id: 'intake', label: 'Fill & sign' },
+  { id: 'merge', label: 'Mail merge' },
+];
 
 function TemplateDemoTabs({
   activeTab,
@@ -278,66 +285,64 @@ function TemplateDemoTabs({
   );
 
   return (
-    <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-center gap-2" role="tablist">
-        <Button
-          aria-selected={activeTab === 'author'}
-          onClick={() => onTabChange('author')}
-          role="tab"
-          size="sm"
-          type="button"
-          variant={activeTab === 'author' ? 'default' : 'outline'}
+    <EditorFrame
+      className="overflow-hidden rounded-lg border bg-background"
+      data-slot="template-demo"
+    >
+      <Toolbar className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/30 px-2.5 py-1.5">
+        <div
+          aria-label="Template workflow views"
+          className="flex flex-wrap items-center gap-1"
+          role="tablist"
         >
-          1. Template Author
-        </Button>
-        <Button
-          aria-selected={activeTab === 'intake'}
-          onClick={() => onTabChange('intake')}
-          role="tab"
-          size="sm"
-          type="button"
-          variant={activeTab === 'intake' ? 'default' : 'outline'}
-        >
-          2. Intake & Sign Preview
-        </Button>
-        <Button
-          aria-selected={activeTab === 'merge'}
-          onClick={() => onTabChange('merge')}
-          role="tab"
-          size="sm"
-          type="button"
-          variant={activeTab === 'merge' ? 'default' : 'outline'}
-        >
-          3. Batch Mail-Merge
-        </Button>
-      </div>
+          {DEMO_TABS.map((tab) => (
+            <Button
+              key={tab.id}
+              aria-selected={activeTab === tab.id}
+              className="h-7 px-2.5 text-xs"
+              role="tab"
+              size="sm"
+              type="button"
+              variant={activeTab === tab.id ? 'secondary' : 'ghost'}
+              onClick={() => onTabChange(tab.id)}
+            >
+              {tab.label}
+            </Button>
+          ))}
+        </div>
 
-      {activeTab === 'author' && (
-        <EditorFrame className="h-[560px] rounded-md border">
-          <Toolbar className="flex items-center gap-1 border-b p-1">
+        {activeTab === 'author' && (
+          <div className="ms-auto flex items-center gap-1">
             <TemplateToolbarButton />
             <FieldToolbarButton />
-          </Toolbar>
-          <EditorContainer>
-            <Editor />
-          </EditorContainer>
-        </EditorFrame>
+          </div>
+        )}
+      </Toolbar>
+
+      {activeTab === 'author' && (
+        <EditorContainer className="h-[520px]">
+          <Editor variant="demo" />
+        </EditorContainer>
       )}
 
       {activeTab === 'intake' && (
-        <TemplateIntakeView
-          initialData={INITIAL_INTAKE_DATA}
-          template={liveTemplate}
-        />
+        <div className="p-4">
+          <TemplateIntakeView
+            initialData={INITIAL_INTAKE_DATA}
+            template={liveTemplate}
+          />
+        </div>
       )}
 
       {activeTab === 'merge' && (
-        <TemplateMailMergePanel
-          initialRows={SAMPLE_MERGE_ROWS}
-          template={liveTemplate}
-        />
+        <div className="p-4">
+          <TemplateMailMergePanel
+            initialRows={SAMPLE_MERGE_ROWS}
+            template={liveTemplate}
+          />
+        </div>
       )}
-    </div>
+    </EditorFrame>
   );
 }
 

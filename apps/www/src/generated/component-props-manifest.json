@@ -2385,6 +2385,9 @@
         "source": "apps/www/src/registry/components/editor/procedure-runner.tsx",
         "dataAttributes": [
           {
+            "name": "data-event-kind"
+          },
+          {
             "name": "data-slot",
             "values": [
               "procedure-audit-trail",
@@ -2394,7 +2397,7 @@
         ],
         "description": "Isolated, read-only procedure runner over a frozen template with external run state and audit trail.",
         "extends": [
-          "Readonly<{ actor: string; actorRole?: string; className?: string; onAction?: ( invocation: Readonly<{ action: CalloutAction; calloutId: string; run: ProcedureRunState; }> ) => Promise<ProcedureActionResult> | ProcedureActionResult; onRunChange: (next: ProcedureRunState) => void; rules?: ProcedureRules; run: ProcedureRunState; template: Value; }>"
+          "Readonly<{ actor: string; actorRole?: string; className?: string; defaultShowAudit?: boolean; headerActions?: React.ReactNode; headerStart?: React.ReactNode; onAction?: ( invocation: Readonly<{ action: CalloutAction; calloutId: string; run: ProcedureRunState; }> ) => Promise<ProcedureActionResult> | ProcedureActionResult; onRunChange: (next: ProcedureRunState) => void; rules?: ProcedureRules; run: ProcedureRunState; template: Value; }>"
         ]
       }
     ],

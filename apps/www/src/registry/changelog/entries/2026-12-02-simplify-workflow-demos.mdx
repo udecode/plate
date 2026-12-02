@@ -1,0 +1,26 @@
+---
+id: 2026-12-02-simplify-workflow-demos
+date: 2026-12-02
+status: draft
+kind: behavior
+summary: 'Simplify the template, procedure, records, and reference workflow demos and panels'
+change: { 'type': 'source', 'date': '2026-12-02', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2026-12-02-template-simplify-intake-merge-4a91d2f0","kind":"behavior","migrationNotes":[]} -->
+
+- **`template`**, **`template-demo`**: Merge the template tabs and authoring toolbar into one bar, replace raw `IF`/`ELSE` titles and synthetic formula-injection rows with realistic contract clauses and recipients, format intake labels cleanly, and collapse the mail-merge summary CSV.
+
+<!-- entry: {"id":"2026-12-02-procedure-runner-collapsible-audit-7c28e5b1","kind":"behavior","migrationNotes":[]} -->
+
+- **`procedure-runner`**, **`procedure-demo`**: Merge the runbook mode switcher and actions into one header bar via optional `headerStart`, `headerActions`, and `defaultShowAudit` props on `ProcedureRunView`, collapse the audit trail into a toggleable history drawer by default, and replace raw revision hashes, actor prefixes, and event kinds with readable labels.
+
+<!-- entry: {"id":"2026-12-02-records-collapse-source-notes-9f14c3a8","kind":"behavior","migrationNotes":[]} -->
+
+- **`records`**, **`records-demo`**: Replace the synthetic decimal test row with a deal line item, collapse workspace YAML frontmatter into an "Edit source notes" drawer so the ledger and query views fill the canvas, and format text cells in `RecordsQueryElement` tables without monospace.
+
+<!-- entry: {"id":"2026-12-02-reference-inline-title-drift-2d63b7e4","kind":"behavior","migrationNotes":[]} -->
+
+- **`reference`**, **`reference-demo`**: Combine document tabs with an inline editable document title and a contextual Clause 4 update action in one header, and show readable drift reasons inside the reference preview card.

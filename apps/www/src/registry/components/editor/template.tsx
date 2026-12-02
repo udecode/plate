@@ -82,6 +82,14 @@ const DEFAULT_STATIC_PLUGINS: readonly PluginReference[] = [
   BaseLockPlugin,
 ];
 
+function formatVariableLabel(name: string): string {
+  return name
+    .split(/[._-]+/)
+    .filter(Boolean)
+    .map((part) => `${part[0]?.toUpperCase() ?? ''}${part.slice(1)}`)
+    .join(' ');
+}
+
 function formatConditionLabel(condition: TemplateCondition): string {
   if ('all' in condition) {
     return condition.all.map(formatConditionLabel).join(' AND ');
@@ -475,7 +483,7 @@ function SignaturePadInput({
   return (
     <div className="flex flex-col gap-1.5">
       <Label className="text-xs font-medium" htmlFor={id}>
-        {label} (typed signature stored in agreement)
+        {label}
       </Label>
       <Input
         aria-label={label}
@@ -777,10 +785,10 @@ export function TemplateIntakeView({
   );
 
   return (
-    <div className="grid gap-4 lg:grid-cols-[360px_1fr]">
+    <div className="grid gap-4 lg:grid-cols-[320px_minmax(0,1fr)]">
       <div className="flex flex-col gap-4 rounded-lg border bg-card p-4">
         <div className="flex items-center justify-between">
-          <h3 className="text-sm font-semibold">Intake Form & Signer Inputs</h3>
+          <h3 className="text-sm font-semibold">Contract Details</h3>
           <span className="rounded bg-muted px-2 py-0.5 text-xs text-muted-foreground">
             {schema.lockedBlockCount} locked clauses
           </span>
@@ -789,10 +797,11 @@ export function TemplateIntakeView({
         {topVariables.length > 0 && (
           <div className="flex flex-col gap-2.5 border-b pb-3">
             <p className="text-xs font-medium text-muted-foreground">
-              Template Variables & Conditions
+              Agreement Fields
             </p>
             {topVariables.map((variable) => {
               const currentValue = data[variable];
+              const displayLabel = formatVariableLabel(variable);
               if (typeof currentValue === 'boolean') {
                 return (
                   <label
@@ -800,26 +809,25 @@ export function TemplateIntakeView({
                     key={variable}
                   >
                     <input
+                      aria-label={variable}
                       checked={currentValue}
                       onChange={(event) =>
                         updateDataKey(variable, event.target.checked)
                       }
                       type="checkbox"
                     />
-                    <span className="font-mono">{variable}</span>
+                    <span>{displayLabel}</span>
                   </label>
                 );
               }
               if (variable === 'jurisdiction') {
                 return (
                   <div className="flex flex-col gap-1" key={variable}>
-                    <Label
-                      className="font-mono text-xs"
-                      htmlFor={`var-${variable}`}
-                    >
-                      {variable}
+                    <Label className="text-xs" htmlFor={`var-${variable}`}>
+                      {displayLabel}
                     </Label>
                     <select
+                      aria-label={variable}
                       className="h-9 rounded-md border bg-background px-2 text-sm"
                       id={`var-${variable}`}
                       onChange={(event) =>
@@ -829,21 +837,19 @@ export function TemplateIntakeView({
                         typeof currentValue === 'string' ? currentValue : 'US'
                       }
                     >
-                      <option value="EU">EU (GDPR Addendum)</option>
-                      <option value="US">US (Delaware Law)</option>
+                      <option value="EU">EU Customers (GDPR Addendum)</option>
+                      <option value="US">Standard Terms (Delaware Law)</option>
                     </select>
                   </div>
                 );
               }
               return (
                 <div className="flex flex-col gap-1" key={variable}>
-                  <Label
-                    className="font-mono text-xs"
-                    htmlFor={`var-${variable}`}
-                  >
-                    {variable}
+                  <Label className="text-xs" htmlFor={`var-${variable}`}>
+                    {displayLabel}
                   </Label>
                   <Input
+                    aria-label={variable}
                     id={`var-${variable}`}
                     onChange={(event) =>
                       updateDataKey(variable, event.target.value)
@@ -873,8 +879,8 @@ export function TemplateIntakeView({
           return (
             <div className="flex flex-col gap-2 border-b pb-3" key={repeat.key}>
               <div className="flex items-center justify-between">
-                <p className="font-mono text-xs font-medium text-muted-foreground">
-                  {repeat.key} ({rows.length} rows)
+                <p className="text-xs font-medium text-muted-foreground">
+                  {formatVariableLabel(repeat.key)} ({rows.length})
                 </p>
                 <Button
                   onClick={() => {
@@ -1137,19 +1143,17 @@ export function TemplateIntakeView({
 
       <div className="flex min-w-0 flex-col gap-3 rounded-lg border bg-card p-4">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-2">
-          <h3 className="text-sm font-semibold">
-            Live Compiled Agreement Preview
-          </h3>
+          <h3 className="text-sm font-semibold">Agreement Preview</h3>
           {compiled.ok && (
             <div className="flex flex-wrap gap-1.5 text-xs text-muted-foreground">
               <span className="rounded bg-muted px-2 py-0.5">
-                {compiled.stats.prunedBranches} branches pruned
+                {compiled.stats.prunedBranches} pruned
               </span>
               <span className="rounded bg-muted px-2 py-0.5">
-                {compiled.stats.expandedRows} rows expanded
+                {compiled.stats.expandedRows} rows
               </span>
               <span className="rounded bg-muted px-2 py-0.5">
-                {compiled.stats.substitutedTokens} tokens merged
+                {compiled.stats.substitutedTokens} merged
               </span>
             </div>
           )}
@@ -1243,21 +1247,21 @@ export function TemplateMailMergePanel({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h3 className="text-sm font-semibold">
-            Batch Mail-Merge ({batch.packets.length} isolated packets)
+            Mail Merge ({batch.packets.length} recipients)
           </h3>
           <p className="text-xs text-muted-foreground">
-            Each row compiles in an isolated scope with OWASP CWE-1236 CSV
-            formula neutralization.
+            Select a recipient to preview their compiled agreement.
           </p>
         </div>
         <div className="flex flex-wrap gap-1.5">
           {batch.packets.map((packet, index) => (
             <Button
               key={packet.recipientId}
+              className="h-7 px-2.5 text-xs"
               onClick={() => setSelectedIndex(index)}
               size="sm"
               type="button"
-              variant={selectedIndex === index ? 'default' : 'outline'}
+              variant={selectedIndex === index ? 'secondary' : 'outline'}
             >
               {packet.recipientId}
             </Button>
@@ -1271,14 +1275,14 @@ export function TemplateMailMergePanel({
         </div>
       )}
 
-      <div className="flex flex-col gap-1.5">
-        <p className="text-xs font-medium text-muted-foreground">
-          OWASP CWE-1236 Sanitized Merge Summary CSV
-        </p>
-        <pre className="overflow-auto rounded-md border bg-muted/40 p-3 font-mono text-xs">
+      <details className="rounded-md border bg-muted/20 px-3 py-2 text-xs">
+        <summary className="cursor-pointer font-medium text-muted-foreground select-none hover:text-foreground">
+          Export summary CSV
+        </summary>
+        <pre className="mt-2 overflow-auto rounded-md border bg-background p-3 font-mono text-xs">
           {batch.summaryCsv}
         </pre>
-      </div>
+      </details>
     </div>
   );
 }
