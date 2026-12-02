@@ -1,5 +1,5 @@
 {
-  "generation": "0e6eefdeb51459f8244398b20b3ba85edeee0ac7a2cb8816375e919657292827",
+  "generation": "ff21ed1f110789948c6a46fd203b0a4fe75058c945fc94ecbc3fecbf52f5981c",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -5390,6 +5390,90 @@
         {
           "files": [
             {
+              "path": "components/editor/playbook-engine.ts",
+              "type": "registry:lib",
+              "target": "@components/editor/playbook-engine.ts"
+            },
+            {
+              "path": "components/editor/playbook-plugin.ts",
+              "type": "registry:lib",
+              "target": "@components/editor/playbook-plugin.ts"
+            },
+            {
+              "path": "components/editor/playbook.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/playbook.tsx"
+            }
+          ],
+          "name": "playbook",
+          "type": "registry:component",
+          "description": "Versioned clause playbooks: clause containers, red-flag review against preferred and fallback positions, and tracked fallback swaps.",
+          "title": "Clause Playbook",
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/lock"
+              }
+            ],
+            "examples": [
+              "playbook-demo"
+            ]
+          },
+          "dependencies": [
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/lock",
+            "@plate/toolbar",
+            "button"
+          ]
+        },
+        {
+          "files": [
+            {
+              "path": "components/editor/playbook-engine.ts",
+              "type": "registry:lib",
+              "target": "@components/editor/playbook-engine.ts"
+            },
+            {
+              "path": "components/editor/playbook-plugin.ts",
+              "type": "registry:lib",
+              "target": "@components/editor/playbook-plugin.ts"
+            },
+            {
+              "path": "components/editor/playbook-static.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/playbook-static.tsx"
+            }
+          ],
+          "name": "playbook-static",
+          "type": "registry:component",
+          "description": "Static server renderer for playbook clause containers.",
+          "title": "Clause Playbook Static",
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/lock"
+              }
+            ],
+            "examples": [
+              "playbook-demo"
+            ]
+          },
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/lock-static"
+          ]
+        },
+        {
+          "files": [
+            {
               "path": "components/editor/toc.tsx",
               "type": "registry:component",
               "target": "@components/editor/toc.tsx"
@@ -6648,6 +6732,47 @@
             "@plate/records",
             "button",
             "textarea"
+          ]
+        },
+        {
+          "description": "Counterparty redline review against a versioned SaaS clause playbook: locked clause containers with fillable fields, red-flag deviations, stripped-metadata re-anchoring, and tracked fallback swaps.",
+          "files": [
+            {
+              "path": "examples/playbook-demo.tsx",
+              "type": "registry:example"
+            },
+            {
+              "path": "examples/values/playbook-value.ts",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/lock"
+              }
+            ]
+          },
+          "name": "playbook-demo",
+          "title": "Clause Playbook Review",
+          "type": "registry:example",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/basic-nodes",
+            "@plate/editor",
+            "@plate/field",
+            "@plate/list",
+            "@plate/playbook",
+            "@plate/suggestion",
+            "@plate/suggestion-review-bar",
+            "@plate/table",
+            "@plate/toolbar",
+            "@plate/user-directory",
+            "button"
           ]
         },
         {
@@ -15102,6 +15227,90 @@
         {
           "files": [
             {
+              "path": "components/editor/playbook-engine.ts",
+              "type": "registry:lib",
+              "target": "@components/editor/playbook-engine.ts"
+            },
+            {
+              "path": "components/editor/playbook-plugin.ts",
+              "type": "registry:lib",
+              "target": "@components/editor/playbook-plugin.ts"
+            },
+            {
+              "path": "components/editor/playbook.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/playbook.tsx"
+            }
+          ],
+          "name": "playbook",
+          "type": "registry:component",
+          "description": "Versioned clause playbooks: clause containers, red-flag review against preferred and fallback positions, and tracked fallback swaps.",
+          "title": "Clause Playbook",
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/lock"
+              }
+            ],
+            "examples": [
+              "playbook-demo"
+            ]
+          },
+          "dependencies": [
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/lock",
+            "@plate/toolbar",
+            "button"
+          ]
+        },
+        {
+          "files": [
+            {
+              "path": "components/editor/playbook-engine.ts",
+              "type": "registry:lib",
+              "target": "@components/editor/playbook-engine.ts"
+            },
+            {
+              "path": "components/editor/playbook-plugin.ts",
+              "type": "registry:lib",
+              "target": "@components/editor/playbook-plugin.ts"
+            },
+            {
+              "path": "components/editor/playbook-static.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/playbook-static.tsx"
+            }
+          ],
+          "name": "playbook-static",
+          "type": "registry:component",
+          "description": "Static server renderer for playbook clause containers.",
+          "title": "Clause Playbook Static",
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/lock"
+              }
+            ],
+            "examples": [
+              "playbook-demo"
+            ]
+          },
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/lock-static"
+          ]
+        },
+        {
+          "files": [
+            {
               "path": "components/editor/toc.tsx",
               "type": "registry:component",
               "target": "@components/editor/toc.tsx"
@@ -16360,6 +16569,47 @@
             "@plate/records",
             "button",
             "textarea"
+          ]
+        },
+        {
+          "description": "Counterparty redline review against a versioned SaaS clause playbook: locked clause containers with fillable fields, red-flag deviations, stripped-metadata re-anchoring, and tracked fallback swaps.",
+          "files": [
+            {
+              "path": "examples/playbook-demo.tsx",
+              "type": "registry:example"
+            },
+            {
+              "path": "examples/values/playbook-value.ts",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/lock"
+              }
+            ]
+          },
+          "name": "playbook-demo",
+          "title": "Clause Playbook Review",
+          "type": "registry:example",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/basic-nodes",
+            "@plate/editor",
+            "@plate/field",
+            "@plate/list",
+            "@plate/playbook",
+            "@plate/suggestion",
+            "@plate/suggestion-review-bar",
+            "@plate/table",
+            "@plate/toolbar",
+            "@plate/user-directory",
+            "button"
           ]
         },
         {

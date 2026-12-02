@@ -2135,6 +2135,93 @@
         ]
       }
     ],
+    "playbook": [
+      {
+        "name": "ClauseElement",
+        "props": [],
+        "source": "apps/www/src/registry/components/editor/playbook.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-clause-id"
+          },
+          {
+            "name": "data-editor-root-chrome-ignore",
+            "values": [
+              "true"
+            ]
+          },
+          {
+            "name": "data-locked"
+          },
+          {
+            "name": "data-slot",
+            "values": [
+              "clause"
+            ]
+          }
+        ],
+        "extends": [
+          "EditorElementProps<typeof ClausePlugin>"
+        ]
+      },
+      {
+        "name": "PlaybookPanel",
+        "props": [
+          {
+            "name": "playbook",
+            "required": true,
+            "type": "ClausePlaybook"
+          },
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/playbook.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-posture",
+            "values": [
+              "accepted",
+              "proposed"
+            ]
+          },
+          {
+            "name": "data-slot",
+            "values": [
+              "playbook-panel"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "PlaybookToolbarButton",
+        "props": [
+          {
+            "name": "playbook",
+            "required": true,
+            "type": "ClausePlaybook"
+          },
+          {
+            "name": "onClick",
+            "required": false,
+            "type": "() => void"
+          },
+          {
+            "name": "pressed",
+            "required": false,
+            "type": "boolean"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/playbook.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-playbook-issues"
+          }
+        ]
+      }
+    ],
     "procedure-runner": [
       {
         "name": "ProcedureRunView",

@@ -2,6 +2,24 @@
   "schemaVersion": 1,
   "events": [
     {
+      "id": "2026-12-02-add-clause-playbook",
+      "href": "/registry/changelog/2026-12-02-add-clause-playbook.json",
+      "status": "draft",
+      "kind": "new",
+      "summary": "Add clause playbook registry component, static renderer, and demo",
+      "change": {
+        "type": "source",
+        "date": "2026-12-02",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["playbook", "playbook-static", "playbook-demo"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-02-add-deck-presenter",
       "href": "/registry/changelog/2026-12-02-add-deck-presenter.json",
       "status": "draft",

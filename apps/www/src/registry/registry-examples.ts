@@ -278,6 +278,23 @@ export const examples: Registry['items'] = [
     type: 'registry:example',
   },
   {
+    description:
+      'Counterparty redline review against a versioned SaaS clause playbook: locked clause containers with fillable fields, red-flag deviations, stripped-metadata re-anchoring, and tracked fallback swaps.',
+    files: [
+      { path: 'examples/playbook-demo.tsx', type: 'registry:example' },
+      {
+        path: 'examples/values/playbook-value.ts',
+        type: 'registry:example',
+      },
+    ],
+    meta: {
+      docs: [{ route: '/docs/lock' }],
+    },
+    name: 'playbook-demo',
+    title: 'Clause Playbook Review',
+    type: 'registry:example',
+  },
+  {
     files: [
       {
         path: 'examples/controlled-demo.tsx',

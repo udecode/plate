@@ -1360,6 +1360,55 @@ export const registryFeatures: Registry['items'] = [
   {
     files: [
       {
+        path: 'components/editor/playbook-engine.ts',
+        type: 'registry:lib',
+      },
+      {
+        path: 'components/editor/playbook-plugin.ts',
+        type: 'registry:lib',
+      },
+      {
+        path: 'components/editor/playbook.tsx',
+        type: 'registry:component',
+      },
+    ],
+    name: 'playbook',
+    type: 'registry:component',
+    description:
+      'Versioned clause playbooks: clause containers, red-flag review against preferred and fallback positions, and tracked fallback swaps.',
+    title: 'Clause Playbook',
+    meta: {
+      docs: [{ route: '/docs/lock' }],
+      examples: ['playbook-demo'],
+    },
+  },
+  {
+    files: [
+      {
+        path: 'components/editor/playbook-engine.ts',
+        type: 'registry:lib',
+      },
+      {
+        path: 'components/editor/playbook-plugin.ts',
+        type: 'registry:lib',
+      },
+      {
+        path: 'components/editor/playbook-static.tsx',
+        type: 'registry:component',
+      },
+    ],
+    name: 'playbook-static',
+    type: 'registry:component',
+    description: 'Static server renderer for playbook clause containers.',
+    title: 'Clause Playbook Static',
+    meta: {
+      docs: [{ route: '/docs/lock' }],
+      examples: ['playbook-demo'],
+    },
+  },
+  {
+    files: [
+      {
         path: 'components/editor/toc.tsx',
         type: 'registry:component',
       },

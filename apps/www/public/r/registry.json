@@ -5311,6 +5311,89 @@
       "type": "registry:component"
     },
     {
+      "name": "playbook",
+      "title": "Clause Playbook",
+      "description": "Versioned clause playbooks: clause containers, red-flag review against preferred and fallback positions, and tracked fallback swaps.",
+      "dependencies": [
+        "cn",
+        "diff-match-patch-ts@^0.6.0",
+        "platejs"
+      ],
+      "registryDependencies": [
+        "https://platejs.org/r/lock.json",
+        "https://platejs.org/r/toolbar.json",
+        "button"
+      ],
+      "files": [
+        {
+          "path": "src/registry/components/editor/playbook-engine.ts",
+          "type": "registry:lib",
+          "target": "@components/editor/playbook-engine.ts"
+        },
+        {
+          "path": "src/registry/components/editor/playbook-plugin.ts",
+          "type": "registry:lib",
+          "target": "@components/editor/playbook-plugin.ts"
+        },
+        {
+          "path": "src/registry/components/editor/playbook.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/playbook.tsx"
+        }
+      ],
+      "meta": {
+        "docs": [
+          {
+            "route": "/docs/lock"
+          }
+        ],
+        "examples": [
+          "playbook-demo"
+        ]
+      },
+      "type": "registry:component"
+    },
+    {
+      "name": "playbook-static",
+      "title": "Clause Playbook Static",
+      "description": "Static server renderer for playbook clause containers.",
+      "dependencies": [
+        "diff-match-patch-ts@^0.6.0",
+        "platejs"
+      ],
+      "registryDependencies": [
+        "https://platejs.org/r/lock-static.json"
+      ],
+      "files": [
+        {
+          "path": "src/registry/components/editor/playbook-engine.ts",
+          "type": "registry:lib",
+          "target": "@components/editor/playbook-engine.ts"
+        },
+        {
+          "path": "src/registry/components/editor/playbook-plugin.ts",
+          "type": "registry:lib",
+          "target": "@components/editor/playbook-plugin.ts"
+        },
+        {
+          "path": "src/registry/components/editor/playbook-static.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/playbook-static.tsx"
+        }
+      ],
+      "meta": {
+        "docs": [
+          {
+            "route": "/docs/lock"
+          }
+        ],
+        "examples": [
+          "playbook-demo"
+        ]
+      },
+      "type": "registry:component"
+    },
+    {
       "name": "toc",
       "title": "Table of Contents",
       "description": "A table of contents component with links to document headings.",
@@ -6561,6 +6644,46 @@
         "docs": [
           {
             "route": "/docs/table"
+          }
+        ]
+      },
+      "type": "registry:example"
+    },
+    {
+      "name": "playbook-demo",
+      "title": "Clause Playbook Review",
+      "description": "Counterparty redline review against a versioned SaaS clause playbook: locked clause containers with fillable fields, red-flag deviations, stripped-metadata re-anchoring, and tracked fallback swaps.",
+      "dependencies": [
+        "diff-match-patch-ts@^0.6.0",
+        "platejs"
+      ],
+      "registryDependencies": [
+        "https://platejs.org/r/basic-nodes.json",
+        "https://platejs.org/r/editor.json",
+        "https://platejs.org/r/field.json",
+        "https://platejs.org/r/list.json",
+        "https://platejs.org/r/playbook.json",
+        "https://platejs.org/r/suggestion.json",
+        "https://platejs.org/r/suggestion-review-bar.json",
+        "https://platejs.org/r/table.json",
+        "https://platejs.org/r/toolbar.json",
+        "https://platejs.org/r/user-directory.json",
+        "button"
+      ],
+      "files": [
+        {
+          "path": "src/registry/examples/playbook-demo.tsx",
+          "type": "registry:example"
+        },
+        {
+          "path": "src/registry/examples/values/playbook-value.ts",
+          "type": "registry:example"
+        }
+      ],
+      "meta": {
+        "docs": [
+          {
+            "route": "/docs/lock"
           }
         ]
       },

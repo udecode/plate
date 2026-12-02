@@ -1,0 +1,70 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-02-add-clause-playbook",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-02-add-clause-playbook.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-02",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "new",
+  "summary": "Add clause playbook registry component, static renderer, and demo",
+  "targets": [
+    {
+      "name": "playbook",
+      "files": [
+        "apps/www/src/registry/components/editor/playbook-engine.ts",
+        "apps/www/src/registry/components/editor/playbook-plugin.ts",
+        "apps/www/src/registry/components/editor/playbook.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "playbook-static",
+      "files": [
+        "apps/www/src/registry/components/editor/playbook-engine.ts",
+        "apps/www/src/registry/components/editor/playbook-plugin.ts",
+        "apps/www/src/registry/components/editor/playbook-static.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "playbook-demo",
+      "files": [
+        "apps/www/src/registry/examples/playbook-demo.tsx",
+        "apps/www/src/registry/examples/values/playbook-value.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-02-playbook-clause-registry-renderer-demo-a064ef0f",
+      "kind": "new",
+      "summary": "Add clause playbook registry component, static renderer, and demo",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["playbook", "playbook-static", "playbook-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-02",
+          "entry": "2026-12-02-add-clause-playbook",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

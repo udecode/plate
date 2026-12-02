@@ -1,6 +1,9 @@
 {
   "schemaVersion": 1,
   "components": {
+    "playbook": ["2026-12-02-add-clause-playbook"],
+    "playbook-static": ["2026-12-02-add-clause-playbook"],
+    "playbook-demo": ["2026-12-02-add-clause-playbook"],
     "deck": ["2026-12-02-add-deck-presenter"],
     "deck-demo": ["2026-12-02-add-deck-presenter"],
     "inline-combobox": [
