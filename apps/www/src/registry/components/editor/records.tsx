@@ -56,14 +56,18 @@ export function LedgerTableElement(
   props: EditorElementProps<typeof TablePlugin>
 ) {
   const readOnly = useEditorReadOnly();
-  const authoredPreview = useEditorSelector(
+  const authoredView = useEditorSelector(
     (innerEditor) => {
       const authored = innerEditor.plugin(AuthoredPlugin);
-      const view = authored.installed ? authored.read.view() : null;
-      return view !== null && 'preview' in view;
+      return authored.installed ? authored.read.view() : null;
     },
     { dependsOn: 'authored' }
   );
+  const authoredPreview = authoredView !== null && 'preview' in authoredView;
+  const authoredMode: 'accepted' | 'original' =
+    authoredPreview && authoredView.preview === 'original'
+      ? 'original'
+      : 'accepted';
   const hasControls = !readOnly && !authoredPreview;
 
   // Subscribe to live table content changes because Plite's element memo equality
@@ -75,12 +79,25 @@ export function LedgerTableElement(
         (id
           ? (ed.read.nodes.byId(id)?.node as LedgerTableNodeLike | undefined)
           : undefined) ?? props.element;
-      return evaluateLedgerTable(liveTable);
+      return evaluateLedgerTable(
+        liveTable,
+        authoredMode === 'original' ? { authoredMode } : undefined
+      );
     },
-    { dependsOn: ['text', 'structure', 'properties'] }
+    { dependsOn: ['text', 'structure', 'properties', 'authored'] }
   );
 
   const [copiedCsv, setCopiedCsv] = React.useState(false);
+  const copyTimerRef = React.useRef<number | null>(null);
+
+  React.useEffect(
+    () => () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    },
+    []
+  );
 
   const hasSummaries =
     evaluation.formulaCount > 0 ||
@@ -92,10 +109,16 @@ export function LedgerTableElement(
       event.stopPropagation();
       const csv = exportLedgerCsv(evaluation, { includeSummaries: true });
       if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-        void navigator.clipboard.writeText(csv);
+        void navigator.clipboard.writeText(csv).catch(() => {});
       }
       setCopiedCsv(true);
-      window.setTimeout(() => setCopiedCsv(false), 1800);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => {
+        copyTimerRef.current = null;
+        setCopiedCsv(false);
+      }, 1800);
     },
     [evaluation]
   );
@@ -468,6 +491,45 @@ export function RecordsQueryElement(
               </div>
             ))}
           </div>
+        ) : result.view.type === 'list' ? (
+          <ul
+            className="divide-y divide-border px-3 py-1 text-xs"
+            data-records-list="true"
+          >
+            {result.rows.length === 0 ? (
+              <li className="py-3 text-center text-muted-foreground">
+                No matching records
+              </li>
+            ) : (
+              result.rows.map((row) => (
+                <li
+                  key={row.id}
+                  className="flex flex-wrap items-center justify-between gap-2 py-2"
+                  data-records-list-item={row.id}
+                >
+                  <span className="font-medium text-foreground">
+                    {formatFormulaScalar(
+                      row.values[result.columns[0] ?? 'file.name'] ??
+                        row.file.name
+                    )}
+                  </span>
+                  <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-muted-foreground">
+                    {result.columns.slice(1).map((col) => {
+                      const display = formatFormulaScalar(
+                        row.values[col] ?? null
+                      );
+                      if (!display) return null;
+                      return (
+                        <span key={col}>
+                          {result.columnLabels[col] ?? col}: {display}
+                        </span>
+                      );
+                    })}
+                  </div>
+                </li>
+              ))
+            )}
+          </ul>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full border-collapse text-left text-xs">

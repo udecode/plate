@@ -10,6 +10,7 @@ import {
   evaluateBasesQuery,
   evaluateLedgerTable,
   formatFormulaScalar,
+  formatRoundedDecimal,
   parseBasesQuerySpec,
 } from './records-engine';
 import { BaseRecordsQueryPlugin } from './records-plugin';
@@ -41,7 +42,7 @@ export function LedgerTableStatic(
               className="border-e border-border px-3 py-1.5 font-mono last:border-e-0"
             >
               {summary.sum
-                ? `SUM ${summary.sum.value}`
+                ? `SUM ${formatRoundedDecimal(summary.sum.value, 2)}`
                 : idx === 0
                   ? 'Total'
                   : ''}

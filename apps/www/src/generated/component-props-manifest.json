@@ -2163,6 +2163,15 @@
             "name": "data-records-card"
           },
           {
+            "name": "data-records-list",
+            "values": [
+              "true"
+            ]
+          },
+          {
+            "name": "data-records-list-item"
+          },
+          {
             "name": "data-records-query-view"
           }
         ],

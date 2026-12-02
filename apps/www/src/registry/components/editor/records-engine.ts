@@ -116,6 +116,7 @@ export type FormulaEvalResult = Readonly<{
 }>;
 
 export type LedgerTableNodeLike = Readonly<{
+  authored?: ReadonlyArray<Readonly<{ kind?: string }>>;
   children?: readonly unknown[];
   colSpan?: number;
   header?: boolean;
@@ -151,6 +152,7 @@ export type LedgerColumnSummary = Readonly<{
 }>;
 
 export type LedgerEvaluateOptions = Readonly<{
+  authoredMode?: 'accepted' | 'all' | 'original';
   headerRow?: boolean;
   limits?: FormulaLimits;
 }>;
@@ -392,11 +394,60 @@ function divRoundHalfAwayFromZero(numerator: bigint, divisor: bigint): bigint {
 }
 
 const STRICT_DECIMAL_RE = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/;
+const SCIENTIFIC_DECIMAL_RE =
+  /^([+-]?)(?:(\d+)(?:\.(\d*))?|\.(\d+))[eE]([+-]?\d+)$/;
+const THOUSANDS_DECIMAL_RE = /^[+-]?\d{1,3}(?:,\d{3})+(?:\.\d*)?$/;
+
+function expandScientificDecimal(raw: string): string | null {
+  const m = SCIENTIFIC_DECIMAL_RE.exec(raw);
+  if (!m) return null;
+  const sign = m[1] ?? '';
+  const intPart = m[2] ?? '';
+  const fracPart = m[3] ?? m[4] ?? '';
+  const exp = Number.parseInt(m[5] ?? '0', 10);
+  if (!Number.isFinite(exp) || exp > 30 || exp < -30) return null;
+  const digits = `${intPart}${fracPart}`;
+  const decimalPos = intPart.length + exp;
+  if (decimalPos <= 0) {
+    return `${sign}0.${'0'.repeat(-decimalPos)}${digits}`;
+  }
+  if (decimalPos >= digits.length) {
+    return `${sign}${digits}${'0'.repeat(decimalPos - digits.length)}`;
+  }
+  return `${sign}${digits.slice(0, decimalPos)}.${digits.slice(decimalPos)}`;
+}
+
+function cleanDisplayDecimalString(raw: string): string | null {
+  let t = raw.trim();
+  if (!t) return null;
+  let sign = '';
+  if (t.startsWith('-') || t.startsWith('+')) {
+    sign = t[0];
+    t = t.slice(1).trimStart();
+  }
+  if (t.startsWith('$')) {
+    t = t.slice(1).trimStart();
+    if (!sign && (t.startsWith('-') || t.startsWith('+'))) {
+      sign = t[0];
+      t = t.slice(1).trimStart();
+    }
+  }
+  if (t.includes(',')) {
+    if (!THOUSANDS_DECIMAL_RE.test(t)) return null;
+    t = t.replaceAll(',', '');
+  }
+  return `${sign}${t}`;
+}
 
 export function parseDecimalToScaled(raw: string): bigint | null {
-  const trimmed = raw.trim();
-  if (!trimmed || trimmed.length > 64 || !STRICT_DECIMAL_RE.test(trimmed)) {
+  let trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 64) {
     return null;
+  }
+  if (!STRICT_DECIMAL_RE.test(trimmed)) {
+    const expanded = expandScientificDecimal(trimmed);
+    if (!expanded || !STRICT_DECIMAL_RE.test(expanded)) return null;
+    trimmed = expanded;
   }
   let negative = false;
   let body = trimmed;
@@ -501,7 +552,7 @@ export function scalarToScaled(value: FormulaScalar): bigint | null {
     return parseDecimalToScaled(value.value);
   }
   if (typeof value === 'string') {
-    const cleaned = value.trim().replace(/^\$/, '').replaceAll(',', '');
+    const cleaned = cleanDisplayDecimalString(value);
     if (!cleaned) return null;
     return parseDecimalToScaled(cleaned);
   }
@@ -1115,9 +1166,17 @@ export function extractFormulaDependencies(
         return;
       }
       case 'member': {
-        const chain = unwrapMemberChain(node);
-        if (chain) {
-          const [root, second, ...rest] = chain;
+        const rawChain = unwrapMemberChain(node);
+        if (rawChain) {
+          const chain =
+            rawChain.length >= 2 && rawChain.at(-1) === 'length'
+              ? rawChain.slice(0, -1)
+              : rawChain;
+          if (chain.length === 1) {
+            add('field', chain[0]);
+            return;
+          }
+          const [root, second] = chain;
           if (root === 'formula' && second) {
             add('formula', second);
             return;
@@ -1132,7 +1191,7 @@ export function extractFormulaDependencies(
           }
           if (root === 'file' && second) {
             add('field', `file.${second}`);
-            if (rest.length > 0) {
+            if (chain.length > 2) {
               add('field', chain.join('.'));
             }
             return;
@@ -1186,11 +1245,18 @@ function toBoolean(value: FormulaScalar): boolean {
   return false;
 }
 
-function flattenArgs(values: readonly FormulaScalar[]): FormulaScalar[] {
+function flattenArgs(
+  values: readonly FormulaScalar[],
+  charge?: () => void
+): FormulaScalar[] {
   const out: FormulaScalar[] = [];
   for (const val of values) {
+    charge?.();
     if (Array.isArray(val)) {
-      for (const item of val) out.push(item);
+      for (const item of val) {
+        charge?.();
+        out.push(item);
+      }
     } else {
       out.push(val);
     }
@@ -1415,28 +1481,43 @@ export function evaluateFormulaAst(
         return { kind: 'decimal', value: formatScaledDecimal(divided) };
       }
       case 'member': {
-        const chain = unwrapMemberChain(node);
-        if (chain) {
+        const rawChain = unwrapMemberChain(node);
+        if (rawChain) {
+          const hasTrailingLength =
+            rawChain.length >= 2 && rawChain.at(-1) === 'length';
+          const chain = hasTrailingLength ? rawChain.slice(0, -1) : rawChain;
+          let resolved: FormulaScalar | undefined;
           const [root, second, ...rest] = chain;
-          if (root === 'formula' && second) {
-            return context.resolveFormula
+          if (chain.length === 1) {
+            resolved = context.resolveField
+              ? context.resolveField(root)
+              : { error: '#NAME?' };
+          } else if (root === 'formula' && second) {
+            resolved = context.resolveFormula
               ? context.resolveFormula(second)
               : { error: '#NAME?' };
-          }
-          if (root === 'note' && second) {
-            return context.resolveField ? context.resolveField(second) : null;
-          }
-          if (root === 'file' && second) {
-            return readFileMetaProperty(context.file, second);
-          }
-          if (root === 'this' && second) {
+          } else if (root === 'note' && second) {
+            resolved = context.resolveField
+              ? context.resolveField(second)
+              : null;
+          } else if (root === 'file' && second) {
+            resolved = readFileMetaProperty(context.file, second);
+          } else if (root === 'this' && second) {
             if (context.resolveThis) {
-              return context.resolveThis(chain.slice(1));
+              resolved = context.resolveThis(chain.slice(1));
+            } else if (second === 'file' && rest[0]) {
+              resolved = readFileMetaProperty(context.currentFile, rest[0]);
+            } else {
+              resolved = null;
             }
-            if (second === 'file' && rest[0]) {
-              return readFileMetaProperty(context.currentFile, rest[0]);
+          }
+          if (resolved !== undefined) {
+            if (!hasTrailingLength) return resolved;
+            if (isFormulaError(resolved)) return resolved;
+            if (typeof resolved === 'string' || Array.isArray(resolved)) {
+              return { kind: 'decimal', value: String(resolved.length) };
             }
-            return null;
+            return { kind: 'decimal', value: '0' };
           }
         }
         const target = evaluateNode(node.object);
@@ -1451,19 +1532,26 @@ export function evaluateFormulaAst(
       }
       case 'method': {
         const chain = unwrapMemberChain(node.object);
-        if (chain && chain.length === 1 && chain[0] === 'file') {
+        const isRowFile = chain && chain.length === 1 && chain[0] === 'file';
+        const isThisFile =
+          chain &&
+          chain.length === 2 &&
+          chain[0] === 'this' &&
+          chain[1] === 'file';
+        if (isRowFile || isThisFile) {
+          const meta = isThisFile ? context.currentFile : context.file;
           const argVals = node.args.map((a) => evaluateNode(a));
           for (const a of argVals) if (isFormulaError(a)) return a;
           const needle = formatFormulaScalar(argVals[0] ?? '');
           if (node.method === 'hasTag') {
-            const tags = context.file?.tags ?? [];
+            const tags = meta?.tags ?? [];
             const clean = needle.replace(/^#/, '').toLowerCase();
             return tags.some(
               (t) => t.replace(/^#/, '').toLowerCase() === clean
             );
           }
           if (node.method === 'inFolder') {
-            const folder = (context.file?.folder ?? '').replace(/^\/|\/$/g, '');
+            const folder = (meta?.folder ?? '').replace(/^\/|\/$/g, '');
             const targetFolder = needle.replace(/^\/|\/$/g, '');
             if (!targetFolder) return true;
             return (
@@ -1471,7 +1559,7 @@ export function evaluateFormulaAst(
             );
           }
           if (node.method === 'hasLink') {
-            const links = context.file?.links ?? [];
+            const links = meta?.links ?? [];
             const targetLink = needle.toLowerCase();
             return links.some((l) => l.toLowerCase() === targetLink);
           }
@@ -1625,7 +1713,7 @@ export function evaluateFormulaAst(
           case 'MIN':
           case 'MAX':
           case 'COUNT': {
-            const flat = flattenArgs(evalArgs);
+            const flat = flattenArgs(evalArgs, tick);
             return evaluateAggregate(fn, flat);
           }
           case 'ROUND': {
@@ -1719,6 +1807,7 @@ export function evaluateFormulaAst(
     items: readonly FormulaScalar[]
   ): FormulaScalar => {
     for (const item of items) {
+      tick();
       if (isFormulaError(item)) return item;
     }
     if (fn === 'COUNT') {
@@ -1799,14 +1888,43 @@ export function evaluateFormula(
 
 // --- Ledger Table Evaluator ---
 
-function extractNodeText(node: unknown): string {
+const MAX_NODE_DEPTH = 64;
+
+function isSkippedByAuthoredMode(
+  node: LedgerTableNodeLike,
+  authoredMode: 'accepted' | 'all' | 'original'
+): boolean {
+  if (authoredMode === 'all' || !Array.isArray(node.authored)) return false;
+  if (authoredMode === 'original') {
+    return node.authored.some((mark) => mark?.kind === 'insert');
+  }
+  return node.authored.some((mark) => mark?.kind === 'delete');
+}
+
+function extractNodeText(
+  node: unknown,
+  authoredMode: 'accepted' | 'all' | 'original' = 'accepted',
+  depth = 0,
+  budget?: { depthExceeded: boolean }
+): string {
+  if (depth > MAX_NODE_DEPTH) {
+    if (budget) budget.depthExceeded = true;
+    return '';
+  }
   if (typeof node !== 'object' || node === null) return '';
   const n = node as LedgerTableNodeLike;
+  if (isSkippedByAuthoredMode(n, authoredMode)) return '';
   if (typeof n.text === 'string') return n.text;
   if (!Array.isArray(n.children)) return '';
   let out = '';
   for (let i = 0; i < n.children.length; i += 1) {
-    const childText = extractNodeText(n.children[i]);
+    const childText = extractNodeText(
+      n.children[i],
+      authoredMode,
+      depth + 1,
+      budget
+    );
+    if (budget?.depthExceeded) return '';
     if (i > 0 && out && childText) {
       const child = n.children[i] as LedgerTableNodeLike;
       if (child && !('text' in child)) out += '\n';
@@ -1940,6 +2058,8 @@ export function evaluateLedgerTable(
     };
   }
 
+  const authoredMode = options?.authoredMode ?? 'accepted';
+  const textBudget = { depthExceeded: false };
   const occupied = new Set<string>();
   const rawGrid: RawGridCell[][] = [];
   const rawByCoord = new Map<string, RawGridCell>();
@@ -1985,7 +2105,24 @@ export function evaluateLedgerTable(
           workCount,
         };
       }
-      const rawText = extractNodeText(cell).trim();
+      const rawText = extractNodeText(cell, authoredMode, 0, textBudget).trim();
+      if (textBudget.depthExceeded) {
+        return {
+          budgetExceeded: true,
+          cellByCoord: new Map(),
+          cellByRef: new Map(),
+          colCount: maxCol,
+          columnHeaders: [],
+          columnSlugs: [],
+          errorCount: 1,
+          formulaCount: 0,
+          hasHeaderRow: false,
+          rowCount: rawRows.length,
+          rows: [],
+          summaries: [],
+          workCount,
+        };
+      }
       const ref = formatCellRef(rowIndex, colCursor);
       const gridCell: RawGridCell = {
         col: colCursor,
@@ -2046,6 +2183,7 @@ export function evaluateLedgerTable(
   const maxSteps =
     options?.limits?.maxSteps ??
     Math.max(DEFAULT_MAX_STEPS, Math.min(250_000, totalRawCells * 64));
+  let budgetExceeded = false;
 
   const parseCellIfFormula = (cell: RawGridCell): FormulaParseResult | null => {
     if (!cell.rawText.startsWith('=')) return null;
@@ -2061,11 +2199,11 @@ export function evaluateLedgerTable(
     if (cached) return cached;
 
     if (!cell.rawText.startsWith('=')) {
-      const cleanedNum = cell.rawText.replace(/^\$/, '').replaceAll(',', '');
+      const cleanedNum = cleanDisplayDecimalString(cell.rawText);
       let value: FormulaScalar = cell.rawText;
       if (!cell.rawText) {
         value = null;
-      } else if (STRICT_DECIMAL_RE.test(cleanedNum)) {
+      } else if (cleanedNum !== null) {
         const scaled = parseDecimalToScaled(cleanedNum);
         if (scaled !== null) {
           value = { kind: 'decimal', value: formatScaledDecimal(scaled) };
@@ -2110,6 +2248,10 @@ export function evaluateLedgerTable(
     let evalValue: FormulaScalar;
     if (!parsed.ok) {
       evalValue = { error: parsed.error };
+      if (parsed.error === '#BUDGET!') budgetExceeded = true;
+    } else if (workCount >= maxSteps) {
+      budgetExceeded = true;
+      evalValue = { error: '#BUDGET!' };
     } else {
       const remainingSteps = Math.max(1, maxSteps - workCount);
       const resolveCellByRef = (ref: string): FormulaScalar => {
@@ -2143,6 +2285,11 @@ export function evaluateLedgerTable(
               const startRow = hasHeaderRow ? 1 : 0;
               const targetSlug = columnSlugs[targetCol] ?? lowerSlug;
               for (let r = startRow; r < rowCount; r += 1) {
+                workCount += 1;
+                if (workCount > maxSteps) {
+                  budgetExceeded = true;
+                  return [{ error: '#BUDGET!' }];
+                }
                 if (r === cell.row && targetCol === cell.col) continue;
                 const candidate = rawByCoord.get(`${r}:${targetCol}`);
                 if (!candidate || candidate.row !== r) continue;
@@ -2170,17 +2317,26 @@ export function evaluateLedgerTable(
             const start = parseCellRefCoords(from);
             const end = parseCellRefCoords(to);
             if (!start || !end) return [{ error: '#REF!' }];
-            const minR = Math.min(start.row, end.row);
-            const maxR = Math.max(start.row, end.row);
-            const minC = Math.min(start.col, end.col);
-            const maxC = Math.max(start.col, end.col);
-            if ((maxR - minR + 1) * (maxC - minC + 1) > maxSteps) {
+            const minR = Math.max(0, Math.min(start.row, end.row));
+            const maxR = Math.min(rowCount - 1, Math.max(start.row, end.row));
+            const minC = Math.max(0, Math.min(start.col, end.col));
+            const maxC = Math.min(colCount - 1, Math.max(start.col, end.col));
+            if (minR > maxR || minC > maxC) return [];
+            const spanSize = (maxR - minR + 1) * (maxC - minC + 1);
+            if (workCount + spanSize > maxSteps) {
+              budgetExceeded = true;
+              workCount = maxSteps;
               return [{ error: '#BUDGET!' }];
             }
             const out: FormulaScalar[] = [];
             const seenRefs = new Set<string>();
             for (let r = minR; r <= maxR; r += 1) {
               for (let c = minC; c <= maxC; c += 1) {
+                workCount += 1;
+                if (workCount > maxSteps) {
+                  budgetExceeded = true;
+                  return [{ error: '#BUDGET!' }];
+                }
                 const target = rawByCoord.get(`${r}:${c}`);
                 if (!target || seenRefs.has(target.ref)) continue;
                 seenRefs.add(target.ref);
@@ -2193,6 +2349,7 @@ export function evaluateLedgerTable(
         { ...options?.limits, maxSteps: remainingSteps }
       );
       workCount += evalRes.steps;
+      if (workCount >= maxSteps) budgetExceeded = true;
       evalValue = evalRes.value;
     }
     visiting.delete(cell.ref);
@@ -2309,6 +2466,7 @@ export function evaluateLedgerTable(
   }
 
   const evaluation: LedgerEvaluation = {
+    ...(budgetExceeded ? { budgetExceeded: true } : {}),
     cellByCoord: evaluatedByCoord,
     cellByRef: evaluatedByRef,
     colCount,
@@ -2335,7 +2493,13 @@ function hasDangerousCsvLead(text: string): boolean {
   let idx = 0;
   while (idx < text.length) {
     const code = text.charCodeAt(idx);
-    if (code <= 0x20 || code === 0x00_a0 || code === 0xfe_ff) {
+    if (
+      code <= 0x20 ||
+      code === 0x00_a0 ||
+      (code >= 0x20_00 && code <= 0x20_0f) ||
+      code === 0x30_00 ||
+      code === 0xfe_ff
+    ) {
       if (code === 0x09 || code === 0x0a || code === 0x0d) {
         return true;
       }
@@ -2441,10 +2605,18 @@ export function exportRecordsRowsCsv(
   rows: ReadonlyArray<Readonly<Record<string, FormulaScalar>>>
 ): string {
   const headerLine = columns
-    .map((col) => sanitizeSpreadsheetCell(columnLabels[col] ?? col))
+    .map((col) =>
+      sanitizeSpreadsheetCell(
+        Object.hasOwn(columnLabels, col) ? columnLabels[col] : col
+      )
+    )
     .join(',');
   const bodyLines = rows.map((row) =>
-    columns.map((col) => sanitizeSpreadsheetCell(row[col] ?? null)).join(',')
+    columns
+      .map((col) =>
+        sanitizeSpreadsheetCell(Object.hasOwn(row, col) ? row[col] : null)
+      )
+      .join(',')
   );
   return [headerLine, ...bodyLines].join('\r\n');
 }
@@ -2509,21 +2681,48 @@ function findYamlKeySeparator(text: string): number {
   return -1;
 }
 
+function isSingleQuotedYamlLiteral(t: string): boolean {
+  if (t.length < 2) return false;
+  const quote = t[0];
+  if ((quote !== '"' && quote !== "'") || t.at(-1) !== quote) return false;
+  for (let i = 1; i < t.length - 1; i += 1) {
+    const ch = t[i];
+    if (quote === '"' && ch === '\\') {
+      i += 1;
+      if (i >= t.length - 1) return false;
+      continue;
+    }
+    if (quote === "'" && ch === "'" && t[i + 1] === "'") {
+      i += 1;
+      continue;
+    }
+    if (ch === quote) return false;
+  }
+  return true;
+}
+
 function unquoteYamlString(raw: string): string {
   const t = raw.trim();
-  if (t.length >= 2 && t.startsWith('"') && t.endsWith('"')) {
-    return t
-      .slice(1, -1)
-      .replaceAll('\\n', '\n')
-      .replaceAll('\\t', '\t')
-      .replaceAll('\\r', '\r')
-      .replaceAll('\\"', '"')
-      .replaceAll('\\\\', '\\');
+  if (!isSingleQuotedYamlLiteral(t)) return t;
+  if (t.startsWith('"')) {
+    return t.slice(1, -1).replace(/\\([\\"nrt])/g, (_match, esc: string) => {
+      switch (esc) {
+        case 'n': {
+          return '\n';
+        }
+        case 'r': {
+          return '\r';
+        }
+        case 't': {
+          return '\t';
+        }
+        default: {
+          return esc;
+        }
+      }
+    });
   }
-  if (t.length >= 2 && t.startsWith("'") && t.endsWith("'")) {
-    return t.slice(1, -1).replaceAll("''", "'");
-  }
-  return t;
+  return t.slice(1, -1).replaceAll("''", "'");
 }
 
 const UTF8_ENCODER = new TextEncoder();
@@ -2587,10 +2786,7 @@ function parseYamlScalar(
   if (!t || t === 'null' || t === '~') return null;
   if (t === 'true') return true;
   if (t === 'false') return false;
-  if (
-    (t.startsWith('"') && t.endsWith('"')) ||
-    (t.startsWith("'") && t.endsWith("'"))
-  ) {
+  if (isSingleQuotedYamlLiteral(t)) {
     return unquoteYamlString(t);
   }
   if (t.startsWith('[') && t.endsWith(']')) {
@@ -2634,6 +2830,19 @@ function parseYamlDocument(
   }
 
   let index = 0;
+
+  const parseChildBlock = (parentIndent: number, depth: number): unknown => {
+    if (index < lines.length) {
+      const nextLine = lines[index];
+      if (
+        nextLine.indent === parentIndent &&
+        (nextLine.text === '-' || nextLine.text.startsWith('- '))
+      ) {
+        return parseBlock(parentIndent, depth);
+      }
+    }
+    return parseBlock(parentIndent + 1, depth);
+  };
 
   const parseBlock = (minIndent: number, depth: number): unknown => {
     if (depth > MAX_YAML_DEPTH) {
@@ -2683,7 +2892,7 @@ function parseYamlDocument(
             index += 1;
             if (isBlockedPropertyKey(subKey)) continue;
             if (!subVal) {
-              itemObj[subKey] = parseBlock(sub.indent + 1, depth + 1);
+              itemObj[subKey] = parseChildBlock(sub.indent, depth + 1);
             } else {
               itemObj[subKey] = parseYamlScalar(subVal, depth + 1, diagnostics);
             }
@@ -2717,7 +2926,7 @@ function parseYamlDocument(
       const valStr = line.text.slice(colonIdx + 1).trim();
       index += 1;
       if (isBlockedPropertyKey(key)) {
-        if (!valStr) parseBlock(mapIndent + 1, depth + 1);
+        if (!valStr) parseChildBlock(mapIndent, depth + 1);
         continue;
       }
       if (valStr === '|' || valStr === '>') {
@@ -2728,7 +2937,7 @@ function parseYamlDocument(
         }
         obj[key] = blockLines.join(valStr === '|' ? '\n' : ' ');
       } else if (!valStr) {
-        obj[key] = parseBlock(mapIndent + 1, depth + 1);
+        obj[key] = parseChildBlock(mapIndent, depth + 1);
       } else {
         obj[key] = parseYamlScalar(valStr, depth + 1, diagnostics);
       }
@@ -2956,10 +3165,19 @@ export function parseBasesQuerySpec(yaml: string): BasesParseResult {
     typeof value.formulas === 'object' &&
     !Array.isArray(value.formulas)
   ) {
-    for (const [key, expr] of Object.entries(
+    for (const [key, rawExpr] of Object.entries(
       value.formulas as Record<string, unknown>
     )) {
-      if (isBlockedPropertyKey(key) || typeof expr !== 'string') continue;
+      if (isBlockedPropertyKey(key)) continue;
+      let expr: string | null = null;
+      if (typeof rawExpr === 'string') {
+        expr = rawExpr;
+      } else if (isDecimalValue(rawExpr)) {
+        expr = rawExpr.value;
+      } else if (typeof rawExpr === 'boolean' || typeof rawExpr === 'number') {
+        expr = String(rawExpr);
+      }
+      if (expr === null) continue;
       const parsed = parseFormula(expr);
       if (!parsed.ok) {
         diagnostics.push(`Invalid formula "${key}": ${parsed.message}`);
@@ -3312,9 +3530,11 @@ export function evaluateBasesQuery(
             if (path[0] === 'file' && path[1]) {
               return readFileMetaProperty(currentRecord.file, path[1]);
             }
-            if (path[0] && Object.hasOwn(currentRecord.properties, path[0])) {
+            const propKey =
+              path[0] === 'properties' && path[1] ? path[1] : (path[0] ?? '');
+            if (propKey && Object.hasOwn(currentRecord.properties, propKey)) {
               return normalizeCanonicalScalar(
-                currentRecord.properties[path[0]]
+                currentRecord.properties[propKey]
               );
             }
             return null;
@@ -3356,9 +3576,12 @@ export function evaluateBasesQuery(
     }
   }
 
-  const columnLabels: Record<string, string> = {};
+  const columnLabels = Object.create(null) as Record<string, string>;
   for (const col of columns) {
-    const customLabel = specProperties[col]?.displayName;
+    if (isBlockedPropertyKey(col)) continue;
+    const customLabel = Object.hasOwn(specProperties, col)
+      ? specProperties[col]?.displayName
+      : undefined;
     if (customLabel) {
       columnLabels[col] = customLabel;
     } else if (col === 'file.name') {
@@ -3533,6 +3756,11 @@ function isValidBasesFilter(value: unknown, depth = 0): boolean {
   );
 }
 
+function hasBlockedPathKey(raw: string): boolean {
+  if (!raw || isBlockedPropertyKey(raw)) return true;
+  return raw.split('.').some((seg) => !seg || isBlockedPropertyKey(seg));
+}
+
 export function isValidBasesQuerySpec(value: unknown): value is BasesQuerySpec {
   if (!isPlainObj(value)) return false;
   if (!Array.isArray(value.views) || value.views.length === 0) return false;
@@ -3541,20 +3769,20 @@ export function isValidBasesQuerySpec(value: unknown): value is BasesQuerySpec {
   }
   if (value.formulas !== undefined) {
     if (!isPlainObj(value.formulas)) return false;
-    for (const v of Object.values(value.formulas)) {
-      if (typeof v !== 'string') return false;
+    for (const [k, v] of Object.entries(value.formulas)) {
+      if (isBlockedPropertyKey(k) || typeof v !== 'string') return false;
     }
   }
   if (value.summaries !== undefined) {
     if (!isPlainObj(value.summaries)) return false;
-    for (const v of Object.values(value.summaries)) {
-      if (typeof v !== 'string') return false;
+    for (const [k, v] of Object.entries(value.summaries)) {
+      if (hasBlockedPathKey(k) || typeof v !== 'string') return false;
     }
   }
   if (value.properties !== undefined) {
     if (!isPlainObj(value.properties)) return false;
-    for (const meta of Object.values(value.properties)) {
-      if (!isPlainObj(meta)) return false;
+    for (const [k, meta] of Object.entries(value.properties)) {
+      if (hasBlockedPathKey(k) || !isPlainObj(meta)) return false;
       if (
         meta.displayName !== undefined &&
         typeof meta.displayName !== 'string'
@@ -3583,7 +3811,9 @@ export function isValidBasesQuerySpec(value: unknown): value is BasesQuerySpec {
     if (
       view.order !== undefined &&
       (!Array.isArray(view.order) ||
-        !view.order.every((c) => typeof c === 'string'))
+        !view.order.every(
+          (c) => typeof c === 'string' && !hasBlockedPathKey(c)
+        ))
     ) {
       return false;
     }
@@ -3601,6 +3831,7 @@ export function isValidBasesQuerySpec(value: unknown): value is BasesQuerySpec {
         if (
           !isPlainObj(s) ||
           typeof s.property !== 'string' ||
+          hasBlockedPathKey(s.property) ||
           (s.direction !== 'asc' && s.direction !== 'desc')
         ) {
           return false;
@@ -3611,14 +3842,15 @@ export function isValidBasesQuerySpec(value: unknown): value is BasesQuerySpec {
       view.groupBy !== undefined &&
       (!isPlainObj(view.groupBy) ||
         typeof view.groupBy.property !== 'string' ||
+        hasBlockedPathKey(view.groupBy.property) ||
         (view.groupBy.direction !== 'asc' && view.groupBy.direction !== 'desc'))
     ) {
       return false;
     }
     if (view.summaries !== undefined) {
       if (!isPlainObj(view.summaries)) return false;
-      for (const v of Object.values(view.summaries)) {
-        if (typeof v !== 'string') return false;
+      for (const [k, v] of Object.entries(view.summaries)) {
+        if (hasBlockedPathKey(k) || typeof v !== 'string') return false;
       }
     }
   }

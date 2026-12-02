@@ -83,12 +83,14 @@ const INITIAL_BASE_QUERY = [
   'properties:',
   '  file.name:',
   '    displayName: Deal Note',
+  '  formula.arr:',
+  '    displayName: Monthly Value ($)',
   '  formula.formatted_arr:',
   '    displayName: Monthly Value',
   'views:',
   '  - type: table',
   '    name: Pipeline Table',
-  '    order: [title, owner, status, seats, formula.formatted_arr]',
+  '    order: [title, owner, status, seats, formula.arr]',
   '    sort:',
   '      - property: formula.arr',
   '        direction: DESC',
@@ -311,7 +313,7 @@ export default function RecordsDemo() {
   };
 
   return (
-    <div className="mx-auto flex w-full max-w-6xl flex-col gap-4 p-4 lg:flex-row">
+    <div className="mx-auto flex w-full max-w-6xl flex-col gap-4 p-4 xl:flex-row">
       <div className="min-w-0 flex-1 rounded-lg border border-border bg-background">
         <EditorRoot editor={editor}>
           <EditorFrame>
@@ -322,7 +324,7 @@ export default function RecordsDemo() {
         </EditorRoot>
       </div>
 
-      <aside className="flex w-full shrink-0 flex-col gap-3 rounded-lg border border-border bg-card p-3 lg:w-80">
+      <aside className="flex w-full shrink-0 flex-col gap-3 rounded-lg border border-border bg-card p-3 xl:w-80">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-1.5 text-sm font-semibold">
             <FileTextIcon className="size-4" />
