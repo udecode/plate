@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-03-polish-mobile-webview-bridge-demo",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-03-polish-mobile-webview-bridge-demo.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-03",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Redesign mobile WebView bridge demo into a Lisbon weekend note with a single host control bar and activity popover",
+  "targets": [
+    {
+      "name": "mobile-webview-bridge-demo",
+      "files": [
+        "apps/www/src/registry/examples/mobile-webview-bridge-demo.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-03-mobile-webview-bridge-redesign-demo-into-lisbon-83b9aa23",
+      "kind": "behavior",
+      "summary": "Redesign mobile WebView bridge demo into a Lisbon weekend note with a single host control bar and activity popover",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["mobile-webview-bridge-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-03",
+          "entry": "2026-12-03-polish-mobile-webview-bridge-demo",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

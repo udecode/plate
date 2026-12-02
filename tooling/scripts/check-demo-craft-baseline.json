@@ -10,9 +10,6 @@
     "apps/www/src/registry/examples/huge-document-demo.tsx": ["loc>300"],
     "apps/www/src/registry/examples/ink-gestures-demo.tsx": ["loc>300"],
     "apps/www/src/registry/examples/markdown-streaming-demo.tsx": ["loc>300"],
-    "apps/www/src/registry/examples/mobile-webview-bridge-demo.tsx": [
-      "loc>300"
-    ],
     "apps/www/src/registry/examples/pagination-demo.tsx": ["loc>300"],
     "apps/www/src/registry/examples/pengpt-demo.tsx": ["loc>300"],
     "apps/www/src/registry/examples/procedure-demo.tsx": ["loc>300"],
@@ -36,10 +33,6 @@
     "apps/www/src/registry/examples/ink-demo.tsx": ["JSON.stringify({"],
     "apps/www/src/registry/examples/installation-next-04-value-demo.tsx": [
       "localStorage.setItem(storageKey(), JSON.stringify(innerValue));"
-    ],
-    "apps/www/src/registry/examples/mobile-webview-bridge-demo.tsx": [
-      "{JSON.stringify(entry.payload)}",
-      "activeBridge?.receive(JSON.stringify(message));"
     ],
     "apps/www/src/registry/examples/smart-chip-demo.tsx": [
       "{JSON.stringify(editor.read.value(), null, 2)}"

@@ -1,6 +1,11 @@
 {
   "schemaVersion": 1,
   "components": {
+    "mobile-webview-bridge-demo": [
+      "2026-12-03-polish-mobile-webview-bridge-demo",
+      "2026-12-02-mobile-webview-bridge",
+      "2026-12-02-wave-2a-product-demos"
+    ],
     "playbook": [
       "2026-12-02-add-clause-playbook",
       "2026-12-02-simplify-guardrails-playbook-demos"
@@ -405,10 +410,6 @@
     "mobile-diff": ["2026-12-02-mobile-diff-demo"],
     "mobile-diff-demo": ["2026-12-02-mobile-diff-demo"],
     "mobile-webview-bridge": ["2026-12-02-mobile-webview-bridge"],
-    "mobile-webview-bridge-demo": [
-      "2026-12-02-mobile-webview-bridge",
-      "2026-12-02-wave-2a-product-demos"
-    ],
     "pengpt": ["2026-12-02-pengpt-demo"],
     "pengpt-demo": [
       "2026-12-02-pengpt-demo",

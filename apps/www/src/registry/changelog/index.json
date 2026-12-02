@@ -2,6 +2,24 @@
   "schemaVersion": 1,
   "events": [
     {
+      "id": "2026-12-03-polish-mobile-webview-bridge-demo",
+      "href": "/registry/changelog/2026-12-03-polish-mobile-webview-bridge-demo.json",
+      "status": "draft",
+      "kind": "behavior",
+      "summary": "Redesign mobile WebView bridge demo into a Lisbon weekend note with a single host control bar and activity popover",
+      "change": {
+        "type": "source",
+        "date": "2026-12-03",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["mobile-webview-bridge-demo"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-02-add-clause-playbook",
       "href": "/registry/changelog/2026-12-02-add-clause-playbook.json",
       "status": "draft",

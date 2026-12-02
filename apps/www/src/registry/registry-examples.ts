@@ -685,7 +685,7 @@ export const demoExamples: Registry['items'] = (
     },
     {
       description:
-        'A Plate editor inside a phone WebView, driven by a native toolbar, keyboard insets, read-only lock, and a reload that restores the draft, with the postMessage protocol log one click away.',
+        'Edit Lisbon weekend trip notes in a Plate WebView on a phone, format them from a native toolbar, open the keyboard or lock the note, and reload the WebView to watch the draft come straight back.',
       files: [
         {
           path: 'examples/mobile-webview-bridge-demo.tsx',

@@ -1,5 +1,5 @@
 {
-  "generation": "bcc2b6f44acee1099d584cdb5d69e5d4f7311e758e3fe2eba5c410c78f3c33ee",
+  "generation": "f3e1e60cac1e23f876d80aa36ad53326af920c061d166861e06c7101da55630b",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -7971,7 +7971,7 @@
           ]
         },
         {
-          "description": "A Plate editor inside a phone WebView, driven by a native toolbar, keyboard insets, read-only lock, and a reload that restores the draft, with the postMessage protocol log one click away.",
+          "description": "Edit Lisbon weekend trip notes in a Plate WebView on a phone, format them from a native toolbar, open the keyboard or lock the note, and reload the WebView to watch the draft come straight back.",
           "files": [
             {
               "path": "examples/mobile-webview-bridge-demo.tsx",
@@ -7991,7 +7991,6 @@
           "title": "Mobile WebView Bridge",
           "type": "registry:example",
           "dependencies": [
-            "cn",
             "diff-match-patch-ts@^0.6.0",
             "lucide-react",
             "platejs"
@@ -8003,7 +8002,8 @@
             "@plate/list",
             "@plate/mobile-webview-bridge",
             "button",
-            "collapsible"
+            "popover",
+            "toggle"
           ]
         },
         {
@@ -18597,7 +18597,7 @@
           ]
         },
         {
-          "description": "A Plate editor inside a phone WebView, driven by a native toolbar, keyboard insets, read-only lock, and a reload that restores the draft, with the postMessage protocol log one click away.",
+          "description": "Edit Lisbon weekend trip notes in a Plate WebView on a phone, format them from a native toolbar, open the keyboard or lock the note, and reload the WebView to watch the draft come straight back.",
           "files": [
             {
               "path": "examples/mobile-webview-bridge-demo.tsx",
@@ -18617,7 +18617,6 @@
           "title": "Mobile WebView Bridge",
           "type": "registry:example",
           "dependencies": [
-            "cn",
             "diff-match-patch-ts@^0.6.0",
             "lucide-react",
             "platejs"
@@ -18629,7 +18628,8 @@
             "@plate/list",
             "@plate/mobile-webview-bridge",
             "button",
-            "collapsible"
+            "popover",
+            "toggle"
           ]
         },
         {
