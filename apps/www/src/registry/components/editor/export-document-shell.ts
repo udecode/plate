@@ -5,7 +5,7 @@ const PRINT_CLEANUP_TIMEOUT = 60_000;
 
 const ALWAYS_KEEP_LAYERS = new Set(['base', 'properties', 'theme']);
 const ROOT_SELECTOR_RE =
-  /^(?::root|:host|html|body|\*|\.dark(?:\s|$)|\[data-theme\b)/i;
+  /^(?::root|:host|:scope|html|body|\*|\.dark(?:\s|$)|\[data-theme\b)/i;
 const DYNAMIC_PSEUDOS = new Set([
   'active',
   'after',
@@ -39,6 +39,12 @@ export const escapeHtml = (value: string) =>
     .replaceAll('>', '&gt;')
     .replaceAll('"', '&quot;')
     .replaceAll("'", '&#39;');
+
+export const stripDarkClass = (className: string) =>
+  className
+    .split(/\s+/)
+    .filter((token) => token && token !== 'dark')
+    .join(' ');
 
 export const absoluteCssUrls = (css: string, base: string) =>
   css.replaceAll(/url\(\s*(['"]?)([^)'"]+)\1\s*\)/gi, (match, quote, raw) => {
@@ -108,7 +114,44 @@ const splitSelectorList = (selectorText: string): string[] => {
   return selectors;
 };
 
-const stripDynamicPseudos = (selector: string): string => {
+const isDynamicPseudoName = (name: string) =>
+  DYNAMIC_PSEUDOS.has(name) ||
+  name.startsWith('-webkit-') ||
+  name.startsWith('-moz-') ||
+  name.startsWith('webkit-') ||
+  name.startsWith('moz-');
+
+const findMatchingParen = (text: string, openIndex: number): number => {
+  let depth = 1;
+  let i = openIndex + 1;
+  let quote = '';
+
+  while (i < text.length && depth > 0) {
+    const ch = text[i];
+
+    if (quote) {
+      if (ch === '\\') i += 1;
+      else if (ch === quote) quote = '';
+    } else if (ch === '\\') {
+      i += 1;
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === '(') {
+      depth += 1;
+    } else if (ch === ')') {
+      depth -= 1;
+    }
+    i += 1;
+  }
+
+  return depth === 0 ? i - 1 : -1;
+};
+
+// Strips dynamic pseudo-classes/elements without touching escaped Tailwind
+// class names (such as `\:hover` or `\:before`). Rewrites forgiving `:is(...)`
+// and `:where(...)` lists so removing a standalone pseudo never produces an
+// empty argument that silently returns `null` from `querySelector`.
+const stripDynamicPseudos = (selector: string): string | null => {
   let out = '';
   let i = 0;
   let quote = '';
@@ -149,24 +192,56 @@ const stripDynamicPseudos = (selector: string): string => {
 
       const name = selector.slice(nameStart, j).toLowerCase();
 
-      if (
-        DYNAMIC_PSEUDOS.has(name) ||
-        name.startsWith('-webkit-') ||
-        name.startsWith('-moz-') ||
-        name.startsWith('webkit-') ||
-        name.startsWith('moz-')
-      ) {
-        if (selector[j] === '(') {
-          let depth = 1;
+      if (name === 'scope') return null;
 
-          j += 1;
-          while (j < selector.length && depth > 0) {
-            if (selector[j] === '(') depth += 1;
-            else if (selector[j] === ')') depth -= 1;
-            j += 1;
-          }
+      if (isDynamicPseudoName(name)) {
+        if (selector[j] === '(') {
+          const close = findMatchingParen(selector, j);
+
+          if (close === -1) return null;
+          j = close + 1;
         }
         i = j;
+        continue;
+      }
+
+      if (
+        !isDouble &&
+        selector[j] === '(' &&
+        (name === 'is' || name === 'where' || name === 'has' || name === 'not')
+      ) {
+        const close = findMatchingParen(selector, j);
+
+        if (close === -1) return null;
+
+        const innerRaw = selector.slice(j + 1, close);
+        const parts = splitSelectorList(innerRaw);
+        const rewritten: string[] = [];
+        let sawEmpty = false;
+
+        for (const part of parts) {
+          const cleaned = stripDynamicPseudos(part);
+
+          if (cleaned === null) return null;
+          if (!cleaned || /[>+~]$/.test(cleaned)) {
+            sawEmpty = true;
+            if (name === 'is' || name === 'where') {
+              rewritten.push('*');
+            }
+          } else {
+            rewritten.push(cleaned);
+          }
+        }
+
+        if (name === 'has' || name === 'not') {
+          if (!sawEmpty && rewritten.length > 0) {
+            out += `:${name}(${rewritten.join(', ')})`;
+          }
+        } else if (rewritten.length > 0) {
+          out += `:${name}(${rewritten.join(', ')})`;
+        }
+
+        i = close + 1;
         continue;
       }
     }
@@ -194,6 +269,18 @@ const isKeyframesRule = (rule: CSSRule): rule is CSSKeyframesRule =>
   isGroupingRule(rule) &&
   rule.cssText.trimStart().toLowerCase().startsWith('@keyframes');
 
+type CollectedKeyframe = Readonly<{
+  cssText: string;
+  name: string;
+  wrappers: readonly string[];
+}>;
+
+const wrapCss = (cssText: string, wrappers: readonly string[]): string =>
+  wrappers.reduceRight(
+    (inner, prelude) => `${prelude} {\n${inner}\n}`,
+    cssText
+  );
+
 const styleRuleMatchesDocument = (
   rule: CSSStyleRule,
   probeDoc: Document
@@ -205,7 +292,7 @@ const styleRuleMatchesDocument = (
 
     const stripped = stripDynamicPseudos(selector);
 
-    if (!stripped || /[>+~]$/.test(stripped)) return true;
+    if (stripped === null || !stripped || /[>+~]$/.test(stripped)) return true;
 
     try {
       if (probeDoc.querySelector(stripped) !== null) return true;
@@ -221,14 +308,21 @@ const styleRuleMatchesDocument = (
 const pruneRuleList = (
   rules: CSSRuleList,
   probeDoc: Document,
-  keyframes: CSSKeyframesRule[],
-  keepAll: boolean
+  keyframes: CollectedKeyframe[],
+  keepAll: boolean,
+  wrappers: readonly string[] = []
 ): string[] => {
   const kept: string[] = [];
 
   for (const rule of Array.from(rules)) {
     if (isKeyframesRule(rule)) {
-      keyframes.push(rule);
+      if (rule.name) {
+        keyframes.push({
+          cssText: rule.cssText,
+          name: rule.name,
+          wrappers,
+        });
+      }
       continue;
     }
 
@@ -245,6 +339,7 @@ const pruneRuleList = (
 
       if (lower.startsWith('@layer')) {
         const layerName = (rule.name ?? '').trim();
+        const layerPrelude = layerName ? `@layer ${layerName}` : '@layer';
 
         if (keepAll || ALWAYS_KEEP_LAYERS.has(layerName)) {
           kept.push(rule.cssText);
@@ -253,17 +348,19 @@ const pruneRuleList = (
             rule.cssRules,
             probeDoc,
             keyframes,
-            false
+            false,
+            [...wrappers, layerPrelude]
           );
 
           if (inner.length > 0) {
-            kept.push(
-              layerName
-                ? `@layer ${layerName} {\n${inner.join('\n')}\n}`
-                : `@layer {\n${inner.join('\n')}\n}`
-            );
+            kept.push(`${layerPrelude} {\n${inner.join('\n')}\n}`);
           }
         }
+        continue;
+      }
+
+      if (lower.startsWith('@scope')) {
+        kept.push(rule.cssText);
         continue;
       }
 
@@ -275,7 +372,8 @@ const pruneRuleList = (
           rule.cssRules,
           probeDoc,
           keyframes,
-          keepAll
+          keepAll,
+          [...wrappers, prelude]
         );
 
         if (inner.length > 0) {
@@ -331,53 +429,104 @@ export const readAppStyles = (
         })
       : null;
 
-  return Array.from(ownerDocument.styleSheets, (sheet) => {
-    try {
-      let css: string;
+  if (!probeDoc) {
+    return Array.from(ownerDocument.styleSheets, (sheet) => {
+      try {
+        const css = Array.from(sheet.cssRules, (rule) => rule.cssText).join(
+          '\n'
+        );
 
-      if (probeDoc) {
-        const keyframes: CSSKeyframesRule[] = [];
-        const kept = pruneRuleList(sheet.cssRules, probeDoc, keyframes, false);
-        const baseCss = kept.join('\n');
-        const usedKeyframes = keyframes
-          .filter(
-            (kf) =>
-              kf.name &&
-              (baseCss.includes(kf.name) || options?.html?.includes(kf.name))
-          )
-          .map((kf) => kf.cssText);
+        if (!css.trim()) return '';
 
-        css = [...kept, ...usedKeyframes].join('\n');
-      } else {
-        css = Array.from(sheet.cssRules, (rule) => rule.cssText).join('\n');
+        const safeCss = absoluteCssUrls(
+          css,
+          sheet.href ?? ownerDocument.baseURI
+        ).replaceAll(/<\/(style)/gi, '<\\/$1');
+
+        return `<style>${safeCss}</style>`;
+      } catch {
+        // Cross-origin rules are unreadable; keep the app's link instead.
+        return sheet.href
+          ? `<link rel="stylesheet" href="${escapeHtml(sheet.href)}" />`
+          : '';
       }
+    })
+      .filter(Boolean)
+      .join('\n');
+  }
+
+  type SheetEntry =
+    | Readonly<{
+        base: string;
+        kept: string[];
+        keyframes: CollectedKeyframe[];
+        kind: 'inline';
+      }>
+    | Readonly<{ href: string; kind: 'link' }>;
+
+  const entries: SheetEntry[] = [];
+
+  for (const sheet of Array.from(ownerDocument.styleSheets)) {
+    try {
+      const keyframes: CollectedKeyframe[] = [];
+      const kept = pruneRuleList(sheet.cssRules, probeDoc, keyframes, false);
+
+      entries.push({
+        base: sheet.href ?? ownerDocument.baseURI,
+        kept,
+        keyframes,
+        kind: 'inline',
+      });
+    } catch {
+      if (sheet.href) {
+        entries.push({ href: sheet.href, kind: 'link' });
+      }
+    }
+  }
+
+  const allKeptCss = entries
+    .flatMap((entry) => (entry.kind === 'inline' ? entry.kept : []))
+    .join('\n');
+  const htmlHaystack = options?.html ?? '';
+
+  return entries
+    .map((entry) => {
+      if (entry.kind === 'link') {
+        return `<link rel="stylesheet" href="${escapeHtml(entry.href)}" />`;
+      }
+
+      const usedKeyframes = entry.keyframes
+        .filter(
+          (kf) => allKeptCss.includes(kf.name) || htmlHaystack.includes(kf.name)
+        )
+        .map((kf) => wrapCss(kf.cssText, kf.wrappers));
+      const css = [...entry.kept, ...usedKeyframes].join('\n');
 
       if (!css.trim()) return '';
 
-      const safeCss = absoluteCssUrls(
-        css,
-        sheet.href ?? ownerDocument.baseURI
-      ).replaceAll(/<\/(style)/gi, '<\\/$1');
+      const safeCss = absoluteCssUrls(css, entry.base).replaceAll(
+        /<\/(style)/gi,
+        '<\\/$1'
+      );
 
       return `<style>${safeCss}</style>`;
-    } catch {
-      // Cross-origin rules are unreadable; keep the app's link instead.
-      return sheet.href
-        ? `<link rel="stylesheet" href="${escapeHtml(sheet.href)}" />`
-        : '';
-    }
-  })
+    })
     .filter(Boolean)
     .join('\n');
 };
 
-const waitAtMost = (ms: number, ...tasks: Array<Promise<unknown>>) =>
-  Promise.race([
+const waitAtMost = (ms: number, ...tasks: Array<Promise<unknown>>) => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  return Promise.race([
     Promise.allSettled(tasks),
     new Promise((resolve) => {
-      setTimeout(resolve, ms);
+      timer = setTimeout(resolve, ms);
     }),
-  ]);
+  ]).finally(() => {
+    if (timer !== undefined) clearTimeout(timer);
+  });
+};
 
 const waitForPrintResources = (doc: Document, timeoutMs: number) => {
   const fontsReady =
@@ -431,6 +580,7 @@ export async function printHtmlDocument(
   options: Readonly<{
     cleanupTimeoutMs?: number;
     isCancelled?: () => boolean;
+    onCleanup?: () => void;
     onFrameReady?: (remove: () => void) => void;
     ownerDocument?: Document;
     readyTimeoutMs?: number;
@@ -460,9 +610,13 @@ export async function printHtmlDocument(
     );
   });
 
+  let removed = false;
   const remove = () => {
+    if (removed) return;
+    removed = true;
     clearTimeout(timer);
     frame.remove();
+    options.onCleanup?.();
   };
   const timer = setTimeout(remove, cleanupTimeoutMs);
 

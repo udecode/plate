@@ -35,6 +35,7 @@ import {
   escapeHtml,
   printHtmlDocument,
   readAppStyles,
+  stripDarkClass,
 } from '@/registry/components/editor/export-document-shell';
 import { BaseEditorKit } from '@/registry/components/editor/plugins-static';
 
@@ -321,6 +322,7 @@ export async function printDeck(
   }
 
   const ownerDoc = editor.api.dom.resolveWindow()?.document ?? document;
+  const printBodyClass = escapeHtml(stripDarkClass(ownerDoc.body.className));
   const styles = readAppStyles(ownerDoc);
   const printHtml = [
     '<!DOCTYPE html>',
@@ -340,7 +342,7 @@ export async function printDeck(
     '.deck-print-notes { position: absolute; left: 32px; right: 32px; bottom: 16px; border-top: 1px solid #d1d5db; padding-top: 8px; font-size: 12px; color: #4b5563; white-space: pre-wrap; background: rgba(255,255,255,0.92); }',
     '</style>',
     '</head>',
-    '<body>',
+    `<body${printBodyClass ? ` class="${printBodyClass}"` : ''}>`,
     ...renderedSlides,
     '</body>',
     '</html>',

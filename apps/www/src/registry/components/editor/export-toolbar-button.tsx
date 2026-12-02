@@ -24,6 +24,7 @@ import {
   escapeHtml,
   printHtmlDocument,
   readAppStyles,
+  stripDarkClass,
 } from '@/registry/components/editor/export-document-shell';
 import {
   FloatingPopover,
@@ -121,14 +122,14 @@ const formatPrintPageRule = (
         : null;
   const size =
     explicitSize ??
-    (settings ? (settings.preset === 'a4' ? 'A4' : 'letter') : null);
+    (settings ? (settings.preset === 'a4' ? 'A4' : 'letter') : 'letter');
   const margins = settings
     ? typeof settings.margins === 'number'
       ? `${settings.margins}px`
       : `${settings.margins.top}px ${settings.margins.right}px ${settings.margins.bottom}px ${settings.margins.left}px`
     : '16mm';
   const declarations = [
-    ...(size ? [`size: ${size};`] : []),
+    `size: ${size};`,
     `margin: ${margins};`,
     ...(options.pageNumber
       ? [
@@ -524,15 +525,20 @@ export function ExportToolbarButton({ filename }: { filename?: string } = {}) {
         const result = await renderHtml(
           '0 max(clamp(24px, 12.5%, 64px), calc(50% - 350px))'
         );
+        if (!mountedRef.current) return;
+
         const isDark =
           htmlTheme === 'dark'
             ? true
             : htmlTheme === 'light'
               ? false
               : ownerDoc.documentElement.classList.contains('dark');
-        const bodyClass = escapeHtml(ownerDoc.body.className);
+        const rawBodyClass = isDark
+          ? ownerDoc.body.className
+          : stripDarkClass(ownerDoc.body.className);
+        const bodyClass = escapeHtml(rawBodyClass);
         const styles = readAppStyles(ownerDoc, {
-          bodyClass: ownerDoc.body.className,
+          bodyClass: rawBodyClass,
           html: result.data,
           isDark,
         });
@@ -710,6 +716,9 @@ export function ExportToolbarButton({ filename }: { filename?: string } = {}) {
         if (!mountedRef.current) return;
 
         const ownerDoc = getOwnerDocument();
+        const printBodyClass = escapeHtml(
+          stripDarkClass(ownerDoc.body.className)
+        );
         // Print on white paper whatever theme the app shows.
         const html = `<!DOCTYPE html>
 <html lang="en">
@@ -722,22 +731,22 @@ export function ExportToolbarButton({ filename }: { filename?: string } = {}) {
       html, body { background: #fff; color: #000; color-scheme: light; margin: 0; }
     </style>
   </head>
-  <body>
+  <body${printBodyClass ? ` class="${printBodyClass}"` : ''}>
     ${result.data}
   </body>
 </html>`;
         removePrintFrameRef.current?.();
+        let activeRemove: (() => void) | null = null;
         const printed = await printHtmlDocument(html, {
           isCancelled: () => !mountedRef.current,
+          onCleanup: () => {
+            if (activeRemove && removePrintFrameRef.current === activeRemove) {
+              removePrintFrameRef.current = null;
+            }
+          },
           onFrameReady: (remove) => {
-            const cleanup = () => {
-              remove();
-              if (removePrintFrameRef.current === cleanup) {
-                removePrintFrameRef.current = null;
-              }
-            };
-
-            removePrintFrameRef.current = cleanup;
+            activeRemove = remove;
+            removePrintFrameRef.current = remove;
           },
           ownerDocument: ownerDoc,
           strictLoad: true,
