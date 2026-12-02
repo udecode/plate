@@ -35,6 +35,32 @@ For a new project, scaffold a starter directly:
 npx shadcn@latest create @plate/editor-basic --preset b0 --base base
 ```
 
+### Authenticated Pro and Business registries
+
+Organizations on [Plate Pro](/docs/pro) or [Plate Business](/docs/business) can add the Bearer-authenticated `@plate-pro` and `@plate-business` registries to `components.json` so the shadcn MCP server inspects and installs paid slices with `PLATE_API_KEY`:
+
+```json
+{
+  "registries": {
+    "@plate": "https://platejs.org/r/{style}/{name}.json",
+    "@plate-pro": {
+      "url": "https://api.platejs.org/r/{name}.json",
+      "headers": {
+        "Authorization": "Bearer ${PLATE_API_KEY}"
+      }
+    },
+    "@plate-business": {
+      "url": "https://api.platejs.org/r/business/{name}.json",
+      "headers": {
+        "Authorization": "Bearer ${PLATE_API_KEY}"
+      }
+    }
+  }
+}
+```
+
+See [Pro Installation](/docs/pro/installation) for API key setup and [Pricing](/pricing) for plan details.
+
 ## Configure your coding tool
 
 ### Cursor

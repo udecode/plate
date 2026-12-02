@@ -50,8 +50,8 @@ export type PricingFaqItem = {
 export const PLATE_API_URL = 'https://api.platejs.org';
 export const PLATE_SALES_EMAIL = 'sales@platejs.org';
 
-const PRO_SLICE_COUNT = 24;
-const BUSINESS_CANARY_COUNT = 27;
+export const PRO_SLICE_COUNT = 24;
+export const BUSINESS_CANARY_COUNT = 27;
 
 // Flip to true once live USD Stripe Price IDs and api.platejs.org are deployed.
 export const PRICING_CHECKOUT_FLAGS = {
@@ -346,7 +346,7 @@ export const PRICING_FAQ: readonly PricingFaqItem[] = [
   },
   {
     answer:
-      'Pro ($1,490/yr, $124/mo equiv) and Business ($4,990/yr, $416/mo equiv) are annual licenses with no monthly plan. Because blueprints and security modules install directly as source code in your repo, annual licensing funds continuous upgrade skills, new slices, security updates, and plate verify CI while keeping perpetual fallback on installed code. Digital source licenses are non-refundable once accessed; evaluate first on the MIT core and live Potion and Paper demos.',
+      'Pro ($1,490/yr, $124/mo equiv) and Business ($4,990/yr, $416/mo equiv) are annual licenses with no monthly plan. Because blueprints and security modules install directly as source code in your repo, annual licensing funds continuous upgrade skills, new slices, security updates, and plate verify CI while keeping perpetual fallback on installed code. Digital source licenses are non-refundable once accessed; evaluate first on the MIT core and live Potion demo.',
     question: 'Why annual-only billing, and what happens if we do not renew?',
   },
   {

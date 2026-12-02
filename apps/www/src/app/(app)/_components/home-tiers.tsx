@@ -3,7 +3,11 @@ import Link from 'next/link';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
-import { PRICING_TIERS } from '@/lib/pricing';
+import {
+  BUSINESS_CANARY_COUNT,
+  PRICING_TIERS,
+  PRO_SLICE_COUNT,
+} from '@/lib/pricing';
 import { cn } from '@/lib/utils';
 
 type Locale = 'cn' | 'en';
@@ -82,7 +86,8 @@ const TIERS: ReadonlyArray<{
           <Code>Potion</Code> 实时蓝图与 <Code>Paper</Code>（抢先体验）
         </>,
         <>
-          24 个可组合、复制即拥有的 <Code>@plate-pro/*</Code> 切片
+          {PRO_SLICE_COUNT} 个可组合、复制即拥有的 <Code>@plate-pro/*</Code>{' '}
+          切片
         </>,
         '一条命令自托管部署技能（Cloudflare DO/D1、Expo EAS、Vercel）',
         '持续升级技能；取消订阅后保留已安装代码',
@@ -92,7 +97,8 @@ const TIERS: ReadonlyArray<{
           <Code>Potion</Code> live blueprint & <Code>Paper</Code> (early access)
         </>,
         <>
-          24 composable copy-owned <Code>@plate-pro/*</Code> slices
+          {PRO_SLICE_COUNT} composable copy-owned <Code>@plate-pro/*</Code>{' '}
+          slices
         </>,
         '1-command self-host deploy skills (Cloudflare DO/D1, Expo EAS, Vercel)',
         'Continuous upgrade skills; keep installed code if you cancel',
@@ -114,7 +120,8 @@ const TIERS: ReadonlyArray<{
         '确定性 AI 智能体沙箱与版本锁定审批',
         '零网络合规 PDF Worker 与不可变审计日志',
         <>
-          <Code>plate verify</Code> CI，含 26 个确定性安全金丝雀
+          <Code>plate verify</Code> CI，含 {BUSINESS_CANARY_COUNT}{' '}
+          个确定性安全金丝雀
         </>,
       ],
       en: [
@@ -122,7 +129,8 @@ const TIERS: ReadonlyArray<{
         'Deterministic AI agent sandboxes & revision-pinned approvals',
         'Zero-network compliance PDF worker & immutable audit logs',
         <>
-          <Code>plate verify</Code> CI with 26 deterministic security canaries
+          <Code>plate verify</Code> CI with {BUSINESS_CANARY_COUNT}{' '}
+          deterministic security canaries
         </>,
       ],
     },

@@ -52,6 +52,11 @@ const AGENTS_EXPORTS_SECTION: SidebarNavItem = {
       titleCn: 'llms-plugins.txt',
     },
     {
+      href: '/pricing.md',
+      title: 'pricing.md',
+      titleCn: 'pricing.md',
+    },
+    {
       href: '/llms-full.txt',
       title: 'llms-full.txt',
       titleCn: 'llms-full.txt',

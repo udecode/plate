@@ -50,9 +50,14 @@ Pick the smallest surface that covers your task instead of loading the entire do
 | `/llms.txt` | Remote single-shot orientation: core loop, section bundles, `.md` URLs, and every `@plate/<name>` install command. |
 | `/llms-agents.txt`, `/llms-guides.txt`, `/llms-plugins.txt` | Section bundles for reading one whole lane in a single fetch. |
 | `/docs/<path>.md` (or `Accept: text/markdown`) | Targeted single-page Markdown for any guide, plugin, component, or example. |
+| `/pricing.md` | Machine-readable Free (MIT), Pro, Business, and Enterprise pricing, deliverables, and buy-vs-build criteria. |
 | `/registry/changelog/index.json` & `components.json` | Machine-readable Plate UI update history for merging upstream copied UI changes safely. |
 
-Use [MCP Server](/docs/agents/mcp) to give coding tools direct access to `@plate` registry items, kits, and examples via the shadcn MCP server.
+Use [MCP Server](/docs/agents/mcp) to give coding tools direct access to `@plate`, `@plate-pro`, and `@plate-business` registry items, kits, and examples via the shadcn MCP server.
+
+## Pro and Business
+
+Every core package and the public `plate` skill stay MIT. [Plate Pro](/docs/pro) adds 24 `@plate-pro/*` slices plus 4 deploy and upgrade skills (`plate-deploy-cloudflare`, `plate-deploy-expo`, `plate-deploy-vercel`, `plate-upgrade`), and [Plate Business](/docs/business) adds `@plate-business/{security-kernel,compliance-pdf,security-proof}`, `plate-security-hardening`, and `plate verify` CI. Sync paid skills via `npx @platejs/cli skills sync` and compare tiers on [Pricing](/pricing) (`/pricing.md`).
 
 ## Connect a runtime agent to your editor
 

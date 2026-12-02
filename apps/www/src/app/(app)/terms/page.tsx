@@ -64,24 +64,31 @@ const SECTIONS = [
           <code>@plate/*</code> copied UI kits, under the MIT License.
         </li>
         <li>
-          <strong>Pro ($149/mo or $1,490/yr, flat per org):</strong> Potion,
-          Paper, Potion Mobile, 24 copy-owned <code>@plate-pro/*</code> slices
-          and 4 Pro skills (<code>plate-deploy-cloudflare</code>,{' '}
+          <strong>
+            Pro ($1,490/yr annual, $124/mo equiv, Beta rate, 1 org):
+          </strong>{' '}
+          Potion, Paper, Potion Mobile, 24 copy-owned <code>@plate-pro/*</code>{' '}
+          slices and 4 Pro skills (<code>plate-deploy-cloudflare</code>,{' '}
           <code>plate-deploy-expo</code>, <code>plate-deploy-vercel</code>,{' '}
-          <code>plate-upgrade</code>).
+          <code>plate-upgrade</code>). Annual only (no monthly plan).
         </li>
         <li>
-          <strong>Business ($499/mo or $4,990/yr, flat per org):</strong>{' '}
+          <strong>
+            Business ($4,990/yr annual, $416/mo equiv, Beta rate, 1 org):
+          </strong>{' '}
           everything in Pro, plus <code>@plate-business/security-kernel</code>,{' '}
           <code>@plate-business/compliance-pdf</code>,{' '}
           <code>@plate-business/security-proof</code> (27 must-fail security
           canaries), the <code>plate-security-hardening</code> skill and{' '}
-          <code>plate verify</code> CI.
+          <code>plate verify</code> CI. Annual only (no monthly plan).
         </li>
         <li>
-          <strong>Enterprise / OEM (from $2,000/mo):</strong> a custom annual or
-          OEM contract with OEM source redistribution rights, a custom DPA and
-          compliance attestation.
+          <strong>
+            Enterprise / OEM (Custom, async quote, no sales calls):
+          </strong>{' '}
+          a custom annual or OEM contract with multi-entity scope, OEM and
+          client source redistribution rights, a custom DPA and compliance
+          attestation.
         </li>
         <li>
           <strong>Founding Plus:</strong> buyers of the legacy €299 Personal and
@@ -100,8 +107,11 @@ const SECTIONS = [
       <>
         <p>
           The <Link href="/docs/license">Commercial License</Link> holds the
-          full license terms. A flat per-org license covers all your employees
-          and contractors, for unlimited End Products and Clients.
+          full license terms. A flat annual per-org license covers 1
+          organization with unlimited employees and contractors for unlimited
+          internal tools and your organization&apos;s own SaaS applications.
+          Agencies shipping commercial source into client codebases and AI app
+          builders redistributing source need Enterprise / OEM.
         </p>
         <p>
           If you cancel, you keep perpetual rights to every template, slice and
@@ -140,10 +150,12 @@ const SECTIONS = [
           receipts, API logs and GitHub invitation logs are proof of delivery.
         </p>
         <p>
-          We refund non-delivery and unresolved access issues. Email{' '}
+          Pro and Business are annual-only licenses (no monthly plan). Digital
+          source licenses are non-refundable once accessed. We refund
+          non-delivery and unresolved access issues: email{' '}
           <a href="mailto:zbeyens@udecode.dev">zbeyens@udecode.dev</a> within 7
-          days of purchase. We resolve access within 24 hours or give you a full
-          refund.
+          days of purchase and we resolve access within 24 hours or give you a
+          full refund.
         </p>
         <p>
           Before you open a payment dispute, you must email{' '}

@@ -7,8 +7,10 @@ import {
   Code2,
   Copy,
   FileText,
+  Link2,
   Sparkles,
 } from 'lucide-react';
+import * as React from 'react';
 import type { ComponentPropsWithoutRef, Ref } from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -32,7 +34,23 @@ import { Icons } from './icons';
 
 const DOCS_GITHUB_BRANCH = process.env.NEXT_PUBLIC_DOCS_BRANCH || 'next';
 
-const getMarkdownUrl = (url: string) => `${url}.md`;
+const TRAILING_SLASH_OR_MD_REGEX = /(?:\.md)?\/?$/;
+
+const getMarkdownUrl = (url: string) => {
+  try {
+    const parsed = new URL(url);
+    const normalizedPath = parsed.pathname.replace(
+      TRAILING_SLASH_OR_MD_REGEX,
+      ''
+    );
+
+    return `${parsed.origin}${normalizedPath}.md`;
+  } catch {
+    const withoutQueryOrHash = url.split(/[?#]/, 1)[0] ?? url;
+
+    return `${withoutQueryOrHash.replace(TRAILING_SLASH_OR_MD_REGEX, '')}.md`;
+  }
+};
 
 const getGitHubSourceUrl = (sourcePath: string | undefined) =>
   sourcePath
@@ -127,7 +145,7 @@ function DocsCopyPageItem({
 function DocsCopyPageTrigger({
   className,
   ...props
-}: ComponentPropsWithoutRef<typeof Button>) {
+}: React.ComponentProps<typeof Button>) {
   return (
     <Button
       {...props}
@@ -155,24 +173,44 @@ export function DocsCopyPage({
   sourcePath?: string;
   url: string;
 }) {
-  const { copyToClipboard, isCopied } = useCopyToClipboard();
+  const [popoverOpen, setPopoverOpen] = React.useState(false);
+  const {
+    copyToClipboard,
+    isCopied,
+    reset: resetPageCopied,
+  } = useCopyToClipboard();
+  const {
+    copyToClipboard: copyUrlToClipboard,
+    isCopied: isUrlCopied,
+    reset: resetUrlCopied,
+  } = useCopyToClipboard();
+  const markdownUrl = getMarkdownUrl(url);
   const context = { product, sourcePath, url };
   const visibleMenuItems = menuItems.filter((item) => item.getHref(context));
 
+  const handleCopyPage = () => {
+    resetUrlCopied();
+    copyToClipboard(page);
+  };
+
+  const handleCopyMarkdownUrl = () => {
+    resetPageCopied();
+    copyUrlToClipboard(markdownUrl);
+    setPopoverOpen(false);
+  };
+
   return (
-    <Popover>
+    <Popover open={popoverOpen} onOpenChange={setPopoverOpen}>
       <div className="group/buttons relative flex rounded-lg bg-secondary *:[[data-slot=button]]:focus-visible:relative *:[[data-slot=button]]:focus-visible:z-10">
         <PopoverAnchor />
         <Button
           size="sm"
           variant="secondary"
           className="h-8 shadow-none md:h-7 md:text-[0.8rem]"
-          onClick={() => {
-            copyToClipboard(page);
-          }}
+          onClick={handleCopyPage}
         >
-          {isCopied ? <Check /> : <Copy />}
-          Copy Page
+          {isCopied || isUrlCopied ? <Check /> : <Copy />}
+          {isUrlCopied ? 'Copied URL' : 'Copy Page'}
         </Button>
         <DropdownMenu>
           <DropdownMenuTrigger asChild className="hidden sm:flex">
@@ -182,6 +220,12 @@ export function DocsCopyPage({
             align="end"
             className="animate-none! rounded-lg shadow-none"
           >
+            <DropdownMenuItem onSelect={handleCopyMarkdownUrl}>
+              {isUrlCopied ? <Check /> : <Link2 />}
+              <span>
+                {isUrlCopied ? 'Copied .md URL' : 'Copy Markdown URL'}
+              </span>
+            </DropdownMenuItem>
             {visibleMenuItems.map((item) => (
               <DropdownMenuItem key={item.key} asChild>
                 <DocsCopyPageItem context={context} item={item} />
@@ -198,8 +242,17 @@ export function DocsCopyPage({
         </PopoverTrigger>
         <PopoverContent
           align="start"
-          className="w-52 origin-center! rounded-lg bg-background/70 p-1 shadow-none backdrop-blur-sm dark:bg-background/60"
+          className="w-56 origin-center! rounded-lg bg-background/70 p-1 shadow-none backdrop-blur-sm dark:bg-background/60"
         >
+          <Button
+            size="lg"
+            variant="ghost"
+            className="w-full justify-start text-base font-normal *:[svg]:text-muted-foreground"
+            onClick={handleCopyMarkdownUrl}
+          >
+            {isUrlCopied ? <Check /> : <Link2 />}
+            <span>{isUrlCopied ? 'Copied .md URL' : 'Copy Markdown URL'}</span>
+          </Button>
           {visibleMenuItems.map((item) => (
             <Button
               key={item.key}
@@ -207,6 +260,7 @@ export function DocsCopyPage({
               size="lg"
               variant="ghost"
               className="w-full justify-start text-base font-normal *:[svg]:text-muted-foreground"
+              onClick={() => setPopoverOpen(false)}
             >
               <DocsCopyPageItem context={context} item={item} />
             </Button>

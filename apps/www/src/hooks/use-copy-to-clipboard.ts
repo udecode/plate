@@ -9,8 +9,7 @@ export const useCopyPathnameToClipboard = () => {
   return {
     copyPathnameToClipboard: (data?: ExternalToast) => {
       const currentUrl = window.location.href;
-      copyToClipboard(currentUrl);
-      toast.success('Copied to clipboard', data);
+      copyToClipboard(currentUrl, { data, tooltip: 'Copied to clipboard' });
     },
   };
 };
@@ -21,37 +20,81 @@ export const useCopyToClipboard = ({
   timeout?: number;
 } = {}) => {
   const [isCopied, setIsCopied] = React.useState(false);
+  const timerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mountedRef = React.useRef(true);
+  const copyIdRef = React.useRef(0);
 
-  const copyToClipboard = (
-    value: string,
-    { data, tooltip }: { data?: ExternalToast; tooltip?: string } = {}
-  ) => {
-    if (typeof window === 'undefined' || !navigator.clipboard?.writeText) {
-      return;
+  const clearTimer = React.useCallback(() => {
+    if (timerRef.current !== null) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
     }
-    if (!value) {
-      return;
-    }
+  }, []);
 
-    void navigator.clipboard
-      .writeText(value)
-      .then(() => {
-        setIsCopied(true);
+  const reset = React.useCallback(() => {
+    copyIdRef.current += 1;
+    clearTimer();
+    setIsCopied(false);
+  }, [clearTimer]);
 
-        setTimeout(() => {
-          setIsCopied(false);
-        }, timeout);
+  React.useEffect(() => {
+    mountedRef.current = true;
 
-        if (tooltip) {
-          toast.success(tooltip, data);
-        }
-      })
-      .catch(() => {
-        if (tooltip) {
-          toast.error('Failed to copy', data);
-        }
-      });
-  };
+    return () => {
+      mountedRef.current = false;
+      copyIdRef.current += 1;
+      clearTimer();
+    };
+  }, [clearTimer]);
 
-  return { copyToClipboard, isCopied };
+  const copyToClipboard = React.useCallback(
+    (
+      value: string,
+      { data, tooltip }: { data?: ExternalToast; tooltip?: string } = {}
+    ) => {
+      if (typeof window === 'undefined' || !navigator.clipboard?.writeText) {
+        return;
+      }
+      if (!value) {
+        return;
+      }
+
+      copyIdRef.current += 1;
+      const id = copyIdRef.current;
+
+      void navigator.clipboard
+        .writeText(value)
+        .then(() => {
+          if (!mountedRef.current || copyIdRef.current !== id) {
+            return;
+          }
+
+          clearTimer();
+          setIsCopied(true);
+
+          timerRef.current = setTimeout(() => {
+            timerRef.current = null;
+            if (mountedRef.current && copyIdRef.current === id) {
+              setIsCopied(false);
+            }
+          }, timeout);
+
+          if (tooltip) {
+            toast.success(tooltip, data);
+          }
+        })
+        .catch(() => {
+          if (!mountedRef.current || copyIdRef.current !== id) {
+            return;
+          }
+
+          if (tooltip) {
+            toast.error('Failed to copy', data);
+          }
+        });
+    },
+    [clearTimer, timeout]
+  );
+
+  return { copyToClipboard, isCopied, reset };
 };

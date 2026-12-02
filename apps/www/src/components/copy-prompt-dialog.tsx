@@ -34,7 +34,7 @@ function PromptPickerBody({
   onSetupChange: (value: QuickstartSetupId) => void;
   setup: QuickstartSetupId;
 }) {
-  const { copyToClipboard, isCopied: copied } = useCopyToClipboard();
+  const { copyToClipboard, isCopied: copied, reset } = useCopyToClipboard();
   const idPrefix = React.useId();
   const prompt = React.useMemo(
     () => buildSetupPrompt({ framework, setup }),
@@ -43,6 +43,16 @@ function PromptPickerBody({
 
   const handleCopy = () => {
     copyToClipboard(prompt);
+  };
+
+  const handleFrameworkChange = (value: string) => {
+    reset();
+    onFrameworkChange(value as QuickstartFrameworkId);
+  };
+
+  const handleSetupChange = (value: string) => {
+    reset();
+    onSetupChange(value as QuickstartSetupId);
   };
 
   return (
@@ -55,9 +65,7 @@ function PromptPickerBody({
           <RadioGroup
             className="grid grid-cols-2 gap-1.5"
             value={framework}
-            onValueChange={(value) =>
-              onFrameworkChange(value as QuickstartFrameworkId)
-            }
+            onValueChange={handleFrameworkChange}
           >
             {QUICKSTART_FRAMEWORKS.map((item) => {
               const id = `${idPrefix}-fw-${item.id}`;
@@ -93,7 +101,7 @@ function PromptPickerBody({
           <RadioGroup
             className="grid grid-cols-2 gap-1.5"
             value={setup}
-            onValueChange={(value) => onSetupChange(value as QuickstartSetupId)}
+            onValueChange={handleSetupChange}
           >
             {QUICKSTART_SETUPS.map((item) => {
               const id = `${idPrefix}-setup-${item.id}`;

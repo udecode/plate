@@ -13,3 +13,10 @@ Read `node_modules/platejs/dist/docs/unit-testing.md` and `node_modules/platejs/
 2. Run the project's build to catch RSC `'use client'` boundaries and bundler resolution issues.
 3. Run the affected unit and browser tests, verifying that both initial input and follow-up typing work cleanly with zero uncaught console or page errors.
 4. Report exact commands run, exit statuses, and anything you could not verify locally.
+
+## Pro and Business verification
+
+- **Pro (`@plate-pro/playwright-suite`):** Install the copy-owned cross-browser Playwright suite (`npx shadcn@latest add @plate-pro/playwright-suite`) for typing, IME composition, slash commands, tables, two-tab sync, Ink, and mobile proof. See `https://platejs.org/docs/pro`.
+- **Business (`plate verify` CI):** Run automated model-checking, the Slate/Plate bug corpus, and 27 must-fail security canaries (`@plate-business/security-proof`) inside your own CI with zero customer PII:
+  - Local or generic CI: `PLATE_VERIFY_KEY=$PLATE_API_KEY npx @platejs/cli verify --suite editor,sync-security,ai-sandbox` (optional `--suite browser-ime`, `--format sarif`, `--baseline`, `--replay`).
+  - GitHub Actions: use `udecode/plate-verify-action@v1` with `PLATE_VERIFY_KEY`. See `https://platejs.org/docs/business` and `https://platejs.org/pricing.md`.
