@@ -683,7 +683,7 @@ export const BaseFieldPlugin = fieldSchemaPlugin.extend(
     };
     const pendingDeleteCache = new WeakMap<
       EditorDocumentValue,
-      ReadonlySet<string>
+      WeakMap<object, ReadonlySet<string>>
     >();
     const fieldsOfDocument = (doc: EditorDocumentValue) => {
       const byId = new Map<string, FieldElement>();
@@ -705,7 +705,8 @@ export const BaseFieldPlugin = fieldSchemaPlugin.extend(
       >,
       compiled: ReturnType<typeof getCompiledEditorSchema>
     ): ReadonlySet<string> => {
-      const cached = pendingDeleteCache.get(doc);
+      const bySchema = pendingDeleteCache.get(doc);
+      const cached = bySchema?.get(compiled);
 
       if (cached) return cached;
 
@@ -728,7 +729,10 @@ export const BaseFieldPlugin = fieldSchemaPlugin.extend(
         }
       }
 
-      pendingDeleteCache.set(doc, deletedFieldIds);
+      const nextBySchema = bySchema ?? new WeakMap();
+
+      nextBySchema.set(compiled, deletedFieldIds);
+      if (!bySchema) pendingDeleteCache.set(doc, nextBySchema);
 
       return deletedFieldIds;
     };
@@ -742,19 +746,17 @@ export const BaseFieldPlugin = fieldSchemaPlugin.extend(
 
       if (!authored || authored.pending(after) === 0) return;
 
+      const baseline = authored.activeDecisionBaseline?.(editor) ?? before;
+
+      if (baseline === after) return;
+
       const compiled = getCompiledEditorSchema(editor);
       const deletedAfter = pendingDeletedFieldIds(after, authored, compiled);
 
       if (deletedAfter.size === 0) return;
 
-      const beforeFields = fieldsOfDocument(before);
+      const beforeFields = fieldsOfDocument(baseline);
       const afterFields = fieldsOfDocument(after);
-      const valueMarkKeys = (review: ReturnType<typeof authored.reviewOf>) =>
-        new Set(
-          review.marks
-            .filter((mark) => mark.kind === 'format' && mark.key === 'value')
-            .map((mark) => `${mark.change}\u0000${mark.inc ?? ''}`)
-        );
       const pendingDeleteMessage =
         'Cannot write a field answer while a pending deletion awaits review.';
       let afterIndex: ReturnType<typeof indexFieldNames> | undefined;
@@ -763,26 +765,6 @@ export const BaseFieldPlugin = fieldSchemaPlugin.extend(
         const beforeNode = beforeFields.get(fieldId);
 
         if (sameFieldValue(beforeNode?.value, afterNode.value)) continue;
-        if (beforeNode) {
-          const beforeReview = authored.reviewOf(before, beforeNode, compiled);
-          const beforeMarks = valueMarkKeys(beforeReview);
-          const afterMarks =
-            beforeMarks.size > 0
-              ? valueMarkKeys(authored.reviewOf(after, afterNode, compiled))
-              : null;
-          const accepted = beforeReview.accepted.value;
-
-          if (
-            afterMarks &&
-            afterMarks.size < beforeMarks.size &&
-            [...afterMarks].every((k) => beforeMarks.has(k)) &&
-            (afterMarks.size > 0 ||
-              ((accepted === undefined || isFieldValue(accepted)) &&
-                sameFieldValue(afterNode.value, accepted)))
-          ) {
-            continue;
-          }
-        }
         if (deletedAfter.has(fieldId)) throw refuse(pendingDeleteMessage);
         if (afterNode.name === undefined) continue;
 

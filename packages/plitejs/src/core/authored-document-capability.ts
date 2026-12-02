@@ -102,6 +102,12 @@ export type AuthoredDocumentReview = Readonly<{
  * which nodes hold a pending line break.
  */
 export type NativeAuthoredDocumentCapability = Readonly<{
+  /**
+   * The post-decision snapshot of the active update when every document write
+   * up to its last `decide`/`withdraw` came solely from `decide`/`withdraw`;
+   * otherwise `null`.
+   */
+  activeDecisionBaseline?: (editor: AnyEditor) => EditorDocumentValue | null;
   /** Document admission rules for reading and minting stored authored spares. */
   admission?: DocumentAdmission;
   /**

@@ -515,7 +515,9 @@ const normalizeAuthoredView = (view: AuthoredView): AuthoredView =>
 type UpdatePhase = {
   compoundWithdrawPropose: boolean;
   decidedNonWithdraw: boolean;
+  decisionPure: boolean;
   initialBefore?: JsonEditorValue;
+  postDecisionValue?: EditorDocumentValue;
   postWithdrawCheckpoint?: ReturnType<typeof advanceRecordingFrontier>;
   postWithdrawValue?: JsonEditorValue;
   withdrawChange?: DocumentChange;
@@ -591,6 +593,7 @@ const phaseOf = (state: AuthoredState, update: object): UpdatePhase => {
     phase = {
       compoundWithdrawPropose: false,
       decidedNonWithdraw: false,
+      decisionPure: false,
       withdrawnIds: new Set(),
     };
     state.phases.set(update, phase);
@@ -2069,6 +2072,18 @@ export const createAuthoredPlugin = (
     contributions: [
       documentAdmissionPoint.of(authoredAdmission),
       authoredDocumentCapabilityPoint.of({
+        activeDecisionBaseline: (targetEditor) => {
+          const update = getActiveEditorUpdateId(targetEditor);
+          const phase = update
+            ? STATES.get(getEditorRuntimeOwner(targetEditor))?.phases.get(
+                update
+              )
+            : undefined;
+
+          return phase?.decisionPure && phase.postDecisionValue
+            ? phase.postDecisionValue
+            : null;
+        },
         admission: authoredAdmission,
         claimsBreakBefore,
         pending: (document) =>
@@ -2342,6 +2357,7 @@ export const createAuthoredPlugin = (
         const owner = getEditorRuntimeOwner(editor);
         const update = getActiveEditorUpdateId(editor);
         const before = tx.value() as JsonEditorValue;
+        const hadPrior = update ? hasPriorDraftActivity(owner) : false;
 
         if (update) {
           if (!withdraws) {
@@ -2394,6 +2410,16 @@ export const createAuthoredPlugin = (
             }
           } else if (update) {
             phaseOf(stateOf(editor), update).decidedNonWithdraw = true;
+          }
+          if (update) {
+            const phase = phaseOf(stateOf(editor), update);
+
+            if (phase.postDecisionValue === undefined) {
+              phase.decisionPure = !hadPrior;
+            } else if (phase.postDecisionValue !== before) {
+              phase.decisionPure = false;
+            }
+            phase.postDecisionValue = tx.value();
           }
         } catch (error) {
           if (isRefusal(error)) {
