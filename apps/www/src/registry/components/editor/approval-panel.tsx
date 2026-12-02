@@ -235,9 +235,8 @@ export function ApprovalGovernancePanel({
         }
 
         for (const index of targetIndices) {
-          const entry = tx.nodes.get([index]);
-          if (!entry) continue;
-          const key = tx.key(entry[0]);
+          const key = tx.key([index]);
+          if (!key) continue;
           if (lock) {
             lockUpdate.lock({ at: key });
           } else {
