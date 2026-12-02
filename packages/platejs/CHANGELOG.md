@@ -1,5 +1,15 @@
 # platejs
 
+## 54.0.0-beta.15
+
+### Patch Changes
+
+- [`3566084`](https://github.com/udecode/plate/commit/3566084e482a91b4484d86480d73e0e307911d79) by [@zbeyens](https://github.com/zbeyens) – Allow `extractDocumentReferences` and `evaluateReferenceDrift` in `platejs/reference` to recognize custom inline element types via `inlineTypes` (plus built-in `field` inline elements), and move `BaseReferencePlugin` HTML decode priority from `11` to `15` so `BaseReferencePlugin` and `BaseInlineEquationPlugin` coexist without HTML priority collision.
+
+- [`5f5f2ff`](https://github.com/udecode/plate/commit/5f5f2ff72d7aa033f9acf00b86f7b6719e5c66a8) by [@zbeyens](https://github.com/zbeyens) –
+  - Forward `schema.roots` in `definePlugin` (`PluginSchemaDeclaration`) so plugins can declare closed-schema named secondary document roots alongside element-owned `contentRoots`.
+  - Add optional `enabled` and `matchRoot` props to `PaginationContentProps` in `platejs/pagination/react` so multi-root documents can paginate matched named roots (such as document tabs) with zero-remount Pageless/Paged toggling while keeping unmatched sub-roots unpaginated.
+
 ## 54.0.0-beta.14
 
 ### Minor Changes
