@@ -165,8 +165,8 @@
       "style": "radix-rhea"
     }
   ],
-  "generation": "74809318ec9e74cce61ac0aa1dae506484c3c4503c37dee02cee39712fb69690",
-  "itemCount": 237,
+  "generation": "0241e4ae56964f9ae280ae724b1c76675c3087e8632c46d3fc400895c93e829e",
+  "itemCount": 238,
   "payloads": {
     "overlays/base-luma/block-list-static.json": "093549a0c983485dadd76854d2d15be7c6ba16228aff0c3cd828bfd112aa04b2",
     "overlays/base-luma/floating-popover.json": "189055b6fa14c5638219a73a972b6ef21396ab13099bc0da210dae890b2b953f",
@@ -431,6 +431,7 @@
     "r/merge-view.json": "71a1e4cd8c1b4c25a39b06a315c5f6cb536bb3163c4734a0460043f1744b4364",
     "r/message-scroller.json": "918cc24ab6c26c869e1a74d7b83bf632de8e8fa4285aa472245ce6fb4c91be1b",
     "r/message.json": "bf0bdea6f1bbe1b89fedf26062625e9f7082448568659868088ce3431ff4fb9b",
+    "r/mobile-diff.json": "89e7174c8ab5ba6e31e7f0d344cbd75ec801e75078d9e52334b0649304ea4f30",
     "r/mode-toolbar-button.json": "15b403863c224b7394d448c30188cec70f3520e691c4f0931a548f6da99b8add",
     "r/more-toolbar-button.json": "53c0653f4ac30a447008e62666e72b33c70606d91a950dae551251c9b37b3ae3",
     "r/multiple-editors-demo.json": "d2dc6950e85aa712d3f072203a340a5d7250a1b99aff171e0f4a0202c5ab7ec7",
@@ -448,7 +449,7 @@
     "r/records.json": "7df7dae54b378988b12267f5b107e0331ab25e6682c837e3c200c7b29942ce77",
     "r/reference-static.json": "67e85857e6852eb6ab62821193648398e06f99d349f031d6455affdc9439c064",
     "r/reference.json": "f28ba6e69121e03b24cd6e7d580be6d3662b77a73aaf061200cfa388029acaff",
-    "r/registry.json": "6baa66cc9e392acbf558052049ce563e7d23e315b97a1d9443f007d7f05a6d65",
+    "r/registry.json": "b6ea83c9b9f8be128c3d7573d1faf54e22c5524a225553c4322ae5ece429b16f",
     "r/remote-cursor-overlay.json": "46763eaec52531df0f2c73317fb5d0155a9271782039effab35033a572e54caa",
     "r/resize-handle.json": "798111ca2e94bf9286d2507b3a49ae26faf818c521703f180bdeb01a608ccf20",
     "r/select-editor-demo.json": "b8add1a948bfd75619ad8d9a04cddb3df51a51f2046e8039f67951de409cd0cf",
@@ -464,7 +465,7 @@
     "r/suggestion-table-demo.json": "fa6171ee10d0a27564a819a5d9bee10c2234749e300fd69b7ee391830c35ad4d",
     "r/suggestion-toolbar-button.json": "d1bf7592f0c43dc7e88e7342fa9fcac13f3d375cdf7f854b16bda61a40cf0658",
     "r/suggestion-view-demo.json": "bdedc933638d1fac8ad851f9d8656122e2c20494e41de8d009b690ce73b74ba8",
-    "r/suggestion.json": "112ac169ea58569afb59e3896ae616e0e321fbe5aeb96951969a727da5970a5e",
+    "r/suggestion.json": "2012cabf8921c4f7851f91c898e139d9868f6ee3e411adbd1116b6f2d2c83414",
     "r/sync-review.json": "eea33bb8aa97e645f288c40866715aab413abcd2a2813119f3022be27c575aaf",
     "r/sync-status-indicator.json": "3af5f17f1174898e21dd101964a86d1422267a7db0b56e4676915ce8a3e3c3b6",
     "r/tabbable-demo.json": "e4493426ea81d6c82711ea1d905cda08bdf1955be86a45df790ea6ee66ef6f62",

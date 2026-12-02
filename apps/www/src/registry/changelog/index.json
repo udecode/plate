@@ -38,6 +38,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-02-mobile-diff-demo",
+      "href": "/registry/changelog/2026-12-02-mobile-diff-demo.json",
+      "status": "draft",
+      "kind": "new",
+      "summary": "Add swipe-to-accept mobile diff review deck and demo",
+      "change": {
+        "type": "source",
+        "date": "2026-12-02",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["mobile-diff", "mobile-diff-demo"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-02-pengpt-demo",
       "href": "/registry/changelog/2026-12-02-pengpt-demo.json",
       "status": "draft",

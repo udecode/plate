@@ -1225,6 +1225,7 @@ export const registryFeatures: Registry['items'] = [
         'discussion-demo',
         'suggestion-demo',
         'voice-suggestions-demo',
+        'mobile-diff-demo',
       ],
     },
   },

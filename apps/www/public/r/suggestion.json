@@ -28,7 +28,8 @@
     "examples": [
       "discussion-demo",
       "suggestion-demo",
-      "voice-suggestions-demo"
+      "voice-suggestions-demo",
+      "mobile-diff-demo"
     ]
   },
   "type": "registry:component"

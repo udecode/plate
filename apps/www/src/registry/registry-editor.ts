@@ -647,6 +647,29 @@ export const editorComponents: Registry['items'] = [
     type: 'registry:component',
   },
   {
+    description:
+      'One-thumb mobile swipe review deck bound to pending Plate tracked suggestions with Safari scroll-lock discipline, flick velocity, and instant undo.',
+    files: [
+      {
+        path: 'components/editor/mobile-diff-engine.ts',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/mobile-diff.tsx',
+        type: 'registry:component',
+      },
+    ],
+    meta: {
+      docs: [{ route: '/docs/suggestion', title: 'Suggestions' }],
+      examples: ['mobile-diff-demo'],
+      label: 'New',
+    },
+    name: 'mobile-diff',
+    registryDependencies: ['@plate/suggestion'],
+    title: 'Mobile Diff Review',
+    type: 'registry:component',
+  },
+  {
     description: 'A menu for additional text formatting options.',
     files: [
       {

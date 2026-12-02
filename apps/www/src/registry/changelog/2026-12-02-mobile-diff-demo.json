@@ -1,0 +1,56 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-02-mobile-diff-demo",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-02-mobile-diff-demo.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-02",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "new",
+  "summary": "Add swipe-to-accept mobile diff review deck and demo",
+  "targets": [
+    {
+      "name": "mobile-diff",
+      "files": [
+        "apps/www/src/registry/components/editor/mobile-diff-engine.ts",
+        "apps/www/src/registry/components/editor/mobile-diff.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "mobile-diff-demo",
+      "files": ["apps/www/src/registry/examples/mobile-diff-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-02-mobile-diff-swipe-accept-review-deck-2cbea35a",
+      "kind": "new",
+      "summary": "Add swipe-to-accept mobile diff review deck and demo",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["mobile-diff", "mobile-diff-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-02",
+          "entry": "2026-12-02-mobile-diff-demo",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

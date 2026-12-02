@@ -1280,6 +1280,46 @@
       "type": "registry:component"
     },
     {
+      "name": "mobile-diff",
+      "title": "Mobile Diff Review",
+      "description": "One-thumb mobile swipe review deck bound to pending Plate tracked suggestions with Safari scroll-lock discipline, flick velocity, and instant undo.",
+      "dependencies": [
+        "cn",
+        "diff-match-patch-ts@^0.6.0",
+        "platejs"
+      ],
+      "registryDependencies": [
+        "https://platejs.org/r/suggestion.json",
+        "https://platejs.org/r/user-directory.json",
+        "button"
+      ],
+      "files": [
+        {
+          "path": "src/registry/components/editor/mobile-diff-engine.ts",
+          "type": "registry:component",
+          "target": "@components/editor/mobile-diff-engine.ts"
+        },
+        {
+          "path": "src/registry/components/editor/mobile-diff.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/mobile-diff.tsx"
+        }
+      ],
+      "meta": {
+        "docs": [
+          {
+            "route": "/docs/suggestion",
+            "title": "Suggestions"
+          }
+        ],
+        "examples": [
+          "mobile-diff-demo"
+        ],
+        "label": "New"
+      },
+      "type": "registry:component"
+    },
+    {
       "name": "more-toolbar-button",
       "title": "More Toolbar Button",
       "description": "A menu for additional text formatting options.",
@@ -4910,7 +4950,8 @@
         "examples": [
           "discussion-demo",
           "suggestion-demo",
-          "voice-suggestions-demo"
+          "voice-suggestions-demo",
+          "mobile-diff-demo"
         ]
       },
       "type": "registry:component"

@@ -5,6 +5,8 @@
     "deck-demo": ["2026-12-02-add-deck-presenter"],
     "ink-gestures": ["2026-12-02-ink-gestures-demo"],
     "ink-gestures-demo": ["2026-12-02-ink-gestures-demo"],
+    "mobile-diff": ["2026-12-02-mobile-diff-demo"],
+    "mobile-diff-demo": ["2026-12-02-mobile-diff-demo"],
     "pengpt": ["2026-12-02-pengpt-demo"],
     "pengpt-demo": ["2026-12-02-pengpt-demo"],
     "inline-combobox": [

@@ -623,6 +623,28 @@ export const demoExamples: Registry['items'] = (
       type: 'registry:example',
     },
     {
+      description:
+        'Review multi-hunk tracked suggestions in portrait mobile view by swiping right to accept and left to reject with one thumb.',
+      files: [
+        {
+          path: 'examples/mobile-diff-demo.tsx',
+          type: 'registry:example',
+        },
+      ],
+      meta: {
+        containerClassName: 'h-dvh',
+        docs: [
+          {
+            route: '/docs/suggestion',
+            title: 'Suggestions',
+          },
+        ],
+      },
+      name: 'mobile-diff-demo',
+      title: 'Swipe-to-accept mobile diff',
+      type: 'registry:example',
+    },
+    {
       description: 'Restrict the editor to a single block.',
       files: [
         {

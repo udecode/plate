@@ -1915,6 +1915,36 @@
         ]
       }
     ],
+    "mobile-diff": [
+      {
+        "name": "MobileDiffReview",
+        "props": [
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "onDecision",
+            "required": false,
+            "type": "(event: MobileDiffDecisionEvent) => void"
+          },
+          {
+            "name": "onReset",
+            "required": false,
+            "type": "() => void"
+          },
+          {
+            "name": "scrollMargin",
+            "required": false,
+            "type": "number",
+            "default": "64"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/mobile-diff.tsx",
+        "description": "One-thumb mobile swipe review deck bound to live `AuthoredPlugin` suggestion groups. Swipe right to accept, swipe left to reject, or tap the thumb-zone buttons; locks horizontal drag cleanly against Safari vertical scrolling."
+      }
+    ],
     "pengpt": [
       {
         "name": "PenSheetElement",

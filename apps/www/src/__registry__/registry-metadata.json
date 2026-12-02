@@ -1,5 +1,5 @@
 {
-  "generation": "74809318ec9e74cce61ac0aa1dae506484c3c4503c37dee02cee39712fb69690",
+  "generation": "0241e4ae56964f9ae280ae724b1c76675c3087e8632c46d3fc400895c93e829e",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -1306,6 +1306,47 @@
             "@plate/suggestion",
             "button",
             "input"
+          ]
+        },
+        {
+          "description": "One-thumb mobile swipe review deck bound to pending Plate tracked suggestions with Safari scroll-lock discipline, flick velocity, and instant undo.",
+          "files": [
+            {
+              "path": "components/editor/mobile-diff-engine.ts",
+              "type": "registry:component",
+              "target": "@components/editor/mobile-diff-engine.ts"
+            },
+            {
+              "path": "components/editor/mobile-diff.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/mobile-diff.tsx"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/suggestion",
+                "title": "Suggestions"
+              }
+            ],
+            "examples": [
+              "mobile-diff-demo"
+            ],
+            "label": "New"
+          },
+          "name": "mobile-diff",
+          "title": "Mobile Diff Review",
+          "type": "registry:component",
+          "dependencies": [
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/suggestion",
+            "@plate/user-directory",
+            "button"
           ]
         },
         {
@@ -4973,7 +5014,8 @@
             "examples": [
               "discussion-demo",
               "suggestion-demo",
-              "voice-suggestions-demo"
+              "voice-suggestions-demo",
+              "mobile-diff-demo"
             ]
           },
           "dependencies": [
@@ -7084,6 +7126,42 @@
             "@plate/toolbar",
             "@plate/user-directory",
             "@plate/voice-suggestions"
+          ]
+        },
+        {
+          "description": "Review multi-hunk tracked suggestions in portrait mobile view by swiping right to accept and left to reject with one thumb.",
+          "files": [
+            {
+              "path": "examples/mobile-diff-demo.tsx",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "containerClassName": "h-dvh",
+            "docs": [
+              {
+                "route": "/docs/suggestion",
+                "title": "Suggestions"
+              }
+            ],
+            "registry": false
+          },
+          "name": "mobile-diff-demo",
+          "title": "Swipe-to-accept mobile diff",
+          "type": "registry:example",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/basic-blocks",
+            "@plate/basic-marks",
+            "@plate/editor",
+            "@plate/mobile-diff",
+            "@plate/suggestion",
+            "@plate/user-directory",
+            "button"
           ]
         },
         {
@@ -10641,6 +10719,47 @@
             "@plate/suggestion",
             "button",
             "input"
+          ]
+        },
+        {
+          "description": "One-thumb mobile swipe review deck bound to pending Plate tracked suggestions with Safari scroll-lock discipline, flick velocity, and instant undo.",
+          "files": [
+            {
+              "path": "components/editor/mobile-diff-engine.ts",
+              "type": "registry:component",
+              "target": "@components/editor/mobile-diff-engine.ts"
+            },
+            {
+              "path": "components/editor/mobile-diff.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/mobile-diff.tsx"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/suggestion",
+                "title": "Suggestions"
+              }
+            ],
+            "examples": [
+              "mobile-diff-demo"
+            ],
+            "label": "New"
+          },
+          "name": "mobile-diff",
+          "title": "Mobile Diff Review",
+          "type": "registry:component",
+          "dependencies": [
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/suggestion",
+            "@plate/user-directory",
+            "button"
           ]
         },
         {
@@ -14306,7 +14425,8 @@
             "examples": [
               "discussion-demo",
               "suggestion-demo",
-              "voice-suggestions-demo"
+              "voice-suggestions-demo",
+              "mobile-diff-demo"
             ]
           },
           "dependencies": [
@@ -16417,6 +16537,42 @@
             "@plate/toolbar",
             "@plate/user-directory",
             "@plate/voice-suggestions"
+          ]
+        },
+        {
+          "description": "Review multi-hunk tracked suggestions in portrait mobile view by swiping right to accept and left to reject with one thumb.",
+          "files": [
+            {
+              "path": "examples/mobile-diff-demo.tsx",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "containerClassName": "h-dvh",
+            "docs": [
+              {
+                "route": "/docs/suggestion",
+                "title": "Suggestions"
+              }
+            ],
+            "registry": false
+          },
+          "name": "mobile-diff-demo",
+          "title": "Swipe-to-accept mobile diff",
+          "type": "registry:example",
+          "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/basic-blocks",
+            "@plate/basic-marks",
+            "@plate/editor",
+            "@plate/mobile-diff",
+            "@plate/suggestion",
+            "@plate/user-directory",
+            "button"
           ]
         },
         {
