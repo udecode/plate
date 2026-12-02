@@ -1,0 +1,5 @@
+Contact: mailto:security@platejs.org
+Expires: 2027-12-02T23:59:59.000Z
+Canonical: https://platejs.org/.well-known/security.txt
+Policy: https://platejs.org/security
+Preferred-Languages: en
