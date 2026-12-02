@@ -546,7 +546,7 @@ function resamplePolyline(
 ): PenPoint[] {
   const L = cumulativeLengths(c);
   const out: PenPoint[] = [];
-  const total = L.at(-1);
+  const total = L.at(-1) ?? 0;
 
   for (let k = 0, i = 0; k <= segments; k += 1) {
     const t = (total * k) / segments;
@@ -599,7 +599,7 @@ function smoothCurve(s: readonly PenPoint[], grid: number): PenPoint[] {
   for (const piece of pieces) {
     const len = cumulativeLengths(piece);
 
-    ends.push((ends.at(-1) ?? 0) + len.at(-1));
+    ends.push((ends.at(-1) ?? 0) + (len.at(-1) ?? 0));
   }
 
   const total = ends.at(-1);
@@ -663,9 +663,9 @@ function resampleByDistance(stroke: PenStroke, spacing: number): PenPoint[] {
   if (stroke.length < 2) return [...stroke];
 
   const lengths = cumulativeLengths(stroke);
-  const total = lengths.at(-1);
+  const total = lengths.at(-1) ?? 0;
 
-  if (total <= spacing) return [stroke[0], stroke.at(-1)];
+  if (total <= spacing) return [stroke[0], stroke.at(-1) ?? stroke[0]];
 
   const count = Math.max(1, Math.round(total / spacing));
 
@@ -1110,7 +1110,7 @@ export class PenEngine {
         return [x, y];
       });
     });
-    this.deltas = this.paths.map((p) => (p.length > 0 ? p.at(-1) : [0, 0]));
+    this.deltas = this.paths.map((p) => p.at(-1) ?? [0, 0]);
 
     this.matrices = matrices;
     this.tokEmb = needMatrix('tok_emb.weight');
@@ -1446,7 +1446,7 @@ export class PenEngine {
 
     for (const token of done ? generated.slice(0, -1) : generated) {
       if (token === this.WORD) words.push([]);
-      else words.at(-1).push(token);
+      else words.at(-1)?.push(token);
     }
 
     const nonEmpty = words.filter((w) => w.length > 0);
@@ -1616,9 +1616,15 @@ export class PenEngine {
 
       if (useCloned && sample) {
         const lastOk = generated.at(-1);
+        const lastChunkWord = chunk.at(-1);
 
-        if (lastOk && lastOk.length > 0 && sample.words.length === 1) {
-          priorWords = [sample.words[0], chunk.at(-1)];
+        if (
+          lastOk &&
+          lastOk.length > 0 &&
+          sample.words.length === 1 &&
+          lastChunkWord !== undefined
+        ) {
+          priorWords = [sample.words[0], lastChunkWord];
           priorTokens = [sample.tokenWords[0], lastOk];
         } else {
           priorWords = sample.words;

@@ -482,11 +482,10 @@ export function usePenGpt({
       while (budget > 0 && active) {
         const remaining = active.points.length - active.visibleCount;
         const take = Math.min(budget, remaining);
-        const nextVisible = active.visibleCount + take;
 
         budget -= take;
 
-        if (nextVisible >= active.points.length) {
+        if (take >= remaining) {
           commitStrokeToInk(
             editor,
             sheetId,
@@ -498,7 +497,7 @@ export function usePenGpt({
 
           active = next ? { ...next, visibleCount: 1 } : null;
         } else {
-          active = { ...active, visibleCount: nextVisible };
+          active = { ...active, visibleCount: active.visibleCount + take };
         }
         activeStrokeRef.current = active;
       }

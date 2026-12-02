@@ -620,7 +620,7 @@ export function ReferenceElement(
   const clearHoverTimer = () => {
     if (hoverTimerRef.current) {
       clearTimeout(hoverTimerRef.current);
-      hoverTimerRef.current = null;
+      hoverTimerRef.current = undefined;
     }
   };
 

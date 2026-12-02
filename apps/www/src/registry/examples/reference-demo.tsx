@@ -1,6 +1,11 @@
 'use client';
 
-import { type EditorDocumentValue, NodeApi } from 'platejs';
+import {
+  type Descendant,
+  type EditorDocumentValue,
+  NodeApi,
+  TextApi,
+} from 'platejs';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 import * as React from 'react';
 
@@ -300,11 +305,11 @@ export default function ReferenceDemo() {
     let replaced = false;
 
     const replaceInChildren = (
-      children: ReadonlyArray<Record<string, unknown>>
-    ): Array<Record<string, unknown>> => {
-      const next: Array<Record<string, unknown>> = [];
+      children: readonly Descendant[]
+    ): Descendant[] => {
+      const next: Descendant[] = [];
       for (const child of children) {
-        if (!replaced && typeof child.text === 'string') {
+        if (!replaced && TextApi.isText(child)) {
           const match = pattern.exec(child.text);
           if (match) {
             replaced = true;
@@ -339,10 +344,8 @@ export default function ReferenceDemo() {
         if ('children' in node && Array.isArray(node.children)) {
           return {
             ...node,
-            children: replaceInChildren(
-              node.children as ReadonlyArray<Record<string, unknown>>
-            ),
-          } as typeof node;
+            children: replaceInChildren(node.children),
+          };
         }
         return node;
       }),
