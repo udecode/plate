@@ -26,12 +26,23 @@ export const stepOutput = (log, step) => {
   return lines.slice(start, end === -1 ? undefined : end).join('\n');
 };
 
-const resolver = (root) => {
-  const folders = ['apps', 'packages'].flatMap((parent) =>
-    existsSync(join(root, parent))
-      ? readdirSync(join(root, parent)).map((name) => `${parent}/${name}`)
-      : []
-  );
+const STEP_ROOTS = {
+  'plite-app-typecheck': 'apps/plite',
+  'private-api': 'api',
+  'private-paper': 'private-apps/paper',
+  'private-potion': 'private-apps/potion',
+  www: 'apps/www',
+};
+
+const resolver = (root, step) => {
+  const folders = [
+    ...['apps', 'packages', 'private-apps'].flatMap((parent) =>
+      existsSync(join(root, parent))
+        ? readdirSync(join(root, parent)).map((name) => `${parent}/${name}`)
+        : []
+    ),
+    ...(existsSync(join(root, 'api')) ? ['api'] : []),
+  ];
   const named = new Map(
     folders.flatMap((folder) => {
       const manifest = join(root, folder, 'package.json');
@@ -40,9 +51,13 @@ const resolver = (root) => {
         : [];
     })
   );
+  const stepRoot = step ? STEP_ROOTS[step] : undefined;
   return (file, task) => {
     const own = named.get(task);
     if (own && existsSync(join(root, own, file))) return `${own}/${file}`;
+    if (stepRoot && existsSync(join(root, stepRoot, file))) {
+      return `${stepRoot}/${file}`;
+    }
     if (existsSync(join(root, file))) return file;
     const found = folders.filter((folder) =>
       existsSync(join(root, folder, file))
@@ -51,8 +66,8 @@ const resolver = (root) => {
   };
 };
 
-export const failuresOf = (output, root) => {
-  const resolve = resolver(root);
+export const failuresOf = (output, root, step) => {
+  const resolve = resolver(root, step);
   const failures = new Map();
   const headers = new Map();
   const summaries = new Set();
@@ -111,7 +126,51 @@ export const failuresOf = (output, root) => {
       continue;
     }
     const audit = /^- (\S+?):\d+:\d+: (.+)$/u.exec(line);
-    if (audit) add(resolve(audit[1], packageName) ?? audit[1], audit[2]);
+    if (audit) {
+      add(resolve(audit[1], packageName) ?? audit[1], audit[2]);
+      continue;
+    }
+    const tsc = /^(\S+?)\(\d+,\d+\): error (TS\d+): (.+)$/u.exec(line);
+    if (tsc) {
+      add(resolve(tsc[1], packageName) ?? tsc[1], `${tsc[2]}: ${tsc[3]}`);
+      continue;
+    }
+    const valueRecords =
+      /^(\S+?):\d+: (this (?:spread|rest) drops the records.+)$/u.exec(line);
+    if (valueRecords) {
+      add(
+        resolve(valueRecords[1], packageName) ?? valueRecords[1],
+        valueRecords[2]
+      );
+      continue;
+    }
+    const baselineFinding =
+      /^([a-z0-9-]+(?:\/[a-z0-9-]+)*) (\S+?\.[a-z0-9]+): ("(?:\\.|[^"\\])*")$/u.exec(
+        line
+      );
+    if (baselineFinding) {
+      add(
+        resolve(baselineFinding[2], packageName) ?? baselineFinding[2],
+        `${baselineFinding[1]}: ${baselineFinding[3]}`
+      );
+      continue;
+    }
+    const staleBaseline =
+      /^(\S+-baseline(?:\.private)?\.json) (lists \d+ findings the tree no longer holds.*)$/u.exec(
+        line
+      );
+    if (staleBaseline) {
+      add(
+        resolve(staleBaseline[1], packageName) ?? staleBaseline[1],
+        staleBaseline[2]
+      );
+      continue;
+    }
+    const checkError =
+      /^Error: ((?:API reference manifest is stale|Drifted @plate-pro slice files detected|Registry generation .+ is stale).*)$/u.exec(
+        line
+      );
+    if (checkError) add(null, checkError[1]);
   }
   return failures;
 };
