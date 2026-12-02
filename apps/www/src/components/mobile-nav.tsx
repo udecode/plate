@@ -5,13 +5,16 @@ import Link, { type LinkProps } from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import * as React from 'react';
 
+import { DocsLaneSwitcher } from '@/components/docs-lane-switcher';
+import { LabelPill } from '@/components/label-pill';
 import { Button } from '@/components/ui/button';
 import {
   preloadDocsSidebar,
   useLazyDocsSidebar,
 } from '@/hooks/use-lazy-docs-sidebar';
 import { useLocale } from '@/hooks/useLocale';
-import { selectDocsSidebar } from '@/lib/docs-sidebar';
+import { normalizeDocsHref } from '@/lib/docs-nav-metadata';
+import { isDocsNavItemExpanded, selectDocsSidebar } from '@/lib/docs-sidebar';
 import { cn } from '@/lib/utils';
 import { hrefWithLocale } from '@/lib/withLocale';
 import type { SidebarNavItem } from '@/types/nav';
@@ -58,8 +61,10 @@ function NavLabel({ label }: { label: SidebarNavItem['label'] }) {
   }
 
   return (
-    <span className="ml-2 rounded-md bg-[#adfa1d] px-1.5 py-0.5 text-xs leading-none text-[#000000] no-underline">
-      {values[0]}
+    <span className="ml-2 inline-flex gap-1 align-middle">
+      {values.map((value) => (
+        <LabelPill key={value} label={value} />
+      ))}
     </span>
   );
 }
@@ -76,7 +81,13 @@ export function MobileNav({
   const content = i18n[locale];
   const pathname = usePathname() ?? '';
   const sidebar = useLazyDocsSidebar(locale, open);
-  const { sections: navTree } = selectDocsSidebar(sidebar, pathname);
+  const docsView = selectDocsSidebar(sidebar, pathname);
+  const navTree = docsView.sections;
+  const normalizedPathname = normalizeDocsHref(pathname);
+  const showLaneSwitcher =
+    Boolean(sidebar) &&
+    !docsView.backLink &&
+    (normalizedPathname === '/docs' || normalizedPathname.startsWith('/docs/'));
 
   const renderNavLink = (
     item: SidebarNavItem,
@@ -162,6 +173,14 @@ export function MobileNav({
             </div>
           </div>
           <div className="flex flex-col gap-8">
+            {showLaneSwitcher ? (
+              <DocsLaneSwitcher
+                lane={docsView.lane}
+                locale={locale}
+                size="lg"
+                onNavigate={() => setOpen(false)}
+              />
+            ) : null}
             {navTree.map((section, sectionIndex) => (
               <div key={sectionIndex} className="flex flex-col gap-4">
                 <div className="text-sm font-medium text-muted-foreground">
@@ -171,6 +190,9 @@ export function MobileNav({
                   {section.items?.map((item) => {
                     const shouldFlatten =
                       !item.title || FLATTEN_SECTIONS.has(item.title);
+                    const showChildren =
+                      !shouldFlatten &&
+                      (!item.href || isDocsNavItemExpanded(item, pathname));
 
                     if (shouldFlatten && item.items?.length) {
                       return item.items.map((nestedItem) =>
@@ -192,7 +214,7 @@ export function MobileNav({
                             {getNavTitle(item, locale)}
                           </div>
                         )}
-                        {item.items?.length && !shouldFlatten && (
+                        {showChildren && item.items?.length ? (
                           <div className="ml-4 flex flex-col gap-2">
                             {item.items.map((nestedItem) =>
                               renderNavLink(
@@ -205,7 +227,7 @@ export function MobileNav({
                               )
                             )}
                           </div>
-                        )}
+                        ) : null}
                       </React.Fragment>
                     );
                   })}

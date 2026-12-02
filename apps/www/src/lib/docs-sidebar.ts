@@ -76,6 +76,19 @@ function sectionHasHref(
   return false;
 }
 
+/**
+ * A nav item's child list stays folded until the reader is on the item or one
+ * of its descendants, so long groups such as framework install guides do not
+ * push later sections below the fold.
+ */
+export function isDocsNavItemExpanded(item: SidebarNavItem, pathname: string) {
+  const path = normalizePathname(pathname);
+
+  if (item.href && isUnder(path, normalizePathname(item.href))) return true;
+
+  return sectionHasHref(item.items, path);
+}
+
 function detectMainLane(
   sections: SidebarNavItem[],
   pathname: string

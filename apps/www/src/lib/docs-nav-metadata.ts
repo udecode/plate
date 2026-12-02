@@ -94,6 +94,7 @@ const SECTION_CATEGORY_BY_TITLE: Record<string, DocsCategory> = {
   'Node Components': 'component',
   Overview: 'guide',
   Plugins: 'plugin',
+  'Pro & Business': 'guide',
   Serializing: 'plugin',
   'Testing & Debugging': 'guide',
   'Visual & Canvas': 'plugin',
@@ -122,6 +123,36 @@ export function getSidebarSectionCategory(
   title: string | undefined
 ): DocsCategory | undefined {
   return title ? SECTION_CATEGORY_BY_TITLE[title] : undefined;
+}
+
+const FOLDED_PARENT_HREFS = new Set(['/docs/installation']);
+
+export function foldNestedNavItems(items: SidebarNavItem[]): SidebarNavItem[] {
+  const folded: SidebarNavItem[] = [];
+  let activeParent: SidebarNavItem | undefined;
+
+  for (const item of items) {
+    const href = item.href ? normalizeDocsHref(item.href) : undefined;
+
+    if (
+      activeParent?.href &&
+      href?.startsWith(`${normalizeDocsHref(activeParent.href)}/`)
+    ) {
+      activeParent.items = [...(activeParent.items ?? []), item];
+      continue;
+    }
+
+    if (href && FOLDED_PARENT_HREFS.has(href)) {
+      activeParent = { ...item, items: item.items ? [...item.items] : [] };
+      folded.push(activeParent);
+      continue;
+    }
+
+    activeParent = undefined;
+    folded.push(item);
+  }
+
+  return folded;
 }
 
 function parseMetaPagesToSections(): SidebarNavItem[] {
@@ -168,9 +199,12 @@ function parseMetaPagesToSections(): SidebarNavItem[] {
     });
   }
 
-  return sections.filter(
-    (section) => section.items && section.items.length > 0
-  );
+  return sections
+    .filter((section) => section.items && section.items.length > 0)
+    .map((section) => ({
+      ...section,
+      items: foldNestedNavItems(section.items ?? []),
+    }));
 }
 
 const parsedSections = parseMetaPagesToSections();

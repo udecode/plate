@@ -7,6 +7,7 @@ import type React from 'react';
 
 import {
   type DocsCategory,
+  foldNestedNavItems,
   getDocsNavMeta,
   getDocsSectionTitleCn,
   getSidebarSectionCategory,
@@ -137,11 +138,17 @@ function toSidebarSections(nodes: PageTreeNode[]) {
 
   return sections
     .filter((section) => section.items?.length)
-    .map((section, index) =>
-      index === 0 && section.title === 'Get Started'
-        ? { ...section, title: 'Overview', titleCn: '概览' }
-        : section
-    );
+    .map((section, index) => {
+      const normalized =
+        index === 0 && section.title === 'Get Started'
+          ? { ...section, title: 'Overview', titleCn: '概览' }
+          : section;
+
+      return {
+        ...normalized,
+        items: foldNestedNavItems(normalized.items ?? []),
+      };
+    });
 }
 
 export function getDocsSidebar(locale = 'en'): DocsSidebar {

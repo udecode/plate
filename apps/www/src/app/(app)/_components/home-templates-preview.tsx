@@ -12,8 +12,10 @@ import {
 import Link from 'next/link';
 import * as React from 'react';
 
+import { LabelPill } from '@/components/label-pill';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
+import { toLinkHref } from '@/lib/withLocale';
 
 const COPY = {
   cn: {
@@ -22,7 +24,7 @@ const COPY = {
         { href: '/cn/pricing', label: '加入 Pro 抢先体验' },
         { href: '/cn/docs/examples/export', label: '导出与 DOCX 文档' },
       ],
-      badge: '抢先体验 · Pro',
+      status: '抢先体验',
       features: [
         '原生 DOM 分页（PaginationPlugin）',
         '标尺与页边距',
@@ -41,7 +43,7 @@ const COPY = {
         { href: '/cn/pricing', label: '查看 Pro 定价' },
         { href: '/create', label: '在 Create 中自定义' },
       ],
-      badge: '现已可用 · Pro',
+      status: '现已可用',
       features: [
         '嵌套页面与侧边栏树',
         '实时多人在线状态',
@@ -63,7 +65,7 @@ const COPY = {
         { href: '/pricing', label: 'Join Pro early access' },
         { href: '/docs/examples/export', label: 'Export & DOCX docs' },
       ],
-      badge: 'Early access · Pro',
+      status: 'Early access',
       features: [
         'Native DOM pagination (PaginationPlugin)',
         'Ruler & page margins',
@@ -83,7 +85,7 @@ const COPY = {
         { href: '/pricing', label: 'See Pro pricing' },
         { href: '/create', label: 'Customize in Create' },
       ],
-      badge: 'Available now · Pro',
+      status: 'Available now',
       features: [
         'Nested pages & sidebar tree',
         'Live multiplayer presence',
@@ -101,10 +103,21 @@ const COPY = {
   },
 } as const;
 
+const ABSOLUTE_HREF_REGEX = /^https?:\/\//;
+
 type PotionView = 'ai' | 'database' | 'workspace';
 type PaperView = 'export' | 'paginated' | 'suggestions';
 
-export function HomeTemplatesPreview({ locale }: { locale: 'cn' | 'en' }) {
+export function HomeTemplatesPreview({
+  actions,
+  locale,
+}: {
+  locale: 'cn' | 'en';
+  actions?: Record<
+    'paper' | 'potion',
+    ReadonlyArray<{ href: string; label: string }>
+  >;
+}) {
   const copy = COPY[locale];
   const [potionView, setPotionView] = React.useState<PotionView>('workspace');
   const [paperView, setPaperView] = React.useState<PaperView>('paginated');
@@ -112,12 +125,11 @@ export function HomeTemplatesPreview({ locale }: { locale: 'cn' | 'en' }) {
   return (
     <div className="grid gap-4 lg:grid-cols-2 lg:gap-6">
       <TemplateCard
-        badge={copy.potion.badge}
+        actions={actions?.potion ?? copy.potion.actions}
         canvas={<PotionCanvas view={potionView} />}
         features={copy.potion.features}
         name="Potion"
-        primary={copy.potion.actions[0]}
-        secondary={copy.potion.actions[1]}
+        status={copy.potion.status}
         subtitle={copy.potion.subtitle}
         switcher={
           <PillSwitch
@@ -129,12 +141,11 @@ export function HomeTemplatesPreview({ locale }: { locale: 'cn' | 'en' }) {
         windowTitle="potion / Product roadmap"
       />
       <TemplateCard
-        badge={copy.paper.badge}
+        actions={actions?.paper ?? copy.paper.actions}
         canvas={<PaperCanvas view={paperView} />}
         features={copy.paper.features}
         name="Paper"
-        primary={copy.paper.actions[0]}
-        secondary={copy.paper.actions[1]}
+        status={copy.paper.status}
         subtitle={copy.paper.subtitle}
         switcher={
           <PillSwitch
@@ -150,22 +161,20 @@ export function HomeTemplatesPreview({ locale }: { locale: 'cn' | 'en' }) {
 }
 
 function TemplateCard({
-  badge,
+  actions,
   canvas,
   features,
   name,
-  primary,
-  secondary,
+  status,
   subtitle,
   switcher,
   windowTitle,
 }: {
-  badge: string;
+  actions: ReadonlyArray<{ href: string; label: string }>;
   canvas: React.ReactNode;
   features: readonly string[];
   name: string;
-  primary: { href: string; label: string };
-  secondary: { href: string; label: string };
+  status: string;
   subtitle: string;
   switcher: React.ReactNode;
   windowTitle: string;
@@ -197,9 +206,8 @@ function TemplateCard({
         <div className="flex flex-col gap-1.5">
           <div className="flex flex-wrap items-center gap-2">
             <h3 className="text-lg font-semibold tracking-tight">{name}</h3>
-            <span className="rounded-full border px-2 py-0.5 text-xs font-medium text-muted-foreground">
-              {badge}
-            </span>
+            <LabelPill label="Pro" />
+            <span className="text-xs text-muted-foreground">{status}</span>
           </div>
           <p className="text-sm text-pretty text-muted-foreground">
             {subtitle}
@@ -216,20 +224,28 @@ function TemplateCard({
         </ul>
 
         <div className="mt-auto flex flex-wrap gap-2 pt-1">
-          <Button asChild className="rounded-lg shadow-none" size="sm">
-            <Link href={{ pathname: primary.href }}>
-              {primary.label}
-              <ArrowRightIcon className="size-3.5" />
-            </Link>
-          </Button>
-          <Button
-            asChild
-            className="rounded-lg shadow-none"
-            size="sm"
-            variant="outline"
-          >
-            <Link href={{ pathname: secondary.href }}>{secondary.label}</Link>
-          </Button>
+          {actions.map((action, index) => {
+            const external = ABSOLUTE_HREF_REGEX.test(action.href);
+
+            return (
+              <Button
+                key={action.href}
+                asChild
+                className="rounded-lg shadow-none"
+                size="sm"
+                variant={index === 0 ? 'default' : 'outline'}
+              >
+                <Link
+                  href={toLinkHref(action.href)}
+                  rel={external ? 'noreferrer' : undefined}
+                  target={external ? '_blank' : undefined}
+                >
+                  {action.label}
+                  {index === 0 ? <ArrowRightIcon className="size-3.5" /> : null}
+                </Link>
+              </Button>
+            );
+          })}
         </div>
       </div>
     </article>

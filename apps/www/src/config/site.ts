@@ -28,6 +28,11 @@ export const siteConfig = {
       labelCn: '组件',
     },
     {
+      href: '/blocks',
+      label: 'Blocks',
+      labelCn: '区块',
+    },
+    {
       href: '/docs/api',
       label: 'API',
       labelCn: 'API',

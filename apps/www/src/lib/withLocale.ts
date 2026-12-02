@@ -2,7 +2,8 @@ import type { Route } from 'next';
 import type { LinkProps } from 'next/link';
 
 const ABSOLUTE_HREF_REGEX = /^[a-z][a-z\d+\-.]*:/i;
-const CN_HOME_OR_DOCS_REGEX = /^\/(?:docs|pricing|account)?(?:[/?#]|$)/;
+const CN_HOME_OR_DOCS_REGEX =
+  /^\/(?:(?:docs|pricing|account)(?:[/?#]|$)|blocks(?:[?#]|$)|(?:[?#]|$))/;
 
 export const hasCnPage = (href: string) => CN_HOME_OR_DOCS_REGEX.test(href);
 

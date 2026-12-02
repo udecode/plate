@@ -1,12 +1,14 @@
 'use client';
 
 import castArray from 'lodash/castArray.js';
-import { ArrowLeftIcon, ArrowRightIcon } from 'lucide-react';
+import { ArrowLeftIcon, ArrowRightIcon, ChevronRightIcon } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import * as React from 'react';
 
+import { DocsLaneSwitcher } from '@/components/docs-lane-switcher';
 import { ExperimentalBadge } from '@/components/experimental-badge';
+import { LabelPill } from '@/components/label-pill';
 import {
   Sidebar,
   SidebarContent,
@@ -28,7 +30,11 @@ import {
   restoreDocsNavScroll,
   saveDocsNavScroll,
 } from '@/lib/docs-nav-scroll';
-import { type DocsSidebar, selectDocsSidebar } from '@/lib/docs-sidebar';
+import {
+  type DocsSidebar,
+  isDocsNavItemExpanded,
+  selectDocsSidebar,
+} from '@/lib/docs-sidebar';
 import { cn } from '@/lib/utils';
 import { hrefWithLocale } from '@/lib/withLocale';
 import type { SidebarNavItem } from '@/types/nav';
@@ -165,7 +171,9 @@ export function DocsNav({ sidebar }: { sidebar: DocsSidebar }) {
               </div>
             ) : null}
           </div>
-        ) : null}
+        ) : (
+          <DocsLaneSwitcher className="mb-5" lane={view.lane} locale={locale} />
+        )}
 
         <div className="flex flex-col gap-6">
           {navSections.map((section, index) => (
@@ -231,6 +239,9 @@ function DocsNavItems({
       {items.map((item, index) => {
         const key = getNavItemKey(item, index, depth);
         const current = isExactPathMatch(item.href, pathname);
+        const expanded = item.items?.length
+          ? isDocsNavItemExpanded(item, pathname)
+          : undefined;
 
         if (!item.href && item.items?.length) {
           const groupTitle = getLocalizedNavTitle(item, locale);
@@ -253,13 +264,13 @@ function DocsNavItems({
 
         return (
           <SidebarMenuItem key={key}>
-            <DocsNavItem current={current} item={item} />
+            <DocsNavItem current={current} expanded={expanded} item={item} />
 
             {current && item.href ? (
               <ActivePageInlineToc href={item.href} />
             ) : null}
 
-            {item.items?.length ? (
+            {expanded && item.items ? (
               <DocsNavItems
                 depth={depth + 1}
                 items={item.items}
@@ -298,10 +309,12 @@ function ActivePageInlineToc({ href }: { href: string }) {
 
 function DocsNavItem({
   current,
+  expanded,
   item,
 }: {
   current: boolean;
   item: SidebarNavItem;
+  expanded?: boolean;
 }) {
   const locale = useLocale();
   const title = getLocalizedNavTitle(item, locale);
@@ -314,6 +327,7 @@ function DocsNavItem({
     return (
       <SidebarMenuButton className={docsNavItemButtonClassName} disabled>
         <DocsNavItemContent
+          expanded={expanded}
           experimental={item.experimental}
           statusLabel={statusLabel}
           textLabels={textLabels}
@@ -335,6 +349,7 @@ function DocsNavItem({
       <SidebarMenuButton asChild className={docsNavItemButtonClassName}>
         <a href={rawHref} rel="noreferrer" target="_blank">
           <DocsNavItemContent
+            expanded={expanded}
             experimental={item.experimental}
             statusLabel={statusLabel}
             textLabels={textLabels}
@@ -358,6 +373,7 @@ function DocsNavItem({
         target={item.external ? '_blank' : undefined}
       >
         <DocsNavItemContent
+          expanded={expanded}
           experimental={item.experimental}
           statusLabel={statusLabel}
           textLabels={textLabels}
@@ -372,6 +388,7 @@ function DocsNavItem({
 }
 
 function DocsNavItemContent({
+  expanded,
   experimental,
   statusLabel,
   textLabels,
@@ -381,6 +398,7 @@ function DocsNavItemContent({
   title?: string;
   statusLabel?: string;
   textLabels: string[];
+  expanded?: boolean;
 }) {
   return (
     <>
@@ -396,16 +414,20 @@ function DocsNavItemContent({
         />
       ) : null}
 
-      {textLabels.length > 0 ? (
-        <span className="flex shrink-0 gap-1">
+      {textLabels.length > 0 || expanded !== undefined ? (
+        <span className="ml-auto flex shrink-0 items-center gap-1">
           {textLabels.map((value) => (
-            <span
-              key={value}
-              className="rounded-sm bg-muted px-1.5 py-0.5 text-xs leading-none text-muted-foreground"
-            >
-              {value}
-            </span>
+            <LabelPill key={value} label={value} />
           ))}
+          {expanded === undefined ? null : (
+            <ChevronRightIcon
+              aria-hidden
+              className={cn(
+                'size-3.5 text-muted-foreground/70 transition-transform',
+                expanded && 'rotate-90'
+              )}
+            />
+          )}
         </span>
       ) : null}
     </>

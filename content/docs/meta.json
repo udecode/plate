@@ -11,9 +11,10 @@
     "[RSC](/docs/installation/rsc)",
     "[Node.js](/docs/installation/node)",
     "[Releases](/docs/releases)",
+    "---Pro & Business---",
     "[Plate Pro](/docs/pro)",
-    "[Pro Installation](/docs/pro/installation)",
     "[Pro Templates](/docs/pro/templates)",
+    "[Pro Installation](/docs/pro/installation)",
     "[Plate Business](/docs/business)",
     "[License](/docs/license)",
     "---For Coding Agents---",
@@ -247,6 +248,7 @@
       "/docs/pro": {
         "title": "Plate Pro",
         "titleCn": "Plate Pro",
+        "label": "Pro",
         "description": "Ship production workspaces with Potion, Paper, 24 copy-owned @plate-pro/* slices, and deploy skills.",
         "keywords": [
           "pro",
@@ -260,6 +262,7 @@
       "/docs/pro/installation": {
         "title": "Pro Installation",
         "titleCn": "Pro 安装",
+        "label": "Pro",
         "description": "Configure your PLATE_API_KEY, components.json registry, 3-way plate sync upgrades, and plate-plus GitHub access.",
         "keywords": [
           "pro",
@@ -272,6 +275,7 @@
       "/docs/pro/templates": {
         "title": "Pro Templates",
         "titleCn": "Pro 模板",
+        "label": "Pro",
         "description": "Clone and deploy the Potion, Paper, and Potion Mobile production editor blueprints.",
         "keywords": [
           "potion",
@@ -284,6 +288,7 @@
       "/docs/business": {
         "title": "Plate Business",
         "titleCn": "Plate Business",
+        "label": "Business",
         "description": "Enforce self-hosted server security boundaries, run 27 must-fail security canaries, and gate PRs with plate verify CI.",
         "keywords": [
           "business",
@@ -1283,6 +1288,7 @@
       "Node Components": "节点组件",
       "Overview": "概览",
       "Plugins": "插件",
+      "Pro & Business": "Pro 与 Business",
       "Serializing": "序列化",
       "Testing & Debugging": "测试与调试",
       "Visual & Canvas": "可视化与画布"
