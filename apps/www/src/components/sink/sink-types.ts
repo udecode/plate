@@ -126,6 +126,8 @@ export type SinkKit = {
   Command: React.ComponentType<{
     children?: React.ReactNode;
     className?: string;
+    onValueChange?: (value: string) => void;
+    value?: string;
   }>;
   CommandEmpty: React.ComponentType<{
     children?: React.ReactNode;

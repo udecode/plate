@@ -5,16 +5,15 @@ import dynamic from 'next/dynamic';
 import Image from 'next/image';
 import Link from 'next/link';
 import * as React from 'react';
-import type { RegistryItem } from 'shadcn/schema';
 
-import { BlockViewer } from '@/components/block-viewer';
 import { PlaygroundPreview } from '@/components/playground-preview';
 import { Button } from '@/components/ui/button';
-import { siteConfig } from '@/config/site';
 import type { PlaygroundPreviewData } from '@/lib/playground-preview-data';
 import { cn } from '@/lib/utils';
 
-type ShowcaseTab = 'overview' | 'playground' | 'potion';
+import { HomeTemplatesPreview } from './home-templates-preview';
+
+type ShowcaseTab = 'overview' | 'playground' | 'templates';
 
 const LazyHomeSink = dynamic(
   () => import('./home-sink').then((mod) => mod.HomeSink),
@@ -49,22 +48,18 @@ function getDesktopServerSnapshot() {
 
 const COPY = {
   cn: {
-    browseMoreEditors: '浏览更多编辑器',
     customizeInCreate: '自定义主题',
     customizeYourEditor: '在 Create 中自定义编辑器',
     overview: '概览',
     playground: '演示',
-    potion: 'Potion',
-    potionDescription: '一个类似 Notion 的 AI 模板。',
+    templates: '模板',
   },
   en: {
-    browseMoreEditors: 'Browse more editors',
     customizeInCreate: 'Customize in Create',
     customizeYourEditor: 'Customize your editor',
     overview: 'Overview',
     playground: 'Playground',
-    potion: 'Potion',
-    potionDescription: 'A Notion-like AI template.',
+    templates: 'Templates',
   },
 } as const;
 
@@ -83,26 +78,10 @@ export function HomeShowcase({
   );
   const copy = COPY[locale];
 
-  const potionBlock = React.useMemo<RegistryItem>(
-    () => ({
-      description: copy.potionDescription,
-      meta: {
-        descriptionSrc:
-          locale === 'cn' ? '/cn/pricing' : siteConfig.links.potionTemplate,
-        iframeHeight: 800,
-        isPro: true,
-        src: siteConfig.links.potionIframe,
-      },
-      name: 'potion',
-      type: 'registry:block',
-    }),
-    [copy.potionDescription, locale]
-  );
-
   const tabs: ReadonlyArray<{ id: ShowcaseTab; label: string }> = [
     { id: 'overview', label: copy.overview },
     { id: 'playground', label: copy.playground },
-    { id: 'potion', label: copy.potion },
+    { id: 'templates', label: copy.templates },
   ];
 
   return (
@@ -211,23 +190,13 @@ export function HomeShowcase({
         </div>
       )}
 
-      {tab === 'potion' && (
+      {tab === 'templates' && (
         <div
-          className="relative container-wrapper flex-1 bg-muted/40 py-6 pb-16 dark:bg-background"
+          className="relative container-wrapper flex-1 bg-muted/40 py-6 pb-16 md:py-10 dark:bg-background"
           data-home-preview
         >
-          <div className="container max-w-screen-2xl px-2 md:px-6">
-            <BlockViewer
-              dependencies={[]}
-              highlightedFiles={[]}
-              item={potionBlock}
-              tree={[]}
-            />
-            <div className="flex justify-center pt-6">
-              <Button asChild variant="outline">
-                <Link href="/create">{copy.browseMoreEditors}</Link>
-              </Button>
-            </div>
+          <div className="container max-w-screen-2xl px-4 md:px-6">
+            <HomeTemplatesPreview locale={locale} />
           </div>
         </div>
       )}

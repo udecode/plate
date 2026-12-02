@@ -1,46 +1,21 @@
-import { ArrowRightIcon } from 'lucide-react';
 import type { Metadata } from 'next';
-import Link from 'next/link';
 import * as React from 'react';
 
-import { CopyPromptDialog } from '@/components/copy-prompt-dialog';
-import {
-  PageActions,
-  PageHeader,
-  PageHeaderDescription,
-  PageHeaderHeading,
-} from '@/components/page-header';
-import { Button } from '@/components/ui/button';
 import { getPlaygroundPreviewData } from '@/lib/playground-preview-data';
 
-import { AnnouncementButton } from '../(app)/_components/announcement-button';
+import { HomeCapabilities } from '../(app)/_components/home-capabilities';
+import { HOME_HERO_COPY, HomeHero } from '../(app)/_components/home-hero';
 import { HomeShowcase } from '../(app)/_components/home-showcase';
+import { HomeTiers } from '../(app)/_components/home-tiers';
 
-const title = '构建你的富文本编辑器';
-const description = '开源 React 插件与 UI 组件，完全由你掌控和扩展。';
+const { description, title } = HOME_HERO_COPY.cn;
+const ogImage = `/og?title=${encodeURIComponent(title)}&description=${encodeURIComponent(description)}`;
 
 export const metadata: Metadata = {
   description,
-  openGraph: {
-    images: [
-      {
-        url: `/og?title=${encodeURIComponent(
-          title
-        )}&description=${encodeURIComponent(description)}`,
-      },
-    ],
-  },
+  openGraph: { images: [{ url: ogImage }] },
   title,
-  twitter: {
-    card: 'summary_large_image',
-    images: [
-      {
-        url: `/og?title=${encodeURIComponent(
-          title
-        )}&description=${encodeURIComponent(description)}`,
-      },
-    ],
-  },
+  twitter: { card: 'summary_large_image', images: [{ url: ogImage }] },
 };
 
 export default async function CNIndexPage() {
@@ -48,34 +23,13 @@ export default async function CNIndexPage() {
 
   return (
     <div className="flex flex-1 flex-col" data-home-page>
-      <PageHeader className="md:**:[.container]:pb-8 lg:**:[.container]:pb-10">
-        <AnnouncementButton label="创建你的 Plate 编辑器" />
-
-        <PageHeaderHeading className="max-w-4xl font-semibold text-balance text-primary xl:text-5xl">
-          {title}
-        </PageHeaderHeading>
-        <PageHeaderDescription className="max-w-2xl text-base font-normal text-muted-foreground sm:text-lg">
-          {description}
-        </PageHeaderDescription>
-        <PageActions className="justify-center **:data-[slot=button]:shadow-none">
-          <Button asChild className="h-[31px] rounded-lg text-xs" size="sm">
-            <Link href={{ pathname: '/cn/docs' }}>
-              开始使用
-              <ArrowRightIcon className="size-3.5" />
-            </Link>
-          </Button>
-          <CopyPromptDialog
-            label="Copy Prompt"
-            variant="outline"
-            className="h-[31px] rounded-lg text-xs"
-          />
-        </PageActions>
-      </PageHeader>
-
+      <HomeHero locale="cn" />
       <HomeShowcase
         locale="cn"
         playgroundPreviewData={playgroundPreviewData ?? null}
       />
+      <HomeCapabilities locale="cn" />
+      <HomeTiers locale="cn" />
     </div>
   );
 }
