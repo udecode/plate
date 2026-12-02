@@ -146,9 +146,9 @@ function formatTierHeadlinePrice(tier: PricingTier): {
   const effectiveMonthly = Math.round(tier.annualPriceUsd / 12);
 
   return {
-    billingNote: `Billed $${tier.annualPriceUsd.toLocaleString('en-US')}/yr · v2 Beta rate`,
-    primary: `$${effectiveMonthly}`,
-    unit: '/mo',
+    billingNote: `~$${effectiveMonthly}/mo · v2 Beta rate`,
+    primary: `$${tier.annualPriceUsd.toLocaleString('en-US')}`,
+    unit: '/yr',
   };
 }
 
