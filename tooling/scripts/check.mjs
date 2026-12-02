@@ -1753,6 +1753,7 @@ export const steps = [
   },
   {
     name: 'www',
+    land: true,
     cores: 2,
     holds: [
       'packages/plitejs/dist',
