@@ -1,0 +1,78 @@
+---
+title: Plate Pro
+description: Ship production workspaces with Potion v2, Paper v2, 24 copy-owned @plate-pro/* slices, and deploy skills.
+---
+
+Plate Pro (`$149/mo` or `$1,490/yr`, flat per organization with unlimited developers) delivers copy-owned production blueprints, 24 composable `@plate-pro/*` slices, and 4 coding-agent skills for self-hosted deployment and continuous upgrades.
+
+- **Zero vendor hosting:** Every blueprint and Worker slice runs inside your own Cloudflare, Vercel, Expo, or VPC infrastructure.
+- **Zero private `.npmrc` lock-in:** Slices install directly as owned TypeScript files via the shadcn and Plate CLIs using a Bearer `PLATE_API_KEY`.
+- **Keep installed code on cancel:** Every template and slice copied into your repository stays perpetually licensed if you cancel. See [License](/docs/license).
+
+## Flagship templates
+
+Plate Pro includes three production blueprints documented in [Pro Templates](/docs/pro/templates):
+
+| Blueprint | Focus | Delivery | Availability |
+| --- | --- | --- | --- |
+| **Potion v2** | Notion-style collaborative workspace on Plate v2 beta + TanStack Start + Cloudflare Workers/D1/DO sync | `plate-plus/potion` GitHub repo + `plate-deploy-cloudflare` | Available now ([Live demo](https://potion.platejs.org)) |
+| **Paper v2** | Paginated document and review workspace with tracked suggestions, margin comments, and DOCX round-trip | `plate-plus/paper` GitHub repo + `plate-deploy-cloudflare` | Early access |
+| **Potion Mobile** | Self-hosted Expo + `react-native-webview` companion with Better Auth Bearer sessions, SQLite offline outbox, and DO sync | `@plate-pro/potion-mobile` + `plate-deploy-expo` | Early access |
+
+## Copy-owned `@plate-pro/*` slices
+
+Configure `@plate-pro` in `components.json` per [Pro Installation](/docs/pro/installation), then install any of the 24 slices into your codebase.
+
+| Slice | What it ships | Demo & Guide | Install command |
+| --- | --- | --- | --- |
+| `@plate-pro/approvals` | Lock-invariant approvals, CODEOWNERS quorum sign-offs, Verified freshness Cron, D1 Worker | [Demo](/blocks/approvals-demo), [Block Lock](/docs/lock) | `npx shadcn@latest add @plate-pro/approvals` |
+| `@plate-pro/board-workspace` | Visual canvas with `BaseBoardPlugin`, 7 shape plugins, confined spatial agent tools, overlay sync | [Demo](/blocks/board-demo), [Board](/docs/board) | `npx shadcn@latest add @plate-pro/board-workspace` |
+| `@plate-pro/change-requests` | Word `.docx` tracked-change intake (propose and direct redline modes) and multi-author review helpers | [Demo](/blocks/mobile-diff-demo), [Diff & Merge](/docs/diff) | `npx shadcn@latest add @plate-pro/change-requests` |
+| `@plate-pro/citations` | BibTeX/CSL-JSON parser, cross-reference indexer, Typst/Tufte HTML/Word OOXML citation Worker | [Demo](/blocks/citations-demo), [Footnote](/docs/footnote) | `npx shadcn@latest add @plate-pro/citations` |
+| `@plate-pro/collab-do` | Hibernatable Cloudflare Durable Object room with SQLite storage, D1 projection, signed tokens, MCP endpoint | [Sync](/docs/sync) | `npx shadcn@latest add @plate-pro/collab-do` |
+| `@plate-pro/context-chips` | Multi-source `@` context registry, server-side mention expander with XML framing, parameterized command runner | [Demo](/blocks/context-chips-demo), [Prompt Editor](/docs/prompt-editor) | `npx shadcn@latest add @plate-pro/context-chips` |
+| `@plate-pro/database-block` | Table/board/cards contracts, exact-decimal calculated ledger engine, frontmatter queries, D1/Postgres handler | [Demo](/blocks/records-demo), [Table](/docs/table) | `npx shadcn@latest add @plate-pro/database-block` |
+| `@plate-pro/deck` | Slide projector, 4 themes, standalone CSP HTML decks, 16:9 Chromium PDF/handouts, DO presenter room | [Demo](/blocks/deck-demo), [Deck](/docs/deck) | `npx shadcn@latest add @plate-pro/deck` |
+| `@plate-pro/disclosure` | Audience document projection across headings and tabs, clean DOCX/HTML/MD export, counterparty sub-rooms | [Block Lock](/docs/lock) | `npx shadcn@latest add @plate-pro/disclosure` |
+| `@plate-pro/docs-press` | Agent-ready `/llms.txt` and `.md` publisher with `Accept` negotiation, CSS `@page` styles, Typst/Chromium PDF Worker | [Static Rendering](/docs/static) | `npx shadcn@latest add @plate-pro/docs-press` |
+| `@plate-pro/document-tabs` | 3-level nested document tabs engine, multi-tab `/llms.txt`/`.md` compiler, mixed Paged/Pageless bundles, Worker/D1 | [Demo](/blocks/document-tabs-demo), [TOC](/docs/toc) | `npx shadcn@latest add @plate-pro/document-tabs` |
+| `@plate-pro/emailpress` | Dual web and Outlook/Gmail/dark-mode email HTML compiler, Resend Batch/Broadcast, D1 gating, RFC 8058 unsubscribe | [Demo](/blocks/emailpress-demo), [Import & Export](/docs/serializing) | `npx shadcn@latest add @plate-pro/emailpress` |
+| `@plate-pro/floating-discussion` | Wide-screen margin comment and authored-suggestion density controller with realtime comment sync bridge | [Demo](/blocks/discussion-demo), [Discussion](/docs/discussion) | `npx shadcn@latest add @plate-pro/floating-discussion` |
+| `@plate-pro/gitsync` | Source-span `.md`/`.mdx` diff-minimal patcher, GitHub App/GitLab adapters, webhook verifiers, 3-way conflict Worker | [Demo](/blocks/gitsync-demo), [Markdown](/docs/markdown) | `npx shadcn@latest add @plate-pro/gitsync` |
+| `@plate-pro/guardrails` | Evasion-resistant rulepack engine, Vale importer, LanguageTool and grounded LLM adapters with DLP scrubbing, Check Worker | [Demo](/blocks/guardrails-demo), [Linting](/docs/lint) | `npx shadcn@latest add @plate-pro/guardrails` |
+| `@plate-pro/ink-loop` | Handwriting annotation and server-side AI review room combining `BaseInkPlugin`, sync server agents, and DO/MCP Worker | [Demo](/blocks/ink-demo), [Ink](/docs/ink) | `npx shadcn@latest add @plate-pro/ink-loop` |
+| `@plate-pro/playbooks` | Versioned legal clause playbook evaluation, stripped-DOCX re-anchoring, redline export with SHA-256 receipts, Worker API | [Demo](/blocks/playbook-demo), [Diff & Merge](/docs/diff) | `npx shadcn@latest add @plate-pro/playbooks` |
+| `@plate-pro/playwright-suite` | Runnable Playwright browser suite covering typing, IME composition, slash commands, tables, two-tab sync, Ink, and mobile | [Unit Testing](/docs/unit-testing) | `npx shadcn@latest add @plate-pro/playwright-suite` |
+| `@plate-pro/potion-mobile` | Expo + `react-native-webview` companion with Better Auth Bearer sessions, SQLite offline outbox, DO sync, native tabs | [Mobile WebView](/docs/mobile) | `npx shadcn@latest add @plate-pro/potion-mobile` |
+| `@plate-pro/procedures` | Procedure template compiler with SHA-256 revision pinning, Stop-Step DAG enforcement, field branching, human+agent run tools | [Demo](/blocks/procedure-demo), [Callout](/docs/callout) | `npx shadcn@latest add @plate-pro/procedures` |
+| `@plate-pro/smart-chips` | Isomorphic smart-chip URL/field engine, GitHub/Linear/HubSpot OAuth connectors, webhook HMAC verification, Worker handlers | [Demo](/blocks/smart-chip-demo), [Link](/docs/link) | `npx shadcn@latest add @plate-pro/smart-chips` |
+| `@plate-pro/sources` | Location-only D1 backlink index with epoch guards, cycle-bounded transclusion resolver, workspace citation drift scanner | [Demo](/blocks/reference-demo), [Reference](/docs/reference) | `npx shadcn@latest add @plate-pro/sources` |
+| `@plate-pro/synced-block` | Two-way synced-block and Loop component engine, shared-root plugin, D1 hub with CAS revisions, voting, DO fanout | [Demo](/blocks/synced-block-demo), [Sync](/docs/sync) | `npx shadcn@latest add @plate-pro/synced-block` |
+| `@plate-pro/templates` | Freeze-time template compiler (`if`/`else` clauses, repeating rows, CSV mail-merge) plus D1 Workers for forms and signing | [Demo](/blocks/template-demo), [Field](/docs/field) | `npx shadcn@latest add @plate-pro/templates` |
+
+## Pro coding-agent skills
+
+Sync all 4 Pro skills into your agent workspace with your `PLATE_API_KEY`:
+
+```bash
+npx @platejs/cli skills sync --registry https://api.platejs.org/skills/pro --token-env PLATE_API_KEY
+```
+
+Members of the `plate-plus` GitHub organization can also sync from the private GitHub mirror:
+
+```bash
+npx skills add plate-plus/pro-skills -y
+```
+
+| Skill | What it automates |
+| --- | --- |
+| `plate-deploy-cloudflare` | Deploys Cloudflare Workers, Durable Objects, D1, R2, and Browser Rendering topologies with live smoke checks. |
+| `plate-deploy-expo` | Builds, validates, and submits a self-hosted Expo + `react-native-webview` Potion Mobile app with EAS. |
+| `plate-deploy-vercel` | Deploys a Next.js Plate app to Vercel paired with a Cloudflare DO or Postgres WebSocket sync sidecar. |
+| `plate-upgrade` | Upgrades customized Plate apps across releases using `plate deps`, 3-way `plate sync`, codemods, migrations, and Playwright proof. |
+
+## Next steps
+
+- Set up your API key, `components.json`, and 3-way upgrades in [Pro Installation](/docs/pro/installation).
+- Inspect deployment architectures in [Pro Templates](/docs/pro/templates).
+- Need server-enforced wire redaction, AI agent sandboxes, compliance PDFs, and `plate verify` CI? See [Plate Business](/docs/business) and [Pricing](/pricing).

@@ -53,7 +53,7 @@ export const PLATE_API_URL = 'https://api.platejs.org';
 export const PLATE_SALES_EMAIL = 'sales@platejs.org';
 
 const PRO_SLICE_COUNT = 24;
-const BUSINESS_CANARY_COUNT = 26;
+const BUSINESS_CANARY_COUNT = 27;
 
 // Flip to true once live USD Stripe Price IDs and api.platejs.org are deployed.
 export const PRICING_CHECKOUT_FLAGS = {
@@ -216,7 +216,7 @@ export const PRICING_TIERS: readonly PricingTier[] = [
       },
       {
         availability: 'early-access',
-        label: `${BUSINESS_CANARY_COUNT} deterministic must-fail security canaries across redaction, multi-root synced components & signed vote/quorum receipts, records ACLs, sources/backlinks, citation corpus-grounding & ethical walls, context chips, live smart chips, procedures, agent confinement, mutation budgets, multi-agent rooms, formal approvals & signed comparison receipts, compliance guardrails, clause playbooks, locked templates/signing, emailpress paywall/broadcast isolation, comment governance, Git/MDX pre-merge gates, audit chains & compliance PDF (zero customer PII)`,
+        label: `${BUSINESS_CANARY_COUNT} deterministic must-fail security canaries across redaction, multi-root synced components & signed vote/quorum receipts, records ACLs, sources/backlinks, citation corpus-grounding & ethical walls, context chips, live smart chips, ink-loop review gates, procedures, agent confinement, mutation budgets, multi-agent rooms, formal approvals & signed comparison receipts, compliance guardrails, clause playbooks, locked templates/signing, emailpress paywall/broadcast isolation, comment governance, Git/MDX pre-merge gates, audit chains & compliance PDF (zero customer PII)`,
       },
     ],
     description:
@@ -495,6 +495,7 @@ export function renderPricingMarkdown(): string {
     '## Billing and account API',
     '',
     `- Public pages on \`platejs.org\` stay static with zero auth or database overhead.`,
+    `- Commercial docs & legal terms: \`https://platejs.org/docs/pro\`, \`https://platejs.org/docs/business\`, \`https://platejs.org/docs/license\`, \`https://platejs.org/terms\`, and \`https://platejs.org/privacy\`.`,
     `- Authenticated checkout, billing portal, org API keys, and GitHub \`plate-plus\` provisioning run on \`${PLATE_API_URL}\`.`,
     `- Legacy Plate v53 Plus buyers continue using \`${FOUNDING_PLUS_SUMMARY.legacyPortalUrl}\` without interruption.`,
     `- Enterprise, OEM, and early-access inquiries: \`${PLATE_SALES_EMAIL}\`.`,

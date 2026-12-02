@@ -11,6 +11,11 @@
     "[RSC](/docs/installation/rsc)",
     "[Node.js](/docs/installation/node)",
     "[Releases](/docs/releases)",
+    "[Plate Pro](/docs/pro)",
+    "[Pro Installation](/docs/pro/installation)",
+    "[Pro Templates](/docs/pro/templates)",
+    "[Plate Business](/docs/business)",
+    "[License](/docs/license)",
     "---For Coding Agents---",
     "[Overview](/docs/agents)",
     "[Skills](/docs/agents/skills)",
@@ -238,6 +243,68 @@
       },
       "/docs/releases": {
         "titleCn": "版本更新"
+      },
+      "/docs/pro": {
+        "title": "Plate Pro",
+        "titleCn": "Plate Pro",
+        "description": "Ship production workspaces with Potion v2, Paper v2, 24 copy-owned @plate-pro/* slices, and deploy skills.",
+        "keywords": [
+          "pro",
+          "potion",
+          "paper",
+          "blueprints",
+          "templates",
+          "slices"
+        ]
+      },
+      "/docs/pro/installation": {
+        "title": "Pro Installation",
+        "titleCn": "Pro 安装",
+        "description": "Configure your PLATE_API_KEY, components.json registry, 3-way plate sync upgrades, and plate-plus GitHub access.",
+        "keywords": [
+          "pro",
+          "installation",
+          "api key",
+          "components.json",
+          "plate sync"
+        ]
+      },
+      "/docs/pro/templates": {
+        "title": "Pro Templates",
+        "titleCn": "Pro 模板",
+        "description": "Clone and deploy the Potion v2, Paper v2, and Potion Mobile production editor blueprints.",
+        "keywords": [
+          "potion",
+          "paper",
+          "potion mobile",
+          "templates",
+          "expo"
+        ]
+      },
+      "/docs/business": {
+        "title": "Plate Business",
+        "titleCn": "Plate Business",
+        "description": "Enforce self-hosted server security boundaries, run 27 must-fail security canaries, and gate PRs with plate verify CI.",
+        "keywords": [
+          "business",
+          "security",
+          "redaction",
+          "compliance pdf",
+          "plate verify",
+          "canaries"
+        ]
+      },
+      "/docs/license": {
+        "title": "License",
+        "titleCn": "许可证",
+        "description": "Review MIT open-source terms, Plate Pro and Business commercial licenses, and Founding Plus lifetime access.",
+        "keywords": [
+          "license",
+          "mit",
+          "commercial",
+          "founding plus",
+          "oem"
+        ]
       },
       "/docs/installation/plate-ui": {
         "titleCn": "Plate UI"

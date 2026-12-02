@@ -1,0 +1,60 @@
+---
+title: Pro Templates
+description: Clone and deploy the Potion v2, Paper v2, and Potion Mobile production editor blueprints.
+---
+
+Plate Pro provides three full-stack editor blueprints built on public MIT `platejs` APIs and self-hosted infrastructure. Invite your developers to the `plate-plus` GitHub organization from [/account](/account) before cloning template repositories.
+
+## Potion v2
+
+**Availability:** Available now ([Live demo](https://potion.platejs.org))
+
+Potion v2 is a Notion-style collaborative workspace built on Plate v2 beta, TanStack Start, Cloudflare Workers, D1, and Durable Object real-time sync.
+
+- **Stack:** Plate v2 beta, copied `@plate/*` shadcn UI, TanStack Start, Cloudflare Workers + Durable Objects (`platejs/sync/cloudflare`) + D1 + Browser Rendering.
+- **Included workflows:** Hierarchical workspace sidebar, slash commands, AI menu and copilot, block drag-and-drop, tables, media, comments, suggestions, and real-time multi-tab collaboration.
+- **Clone and deploy:**
+
+```bash
+git clone https://github.com/plate-plus/potion.git
+cd potion
+```
+
+Pair with the `plate-deploy-cloudflare` skill to provision Workers, Durable Objects, D1, R2, and live smoke checks in one pass.
+
+## Paper v2
+
+**Availability:** Early access
+
+Paper v2 is a paginated document and review workspace built on Plate v2 beta for long-form drafting, redlining, and print-accurate export.
+
+- **Stack:** Plate v2 beta, TanStack Start, Cloudflare Workers, D1, and Durable Object sync.
+- **Included workflows:** Continuous page breaks (`PaginationPlugin`), wide-screen margin comments and authored suggestions (`@plate-pro/floating-discussion`), Word `.docx` import/export and tracked-change redlines (`@plate-pro/change-requests`), and print/PDF export.
+- **Clone and deploy:**
+
+```bash
+git clone https://github.com/plate-plus/paper.git
+cd paper
+```
+
+Deploy to Cloudflare with `plate-deploy-cloudflare` or adapt the frontend to Vercel with `plate-deploy-vercel`.
+
+## Potion Mobile
+
+**Availability:** Early access
+
+Potion Mobile is a self-hosted Expo + `react-native-webview` companion delivered as the `@plate-pro/potion-mobile` slice layered on MIT `@plate/mobile-webview-bridge`. See [Mobile WebView](/docs/mobile) for the underlying bridge contract.
+
+- **Stack:** Expo Router native tabs, `react-native-webview`, `@better-auth/expo` Bearer + SecureStore sessions (no `file://` cookies), `expo-sqlite` offline document cache and mutation outbox with full-text search, Cloudflare DO `Origin: null` sync gateway, biometric lock, and iOS `WKWebView` `onContentProcessDidTerminate` reload recovery.
+- **Install and deploy:**
+
+```bash
+npx shadcn@latest add @plate-pro/potion-mobile
+npx @platejs/cli skills sync --registry https://api.platejs.org/skills/pro --token-env PLATE_API_KEY --skills plate-deploy-expo
+```
+
+Use `plate-deploy-expo` to build, validate, and submit iOS and Android binaries through Expo EAS.
+
+## Keeping templates up to date
+
+All three blueprints copy source code directly into your repository so you can modify every component, schema, and route. Run the `plate-upgrade` skill and 3-way `npx @platejs/cli sync` to pull new Plate releases without clobbering local customizations. If your subscription ends, you retain perpetual rights to run and ship every blueprint already installed in your repository per [License](/docs/license).

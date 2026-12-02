@@ -1,0 +1,105 @@
+---
+title: Pro Installation
+description: Configure your PLATE_API_KEY, components.json registry, 3-way plate sync upgrades, and plate-plus GitHub access.
+---
+
+Install `@plate-pro/*` slices and Pro skills directly into your repository using your organization API key from [/account](/account). No private `.npmrc` registry is required.
+
+## Prerequisites
+
+- An active **Plate Pro**, **Plate Business**, or **Founding Plus** organization entitlement on [/account](/account).
+- A React or Next.js project configured with `platejs` and `components.json` per [Plate UI Installation](/docs/installation/plate-ui).
+
+## 1. Mint an org API key
+
+1. Sign in at [/account](/account) with GitHub, Google, or an email sign-in code.
+2. Under **Org API keys**, enter a label (for example `local-dev` or `ci`) and click **Create API key**.
+3. Copy the token immediately and add it to `.env.local` (keys are SHA-256 hashed at rest and shown once):
+
+```bash
+PLATE_API_KEY=pl_live_...
+```
+
+## 2. Configure `components.json`
+
+Add the `@plate-pro` registry entry to `components.json` (add `@plate-business` as well if your organization holds a Business plan):
+
+```json title="components.json"
+{
+  "registries": {
+    "@plate-pro": {
+      "url": "https://api.platejs.org/r/{name}.json",
+      "headers": {
+        "Authorization": "Bearer ${PLATE_API_KEY}"
+      }
+    },
+    "@plate-business": {
+      "url": "https://api.platejs.org/r/business/{name}.json",
+      "headers": {
+        "Authorization": "Bearer ${PLATE_API_KEY}"
+      }
+    }
+  }
+}
+```
+
+## 3. Install `@plate-pro/*` slices
+
+Export `PLATE_API_KEY` in your shell and add any slice from the [Plate Pro catalog](/docs/pro):
+
+```bash
+npx shadcn@latest add @plate-pro/collab-do
+```
+
+Multiple slices can be added in one command:
+
+```bash
+npx shadcn@latest add @plate-pro/collab-do @plate-pro/floating-discussion @plate-pro/approvals
+```
+
+Each slice copies owned TypeScript files and any required MIT `@plate/*` registry dependencies straight into your project.
+
+## 4. Upgrade customized slices with 3-way `plate sync`
+
+Because slices install as source files you own and edit, use `@platejs/cli sync` to merge upstream updates across releases without overwriting local edits:
+
+```bash
+npx @platejs/cli sync @plate-pro/collab-do
+```
+
+Common 3-way sync flags:
+
+- `--diff`: Preview upstream changes against your local working copy before writing files.
+- `--accept`: Accept clean upstream merges after reviewing diffs.
+- `--check`: Fail in CI if installed files have unresolved sync drift.
+
+For full cross-release upgrades combining `plate deps`, `plate sync`, codemods, migrations, and Playwright checks, sync the `plate-upgrade` skill below.
+
+## 5. Sync the 4 Pro coding-agent skills
+
+Sync all 4 Pro skills (`plate-deploy-cloudflare`, `plate-deploy-expo`, `plate-deploy-vercel`, `plate-upgrade`) via the authenticated skills endpoint:
+
+```bash
+npx @platejs/cli skills sync --registry https://api.platejs.org/skills/pro --token-env PLATE_API_KEY
+```
+
+Sync one specific skill with `--skills`:
+
+```bash
+npx @platejs/cli skills sync --registry https://api.platejs.org/skills/pro --token-env PLATE_API_KEY --skills plate-deploy-cloudflare
+```
+
+## 6. Invite developers to the `plate-plus` GitHub org
+
+Full template repositories (`Potion v2`, `Paper v2`) and the `plate-plus/pro-skills` mirror live inside the private `plate-plus` GitHub organization.
+
+1. Open [/account](/account) and scroll to **Org GitHub seats (`plate-plus`)**.
+2. Enter each developer's GitHub username and click **Send invite**. Flat per-org billing includes unlimited developer seats.
+3. Buyers and finance leads who do not have a personal GitHub account can sign in with Google or email OTP and invite developers by GitHub username directly.
+4. Once invited, developers accept the GitHub organization invitation email and can clone repositories or run:
+
+```bash
+npx skills add plate-plus/pro-skills -y
+```
+
+See [Pro Templates](/docs/pro/templates) for repository clone and deploy guides.

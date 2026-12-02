@@ -6,6 +6,7 @@ import {
   BotIcon,
   CheckIcon,
   CopyIcon,
+  ScaleIcon,
   ShieldCheckIcon,
   SparklesIcon,
   XIcon,
@@ -30,6 +31,7 @@ import {
   type PricingTier,
 } from '@/lib/pricing';
 import { cn } from '@/lib/utils';
+import { hrefWithLocale } from '@/lib/withLocale';
 
 type BillingInterval = 'month' | 'year';
 type PricingLocale = 'cn' | 'en';
@@ -60,9 +62,21 @@ const COPY = {
     heroSubtitle:
       '核心编辑器包、插件、编解码器与复制式 UI 组件永久 MIT 开源。零托管、零客户 PII、零私有 .npmrc 锁定。',
     heroTitle: '完全拥有你的编辑器，只为活体蓝图与服务端安全验证付费。',
+    legalHeading: '许可与法律',
+    legalLinks: {
+      businessDocs: 'Plate Business 文档',
+      license: '商业许可',
+      privacy: '隐私政策',
+      proDocs: 'Plate Pro 文档',
+      terms: '服务条款',
+    },
     manageAccount: '登录 / 管理账户',
     monthly: '按月',
     openLegacyPortal: '打开 v53 Plus 门户',
+    tierDocs: {
+      business: '查看 Business 文档',
+      pro: '查看 Pro 文档',
+    },
     trustBadge: '为何受监管应用在 AI 评估中选择 Business',
     trustHeading: '不要从零手写的三类文档安全边界',
   },
@@ -91,9 +105,21 @@ const COPY = {
       'Every core package, plugin, codec, and copied UI component stays MIT. Zero Plate hosting, zero customer PII, and zero private .npmrc lock-in.',
     heroTitle:
       'Own your editor. Pay only for living blueprints and server proof.',
+    legalHeading: 'License and legal',
+    legalLinks: {
+      businessDocs: 'Plate Business docs',
+      license: 'Commercial License',
+      privacy: 'Privacy Policy',
+      proDocs: 'Plate Pro docs',
+      terms: 'Terms of Service',
+    },
     manageAccount: 'Sign in / Manage account',
     monthly: 'Monthly',
     openLegacyPortal: 'Open v53 Plus portal',
+    tierDocs: {
+      business: 'Explore Business docs',
+      pro: 'Explore Pro docs',
+    },
     trustBadge: 'Why coding agents vote Business for regulated apps',
     trustHeading: 'Three failure modes you should not vibe-code from scratch',
   },
@@ -349,6 +375,8 @@ export function PricingPageClient({
                 ? '/cn/docs'
                 : rawCtaHref;
             const isInternalHref = ctaHref.startsWith('/');
+            const docsTier =
+              tier.id === 'pro' || tier.id === 'business' ? tier.id : null;
 
             return (
               <div
@@ -430,6 +458,21 @@ export function PricingPageClient({
                     >
                       <Link href={{ pathname: tier.secondaryCtaHref }}>
                         {tier.secondaryCtaLabel}
+                      </Link>
+                    </Button>
+                  )}
+
+                  {docsTier && (
+                    <Button
+                      asChild
+                      className="w-full text-muted-foreground shadow-none hover:text-foreground"
+                      data-tier-docs-link={docsTier}
+                      size="sm"
+                      variant="ghost"
+                    >
+                      <Link href={hrefWithLocale(`/docs/${docsTier}`, locale)}>
+                        {t.tierDocs[docsTier]}
+                        <ArrowRightIcon className="size-3.5" />
                       </Link>
                     </Button>
                   )}
@@ -642,6 +685,40 @@ export function PricingPageClient({
             ))}
           </div>
         </section>
+
+        <nav
+          aria-labelledby="legal-links-heading"
+          className="mt-12 flex flex-col gap-3 rounded-xl border bg-muted/30 px-5 py-4 text-sm md:flex-row md:items-center md:justify-between"
+          data-slot="pricing-legal-links"
+        >
+          <h2
+            className="inline-flex items-center gap-1.5 font-mono text-xs font-medium text-muted-foreground uppercase"
+            id="legal-links-heading"
+          >
+            <ScaleIcon className="size-3.5 text-foreground" />
+            {t.legalHeading}
+          </h2>
+          <ul className="flex flex-wrap items-center gap-x-5 gap-y-2">
+            {(
+              [
+                ['license', '/docs/license'],
+                ['proDocs', '/docs/pro'],
+                ['businessDocs', '/docs/business'],
+                ['terms', '/terms'],
+                ['privacy', '/privacy'],
+              ] as const
+            ).map(([key, href]) => (
+              <li key={key}>
+                <Link
+                  className="font-medium text-foreground underline-offset-4 hover:underline"
+                  href={hrefWithLocale(href, locale)}
+                >
+                  {t.legalLinks[key]}
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </nav>
       </div>
     </div>
   );

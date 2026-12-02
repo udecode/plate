@@ -3,11 +3,14 @@
 import {
   ArrowRightIcon,
   ArrowUpRightIcon,
+  BookOpenIcon,
   CheckIcon,
   ChevronDownIcon,
   CopyIcon,
+  GitBranchIcon,
   LockIcon,
   PackageIcon,
+  PlayIcon,
   SearchIcon,
   ShieldCheckIcon,
   TerminalIcon,
@@ -27,11 +30,13 @@ import { hrefWithLocale } from '@/lib/withLocale';
 
 import {
   type AccountLocale,
+  BUSINESS_CANARY_COUNT,
   BUSINESS_MODULES,
   BUSINESS_SKILLS,
   type CatalogEntitlement,
   PRO_SKILLS,
   PRO_SLICES,
+  PRO_TEMPLATES,
   type ProSliceCategory,
   getBusinessAllModulesInstallCommand,
   getBusinessModuleInstallCommand,
@@ -67,34 +72,39 @@ const COPY = {
     allCategories: '全部',
     businessLockedFounding:
       'Founding Plus 用户升级 Business 享 8 折（20% 忠诚折扣）。',
-    businessLockedHint:
-      '升级至 Business 方案以解锁服务端安全策略内核、零网络合规 PDF Worker、23 项安全金丝雀测试及 plate verify CI。',
+    businessDocs: 'Business 文档',
+    businessLockedHint: `升级至 Business 方案以解锁服务端安全策略内核、零网络合规 PDF Worker、${BUSINESS_CANARY_COUNT} 项安全金丝雀测试及 plate verify CI。`,
     businessTab: 'Business 模块',
-    businessVerifyDescription:
-      '在你的 CI 运行器中执行形式化模型检查与 23 项安全金丝雀测试（零客户 PII 离开你的环境）。',
+    businessVerifyDescription: `在你的 CI 运行器中执行形式化模型检查与 ${BUSINESS_CANARY_COUNT} 项安全金丝雀测试（零客户 PII 离开你的环境）。`,
     businessVerifyTitle: 'plate verify CI 运行器',
     componentsJsonHide: '隐藏 components.json',
     componentsJsonShow: '查看 components.json',
     copied: '已复制',
-    copyAllBusiness: '复制全部 3 个模块',
-    copyAllSkills: '复制同步全部 4 项技能',
+    copyAllBusiness: `复制全部 ${BUSINESS_MODULES.length} 个模块`,
+    copyAllSkills: `复制同步全部 ${PRO_SKILLS.length} 项技能`,
     copyCommand: '复制命令',
     copyConfig: '复制 components.json',
+    demo: '演示',
     depsLabel: '依赖',
     docs: '文档',
-    filterPlaceholder:
-      '筛选 21 个 @plate-pro/* 模块（例如 collab-do、deck）...',
-    freeCatalogHint:
-      '当前为免费方案。升级至 Pro 或 Business 后，可在此一键复制全部 21 个 @plate-pro/* 模块、4 项部署/升级技能与服务端安全模块的安装命令。',
+    filterPlaceholder: `筛选 ${PRO_SLICES.length} 个 @plate-pro/* 模块（例如 collab-do、deck）...`,
+    flagshipHeading: '旗舰模板',
+    freeCatalogHint: `当前为免费方案。升级至 Pro 或 Business 后，可在此一键复制全部 ${PRO_SLICES.length} 个 @plate-pro/* 模块、${PRO_SKILLS.length} 项部署/升级技能与服务端安全模块的安装命令。`,
+    github: 'GitHub',
     githubMirrorNote: '已加入 plate-plus GitHub 组织的成员也可直接运行：',
     heading: '已解锁资源目录',
+    liveDemo: '在线演示',
     lockedBadge: '需要 Business',
     noMatches: '没有匹配的模块。',
+    proDocs: 'Pro 文档',
     proSkillsTab: 'Pro 技能',
-    proSlicesTab: '@plate-pro/* 模块',
+    proSlicesTab: '模板与 @plate-pro/* 模块',
+    slicesHeading: '@plate-pro/* 模块',
     subtitle:
       '先在下方生成组织 API 密钥并写入 .env.local 的 PLATE_API_KEY，然后点击任意模块或技能一键复制安装命令。',
     syncCommandLabel: '3-way 增量同步命令',
+    templateAvailable: '已可用',
+    templateEarlyAccess: '抢先体验',
     unlockedCountSuffix: '项已解锁',
     upgradeCta: '查看方案与升级',
   },
@@ -102,34 +112,39 @@ const COPY = {
     allCategories: 'All',
     businessLockedFounding:
       'Founding Plus holders receive a 20% loyalty discount when upgrading to Business.',
-    businessLockedHint:
-      'Upgrade to Business to unlock the server security policy kernel, zero-network Compliance PDF worker, 23 must-fail security canaries, and plate verify CI.',
+    businessDocs: 'Business docs',
+    businessLockedHint: `Upgrade to Business to unlock the server security policy kernel, zero-network Compliance PDF worker, ${BUSINESS_CANARY_COUNT} must-fail security canaries, and plate verify CI.`,
     businessTab: 'Business',
-    businessVerifyDescription:
-      'Run formal model checks and the 23 must-fail security canaries inside your own CI runner with zero customer PII leaving your infrastructure.',
+    businessVerifyDescription: `Run formal model checks and the ${BUSINESS_CANARY_COUNT} must-fail security canaries inside your own CI runner with zero customer PII leaving your infrastructure.`,
     businessVerifyTitle: 'plate verify CI runner',
     componentsJsonHide: 'Hide components.json',
     componentsJsonShow: 'Show components.json',
     copied: 'Copied',
-    copyAllBusiness: 'Copy install all 3 modules',
-    copyAllSkills: 'Copy sync all 4 skills',
+    copyAllBusiness: `Copy install all ${BUSINESS_MODULES.length} modules`,
+    copyAllSkills: `Copy sync all ${PRO_SKILLS.length} skills`,
     copyCommand: 'Copy',
     copyConfig: 'Copy components.json',
+    demo: 'Demo',
     depsLabel: 'Deps',
     docs: 'Docs',
-    filterPlaceholder:
-      'Filter 21 @plate-pro/* slices (e.g. collab-do, deck)...',
-    freeCatalogHint:
-      'Your account is on the Free (MIT) tier. Upgrade to Pro or Business to unlock 1-click install commands for all 21 @plate-pro/* slices, 4 Pro skills, and Business security modules.',
+    filterPlaceholder: `Filter ${PRO_SLICES.length} @plate-pro/* slices (e.g. collab-do, deck)...`,
+    flagshipHeading: 'Flagship templates',
+    freeCatalogHint: `Your account is on the Free (MIT) tier. Upgrade to Pro or Business to unlock 1-click install commands for all ${PRO_SLICES.length} @plate-pro/* slices, ${PRO_SKILLS.length} Pro skills, and Business security modules.`,
+    github: 'GitHub',
     githubMirrorNote: 'Members in the plate-plus GitHub org can also run:',
     heading: 'Unlocked catalog',
+    liveDemo: 'Live demo',
     lockedBadge: 'Business plan',
     noMatches: 'No slices match that filter.',
+    proDocs: 'Pro docs',
     proSkillsTab: 'Pro skills',
-    proSlicesTab: '@plate-pro/* slices',
+    proSlicesTab: 'Templates & slices',
+    slicesHeading: '@plate-pro/* slices',
     subtitle:
       'Set PLATE_API_KEY in .env.local from Org API keys below, add the registry config to components.json, and click any unlocked item to copy its install command.',
     syncCommandLabel: '3-way upgrade sync',
+    templateAvailable: 'Available now',
+    templateEarlyAccess: 'Early access',
     unlockedCountSuffix: 'unlocked',
     upgradeCta: 'View plans',
   },
@@ -307,6 +322,25 @@ export function UnlockedCatalog({
           <p className="mt-1 max-w-2xl text-sm text-muted-foreground">
             {t.subtitle}
           </p>
+          <div
+            className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs"
+            data-slot="catalog-docs-links"
+          >
+            <Link
+              className="inline-flex items-center gap-1 font-medium text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+              href={hrefWithLocale('/docs/pro', locale)}
+            >
+              <BookOpenIcon className="size-3.5" />
+              {t.proDocs}
+            </Link>
+            <Link
+              className="inline-flex items-center gap-1 font-medium text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+              href={hrefWithLocale('/docs/business', locale)}
+            >
+              <ShieldCheckIcon className="size-3.5" />
+              {t.businessDocs}
+            </Link>
+          </div>
         </div>
 
         <div className="flex shrink-0 flex-wrap items-center gap-2">
@@ -344,7 +378,7 @@ export function UnlockedCatalog({
             <PackageIcon className="size-3.5" />
             <span>{t.proSlicesTab}</span>
             <span className="text-muted-foreground tabular-nums">
-              {PRO_SLICES.length}
+              {PRO_TEMPLATES.length + PRO_SLICES.length}
             </span>
           </TabsTrigger>
           <TabsTrigger className="gap-1.5 text-xs" value="pro-skills">
@@ -368,6 +402,94 @@ export function UnlockedCatalog({
         </TabsList>
 
         <TabsContent className="mt-4 space-y-3" value="pro-slices">
+          <section
+            aria-labelledby="catalog-templates-heading"
+            className="space-y-2.5"
+            data-slot="catalog-templates"
+          >
+            <h3
+              className="font-mono text-xs font-medium tracking-wider text-muted-foreground uppercase"
+              id="catalog-templates-heading"
+            >
+              {t.flagshipHeading}
+            </h3>
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+              {PRO_TEMPLATES.map((template) => (
+                <div
+                  key={template.name}
+                  className="flex flex-col gap-3 rounded-lg border bg-muted/20 p-4"
+                  data-slot="catalog-template-card"
+                  data-state={template.availability}
+                >
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-sm font-semibold text-foreground">
+                        {template.title}
+                      </span>
+                      <Badge
+                        className="h-5 px-1.5 text-xs font-normal"
+                        variant={
+                          template.availability === 'available'
+                            ? 'secondary'
+                            : 'outline'
+                        }
+                      >
+                        {template.availability === 'available'
+                          ? t.templateAvailable
+                          : t.templateEarlyAccess}
+                      </Badge>
+                    </div>
+                    <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                      {template.description}
+                    </p>
+                  </div>
+                  <div className="mt-auto flex flex-col gap-2">
+                    <CopyableCommandBar
+                      command={template.cloneCommand}
+                      copiedLabel={t.copied}
+                      copyLabel={t.copyCommand}
+                    />
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
+                      {template.demoHref && (
+                        <a
+                          className="inline-flex items-center gap-1 text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+                          href={template.demoHref}
+                          rel="noreferrer"
+                          target="_blank"
+                        >
+                          <PlayIcon className="size-3" />
+                          {t.liveDemo}
+                          <ArrowUpRightIcon className="size-3" />
+                        </a>
+                      )}
+                      <a
+                        className="inline-flex items-center gap-1 text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+                        href={template.repoUrl}
+                        rel="noreferrer"
+                        target="_blank"
+                      >
+                        <GitBranchIcon className="size-3" />
+                        {t.github}
+                        <ArrowUpRightIcon className="size-3" />
+                      </a>
+                      <Link
+                        className="inline-flex items-center gap-1 text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+                        href={hrefWithLocale(template.docsHref, locale)}
+                      >
+                        <BookOpenIcon className="size-3" />
+                        {t.docs}
+                      </Link>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+
+          <h3 className="pt-2 font-mono text-xs font-medium tracking-wider text-muted-foreground uppercase">
+            {t.slicesHeading}
+          </h3>
+
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
             <div className="relative flex-1">
               <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
@@ -459,17 +581,26 @@ export function UnlockedCatalog({
                           copiedLabel={t.copied}
                           copyLabel={t.copyCommand}
                         />
-                        {slice.docHref && (
-                          <div className="flex justify-end">
+                        <div className="flex justify-end gap-3">
+                          {slice.demoHref && (
                             <Link
                               className="inline-flex items-center gap-0.5 text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
-                              href={hrefWithLocale(slice.docHref, locale)}
+                              data-slot="catalog-slice-demo-link"
+                              href={hrefWithLocale(slice.demoHref, locale)}
                             >
-                              {t.docs}
+                              {t.demo}
                               <ArrowUpRightIcon className="size-3" />
                             </Link>
-                          </div>
-                        )}
+                          )}
+                          <Link
+                            className="inline-flex items-center gap-0.5 text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+                            data-slot="catalog-slice-docs-link"
+                            href={hrefWithLocale(slice.docHref, locale)}
+                          >
+                            {t.docs}
+                            <ArrowUpRightIcon className="size-3" />
+                          </Link>
+                        </div>
                       </div>
                     </div>
 

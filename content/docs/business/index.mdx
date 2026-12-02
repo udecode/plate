@@ -1,0 +1,123 @@
+---
+title: Plate Business
+description: Enforce self-hosted server security boundaries, run 27 must-fail security canaries, and gate PRs with plate verify CI.
+---
+
+Plate Business (`$499/mo` or `$4,990/yr`, flat per organization with unlimited developers) includes everything in [Plate Pro](/docs/pro) plus copy-owned TypeScript server security modules, 27 deterministic must-fail security canaries, and `plate verify` CI running inside your own infrastructure.
+
+- **Zero customer PII:** Plate never hosts production sync rooms, never inspects end-user documents, and never phones home at runtime.
+- **Copy-owned TypeScript:** Security modules install into `src/server/plate-security/` via `@platejs/cli sync` with Bearer auth and zero private `.npmrc` packages.
+- **Keep installed code on cancel:** Every security module copied into your codebase remains perpetually licensed if your subscription ends. See [License](/docs/license).
+
+## Install Business modules and skill
+
+Configure `@plate-business` in `components.json` per [Pro Installation](/docs/pro/installation), set `PLATE_API_KEY` in your environment, and sync all three modules plus the hardening skill:
+
+```bash
+npx @platejs/cli sync @plate-business/security-kernel @plate-business/compliance-pdf @plate-business/security-proof
+```
+
+Then sync the `plate-security-hardening` coding-agent skill:
+
+```bash
+npx @platejs/cli skills sync --registry https://api.platejs.org/skills/business --token-env PLATE_API_KEY
+```
+
+| Module | Install path | What it enforces |
+| --- | --- | --- |
+| `@plate-business/security-kernel` | `src/server/plate-security/security-kernel/*` | Unified `createPlateSecurity(policy)` kernel: wire-level `projectRead` redaction, multi-root document tab and synced-block ACLs, propose-only AI agent sandboxes, mutation budgets, revision-pinned approvals, signed comparison receipts, WORM SHA-256 audit chains, and `PlateSecurityProfile` export. |
+| `@plate-business/compliance-pdf` | `src/server/plate-security/compliance-pdf/*` | Zero-network `renderCompliancePdf` worker: irreversible AST redaction before HTML/Typst render, SSRF-hardened media inlining, JS-disabled offline Chromium/Playwright or Typst PDF/A-2b rendering, forensic watermarks, `/Info` and `/ID` metadata scrubbing, and signed SHA-256 attestations. |
+| `@plate-business/security-proof` | `src/server/plate-security/security-proof/*` | All 27 deterministic must-fail security canaries (`runPlateSecurityCanaries`) and `assertSecurityProfileReady` verifier wired to `plate verify --suite sync-security,ai-sandbox`. |
+
+### Honest wire-redaction scope
+
+`SyncServerOptions.projectRead` isolates `access: 'read'` WebSocket peers, `server.getDocument`, server-side `createSyncServerAgent`, and Compliance PDF/Markdown exports. Live `access: 'suggest'` peers sharing one canonical room receive canonical room state; use `kernel.createSubRoomConfig(...)` whenever counterparties require isolated live co-editing.
+
+## 27 must-fail security canaries
+
+`@plate-business/security-proof` ships 27 deterministic canaries. Every canary asserts both that your configured policy blocks the attack and that its negative control trips when the guard is removed.
+
+| # | Canary ID | Security boundary proved |
+| --- | --- | --- |
+| 1 | `wire-redaction` | Zero canary bytes in projected reads, `document.records`, cross-leaf PII, and server agents. |
+| 2 | `agent-confinement` | Agent `edit`/`decide` refusal, server lock refusal, record-set allowlist, and media URL refusal. |
+| 3 | `mutation-budgets` | Op, byte, delete-ratio, touched-block, room rate limits, and pre-clone frame limiter. |
+| 4 | `revision-pinned-approvals` | Non-decider approval refusal, single-byte drift rejection without nonce burn, and replay refusal. |
+| 5 | `immutable-audit-chain` | Atomic `onAdmit` seal, compaction veto before WORM archival, crash reconciliation, and tamper detection. |
+| 6 | `compliance-pdf` | Zero canary bytes in decompressed `/FlateDecode` streams, SSRF blocking, 0 Chromium requests, metadata scrub, and attestation tamper detection. |
+| 7 | `multi-agent-room` | Read-only grant revocation, recursive agent trace PII/ID redaction, and separation-of-duties approval checks. |
+| 8 | `section-tab-redaction` | Live WebSocket, `getDocument`, post-commit heading-breakout wire redaction, agent `childRoots` isolation, and clean exports. |
+| 9 | `context-chips-command-bar` | Fail-closed denial, AST redaction before text extraction, traversal refusal, XML closing-tag escaping, and command tool allowlists. |
+| 10 | `press-redaction` | Zero-oracle redacted `/llms.txt` and `.md` feeds, 4-context Typst escaping, and CSS `@page` margin-box escaping. |
+| 11 | `procedure-enforcement` | Stop-Step refusal, `revisionHash` drift refusal, separation-of-duties sign-off, WORM audit chain, and Standard Webhooks SSRF/3xx refusal. |
+| 12 | `authorized-sources-backlinks` | Zero-oracle backlink redaction, opaque `unavailable` transclusion, `A -> B -> A` cycle halt, and WORM citation drift receipts. |
+| 13 | `records-field-acl` | Row-before-column ACL redaction, zero-oracle filter/sort/group denial, formula taint defense, ledger baseline verification, and OWASP CSV neutralization. |
+| 14 | `deck-redaction` | Zero-oracle slide deck stripping speaker notes, `[draft]`/`[hidden]` slides, restricted sections, and off-frame board scratchpads. |
+| 15 | `signed-comparison-receipts` | Domain-separated `pcr1.` receipts rejecting stale docs, version drift, `.docx` tamper, cross-protocol replay, and self-approval. |
+| 16 | `guardrail-enforcement` | Live `onAdmit` refusal (including Unicode confusable and cross-leaf evasion), comment guardrails, and pre-export zero-secret gating. |
+| 17 | `playbook-ethical-wall-and-clause-lock` | Matter isolation with zero existence oracle, clause-tag forging refusal, field-fill authority, and WORM deviation ledgers. |
+| 18 | `formal-approvals-governance` | CODEOWNERS quorum, TOCTOU drift refusal, `approved-section-locked` enforcement, `Verified` TTL expiry, and 21 CFR Part 11 WORM chains. |
+| 19 | `template-firewall-signing` | `SchemaFillFirewall` boilerplate defense, zero-oracle clause pruning, isolated mail-merge, and `pts1.` sequential signing seals. |
+| 20 | `document-tabs-acl` | Multi-root `'doc-tabs'` manifest cascade, `?tab=` link scrub, denied Tab 0 schema survival, sibling-tab write refusal, and zero-oracle tab feeds. |
+| 21 | `comment-governance` | Redacted-block and spanning-anchor quote filtering, internal ethical walls, `actorId` spoofing refusal, and zero-PII WORM comment audits. |
+| 22 | `synced-component-acl-and-quorum` | Zero-oracle synced component projection, unauthorized `synced:*` root write refusal, DAG cycle/depth guards, and `psv1.` vote receipts. |
+| 23 | `gitsync-premerge-security` | Pre-merge secret/DLP scanning with zero raw echo, visibility redaction, offline link/traversal blocking, protected-branch confinement, and `pgs1.` seals. |
+| 24 | `citation-corpus-grounding` | Corpus-grounding verification with WORM `plate_audit_citations` chains, fabricated-key refusal, ethical-wall isolation, and Typst directive checks. |
+| 25 | `smart-chips-oauth-isolation` | AES-256-GCM AAD tenant/viewer OAuth isolation, zero-oracle field redaction, CRDT smuggle refusal, and DNS-pinned SSRF/3xx blocking. |
+| 26 | `emailpress-paywall-and-broadcast-isolation` | RBAC and subscriber-tier paywall stripping, per-recipient HMAC `epu1.` RFC 8058 unsubscribe isolation, CRLF/SSRF refusal, and `pep1.` seals. |
+| 27 | `ink-loop-review-gate` | Revision-pinned handwriting execution gates with domain-separated `pir1.` signed receipts, separation-of-duties review, redaction isolation, and WORM audit chains. |
+
+## `plate verify` CI and GitHub Action
+
+Run `plate verify` locally or inside any CI runner using your Business API key (`PLATE_VERIFY_KEY`):
+
+```bash
+PLATE_VERIFY_KEY=$PLATE_API_KEY npx @platejs/cli verify --suite editor,sync-security,ai-sandbox
+```
+
+Supported suites and outputs:
+
+- `--suite`: Comma-separated list from `editor`, `sync-security`, `ai-sandbox`, and `browser-ime` (defaults to `editor,sync-security,ai-sandbox`).
+- `--format`: `text`, `json`, or `sarif` (uploads directly to GitHub Code Scanning).
+- `--baseline <path>`, `--init-baseline`, `--update-baseline`: Pin known findings and block regressions on every PR.
+- `--seed <int>`, `--replay <file>`, `--emit-test <dir>`: Deterministically replay shrunk counterexamples and emit regression tests.
+- Exit codes: `0` pass, `1` security or baseline finding, `2` configuration, loader, or license error.
+
+### GitHub Actions (`udecode/plate-verify-action@v1`)
+
+Add the composite action to your pull-request workflow to post PR summaries and upload SARIF results:
+
+```yaml title=".github/workflows/plate-verify.yml"
+name: Plate Verify
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+  pull-requests: write
+  security-events: write
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: udecode/plate-verify-action@v1
+        with:
+          entry: src/editor.ts
+          suites: editor,sync-security,ai-sandbox
+          sarif-file: .plate-verify/results.sarif
+          comment-pr: 'true'
+        env:
+          PLATE_VERIFY_KEY: ${{ secrets.PLATE_API_KEY }}
+```
+
+## B2B Trust & Procurement
+
+- **Zero customer PII leaves buyer infrastructure:** Plate provides self-hosted TypeScript modules and local CI execution. End-user documents, OAuth tokens, audit chains, and PDF exports never pass through Plate servers.
+- **Self-hosted architecture:** Deploy on Cloudflare Workers/DO/D1, Vercel with a sync sidecar, or private VPC/Postgres infrastructure with no outbound license telemetry at runtime.
+- **EU VAT and invoicing:** Commercial subscriptions are billed by **UDECODE SRL** (`Rue du Villageois 69, 1160 Auderghem, Brussels, Belgium`, VAT `BE0775.660.203`). Stripe checkout supports company VAT IDs and EU reverse-charge invoicing. Annual invoices, POs, custom DPAs, and Enterprise / OEM contracts (`From $2,000/mo`) are available via `sales@platejs.org`.
+- **Founding Plus 20% loyalty discount:** Legacy Plate Plus lifetime buyers automatically receive a 20% discount when upgrading to Plate Business.
+
+Review [License](/docs/license), [Terms of Service](/terms), [Privacy Policy](/privacy), and [Pricing](/pricing), or manage API keys and org seats at [/account](/account).

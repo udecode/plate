@@ -29,7 +29,7 @@ export function SiteFooter() {
       )}
     >
       <div className="container-wrapper px-4 xl:px-6">
-        <div className="flex h-(--footer-height) flex-wrap items-center justify-center gap-x-4 gap-y-1">
+        <div className="flex min-h-(--footer-height) flex-wrap items-center justify-center gap-x-4 gap-y-1 py-3">
           <p className="px-1 text-center text-sm leading-loose text-muted-foreground">
             <span>From </span>
             <a
@@ -86,6 +86,27 @@ export function SiteFooter() {
               prefetch={false}
             >
               llms.txt
+            </Link>
+            <span> · </span>
+            <Link
+              className="font-medium underline underline-offset-4"
+              href={isCn ? '/cn/docs/license' : '/docs/license'}
+            >
+              {isCn ? '许可证' : 'License'}
+            </Link>
+            <span> · </span>
+            <Link
+              className="font-medium underline underline-offset-4"
+              href="/terms"
+            >
+              {isCn ? '条款' : 'Terms'}
+            </Link>
+            <span> · </span>
+            <Link
+              className="font-medium underline underline-offset-4"
+              href="/privacy"
+            >
+              {isCn ? '隐私' : 'Privacy'}
             </Link>
           </p>
         </div>
