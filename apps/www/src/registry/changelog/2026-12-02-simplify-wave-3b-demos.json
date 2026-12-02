@@ -1,0 +1,137 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-02-simplify-wave-3b-demos",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-02-simplify-wave-3b-demos.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-02",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Simplify context-chips, lint, ink-gestures, and suggestion-view demos into product demos",
+  "targets": [
+    {
+      "name": "context-chips-demo",
+      "files": ["apps/www/src/registry/examples/context-chips-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "prompt-editor",
+      "files": [
+        "apps/www/src/registry/components/editor/prompt-editor.tsx",
+        "apps/www/src/registry/components/editor/prompt-message.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "lint-demo",
+      "files": [
+        "apps/www/src/registry/examples/lint-demo.tsx",
+        "apps/www/src/registry/examples/values/lint-value.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "lint",
+      "files": ["apps/www/src/registry/components/editor/lint.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "ink-gestures-demo",
+      "files": ["apps/www/src/registry/examples/ink-gestures-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "suggestion-view-demo",
+      "files": [
+        "apps/www/src/registry/examples/suggestion-view-demo.tsx",
+        "apps/www/src/registry/examples/values/suggestion-document.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-02-context-chips-simplify-lint-ink-gestures-65c64094",
+      "kind": "behavior",
+      "summary": "Replace debug logs and raw `item.ref` lines with a focused AI review composer, styled command pills, and structured reply cards.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["context-chips-demo", "prompt-editor"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-02",
+          "entry": "2026-12-02-simplify-wave-3b-demos",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-02-simplify-wave-3b-demos-2",
+      "kind": "fix",
+      "summary": "Auto-run prose and terminology lint rules on load under one slim issues bar, with a primary quick-fix button in the inline popover.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["lint-demo", "lint"],
+      "source": {
+        "line": 15,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2026-12-02",
+          "entry": "2026-12-02-simplify-wave-3b-demos",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-02-simplify-wave-3b-demos-3",
+      "kind": "behavior",
+      "summary": "Collapse stacked bars into one toolbar plus a dismissible top-right gesture guide pill over natural editorial copy.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["ink-gestures-demo"],
+      "source": {
+        "line": 16,
+        "row": 3,
+        "legacyRelease": {
+          "date": "2026-12-02",
+          "entry": "2026-12-02-simplify-wave-3b-demos",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-02-simplify-wave-3b-demos-4",
+      "kind": "behavior",
+      "summary": "Present a full-height read-only launch brief with a single header housing the pending edit count and `Accepted` / `Proposed` / `Markup` toggle.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["suggestion-view-demo"],
+      "source": {
+        "line": 17,
+        "row": 4,
+        "legacyRelease": {
+          "date": "2026-12-02",
+          "entry": "2026-12-02-simplify-wave-3b-demos",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

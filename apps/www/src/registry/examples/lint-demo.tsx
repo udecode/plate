@@ -1,14 +1,17 @@
 'use client';
 
+import { cn } from 'cn';
+import { ArrowDownIcon, CheckIcon } from 'lucide-react';
 import { BaseLintPlugin, type LintRule } from 'platejs/lint';
-import {
-  EditorRoot,
-  useCreateEditor,
-  useEditor,
-  usePluginStore,
-} from 'platejs/react';
+import { EditorRoot, useCreateEditor, useEditor } from 'platejs/react';
+import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/components/ui/popover';
 import { useLocale } from '@/hooks/useLocale';
 import { getI18nValues } from '@/i18n/getI18nValues';
 import {
@@ -16,6 +19,7 @@ import {
   EditorContainer,
   EditorFrame,
 } from '@/registry/components/editor/editor';
+import { FixedToolbarPlugin } from '@/registry/components/editor/fixed-toolbar-buttons';
 import {
   commaSpacing,
   fillerWords,
@@ -26,10 +30,9 @@ import {
 } from '@/registry/components/editor/lint';
 import { EditorKit } from '@/registry/components/editor/plugins';
 
-const SERVER_DELAY = 600;
 const TERMS = [
-  { pattern: /\be-mail\b/gi, fix: 'email' },
-  { pattern: /\bweb site\b/gi, fix: 'website' },
+  { fix: 'email', pattern: /\be-mail\b/gi },
+  { fix: 'website', pattern: /\bweb site\b/gi },
 ];
 
 const SEVERITY_DOT: Record<'error' | 'info' | 'warning', string> = {
@@ -38,8 +41,8 @@ const SEVERITY_DOT: Record<'error' | 'info' | 'warning', string> = {
   warning: 'bg-amber-600 dark:bg-amber-400',
 };
 
-// A stand-in for a server check: it runs in this page and answers after
-// SERVER_DELAY milliseconds.
+// Answers like a style-guide service would: asynchronously, and cancelled
+// whenever the block changes again.
 const reviewTerminology = (text: string, signal: AbortSignal) =>
   new Promise<Array<{ end: number; fix: string; start: number }>>(
     (resolve, reject) => {
@@ -58,7 +61,7 @@ const reviewTerminology = (text: string, signal: AbortSignal) =>
             }))
           )
         );
-      }, SERVER_DELAY);
+      }, 300);
 
       signal.addEventListener(
         'abort',
@@ -82,116 +85,127 @@ const terminology: LintRule = {
     return terms.map(({ end, fix, start }) => ({
       start,
       end,
-      message: `Write "${fix}".`,
+      message: `Use "${fix}" per the style guide.`,
       fixes: [fix],
     }));
   },
 };
 
-const localRules = [fillerWords, commaSpacing];
-
-function LintPanel() {
+function LintBar() {
   const editor = useEditor();
   const lint = editor.plugin(BaseLintPlugin);
   const findings = useLintFindings();
   const activeFindings = useLintFindingsAt();
   const activeIds = new Set(activeFindings.map((finding) => finding.id));
-  const error = usePluginStore(BaseLintPlugin, 'error');
-  const firstFixable = findings.find((finding) => finding.fixes.length > 0);
+  const [open, setOpen] = React.useState(false);
+  const severities = (['error', 'warning', 'info'] as const).filter(
+    (severity) => findings.some((finding) => finding.severity === severity)
+  );
 
   return (
-    <aside
-      aria-label="Lint findings"
-      className="flex max-h-[352px] flex-col gap-3 overflow-y-auto rounded-md border p-4 @4xl:max-h-[650px]"
-      data-slot="lint-panel"
+    <div
+      className="flex h-11 shrink-0 items-center justify-between gap-2 border-b px-3"
+      data-slot="lint-bar"
     >
-      {/* Pressing these keeps focus and the caret in the editor. */}
-      <div
-        aria-label="Lint actions"
-        className="flex flex-wrap gap-2"
+      <Popover onOpenChange={setOpen} open={open}>
+        <PopoverTrigger asChild>
+          <Button
+            className="h-7 gap-2 px-2 font-normal"
+            disabled={findings.length === 0}
+            size="sm"
+            variant="ghost"
+          >
+            {findings.length === 0 ? (
+              <CheckIcon className="size-4 text-emerald-600 dark:text-emerald-400" />
+            ) : (
+              <span aria-hidden="true" className="flex -space-x-0.5">
+                {severities.map((severity) => (
+                  <span
+                    className={cn(
+                      'size-2 rounded-full ring-2 ring-background',
+                      SEVERITY_DOT[severity]
+                    )}
+                    key={severity}
+                  />
+                ))}
+              </span>
+            )}
+            <span aria-live="polite" role="status">
+              {findings.length === 0
+                ? 'All clear'
+                : findings.length === 1
+                  ? '1 issue'
+                  : `${findings.length} issues`}
+            </span>
+          </Button>
+        </PopoverTrigger>
+        {open ? (
+          <PopoverContent
+            align="start"
+            className="max-h-80 w-80 overflow-y-auto p-1"
+            onCloseAutoFocus={(event) => event.preventDefault()}
+          >
+            <ol aria-label="Issues" className="flex flex-col">
+              {findings.map((finding) => (
+                <li key={finding.id}>
+                  <button
+                    aria-current={
+                      activeIds.has(finding.id) ? 'true' : undefined
+                    }
+                    className="flex w-full items-start gap-2.5 rounded-sm px-2 py-1.5 text-left text-sm hover:bg-accent aria-[current=true]:bg-accent"
+                    data-severity={finding.severity}
+                    onClick={() => {
+                      const range = lint.api.range(finding.id);
+
+                      setOpen(false);
+                      lint.update.select(finding.id);
+                      if (range) {
+                        editor.api.dom.scrollIntoView(range, {
+                          scrollMode: 'if-needed',
+                        });
+                      }
+                      editor.api.dom.focus();
+                    }}
+                    type="button"
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={cn(
+                        'mt-1.5 size-2 shrink-0 rounded-full',
+                        SEVERITY_DOT[finding.severity]
+                      )}
+                    />
+                    <span className="min-w-0">
+                      <span className="font-medium">{finding.text.trim()}</span>{' '}
+                      <span className="text-muted-foreground">
+                        {finding.message}
+                      </span>
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ol>
+          </PopoverContent>
+        ) : null}
+      </Popover>
+      <Button
+        className="h-7 gap-1.5 px-2 text-muted-foreground"
+        disabled={findings.length === 0}
+        onClick={() => {
+          lint.update.move(1);
+          editor.api.dom.focus();
+        }}
         onMouseDown={(event) => event.preventDefault()}
-        role="toolbar"
-        tabIndex={-1}
+        size="sm"
+        variant="ghost"
       >
-        <Button
-          onClick={() => lint.api.run(localRules)}
-          size="sm"
-          variant="outline"
-        >
-          Run linter
-        </Button>
-        <Button
-          onClick={() => lint.api.run([...localRules, terminology])}
-          size="sm"
-          variant="outline"
-        >
-          Check with server
-        </Button>
-        <Button onClick={() => lint.api.clear()} size="sm" variant="outline">
-          Clear
-        </Button>
-        <Button
-          disabled={!firstFixable}
-          onClick={() => {
-            if (firstFixable) lint.update.fix(firstFixable.id);
-          }}
-          size="sm"
-        >
-          Apply first fix
-        </Button>
-      </div>
-      <p className="text-xs text-muted-foreground">
-        Check with server adds a rule served by a stand-in in this page, which
-        answers after {SERVER_DELAY} ms.
-      </p>
-      <p aria-live="polite" className="text-sm font-medium" role="status">
-        {findings.length === 1 ? '1 issue' : `${findings.length} issues`}
-      </p>
-      {error && <p className="text-sm text-destructive">{error.message}</p>}
-      <ol className="flex flex-col gap-1">
-        {findings.slice(0, 50).map((finding) => {
-          const active = activeIds.has(finding.id);
-
-          return (
-            <li key={finding.id}>
-              <button
-                aria-current={active ? 'true' : undefined}
-                className={`flex w-full items-start gap-2 rounded-sm px-2 py-1 text-left text-sm hover:bg-muted ${active ? 'bg-muted' : ''}`}
-                data-severity={finding.severity}
-                onClick={() => {
-                  const range = lint.api.range(finding.id);
-
-                  lint.update.select(finding.id);
-                  if (range) {
-                    editor.api.dom.scrollIntoView(range, {
-                      scrollMode: 'if-needed',
-                    });
-                  }
-                  editor.api.dom.focus();
-                }}
-                type="button"
-              >
-                <span
-                  aria-hidden="true"
-                  className={`mt-1.5 size-2 shrink-0 rounded-full ${SEVERITY_DOT[finding.severity]}`}
-                />
-                <span>
-                  <span className="font-medium">{finding.text.trim()}</span>{' '}
-                  <span className="text-muted-foreground">
-                    {finding.message}
-                  </span>
-                </span>
-              </button>
-            </li>
-          );
-        })}
-      </ol>
-      {findings.length > 50 && (
-        <p className="text-xs text-muted-foreground">
-          Showing the first 50 of {findings.length}.
-        </p>
-      )}
-    </aside>
+        <ArrowDownIcon className="size-3.5" />
+        Next issue
+        <kbd className="rounded border bg-muted px-1 font-sans text-[11px] leading-4">
+          F8
+        </kbd>
+      </Button>
+    </div>
   );
 }
 
@@ -199,22 +213,33 @@ export default function LintDemo() {
   const locale = useLocale();
   const editor = useCreateEditor(
     {
-      plugins: [...EditorKit, ...LintKit],
+      plugins: [
+        ...EditorKit.filter(
+          (plugin) => plugin.name !== FixedToolbarPlugin.name
+        ),
+        ...LintKit,
+      ],
       initialValue: getI18nValues(locale).lint,
     },
     []
   );
 
+  React.useEffect(() => {
+    editor
+      .plugin(BaseLintPlugin)
+      .api.run([fillerWords, commaSpacing, terminology]);
+  }, [editor]);
+
   return (
     <EditorRoot editor={editor}>
-      <div className="@container">
-        <div className="grid grid-cols-1 gap-4 p-4 @4xl:grid-cols-[minmax(0,1fr)_20rem]">
-          <EditorFrame className="h-[480px] @4xl:h-[650px]">
+      <div className="p-4">
+        <div className="mx-auto flex h-[540px] w-full max-w-3xl flex-col overflow-hidden rounded-xl border bg-background shadow-xs">
+          <LintBar />
+          <EditorFrame className="min-h-0 flex-1">
             <EditorContainer aria-label="Linted document" role="region">
               <Editor aria-label="Linted editor" />
             </EditorContainer>
           </EditorFrame>
-          <LintPanel />
         </div>
       </div>
     </EditorRoot>

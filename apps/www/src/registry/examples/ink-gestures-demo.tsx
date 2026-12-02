@@ -1,7 +1,12 @@
 'use client';
 
 import { cn } from 'cn';
-import { RotateCcwIcon, SparklesIcon } from 'lucide-react';
+import {
+  BadgeHelpIcon,
+  RotateCcwIcon,
+  SparklesIcon,
+  XIcon,
+} from 'lucide-react';
 import type { Value } from 'platejs';
 import { BaseInkPlugin } from 'platejs/ink';
 import { InkPlugin } from 'platejs/ink/react';
@@ -56,7 +61,7 @@ const EDITORIAL_PEN = {
 const createInitialValue = (): Value =>
   [
     {
-      children: [{ text: 'Tablet Editing Notes' }],
+      children: [{ text: 'Mobile Onboarding Review' }],
       id: 'ink-gestures-h1',
       level: 2,
       type: 'heading',
@@ -64,7 +69,7 @@ const createInitialValue = (): Value =>
     {
       children: [
         {
-          text: 'Plate now ships with a completely unnecessary legacy toolbar by default, so teams can mark up drafts directly on an iPad.',
+          text: 'First-time users currently face a completely unnecessary five-step account setup before seeing their workspace. Cutting that flow to two screens lifts day-one activation across iOS and web.',
         },
       ],
       id: 'ink-gestures-p1',
@@ -73,7 +78,7 @@ const createInitialValue = (): Value =>
     {
       children: [
         {
-          text: 'Every stroke stays bound to its words as text reflows. Reviewers can cut filler, split dense paragraphs, and rewrite awkward lines without touching a keyboard.',
+          text: 'Support tickets spike whenever people switch devices mid-setup and lose their invite link. Carrying the session token across email and mobile handoffs removes that drop-off without extra prompts.',
         },
       ],
       id: 'ink-gestures-p2',
@@ -82,7 +87,7 @@ const createInitialValue = (): Value =>
     {
       children: [
         {
-          text: 'All gestures run 100% client-side on top of Plate Ink and tracked suggestions, ready to accept or reject in one tap.',
+          text: "Before Friday's launch, let's tighten the welcome copy, verify offline sync on iPad, and share the final draft with the design leads.",
         },
       ],
       id: 'ink-gestures-p3',
@@ -127,7 +132,7 @@ const GESTURE_GUIDE: ReadonlyArray<
       </svg>
     ),
     kind: 'split',
-    name: 'Vertical line',
+    name: 'Split',
   },
   {
     action: 'Edit',
@@ -189,6 +194,7 @@ function InkGesturesDemoEditor({ onReset }: { onReset: () => void }) {
 function InkGesturesDemoWorkspace({ onReset }: { onReset: () => void }) {
   const editor = useEditor();
   const [gesturesEnabled, setGesturesEnabled] = React.useState(true);
+  const [guideOpen, setGuideOpen] = React.useState(true);
   const [lastGesture, setLastGesture] = React.useState<InkGestureEvent | null>(
     null
   );
@@ -234,7 +240,7 @@ function InkGesturesDemoWorkspace({ onReset }: { onReset: () => void }) {
 
   return (
     <>
-      <FixedToolbar className="justify-start gap-1 rounded-none border-b px-2 sm:px-3">
+      <FixedToolbar className="h-11 justify-start gap-1 rounded-none border-b px-2 sm:px-3">
         <ToolbarGroup>
           <DrawToolbarButton />
           <ToolbarButton
@@ -243,9 +249,7 @@ function InkGesturesDemoWorkspace({ onReset }: { onReset: () => void }) {
             onClick={() => setGesturesEnabled((current) => !current)}
             pressed={gesturesEnabled}
             tooltip={
-              gesturesEnabled
-                ? 'Ink gestures active (click for freehand ink)'
-                : 'Freehand ink mode (click to enable gestures)'
+              gesturesEnabled ? 'Switch to freehand ink' : 'Turn on gestures'
             }
           >
             <SparklesIcon className="size-3.5" />
@@ -259,89 +263,104 @@ function InkGesturesDemoWorkspace({ onReset }: { onReset: () => void }) {
         </ToolbarGroup>
 
         <div className="ms-auto flex items-center gap-1">
+          <ToolbarButton
+            aria-label="Gesture guide"
+            onClick={() => setGuideOpen((current) => !current)}
+            pressed={guideOpen}
+            tooltip="Gesture guide"
+          >
+            <BadgeHelpIcon />
+          </ToolbarButton>
           <ModeToolbarButton />
           <ToolbarButton
             aria-label="Reset draft"
-            className="gap-1 px-2 text-xs"
             onClick={handleReset}
             tooltip="Reset draft"
           >
-            <RotateCcwIcon className="size-3.5" />
-            <span className="hidden sm:inline">Reset</span>
+            <RotateCcwIcon />
           </ToolbarButton>
         </div>
       </FixedToolbar>
 
-      <div
-        className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/35 px-3 py-1.5 text-xs"
-        data-slot="ink-gesture-strip"
-      >
-        <div className="flex flex-wrap items-center gap-1.5">
-          {GESTURE_GUIDE.map((item) => {
-            const active = lastGesture?.kind === item.kind;
+      <div className="relative min-h-0 min-w-0 flex-1">
+        <EditorFrame className="h-full">
+          <EditorContainer className="bg-background">
+            <Editor
+              aria-label="Ink gestures tablet document"
+              className="mx-auto max-w-2xl px-6 pt-14 pb-28 text-[17px] leading-[1.85] sm:px-12 sm:pt-10 [&_h2]:mb-3 [&_h2]:text-2xl [&_h2]:font-semibold [&_h2]:tracking-tight [&_p]:mb-4"
+              variant="none"
+            />
+            <InkGesturesController
+              enabled={gesturesEnabled}
+              onGesture={handleGesture}
+            />
+          </EditorContainer>
+        </EditorFrame>
 
-            return (
-              <span
-                className={cn(
-                  'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 transition-colors',
-                  active
-                    ? 'border-foreground/30 bg-foreground text-background'
-                    : 'border-border/70 bg-background/90 text-muted-foreground'
-                )}
-                data-active={active ? 'true' : undefined}
-                data-gesture={item.kind}
-                key={item.kind}
-              >
-                <span
-                  className={cn(
-                    active
-                      ? 'text-background'
-                      : item.kind === 'scratch-out'
-                        ? 'text-[#d55e00]'
-                        : item.kind === 'split'
-                          ? 'text-[#0072b2]'
-                          : 'text-violet-600 dark:text-violet-400'
-                  )}
-                >
-                  {item.icon}
-                </span>
-                <span className="font-medium text-current">{item.name}</span>
-                <span className="opacity-65">→ {item.action}</span>
-              </span>
-            );
-          })}
-        </div>
+        <SuggestionReviewBar className="absolute bottom-20 left-1/2 z-40 max-w-[calc(100%-2rem)] -translate-x-1/2 rounded-full border bg-background/95 px-3 py-1.5 shadow-lg backdrop-blur-md" />
 
-        {lastGesture ? (
-          <span
-            aria-live="polite"
-            className="inline-flex items-center gap-1.5 rounded-full bg-foreground/8 px-2.5 py-0.5 font-medium text-foreground"
-            data-slot="ink-gesture-status"
+        {guideOpen || lastGesture ? (
+          <div
+            className="pointer-events-auto absolute top-3 right-4 z-30 flex flex-col items-end gap-2"
+            data-slot="ink-gesture-guide"
           >
-            {lastGesture.label}
-          </span>
-        ) : (
-          <span className="hidden text-muted-foreground md:inline">
-            Draw with Apple Pencil or mouse · zero server
-          </span>
-        )}
+            {lastGesture ? (
+              <span
+                aria-live="polite"
+                className="rounded-full bg-foreground px-3 py-1 text-xs font-medium text-background shadow-lg"
+                data-slot="ink-gesture-status"
+              >
+                {lastGesture.label}
+              </span>
+            ) : null}
+            {guideOpen ? (
+              <div className="flex items-center gap-1 rounded-full border bg-background/95 p-1 text-xs shadow-lg backdrop-blur-md">
+                {GESTURE_GUIDE.map((item) => {
+                  const active = lastGesture?.kind === item.kind;
+
+                  return (
+                    <span
+                      className={cn(
+                        'inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 font-medium transition-colors',
+                        active
+                          ? 'bg-foreground text-background'
+                          : 'text-muted-foreground'
+                      )}
+                      data-active={active ? 'true' : undefined}
+                      data-gesture={item.kind}
+                      key={item.kind}
+                      title={`${item.name} to ${item.action.toLowerCase()}`}
+                    >
+                      <span
+                        className={cn(
+                          active
+                            ? 'text-background'
+                            : item.kind === 'scratch-out'
+                              ? 'text-[#d55e00]'
+                              : item.kind === 'split'
+                                ? 'text-[#0072b2]'
+                                : 'text-violet-600 dark:text-violet-400'
+                        )}
+                      >
+                        {item.icon}
+                      </span>
+                      {item.name}
+                    </span>
+                  );
+                })}
+                <button
+                  aria-label="Hide gesture guide"
+                  className="inline-flex size-6 items-center justify-center rounded-full text-muted-foreground hover:bg-accent hover:text-foreground"
+                  onClick={() => setGuideOpen(false)}
+                  type="button"
+                >
+                  <XIcon className="size-3.5" />
+                </button>
+              </div>
+            ) : null}
+          </div>
+        ) : null}
       </div>
-
-      <SuggestionReviewBar />
-
-      <EditorFrame className="min-h-0 min-w-0 flex-1">
-        <EditorContainer className="bg-background">
-          <Editor
-            aria-label="Ink gestures tablet document"
-            className="mx-auto max-w-2xl px-6 pt-8 pb-28 text-[17px] leading-[1.85] sm:px-12 sm:pt-10 [&_h2]:mb-3 [&_h2]:text-2xl [&_h2]:font-semibold [&_h2]:tracking-tight [&_p]:mb-4"
-            variant="none"
-          />
-          <InkGesturesController
-            enabled={gesturesEnabled}
-            onGesture={handleGesture}
-          />
-        </EditorContainer>
-      </EditorFrame>
     </>
   );
 }

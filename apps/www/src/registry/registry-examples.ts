@@ -252,7 +252,7 @@ export const examples: Registry['items'] = [
   },
   {
     description:
-      'Multi-source expandable @ context chips, parameterized / slash argument popovers, and a Cmd+K / Cmd+Shift+K command bar across AI chat composers and document editors.',
+      'AI review composer with expandable @ context chips, parameterized / slash commands, and a Cmd+K command bar.',
     files: [
       { path: 'examples/context-chips-demo.tsx', type: 'registry:example' },
     ],
@@ -818,7 +818,7 @@ export const demoExamples: Registry['items'] = (
     },
     {
       description:
-        'Lint rules with a findings panel, caret fixes, F8 navigation and a delayed server rule.',
+        'Live prose linting with inline squiggles, one-click quick fixes, F8 navigation, and an async style-guide check.',
       files: [
         {
           path: 'examples/lint-demo.tsx',

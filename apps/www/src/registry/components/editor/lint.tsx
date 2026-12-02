@@ -332,7 +332,7 @@ export function LintPopover({
                     key={`${finding.id}:${fix.label ?? ''}:${fix.text}`}
                     onClick={() => lint.update.fix(finding.id, index)}
                     size="sm"
-                    variant="secondary"
+                    variant={index === 0 ? 'default' : 'secondary'}
                   >
                     {fix.label ??
                       (fix.text.trim() === '' ? 'Remove' : fix.text)}

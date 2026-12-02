@@ -52,6 +52,7 @@
     ],
     "prompt-editor": [
       "2026-12-02-autocomplete-veto-and-combobox-ui",
+      "2026-12-02-simplify-wave-3b-demos",
       "2026-12-01-context-chips-command-bar",
       "2026-12-01-inline-void-chip-drag",
       "2026-11-30-mention-trailing-space-and-span",
@@ -284,7 +285,10 @@
       "2026-11-21-add-field"
     ],
     "ink-gestures": ["2026-12-02-ink-gestures-demo"],
-    "ink-gestures-demo": ["2026-12-02-ink-gestures-demo"],
+    "ink-gestures-demo": [
+      "2026-12-02-ink-gestures-demo",
+      "2026-12-02-simplify-wave-3b-demos"
+    ],
     "mobile-diff": ["2026-12-02-mobile-diff-demo"],
     "mobile-diff-demo": ["2026-12-02-mobile-diff-demo"],
     "mobile-webview-bridge": ["2026-12-02-mobile-webview-bridge"],
@@ -337,6 +341,7 @@
     "guardrails": ["2026-12-02-simplify-guardrails-playbook-demos"],
     "lint": [
       "2026-12-02-simplify-guardrails-playbook-demos",
+      "2026-12-02-simplify-wave-3b-demos",
       "2026-11-30-lint-popover-dismiss-overlaps",
       "2026-11-30-lint-toolbar-coordination",
       "2026-11-30-toolbar-composition-and-parity",
@@ -376,6 +381,20 @@
       "2026-12-02-simplify-wave-3a-demos",
       "2026-11-28-reads-selector-hooks",
       "2026-11-27-field-focused-demos"
+    ],
+    "context-chips-demo": ["2026-12-02-simplify-wave-3b-demos"],
+    "lint-demo": [
+      "2026-12-02-simplify-wave-3b-demos",
+      "2026-11-30-lint-popover-dismiss-overlaps",
+      "2026-10-13-lint"
+    ],
+    "suggestion-view-demo": [
+      "2026-12-02-simplify-wave-3b-demos",
+      "2026-11-28-bulk-decide-all-and-narrow-authored-view",
+      "2026-11-27-merge-derived-read-hooks",
+      "2026-10-13-editor-width-padding",
+      "2026-10-13-suggestions-review-tree",
+      "2026-09-13-suggestion-examples"
     ],
     "template": ["2026-12-02-simplify-workflow-demos", "2026-12-02-template"],
     "template-demo": [
@@ -1747,10 +1766,6 @@
       "2026-11-27-ink-digitize",
       "2026-11-27-ink-dock"
     ],
-    "lint-demo": [
-      "2026-11-30-lint-popover-dismiss-overlaps",
-      "2026-10-13-lint"
-    ],
     "media-video": [
       "2026-11-30-lock-dnd-media-hooks",
       "2026-11-30-media-embeds-url-dialog-alt-text",
@@ -2096,13 +2111,6 @@
       "2026-11-28-authored-user-directory-and-discussion-cleanup",
       "2026-11-27-ink-always-visible",
       "2026-11-27-ink-attached-digitize"
-    ],
-    "suggestion-view-demo": [
-      "2026-11-28-bulk-decide-all-and-narrow-authored-view",
-      "2026-11-27-merge-derived-read-hooks",
-      "2026-10-13-editor-width-padding",
-      "2026-10-13-suggestions-review-tree",
-      "2026-09-13-suggestion-examples"
     ],
     "code-block-codemirror": [
       "2026-11-28-code-block-codemirror-fallback",

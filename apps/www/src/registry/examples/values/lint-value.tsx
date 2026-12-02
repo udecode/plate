@@ -7,25 +7,26 @@ jsx;
 
 export const lintValue: Value = (
   <fragment>
-    <hheading level={2}>Linting</hheading>
+    <hheading level={2}>Q3 Product Release Notes</hheading>
     <hp>
-      This editor really checks each paragraph while you type. Filler words get
-      a wavy underline , and so does a space before a comma.
+      Our new billing dashboard really simplifies invoice reviews for finance
+      teams , cutting monthly close time in half.
     </hp>
     <hp>
-      Put the caret on an underlined word to see its fixes, or press F8 and
-      Shift+F8 to move between findings. Each fix is basically one undo step.
+      Customers can export ledger entries in one click and basically reconcile
+      payouts without manual spreadsheets.
     </hp>
     <hp>
-      Check with server adds a slower rule that flags e-mail and web site, and
-      its answer arrives after a short delay.
+      Need help migrating your workspace? Send an e-mail to support or check the
+      status page on our web site for live updates.
     </hp>
     <hblockquote>
-      Quotes are really checked too , like any paragraph.
+      Automated payouts really saved our operations team hours every week ,
+      especially during quarter-end close.
     </hblockquote>
-    <hp>Code blocks are skipped:</hp>
+    <hp>Webhook configuration:</hp>
     <hcodeblock language="javascript">
-      {'const really = true , very = false; // e-mail'}
+      {"const config = { really: true , notify: 'e-mail' };"}
     </hcodeblock>
   </fragment>
 );

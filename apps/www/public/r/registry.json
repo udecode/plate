@@ -6916,18 +6916,13 @@
     {
       "name": "context-chips-demo",
       "title": "Context Chips & Command Bar",
-      "description": "Multi-source expandable @ context chips, parameterized / slash argument popovers, and a Cmd+K / Cmd+Shift+K command bar across AI chat composers and document editors.",
+      "description": "AI review composer with expandable @ context chips, parameterized / slash commands, and a Cmd+K command bar.",
       "dependencies": [
-        "diff-match-patch-ts@^0.6.0",
-        "platejs"
+        "cn"
       ],
       "registryDependencies": [
-        "https://platejs.org/r/basic-blocks.json",
         "https://platejs.org/r/command-bar.json",
-        "https://platejs.org/r/editor.json",
-        "https://platejs.org/r/mention.json",
         "https://platejs.org/r/prompt-editor.json",
-        "https://platejs.org/r/slash.json",
         "button",
         "input-group"
       ],

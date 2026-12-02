@@ -301,6 +301,31 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-02-simplify-wave-3b-demos",
+      "href": "/registry/changelog/2026-12-02-simplify-wave-3b-demos.json",
+      "status": "draft",
+      "kind": "behavior",
+      "summary": "Simplify context-chips, lint, ink-gestures, and suggestion-view demos into product demos",
+      "change": {
+        "type": "source",
+        "date": "2026-12-02",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": [
+        "context-chips-demo",
+        "prompt-editor",
+        "lint-demo",
+        "lint",
+        "ink-gestures-demo",
+        "suggestion-view-demo"
+      ],
+      "entries": 4,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-02-simplify-workflow-demos",
       "href": "/registry/changelog/2026-12-02-simplify-workflow-demos.json",
       "status": "draft",

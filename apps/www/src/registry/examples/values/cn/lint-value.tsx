@@ -7,25 +7,25 @@ jsx;
 
 export const lintValue: Value = (
   <fragment>
-    <hheading level={2}>检查</hheading>
+    <hheading level={2}>发布说明</hheading>
     <hp>
-      编辑器会在你输入时检查每个段落。示例规则面向英文：下面的句子里，填充词和逗号前的空格会带波浪下划线。
+      新的账单面板让财务团队审核发票更轻松，月末结账时间缩短了一半。以下是面向海外客户的英文版本。
     </hp>
     <hp>
-      This editor really checks each paragraph , and basically every fix is one
-      undo step.
+      Our new billing dashboard really simplifies invoice reviews for finance
+      teams , cutting monthly close time in half.
     </hp>
     <hp>
-      把光标放在带下划线的词上可以查看修复建议，按 F8 和 Shift+F8
-      在问题之间移动。点击 Check with server 会加入一条较慢的规则，它标记 e-mail
-      和 web site，并在短暂延迟后返回结果。
+      Need help migrating your workspace? Send an e-mail to support or check the
+      status page on our web site for live updates.
     </hp>
     <hblockquote>
-      Quotes are really checked too , like any paragraph.
+      Automated payouts really saved our operations team hours every week ,
+      especially during quarter-end close.
     </hblockquote>
-    <hp>代码块不会被检查：</hp>
+    <hp>Webhook 配置：</hp>
     <hcodeblock language="javascript">
-      {'const really = true , very = false; // e-mail'}
+      {"const config = { really: true , notify: 'e-mail' };"}
     </hcodeblock>
   </fragment>
 );

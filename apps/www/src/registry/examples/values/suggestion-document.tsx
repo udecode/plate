@@ -9,27 +9,66 @@ export function createSuggestionDocument() {
     userId: 'alice',
     initialValue: [
       {
-        type: 'paragraph',
-        children: [{ text: 'We ship on Friday.' }],
+        type: 'heading',
+        level: 2,
+        children: [{ text: 'Q3 Launch Brief' }],
       },
       {
         type: 'paragraph',
-        children: [{ text: 'This extra sentence can go.' }],
+        children: [
+          {
+            text: 'We will open early general availability on Tuesday, October 13.',
+          },
+        ],
+      },
+      {
+        type: 'paragraph',
+        children: [
+          {
+            text: 'New teams now start with a manual checklist that imports existing templates in under a minute.',
+          },
+        ],
+      },
+      {
+        type: 'paragraph',
+        children: [
+          {
+            text: 'Support and billing leads have signed off on the rollout schedule and status page alerts.',
+          },
+        ],
       },
     ],
   });
 
-  // Fixed IDs render the same on the server and the client.
+  // Fixed IDs render the same on the server and the client. Each insertion
+  // lands before the deletion in its block so the offsets stay in one leaf.
   editor.update((tx) => {
     tx.authored.propose({ changeId: 'added-words' });
-    tx.text.insert('the update ', { at: { path: [0, 0], offset: 8 } });
+    tx.text.insert('for all workspace plans ', {
+      at: { path: [1, 0], offset: 40 },
+    });
   });
   editor.update((tx) => {
     tx.authored.propose({ changeId: 'removed-word' });
     tx.text.delete({
       at: {
-        anchor: { path: [1, 0], offset: 5 },
-        focus: { path: [1, 0], offset: 11 },
+        anchor: { path: [1, 0], offset: 13 },
+        focus: { path: [1, 0], offset: 19 },
+      },
+    });
+  });
+  editor.update((tx) => {
+    tx.authored.propose({ changeId: 'added-rollout' });
+    tx.text.insert('guided two-step setup ', {
+      at: { path: [2, 0], offset: 44 },
+    });
+  });
+  editor.update((tx) => {
+    tx.authored.propose({ changeId: 'removed-caveat' });
+    tx.text.delete({
+      at: {
+        anchor: { path: [2, 0], offset: 27 },
+        focus: { path: [2, 0], offset: 44 },
       },
     });
   });

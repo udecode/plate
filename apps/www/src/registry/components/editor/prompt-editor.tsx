@@ -353,9 +353,6 @@ function PromptMentionElement(props: EditorElementProps<typeof MentionPlugin>) {
                     <div className="truncate text-sm font-medium text-foreground">
                       {element.label ?? element.ref}
                     </div>
-                    <div className="truncate font-mono text-xs text-muted-foreground">
-                      {element.ref}
-                    </div>
                   </div>
                   {readOnly ? null : (
                     <button

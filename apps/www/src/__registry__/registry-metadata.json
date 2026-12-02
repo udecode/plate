@@ -1,5 +1,5 @@
 {
-  "generation": "49b6bd27c4961cf239c77eaf18baafb86c3a6ffe2de242fe98efb2fa61bfdd75",
+  "generation": "6136028f0615dcba4d4efc42410dfaa327e2226498d8afe1ec353ff312a34897",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -7003,7 +7003,7 @@
           ]
         },
         {
-          "description": "Multi-source expandable @ context chips, parameterized / slash argument popovers, and a Cmd+K / Cmd+Shift+K command bar across AI chat composers and document editors.",
+          "description": "AI review composer with expandable @ context chips, parameterized / slash commands, and a Cmd+K command bar.",
           "files": [
             {
               "path": "examples/context-chips-demo.tsx",
@@ -7024,17 +7024,12 @@
           "title": "Context Chips & Command Bar",
           "type": "registry:example",
           "dependencies": [
-            "diff-match-patch-ts@^0.6.0",
-            "lucide-react",
-            "platejs"
+            "cn",
+            "lucide-react"
           ],
           "registryDependencies": [
-            "@plate/basic-blocks",
             "@plate/command-bar",
-            "@plate/editor",
-            "@plate/mention",
             "@plate/prompt-editor",
-            "@plate/slash",
             "button",
             "input-group"
           ]
@@ -8052,7 +8047,7 @@
           ]
         },
         {
-          "description": "Lint rules with a findings panel, caret fixes, F8 navigation and a delayed server rule.",
+          "description": "Live prose linting with inline squiggles, one-click quick fixes, F8 navigation, and an async style-guide check.",
           "files": [
             {
               "path": "examples/lint-demo.tsx",
@@ -8072,14 +8067,18 @@
           "type": "registry:example",
           "dependencies": [
             "@platejs/test",
+            "cn",
             "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
             "platejs"
           ],
           "registryDependencies": [
             "@plate/editor",
             "@plate/editor-plugins",
+            "@plate/fixed-toolbar-buttons",
             "@plate/lint",
-            "button"
+            "button",
+            "popover"
           ]
         },
         {
@@ -17414,7 +17413,7 @@
           ]
         },
         {
-          "description": "Multi-source expandable @ context chips, parameterized / slash argument popovers, and a Cmd+K / Cmd+Shift+K command bar across AI chat composers and document editors.",
+          "description": "AI review composer with expandable @ context chips, parameterized / slash commands, and a Cmd+K command bar.",
           "files": [
             {
               "path": "examples/context-chips-demo.tsx",
@@ -17435,17 +17434,12 @@
           "title": "Context Chips & Command Bar",
           "type": "registry:example",
           "dependencies": [
-            "diff-match-patch-ts@^0.6.0",
-            "lucide-react",
-            "platejs"
+            "cn",
+            "lucide-react"
           ],
           "registryDependencies": [
-            "@plate/basic-blocks",
             "@plate/command-bar",
-            "@plate/editor",
-            "@plate/mention",
             "@plate/prompt-editor",
-            "@plate/slash",
             "button",
             "input-group"
           ]
@@ -18463,7 +18457,7 @@
           ]
         },
         {
-          "description": "Lint rules with a findings panel, caret fixes, F8 navigation and a delayed server rule.",
+          "description": "Live prose linting with inline squiggles, one-click quick fixes, F8 navigation, and an async style-guide check.",
           "files": [
             {
               "path": "examples/lint-demo.tsx",
@@ -18483,14 +18477,18 @@
           "type": "registry:example",
           "dependencies": [
             "@platejs/test",
+            "cn",
             "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
             "platejs"
           ],
           "registryDependencies": [
             "@plate/editor",
             "@plate/editor-plugins",
+            "@plate/fixed-toolbar-buttons",
             "@plate/lint",
-            "button"
+            "button",
+            "popover"
           ]
         },
         {
