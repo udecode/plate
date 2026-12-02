@@ -267,18 +267,11 @@ export type EditorGuardrailReport = GuardrailDocumentReport &
     projectionRefused: boolean;
   }>;
 
-/**
- * Evaluate a live Plate editor document across raw, accepted (pending rejected),
- * and proposed (pending accepted) authored projections so compliance status
- * stays authoritative even if a user calls `lint.api.dismiss()` or places
- * violations in metadata or pending proposals.
- */
-export function evaluateEditorGuardrails(
-  editor: Editor,
-  pack: CompiledGuardrailRulepack | GuardrailRulepack
+function evaluateDocumentValueGuardrails(
+  rawDoc: ReturnType<Editor['read']['value']>,
+  compiled: CompiledGuardrailRulepack,
+  editor: Editor
 ): EditorGuardrailReport {
-  const compiled = ensureCompiled(pack);
-  const rawDoc = editor.read.value();
   const baseReport = evaluateGuardrailDocument(compiled, rawDoc);
 
   let projectionRefused = false;
@@ -347,6 +340,23 @@ export function evaluateEditorGuardrails(
     satisfiedDocumentDisclosures: baseReport.satisfiedDocumentDisclosures,
     violations,
   };
+}
+
+/**
+ * Evaluate a live Plate editor document across raw, accepted (pending rejected),
+ * and proposed (pending accepted) authored projections so compliance status
+ * stays authoritative even if a user calls `lint.api.dismiss()` or places
+ * violations in metadata or pending proposals.
+ */
+export function evaluateEditorGuardrails(
+  editor: Editor,
+  pack: CompiledGuardrailRulepack | GuardrailRulepack
+): EditorGuardrailReport {
+  return evaluateDocumentValueGuardrails(
+    editor.read.value(),
+    ensureCompiled(pack),
+    editor
+  );
 }
 
 /**
@@ -870,24 +880,31 @@ export function GuardrailsPanel({
   const lintFindings = useLintFindings();
   const compiled = React.useMemo(() => ensureCompiled(pack), [pack]);
 
-  const docVersion = useEditorSelector((current) => current.read.value(), {
+  const docValue = useEditorSelector((current) => current.read.value(), {
     equalityFn: Object.is,
   });
 
-  const report = React.useMemo(() => {
-    void docVersion;
-    return evaluateEditorGuardrails(editor, compiled);
-  }, [compiled, docVersion, editor]);
+  const report = React.useMemo(
+    () => evaluateDocumentValueGuardrails(docValue, compiled, editor),
+    [compiled, docValue, editor]
+  );
 
   const blockingCount = report.blockingCommitViolations.length;
   const exportBlockedCount = report.blockingExportViolations.length;
   const isBlocked = exportBlockedCount > 0 || report.projectionRefused;
   const advisoryCount = report.advisoryFindings.length;
   const firstFixable = lintFindings.find((item) => item.fixes.length > 0);
-  const visibleViolations = report.violations.slice(0, 25);
-  const matchedLintByRow = React.useMemo(
-    () => resolveGuardrailLintMatches(editor, visibleViolations, lintFindings),
-    [editor, lintFindings, visibleViolations]
+  const visibleViolations = React.useMemo(
+    () => report.violations.slice(0, 25),
+    [report.violations]
+  );
+  const matchedLintByRow = useEditorSelector(
+    (current) =>
+      resolveGuardrailLintMatches(current, visibleViolations, lintFindings),
+    {
+      equalityFn: (a, b) =>
+        a.length === b.length && a.every((item, idx) => item === b[idx]),
+    }
   );
 
   return (
