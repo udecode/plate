@@ -66,30 +66,7 @@ const sourceRoot = path.join(root, 'src/registry');
 const sha256 = (value: string | Buffer) =>
   createHash('sha256').update(value).digest('hex');
 
-const REGISTRY_BUILD_SCRIPT_FILES = [
-  'package.json',
-  'scripts/build-registry.mts',
-  'scripts/create-preview-trees.mts',
-  'scripts/icon-names.mts',
-  'scripts/icon-placeholders.mts',
-  'scripts/lucide-icons.mts',
-  'scripts/registry-build-publication.mts',
-  'scripts/registry-build-targets.mts',
-  'scripts/registry-dependencies.mts',
-  'scripts/registry-imports.mts',
-  'scripts/registry-index.mts',
-  'scripts/registry-package-dependencies.mts',
-  'scripts/registry-package-version.mts',
-  'scripts/registry-style-materializer.mts',
-  'scripts/registry-style-transform.mts',
-  'scripts/vendored-shadcn.mts',
-  'src/lib/plate-create.ts',
-  'src/lib/plate-registry-styles.ts',
-  'src/lib/registry-icon-placeholder.ts',
-  'src/lib/registry-payload.ts',
-  'src/lib/registry-response.ts',
-  'src/registry/styles/provenance.json',
-];
+const REGISTRY_INPUT_SCHEMA_VERSION = 1;
 
 async function computeRegistryInputSha256({
   servedRegistries,
@@ -100,7 +77,9 @@ async function computeRegistryInputSha256({
   sourceIdentity: string;
   sourceRegistries: Record<PlateRegistryBase, Registry>;
 }) {
-  const referencedSourceFiles = new Set<string>();
+  const referencedSourceFiles = new Set<string>([
+    path.join(sourceRoot, 'styles/provenance.json'),
+  ]);
 
   for (const registry of [
     ...Object.values(sourceRegistries),
@@ -121,23 +100,31 @@ async function computeRegistryInputSha256({
     );
   }
 
-  const allInputPaths = [
-    ...new Set([
-      ...REGISTRY_BUILD_SCRIPT_FILES.map((relativePath) =>
-        path.join(root, relativePath)
-      ),
-      ...referencedSourceFiles,
-    ]),
-  ].sort((left, right) => left.localeCompare(right, 'en'));
-
-  const fileHashes = await Promise.all(
-    allInputPaths.map(async (filePath) => [
-      path.relative(root, filePath),
-      sha256(await readFile(filePath)),
-    ])
+  const allInputPaths = [...referencedSourceFiles].sort((left, right) =>
+    left.localeCompare(right, 'en')
   );
 
-  return sha256(JSON.stringify({ fileHashes, sourceIdentity }));
+  const [packageJsonRaw, fileHashes] = await Promise.all([
+    readFile(path.join(root, 'package.json'), 'utf-8'),
+    Promise.all(
+      allInputPaths.map(async (filePath) => [
+        path.relative(root, filePath),
+        sha256(await readFile(filePath)),
+      ])
+    ),
+  ]);
+  const packageJson = JSON.parse(packageJsonRaw) as {
+    dependencies?: Record<string, string>;
+  };
+
+  return sha256(
+    JSON.stringify({
+      fileHashes,
+      schemaVersion: REGISTRY_INPUT_SCHEMA_VERSION,
+      shadcnVersion: packageJson.dependencies?.shadcn ?? null,
+      sourceIdentity,
+    })
+  );
 }
 
 async function isPublishedRegistryFresh({
