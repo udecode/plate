@@ -77,6 +77,7 @@ export type PruneForAudienceStats = Readonly<{
 
 export type PruneForAudienceResult = Readonly<{
   document: Readonly<{ children: readonly EmailPressJsonNode[] }>;
+  paywallNode?: EmailPressJsonNode;
   stats: PruneForAudienceStats;
 }>;
 
@@ -498,8 +499,14 @@ function hostMatchesAllowlist(
     if (!normalized) continue;
     if (normalized.startsWith('*.')) {
       const suffix = normalized.slice(1);
-      if (lower.endsWith(suffix) && lower.length > suffix.length) return true;
-    } else if (lower === normalized || lower.endsWith(`.${normalized}`)) {
+      if (
+        lower.endsWith(suffix) &&
+        lower.length > suffix.length &&
+        !lower.slice(0, -suffix.length).includes('.')
+      ) {
+        return true;
+      }
+    } else if (lower === normalized) {
       return true;
     }
   }
@@ -631,13 +638,16 @@ export function isBentoCardStyle(value: unknown): value is BentoCardStyle {
 
 export function hasUnprojectedAuthoredMarks(value: unknown): boolean {
   const stack: unknown[] = [value];
+  const maxSteps = MAX_DEFAULT_NODES * 4;
   let steps = 0;
-  while (stack.length > 0 && steps < MAX_DEFAULT_NODES * 4) {
+  while (stack.length > 0 && steps < maxSteps) {
     steps += 1;
     const current = stack.pop();
     if (!current || typeof current !== 'object') continue;
     if (Array.isArray(current)) {
-      for (const item of current) stack.push(item);
+      for (let i = current.length - 1; i >= 0; i -= 1) {
+        stack.push(current[i]);
+      }
       continue;
     }
     const record = current as Record<string, unknown>;
@@ -648,11 +658,17 @@ export function hasUnprojectedAuthoredMarks(value: unknown): boolean {
     ) {
       return true;
     }
-    for (const child of Object.values(record)) {
+    for (const [key, child] of Object.entries(record)) {
+      if (key === 'children') continue;
       if (child && typeof child === 'object') stack.push(child);
     }
+    // Push `children` last onto the LIFO stack so document content pops first.
+    if (record.children && typeof record.children === 'object') {
+      stack.push(record.children);
+    }
   }
-  return false;
+  // Fail closed when the traversal step budget is exhausted before finishing.
+  return stack.length > 0;
 }
 
 function isLegacySuggestionInsert(node: Record<string, unknown>): boolean {
@@ -875,31 +891,19 @@ export function pruneForAudience(
       state.visitedNodes += 1;
       if (state.visitedNodes > maxNodes) break;
 
-      if (isTextLeaf(node)) {
-        out.push(node);
-        continue;
-      }
-
       if (state.paywallTruncated) {
         state.strippedBlockCount += 1;
         state.strippedTierBlockCount += 1;
         continue;
       }
 
-      const verdict = evaluateNodeAudience(
-        node,
-        options.channel,
-        options.tier,
-        tierOrder
-      );
-      if (verdict !== 'allow') {
-        state.strippedBlockCount += 1;
-        if (verdict === 'deny-channel') state.strippedChannelBlockCount += 1;
-        else if (verdict === 'deny-tier') state.strippedTierBlockCount += 1;
-        else state.strippedMalformedAudienceCount += 1;
+      if (isTextLeaf(node)) {
+        out.push(node);
         continue;
       }
 
+      // Evaluate paywall dividers before any `audience` metadata so attaching
+      // an audience attribute to a paywall can never disable truncation.
       if (node.type === 'paywall') {
         const minTier =
           typeof node.minTier === 'string' && node.minTier.length > 0
@@ -916,6 +920,20 @@ export function pruneForAudience(
           state.paywallNode = node;
         }
         // Authorized viewers don't render the paywall divider itself.
+        continue;
+      }
+
+      const verdict = evaluateNodeAudience(
+        node,
+        options.channel,
+        options.tier,
+        tierOrder
+      );
+      if (verdict !== 'allow') {
+        state.strippedBlockCount += 1;
+        if (verdict === 'deny-channel') state.strippedChannelBlockCount += 1;
+        else if (verdict === 'deny-tier') state.strippedTierBlockCount += 1;
+        else state.strippedMalformedAudienceCount += 1;
         continue;
       }
 
@@ -1135,6 +1153,7 @@ export function pruneForAudience(
 
   return {
     document: { children: finalChildren },
+    ...(state.paywallNode ? { paywallNode: state.paywallNode } : {}),
     stats: {
       paywallTruncated: state.paywallTruncated,
       strippedBlockCount: state.strippedBlockCount,
@@ -1206,9 +1225,24 @@ function extractNodePlainText(
   }>
 ): string {
   const lines: string[] = [];
+  let numberedRunCounter = 0;
   for (const node of nodes) {
-    if (!isPlainRecord(node)) continue;
+    if (!isPlainRecord(node)) {
+      numberedRunCounter = 0;
+      continue;
+    }
     const type = typeof node.type === 'string' ? node.type : '';
+    const nodeListType =
+      type === 'paragraph' || type === 'p'
+        ? typeof node.listType === 'string'
+          ? node.listType
+          : typeof node.listStyleType === 'string'
+            ? node.listStyleType
+            : ''
+        : '';
+    if (nodeListType !== 'numbered' && nodeListType !== 'decimal') {
+      numberedRunCounter = 0;
+    }
     const children = Array.isArray(node.children)
       ? (node.children as readonly EmailPressJsonNode[])
       : [];
@@ -1357,8 +1391,11 @@ function extractNodePlainText(
     if (listType === 'task' || listType === 'todo') {
       lines.push(`${node.checked ? '[x]' : '[ ]'} ${text}`);
     } else if (listType === 'numbered' || listType === 'decimal') {
-      const num = typeof node.listStart === 'number' ? node.listStart : 1;
-      lines.push(`${num}. ${text}`);
+      numberedRunCounter =
+        typeof node.listStart === 'number'
+          ? node.listStart
+          : numberedRunCounter + 1;
+      lines.push(`${numberedRunCounter}. ${text}`);
     } else if (listType) {
       lines.push(`- ${text}`);
     } else {
@@ -1668,6 +1705,7 @@ function renderEmailBlocks(
         : '';
     if (listType) {
       const isOrdered = listType === 'numbered' || listType === 'decimal';
+      const isTask = listType === 'task' || listType === 'todo';
       const listTag = isOrdered ? 'ol' : 'ul';
       const items: string[] = [];
       while (i < nodes.length) {
@@ -1684,28 +1722,34 @@ function renderEmailBlocks(
             : '';
         if (!curList) break;
         const curOrdered = curList === 'numbered' || curList === 'decimal';
-        if (curOrdered !== isOrdered) break;
+        const curTask = curList === 'task' || curList === 'todo';
+        if (curOrdered !== isOrdered || curTask !== isTask) break;
         const indent =
           typeof cur.indent === 'number' && cur.indent > 1
             ? Math.min(6, Math.floor(cur.indent) - 1) * 18
             : 0;
-        const checkboxPrefix =
-          curList === 'task' || curList === 'todo'
-            ? cur.checked
-              ? '&#9745; '
-              : '&#9744; '
-            : '';
+        const checkboxPrefix = curTask
+          ? cur.checked
+            ? '&#9745; '
+            : '&#9744; '
+          : '';
         const itemHtml = renderInlineHtml(
           Array.isArray(cur.children) ? cur.children : [],
           { ...ctx, mode: 'email' }
         );
+        const itemStyle = curTask
+          ? `list-style-type:none;margin:0 0 6px ${indent}px;color:${ctx.textColor};font-size:15px;line-height:1.6;`
+          : `margin:0 0 6px ${indent}px;color:${ctx.textColor};font-size:15px;line-height:1.6;`;
         items.push(
-          `<li class="ep-text" style="margin:0 0 6px ${indent}px;color:${ctx.textColor};font-size:15px;line-height:1.6;">${checkboxPrefix}${itemHtml}</li>`
+          `<li class="ep-text" style="${itemStyle}">${checkboxPrefix}${itemHtml}</li>`
         );
         i += 1;
       }
+      const listStyle = isTask
+        ? `margin:0 0 14px 0;padding-left:6px;list-style:none;color:${ctx.textColor};`
+        : `margin:0 0 14px 0;padding-left:22px;color:${ctx.textColor};`;
       parts.push(
-        `<${listTag} style="margin:0 0 14px 0;padding-left:22px;color:${ctx.textColor};">${items.join('')}</${listTag}>`
+        `<${listTag} style="${listStyle}">${items.join('')}</${listTag}>`
       );
       continue;
     }
@@ -2312,7 +2356,7 @@ export function renderStaticEmailHtml(
     `}` +
     `[data-ogsc] .ep-heading,[data-ogsc] .ep-text{color:#f8fafc !important;}` +
     `[data-ogsc] .ep-muted{color:#94a3b8 !important;}` +
-    `[data-ogsb] .ep-outer{background-color:#0b1120 !important;}` +
+    `[data-ogsb].ep-outer,[data-ogsb] .ep-outer{background-color:#0b1120 !important;}` +
     `[data-ogsb] .ep-sheet{background-color:#111827 !important;}` +
     `[data-ogsb] .ep-card-default,[data-ogsb] .ep-card-subtle,[data-ogsb] .ep-card-outline{background-color:#1e293b !important;}` +
     `[data-ogsb] .ep-card-accent{background-color:#172554 !important;border-color:#3b82f6 !important;}` +
@@ -2415,6 +2459,7 @@ function renderSemanticBlocks(
         : '';
     if (listType) {
       const isOrdered = listType === 'numbered' || listType === 'decimal';
+      const isTask = listType === 'task' || listType === 'todo';
       const tag = isOrdered ? 'ol' : 'ul';
       const items: string[] = [];
       while (i < nodes.length) {
@@ -2430,21 +2475,22 @@ function renderSemanticBlocks(
                 : ''
             : '';
         if (!curList) break;
-        if ((curList === 'numbered' || curList === 'decimal') !== isOrdered) {
+        const curOrdered = curList === 'numbered' || curList === 'decimal';
+        const curTask = curList === 'task' || curList === 'todo';
+        if (curOrdered !== isOrdered || curTask !== isTask) {
           break;
         }
-        const prefix =
-          curList === 'task' || curList === 'todo'
-            ? cur.checked
-              ? '&#9745; '
-              : '&#9744; '
-            : '';
+        const prefix = curTask ? (cur.checked ? '&#9745; ' : '&#9744; ') : '';
         items.push(
           `<li>${prefix}${renderInlineHtml(Array.isArray(cur.children) ? cur.children : [], ctx)}</li>`
         );
         i += 1;
       }
-      parts.push(`<${tag}>${items.join('')}</${tag}>`);
+      parts.push(
+        isTask
+          ? `<${tag} style="list-style:none;padding-left:0;">${items.join('')}</${tag}>`
+          : `<${tag}>${items.join('')}</${tag}>`
+      );
       continue;
     }
 

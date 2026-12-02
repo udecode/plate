@@ -212,19 +212,36 @@ const INITIAL_NEWSLETTER: EditorDocumentValue = {
   ],
 };
 
-function LiveByteBadge({ subject }: Readonly<{ subject: string }>) {
+const DEMO_CANONICAL_URL = 'https://dispatch.example/issues/42';
+const DEMO_FOOTER_ADDRESS = 'Systems Notes Press · 42 Rue Royale, Brussels';
+const DEMO_UNSUBSCRIBE_URL =
+  'https://dispatch.example/unsubscribe?token=preview';
+
+function LiveByteBadge({
+  publicationName,
+  subject,
+  tier,
+}: Readonly<{
+  publicationName: string;
+  subject: string;
+  tier: 'free' | 'paid' | 'public';
+}>) {
   const bytes = useEditorSelector(
     (editor) => {
       try {
         return renderStaticEmailHtml(editor.read.value() as never, {
+          footerAddress: DEMO_FOOTER_ADDRESS,
+          publicationName,
           subject,
-          tier: 'free',
+          tier,
+          unsubscribeUrl: DEMO_UNSUBSCRIBE_URL,
+          viewInBrowserUrl: DEMO_CANONICAL_URL,
         }).byteLength;
       } catch {
         return 0;
       }
     },
-    [subject]
+    [publicationName, subject, tier]
   );
 
   const kb = (bytes / 1024).toFixed(1);
@@ -244,21 +261,34 @@ function LiveByteBadge({ subject }: Readonly<{ subject: string }>) {
 }
 
 function PreviewBridge({
+  onTierChange,
   publicationName,
   subject,
-}: Readonly<{ publicationName: string; subject: string }>) {
+  tier,
+}: Readonly<{
+  onTierChange: (tier: 'free' | 'paid' | 'public') => void;
+  publicationName: string;
+  subject: string;
+  tier: 'free' | 'paid' | 'public';
+}>) {
   const doc = useEditorSelector((editor) => editor.read.value(), []);
   return (
     <EmailPressPreviewPanel
+      canonicalUrl={DEMO_CANONICAL_URL}
       document={doc}
+      footerAddress={DEMO_FOOTER_ADDRESS}
+      onTierChange={onTierChange}
       publicationName={publicationName}
       subject={subject}
+      tier={tier}
+      unsubscribeUrl={DEMO_UNSUBSCRIBE_URL}
     />
   );
 }
 
 export default function EmailPressDemo() {
   const [view, setView] = React.useState<'compose' | 'preview'>('compose');
+  const [tier, setTier] = React.useState<'free' | 'paid' | 'public'>('free');
   const [subject, setSubject] = React.useState(
     'Systems Notes #42: Designing Local-First Bento Newsletters'
   );
@@ -287,7 +317,11 @@ export default function EmailPressDemo() {
             </Toolbar>
           </div>
           <div className="flex items-center gap-2">
-            <LiveByteBadge subject={subject} />
+            <LiveByteBadge
+              publicationName={publicationName}
+              subject={subject}
+              tier={tier}
+            />
             <div className="inline-flex gap-1 rounded-lg border border-border bg-muted/40 p-1">
               <Button
                 onClick={() => setView('compose')}
@@ -331,7 +365,12 @@ export default function EmailPressDemo() {
             </EditorContainer>
           </EditorFrame>
         ) : (
-          <PreviewBridge publicationName={publicationName} subject={subject} />
+          <PreviewBridge
+            onTierChange={setTier}
+            publicationName={publicationName}
+            subject={subject}
+            tier={tier}
+          />
         )}
       </EditorRoot>
     </div>

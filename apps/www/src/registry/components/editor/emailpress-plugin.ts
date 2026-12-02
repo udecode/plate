@@ -96,6 +96,7 @@ export const BaseEmailPressAudiencePlugin = definePlugin(
     targetPlugins: [
       'column',
       'detailsSummary',
+      'paywall',
       'tableCell',
       'tableHeaderCell',
       'tableRow',

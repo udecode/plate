@@ -438,12 +438,21 @@ export function EmailPressToolbar() {
   ) => {
     const selection = editor.read.selection();
     if (!selection) return;
-    const blockPath = [selection.anchor.path[0] ?? 0];
+    const blockIndex = selection.anchor.path[0] ?? 0;
+    const blockPath = [blockIndex];
+    const currentBlock = editor.read.value().children[blockIndex] as
+      | { audience?: EmailPressAudience; type?: string }
+      | undefined;
+    if (currentBlock?.type === PAYWALL_KEY) return;
     editor.update((tx) => {
       if (patch === null) {
         tx.nodes.unset('audience' as never, { at: blockPath });
       } else {
-        tx.nodes.set({ audience: patch } as never, { at: blockPath });
+        const merged: EmailPressAudience = {
+          ...currentBlock?.audience,
+          ...patch,
+        };
+        tx.nodes.set({ audience: merged } as never, { at: blockPath });
       }
     });
   };
@@ -542,29 +551,51 @@ type PreviewMode =
   | 'web';
 
 export function EmailPressPreviewPanel({
+  canonicalUrl = 'https://dispatch.example/issues/42',
   document,
+  footerAddress = 'Systems Notes Press · 42 Rue Royale, Brussels',
+  onTierChange,
   publicationName,
   subject,
+  tier: controlledTier,
+  unsubscribeUrl = 'https://dispatch.example/unsubscribe?token=preview',
 }: Readonly<{
+  canonicalUrl?: string;
   document: EditorDocumentValue;
+  footerAddress?: string;
+  onTierChange?: (tier: 'free' | 'paid' | 'public') => void;
   publicationName: string;
   subject: string;
+  tier?: 'free' | 'paid' | 'public';
+  unsubscribeUrl?: string;
 }>) {
-  const [tier, setTier] = React.useState<'free' | 'paid' | 'public'>('free');
+  const [internalTier, setInternalTier] = React.useState<
+    'free' | 'paid' | 'public'
+  >('free');
+  const tier = controlledTier ?? internalTier;
+  const setTier = onTierChange ?? setInternalTier;
   const [mode, setMode] = React.useState<PreviewMode>('email-desktop');
   const [copied, setCopied] = React.useState(false);
 
   const compiled = React.useMemo(
     () =>
       compileAcceptedEmailPressIssue(document, {
-        canonicalUrl: 'https://dispatch.example/issues/42',
-        footerAddress: 'Systems Notes Press · 42 Rue Royale, Brussels',
+        canonicalUrl,
+        footerAddress,
         publicationName,
         subject,
         tier,
-        unsubscribeUrl: 'https://dispatch.example/unsubscribe?token=preview',
+        unsubscribeUrl,
       }),
-    [document, publicationName, subject, tier]
+    [
+      canonicalUrl,
+      document,
+      footerAddress,
+      publicationName,
+      subject,
+      tier,
+      unsubscribeUrl,
+    ]
   );
 
   const emailKb = (compiled.email.byteLength / 1024).toFixed(1);
