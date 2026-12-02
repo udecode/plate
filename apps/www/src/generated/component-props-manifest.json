@@ -2988,6 +2988,56 @@
         ],
         "description": "Interactive Voice-to-Suggestions workspace: pins voice recordings to any document block or embedded board frame, streams live transcripts, lowers spoken instructions into native Plate tracked suggestions, and syncs audio playback word-by-word with inline Accept/Reject controls."
       }
+    ],
+    "writing-replay": [
+      {
+        "name": "WritingReplayPlayer",
+        "props": [
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "initialSession",
+            "required": false,
+            "type": "WritingReplaySession"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/writing-replay.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-origin"
+          },
+          {
+            "name": "data-slot",
+            "values": [
+              "writing-replay",
+              "writing-replay-active-origin",
+              "writing-replay-breakdown",
+              "writing-replay-filter-chip",
+              "writing-replay-highlight-toggle",
+              "writing-replay-insert-paste",
+              "writing-replay-jump-ai",
+              "writing-replay-jump-paste",
+              "writing-replay-mode-compose",
+              "writing-replay-mode-replay",
+              "writing-replay-play-toggle",
+              "writing-replay-receipt-panel",
+              "writing-replay-receipt-trigger",
+              "writing-replay-scrubber",
+              "writing-replay-speed",
+              "writing-replay-stream-ai",
+              "writing-replay-tamper-toggle",
+              "writing-replay-timeline"
+            ]
+          },
+          {
+            "name": "data-state"
+          }
+        ],
+        "description": "Interactive writing replay studio: scrubs signed document history separating typed human edits from pasted bursts and AI-generated blocks, supports live editing with automatic provenance capture, and verifies the HMAC-SHA256 chain."
+      }
     ]
   },
   "schemaVersion": 1

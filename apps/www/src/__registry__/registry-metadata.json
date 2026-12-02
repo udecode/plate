@@ -1,5 +1,5 @@
 {
-  "generation": "8265dc7a3cbafc8eeaa93217aa96a6d568e6d439e54b384f17b866bc89c2f466",
+  "generation": "058e9bed395979c7774364db3708f6f34d8226b8c9e85074714bf9337fa955eb",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -1433,6 +1433,48 @@
           "registryDependencies": [
             "@plate/remote-cursor-overlay",
             "@plate/user-directory"
+          ]
+        },
+        {
+          "description": "Timeline scrubber and tamper-evident HMAC-SHA256 authorship receipt player that separates typed human prose from pasted bursts and AI-generated blocks.",
+          "files": [
+            {
+              "path": "components/editor/writing-replay-engine.ts",
+              "type": "registry:component",
+              "target": "@components/editor/writing-replay-engine.ts"
+            },
+            {
+              "path": "components/editor/writing-replay.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/writing-replay.tsx"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/suggestion",
+                "title": "Suggestions"
+              }
+            ],
+            "examples": [
+              "writing-replay-demo"
+            ],
+            "label": "New"
+          },
+          "name": "writing-replay",
+          "title": "Writing Replay",
+          "type": "registry:component",
+          "dependencies": [
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/basic-blocks",
+            "@plate/basic-marks",
+            "@plate/editor",
+            "button"
           ]
         },
         {
@@ -7330,6 +7372,31 @@
           ]
         },
         {
+          "description": "Scrub a signed authorship timeline to watch typed human prose separate cleanly from clipboard paste bursts and streamed AI blocks with live HMAC-SHA256 verification.",
+          "files": [
+            {
+              "path": "examples/writing-replay-demo.tsx",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "containerClassName": "h-dvh",
+            "docs": [
+              {
+                "route": "/docs/suggestion",
+                "title": "Suggestions"
+              }
+            ],
+            "registry": false
+          },
+          "name": "writing-replay-demo",
+          "title": "Writing replay",
+          "type": "registry:example",
+          "registryDependencies": [
+            "@plate/writing-replay"
+          ]
+        },
+        {
           "description": "Restrict the editor to a single block.",
           "files": [
             {
@@ -11011,6 +11078,48 @@
           "registryDependencies": [
             "@plate/remote-cursor-overlay",
             "@plate/user-directory"
+          ]
+        },
+        {
+          "description": "Timeline scrubber and tamper-evident HMAC-SHA256 authorship receipt player that separates typed human prose from pasted bursts and AI-generated blocks.",
+          "files": [
+            {
+              "path": "components/editor/writing-replay-engine.ts",
+              "type": "registry:component",
+              "target": "@components/editor/writing-replay-engine.ts"
+            },
+            {
+              "path": "components/editor/writing-replay.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/writing-replay.tsx"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/suggestion",
+                "title": "Suggestions"
+              }
+            ],
+            "examples": [
+              "writing-replay-demo"
+            ],
+            "label": "New"
+          },
+          "name": "writing-replay",
+          "title": "Writing Replay",
+          "type": "registry:component",
+          "dependencies": [
+            "cn",
+            "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
+            "platejs"
+          ],
+          "registryDependencies": [
+            "@plate/basic-blocks",
+            "@plate/basic-marks",
+            "@plate/editor",
+            "button"
           ]
         },
         {
@@ -16903,6 +17012,31 @@
             "@plate/remote-cursor-overlay",
             "@plate/user-directory",
             "button"
+          ]
+        },
+        {
+          "description": "Scrub a signed authorship timeline to watch typed human prose separate cleanly from clipboard paste bursts and streamed AI blocks with live HMAC-SHA256 verification.",
+          "files": [
+            {
+              "path": "examples/writing-replay-demo.tsx",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "containerClassName": "h-dvh",
+            "docs": [
+              {
+                "route": "/docs/suggestion",
+                "title": "Suggestions"
+              }
+            ],
+            "registry": false
+          },
+          "name": "writing-replay-demo",
+          "title": "Writing replay",
+          "type": "registry:example",
+          "registryDependencies": [
+            "@plate/writing-replay"
           ]
         },
         {

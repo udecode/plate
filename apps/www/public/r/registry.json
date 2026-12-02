@@ -1404,6 +1404,47 @@
       "type": "registry:component"
     },
     {
+      "name": "writing-replay",
+      "title": "Writing Replay",
+      "description": "Timeline scrubber and tamper-evident HMAC-SHA256 authorship receipt player that separates typed human prose from pasted bursts and AI-generated blocks.",
+      "dependencies": [
+        "cn",
+        "diff-match-patch-ts@^0.6.0",
+        "platejs"
+      ],
+      "registryDependencies": [
+        "https://platejs.org/r/basic-blocks.json",
+        "https://platejs.org/r/basic-marks.json",
+        "https://platejs.org/r/editor.json",
+        "button"
+      ],
+      "files": [
+        {
+          "path": "src/registry/components/editor/writing-replay-engine.ts",
+          "type": "registry:component",
+          "target": "@components/editor/writing-replay-engine.ts"
+        },
+        {
+          "path": "src/registry/components/editor/writing-replay.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/writing-replay.tsx"
+        }
+      ],
+      "meta": {
+        "docs": [
+          {
+            "route": "/docs/suggestion",
+            "title": "Suggestions"
+          }
+        ],
+        "examples": [
+          "writing-replay-demo"
+        ],
+        "label": "New"
+      },
+      "type": "registry:component"
+    },
+    {
       "name": "more-toolbar-button",
       "title": "More Toolbar Button",
       "description": "A menu for additional text formatting options.",

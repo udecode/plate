@@ -1,0 +1,56 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-02-writing-replay-demo",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-02-writing-replay-demo.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-02",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "new",
+  "summary": "Add Writing Replay component and signed authorship timeline demo",
+  "targets": [
+    {
+      "name": "writing-replay",
+      "files": [
+        "apps/www/src/registry/components/editor/writing-replay-engine.ts",
+        "apps/www/src/registry/components/editor/writing-replay.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "writing-replay-demo",
+      "files": ["apps/www/src/registry/examples/writing-replay-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-02-writing-replay-signed-authorship-timeline-demo-4de484eb",
+      "kind": "new",
+      "summary": "Add Writing Replay component and signed authorship timeline demo",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["writing-replay", "writing-replay-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-02",
+          "entry": "2026-12-02-writing-replay-demo",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

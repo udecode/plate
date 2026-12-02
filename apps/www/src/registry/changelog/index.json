@@ -230,6 +230,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-02-writing-replay-demo",
+      "href": "/registry/changelog/2026-12-02-writing-replay-demo.json",
+      "status": "draft",
+      "kind": "new",
+      "summary": "Add Writing Replay component and signed authorship timeline demo",
+      "change": {
+        "type": "source",
+        "date": "2026-12-02",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["writing-replay", "writing-replay-demo"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-01-agent-bridge-confinement-and-comments",
       "href": "/registry/changelog/2026-12-01-agent-bridge-confinement-and-comments.json",
       "status": "draft",

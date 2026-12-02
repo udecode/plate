@@ -718,6 +718,28 @@ export const editorComponents: Registry['items'] = [
     type: 'registry:component',
   },
   {
+    description:
+      'Timeline scrubber and tamper-evident HMAC-SHA256 authorship receipt player that separates typed human prose from pasted bursts and AI-generated blocks.',
+    files: [
+      {
+        path: 'components/editor/writing-replay-engine.ts',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/writing-replay.tsx',
+        type: 'registry:component',
+      },
+    ],
+    meta: {
+      docs: [{ route: '/docs/suggestion', title: 'Suggestions' }],
+      examples: ['writing-replay-demo'],
+      label: 'New',
+    },
+    name: 'writing-replay',
+    title: 'Writing Replay',
+    type: 'registry:component',
+  },
+  {
     description: 'A menu for additional text formatting options.',
     files: [
       {
