@@ -313,61 +313,63 @@ export default function RecordsDemo() {
   };
 
   return (
-    <div className="mx-auto flex w-full max-w-6xl flex-col gap-4 p-4 xl:flex-row">
-      <div className="min-w-0 flex-1 rounded-lg border border-border bg-background">
-        <EditorRoot editor={editor}>
-          <EditorFrame>
-            <EditorContainer variant="default">
-              <Editor placeholder="Type a ledger formula like =qty * unit_price..." />
-            </EditorContainer>
-          </EditorFrame>
-        </EditorRoot>
-      </div>
-
-      <aside className="flex w-full shrink-0 flex-col gap-3 rounded-lg border border-border bg-card p-3 xl:w-80">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-1.5 text-sm font-semibold">
-            <FileTextIcon className="size-4" />
-            Workspace Frontmatter
-          </div>
-          <Button
-            size="sm"
-            type="button"
-            variant="ghost"
-            onClick={() => setNotes(INITIAL_WORKSPACE_NOTES)}
-          >
-            <RotateCcwIcon className="size-3.5" />
-            Reset
-          </Button>
+    <div className="@container w-full">
+      <div className="mx-auto flex w-full max-w-6xl flex-col gap-4 p-4 @5xl:flex-row">
+        <div className="min-w-0 flex-1 rounded-lg border border-border bg-background">
+          <EditorRoot editor={editor}>
+            <EditorFrame>
+              <EditorContainer variant="default">
+                <Editor placeholder="Type a ledger formula like =qty * unit_price..." />
+              </EditorContainer>
+            </EditorFrame>
+          </EditorRoot>
         </div>
 
-        <p className="text-xs text-muted-foreground">
-          Edit YAML frontmatter below to watch the embedded query block update
-          live across Table, Board, and Cards views.
-        </p>
-
-        <div className="flex flex-wrap gap-1">
-          {notes.map((note, idx) => (
+        <aside className="flex w-full shrink-0 flex-col gap-3 rounded-lg border border-border bg-card p-3 @5xl:w-80">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-1.5 text-sm font-semibold">
+              <FileTextIcon className="size-4" />
+              Workspace Frontmatter
+            </div>
             <Button
-              key={note.path}
-              className="h-7 px-2 text-xs"
               size="sm"
               type="button"
-              variant={idx === selectedNoteIdx ? 'secondary' : 'outline'}
-              onClick={() => setSelectedNoteIdx(idx)}
+              variant="ghost"
+              onClick={() => setNotes(INITIAL_WORKSPACE_NOTES)}
             >
-              {note.path.replace(/^deals\//, '')}
+              <RotateCcwIcon className="size-3.5" />
+              Reset
             </Button>
-          ))}
-        </div>
+          </div>
 
-        <Textarea
-          aria-label="Workspace note frontmatter"
-          className="min-h-64 font-mono text-xs"
-          value={activeNote.markdown}
-          onChange={(e) => updateActiveNote(e.target.value)}
-        />
-      </aside>
+          <p className="text-xs text-muted-foreground">
+            Edit YAML frontmatter below to watch the embedded query block update
+            live across Table, Board, and Cards views.
+          </p>
+
+          <div className="flex flex-wrap gap-1">
+            {notes.map((note, idx) => (
+              <Button
+                key={note.path}
+                className="h-7 px-2 text-xs"
+                size="sm"
+                type="button"
+                variant={idx === selectedNoteIdx ? 'secondary' : 'outline'}
+                onClick={() => setSelectedNoteIdx(idx)}
+              >
+                {note.path.replace(/^deals\//, '')}
+              </Button>
+            ))}
+          </div>
+
+          <Textarea
+            aria-label="Workspace note frontmatter"
+            className="min-h-64 font-mono text-xs"
+            value={activeNote.markdown}
+            onChange={(e) => updateActiveNote(e.target.value)}
+          />
+        </aside>
+      </div>
     </div>
   );
 }

@@ -64,8 +64,9 @@ export function LedgerTableElement(
     { dependsOn: 'authored' }
   );
   const authoredPreview = authoredView !== null && 'preview' in authoredView;
+  // Plite's 'accepted' preview rejects pending suggestions (original document).
   const authoredMode: 'accepted' | 'original' =
-    authoredPreview && authoredView.preview === 'original'
+    authoredPreview && authoredView.preview === 'accepted'
       ? 'original'
       : 'accepted';
   const hasControls = !readOnly && !authoredPreview;
