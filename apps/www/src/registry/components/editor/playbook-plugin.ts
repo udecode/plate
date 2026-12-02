@@ -38,7 +38,7 @@ export const BaseClausePlugin = definePlugin(CLAUSE_TYPE, {
               feature: 'clause.metadata',
               impact: 'lossy',
               message:
-                'Clause playbook metadata is omitted in Word export; use ClauseManifestReceipt or stripped-DOCX re-anchoring on return.',
+                'Clause playbook metadata is omitted in Word export; use a detached clause manifest or stripped-DOCX re-anchoring on return.',
             });
           }
 

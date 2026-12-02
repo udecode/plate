@@ -180,6 +180,7 @@ export type ClauseMatchReport = Readonly<{
   budgetExceeded: boolean;
   candidateRulePairsEvaluated: number;
   matches: readonly ClauseMatch[];
+  unclaimedSections?: readonly DocumentClauseSection[];
   unrecognizedSections: readonly DocumentClauseSection[];
 }>;
 
@@ -355,7 +356,7 @@ const LEGAL_STOPWORDS = new Set([
 ]);
 
 const FORMAT_AND_ZERO_WIDTH_RE =
-  /[\u00AD\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/gu;
+  /[\p{Default_Ignorable_Code_Point}\u00AD\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/gu;
 const SMART_DOUBLE_QUOTES_RE = /[\u201C\u201D\u201E\u201F\u00AB\u00BB]/gu;
 const SMART_SINGLE_QUOTES_RE = /[\u2018\u2019\u201A\u201B]/gu;
 const DASH_VARIANTS_RE = /[\u2010-\u2015\u2212]/gu;
@@ -609,6 +610,18 @@ function extractNodeText(
   }
 
   return parts.join('');
+}
+
+/**
+ * Extracts raw text from a single element or clause container using the same
+ * field-aware, newline-separated traversal as playbook evaluation.
+ */
+export function extractPlaybookNodeText(
+  node: PlaybookElementNode,
+  maxTextLength = DEFAULT_PLAYBOOK_LIMITS.maxTextLength
+): string {
+  const limits = resolveLimits({ maxTextLength });
+  return extractBlocksRawText([node], limits, 'value');
 }
 
 function extractBlocksRawText(
@@ -1524,11 +1537,16 @@ export function matchDocumentClauses(
       : matched;
   });
 
+  const unclaimedSections: DocumentClauseSection[] = [];
   const unrecognizedSections: DocumentClauseSection[] = [];
   for (let sIdx = 0; sIdx < sections.length; sIdx += 1) {
     if (claimedSections.has(sIdx)) continue;
     const section = sections[sIdx];
-    if (section && section.normalizedText.length >= 20) {
+    if (!section) continue;
+    if (section.normalizedText.length > 0) {
+      unclaimedSections.push(section);
+    }
+    if (section.normalizedText.length >= 20) {
       unrecognizedSections.push(section);
     }
   }
@@ -1537,6 +1555,7 @@ export function matchDocumentClauses(
     budgetExceeded,
     candidateRulePairsEvaluated,
     matches,
+    unclaimedSections,
     unrecognizedSections,
   };
 }
@@ -2020,7 +2039,8 @@ export function evaluatePlaybook(
   }
 
   const unmatchedRedFlagHits: UnmatchedRedFlagHit[] = [];
-  for (const section of matchReport.unrecognizedSections) {
+  for (const section of matchReport.unclaimedSections ??
+    matchReport.unrecognizedSections) {
     if (section.textTruncated) budgetExceeded = true;
     for (const rule of rulesById.values()) {
       for (const term of rule.redFlagTerms ?? []) {

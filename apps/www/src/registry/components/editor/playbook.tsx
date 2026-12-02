@@ -193,7 +193,8 @@ export function applyClauseInsertion(
       const removed = editor.update.result((tx) => {
         const entry = tx.nodes.get(key);
         if (!entry) return false;
-        tx.nodes.remove({ at: entry.path });
+        const [, path] = entry;
+        tx.nodes.remove({ at: path });
         return true;
       });
       rolledBack = removed.status === 'committed' && removed.value;
