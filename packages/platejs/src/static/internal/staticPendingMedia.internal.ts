@@ -15,6 +15,7 @@ import {
 
 const LINK_TYPES = new Set<string>(['a', 'link']);
 const URL_KEYS = ['url', 'src', 'poster'] as const;
+const URL_KEY_SET = new Set<string>(URL_KEYS);
 
 const extractElementUrls = (element: Element): string[] => {
   if (LINK_TYPES.has(element.type)) return [];
@@ -53,7 +54,7 @@ const getPendingMediaEntry = (
     if (mark.kind === 'insert') {
       hasInsert = true;
       authors.push(mark.author);
-    } else if (mark.kind === 'format' && mark.key === 'url') {
+    } else if (mark.kind === 'format' && URL_KEY_SET.has(mark.key)) {
       hasUrlFormat = true;
       authors.push(mark.author);
     }

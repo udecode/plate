@@ -28,9 +28,9 @@ import type {
   HtmlMatcher,
 } from '../../plugin';
 import { createPluginContext } from '../../plugin/createPluginContext.internal';
-import { isSafeStyleValue } from './cssSafety.internal';
 import {
   compileMatcher,
+  isRecord,
   matches,
   normalizeStyleName,
 } from './htmlMatcher.internal';
@@ -42,7 +42,7 @@ import type {
   HtmlSourceLocation,
 } from './htmlTypes';
 
-export { isSafeStyleValue };
+export { isRecord };
 
 type HtmlRuleDeclaration = Readonly<{
   continuation?: (context: Record<string, unknown>) => unknown;
@@ -212,9 +212,6 @@ export const isContainerElement = (value: unknown): value is HTMLElement =>
   value !== null &&
   'nodeType' in value &&
   value.nodeType === 1;
-
-export const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 export const normalizeAttributeName = (name: string) => name.toLowerCase();
 

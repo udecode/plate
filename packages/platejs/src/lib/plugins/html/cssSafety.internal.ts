@@ -1,14 +1,19 @@
 import {
+  decodeCssEscapes,
   findClosingCssQuote,
   findLastTopLevelCssBang,
+  findTopLevelCssColon,
   hasUnbalancedCssDelimiters,
+  normalizeCssPropertyName,
+  splitCssDeclarations,
+  stepCssEscape,
   stripCssComments,
 } from './cssLexer.internal';
 
-const CSS_ESCAPE_RE = /\\(?:([\da-f]{1,6})[\t\n\f\r ]?|([^\n\f\r\da-f]))/giu;
 const CSS_UNSAFE_FUNCTION_RE =
   /(?:\burl\s*\(|\bimage-set\s*\(|\bsrc\s*\(|@import\b|\bexpression\s*\(|\battr\s*\()/iu;
-const CSS_UNSAFE_UNQUOTED_PUNCT_RE = /[;{}]|\/\*|\*\//;
+const CSS_UNSAFE_UNQUOTED_PUNCT_RE = /[;:{}]|\/\*|\*\//;
+const CSS_UNSAFE_ATTR_UNQUOTED_PUNCT_RE = /[{}]|\/\*|\*\//;
 const CSS_UNSAFE_IMPORTANT_RE = /!\s*important\b/iu;
 
 const hasControlCharacter = (value: string): boolean => {
@@ -21,28 +26,6 @@ const hasControlCharacter = (value: string): boolean => {
   return false;
 };
 
-// A CSS escape can spell `url(` or `;` without the literal characters appearing
-// in the source. Normalize CRLF first per CSS Syntax Level 3 §3.3 so
-// `\75\r\nrl(` decodes identically to browsers.
-const decodeCssEscapes = (value: string): string =>
-  value
-    .replaceAll('\r\n', '\n')
-    .replaceAll(
-      CSS_ESCAPE_RE,
-      (_, hex: string | undefined, character: string | undefined) => {
-        if (hex === undefined) return character ?? '';
-        const codePoint = Number.parseInt(hex, 16);
-
-        return String.fromCodePoint(
-          codePoint === 0 ||
-            codePoint > 0x10_ff_ff ||
-            (codePoint >= 0xd8_00 && codePoint <= 0xdf_ff)
-            ? 0xff_fd
-            : codePoint
-        );
-      }
-    );
-
 // Extract text outside balanced CSS quoted string literals (`"..."` / `'...'`),
 // honoring backslash escapes outside strings so `\"` or `\'` never opens a
 // phantom string literal. Returns `null` when a quoted string is unclosed.
@@ -54,18 +37,10 @@ const extractUnquotedCss = (value: string): string | null => {
     const ch = value[i];
 
     if (ch === '\\') {
-      if (i + 1 >= value.length) {
-        unquoted += ch;
-        i += 1;
-        continue;
-      }
-      if (value[i + 1] === '\r' && value[i + 2] === '\n') {
-        unquoted += value.slice(i, i + 3);
-        i += 3;
-      } else {
-        unquoted += value.slice(i, i + 2);
-        i += 2;
-      }
+      const next = stepCssEscape(value, i);
+
+      unquoted += value.slice(i, next);
+      i = next;
       continue;
     }
 
@@ -129,6 +104,45 @@ export const isSafeStyleValue = (value: string): boolean => {
   if (CSS_UNSAFE_UNQUOTED_PUNCT_RE.test(decoded)) return false;
   if (CSS_UNSAFE_IMPORTANT_RE.test(decoded)) return false;
   if (CSS_UNSAFE_FUNCTION_RE.test(decoded)) return false;
+
+  return true;
+};
+
+/**
+ * Return `true` when a serialized HTML `style` attribute declaration list is
+ * safe: every `;`-separated declaration must have a valid CSS property name and
+ * satisfy `isSafeStyleValue`, with zero unquoted comments, blocks, `<`/`>`,
+ * control characters, or unbalanced delimiters.
+ */
+export const isSafeStyleAttribute = (value: string): boolean => {
+  if (hasControlCharacter(value)) return false;
+  if (value.includes('<') || value.includes('>')) return false;
+  if (hasUnbalancedCssDelimiters(value)) return false;
+
+  const unquoted = extractUnquotedCss(value);
+
+  if (unquoted === null) return false;
+  if (CSS_UNSAFE_ATTR_UNQUOTED_PUNCT_RE.test(unquoted)) return false;
+
+  const decoded = decodeCssEscapes(unquoted);
+
+  if (decoded.includes('<') || decoded.includes('>')) return false;
+  if (CSS_UNSAFE_ATTR_UNQUOTED_PUNCT_RE.test(decoded)) return false;
+  if (CSS_UNSAFE_FUNCTION_RE.test(decoded)) return false;
+
+  for (const declaration of splitCssDeclarations(value)) {
+    const colonIndex = findTopLevelCssColon(declaration);
+
+    if (colonIndex <= 0) return false;
+
+    const property = normalizeCssPropertyName(declaration.slice(0, colonIndex));
+
+    if (!property) return false;
+
+    const rawValue = declaration.slice(colonIndex + 1).trim();
+
+    if (!rawValue || !isSafeStyleValue(rawValue)) return false;
+  }
 
   return true;
 };

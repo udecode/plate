@@ -29,6 +29,10 @@ const COMPILED = new WeakMap<
 export const compileStaticPresentationPeers = (
   plugins: readonly BasePluginInput[]
 ): StaticPresentationPeers => {
+  if (!Array.isArray(plugins)) {
+    throw new TypeError('Static presentation requires a plugins array.');
+  }
+
   const compiled = COMPILED.get(plugins);
 
   if (

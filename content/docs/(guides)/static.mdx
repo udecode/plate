@@ -496,7 +496,7 @@ Renders one document snapshot to an HTML string and returns `{ data, diagnostics
 | --- | --- | --- |
 | `component` | `React.ComponentType<T>` | Static root component. Defaults to `EditorStatic`. |
 | `document` | `EditorDocumentValue` | Live-editor mode only. Document snapshot to render instead of `editor.read.value()`. Throws `TypeError` in detached mode. |
-| `plugins` | `readonly (BasePluginInput \| PluginReference)[]` | Detached mode only (required). Plugins used to validate and render the document on a dormant per-call owner. Throws `TypeError` in live-editor mode. |
+| `plugins` | `readonly RuntimePluginReference[]` | Detached mode only (required). Plugins used to validate and render the document on a dormant per-call owner. Throws `TypeError` in live-editor mode. |
 | `presentation` | `readonly BasePluginInput[]` | Static plugins supplying element, mark, and wrapper drawings while the owner keeps the document and plugin settings. |
 | `projection` | `'accepted' \| 'proposed'` | Required when pending authored changes exist; `'accepted'` drops pending changes and `'proposed'` applies them as plain content. |
 | `props` | `Partial<Omit<T, 'document' \| 'editor' \| 'fragment' \| 'inertRemoteMedia' \| 'presentation'>>` | Appearance props forwarded to `component` (`editor`, `document`, `fragment`, `inertRemoteMedia`, and `presentation` throw a `TypeError`). |

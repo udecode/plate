@@ -2,18 +2,17 @@ import { defaultTreeAdapter, html, type DefaultTreeAdapterTypes } from 'parse5';
 
 import { DEFAULT_TEXT_PARSE_LIMITS } from '../../../internal/plugin/conversionLaws';
 import {
-  findTopLevelCssColon,
-  hasUnbalancedCssDelimiters,
+  decodeCssEscapeAt,
   isCssWhitespaceChar,
-  normalizeCssPropertyName,
-  parseCssDeclarationPriority,
+  parseCssDeclaration,
   skipBalancedCssBlock,
   skipQuotedCssString,
   splitCssDeclarations,
   splitCssTopLevel,
+  stepCssEscape,
   stripCssComments,
 } from './cssLexer.internal';
-import { isResourceBearingCss } from './htmlSafety';
+import { isResourceBearingCss } from './cssSafety.internal';
 import type { HtmlParseLimits } from './htmlTypes';
 
 type HtmlAstElement = DefaultTreeAdapterTypes.Element;
@@ -137,30 +136,14 @@ const parseDeclarations = (
   const declarations: ParsedDeclaration[] = [];
 
   for (const part of parts) {
-    const trimmed = part.trim();
-
-    if (!trimmed) continue;
-
-    const colonIndex = findTopLevelCssColon(trimmed);
-
-    if (colonIndex <= 0) continue;
-
-    const property = normalizeCssPropertyName(trimmed.slice(0, colonIndex));
-
-    if (!property) continue;
-
-    const rawValue = trimmed.slice(colonIndex + 1).trim();
-
-    if (!rawValue || hasUnbalancedCssDelimiters(rawValue)) continue;
-
-    const parsed = parseCssDeclarationPriority(property, rawValue);
+    const parsed = parseCssDeclaration(part);
 
     if (!parsed) continue;
     if (filterUnsafe && isResourceBearingCss(parsed.value)) continue;
 
     declarations.push({
       important: parsed.important,
-      raw: `${property}: ${parsed.value}`,
+      raw: `${parsed.property}: ${parsed.value}`,
     });
   }
 
@@ -177,9 +160,12 @@ const readCssIdentifier = (
   while (i < selector.length) {
     const ch = selector[i];
 
-    if (ch === '\\' && i + 1 < selector.length) {
-      value += selector[i + 1];
-      i += 2;
+    if (ch === '\\') {
+      const decoded = decodeCssEscapeAt(selector, i);
+
+      if (!decoded) break;
+      value += decoded.char;
+      i = decoded.end;
       continue;
     }
     if (/^[A-Za-z0-9_-]$/.test(ch) || ch.charCodeAt(0) >= 0x80) {
@@ -244,9 +230,15 @@ const parseAttributeSelector = (
     i += 1;
 
     while (i < selector.length && selector[i] !== quote) {
-      if (selector[i] === '\\' && i + 1 < selector.length) {
-        value += selector[i + 1];
-        i += 2;
+      if (selector[i] === '\\') {
+        const decoded = decodeCssEscapeAt(selector, i);
+
+        if (decoded) {
+          value += decoded.char;
+          i = decoded.end;
+        } else {
+          i = stepCssEscape(selector, i);
+        }
         continue;
       }
       value += selector[i];
@@ -262,9 +254,12 @@ const parseAttributeSelector = (
       selector[i] !== ']' &&
       !isCssWhitespaceChar(selector[i])
     ) {
-      if (selector[i] === '\\' && i + 1 < selector.length) {
-        value += selector[i + 1];
-        i += 2;
+      if (selector[i] === '\\') {
+        const decoded = decodeCssEscapeAt(selector, i);
+
+        if (!decoded) return null;
+        value += decoded.char;
+        i = decoded.end;
         continue;
       }
       value += selector[i];
@@ -466,7 +461,7 @@ const parseStyleBlockInto = (
           continue;
         }
         if (ch === '\\') {
-          i += 2;
+          i = stepCssEscape(css, i);
           continue;
         }
         if (ch === '(') parenDepth += 1;
@@ -524,7 +519,7 @@ const parseStyleBlockInto = (
         continue;
       }
       if (ch === '\\') {
-        i += 2;
+        i = stepCssEscape(css, i);
         continue;
       }
       if (ch === '(') parenDepth += 1;

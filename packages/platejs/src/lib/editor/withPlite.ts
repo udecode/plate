@@ -1131,27 +1131,31 @@ const projectFormatDocument = (
 export const projectPlateFormatDocument = (
   editor: Editor,
   document: EditorDocumentValue,
-  projection: 'accepted' | 'proposed' | undefined
+  projection: 'accepted' | 'proposed' | undefined,
+  skipInitialAssert = false
 ): AuthoredDocumentProjection => {
   const resolvedProjection = resolveFormatProjection(projection);
   const schema: EditorStateSchemaApi = editor.read.schema;
+  const project = () => {
+    const projected = projectFormatDocument(
+      document,
+      resolvedProjection,
+      getEditorAuthoredDocumentCapability(editor),
+      getCompiledEditorSchema(editor)
+    );
+
+    if (projected.document !== document) {
+      schema.assertDocument(projected.document);
+    }
+
+    return projected;
+  };
+
+  if (skipInitialAssert) return project();
 
   return readingCovered({
     cover: () => schema.assertDocument(document),
-    read: () => {
-      const projected = projectFormatDocument(
-        document,
-        resolvedProjection,
-        getEditorAuthoredDocumentCapability(editor),
-        getCompiledEditorSchema(editor)
-      );
-
-      if (projected.document !== document) {
-        schema.assertDocument(projected.document);
-      }
-
-      return projected;
-    },
+    read: project,
   });
 };
 

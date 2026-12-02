@@ -11,7 +11,7 @@ const HTML_MATCHER_FIELDS = new Set([
 export const HTML_ATTRIBUTE_RE = /^[a-z_:][a-z0-9_.:-]*$/;
 const HTML_CLASS_WHITESPACE_RE = /\s/;
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
+export const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
 export const normalizeStyleName = (name: string) =>

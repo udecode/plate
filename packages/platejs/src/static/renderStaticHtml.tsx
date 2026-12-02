@@ -2,7 +2,9 @@ import React from 'react';
 
 import type { AuthoredProjectionDiagnostic } from '../authored';
 import {
+  cloneEditorJsonValue,
   type EditorDocumentValue,
+  type EditorStateSchemaApi,
   projectEditorView,
   type RuntimePluginReference,
 } from '../facade';
@@ -22,7 +24,6 @@ import type {
 import {
   buildEditor,
   projectPlateFormatDocument,
-  withPlateFormatCompilation,
 } from '../lib/editor/withPlite';
 import {
   EditorStatic,
@@ -138,17 +139,29 @@ const createDetachedStaticOwner = (
   schema: EditorApplicationSchema | undefined
 ): Readonly<{ document: EditorDocumentValue; editor: Editor }> => {
   const schemaOption = schema === undefined ? {} : { schema };
-  const ownedDocument = withPlateFormatCompilation(
-    { plugins, ...schemaOption },
-    ({ assertDocument }) => assertDocument(document).document
+  let ownedDocument: EditorDocumentValue | undefined;
+  const editor = buildEditor(
+    {
+      initialValue: ({ editor: candidate }) => {
+        const schemaApi: EditorStateSchemaApi = candidate.read.schema;
+
+        schemaApi.assertDocument(document);
+        ownedDocument = cloneEditorJsonValue(document);
+
+        return {
+          document: ownedDocument,
+          schema: schemaApi.identity(),
+        };
+      },
+      plugins,
+      ...schemaOption,
+    },
+    true
   );
 
   return {
-    document: ownedDocument,
-    editor: buildEditor(
-      { initialValue: ownedDocument, plugins, ...schemaOption },
-      true
-    ),
+    document: ownedDocument ?? editor.read.value(),
+    editor,
   };
 };
 
@@ -218,10 +231,26 @@ export async function renderStaticHtml<
     document: documentOption,
     presentation,
     projection: rawProjection,
-    props = {},
+    props: rawProps,
   } = options as RenderStaticHtmlOptions<T>;
   const projection = resolveFormatProjection(rawProjection);
-  const appearance = { ...props } as Record<string, unknown>;
+
+  if (
+    rawProps !== undefined &&
+    (typeof rawProps !== 'object' ||
+      rawProps === null ||
+      Array.isArray(rawProps))
+  ) {
+    throw new TypeError('Static HTML props must be an object.');
+  }
+  if (presentation !== undefined && !Array.isArray(presentation)) {
+    throw new TypeError('Static HTML presentation must be a plugin array.');
+  }
+
+  const appearance = (rawProps ? { ...rawProps } : {}) as Record<
+    string,
+    unknown
+  >;
 
   for (const key of FORBIDDEN_APPEARANCE_KEYS) {
     if (appearance[key] !== undefined) {
@@ -239,13 +268,14 @@ export async function renderStaticHtml<
     }
   }
 
+  const hasExplicitDocument = live && documentOption !== undefined;
   let detachedEditor: Editor | undefined;
   let plateEditor: Editor;
   let sourceDocument: EditorDocumentValue;
 
   if (live) {
     plateEditor = target;
-    sourceDocument = documentOption ?? target.read.value();
+    sourceDocument = hasExplicitDocument ? documentOption : target.read.value();
   } else {
     const detachedOptions = options as RenderStaticHtmlDocumentOptions<T>;
     const detached = createDetachedStaticOwner(
@@ -263,7 +293,8 @@ export async function renderStaticHtml<
     const projected = projectPlateFormatDocument(
       plateEditor,
       sourceDocument,
-      projection
+      projection,
+      !hasExplicitDocument
     );
     const renderEditor = projectEditorView(getPlateRuntimeOwner(plateEditor), {
       document: projected.document,

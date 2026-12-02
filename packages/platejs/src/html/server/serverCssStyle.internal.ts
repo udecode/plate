@@ -1,13 +1,15 @@
 import {
+  findLastTopLevelCssBang,
+  hasUnbalancedCssDelimiters,
+  normalizeCssPropertyName,
   scanCssTopLevel,
   stripCssComments,
 } from '../../lib/plugins/html/cssLexer.internal';
+import { normalizeStyleName } from '../../lib/plugins/html/htmlMatcher.internal';
 import {
   applyCssDeclaration,
-  findLastTopLevelBang,
   FONT_LONGHANDS,
   LIST_STYLE_LONGHANDS,
-  normalizeCssPropertyName,
   parseCssDeclarationsInto,
   serializeCssEntries,
   type StyleEntry,
@@ -15,12 +17,10 @@ import {
 
 const INDEX_KEY_RE = /^(?:0|[1-9]\d*)$/;
 
-const camelToKebab = (property: string): string => {
-  if (property === 'cssFloat' || property === 'float') return 'float';
-  if (property.startsWith('--')) return property;
-
-  return property.replaceAll(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
-};
+const camelToKebab = (property: string): string =>
+  property === 'cssFloat' || property === 'float'
+    ? 'float'
+    : normalizeStyleName(property);
 
 const readBoxShorthand = (
   entries: ReadonlyMap<string, StyleEntry>,
@@ -236,7 +236,8 @@ const createServerCssStyleDeclaration = (
 
       if (
         !cleaned ||
-        (!name.startsWith('--') && findLastTopLevelBang(cleaned) !== -1)
+        hasUnbalancedCssDelimiters(cleaned) ||
+        (!name.startsWith('--') && findLastTopLevelCssBang(cleaned) !== -1)
       ) {
         return;
       }

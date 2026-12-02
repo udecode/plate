@@ -8,8 +8,6 @@ import { isCssWhitespaceCode } from './cssLexer.internal';
 import { isResourceBearingCss } from './cssSafety.internal';
 import { isHtmlElement, MATHML_ELEMENTS } from './htmlDom';
 
-export { isResourceBearingCss };
-
 const HTML_NAMESPACE = 'http://www.w3.org/1999/xhtml';
 const MATHML_NAMESPACE = 'http://www.w3.org/1998/Math/MathML';
 const MATHML_URL_ATTRIBUTES = new Set([
@@ -207,10 +205,11 @@ export const sanitizeHtmlDom = (
   const admitsMathml = options?.admitsMathml ?? false;
   const mathmlPlace = (
     element: Element,
-    tag: string
+    tag: string,
+    allowMathml: boolean
   ): HtmlMathmlPlace | undefined => {
-    if (!admitsMathml) return undefined;
-    if (tag === 'math' && element.parentElement?.closest('math') === null) {
+    if (!allowMathml) return undefined;
+    if (tag === 'math' && !element.parentElement?.closest('math')) {
       return 'outside';
     }
     if (element.closest('math') !== null) {
@@ -219,7 +218,11 @@ export const sanitizeHtmlDom = (
 
     return undefined;
   };
-  const sanitizeAttributes = (element: Element, tag: string) => {
+  const sanitizeAttributes = (
+    element: Element,
+    tag: string,
+    allowMathml: boolean
+  ) => {
     let removedSource = false;
 
     for (const name of element.getAttributeNames()) {
@@ -227,7 +230,7 @@ export const sanitizeHtmlDom = (
         tag,
         name,
         element.getAttribute(name) ?? '',
-        element.closest('math') !== null
+        allowMathml && element.closest('math') !== null
       );
 
       if (!decision) continue;
@@ -244,7 +247,10 @@ export const sanitizeHtmlDom = (
   };
   // Walk `childNodes` as decoding does, so a form control named `children`
   // cannot hide a subtree from this pass but not from the decoder.
-  const sanitizeChildren = (parent: Element | DocumentFragment) => {
+  const sanitizeChildren = (
+    parent: Element | DocumentFragment,
+    allowMathml: boolean
+  ) => {
     for (const element of Array.from(parent.childNodes)) {
       if (!isHtmlElement(element)) continue;
       const tag = element.tagName.toLowerCase();
@@ -252,7 +258,7 @@ export const sanitizeHtmlDom = (
         element.namespaceURI,
         tag,
         () => isAriaHidden(element),
-        mathmlPlace(element, tag)
+        mathmlPlace(element, tag, allowMathml)
       );
 
       if (removal) {
@@ -260,20 +266,24 @@ export const sanitizeHtmlDom = (
         element.remove();
         continue;
       }
-      if (sanitizeAttributes(element, tag) && tag === 'img') {
+      if (sanitizeAttributes(element, tag, allowMathml) && tag === 'img') {
         const alt = element.getAttribute('alt');
 
         if (alt) element.replaceWith(element.ownerDocument.createTextNode(alt));
         else element.remove();
         continue;
       }
-      sanitizeContent(element, tag);
+      sanitizeContent(element, tag, allowMathml);
     }
   };
-  const sanitizeContent = (element: Element, tag: string) => {
-    sanitizeChildren(element);
+  const sanitizeContent = (
+    element: Element,
+    tag: string,
+    allowMathml: boolean
+  ) => {
+    sanitizeChildren(element, allowMathml);
     if (tag === 'template' && 'content' in element) {
-      sanitizeChildren((element as HTMLTemplateElement).content);
+      sanitizeChildren((element as HTMLTemplateElement).content, false);
     }
   };
   const tag = root.tagName.toLowerCase();
@@ -281,7 +291,7 @@ export const sanitizeHtmlDom = (
     root.namespaceURI,
     tag,
     () => isAriaHidden(root),
-    mathmlPlace(root, tag)
+    mathmlPlace(root, tag, admitsMathml)
   );
 
   // The caller holds the root, so an unsafe root is emptied instead of removed.
@@ -292,6 +302,6 @@ export const sanitizeHtmlDom = (
 
     return;
   }
-  sanitizeAttributes(root, tag);
-  sanitizeContent(root, tag);
+  sanitizeAttributes(root, tag, admitsMathml);
+  sanitizeContent(root, tag, admitsMathml);
 };

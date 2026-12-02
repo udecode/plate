@@ -26,6 +26,7 @@ import type {
   HtmlContentToken,
   HtmlMappingDiagnosticInput,
 } from '../../plugin';
+import { isSafeStyleAttribute, isSafeStyleValue } from './cssSafety.internal';
 import { HTML_ATTRIBUTE_RE, normalizeStyleName } from './htmlMatcher.internal';
 import {
   type CompiledHtmlProperty,
@@ -44,7 +45,6 @@ import {
   type HtmlUnsafeReport,
   type MutableHtmlNode,
   isRecord,
-  isSafeStyleValue,
   normalizeAttributeName,
   ruleClaimKeys,
 } from './htmlRules.internal';
@@ -150,6 +150,23 @@ const compileWrites = (
         rawValue,
         `${label} attribute "${name}"`
       );
+      if (name === 'style' && typeof normalized === 'string') {
+        if (!isSafeStyleAttribute(normalized)) {
+          onUnsafe(
+            Object.freeze({
+              action: 'removed' as const,
+              impact: 'lossy' as const,
+              kind: 'style' as const,
+              message: `Removed unsafe HTML attribute "${rawName}" from <${tag}>.`,
+            })
+          );
+
+          return;
+        }
+        setWrite(attributeWrites, name, normalized, 'attribute');
+
+        return;
+      }
       const decision =
         typeof normalized === 'string'
           ? decideHtmlAttribute(tag, name, normalized)

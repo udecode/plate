@@ -1,11 +1,10 @@
 import {
-  findLastTopLevelCssBang,
-  findTopLevelCssColon,
   isCssWhitespaceCode,
-  normalizeCssPropertyName,
-  parseCssDeclarationPriority,
+  parseCssDeclaration,
+  skipQuotedCssString,
   splitCssDeclarations,
   splitCssTopLevel,
+  stepCssEscape,
 } from '../../lib/plugins/html/cssLexer.internal';
 
 export type StyleEntry = {
@@ -126,14 +125,6 @@ const LOWERCASE_VALUE_PROPERTIES = new Set([
   'white-space',
 ]);
 
-export {
-  findLastTopLevelCssBang as findLastTopLevelBang,
-  normalizeCssPropertyName,
-};
-
-export const stripCommentsAndSplitDeclarations = (cssText: string): string[] =>
-  splitCssDeclarations(cssText, { stripComments: true });
-
 const splitTopLevelComma = (value: string): string[] =>
   splitCssTopLevel(value, ',').map((part) => part.trim());
 
@@ -157,35 +148,31 @@ const tokenizeTopLevel = (value: string, splitSlash = false): CssToken[] => {
     }
 
     const start = index;
-    let quote: '"' | "'" | null = null;
     let parenDepth = 0;
     let bracketDepth = 0;
+    let braceDepth = 0;
 
     while (index < value.length) {
       const ch = value[index];
 
-      if (quote !== null) {
-        if (ch === '\\' && index + 1 < value.length) {
-          index += 2;
-          continue;
-        }
-        if (ch === quote) quote = null;
-        index += 1;
+      if (ch === '"' || ch === "'") {
+        index = skipQuotedCssString(value, index);
         continue;
       }
-
-      if (ch === '\\' && index + 1 < value.length) {
-        index += 2;
+      if (ch === '\\') {
+        index = stepCssEscape(value, index);
         continue;
       }
-      if (ch === '"' || ch === "'") quote = ch;
-      else if (ch === '(') parenDepth += 1;
+      if (ch === '(') parenDepth += 1;
       else if (ch === ')' && parenDepth > 0) parenDepth -= 1;
       else if (ch === '[') bracketDepth += 1;
       else if (ch === ']' && bracketDepth > 0) bracketDepth -= 1;
+      else if (ch === '{') braceDepth += 1;
+      else if (ch === '}' && braceDepth > 0) braceDepth -= 1;
       else if (
         parenDepth === 0 &&
         bracketDepth === 0 &&
+        braceDepth === 0 &&
         (isCssWhitespaceCode(ch.charCodeAt(0)) || (splitSlash && ch === '/'))
       ) {
         break;
@@ -545,24 +532,20 @@ export const parseCssDeclarationsInto = (
 ) => {
   entries.clear();
 
-  for (const declaration of stripCommentsAndSplitDeclarations(cssText)) {
-    const colon = findTopLevelCssColon(declaration);
-
-    if (colon <= 0) continue;
-
-    const name = normalizeCssPropertyName(declaration.slice(0, colon));
-
-    if (!name) continue;
-
-    const rawValue = declaration.slice(colon + 1).trim();
-
-    if (!rawValue) continue;
-
-    const parsed = parseCssDeclarationPriority(name, rawValue);
+  for (const declaration of splitCssDeclarations(cssText, {
+    stripComments: true,
+  })) {
+    const parsed = parseCssDeclaration(declaration);
 
     if (!parsed) continue;
 
-    applyCssDeclaration(entries, name, parsed.value, parsed.important, false);
+    applyCssDeclaration(
+      entries,
+      parsed.property,
+      parsed.value,
+      parsed.important,
+      false
+    );
   }
 };
 
