@@ -1166,6 +1166,8 @@ export function projectDeck(
       if (headingHidden && scanHiddenLevel === null) {
         scanHiddenLevel = scanLevel;
       }
+    } else if (block.type === types.horizontalRule && splitBy === 'hr') {
+      scanHiddenLevel = null;
     }
 
     if (
@@ -1246,10 +1248,12 @@ export function projectDeck(
       }
     }
 
-    strippedOffFrameShapeCount += notesOut.strippedOffFrameCount;
-    extractedNoteCount += notesOut.blocks.length - draft.notesBlocks.length;
+    if (cleanedBlocks.length === 0) {
+      strippedOffFrameShapeCount += notesOut.strippedOffFrameCount;
+      extractedNoteCount += notesOut.blocks.length - draft.notesBlocks.length;
 
-    if (cleanedBlocks.length === 0) return;
+      return;
+    }
 
     const refs = collectFootnoteRefs(cleanedBlocks, types.footnote);
     const attachedDefs: DeckJsonNode[] = [];
@@ -1258,11 +1262,31 @@ export function projectDeck(
     for (const ref of refs) {
       const def = footnoteDefsByRef.get(ref);
 
-      if (def) {
-        attachedDefs.push(def.node);
+      if (!def) continue;
+
+      const cleanedDefs = stripNotesRecursively(
+        [def.node],
+        types,
+        isNote,
+        isHidden,
+        includeHidden,
+        allRoots,
+        sanitizedRoots,
+        notesOut,
+        options.getHeadingLevel,
+        false,
+        new Set<string>(),
+        def.blockIndex
+      );
+
+      for (const keptDef of cleanedDefs) {
+        attachedDefs.push(keptDef);
         attachedDefIndices.push(def.blockIndex);
       }
     }
+
+    strippedOffFrameShapeCount += notesOut.strippedOffFrameCount;
+    extractedNoteCount += notesOut.blocks.length - draft.notesBlocks.length;
 
     const finalChildren =
       attachedDefs.length > 0
@@ -1378,6 +1402,10 @@ export function projectDeck(
       if (splitBy === 'frames') continue;
       if (splitOnHr) {
         flushCurrent();
+        if (splitBy === 'hr' || !hiddenHeadingIsSplit) {
+          hiddenHeadingLevel = null;
+          hiddenHeadingIsSplit = false;
+        }
       } else {
         const target = ensureCurrent(hiddenHeadingLevel !== null);
 
@@ -1476,10 +1504,16 @@ export function projectDeck(
           strippedOffFrameShapeCount += projected.strippedOffFrameCount;
           extractedNoteCount += projected.extractedNoteBlocks.length;
 
+          const cleanedFrameTitle = cleanSlideTitle(frame.name);
+          const rawFrameKey = frame.name.toLowerCase();
+          const cleanedFrameKey = cleanedFrameTitle.toLowerCase();
           const matchedTrailing =
-            frame.name.length > 0
-              ? trailingFrameNotes.get(frame.name.toLowerCase())
-              : undefined;
+            (rawFrameKey.length > 0
+              ? trailingFrameNotes.get(rawFrameKey)
+              : undefined) ??
+            (cleanedFrameKey.length > 0 && cleanedFrameKey !== rawFrameKey
+              ? trailingFrameNotes.get(cleanedFrameKey)
+              : undefined);
           const notesBlocks = [
             ...projected.extractedNoteBlocks,
             ...(matchedTrailing?.blocks ?? []),
@@ -1504,12 +1538,18 @@ export function projectDeck(
             height: frame.size.height,
           };
 
-          const cleanedFrameTitle = cleanSlideTitle(frame.name);
+          const frameRoots = collectReferencedRoots(
+            [frameBoardNode],
+            allRoots,
+            new Map<string, readonly DeckJsonNode[]>([
+              [rootKey, projected.shapes],
+            ])
+          ) ?? { [rootKey]: projected.shapes };
 
           emitted.push({
             document: {
               children: [frameBoardNode],
-              roots: { [rootKey]: projected.shapes },
+              roots: frameRoots,
             },
             hidden: frameHidden,
             kind: 'frame',

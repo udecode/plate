@@ -27,7 +27,6 @@ import {
   BoardStaticKit,
 } from '@/registry/components/editor/board-static';
 import {
-  type DeckProjection,
   type DeckSlide,
   type ProjectDeckOptions,
   projectDeck,
@@ -669,23 +668,32 @@ function DeckPresenterModal({
       : 0;
   });
 
-  const deck: DeckProjection = React.useMemo(() => {
+  const { deck, projectionError } = React.useMemo(() => {
     void authoredRevision;
     void editorValue;
     try {
       const projected = resolveProjectedEditorDocument(editor, projection);
 
-      return projectDeck(projected, options);
-    } catch {
       return {
-        slides: [],
-        stats: {
-          extractedNoteCount: 0,
-          hiddenSlideCount: 0,
-          strippedOffFrameShapeCount: 0,
-          totalSourceSlides: 0,
+        deck: projectDeck(projected, options),
+        projectionError: null as string | null,
+      };
+    } catch (error) {
+      return {
+        deck: {
+          slides: [],
+          stats: {
+            extractedNoteCount: 0,
+            hiddenSlideCount: 0,
+            strippedOffFrameShapeCount: 0,
+            totalSourceSlides: 0,
+          },
+          title: options?.title ?? 'Presentation',
         },
-        title: options?.title ?? 'Presentation',
+        projectionError:
+          error instanceof Error
+            ? error.message
+            : 'Unable to project slides for this document.',
       };
     }
   }, [authoredRevision, editor, editorValue, options, projection]);
@@ -699,6 +707,7 @@ function DeckPresenterModal({
   const [isFullscreen, setIsFullscreen] = React.useState(false);
   const [timerRunning, setTimerRunning] = React.useState(true);
   const [elapsedSeconds, setElapsedSeconds] = React.useState(0);
+  const [printError, setPrintError] = React.useState<string | null>(null);
 
   const dialogRef = React.useRef<HTMLDialogElement>(null);
   const fullscreenRef = React.useRef<HTMLDivElement>(null);
@@ -804,6 +813,9 @@ function DeckPresenterModal({
 
       if (!slide) return;
 
+      if (nextBlackout !== blackout) {
+        setBlackout(nextBlackout);
+      }
       setSelectedSlideId(slide.id);
       syncRef.current?.publish({ blackout: nextBlackout, slideId: slide.id });
     },
@@ -830,7 +842,9 @@ function DeckPresenterModal({
   }, []);
 
   const handleEscape = React.useCallback(() => {
-    if (showOverview) {
+    if (typeof document !== 'undefined' && document.fullscreenElement) {
+      void document.exitFullscreen?.().catch(() => {});
+    } else if (showOverview) {
       setShowOverview(false);
     } else if (blackout) {
       toggleBlackout();
@@ -1011,13 +1025,20 @@ function DeckPresenterModal({
             <Button
               aria-label="Print slides"
               className="text-zinc-200 hover:bg-zinc-800 hover:text-white"
-              onClick={() =>
+              onClick={() => {
+                setPrintError(null);
                 void printDeck(editor, {
                   ...options,
                   presentation,
                   projection,
-                }).catch(() => {})
-              }
+                }).catch((error: unknown) => {
+                  setPrintError(
+                    error instanceof Error
+                      ? error.message
+                      : 'Unable to print slides.'
+                  );
+                });
+              }}
               size="sm"
               type="button"
               variant="ghost"
@@ -1054,6 +1075,22 @@ function DeckPresenterModal({
             style={{ width: `${progressPct}%` }}
           />
         </div>
+
+        {printError && (
+          <div
+            className="flex items-center justify-between border-b border-red-900/60 bg-red-950/70 px-4 py-1.5 text-xs text-red-200"
+            role="alert"
+          >
+            <span>{printError}</span>
+            <button
+              className="ml-4 underline hover:text-white"
+              onClick={() => setPrintError(null)}
+              type="button"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
 
         <div className="relative flex min-h-0 flex-1 overflow-hidden">
           {showOverview ? (
@@ -1102,8 +1139,11 @@ function DeckPresenterModal({
                     slide={activeSlide}
                   />
                 ) : (
-                  <div className="flex size-full items-center justify-center text-sm text-zinc-400">
-                    No visible slides in this document.
+                  <div
+                    className="flex size-full items-center justify-center px-6 text-center text-sm text-zinc-400"
+                    role={projectionError ? 'alert' : undefined}
+                  >
+                    {projectionError ?? 'No visible slides in this document.'}
                   </div>
                 )}
 
