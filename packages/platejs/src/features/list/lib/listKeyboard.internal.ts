@@ -243,13 +243,25 @@ export const handleListDeleteBackward = (
   if (!blockKey) return next();
 
   const blockStart = state.points.start(blockKey);
+  const beforeCaret = blockStart
+    ? { anchor: blockStart, focus: selection.anchor }
+    : undefined;
   const isAtBlockStart =
     state.points.isStart(selection.anchor, blockKey) ||
-    (!!blockStart &&
-      state.text.string({
-        anchor: blockStart,
-        focus: selection.anchor,
-      }) === '');
+    (!!beforeCaret &&
+      state.text.string(beforeCaret) === '' &&
+      state.nodes
+        .entries({
+          at: beforeCaret,
+          match: (node) =>
+            ElementApi.isElement(node) &&
+            state.schema.isInline(node) &&
+            (state.schema.isVoid(node) ||
+              state.schema.isAtom(node) ||
+              state.schema.isObject(node)),
+          voids: true,
+        })
+        .next().done === true);
 
   if (!isAtBlockStart) return next();
   if (hasNonWritableBlock(editor, nodeEntry[1], root)) return next();
