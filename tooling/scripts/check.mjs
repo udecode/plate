@@ -120,7 +120,9 @@ const inTestSuite = (file) =>
   !TEST_FAST_IGNORE_PATTERNS.some((pattern) => matchesGlob(file, pattern));
 const isToolingScript = (file) =>
   CODE.test(file) &&
-  (file.startsWith('tooling/scripts/') || file.startsWith('.agents/'));
+  (file.startsWith('tooling/scripts/') ||
+    file.startsWith('tooling/entrypoints/') ||
+    file.startsWith('.agents/'));
 const isAgentFile = (file) => file.startsWith('.agents/') && !isProse(file);
 
 const CLASSIFIED = new RegExp(`(?:${CODE.source}|${BUILD_CONFIG.source})`, 'u');
@@ -1284,7 +1286,11 @@ export const steps = [
     affected: (files) =>
       source(files) ||
       touches('content/docs/')(files) ||
-      files.some((file) => /^packages\/[^/]+\/README\.md$/u.test(file)),
+      files.some(
+        (file) =>
+          /^packages\/[^/]+\/README\.md$/u.test(file) ||
+          /^private-apps\/(?:.*\/)?package\.json$/u.test(file)
+      ),
     key: [],
   },
   {
@@ -1490,6 +1496,11 @@ export const steps = [
       '.agents/rules/',
       '.agents/skills/',
       '.claude/pstack-models.md',
+      '.claude/settings.json',
+      '.codex/hooks.json',
+      'docs/development/agent-skills.md',
+      'docs/development/formal-checks.md',
+      'docs/development/plate-workflow.md',
       'tooling/scripts/check-agent-contracts',
       'tooling/scripts/read-budget.mjs',
       'tooling/scripts/type-probe-guard.mjs'
@@ -1699,8 +1710,6 @@ export const steps = [
       'apps/www/.source/',
       'apps/www/src/__registry__/create-preview/',
       'packages/cli/dist/',
-      'packages/platejs/dist/',
-      'packages/plitejs/dist/',
     ],
     write:
       'pnpm turbo run build --filter=@platejs/cli && pnpm --filter www editor:generate && pnpm --filter www api-reference && pnpm --filter www build:registry',

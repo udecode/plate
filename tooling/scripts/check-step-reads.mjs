@@ -41,9 +41,30 @@ const packageDir = (name) => {
 const scriptsIn = (dir) =>
   readJson(path.join(root, dir, 'package.json')).scripts ?? {};
 
+const splitAnd = (command) => {
+  const parts = [];
+  let quote = null;
+  let start = 0;
+  for (let i = 0; i < command.length; i += 1) {
+    const ch = command[i];
+    if (quote) {
+      if (ch === '\\' && quote === '"') i += 1;
+      else if (ch === quote) quote = null;
+    } else if (ch === "'" || ch === '"') {
+      quote = ch;
+    } else if (ch === '&' && command[i + 1] === '&') {
+      parts.push(command.slice(start, i));
+      i += 1;
+      start = i + 1;
+    }
+  }
+  parts.push(command.slice(start));
+  return parts;
+};
+
 /** The commands a step's run line ends in, with pnpm scripts expanded. */
 const leaves = (command, dir = '.') =>
-  command.split(/\s*&&\s*/u).flatMap((part) => {
+  splitAnd(command).flatMap((part) => {
     const pnpm =
       /^pnpm (?:--filter (?<filter>\S+) )?(?:(?<exec>exec) )?(?:run )?(?<name>[\w:.-]+)(?<rest>.*)$/u.exec(
         part.trim()

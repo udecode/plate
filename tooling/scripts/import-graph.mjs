@@ -389,12 +389,14 @@ export const mentionsOutsideComments = (filename, pattern) => {
   );
 };
 
-const testPreloadAliases = new Map(
-  getWorkspaceSourceEntries(repoRoot).map(({ sourceEntry, specifier }) => [
-    specifier,
-    sourceEntry,
-  ])
-);
+let testPreloadAliases;
+const preloadAliases = () =>
+  (testPreloadAliases ??= new Map(
+    getWorkspaceSourceEntries(repoRoot).map(({ sourceEntry, specifier }) => [
+      specifier,
+      sourceEntry,
+    ])
+  ));
 const readCompilerOptions = (ts, configPath, host) =>
   configPath === undefined
     ? {
@@ -462,7 +464,7 @@ export const tsconfigChain = (filename) => {
 const resolveWith = (io, fromFile, specifier) => {
   const directory = path.dirname(fromFile);
   const request = specifier.split('?')[0];
-  let resolved = testPreloadAliases.get(request);
+  let resolved = preloadAliases().get(request);
 
   if (!resolved) {
     const ts = loadTypeScript();
@@ -605,7 +607,7 @@ const storeSalt = () => {
       fs.readFileSync(fileURLToPath(import.meta.url), 'utf-8'),
       fs.realpathSync(require.resolve('@babel/parser')),
       fs.realpathSync(require.resolve('@typescript/typescript6')),
-      [...testPreloadAliases],
+      [...preloadAliases()],
       process.cwd(),
     ])
   );
