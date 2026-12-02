@@ -7,7 +7,7 @@ Plate UI components and feature kits live in your app's source tree, installed t
 1. Prefer installing an existing kit over rewriting editor chrome from scratch:
 
 ```bash
-npx shadcn@latest add @plate/basic-nodes-kit @plate/table-kit
+npx shadcn@latest add @plate/basic-nodes @plate/table
 ```
 
 2. When the shadcn MCP server (`npx shadcn@latest mcp`) is configured in the workspace, use its registry tools to search items, inspect source, and check dependencies before adding files.

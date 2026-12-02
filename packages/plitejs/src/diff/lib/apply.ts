@@ -41,7 +41,12 @@ import {
   renewInsertedIds,
   validComparison,
 } from './comparison-internal';
-import { closeOverRequired, comparisonPlanOf } from './comparison-plan';
+import {
+  closeOverRequired,
+  comparisonPlanOf,
+  registerComparisonTextSections,
+} from './comparison-plan';
+import { textBlockSectionsBetween } from './comparison-text-sections';
 import type {
   ApplyDiffResult,
   Comparison,
@@ -140,6 +145,7 @@ export function prepareDiff<V extends Value>(
     return { kind: 'blocked', reason: 'identity' };
   }
 
+  registerComparisonTextSections(textBlockSectionsBetween);
   const plan = comparisonPlanOf(comparison, schema);
 
   if (plan === null) {

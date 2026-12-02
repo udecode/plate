@@ -1,6 +1,6 @@
 ---
 name: plate-contribute
-description: Contribute to udecode/plate without private repository access: file agent-ready issues or open draft pull requests into next as intake for the team's private test and formal-check harness.
+description: "Contribute to udecode/plate without private repository access: file agent-ready issues or open draft pull requests into next as intake for the team's private test and formal-check harness."
 ---
 
 # Contributing to Plate

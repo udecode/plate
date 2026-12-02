@@ -107,7 +107,7 @@ export const PRICING_TIERS: readonly PricingTier[] = [
       {
         availability: 'available',
         label:
-          'Public coding-agent skill (npx skills add https://platejs.org --skill plate)',
+          'Public coding-agent skill (npx skills add udecode/plate --skill plate)',
       },
       {
         availability: 'available',
@@ -388,7 +388,7 @@ export function renderPricingMarkdown(): string {
     '',
     'Source: https://platejs.org/pricing',
     'Docs index: https://platejs.org/llms.txt',
-    'Agent skill: `npx skills add https://platejs.org --skill plate` (`/.well-known/skills/index.json`)',
+    'Agent skill: `npx skills add udecode/plate --skill plate` (`/.well-known/skills/index.json`)',
     '',
     '> Zero hosting, zero customer PII, zero private `.npmrc` packages. Every `plitejs` and `platejs` package stays MIT. Paid tiers deliver living blueprints, 1-command self-host deploy skills, self-hosted TypeScript security modules, and `plate verify` CI running against your own infrastructure.',
     '',

@@ -247,5 +247,15 @@ export async function createRegistryResponse({
     sourceBaseUrl
   );
 
-  return serializeRegistryPayload(neutral, `${origin}/${directory}/${style}`);
+  const isBetaOrigin = (() => {
+    try {
+      return new URL(origin).hostname.startsWith('beta.');
+    } catch {
+      return false;
+    }
+  })();
+
+  return serializeRegistryPayload(neutral, `${origin}/${directory}/${style}`, {
+    ...(isBetaOrigin ? { platejsTag: 'beta' } : {}),
+  });
 }

@@ -49,20 +49,40 @@ export function normalizeRegistryPayload(
 
 export function serializeRegistryPayload(
   payload: RegistryPayload,
-  targetBaseUrl: string
+  targetBaseUrl: string,
+  options?: { platejsTag?: string }
 ): RegistryPayload {
   const target = targetBaseUrl.replace(/\/+$/, '');
+  const platejsDep = options?.platejsTag
+    ? `platejs@${options.platejsTag}`
+    : null;
 
-  return mapRegistryDependencies(payload, (dependency) => {
-    if (dependency.startsWith(PLATE_PREFIX)) {
-      return `${target}/${dependency.slice(PLATE_PREFIX.length)}.json`;
-    }
-    if (dependency.startsWith(SHADCN_PREFIX)) {
-      return dependency.slice(SHADCN_PREFIX.length);
-    }
+  const mapPayload = (item: RegistryPayload): RegistryPayload => {
+    const nextDependencies =
+      platejsDep && item.dependencies
+        ? item.dependencies.map((dep) => (dep === 'platejs' ? platejsDep : dep))
+        : item.dependencies;
 
-    return dependency;
-  });
+    return {
+      ...item,
+      ...(nextDependencies !== undefined
+        ? { dependencies: nextDependencies }
+        : {}),
+      items: item.items?.map(mapPayload),
+      registryDependencies: item.registryDependencies?.map((dependency) => {
+        if (dependency.startsWith(PLATE_PREFIX)) {
+          return `${target}/${dependency.slice(PLATE_PREFIX.length)}.json`;
+        }
+        if (dependency.startsWith(SHADCN_PREFIX)) {
+          return dependency.slice(SHADCN_PREFIX.length);
+        }
+
+        return dependency;
+      }),
+    };
+  };
+
+  return mapPayload(payload);
 }
 
 function withoutFileContent(item: RegistryPayload): RegistryPayload {

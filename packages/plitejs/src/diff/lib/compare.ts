@@ -16,7 +16,11 @@ import {
   yieldComparisonWork,
 } from './comparison-internal';
 import { matchComparison } from './comparison-matcher';
-import { planComparison } from './comparison-plan';
+import {
+  planComparison,
+  registerComparisonTextSections,
+} from './comparison-plan';
+import { textBlockSectionsBetween } from './comparison-text-sections';
 import type {
   ComparedChange,
   Comparison,
@@ -236,6 +240,7 @@ export async function compare<V extends Value>(
     diagnostics = Object.freeze([...diagnostics, fallback.diagnostic]);
   }
 
+  registerComparisonTextSections(textBlockSectionsBetween);
   const plan = planComparison({
     after: afterDocument,
     afterIndex,

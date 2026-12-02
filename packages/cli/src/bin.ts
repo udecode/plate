@@ -8,9 +8,6 @@ import { Command } from 'commander';
 
 import { registerCodemodCommand } from './codemod';
 import { registerDepsCommand } from './deps';
-import { generateEditors } from './generate';
-import { createEditorMigration } from './migrate';
-import { runEditorMigrationInput, runEditorMigrations } from './run-migration';
 import { registerSkillsCommand } from './skills';
 import { registerSyncCommand } from './sync';
 import { runVerifyPassthrough } from './verify';
@@ -59,6 +56,7 @@ program
   .argument('[entries...]', 'editor module files', [DEFAULT_ENTRY])
   .option('--check', 'fail when committed artifacts are stale')
   .action(async (entries: string[], options: Readonly<{ check?: boolean }>) => {
+    const { generateEditors } = await import('./generate');
     const startedAt = performance.now();
     const results = await generateEditors(entries, { check: options.check });
     const elapsed = ((performance.now() - startedAt) / 1000).toFixed(2);
@@ -90,6 +88,7 @@ migrateCommand
   .argument('<name>', 'lowercase kebab-case migration name')
   .option('--entry <path>', 'editor module file', DEFAULT_ENTRY)
   .action(async (name: string, options: Readonly<{ entry: string }>) => {
+    const { createEditorMigration } = await import('./migrate');
     const result = await createEditorMigration(options.entry, name);
 
     process.stdout.write(
@@ -132,6 +131,8 @@ migrateCommand
         write?: boolean;
       }>
     ) => {
+      const { runEditorMigrationInput, runEditorMigrations } =
+        await import('./run-migration');
       const runOptions = {
         check: options.check,
         exportName: options.export,

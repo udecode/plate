@@ -1,11 +1,11 @@
 import { execFileSync } from 'node:child_process';
+import { createRequire } from 'node:module';
 import { dirname, join, relative, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 
-import {
-  diffEditorSchemaContracts,
-  readEditorSchemaContract,
-  type EditorSchemaContract,
-  type EditorSchemaContractDiff,
+import type {
+  EditorSchemaContract,
+  EditorSchemaContractDiff,
 } from 'platejs/compiler';
 
 import { compileEditor, replaceArtifacts } from './generate';
@@ -13,6 +13,33 @@ import {
   SCHEMA_TYPES_END_MARKER,
   SCHEMA_TYPES_START_MARKER,
 } from './render-types';
+
+type PlateCompilerModule = Pick<
+  typeof import('platejs/compiler'),
+  'diffEditorSchemaContracts' | 'readEditorSchemaContract'
+>;
+
+const PLATE_COMPILER_SPECIFIER = 'platejs/compiler';
+
+const loadPlateCompiler = async (
+  entryPath: string
+): Promise<PlateCompilerModule> => {
+  for (const base of [entryPath, import.meta.url]) {
+    try {
+      const resolved = createRequire(base).resolve(PLATE_COMPILER_SPECIFIER);
+
+      return (await import(
+        pathToFileURL(resolved).href
+      )) as PlateCompilerModule;
+    } catch {
+      // Try next resolution base.
+    }
+  }
+
+  throw new Error(
+    'Plate migrations require `platejs` installed in the target project.'
+  );
+};
 
 const EDITOR_JSON_VALUE_REF_PATTERN = /\bEditorJsonValue\b/;
 const FINGERPRINT_PREFIX_PATTERN = /^.*:/;
@@ -133,6 +160,8 @@ export const createEditorMigration = async (
       `Committed Plate schema artifact is not valid JSON: ${compiled.schemaPath}`
     );
   }
+  const { diffEditorSchemaContracts, readEditorSchemaContract } =
+    await loadPlateCompiler(compiled.entryPath);
   const previous = readEditorSchemaContract(previousInput);
 
   if (!previous) {

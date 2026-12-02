@@ -27,7 +27,15 @@ export default defineDirectPackageConfig(
     runtimeImportBoundaries: [
       {
         entry: 'dist/index.js',
-        forbiddenPackages: ['react', 'react-dom'],
+        forbiddenPackages: ['diff-match-patch-ts', 'react', 'react-dom'],
+      },
+      {
+        entry: 'dist/authored/index.js',
+        forbiddenPackages: ['diff-match-patch-ts', 'react', 'react-dom'],
+      },
+      {
+        entry: 'dist/react/index.js',
+        forbiddenPackages: ['diff-match-patch-ts'],
       },
       {
         entry: 'dist/compiler/index.js',

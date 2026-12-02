@@ -74,6 +74,22 @@ export default createPlatePackageConfig({
   directDeclarations: false,
   runtimeImportBoundaries: [
     {
+      entry: 'dist/index.js',
+      forbiddenPackages: ['diff-match-patch-ts', 'react', 'react-dom'],
+    },
+    {
+      entry: 'dist/react/index.js',
+      forbiddenPackages: ['diff-match-patch-ts'],
+    },
+    {
+      entry: 'dist/static/index.js',
+      forbiddenPackages: ['diff-match-patch-ts'],
+    },
+    {
+      entry: 'dist/authored/index.js',
+      forbiddenPackages: ['diff-match-patch-ts', 'react', 'react-dom'],
+    },
+    {
       entry: 'dist/ai/index.js',
       forbiddenPackages: [
         'ai',

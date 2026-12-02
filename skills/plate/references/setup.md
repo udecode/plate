@@ -16,6 +16,12 @@ Use this guide when installing Plate in a new or existing React app.
 npx shadcn@latest create @plate/editor-basic --preset b0 --base base --template next
 ```
 
+For Plate v2 beta (while `@plate` in the default shadcn directory still serves v53), pass the beta registry URL directly:
+
+```bash
+npx shadcn@latest create https://beta.platejs.org/r/base-nova/editor-basic.json --preset b0 --base base --template next
+```
+
 Supported templates: `next`, `vite`, `start`, `react-router`.
 
 2. For an existing project, keep the already-installed `platejs` version if present (for a new Plate v2 beta project, install `platejs@beta`). Configure `@plate` in `components.json`:

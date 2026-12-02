@@ -42,12 +42,24 @@ import {
   stableStringify,
 } from './comparison-internal';
 import { movedWordTies } from './comparison-moves';
-import { textBlockSectionsBetween } from './comparison-text-sections';
 import type {
   ComparedChange,
   Comparison,
   ComparisonEffect,
 } from './comparison-types';
+
+type TextBlockSectionsBetween = (
+  before: readonly JsonNode[],
+  after: readonly JsonNode[]
+) => RootChangeJson | null;
+
+let textBlockSectionsBetweenImpl: TextBlockSectionsBetween | undefined;
+
+export const registerComparisonTextSections = (
+  fn: TextBlockSectionsBetween
+): void => {
+  textBlockSectionsBetweenImpl = fn;
+};
 
 type Range = Readonly<{ from: number; to: number }>;
 
@@ -220,7 +232,7 @@ const sectionsBetween = (
   before: readonly JsonNode[],
   after: readonly JsonNode[]
 ): RootChangeJson =>
-  textBlockSectionsBetween(before, after) ??
+  textBlockSectionsBetweenImpl?.(before, after) ??
   RootChange.betweenWhole(
     DocumentIndex.fromValue(before),
     DocumentIndex.fromValue(after)

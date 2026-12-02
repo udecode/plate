@@ -74,10 +74,17 @@ export function buildSetupPrompt({
     ].join('\n');
   }
 
-  const createCommand = getPlateCreateCommand(
-    createPlateCreateConfig({ editor: 'editor-basic' }),
-    { template: frameworkMeta.template }
-  );
+  const createConfig = createPlateCreateConfig({ editor: 'editor-basic' });
+  const createCommand = isBeta
+    ? getPlateCreateCommand(createConfig, {
+        template: frameworkMeta.template,
+      }).replace(
+        `@plate/${createConfig.editor}`,
+        `https://beta.platejs.org/r/base-nova/${createConfig.editor}.json`
+      )
+    : getPlateCreateCommand(createConfig, {
+        template: frameworkMeta.template,
+      });
 
   const betaStep = isBeta
     ? `   If this is a new Plate v2 beta project, install ${packageSpec} so node_modules/platejs/dist/docs/llms.txt is available, and point @plate in components.json to "${registryUrl}".`
