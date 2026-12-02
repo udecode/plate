@@ -23,6 +23,9 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard';
 
+import type { AccountLocale } from './account-catalog';
+import { UnlockedCatalog } from './unlocked-catalog';
+
 type PlanTier =
   | 'business'
   | 'enterprise'
@@ -30,8 +33,6 @@ type PlanTier =
   | 'founding_plus_team'
   | 'free'
   | 'pro';
-
-type AccountLocale = 'cn' | 'en';
 
 type AccountResponse = {
   apiKeys: Array<{
@@ -612,6 +613,13 @@ export function AccountPageClient({
                 </div>
               </div>
             </section>
+
+            <UnlockedCatalog
+              apiUrl={PLATE_API_URL}
+              entitlement={state.data.entitlement}
+              locale={locale}
+              pricingPath={pricingPath}
+            />
 
             <section className="rounded-xl border bg-card p-6">
               <div className="flex items-center gap-2">

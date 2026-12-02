@@ -4,6 +4,7 @@ import { Separator } from '@/components/ui/separator';
 import { siteConfig } from '@/config/site';
 import { getDocsPluginHrefs } from '@/lib/docs-nav-metadata';
 
+import { AccountLink } from './account-link';
 import { CommandMenu } from './command-menu';
 import { CopyPromptDialog } from './copy-prompt-dialog';
 import { LanguagesDropdownMenu } from './languages-dropdown-menu';
@@ -22,6 +23,11 @@ const COMMAND_NAV_ITEMS = [
     title: item.label,
     titleCn: item.labelCn,
   })),
+  {
+    href: '/account',
+    title: 'Sign in / Account',
+    titleCn: '登录 / 账户',
+  },
 ];
 const DESKTOP_NAV_ITEMS = [...siteConfig.navItems];
 
@@ -61,6 +67,8 @@ export function SiteHeader() {
             <Separator orientation="vertical" />
             <LanguagesDropdownMenu />
             <ModeSwitcher />
+            <Separator orientation="vertical" />
+            <AccountLink />
           </div>
         </div>
       </div>
