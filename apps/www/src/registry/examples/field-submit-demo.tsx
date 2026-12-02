@@ -1,15 +1,16 @@
 'use client';
 
+import { CheckIcon, TriangleAlertIcon } from 'lucide-react';
 import { createEditor, type EditorDocumentValue, type Value } from 'platejs';
 import {
   applyFieldValues,
   BaseFieldPlugin,
+  type FieldElement,
   fieldSubmission,
   type FieldKind,
   type FieldRefusal,
   type FieldSettings,
   type FieldSubmission,
-  readFieldAnswers,
   startFieldValues,
 } from 'platejs/field';
 import { FieldPlugin } from 'platejs/field/react';
@@ -43,7 +44,6 @@ const presentation = [
   ...BaseBasicMarksKit,
   ...BaseFieldKit,
 ];
-const panel = 'flex min-w-0 flex-col gap-2 rounded-md border p-3';
 const AUTHOR = 'author';
 
 const field = (
@@ -63,6 +63,11 @@ const field = (
 });
 
 const enValue: Value = [
+  {
+    children: [{ text: 'Residential Lease' }],
+    level: 2,
+    type: 'heading',
+  },
   {
     children: [
       { text: 'Lease of ' },
@@ -119,6 +124,11 @@ const enValue: Value = [
 
 const cnValue: Value = [
   {
+    children: [{ text: '租赁合同' }],
+    level: 2,
+    type: 'heading',
+  },
+  {
     children: [
       { text: '出租位于 ' },
       field('address', 'text', '地址', '应用', {
@@ -172,52 +182,126 @@ const cnValue: Value = [
   },
 ];
 
+type Copy = Readonly<{
+  accepted: string;
+  answerConflict: string;
+  complete: string;
+  continueAs: (role: string) => string;
+  fallback: string;
+  fixBeforeSubmit: string;
+  invalidValue: string;
+  missingRequired: string;
+  notAccepted: string;
+  notAnswered: string;
+  notApplicable: string;
+  prefill: string;
+  printPreview: string;
+  skipped: string;
+  submit: string;
+  submittedAs: (role: string) => string;
+  summary: string;
+  waitingOn: (roles: string) => string;
+  waitsOn: (role: string) => string;
+  wrongRole: string;
+}>;
+
+const cnCopy: Copy = {
+  accepted: '已接受',
+  answerConflict: '同名字段的值不一致。',
+  complete: '已完成',
+  continueAs: (role) => `继续以${role}身份填写`,
+  fallback: '模板暂时无法提交，请在编辑模板中检查字段。',
+  fixBeforeSubmit: '提交前请先处理以下字段',
+  invalidValue: '填写的值无效。',
+  missingRequired: '必填，请先填写。',
+  notAccepted: '未接受',
+  notAnswered: '待填写',
+  notApplicable: '不适用',
+  prefill: '填入示例',
+  printPreview: '打印预览',
+  skipped: '不适用，请清空后再提交。',
+  submit: '提交',
+  submittedAs: (role) => `已以${role}身份提交`,
+  summary: '摘要',
+  waitingOn: (roles) => `等待${roles}`,
+  waitsOn: (role) => `需要${role}先填写。`,
+  wrongRole: '由其他角色填写。',
+};
+
+const enCopy: Copy = {
+  accepted: 'Accepted',
+  answerConflict: 'Matching fields hold different values.',
+  complete: 'Complete',
+  continueAs: (role) => `Continue as ${role}`,
+  fallback:
+    'This lease cannot be submitted yet. Review its fields in Author mode.',
+  fixBeforeSubmit: 'Fix these fields before submitting',
+  invalidValue: 'This value is not valid.',
+  missingRequired: 'Required. Fill it in before submitting.',
+  notAccepted: 'Not accepted',
+  notAnswered: 'Not answered yet',
+  notApplicable: 'Not applicable',
+  prefill: 'Prefill sample',
+  printPreview: 'Print preview',
+  skipped: 'Does not apply. Clear it before submitting.',
+  submit: 'Submit',
+  submittedAs: (role) => `Submitted as ${role}`,
+  summary: 'Summary',
+  waitingOn: (roles) => `Waiting on ${roles}`,
+  waitsOn: (role) => `Waiting on ${role} to answer first.`,
+  wrongRole: 'Belongs to another role.',
+};
+
+const cnRoles: Readonly<Record<string, string>> = {
+  应用: '房屋信息',
+  房东: '房东',
+  租客: '租客',
+};
+
+const enRoles: Readonly<Record<string, string>> = {
+  app: 'Property details',
+  landlord: 'Landlord',
+  tenant: 'Tenant',
+};
+
 const leases = {
   cn: {
     app: '应用',
-    copy: {
-      answers: '答案',
-      answersEmpty: '提交被接受后，这里按名称读回答案。',
-      prefill: '用示例数据填写',
-      submission: '提交结果',
-      submissionEmpty: '用示例数据填写，再以租客身份提交。',
-      submit: '提交',
-      waiting: '等待',
-    },
+    copy: cnCopy,
     labels: {
       [AUTHOR]: '编辑模板',
-      房东: '以房东身份填写',
-      租客: '以租客身份填写',
+      房东: '房东',
+      租客: '租客',
     },
+    locale: 'zh-CN',
+    roles: cnRoles,
     sample: {
       address: '北京市朝阳区建国路 1 号',
       rent: 8000,
       tenant_name: '林小雨',
     },
+    separator: '、',
     tenant: '租客',
     value: cnValue,
   },
   en: {
     app: 'app',
-    copy: {
-      answers: 'Answers',
-      answersEmpty: 'Accepted answers read back here by name.',
-      prefill: 'Fill from sample data',
-      submission: 'Submission',
-      submissionEmpty: 'Fill from sample data, then submit as the tenant.',
-      submit: 'Submit',
-      waiting: 'Waiting on',
-    },
+    copy: enCopy,
     labels: {
       [AUTHOR]: 'Author',
-      landlord: 'Fill as landlord',
-      tenant: 'Fill as tenant',
+      landlord: 'Landlord',
+      tenant: 'Tenant',
     },
+    locale: 'en-US',
+    roles: enRoles,
     sample: { address: '1 Main St', rent: 1200, tenant_name: 'Ada Lovelace' },
+    separator: ' and ',
     tenant: 'tenant',
     value: enValue,
   },
 };
+
+type Lease = (typeof leases)[keyof typeof leases];
 
 const withoutAnswers = (document: EditorDocumentValue) => {
   const author = createEditor({
@@ -248,14 +332,16 @@ type Accepted = Readonly<{
   templateJson: string;
 }>;
 
-type Shown = Readonly<{ children: unknown }> &
+type Issue = Readonly<{ label?: string; text: string }>;
+
+type Shown = Readonly<{ children: unknown; role: string }> &
   (
     | {
-        answers: ReturnType<typeof readFieldAnswers>;
         filled: ReturnType<typeof createEditor>;
+        ok: true;
         pending: readonly string[];
       }
-    | { refusals: ReadonlyArray<{ key: string; line: string }> }
+    | { issues: readonly Issue[]; ok: false }
   );
 
 const sameAnswer = (left: unknown, right: unknown) => {
@@ -315,37 +401,194 @@ const acceptedPrefix = (
     : accepted.submissions.slice(0, firstStale);
 };
 
-const refusalLine = (
+const roleName = (lease: Lease, role: string) => lease.roles[role] ?? role;
+
+const refusalIssue = (
   refusal: FieldRefusal,
-  labels: ReadonlyMap<string, string>
-) => {
+  labels: ReadonlyMap<string, string>,
+  lease: Lease
+): Issue => {
+  const { copy } = lease;
+
   switch (refusal.code) {
     case 'answer-conflict': {
-      return `${refusal.code}: ${refusal.name} in ${refusal.fieldIds
-        .map((fieldId) => labels.get(fieldId))
-        .join(', ')}`;
+      return {
+        label: labels.get(refusal.fieldIds[0] ?? ''),
+        text: copy.answerConflict,
+      };
     }
-    case 'duplicate-role':
-    case 'unknown-role': {
-      return `${refusal.code}: ${refusal.role}`;
+    case 'invalid-value': {
+      return { label: labels.get(refusal.fieldId), text: copy.invalidValue };
     }
-    case 'invalid-submission': {
-      return `${refusal.code}: ${refusal.index}`;
+    case 'missing-required': {
+      return { label: labels.get(refusal.fieldId), text: copy.missingRequired };
     }
-    case 'invalid-template': {
-      return `${refusal.code}: ${refusal.problem} at ${[
-        refusal.root ?? 'main',
-        ...refusal.path,
-      ].join(' ')}`;
+    case 'skipped': {
+      return { label: labels.get(refusal.fieldId), text: copy.skipped };
     }
     case 'waiting': {
-      return `${refusal.code}: ${labels.get(refusal.fieldId)} waits on ${refusal.waitsOn}`;
+      return {
+        label: labels.get(refusal.fieldId),
+        text: copy.waitsOn(roleName(lease, refusal.waitsOn)),
+      };
+    }
+    case 'unknown-field':
+    case 'wrong-role': {
+      return { label: labels.get(refusal.fieldId), text: copy.wrongRole };
     }
     default: {
-      return `${refusal.code}: ${labels.get(refusal.fieldId)}`;
+      return { text: copy.fallback };
     }
   }
 };
+
+const formatAnswer = (node: FieldElement, lease: Lease) => {
+  const { value } = node;
+  const optionLabel = (option: string) =>
+    node.options?.find((entry) => entry.value === option)?.label ?? option;
+
+  if (node.kind === 'checkbox') {
+    return value === true ? lease.copy.accepted : lease.copy.notAccepted;
+  }
+  if (Array.isArray(value)) return value.map(optionLabel).join(', ');
+  if (typeof value === 'number') {
+    return new Intl.NumberFormat(lease.locale).format(value);
+  }
+  if (typeof value === 'string' && value.trim()) {
+    return node.kind === 'choice' ? optionLabel(value) : value;
+  }
+
+  return null;
+};
+
+function SubmittedCard({
+  lease,
+  onSwitchRole,
+  shown,
+}: {
+  lease: Lease;
+  onSwitchRole: (role: string) => void;
+  shown: Extract<Shown, { ok: true }>;
+}) {
+  const [view, setView] = React.useState('summary');
+  const groups = new Map(
+    Object.keys(lease.roles).map((role) => [
+      role,
+      new Map<string, { applies: boolean | null; node: FieldElement }>(),
+    ])
+  );
+
+  // One row per question: fields that share a name hold one answer.
+  for (const { applies, fieldId, node } of shown.filled
+    .plugin(BaseFieldPlugin)
+    .read.fields()) {
+    const group = groups.get(node.role);
+    const key = node.name ?? fieldId;
+
+    if (group && !group.has(key)) group.set(key, { applies, node });
+  }
+
+  const complete = shown.pending.length === 0;
+  const nextRole = shown.pending.find(
+    (role) => role !== shown.role && Object.hasOwn(lease.labels, role)
+  );
+
+  return (
+    <section
+      aria-label="Submission"
+      className="flex flex-col gap-3 rounded-lg border bg-card p-4 text-card-foreground"
+    >
+      <div className="flex flex-wrap items-center gap-2">
+        <CheckIcon className="size-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+        <h3 className="text-sm font-medium">
+          {lease.copy.submittedAs(roleName(lease, shown.role))}
+        </h3>
+        <span
+          className={
+            complete
+              ? 'rounded-full bg-emerald-500/10 px-2 py-0.5 text-xs text-emerald-700 dark:text-emerald-400'
+              : 'rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground'
+          }
+        >
+          {complete
+            ? lease.copy.complete
+            : lease.copy.waitingOn(
+                shown.pending
+                  .map((role) => roleName(lease, role))
+                  .join(lease.separator)
+              )}
+        </span>
+        <div className="ms-auto flex items-center gap-2">
+          {nextRole && (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => onSwitchRole(nextRole)}
+            >
+              {lease.copy.continueAs(roleName(lease, nextRole))}
+            </Button>
+          )}
+          <ToggleGroup
+            aria-label="Submission view"
+            onValueChange={(next) => {
+              if (next) setView(next);
+            }}
+            size="sm"
+            type="single"
+            value={view}
+            variant="outline"
+          >
+            <ToggleGroupItem className="px-3" value="summary">
+              {lease.copy.summary}
+            </ToggleGroupItem>
+            <ToggleGroupItem className="px-3" value="print">
+              {lease.copy.printPreview}
+            </ToggleGroupItem>
+          </ToggleGroup>
+        </div>
+      </div>
+
+      {view === 'summary' ? (
+        <div className="grid gap-4 @2xl:grid-cols-3">
+          {[...groups].map(([role, group]) => (
+            <div key={role} className="flex min-w-0 flex-col gap-2">
+              <h4 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+                {roleName(lease, role)}
+              </h4>
+              <dl className="flex flex-col gap-1.5 text-sm">
+                {[...group].map(([key, { applies, node }]) => {
+                  const answer = formatAnswer(node, lease);
+
+                  return (
+                    <div key={key} className="flex justify-between gap-3">
+                      <dt className="text-muted-foreground">{node.label}</dt>
+                      <dd
+                        className={
+                          answer === null
+                            ? 'text-end text-muted-foreground/70 italic'
+                            : 'text-end font-medium'
+                        }
+                      >
+                        {answer ??
+                          (applies === false
+                            ? lease.copy.notApplicable
+                            : lease.copy.notAnswered)}
+                      </dd>
+                    </div>
+                  );
+                })}
+              </dl>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <div className="rounded-md border bg-background px-6 py-4">
+          <EditorStatic className="text-sm" editor={shown.filled} />
+        </div>
+      )}
+    </section>
+  );
+}
 
 export default function FieldSubmitDemo() {
   const lease = useLocale() === 'cn' ? leases.cn : leases.en;
@@ -376,21 +619,30 @@ function FieldSubmitContent() {
   });
   const [shown, setShown] = React.useState<Shown | null>(null);
   const current = shown?.children === value ? shown : null;
+  const prefilled = accepted.submissions.some(
+    (submission) => submission.role === lease.app
+  );
 
-  const refuse = (refusals: readonly FieldRefusal[]) => {
+  const refuse = (role: string, refusals: readonly FieldRefusal[]) => {
     const labels = new Map(
       editor
         .plugin(FieldPlugin)
         .read.fields()
         .map(({ fieldId, node }) => [fieldId, node.label])
     );
+    const issues = new Map<string, Issue>();
+
+    for (const refusal of refusals) {
+      const issue = refusalIssue(refusal, labels, lease);
+
+      issues.set(`${issue.label ?? ''}\n${issue.text}`, issue);
+    }
 
     setShown({
       children: editor.read.children(),
-      refusals: refusals.map((refusal) => ({
-        key: JSON.stringify(refusal),
-        line: refusalLine(refusal, labels),
-      })),
+      issues: [...issues.values()],
+      ok: false,
+      role,
     });
   };
 
@@ -406,20 +658,21 @@ function FieldSubmitContent() {
     const result = applyFieldValues(template, [...before, submission]);
 
     if (!result.ok) {
-      refuse(result.refusals);
+      refuse(role, result.refusals);
 
       return;
     }
 
     setAccepted({ submissions: [...before, submission], templateJson });
     setShown({
-      answers: readFieldAnswers(result.document),
       children,
       filled: createEditor({
         initialValue: result.document,
         plugins: presentation,
       }),
+      ok: true,
       pending: result.pending,
+      role,
     });
   };
 
@@ -435,7 +688,7 @@ function FieldSubmitContent() {
     );
 
     if (!start.ok) {
-      refuse(start.refusals);
+      refuse(lease.tenant, start.refusals);
 
       return;
     }
@@ -456,104 +709,94 @@ function FieldSubmitContent() {
     editor.plugin(FieldPlugin).store.set({ fillRole: lease.tenant });
   };
 
-  return (
-    <div className="@container flex w-full flex-col gap-4 p-4 sm:p-6">
-      <div className="flex flex-wrap items-center gap-2">
-        <ToggleGroup
-          aria-label="Fill role"
-          onValueChange={(next) => {
-            if (!next) return;
-            if (!closeFieldSettings(modelEditor)) return;
+  const switchRole = (role: string) => {
+    if (!closeFieldSettings(modelEditor)) return;
 
-            editor
-              .plugin(FieldPlugin)
-              .store.set({ fillRole: next === AUTHOR ? null : next });
-          }}
-          size="sm"
-          type="single"
-          value={fillRole ?? AUTHOR}
-          variant="outline"
-        >
-          {Object.entries(lease.labels).map(([role, label]) => (
-            <ToggleGroupItem key={role} value={role}>
-              {label}
-            </ToggleGroupItem>
-          ))}
-        </ToggleGroup>
-        <div className="ms-auto flex gap-2">
-          {fillRole === null && (
-            <Button size="sm" variant="outline" onClick={prefill}>
-              {lease.copy.prefill}
-            </Button>
-          )}
-          <Button
-            disabled={fillRole === null}
-            size="sm"
-            onClick={() => {
-              if (fillRole !== null) submit(fillRole);
+    editor
+      .plugin(FieldPlugin)
+      .store.set({ fillRole: role === AUTHOR ? null : role });
+  };
+
+  return (
+    <div className="@container flex w-full flex-col gap-3 p-4">
+      <div className="overflow-hidden rounded-xl border bg-background shadow-xs">
+        <div className="flex flex-wrap items-center gap-2 border-b px-3 py-2">
+          <ToggleGroup
+            aria-label="Fill role"
+            onValueChange={(next) => {
+              if (next) switchRole(next);
             }}
+            size="sm"
+            type="single"
+            value={fillRole ?? AUTHOR}
+            variant="outline"
           >
-            {lease.copy.submit}
-          </Button>
+            {Object.entries(lease.labels).map(([role, label]) => (
+              <ToggleGroupItem key={role} className="px-3" value={role}>
+                {label}
+              </ToggleGroupItem>
+            ))}
+          </ToggleGroup>
+          <div className="ms-auto flex gap-2">
+            {(fillRole === null || !prefilled) && (
+              <Button
+                size="sm"
+                variant={fillRole === null ? 'default' : 'outline'}
+                onClick={prefill}
+              >
+                {lease.copy.prefill}
+              </Button>
+            )}
+            {fillRole !== null && (
+              <Button size="sm" onClick={() => submit(fillRole)}>
+                {lease.copy.submit}
+              </Button>
+            )}
+          </div>
         </div>
+        <EditorContainer className="h-auto min-h-[190px]">
+          <Editor
+            aria-label="Lease to submit"
+            className="h-auto ps-[clamp(24px,8%,48px)] pe-13 pt-6 pb-8"
+            variant="demo"
+          />
+        </EditorContainer>
       </div>
-      <EditorContainer className="h-[240px] rounded-md border">
-        <Editor
-          aria-label="Lease to submit"
-          className="h-auto ps-[clamp(24px,8%,48px)] pe-13 pb-8"
-          variant="demo"
+
+      {current && !current.ok && (
+        <section
+          aria-label="Submission"
+          className="flex flex-col gap-2 rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm"
+        >
+          <div className="flex items-center gap-2 font-medium text-destructive">
+            <TriangleAlertIcon className="size-4 shrink-0" />
+            {lease.copy.fixBeforeSubmit}
+          </div>
+          <ul className="flex flex-col gap-1.5 ps-6">
+            {current.issues.map((issue) => (
+              <li
+                key={`${issue.label ?? ''}\n${issue.text}`}
+                className="flex flex-wrap items-center gap-2"
+              >
+                {issue.label && (
+                  <span className="rounded-md bg-destructive/10 px-1.5 py-0.5 text-xs font-medium text-destructive">
+                    {issue.label}
+                  </span>
+                )}
+                <span className="text-foreground/80">{issue.text}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {current?.ok && (
+        <SubmittedCard
+          lease={lease}
+          onSwitchRole={switchRole}
+          shown={current}
         />
-      </EditorContainer>
-      <div className="grid gap-4 @2xl:grid-cols-[3fr_2fr]">
-        <section aria-label="Submission" className={panel}>
-          <h3 className="text-sm font-medium">{lease.copy.submission}</h3>
-          {!current && (
-            <p className="text-sm text-muted-foreground">
-              {lease.copy.submissionEmpty}
-            </p>
-          )}
-          {current && 'refusals' in current && (
-            <ul className="flex flex-col gap-1 text-sm text-destructive">
-              {current.refusals.map(({ key, line }) => (
-                <li key={key}>{line}</li>
-              ))}
-            </ul>
-          )}
-          {current && 'filled' in current && (
-            <>
-              {current.pending.length > 0 && (
-                <p className="text-sm text-muted-foreground">
-                  {lease.copy.waiting} {current.pending.join(', ')}
-                </p>
-              )}
-              <EditorStatic className="text-sm" editor={current.filled} />
-            </>
-          )}
-        </section>
-        <section aria-label="Answers" className={panel}>
-          <h3 className="text-sm font-medium">{lease.copy.answers}</h3>
-          {current && 'answers' in current ? (
-            <ul className="flex flex-col gap-1 text-sm">
-              {Object.entries(current.answers).flatMap(([role, names]) =>
-                Object.entries(names).map(([name, answer]) => (
-                  <li key={JSON.stringify([role, name])}>
-                    {role} › {name}:{' '}
-                    {'problem' in answer
-                      ? answer.problem
-                      : Array.isArray(answer.value)
-                        ? answer.value.join(', ')
-                        : String(answer.value ?? '')}
-                  </li>
-                ))
-              )}
-            </ul>
-          ) : (
-            <p className="text-sm text-muted-foreground">
-              {lease.copy.answersEmpty}
-            </p>
-          )}
-        </section>
-      </div>
+      )}
     </div>
   );
 }

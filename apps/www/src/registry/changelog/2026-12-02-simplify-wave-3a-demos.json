@@ -1,0 +1,97 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-02-simplify-wave-3a-demos",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-02-simplify-wave-3a-demos.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-02",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Simplify the markdown streaming and field lease demos into product demos",
+  "targets": [
+    {
+      "name": "markdown-streaming-demo",
+      "files": ["apps/www/src/registry/examples/markdown-streaming-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "field-demo",
+      "files": [
+        "apps/www/src/registry/examples/field-demo.tsx",
+        "apps/www/src/registry/examples/values/cn/field-value.tsx",
+        "apps/www/src/registry/examples/values/field-value.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "field-submit-demo",
+      "files": ["apps/www/src/registry/examples/field-submit-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-02-markdown-streaming-simplify-field-lease-demos-419ac959",
+      "kind": "behavior",
+      "summary": "Replace the split token harness with a full-width editor, one top bar for scenario, speed, play, and reset, realistic sample briefs, and a collapsed Inspect drawer for raw Markdown and token stepping.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["markdown-streaming-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-02",
+          "entry": "2026-12-02-simplify-wave-3a-demos",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-02-field-demo-simplify-lease-8f2a1d3c",
+      "kind": "behavior",
+      "summary": "Focus the lease demo on role switching (`Author`, `Landlord`, `Tenant`), conditional fields, and inline human submission feedback, removing the stacked answers and HTML/Markdown/Word export panels.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["field-demo"],
+      "source": {
+        "line": 18,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2026-12-02",
+          "entry": "2026-12-02-simplify-wave-3a-demos",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-02-field-submit-demo-human-errors-summary-3c9e5a71",
+      "kind": "behavior",
+      "summary": "Replace raw refusal codes and key dumps with plain field error badges and a grouped submitted summary card with a print preview toggle.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["field-submit-demo"],
+      "source": {
+        "line": 22,
+        "row": 3,
+        "legacyRelease": {
+          "date": "2026-12-02",
+          "entry": "2026-12-02-simplify-wave-3a-demos",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

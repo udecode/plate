@@ -1246,7 +1246,7 @@ export const demoExamples: Registry['items'] = (
     },
     {
       description:
-        'A lease template whose landlord, tenant and app fill their own fields, with a fill from sample data, answers read back by name, a date, a mention, a fee table, and its HTML, Markdown and Word export.',
+        'A residential lease template where Author, Landlord, and Tenant switch roles, fill conditional fields, and submit with inline status feedback.',
       files: [
         { path: 'examples/field-demo.tsx', type: 'registry:example' },
         {
@@ -1355,7 +1355,7 @@ export const demoExamples: Registry['items'] = (
     },
     {
       description:
-        'Prefill app data, submit the answers of each role for validation, print the filled lease and read the answers back by name.',
+        "Prefill sample data, validate each role's required and conditional fields with human inline errors, and review a grouped summary or print preview.",
       files: [
         { path: 'examples/field-submit-demo.tsx', type: 'registry:example' },
       ],

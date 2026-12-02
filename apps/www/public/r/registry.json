@@ -7247,7 +7247,10 @@
         "https://platejs.org/r/mention.json",
         "https://platejs.org/r/table.json",
         "https://platejs.org/r/toc.json",
-        "button"
+        "button",
+        "collapsible",
+        "native-select",
+        "tabs"
       ],
       "files": [
         {

@@ -3,6 +3,7 @@ import { cn } from 'cn';
 import {
   ChevronFirstIcon,
   ChevronLastIcon,
+  Code2Icon,
   PauseIcon,
   PlayIcon,
   RotateCcwIcon,
@@ -32,6 +33,12 @@ import {
 } from 'react';
 
 import { Button } from '@/components/ui/button';
+import { Collapsible, CollapsibleContent } from '@/components/ui/collapsible';
+import {
+  NativeSelect,
+  NativeSelectOption,
+} from '@/components/ui/native-select';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { AlignKit } from '@/registry/components/editor/align';
 import { BasicBlocksKit } from '@/registry/components/editor/basic-blocks';
 import { BasicMarksKit } from '@/registry/components/editor/basic-marks';
@@ -88,252 +95,113 @@ const PreviewKit = [
   ...MarkdownKit,
 ] as const;
 
-const CAPITALIZE_REGEX = /([A-Z])/g;
-const FIRST_CHAR_REGEX = /^./;
+// Model-like tokens: short word pieces, numbers and single symbols, each with
+// its trailing whitespace, so tags such as <columnGroup> arrive in pieces.
+const TOKEN_REGEX = /[A-Za-z]{1,6}\s*|\d{1,3}\s*|[^\sA-Za-z\d]\s*|\s+/g;
 const TRAILING_NEWLINES_REGEX = /(\n+)$/;
-const WORD_REGEX = /\S+\s*|\s+/g;
 
 const scenarios = {
   columns: [
-    'paragraph\n\n<column',
-    'Group',
-    '>\n',
-    ' ',
-    ' <',
-    'column',
-    '>\n',
-    '   ',
-    ' ',
-    '1',
-    '\n',
-    ' ',
-    ' </',
-    'column',
-    '>\n',
-    ' ',
-    ' <',
-    'column',
-    '>\n',
-    '   ',
-    ' ',
-    '2',
-    '\n',
-    ' ',
-    ' </',
-    'column',
-    '>\n',
-    ' ',
-    ' <',
-    'column',
-    '>\n',
-    '   ',
-    ' ',
-    '3',
-    '\n',
-    ' ',
-    ' </',
-    'column',
-    '>\n',
-    '</',
-    'column',
-    'Group',
-    '>\n\nparagraph',
-  ],
-  links: [
-    '[Link ',
-    'to OpenA',
-    'I](https://www.openai.com)\n\n',
-    '[Link ',
-    'to Google',
-    'I](https://ww',
-    'w.google.com/1',
-    '11',
-    '22',
-    'xx',
-    'yy',
-    'zz',
-    'aa',
-    'bb',
-    'cc',
-    'dd',
-    'ee',
-    '33)\n\n',
-    '[False Positive',
-    '11',
-    '22',
-    '33',
-    '44',
-    '55',
-    '66',
-    '77',
-    '88',
-    '99',
-    '100',
-  ],
-  lists: ['1.', ' number 1\n', '- ', 'List B\n', '-', ' [x] ', 'Task C'],
-  listWithImage: [
-    '## ',
-    'Links ',
-    'and ',
-    'Images\n\n',
-    '- [Link ',
-    'to OpenA',
-    'I](https://www.openai.com)\n',
-    '- ![Sample Image](https://via.placeholder.com/150)\n\n',
-  ],
-  nestedStructureBlock: [
-    '```',
-    'javascript',
-    '\n',
-    'import',
-    ' React',
-    ' from',
-    " '",
-    'react',
-    "';\n",
-    'import',
-    ' {',
-    ' Plate',
-    ' }',
-    ' from',
-    " '@",
-    'ud',
-    'ecode',
-    '/',
-    'plate',
-    "';\n\n",
-    'const',
-    ' Basic',
-    'Editor',
-    ' =',
-    ' ()',
-    ' =>',
-    ' {\n',
-    ' ',
-    ' return',
-    ' (\n',
-    '   ',
-    ' <',
-    'Plate',
-    '>\n',
-    '     ',
-    ' {/*',
-    ' Add',
-    ' your',
-    ' plugins',
-    ' and',
-    ' components',
-    ' here',
-    ' */}\n',
-    '   ',
-    ' </',
-    'Plate',
-    '>\n',
-    ' ',
-    ' );\n',
-    '};\n\n',
-    'export',
-    ' default',
-    ' Basic',
-    'Editor',
-    ';\n',
-    '```',
-  ],
+    '## Q3 Northstar Launch Brief',
+    '',
+    'Northstar Analytics Q3 rolls out self-serve cohort funnels and real-time billing alerts across every workspace plan.',
+    '',
+    '<columnGroup>',
+    '  <column>',
+    '    **Conversion:** Self-serve trial signups rose 28% after cutting onboarding to two steps.',
+    '  </column>',
+    '  <column>',
+    '    **Retention:** Weekly active teams held 91% retention across the 60-day beta cohort.',
+    '  </column>',
+    '  <column>',
+    '    **Expansion:** Mid-market workspaces upgraded 2.4x faster once usage alerts went live.',
+    '  </column>',
+    '</columnGroup>',
+    '',
+    '### Rollout',
+    '',
+    '1. Enable cohort funnels for all Business plans on Monday.',
+    '2. Monitor alert delivery latency and support volume through Friday.',
+    '3. Open general availability and publish the customer webinar replay.',
+    '',
+    '**Next step:** sign off on final billing copy before Monday 09:00 UTC.',
+  ].join('\n'),
   table: [
-    '| Feature          |',
-    ' Plate',
-    '.js',
-    '                                     ',
-    ' ',
-    '| %%EDITOR%%                                       ',
-    ' ',
-    '|\n|------------------',
-    '|--------------------------------',
-    '---------------',
-    '|--------------------------------',
-    '---------------',
-    '|\n| Purpose         ',
-    ' ',
-    '| Rich text editor framework',
-    '                   ',
-    ' ',
-    '| Rich text editor framework',
-    '                   ',
-    ' ',
-    '|\n| Flexibility     ',
-    ' ',
-    '| Highly customizable',
-    ' with',
-    ' plugins',
-    '             ',
-    ' ',
-    '| Highly customizable',
-    ' with',
-    ' plugins',
-    '             ',
-    ' ',
-    '|\n| Community       ',
-    ' ',
-    '| Growing community support',
-    '                    ',
-    ' ',
-    '| Established community',
-    ' support',
-    '                ',
-    ' ',
-    '|\n| Documentation   ',
-    ' ',
-    '| Comprehensive documentation',
-    ' available',
-    '        ',
-    ' ',
-    '| Comprehensive documentation',
-    ' available',
-    '        ',
-    ' ',
-    '|\n| Performance     ',
-    ' ',
-    '| Optimized for performance',
-    ' with',
-    ' large',
-    ' documents',
-    '| Good performance, but',
-    ' may',
-    ' require',
-    ' optimization',
-    '|\n| Integration     ',
-    ' ',
-    '| Easy integration with',
-    ' React',
-    '                  ',
-    ' ',
-    '| Easy integration with',
-    ' React',
-    '                  ',
-    ' ',
-    '|\n| Use Cases       ',
-    ' ',
-    '| Suitable for complex',
-    ' editing',
-    ' needs',
-    '           ',
-    ' ',
-    '| Suitable for complex',
-    ' editing',
-    ' needs',
-    '           ',
-    ' ',
-    '\n\n',
-    'Paragraph ',
-    'should ',
-    'exist ',
-    'from ',
-    'table',
-  ],
+    '## Cloud Region Comparison',
+    '',
+    '| Region | Latency | Residency |',
+    '| --- | --- | --- |',
+    '| US East | 18 ms | United States |',
+    '| EU Central | 24 ms | Frankfurt, EU |',
+    '| AP Northeast | 31 ms | Tokyo, Japan |',
+    '| SA East | 46 ms | Sao Paulo |',
+    '',
+    'Workspaces default to the nearest region and can pin EU residency at setup.',
+  ].join('\n'),
+  code: [
+    '## Verify Webhook Signatures',
+    '',
+    'Check the `X-Northstar-Signature` header against the raw request body before handling any billing event.',
+    '',
+    '```ts',
+    'export async function verifyWebhook(',
+    '  payload: string,',
+    '  signature: string,',
+    '  secret: string',
+    '): Promise<boolean> {',
+    '  const encoder = new TextEncoder();',
+    '  const key = await crypto.subtle.importKey(',
+    "    'raw',",
+    '    encoder.encode(secret),',
+    "    { hash: 'SHA-256', name: 'HMAC' },",
+    '    false,',
+    "    ['sign']",
+    '  );',
+    "  const digest = await crypto.subtle.sign('HMAC', key, encoder.encode(payload));",
+    '  const expected = Array.from(new Uint8Array(digest))',
+    "    .map((byte) => byte.toString(16).padStart(2, '0'))",
+    "    .join('');",
+    '',
+    '  return expected === signature;',
+    '}',
+    '```',
+    '',
+    'Reject any request whose timestamp header is older than five minutes to block replay attempts.',
+  ].join('\n'),
+  lists: [
+    '## Q3 Launch Checklist',
+    '',
+    '1. Freeze the release branch at 16:00 UTC on Friday.',
+    '2. Run synthetic billing and funnel checks on staging.',
+    '3. Publish customer release notes and flip the rollout flag.',
+    '',
+    'Links for the launch room:',
+    '',
+    '- Release notes live at [northstar.app/changelog](https://northstar.app/changelog).',
+    '- Live incident status stays on [status.northstar.app](https://status.northstar.app).',
+    '',
+    '- [x] Verify EU residency migration',
+    '- [x] Confirm support escalation rota',
+    '- [ ] Send general availability announcement',
+  ].join('\n'),
 };
+
+const scenarioLabels: Record<keyof typeof scenarios, string> = {
+  columns: 'Product launch brief',
+  table: 'Cloud regions',
+  code: 'Webhook handler',
+  lists: 'Launch checklist',
+};
+
+const speeds = [
+  { delay: 10, label: 'Fast' },
+  { delay: 40, label: 'Normal' },
+  { delay: 120, label: 'Slow' },
+];
 
 type Scenario = keyof typeof scenarios | 'custom';
 type StreamStatus = 'finished' | 'idle' | 'paused' | 'stopped' | 'streaming';
+type PreviewMode = 'editable' | 'static';
 
 type Stream = {
   controller: AbortController;
@@ -351,37 +219,76 @@ type LiveAdapterState = {
 };
 
 const statusLabels: Record<StreamStatus, string> = {
-  finished: 'Finished: strict parse',
+  finished: 'Complete',
   idle: 'Ready',
-  paused: 'Paused: partial preview',
-  stopped: 'Stopped: strict parse',
-  streaming: 'Streaming: partial preview',
+  paused: 'Paused',
+  stopped: 'Stopped',
+  streaming: 'Streaming',
 };
+
+const toChunks = (source: string, chunkSize: number) => {
+  if (chunkSize === 0) return source.match(TOKEN_REGEX) ?? [];
+
+  const characters = Array.from(source);
+
+  return Array.from(
+    { length: Math.ceil(characters.length / chunkSize) },
+    (_, index) =>
+      characters.slice(index * chunkSize, (index + 1) * chunkSize).join('')
+  );
+};
+
+const snapshotNodes = (
+  snap: MarkdownStreamSnapshot | MarkdownSliceParseResult
+): readonly Descendant[] => {
+  if (!snap.ok) return [];
+
+  return 'slice' in snap ? snap.slice.content : snap.nodes;
+};
+
+const emptyAdapter = (): LiveAdapterState => ({
+  keys: [],
+  nodes: [],
+  rowKeys: [],
+  stream: null,
+});
 
 export default function MarkdownStreamingDemo() {
   const [scenario, setScenario] = useState<Scenario>('columns');
-  const [source, setSource] = useState(() => scenarios.columns.join(''));
-  // 0 streams the recorded tokens, or words for custom source.
+  const [source, setSource] = useState(scenarios.columns);
+  // 0 streams model-like tokens; other sizes cut fixed character chunks.
   const [chunkSize, setChunkSize] = useState(0);
-  const [delay, setDelay] = useState(10);
-  const [preview, setPreview] = useState<'editable' | 'static'>('editable');
-  const [position, setPosition] = useState(0);
-  const [status, setStatus] = useState<StreamStatus>('idle');
+  const [delay, setDelay] = useState(40);
+  const [preview, setPreview] = useState<PreviewMode>('editable');
+  const [position, setPosition] = useState(
+    () => toChunks(scenarios.columns, 0).length
+  );
+  const [status, setStatus] = useState<StreamStatus>('finished');
   const [error, setError] = useState<string | null>(null);
+  const [inspectorOpen, setInspectorOpen] = useState(false);
   const streamRef = useRef<Stream | null>(null);
-  const liveAdapter = useRef<LiveAdapterState>({
-    keys: [],
-    nodes: [],
-    rowKeys: [],
-    stream: null,
-  });
+  const liveAdapter = useRef<LiveAdapterState>(emptyAdapter());
   const pausedRef = useRef(false);
   const delayRef = useRef(delay);
 
+  // Opens on the finished brief so the page starts on a real document.
   const editor = useCreateEditor(
     {
       plugins: PreviewKit,
-      initialValue: [{ children: [{ text: '' }], type: 'paragraph' }],
+      initialValue: ({ editor: created }) => {
+        const oneShot = created.api.markdown.stream();
+
+        oneShot.set(scenarios.columns);
+        const blocks = snapshotNodes(oneShot.finish())
+          .filter((node): node is PlateElement => ElementApi.isElement(node))
+          .map((block) =>
+            'listId' in block ? { ...block, listId: 'initial-rollout' } : block
+          );
+
+        oneShot.reset();
+
+        return blocks;
+      },
     },
     []
   );
@@ -401,7 +308,7 @@ export default function MarkdownStreamingDemo() {
   const staticOutput = useMemo(
     () => (
       <EditorView
-        className="h-[500px] overflow-y-auto rounded border"
+        className="h-full overflow-y-auto"
         document={output.document}
         editor={editorStatic}
       />
@@ -409,35 +316,21 @@ export default function MarkdownStreamingDemo() {
     [editorStatic, output.document]
   );
 
-  const chunks = useMemo(() => {
-    if (chunkSize > 0) {
-      const characters = Array.from(source);
-
-      return Array.from(
-        { length: Math.ceil(characters.length / chunkSize) },
-        (_, index) =>
-          characters.slice(index * chunkSize, (index + 1) * chunkSize).join('')
-      );
-    }
-
-    return scenario === 'custom'
-      ? (source.match(WORD_REGEX) ?? [])
-      : scenarios[scenario];
-  }, [chunkSize, scenario, source]);
+  const chunks = useMemo(
+    () => toChunks(source, chunkSize),
+    [chunkSize, source]
+  );
 
   useEffect(() => () => cancelStream(streamRef), []);
 
   const publishSnapshot = (
     snap: MarkdownStreamSnapshot | MarkdownSliceParseResult,
-    owner: MarkdownStream
+    owner: MarkdownStream,
+    mode = preview
   ) => {
-    const nodes: readonly Descendant[] = snap.ok
-      ? 'slice' in snap
-        ? snap.slice.content
-        : snap.nodes
-      : [];
+    const nodes = snapshotNodes(snap);
 
-    if (preview === 'static') {
+    if (mode === 'static') {
       const blocks = nodes.filter((node): node is PlateElement =>
         ElementApi.isElement(node)
       );
@@ -478,7 +371,7 @@ export default function MarkdownStreamingDemo() {
     cancel();
     editor.update({ history: 'skip' }).value.replace({ children: [] });
     setStaticDocument(undefined);
-    liveAdapter.current = { keys: [], nodes: [], rowKeys: [], stream: null };
+    liveAdapter.current = emptyAdapter();
     setPosition(0);
     setStatus('idle');
     setError(null);
@@ -547,24 +440,39 @@ export default function MarkdownStreamingDemo() {
     if (stream) finalize(stream, 'stopped');
   };
 
-  const navigate = (index: number) => {
-    if (index < 0 || index > chunks.length) return;
+  // Renders the first `index` chunks at once; the full list parses strictly.
+  const navigate = (index: number, nextChunks = chunks, mode = preview) => {
+    if (index < 0 || index > nextChunks.length) return;
 
-    const complete = index === chunks.length;
-    const target = preview === 'static' ? editorStatic : editor;
-    const prefix = chunks.slice(0, index).join('');
+    const complete = index === nextChunks.length;
+    const target = mode === 'static' ? editorStatic : editor;
+    const prefix = nextChunks.slice(0, index).join('');
     const oneShot = target.api.markdown.stream();
 
     cancel();
-    liveAdapter.current = { keys: [], nodes: [], rowKeys: [], stream: null };
+    liveAdapter.current = emptyAdapter();
     const snap = complete
       ? (oneShot.set(prefix), oneShot.finish())
       : oneShot.set(prefix);
 
-    publishSnapshot(snap, oneShot);
+    publishSnapshot(snap, oneShot, mode);
     oneShot.reset();
     setPosition(index);
     setStatus(complete ? 'finished' : 'idle');
+  };
+
+  const showSource = (nextSource: string, nextChunkSize = chunkSize) => {
+    const nextChunks = toChunks(nextSource, nextChunkSize);
+
+    setSource(nextSource);
+    setChunkSize(nextChunkSize);
+    navigate(nextChunks.length, nextChunks);
+  };
+
+  const resetForSource = (nextSource: string, nextChunkSize = chunkSize) => {
+    setSource(nextSource);
+    setChunkSize(nextChunkSize);
+    reset();
   };
 
   const onPlay = () => {
@@ -580,204 +488,250 @@ export default function MarkdownStreamingDemo() {
   };
 
   const active = status === 'streaming' || status === 'paused';
+  const replay = status === 'finished' || status === 'stopped';
+  const play =
+    status === 'streaming'
+      ? { icon: <PauseIcon />, label: 'Pause', name: 'Pause streaming' }
+      : status === 'paused'
+        ? { icon: <PlayIcon />, label: 'Resume', name: 'Resume streaming' }
+        : {
+            icon: <PlayIcon />,
+            label: replay ? 'Replay' : 'Stream',
+            name: 'Start streaming',
+          };
 
   return (
-    <section className="h-full overflow-y-auto p-20">
-      <div className="mb-10 rounded bg-gray-100 p-4">
-        <div className="mb-4 flex flex-wrap items-center gap-4">
-          <div className="flex items-center gap-2">
-            <span className="text-sm font-medium">Scenario:</span>
-            <select
-              aria-label="Scenario"
-              className="w-64 rounded border px-3 py-2"
-              value={scenario}
-              onChange={(e) => {
-                const next = e.target.value as Scenario;
+    <section className="flex h-full flex-col gap-3 overflow-y-auto p-4">
+      <div className="overflow-hidden rounded-xl border bg-background shadow-xs">
+        <div className="relative flex flex-wrap items-center gap-2 border-b px-3 py-2">
+          <NativeSelect
+            aria-label="Scenario"
+            className="w-52"
+            size="sm"
+            value={scenario}
+            onChange={(e) => {
+              const next = e.target.value as Scenario;
 
-                reset();
-                setScenario(next);
-                if (next !== 'custom') setSource(scenarios[next].join(''));
-              }}
+              if (next === 'custom') return;
+
+              setScenario(next);
+              showSource(scenarios[next]);
+            }}
+          >
+            {Object.entries(scenarioLabels).map(([key, label]) => (
+              <NativeSelectOption key={key} value={key}>
+                {label}
+              </NativeSelectOption>
+            ))}
+            {scenario === 'custom' && (
+              <NativeSelectOption value="custom">
+                Custom Markdown
+              </NativeSelectOption>
+            )}
+          </NativeSelect>
+
+          <div className="ms-auto flex items-center gap-2">
+            <span
+              className="inline-flex items-center gap-1.5 rounded-full border border-border/60 px-2 py-0.5 text-xs text-muted-foreground"
+              data-stream-status={output.status}
             >
-              {Object.keys(scenarios).map((key) => (
-                <option key={key} value={key}>
-                  {key
-                    .replace(CAPITALIZE_REGEX, ' $1')
-                    .replace(FIRST_CHAR_REGEX, (str) => str.toUpperCase())}
-                </option>
-              ))}
-              {scenario === 'custom' && <option value="custom">Custom</option>}
-            </select>
-          </div>
+              <span
+                aria-hidden="true"
+                className={cn(
+                  'size-1.5 rounded-full bg-muted-foreground/50',
+                  output.status === 'streaming' && 'animate-pulse bg-primary',
+                  output.status === 'finished' && 'bg-emerald-500'
+                )}
+              />
+              {statusLabels[output.status]}
+            </span>
+            {output.error && (
+              <span
+                className="max-w-48 truncate text-xs text-destructive"
+                data-stream-error=""
+                title={output.error}
+              >
+                {output.error}
+              </span>
+            )}
 
-          <div className="flex items-center gap-2">
-            <span className="text-sm font-medium">Chunks:</span>
-            <select
-              aria-label="Chunk size"
-              className="rounded border px-2 py-1"
-              value={chunkSize}
-              onChange={(e) => {
-                reset();
-                setChunkSize(Number(e.target.value));
-              }}
-            >
-              <option value={0}>
-                {scenario === 'custom' ? 'Words' : 'Recorded tokens'}
-              </option>
-              {[16, 64, 256].map((size) => (
-                <option key={size} value={size}>
-                  {size} characters
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <span className="text-sm font-medium">Delay:</span>
-            <select
+            <NativeSelect
               aria-label="Chunk delay"
-              className="rounded border px-2 py-1"
+              size="sm"
               value={delay}
               onChange={(e) => {
                 delayRef.current = Number(e.target.value);
                 setDelay(delayRef.current);
               }}
             >
-              {[10, 50, 100, 200].map((ms) => (
-                <option key={ms} value={ms}>
-                  {ms} ms
-                </option>
+              {speeds.map((speed) => (
+                <NativeSelectOption key={speed.delay} value={speed.delay}>
+                  {speed.label}
+                </NativeSelectOption>
               ))}
-            </select>
-          </div>
+            </NativeSelect>
 
-          <div className="flex items-center gap-2">
-            <span className="text-sm font-medium">Preview:</span>
-            <select
-              aria-label="Preview"
-              className="rounded border px-2 py-1"
-              value={preview}
-              onChange={(e) => {
-                reset();
-                setPreview(e.target.value === 'static' ? 'static' : 'editable');
-              }}
+            <Button aria-label={play.name} size="sm" onClick={onPlay}>
+              {play.icon}
+              {play.label}
+            </Button>
+
+            <Button
+              aria-label="Reset streaming"
+              size="icon-sm"
+              title="Reset"
+              variant="ghost"
+              onClick={reset}
             >
-              <option value="editable">Editable</option>
-              <option value="static">Static</option>
-            </select>
+              <RotateCcwIcon />
+            </Button>
+
+            <Button
+              aria-expanded={inspectorOpen}
+              size="sm"
+              variant={inspectorOpen ? 'secondary' : 'ghost'}
+              onClick={() => setInspectorOpen((open) => !open)}
+            >
+              <Code2Icon />
+              Inspect
+            </Button>
           </div>
-        </div>
 
-        <div className="mb-4 flex items-center gap-2">
-          <Button
-            aria-label="Previous chunk"
-            onClick={() => navigate(position - 1)}
-          >
-            <ChevronFirstIcon />
-          </Button>
-
-          <Button
-            aria-label={
-              status === 'streaming'
-                ? 'Pause streaming'
-                : status === 'paused'
-                  ? 'Resume streaming'
-                  : 'Start streaming'
-            }
-            onClick={onPlay}
-          >
-            {status === 'streaming' ? <PauseIcon /> : <PlayIcon />}
-          </Button>
-
-          <Button aria-label="Stop streaming" disabled={!active} onClick={stop}>
-            <SquareIcon />
-          </Button>
-
-          <Button
-            aria-label="Next chunk"
-            onClick={() => navigate(position + 1)}
-          >
-            <ChevronLastIcon />
-          </Button>
-
-          <Button aria-label="Reset streaming" onClick={reset}>
-            <RotateCcwIcon />
-          </Button>
-        </div>
-
-        <p className="text-sm text-muted-foreground">
-          Previews publish the first chunk at once, then the latest draft every
-          32 ms, each advancing the stateful Markdown stream. Finishing or
-          stopping validates the draft strictly; reset and other changes cancel
-          the stream without a final parse.
-        </p>
-
-        <div className="my-4 h-2 w-full rounded bg-gray-200">
-          <div
-            className="h-2 rounded bg-primary transition-all duration-300"
-            style={{
-              width: `${(position / (chunks.length || 1)) * 100}%`,
-            }}
-          />
-        </div>
-      </div>
-
-      <div className="my-2 flex gap-10">
-        <div className="w-1/2">
-          <h3 className="mb-2 font-semibold">
-            Chunks ({position}/{chunks.length})
-          </h3>
-          <Tokens
-            activeIndex={position}
-            chunkClick={navigate}
-            chunks={splitChunksByLinebreak(chunks)}
-          />
-        </div>
-
-        <div className="w-1/2">
-          <h3 className="mb-2 font-semibold">Editor Output</h3>
-          <p
-            className="mb-2 text-sm text-muted-foreground"
-            data-stream-status={output.status}
-          >
-            {statusLabels[output.status]}
-          </p>
-          {output.error && (
-            <p className="mb-2 text-sm text-destructive" data-stream-error="">
-              {output.error}
-            </p>
+          {active && (
+            <div
+              aria-hidden="true"
+              className="absolute inset-x-0 bottom-0 h-0.5 translate-y-px bg-border/40"
+            >
+              <div
+                className="h-full bg-primary transition-[width] duration-150"
+                style={{
+                  width: `${(position / (chunks.length || 1)) * 100}%`,
+                }}
+              />
+            </div>
           )}
-          {preview === 'static' ? (
-            staticOutput
-          ) : (
+        </div>
+
+        {preview === 'static' ? (
+          <div className="h-[600px]" data-stream-output="">
+            {staticOutput}
+          </div>
+        ) : (
+          <div data-stream-output="">
             <EditorRoot editor={editor}>
-              <EditorFrame className="h-[500px] rounded border">
+              <EditorFrame className="h-[600px]">
                 <EditorContainer>
                   <Editor
                     variant="demo"
-                    className="pb-[20vh]"
-                    placeholder="Type something..."
+                    className="pt-8 pb-24"
+                    placeholder="Press Stream to generate a response"
                     spellCheck={false}
                   />
                 </EditorContainer>
               </EditorFrame>
             </EditorRoot>
-          )}
-        </div>
+          </div>
+        )}
       </div>
 
-      <h2 className="mt-8 mb-4 text-xl font-semibold">Markdown Source</h2>
-      <textarea
-        aria-label="Markdown source"
-        className="h-[300px] w-full overflow-y-auto rounded border p-4 font-mono text-sm"
-        spellCheck={false}
-        value={source}
-        onChange={(e) => {
-          reset();
-          setScenario('custom');
-          setSource(e.target.value);
-        }}
-      />
+      <Collapsible open={inspectorOpen} onOpenChange={setInspectorOpen}>
+        <CollapsibleContent className="rounded-xl border bg-background p-3 shadow-xs">
+          <div className="mb-3 flex flex-wrap items-center gap-2">
+            <NativeSelect
+              aria-label="Preview"
+              size="sm"
+              value={preview}
+              onChange={(e) => {
+                const mode =
+                  e.target.value === 'static' ? 'static' : 'editable';
+
+                setPreview(mode);
+                if (status === 'finished') {
+                  navigate(chunks.length, chunks, mode);
+                } else {
+                  reset();
+                }
+              }}
+            >
+              <NativeSelectOption value="editable">Editable</NativeSelectOption>
+              <NativeSelectOption value="static">Static</NativeSelectOption>
+            </NativeSelect>
+
+            <NativeSelect
+              aria-label="Chunk size"
+              size="sm"
+              value={chunkSize}
+              onChange={(e) => resetForSource(source, Number(e.target.value))}
+            >
+              <NativeSelectOption value={0}>Recorded tokens</NativeSelectOption>
+              {[16, 64, 256].map((size) => (
+                <NativeSelectOption key={size} value={size}>
+                  {size} characters
+                </NativeSelectOption>
+              ))}
+            </NativeSelect>
+
+            <div className="flex items-center gap-1">
+              <Button
+                aria-label="Previous chunk"
+                size="icon-sm"
+                variant="outline"
+                onClick={() => navigate(position - 1)}
+              >
+                <ChevronFirstIcon />
+              </Button>
+              <Button
+                aria-label="Stop streaming"
+                disabled={!active}
+                size="icon-sm"
+                variant="outline"
+                onClick={stop}
+              >
+                <SquareIcon />
+              </Button>
+              <Button
+                aria-label="Next chunk"
+                size="icon-sm"
+                variant="outline"
+                onClick={() => navigate(position + 1)}
+              >
+                <ChevronLastIcon />
+              </Button>
+            </div>
+
+            <span className="ms-auto text-xs text-muted-foreground tabular-nums">
+              Chunks ({position}/{chunks.length})
+            </span>
+          </div>
+
+          <Tabs defaultValue="source">
+            <TabsList>
+              <TabsTrigger value="source">Source</TabsTrigger>
+              <TabsTrigger value="tokens">Token stream</TabsTrigger>
+            </TabsList>
+            <TabsContent className="mt-2" value="source">
+              <textarea
+                aria-label="Markdown source"
+                className="h-[260px] w-full resize-y rounded-lg border bg-muted/30 p-3 font-mono text-xs leading-relaxed outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                spellCheck={false}
+                value={source}
+                onChange={(e) => {
+                  setScenario('custom');
+                  resetForSource(e.target.value);
+                }}
+              />
+            </TabsContent>
+            <TabsContent className="mt-2" value="tokens">
+              <Tokens
+                activeIndex={position}
+                aria-label="Tokens"
+                chunkClick={navigate}
+                chunks={splitChunksByLinebreak(chunks)}
+              />
+            </TabsContent>
+          </Tabs>
+        </CollapsibleContent>
+      </Collapsible>
     </section>
   );
 }
@@ -966,11 +920,14 @@ const Tokens = ({
   chunkClick?: (index: number) => void;
 } & HTMLAttributes<HTMLDivElement>) => (
   <div
-    className="my-1 h-[500px] overflow-y-auto rounded bg-gray-100 p-4 font-mono"
+    className="h-[260px] overflow-y-auto rounded-lg border bg-muted/30 p-2 font-mono text-xs"
     {...props}
   >
     {chunks.map((chunk) => (
-      <div key={chunk.chunks[0]?.index ?? 'empty'} className="py-1">
+      <div
+        key={chunk.chunks[0]?.index ?? 'empty'}
+        className="flex flex-wrap gap-1 py-0.5"
+      >
         {chunk.chunks.map((c) => {
           const lineBreak = c.text.replaceAll('\n', '⤶');
           const space = lineBreak.replaceAll(' ', '␣');
@@ -979,8 +936,9 @@ const Tokens = ({
             <button
               key={c.index}
               className={cn(
-                'mx-1 inline-block rounded border p-1',
-                activeIndex && c.index < activeIndex && 'bg-amber-400'
+                'rounded-md border border-transparent bg-muted px-1.5 py-0.5 text-muted-foreground transition-colors hover:border-border hover:text-foreground',
+                c.index < activeIndex &&
+                  'border-primary/30 bg-primary/15 text-primary'
               )}
               onClick={() => chunkClick?.(c.index + 1)}
               type="button"

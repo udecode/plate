@@ -1,5 +1,5 @@
 {
-  "generation": "b39da250b20e9010c8dac0bde4e05c16b4084d92d8f54296eeccec2fe1f4f55c",
+  "generation": "49b6bd27c4961cf239c77eaf18baafb86c3a6ffe2de242fe98efb2fa61bfdd75",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -7347,7 +7347,10 @@
             "@plate/mention",
             "@plate/table",
             "@plate/toc",
-            "button"
+            "button",
+            "collapsible",
+            "native-select",
+            "tabs"
           ]
         },
         {
@@ -8800,7 +8803,7 @@
           ]
         },
         {
-          "description": "A lease template whose landlord, tenant and app fill their own fields, with a fill from sample data, answers read back by name, a date, a mention, a fee table, and its HTML, Markdown and Word export.",
+          "description": "A residential lease template where Author, Landlord, and Tenant switch roles, fill conditional fields, and submit with inline status feedback.",
           "files": [
             {
               "path": "examples/field-demo.tsx",
@@ -8828,12 +8831,10 @@
           "type": "registry:example",
           "dependencies": [
             "@platejs/test",
+            "cn",
             "diff-match-patch-ts@^0.6.0",
-            "katex@0.16.22",
-            "platejs",
-            "remark-parse@^11.0.0",
-            "remark-stringify@^11.0.0",
-            "unified@^11.0.5"
+            "lucide-react",
+            "platejs"
           ],
           "registryDependencies": [
             "@plate/basic-blocks",
@@ -9097,7 +9098,7 @@
           ]
         },
         {
-          "description": "Prefill app data, submit the answers of each role for validation, print the filled lease and read the answers back by name.",
+          "description": "Prefill sample data, validate each role's required and conditional fields with human inline errors, and review a grouped summary or print preview.",
           "files": [
             {
               "path": "examples/field-submit-demo.tsx",
@@ -9117,6 +9118,7 @@
           "type": "registry:example",
           "dependencies": [
             "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
             "platejs"
           ],
           "registryDependencies": [
@@ -17756,7 +17758,10 @@
             "@plate/mention",
             "@plate/table",
             "@plate/toc",
-            "button"
+            "button",
+            "collapsible",
+            "native-select",
+            "tabs"
           ]
         },
         {
@@ -19209,7 +19214,7 @@
           ]
         },
         {
-          "description": "A lease template whose landlord, tenant and app fill their own fields, with a fill from sample data, answers read back by name, a date, a mention, a fee table, and its HTML, Markdown and Word export.",
+          "description": "A residential lease template where Author, Landlord, and Tenant switch roles, fill conditional fields, and submit with inline status feedback.",
           "files": [
             {
               "path": "examples/field-demo.tsx",
@@ -19237,12 +19242,10 @@
           "type": "registry:example",
           "dependencies": [
             "@platejs/test",
+            "cn",
             "diff-match-patch-ts@^0.6.0",
-            "katex@0.16.22",
-            "platejs",
-            "remark-parse@^11.0.0",
-            "remark-stringify@^11.0.0",
-            "unified@^11.0.5"
+            "lucide-react",
+            "platejs"
           ],
           "registryDependencies": [
             "@plate/basic-blocks",
@@ -19506,7 +19509,7 @@
           ]
         },
         {
-          "description": "Prefill app data, submit the answers of each role for validation, print the filled lease and read the answers back by name.",
+          "description": "Prefill sample data, validate each role's required and conditional fields with human inline errors, and review a grouped summary or print preview.",
           "files": [
             {
               "path": "examples/field-submit-demo.tsx",
@@ -19526,6 +19529,7 @@
           "type": "registry:example",
           "dependencies": [
             "diff-match-patch-ts@^0.6.0",
+            "lucide-react",
             "platejs"
           ],
           "registryDependencies": [

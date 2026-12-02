@@ -345,6 +345,38 @@
       "2026-10-13-lint"
     ],
     "guardrails-demo": ["2026-12-02-simplify-guardrails-playbook-demos"],
+    "markdown-streaming-demo": [
+      "2026-12-02-simplify-wave-3a-demos",
+      "2026-11-28-streaming-markdown-engine",
+      "2026-11-18-registry-icon-library",
+      "2026-11-17-cn-package",
+      "2026-10-13-static-editor-previews",
+      "2026-09-30-streaming-preview-deferred-render",
+      "2026-09-28-markdown-streaming-demo-lifecycle",
+      "2026-09-06-registry-lifetime-repairs",
+      "2026-08-14-author-editor-runtime",
+      "2026-08-13-fix-registry-install-dependencies",
+      "2026-07-26-plugin-store-state",
+      "2025-11-20-biome-ultracite"
+    ],
+    "field-demo": [
+      "2026-12-02-simplify-wave-3a-demos",
+      "2026-11-28-reads-selector-hooks",
+      "2026-11-27-field-condition-lists-ui",
+      "2026-11-27-field-multiple-choice-ui",
+      "2026-11-27-selector-depends-on",
+      "2026-11-26-field-demo-app-data",
+      "2026-11-25-field-demo-answer-conflict",
+      "2026-11-25-field-name-input",
+      "2026-11-24-field-static-answers",
+      "2026-11-23-field-fill-view",
+      "2026-11-21-add-field"
+    ],
+    "field-submit-demo": [
+      "2026-12-02-simplify-wave-3a-demos",
+      "2026-11-28-reads-selector-hooks",
+      "2026-11-27-field-focused-demos"
+    ],
     "template": ["2026-12-02-simplify-workflow-demos", "2026-12-02-template"],
     "template-demo": [
       "2026-12-02-simplify-workflow-demos",
@@ -2172,23 +2204,7 @@
       "2026-08-18-separate-document-migrations",
       "2026-08-17-automatic-document-migrations"
     ],
-    "field-demo": [
-      "2026-11-28-reads-selector-hooks",
-      "2026-11-27-field-condition-lists-ui",
-      "2026-11-27-field-multiple-choice-ui",
-      "2026-11-27-selector-depends-on",
-      "2026-11-26-field-demo-app-data",
-      "2026-11-25-field-demo-answer-conflict",
-      "2026-11-25-field-name-input",
-      "2026-11-24-field-static-answers",
-      "2026-11-23-field-fill-view",
-      "2026-11-21-add-field"
-    ],
     "field-serialization-demo": [
-      "2026-11-28-reads-selector-hooks",
-      "2026-11-27-field-focused-demos"
-    ],
-    "field-submit-demo": [
       "2026-11-28-reads-selector-hooks",
       "2026-11-27-field-focused-demos"
     ],
@@ -2203,19 +2219,6 @@
       "2026-11-28-select-editor-token-field",
       "2026-11-18-registry-icon-library",
       "2026-08-13-fix-registry-install-dependencies"
-    ],
-    "markdown-streaming-demo": [
-      "2026-11-28-streaming-markdown-engine",
-      "2026-11-18-registry-icon-library",
-      "2026-11-17-cn-package",
-      "2026-10-13-static-editor-previews",
-      "2026-09-30-streaming-preview-deferred-render",
-      "2026-09-28-markdown-streaming-demo-lifecycle",
-      "2026-09-06-registry-lifetime-repairs",
-      "2026-08-14-author-editor-runtime",
-      "2026-08-13-fix-registry-install-dependencies",
-      "2026-07-26-plugin-store-state",
-      "2025-11-20-biome-ultracite"
     ],
     "lock": ["2026-11-27-add-lock-kit"],
     "lock-static": ["2026-11-27-add-lock-kit"],

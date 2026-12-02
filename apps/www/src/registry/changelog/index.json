@@ -283,6 +283,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-02-simplify-wave-3a-demos",
+      "href": "/registry/changelog/2026-12-02-simplify-wave-3a-demos.json",
+      "status": "draft",
+      "kind": "behavior",
+      "summary": "Simplify the markdown streaming and field lease demos into product demos",
+      "change": {
+        "type": "source",
+        "date": "2026-12-02",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["markdown-streaming-demo", "field-demo", "field-submit-demo"],
+      "entries": 3,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-02-simplify-workflow-demos",
       "href": "/registry/changelog/2026-12-02-simplify-workflow-demos.json",
       "status": "draft",
