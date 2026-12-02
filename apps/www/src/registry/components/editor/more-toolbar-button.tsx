@@ -56,22 +56,28 @@ function MountedMoreToolbarButton() {
   const subscript = formatShortcut(
     scriptEnabled ? script.shortcuts.subscript?.keys : undefined
   );
-  const kbdActive = useEditorSelector((innerEditor) => {
-    const kbd = innerEditor.plugin(KbdPlugin);
+  const kbdActive = useEditorSelector(
+    (innerEditor) => {
+      const kbd = innerEditor.plugin(KbdPlugin);
 
-    return kbd.installed && kbd.read.isActive();
-  });
-  const scriptActive = useEditorSelector((innerEditor) => {
-    const innerScript = innerEditor.plugin(ScriptPlugin);
+      return kbd.installed && kbd.read.isActive();
+    },
+    { dependsOn: ['document', 'selection', 'marks'] }
+  );
+  const scriptActive = useEditorSelector(
+    (innerEditor) => {
+      const innerScript = innerEditor.plugin(ScriptPlugin);
 
-    if (!innerScript.installed) return null;
+      if (!innerScript.installed) return null;
 
-    return innerScript.read.isActive('sup')
-      ? 'sup'
-      : innerScript.read.isActive('sub')
-        ? 'sub'
-        : null;
-  });
+      return innerScript.read.isActive('sup')
+        ? 'sup'
+        : innerScript.read.isActive('sub')
+          ? 'sub'
+          : null;
+    },
+    { dependsOn: ['document', 'selection', 'marks'] }
+  );
 
   return (
     <DropdownMenu open={open} onOpenChange={setOpen} modal={false}>

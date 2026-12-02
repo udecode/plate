@@ -439,21 +439,24 @@ export function ExportToolbarButton({ filename }: { filename?: string } = {}) {
     };
   }, []);
 
-  const exportMeta = useEditorSelector((current) => {
-    const authored = current.plugin(AuthoredPlugin);
-    const unresolvedNow =
-      authored.installed &&
-      authored.read.changes({ limit: 1 }).items.length > 0;
-    const mountedPreview = authored.installed
-      ? (authored.read.view().preview ?? 'proposed')
-      : 'proposed';
-    const comments = current.plugin(CommentsPlugin);
-    const commentsCount = comments.installed
-      ? comments.api.getThreads().length
-      : 0;
+  const exportMeta = useEditorSelector(
+    (current) => {
+      const authored = current.plugin(AuthoredPlugin);
+      const unresolvedNow =
+        authored.installed &&
+        authored.read.changes({ limit: 1 }).items.length > 0;
+      const mountedPreview = authored.installed
+        ? (authored.read.view().preview ?? 'proposed')
+        : 'proposed';
+      const comments = current.plugin(CommentsPlugin);
+      const commentsCount = comments.installed
+        ? comments.api.getThreads().length
+        : 0;
 
-    return `${unresolvedNow ? '1' : '0'}:${mountedPreview}:${commentsCount}`;
-  });
+      return `${unresolvedNow ? '1' : '0'}:${mountedPreview}:${commentsCount}`;
+    },
+    { dependsOn: ['document', 'authored', 'state'] }
+  );
   const [unresolvedFlag, mountedProjection, commentCountRaw] =
     exportMeta.split(':');
   const unresolved = unresolvedFlag === '1';

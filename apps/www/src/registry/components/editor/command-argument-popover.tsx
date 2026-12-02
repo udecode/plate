@@ -86,8 +86,12 @@ export function CommandArgumentForm({
           return;
         }
         if (event.key === 'Enter') {
+          const HtmlElementCtor =
+            event.currentTarget.ownerDocument.defaultView?.HTMLElement;
+
           if (
-            event.target instanceof HTMLElement &&
+            HtmlElementCtor &&
+            event.target instanceof HtmlElementCtor &&
             event.target.closest('button, a, textarea, [role="button"]')
           ) {
             return;

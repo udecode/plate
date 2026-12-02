@@ -1,5 +1,5 @@
 {
-  "generation": "c0fd4350535e8f37c0d955d34595061ba813466f2e5135e4460f370bd245d105",
+  "generation": "28dadc189a17aaff8d3a7f873edca198cfd670506f013ba77c81911f0bd8569e",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -5997,6 +5997,7 @@
           "name": "use-shortcut-props",
           "type": "registry:hook",
           "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
             "platejs"
           ],
           "registryDependencies": [
@@ -15572,6 +15573,7 @@
           "name": "use-shortcut-props",
           "type": "registry:hook",
           "dependencies": [
+            "diff-match-patch-ts@^0.6.0",
             "platejs"
           ],
           "registryDependencies": [

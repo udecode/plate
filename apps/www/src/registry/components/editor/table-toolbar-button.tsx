@@ -45,11 +45,14 @@ export function TableToolbarButton() {
     { dependsOn: 'authored' }
   );
   const { installed } = editor.plugin(TablePlugin);
-  const tableSelected = useEditorSelector((current) => {
-    const table = current.plugin(TablePlugin);
+  const tableSelected = useEditorSelector(
+    (current) => {
+      const table = current.plugin(TablePlugin);
 
-    return table.installed && table.read.selection() !== null;
-  });
+      return table.installed && table.read.selection() !== null;
+    },
+    { dependsOn: ['document', 'selection'] }
+  );
   const tableGridLocked = useEditorSelector(
     (current) => {
       const table = current.plugin(TablePlugin);
@@ -62,16 +65,22 @@ export function TableToolbarButton() {
     },
     { dependsOn: ['document', 'selection', 'authored'] }
   );
-  const canMergeSelection = useEditorSelector((current) => {
-    const table = current.plugin(TablePlugin);
+  const canMergeSelection = useEditorSelector(
+    (current) => {
+      const table = current.plugin(TablePlugin);
 
-    return table.installed && table.read.canMerge();
-  });
-  const canSplitSelection = useEditorSelector((current) => {
-    const table = current.plugin(TablePlugin);
+      return table.installed && table.read.canMerge();
+    },
+    { dependsOn: ['document', 'selection'] }
+  );
+  const canSplitSelection = useEditorSelector(
+    (current) => {
+      const table = current.plugin(TablePlugin);
 
-    return table.installed && table.read.canSplit();
-  });
+      return table.installed && table.read.canSplit();
+    },
+    { dependsOn: ['document', 'selection'] }
+  );
 
   const [open, setOpen] = React.useState(false);
   const [tableRtl, setTableRtl] = React.useState(false);
@@ -102,8 +111,8 @@ export function TableToolbarButton() {
     >
       <DropdownMenuTrigger disabled={isDisabled}>
         <ToolbarButton
-          className="data-[state=open]:bg-accent data-[state=open]:text-accent-foreground"
           disabled={isDisabled}
+          pressed={open}
           tooltip="Table"
           isDropdown
         >

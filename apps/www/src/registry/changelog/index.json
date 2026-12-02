@@ -181,6 +181,37 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-02-ui-toolbar-escape-and-parity",
+      "href": "/registry/changelog/2026-12-02-ui-toolbar-escape-and-parity.json",
+      "status": "draft",
+      "kind": "fix",
+      "summary": "Fix FloatingToolbar Escape dismissal, Base UI parity, cross-realm media preview, and toolbar selector updates",
+      "change": {
+        "type": "source",
+        "date": "2026-12-02",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": [
+        "floating-toolbar",
+        "toolbar",
+        "toolbar-overlay",
+        "editor-dropdown-menu",
+        "table-toolbar-button",
+        "font-size-toolbar-button",
+        "font-color-toolbar-button",
+        "field-toolbar-button",
+        "media-preview-dialog",
+        "command-argument-popover",
+        "clear-formatting-toolbar-button",
+        "use-shortcut-props"
+      ],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-02-voice-suggestions-demo",
       "href": "/registry/changelog/2026-12-02-voice-suggestions-demo.json",
       "status": "draft",

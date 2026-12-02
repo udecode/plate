@@ -130,48 +130,27 @@ function normalizeRecentColors(colors: readonly string[]): string[] {
 }
 
 type ColorPlugin = typeof FontBackgroundColorPlugin | typeof FontColorPlugin;
-type PluginPortalEditor = Pick<Editor, 'plugin'>;
 
 function setColor(editor: Editor, plugin: ColorPlugin, value: string) {
-  switch (plugin.name) {
-    case FontBackgroundColorPlugin.name: {
-      editor.plugin(plugin).update.set(value);
-      break;
-    }
-    case FontColorPlugin.name: {
-      editor.plugin(plugin).update.set(value);
-      break;
-    }
+  if (plugin.name === FontBackgroundColorPlugin.name) {
+    editor.plugin(FontBackgroundColorPlugin).update.set(value);
+  } else {
+    editor.plugin(FontColorPlugin).update.set(value);
   }
 }
 
 function clearColor(editor: Editor, plugin: ColorPlugin) {
-  switch (plugin.name) {
-    case FontBackgroundColorPlugin.name: {
-      editor.plugin(plugin).update.clear();
-      break;
-    }
-    case FontColorPlugin.name: {
-      editor.plugin(plugin).update.clear();
-      break;
-    }
+  if (plugin.name === FontBackgroundColorPlugin.name) {
+    editor.plugin(FontBackgroundColorPlugin).update.clear();
+  } else {
+    editor.plugin(FontColorPlugin).update.clear();
   }
 }
 
-function getColor(editor: PluginPortalEditor, plugin: ColorPlugin) {
-  const pluginName = plugin.name;
-
-  switch (pluginName) {
-    case FontBackgroundColorPlugin.name: {
-      return editor.plugin(FontBackgroundColorPlugin).read.value();
-    }
-    case FontColorPlugin.name: {
-      return editor.plugin(FontColorPlugin).read.value();
-    }
-    default: {
-      throw new Error(`Unsupported color plugin: ${String(pluginName)}`);
-    }
-  }
+function getColor(editor: Editor, plugin: ColorPlugin) {
+  return plugin.name === FontBackgroundColorPlugin.name
+    ? editor.plugin(FontBackgroundColorPlugin).read.value()
+    : editor.plugin(FontColorPlugin).read.value();
 }
 
 export type ColorOption = {
@@ -218,10 +197,12 @@ function MountedFontColorToolbarButton({
     (plugin.name === FontBackgroundColorPlugin.name
       ? DEFAULT_BACKGROUND_COLORS
       : DEFAULT_COLORS);
-  const color = useEditorSelector((innerEditor) =>
-    innerEditor.plugin(plugin).installed
-      ? getColor(innerEditor, plugin)
-      : undefined
+  const color = useEditorSelector(
+    (innerEditor) =>
+      innerEditor.plugin(plugin).installed
+        ? getColor(innerEditor, plugin)
+        : undefined,
+    { dependsOn: ['document', 'selection', 'marks'] }
   );
   const [open, setOpen] = React.useState(false);
   const [localRecentColors, setLocalRecentColors] = React.useState<string[]>(
@@ -381,17 +362,22 @@ function ColorCustom({
   color?: string;
 }) {
   const inputRef = React.useRef<HTMLInputElement>(null);
-  const timeoutRef = React.useRef<number | undefined>(undefined);
+  const timeoutRef = React.useRef<
+    ReturnType<typeof globalThis.setTimeout> | undefined
+  >(undefined);
   const hex = toInputHex(color);
-  const [value, setValue] = React.useState(hex);
-  const [syncedHex, setSyncedHex] = React.useState(hex);
+  const [draft, setDraft] = React.useState<{
+    base: string;
+    value: string;
+  } | null>(null);
+  const value = draft?.base === hex ? draft.value : hex;
 
-  if (hex !== syncedHex) {
-    setSyncedHex(hex);
-    setValue(hex);
-  }
-
-  React.useEffect(() => () => window.clearTimeout(timeoutRef.current), []);
+  React.useEffect(
+    () => () => {
+      globalThis.clearTimeout(timeoutRef.current);
+    },
+    []
+  );
 
   return (
     <div className="relative" role="presentation">
@@ -416,9 +402,9 @@ function ColorCustom({
         onChange={(event) => {
           const next = event.target.value;
 
-          setValue(next);
-          window.clearTimeout(timeoutRef.current);
-          timeoutRef.current = window.setTimeout(() => {
+          setDraft({ base: hex, value: next });
+          globalThis.clearTimeout(timeoutRef.current);
+          timeoutRef.current = globalThis.setTimeout(() => {
             updateCustomColor(next);
           }, 100);
         }}

@@ -36,7 +36,6 @@
     "preview": "pnpm build && next start",
     "r": "concurrently \"pnpm build:registry\" \"pnpm build:tw\"",
     "rc": "pnpm build:source && next dev",
-    "registry:capture": "tsx --tsconfig ./scripts/tsconfig.scripts.json ./scripts/capture-registry.mts",
     "start": "next start",
     "test:www-browser:chromium": "node scripts/run-www-browser.mjs chromium",
     "test:www-browser:firefox": "node scripts/run-www-browser.mjs firefox",

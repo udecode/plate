@@ -1,0 +1,147 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-02-ui-toolbar-escape-and-parity",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-02-ui-toolbar-escape-and-parity.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-02",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Fix FloatingToolbar Escape dismissal, Base UI parity, cross-realm media preview, and toolbar selector updates",
+  "targets": [
+    {
+      "name": "floating-toolbar",
+      "files": ["apps/www/src/registry/components/editor/floating-toolbar.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "toolbar",
+      "files": [
+        "apps/www/src/registry/bases/base/toolbar.tsx",
+        "apps/www/src/registry/bases/radix/toolbar.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "toolbar-overlay",
+      "files": ["apps/www/src/registry/components/editor/toolbar-overlay.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "editor-dropdown-menu",
+      "files": [
+        "apps/www/src/registry/bases/base/dropdown-menu.tsx",
+        "apps/www/src/registry/bases/radix/dropdown-menu.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "table-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/table-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "font-size-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/font-size-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "font-color-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/font-color-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "field-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/field-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "media-preview-dialog",
+      "files": [
+        "apps/www/src/registry/components/editor/media-preview-dialog.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "command-argument-popover",
+      "files": [
+        "apps/www/src/registry/components/editor/command-argument-popover.tsx",
+        "apps/www/src/registry/components/editor/command-arguments.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "clear-formatting-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/clear-formatting-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "use-shortcut-props",
+      "files": ["apps/www/src/registry/hooks/use-shortcut-props.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-hooks.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-02-floating-toolbar-fix-floatingtoolbar-escape-dismissal-8f074b92",
+      "kind": "fix",
+      "summary": "Fix FloatingToolbar Escape dismissal, Base UI parity, cross-realm media preview, and toolbar selector updates",
+      "details": [],
+      "migrationNotes": [],
+      "targets": [
+        "floating-toolbar",
+        "toolbar",
+        "toolbar-overlay",
+        "editor-dropdown-menu",
+        "table-toolbar-button",
+        "font-size-toolbar-button",
+        "font-color-toolbar-button",
+        "field-toolbar-button",
+        "media-preview-dialog",
+        "command-argument-popover",
+        "clear-formatting-toolbar-button",
+        "use-shortcut-props"
+      ],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-02",
+          "entry": "2026-12-02-ui-toolbar-escape-and-parity",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

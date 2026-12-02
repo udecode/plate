@@ -99,7 +99,8 @@ function FloatingToolbarSlot() {
   const syncApi = useSyncApi(editor);
   const syncStatus = useSyncStatus(syncApi ? editor : null);
   const commentsInstalled = useEditorSelector(
-    (current) => current.plugin(CommentsPlugin).installed
+    (current) => current.plugin(CommentsPlugin).installed,
+    { dependsOn: 'configuration' }
   );
   const syncReadOnly =
     syncApi !== null &&

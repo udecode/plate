@@ -12,43 +12,50 @@ export function DetailsToolbarButton(
 ) {
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
-  const { disabled, pressed } = useEditorSelector((innerEditor) => {
-    const details = innerEditor.plugin(BaseDetailsPlugin);
+  const { disabled, pressed } = useEditorSelector(
+    (innerEditor) => {
+      const details = innerEditor.plugin(BaseDetailsPlugin);
 
-    if (!details.installed) {
-      return { disabled: true, pressed: false };
+      if (!details.installed) {
+        return { disabled: true, pressed: false };
+      }
+
+      const selectedNodes = innerEditor.read.selection.nodes();
+      const targetBlocks =
+        selectedNodes.length > 0
+          ? innerEditor.read.nodes.blocks({ mode: 'highest' })
+          : innerEditor.read.nodes.blocks();
+      const detailsType = details.schema.type;
+      const isActive =
+        targetBlocks.length > 0 &&
+        targetBlocks.every(
+          ([node]) =>
+            node.type === detailsType ||
+            !!innerEditor.read.nodes.above({
+              at: innerEditor.key(node),
+              type: BaseDetailsPlugin,
+            })
+        );
+
+      const hasInvalidNodeSelection =
+        selectedNodes.length > 0 &&
+        !isActive &&
+        (selectedNodes.some(
+          ([node]) => !innerEditor.read.schema.isBlockContent(node)
+        ) ||
+          !innerEditor.can((tx) => tx.plugin(BaseDetailsPlugin).toggle()));
+
+      return {
+        disabled: hasInvalidNodeSelection,
+        pressed: isActive,
+      };
+    },
+    {
+      dependsOn: ['document', 'selection'],
+      equalityFn: (a, b) =>
+        a.disabled === b.disabled && a.pressed === b.pressed,
     }
-
-    const selectedNodes = innerEditor.read.selection.nodes();
-    const targetBlocks =
-      selectedNodes.length > 0
-        ? innerEditor.read.nodes.blocks({ mode: 'highest' })
-        : innerEditor.read.nodes.blocks();
-    const detailsType = details.schema.type;
-    const isActive =
-      targetBlocks.length > 0 &&
-      targetBlocks.every(
-        ([node]) =>
-          node.type === detailsType ||
-          !!innerEditor.read.nodes.above({
-            at: innerEditor.key(node),
-            type: BaseDetailsPlugin,
-          })
-      );
-
-    const hasInvalidNodeSelection =
-      selectedNodes.length > 0 &&
-      !isActive &&
-      (selectedNodes.some(
-        ([node]) => !innerEditor.read.schema.isBlockContent(node)
-      ) ||
-        !innerEditor.can((tx) => tx.plugin(BaseDetailsPlugin).toggle()));
-
-    return {
-      disabled: hasInvalidNodeSelection,
-      pressed: isActive,
-    };
-  });
+  );
 
   return (
     <ToolbarButton

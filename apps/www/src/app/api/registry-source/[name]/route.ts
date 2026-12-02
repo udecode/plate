@@ -21,10 +21,12 @@ export async function GET(
   _: Request,
   { params }: { params: Promise<{ name: string }> }
 ) {
-  const resolvedParams = await params;
-  const { name } = ParamsSchema.parse({ name: resolvedParams.name });
+  let requestedName = '';
 
   try {
+    const resolvedParams = await params;
+    requestedName = resolvedParams.name ?? '';
+    const { name } = ParamsSchema.parse({ name: resolvedParams.name });
     const item = await getRegistryItem(name);
 
     if (!item?.files) {
@@ -40,7 +42,7 @@ export async function GET(
     if (error instanceof z.ZodError) {
       console.error(
         'Failed to get registry source files:',
-        name,
+        requestedName,
         error.issues[0].message
       );
 
@@ -50,10 +52,10 @@ export async function GET(
       );
     }
 
-    console.error('Failed to get registry source files:', name, error);
+    console.error('Failed to get registry source files:', requestedName, error);
 
     return NextResponse.json(
-      { error: `Failed to get registry source files: ${name}` },
+      { error: `Failed to get registry source files: ${requestedName}` },
       { status: 500 }
     );
   }

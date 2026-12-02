@@ -333,6 +333,30 @@ export function deriveRegistryDependencies(
   const hostProvidedPackages = new Set(
     options.hostProvidedPackages ?? DEFAULT_HOST_PROVIDED_PACKAGES
   );
+  const authoredVersions = new Map<
+    string,
+    { dependency: string; itemName: string }
+  >();
+
+  for (const item of registry.items) {
+    for (const dependency of item.dependencies ?? []) {
+      const parsed = parsePackageDependency(dependency);
+
+      if (!parsed.range) continue;
+
+      const existing = authoredVersions.get(parsed.name);
+
+      if (existing && existing.dependency !== dependency) {
+        throw new Error(
+          `${item.name}: authored dependency ${dependency} conflicts with ${existing.dependency} in ${existing.itemName}.`
+        );
+      }
+      if (!existing) {
+        authoredVersions.set(parsed.name, { dependency, itemName: item.name });
+      }
+    }
+  }
+
   const itemsByName = new Map(registry.items.map((item) => [item.name, item]));
   const targetResolver = createRegistryInstalledTargetResolver(registry);
   const colorItemPatterns = registry.items.flatMap((entry) => {

@@ -64,7 +64,8 @@ const proposes = (view: AuthoredView) =>
 
 export function ModeToolbarButton() {
   const suggestionsAvailable = useEditorSelector(
-    (editor) => editor.plugin(AuthoredReactPlugin).installed
+    (editor) => editor.plugin(AuthoredReactPlugin).installed,
+    { dependsOn: 'configuration' }
   );
 
   return suggestionsAvailable ? (
@@ -263,18 +264,23 @@ function DecideItems({ readOnly }: { readOnly: boolean }) {
   const editor = useEditor();
   const pending = useEditorSelector(
     (current) =>
-      current.plugin(AuthoredPlugin).read.changes({ limit: 1 }).items.length > 0
+      current.plugin(AuthoredPlugin).read.changes({ limit: 1 }).items.length >
+      0,
+    { dependsOn: ['document', 'authored'] }
   );
-  const selectionPending = useEditorSelector((current) => {
-    const authored = current.plugin(AuthoredPlugin);
+  const selectionPending = useEditorSelector(
+    (current) => {
+      const authored = current.plugin(AuthoredPlugin);
 
-    return (
-      authored.read.view().preview === undefined &&
-      selectionPlaces(current).some(
-        (at) => authored.read.groups({ at }).length > 0
-      )
-    );
-  });
+      return (
+        authored.read.view().preview === undefined &&
+        selectionPlaces(current).some(
+          (at) => authored.read.groups({ at }).length > 0
+        )
+      );
+    },
+    { dependsOn: ['document', 'selection', 'authored'] }
+  );
   const authorIds = useEditorSelector(
     (current) => [
       ...new Set(
@@ -284,7 +290,7 @@ function DecideItems({ readOnly }: { readOnly: boolean }) {
           .map((group) => group.authorId)
       ),
     ],
-    { equalityFn: sameAuthorIds }
+    { dependsOn: ['document', 'authored'], equalityFn: sameAuthorIds }
   );
 
   const decide = (

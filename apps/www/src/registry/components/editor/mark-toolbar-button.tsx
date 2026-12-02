@@ -69,15 +69,18 @@ function MountedMarkToolbarButton({
     props,
     disabled ? undefined : portal.shortcuts[shortcutName]?.keys
   );
-  const pressed = useEditorSelector((innerEditor) => {
-    if (value === undefined) {
-      const innerPortal = innerEditor.plugin(plugin);
-      return innerPortal.installed && innerPortal.read.isActive();
-    }
+  const pressed = useEditorSelector(
+    (innerEditor) => {
+      if (value === undefined) {
+        const innerPortal = innerEditor.plugin(plugin);
+        return innerPortal.installed && innerPortal.read.isActive();
+      }
 
-    const innerPortal = innerEditor.plugin(plugin);
-    return innerPortal.installed && innerPortal.read.isActive(value);
-  });
+      const innerPortal = innerEditor.plugin(plugin);
+      return innerPortal.installed && innerPortal.read.isActive(value);
+    },
+    { dependsOn: ['document', 'selection', 'marks'] }
+  );
 
   return (
     <ToolbarButton

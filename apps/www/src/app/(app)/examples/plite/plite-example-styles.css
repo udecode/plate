@@ -365,7 +365,7 @@ details > summary {
 
 .loading-text {
   margin: 0;
-  color: #666;
+  color: var(--muted-foreground);
   font-weight: 300;
 }
 
@@ -396,13 +396,13 @@ details > summary {
 .huge-title {
   font-size: 24px;
   letter-spacing: 0.5px;
-  color: #333;
+  color: var(--foreground);
 }
 
 .huge-subtitle {
   margin: 8px 0 0 0;
   font-size: 14px;
-  color: #666;
+  color: var(--muted-foreground);
 }
 /* Plite example classes live in the site stylesheet. */
 .editor-comment-mode-panel {
@@ -1217,7 +1217,8 @@ details > summary {
 }
 
 .editor-mentions-menu-item.is-active {
-  background: #b4d5ff;
+  background: var(--accent);
+  color: var(--accent-foreground);
 }
 
 .editor-mentions-mention {

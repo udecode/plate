@@ -2,6 +2,7 @@ import { cacheLife } from 'next/cache';
 import { z } from 'zod';
 
 import {
+  getPlateCreatePreset,
   type PlateCreateConfig,
   readPlateCreateConfig,
 } from '@/lib/plate-create';
@@ -62,8 +63,11 @@ export async function fetchPlateCreateTheme(
   preset: string
 ) {
   const config = readPlateCreateConfig({ base, preset });
+  const normalizedPreset = getPlateCreatePreset(config);
   const init = InitSchema.parse(
-    await fetchJson(`${SHADCN_URL}/init?${getInitParams(config, preset)}`)
+    await fetchJson(
+      `${SHADCN_URL}/init?${getInitParams(config, normalizedPreset)}`
+    )
   );
   const fetchFont = async (name: string) =>
     FontItemSchema.parse(

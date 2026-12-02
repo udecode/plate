@@ -13,7 +13,6 @@ import {
   type RegistryStyleMaps,
   transformRegistryStyleSource,
 } from './registry-style-transform.mts';
-import { SHADCN_STYLE_SOURCE_COMMIT } from './vendored-shadcn.mts';
 
 type RegistryFilePayload = {
   content?: string;
@@ -268,19 +267,6 @@ export async function materializeRegistryStyles({
   }
 
   await fs.mkdir(overlayDir, { recursive: true });
-  await fs.writeFile(
-    path.join(overlayDir, 'manifest.json'),
-    `${JSON.stringify(
-      {
-        canonical: 'base-nova',
-        combinations,
-        itemCount: canonical.size - 1,
-        shadcnStyleCommit: SHADCN_STYLE_SOURCE_COMMIT,
-      },
-      null,
-      2
-    )}\n`
-  );
 
   return { canonical, combinations };
 }

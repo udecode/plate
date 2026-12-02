@@ -15,7 +15,7 @@ import {
 } from '@/registry/bases/radix/ui/tooltip';
 import {
   ToolbarOverlayProvider,
-  useToolbarOverlayTrigger,
+  useToolbarOverlayButtonProps,
 } from '@/registry/components/editor/toolbar-overlay';
 
 export function Toolbar({
@@ -87,7 +87,15 @@ export function ToolbarButton({
   >;
 } & Omit<React.ComponentProps<typeof ToolbarPrimitive.Button>, 'asChild'> &
   VariantProps<typeof toggleVariants>) {
-  const overlayTrigger = useToolbarOverlayTrigger(props);
+  const overlayButtonProps = useToolbarOverlayButtonProps({
+    'aria-expanded': props['aria-expanded'],
+    'aria-haspopup': props['aria-haspopup'],
+    disabled: props.disabled,
+    onKeyDown,
+    onMouseDown,
+    onPointerCancel,
+    onPointerDown,
+  });
 
   const button = (
     <ToolbarPrimitive.Button
@@ -101,31 +109,7 @@ export function ToolbarButton({
       aria-pressed={pressed}
       data-state={pressed === undefined ? undefined : pressed ? 'on' : 'off'}
       {...props}
-      onMouseDown={(event) => {
-        event.preventDefault();
-        onMouseDown?.(event);
-      }}
-      onKeyDown={(event) => {
-        if (
-          !props.disabled &&
-          ['Enter', ' ', 'ArrowDown'].includes(event.key)
-        ) {
-          overlayTrigger.opening();
-        }
-
-        onKeyDown?.(event);
-      }}
-      onPointerCancel={(event) => {
-        overlayTrigger.cancelled();
-        onPointerCancel?.(event);
-      }}
-      onPointerDown={(event) => {
-        if (!props.disabled && event.button === 0 && !event.ctrlKey) {
-          overlayTrigger.opening();
-        }
-
-        onPointerDown?.(event);
-      }}
+      {...overlayButtonProps}
     >
       {isDropdown ? (
         <>
@@ -184,7 +168,15 @@ export function ToolbarSplitButtonPrimary({
   'size'
 > &
   VariantProps<typeof toggleVariants>) {
-  const overlayTrigger = useToolbarOverlayTrigger(props);
+  const overlayButtonProps = useToolbarOverlayButtonProps({
+    'aria-expanded': props['aria-expanded'],
+    'aria-haspopup': props['aria-haspopup'],
+    disabled: props.disabled,
+    onKeyDown,
+    onMouseDown,
+    onPointerCancel,
+    onPointerDown,
+  });
 
   return (
     <ToolbarPrimitive.Button
@@ -196,31 +188,7 @@ export function ToolbarSplitButtonPrimary({
       )}
       type="button"
       {...props}
-      onMouseDown={(event) => {
-        event.preventDefault();
-        onMouseDown?.(event);
-      }}
-      onKeyDown={(event) => {
-        if (
-          !props.disabled &&
-          ['Enter', ' ', 'ArrowDown'].includes(event.key)
-        ) {
-          overlayTrigger.opening();
-        }
-
-        onKeyDown?.(event);
-      }}
-      onPointerCancel={(event) => {
-        overlayTrigger.cancelled();
-        onPointerCancel?.(event);
-      }}
-      onPointerDown={(event) => {
-        if (!props.disabled && event.button === 0 && !event.ctrlKey) {
-          overlayTrigger.opening();
-        }
-
-        onPointerDown?.(event);
-      }}
+      {...overlayButtonProps}
     >
       {children}
     </ToolbarPrimitive.Button>
@@ -238,7 +206,15 @@ export function ToolbarSplitButtonSecondary({
   ...props
 }: React.ComponentPropsWithoutRef<typeof ToolbarPrimitive.Button> &
   VariantProps<typeof toggleVariants>) {
-  const overlayTrigger = useToolbarOverlayTrigger(props);
+  const overlayButtonProps = useToolbarOverlayButtonProps({
+    'aria-expanded': props['aria-expanded'],
+    'aria-haspopup': props['aria-haspopup'],
+    disabled: props.disabled,
+    onKeyDown,
+    onMouseDown,
+    onPointerCancel,
+    onPointerDown,
+  });
 
   return (
     <ToolbarPrimitive.Button
@@ -251,31 +227,7 @@ export function ToolbarSplitButtonSecondary({
       )}
       type="button"
       {...props}
-      onMouseDown={(event) => {
-        event.preventDefault();
-        onMouseDown?.(event);
-      }}
-      onKeyDown={(event) => {
-        if (
-          !props.disabled &&
-          ['Enter', ' ', 'ArrowDown'].includes(event.key)
-        ) {
-          overlayTrigger.opening();
-        }
-
-        onKeyDown?.(event);
-      }}
-      onPointerCancel={(event) => {
-        overlayTrigger.cancelled();
-        onPointerCancel?.(event);
-      }}
-      onPointerDown={(event) => {
-        if (!props.disabled && event.button === 0 && !event.ctrlKey) {
-          overlayTrigger.opening();
-        }
-
-        onPointerDown?.(event);
-      }}
+      {...overlayButtonProps}
     >
       <ChevronDown className="size-3.5 text-muted-foreground" data-icon />
     </ToolbarPrimitive.Button>

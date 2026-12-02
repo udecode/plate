@@ -244,6 +244,8 @@ export function DropdownMenuContent({
   sideOffset?: number;
 }) {
   const root = React.useContext(MenuRootContext);
+  const contentRef = React.useRef<HTMLDivElement | null>(null);
+  const composedRef = useComposedRef(ref, contentRef);
   const contentFinalFocusRef = React.useRef<FinalFocus | undefined>(undefined);
   const finalFocusRef = root?.finalFocusRef ?? contentFinalFocusRef;
   // React focus events propagate out of a submenu's portal, so focus in a submenu still counts as inside the menu.
@@ -253,7 +255,7 @@ export function DropdownMenuContent({
     <FinalFocusContext.Provider value={finalFocusRef}>
       <BaseDropdownMenuContent
         {...props}
-        ref={ref}
+        ref={composedRef}
         // shadcn styles size the menu to its trigger and clip the rest; editor menus size to their items.
         className={cn('w-auto data-closed:animate-none!', className)}
         onBlurCapture={(event) => {
@@ -271,6 +273,7 @@ export function DropdownMenuContent({
         }}
         finalFocus={() =>
           resolveBaseMenuFinalFocus({
+            doc: contentRef.current?.ownerDocument,
             finalFocusRef,
             focusInsideRef: focusInside,
             onFinalFocus,

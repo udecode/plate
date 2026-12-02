@@ -117,63 +117,68 @@ function MountedFontSizeToolbarButton() {
 
   // Inline sizes are read from the model. A text without one shows its
   // block's drawn size, which only the DOM knows, so blocks are measured below.
-  const sources = useEditorSelector((innerEditor) => {
-    const selection = innerEditor.read.selection();
+  const sources = useEditorSelector(
+    (innerEditor) => {
+      const selection = innerEditor.read.selection();
 
-    if (!selection) return null;
+      if (!selection) return null;
 
-    const portal = innerEditor.plugin(FontSizePlugin);
+      const portal = innerEditor.plugin(FontSizePlugin);
 
-    if (!RangeApi.isExpanded(selection)) {
-      const fontSize = portal.installed ? portal.read.value() : undefined;
-      const block = fontSize ? undefined : innerEditor.read.nodes.block()?.[0];
+      if (!RangeApi.isExpanded(selection)) {
+        const fontSize = portal.installed ? portal.read.value() : undefined;
+        const block = fontSize
+          ? undefined
+          : innerEditor.read.nodes.block()?.[0];
 
-      return {
-        blocks: block ? [block] : [],
-        mixed: false,
-        sizes: fontSize ? [toDisplaySize(fontSize)] : [],
-      };
-    }
-
-    const [start, end] = RangeApi.edges(selection);
-    const crossesTexts = !PathApi.equals(start.path, end.path);
-    const blocks: Descendant[] = [];
-    const sizes: string[] = [];
-    let scanned = 0;
-
-    for (const [text, path] of innerEditor.read.nodes.entries({
-      match: TextApi.isText,
-    })) {
-      if (scanned >= MAX_SCANNED_TEXTS) break;
-      scanned += 1;
-
-      if (
-        crossesTexts &&
-        ((PathApi.equals(path, start.path) &&
-          start.offset === text.text.length) ||
-          (PathApi.equals(path, end.path) && end.offset === 0))
-      ) {
-        continue;
+        return {
+          blocks: block ? [block] : [],
+          mixed: false,
+          sizes: fontSize ? [toDisplaySize(fontSize)] : [],
+        };
       }
 
-      const fontSize = typeof text.fontSize === 'string' ? text.fontSize : '';
+      const [start, end] = RangeApi.edges(selection);
+      const crossesTexts = !PathApi.equals(start.path, end.path);
+      const blocks: Descendant[] = [];
+      const sizes: string[] = [];
+      let scanned = 0;
 
-      if (fontSize) {
-        const size = toDisplaySize(fontSize);
+      for (const [text, path] of innerEditor.read.nodes.entries({
+        match: TextApi.isText,
+      })) {
+        if (scanned >= MAX_SCANNED_TEXTS) break;
+        scanned += 1;
 
-        if (!sizes.includes(size)) sizes.push(size);
-        if (sizes.length > 1) return { blocks: [], mixed: true, sizes: [] };
+        if (
+          crossesTexts &&
+          ((PathApi.equals(path, start.path) &&
+            start.offset === text.text.length) ||
+            (PathApi.equals(path, end.path) && end.offset === 0))
+        ) {
+          continue;
+        }
 
-        continue;
+        const fontSize = typeof text.fontSize === 'string' ? text.fontSize : '';
+
+        if (fontSize) {
+          const size = toDisplaySize(fontSize);
+
+          if (!sizes.includes(size)) sizes.push(size);
+          if (sizes.length > 1) return { blocks: [], mixed: true, sizes: [] };
+
+          continue;
+        }
+
+        const block = innerEditor.read.nodes.block({ at: path })?.[0];
+
+        if (block && !blocks.includes(block)) blocks.push(block);
       }
 
-      const block = innerEditor.read.nodes.block({ at: path })?.[0];
-
-      if (block && !blocks.includes(block)) blocks.push(block);
-    }
-
-    return { blocks, mixed: false, sizes };
-  });
+      return { blocks, mixed: false, sizes };
+    },
+    { dependsOn: ['document', 'selection', 'marks'] }
+  );
 
   const [blockSizes, setBlockSizes] = React.useState<
     ReadonlyMap<object, string>
@@ -355,6 +360,9 @@ function MountedFontSizeToolbarButton() {
           onInitialFocus={(e) => {
             e.preventDefault();
           }}
+          onMouseDown={(e) => {
+            e.preventDefault();
+          }}
         >
           <Button
             id={`${listboxId}-option-0`}
@@ -364,9 +372,6 @@ function MountedFontSizeToolbarButton() {
             onClick={() => {
               clearFontSize();
               editor.api.dom.focus();
-            }}
-            onMouseDown={(e) => {
-              e.preventDefault();
             }}
             data-highlighted={
               activeIndex === 0 ||
@@ -395,9 +400,6 @@ function MountedFontSizeToolbarButton() {
                   setActiveIndex(-1);
                   setFontSize(Number(size));
                   editor.api.dom.focus();
-                }}
-                onMouseDown={(e) => {
-                  e.preventDefault();
                 }}
                 data-highlighted={
                   activeIndex === optionIndex || (activeIndex < 0 && selected)

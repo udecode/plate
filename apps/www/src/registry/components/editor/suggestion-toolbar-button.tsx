@@ -11,7 +11,8 @@ import { ToolbarButton } from '@/registry/components/editor/toolbar';
 
 export function SuggestionToolbarButton() {
   const installed = useEditorSelector(
-    (editor) => editor.plugin(AuthoredReactPlugin).installed
+    (editor) => editor.plugin(AuthoredReactPlugin).installed,
+    { dependsOn: 'configuration' }
   );
 
   if (!installed) return null;

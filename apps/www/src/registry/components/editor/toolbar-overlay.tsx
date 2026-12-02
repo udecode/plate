@@ -229,7 +229,7 @@ const CLIPPING_OVERFLOW_PATTERN = /^(auto|clip|hidden|overlay|scroll)$/;
 const POSITIONED_PATTERN = /^(absolute|fixed|relative|sticky)$/;
 const CONTAINING_CONTAIN_PATTERN = /\b(content|layout|paint|strict)\b/;
 const CONTAINING_WILL_CHANGE_PATTERN = /\b(filter|perspective|transform)\b/;
-const TOUCH_SWIPE_SLOP_PX = 8;
+export const TOUCH_SWIPE_SLOP_PX = 8;
 
 type ViewportState = {
   heightWithoutKeyboard: number;
@@ -668,6 +668,58 @@ export function useToolbarOverlayTrigger(
     },
     opening: () => {
       if (ownsOverlay) reportOverlayOpen(overlayId, true);
+    },
+  };
+}
+
+export function useToolbarOverlayButtonProps<
+  TKey extends React.KeyboardEvent = React.KeyboardEvent,
+  TMouse extends React.MouseEvent = React.MouseEvent,
+  TPointer extends React.PointerEvent = React.PointerEvent,
+>({
+  'aria-expanded': ariaExpanded,
+  'aria-haspopup': ariaHaspopup,
+  disabled,
+  onKeyDown,
+  onMouseDown,
+  onPointerCancel,
+  onPointerDown,
+}: {
+  'aria-expanded'?: React.AriaAttributes['aria-expanded'];
+  'aria-haspopup'?: React.AriaAttributes['aria-haspopup'];
+  disabled?: boolean;
+  onKeyDown?: (event: TKey) => void;
+  onMouseDown?: (event: TMouse) => void;
+  onPointerCancel?: (event: TPointer) => void;
+  onPointerDown?: (event: TPointer) => void;
+}) {
+  const overlayTrigger = useToolbarOverlayTrigger({
+    'aria-expanded': ariaExpanded,
+    'aria-haspopup': ariaHaspopup,
+  });
+
+  return {
+    onKeyDown: (event: TKey) => {
+      if (!disabled && ['Enter', ' ', 'ArrowDown'].includes(event.key)) {
+        overlayTrigger.opening();
+      }
+
+      onKeyDown?.(event);
+    },
+    onMouseDown: (event: TMouse) => {
+      event.preventDefault();
+      onMouseDown?.(event);
+    },
+    onPointerCancel: (event: TPointer) => {
+      overlayTrigger.cancelled();
+      onPointerCancel?.(event);
+    },
+    onPointerDown: (event: TPointer) => {
+      if (!disabled && event.button === 0 && !event.ctrlKey) {
+        overlayTrigger.opening();
+      }
+
+      onPointerDown?.(event);
     },
   };
 }

@@ -138,12 +138,26 @@ function visuallyHidden(
   );
 }
 
+function isInClosedDetails(element: Element): boolean {
+  for (
+    let closedDetails = element.parentElement?.closest('details:not([open])');
+    closedDetails;
+    closedDetails = closedDetails.parentElement?.closest('details:not([open])')
+  ) {
+    const summary = element.closest('summary');
+    if (!summary || summary.parentElement !== closedDetails) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function isVisibleElement(
   element: Element,
   getStyle: (el: Element) => CSSStyleDeclaration,
   win: Window
 ): boolean {
-  if (element.closest('[hidden]')) return false;
+  if (element.closest('[hidden]') || isInClosedDetails(element)) return false;
   const style = getStyle(element);
   if (hiddenByStyle(style)) return false;
   const rect = element.getBoundingClientRect();
@@ -187,7 +201,13 @@ function effectiveContentBottom(
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     if (!node.nodeValue?.trim()) continue;
     const parent = node.parentElement;
-    if (!parent || hiddenByStyle(getStyle(parent))) continue;
+    if (
+      !parent ||
+      hiddenByStyle(getStyle(parent)) ||
+      isInClosedDetails(parent)
+    ) {
+      continue;
+    }
     range.selectNodeContents(node);
     const { bottom: textBottom, height } = range.getBoundingClientRect();
     if (height > 0 && textBottom > bottom) {
@@ -374,6 +394,7 @@ function probeSurfaceInset(
     }
     const fullBleedAncestor = element.closest(FULL_BLEED_PREVIEW_ANCESTORS);
     if (fullBleedAncestor && surface.contains(fullBleedAncestor)) continue;
+    if (isInClosedDetails(element)) continue;
     const style = getStyle(element);
     const box = element.getBoundingClientRect();
     if (
@@ -402,7 +423,11 @@ function probeSurfaceInset(
     if (!text) continue;
     measured += 1;
     const parent = node.parentElement;
-    if (!parent || parent.closest('svg, script, style, template, noscript')) {
+    if (
+      !parent ||
+      parent.closest('svg, script, style, template, noscript') ||
+      isInClosedDetails(parent)
+    ) {
       continue;
     }
     const fullBleedAncestor = parent.closest(FULL_BLEED_PREVIEW_ANCESTORS);

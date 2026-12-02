@@ -56,8 +56,29 @@ function parseJson<T>(source: string, filePath: string) {
   }
 }
 
-async function readGeneration(root: string) {
+type GenerationCacheEntry = {
+  manifest: RegistryManifest;
+  marker: RegistryGeneration;
+  markerSource: string;
+  payloads: Map<string, RegistryPayload>;
+};
+
+const generationCache = new Map<string, GenerationCacheEntry>();
+
+async function readGeneration(root: string): Promise<GenerationCacheEntry> {
   const markerPath = path.join(root, 'src/__registry__/generation.json');
+  const markerSource = await readText(markerPath);
+
+  if (!markerSource) {
+    throw new Error('Registry generation metadata is missing.');
+  }
+
+  const cached = generationCache.get(root);
+
+  if (cached && cached.markerSource === markerSource) {
+    return cached;
+  }
+
   const metadataPath = path.join(
     root,
     'src/__registry__/registry-metadata.json'
@@ -66,13 +87,12 @@ async function readGeneration(root: string) {
     root,
     'src/__registry__/overlays/manifest.json'
   );
-  const [markerSource, metadataSource, manifestSource] = await Promise.all([
-    readText(markerPath),
+  const [metadataSource, manifestSource] = await Promise.all([
     readText(metadataPath),
     readText(manifestPath),
   ]);
 
-  if (!markerSource || !metadataSource || !manifestSource) {
+  if (!metadataSource || !manifestSource) {
     throw new Error('Registry generation metadata is missing.');
   }
 
@@ -88,21 +108,35 @@ async function readGeneration(root: string) {
     throw new Error('Registry generation metadata does not match.');
   }
 
-  return { manifest, marker };
+  const entry: GenerationCacheEntry = {
+    manifest,
+    marker,
+    markerSource,
+    payloads: new Map(),
+  };
+
+  if (generationCache.size > 16) generationCache.clear();
+  generationCache.set(root, entry);
+
+  return entry;
 }
 
 async function readVerifiedPayload({
+  cacheEntry,
   filePath,
   key,
-  manifest,
 }: {
+  cacheEntry: GenerationCacheEntry;
   filePath: string;
   key: string;
-  manifest: RegistryManifest;
 }) {
-  const expected = manifest.payloads[key];
+  const expected = cacheEntry.manifest.payloads[key];
 
   if (!expected) return null;
+
+  const cached = cacheEntry.payloads.get(key);
+
+  if (cached) return cached;
 
   const source = await readText(filePath);
   if (!source) {
@@ -112,7 +146,11 @@ async function readVerifiedPayload({
     throw new Error(`Registry payload does not match its generation: ${key}`);
   }
 
-  return parseJson<RegistryPayload>(source, filePath);
+  const parsed = parseJson<RegistryPayload>(source, filePath);
+
+  cacheEntry.payloads.set(key, parsed);
+
+  return parsed;
 }
 
 function getCombination(
@@ -125,34 +163,34 @@ function getCombination(
 }
 
 async function readStyledPayload({
+  cacheEntry,
   fileName,
-  manifest,
   root,
   style,
 }: {
+  cacheEntry: GenerationCacheEntry;
   fileName: string;
-  manifest: RegistryManifest;
   root: string;
   style: string;
 }) {
   const canonical = await readVerifiedPayload({
+    cacheEntry,
     filePath: path.join(root, 'public/r', fileName),
     key: `r/${fileName}`,
-    manifest,
   });
 
   if (!canonical) return null;
 
-  const combination = getCombination(manifest, style);
+  const combination = getCombination(cacheEntry.manifest, style);
   if (!combination) {
     throw new Error(`Registry manifest has no style: ${style}`);
   }
   if (!combination.files.includes(fileName)) return canonical;
 
   const overlay = await readVerifiedPayload({
+    cacheEntry,
     filePath: path.join(root, 'src/__registry__/overlays', style, fileName),
     key: `overlays/${style}/${fileName}`,
-    manifest,
   });
 
   if (!overlay) {
@@ -162,36 +200,6 @@ async function readStyledPayload({
   }
 
   return mergeRegistryOverlay(canonical, overlay, fileName);
-}
-
-async function isIndexedPayload({
-  fileName,
-  manifest,
-  root,
-  style,
-}: {
-  fileName: string;
-  manifest: RegistryManifest;
-  root: string;
-  style: string;
-}) {
-  if (fileName === 'registry.json') {
-    return true;
-  }
-
-  const index = await readStyledPayload({
-    fileName: 'registry.json',
-    manifest,
-    root,
-    style,
-  });
-  const itemName = fileName.slice(0, -'.json'.length);
-
-  if (!index) {
-    throw new Error('Registry manifest has no canonical index payload.');
-  }
-
-  return index.items?.some((item) => item.name === itemName) ?? false;
 }
 
 export async function createRegistryResponse({
@@ -211,20 +219,19 @@ export async function createRegistryResponse({
 
   if (!registryStyle || !ITEM_FILE_REGEX.test(fileName)) return null;
 
-  const { manifest } = await readGeneration(root);
+  const cacheEntry = await readGeneration(root);
   const normalizedStyle = `${registryStyle.base}-${registryStyle.style}`;
-  const isIndexed = await isIndexedPayload({
-    fileName,
-    manifest,
-    root,
-    style: normalizedStyle,
-  });
 
-  if (!isIndexed) return null;
+  if (
+    fileName !== 'registry.json' &&
+    !cacheEntry.manifest.payloads[`r/${fileName}`]
+  ) {
+    return null;
+  }
 
   const payload = await readStyledPayload({
+    cacheEntry,
     fileName,
-    manifest,
     root,
     style: normalizedStyle,
   });

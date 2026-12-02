@@ -373,9 +373,12 @@ function TextFloatingToolbar({
     null
   );
   const latestSelectionRef = React.useRef<Range | null>(null);
-  const [dismissedSelection, setDismissedSelection] =
-    React.useState<Range | null>(null);
-  const yieldSelectionRef = React.useRef<Range | null>(null);
+  const [dismissed, setDismissed] = React.useState(false);
+  const dismissedRangeRef = React.useRef<Range | null>(null);
+  const suppressDismissResetRef = React.useRef(false);
+  const suppressTimerRef = React.useRef<
+    ReturnType<typeof globalThis.setTimeout> | undefined
+  >(undefined);
   const lastDismissSeqRef = React.useRef(yieldState.dismissSeq);
   const [mouseDownOpen, setMouseDownOpen] = React.useState<boolean | null>(
     null
@@ -385,17 +388,21 @@ function TextFloatingToolbar({
   const barRef = React.useRef<HTMLDivElement>(null);
 
   useIsomorphicLayoutEffect(() => {
-    if (yieldState.dismissActive) {
-      yieldSelectionRef.current = selectionRange;
-    }
     if (yieldState.dismissSeq !== lastDismissSeqRef.current) {
       lastDismissSeqRef.current = yieldState.dismissSeq;
-      if (yieldSelectionRef.current) {
-        setDismissedSelection(yieldSelectionRef.current);
+      if (latestSelectionRef.current) {
+        dismissedRangeRef.current = latestSelectionRef.current.cloneRange();
+        setDismissed(true);
       }
-      yieldSelectionRef.current = null;
     }
-  }, [selectionRange, yieldState.dismissActive, yieldState.dismissSeq]);
+  }, [yieldState.dismissSeq]);
+
+  React.useEffect(
+    () => () => {
+      globalThis.clearTimeout(suppressTimerRef.current);
+    },
+    []
+  );
 
   const ownerDoc =
     editableElement?.ownerDocument ??
@@ -408,9 +415,7 @@ function TextFloatingToolbar({
     mouseDownOpen !== false &&
     (ownedOverlayOpen ||
       barFocused ||
-      (selectionRange !== null &&
-        (editorFocused || readOnly) &&
-        dismissedSelection !== selectionRange));
+      (selectionRange !== null && (editorFocused || readOnly) && !dismissed));
   const openStateRef = React.useRef(open);
 
   React.useEffect(() => {
@@ -466,10 +471,16 @@ function TextFloatingToolbar({
           : sameRange(latestSelectionRef.current, next);
 
       if (!same) {
-        latestSelectionRef.current = next ? next.cloneRange() : null;
-        setSelectionRange(latestSelectionRef.current);
-        if (!latestSelectionRef.current) {
-          setDismissedSelection(null);
+        const cloned = next ? next.cloneRange() : null;
+
+        latestSelectionRef.current = cloned;
+        setSelectionRange(cloned);
+
+        if (suppressDismissResetRef.current) {
+          dismissedRangeRef.current = cloned;
+        } else if (!cloned || !sameRange(dismissedRangeRef.current, cloned)) {
+          dismissedRangeRef.current = null;
+          setDismissed(false);
         }
       }
     };
@@ -505,20 +516,36 @@ function TextFloatingToolbar({
           const el = barRef.current;
           const doc = el?.ownerDocument;
           const NodeCtor = doc?.defaultView?.Node ?? Node;
-
-          if (
-            el &&
-            doc &&
+          const returningFocus =
+            !!el &&
+            !!doc &&
             doc.activeElement instanceof NodeCtor &&
-            el.contains(doc.activeElement)
-          ) {
-            editor.api.dom.focus();
-          }
+            el.contains(doc.activeElement);
+
+          dismissedRangeRef.current =
+            latestSelectionRef.current?.cloneRange() ??
+            selectionRange?.cloneRange() ??
+            null;
+          setDismissed(true);
           setBarFocused(false);
+
+          if (returningFocus) {
+            // Focus restoration re-exports the editor selection synchronously or on the next selectionchange tick.
+            suppressDismissResetRef.current = true;
+            globalThis.clearTimeout(suppressTimerRef.current);
+            editor.api.dom.focus();
+            suppressTimerRef.current = globalThis.setTimeout(() => {
+              suppressDismissResetRef.current = false;
+              suppressTimerRef.current = undefined;
+            }, 0);
+          }
+
+          return;
         }
-        setDismissedSelection(
-          nextOpen ? null : (latestSelectionRef.current ?? selectionRange)
-        );
+
+        suppressDismissResetRef.current = false;
+        dismissedRangeRef.current = null;
+        setDismissed(false);
       }}
       onOverlayOpenChange={setOwnedOverlayOpen}
     >

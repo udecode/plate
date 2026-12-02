@@ -3,6 +3,7 @@ import {
   type HotkeySpec,
   usesAppleDOMHotkeys,
 } from 'platejs/dom';
+import { useOptionalEditor } from 'platejs/react';
 import type * as React from 'react';
 
 import { useMounted } from '@/registry/hooks/use-mounted';
@@ -31,12 +32,19 @@ export type Shortcut = {
  * unknown on the server, so it formats nothing until mounted.
  */
 export function useFormatShortcut() {
+  const editor = useOptionalEditor();
   const mounted = useMounted();
 
   return (keys?: ShortcutKeys): Shortcut | undefined => {
     if (!keys || !mounted) return undefined;
 
-    const apple = usesAppleDOMHotkeys(document);
+    const ownerDoc =
+      editor?.api.dom.resolveWindow()?.document ??
+      (typeof document === 'undefined' ? undefined : document);
+
+    if (!ownerDoc) return undefined;
+
+    const apple = usesAppleDOMHotkeys(ownerDoc);
     const spec =
       typeof keys === 'object' && 'apple' in keys
         ? keys[apple ? 'apple' : 'other']

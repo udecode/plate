@@ -16,6 +16,7 @@ import * as React from 'react';
 
 import {
   isToolbarSwipe,
+  TOUCH_SWIPE_SLOP_PX,
   useToolbarScrollDismiss,
 } from '@/registry/components/editor/toolbar-overlay';
 
@@ -63,7 +64,6 @@ type FloatingPopoverContextValue = {
   ) => void;
 };
 
-const TOUCH_SWIPE_SLOP_PX = 8;
 const openPopoverStack: symbol[] = [];
 const handledEscapeEvents = new WeakSet<KeyboardEvent>();
 

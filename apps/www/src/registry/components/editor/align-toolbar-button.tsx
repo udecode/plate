@@ -42,10 +42,12 @@ export function AlignToolbarButton() {
     getProp: (node) =>
       ElementApi.isElement(node) ? (node.textAlign ?? 'default') : undefined,
   });
-  const block = useEditorSelector((current) =>
-    current.read.selection()
-      ? (current.read.nodes.blocks({ mode: 'lowest' })[0]?.[0] ?? null)
-      : null
+  const block = useEditorSelector(
+    (current) =>
+      current.read.selection()
+        ? (current.read.nodes.blocks({ mode: 'lowest' })[0]?.[0] ?? null)
+        : null,
+    { dependsOn: ['document', 'selection'] }
   );
   const triggerRef = React.useRef<HTMLButtonElement>(null);
   const [rtl, setRtl] = React.useState(false);

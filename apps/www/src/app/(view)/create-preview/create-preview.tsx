@@ -237,7 +237,7 @@ export function CreatePreview({
     <>
       {theme && !themeFailed && <style>{getThemeCss(theme)}</style>}
       <div
-        className="relative bg-background"
+        className={`style-${style} relative bg-background`}
         data-preview-base={base}
         data-preview-editor={editor}
         data-preview-rtl={rtl ? 'true' : 'false'}

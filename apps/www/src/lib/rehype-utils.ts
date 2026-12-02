@@ -125,22 +125,6 @@ export function getRegistryDefinition(name: string, isShadcn?: boolean) {
   return registryTarget.items.find((item) => item.name === name);
 }
 
-// export function getComponentSourceFileContent(node: UnistNode) {
-//   const src = getNodeAttributeByName(node, 'src')?.value as string;
-
-//   if (!src) {
-//     return '';
-//   }
-
-//   // Read the source file.
-//   const filePath = path.join(process.cwd(), src);
-//   let source = fs.readFileSync(filePath, 'utf8');
-
-//   source = fixImport(source);
-
-//   return source;
-// }
-
 export function getAllFiles(
   name: string,
   seen = new Set<string>(),
@@ -259,48 +243,6 @@ export function getAllDependencies(
 
   return Array.from(new Set(deps));
 }
-// function processFiles(
-//   files: ({ path: string } | string)[],
-//   styleName: string
-// ): {
-//   code: string;
-//   file: string;
-//   language: string;
-//   name: string;
-//   type: string;
-// }[] {
-//   return files
-//     .map((fileOrObj) => {
-//       const file = typeof fileOrObj === 'string' ? fileOrObj : fileOrObj.path;
-
-//       const filePath = path.join(
-//         process.cwd(),
-//         'src/registry',
-//         styleName,
-//         file
-//       );
-//       let source: string;
-
-//       try {
-//         source = fs.readFileSync(filePath, 'utf8');
-//       } catch (error) {
-//         console.error(`Error reading file ${filePath}:`, error);
-
-//         return null;
-//       }
-
-//       source = fixImport(source);
-
-//       return {
-//         code: source,
-//         file,
-//         language: path.extname(file).slice(1),
-//         name: path.basename(file),
-//         type: getFileType(file),
-//       };
-//     })
-//     .filter(Boolean) as any;
-// }
 
 export async function getRegistryItem(
   name: string,

@@ -47,6 +47,7 @@ function MountedClearFormattingToolbarButton(
       {...shortcutProps}
       disabled={disabled}
       onClick={() => {
+        if (editor.read.view.isReadOnly()) return;
         formatting.update.clear();
         editor.api.dom.focus();
       }}

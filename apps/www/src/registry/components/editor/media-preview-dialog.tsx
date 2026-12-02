@@ -165,8 +165,6 @@ export const MediaPreviewPlugin = definePlugin('mediaPreview', {
 
 export function MediaPreviewDialog({ editableRef }: EditableSiblingProps) {
   const editor = useEditor();
-  const { api } = editor.plugin(MediaPreviewPlugin);
-  const preview = useViewStore(MediaPreviewPlugin, (state) => state);
   // Each Editable of the view mounts this slot; only the one that opened the
   // preview shows it.
   const isOpen = useViewStore(
@@ -192,63 +190,88 @@ export function MediaPreviewDialog({ editableRef }: EditableSiblingProps) {
       }
     };
   }, [editableRef, editor]);
-  const {
-    boundingClientRect,
-    currentPreview,
-    isEditingScale,
-    previewList,
-    scale,
-    translate,
-  } = preview;
-  const currentPreviewIndex = currentPreview ? findPreviewIndex(preview) : null;
-  const prevDisabled = currentPreviewIndex === 0;
-  const nextDisabled = currentPreviewIndex === previewList.length - 1;
+
+  if (!isOpen) return null;
+
+  return <MediaPreviewDialogContent />;
+}
+
+function MediaPreviewDialogContent() {
+  const editor = useEditor();
+  const { api, viewStore } = editor.plugin(MediaPreviewPlugin);
+  const currentPreview = useViewStore(
+    MediaPreviewPlugin,
+    (state) => state.currentPreview
+  );
+  const isEditingScale = useViewStore(
+    MediaPreviewPlugin,
+    (state) => state.isEditingScale
+  );
+  const scale = useViewStore(MediaPreviewPlugin, (state) => state.scale);
+  const navState = useViewStore(
+    MediaPreviewPlugin,
+    (state) => {
+      const index = state.currentPreview ? findPreviewIndex(state) : null;
+
+      return {
+        nextDisabled: index === state.previewList.length - 1,
+        prevDisabled: index === 0,
+      };
+    },
+    (a, b) =>
+      a.prevDisabled === b.prevDisabled && a.nextDisabled === b.nextDisabled
+  );
+  const { nextDisabled, prevDisabled } = navState;
   const zoomOutDisabled = scale <= 0.5;
   const zoomInDisabled = scale >= 2;
   const downloadDisabled = !currentPreview?.url;
 
   React.useEffect(() => {
-    if (!isOpen) return undefined;
+    const win = editor.api.dom.resolveWindow();
+
+    if (!win) return undefined;
 
     const onWheel = (event: WheelEvent) => {
-      if (scale <= 1 || !boundingClientRect) return;
+      const currentScale = viewStore.get('scale');
+      const boundingClientRect = viewStore.get('boundingClientRect');
+
+      if (currentScale <= 1 || !boundingClientRect) return;
 
       event.preventDefault();
 
       const { deltaX, deltaY } = event;
-      const { x, y } = translate;
+      const { x, y } = viewStore.get('translate');
       const { bottom, left, right, top } = boundingClientRect;
       let nextX = x - deltaX / SCROLL_SPEED;
       let nextY = y - deltaY / SCROLL_SPEED;
 
-      if (left - deltaX / SCROLL_SPEED > window.innerWidth / 2 && deltaX < 0) {
+      if (left - deltaX / SCROLL_SPEED > win.innerWidth / 2 && deltaX < 0) {
         nextX = x;
       }
-      if (right - deltaX / SCROLL_SPEED < window.innerWidth / 2 && deltaX > 0) {
+      if (right - deltaX / SCROLL_SPEED < win.innerWidth / 2 && deltaX > 0) {
         nextX = x;
       }
-      if (top - deltaY / SCROLL_SPEED > window.innerHeight / 2 && deltaY < 0) {
+      if (top - deltaY / SCROLL_SPEED > win.innerHeight / 2 && deltaY < 0) {
         nextY = y;
       }
-      if (
-        bottom - deltaY / SCROLL_SPEED < window.innerHeight / 2 &&
-        deltaY > 0
-      ) {
+      if (bottom - deltaY / SCROLL_SPEED < win.innerHeight / 2 && deltaY > 0) {
         nextY = y;
       }
 
       api.setTranslate({ x: nextX, y: nextY });
     };
 
-    document.addEventListener('wheel', onWheel, { passive: false });
+    win.document.addEventListener('wheel', onWheel, { passive: false });
 
     return () => {
-      document.removeEventListener('wheel', onWheel);
+      win.document.removeEventListener('wheel', onWheel);
     };
-  }, [api, boundingClientRect, isOpen, scale, translate]);
+  }, [api, editor, viewStore]);
 
   React.useEffect(() => {
-    if (!isOpen) return undefined;
+    const win = editor.api.dom.resolveWindow();
+
+    if (!win) return undefined;
 
     const onKeyDown = (event: KeyboardEvent) => {
       if (isHotkey('escape', event)) {
@@ -271,26 +294,29 @@ export function MediaPreviewDialog({ editableRef }: EditableSiblingProps) {
     };
 
     // Capture so an editor or popover handler cannot swallow Escape first.
-    document.addEventListener('keydown', onKeyDown, true);
+    win.document.addEventListener('keydown', onKeyDown, true);
 
     return () => {
-      document.removeEventListener('keydown', onKeyDown, true);
+      win.document.removeEventListener('keydown', onKeyDown, true);
     };
-  }, [api, isEditingScale, isOpen]);
+  }, [api, editor, isEditingScale]);
 
   const handleDownload = () => {
-    if (!currentPreview?.url) return;
+    const win = editor.api.dom.resolveWindow();
 
-    const link = document.createElement('a');
-    link.download = getImageDownloadFilename(currentPreview.url);
+    if (!currentPreview?.url || !win) return;
+
+    const link = win.document.createElement('a');
+    link.download = getImageDownloadFilename(
+      currentPreview.url,
+      win.location.href
+    );
     link.href = currentPreview.url;
     link.rel = 'noopener noreferrer';
-    document.body.append(link);
+    win.document.body.append(link);
     link.click();
     link.remove();
   };
-
-  if (!isOpen) return null;
 
   const win = editor.api.dom.resolveWindow();
 
@@ -299,7 +325,7 @@ export function MediaPreviewDialog({ editableRef }: EditableSiblingProps) {
   // Portal to the body so no ancestor stacking context or overlay covers it.
   return createPortal(
     <div
-      className="fixed start-0 top-0 z-50 h-screen w-screen select-none"
+      className="fixed start-0 top-0 z-50 h-screen w-screen select-none print:hidden"
       onContextMenu={(e) => {
         e.stopPropagation();
       }}
@@ -503,9 +529,9 @@ function ScaleInput({
   );
 }
 
-function getImageDownloadFilename(url: string) {
+function getImageDownloadFilename(url: string, baseHref: string) {
   try {
-    const { pathname } = new URL(url, window.location.href);
+    const { pathname } = new URL(url, baseHref);
     const filename = pathname.split('/').findLast(Boolean);
 
     return filename || DEFAULT_DOWNLOAD_FILENAME;

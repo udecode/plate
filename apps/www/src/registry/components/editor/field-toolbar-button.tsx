@@ -40,13 +40,14 @@ function FieldToolbarButtonInner() {
   );
   const [open, setOpen] = React.useState(false);
   const disabled = readOnly || filling;
-
-  if (open && disabled) setOpen(false);
-
   const menuOpen = open && !disabled;
 
   return (
-    <DropdownMenu open={menuOpen} onOpenChange={setOpen} modal={false}>
+    <DropdownMenu
+      open={menuOpen}
+      onOpenChange={(nextOpen) => setOpen(!disabled && nextOpen)}
+      modal={false}
+    >
       <DropdownMenuTrigger disabled={disabled}>
         <ToolbarButton
           disabled={disabled}

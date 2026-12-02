@@ -21,7 +21,8 @@ export function LinkToolbarButton(
     (innerEditor) =>
       canTrigger &&
       !!innerEditor.read.selection() &&
-      innerEditor.read.nodes.some({ type: linkPlugin })
+      innerEditor.read.nodes.some({ type: linkPlugin }),
+    { dependsOn: ['document', 'selection'] }
   );
   const buttonProps = { tooltip: 'Link', ...props };
   const shortcutProps = useShortcutProps(
