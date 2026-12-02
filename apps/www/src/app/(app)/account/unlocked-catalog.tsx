@@ -13,6 +13,7 @@ import {
   TerminalIcon,
   WrenchIcon,
 } from 'lucide-react';
+import type { Route } from 'next';
 import Link from 'next/link';
 import * as React from 'react';
 
@@ -222,7 +223,7 @@ export function UnlockedCatalog({
   apiUrl: string;
   entitlement: CatalogEntitlement;
   locale: AccountLocale;
-  pricingPath: string;
+  pricingPath: Route;
 }) {
   const t = COPY[locale];
   const categoryLabels = CATEGORY_LABELS[locale];
