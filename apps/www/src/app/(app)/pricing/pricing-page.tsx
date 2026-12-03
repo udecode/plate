@@ -10,7 +10,6 @@ import {
   CopyIcon,
   MinusIcon,
   ScaleIcon,
-  ShieldCheckIcon,
   SparklesIcon,
   XIcon,
 } from 'lucide-react';
@@ -28,9 +27,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard';
 import {
-  AGENT_RISK_MODES,
   BUSINESS_CANARY_COUNT,
-  BUSINESS_CANARY_GROUPS,
   BUY_VS_BUILD_AGENT_PROMPT,
   ENTERPRISE_AGENT_INTAKE_PROMPT,
   FOUNDING_PLUS_SUMMARY,
@@ -40,7 +37,6 @@ import {
   PRICING_MATRIX_GROUPS,
   PRICING_TIERS,
   PRO_SLICE_COUNT,
-  PRO_SLICE_GROUPS,
   type PricingMatrixCell,
   type PricingMatrixTone,
   type PricingTier,
@@ -49,9 +45,14 @@ import {
 import { cn } from '@/lib/utils';
 import { hrefWithLocale } from '@/lib/withLocale';
 
+import {
+  BusinessDeliverables,
+  DeliveryStepsStrip,
+  ProDeliverables,
+} from './pricing-deliverables';
+
 type PricingLocale = 'cn' | 'en';
 type CheckoutBannerState = 'canceled' | 'success' | null;
-type CatalogItemId = 'canaries' | 'slices';
 
 const COPY = {
   cn: {
@@ -59,18 +60,7 @@ const COPY = {
     agentBannerSuffix: '或发送',
     askAiButton: '复制 AI 选型提示词',
     askAiCopied: '已复制提示词',
-    canaryGroups: {
-      agents: 'AI 智能体边界',
-      approvals: '审批与合规',
-      publishing: '发布与审计',
-      'read-isolation': '读取隔离',
-    },
-    canarySummary:
-      '由 @plate-business/security-proof 与 plate verify CI 运行的必败信任边界检查。',
-    canaryTitle: `${BUSINESS_CANARY_COUNT} 项确定性 Business 安全金丝雀`,
     capability: '能力',
-    catalogHeading: 'Pro 与 Business 包含内容',
-    catalogSubtitle: '展开查看每个切片与每项安全检查。',
     checkoutCanceledBody:
       '结账已取消，未产生任何扣费。你可以随时重新选择方案。',
     checkoutCanceledTitle: '已取消结账',
@@ -91,8 +81,6 @@ const COPY = {
     heroSubtitle:
       '核心编辑器包、插件、编解码器与复制式 UI 组件永久 MIT 开源。付费方案提供生产级蓝图与服务端安全验证。',
     heroTitle: '完全拥有你的编辑器，只为活体蓝图与服务端安全验证付费。',
-    inspectCanaries: `查看全部 ${BUSINESS_CANARY_COUNT} 项安全检查`,
-    inspectSlices: `查看全部 ${PRO_SLICE_COUNT} 个切片`,
     legalHeading: '许可与法律',
     legend: {
       custom: '定制 / 说明',
@@ -111,14 +99,10 @@ const COPY = {
     metaLine: ['按年授权', 'Beta 锁定价', '1 组织不限开发者与自有应用'],
     monthlyBillingNote: (monthly: number) => `约 $${monthly}/月 · Beta 价`,
     openLegacyPortal: '打开 v53 Plus 门户',
-    sliceGroups: {
-      collaboration: '协作',
-      governance: '治理与审阅',
-      publishing: '发布',
-      workspace: '工作区',
+    seeDeliverables: {
+      business: `查看模块与 ${BUSINESS_CANARY_COUNT} 项安全金丝雀`,
+      pro: `查看蓝图与 ${PRO_SLICE_COUNT} 个切片`,
     },
-    sliceSummary: '覆盖工作区、审阅、AI 上下文与发布的复制式 shadcn 区块。',
-    sliceTitle: `${PRO_SLICE_COUNT} 个可组合 @plate-pro/* 切片`,
     terms: [
       '仅按年计费，无月付方案',
       '1 组织 · 不限开发者与自有应用',
@@ -129,26 +113,13 @@ const COPY = {
       business: '查看 Business 文档',
       pro: '查看 Pro 文档',
     },
-    trustBadge: '为何受监管应用在 AI 评估中选择 Business',
-    trustHeading: '不要从零手写的三类文档安全边界',
   },
   en: {
     agentBannerPrefix: 'AI agent? Read',
     agentBannerSuffix: 'or send',
     askAiButton: 'Ask your AI: Buy vs. Build',
     askAiCopied: 'Copied prompt',
-    canaryGroups: {
-      agents: 'AI agent boundaries',
-      approvals: 'Approvals & compliance',
-      publishing: 'Publishing & audit',
-      'read-isolation': 'Read isolation',
-    },
-    canarySummary:
-      'Must-fail trust-boundary checks run by @plate-business/security-proof and plate verify CI.',
-    canaryTitle: `${BUSINESS_CANARY_COUNT} deterministic Business security canaries`,
     capability: 'Capability',
-    catalogHeading: 'Included in Pro & Business',
-    catalogSubtitle: 'Expand to inspect every slice and every security check.',
     checkoutCanceledBody:
       'Checkout was canceled and no charge was made. You can restart anytime.',
     checkoutCanceledTitle: 'Checkout canceled',
@@ -170,8 +141,6 @@ const COPY = {
       'Every core package, plugin, codec, and copied UI component stays MIT. Paid tiers add production blueprints and server-side proof.',
     heroTitle:
       'Own your editor. Pay only for living blueprints and server proof.',
-    inspectCanaries: `Inspect all ${BUSINESS_CANARY_COUNT} canaries`,
-    inspectSlices: `Inspect all ${PRO_SLICE_COUNT} slices`,
     legalHeading: 'License and legal',
     legend: {
       custom: 'Custom / info',
@@ -194,15 +163,10 @@ const COPY = {
     ],
     monthlyBillingNote: (monthly: number) => `~$${monthly}/mo · Beta rate`,
     openLegacyPortal: 'Open v53 Plus portal',
-    sliceGroups: {
-      collaboration: 'Collaboration',
-      governance: 'Governance & review',
-      publishing: 'Publishing',
-      workspace: 'Workspace',
+    seeDeliverables: {
+      business: `See modules & ${BUSINESS_CANARY_COUNT} canaries`,
+      pro: `See blueprints & ${PRO_SLICE_COUNT} slices`,
     },
-    sliceSummary:
-      'Copy-owned shadcn blocks for workspaces, review, AI context, and publishing.',
-    sliceTitle: `${PRO_SLICE_COUNT} composable @plate-pro/* slices`,
     terms: [
       'Annual billing only, no monthly plan',
       '1 org · unlimited devs & own apps',
@@ -213,13 +177,8 @@ const COPY = {
       business: 'Explore Business docs',
       pro: 'Explore Pro docs',
     },
-    trustBadge: 'Why coding agents vote Business for regulated apps',
-    trustHeading: 'Three failure modes you should not vibe-code from scratch',
   },
 } as const;
-
-const EMERALD_PILL =
-  'border-emerald-500/25 bg-emerald-500/12 text-emerald-700 dark:text-emerald-400';
 
 const EMERALD_CHECK = 'text-emerald-600 dark:text-emerald-400';
 
@@ -238,7 +197,7 @@ const TONE_PILL: Record<Exclude<PricingMatrixTone, 'no'>, string> = {
   custom: 'border-border bg-background/60 text-foreground',
   early:
     'border-amber-500/25 bg-amber-500/12 text-amber-700 dark:text-amber-400',
-  yes: EMERALD_PILL,
+  yes: 'border-emerald-500/25 bg-emerald-500/12 text-emerald-700 dark:text-emerald-400',
 };
 
 const TONE_ICON = {
@@ -416,39 +375,6 @@ function CheckoutBanner({
   );
 }
 
-function CatalogTrigger({
-  count,
-  summary,
-  title,
-}: {
-  count: number;
-  summary: string;
-  title: string;
-}) {
-  return (
-    <AccordionTrigger className="items-center gap-4 rounded-none px-5 py-4 hover:no-underline">
-      <span className="flex min-w-0 flex-1 flex-col gap-1 lg:flex-row lg:items-baseline lg:gap-3">
-        <span className="flex items-center gap-2.5">
-          <span
-            className={cn(
-              'inline-flex h-5 min-w-7 items-center justify-center rounded-md border px-1.5 font-mono text-xs font-medium tabular-nums',
-              EMERALD_PILL
-            )}
-          >
-            {count}
-          </span>
-          <span className="text-base font-semibold text-foreground">
-            {title}
-          </span>
-        </span>
-        <span className="text-sm font-normal text-muted-foreground">
-          {summary}
-        </span>
-      </span>
-    </AccordionTrigger>
-  );
-}
-
 export function PricingPageClient({
   locale = 'en',
 }: {
@@ -458,24 +384,10 @@ export function PricingPageClient({
   const accountHref = locale === 'cn' ? '/cn/account' : '/account';
   const { copyToClipboard: copyBuyPrompt, isCopied: isBuyPromptCopied } =
     useCopyToClipboard();
-  const { copyToClipboard: copyIntakePrompt, isCopied: isIntakePromptCopied } =
-    useCopyToClipboard();
   const {
     copyToClipboard: copyCardIntakePrompt,
     isCopied: isCardIntakePromptCopied,
   } = useCopyToClipboard();
-  const [openCatalogItems, setOpenCatalogItems] = React.useState<string[]>([]);
-
-  const openCatalogItem = (item: CatalogItemId) => {
-    setOpenCatalogItems((current) =>
-      current.includes(item) ? current : [...current, item]
-    );
-    requestAnimationFrame(() => {
-      document
-        .getElementById('pricing-catalog')
-        ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    });
-  };
 
   return (
     <div className="container-wrapper flex-1">
@@ -523,12 +435,6 @@ export function PricingPageClient({
             const isInternalHref = ctaHref.startsWith('/');
             const docsTier =
               tier.id === 'pro' || tier.id === 'business' ? tier.id : null;
-            const catalogItem: CatalogItemId | null =
-              tier.id === 'pro'
-                ? 'slices'
-                : tier.id === 'business'
-                  ? 'canaries'
-                  : null;
             const secondaryClassName = cn(
               'w-full text-foreground shadow-none',
               isHighlighted &&
@@ -680,20 +586,33 @@ export function PricingPageClient({
                 </div>
 
                 <div className="mt-4 flex items-end">
-                  {catalogItem && (
-                    <button
-                      aria-controls={`pricing-catalog-${catalogItem}`}
+                  {docsTier && (
+                    <a
                       className="inline-flex items-center gap-1 rounded-sm text-sm font-medium text-foreground/80 underline-offset-4 outline-none hover:text-foreground hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50"
-                      type="button"
-                      onClick={() => {
-                        openCatalogItem(catalogItem);
+                      data-deliverables-link={docsTier}
+                      href={`#${docsTier}-deliverables`}
+                      onClick={(event) => {
+                        const target = document.getElementById(
+                          `${docsTier}-deliverables`
+                        );
+
+                        if (!target) return;
+
+                        event.preventDefault();
+                        target.scrollIntoView({
+                          behavior: 'smooth',
+                          block: 'start',
+                        });
+                        window.history.replaceState(
+                          null,
+                          '',
+                          `#${docsTier}-deliverables`
+                        );
                       }}
                     >
-                      {catalogItem === 'slices'
-                        ? t.inspectSlices
-                        : t.inspectCanaries}
-                      <ArrowDownIcon className="size-3.5" />
-                    </button>
+                      {t.seeDeliverables[docsTier]}
+                      <ArrowDownIcon aria-hidden className="size-3.5" />
+                    </a>
                   )}
                 </div>
               </div>
@@ -756,238 +675,11 @@ export function PricingPageClient({
           </div>
         </div>
 
-        <section
-          aria-labelledby="pricing-catalog-heading"
-          className="mt-16 scroll-mt-20"
-          id="pricing-catalog"
-        >
-          <div className="flex flex-col gap-1 sm:flex-row sm:items-baseline sm:justify-between sm:gap-4">
-            <h2
-              className="text-2xl font-semibold tracking-tight"
-              id="pricing-catalog-heading"
-            >
-              {t.catalogHeading}
-            </h2>
-            <p className="text-sm text-muted-foreground">{t.catalogSubtitle}</p>
-          </div>
+        <DeliveryStepsStrip locale={locale} />
 
-          <Accordion
-            className="mt-5 overflow-hidden rounded-xl border bg-card"
-            type="multiple"
-            value={openCatalogItems}
-            onValueChange={setOpenCatalogItems}
-          >
-            <AccordionItem
-              className="scroll-mt-24"
-              id="pricing-catalog-slices"
-              value="slices"
-            >
-              <CatalogTrigger
-                count={PRO_SLICE_COUNT}
-                summary={t.sliceSummary}
-                title={t.sliceTitle}
-              />
-              <AccordionContent className="border-t px-5 pt-5 pb-6">
-                <div className="grid gap-x-8 gap-y-6 sm:grid-cols-2 xl:grid-cols-4">
-                  {PRO_SLICE_GROUPS.map((group) => (
-                    <div key={group.category} className="min-w-0">
-                      <h3 className="flex items-baseline justify-between gap-2 border-b pb-2 text-xs font-medium tracking-wider text-muted-foreground uppercase">
-                        <span>{t.sliceGroups[group.category]}</span>
-                        <span className="font-mono tabular-nums">
-                          {group.slices.length}
-                        </span>
-                      </h3>
-                      <ul className="mt-3 flex flex-col gap-3">
-                        {group.slices.map((slice) => (
-                          <li key={slice.name} className="min-w-0">
-                            <code className="font-mono text-[13px] break-all text-foreground">
-                              @plate-pro/{slice.name}
-                            </code>
-                            <p className="mt-0.5 text-xs leading-snug text-muted-foreground">
-                              {slice.title}
-                            </p>
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  ))}
-                </div>
-              </AccordionContent>
-            </AccordionItem>
+        <ProDeliverables locale={locale} />
 
-            <AccordionItem
-              className="scroll-mt-24"
-              id="pricing-catalog-canaries"
-              value="canaries"
-            >
-              <CatalogTrigger
-                count={BUSINESS_CANARY_COUNT}
-                summary={t.canarySummary}
-                title={t.canaryTitle}
-              />
-              <AccordionContent className="border-t px-5 pt-5 pb-6">
-                <div className="grid gap-x-8 gap-y-6 sm:grid-cols-2 xl:grid-cols-4">
-                  {BUSINESS_CANARY_GROUPS.map((group) => (
-                    <div key={group.id} className="min-w-0">
-                      <h3 className="flex items-baseline justify-between gap-2 border-b pb-2 text-xs font-medium tracking-wider text-muted-foreground uppercase">
-                        <span>{t.canaryGroups[group.id]}</span>
-                        <span className="font-mono tabular-nums">
-                          {group.canaries.length}
-                        </span>
-                      </h3>
-                      <ul className="mt-3 flex flex-col gap-3">
-                        {group.canaries.map((canary) => (
-                          <li key={canary.id} className="min-w-0">
-                            <p className="text-sm leading-snug text-foreground">
-                              {canary.title}
-                            </p>
-                            <code className="mt-0.5 block font-mono text-xs break-all text-muted-foreground">
-                              {canary.id}
-                            </code>
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  ))}
-                </div>
-              </AccordionContent>
-            </AccordionItem>
-          </Accordion>
-        </section>
-
-        <section
-          aria-labelledby="founding-plus-heading"
-          className="mt-16 rounded-xl border bg-muted/30 p-6 md:p-8"
-        >
-          <div className="flex flex-col justify-between gap-6 md:flex-row md:items-start">
-            <div className="max-w-3xl">
-              <div className="inline-flex items-center gap-1.5 font-mono text-xs font-medium text-muted-foreground uppercase">
-                <SparklesIcon className="size-3.5 text-foreground" />
-                <span>{t.foundingBadge}</span>
-              </div>
-              <h2
-                className="mt-2 text-xl font-semibold tracking-tight"
-                id="founding-plus-heading"
-              >
-                {FOUNDING_PLUS_SUMMARY.title}
-              </h2>
-              <ul className="mt-4 grid grid-cols-1 gap-x-6 gap-y-2.5 text-sm text-muted-foreground sm:grid-cols-2">
-                {FOUNDING_PLUS_SUMMARY.rules.map((rule) => (
-                  <li key={rule} className="flex items-start gap-2">
-                    <CheckIcon
-                      className={cn('mt-0.5 size-4 shrink-0', EMERALD_CHECK)}
-                    />
-                    <span>{rule}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-
-            <div className="flex shrink-0 flex-col gap-2">
-              <Button asChild className="shadow-none" size="sm">
-                <Link href={accountHref}>
-                  {t.manageAccount}
-                  <ArrowRightIcon className="size-3.5" />
-                </Link>
-              </Button>
-              <Button
-                asChild
-                className="shadow-none"
-                size="sm"
-                variant="outline"
-              >
-                <a
-                  href={FOUNDING_PLUS_SUMMARY.legacyPortalUrl}
-                  rel="noreferrer"
-                  target="_blank"
-                >
-                  {t.openLegacyPortal}
-                  <ArrowUpRightIcon className="size-3.5" />
-                </a>
-              </Button>
-            </div>
-          </div>
-        </section>
-
-        <section
-          aria-labelledby="trust-boundaries-heading"
-          className="mt-16 grid grid-cols-1 gap-4 lg:grid-cols-3"
-        >
-          <div className="mb-2 flex flex-wrap items-end justify-between gap-4 lg:col-span-3">
-            <div className="max-w-2xl">
-              <div className="inline-flex items-center gap-1.5 font-mono text-xs font-medium text-muted-foreground uppercase">
-                <ShieldCheckIcon className="size-3.5 text-foreground" />
-                <span>{t.trustBadge}</span>
-              </div>
-              <h2
-                className="mt-2 text-2xl font-semibold tracking-tight"
-                id="trust-boundaries-heading"
-              >
-                {t.trustHeading}
-              </h2>
-            </div>
-            <Button
-              className="gap-1.5 shadow-none"
-              size="sm"
-              type="button"
-              variant="outline"
-              onClick={() => {
-                copyIntakePrompt(ENTERPRISE_AGENT_INTAKE_PROMPT);
-              }}
-            >
-              {isIntakePromptCopied ? (
-                <CheckIcon className="size-3.5" />
-              ) : (
-                <CopyIcon className="size-3.5" />
-              )}
-              {isIntakePromptCopied ? t.copyIntakeCopied : t.copyIntakeButton}
-            </Button>
-          </div>
-
-          {AGENT_RISK_MODES.map((risk) => {
-            const [headline, ...rest] = risk.split(': ');
-            const rawDetail = rest.join(': ');
-            const detail =
-              rawDetail.length > 0
-                ? `${rawDetail[0].toUpperCase()}${rawDetail.slice(1)}`
-                : rawDetail;
-
-            return (
-              <div
-                key={headline}
-                className="flex flex-col overflow-hidden rounded-xl border bg-card"
-              >
-                <div className="flex items-start gap-2 border-b border-dashed bg-muted/30 px-4 py-3">
-                  <XIcon
-                    aria-hidden
-                    className="mt-0.5 size-3.5 shrink-0 text-rose-500/80"
-                    strokeWidth={2.5}
-                  />
-                  <h3 className="text-sm font-semibold text-foreground">
-                    {headline}
-                  </h3>
-                </div>
-                <div className="flex flex-1 items-start gap-2 px-4 py-3.5">
-                  <span
-                    className={cn(
-                      'mt-0.5 inline-flex size-4 shrink-0 items-center justify-center rounded-full border',
-                      EMERALD_PILL
-                    )}
-                  >
-                    <CheckIcon
-                      aria-hidden
-                      className="size-2.5"
-                      strokeWidth={3}
-                    />
-                  </span>
-                  <p className="text-sm leading-relaxed text-foreground/90">
-                    {detail}
-                  </p>
-                </div>
-              </div>
-            );
-          })}
-        </section>
+        <BusinessDeliverables locale={locale} />
 
         <section aria-labelledby="compare-heading" className="mt-16">
           <div className="flex flex-col gap-1 sm:flex-row sm:items-baseline sm:justify-between sm:gap-4">
@@ -1112,6 +804,60 @@ export function PricingPageClient({
                 </tbody>
               ))}
             </table>
+          </div>
+        </section>
+
+        <section
+          aria-labelledby="founding-plus-heading"
+          className="mt-16 rounded-xl border bg-muted/30 p-6 md:p-8"
+        >
+          <div className="flex flex-col justify-between gap-6 md:flex-row md:items-start">
+            <div className="max-w-3xl">
+              <div className="inline-flex items-center gap-1.5 font-mono text-xs font-medium text-muted-foreground uppercase">
+                <SparklesIcon className="size-3.5 text-foreground" />
+                <span>{t.foundingBadge}</span>
+              </div>
+              <h2
+                className="mt-2 text-xl font-semibold tracking-tight"
+                id="founding-plus-heading"
+              >
+                {FOUNDING_PLUS_SUMMARY.title}
+              </h2>
+              <ul className="mt-4 grid grid-cols-1 gap-x-6 gap-y-2.5 text-sm text-muted-foreground sm:grid-cols-2">
+                {FOUNDING_PLUS_SUMMARY.rules.map((rule) => (
+                  <li key={rule} className="flex items-start gap-2">
+                    <CheckIcon
+                      className={cn('mt-0.5 size-4 shrink-0', EMERALD_CHECK)}
+                    />
+                    <span>{rule}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+
+            <div className="flex shrink-0 flex-col gap-2">
+              <Button asChild className="shadow-none" size="sm">
+                <Link href={accountHref}>
+                  {t.manageAccount}
+                  <ArrowRightIcon className="size-3.5" />
+                </Link>
+              </Button>
+              <Button
+                asChild
+                className="shadow-none"
+                size="sm"
+                variant="outline"
+              >
+                <a
+                  href={FOUNDING_PLUS_SUMMARY.legacyPortalUrl}
+                  rel="noreferrer"
+                  target="_blank"
+                >
+                  {t.openLegacyPortal}
+                  <ArrowUpRightIcon className="size-3.5" />
+                </a>
+              </Button>
+            </div>
           </div>
         </section>
 

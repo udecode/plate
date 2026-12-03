@@ -158,11 +158,11 @@ export const PRICING_TIERS: readonly PricingTier[] = [
     cardDescription:
       'Living app blueprints plus self-host deploy and upgrade skills.',
     cardHighlights: [
-      'Potion living app blueprint',
-      'Paper flagship app',
-      `${PRO_SLICE_COUNT} @plate-pro/* shadcn slices`,
-      '1-command self-host deploys',
-      'Continuous upgrade skills',
+      'Potion & Paper flagship apps',
+      'Potion Mobile (Expo) app',
+      `${PRO_SLICE_COUNT} @plate-pro/* slices`,
+      'Bundled private slice READMEs',
+      '4 deploy & upgrade skills',
       'Playwright UI & IME suites',
     ],
     cardHighlightsIntro: 'Everything in Free, plus:',
@@ -218,11 +218,11 @@ export const PRICING_TIERS: readonly PricingTier[] = [
     cardDescription:
       'Server security modules and formal proof CI in your own infra.',
     cardHighlights: [
-      'Wire-level read redaction',
-      'Records field ACL modules',
+      'Security Kernel & field ACLs',
+      'Zero-network Compliance PDF',
       'Sandboxed AI agent writes',
-      'Revision-pinned approvals',
-      'plate verify formal CI',
+      'WORM audit & approvals',
+      'plate verify CI & Action',
       `${BUSINESS_CANARY_COUNT} must-fail security canaries`,
     ],
     cardHighlightsIntro: 'Everything in Pro, plus:',
