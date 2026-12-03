@@ -1,0 +1,50 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-03-polish-reference-demo",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-03-polish-reference-demo.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-03",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Redesign reference demo into a framed compliance workspace",
+  "targets": [
+    {
+      "name": "reference-demo",
+      "files": [
+        "apps/www/src/registry/examples/reference-demo.tsx",
+        "apps/www/src/registry/examples/values/reference-value.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-03-reference-redesign-demo-into-framed-61d5056d",
+      "kind": "behavior",
+      "summary": "Redesign the reference workspace with a single-row segmented document header, live citation drift status pill, rounded Clause 4 update action, container-responsive backlinks rail, and pre-populated linked references and unlinked mentions.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["reference-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-03",
+          "entry": "2026-12-03-polish-reference-demo",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

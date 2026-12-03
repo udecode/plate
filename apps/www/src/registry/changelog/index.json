@@ -448,6 +448,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-03-polish-reference-demo",
+      "href": "/registry/changelog/2026-12-03-polish-reference-demo.json",
+      "status": "draft",
+      "kind": "behavior",
+      "summary": "Redesign reference demo into a framed compliance workspace",
+      "change": {
+        "type": "source",
+        "date": "2026-12-03",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["reference-demo"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-03-polish-smart-chip-demo",
       "href": "/registry/changelog/2026-12-03-polish-smart-chip-demo.json",
       "status": "draft",

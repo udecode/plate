@@ -1,5 +1,5 @@
 {
-  "generation": "916fd4f34a12935131b1bf8802b494044cee1c9429d2d2c67a866b0d488d74ab",
+  "generation": "679f41a282d253a1566b2fb09ceb508efb4af8b8abfb7062c806ef11c073652f",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -10860,6 +10860,10 @@
             {
               "path": "examples/reference-demo.tsx",
               "type": "registry:example"
+            },
+            {
+              "path": "examples/values/reference-value.ts",
+              "type": "registry:example"
             }
           ],
           "meta": {
@@ -10875,6 +10879,7 @@
           "title": "Reference",
           "type": "registry:example",
           "dependencies": [
+            "cn",
             "diff-match-patch-ts@^0.6.0",
             "lucide-react",
             "platejs"
@@ -10883,6 +10888,7 @@
             "@plate/basic-blocks",
             "@plate/basic-marks",
             "@plate/editor",
+            "@plate/list",
             "@plate/reference",
             "button"
           ]
@@ -22353,6 +22359,10 @@
             {
               "path": "examples/reference-demo.tsx",
               "type": "registry:example"
+            },
+            {
+              "path": "examples/values/reference-value.ts",
+              "type": "registry:example"
             }
           ],
           "meta": {
@@ -22368,6 +22378,7 @@
           "title": "Reference",
           "type": "registry:example",
           "dependencies": [
+            "cn",
             "diff-match-patch-ts@^0.6.0",
             "lucide-react",
             "platejs"
@@ -22376,6 +22387,7 @@
             "@plate/basic-blocks",
             "@plate/basic-marks",
             "@plate/editor",
+            "@plate/list",
             "@plate/reference",
             "button"
           ]

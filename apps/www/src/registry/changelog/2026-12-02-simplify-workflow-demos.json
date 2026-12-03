@@ -83,7 +83,10 @@
     },
     {
       "name": "reference-demo",
-      "files": ["apps/www/src/registry/examples/reference-demo.tsx"],
+      "files": [
+        "apps/www/src/registry/examples/reference-demo.tsx",
+        "apps/www/src/registry/examples/values/reference-value.ts"
+      ],
       "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
       "diagnostics": []
     }

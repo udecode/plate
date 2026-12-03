@@ -1,12 +1,14 @@
 'use client';
 
-import { RefreshCwIcon } from 'lucide-react';
+import { cn } from 'cn';
 import {
-  type Descendant,
-  type EditorDocumentValue,
-  NodeApi,
-  TextApi,
-} from 'platejs';
+  CheckIcon,
+  FileTextIcon,
+  RefreshCwIcon,
+  RotateCcwIcon,
+  TriangleAlertIcon,
+} from 'lucide-react';
+import type { EditorDocumentValue } from 'platejs';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 import * as React from 'react';
 
@@ -18,203 +20,50 @@ import {
   EditorContainer,
   EditorFrame,
 } from '@/registry/components/editor/editor';
+import { ListKit } from '@/registry/components/editor/list';
 import {
   type ReferenceWorkspaceDocument,
-  type UnlinkedMention,
   BacklinksPanel,
   createReferenceWorkspaceStore,
   ReferenceKit,
   ReferenceWorkspaceProvider,
 } from '@/registry/components/editor/reference';
+import {
+  countDriftedCitations,
+  extractDemoBlocks,
+  INITIAL_WORKSPACE_DOCS,
+  linkUnlinkedMention,
+  toggleClauseFourRevision,
+} from '@/registry/examples/values/reference-value';
 
-const INITIAL_WORKSPACE_DOCS: readonly ReferenceWorkspaceDocument[] = [
-  {
-    blocks: [
-      {
-        id: 'arch-overview',
-        label: 'Overview',
-        text: 'Customer sync rooms enforce server redaction before bytes leave the worker.',
-      },
-    ],
-    document: {
-      children: [
-        {
-          children: [
-            { text: 'All sync rooms must follow ' },
-            {
-              children: [{ text: '' }],
-              label: 'Security Policy',
-              ref: 'doc-security-policy',
-              type: 'reference',
-            },
-            { text: ' and enforce ' },
-            {
-              alias: 'Residency Clause',
-              blockId: 'clause-4',
-              children: [{ text: '' }],
-              label: 'Security Policy # Clause 4',
-              quote:
-                'Customer data must remain within customer-owned infrastructure.',
-              ref: 'doc-security-policy',
-              revision: 'v1',
-              type: 'reference',
-            },
-            { text: ' across every regional deployment.' },
-          ],
-          id: 'arch-overview',
-          type: 'paragraph',
-        },
-        {
-          children: [
-            {
-              text: 'Before shipping, check the Release Runbook for pre-flight steps.',
-            },
-          ],
-          id: 'arch-unlinked',
-          type: 'paragraph',
-        },
-      ],
-    },
-    id: 'doc-arch-spec',
-    revision: 'v1',
-    title: 'Architecture Spec',
-  },
-  {
-    blocks: [
-      {
-        id: 'clause-4',
-        label: 'Clause 4 — Data Residency',
-        text: 'Customer data must remain within customer-owned infrastructure.',
-      },
-    ],
-    document: {
-      children: [
-        {
-          children: [
-            {
-              text: 'Customer data must remain within customer-owned infrastructure.',
-            },
-          ],
-          id: 'clause-4',
-          type: 'paragraph',
-        },
-        {
-          children: [
-            { text: 'Implemented by ' },
-            {
-              children: [{ text: '' }],
-              label: 'Architecture Spec',
-              ref: 'doc-arch-spec',
-              type: 'reference',
-            },
-            { text: '.' },
-          ],
-          id: 'policy-impl',
-          type: 'paragraph',
-        },
-      ],
-    },
-    id: 'doc-security-policy',
-    revision: 'v1',
-    title: 'Security Policy',
-  },
-  {
-    blocks: [
-      {
-        id: 'runbook-step-1',
-        label: 'Step 1 — Verify Policy',
-        text: 'Confirm every policy citation is current before tagging a release.',
-      },
-    ],
-    document: {
-      children: [
-        {
-          children: [
-            { text: 'Verify citations against ' },
-            {
-              children: [{ text: '' }],
-              label: 'Security Policy',
-              ref: 'doc-security-policy',
-              type: 'reference',
-            },
-            { text: ' and review ' },
-            {
-              children: [{ text: '' }],
-              label: 'Architecture Spec',
-              ref: 'doc-arch-spec',
-              type: 'reference',
-            },
-            { text: '.' },
-          ],
-          id: 'runbook-step-1',
-          type: 'paragraph',
-        },
-      ],
-    },
-    id: 'doc-release-runbook',
-    revision: 'v1',
-    title: 'Release Runbook',
-  },
+const ReferenceDemoKit = [
+  ...BasicBlocksKit,
+  ...BasicMarksKit,
+  ...ListKit,
+  ...ReferenceKit,
 ];
 
-const extractDemoBlocks = (
-  document: EditorDocumentValue,
-  existingBlocks?: ReferenceWorkspaceDocument['blocks']
-) => {
-  const existingLabelById = new Map(
-    (existingBlocks ?? []).map((block) => [block.id, block.label])
-  );
-  return document.children
-    .filter((node) => {
-      if (!('id' in node) || typeof node.id !== 'string') return false;
-      if (
-        'type' in node &&
-        node.type === 'heading' &&
-        'level' in node &&
-        node.level === 1
-      ) {
-        return false;
-      }
-      return true;
-    })
-    .map((node) => {
-      const { id } = node as { id: string };
-      const text = NodeApi.string(node).replace(/\s+/g, ' ').trim();
-      return {
-        id,
-        label: existingLabelById.get(id) ?? (text.slice(0, 48) || id),
-        text,
-      };
-    })
-    .filter((block) => block.text.length > 0);
-};
-
-function DocumentEditorPane({
+function DocumentEditor({
   doc,
-  externalVersion,
   focusBlockId,
   focusSeq,
   onChange,
 }: {
   doc: ReferenceWorkspaceDocument;
-  externalVersion: number;
   focusBlockId?: string;
   focusSeq: number;
   onChange: (value: EditorDocumentValue) => void;
 }) {
-  const editor = useCreateEditor(
-    {
-      initialValue: doc.document.children,
-      plugins: [...BasicBlocksKit, ...BasicMarksKit, ...ReferenceKit],
-    },
-    [doc.id, externalVersion]
-  );
+  const editor = useCreateEditor({
+    initialValue: doc.document.children,
+    plugins: ReferenceDemoKit,
+  });
 
+  // Backlink clicks land the caret on the citing block.
   React.useEffect(() => {
     if (!focusBlockId || focusSeq === 0) return undefined;
     const entry = editor.read.nodes.byId(focusBlockId);
-    if (!entry) return undefined;
-    const start = editor.read.points.start(entry.path);
+    const start = entry && editor.read.points.start(entry.path);
     if (!start) return undefined;
     editor.update((tx) => {
       tx.selection.set({ anchor: start, focus: start, kind: 'text' });
@@ -226,15 +75,14 @@ function DocumentEditorPane({
   return (
     <EditorRoot
       editor={editor}
-      onValueChange={() => {
-        onChange(editor.read.value());
-      }}
+      onValueChange={() => onChange(editor.read.value())}
     >
-      <EditorFrame className="min-h-[300px]">
+      <EditorFrame className="[&_h2]:mt-5 [&_h2]:mb-2 [&_h2]:text-base [&_h2]:font-semibold">
         <EditorContainer>
           <Editor
-            className="px-6 pt-2 pb-5 text-sm"
-            placeholder="Type [[ to link another page or clause..."
+            aria-label={doc.title}
+            className="px-6 pt-2 pb-6 text-sm leading-relaxed"
+            placeholder="Type [[ to cite another document or clause…"
             variant="none"
           />
         </EditorContainer>
@@ -253,219 +101,144 @@ export default function ReferenceDemo() {
     store.listDocuments
   );
   const [activeId, setActiveId] = React.useState('doc-arch-spec');
-  const [externalVersion, setExternalVersion] = React.useState(0);
-  const [pendingNav, setPendingNav] = React.useState<{
+  const [focus, setFocus] = React.useState<{
     blockId: string;
     docId: string;
     seq: number;
   } | null>(null);
 
   const activeDoc = docs.find((doc) => doc.id === activeId) ?? docs[0];
-
-  const handleRename = (nextTitle: string) => {
-    if (!activeDoc) return;
-    store.renameDocument(activeDoc.id, nextTitle);
-  };
-
-  const handleSimulateClauseEdit = () => {
-    const policy = store.getDocument('doc-security-policy');
-    if (!policy) return;
-    const nextRevision = policy.revision === 'v1' ? 'v2' : 'v1';
-    const nextClauseText =
-      nextRevision === 'v2'
-        ? 'Customer data must remain within customer-owned EU infrastructure.'
-        : 'Customer data must remain within customer-owned infrastructure.';
-
-    const nextDocument: EditorDocumentValue = {
-      ...policy.document,
-      children: policy.document.children.map((node) =>
-        'id' in node && node.id === 'clause-4'
-          ? { ...node, children: [{ text: nextClauseText }] }
-          : node
-      ),
-    };
-
-    store.setDocument({
-      ...policy,
-      blocks: extractDemoBlocks(nextDocument, policy.blocks),
-      document: nextDocument,
-      revision: nextRevision,
-    });
-    if (activeId === 'doc-security-policy') {
-      setExternalVersion((v) => v + 1);
-    }
-  };
+  const policy = docs.find((doc) => doc.id === 'doc-security-policy');
+  const policyRevision = policy?.revision ?? 'v1';
+  const isRevised = policyRevision === 'v2';
+  const driftedCount = countDriftedCitations(docs);
 
   if (!activeDoc) return null;
 
-  const handleLinkMention = (mention: UnlinkedMention) => {
-    const sourceDoc = store.getDocument(mention.sourceDocumentId);
-    if (!sourceDoc || !activeDoc) return;
-    const title = activeDoc.title.trim();
-    if (!title) return;
-
-    const escaped = title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const pattern = new RegExp(escaped, 'i');
-    let replaced = false;
-
-    const replaceInChildren = (
-      children: readonly Descendant[]
-    ): Descendant[] => {
-      const next: Descendant[] = [];
-      for (const child of children) {
-        if (!replaced && TextApi.isText(child)) {
-          const match = pattern.exec(child.text);
-          if (match) {
-            replaced = true;
-            const before = child.text.slice(0, match.index);
-            const after = child.text.slice(match.index + match[0].length);
-            if (before) next.push({ ...child, text: before });
-            next.push({
-              children: [{ text: '' }],
-              label: activeDoc.title,
-              ref: activeDoc.id,
-              type: 'reference',
-            });
-            if (after) next.push({ ...child, text: after });
-            continue;
-          }
-        }
-        next.push(child);
-      }
-      return next;
-    };
-
-    const nextDocument: EditorDocumentValue = {
-      ...sourceDoc.document,
-      children: sourceDoc.document.children.map((node) => {
-        if (
-          replaced ||
-          (mention.sourceBlockId &&
-            (!('id' in node) || node.id !== mention.sourceBlockId))
-        ) {
-          return node;
-        }
-        if ('children' in node && Array.isArray(node.children)) {
-          return {
-            ...node,
-            children: replaceInChildren(node.children),
-          };
-        }
-        return node;
-      }),
-    };
-
-    if (!replaced) return;
-    store.setDocument({
-      ...sourceDoc,
-      blocks: extractDemoBlocks(nextDocument, sourceDoc.blocks),
-      document: nextDocument,
-    });
-    if (mention.sourceDocumentId === activeId) {
-      setExternalVersion((v) => v + 1);
-    }
+  const toggleClauseFour = () => {
+    if (policy) store.setDocument(toggleClauseFourRevision(policy));
   };
-
-  const policyDoc = docs.find((doc) => doc.id === 'doc-security-policy');
-  const isClauseDrifted = policyDoc?.revision === 'v2';
 
   return (
     <ReferenceWorkspaceProvider
       currentDocumentId={activeDoc.id}
       store={store}
-      onNavigate={(ref, blockId) => {
-        setActiveId(ref);
-        if (blockId) {
-          setPendingNav((prev) => ({
-            blockId,
-            docId: ref,
-            seq: (prev?.seq ?? 0) + 1,
-          }));
-        }
+      onNavigate={(docId, blockId) => {
+        setActiveId(docId);
+        setFocus((prev) =>
+          blockId ? { blockId, docId, seq: (prev?.seq ?? 0) + 1 } : null
+        );
       }}
     >
-      <div className="mx-auto max-w-6xl p-4" data-slot="reference-demo">
-        <div className="overflow-hidden rounded-lg border bg-background">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/30 px-2.5 py-1.5">
+      <div
+        className="@container mx-auto w-full max-w-5xl p-3 sm:p-4"
+        data-slot="reference-demo"
+      >
+        <div className="overflow-hidden rounded-xl border bg-background shadow-xs">
+          <div className="flex flex-wrap items-center gap-2 border-b bg-muted/30 px-3 py-2">
             <div
               aria-label="Workspace documents"
-              className="flex flex-wrap items-center gap-1"
+              className="flex items-center gap-0.5 rounded-lg bg-muted/70 p-0.5"
               role="tablist"
             >
               {docs.map((doc) => (
-                <Button
+                <button
                   key={doc.id}
                   aria-selected={doc.id === activeDoc.id}
-                  className="h-7 px-2.5 text-xs"
+                  className="inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 aria-selected:bg-background aria-selected:text-foreground aria-selected:shadow-xs @3xl:px-2.5"
                   role="tab"
-                  size="sm"
                   type="button"
-                  variant={doc.id === activeDoc.id ? 'secondary' : 'ghost'}
                   onClick={() => setActiveId(doc.id)}
                 >
-                  {doc.title}
-                </Button>
+                  <FileTextIcon className="hidden size-3.5 @3xl:block" />
+                  {doc.title || 'Untitled'}
+                </button>
               ))}
             </div>
 
-            <Button
-              className="ms-auto h-7 gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground"
-              size="sm"
-              title="Toggle a revision update on Security Policy Clause 4"
-              type="button"
-              variant="ghost"
-              onClick={handleSimulateClauseEdit}
-            >
-              <RefreshCwIcon className="size-3.5" />
-              {isClauseDrifted ? 'Revert Clause 4' : 'Update Clause 4'}
-              {isClauseDrifted && (
-                <span
-                  aria-hidden="true"
-                  className="size-1.5 rounded-full bg-amber-500"
-                />
-              )}
-            </Button>
+            <div className="ms-auto flex items-center gap-2">
+              <span
+                aria-live="polite"
+                className={cn(
+                  'inline-flex h-7 items-center gap-1.5 rounded-full border bg-background px-2.5 text-xs font-medium text-muted-foreground tabular-nums [&>svg]:size-3.5',
+                  driftedCount > 0 &&
+                    'border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-300',
+                  driftedCount === 0 &&
+                    isRevised &&
+                    'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400'
+                )}
+                data-slot="citation-status"
+                data-state={driftedCount > 0 ? 'drifted' : 'synced'}
+              >
+                {driftedCount > 0 ? (
+                  <>
+                    <TriangleAlertIcon />
+                    {driftedCount} drifted
+                  </>
+                ) : (
+                  <>
+                    <CheckIcon />
+                    <span>
+                      <span className="hidden @3xl:inline">Policy </span>
+                      {policyRevision} · Synced
+                    </span>
+                  </>
+                )}
+              </span>
+              <Button
+                className="rounded-full px-3.5"
+                size="sm"
+                variant={isRevised ? 'outline' : 'default'}
+                onClick={toggleClauseFour}
+              >
+                {isRevised ? <RotateCcwIcon /> : <RefreshCwIcon />}
+                {isRevised ? 'Revert Clause 4' : 'Update Clause 4'}
+              </Button>
+            </div>
           </div>
 
-          <div className="grid lg:grid-cols-[minmax(0,1fr)_260px]">
-            <div className="min-w-0">
-              <div className="px-6 pt-5 pb-1">
+          <div className="grid @2xl:grid-cols-[minmax(0,1fr)_228px] @4xl:grid-cols-[minmax(0,1fr)_256px]">
+            <div className="min-h-[380px] min-w-0">
+              <div className="px-4.5 pt-5">
                 <input
                   aria-label="Document title"
-                  className="w-full rounded-sm bg-transparent text-2xl font-bold tracking-tight text-foreground outline-none placeholder:text-muted-foreground/60 hover:bg-muted/30 focus-visible:bg-muted/30"
-                  placeholder="Untitled document"
+                  className="w-full rounded-md bg-transparent px-1.5 py-0.5 text-2xl font-bold tracking-tight text-foreground transition-colors outline-none placeholder:text-muted-foreground/60 hover:bg-muted/50 focus-visible:bg-muted/50"
+                  placeholder="Untitled"
                   type="text"
                   value={activeDoc.title}
-                  onChange={(event) => handleRename(event.target.value)}
+                  onChange={(event) =>
+                    store.renameDocument(activeDoc.id, event.target.value)
+                  }
                 />
               </div>
-              <DocumentEditorPane
-                key={`${activeDoc.id}:${externalVersion}`}
+              <DocumentEditor
+                // Remount when Clause 4 changes underneath the open document.
+                key={`${activeDoc.id}:${activeDoc.revision}`}
                 doc={activeDoc}
-                externalVersion={externalVersion}
                 focusBlockId={
-                  pendingNav?.docId === activeDoc.id
-                    ? pendingNav.blockId
-                    : undefined
+                  focus?.docId === activeDoc.id ? focus.blockId : undefined
                 }
-                focusSeq={
-                  pendingNav?.docId === activeDoc.id ? pendingNav.seq : 0
-                }
-                onChange={(nextValue) => {
+                focusSeq={focus?.docId === activeDoc.id ? focus.seq : 0}
+                onChange={(document) => {
                   const latest = store.getDocument(activeDoc.id) ?? activeDoc;
                   store.setDocument({
                     ...latest,
-                    blocks: extractDemoBlocks(nextValue, latest.blocks),
-                    document: nextValue,
+                    blocks: extractDemoBlocks(document),
+                    document,
                   });
                 }}
               />
             </div>
 
             <BacklinksPanel
-              className="rounded-none border-0 border-t bg-muted/20 lg:border-t-0 lg:border-l"
+              className="rounded-none border-0 border-t bg-muted/20 @2xl:border-t-0 @2xl:border-l"
               documentId={activeDoc.id}
-              onLinkMention={handleLinkMention}
+              onLinkMention={(mention) => {
+                const source = store.getDocument(mention.sourceDocumentId);
+                const next =
+                  source && linkUnlinkedMention(source, mention, activeDoc);
+                if (next) store.setDocument(next);
+              }}
             />
           </div>
         </div>

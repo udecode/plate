@@ -1993,6 +1993,10 @@ export const demoExamples: Registry['items'] = (
         'Bidirectional wikilinks, rename-safe backlinks panel, hover transclusion cards, and version-pinned citation drift detection.',
       files: [
         { path: 'examples/reference-demo.tsx', type: 'registry:example' },
+        {
+          path: 'examples/values/reference-value.ts',
+          type: 'registry:example',
+        },
       ],
       meta: {
         docs: [

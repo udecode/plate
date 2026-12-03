@@ -287,6 +287,11 @@
       "2026-12-03-polish-procedure-demo",
       "2026-12-02-simplify-workflow-demos"
     ],
+    "reference-demo": [
+      "2026-12-03-polish-reference-demo",
+      "2026-12-02-simplify-workflow-demos",
+      "2026-12-01-reference-wikilinks-backlinks"
+    ],
     "smart-chip-demo": ["2026-12-03-polish-smart-chip-demo"],
     "prompt-editor": [
       "2026-12-03-prompt-editor-paste-and-preview-focus",
@@ -877,10 +882,6 @@
     ],
     "template": ["2026-12-02-simplify-workflow-demos", "2026-12-02-template"],
     "procedure-runner": ["2026-12-02-simplify-workflow-demos"],
-    "reference-demo": [
-      "2026-12-02-simplify-workflow-demos",
-      "2026-12-01-reference-wikilinks-backlinks"
-    ],
     "editor": [
       "2026-12-02-ui-print-sync-realm-hardening",
       "2026-12-01-ui-hardening-a11y-mobile-print",
