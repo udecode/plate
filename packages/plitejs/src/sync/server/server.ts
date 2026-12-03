@@ -2927,9 +2927,10 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     slot: Slot,
     peer: Peer,
     version: number | null,
+    onJoined: (next: Readonly<{ epoch: string; schema: string }>) => void,
     helloDigest?: string
-  ) => {
-    if (!live(peer, Date.now()) || peer.grant === null) return null;
+  ): Promise<boolean> => {
+    if (!live(peer, Date.now()) || peer.grant === null) return false;
 
     if (isProjectedGrant(peer.grant)) {
       const projected = projectForRoom(room, peer.grant);
@@ -2938,20 +2939,22 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         reportError(projected.error);
         peer.teardown(SYNC_CLOSE.error, 'Read projection failed.');
 
-        return null;
+        return false;
       }
       const skipSnapshot =
         version === room.head &&
         helloDigest !== undefined &&
         (await documentDigestOf(projected.document)) === helloDigest;
 
-      if (!live(peer, Date.now()) || peer.grant === null) return null;
+      if (!live(peer, Date.now()) || peer.grant === null) return false;
 
       peer.rejoining = false;
       slot.peers.add(peer);
       peer.welcomedEpoch = room.epoch;
       peer.sentThrough = room.head;
       peer.lastProjected = projected.document;
+      // Record joined state before delivering welcome so synchronous presence frames are accepted.
+      onJoined({ epoch: room.epoch, schema: room.schema });
       peer.deliver({
         ...grantWireFields(peer.grant),
         epoch: room.epoch,
@@ -2971,7 +2974,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       }
       if (live(peer, Date.now())) deliverPresenceState(slot, peer);
 
-      return peer.open ? { epoch: room.epoch, schema: room.schema } : null;
+      return peer.open;
     }
 
     let missed = await catchUpOf(room, version);
@@ -3015,13 +3018,15 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       }
     }
 
-    if (!live(peer, Date.now()) || peer.grant === null) return null;
+    if (!live(peer, Date.now()) || peer.grant === null) return false;
 
     peer.rejoining = false;
     slot.peers.add(peer);
     peer.welcomedEpoch = room.epoch;
     peer.sentThrough = room.head;
     peer.lastProjected = null;
+    // Record joined state before delivering welcome so synchronous presence frames are accepted.
+    onJoined({ epoch: room.epoch, schema: room.schema });
     peer.deliver({
       ...grantWireFields(peer.grant),
       epoch: room.epoch,
@@ -3035,7 +3040,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
 
     if (live(peer, Date.now())) deliverPresenceState(slot, peer);
 
-    return peer.open ? { epoch: room.epoch, schema: room.schema } : null;
+    return peer.open;
   };
 
   const broadcastPresence = (slot: Slot, sender: Peer, raw: string) => {
@@ -3262,14 +3267,22 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
                 type: 'refused',
               });
             } else {
-              joined = await welcome(
+              const welcomed = await welcome(
                 room,
                 slot,
                 peer,
                 message.version,
+                (next) => {
+                  joined = next;
+                },
                 message.digest
               );
-              if (joined) emitSnapshot();
+
+              if (!welcomed) {
+                joined = null;
+              } else if (joined && peer.open) {
+                emitSnapshot();
+              }
             }
           });
         } finally {
@@ -3371,14 +3384,22 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
             });
           } else {
             peer.grant = authorized;
-            joined = await welcome(
+            const welcomed = await welcome(
               room,
               slot,
               peer,
               message.version,
+              (next) => {
+                joined = next;
+              },
               message.digest
             );
-            if (joined) emitSnapshot();
+
+            if (!welcomed) {
+              joined = null;
+            } else if (joined && peer.open) {
+              emitSnapshot();
+            }
           }
         });
 
