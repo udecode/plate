@@ -1,4 +1,25 @@
-import { PRO_SLICES } from '@/app/(app)/account/account-catalog';
+import {
+  BUSINESS_CANARY_COUNT,
+  BUSINESS_CANARY_GROUPS,
+  BUSINESS_MODULES,
+  BUSINESS_SKILLS,
+  type BusinessCanaryGroupId,
+  getBusinessAllModulesInstallCommand,
+  getBusinessSkillSyncCommand,
+  getPlateVerifyCommand,
+  getProSkillSyncCommand,
+  getWhoamiCommand,
+  PRO_SKILLS,
+  PRO_SLICE_COUNT,
+  PRO_SLICES,
+} from '@/app/(app)/account/account-catalog';
+
+export {
+  BUSINESS_CANARY_COUNT,
+  BUSINESS_CANARY_GROUPS,
+  type BusinessCanaryGroupId,
+  PRO_SLICE_COUNT,
+};
 
 export type DeliverableAvailability =
   | 'available'
@@ -67,9 +88,6 @@ export type PricingFaqItem = {
 
 export const PLATE_API_URL = 'https://api.platejs.org';
 export const PLATE_SALES_EMAIL = 'zbeyens@udecode.dev';
-
-export const PRO_SLICE_COUNT = 24;
-export const BUSINESS_CANARY_COUNT = 31;
 
 // Flip to true once live USD Stripe Price IDs and api.platejs.org are deployed.
 export const PRICING_CHECKOUT_FLAGS = {
@@ -325,102 +343,6 @@ export const PRO_SLICE_GROUPS = (
   category,
   slices: PRO_SLICES.filter((slice) => slice.category === category),
 }));
-
-export type BusinessCanaryGroupId =
-  | 'agents'
-  | 'approvals'
-  | 'publishing'
-  | 'read-isolation';
-
-export const BUSINESS_CANARY_GROUPS: ReadonlyArray<{
-  canaries: ReadonlyArray<{ id: string; title: string }>;
-  id: BusinessCanaryGroupId;
-}> = [
-  {
-    canaries: [
-      { id: 'wire-redaction', title: 'Wire-level sync read redaction' },
-      { id: 'section-tab-redaction', title: 'Section and tab redaction' },
-      { id: 'press-redaction', title: 'Published press redaction' },
-      { id: 'deck-redaction', title: 'Slide deck redaction' },
-      { id: 'document-tabs-acl', title: 'Document tab ACLs' },
-      { id: 'records-field-acl', title: 'Records field-level ACLs' },
-      {
-        id: 'relations-workbook-acl',
-        title: 'Relational rollups & workbook attestation',
-      },
-      {
-        id: 'synced-component-acl-and-quorum',
-        title: 'Multi-root synced component ACL & quorum',
-      },
-      {
-        id: 'authorized-sources-backlinks',
-        title: 'Authorized sources & backlinks',
-      },
-      {
-        id: 'citation-corpus-grounding',
-        title: 'Citation corpus grounding & ethical walls',
-      },
-    ],
-    id: 'read-isolation',
-  },
-  {
-    canaries: [
-      { id: 'agent-confinement', title: 'Propose-only agent confinement' },
-      { id: 'mutation-budgets', title: 'Agent mutation budgets' },
-      { id: 'multi-agent-room', title: 'Multi-agent room isolation' },
-      { id: 'procedure-enforcement', title: 'Procedure step enforcement' },
-      {
-        id: 'context-chips-command-bar',
-        title: 'Context chip & command bar scope',
-      },
-      {
-        id: 'smart-chips-oauth-isolation',
-        title: 'Live smart chip OAuth isolation',
-      },
-      { id: 'ink-loop-review-gate', title: 'Ink-loop review gate' },
-    ],
-    id: 'agents',
-  },
-  {
-    canaries: [
-      {
-        id: 'revision-pinned-approvals',
-        title: 'Revision-pinned approvals',
-      },
-      {
-        id: 'formal-approvals-governance',
-        title: 'Formal approvals & signed receipts',
-      },
-      {
-        id: 'signed-comparison-receipts',
-        title: 'Signed comparison receipts',
-      },
-      { id: 'guardrail-enforcement', title: 'Compliance guardrails' },
-      {
-        id: 'playbook-ethical-wall-and-clause-lock',
-        title: 'Clause playbook locks & ethical walls',
-      },
-      {
-        id: 'template-firewall-signing',
-        title: 'Locked templates & signing',
-      },
-    ],
-    id: 'approvals',
-  },
-  {
-    canaries: [
-      {
-        id: 'emailpress-paywall-and-broadcast-isolation',
-        title: 'Emailpress paywall & broadcast isolation',
-      },
-      { id: 'comment-governance', title: 'Comment governance' },
-      { id: 'gitsync-premerge-security', title: 'Git/MDX pre-merge gates' },
-      { id: 'immutable-audit-chain', title: 'Immutable audit chain' },
-      { id: 'compliance-pdf', title: 'Compliance PDF export' },
-    ],
-    id: 'publishing',
-  },
-];
 
 const MATRIX_NO: PricingMatrixCell = { tone: 'no' };
 
@@ -856,11 +778,23 @@ export function renderPricingMarkdown(): string {
 
   lines.push(
     '',
+    '## Skills, modules & verification commands',
+    '',
+    `- **Pro skills (${PRO_SKILLS.length}):** ${PRO_SKILLS.map((skill) => `\`${skill.name}\``).join(', ')}`,
+    `  - Sync Pro skills: \`${getProSkillSyncCommand(PLATE_API_URL)}\``,
+    `- **Business modules (${BUSINESS_MODULES.length}) & skill (${BUSINESS_SKILLS.length}):** ${BUSINESS_MODULES.map((mod) => `\`@plate-business/${mod.name}\``).join(', ')}; ${BUSINESS_SKILLS.map((skill) => `\`${skill.name}\``).join(', ')}`,
+    `  - Install Business modules: \`${getBusinessAllModulesInstallCommand()}\``,
+    `  - Sync Business skill: \`${getBusinessSkillSyncCommand(PLATE_API_URL)}\``,
+    `  - Run \`plate verify\` CI (${BUSINESS_CANARY_COUNT} canaries): \`${getPlateVerifyCommand()}\``,
+    `- **Verify an org API key (` +
+      '`pk_plate_*`' +
+      `):** \`${getWhoamiCommand(PLATE_API_URL)}\``,
+    '',
     '## Billing and account API',
     '',
     `- Public pages on \`platejs.org\` stay static with zero auth or database overhead.`,
     `- Commercial docs & legal terms: \`https://platejs.org/docs/pro\`, \`https://platejs.org/docs/business\`, \`https://platejs.org/docs/license\`, \`https://platejs.org/terms\`, and \`https://platejs.org/privacy\`.`,
-    `- Authenticated checkout, billing portal, org API keys, and GitHub \`plate-plus\` provisioning run on \`${PLATE_API_URL}\`.`,
+    `- Authenticated checkout, billing portal, scoped org API keys (\`skills:read\`, \`verify:run\`), \`GET /whoami\`, and GitHub \`plate-plus\` provisioning run on \`${PLATE_API_URL}\`.`,
     `- Legacy Plate v53 Plus buyers continue using \`${FOUNDING_PLUS_SUMMARY.legacyPortalUrl}\` without interruption.`,
     `- Enterprise, OEM, and early-access inquiries (async only, no sales calls): \`${PLATE_SALES_EMAIL}\`.`,
     ''

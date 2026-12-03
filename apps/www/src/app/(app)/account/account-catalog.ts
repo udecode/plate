@@ -54,7 +54,118 @@ export type CatalogEntitlement = {
   isFoundingPlus: boolean;
 };
 
-export const BUSINESS_CANARY_COUNT = 31;
+export type BusinessCanaryGroupId =
+  | 'agents'
+  | 'approvals'
+  | 'publishing'
+  | 'read-isolation';
+
+export const BUSINESS_CANARY_GROUPS: ReadonlyArray<{
+  canaries: ReadonlyArray<{ id: string; title: string }>;
+  id: BusinessCanaryGroupId;
+}> = [
+  {
+    canaries: [
+      { id: 'wire-redaction', title: 'Wire-level sync read redaction' },
+      { id: 'section-tab-redaction', title: 'Section and tab redaction' },
+      { id: 'press-redaction', title: 'Published press redaction' },
+      { id: 'deck-redaction', title: 'Slide deck redaction' },
+      { id: 'document-tabs-acl', title: 'Document tab ACLs' },
+      { id: 'records-field-acl', title: 'Records field-level ACLs' },
+      {
+        id: 'relations-workbook-acl',
+        title: 'Relational rollups & workbook attestation',
+      },
+      {
+        id: 'records-aggregate-oracle',
+        title: 'Aggregate oracle small-bucket suppression',
+      },
+      {
+        id: 'table-portals-row-owner-acl',
+        title: 'Role-scoped database portals & Row Owners',
+      },
+      {
+        id: 'synced-component-acl-and-quorum',
+        title: 'Multi-root synced component ACL & quorum',
+      },
+      {
+        id: 'authorized-sources-backlinks',
+        title: 'Authorized sources & backlinks',
+      },
+      {
+        id: 'citation-corpus-grounding',
+        title: 'Citation corpus grounding & ethical walls',
+      },
+    ],
+    id: 'read-isolation',
+  },
+  {
+    canaries: [
+      { id: 'agent-confinement', title: 'Propose-only agent confinement' },
+      { id: 'mutation-budgets', title: 'Agent mutation budgets' },
+      { id: 'multi-agent-room', title: 'Multi-agent room isolation' },
+      { id: 'procedure-enforcement', title: 'Procedure step enforcement' },
+      {
+        id: 'context-chips-command-bar',
+        title: 'Context chip & command bar scope',
+      },
+      {
+        id: 'smart-chips-oauth-isolation',
+        title: 'Live smart chip OAuth isolation',
+      },
+      { id: 'ink-loop-review-gate', title: 'Ink-loop review gate' },
+    ],
+    id: 'agents',
+  },
+  {
+    canaries: [
+      {
+        id: 'revision-pinned-approvals',
+        title: 'Revision-pinned approvals',
+      },
+      {
+        id: 'formal-approvals-governance',
+        title: 'Formal approvals & signed receipts',
+      },
+      {
+        id: 'signed-comparison-receipts',
+        title: 'Signed comparison receipts',
+      },
+      { id: 'guardrail-enforcement', title: 'Compliance guardrails' },
+      {
+        id: 'playbook-ethical-wall-and-clause-lock',
+        title: 'Clause playbook locks & ethical walls',
+      },
+      {
+        id: 'template-firewall-signing',
+        title: 'Locked templates & signing',
+      },
+      {
+        id: 'row-automation-policy',
+        title: 'Row automations & approval locks',
+      },
+    ],
+    id: 'approvals',
+  },
+  {
+    canaries: [
+      {
+        id: 'emailpress-paywall-and-broadcast-isolation',
+        title: 'Emailpress paywall & broadcast isolation',
+      },
+      { id: 'comment-governance', title: 'Comment governance' },
+      { id: 'gitsync-premerge-security', title: 'Git/MDX pre-merge gates' },
+      { id: 'immutable-audit-chain', title: 'Immutable audit chain' },
+      { id: 'compliance-pdf', title: 'Compliance PDF export' },
+    ],
+    id: 'publishing',
+  },
+];
+
+export const BUSINESS_CANARY_COUNT = BUSINESS_CANARY_GROUPS.reduce(
+  (total, group) => total + group.canaries.length,
+  0
+);
 
 export const PRO_TEMPLATES: readonly ProTemplateItem[] = [
   {
@@ -612,6 +723,8 @@ export const BUSINESS_SKILLS: readonly SkillCatalogItem[] = [
   },
 ];
 
+export const PRO_SLICE_COUNT = PRO_SLICES.length;
+
 export function getProSliceInstallCommand(slug: string): string {
   return `npx shadcn@latest add @plate-pro/${slug}`;
 }
@@ -643,6 +756,10 @@ export function getBusinessSkillSyncCommand(apiUrl: string): string {
 
 export function getPlateVerifyCommand(): string {
   return 'PLATE_VERIFY_KEY=$PLATE_API_KEY npx @platejs/cli verify --suite editor,sync-security,ai-sandbox';
+}
+
+export function getWhoamiCommand(apiUrl: string): string {
+  return `curl -sS -H "Authorization: Bearer $PLATE_API_KEY" ${apiUrl}/whoami`;
 }
 
 export function getComponentsJsonSnippet(

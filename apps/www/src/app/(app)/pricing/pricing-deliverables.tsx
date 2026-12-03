@@ -39,6 +39,11 @@ import { hrefWithLocale } from '@/lib/withLocale';
 
 type DeliverablesLocale = 'cn' | 'en';
 type SliceTab = ProSliceCategory | 'all';
+type CanaryTab = BusinessCanaryGroupId | 'all';
+
+const ALL_BUSINESS_CANARIES = BUSINESS_CANARY_GROUPS.flatMap(
+  (group) => group.canaries
+);
 
 const SLICE_TABS: readonly SliceTab[] = [
   'governance',
@@ -638,13 +643,15 @@ export function BusinessDeliverables({
 }) {
   const t = COPY[locale].business;
   const { labels } = COPY[locale];
-  const [group, setGroup] = React.useState<BusinessCanaryGroupId>(
+  const [group, setGroup] = React.useState<CanaryTab>(
     BUSINESS_CANARY_GROUPS[0].id
   );
   const { copyToClipboard, isCopied } = useCopyToClipboard();
-  const activeGroup =
-    BUSINESS_CANARY_GROUPS.find((item) => item.id === group) ??
-    BUSINESS_CANARY_GROUPS[0];
+  const visibleCanaries =
+    group === 'all'
+      ? ALL_BUSINESS_CANARIES
+      : (BUSINESS_CANARY_GROUPS.find((item) => item.id === group)?.canaries ??
+        BUSINESS_CANARY_GROUPS[0].canaries);
   const [hardeningSkill] = BUSINESS_SKILLS;
   const artifacts = [
     ...BUSINESS_MODULES.map((item) => ({
@@ -835,13 +842,20 @@ export function BusinessDeliverables({
           title={t.canariesTitle}
         />
         <div className="mt-4">
-          <PillTabs
+          <PillTabs<CanaryTab>
             label={t.canariesTitle}
-            options={BUSINESS_CANARY_GROUPS.map((item) => ({
-              count: item.canaries.length,
-              id: item.id,
-              label: t.canaryGroups[item.id],
-            }))}
+            options={[
+              ...BUSINESS_CANARY_GROUPS.map((item) => ({
+                count: item.canaries.length,
+                id: item.id,
+                label: t.canaryGroups[item.id],
+              })),
+              {
+                count: ALL_BUSINESS_CANARIES.length,
+                id: 'all',
+                label: labels.all,
+              },
+            ]}
             value={group}
             onChange={setGroup}
           />
@@ -850,7 +864,7 @@ export function BusinessDeliverables({
           className="mt-4 grid gap-px overflow-hidden rounded-xl border bg-border sm:grid-cols-2"
           data-slot="business-canary-list"
         >
-          {activeGroup.canaries.map((canary, index) => (
+          {visibleCanaries.map((canary, index) => (
             <li
               key={canary.id}
               className="flex min-w-0 items-start gap-3 bg-card px-4 py-3"
@@ -868,7 +882,7 @@ export function BusinessDeliverables({
               </div>
             </li>
           ))}
-          {activeGroup.canaries.length % 2 === 1 && (
+          {visibleCanaries.length % 2 === 1 && (
             <li aria-hidden className="hidden bg-card sm:block" />
           )}
         </ol>

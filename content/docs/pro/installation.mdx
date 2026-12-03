@@ -7,17 +7,23 @@ Install `@plate-pro/*` slices and Pro skills directly into your repository using
 
 ## Prerequisites
 
-- An active **Plate Pro**, **Plate Business**, or **Founding Plus** organization entitlement on [/account](/account).
+- An active **Plate Pro**, **Plate Business**, or **Founding Plus** organization entitlement on [/account](/account) (see [Pricing](/pricing)).
 - A React or Next.js project configured with `platejs` and `components.json` per [Plate UI Installation](/docs/installation/plate-ui).
 
 ## 1. Mint an org API key
 
-1. Sign in at [/account](/account) with GitHub, Google, or an email sign-in code.
-2. Under **Org API keys**, enter a label (for example `local-dev` or `ci`) and click **Create API key**.
+1. Sign in at [/account](/account) with GitHub or Google.
+2. Under **Org API keys**, enter a label (for example `local-dev` or `ci`) and click **Create API key** (Business orgs can scope keys to `skills:read`, `verify:run`, or both).
 3. Copy the token immediately and add it to `.env.local` (keys are SHA-256 hashed at rest and shown once):
 
 ```bash
-PLATE_API_KEY=pl_live_...
+PLATE_API_KEY=pk_plate_...
+```
+
+4. Verify your key and active tier against `GET /whoami`:
+
+```bash
+curl -sS -H "Authorization: Bearer $PLATE_API_KEY" https://api.platejs.org/whoami
 ```
 
 ## 2. Configure `components.json`
@@ -95,7 +101,7 @@ Full template repositories (`Potion`, `Paper`) and the `plate-plus/pro-skills` m
 
 1. Open [/account](/account) and scroll to **Org GitHub seats (`plate-plus`)**.
 2. Enter each developer's GitHub username and click **Send invite**. Flat per-org billing includes unlimited developer seats.
-3. Buyers and finance leads who do not have a personal GitHub account can sign in with Google or email OTP and invite developers by GitHub username directly.
+3. Buyers and finance leads who do not have a personal GitHub account can sign in with Google and invite developers by GitHub username directly.
 4. Once invited, developers accept the GitHub organization invitation email and can clone repositories or run:
 
 ```bash

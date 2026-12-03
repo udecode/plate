@@ -23,9 +23,21 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard';
+import { FOUNDING_PLUS_SUMMARY, getTierCheckoutHref } from '@/lib/pricing';
 
-import type { AccountLocale } from './account-catalog';
+import {
+  type AccountLocale,
+  getBusinessSkillSyncCommand,
+  getPlateVerifyCommand,
+  getProSkillSyncCommand,
+  getWhoamiCommand,
+} from './account-catalog';
 import { UnlockedCatalog } from './unlocked-catalog';
+
+type ApiKeyScopePreset =
+  | 'skills:read'
+  | 'skills:read,verify:run'
+  | 'verify:run';
 
 type PlanTier =
   | 'business'
@@ -107,6 +119,11 @@ const PLAN_LABELS: Record<PlanTier, string> = {
   pro: 'Pro',
 };
 
+const BEARER_HEADER_EXAMPLE = [
+  'Authorization: Bearer $',
+  '{PLATE_API_KEY}',
+].join('');
+
 const COPY = {
   cn: {
     active: '已启用',
@@ -120,18 +137,29 @@ const COPY = {
     billingDisabled: '尚未开启在线支付',
     billingEnabled: '已启用 Stripe 账单',
     businessCardLabel: 'Business 安全模块与 CI',
+    businessModulesIntro: `在 components.json 中添加 @plate-business（https://api.platejs.org/r/business/{name}.json，使用 ${BEARER_HEADER_EXAMPLE}）并同步 Business 安全加固技能：`,
     businessSetupTitle: 'Business 安全模块与 plate verify CI',
+    businessVerifyIntro:
+      '在 CI 中使用带 verify:run 权限的 Business 密钥作为 PLATE_VERIFY_KEY（不会向 Plate 发送任何客户 PII）：',
     buyerNoGithubBadge: '无需 GitHub 账号',
     checkingSession: '正在检查 api.platejs.org 会话...',
     configureTitle: '配置项目',
     continueGitHub: '使用 GitHub 登录',
     continueGoogle: '使用 Google 登录',
     copiedKey: '已复制',
+    copyCommand: '复制命令',
     copyKey: '复制密钥',
     copyOnceNotice: '请立即复制此 API 密钥，关闭后不会再次显示。',
     createKey: '创建 API 密钥',
     creatingKey: '创建中...',
     dismiss: '关闭',
+    errApiReach: '无法连接 api.platejs.org，请重试。',
+    errCreateKey: '无法创建 API 密钥。',
+    errEnterGithub: '请输入 GitHub 用户名。',
+    errInvite: '无法发送 GitHub 组织邀请。',
+    errRevokeKey: '无法撤销 API 密钥。',
+    errRevokeSeat: '无法撤销组织席位。',
+    foundingDiscountBadge: 'Business 20% 忠诚折扣',
     freeTier: '免费方案',
     googleUnavailableNote: 'Google 登录暂未在 api.platejs.org 上启用。',
     heading: '账户与组织权限',
@@ -139,9 +167,16 @@ const COPY = {
     invitePlaceholder: 'GitHub 用户名（例如 octocat）',
     inviting: '发送中...',
     keyPlaceholder: '密钥名称（例如 CI 或本地开发）',
+    keyScopeAll: '全部 Business（skills:read + verify:run）',
+    keyScopeLabel: '密钥权限范围',
+    keyScopeSkills: '仅技能与切片（skills:read）',
+    keyScopeVerify: '仅 CI 验证（verify:run）',
+    lastUsed: '最后使用',
+    legacyPortal: 'v53 Plus 门户',
     linkGitHub: '关联 GitHub（可选）',
     linkingGitHub: '正在跳转 GitHub...',
     manageBilling: '管理账单',
+    neverUsed: '从未使用',
     noKeys: '暂无有效 API 密钥。',
     noLicenses: '暂未邀请团队成员。',
     nonGitHubBuyerSeatHint:
@@ -156,6 +191,7 @@ const COPY = {
     perpetualNote:
       '即使订阅结束，已安装的 MIT 与复制式代码仍会在你的仓库中永久可用。',
     proCardLabel: 'Pro 蓝图与技能',
+    proSetupIntro: `在 .env.local 中设置 PLATE_API_KEY，在 components.json 中添加 @plate-pro（https://api.platejs.org/r/{name}.json，使用 ${BEARER_HEADER_EXAMPLE}），然后同步 Pro 技能：`,
     retry: '重试',
     revoke: '撤销',
     signInBuyerNote:
@@ -168,7 +204,9 @@ const COPY = {
     subtitle:
       '使用 GitHub 或 Google 登录，查看 Founding Plus、Pro 或 Business 方案、管理团队 GitHub 席位、访问账单门户并签发 API 密钥。公开文档与定价页保持 100% 静态零认证开销。',
     unlimitedDevs: '不限组织开发者',
+    upgradeBusinessLoyalty: '升级到 Business（享 8 折）',
     viewPricing: '查看定价',
+    whoamiIntro: '使用 /whoami 验证密钥与当前权限：',
   },
   en: {
     active: 'Active',
@@ -182,18 +220,29 @@ const COPY = {
     billingDisabled: 'Paid checkout not enabled yet',
     billingEnabled: 'Stripe billing enabled',
     businessCardLabel: 'Business security & verify CI',
+    businessModulesIntro: `Add @plate-business to components.json (https://api.platejs.org/r/business/{name}.json with ${BEARER_HEADER_EXAMPLE}) and sync Business hardening skills:`,
     businessSetupTitle: 'Business security modules & plate verify CI',
+    businessVerifyIntro:
+      'Pass a Business key with verify:run scope as PLATE_VERIFY_KEY in CI (zero customer PII leaves your runner):',
     buyerNoGithubBadge: 'No GitHub required',
     checkingSession: 'Checking your session on api.platejs.org...',
     configureTitle: 'Configure your project',
     continueGitHub: 'Continue with GitHub',
     continueGoogle: 'Continue with Google',
     copiedKey: 'Copied',
+    copyCommand: 'Copy command',
     copyKey: 'Copy key',
     copyOnceNotice: 'Copy this API key now. It will not be shown again.',
     createKey: 'Create API key',
     creatingKey: 'Creating...',
     dismiss: 'Dismiss',
+    errApiReach: 'Could not reach api.platejs.org. Please retry.',
+    errCreateKey: 'Could not create API key.',
+    errEnterGithub: 'Enter a GitHub username.',
+    errInvite: 'Could not send GitHub org invite.',
+    errRevokeKey: 'Could not revoke API key.',
+    errRevokeSeat: 'Could not revoke org seat.',
+    foundingDiscountBadge: '20% Business loyalty discount',
     freeTier: 'Free tier',
     googleUnavailableNote:
       'Google sign-in is not enabled on api.platejs.org yet.',
@@ -202,9 +251,16 @@ const COPY = {
     invitePlaceholder: 'GitHub username (e.g. octocat)',
     inviting: 'Inviting...',
     keyPlaceholder: 'Key name (e.g. CI or local dev)',
+    keyScopeAll: 'Full Business (skills:read + verify:run)',
+    keyScopeLabel: 'API key scope',
+    keyScopeSkills: 'Skills & slices only (skills:read)',
+    keyScopeVerify: 'CI verify only (verify:run)',
+    lastUsed: 'Last used',
+    legacyPortal: 'v53 Plus portal',
     linkGitHub: 'Link GitHub (optional)',
     linkingGitHub: 'Redirecting to GitHub...',
     manageBilling: 'Manage billing',
+    neverUsed: 'Never used',
     noKeys: 'No active API keys yet.',
     noLicenses: 'No teammates invited yet.',
     nonGitHubBuyerSeatHint:
@@ -219,6 +275,7 @@ const COPY = {
     perpetualNote:
       'Installed MIT and copied code keeps running in your repo forever even if a subscription ends.',
     proCardLabel: 'Pro blueprints & skills',
+    proSetupIntro: `Set PLATE_API_KEY in .env.local, add @plate-pro to components.json (https://api.platejs.org/r/{name}.json with ${BEARER_HEADER_EXAMPLE}), and sync Pro skills:`,
     retry: 'Retry',
     revoke: 'Revoke',
     signInBuyerNote:
@@ -231,7 +288,9 @@ const COPY = {
     subtitle:
       'Sign in with GitHub or Google to inspect your Founding Plus or org plan, manage team GitHub seats, open billing, and create API keys. Public docs and pricing stay 100% static with zero auth overhead.',
     unlimitedDevs: 'Unlimited org devs',
+    upgradeBusinessLoyalty: 'Upgrade to Business (20% off)',
     viewPricing: 'View pricing',
+    whoamiIntro: 'Verify your key and active tier with /whoami:',
   },
 } as const;
 
@@ -286,7 +345,41 @@ function normalizeAuthProviders(raw: unknown): AuthProviders {
   };
 }
 
-async function fetchAccountState(): Promise<AccountState> {
+function CopyableCommand({
+  command,
+  copiedLabel,
+  copyLabel,
+}: {
+  command: string;
+  copiedLabel: string;
+  copyLabel: string;
+}) {
+  const { copyToClipboard, isCopied } = useCopyToClipboard();
+
+  return (
+    <div className="mt-2 flex items-center gap-2 rounded bg-background px-2.5 py-1.5">
+      <code className="min-w-0 flex-1 overflow-x-auto font-mono text-[11px] whitespace-nowrap text-foreground">
+        {command}
+      </code>
+      <Button
+        aria-label={isCopied ? copiedLabel : copyLabel}
+        className="size-6 shrink-0"
+        onClick={() => copyToClipboard(command)}
+        size="icon"
+        type="button"
+        variant="ghost"
+      >
+        {isCopied ? (
+          <CheckIcon className="size-3" />
+        ) : (
+          <CopyIcon className="size-3" />
+        )}
+      </Button>
+    </div>
+  );
+}
+
+async function fetchAccountState(locale: AccountLocale): Promise<AccountState> {
   try {
     const response = await fetch(`${PLATE_API_URL}/account`, {
       credentials: 'include',
@@ -302,7 +395,10 @@ async function fetchAccountState(): Promise<AccountState> {
     }
     if (!response.ok) {
       return {
-        error: `Account API returned HTTP ${response.status}.`,
+        error:
+          locale === 'cn'
+            ? `账户 API 返回 HTTP ${response.status}。`
+            : `Account API returned HTTP ${response.status}.`,
         status: 'error',
       };
     }
@@ -311,7 +407,9 @@ async function fetchAccountState(): Promise<AccountState> {
   } catch {
     return {
       error:
-        'Could not reach api.platejs.org. Sign in again or retry once the API is reachable.',
+        locale === 'cn'
+          ? '无法连接 api.platejs.org，请稍后重试或重新登录。'
+          : 'Could not reach api.platejs.org. Sign in again or retry once the API is reachable.',
       status: 'error',
     };
   }
@@ -335,6 +433,9 @@ export function AccountPageClient({
   const [linkError, setLinkError] = React.useState<string | null>(null);
 
   const [keyName, setKeyName] = React.useState('');
+  const [keyScopePreset, setKeyScopePreset] = React.useState<ApiKeyScopePreset>(
+    'skills:read,verify:run'
+  );
   const [keyError, setKeyError] = React.useState<string | null>(null);
   const [isCreatingKey, setIsCreatingKey] = React.useState(false);
   const [revokingKeyId, setRevokingKeyId] = React.useState<string | null>(null);
@@ -354,15 +455,15 @@ export function AccountPageClient({
 
   const loadAccount = React.useCallback(async () => {
     setState({ status: 'loading' });
-    setState(await fetchAccountState());
-  }, []);
+    setState(await fetchAccountState(locale));
+  }, [locale]);
 
   const refreshAccountInPlace = React.useCallback(async () => {
-    const nextState = await fetchAccountState();
+    const nextState = await fetchAccountState(locale);
     if (nextState.status === 'signed-in' || nextState.status === 'signed-out') {
       setState(nextState);
     }
-  }, []);
+  }, [locale]);
 
   React.useEffect(() => {
     let active = true;
@@ -376,7 +477,7 @@ export function AccountPageClient({
       window.history.replaceState(null, '', nextUrl);
     }
 
-    void fetchAccountState().then((nextState) => {
+    void fetchAccountState(locale).then((nextState) => {
       if (!active) return;
       if (errorCode) {
         setAuthCallbackError(formatAuthCallbackError(errorCode, locale));
@@ -474,8 +575,16 @@ export function AccountPageClient({
     setCreatedToken(null);
     setIsCreatingKey(true);
     try {
+      const canChooseScopes =
+        state.status === 'signed-in' && state.data.entitlement.hasPlateVerifyCi;
+      const bodyPayload: { name: string; scopes?: string } = {
+        name: keyName.trim() || 'Default key',
+      };
+      if (canChooseScopes) {
+        bodyPayload.scopes = keyScopePreset;
+      }
       const response = await fetch(`${PLATE_API_URL}/api-keys`, {
-        body: JSON.stringify({ name: keyName.trim() || 'Default key' }),
+        body: JSON.stringify(bodyPayload),
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         method: 'POST',
@@ -485,14 +594,14 @@ export function AccountPageClient({
         token?: string;
       };
       if (!response.ok || !payload.token) {
-        setKeyError(payload.error ?? 'Could not create API key.');
+        setKeyError(payload.error ?? t.errCreateKey);
         return;
       }
       setCreatedToken(payload.token);
       setKeyName('');
       await refreshAccountInPlace();
     } catch {
-      setKeyError('Could not reach api.platejs.org to create API key.');
+      setKeyError(t.errApiReach);
     } finally {
       setIsCreatingKey(false);
     }
@@ -510,12 +619,12 @@ export function AccountPageClient({
         const payload = (await response.json().catch(() => ({}))) as {
           error?: string;
         };
-        setKeyError(payload.error ?? 'Could not revoke API key.');
+        setKeyError(payload.error ?? t.errRevokeKey);
         return;
       }
       await refreshAccountInPlace();
     } catch {
-      setKeyError('Could not reach api.platejs.org to revoke API key.');
+      setKeyError(t.errApiReach);
     } finally {
       setRevokingKeyId(null);
     }
@@ -528,7 +637,7 @@ export function AccountPageClient({
     setInviteError(null);
     const username = inviteUsername.trim().replace(/^@/, '');
     if (!username) {
-      setInviteError('Enter a GitHub username.');
+      setInviteError(t.errEnterGithub);
       return;
     }
     setIsInviting(true);
@@ -543,13 +652,13 @@ export function AccountPageClient({
         error?: string;
       };
       if (!response.ok) {
-        setInviteError(payload.error ?? 'Could not send GitHub org invite.');
+        setInviteError(payload.error ?? t.errInvite);
         return;
       }
       setInviteUsername('');
       await refreshAccountInPlace();
     } catch {
-      setInviteError('Could not reach api.platejs.org to send invite.');
+      setInviteError(t.errApiReach);
     } finally {
       setIsInviting(false);
     }
@@ -567,12 +676,12 @@ export function AccountPageClient({
         const payload = (await response.json().catch(() => ({}))) as {
           error?: string;
         };
-        setInviteError(payload.error ?? 'Could not revoke org seat.');
+        setInviteError(payload.error ?? t.errRevokeSeat);
         return;
       }
       await refreshAccountInPlace();
     } catch {
-      setInviteError('Could not reach api.platejs.org to revoke org seat.');
+      setInviteError(t.errApiReach);
     } finally {
       setRevokingLicenseId(null);
     }
@@ -738,7 +847,7 @@ export function AccountPageClient({
                     {state.data.entitlement.isFoundingPlus && (
                       <Badge variant="outline">
                         <SparklesIcon className="mr-1 size-3" />
-                        20% Business loyalty discount
+                        {t.foundingDiscountBadge}
                       </Badge>
                     )}
                   </div>
@@ -751,6 +860,27 @@ export function AccountPageClient({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
+                  {state.data.entitlement.isFoundingPlus &&
+                    !state.data.entitlement.hasBusinessModules && (
+                      <Button asChild size="sm">
+                        <a href={getTierCheckoutHref('business')}>
+                          {t.upgradeBusinessLoyalty}
+                          <ArrowUpRightIcon className="size-3.5" />
+                        </a>
+                      </Button>
+                    )}
+                  {state.data.entitlement.isFoundingPlus && (
+                    <Button asChild size="sm" variant="outline">
+                      <a
+                        href={FOUNDING_PLUS_SUMMARY.legacyPortalUrl}
+                        rel="noreferrer"
+                        target="_blank"
+                      >
+                        {t.legacyPortal}
+                        <ArrowUpRightIcon className="size-3.5" />
+                      </a>
+                    </Button>
+                  )}
                   {!state.data.user.githubUsername && (
                     <Button
                       data-slot="link-github-button"
@@ -896,16 +1026,21 @@ export function AccountPageClient({
                         {t.configureTitle}
                       </p>
                       <p className="mt-1 text-muted-foreground">
-                        Set <code>PLATE_API_KEY</code> in{' '}
-                        <code>.env.local</code>, add <code>@plate-pro</code> to{' '}
-                        <code>components.json</code> (
-                        <code>{`${PLATE_API_URL}/r/{name}.json`}</code> with{' '}
-                        <code>Authorization: Bearer ${'{PLATE_API_KEY}'}</code>
-                        ), and sync Pro skills:
+                        {t.proSetupIntro}
                       </p>
-                      <code className="mt-2 block overflow-x-auto rounded bg-background px-2.5 py-1.5 font-mono text-[11px] text-foreground">
-                        {`npx @platejs/cli skills sync --registry ${PLATE_API_URL}/skills/pro --token-env PLATE_API_KEY`}
-                      </code>
+                      <CopyableCommand
+                        command={getProSkillSyncCommand(PLATE_API_URL)}
+                        copiedLabel={t.copiedKey}
+                        copyLabel={t.copyCommand}
+                      />
+                      <p className="mt-2.5 text-muted-foreground">
+                        {t.whoamiIntro}
+                      </p>
+                      <CopyableCommand
+                        command={getWhoamiCommand(PLATE_API_URL)}
+                        copiedLabel={t.copiedKey}
+                        copyLabel={t.copyCommand}
+                      />
                     </div>
 
                     {(state.data.entitlement.hasBusinessModules ||
@@ -917,31 +1052,27 @@ export function AccountPageClient({
                         {state.data.entitlement.hasBusinessModules && (
                           <>
                             <p className="mt-1 text-muted-foreground">
-                              Add <code>@plate-business</code> to{' '}
-                              <code>components.json</code> (
-                              <code>{`${PLATE_API_URL}/r/business/{name}.json`}</code>{' '}
-                              with{' '}
-                              <code>
-                                Authorization: Bearer ${'{PLATE_API_KEY}'}
-                              </code>
-                              ) and sync Business hardening skills:
+                              {t.businessModulesIntro}
                             </p>
-                            <code className="mt-2 block overflow-x-auto rounded bg-background px-2.5 py-1.5 font-mono text-[11px] text-foreground">
-                              {`npx @platejs/cli skills sync --registry ${PLATE_API_URL}/skills/business --token-env PLATE_API_KEY`}
-                            </code>
+                            <CopyableCommand
+                              command={getBusinessSkillSyncCommand(
+                                PLATE_API_URL
+                              )}
+                              copiedLabel={t.copiedKey}
+                              copyLabel={t.copyCommand}
+                            />
                           </>
                         )}
                         {state.data.entitlement.hasPlateVerifyCi && (
                           <>
                             <p className="mt-2 text-muted-foreground">
-                              Pass a Business key with <code>verify:run</code>{' '}
-                              scope as <code>PLATE_VERIFY_KEY</code> in CI (zero
-                              customer PII leaves your runner):
+                              {t.businessVerifyIntro}
                             </p>
-                            <code className="mt-1.5 block overflow-x-auto rounded bg-background px-2.5 py-1.5 font-mono text-[11px] text-foreground">
-                              PLATE_VERIFY_KEY=$PLATE_API_KEY npx @platejs/cli
-                              verify --suite editor,sync-security,ai-sandbox
-                            </code>
+                            <CopyableCommand
+                              command={getPlateVerifyCommand()}
+                              copiedLabel={t.copiedKey}
+                              copyLabel={t.copyCommand}
+                            />
                           </>
                         )}
                       </div>
@@ -959,6 +1090,24 @@ export function AccountPageClient({
                       placeholder={t.keyPlaceholder}
                       value={keyName}
                     />
+                    {state.data.entitlement.hasPlateVerifyCi && (
+                      <select
+                        aria-label={t.keyScopeLabel}
+                        className="h-9 rounded-md border border-input bg-background px-2.5 text-xs text-foreground shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                        onChange={(event) =>
+                          setKeyScopePreset(
+                            event.target.value as ApiKeyScopePreset
+                          )
+                        }
+                        value={keyScopePreset}
+                      >
+                        <option value="skills:read,verify:run">
+                          {t.keyScopeAll}
+                        </option>
+                        <option value="skills:read">{t.keyScopeSkills}</option>
+                        <option value="verify:run">{t.keyScopeVerify}</option>
+                      </select>
+                    )}
                     <Button
                       className="shrink-0"
                       disabled={isCreatingKey}
@@ -996,7 +1145,11 @@ export function AccountPageClient({
                               {locale === 'cn' ? '权限' : 'Scopes'}:{' '}
                               {key.scopes} ·{' '}
                               {locale === 'cn' ? '创建于' : 'Created'}{' '}
-                              {formatDate(key.createdAt, locale)}
+                              {formatDate(key.createdAt, locale)} · {t.lastUsed}
+                              :{' '}
+                              {key.lastUsedAt
+                                ? formatDate(key.lastUsedAt, locale)
+                                : t.neverUsed}
                             </p>
                           </div>
                           <Button
