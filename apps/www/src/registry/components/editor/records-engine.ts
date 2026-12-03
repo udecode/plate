@@ -9505,6 +9505,81 @@ function finalizeAccumulator(
   };
 }
 
+function compareCodeUnits(a: string, b: string): number {
+  if (a === b) return 0;
+  return a < b ? -1 : 1;
+}
+
+function compareNaturalCodeUnits(a: string, b: string): number {
+  let i = 0;
+  let j = 0;
+  while (i < a.length && j < b.length) {
+    const ca = a.charCodeAt(i);
+    const cb = b.charCodeAt(j);
+    const da = ca >= 48 && ca <= 57;
+    const db = cb >= 48 && cb <= 57;
+    if (da && db) {
+      let iEnd = i;
+      while (
+        iEnd < a.length &&
+        a.charCodeAt(iEnd) >= 48 &&
+        a.charCodeAt(iEnd) <= 57
+      ) {
+        iEnd += 1;
+      }
+      let jEnd = j;
+      while (
+        jEnd < b.length &&
+        b.charCodeAt(jEnd) >= 48 &&
+        b.charCodeAt(jEnd) <= 57
+      ) {
+        jEnd += 1;
+      }
+      const na = BigInt(a.slice(i, iEnd));
+      const nb = BigInt(b.slice(j, jEnd));
+      if (na !== nb) return na < nb ? -1 : 1;
+      if (iEnd - i !== jEnd - j) return iEnd - i - (jEnd - j);
+      i = iEnd;
+      j = jEnd;
+      continue;
+    }
+    if (ca !== cb) return ca - cb;
+    i += 1;
+    j += 1;
+  }
+  return a.length - b.length;
+}
+
+function mergeAccumulator(
+  target: AggregateAccumulator,
+  source: AggregateAccumulator
+): void {
+  target.count += source.count;
+  if (source.numericCount === 0) return;
+  target.numericCount += source.numericCount;
+  if (
+    source.minScaled !== null &&
+    (target.minScaled === null || source.minScaled < target.minScaled)
+  ) {
+    target.minScaled = source.minScaled;
+  }
+  if (
+    source.maxScaled !== null &&
+    (target.maxScaled === null || source.maxScaled > target.maxScaled)
+  ) {
+    target.maxScaled = source.maxScaled;
+  }
+  if (source.budgetExceeded) {
+    target.budgetExceeded = true;
+  } else if (!target.budgetExceeded) {
+    try {
+      target.sumScaled = addScaled(target.sumScaled, source.sumScaled);
+    } catch {
+      target.budgetExceeded = true;
+    }
+  }
+}
+
 /**
  * Projects rows into an exact-decimal multi-dimensional Pivot matrix with
  * collision-free tuple keys, pre-allocation Cartesian cell cap enforcement, and
@@ -9611,12 +9686,8 @@ export function projectPivotView(
     };
   }
 
-  const sortedRowKeys = [...rowLabelsMap.keys()].sort((a, b) =>
-    a.localeCompare(b)
-  );
-  const sortedColKeys = [...colLabelsMap.keys()].sort((a, b) =>
-    a.localeCompare(b)
-  );
+  const sortedRowKeys = [...rowLabelsMap.keys()].sort(compareCodeUnits);
+  const sortedColKeys = [...colLabelsMap.keys()].sort(compareCodeUnits);
 
   const colHeaders = sortedColKeys.map((key) => ({
     key,
@@ -9694,7 +9765,6 @@ export function projectChartView(
   const horizontal = chartType === 'bar' && config.horizontal === true;
 
   const bucketAcc = new Map<string, AggregateAccumulator>();
-  const overallAcc = createAccumulator();
   let budgetExceeded = false;
 
   for (const row of rows) {
@@ -9715,12 +9785,10 @@ export function projectChartView(
     }
     const val = yField ? readProjectedRowField(row, yField) : null;
     pushToAccumulator(acc, val);
-    pushToAccumulator(overallAcc, val);
   }
 
-  const sortedKeys = [...bucketAcc.keys()].sort((a, b) =>
-    a.localeCompare(b, undefined, { numeric: true })
-  );
+  const sortedKeys = [...bucketAcc.keys()].sort(compareNaturalCodeUnits);
+  const overallAcc = createAccumulator();
   const rawBuckets: Array<{
     count: number;
     key: string;
@@ -9764,6 +9832,7 @@ export function projectChartView(
       continue;
     }
 
+    mergeAccumulator(overallAcc, acc);
     rawBuckets.push({
       count: finalized.count,
       key,
@@ -9914,14 +9983,16 @@ export function renderChartSvg(
   projection: ChartProjection,
   options?: ChartSvgOptions
 ): string {
-  const width = Math.max(
-    240,
-    Math.min(1600, Math.trunc(options?.width ?? 640))
-  );
-  const height = Math.max(
-    180,
-    Math.min(1200, Math.trunc(options?.height ?? 320))
-  );
+  const rawWidth =
+    typeof options?.width === 'number' && Number.isFinite(options.width)
+      ? Math.trunc(options.width)
+      : 640;
+  const rawHeight =
+    typeof options?.height === 'number' && Number.isFinite(options.height)
+      ? Math.trunc(options.height)
+      : 320;
+  const width = Math.max(240, Math.min(1600, rawWidth));
+  const height = Math.max(180, Math.min(1200, rawHeight));
   const palette =
     options?.palette && options.palette.length > 0
       ? options.palette
