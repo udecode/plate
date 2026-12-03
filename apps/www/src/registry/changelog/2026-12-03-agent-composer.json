@@ -1,0 +1,70 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-03-agent-composer",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-03-agent-composer.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-03",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "feature",
+  "summary": "Add dimmed-delimiter Markdown styling, $ skills, # refs, slots, stash, history, and Agent Composer chrome",
+  "targets": [
+    {
+      "name": "prompt-editor",
+      "files": [
+        "apps/www/src/registry/components/editor/prompt-composer-engine.ts",
+        "apps/www/src/registry/components/editor/prompt-editor.tsx",
+        "apps/www/src/registry/components/editor/prompt-markdown-reveal.ts",
+        "apps/www/src/registry/components/editor/prompt-message.ts",
+        "apps/www/src/registry/components/editor/prompt-queue.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "agent-composer",
+      "files": [
+        "apps/www/src/registry/components/editor/prompt-composer-bar.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "agent-composer-demo",
+      "files": [
+        "apps/www/src/registry/examples/agent-composer-demo.tsx",
+        "apps/www/src/registry/examples/values/agent-composer-presets.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-03-agent-composer-rich-text-skills-slots-queue-steer",
+      "kind": "feature",
+      "summary": "Add dimmed-delimiter live Markdown styling (`markdownReveal`), `$` skills with `Alt+Enter` pinned Custom Modes, `#` multi-source ref pickers, declared `{{slot}}` Tab-fill, ack-gated `Cmd+S` Prompt Stash, chip-preserving `ArrowUp` history, `Cmd+Shift+V` raw paste support, voice dictionary cleanup, and Queue & Steer chrome.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["prompt-editor", "agent-composer", "agent-composer-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-03",
+          "entry": "2026-12-03-agent-composer",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

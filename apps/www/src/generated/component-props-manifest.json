@@ -523,6 +523,235 @@
         "description": "A sidebar chat with an agent that reads and edits the document through the editor tools. Defaults to `access = 'suggest'` so edits land as reviewable suggestions unless the caller opts into `access = 'edit'` direct editing. Render it inside the editor's `EditorRoot`."
       }
     ],
+    "agent-composer": [
+      {
+        "name": "PinnedSkillBar",
+        "props": [
+          {
+            "name": "onUnpin",
+            "required": true,
+            "type": "(name: string) => void"
+          },
+          {
+            "name": "pinned",
+            "required": true,
+            "type": "readonly string[]"
+          },
+          {
+            "name": "skills",
+            "required": true,
+            "type": "readonly PromptSkill[]"
+          },
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/prompt-composer-bar.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "pinned-skill-bar"
+            ]
+          }
+        ],
+        "description": "Pinned `$` Custom Mode pills that apply to every message until unpinned."
+      },
+      {
+        "name": "PromptAttachmentStrip",
+        "props": [
+          {
+            "name": "attachments",
+            "required": true,
+            "type": "readonly PromptStashAttachment[]"
+          },
+          {
+            "name": "onRemove",
+            "required": true,
+            "type": "(id: string) => void"
+          },
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/prompt-composer-bar.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "prompt-attachment-strip"
+            ]
+          }
+        ],
+        "description": "Folded large pastes and files that travel with the message."
+      },
+      {
+        "name": "PromptQueueRail",
+        "props": [
+          {
+            "name": "onBehaviorChange",
+            "required": true,
+            "type": "(behavior: 'queue' | 'steer') => void"
+          },
+          {
+            "name": "onEditLatest",
+            "required": true,
+            "type": "() => void"
+          },
+          {
+            "name": "onRemove",
+            "required": true,
+            "type": "(id: string) => void"
+          },
+          {
+            "name": "onSteerNow",
+            "required": true,
+            "type": "() => void"
+          },
+          {
+            "name": "state",
+            "required": true,
+            "type": "PromptQueueState"
+          },
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/prompt-composer-bar.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-running"
+          },
+          {
+            "name": "data-slot",
+            "values": [
+              "prompt-queue-rail"
+            ]
+          },
+          {
+            "name": "data-state"
+          }
+        ],
+        "description": "Queue & Steer rail for follow-ups sent while an agent run is active."
+      },
+      {
+        "name": "PromptSlotStrip",
+        "props": [
+          {
+            "name": "message",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "onChange",
+            "required": true,
+            "type": "(name: string, value: string) => void"
+          },
+          {
+            "name": "slots",
+            "required": true,
+            "type": "readonly PromptSlotSpec[]"
+          },
+          {
+            "name": "values",
+            "required": true,
+            "type": "Readonly<Record<string, string>>"
+          },
+          {
+            "name": "activeSlot",
+            "required": false,
+            "type": "string | null"
+          },
+          {
+            "name": "className",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "missing",
+            "required": false,
+            "type": "readonly string[]",
+            "default": "EMPTY_NAMES"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/prompt-composer-bar.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-active"
+          },
+          {
+            "name": "data-slot",
+            "values": [
+              "prompt-slot-strip"
+            ]
+          }
+        ],
+        "description": "Fill fields for the declared `{{slot}}` placeholders found in the draft."
+      },
+      {
+        "name": "PromptStashDrawer",
+        "props": [
+          {
+            "name": "entries",
+            "required": true,
+            "type": "readonly PromptStashEntry[]"
+          },
+          {
+            "name": "onRestore",
+            "required": true,
+            "type": "(id: string) => void"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/prompt-composer-bar.tsx",
+        "description": "`Cmd+S` stashed drafts: a count chip that opens a restore list."
+      },
+      {
+        "name": "PromptVoiceControl",
+        "props": [
+          {
+            "name": "onTranscript",
+            "required": true,
+            "type": "(text: string) => void"
+          },
+          {
+            "name": "samples",
+            "required": true,
+            "type": "readonly string[]"
+          },
+          {
+            "name": "terms",
+            "required": true,
+            "type": "readonly string[]"
+          },
+          {
+            "name": "aliases",
+            "required": false,
+            "type": "Readonly<Record<string, string>>"
+          },
+          {
+            "name": "correctionCue",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "source": "apps/www/src/registry/components/editor/prompt-composer-bar.tsx",
+        "dataAttributes": [
+          {
+            "name": "data-slot",
+            "values": [
+              "prompt-voice"
+            ]
+          }
+        ],
+        "description": "Dictation with local dictionary cleanup. Each press plays the next spoken sample, so the cleanup works without a microphone."
+      }
+    ],
     "agent-trace-drawer": [
       {
         "name": "AgentTraceDrawer",
@@ -3600,6 +3829,12 @@
             "description": "Virtual keyboard action hint. Defaults to `'send'`."
           },
           {
+            "name": "history",
+            "required": false,
+            "type": "readonly PromptDraftSnapshot[]",
+            "description": "Submitted draft history navigated with ArrowUp / ArrowDown at draft boundaries."
+          },
+          {
             "name": "id",
             "required": false,
             "type": "string"
@@ -3615,6 +3850,12 @@
             "required": false,
             "type": "( element: MentionPreviewElement, signal: AbortSignal ) => Promise<React.ReactNode>",
             "description": "Optional async loader for expandable chip preview popovers."
+          },
+          {
+            "name": "markdownReveal",
+            "required": false,
+            "type": "boolean",
+            "description": "Enables dimmed-delimiter live Markdown styling over text leaves."
           },
           {
             "name": "name",
@@ -3638,7 +3879,7 @@
             "name": "onKeyDown",
             "required": false,
             "type": "React.KeyboardEventHandler<HTMLDivElement>",
-            "description": "Runs after the `@` / `/` menus and the plain `Enter` send, which never reaches it. Call `event.preventDefault()` to claim a key such as `ArrowUp` or `Backspace`; guard IME events with `event.nativeEvent.isComposing || event.keyCode === 229`. `Ctrl+Enter`, `Meta+Enter`, and `Alt+Enter` reach it after the parent's `value` holds the just-typed text, unless the `@` / `/` menu shows a match. Call `event.preventDefault()` to claim one (for example to steer a running reply); otherwise the form submits once, like a plain `Enter`."
+            "description": "Runs after the `@` / `/` / `$` / `#` menus and the plain `Enter` send, which never reaches it. Call `event.preventDefault()` to claim a key such as `ArrowUp` or `Backspace`; guard IME events with `event.nativeEvent.isComposing || event.keyCode === 229`. `Ctrl+Enter`, `Meta+Enter`, and `Alt+Enter` reach it after the parent's `value` holds the just-typed text, unless the `@` / `/` / `$` / `#` menu shows a match. Call `event.preventDefault()` to claim one (for example to steer a running reply); otherwise the form submits once, like a plain `Enter`."
           },
           {
             "name": "onPaste",
@@ -3647,9 +3888,45 @@
             "description": "Runs synchronously before `onFiles` and editor paste when the field is not disabled. Call `event.preventDefault()` to claim large plain-text pastes (e.g. folding them into attachment files) or custom clipboard payloads."
           },
           {
+            "name": "onPinSkill",
+            "required": false,
+            "type": "(skill: PromptSkill) => void",
+            "description": "Called when the user pins a `$` skill via `Alt+Enter` or the Pin button."
+          },
+          {
+            "name": "onSlotChange",
+            "required": false,
+            "type": "(name: string, value: string) => void",
+            "description": "Called when a declared slot value is updated from the composer."
+          },
+          {
+            "name": "onStash",
+            "required": false,
+            "type": "(draft: PromptDraftSnapshot) => boolean | void",
+            "description": "Called on `Cmd/Ctrl+S` to stash the current draft; return `false` to prevent clearing."
+          },
+          {
+            "name": "pinnedSkills",
+            "required": false,
+            "type": "readonly string[]",
+            "description": "Currently pinned `$` skill names (Custom Modes)."
+          },
+          {
             "name": "placeholder",
             "required": false,
             "type": "string"
+          },
+          {
+            "name": "rawPasteShortcut",
+            "required": false,
+            "type": "boolean",
+            "description": "Enables `Cmd/Ctrl+Shift+V` raw-paste window flag without blocking native paste."
+          },
+          {
+            "name": "refSources",
+            "required": false,
+            "type": "readonly PromptContextSource[]",
+            "description": "Multi-source `#` reference pickers (PRs, issues, commits, branches)."
           },
           {
             "name": "searchTimeoutMs",
@@ -3657,6 +3934,24 @@
             "type": "number",
             "default": "DEFAULT_SEARCH_TIMEOUT_MS",
             "description": "Timeout in ms for async `sources[].search` calls. Defaults to `5000`."
+          },
+          {
+            "name": "skills",
+            "required": false,
+            "type": "readonly PromptSkill[]",
+            "description": "`$` skills and pinnable Custom Modes offered in this composer."
+          },
+          {
+            "name": "slots",
+            "required": false,
+            "type": "readonly PromptSlotSpec[]",
+            "description": "Declared `{{slot}}` specs highlighted and jumped with non-trapping `Tab`."
+          },
+          {
+            "name": "slotValues",
+            "required": false,
+            "type": "Readonly<Record<string, string>>",
+            "description": "Current values for declared prompt slots."
           },
           {
             "name": "sources",
@@ -3683,7 +3978,7 @@
             ]
           }
         ],
-        "description": "A message field for a chat form: a text area that also holds expandable `@` context chips and parameterized `/` commands. Enter presses the form's Send button, and the message is the typed text with each chip as `<mention ref=\"…\">label</mention>`."
+        "description": "A message field for a chat form: a text area that also holds expandable `@` context chips, `#` reference chips, `$` skills, and parameterized `/` commands. Enter presses the form's Send button, and the message is the typed text with each chip as `<mention ref=\"…\">label</mention>`."
       },
       {
         "name": "PromptQueueRail",

@@ -276,6 +276,23 @@ export const examples: Registry['items'] = [
   },
   {
     description:
+      'Rich-text Agent Composer with dimmed-delimiter live Markdown styling, $ skills & Alt+Enter pinned Custom Modes, # PR/issue ref pickers, declared {{slot}} Tab-fill, Cmd+S Prompt Stash, voice dictionary cleanup, paste folding, and Queue & Steer.',
+    files: [
+      { path: 'examples/agent-composer-demo.tsx', type: 'registry:example' },
+      {
+        path: 'examples/values/agent-composer-presets.ts',
+        type: 'registry:example',
+      },
+    ],
+    meta: {
+      docs: [{ route: '/docs/prompt-editor' }],
+    },
+    name: 'agent-composer-demo',
+    title: 'Agent Composer',
+    type: 'registry:example',
+  },
+  {
+    description:
       'A two-sheet quote workbook where a rate card reprices the deal quote live through XLOOKUP, INDEX/MATCH and PMT, an Accounts and Deals workspace with two-way links and rollups, and Obsidian-Bases live query views over workspace frontmatter.',
     files: [
       { path: 'examples/records-demo.tsx', type: 'registry:example' },

@@ -395,7 +395,7 @@ export const editorComponents: Registry['items'] = [
   },
   {
     description:
-      'A message field for a chat form: a text area that holds expandable @ context chips and parameterized / commands, sends on Enter through its form, and serializes each chip as a tag.',
+      'A message field for a chat form: a text area with dimmed-delimiter live Markdown styling, expandable @ context chips, # ref pickers, $ skills & pinned Custom Modes, declared {{slot}} Tab-fill, Cmd+S stash, history, and parameterized / commands.',
     files: [
       {
         path: 'components/editor/prompt-editor.tsx',
@@ -409,6 +409,14 @@ export const editorComponents: Registry['items'] = [
         path: 'components/editor/prompt-queue.tsx',
         type: 'registry:component',
       },
+      {
+        path: 'components/editor/prompt-composer-engine.ts',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/prompt-markdown-reveal.ts',
+        type: 'registry:component',
+      },
     ],
     meta: {
       docs: [{ route: '/docs/prompt-editor' }],
@@ -416,10 +424,29 @@ export const editorComponents: Registry['items'] = [
         'prompt-editor-demo',
         'context-chips-demo',
         'element-pick-composer-demo',
+        'agent-composer-demo',
       ],
     },
     name: 'prompt-editor',
     title: 'Prompt Editor',
+    type: 'registry:component',
+  },
+  {
+    description:
+      'Composable Agent Composer chrome for PromptEditor: pinned $ Custom Mode pills, declared {{slot}} strip, Prompt Stash drawer, folded paste attachment strip, voice dictionary cleanup, and Queue & Steer rail.',
+    files: [
+      {
+        path: 'components/editor/prompt-composer-bar.tsx',
+        type: 'registry:component',
+      },
+    ],
+    meta: {
+      docs: [{ route: '/docs/prompt-editor' }],
+      examples: ['agent-composer-demo'],
+      label: 'New',
+    },
+    name: 'agent-composer',
+    title: 'Agent Composer',
     type: 'registry:component',
   },
   {

@@ -1,6 +1,6 @@
 ---
 title: Context Chips
-description: Search multi-source @ context chips, expand server-side mentions within byte budgets, and execute validated parameterized commands.
+description: Search multi-source @ and # context chips, expand server-side mentions and $ skills within byte budgets, validate parameterized commands, and run durable Cloudflare D1 Queue and Steer composer workers.
 ---
 
 <ComponentPreview
@@ -13,10 +13,11 @@ description: Search multi-source @ context chips, expand server-side mentions wi
 
 ## What it solves
 
-- Searches files, documents, diffs, and custom workspace adapters in parallel while isolating per-source timeouts and errors.
-- Resolves inline mention chips on the server with bounded byte budgets and extracts clean Markdown from Plate documents before model calls.
+- Searches files, documents, diffs, pull requests, issues, and custom workspace adapters in parallel while isolating per-source timeouts and errors.
+- Resolves inline mention chips on the server with bounded byte budgets, partitions reserved `$` skills without counting them against chip caps, and extracts clean Markdown from Plate documents before model calls.
 - Wraps expanded context payloads in explicit untrusted-data boundaries so document content cannot spoof prompt instructions.
 - Validates typed text and select arguments for parameterized commands while narrowing tool allowlists to caller permissions.
+- Ships a fail-closed Cloudflare Worker handler (`createComposerWorkerHandler`) and D1 store (`D1ComposerStore`) for durable per-thread Queue and Steer turns, idempotent delivery, stash persistence, and authenticated voice cleanup.
 - Runs inside your own API routes and Workers with zero third-party prompt proxy.
 
 ## Quickstart

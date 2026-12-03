@@ -114,6 +114,10 @@ export const BUSINESS_CANARY_GROUPS: ReadonlyArray<{
         title: 'Context chip & command bar scope',
       },
       {
+        id: 'agent-composer-security',
+        title: 'Agent composer skills, DLP & steer receipts',
+      },
+      {
         id: 'smart-chips-oauth-isolation',
         title: 'Live smart chip OAuth isolation',
       },

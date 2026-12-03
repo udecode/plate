@@ -1,5 +1,5 @@
 {
-  "generation": "63d7cde0c8f1b5c3264f800b24d479b80eeb28847894f4c4eb7d228c346b29d6",
+  "generation": "d0f80ec8586e56ffb3f924e2ca729e10d3697cf90947b2968465eb01a7bec5c2",
   "registries": {
     "base": {
       "homepage": "https://platejs.org",
@@ -817,7 +817,7 @@
           ]
         },
         {
-          "description": "A message field for a chat form: a text area that holds expandable @ context chips and parameterized / commands, sends on Enter through its form, and serializes each chip as a tag.",
+          "description": "A message field for a chat form: a text area with dimmed-delimiter live Markdown styling, expandable @ context chips, # ref pickers, $ skills & pinned Custom Modes, declared {{slot}} Tab-fill, Cmd+S stash, history, and parameterized / commands.",
           "files": [
             {
               "path": "components/editor/prompt-editor.tsx",
@@ -833,6 +833,16 @@
               "path": "components/editor/prompt-queue.tsx",
               "type": "registry:component",
               "target": "@components/editor/prompt-queue.tsx"
+            },
+            {
+              "path": "components/editor/prompt-composer-engine.ts",
+              "type": "registry:component",
+              "target": "@components/editor/prompt-composer-engine.ts"
+            },
+            {
+              "path": "components/editor/prompt-markdown-reveal.ts",
+              "type": "registry:component",
+              "target": "@components/editor/prompt-markdown-reveal.ts"
             }
           ],
           "meta": {
@@ -844,7 +854,8 @@
             "examples": [
               "prompt-editor-demo",
               "context-chips-demo",
-              "element-pick-composer-demo"
+              "element-pick-composer-demo",
+              "agent-composer-demo"
             ]
           },
           "name": "prompt-editor",
@@ -863,6 +874,40 @@
             "@plate/plate-ui",
             "button",
             "input-group"
+          ]
+        },
+        {
+          "description": "Composable Agent Composer chrome for PromptEditor: pinned $ Custom Mode pills, declared {{slot}} strip, Prompt Stash drawer, folded paste attachment strip, voice dictionary cleanup, and Queue & Steer rail.",
+          "files": [
+            {
+              "path": "components/editor/prompt-composer-bar.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/prompt-composer-bar.tsx"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/prompt-editor"
+              }
+            ],
+            "examples": [
+              "agent-composer-demo"
+            ],
+            "label": "New"
+          },
+          "name": "agent-composer",
+          "title": "Agent Composer",
+          "type": "registry:component",
+          "dependencies": [
+            "cn",
+            "lucide-react"
+          ],
+          "registryDependencies": [
+            "@plate/prompt-editor",
+            "button",
+            "native-select",
+            "popover"
           ]
         },
         {
@@ -7934,6 +7979,38 @@
           ]
         },
         {
+          "description": "Rich-text Agent Composer with dimmed-delimiter live Markdown styling, $ skills & Alt+Enter pinned Custom Modes, # PR/issue ref pickers, declared {{slot}} Tab-fill, Cmd+S Prompt Stash, voice dictionary cleanup, paste folding, and Queue & Steer.",
+          "files": [
+            {
+              "path": "examples/agent-composer-demo.tsx",
+              "type": "registry:example"
+            },
+            {
+              "path": "examples/values/agent-composer-presets.ts",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/prompt-editor"
+              }
+            ]
+          },
+          "name": "agent-composer-demo",
+          "title": "Agent Composer",
+          "type": "registry:example",
+          "dependencies": [
+            "lucide-react"
+          ],
+          "registryDependencies": [
+            "@plate/agent-composer",
+            "@plate/prompt-editor",
+            "button",
+            "input-group"
+          ]
+        },
+        {
           "description": "A two-sheet quote workbook where a rate card reprices the deal quote live through XLOOKUP, INDEX/MATCH and PMT, an Accounts and Deals workspace with two-way links and rollups, and Obsidian-Bases live query views over workspace frontmatter.",
           "files": [
             {
@@ -12695,7 +12772,7 @@
           ]
         },
         {
-          "description": "A message field for a chat form: a text area that holds expandable @ context chips and parameterized / commands, sends on Enter through its form, and serializes each chip as a tag.",
+          "description": "A message field for a chat form: a text area with dimmed-delimiter live Markdown styling, expandable @ context chips, # ref pickers, $ skills & pinned Custom Modes, declared {{slot}} Tab-fill, Cmd+S stash, history, and parameterized / commands.",
           "files": [
             {
               "path": "components/editor/prompt-editor.tsx",
@@ -12711,6 +12788,16 @@
               "path": "components/editor/prompt-queue.tsx",
               "type": "registry:component",
               "target": "@components/editor/prompt-queue.tsx"
+            },
+            {
+              "path": "components/editor/prompt-composer-engine.ts",
+              "type": "registry:component",
+              "target": "@components/editor/prompt-composer-engine.ts"
+            },
+            {
+              "path": "components/editor/prompt-markdown-reveal.ts",
+              "type": "registry:component",
+              "target": "@components/editor/prompt-markdown-reveal.ts"
             }
           ],
           "meta": {
@@ -12722,7 +12809,8 @@
             "examples": [
               "prompt-editor-demo",
               "context-chips-demo",
-              "element-pick-composer-demo"
+              "element-pick-composer-demo",
+              "agent-composer-demo"
             ]
           },
           "name": "prompt-editor",
@@ -12741,6 +12829,40 @@
             "@plate/plate-ui",
             "button",
             "input-group"
+          ]
+        },
+        {
+          "description": "Composable Agent Composer chrome for PromptEditor: pinned $ Custom Mode pills, declared {{slot}} strip, Prompt Stash drawer, folded paste attachment strip, voice dictionary cleanup, and Queue & Steer rail.",
+          "files": [
+            {
+              "path": "components/editor/prompt-composer-bar.tsx",
+              "type": "registry:component",
+              "target": "@components/editor/prompt-composer-bar.tsx"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/prompt-editor"
+              }
+            ],
+            "examples": [
+              "agent-composer-demo"
+            ],
+            "label": "New"
+          },
+          "name": "agent-composer",
+          "title": "Agent Composer",
+          "type": "registry:component",
+          "dependencies": [
+            "cn",
+            "lucide-react"
+          ],
+          "registryDependencies": [
+            "@plate/prompt-editor",
+            "button",
+            "native-select",
+            "popover"
           ]
         },
         {
@@ -19804,6 +19926,38 @@
           ],
           "registryDependencies": [
             "@plate/command-bar",
+            "@plate/prompt-editor",
+            "button",
+            "input-group"
+          ]
+        },
+        {
+          "description": "Rich-text Agent Composer with dimmed-delimiter live Markdown styling, $ skills & Alt+Enter pinned Custom Modes, # PR/issue ref pickers, declared {{slot}} Tab-fill, Cmd+S Prompt Stash, voice dictionary cleanup, paste folding, and Queue & Steer.",
+          "files": [
+            {
+              "path": "examples/agent-composer-demo.tsx",
+              "type": "registry:example"
+            },
+            {
+              "path": "examples/values/agent-composer-presets.ts",
+              "type": "registry:example"
+            }
+          ],
+          "meta": {
+            "docs": [
+              {
+                "route": "/docs/prompt-editor"
+              }
+            ]
+          },
+          "name": "agent-composer-demo",
+          "title": "Agent Composer",
+          "type": "registry:example",
+          "dependencies": [
+            "lucide-react"
+          ],
+          "registryDependencies": [
+            "@plate/agent-composer",
             "@plate/prompt-editor",
             "button",
             "input-group"

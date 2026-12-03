@@ -1,7 +1,12 @@
 'use client';
 
 import { cn } from 'cn';
-import { ChevronLeftIcon, ChevronRightIcon, XIcon } from 'lucide-react';
+import {
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  PinIcon,
+  XIcon,
+} from 'lucide-react';
 import {
   type Anchor,
   ContentSlice,
@@ -11,6 +16,7 @@ import {
   NodeApi,
   type Range,
   RangeApi,
+  TextApi,
   txLocate,
 } from 'platejs';
 import type { ComboboxCompletion } from 'platejs/combobox/react';
@@ -45,6 +51,20 @@ import {
 } from './inline-combobox';
 import { MentionElement, type MentionPreviewElement } from './mention';
 import {
+  classifyPromptChipKind,
+  createPromptHistoryState,
+  extractPromptSlots,
+  isCurrencySkillQuery,
+  navigatePromptHistory,
+  type PromptDraftSnapshot,
+  type PromptHistoryState,
+  type PromptSlotSpec,
+} from './prompt-composer-engine';
+import {
+  isOffsetInCodeContext,
+  scanPromptMarkdownSegment,
+} from './prompt-markdown-reveal';
+import {
   type CommandArgument,
   formatPromptMention,
   matchParameterizedCommand,
@@ -53,11 +73,27 @@ import {
 } from './prompt-message';
 
 export {
+  classifyPromptChipKind,
+  type PromptDraftSnapshot,
+  type PromptSlotSpec,
+} from './prompt-composer-engine';
+export {
   type CommandArgument,
   type PromptEditorItem,
   type PromptMessagePart,
   parsePromptMessage,
 } from './prompt-message';
+
+/** A `$` skill or pinnable Custom Mode offered in `PromptEditor`. */
+export type PromptSkill = {
+  description?: string;
+  group?: string;
+  icon?: React.ReactNode;
+  keywords?: readonly string[];
+  label: string;
+  name: string;
+  template?: string;
+};
 
 /** A context category offered in `PromptEditor`'s `@` menu (e.g. Files, Diffs, Docs, People). */
 export type PromptContextSource = {
@@ -117,8 +153,83 @@ const getFunctionId = (fn?: (...args: never[]) => unknown) => {
 const EMPTY_ITEMS: readonly PromptEditorItem[] = [];
 const EMPTY_SOURCES: readonly PromptContextSource[] = [];
 const EMPTY_COMMANDS: readonly PromptCommand[] = [];
+const EMPTY_SKILLS: readonly PromptSkill[] = [];
+const EMPTY_SLOTS: readonly PromptSlotSpec[] = [];
+const EMPTY_PINNED_SKILLS: readonly string[] = [];
 const RECEIVE = 'prompt-editor-receive';
 const DEFAULT_SEARCH_TIMEOUT_MS = 5000;
+const REF_QUERY_PATTERN = /[a-zA-Z0-9._:/-]/;
+const FENCE_LINE_RE = /^\s{0,3}(`{3,}|~{3,})/;
+
+const fenceStatesCache = new WeakMap<
+  readonly Descendant[],
+  readonly boolean[]
+>();
+
+const getBlockFenceStates = (
+  children: readonly Descendant[]
+): readonly boolean[] => {
+  const cached = fenceStatesCache.get(children);
+
+  if (cached) return cached;
+
+  const states: boolean[] = [];
+  let inFence = false;
+  let fenceChar = '';
+  let fenceLen = 0;
+
+  for (const block of children) {
+    states.push(inFence);
+    const lineText = NodeApi.string(block);
+    const match = FENCE_LINE_RE.exec(lineText);
+
+    if (match?.[1]) {
+      const marker = match[1];
+      const ch = marker[0] ?? '';
+
+      if (!inFence) {
+        inFence = true;
+        fenceChar = ch;
+        fenceLen = marker.length;
+      } else if (
+        ch === fenceChar &&
+        marker.length >= fenceLen &&
+        lineText.slice((match.index ?? 0) + marker.length).trim().length === 0
+      ) {
+        inFence = false;
+        fenceChar = '';
+        fenceLen = 0;
+      }
+    }
+  }
+
+  fenceStatesCache.set(children, states);
+
+  return states;
+};
+
+const isSelectionInCodeContext = (editor: Editor): boolean => {
+  const sel = editor.read.selection();
+
+  if (!sel || !RangeApi.isCollapsed(sel)) return false;
+
+  const blockIndex = sel.anchor.path[0] ?? 0;
+  const children = editor.read.children();
+  const lines = children.map((block) => NodeApi.string(block));
+  const block = children[blockIndex];
+
+  if (!block || !ElementApi.isElement(block)) return false;
+
+  const childIndex = sel.anchor.path[1] ?? 0;
+  let offsetInBlock = 0;
+
+  for (let i = 0; i < childIndex && i < block.children.length; i += 1) {
+    offsetInBlock += NodeApi.string(block.children[i]).length;
+  }
+  offsetInBlock += sel.anchor.offset;
+
+  return isOffsetInCodeContext(lines, blockIndex, offsetInBlock);
+};
 
 const isMention = (
   node: Descendant,
@@ -234,8 +345,12 @@ type PromptEditorCallbacks = {
     element: MentionPreviewElement,
     signal: AbortSignal
   ) => Promise<React.ReactNode>;
+  onPinSkill?: (skill: PromptSkill) => void;
+  pinnedSkills: readonly string[];
   recordResolvedItems: (items: readonly PromptEditorItem[]) => void;
+  refSources: readonly PromptContextSource[];
   searchTimeoutMs: number;
+  skills: readonly PromptSkill[];
   sources: readonly PromptContextSource[];
 };
 
@@ -246,15 +361,121 @@ const PromptEditorPlugin = definePlugin('promptEditor', {
   initialState: (): {
     hasCommands: boolean;
     hasItems: boolean;
+    hasRefSources: boolean;
+    hasSkills: boolean;
     isKnownChip: (ref: string, label: string) => boolean;
+    markdownReveal: boolean;
     report: () => void;
+    slots: readonly PromptSlotSpec[];
   } => ({
     hasCommands: false,
     hasItems: false,
+    hasRefSources: false,
+    hasSkills: false,
     isKnownChip: () => false,
+    markdownReveal: false,
     report: () => {},
+    slots: EMPTY_SLOTS,
   }),
 }).extend(({ editor, store }) => ({
+  decorate: {
+    observe: ({ refresh }) =>
+      store.subscribe(() => {
+        refresh({ nodeKeys: 'all' });
+      }),
+    read: ({ entry: [node, path] }) => {
+      if (!TextApi.isText(node) || node.text.length === 0) return [];
+
+      const { markdownReveal, slots } = store.get();
+
+      if (!markdownReveal && slots.length === 0) return [];
+
+      const children = editor.read.children();
+      const blockIndex = path[0] ?? 0;
+      const inCodeFence = getBlockFenceStates(children)[blockIndex] ?? false;
+      const isLineStart = path.at(-1) === 0;
+      const ranges: Array<{
+        attributes: Record<string, string>;
+        key: string;
+        range: Range;
+      }> = [];
+      const pathKey = path.join(',');
+
+      if (markdownReveal) {
+        const scanned = scanPromptMarkdownSegment(node.text, {
+          inCodeFence,
+          isLineStart,
+        });
+
+        for (let i = 0; i < scanned.spans.length; i += 1) {
+          const span = scanned.spans[i];
+
+          if (span.openEnd > span.openStart) {
+            ranges.push({
+              attributes: {
+                'data-md-role': 'delimiter',
+                'data-md-token': span.kind,
+              },
+              key: `md-open:${pathKey}:${i}:${span.openStart}`,
+              range: {
+                anchor: { offset: span.openStart, path },
+                focus: { offset: span.openEnd, path },
+              },
+            });
+          }
+          if (span.contentEnd > span.contentStart) {
+            ranges.push({
+              attributes: {
+                'data-md-role': 'content',
+                'data-md-token': span.kind,
+              },
+              key: `md-content:${pathKey}:${i}:${span.contentStart}`,
+              range: {
+                anchor: { offset: span.contentStart, path },
+                focus: { offset: span.contentEnd, path },
+              },
+            });
+          }
+          if (span.closeEnd > span.closeStart) {
+            ranges.push({
+              attributes: {
+                'data-md-role': 'delimiter',
+                'data-md-token': span.kind,
+              },
+              key: `md-close:${pathKey}:${i}:${span.closeStart}`,
+              range: {
+                anchor: { offset: span.closeStart, path },
+                focus: { offset: span.closeEnd, path },
+              },
+            });
+          }
+        }
+      }
+
+      if (slots.length > 0 && !inCodeFence) {
+        const foundSlots = extractPromptSlots(node.text, slots);
+
+        for (let i = 0; i < foundSlots.length; i += 1) {
+          const slot = foundSlots[i];
+
+          ranges.push({
+            attributes: {
+              'data-slot-name': slot.name,
+              'data-slot-token': 'true',
+            },
+            key: `slot:${pathKey}:${i}:${slot.start}`,
+            range: {
+              anchor: { offset: slot.start, path },
+              focus: { offset: slot.end, path },
+            },
+          });
+        }
+      }
+
+      return ranges;
+    },
+    static: false,
+  },
   commands: ({ around }) => [
     // A chip pasted from another document keeps its id only when this field
     // offers the same item or already holds it in this draft.
@@ -320,16 +541,29 @@ const PromptEditorPlugin = definePlugin('promptEditor', {
 const MENTION_PREVIOUS_CHAR_PATTERN = /^$|^[\s"']$/;
 
 const hasPromptItems = (editor: Editor) =>
-  editor.plugin(PromptEditorPlugin).store.get('hasItems');
+  editor.plugin(PromptEditorPlugin).store.get('hasItems') &&
+  !isSelectionInCodeContext(editor);
 
 const hasPromptCommands = (editor: Editor) =>
-  editor.plugin(PromptEditorPlugin).store.get('hasCommands');
+  editor.plugin(PromptEditorPlugin).store.get('hasCommands') &&
+  !isSelectionInCodeContext(editor);
+
+const hasPromptSkills = (editor: Editor) =>
+  editor.plugin(PromptEditorPlugin).store.get('hasSkills') &&
+  !isSelectionInCodeContext(editor);
+
+const hasPromptRefSources = (editor: Editor) =>
+  editor.plugin(PromptEditorPlugin).store.get('hasRefSources') &&
+  !isSelectionInCodeContext(editor);
 
 function PromptMentionElement(props: EditorElementProps<typeof MentionPlugin>) {
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
   const runtime = React.useContext(PromptEditorRuntimeContext);
   const item = runtime?.findChipItem(props.element.ref);
+  const chipKind = classifyPromptChipKind(props.element.ref);
+  const chipPrefix =
+    chipKind === 'skill' ? '$' : chipKind === 'ref' ? '#' : '@';
   const hasPreview = Boolean(
     item?.preview ||
     item?.description ||
@@ -355,6 +589,7 @@ function PromptMentionElement(props: EditorElementProps<typeof MentionPlugin>) {
     <MentionElement
       {...props}
       loadPreview={runtime?.loadChipPreview}
+      prefix={chipPrefix}
       renderPreview={
         hasPreview
           ? (element, { close }) => (
@@ -536,6 +771,26 @@ function PromptEditorCombobox({ editableRef }: EditableSiblingProps) {
           createCommandSelect={createCommandSelect}
           onOpenParameterized={openParameterizedCommand}
         />
+      </InlineCombobox>
+
+      <InlineCombobox
+        editableRef={editableRef}
+        hideWhenNoValue
+        trigger="$"
+        triggerPreviousCharPattern={MENTION_PREVIOUS_CHAR_PATTERN}
+        triggerQuery={hasPromptSkills}
+      >
+        <PromptSkillOptions editableRef={editableRef} />
+      </InlineCombobox>
+
+      <InlineCombobox
+        editableRef={editableRef}
+        queryPattern={REF_QUERY_PATTERN}
+        trigger="#"
+        triggerPreviousCharPattern={MENTION_PREVIOUS_CHAR_PATTERN}
+        triggerQuery={hasPromptRefSources}
+      >
+        <PromptRefOptions />
       </InlineCombobox>
 
       {pendingCommand?.command.arguments ? (
@@ -1002,11 +1257,396 @@ function PromptCommandOptions({
   );
 }
 
+function PromptSkillOptions({
+  editableRef,
+}: {
+  editableRef: React.RefObject<HTMLDivElement | null>;
+}) {
+  const editor = useEditor();
+  const runtime = React.useContext(PromptEditorRuntimeContext);
+  const skills = runtime?.skills ?? EMPTY_SKILLS;
+  const pinnedSkills = runtime?.pinnedSkills ?? EMPTY_PINNED_SKILLS;
+  const onPinSkill = runtime?.onPinSkill;
+  const query = useInlineComboboxQuery();
+  const match = useInlineComboboxMatch();
+  const dismiss = useInlineComboboxDismiss();
+  const isCurrency = isCurrencySkillQuery(query);
+
+  React.useLayoutEffect(() => {
+    if (match && isCurrency) {
+      dismiss();
+    }
+  }, [dismiss, isCurrency, match]);
+
+  const matchedSkills = React.useMemo(() => {
+    if (isCurrency) return EMPTY_SKILLS;
+
+    return rankOptions(
+      skills.map((skill) => ({
+        ...skill,
+        keywords: [
+          skill.name,
+          ...(skill.description ? [skill.description] : []),
+          ...(skill.group ? [skill.group] : []),
+          ...(skill.keywords ?? []),
+        ],
+      })),
+      query
+    ).slice(0, 30);
+  }, [isCurrency, query, skills]);
+
+  const pinSkillAtMatch = React.useCallback(
+    (skill: PromptSkill) => {
+      if (!match || !onPinSkill) return;
+
+      const { range } = match;
+
+      editor.update({ history: 'new-batch' }, (tx) => {
+        tx.text.delete({ at: range });
+        tx.selection.set(RangeApi.start(range));
+      });
+      dismiss();
+      onPinSkill(skill);
+      editor.api.dom.focus();
+    },
+    [dismiss, editor, match, onPinSkill]
+  );
+
+  const onPinAtMatch = React.useEffectEvent(pinSkillAtMatch);
+
+  // Capture-phase Alt+Enter intercepts skill pinning before ComboboxOwner
+  // ignores modified keys or PromptEditorPlugin.shortcuts.send runs.
+  React.useEffect(() => {
+    const editable = editableRef.current;
+
+    if (
+      !editable ||
+      !match ||
+      isCurrency ||
+      !onPinSkill ||
+      matchedSkills.length === 0
+    ) {
+      return undefined;
+    }
+
+    const onCaptureKeyDown = (event: KeyboardEvent) => {
+      if (
+        event.isComposing ||
+        event.key !== 'Enter' ||
+        !event.altKey ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.shiftKey
+      ) {
+        return;
+      }
+
+      const listboxId = editable.getAttribute('aria-controls');
+      const listbox = listboxId
+        ? editable.ownerDocument.getElementById(listboxId)
+        : null;
+      const activeOption = listbox?.querySelector<HTMLElement>(
+        '[role="option"][aria-selected="true"], [role="option"][data-active="true"]'
+      );
+      const activeSkillName = activeOption?.dataset.skillName;
+      const targetSkill =
+        (activeSkillName
+          ? matchedSkills.find((s) => s.name === activeSkillName)
+          : undefined) ?? matchedSkills[0];
+
+      if (!targetSkill) return;
+
+      event.preventDefault();
+      event.stopPropagation();
+      onPinAtMatch(targetSkill);
+    };
+
+    editable.addEventListener('keydown', onCaptureKeyDown, true);
+
+    return () => {
+      editable.removeEventListener('keydown', onCaptureKeyDown, true);
+    };
+  }, [editableRef, isCurrency, match, matchedSkills, onPinSkill]);
+
+  if (isCurrency) return null;
+
+  return (
+    <InlineComboboxContent className="my-1.5">
+      <InlineComboboxEmpty>No skills</InlineComboboxEmpty>
+      <InlineComboboxGroup>
+        <InlineComboboxGroupLabel>Skills &amp; Modes</InlineComboboxGroupLabel>
+        {matchedSkills.map((skill) => {
+          const isPinned = pinnedSkills.includes(skill.name);
+
+          return (
+            <InlineComboboxItem
+              key={skill.name}
+              className="h-auto items-center gap-2 py-1.5"
+              data-skill-name={skill.name}
+              onSelect={(tx) => {
+                tx.plugin(MentionPlugin).insert(
+                  {
+                    label: skill.label,
+                    ref: `skill:${skill.name}`,
+                  },
+                  { trailingSpace: true }
+                );
+                if (skill.template) {
+                  tx.text.insert(skill.template);
+                }
+              }}
+            >
+              {skill.icon ? (
+                <span className="shrink-0 text-muted-foreground">
+                  {skill.icon}
+                </span>
+              ) : null}
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-1.5">
+                  <span className="truncate font-medium">${skill.label}</span>
+                  {isPinned ? (
+                    <span className="rounded bg-primary/10 px-1 py-0.5 text-xs font-medium text-primary">
+                      Pinned
+                    </span>
+                  ) : null}
+                </div>
+                {skill.description ? (
+                  <div className="truncate text-xs text-muted-foreground">
+                    {skill.description}
+                  </div>
+                ) : null}
+              </div>
+              {onPinSkill ? (
+                <button
+                  aria-label={`Pin ${skill.label}`}
+                  className="ms-auto inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
+                  title="Pin as Custom Mode (Alt+Enter)"
+                  type="button"
+                  onClick={(event) => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    pinSkillAtMatch(skill);
+                  }}
+                  onMouseDown={(event) => {
+                    event.preventDefault();
+                  }}
+                >
+                  <PinIcon className="size-3" />
+                  Pin
+                </button>
+              ) : null}
+            </InlineComboboxItem>
+          );
+        })}
+      </InlineComboboxGroup>
+    </InlineComboboxContent>
+  );
+}
+
+function PromptRefOptions() {
+  const runtime = React.useContext(PromptEditorRuntimeContext);
+  const refSources = runtime?.refSources ?? EMPTY_SOURCES;
+  const searchTimeoutMs = runtime?.searchTimeoutMs ?? DEFAULT_SEARCH_TIMEOUT_MS;
+  const query = useInlineComboboxQuery();
+  const [asyncState, setAsyncState] = React.useState<{
+    items: readonly PromptEditorItem[];
+    scope: string;
+  }>({ items: EMPTY_ITEMS, scope: '' });
+  const searchSeqRef = React.useRef(0);
+  const recordResolvedRef = React.useRef(runtime?.recordResolvedItems);
+
+  React.useLayoutEffect(() => {
+    recordResolvedRef.current = runtime?.recordResolvedItems;
+  });
+
+  const searchableSources = React.useMemo(
+    () =>
+      refSources.filter(
+        (
+          source
+        ): source is PromptContextSource & {
+          search: NonNullable<PromptContextSource['search']>;
+        } => typeof source.search === 'function'
+      ),
+    [refSources]
+  );
+  const searchableSourcesRef = React.useRef(searchableSources);
+
+  React.useLayoutEffect(() => {
+    searchableSourcesRef.current = searchableSources;
+  });
+
+  const searchableSignature = searchableSources
+    .map((source) => `${source.id}:${getFunctionId(source.search)}`)
+    .join('\0');
+  const searchScope = `${query}\0${searchableSignature}`;
+  const isSearching =
+    searchableSources.length > 0 && asyncState.scope !== searchScope;
+  const asyncItems =
+    asyncState.scope === searchScope ? asyncState.items : EMPTY_ITEMS;
+
+  React.useEffect(() => {
+    const currentSources = searchableSourcesRef.current;
+
+    if (currentSources.length === 0) return undefined;
+
+    searchSeqRef.current += 1;
+    const seq = searchSeqRef.current;
+    let disposed = false;
+    const controllers: AbortController[] = [];
+    const timers: Array<ReturnType<typeof setTimeout>> = [];
+
+    const runSource = (
+      source: PromptContextSource & {
+        search: NonNullable<PromptContextSource['search']>;
+      }
+    ): Promise<readonly PromptEditorItem[]> => {
+      const controller = new AbortController();
+
+      controllers.push(controller);
+
+      return new Promise((resolve) => {
+        let settled = false;
+        const finish = (found: readonly PromptEditorItem[]) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          resolve(found);
+        };
+        const timer = setTimeout(() => {
+          controller.abort();
+          finish(EMPTY_ITEMS);
+        }, searchTimeoutMs);
+
+        timers.push(timer);
+
+        Promise.resolve()
+          .then(() => source.search(query, controller.signal))
+          .then(
+            (found) => {
+              if (controller.signal.aborted || !Array.isArray(found)) {
+                finish(EMPTY_ITEMS);
+
+                return;
+              }
+              finish(
+                found.map((item) => ({
+                  ...item,
+                  group: item.group ?? source.label,
+                }))
+              );
+            },
+            () => finish(EMPTY_ITEMS)
+          );
+      });
+    };
+
+    void Promise.all(currentSources.map(runSource)).then((batches) => {
+      if (disposed || searchSeqRef.current !== seq) return;
+
+      const collected = batches.flat();
+
+      recordResolvedRef.current?.(collected);
+      setAsyncState({ items: collected, scope: searchScope });
+    });
+
+    return () => {
+      disposed = true;
+      for (const timer of timers) clearTimeout(timer);
+      for (const controller of controllers) controller.abort();
+      searchSeqRef.current += 1;
+    };
+  }, [query, searchScope, searchTimeoutMs, searchableSignature]);
+
+  const combinedItems = React.useMemo(() => {
+    const seen = new Set<string>();
+    const merged: PromptEditorItem[] = [];
+    const pushItem = (item: PromptEditorItem) => {
+      if (seen.has(item.ref)) return;
+      seen.add(item.ref);
+      merged.push(item);
+    };
+
+    for (const source of refSources) {
+      for (const item of source.items ?? EMPTY_ITEMS) {
+        pushItem({ ...item, group: item.group ?? source.label });
+      }
+    }
+    if (searchableSources.length > 0) {
+      for (const item of asyncItems) pushItem(item);
+    }
+
+    return merged;
+  }, [asyncItems, refSources, searchableSources.length]);
+
+  const options = React.useMemo(
+    () =>
+      rankOptions(
+        combinedItems.map((item) => {
+          const colonIdx = item.ref.indexOf(':');
+          const refId = colonIdx > 0 ? item.ref.slice(colonIdx + 1) : '';
+
+          return {
+            ...item,
+            keywords: [
+              item.ref,
+              ...(refId ? [refId] : []),
+              ...(item.description && item.description !== item.ref
+                ? [item.description]
+                : []),
+              ...(item.group ? [item.group] : []),
+              ...(item.keywords ?? []),
+            ],
+          };
+        }),
+        query
+      ).slice(0, 40),
+    [combinedItems, query]
+  );
+
+  // Never set `aria-busy` while 0 options match so pressing Enter on a literal
+  // `#heading` or unmatched ref query is never swallowed during async search.
+  return (
+    <InlineComboboxContent
+      aria-busy={isSearching && options.length > 0 ? true : undefined}
+      className="my-1.5"
+    >
+      <InlineComboboxEmpty role={isSearching ? 'status' : undefined}>
+        {isSearching ? 'Searching…' : 'No matching references'}
+      </InlineComboboxEmpty>
+      <InlineComboboxGroup>
+        {options.map((item) => (
+          <InlineComboboxItem
+            key={item.ref}
+            className="h-auto flex-col items-start gap-0 py-1"
+            onSelect={(tx) => {
+              tx.plugin(MentionPlugin).insert(
+                {
+                  label: item.label,
+                  ref: item.ref,
+                },
+                { trailingSpace: true }
+              );
+            }}
+          >
+            <span className="max-w-full truncate">#{item.label}</span>
+            {item.description ? (
+              <span className="max-w-full truncate text-xs text-muted-foreground">
+                {item.description}
+              </span>
+            ) : null}
+          </InlineComboboxItem>
+        ))}
+      </InlineComboboxGroup>
+    </InlineComboboxContent>
+  );
+}
+
 /**
  * A message field for a chat form: a text area that also holds expandable `@`
- * context chips and parameterized `/` commands. Enter presses the form's Send
- * button, and the message is the typed text with each chip as
- * `<mention ref="…">label</mention>`.
+ * context chips, `#` reference chips, `$` skills, and parameterized `/`
+ * commands. Enter presses the form's Send button, and the message is the typed
+ * text with each chip as `<mention ref="…">label</mention>`.
  */
 export function PromptEditor({
   'aria-describedby': ariaDescribedBy,
@@ -1018,19 +1658,30 @@ export function PromptEditor({
   commands,
   disabled,
   enterKeyHint = 'send',
+  history,
   id,
   items,
   loadChipPreview,
+  markdownReveal,
   name,
+  pinnedSkills,
   placeholder,
+  rawPasteShortcut,
   ref,
+  refSources,
   searchTimeoutMs = DEFAULT_SEARCH_TIMEOUT_MS,
+  skills,
+  slots,
+  slotValues,
   sources,
   value,
   onChange,
   onFiles,
   onKeyDown,
   onPaste,
+  onPinSkill,
+  onSlotChange,
+  onStash,
 }: {
   'aria-describedby'?: string;
   'aria-invalid'?: React.AriaAttributes['aria-invalid'];
@@ -1044,6 +1695,8 @@ export function PromptEditor({
   disabled?: boolean;
   /** Virtual keyboard action hint. Defaults to `'send'`. */
   enterKeyHint?: React.HTMLAttributes<HTMLDivElement>['enterKeyHint'];
+  /** Submitted draft history navigated with ArrowUp / ArrowDown at draft boundaries. */
+  history?: readonly PromptDraftSnapshot[];
   id?: string;
   /** What the `@` menu offers. Without `items` or `sources`, a typed `@` stays text. */
   items?: readonly PromptEditorItem[];
@@ -1052,12 +1705,26 @@ export function PromptEditor({
     element: MentionPreviewElement,
     signal: AbortSignal
   ) => Promise<React.ReactNode>;
+  /** Enables dimmed-delimiter live Markdown styling over text leaves. */
+  markdownReveal?: boolean;
   /** The key the message takes in the form's `FormData`. */
   name?: string;
+  /** Currently pinned `$` skill names (Custom Modes). */
+  pinnedSkills?: readonly string[];
   placeholder?: string;
+  /** Enables `Cmd/Ctrl+Shift+V` raw-paste window flag without blocking native paste. */
+  rawPasteShortcut?: boolean;
   ref?: React.Ref<{ focus: () => void }>;
+  /** Multi-source `#` reference pickers (PRs, issues, commits, branches). */
+  refSources?: readonly PromptContextSource[];
   /** Timeout in ms for async `sources[].search` calls. Defaults to `5000`. */
   searchTimeoutMs?: number;
+  /** `$` skills and pinnable Custom Modes offered in this composer. */
+  skills?: readonly PromptSkill[];
+  /** Declared `{{slot}}` specs highlighted and jumped with non-trapping `Tab`. */
+  slots?: readonly PromptSlotSpec[];
+  /** Current values for declared prompt slots. */
+  slotValues?: Readonly<Record<string, string>>;
   /** Multi-source `@` context categories (e.g. Files, Diffs, Docs, People). */
   sources?: readonly PromptContextSource[];
   /** The message. A value other than the last one reported replaces the text. */
@@ -1067,15 +1734,15 @@ export function PromptEditor({
   /** Called with the files of a paste or a drop, which never enter the text. */
   onFiles?: (files: File[]) => void;
   /**
-   * Runs after the `@` / `/` menus and the plain `Enter` send, which never
+   * Runs after the `@` / `/` / `$` / `#` menus and the plain `Enter` send, which never
    * reaches it. Call `event.preventDefault()` to claim a key such as `ArrowUp`
    * or `Backspace`; guard IME events with
    * `event.nativeEvent.isComposing || event.keyCode === 229`.
    *
    * `Ctrl+Enter`, `Meta+Enter`, and `Alt+Enter` reach it after the parent's
-   * `value` holds the just-typed text, unless the `@` / `/` menu shows a match.
-   * Call `event.preventDefault()` to claim one (for example to steer a running
-   * reply); otherwise the form submits once, like a plain `Enter`.
+   * `value` holds the just-typed text, unless the `@` / `/` / `$` / `#` menu
+   * shows a match. Call `event.preventDefault()` to claim one (for example to
+   * steer a running reply); otherwise the form submits once, like a plain `Enter`.
    */
   onKeyDown?: React.KeyboardEventHandler<HTMLDivElement>;
   /**
@@ -1084,6 +1751,12 @@ export function PromptEditor({
    * (e.g. folding them into attachment files) or custom clipboard payloads.
    */
   onPaste?: React.ClipboardEventHandler<HTMLDivElement>;
+  /** Called when the user pins a `$` skill via `Alt+Enter` or the Pin button. */
+  onPinSkill?: (skill: PromptSkill) => void;
+  /** Called when a declared slot value is updated from the composer. */
+  onSlotChange?: (name: string, value: string) => void;
+  /** Called on `Cmd/Ctrl+S` to stash the current draft; return `false` to prevent clearing. */
+  onStash?: (draft: PromptDraftSnapshot) => boolean | void;
 }) {
   const editor = useCreateEditor(
     {
@@ -1106,9 +1779,22 @@ export function PromptEditor({
   const autoFocusOnMount = React.useRef(Boolean(autoFocus && !disabled));
   // Bounded ref cache of async search hits, cleared whenever `sources` changes.
   const resolvedItemsRef = React.useRef(new Map<string, PromptEditorItem>());
+  const rawPasteUntilRef = React.useRef(0);
+  const historyStateRef = React.useRef<PromptHistoryState | null>(null);
   const [, renderAgain] = React.useReducer((count: number) => count + 1, 0);
 
-  const sourcesSignature = (sources ?? EMPTY_SOURCES)
+  React.useLayoutEffect(() => {
+    historyStateRef.current = {
+      entries: history ?? [],
+      index: -1,
+      liveDraft: null,
+    };
+  }, [history]);
+
+  const sourcesSignature = [
+    ...(sources ?? EMPTY_SOURCES),
+    ...(refSources ?? EMPTY_SOURCES),
+  ]
     .map(
       (source) =>
         `${source.id}:${getFunctionId(source.search)}:${(source.items ?? EMPTY_ITEMS).map((item) => `${item.ref}=${item.label}`).join(',')}`
@@ -1132,9 +1818,28 @@ export function PromptEditor({
         }
       }
     }
+    for (const source of refSources ?? EMPTY_SOURCES) {
+      for (const item of source.items ?? EMPTY_ITEMS) {
+        if (!map.has(item.ref)) {
+          map.set(item.ref, { ...item, group: item.group ?? source.label });
+        }
+      }
+    }
+    for (const skill of skills ?? EMPTY_SKILLS) {
+      const refKey = `skill:${skill.name}`;
+
+      if (!map.has(refKey)) {
+        map.set(refKey, {
+          description: skill.description,
+          group: skill.group ?? 'Skills',
+          label: skill.label,
+          ref: refKey,
+        });
+      }
+    }
 
     return map;
-  }, [items, sources]);
+  }, [items, refSources, skills, sources]);
 
   const runtimeCallbacks = React.useMemo<PromptEditorCallbacks>(
     () => ({
@@ -1150,6 +1855,8 @@ export function PromptEditor({
       },
       items: items ?? EMPTY_ITEMS,
       loadChipPreview,
+      onPinSkill,
+      pinnedSkills: pinnedSkills ?? EMPTY_PINNED_SKILLS,
       recordResolvedItems: (resolved) => {
         for (const item of resolved) {
           if (resolvedItemsRef.current.size > 500) {
@@ -1160,14 +1867,20 @@ export function PromptEditor({
           resolvedItemsRef.current.set(item.ref, item);
         }
       },
+      refSources: refSources ?? EMPTY_SOURCES,
       searchTimeoutMs,
+      skills: skills ?? EMPTY_SKILLS,
       sources: sources ?? EMPTY_SOURCES,
     }),
     [
       commands,
       items,
       loadChipPreview,
+      onPinSkill,
+      pinnedSkills,
+      refSources,
       searchTimeoutMs,
+      skills,
       sources,
       staticCatalogMap,
     ]
@@ -1204,9 +1917,23 @@ export function PromptEditor({
     prompt.store.set({
       hasCommands: Boolean(commands?.length),
       hasItems: Boolean(items?.length || sources?.length),
+      hasRefSources: Boolean(refSources?.length),
+      hasSkills: Boolean(skills?.length),
       isKnownChip: runtimeCallbacks.isKnownChip,
+      markdownReveal: Boolean(markdownReveal),
+      slots: slots ?? EMPTY_SLOTS,
     });
-  }, [commands, items, prompt, runtimeCallbacks.isKnownChip, sources]);
+  }, [
+    commands,
+    items,
+    markdownReveal,
+    prompt,
+    refSources,
+    runtimeCallbacks.isKnownChip,
+    skills,
+    slots,
+    sources,
+  ]);
 
   React.useLayoutEffect(() => {
     if (value === undefined || value === reported.current) return;
@@ -1275,6 +2002,10 @@ export function PromptEditor({
             'data-drag-over:bg-accent/40 data-drag-over:ring-1 data-drag-over:ring-inset data-drag-over:ring-ring',
             '**:data-editor-drop-cursor:z-20 **:data-editor-drop-cursor:rounded-full **:data-editor-drop-cursor:bg-editor-primary',
             '**:data-editor-placeholder:text-muted-foreground **:data-editor-placeholder:opacity-100!',
+            markdownReveal &&
+              '[&_[data-md-role=delimiter]]:font-normal [&_[data-md-role=delimiter]]:text-muted-foreground/60 [&_[data-md-role=content][data-md-token=bold]]:font-semibold [&_[data-md-role=content][data-md-token=italic]]:italic [&_[data-md-role=content][data-md-token=strike]]:line-through [&_[data-md-role=content][data-md-token=strike]]:text-muted-foreground [&_[data-md-role=content][data-md-token=code]]:rounded [&_[data-md-role=content][data-md-token=code]]:bg-muted/80 [&_[data-md-role=content][data-md-token=code]]:px-1 [&_[data-md-role=content][data-md-token=code]]:font-mono [&_[data-md-role=content][data-md-token=code]]:text-[0.9em] [&_[data-md-role=content][data-md-token=code-fence]]:font-mono [&_[data-md-role=content][data-md-token=code-fence]]:text-[0.9em] [&_[data-md-role=content][data-md-token=code-fence]]:text-muted-foreground [&_[data-md-role=content][data-md-token=heading]]:font-semibold [&_[data-md-role=content][data-md-token=blockquote]]:italic [&_[data-md-role=content][data-md-token=blockquote]]:text-muted-foreground [&_[data-md-role=content][data-md-token=link]]:underline [&_[data-md-role=content][data-md-token=link]]:decoration-muted-foreground/60 [&_[data-md-role=content][data-md-token=link]]:underline-offset-2',
+            Boolean(slots?.length) &&
+              '[&_[data-slot-token=true]]:rounded [&_[data-slot-token=true]]:bg-primary/10 [&_[data-slot-token=true]]:px-1 [&_[data-slot-token=true]]:font-medium [&_[data-slot-token=true]]:text-primary',
             className
           )}
           data-drag-over={showDragOver ? 'true' : undefined}
@@ -1322,8 +2053,207 @@ export function PromptEditor({
           }}
           onKeyDown={(event) => {
             const isComposing =
+              event.nativeEvent.isComposing ||
               // oxlint-disable-next-line typescript/no-deprecated -- WebKit sends the IME confirmation Enter after compositionend with only this code.
-              event.nativeEvent.isComposing || event.keyCode === 229;
+              event.keyCode === 229 ||
+              event.key === 'Process';
+
+            if (!disabled && !isComposing) {
+              // Cmd/Ctrl+Shift+V: arm a short raw-paste window without blocking native paste.
+              if (
+                rawPasteShortcut &&
+                (event.metaKey || event.ctrlKey) &&
+                event.shiftKey &&
+                !event.altKey &&
+                event.key.toLowerCase() === 'v'
+              ) {
+                rawPasteUntilRef.current = performance.now() + 250;
+              }
+
+              // Cmd/Ctrl+S: ack-gated Prompt Stash.
+              if (
+                onStash &&
+                (event.metaKey || event.ctrlKey) &&
+                !event.altKey &&
+                !event.shiftKey &&
+                event.key.toLowerCase() === 's'
+              ) {
+                const currentMessage = toMessage(
+                  editor.read.children(),
+                  mentionType
+                );
+
+                if (
+                  currentMessage.trim().length > 0 ||
+                  (pinnedSkills?.length ?? 0) > 0
+                ) {
+                  event.preventDefault();
+                  const accepted = onStash({
+                    attachments: [],
+                    message: currentMessage,
+                    pinnedSkillIds: [...(pinnedSkills ?? EMPTY_PINNED_SKILLS)],
+                    slotValues: { ...slotValues },
+                  });
+
+                  if (accepted !== false) {
+                    prompt.update({ history: 'new-batch' }).setMessage('');
+                  }
+
+                  return true;
+                }
+              }
+
+              const root = editor.api.dom.root();
+              const menuOpen = Boolean(root && menuShowsMatch(root));
+
+              // Non-trapping Tab slot jump across declared `{{slot}}` occurrences.
+              if (
+                slots &&
+                slots.length > 0 &&
+                !menuOpen &&
+                event.key === 'Tab' &&
+                !event.metaKey &&
+                !event.ctrlKey &&
+                !event.altKey
+              ) {
+                const sel = editor.read.selection();
+                const children = editor.read.children();
+                const fenceStates = getBlockFenceStates(children);
+                const slotRanges: Array<{ name: string; range: Range }> = [];
+
+                for (let b = 0; b < children.length; b += 1) {
+                  if (fenceStates[b]) continue;
+                  const block = children[b];
+
+                  if (!block || !ElementApi.isElement(block)) continue;
+                  for (let c = 0; c < block.children.length; c += 1) {
+                    const child = block.children[c];
+
+                    if (!child || !TextApi.isText(child)) continue;
+                    const found = extractPromptSlots(child.text, slots);
+
+                    for (const slot of found) {
+                      slotRanges.push({
+                        name: slot.name,
+                        range: {
+                          anchor: { offset: slot.start, path: [b, c] },
+                          focus: { offset: slot.end, path: [b, c] },
+                        },
+                      });
+                    }
+                  }
+                }
+
+                if (sel && slotRanges.length > 0) {
+                  const caret = event.shiftKey
+                    ? RangeApi.start(sel)
+                    : RangeApi.end(sel);
+                  const comparePoints = (
+                    a: { offset: number; path: readonly number[] },
+                    b: { offset: number; path: readonly number[] }
+                  ) => {
+                    const bDiff = (a.path[0] ?? 0) - (b.path[0] ?? 0);
+
+                    if (bDiff !== 0) return bDiff;
+                    const cDiff = (a.path[1] ?? 0) - (b.path[1] ?? 0);
+
+                    if (cDiff !== 0) return cDiff;
+
+                    return a.offset - b.offset;
+                  };
+                  const target = event.shiftKey
+                    ? [...slotRanges]
+                        .reverse()
+                        .find((s) => comparePoints(s.range.focus, caret) <= 0)
+                    : slotRanges.find(
+                        (s) =>
+                          comparePoints(s.range.anchor, caret) >= 0 &&
+                          !(
+                            comparePoints(
+                              s.range.anchor,
+                              RangeApi.start(sel)
+                            ) === 0 &&
+                            comparePoints(s.range.focus, RangeApi.end(sel)) ===
+                              0
+                          )
+                      );
+
+                  if (target) {
+                    event.preventDefault();
+                    editor.update({ history: 'skip' }, (tx) => {
+                      tx.selection.set(target.range);
+                    });
+                    onSlotChange?.(
+                      target.name,
+                      slotValues?.[target.name] ?? ''
+                    );
+
+                    return true;
+                  }
+                }
+              }
+
+              // ArrowUp / ArrowDown chip-preserving Prompt History at draft boundaries.
+              if (
+                history &&
+                history.length > 0 &&
+                !menuOpen &&
+                (event.key === 'ArrowUp' || event.key === 'ArrowDown') &&
+                !event.altKey &&
+                !event.ctrlKey &&
+                !event.metaKey &&
+                !event.shiftKey
+              ) {
+                const sel = editor.read.selection();
+                const startPt = editor.read.points.start([]);
+                const endPt = editor.read.points.end([]);
+                const atStart = Boolean(
+                  sel &&
+                  startPt &&
+                  RangeApi.isCollapsed(sel) &&
+                  sel.anchor.offset === startPt.offset &&
+                  sel.anchor.path.join(',') === startPt.path.join(',')
+                );
+                const atEnd = Boolean(
+                  sel &&
+                  endPt &&
+                  RangeApi.isCollapsed(sel) &&
+                  sel.anchor.offset === endPt.offset &&
+                  sel.anchor.path.join(',') === endPt.path.join(',')
+                );
+
+                const currentHistory =
+                  historyStateRef.current ?? createPromptHistoryState();
+
+                if (
+                  (event.key === 'ArrowUp' && atStart) ||
+                  (event.key === 'ArrowDown' &&
+                    atEnd &&
+                    currentHistory.index >= 0)
+                ) {
+                  event.preventDefault();
+                  const currentDraft: PromptDraftSnapshot = {
+                    attachments: [],
+                    message: toMessage(editor.read.children(), mentionType),
+                    pinnedSkillIds: [...(pinnedSkills ?? EMPTY_PINNED_SKILLS)],
+                    slotValues: { ...slotValues },
+                  };
+                  const next = navigatePromptHistory(
+                    currentHistory,
+                    event.key === 'ArrowUp' ? 'up' : 'down',
+                    currentDraft
+                  );
+
+                  historyStateRef.current = next.state;
+                  prompt
+                    .update({ history: 'new-batch' })
+                    .setMessage(next.draft.message);
+
+                  return true;
+                }
+              }
+            }
+
             const isModifiedEnter =
               !disabled &&
               !editor.read.view.isReadOnly() &&
@@ -1369,13 +2299,27 @@ export function PromptEditor({
             return true;
           }}
           onPaste={(event) => {
-            if (!disabled) {
-              onPaste?.(event);
-              if (
-                event.isDefaultPrevented() ||
-                event.nativeEvent.defaultPrevented
-              ) {
-                return true;
+            const isRawPaste =
+              Boolean(rawPasteShortcut) &&
+              performance.now() <= rawPasteUntilRef.current;
+
+            if (isRawPaste) {
+              rawPasteUntilRef.current = 0;
+              event.currentTarget.dataset.rawPaste = 'true';
+            }
+            try {
+              if (!disabled) {
+                onPaste?.(event);
+                if (
+                  event.isDefaultPrevented() ||
+                  event.nativeEvent.defaultPrevented
+                ) {
+                  return true;
+                }
+              }
+            } finally {
+              if (isRawPaste) {
+                delete event.currentTarget.dataset.rawPaste;
               }
             }
 

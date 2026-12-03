@@ -802,7 +802,7 @@
     {
       "name": "prompt-editor",
       "title": "Prompt Editor",
-      "description": "A message field for a chat form: a text area that holds expandable @ context chips and parameterized / commands, sends on Enter through its form, and serializes each chip as a tag.",
+      "description": "A message field for a chat form: a text area with dimmed-delimiter live Markdown styling, expandable @ context chips, # ref pickers, $ skills & pinned Custom Modes, declared {{slot}} Tab-fill, Cmd+S stash, history, and parameterized / commands.",
       "dependencies": [
         "cn",
         "diff-match-patch-ts@^0.6.0",
@@ -831,6 +831,16 @@
           "path": "src/registry/components/editor/prompt-queue.tsx",
           "type": "registry:component",
           "target": "@components/editor/prompt-queue.tsx"
+        },
+        {
+          "path": "src/registry/components/editor/prompt-composer-engine.ts",
+          "type": "registry:component",
+          "target": "@components/editor/prompt-composer-engine.ts"
+        },
+        {
+          "path": "src/registry/components/editor/prompt-markdown-reveal.ts",
+          "type": "registry:component",
+          "target": "@components/editor/prompt-markdown-reveal.ts"
         }
       ],
       "meta": {
@@ -842,8 +852,42 @@
         "examples": [
           "prompt-editor-demo",
           "context-chips-demo",
-          "element-pick-composer-demo"
+          "element-pick-composer-demo",
+          "agent-composer-demo"
         ]
+      },
+      "type": "registry:component"
+    },
+    {
+      "name": "agent-composer",
+      "title": "Agent Composer",
+      "description": "Composable Agent Composer chrome for PromptEditor: pinned $ Custom Mode pills, declared {{slot}} strip, Prompt Stash drawer, folded paste attachment strip, voice dictionary cleanup, and Queue & Steer rail.",
+      "dependencies": [
+        "cn"
+      ],
+      "registryDependencies": [
+        "https://platejs.org/r/prompt-editor.json",
+        "button",
+        "native-select",
+        "popover"
+      ],
+      "files": [
+        {
+          "path": "src/registry/components/editor/prompt-composer-bar.tsx",
+          "type": "registry:component",
+          "target": "@components/editor/prompt-composer-bar.tsx"
+        }
+      ],
+      "meta": {
+        "docs": [
+          {
+            "route": "/docs/prompt-editor"
+          }
+        ],
+        "examples": [
+          "agent-composer-demo"
+        ],
+        "label": "New"
       },
       "type": "registry:component"
     },
@@ -7817,6 +7861,35 @@
           },
           {
             "route": "/docs/slash-command"
+          }
+        ]
+      },
+      "type": "registry:example"
+    },
+    {
+      "name": "agent-composer-demo",
+      "title": "Agent Composer",
+      "description": "Rich-text Agent Composer with dimmed-delimiter live Markdown styling, $ skills & Alt+Enter pinned Custom Modes, # PR/issue ref pickers, declared {{slot}} Tab-fill, Cmd+S Prompt Stash, voice dictionary cleanup, paste folding, and Queue & Steer.",
+      "registryDependencies": [
+        "https://platejs.org/r/agent-composer.json",
+        "https://platejs.org/r/prompt-editor.json",
+        "button",
+        "input-group"
+      ],
+      "files": [
+        {
+          "path": "src/registry/examples/agent-composer-demo.tsx",
+          "type": "registry:example"
+        },
+        {
+          "path": "src/registry/examples/values/agent-composer-presets.ts",
+          "type": "registry:example"
+        }
+      ],
+      "meta": {
+        "docs": [
+          {
+            "route": "/docs/prompt-editor"
           }
         ]
       },

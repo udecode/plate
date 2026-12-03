@@ -3,6 +3,22 @@
   "components": {
     "agent-canvas": ["2026-12-03-add-agent-canvas"],
     "agent-canvas-static": ["2026-12-03-add-agent-canvas"],
+    "prompt-editor": [
+      "2026-12-03-agent-composer",
+      "2026-12-03-prompt-editor-paste-and-preview-focus",
+      "2026-12-03-prompt-editor-queue-steer-quote",
+      "2026-12-02-autocomplete-veto-and-combobox-ui",
+      "2026-12-02-simplify-wave-3b-demos",
+      "2026-12-01-context-chips-command-bar",
+      "2026-12-01-inline-void-chip-drag",
+      "2026-11-30-mention-trailing-space-and-span",
+      "2026-11-30-prompt-editor-codec-and-ergonomics",
+      "2026-11-29-prompt-editor-placeholder-min-height",
+      "2026-11-28-inline-combobox-trigger-props",
+      "2026-11-21-prompt-editor"
+    ],
+    "agent-composer": ["2026-12-03-agent-composer"],
+    "agent-composer-demo": ["2026-12-03-agent-composer"],
     "blackout-redaction": ["2026-12-03-blackout-redaction-demo"],
     "blackout-redaction-demo": ["2026-12-03-blackout-redaction-demo"],
     "block-placeholder": [
@@ -302,19 +318,6 @@
       "2026-12-01-reference-wikilinks-backlinks"
     ],
     "smart-chip-demo": ["2026-12-03-polish-smart-chip-demo"],
-    "prompt-editor": [
-      "2026-12-03-prompt-editor-paste-and-preview-focus",
-      "2026-12-03-prompt-editor-queue-steer-quote",
-      "2026-12-02-autocomplete-veto-and-combobox-ui",
-      "2026-12-02-simplify-wave-3b-demos",
-      "2026-12-01-context-chips-command-bar",
-      "2026-12-01-inline-void-chip-drag",
-      "2026-11-30-mention-trailing-space-and-span",
-      "2026-11-30-prompt-editor-codec-and-ergonomics",
-      "2026-11-29-prompt-editor-placeholder-min-height",
-      "2026-11-28-inline-combobox-trigger-props",
-      "2026-11-21-prompt-editor"
-    ],
     "mention": [
       "2026-12-03-prompt-editor-paste-and-preview-focus",
       "2026-12-01-context-chips-command-bar",

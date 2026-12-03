@@ -52,6 +52,13 @@ const ICON_NAMES: Record<string, IconNames> = {
     remixicon: 'RiRestaurantLine',
     tabler: 'IconApple',
   },
+  Archive: {
+    hugeicons: 'ArchiveIcon',
+    lucide: 'ArchiveIcon',
+    phosphor: 'ArchiveIcon',
+    remixicon: 'RiArchiveLine',
+    tabler: 'IconArchive',
+  },
   ArrowDown: {
     hugeicons: 'ArrowDownIcon',
     lucide: 'ArrowDownIcon',
@@ -262,6 +269,13 @@ const ICON_NAMES: Record<string, IconNames> = {
     remixicon: 'RiClipboardLine',
     tabler: 'IconClipboardCopy',
   },
+  ClipboardPaste: {
+    hugeicons: 'ClipboardIcon',
+    lucide: 'ClipboardPasteIcon',
+    phosphor: 'ClipboardTextIcon',
+    remixicon: 'RiClipboardLine',
+    tabler: 'IconClipboardText',
+  },
   Code2: {
     hugeicons: 'SourceCodeIcon',
     lucide: 'Code2',
@@ -303,6 +317,13 @@ const ICON_NAMES: Record<string, IconNames> = {
     phosphor: 'ArrowElbowDownLeftIcon',
     remixicon: 'RiCornerDownLeftLine',
     tabler: 'IconCornerDownLeft',
+  },
+  CornerDownRight: {
+    hugeicons: 'ArrowTurnForwardIcon',
+    lucide: 'CornerDownRightIcon',
+    phosphor: 'ArrowElbowDownRightIcon',
+    remixicon: 'RiCornerDownRightLine',
+    tabler: 'IconCornerDownRight',
   },
   CornerUpLeft: {
     hugeicons: 'UndoIcon',
@@ -765,6 +786,13 @@ const ICON_NAMES: Record<string, IconNames> = {
     phosphor: 'ParagraphIcon',
     remixicon: 'RiParagraph',
     tabler: 'IconPilcrow',
+  },
+  Pin: {
+    hugeicons: 'PinIcon',
+    lucide: 'PinIcon',
+    phosphor: 'PushPinIcon',
+    remixicon: 'RiPushpinLine',
+    tabler: 'IconPin',
   },
   Plane: {
     hugeicons: 'Airplane01Icon',

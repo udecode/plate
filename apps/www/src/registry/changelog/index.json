@@ -20,6 +20,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-03-agent-composer",
+      "href": "/registry/changelog/2026-12-03-agent-composer.json",
+      "status": "draft",
+      "kind": "feature",
+      "summary": "Add dimmed-delimiter Markdown styling, $ skills, # refs, slots, stash, history, and Agent Composer chrome",
+      "change": {
+        "type": "source",
+        "date": "2026-12-03",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["prompt-editor", "agent-composer", "agent-composer-demo"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-03-blackout-redaction-demo",
       "href": "/registry/changelog/2026-12-03-blackout-redaction-demo.json",
       "status": "draft",
