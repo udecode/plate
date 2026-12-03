@@ -19,7 +19,7 @@ npm install platejs diff-match-patch-ts
 For copied diff and merge UI components:
 
 ```bash
-npx shadcn@latest add @plate/document-diff @plate/merge-view
+npx shadcn@latest add @plate/diff @plate/merge-view
 ```
 
 ## Compare two revisions
@@ -75,7 +75,7 @@ if (prepared.kind === "ready") {
 ```
 
 - `prepareDiff` checks comparison integrity, schema identity, element IDs, and `requiredChangeIds` closure (capturing `{ epoch, version }` when `editor` is attached to a synced room), returning `{ kind: "ready", diff }` or `{ kind: "blocked", reason }`.
-- `applyDiff` checks room availability, write policy, and exact baseline (`schema`, `document`, `envelope`), remints newly introduced element IDs through the live editor, preserves live document `meta` and `records`, and commits in one undoable step. When attached to a connected synced room with zero unsent edits, `applyDiff` settles atomically through a conditional-head commit and returns `{ kind: "stale", reason: "room-head" }` if the room moved concurrently. It returns `{ kind: "blocked", reason: "room-unavailable" }` when a synced room is offline, stopped, or has unsent local edits, and `{ kind: "blocked", reason: "write-policy" }` on read-only or proposing views.
+- `applyDiff` checks room availability, write policy, and exact baseline (`schema`, `document`, `envelope`), remints newly introduced element IDs through the live editor, preserves live document `meta` and `records`, and commits in one undoable step. When attached to a connected synced room with zero unsent edits, `applyDiff` settles atomically through a conditional-head commit and returns `{ kind: "stale", reason: "room-head" }` if the room moved concurrently or local edits are still unsent. It returns `{ kind: "blocked", reason: "room-unavailable" }` when a synced room is disconnected, stopped, or not yet caught up, and `{ kind: "blocked", reason: "write-policy" }` on read-only or proposing views.
 
 See the interactive [Version History demo](/docs/examples/version-history) for Unified and Split `<DocumentDiff>` inspection, unchanged-section collapsing, keyboard hunk stepping (`F7` / `Shift+F7` and `Mod+Alt+[` / `Mod+Alt+]`), and selective group restore.
 
@@ -106,7 +106,7 @@ See the interactive [Merge demo](/docs/examples/merge) for `<MergeView>` live pr
 ## Choose between direct diff and suggestions
 
 - Use `platejs/diff` when the user compares saved snapshots or merges diverged drafts and applies the chosen result directly in one undoable step.
-- Use [Authored Changes](/docs/authored-changes) (`AuthoredPlugin.api.proposeComparison(...)`) and [Suggestions](/docs/suggestion) when edits must stay inside the document as attributed review marks for collaborative accept/reject workflows.
+- Use [Authored Changes](/docs/authored-changes) (`editor.plugin(AuthoredPlugin).api.proposeComparison(...)`) and [Suggestions](/docs/suggestion) when edits must stay inside the document as attributed review marks for collaborative accept/reject workflows.
 
 ## Pro and Business
 

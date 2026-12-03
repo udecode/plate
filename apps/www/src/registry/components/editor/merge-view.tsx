@@ -125,7 +125,7 @@ const describeApplyOutcome = (
       kind: 'stale',
       message:
         outcome.reason === 'room-head'
-          ? 'The sync room updated before merge finished. Refresh to review against the latest text.'
+          ? 'The sync room updated or has unsent local edits. Refresh to review against the latest text.'
           : 'The live document changed before the merge completed. Refresh to review against the latest text.',
     };
   }
@@ -140,7 +140,7 @@ const describeApplyOutcome = (
     return {
       kind: 'blocked',
       message:
-        'Sync room is offline or has unsent local edits. Reconnect before merging.',
+        'Sync room is offline or still catching up. Reconnect before merging.',
     };
   }
 
@@ -638,17 +638,22 @@ export function MergeView({
     onResultChangeRef.current = onResultChange;
   }, [onResultChange]);
 
+  const mergeControllerRef = React.useRef<AbortController | null>(null);
   const isDrafting = status === 'drafting' || incoming === null;
 
   // Discover the base conflict set whenever the three snapshots change and
   // preserve any prior choices whose deterministic conflict IDs still match.
   React.useEffect(() => {
     if (isDrafting || incoming === null) {
+      mergeControllerRef.current?.abort();
+      mergeControllerRef.current = null;
       preserveAppliedNoticeRef.current = false;
       return undefined;
     }
 
+    mergeControllerRef.current?.abort();
     const controller = new AbortController();
+    mergeControllerRef.current = controller;
     let active = true;
 
     const run = async () => {
@@ -740,6 +745,9 @@ export function MergeView({
     return () => {
       active = false;
       controller.abort();
+      if (mergeControllerRef.current === controller) {
+        mergeControllerRef.current = null;
+      }
     };
   }, [base, current, editor, incoming, isDrafting, refreshNonce, schema]);
 
@@ -748,6 +756,10 @@ export function MergeView({
     nextResolutions: readonly MergeResolution[]
   ) => {
     if (isDrafting || incoming === null) return;
+
+    mergeControllerRef.current?.abort();
+    const controller = new AbortController();
+    mergeControllerRef.current = controller;
 
     setResolutions(nextResolutions);
     setApplyNotice(null);
@@ -761,7 +773,10 @@ export function MergeView({
         incoming,
         resolutions: nextResolutions,
         schema,
+        signal: controller.signal,
       });
+
+      if (controller.signal.aborted) return;
 
       if (nextResult.kind === 'conflicts') {
         setKnownConflicts((prev) => {
@@ -781,8 +796,21 @@ export function MergeView({
 
       setResult(nextResult);
       onResultChangeRef.current?.(nextResult);
+    } catch (error) {
+      if (
+        !controller.signal.aborted &&
+        !(error instanceof DOMException && error.name === 'AbortError')
+      ) {
+        setApplyNotice({
+          kind: 'blocked',
+          message: 'Could not evaluate this merge safely.',
+        });
+      }
     } finally {
-      setComputing(false);
+      if (mergeControllerRef.current === controller) {
+        mergeControllerRef.current = null;
+        setComputing(false);
+      }
     }
   };
 
@@ -923,11 +951,16 @@ export function MergeView({
     });
   };
 
+  const canStepConflicts = !isDrafting && knownConflicts.length > 1;
   const containerRef = React.useRef<HTMLDivElement>(null);
-  const keyStateRef = React.useRef({ activateConflict, stepConflict });
+  const keyStateRef = React.useRef({
+    activateConflict,
+    canStepConflicts,
+    stepConflict,
+  });
 
   React.useEffect(() => {
-    keyStateRef.current = { activateConflict, stepConflict };
+    keyStateRef.current = { activateConflict, canStepConflicts, stepConflict };
   });
 
   React.useEffect(() => {
@@ -935,7 +968,13 @@ export function MergeView({
     if (!container) return undefined;
 
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.isComposing) return;
+      if (
+        !keyStateRef.current.canStepConflicts ||
+        event.defaultPrevented ||
+        event.isComposing
+      ) {
+        return;
+      }
       if (isHotkey(['shift+f7', 'mod+alt+bracketleft', 'mod+alt+['], event)) {
         event.preventDefault();
         event.stopPropagation();
@@ -1031,7 +1070,9 @@ export function MergeView({
 
         {editor && !isDrafting && (
           <div className="flex items-center gap-2">
-            {applyNotice?.kind === 'stale' && (
+            {(applyNotice?.kind === 'stale' ||
+              (result?.kind === 'blocked' &&
+                result.reason === 'resolution')) && (
               <Button
                 disabled={applying || computing}
                 onClick={handleRefresh}
@@ -1191,6 +1232,7 @@ export function MergeView({
                           <button
                             aria-current={isActive || undefined}
                             className="cursor-pointer text-xs font-medium text-foreground hover:underline"
+                            onClick={() => activateConflict(conflict.id)}
                             type="button"
                           >
                             Conflict {index + 1}

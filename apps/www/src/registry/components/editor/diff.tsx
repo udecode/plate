@@ -1384,7 +1384,14 @@ const alignSplitBlocks = (
       if (block.getAttribute(foldAttribute) === 'true') return null;
 
       const rect = block.getBoundingClientRect();
-      const previous = paneBlocks[index - 1];
+      let previous: HTMLElement | undefined;
+
+      for (let cursor = index - 1; cursor >= 0; cursor -= 1) {
+        if (paneBlocks[cursor].getAttribute(foldAttribute) !== 'true') {
+          previous = paneBlocks[cursor];
+          break;
+        }
+      }
 
       return {
         collapsedTop: Math.max(
@@ -2361,14 +2368,99 @@ export function DocumentDiff({
         ? container
         : null;
 
+      const mapInlineHunkIds = (
+        hunkContainer: HTMLDivElement,
+        groups: HTMLElement[][],
+        activeComparison: Comparison,
+        previewEditor: Editor | null
+      ): Array<string | null> => {
+        const changesByBlockId = new Map<string, string[]>();
+
+        for (const pane of diffPanes) {
+          const snapshotChildren = activeComparison[pane].document.children;
+          const { topLevel } = splitPaintOf(
+            snapshotChildren,
+            activeComparison,
+            pane
+          );
+
+          for (const change of activeComparison.changes) {
+            const spans = change[pane];
+
+            for (const block of topLevel) {
+              if (!block.id) continue;
+              const [from, to] = block.span;
+
+              if (
+                spans.some(
+                  (span) =>
+                    span.root === null && span.from < to && from < span.to
+                )
+              ) {
+                const list = changesByBlockId.get(block.id);
+
+                if (list) {
+                  if (!list.includes(change.id)) list.push(change.id);
+                } else {
+                  changesByBlockId.set(block.id, [change.id]);
+                }
+              }
+            }
+          }
+        }
+
+        const domBlocks = topLevelBlocksOf(hunkContainer);
+        const editorChildren = previewEditor?.read.children() ?? [];
+        const seenPerBlock = new Map<string, number>();
+
+        return groups.map((group, index) => {
+          const first = group[0];
+          const blockElement = domBlocks.find(
+            (block) => block === first || block.contains(first)
+          );
+          const blockIndex = blockElement
+            ? domBlocks.indexOf(blockElement)
+            : -1;
+          const node =
+            blockIndex >= 0
+              ? (editorChildren[blockIndex] as PaintedNode | undefined)
+              : undefined;
+          const blockId = typeof node?.id === 'string' ? node.id : null;
+          const matches = blockId ? changesByBlockId.get(blockId) : undefined;
+
+          if (blockId && matches && matches.length > 0) {
+            const offset = seenPerBlock.get(blockId) ?? 0;
+
+            seenPerBlock.set(blockId, offset + 1);
+            return matches[Math.min(offset, matches.length - 1)] ?? null;
+          }
+
+          return (
+            activeComparison.changes[
+              Math.min(index, activeComparison.changes.length - 1)
+            ]?.id ?? null
+          );
+        });
+      };
+
       const collected =
         container && importedIds && comparison
           ? split
             ? collectSplitHunks(split, comparison)
-            : collectInlineHunks(container, importedIds).map((group) => ({
-                id: null,
-                panes: [group],
-              }))
+            : (() => {
+                const inlineGroups = collectInlineHunks(container, importedIds);
+                const inlineIds = mapInlineHunkIds(
+                  container,
+                  inlineGroups,
+                  comparison,
+                  committedEditor
+                );
+
+                return inlineGroups.map((group, index) => ({
+                  id: inlineIds[index] ?? null,
+                  panes: [group],
+                }));
+              })()
           : [];
 
       hunksRef.current = collected.map(({ panes }) => panes);
@@ -2393,7 +2485,7 @@ export function DocumentDiff({
         setHunks(null);
       }
     },
-    [comparison, importedIds]
+    [committedEditor, comparison, importedIds]
   );
 
   React.useEffect(() => {
@@ -2418,12 +2510,14 @@ export function DocumentDiff({
 
   const navigateHunk = (direction: -1 | 1) => {
     if (!hunks) return;
+    setPickedChange(null);
     activateHunk((hunks.active + direction + hunks.count) % hunks.count);
   };
 
-  // Split hunks carry their change id. Inline hunks split a change into one
-  // stop per replaced run, so a change maps to its index, clamped.
+  // Both split and inline hunks carry their owning change id; a manual card
+  // pick is scoped to the current comparison and clears when stepping hunks.
   const [pickedChange, setPickedChange] = React.useState<Readonly<{
+    comparisonId: string;
     hunk: number;
     id: string;
   }> | null>(null);
@@ -2432,7 +2526,8 @@ export function DocumentDiff({
     comparison?.changes[Math.min(index, comparison.changes.length - 1)]?.id ??
     null;
   const activeChangeId = hunks
-    ? pickedChange?.hunk === hunks.active
+    ? pickedChange?.comparisonId === comparison?.id &&
+      pickedChange?.hunk === hunks.active
       ? pickedChange.id
       : changeIdOfHunk(hunks.active)
     : null;
@@ -2440,15 +2535,17 @@ export function DocumentDiff({
   const selectChange = (changeId: string) => {
     if (!hunks || !comparison) return;
 
-    const index = isSplit
-      ? hunks.ids.indexOf(changeId)
-      : Math.min(
-          comparison.changes.findIndex(({ id }) => id === changeId),
-          hunks.count - 1
-        );
+    const matchedIndex = hunks.ids.indexOf(changeId);
+    const index =
+      matchedIndex !== -1
+        ? matchedIndex
+        : Math.min(
+            comparison.changes.findIndex(({ id }) => id === changeId),
+            hunks.count - 1
+          );
 
     if (index < 0) return;
-    setPickedChange({ hunk: index, id: changeId });
+    setPickedChange({ comparisonId: comparison.id, hunk: index, id: changeId });
     activateHunk(index);
   };
 

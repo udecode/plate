@@ -66,7 +66,7 @@ if (prepared.kind === "ready") {
 
 - `prepareDiff` validates comparison integrity, schema identity, full element IDs, and `requiredChangeIds` closure (capturing `{ epoch, version }` when `editor` is attached to a synced room), returning `{ kind: "ready", diff }` or `{ kind: "blocked", reason }`.
 - `applyDiff` checks room availability, write policy, and exact baseline (`schema`, `document`, `envelope`), remints newly introduced element IDs through the live editor's ID mint, preserves live `meta` and `records`, and commits in one undoable update when history is installed. It returns `{ kind: "applied" | "unchanged" }`, `{ kind: "stale", reason }`, or `{ kind: "blocked", reason }`.
-- On an editor attached to a connected synced room with zero unsent local edits, `applyDiff` commits atomically via a conditional-head room write and returns `{ kind: "stale", reason: "room-head" }` if the room head moved concurrently. It returns `{ kind: "blocked", reason: "room-unavailable" }` when a synced room is disconnected, stopped, or has unsent local edits, and `{ kind: "blocked", reason: "write-policy" }` on read-only or proposing views.
+- On an editor attached to a connected synced room with zero unsent local edits, `applyDiff` commits atomically via a conditional-head room write and returns `{ kind: "stale", reason: "room-head" }` if the room head moved concurrently or local edits are still unsent. It returns `{ kind: "blocked", reason: "room-unavailable" }` when a synced room is disconnected, stopped, or not yet caught up, and `{ kind: "blocked", reason: "write-policy" }` on read-only or proposing views.
 
 ## Three-way merge
 
